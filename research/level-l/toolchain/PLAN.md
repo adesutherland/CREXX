@@ -397,7 +397,7 @@ Keep this limitation explicit, and use STEP02-D before treating current emitted
 code as the best Rexx implementation. Medium scaling, actual upstream algorithm
 comparison and complete consumer feasibility remain open.
 
-**RPERF-STEP02-D — apply the improved optimiser to its own code — open.**
+**RPERF-STEP02-D — apply the improved optimiser to its own code — bounded attempt diagnosed; transformed comparison open.**
 All-six-group fixture optimisation and optimisation of the optimiser's own RXAS
 are different controls. STEP02-C uses implementation code compiled with the
 prepared native B compiler and native RXAS assembler; it does not establish the
@@ -415,6 +415,60 @@ small real module or admitted procedure closure may establish feasibility for
 widening; it does not commission a full tool rebuild or establish whole-tool
 self-application speedup. Keep frozen inputs and reusable qualified images so the
 comparison can be reversed without another checkout or plan.
+
+The first selected body is the actual `llirgraph.live.spend` from the qualified
+prepared-solver image. Edit duty: optimise its existing implementation without
+changing accepted/refused budget behavior, numeric context, owner fields or fees.
+The weakest fact is the existing checked body and exact linked provider cohort;
+no synthetic pure helper or analysis-only procedure projection substitutes for
+that executable input. Keep its full module/procedure/metadata envelope. Put the
+graph member first in an otherwise equivalent linked package, retaining the
+marked driver main; qualify that baseline, then use the existing root replacement
+checks and run baseline/candidate in the same ordering. The normal checked-entry
+worker performs self-optimisation; the solver-capture worker is only its input and
+measurement consumer. All six groups remain enabled. The private research driver
+uses an explicit 2 MiB `source.bytes` policy for this exported module; all other
+reader and cleanup limits and validation remain unchanged. This opt-in admission
+is not a change to product defaults or permission for automatic limit increases.
+
+Native postlink export must produce legal metadata placement across an imported
+declaration followed by a defined procedure. Preserve every class, attribute,
+interface, member and clear record at its original instruction address; emit
+pre-procedure structural metadata after the defining header when required by the
+existing grammar. Repair the exporter with an independent import-plus-class
+round-trip control; do not broaden reader admission or discard metadata. This
+narrow compatibility repair is implemented with the maintained imported-module
+round-trip regression.
+
+The bounded input currently returns KEEP before any optimisation group: the
+module-wide observation gate reaches unselected `walkaccess`, whose relay path
+loses the concrete `runtime_signal` receiver supplied by SIGBRV. The first recorded
+unknown is `problem.name()` interface dispatch in `signalrelay(.signal)`, before
+SIGNALORIGIN delivery. This does not prove a code observation occurred. The trace
+is bounded and does not establish that this is the only blocker. No transformed
+worker or self-application speedup is qualified.
+
+Two shared repairs remain distinct. First, query canonical `procedureobservations`
+through an observation-only charged receipt instead of constructing unrelated
+full ownership/root/payload inventories for this gate. Such a receipt must not
+trigger lazy ownership construction or certify ownership; preserve passive status,
+stale-owner checks and complete fees. This can only make the current KEEP cheaper.
+Second, retain exact VM-created receiver provenance through the relay boundary
+while preserving arbitrary `.signal` implementations and the maintained raw-address
+negative. Do not exempt signalrelay globally or infer purity from its name. That
+precision repair needs its own coherent contract/review before implementation;
+only then retry the transformed comparison. The existing bounded private
+negative-branch diagnostic owns provenance and gate attribution, without new
+proof queries. An ownership residual reason is not observation provenance.
+
+Native export/link preparation precedes the first optimisation attempt. Record
+whole-member preparation separately even though only one body is selected. The
+initial attempt has a two-minute external wall guard; reaching it calls for cost
+diagnosis, not weaker correctness or a wider selection. Independent obligations
+include the maintained one-local/no-ICOPY target and output 9/7, complete solver
+facts/fees, and the selected helper's genuine failure/threshold behavior. Inspect
+arithmetic identities and other changed operations before timing the qualified
+candidate. Wider hot-body selection follows measured preparation and benefit.
 
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 

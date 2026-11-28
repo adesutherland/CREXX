@@ -39,6 +39,16 @@ _once("optimise: procedure = .llrxasopt..result" "postoptimise: procedure = .llr
 _once("  arg helper = .string, image = .string, directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'\n"
 "  arg helper = .string, image = .string, directory = .string, affected = .string[], work = .int, bytes = .int, preparationwork = .int, capabilities = .string, ticks = .int, observe = .int, expose phases = .int[], expose diagnostics = .string[]\n")
 _once("  reader = .llrxasinput..reader()" "  started = posttick(ticks)\n  reader = .llrxasinput..reader()")
+# Explicit STEP02-D reader allowance for the frozen graph member.
+# Omission leaves the generated baseline byte-for-byte unchanged. This private
+# control admits only the reviewed 2 MiB override; other limits keep defaults.
+if(DEFINED SOURCE_BYTES)
+  if(NOT SOURCE_BYTES STREQUAL "2097152")
+    message(FATAL_ERROR "postlink cost SOURCE_BYTES must be the reviewed 2097152")
+  endif()
+  _once("  parsed = reader.parse(source,'linked-root','linked:root',,1000000,bytes,preparationwork)\n"
+    "  sourcepolicy = .lllimits..policy()\n  if sourcepolicy.set('source.bytes',${SOURCE_BYTES}) = 0 then return .llrxasopt..result('invalid',sourcepolicy.error(),'linked-root','current',0,0)\n  parsed = reader.parse(source,'linked-root','linked:root',sourcepolicy,1000000,bytes,preparationwork)\n")
+endif()
 _once("  root = parsed.result()\n" "  root = parsed.result()\n  phases[1] = posttick(ticks) - started; started = posttick(ticks)\n")
 _once("  cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,,,,capabilities,facade,0)\n" [=[  phases[2] = posttick(ticks) - started; started = posttick(ticks)
   cleaned = .lltargetcleanup..result; recorder = .llgraphobserve..session

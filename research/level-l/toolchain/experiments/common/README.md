@@ -224,6 +224,16 @@ reimplemented: the generated composition calls the same existing owners. Compile
 and link with the prepared ordinary postlink import closure. Products belong in
 the build/scratch tree. No production CLI or default library API changes.
 
+The bounded STEP02-D self-application control may explicitly generate with
+`-DSOURCE_BYTES=2097152` for its full graph member. This constructs a checked
+reader policy and overrides only `source.bytes`; omission retains the default
+driver. Other values fail generation. Keep the full module envelope and exact
+linked provider cohort, with the selected member first in both baseline and
+candidate packages. Use the normal checked-entry driver to optimise the actual
+`llirgraph.live.spend` body; the solver-capture package is the input and runtime
+consumer, not the optimiser. Keep the external wall guard and report preparation
+separately from the prepared solver comparison.
+
 The driver accepts the maintained postlink arguments plus `--ticks 0|1` and
 `--observe 0|1`; it requires capabilities `all`. Default ticks1/observe0 adds four
 broad process-CPU intervals: reader construction/input read/ordinary parse and
@@ -263,6 +273,18 @@ When the outer evidence selects cleanup, `prepare-cleanup-cost.cmake` takes
 `lltargetcleanup.crexx`. Its exact source hash and unique anchors fail closed.
 Generate the driver with `-DCLEANUP_COST=ON` and compile/link both against a
 separate matching private cleanup import. The default outer driver is unchanged.
+
+For a linked observation refusal, `-DOBSERVATION_DIAGNOSTICS=ON` also requires
+`TRANSFER_INPUT` and a distinct private `TRANSFER_OUTPUT`. Compile that generated
+transfer owner with the generated cleanup owner in the same private worker. The
+source-pinned overlay reports existing negative-return branches, including cached
+unknowns, with owner/member/function/operation identities and source locations
+for unresolved call leaves. It adds no proof queries
+or changed refusal policy. Output stops after 32 breadcrumbs and explicitly marks
+truncation; an incomplete trace is not complete provenance. The first gate refusal
+reports the body, mask and gate CPU interval/work. Its ownership residual reason
+is separate from the observation cause. These runs are diagnostics, not ordinary
+worker performance comparisons; omission leaves default generation unchanged.
 The private entry uses the same request factory and one run with the admitted
 all/current/default-entry/member0 settings; no product API/default is changed.
 
