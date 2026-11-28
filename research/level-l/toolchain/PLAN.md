@@ -17,10 +17,12 @@ Adrian has additionally approved the packed-storage and synchronous batched-quer
 comparison on the same fixtures, with a larger size ladder and separate startup
 measurement. The bounded extension is implemented and locally checked; it
 improves both kernels but does not meet the approximately 10x target. RXPA
-integration under STEP03 and
-STEP04 remain proposed follow-ons. No broad build campaign or product
-rewrite is selected. Retain the existing native PoC and qualified shared
-repairs as controls. Self-contained static LLVM/MLIR RXPA delivery remains an
+integration under STEP03 now has a locally checked one-shot ownership provider
+and direct-C packet control. The existing-ISA attribute-borrow comparison is also
+checked; it reduces binding traffic without a material elapsed-time gain in the
+selected fixtures. Retained sessions and real-consumer integration remain open;
+STEP04 remains proposed. No broad build campaign or product rewrite is selected.
+Retain the existing native PoC and qualified shared repairs as controls. Self-contained static LLVM/MLIR RXPA delivery remains an
 approved outcome, with its acceptance open; the recommendation is to establish
 a useful kernel boundary before undertaking its packaging.
 
@@ -113,7 +115,7 @@ no fixed interpreter multiplier or complete native speedup has been established.
 |---|---|
 | **RPERF-STEP01 — execution calibration** | **Done for the bounded kernel control.** Extend the existing matched native/Rexx SSA kernel with a small transfer-chain and join/backedge size ladder. Retain identical queries and independent value/identity/no-repeat-growth checks. Compare dynamic visits as well as retained rows; account for validation and recursive versus explicit-stack differences. Establish kernel-specific execution/representation costs, not a universal VM multiplier. |
 | **RPERF-STEP02 — algorithm crossover** | **Initial projected kernel comparison done; full production construction attribution open.** Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
-| **RPERF-STEP03 — optional bulk provider** | Select one material kernel from STEP01/02. Compare Rexx, direct native and native-through-RXPA on the same request, including import/export/lifetime costs. Use binary interchange plus a retained opaque session; keep algorithms behind batch operations rather than per-node native calls. Check provider absence, explicit capability selection, stale owners, refusal, cleanup and last-good-output preservation. A useful provider need not depend on LLVM. |
+| **RPERF-STEP03 — optional bulk provider** | **One-shot ownership cell locally checked; retained-session portion open.** Select one material kernel from STEP01/02. Compare Rexx, direct native and native-through-RXPA on the same request, including import/export/lifetime costs. Use binary interchange plus a retained opaque session; keep algorithms behind batch operations rather than per-node native calls. Check provider absence, explicit capability selection, stale owners, refusal, cleanup and last-good-output preservation. A useful provider need not depend on LLVM. |
 | **RPERF-STEP04 — useful native/LLVM widening and decision** | After selecting the kernel boundary, exercise one COPY/forwarding duty through the existing checked target owner. Use removable-copy, alias-write, handler-read/resuming-write and unrelated-unknown controls. Add real MLIR interfaces/representation only for this selected scope; opaque C transport is not an equivalent optimisation arm. Measure a tiny executable witness, then one frozen medium function/procedure drawn from llirssa if it exercises the same duty. Report inclusive cost, peak memory, emitted quality and generated-program benefit before choosing the stream to invest in, retain or retire. |
 
 STEP04 uses a fixture-level projection and selected semantic slice, not the general
@@ -206,8 +208,85 @@ for the approximately 10x target. Remaining scalar helper, field-access, account
 and cache machinery is a concrete follow-on; instruction counts are not CPU
 shares. Process residual includes one-time carrier work, loading, reporting and
 teardown and does not explain the in-process kernel gap. Full consumer
-construction and inclusive RXPA costs remain open. Roughly 10x native remains
-the target, not a claim about full compilation.
+construction remains open. The subsequent one-shot RXPA control includes boundary
+costs; retained reuse and a real consumer are not yet qualified. Roughly 10x native
+remains the target, not a claim about full compilation.
+
+### Approved attribute-link and RXPA comparison
+
+This increment extends STEP02 and selects the bounded ownership portion of STEP03,
+serving RPERF-AC01/02/03/04. Preserve the array, packed and direct-C controls from
+`eec282bc1`, the same five-facet equations, complete cell oracle and event counts.
+The purpose is to measure avoidable Rexx execution work and an optional native
+boundary independently; neither stream displaces the other by assumption.
+
+1. **Stable attribute access — bounded comparison done.** The edit reuses an
+   existing checked attribute binding within a proven stable method/loop window. The observable
+   duty is the same packed reads/writes and VALUE/owner lifetime, not repeated
+   creation of a temporary binding. The weakest fact is stable receiver and
+   attribute storage identity over that window. First check an existing-ISA local
+   LINK witness with explicit UNLINK on normal, early-return and bounds-handler
+   exits; authored inline assembler does not automatically receive all compiler
+   lexical cleanup. An independently written target expects one acquisition and
+   cleanup around repeated packed accesses, no whole-buffer copy or MKREF.
+   End the window before actual owner/attribute-binding replacement and reacquire
+   afterward. Exclude callbacks, escaping aliases and unproved lifetime changes.
+   Do not rewrite equations or helper call structure merely to improve a score.
+2. **Generalisation — current lexical variant not selected for production.**
+   Compare ordinary packed access, stable link reuse and the existing C control. Attribute source/RXAS,
+   dynamic traffic and inclusive cost before selecting a shared compiler/codegen
+   rule. Reuse compiler-owned binding cleanup and existing semantic facts for a
+   general repair; do not ship a benchmark-only large assembler rewrite as a
+   library design. Direct/fused checked access is a distinct ISA candidate if the
+   existing instruction surface cannot express efficient access safely. No new
+   public opcode is selected by this experiment. Native production changes retain
+   their first focused Release verdict boundary.
+3. **Bulk RXPA — first one-shot cell locally checked.** Reuse the native
+   ownership algorithm behind an optional research-only provider in `experiments/native`, with its Level B
+   consumer in `experiments/rexx`. Carry actual bounded root/task/seed facts and
+   complete owned outputs; passing only a fixture name is not a generic analysis
+   boundary. Compare direct native and RXPA with corresponding validation,
+   import/export and lifetime duties, and include caller packet construction and
+   result inspection separately and inclusively. Use existing RXPA handles and
+   object/binary ownership services, without exposing C pointers or inventing a
+   second solver. The [owning packet/lifetime contract](experiments/common/ownership-rxpa-contract.md)
+   defines the admitted projection and publication boundary. Preserve provider-free
+   operation, explicit absence/refusal, exact owner identity where retained, cleanup and last-good
+   output. LLVM packaging and a real compiler consumer remain later criteria.
+
+The borrow witness passes normal, early-return, handled-bounds and actual binding
+replacement cases. Its seven fixture windows preserve exact facts and event
+counts; the compiler adds one outer closure call while inner helper calls remain
+unchanged. Local binding reuse removes only part of the total instruction work,
+and short dependency traversals incur repeated acquisition. This result does not
+justify a broad compiler rewrite or a fused opcode. Demand, lifetime safety and
+amortised access counts remain required for any future shared rule.
+
+The one-shot provider consumes actual root keys, seeds and ordered edges, uses
+the same native core as the direct controls, and exports every final fact. Exact
+cell/counter parity, malformed input, seed/edge influence, independent outputs,
+retry, caller aliasing and explicit provider absence are checked. Capabilities
+cover both schedules and root-index choices. IDs are echoed provenance only;
+this is not live-owner or stale-handle validation. A fresh caller candidate
+preserves last-good output under the documented publication boundary. Retained
+sessions, explicit close/stale-handle checks and cross-edit preservation remain
+open under STEP03. The direct packet control separates matched capture/publication
+duties from a raw reference; the previous standalone CLI remains a separate anchor
+because sharing the core changes translation-unit and error-handling costs.
+The complete caller includes an expensive independent expected-cell/digest oracle;
+phase attribution must distinguish that research check from required protocol
+validation and native analysis. Keep the full oracle in the comparison and do not
+substitute a native-call-only interval for inclusive performance. The selected
+large reverse control scales similarly to its small counterpart; no full compiler
+feasibility or retained-session claim follows.
+
+Reuse prepared profiling-off Release tools and one concrete VM. Build only the
+changed fixtures/provider and necessary imports, with independent source review
+before the first ordinary comparison. Run timing arms serially; begin with the
+existing reverse256 and feedback64 controls, then use the retained larger ladder
+only to resolve a scaling question. Separate kernel work, packet work and process
+startup. Keep raw diagnostics temporary and report measurements in conversation.
+No broad suite, platform matrix, new checkout or additional plan is selected.
 
 ### Feasibility target and acceleration choices
 
@@ -233,8 +312,9 @@ instructions may be proposed for recurring measured sequences remaining after
 using the existing ISA; ordinary indexed access is not itself a missing opcode.
 Whole-graph algorithms and retained analysis sessions suit bulk calls. A useful
 initial RXPA object would prepare checked facts/indexes, analyse or query a batch,
-export facts/proposed edits and release retained state. Matching C kernels exist;
-that RXPA adapter and its inclusive cost are not yet implemented or qualified.
+export facts/proposed edits and release retained state. A bounded one-shot
+ownership adapter and its inclusive cost are now checked; the retained analysis object, stale-owner authority and real compiler integration
+remain open.
 
 Repeated public cached-query calls still perform owner/index/module/arena checks
 and scalar helper work. Reuse the synchronous Rexx batch control in STEP03
@@ -243,11 +323,12 @@ validated immutable-owner batch must preserve mandatory duties; it does not make
 cross-edit facts valid. The ABI/ISA and production integration decision gates
 remain unchanged. Packed access still emits receiver link/access/unlink sequences;
 inlined ownership helpers retain argument copies, receiver checks and index
-arithmetic. Safe borrow reuse and compiler propagation/check simplification are
-concrete source-reviewed candidates. A fused checked attribute/packed operation
-needs its own evidence; whole-request closure and retained fact queries are the
-corresponding bulk RXPA candidates. Neither route has yet met the consumer-level
-feasibility criterion.
+arithmetic. The checked lexical borrow variant reduces traffic but has no
+material elapsed gain; compiler propagation/check simplification remains a
+separate candidate. A fused checked attribute/packed operation needs its own
+evidence. Whole-request closure now has a checked RXPA control; retained fact
+queries remain the next native-boundary capability. Neither route has yet met
+the consumer-level feasibility criterion.
 
 ### Modular boundary and retention
 
@@ -276,10 +357,10 @@ percentage of all possible optimisation. This is distinct from required validati
 
 | Criterion | Observable condition / state |
 |---|---|
-| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Array/packed and scalar/batch kernel controls checked; provider/consumer duties open.** |
-| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel event counts and separated timings implemented; full production construction and boundary attribution open.** |
+| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Array/packed/borrowed, scalar/batch and one-shot ownership provider controls checked; real-consumer duties open.** |
+| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel event counts and controlled boundary comparisons implemented; full production construction and retained-session attribution open.** |
 | **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Bounded SSA/ownership ladders including packed/batch controls checked; production crossover and retained opportunity coverage open.** |
-| **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **Open.** |
+| **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
 
@@ -293,7 +374,7 @@ libraries merely to make streams symmetrical.
 |---|---|
 | `toolchain/experiments/common/` | Common experiment inputs, request schemas and independent expectations; reference existing canonical fixtures whenever possible. |
 | `toolchain/experiments/rexx/` | Rexx experiment drivers and alternate algorithms; existing production owners remain in `lib/rxfnsl/` and `langtools/`. |
-| `toolchain/experiments/native/` | Matched C controls and optional non-LLVM kernel experiments. A future RXPA adapter belongs here only if this kernel needs one. |
+| `toolchain/experiments/native/` | Matched C controls, shared ownership core and the private optional non-LLVM RXPA packet provider. |
 | `rxir/` | Existing LLVM/MLIR prototype and subsequent LLVM provider; retain native/driver/tests subdivision. |
 | `compilers/` | Existing source frontends and independently owned language scope. |
 

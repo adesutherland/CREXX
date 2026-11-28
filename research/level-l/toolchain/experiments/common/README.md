@@ -10,7 +10,8 @@ an end-to-end compilation speedup. The existing LLVM/MLIR stream remains in
 | Stream | Implementation and independent contract |
 |---|---|
 | Rexx | `../rexx/ssa-kernel.crexx` compares scalar and batched queries on the existing persistent SSA owner; `../rexx/ownership-kernel.crexx` owns the five-facet ownership algorithm and oracle for both array and generated packed storage. |
-| Native C | `../native/ssa-kernel.c` includes the existing native SSA owner; `../native/ownership-kernel.c` preserves the projected ownership equations and scheduling. |
+| Native C | `../native/ssa-kernel.c` includes the existing native SSA owner; `../native/ownership-core.c` owns the projected ownership equations and scheduling shared by the CLI and bulk provider. |
+| Optional RXPA | `../native/ownership-rxpa.c` exposes a private one-shot fact packet; `../rexx/ownership-rxpa.crexx` and the direct C bulk control share the [packet and lifetime contract](ownership-rxpa-contract.md). No LLVM dependency or installed provider. |
 | Common | [SSA graph/query oracle](ssa-contract.md) and [ownership equations, cases and oracle](ownership-contract.md). These are experiment contracts, not additional plans. |
 
 ## Preparation and correctness
@@ -61,6 +62,40 @@ specified answers; matching digests alone are insufficient. Same-algorithm
 ownership controls must agree on every deterministic event counter. SSA arms
 explicitly differ on untouched-location history and validation, so use the
 matched-chain request/cache control and retain the other shapes as evidence.
+
+## Attribute access and bulk RXPA controls
+
+The packed generator accepts `-DLINK_REUSE=1` for the bounded borrowed variant.
+`levell_ownership_link_witness_prep` prepares a Level B witness and its independent
+handwritten RXAS target; `levell_ownership_kernel_borrowed_prep` prepares the same
+ownership equations with reviewed lexical borrow windows. The original array
+and ordinary packed targets remain controls. The ownership contract records
+normal/early/handler cleanup, actual attribute rebind boundaries and the compiler
+inlining difference. Reduced binding instruction counts alone do not imply a
+speed gain or justify a production compiler rule.
+
+`levell_ownership_bulk_direct` and `levell_ownership_rxpa` build the shared native
+core, direct packet control and optional `rxrperfownership` provider.
+`levell_ownership_rxpa_prep` compiles the Level B consumer against its private
+`ownership-rxpa-imports` directory. These targets are admitted only by the existing
+ownership experiment switch. The provider is not installed and cannot silently
+replace the provider-free Rexx control.
+
+Use `--case reverse --size 256 --algorithm worklist --index dense` and the existing
+`feedback` fixture first. Both bulk drivers accept `--counts`, `--iterations` and
+`--checks`; the direct C driver additionally accepts `--boundary matched|raw`.
+`matched` includes request capture, reply publication and checked caller commit
+copies; `raw` keeps the identical packet, core and oracle while isolating those
+additional copies. Preserve the earlier direct CLI as a distinct lower-level
+anchor: extracting its shared core can change native inlining and its duties
+omit the packet boundary. Keep that effect separate from an RXPA gain.
+
+For isolated preparation, stage only `library.rxbin` and `rxrperfownership.rxplugin`
+in one import directory. Compile/assemble/link the consumer with the prepared
+ordinary tools as above, then pass `--provider-path IMPORTS` to the concrete VM.
+The maintained `levell_ownership_bulk_C` and `levell_ownership_bulk_RXPA` tests
+exercise full cell checks and malformed/alias/retry controls. Explicit absence
+must fail; the independent Rexx image remains usable without the provider.
 
 ## Measurement and attribution
 
@@ -134,6 +169,15 @@ sequences before proposing a new instruction. Safe borrow reuse, copy propagatio
 and redundant-check/index simplification are compiler candidates, not established
 repairs. Preserve VALUE capture and handler/lifetime obligations when proving them.
 A fused checked attribute/packed access is an ISA candidate only if existing
-code generation cannot eliminate the material overhead safely. Whole-request
-construction/closure and retained queries are the corresponding bulk RXPA
-candidates; per-cell native calls would retain the boundary overhead.
+code generation cannot eliminate the material overhead safely. The whole-request
+ownership control now compares that bulk RXPA boundary; retained queries remain
+a separate capability. Per-cell native calls would retain the boundary overhead.
+
+The bulk caller's full expected-cell/digest oracle is research verification,
+not a cost every compiler consumer must reproduce. Keep it in the inclusive
+control, and separate it from packet/schema validation when attributing costs.
+A disposable CPU-tick phase probe can diagnose that split, but its perturbed CPU
+intervals are not interchangeable with uninstrumented wall time. Binary caller
+carriers may retain capacity after logical clearing; native analysis owners are
+fresh and released on every one-shot call. The C matched control models required
+capture/publication duties, not identical allocator call counts.

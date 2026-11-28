@@ -150,6 +150,128 @@ if(_generated MATCHES "_[a-zA-Z_0-9]+[ \t]*\\[" OR
     _generated MATCHES "[.]int\\[\\]" OR _access_count LESS 1)
   message(FATAL_ERROR "ownership packed residual or absent selected array access")
 endif()
+# Optional existing-ISA control. The ordinary packed output above is unchanged.
+# Six approved groups use seven lexical windows because dense-map storage is
+# acquired only inside its existing guard. No source helper call is rewritten.
+if(NOT DEFINED LINK_REUSE)
+  set(LINK_REUSE OFF)
+endif()
+string(TOUPPER "${LINK_REUSE}" _link_reuse)
+if(NOT _link_reuse MATCHES "^(0|1|OFF|ON|FALSE|TRUE)$")
+  message(FATAL_ERROR "ownership LINK_REUSE must be OFF or ON")
+endif()
+
+function(_reuse_window name begin end allowed_calls)
+  set(_selected_fields ${ARGN})
+  string(FIND "${_source}" "${begin}" _position)
+  if(_position LESS 0)
+    message(FATAL_ERROR "ownership borrow window missing: ${name}")
+  endif()
+  string(SUBSTRING "${_source}" ${_position} -1 _rest)
+  string(LENGTH "${begin}" _begin_length)
+  string(SUBSTRING "${_rest}" ${_begin_length} -1 _after_begin)
+  string(FIND "${_after_begin}" "${begin}" _duplicate)
+  if(NOT _duplicate EQUAL -1)
+    message(FATAL_ERROR "ownership borrow window duplicated: ${name}")
+  endif()
+  string(FIND "${_rest}" "${end}" _end_position)
+  if(_end_position LESS _begin_length)
+    message(FATAL_ERROR "ownership borrow window end missing: ${name}")
+  endif()
+  string(SUBSTRING "${_rest}" 0 ${_end_position} _body)
+  string(SUBSTRING "${_rest}" ${_end_position} -1 _tail)
+  string(LENGTH "${end}" _end_length)
+  string(SUBSTRING "${_tail}" ${_end_length} -1 _after_end)
+  string(FIND "${_after_end}" "${end}" _duplicate)
+  if(NOT _duplicate EQUAL -1)
+    message(FATAL_ERROR "ownership borrow window end duplicated: ${name}")
+  endif()
+  # No lexical exit, handler installation or assembler mutation is admitted
+  # inside a window. Calls are only the reviewed fixed-buffer helper closure.
+  if(_body MATCHES "(^|[^a-zA-Z_0-9])(return|signal|assembler)([^a-zA-Z_0-9]|$)" OR
+      _body MATCHES "[.][a-zA-Z_][a-zA-Z_0-9]*[ \t]*\\(")
+    message(FATAL_ERROR "ownership borrow window has an unreviewed exit/effect: ${name}")
+  endif()
+  string(REGEX MATCHALL "[a-zA-Z_][a-zA-Z_0-9]*[ \t]*\\(" _calls "${_body}")
+  foreach(_call IN LISTS _calls)
+    string(REGEX REPLACE "[ \t]*\\($" "" _callee "${_call}")
+    # A parenthesized condition is syntax, not a callable named if/while.
+    if(_callee STREQUAL "if" OR _callee STREQUAL "while")
+      continue()
+    endif()
+    list(FIND allowed_calls "${_callee}" _admitted)
+    if(_admitted LESS 0)
+      message(FATAL_ERROR "ownership borrow window has an unreviewed call: ${name}/${_callee}")
+    endif()
+  endforeach()
+  string(REGEX MATCH "^[ \t]*" _indent "${begin}")
+  set(_setup "")
+  foreach(_field IN LISTS _selected_fields)
+    if(NOT _body MATCHES "(^|[^a-zA-Z_0-9])_${_field}([^a-zA-Z_0-9]|$)")
+      message(FATAL_ERROR "ownership borrow field absent: ${name}/${_field}")
+    endif()
+    set(_local "borrowed_${name}_${_field}")
+    string(APPEND _setup "${_indent}${_local} = .binary\n${_indent}assembler link ${_local},_${_field}\n")
+    string(REGEX REPLACE "(^|[^a-zA-Z_0-9])_${_field}([^a-zA-Z_0-9]|$)"
+      "\\1${_local}\\2" _body "${_body}")
+    if(_body MATCHES "(^|[^a-zA-Z_0-9])_${_field}([^a-zA-Z_0-9]|$)")
+      message(FATAL_ERROR "ownership borrow field rewrite incomplete: ${name}/${_field}")
+    endif()
+  endforeach()
+  set(_cleanup "")
+  list(REVERSE _selected_fields)
+  foreach(_field IN LISTS _selected_fields)
+    string(APPEND _cleanup "${_indent}assembler unlink borrowed_${name}_${_field}\n")
+  endforeach()
+  string(SUBSTRING "${_source}" 0 ${_position} _prefix)
+  set(_source "${_prefix}${_setup}${_body}${_cleanup}${_tail}" PARENT_SCOPE)
+  math(EXPR _next_count "${_reuse_count} + 1")
+  set(_reuse_count ${_next_count} PARENT_SCOPE)
+endfunction()
+
+if(_link_reuse MATCHES "^(1|ON|TRUE)$")
+  set(_source "${_generated}")
+  set(_reuse_count 0)
+  _replace_once("    if _dense then do i = 1 to _size * 3; <packed..int>(i) _map = 0; end\n"
+"    if _dense then do
+      do i = 1 to _size * 3; <packed..int>(i) _map = 0; end
+    end
+")
+  _reuse_window(census
+    "    do i = 1 to _roots\n      <packed..int>(i) _bank = 0;"
+    "    if _dense then do\n      do i = 1 to _size * 3;" ""
+    bank index owned state)
+  _reuse_window(map
+    "      do i = 1 to _size * 3; <packed..int>(i) _map = 0; end\n"
+    "    end\n    do i = 1 to _roots; ignored = lookup(i); end\n" ""
+    map)
+  _reuse_window(depinit
+    "    do i = 1 to _roots * 5; <packed..int>(i) _head = 0; end\n"
+    "    do t = 1 to _taskcount\n      kind =" ""
+    head queue pending)
+  _reuse_window(pop
+    "      do while _qsize > 0 & _error = 0\n"
+    "    end\n    else do\n      _changed = 1\n" "apply"
+    queue pending)
+  _reuse_window(arcs
+    "      do while a > 0\n"
+    "    end\n    return\n  apply: method = .void\n" "enqueue"
+    deptask depnext)
+  _reuse_window(copy
+    "    do r = 1 to _roots\n      do f = 0 to 4\n        c = cell(r,f); <packed..int>(c) _snapshot ="
+    "    _snapshotus = elapsedus(started,_timers);" "cell"
+    state snapshot)
+  _reuse_window(oracle
+    "    do r = 1 to _roots\n      do f = 0 to 4\n        c = cell(r,f); wanted = expected(r,f)\n"
+    "    if _digest <> expecteddigest then" "cell;expected"
+    snapshot)
+  if(NOT _reuse_count EQUAL 7)
+    message(FATAL_ERROR "ownership borrow lexical window count changed")
+  endif()
+  _replace_once("'|storage=packed|item.bytes='" "'|storage=packed-borrowed|item.bytes='")
+  set(_generated "${_source}")
+endif()
+
 get_filename_component(_directory "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${_directory}")
 file(WRITE "${OUTPUT}"

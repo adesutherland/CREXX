@@ -143,6 +143,76 @@ and unchanged sweep cells retain their known quadratic cost and are selected
 only when that cost is the intended variable. Process startup is measured
 separately from the already defined in-process batch interval.
 
+## Stable attribute-link control
+
+The additional generated `ownership-kernel-borrowed.rxbin` is an explicit
+`LINK_REUSE=ON` flavor of the same packed generator. Undefined/OFF preserves
+ordinary packed output. Its report identifies `storage=packed-borrowed`.
+The input algorithm, source helper signatures/call sites, facts, counters,
+oracle and snapshot remain the same. Every borrow setup and cleanup instruction stays in
+the existing inclusive measurements. This is an existing-ISA source control;
+no compiler, VM or public-instruction change is part of it.
+
+The checked source witness is `rexx/ownership-link-witness.crexx`, with the
+independent handwritten target `ownership-link-witness.expected.rxas`. It
+requires four reads to sum28, early return7, continued path14, a caught bounds
+failure to leave the destination91 and owner7, and actual attribute-binding
+replacement/restoration to produce7/9/7. Its `LINKTOATTR1` target is independent
+live caller storage, not a binary VALUE assignment into the original attribute.
+The borrow ends before that mutation and is acquired afresh afterward. All
+normal, early-return and local bounds-handler exits explicitly UNLINK. Writing99
+to restored local backing after the handler must leave the owner's7 unchanged.
+Authored assembler LINK does not acquire general compiler lexical/handler
+cleanup automatically; the witness's cleanup is explicit.
+
+The borrowed flavor creates local binary aliases with `assembler link` and
+replaces only packed buffer operands inside the following windows. One
+acquisition surrounds repeated accesses and explicit UNLINK ends each window.
+Six approved groups use seven lexical windows because map initialization stays
+inside its existing dense-only guard:
+
+| Window | Borrowed buffers | End boundary |
+|---|---|---|
+| Root/state initialization | bank, index, owned, state | Before map initialization and the first lookup call |
+| Dense-map initialization | map | Before leaving the dense guard |
+| Dependency initialization | head, queue, pending | Before dependency-construction helper calls |
+| Worklist pop loop | queue, pending | Before leaving the worklist branch |
+| Changed-facet dependency traversal | deptask, depnext | Before leaving join's worklist branch |
+| Snapshot copy loop | state, snapshot | Before its following clock boundary |
+| Expected-cell/digest loop | snapshot | Before digest final checks and source mutation |
+
+These windows have a live unchanged receiver and fixed buffer storage identity.
+The pop loop crosses only the existing apply/join/enqueue closure; dependency
+traversal crosses enqueue. Those known callees modify buffer contents in place,
+with no resize, attribute rebind, escaped borrow or user callback. Content
+changes through either alias remain immediately visible. The oracle's existing
+cell/expected helpers do not change buffer identity. Initialization borrows end
+before lookup/construction calls, and snapshot borrows end at their documented
+boundaries. One-access at(), task decoding and all other accesses retain ordinary
+packed lowering. This does not claim that all attribute links are removable.
+
+Generation requires unique reviewed window anchors, exactly seven windows,
+complete selected-operand replacement and only the named helper calls in each
+window. A new return, signal/assembler effect, qualified or unreviewed call
+inside a window refuses generation. The generator is deliberately specific to
+this closed fixture; it is not a general lifetime or effect solver. All inserted
+windows have a single lexical exit, so cleanup cannot be bypassed by a source
+return in their admitted form. Existing packed range checks remain in place;
+no handler or observation is removed. A first generated RXAS review must verify
+borrow lifetime, preserved inner helper-call structure and the absence of
+whole-buffer copy or MKREF before timing. A successful measurement may motivate a shared
+compiler-owned cleanup/reuse rule under separately reviewed semantics; this
+experiment does not itself install that rule.
+
+Authored LINK also affects the current compiler's inlining selection: the
+borrowed flavor retains the outer closure phase as a real call where ordinary
+packed code inlines it into run. This extra phase-call boundary is an admitted,
+explicitly co-varying compiler decision, not removed solver work or a source
+algorithm change. Keep it in the inclusive comparison, verify the unchanged
+inner solver calls separately, and disclose it when interpreting the control.
+Do not force inlining or change compiler policy merely to make this experiment
+appear more isolated.
+
 ## Five finite facets and directed equations
 
 Each root has `(I,P,V,W,C)` in `0..2`: identity duty, reference payload,

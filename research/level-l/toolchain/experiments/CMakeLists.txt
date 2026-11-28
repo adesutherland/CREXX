@@ -92,8 +92,30 @@ endif()
 
 if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set(_ownership_experiments "${CMAKE_CURRENT_SOURCE_DIR}")
+  # All native controls and the optional provider share one equation owner.
+  add_library(levell_ownership_core STATIC
+    "${_ownership_experiments}/native/ownership-core.c")
+  add_library(levell_ownership_bulk STATIC
+    "${_ownership_experiments}/native/ownership-bulk.c")
+  target_link_libraries(levell_ownership_bulk PUBLIC levell_ownership_core)
+  set_target_properties(levell_ownership_core levell_ownership_bulk PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED YES POSITION_INDEPENDENT_CODE YES
+    C_VISIBILITY_PRESET hidden)
   add_executable(levell_ownership_kernel
     "${_ownership_experiments}/native/ownership-kernel.c")
+  target_link_libraries(levell_ownership_kernel PRIVATE levell_ownership_core)
+  add_executable(levell_ownership_bulk_direct
+    "${_ownership_experiments}/native/ownership-bulk-direct.c"
+    "${_ownership_experiments}/native/ownership-bulk-fixture.c")
+  target_link_libraries(levell_ownership_bulk_direct PRIVATE levell_ownership_bulk)
+  add_dynamic_plugin_target(levell_ownership_rxpa PROVIDER_ID rxrperfownership
+    "${_ownership_experiments}/native/ownership-rxpa.c")
+  target_link_libraries(levell_ownership_rxpa PRIVATE levell_ownership_bulk)
+  set(_ownership_rxpa_dir "${CMAKE_CURRENT_BINARY_DIR}/ownership-rxpa-imports")
+  # Keep this research provider out of installed/default provider discovery.
+  set_target_properties(levell_ownership_rxpa PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${_ownership_rxpa_dir}/$<0:>"
+    RUNTIME_OUTPUT_DIRECTORY "${_ownership_rxpa_dir}/$<0:>")
   set(_ownership_runtime "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   crexx_add_import_root(levell_ownership_kernel_imports
     DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ownership-imports"
@@ -130,6 +152,24 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
       "${_ownership_experiments}/rexx/ownership-kernel.crexx"
       "${_ownership_experiments}/common/prepare-ownership-packed.cmake" VERBATIM)
   add_custom_target(levell_ownership_kernel_packed_prep DEPENDS "${_ownership_packed_image}")
+  set(_ownership_borrowed_source "${CMAKE_CURRENT_BINARY_DIR}/ownership-kernel-borrowed.crexx")
+  set(_ownership_borrowed_image "${CMAKE_CURRENT_BINARY_DIR}/ownership-kernel-borrowed.rxbin")
+  crexx_add_fixture_command(OUTPUT "${_ownership_borrowed_image}"
+    BYPRODUCTS "${_ownership_borrowed_source}"
+      "${CMAKE_CURRENT_BINARY_DIR}/ownership-kernel-borrowed.rxas"
+    COMMAND "${CMAKE_COMMAND}"
+      "-DINPUT=${_ownership_experiments}/rexx/ownership-kernel.crexx"
+      "-DOUTPUT=${_ownership_borrowed_source}" -DLINK_REUSE=1
+      -P "${_ownership_experiments}/common/prepare-ownership-packed.cmake"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/ownership-imports"
+      -o "${CMAKE_CURRENT_BINARY_DIR}/ownership-kernel-borrowed"
+      "${_ownership_borrowed_source}"
+    COMMAND $<TARGET_FILE:rxas> "${CMAKE_CURRENT_BINARY_DIR}/ownership-kernel-borrowed"
+    DEPENDS rxc rxas levell_ownership_kernel_imports ${_ownership_imports}
+      "${_ownership_experiments}/rexx/ownership-kernel.crexx"
+      "${_ownership_experiments}/common/prepare-ownership-packed.cmake" VERBATIM)
+  add_custom_target(levell_ownership_kernel_borrowed_prep DEPENDS "${_ownership_borrowed_image}")
   set(_ownership_bounds_image "${CMAKE_CURRENT_BINARY_DIR}/ownership-packed-bounds.rxbin")
   crexx_add_fixture_command(OUTPUT "${_ownership_bounds_image}"
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ownership-packed-bounds.rxas"
@@ -141,6 +181,67 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
     DEPENDS rxc rxas levell_ownership_kernel_imports ${_ownership_imports}
       "${_ownership_experiments}/rexx/ownership-packed-bounds.crexx" VERBATIM)
   add_custom_target(levell_ownership_packed_bounds_prep DEPENDS "${_ownership_bounds_image}")
+  # A source-level borrow and its independent handwritten target qualify the
+  # existing-ISA lifetime window before any representation timing is interpreted.
+  set(_ownership_link_witness "${CMAKE_CURRENT_BINARY_DIR}/ownership-link-witness.rxbin")
+  set(_ownership_link_hand "${CMAKE_CURRENT_BINARY_DIR}/ownership-link-witness-hand.rxbin")
+  crexx_add_fixture_command(OUTPUT "${_ownership_link_witness}"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ownership-link-witness.rxas"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+      -o "${CMAKE_CURRENT_BINARY_DIR}/ownership-link-witness"
+      "${_ownership_experiments}/rexx/ownership-link-witness.crexx"
+    COMMAND $<TARGET_FILE:rxas> "${CMAKE_CURRENT_BINARY_DIR}/ownership-link-witness"
+    DEPENDS rxc rxas "${_ownership_experiments}/rexx/ownership-link-witness.crexx" VERBATIM)
+  crexx_add_fixture_command(OUTPUT "${_ownership_link_hand}"
+    COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_CURRENT_BINARY_DIR}/ownership-link-witness-hand"
+      "${_ownership_experiments}/common/ownership-link-witness.expected.rxas"
+    DEPENDS rxas "${_ownership_experiments}/common/ownership-link-witness.expected.rxas" VERBATIM)
+  add_custom_target(levell_ownership_link_witness_prep
+    DEPENDS "${_ownership_link_witness}" "${_ownership_link_hand}")
+  add_test(NAME levell_ownership_link_witness_L
+    COMMAND $<TARGET_FILE:rxbvm> --no-autoload "${_ownership_link_witness}")
+  add_test(NAME levell_ownership_link_witness_hand
+    COMMAND $<TARGET_FILE:rxbvm> --no-autoload "${_ownership_link_hand}")
+  set_tests_properties(levell_ownership_link_witness_L PROPERTIES
+    PASS_REGULAR_EXPRESSION "OWNERSHIP_LINK_WITNESS[|]status=ok.*[|]failures=0")
+  set_tests_properties(levell_ownership_link_witness_hand PROPERTIES
+    PASS_REGULAR_EXPRESSION "PASS: ownership link witness")
+  set_tests_properties(levell_ownership_link_witness_L levell_ownership_link_witness_hand PROPERTIES
+    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+  crexx_register_test_prep_targets(
+    TESTS levell_ownership_link_witness_L levell_ownership_link_witness_hand
+    TARGETS levell_ownership_link_witness_prep rxbvm)
+  crexx_add_import_root(levell_ownership_rxpa_imports
+    DIRECTORY "${_ownership_rxpa_dir}"
+    OUTPUT_VARIABLE _ownership_rxpa_imports FILES ${_ownership_runtime}
+    DEPENDS library)
+  set(_ownership_rxpa_image "${CMAKE_CURRENT_BINARY_DIR}/ownership-rxpa.rxbin")
+  crexx_add_fixture_command(OUTPUT "${_ownership_rxpa_image}"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ownership-rxpa.rxas"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_ownership_rxpa_dir}"
+      -o "${CMAKE_CURRENT_BINARY_DIR}/ownership-rxpa"
+      "${_ownership_experiments}/rexx/ownership-rxpa.crexx"
+    COMMAND $<TARGET_FILE:rxas> "${CMAKE_CURRENT_BINARY_DIR}/ownership-rxpa"
+    DEPENDS rxc rxas levell_ownership_rxpa levell_ownership_rxpa_imports
+      ${_ownership_rxpa_imports} $<TARGET_FILE:levell_ownership_rxpa>
+      "${_ownership_experiments}/rexx/ownership-rxpa.crexx" VERBATIM)
+  add_custom_target(levell_ownership_rxpa_prep DEPENDS "${_ownership_rxpa_image}")
+  set(_ownership_bulk_args --size 32 --case feedback --algorithm worklist
+    --index dense --counts 1 --iterations 2 --checks 1)
+  add_test(NAME levell_ownership_bulk_C
+    COMMAND $<TARGET_FILE:levell_ownership_bulk_direct> ${_ownership_bulk_args})
+  add_test(NAME levell_ownership_bulk_RXPA
+    COMMAND $<TARGET_FILE:rxbvm> --no-autoload --provider-path "${_ownership_rxpa_dir}"
+      "${_ownership_rxpa_image}" ${_ownership_runtime} -a ${_ownership_bulk_args})
+  set_tests_properties(levell_ownership_bulk_C levell_ownership_bulk_RXPA PROPERTIES
+    PASS_REGULAR_EXPRESSION "OWNERSHIP_BULK[|]engine=(C|RXPA)[|]status=ok.*[|]failures=0"
+    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+  crexx_register_test_prep_targets(TESTS levell_ownership_bulk_C
+    TARGETS levell_ownership_bulk_direct)
+  crexx_register_test_prep_targets(TESTS levell_ownership_bulk_RXPA
+    TARGETS levell_ownership_rxpa_prep rxbvm)
   set(_ownership_args --size 32 --case feedback --algorithm worklist --index dense --counts 1)
   add_test(NAME levell_ownership_kernel_C
     COMMAND $<TARGET_FILE:levell_ownership_kernel> ${_ownership_args})
@@ -161,6 +262,14 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
     TIMEOUT 120 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_kernel_L_packed
     TARGETS levell_ownership_kernel_packed_prep rxbvm)
+  add_test(NAME levell_ownership_kernel_L_borrowed
+    COMMAND $<TARGET_FILE:rxbvm> "${_ownership_borrowed_image}" ${_ownership_runtime} -a ${_ownership_args})
+  set_tests_properties(levell_ownership_kernel_L_borrowed PROPERTIES
+    PASS_REGULAR_EXPRESSION "OWNERSHIP_KERNEL[|]engine=L[|]status=ok.*[|]storage=packed-borrowed.*[|]failures=0"
+    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+  crexx_register_test_prep_targets(TESTS levell_ownership_kernel_L_borrowed
+    TARGETS levell_ownership_kernel_borrowed_prep rxbvm)
   add_test(NAME levell_ownership_packed_bounds
     COMMAND $<TARGET_FILE:rxbvm> "${_ownership_bounds_image}" ${_ownership_runtime})
   set_tests_properties(levell_ownership_packed_bounds PROPERTIES
