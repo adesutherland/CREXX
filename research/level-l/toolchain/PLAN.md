@@ -114,7 +114,7 @@ no fixed interpreter multiplier or complete native speedup has been established.
 | Step | Question, scope and completion |
 |---|---|
 | **RPERF-STEP01 — execution calibration** | **Done for the bounded kernel control.** Extend the existing matched native/Rexx SSA kernel with a small transfer-chain and join/backedge size ladder. Retain identical queries and independent value/identity/no-repeat-growth checks. Compare dynamic visits as well as retained rows; account for validation and recursive versus explicit-stack differences. Establish kernel-specific execution/representation costs, not a universal VM multiplier. |
-| **RPERF-STEP02 — algorithm crossover** | **Initial projected kernel comparison done; full production construction attribution open.** Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
+| **RPERF-STEP02 — algorithm crossover** | **Projected kernel comparison and small raw-target bridge checked; wider production construction attribution open.** Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
 | **RPERF-STEP03 — optional bulk provider** | **One-shot ownership cell locally checked; retained-session portion open.** Select one material kernel from STEP01/02. Compare Rexx, direct native and native-through-RXPA on the same request, including import/export/lifetime costs. Use binary interchange plus a retained opaque session; keep algorithms behind batch operations rather than per-node native calls. Check provider absence, explicit capability selection, stale owners, refusal, cleanup and last-good-output preservation. A useful provider need not depend on LLVM. |
 | **RPERF-STEP04 — useful native/LLVM widening and decision** | After selecting the kernel boundary, exercise one COPY/forwarding duty through the existing checked target owner. Use removable-copy, alias-write, handler-read/resuming-write and unrelated-unknown controls. Add real MLIR interfaces/representation only for this selected scope; opaque C transport is not an equivalent optimisation arm. Measure a tiny executable witness, then one frozen medium function/procedure drawn from llirssa if it exercises the same duty. Report inclusive cost, peak memory, emitted quality and generated-program benefit before choosing the stream to invest in, retain or retire. |
 
@@ -288,6 +288,79 @@ only to resolve a scaling question. Separate kernel work, packet work and proces
 startup. Keep raw diagnostics temporary and report measurements in conversation.
 No broad suite, platform matrix, new checkout or additional plan is selected.
 
+### Real ownership construction bridge
+
+Continue STEP02 before adding a retained STEP03 object. Production cleanup already
+constructs one ownership fact per selected procedure, reuses it for sparse SSA,
+and uses constant-time owned-root ordinals. A benchmark that repeatedly rebuilds
+that fact would not represent this consumer. The next question is whether actual
+record/reference/action construction, closure, or checked queries dominate.
+
+- Use a research driver over the existing `lltarget.draft`, canonical transfer
+  profile and `ownedtreeeffects` owners. Start with the maintained coalescing
+  diamond and scalar/MKREF leaf shapes; one small LINK/COPY witness qualifies
+  nonempty edge capture. Keep independent identity/descriptor/retirement duties
+  and explicit current precision limits. MKREF's unresolved COPY-write facet is
+  not a claim that it creates a native payload.
+- Generate a private diagnostic transfer image from the owning source with
+  fail-closed anchors. Preserve the closure equations and all ordinary validation,
+  status, reason, residual IDs, work and byte accounting. Receiver-local passive
+  counters record actual root probes, record/reference/action visits, edge rows,
+  sweeps, transfers and strict facet changes. Capture seeds before closure and
+  final facets afterward; keep serialization outside the closure clock. Diagnostic
+  failure must not silently become a clean scan or alter ordinary analysis.
+- Feed the captured numeric projection to the existing native packet provider.
+  Keep original selector labels/ordinals; map owned a0 and locals to distinct
+  owned surrogate keys, preserve exposed-root classification and edge direction.
+  This validates the selected closure projection, not native target decoding.
+  Compare complete facets against independent expectations and the ordinary owner.
+- Separate draft construction/finalization, canonical profile preparation, first
+  lazy fact construction, pre-closure inventory, closure, post-closure reduction,
+  repeated public queries and packet costs. Use ordinary Release `rxbvm` and
+  reused producers/imports. CPU ticks use their reported frequency and remain
+  diagnostic; ordinary wall timing includes its stated lifecycle. Compare the
+  diagnostic overhead against an uninstrumented current-source control.
+
+Prepare only the missing RXAS support members, `lltarget`, `lltargettransfer`
+and the small driver; retain the completed reuse fixture as the prerequisite
+correctness check. No production backend switch, public API/ISA change, full
+worker build, general invalidation machinery or LLVM packaging is selected.
+After this attribution, select retained acceleration only for measured work.
+The active cleanup's complete coalescing output remains a subsequent integration
+check; it is not claimed by constructing its input graph here.
+
+The four-shape bridge is locally checked on the ordinary Release bytecode VM.
+Ordinary and diagnostic owners agree on complete public facts, residual IDs and
+accounting; the native sweep agrees on every projected facet and transfer count.
+The selected controls are dominated by draft/profile construction and residual/
+inventory traversal. A current-code VM count profile confirms substantial checked
+accessor traffic and repeated text-tag scanning. Cached preparation invocations
+are not full rebuilds, and instruction/call counts are not CPU shares. Their closure is too small for closure-only acceleration to
+materially improve the inclusive owner. This does not decide larger-procedure
+scaling or end-to-end compiler feasibility.
+
+Continue STEP02 at the construction boundary before adding a retained solver
+session. Existing IR tables are already packed, canonical domains indexed, body
+inventories flat and module preparation revision-cached. The next bounded
+candidate is frozen-record/operand batch decoding and canonical row construction,
+comparing the same required rows/validation in Rexx and native code. Preserve
+IDs, ordering, failure phases, exact-owner checks, resource refusal and owned
+publication. Distinguish the selected raw draft route from managed producers;
+its authoring/slot lookup is not representative of every frontend. Full native
+construction parity and real cleanup integration remain open.
+
+**RPERF-MKREF-FAILURE01 — open precision review.** The shared opcode failure
+catalogue gives MKREF an unknown signal contract. Canonical transfer construction
+expands that into may-write actions for every explicit operand and component;
+the ownership projection consequently assigns payload/COPY-write facets to the
+referenced input as well as the destination. This is current failure-path
+conservatism, not an ordinary semantic payload-creation duty. Retain it in the
+same-algorithm comparison, separately from the handwritten identity duty. The
+owner is the shared failure catalogue/transfer projection. Before narrowing it,
+check the published failure phases and VM effects, then preserve relevant failure
+and handler controls. The observation alone does not establish a runtime defect
+or authorize silently weakening the mask.
+
 ### Feasibility target and acceleration choices
 
 Adrian's current research target is approximately one order of magnitude slower
@@ -326,8 +399,9 @@ inlined ownership helpers retain argument copies, receiver checks and index
 arithmetic. The checked lexical borrow variant reduces traffic but has no
 material elapsed gain; compiler propagation/check simplification remains a
 separate candidate. A fused checked attribute/packed operation needs its own
-evidence. Whole-request closure now has a checked RXPA control; retained fact
-queries remain the next native-boundary capability. Neither route has yet met
+evidence. Whole-request closure now has a checked RXPA control. Retained fact
+queries remain an open capability, but the selected real-owner observations
+prioritize construction before that extension. Neither route has yet met
 the consumer-level feasibility criterion.
 
 ### Modular boundary and retention
@@ -358,7 +432,7 @@ percentage of all possible optimisation. This is distinct from required validati
 | Criterion | Observable condition / state |
 |---|---|
 | **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Array/packed/borrowed, scalar/batch and one-shot ownership provider controls checked; real-consumer duties open.** |
-| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel event counts and controlled boundary comparisons implemented; full production construction and retained-session attribution open.** |
+| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel and small raw-target phase/counter attribution checked; native construction parity, wider production and retained-session attribution open.** |
 | **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Bounded SSA/ownership ladders including packed/batch controls checked; production crossover and retained opportunity coverage open.** |
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |

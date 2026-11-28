@@ -383,3 +383,120 @@ production integration nor a compiler speedup, hosted result, provider viability
 or broad language/runtime qualification. In particular, a negligible closure
 in a production fixture does not justify integrating a faster synthetic closure;
 construction and demand costs must be assessed separately under the plan.
+
+## Actual construction bridge
+
+The current STEP02 increment observes the existing canonical target owner rather
+than constructing another ownership algorithm. `ownership-real.crexx.in` is the
+one maintained fixture, oracle and public-query driver.
+`prepare-ownership-real.cmake` emits plain and diagnostic consumers and a private
+`lltargettransfer` image from the exact reviewed owning source. Its source hash,
+class/method boundaries, replacement multiplicities and five driver marker regions
+fail closed. Ordinary production sources, APIs and default behavior are unchanged.
+The products must use separate matching transfer imports/link closures.
+
+The authored coalescing diamond is the `choose` procedure from the maintained
+postlink coalescing fixture; this bridge does not run cleanup or claim its final
+coalesced RXAS. Scalar and MKREF leaves retain the maintained ownership-reuse
+fixture's NULL, 32 scalar assignments and selected return. One additional small
+leaf has four NULLs, `MKREF r0,r3; LINK r1,r0; COPY r2,r1; RET0`. It qualifies
+nonempty edge capture without adding a case matrix. The default/caller procedures
+are authored through the same target draft. Each owner receives one canonical
+profile and one cold `ownedtreeeffects` receipt. Passive accounting confirms that
+no status/query prepared that receipt before its timed first status request.
+Two complete verification/query passes reuse the prepared fact; they never
+rebuild it. These passes include independent checks and ledger formatting, not
+just the production consumer's sparse fact demands.
+
+Census order is a0, then r0 through the owned local extent. Independent final
+I/P/V/W/C rows are:
+
+| Shape | a0 | r0 | r1 | r2 | r3 |
+|---|---|---|---|---|---|
+| coalescing | 00000 | 00002 | 00002 | 00002 | absent |
+| scalar | 00000 | 00000 | 00002 | 00002 | absent |
+| MKREF | 00000 | 11122 | 01122 | 00002 | absent |
+| linked-copy | 00000 | 01122 | 00102 | 01122 | 11122 |
+
+Coalescing/scalar preclosure rows are already final. MKREF seeds are r0=11020
+and r1=01022. Linked-copy seeds are a0=00000, r0=01020, r1=r2=00000, r3=11020. Its alias
+(destination,source) row is (3,2); payload rows (4,3),(4,3), then COPY rows
+(4,3),(4,3). These duplicates are required: COPY transports ALL components;
+reference/attribute-count contribute payload edges and native-payload/attribute-count
+contribute COPY edges. No edge is deduplicated. The linked-copy sweep has three
+passes, 15 node, 3 alias, 6 payload and 6 COPY applications, and ten strict facet
+increases. The MKREF sweep has two passes and three strict increases; the scalar and
+coalescing inventories need one pass and no strict increase. Dirty C2 and the MKREF failure-write projection below are existing precision
+limits, not semantic payload creation claims.
+
+**Existing modelling gap: MKREF unknown failure-write amplification.** The semantic
+hand expectation remains source identity retention plus the destination reference
+descriptor; it does not require source payload ingress. The current catalogue
+marks MKREF RXSC_UNKNOWN (`rxopsignals.h`), whose macro in `rxopmeta.c` expands to
+all operands/all components. Canonical transfer construction emits ten component
+failure-write actions for each of its two explicit operands: twenty extra may-write
+actions, of which three per operand overlap the ownership/COPY component masks.
+Rootinventory ignores their failure path for this may inventory and applies the
+reference-create P1 rule to those writes, including the read-only referenced source;
+COPY overlap also seeds W2 there. Its earlier NULL leaves source C0 before closure;
+normalization then adds V1/C2. This source-derived projection explains the exact
+rows without treating a captured result as the oracle or a required semantic duty.
+The actual inventory action counter includes this amplification. Repairing that
+production model is outside this observation increment; the named gap remains open.
+
+The ordinary and diagnostic consumers emit the same deterministic public ledger:
+status, reason, exact residual IDs, charged work/bytes, direct flags/bindings,
+layout/observations/outward/return facts, and each known root's identity, payload,
+retirement, isolation, COPY-free flag and reason. They independently check required
+and absent root duties and a rejected out-of-range selector. Linked r1 has no
+retirement duty but is not isolated because its original backing has binding
+incidence. Comparing the entire ledger between products qualifies public parity;
+no numeric digest replaces full-cell checks.
+
+Only the diagnostic image adds receiver-local fields and passive accessors.
+In-place increments preserve the original loops, equations, order, charge calls
+and status/reason updates. Counters cover residual/inventory record visits,
+reference/action visits, root lookups/probes/creates, rootref calls, appended
+alias/payload/COPY rows, sweeps, each transfer family, exposed probes, strict facet
+increases, return/outward reductions, rootcall visits, selector expansion probes,
+packet words and final snapshot cells. No observer calls build/valid/status/charge
+or another proof API. An unsupported packet dimension/classification marks observation unavailable
+and leaves the ordinary closure/status/accounting path running unchanged. Passive
+exports explicitly refuse incomplete/unavailable captures; the driver reports a
+diagnostic failure. Allocation-fatal semantics are unchanged. New fields/calls and compiler choices can perturb emitted
+code, so this is an instrumented observation arm, not production timing parity.
+
+Seeds and ordered edges are captured once before the existing closure; all 5R
+final facets are captured once before return/outward reduction. Both snapshots
+are outside closure ticks. The captured request is immutable on the receiver.
+Original bank/index labels and ordinals remain a sidecar. Packet relabeling uses
+N=R, unique owned bank1 surrogate indices including a0, bank2 for other roots and
+bank3 for the single exposed selector. This preserves equality and owned/exposed
+classification; it does not model production string lookup/decoding cost.
+The existing rxrperfownership artifact, imported through rperfownership, consumes
+actual seeds/edges with its sweep/dense/counts mode, matching the production
+alias, node, payload, COPY phase order. All seven node/edge/exposed/change/sweep
+counters must equal the diagnostic receiver; native dependency/queue work is zero. The driver checks header,
+provenance, dimensions and every cell against both the independent rows and the
+original closure capture before accepting it. Export-mutation controls confirm
+independent packet/final VALUE snapshots. Native parity covers only the five
+facets and ordered edges; bindings/layout and the public certificate remain Rexx
+owned. Native packet work is import/closure/export, not native target decoding.
+
+Both drivers accept `--case coalescing|scalar|mkref|linked-copy`,
+`--iterations 1..4096`, `--ticks 0|1`, and `--native 0|1`. Plain requires native0;
+diagnostic defaults native1. CPU tick frequency is read once with TIME('TS')
+before the batch. With ticks0, all inner CPU clock reads are suppressed. Driver
+ticks separate draft/finalization, profile preparation, first lazy construction,
+two warm verification/query passes including checks/formatting, diagnostic
+export/oracle/native work, and the
+separate synchronous native-call interval inside that projection phase. Receiver
+ticks separate residual scanning, preclosure inventory, closure, postclosure
+reduction and seed/final capture; they include counter and clock overhead. CPU
+ticks are diagnostic and may be below resolution; they are not wall-time shares.
+The single ordinary batch.wall.us interval surrounds fresh complete owner calls,
+including return cleanup, checks, copies and diagnostic/report-string preparation,
+but excludes final printing and the tick-frequency read. Runtime/image startup
+precedes this clock. Plain versus diagnostic native0 measures observer overhead;
+diagnostic native1 adds packet export/oracle/provider work. Report the scopes
+separately and do not subtract noisy intervals into a claimed optimization gain.

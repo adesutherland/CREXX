@@ -278,6 +278,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
     TIMEOUT 120 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_packed_bounds
     TARGETS levell_ownership_packed_bounds_prep rxbvm)
+  include("${_ownership_experiments}/common/ownership-real-targets.cmake")
 endif()
 
 crexx_finalize_directory_qa_tiers()

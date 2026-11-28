@@ -97,6 +97,38 @@ The maintained `levell_ownership_bulk_C` and `levell_ownership_bulk_RXPA` tests
 exercise full cell checks and malformed/alias/retry controls. Explicit absence
 must fail; the independent Rexx image remains usable without the provider.
 
+## Real ownership construction bridge
+
+`levell_ownership_real_plain_prep` and
+`levell_ownership_real_diagnostic_prep` prepare the actual target/profile/fact
+owners on four small independent shapes. The closure includes only the catalogue,
+RXAS records, target records and transfer owner, plus existing base/analysis
+libraries. It does not build the full target package. Ordinary and generated
+observation images have separate import/link roots; only the diagnostic driver
+imports the optional provider. The owning transfer source remains unchanged.
+
+```sh
+cmake --build BUILD --target levell_ownership_real_plain_prep levell_ownership_real_diagnostic_prep
+ctest --test-dir BUILD -R '^levell_ownership_real_' --output-on-failure
+```
+
+Reuse prepared tools and unchanged imports as above. The fail-closed
+`prepare-ownership-real.cmake` requires `INPUT` (the owning transfer source),
+`DRIVER_INPUT` (the shared `ownership-real.crexx.in`), `TRANSFER_OUTPUT`,
+`PLAIN_OUTPUT` and `DIAGNOSTIC_OUTPUT`. A changed source hash requires reviewing
+the observation seams. Native `_rxlinkinline` declarations are compile metadata
+only; exclude their empty procedure records from the runtime link.
+
+The [ownership contract](ownership-contract.md#actual-construction-bridge)
+owns the authored shapes, expected facts, counters and timing boundaries. Start
+with `--iterations 1 --ticks 0` for each case and compare complete
+`OWNERSHIP_REAL_PUBLIC` lines between ordinary and diagnostic products. Use
+`--native 0` in both when measuring observer overhead. Diagnostic `--native 1`
+checks the captured numeric facts against the existing provider; it is not a
+native implementation of target decoding or complete compiler optimization.
+Use `--ticks 1` only for CPU attribution, with the reported frequency. Both
+inclusive batch timings retain their stated checks and cleanup.
+
 ## Measurement and attribution
 
 Run timed arms serially. SSA uses fresh BATCHES and warm REPEATS; explicitly
