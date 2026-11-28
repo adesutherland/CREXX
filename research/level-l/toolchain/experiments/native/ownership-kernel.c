@@ -295,7 +295,7 @@ int main(int argc, char **argv) {
     else if (strcmp(algorithm,"sweep")) goto usage;
     if (!strcmp(index,"dense")) k.dense = 1;
     else if (strcmp(index,"linear")) goto usage;
-    if (k.size < 8 || k.size > 2048 || (k.fixture == 2 && k.size % 8) || k.counts < 0 || k.counts > 1 || iterations < 1 || k.timers < 0 || k.timers > 1) goto usage;
+    if (k.size < 8 || k.size > 4096 || (k.fixture == 2 && k.size % 8) || k.counts < 0 || k.counts > 1 || iterations < 1 || k.timers < 0 || k.timers > 1) goto usage;
     k.roots = k.size + (k.fixture == 2);
     config = k;
     batch_started = now_ns();
@@ -332,6 +332,6 @@ int main(int argc, char **argv) {
            (double)batch_elapsed/1000.0);
     return failures ? 1 : 0;
 usage:
-    fputs("usage: ownership-kernel [--size 8..2048] [--case forward|reverse|feedback] [--algorithm sweep|worklist] [--index linear|dense] [--counts 0|1] [--timers 0|1] [--iterations 1..4096]\n",stderr);
+    fputs("usage: ownership-kernel [--size 8..4096] [--case forward|reverse|feedback] [--algorithm sweep|worklist] [--index linear|dense] [--counts 0|1] [--timers 0|1] [--iterations 1..4096]\n",stderr);
     return 2;
 }

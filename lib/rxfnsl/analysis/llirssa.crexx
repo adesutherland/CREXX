@@ -2165,6 +2165,78 @@ persistent: class
     if state < 1 | state > _sk[0] | storage < 0 | storage > _tk[0] | domain < 1 then return fail('invalid','LL_IR_PERSISTENT: component query')
     if storage > 0 then do; if _sf[state] <> _lfunction[_tl[storage]] then return fail('invalid','LL_IR_PERSISTENT: foreign component query'); end
     return publish(resolvecomponent(state,storage,domain))
+  /** Resolve one synchronous, VALUE-captured packed request packet.
+   * Four host-native integer fields per row: kind, state, key, domain.
+   * Kind1 is storage(location,domain0); kind2 is component(storage,domain).
+   * Negative component keys name earlier kind1 rows by negative ordinal.
+   * Scalar guards and owning resolvers are retained without a validity lease.
+   * @param requests Captured binary; stride is4*<sizeof..int> bytes.
+   * @return Owned one-int result per row, or empty on atomic refusal.
+   * Empty success is distinguished from refusal by status='ok'.
+   */
+  querybatch: method = .binary
+    arg requests = .binary
+    reply = .binary; emptyreply = .binary
+    if query() = 0 then return reply
+    batchidentity = _identity; width = <sizeof..int>; stride = width * 4
+    row = .int; at = .int; kind = .int; state = .int; key = .int; domain = .int
+    earlier = .int; result = .int; ignored = .int; once = .int
+    do once = 1 to 1
+      extent = <blen>(requests)
+      if extent % stride <> 0 then do
+        ignored = fail('invalid','LL_IR_PERSISTENT: batch packet extent'); leave
+      end
+      rows = extent <idiv> stride
+      if rows > 9223372036854775807 <idiv> width then do
+        ignored = fail('invalid','LL_IR_PERSISTENT: batch reply extent'); leave
+      end
+      replybytes = rows * width
+      /* These are dispatch/export fees, not additional solver/cache rows. */
+      if reserve(rows,replybytes) = 0 then leave
+      call binresize reply,replybytes
+      if <blen>(reply) <> replybytes then do
+        ignored = fail('limit','LL_RESOURCE_LIMIT: incomplete batch reply'); leave
+      end
+      do row = 1 to rows
+        if _status <> 'ok' then leave
+        at = (row - 1) * 4
+        kind = <packed..int>(at) requests; state = <packed..int>(at + 1) requests
+        key = <packed..int>(at + 2) requests; domain = <packed..int>(at + 3) requests
+        result = 0
+        if kind = 1 then do
+          if domain <> 0 then ignored = fail('invalid','LL_IR_PERSISTENT: batch storage domain')
+          else if state < 1 | state > _sk[0] | key < 1 | key > _lfunction[0] then ignored = fail('invalid','LL_IR_PERSISTENT: storage query')
+          else if _sf[state] <> _lfunction[key] then ignored = fail('invalid','LL_IR_PERSISTENT: foreign storage query')
+          else result = resolvestorage(state,key)
+        end
+        else if kind = 2 then do
+          if key < 0 then do
+            /* Bound before negation also rejects the most-negative integer. */
+            if key <= 0 - row then ignored = fail('invalid','LL_IR_PERSISTENT: batch storage reference')
+            else do
+              earlier = 0 - key
+              if <packed..int>((earlier - 1) * 4) requests <> 1 then ignored = fail('invalid','LL_IR_PERSISTENT: batch storage reference kind')
+              else key = <packed..int>(earlier - 1) reply
+            end
+          end
+          if _status = 'ok' then do
+            if state < 1 | state > _sk[0] | key < 0 | key > _tk[0] | domain < 1 then ignored = fail('invalid','LL_IR_PERSISTENT: component query')
+            else do
+              if key > 0 then do
+                if _sf[state] <> _lfunction[_tl[key]] then ignored = fail('invalid','LL_IR_PERSISTENT: foreign component query')
+              end
+              if _status = 'ok' then result = resolvecomponent(state,key,domain)
+            end
+          end
+        end
+        else ignored = fail('invalid','LL_IR_PERSISTENT: batch request kind')
+        if _status <> 'ok' then leave
+        <packed..int>(row - 1) reply = result
+      end
+    end
+    if ownerlive() = 0 | _identity <> batchidentity | _frozen = 0 then ignored = fail('invalid','LL_IR_PERSISTENT: owner changed during batch')
+    if _status <> 'ok' then return emptyreply
+    return reply
   canonical: method = .int
     arg value = .int
     if query() = 0 then return 0

@@ -15,7 +15,7 @@ Both `native/ownership-kernel.c` and `rexx/ownership-kernel.crexx` accept:
 --size 32 --case feedback --algorithm worklist --index linear --counts 1 --timers 1 --iterations 1
 ```
 
-`size` is 8..2048. `feedback` requires a multiple of eight; `forward` and
+`size` is 8..4096. `feedback` requires a multiple of eight; `forward` and
 `reverse` accept every size. Algorithms are `sweep` and `worklist`, indexing
 is `linear` or `dense`, counts and timers are 0 or 1, and iterations is 1..4096.
 Defaults are size32, forward, sweep, linear, counts1, timers1, iterations1.
@@ -65,6 +65,83 @@ attribution diagnostics: clock-call cost and clock gaps can materially bias
 small cells, so they do not establish a solver or language ratio. A batched
 wall measurement amortizes its two clock reads and single metadata-formatting
 cost without skipping any independently checked owner.
+
+## Array and packed representation controls
+
+The ordinary `ownership-kernel.rxbin` remains the default array representation.
+The opt-in `ownership-kernel-packed.rxbin` is generated at build time by
+`prepare-ownership-packed.cmake` from the same maintained
+`rexx/ownership-kernel.crexx` algorithm, fixtures, scheduling, counters and oracle.
+There is no second maintained closure implementation. Choose the image before
+execution; both accept the same request arguments. Reports identify
+`storage=arrays` or `storage=packed`; the packed report also gives the native
+integer item width. This is a representation experiment, not a public schema or
+production storage API.
+
+The generator admits exactly fourteen numeric storage attributes: `_bank`,
+`_index`, `_owned`, `_state`, `_map`, `_snapshot`, `_kind`, `_destination`,
+`_source`, `_head`, `_deptask`, `_depnext`, `_queue`, and `_pending`. It changes
+their declarations to owner-local binaries and emits direct
+`<packed..int>(logical_index)` reads/writes, lowered by the existing compiler
+to checked `PGETI`/`PSETI`. Existing helper/method calls are retained equally in
+both variants. There is no per-access representation switch, new accessor call,
+VALUE binary parameter or whole-buffer copy. The deliberate snapshot still
+copies every logical cell to an independent buffer before mutating source I1.
+Generated source identifies its maintained source hash and belongs only in the
+build tree. Unknown numeric arrays, nested/non-scalar indexes, unsupported
+lvalues, bare selected-field uses, nonpositive decimal literal logical indexes and
+residual indexed attributes refuse generation; future storage syntax
+requires an explicit generator review.
+
+Each binary is resized once before its phase's first access, using `BRESIZE`
+and `<sizeof..int>` bytes per item. `PSETI` never resizes. The VM's resize
+zero-fills growth, and all existing explicit initialization loops remain to
+preserve the matched work. Append-only task/dependency rows are written in full
+before reading; head/map/queue/pending sentinel cells retain explicit zero
+initialization. No unused capacity is read. Every buffer reserves one extra
+zero-filled, unread item0, allowing one-based logical IDs to be packed item indexes directly
+without per-access subtraction. Root IDs and task IDs start1, flattened facet
+cells are1..5R, dense-map slots start1, circular queue indexes are1..T, and
+linked dependencies are accessed only while their ID is positive. Source-array
+index0 would mean cardinality; the generated packed image does not implement
+that surface and rejects zero/negative decimal literal logical accesses. The positive
+internal-ID invariant is part of this frozen fixture's contract, not a general
+array-to-binary lowering proof. The added requested logical capacity is at most fourteen host
+integer items per owner; VM allocation rounding can make the physical capacity
+increase larger.
+
+| Phase | Attributes | Allocated items per attribute |
+|---|---|---:|
+| Census | bank, index, owned | R+1 |
+| Census | state | 5R+1 |
+| Census, dense only | map | 3N+1 |
+| Edge construction | kind, destination, source | 4R+1 |
+| Dependencies, worklist only | head | 5R+1 |
+| Dependencies, worklist only | deptask, depnext | 16R+17 |
+| Dependencies, worklist only | queue, pending | T+1 |
+| Snapshot | snapshot | 5R+1 |
+
+Here N is size, R is N for a chain or N+1 for feedback, and T is actual task
+count. Chains have T=3N-2 and D=4N-2 dependency arcs. Feedback has
+T=17N/8+1 and D=8N+3: three seven-read alias tasks per block, two normalization
+reads per root, one exposed-identity read, three reads for each of seven owned
+roots per block, and six transport reads per block. Thus T<4R and D<16R+16.
+Pending dedup bounds live queue entries by T. At N4096, every item count and
+byte product is safely representable; with eight-byte host integers the largest
+individual buffer is `(16*4097+17)*8 = 524552` bytes. These are capacity bounds,
+not measured allocation totals or a claim of identical native representation:
+C still uses C int slots and Task structs, whereas packed Rexx uses exact VM
+rxinteger width and checked item access.
+
+`ownership-packed-bounds.crexx` is a separate, untimed control. It checks valid
+first/last items, negative and one-past-end reads/writes, partial final-item
+reads/writes, preservation of the read destination and all bytes on refusal,
+and owned snapshot independence. It does not add preflight work to either
+benchmark image. Initial comparisons reuse reverse256 and feedback64; a selected
+worklist ladder may use 256/1024/4096 with the same oracle. Large linear census
+and unchanged sweep cells retain their known quadratic cost and are selected
+only when that cost is the intended variable. Process startup is measured
+separately from the already defined in-process batch interval.
 
 ## Five finite facets and directed equations
 

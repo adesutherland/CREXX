@@ -48,7 +48,7 @@ main: procedure = .int
   if indexing == 'dense' then dense = 1
   else if indexing == 'linear' then dense = 0
   else return usage()
-  if size < 8 | size > 2048 | (fixture = 2 & size % 8 <> 0) | counts < 0 | counts > 1 | iterations < 1 | iterations > 4096 | timers < 0 | timers > 1 then return usage()
+  if size < 8 | size > 4096 | (fixture = 2 & size % 8 <> 0) | counts < 0 | counts > 1 | iterations < 1 | iterations > 4096 | timers < 0 | timers > 1 then return usage()
   failures = 0; census = 0; edges = 0; dependencies = 0; closure = 0; snapshottime = 0; oracle = 0; total = 0; cleanup = 0
   iteration = .int; report = .string
   batchstarted = time('us') as .int
@@ -70,7 +70,7 @@ main: procedure = .int
   return failures
 
 usage: procedure = .int
-  say 'usage: ownership-kernel [--size 8..2048] [--case forward|reverse|feedback] [--algorithm sweep|worklist] [--index linear|dense] [--counts 0|1] [--timers 0|1] [--iterations 1..4096]'
+  say 'usage: ownership-kernel [--size 8..4096] [--case forward|reverse|feedback] [--algorithm sweep|worklist] [--index linear|dense] [--counts 0|1] [--timers 0|1] [--iterations 1..4096]'
   return 2
 
 kernelclock: procedure = .int
@@ -405,7 +405,7 @@ kernel: class
     status = 'ok'
     if _failures > 0 then status = 'failed'
     return 'OWNERSHIP_KERNEL|engine=L|status=' || status || '|case=' || fixture || '|size=' || _size || '|algorithm=' || algorithm || '|index=' || indexing || '|counts=' || _counts ||,
-      '|roots=' || _roots || '|aliases=' || _aliascount || '|payloads=' || _payloadcount || '|copies=' || _copycount || '|tasks=' || _taskcount || '|dependencies=' || _depcount ||,
+      '|storage=arrays|roots=' || _roots || '|aliases=' || _aliascount || '|payloads=' || _payloadcount || '|copies=' || _copycount || '|tasks=' || _taskcount || '|dependencies=' || _depcount ||,
       '|root.probes.census=' || _censusprobes || '|root.probes.edges=' || _edgeprobes || '|root.lookups=' || _rootlookups || '|root.creates=' || _rootcreates ||,
       '|node.applications=' || _nodeapps || '|alias.applications=' || _aliasapps || '|payload.applications=' || _payloadapps || '|copy.applications=' || _copyapps ||,
       '|exposed.probes=' || _exposedprobes || '|facet.changes=' || _changes || '|sweeps=' || _sweeps || '|queue.pushes=' || _pushes || '|queue.pops=' || _pops ||,

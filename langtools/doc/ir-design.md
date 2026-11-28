@@ -242,6 +242,36 @@ publish no usable IDs or projections. Logical bytes do not describe VM capacity
 or RSS. The bounded kernel does not interpret target numeric/effect/handler
 metadata; those remain explicit adapter obligations.
 
+`persistent.querybatch(requests)` is one synchronous storage/component request
+and publication boundary. Its VALUE `.binary` argument captures the request
+contents; the owner retains neither that packet nor a validation lease. Each
+row has four checked host-native `.int` fields: kind, state, key and domain.
+The stride is `4 * <sizeof..int>`; this is not a portable serialization format.
+Kind 1 requests storage for a location key and requires domain zero. Kind 2
+requests a component for a nonnegative StorageId key (including unknown zero)
+and positive domain. A negative component key names an earlier **kind 1** row
+by its negative one-based ordinal. Forward, self and component-row references
+are invalid. Check the negative bound before negation, including MIN_INT.
+
+Entry validates the exact live frozen owner and status. Each row retains the
+scalar state/location/storage/domain/function checks and invokes the same
+resolvers, cache order, continuation machinery and cumulative allowances.
+Scalar `storage` and `component` bodies remain unchanged. The batch publishes
+an independent binary with one host-native integer result per input row only
+after checking the same persistent identity and live frozen owner at the end.
+No borrowed context escapes the call and no cross-edit reuse is introduced.
+
+Malformed extent refuses before any packed read. Before reply allocation,
+`reserve(rows,rows * <sizeof..int>)` charges dispatch work and cumulative logical
+export bytes in addition to the unchanged resolver fees. These owned output
+bytes are not additional cache rows or an estimate of current VM capacity.
+Invalid, stale or limited batches return an empty binary and the owner's
+existing sticky status/message; a private cache prefix may remain, but no
+partial reply is published. Empty valid requests also return an empty binary,
+distinguished by status `ok`. Existing VM signal continuations and strict versus
+advisory resource policy remain authoritative; the batch installs no new signal
+handler. Normal/refused resolver exits retain their existing scratch cleanup.
+
 `site(location,origin)` constructs the existing dynamic SITE storage kind after
 all locations are declared and before states need it; SITE never grants BASE
 ownership. `mapattribute(state,target,sourceState,sourceLoc,countDomain,

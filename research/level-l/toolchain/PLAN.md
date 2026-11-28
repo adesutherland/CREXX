@@ -13,7 +13,12 @@ The review is complete. Adrian approved implementation of RPERF-STEP01 and
 RPERF-STEP02, in separate research folders on this branch. Their first bounded
 SSA and ownership comparisons are implemented and locally checked; production
 construction attribution and provider/consumer integration remain open.
-RPERF-STEP03/04 remain proposed follow-ons. No broad build campaign or product
+Adrian has additionally approved the packed-storage and synchronous batched-query
+comparison on the same fixtures, with a larger size ladder and separate startup
+measurement. The bounded extension is implemented and locally checked; it
+improves both kernels but does not meet the approximately 10x target. RXPA
+integration under STEP03 and
+STEP04 remain proposed follow-ons. No broad build campaign or product
 rewrite is selected. Retain the existing native PoC and qualified shared
 repairs as controls. Self-contained static LLVM/MLIR RXPA delivery remains an
 approved outcome, with its acceptance open; the recommendation is to establish
@@ -148,6 +153,62 @@ graph with finite-height monotone facets permits a bound in terms of state
 changes and dependency edges; include graph construction and dynamic dependency
 cost before making an overall linearity claim.
 
+### Approved packed-storage and query-batch increment
+
+This extends STEP01/02 and serves RPERF-AC01/02/03. Keep the same fixtures,
+independent answers and the original array/scalar controls. Complete one decisive
+matched comparison before expanding the size ladder. Reuse prepared Release
+compiler/assembler/VM and unchanged library images; rebuild only the changed
+analysis module, imports and experiment drivers. No broad build or QA campaign is
+selected. The first ordinary comparison and affected failures remain required.
+
+- **Packed ownership (locally checked):** derive the explicit packed image from the
+  single maintained ownership algorithm with a fail-closed build-time transform.
+  Replace numeric attribute-array storage with existing packed integer accesses,
+  preserving scheduling, lookup choices, counters, seeds and exact cell oracle.
+  Allocate each bounded buffer before writes using the host integer width; retain
+  initialization work and owned snapshots. No per-access representation switch,
+  new ISA, VALUE buffer helper, second solver or production representation change.
+- **Batched SSA (locally checked):** add synchronous `persistent.querybatch` to the
+  existing owner. The VALUE-captured binary input contains four host-native
+  integer fields per row: kind, state, key and domain. Kind 1 resolves storage
+  for a location with domain zero; kind 2 resolves a component of a storage ID.
+  A negative component key references an earlier storage-result row only. This
+  preserves the existing fixture's storage/storage/component/component order.
+  Validate packet extent before packed reads, exact owner/frozen/status at entry
+  and publication, and every row's scalar ranges/function/domain. Use the same
+  resolvers and allowances. Reserve dispatch work and owned result bytes before
+  allocation; return no partial reply on stale, invalid or resource refusal.
+  Private cache work from a completed prefix may remain. Empty valid input is
+  distinguished from refusal by owner status. No retained lease, validation
+  bypass flag, escaped borrow, solver fork or cross-edit reuse is admitted.
+  Keep scalar implementation paths unchanged. The native experimental batch
+  carries corresponding row/frontier/output duties; differences remain explicit.
+- **Independent checks:** retain BASE r0/constant 3, cache identity/no-repeat
+  growth and the five-facet expected vectors. Add batch packet/reference/owner/
+  range/resource refusals and preserve an independent held owner's facts. Check
+  packed boundary failures and snapshot independence. Batch dispatch/output
+  accounting is separate from solver-event equality; work fees are not CPU units.
+- **Scaling/startup:** retain ownership reverse256 and feedback64, then increase
+  selected worklist cases to 1024/4096 roots; keep a bounded sweep comparison to
+  expose quadratic growth without an exhaustive grid. Extend matched SSA history
+  from 16 to 64/256 while keeping query counts and answer quality explicit.
+  Measure process/loader/teardown overhead separately from in-process fresh-owner
+  batches; do not silently subtract it. Use timers-off batched wall timing where
+  supported and amortise remaining clock boundaries. Source construction, packet
+  capture, outputs and cleanup remain visible in inclusive costs.
+
+The selected size ladders, startup/process residual, RXVM counts, ordinary
+native-code inspection and scoped sampling are checked. Packed storage preserves
+the event counts and reduces representation cost; batching preserves solver
+requests/cache facts while amortising exact-owner validation. Neither is sufficient
+for the approximately 10x target. Remaining scalar helper, field-access, accounting
+and cache machinery is a concrete follow-on; instruction counts are not CPU
+shares. Process residual includes one-time carrier work, loading, reporting and
+teardown and does not explain the in-process kernel gap. Full consumer
+construction and inclusive RXPA costs remain open. Roughly 10x native remains
+the target, not a claim about full compilation.
+
 ### Feasibility target and acceleration choices
 
 Adrian's current research target is approximately one order of magnitude slower
@@ -158,12 +219,12 @@ answers, precision and validation, including import/export, ownership and cleanu
 separate experimental oracle work and timing overhead. Kernel results alone do
 not meet the consumer-level criterion.
 
-The next representation control should retain the Rexx algorithm while replacing
+The implemented representation control retains the Rexx algorithm while replacing
 ordinary numeric attribute arrays with packed binary storage. Existing
 `PGETI`/`PSETI` and `BRESIZE` already provide checked host-native integer storage;
 `BGETI64`/`BSETI64` provide a canonical little-endian alternative. Keep storage on
-one owner and avoid VALUE copies in inner loops. This is a proposed extension of
-STEP02, not an approved new ISA. Preserve the same work counters, complete fact
+one owner and avoid VALUE copies in inner loops. This is an experimental extension
+of STEP02; no new ISA is selected. Preserve the same work counters, complete fact
 oracle, snapshot independence and bounds failures when comparing representations.
 
 Assess three mechanisms independently: fewer semantic/administrative operations
@@ -176,11 +237,17 @@ export facts/proposed edits and release retained state. Matching C kernels exist
 that RXPA adapter and its inclusive cost are not yet implemented or qualified.
 
 Repeated public cached-query calls still perform owner/index/module/arena checks
-and scalar helper work. STEP03 should include a Rexx batch control as well as C
-and RXPA, so amortising validation is distinguished from native execution. One
+and scalar helper work. Reuse the synchronous Rexx batch control in STEP03
+alongside C and RXPA, so amortising validation is distinguished from native execution. One
 validated immutable-owner batch must preserve mandatory duties; it does not make
 cross-edit facts valid. The ABI/ISA and production integration decision gates
-remain unchanged.
+remain unchanged. Packed access still emits receiver link/access/unlink sequences;
+inlined ownership helpers retain argument copies, receiver checks and index
+arithmetic. Safe borrow reuse and compiler propagation/check simplification are
+concrete source-reviewed candidates. A fused checked attribute/packed operation
+needs its own evidence; whole-request closure and retained fact queries are the
+corresponding bulk RXPA candidates. Neither route has yet met the consumer-level
+feasibility criterion.
 
 ### Modular boundary and retention
 
@@ -209,9 +276,9 @@ percentage of all possible optimisation. This is distinct from required validati
 
 | Criterion | Observable condition / state |
 |---|---|
-| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Kernel controls checked; provider/consumer duties open.** |
+| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Array/packed and scalar/batch kernel controls checked; provider/consumer duties open.** |
 | **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel event counts and separated timings implemented; full production construction and boundary attribution open.** |
-| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Small SSA/ownership ladders checked; production crossover and retained opportunity coverage open.** |
+| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Bounded SSA/ownership ladders including packed/batch controls checked; production crossover and retained opportunity coverage open.** |
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **Open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |

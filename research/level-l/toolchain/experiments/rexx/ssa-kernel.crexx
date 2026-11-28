@@ -8,15 +8,65 @@ import llir
 import llirgraph
 import llirssa
 
+/** Captured packet and owned output are corresponding duties in both modes.
+ * This scalar control keeps the existing public query bodies unchanged. */
+scalarqueries: procedure = .binary
+  arg owner = reference .llirssa..persistent, requests = .binary
+  kernel = dereference owner; reply = .binary; emptyreply = .binary; width = <sizeof..int>
+  extent = <blen>(requests); ignored = .int
+  if extent % (4 * width) <> 0 then do; ignored = kernel.fail('invalid','SSA scalar packet extent'); return reply; end
+  rows = extent <idiv> (4 * width)
+  call binresize reply,rows * width
+  row = .int; at = .int; kind = .int; state = .int; key = .int; domain = .int; earlier = .int; result = .int
+  do row = 1 to rows
+    at = (row - 1) * 4
+    kind = <packed..int>(at) requests; state = <packed..int>(at + 1) requests
+    key = <packed..int>(at + 2) requests; domain = <packed..int>(at + 3) requests
+    if kind = 1 then do
+      if domain <> 0 then do; ignored = kernel.fail('invalid','SSA scalar storage domain'); return emptyreply; end
+      result = kernel.storage(state,key)
+    end
+    else if kind = 2 then do
+      if key < 0 then do
+        if key <= 0 - row then do; ignored = kernel.fail('invalid','SSA scalar storage reference'); return emptyreply; end
+        earlier = 0 - key
+        if <packed..int>((earlier - 1) * 4) requests <> 1 then do; ignored = kernel.fail('invalid','SSA scalar reference kind'); return emptyreply; end
+        key = <packed..int>(earlier - 1) reply
+      end
+      result = kernel.component(state,key,domain)
+    end
+    else do; ignored = kernel.fail('invalid','SSA scalar request kind'); return emptyreply; end
+    /* Zero is a valid unknown storage. Read status only at that ambiguity;
+     * ordinary positive scalar requests acquire no extra validation calls. */
+    if result = 0 then do
+      if kernel.status() <> 'ok' then return emptyreply
+    end
+    <packed..int>(row - 1) reply = result
+  end
+  return reply
+makequeries: procedure = .binary
+  arg state = .int, r0 = .int, r1 = .int, rounds = .int
+  packet = .binary; call binresize packet,rounds * 16 * <sizeof..int>
+  round = .int; at = .int; firstrow = .int
+  do round = 0 to rounds - 1
+    at = round * 16; firstrow = round * 4 + 1
+    <packed..int>(at) packet = 1; <packed..int>(at + 1) packet = state; <packed..int>(at + 2) packet = r0; <packed..int>(at + 3) packet = 0
+    <packed..int>(at + 4) packet = 1; <packed..int>(at + 5) packet = state; <packed..int>(at + 6) packet = r1; <packed..int>(at + 7) packet = 0
+    <packed..int>(at + 8) packet = 2; <packed..int>(at + 9) packet = state; <packed..int>(at + 10) packet = 0 - firstrow; <packed..int>(at + 11) packet = 1
+    <packed..int>(at + 12) packet = 2; <packed..int>(at + 13) packet = state; <packed..int>(at + 14) packet = 0 - (firstrow + 1); <packed..int>(at + 15) packet = 1
+  end
+  return packet
+
 /** One independently reset owner. Returning retires its arena; the caller's
  * owner.total clock includes return/retirement, validation and driver work.
  * Metrics are inspected outside query clocks and cannot resolve new facts. */
-runowner: procedure = .int expose carrier functionid entryid headid backids entryedge backedge bodyedges loadorigin linkorigins size cyclic matched repeats prepareelapsed firstelapsed repeatelapsed digest held firstmetrics finalmetrics names
+runowner: procedure = .int expose carrier functionid entryid headid backids entryedge backedge bodyedges loadorigin linkorigins size cyclic matched repeats querymode timers prepareelapsed firstelapsed repeatelapsed warmminimum digest held firstmetrics finalmetrics names
   accepted = .int; linked = .int; point = .int; previous = .int; next = .int; i = .int; j = .int
   firststorage0 = .int; firststorage1 = .int; firstvalue0 = .int; firstvalue1 = .int
   storage0 = .int; storage1 = .int; value0 = .int; value1 = .int; failures = 0
+  before = .string; after = .string
   firstmetrics = .int[]; finalmetrics = .int[]; joins = .int[]
-  before = time('E')
+  if timers then before = time('E')
   kernel = .llirssa..persistent(reference carrier,'native.kernel',1000000,67108864)
   r0 = kernel.location(functionid,0); r1 = kernel.location(functionid,0)
   initial = kernel.entry(functionid)
@@ -42,25 +92,40 @@ runowner: procedure = .int expose carrier functionid entryid headid backids entr
     end
   end
   accepted = kernel.freeze() & accepted
-  after = time('E'); prepareelapsed = prepareelapsed + (after as .float) - (before as .float)
+  coldpacket = makequeries(point,r0,r1,1); warmpacket = makequeries(point,r0,r1,repeats)
+  if timers then do; after = time('E'); prepareelapsed = prepareelapsed + (after as .float) - (before as .float); end
   if accepted = 0 then do
     say 'SSA_KERNEL|engine=L|status=import-failed|message=' || kernel.message(); return 1
   end
-  before = time('E')
-  firststorage0 = kernel.storage(point,r0); firststorage1 = kernel.storage(point,r1)
-  firstvalue0 = kernel.component(point,firststorage0,1); firstvalue1 = kernel.component(point,firststorage1,1)
+  if timers then before = time('E')
+  if querymode == 'batch' then firstreply = kernel.querybatch(coldpacket)
+  else firstreply = scalarqueries(reference kernel,coldpacket)
+  if timers then do; after = time('E'); firstelapsed = firstelapsed + (after as .float) - (before as .float); end
+  if <blen>(firstreply) <> 4 * <sizeof..int> | kernel.status() <> 'ok' then do
+    say 'SSA_KERNEL|engine=L|status=query-failed|message=' || kernel.message(); return 1
+  end
+  firststorage0 = <packed..int>(0) firstreply; firststorage1 = <packed..int>(1) firstreply
+  firstvalue0 = <packed..int>(2) firstreply; firstvalue1 = <packed..int>(3) firstreply
   digest = digest + (firststorage0 = r0) + (firststorage1 = r0) + (firstvalue0 = literalversion) + (firstvalue1 = literalversion)
-  after = time('E'); firstelapsed = firstelapsed + (after as .float) - (before as .float)
   storages = kernel.metrics('storages'); values = kernel.metrics('values')
   storagecache = kernel.metrics('storage.cache'); valuecache = kernel.metrics('value.cache')
   do j = 1 to words(names); firstmetrics[j] = kernel.metrics(word(names,j)); end
-  before = time('E')
-  do i = 1 to repeats
-    storage0 = kernel.storage(point,r0); storage1 = kernel.storage(point,r1)
-    value0 = kernel.component(point,storage0,1); value1 = kernel.component(point,storage1,1)
+  if timers then before = time('E')
+  if querymode == 'batch' then warmreply = kernel.querybatch(warmpacket)
+  else warmreply = scalarqueries(reference kernel,warmpacket)
+  if timers then do
+    after = time('E'); warmelapsed = (after as .float) - (before as .float)
+    repeatelapsed = repeatelapsed + (after as .float) - (before as .float)
+    if warmminimum < 0 | warmelapsed < warmminimum then warmminimum = warmelapsed
+  end
+  if <blen>(warmreply) <> repeats * 4 * <sizeof..int> | kernel.status() <> 'ok' then do
+    say 'SSA_KERNEL|engine=L|status=query-failed|message=' || kernel.message(); return 1
+  end
+  do i = 0 to repeats - 1
+    storage0 = <packed..int>(i * 4) warmreply; storage1 = <packed..int>(i * 4 + 1) warmreply
+    value0 = <packed..int>(i * 4 + 2) warmreply; value1 = <packed..int>(i * 4 + 3) warmreply
     digest = digest + (storage0 = firststorage0) + (storage1 = firststorage1) + (value0 = firstvalue0) + (value1 = firstvalue1)
   end
-  after = time('E'); repeatelapsed = repeatelapsed + (after as .float) - (before as .float)
   do j = 1 to words(names); finalmetrics[j] = kernel.metrics(word(names,j)); end
   if firststorage0 <> r0 | firststorage1 <> r0 | firstvalue0 <> literalversion | firstvalue1 <> literalversion then failures = failures + 1
   if kernel.valuekind(firstvalue0) <> 'constant' | kernel.constant(firstvalue0) <> 3 then failures = failures + 1
@@ -74,7 +139,10 @@ runowner: procedure = .int expose carrier functionid entryid headid backids entr
     expectedstoragephis = 2; expectedvaluephis = size + 1
   end
   if kernel.metrics('states') <> expectedstates | storages <> expectedstorages | values <> expectedvalues | storagecache <> expectedstoragecache | valuecache <> expectedvaluecache then failures = failures + 1
-  if kernel.metrics('storage.phis') <> expectedstoragephis | kernel.metrics('value.phis') <> expectedvaluephis | kernel.metrics('cache.buckets') <> 2048 | kernel.status() <> 'ok' then failures = failures + 1
+  storagebuckets = 1024; valuebuckets = 1024
+  do while expectedstoragecache > storagebuckets <idiv> 2; storagebuckets = storagebuckets * 2; end
+  do while expectedvaluecache > valuebuckets <idiv> 2; valuebuckets = valuebuckets * 2; end
+  if kernel.metrics('storage.phis') <> expectedstoragephis | kernel.metrics('value.phis') <> expectedvaluephis | kernel.metrics('cache.buckets') <> storagebuckets + valuebuckets | kernel.status() <> 'ok' then failures = failures + 1
   /* Each first miss allocates one row; repeated queries must be all hits. */
   if firstmetrics[3] <> storagecache | firstmetrics[4] <> valuecache then failures = failures + 1
   if kernel.metrics('storage.cache.misses') <> firstmetrics[3] | kernel.metrics('value.cache.misses') <> firstmetrics[4] then failures = failures + 1
@@ -86,19 +154,24 @@ runowner: procedure = .int expose carrier functionid entryid headid backids entr
   held[1] = expectedstates; held[2] = storages; held[3] = values
   held[4] = storagecache; held[5] = valuecache
   held[6] = expectedstoragephis; held[7] = expectedvaluephis
-  held[8] = kernel.metrics('depth.highwater'); held[9] = kernel.usedwork(); held[10] = kernel.usedbytes()
+  held[8] = kernel.metrics('depth.highwater'); held[9] = kernel.usedwork(); held[10] = kernel.usedbytes(); held[11] = kernel.metrics('cache.buckets')
   return failures
 
-main: procedure = .int expose carrier functionid entryid headid backids entryedge backedge bodyedges loadorigin linkorigins size cyclic matched repeats prepareelapsed firstelapsed repeatelapsed digest held firstmetrics finalmetrics names
+main: procedure = .int expose carrier functionid entryid headid backids entryedge backedge bodyedges loadorigin linkorigins size cyclic matched repeats querymode timers prepareelapsed firstelapsed repeatelapsed warmminimum digest held firstmetrics finalmetrics names
   arg argv = .string[]
   shape = 'baseline5-state'; size = 1; batches = 1; repeats = 1
   if argv[0] > 0 then shape = argv[1]
   if argv[0] > 1 then size = argv[2] as .int
   if argv[0] > 2 then batches = argv[3] as .int
   if argv[0] > 3 then repeats = argv[4] as .int
+  querymode = 'scalar'; timers = 1
+  if argv[0] > 4 then querymode = argv[5]
+  if argv[0] > 5 then timers = argv[6] as .int
   cyclic = shape == 'baseline5-state' | shape == 'join-backedge'
   matched = shape == 'matched-chain'
-  if argv[0] > 4 | size < 1 | size > 64 | batches < 1 | batches > 1000000 | repeats < 1 | repeats > 1000000 then do; call usage(); return 2; end
+  if argv[0] > 6 | size < 1 | size > 256 | batches < 1 | batches > 1000000 | repeats < 1 | repeats > 1000000 then do; call usage(); return 2; end
+  if querymode \== 'scalar' & querymode \== 'batch' then do; call usage(); return 2; end
+  if timers <> 0 & timers <> 1 then do; call usage(); return 2; end
   if shape \== 'baseline5-state' & shape \== 'transfer-chain' & shape \== 'join-backedge' & shape \== 'matched-chain' then do; call usage(); return 2; end
   if shape == 'baseline5-state' & size <> 1 then do; call usage(); return 2; end
   i = .int; spare = .llir..valuehandle; target = .llir..block; backblocks = .llir..block[]
@@ -138,23 +211,25 @@ main: procedure = .int expose carrier functionid entryid headid backids entryedg
     do i = 2 to size; bodyedges[i] = carrier.edgeid(carrier.lastop(backids[i - 1]),1); end
   end
   carrierelapsed = time('E') as .float
-  prepareelapsed = .float; firstelapsed = .float; repeatelapsed = .float
-  prepareelapsed = 0; firstelapsed = 0; repeatelapsed = 0; digest = 0; held = .int[]
+  prepareelapsed = .float; firstelapsed = .float; repeatelapsed = .float; warmminimum = .float
+  prepareelapsed = 0.0; firstelapsed = 0.0; repeatelapsed = 0.0; warmminimum = -1.0; digest = 0; held = .int[]
   names = 'storage.requests value.requests storage.cache.misses value.cache.misses storage.cache.hits value.cache.hits storage.parents value.parents storage.join.inputs value.join.inputs storage.walk.visits cache.probes'
   before = time('E'); failures = 0
   do i = 1 to batches; failures = failures + runowner(); end
   after = time('E'); elapsed = (after as .float) - (before as .float)
+  if held[0] = 0 then return 1
+  if timers = 0 then warmminimum = 0
   counters = ''; key = .string
   do i = 1 to words(names)
     key = word(names,i)
     counters = counters || '|' || key || '.first=' || firstmetrics[i] || '|' || key || '.repeat=' || (finalmetrics[i] - firstmetrics[i])
   end
-  record = '|states=' || held[1] || '|locations=2|map.updates=' || (size + matched) || '|value.updates=1|storages=' || held[2] || '|values=' || held[3] || '|storage.cache=' || held[4] || '|value.cache=' || held[5] || '|storage.phis=' || held[6] || '|value.phis=' || held[7] || '|cache.buckets=2048|depth.highwater=' || held[8] || '|work.logical=' || held[9] || '|bytes.logical=' || held[10] || '|counts.available=1' || counters
+  record = '|states=' || held[1] || '|locations=2|map.updates=' || (size + matched) || '|value.updates=1|storages=' || held[2] || '|values=' || held[3] || '|storage.cache=' || held[4] || '|value.cache=' || held[5] || '|storage.phis=' || held[6] || '|value.phis=' || held[7] || '|cache.buckets=' || held[11] || '|depth.highwater=' || held[8] || '|work.logical=' || held[9] || '|bytes.logical=' || held[10] || '|counts.available=1' || counters
   if digest <> 4 * batches * (repeats + 1) then failures = failures + 1
   state = 'ok'; if failures > 0 then state = 'failed'
-  say 'SSA_KERNEL|engine=L|status=' || state || '|shape=' || shape || '|size=' || size || '|batches=' || batches || '|repeats=' || repeats || '|queries=' || (4 * batches * (repeats + 1)) || record || '|shared.base=1|constant=3|repeat.growth=0|digest=' || digest || '|carrier.elapsed=' || carrierelapsed || '|prepare.elapsed=' || prepareelapsed || '|query.first.elapsed=' || firstelapsed || '|query.repeat.elapsed=' || repeatelapsed || '|owner.total.elapsed=' || elapsed || '|owner.other.elapsed=' || (elapsed - prepareelapsed - firstelapsed - repeatelapsed) || '|query.first.resolved=' || (firstelapsed >= 0.0001) || '|query.repeat.resolved=' || (repeatelapsed >= 0.0001) || '|failures=' || failures
+  say 'SSA_KERNEL|engine=L|status=' || state || '|shape=' || shape || '|size=' || size || '|batches=' || batches || '|repeats=' || repeats || '|query.mode=' || querymode || '|timers=' || timers || '|queries=' || (4 * batches * (repeats + 1)) || record || '|shared.base=1|constant=3|repeat.growth=0|digest=' || digest || '|carrier.elapsed=' || carrierelapsed || '|prepare.elapsed=' || prepareelapsed || '|query.first.elapsed=' || firstelapsed || '|query.repeat.elapsed=' || repeatelapsed || '|query.repeat.minimum=' || warmminimum || '|owner.total.elapsed=' || elapsed || '|batch.wall.us=' || (elapsed * 1000000) || '|owner.other.elapsed=' || (elapsed - prepareelapsed - firstelapsed - repeatelapsed) || '|query.first.resolved=0|query.repeat.resolved=' || (timers & warmminimum >= 0.01) || '|failures=' || failures
   return failures
 
 usage: procedure
-  say 'usage: ssa-kernel [baseline5-state|transfer-chain|join-backedge|matched-chain [SIZE(1..64) [BATCHES [REPEATS]]]]'
+  say 'usage: ssa-kernel [baseline5-state|transfer-chain|join-backedge|matched-chain [SIZE(1..256) [BATCHES [REPEATS [scalar|batch [TIMERS(0|1)]]]]]]'
   return

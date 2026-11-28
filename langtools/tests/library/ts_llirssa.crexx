@@ -8,7 +8,7 @@ import llirssair
 import lllimits
 
 main: procedure = .int
-  failures = orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + coldroots() + typedslots() + attributepaths() + refusal()
+  failures = querybatches() + orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + coldroots() + typedslots() + attributepaths() + refusal()
   say 'failures=' || failures
   return failures
 
@@ -17,6 +17,108 @@ check: procedure = .int
   if condition then return 0
   say 'FAIL:' message
   return 1
+
+/** Independent four-row target: storage x/y both BASE x, domain1 both11.
+ * Inputs are authored numerically rather than captured from scalar output. */
+batchpacket: procedure = .binary
+  arg state = .int, x = .int, y = .int
+  packet = .binary; call binresize packet,16 * <sizeof..int>
+  <packed..int>(0) packet = 1; <packed..int>(1) packet = state; <packed..int>(2) packet = x; <packed..int>(3) packet = 0
+  <packed..int>(4) packet = 1; <packed..int>(5) packet = state; <packed..int>(6) packet = y; <packed..int>(7) packet = 0
+  <packed..int>(8) packet = 2; <packed..int>(9) packet = state; <packed..int>(10) packet = -1; <packed..int>(11) packet = 1
+  <packed..int>(12) packet = 2; <packed..int>(13) packet = state; <packed..int>(14) packet = -2; <packed..int>(15) packet = 1
+  return packet
+batchanswers: procedure = .int
+  arg reply = .binary, base = .int, literal = .int, message = .string
+  if <blen>(reply) <> 4 * <sizeof..int> then return check(0,message || ': reply extent')
+  return check(<packed..int>(0) reply = base & <packed..int>(1) reply = base & <packed..int>(2) reply = literal & <packed..int>(3) reply = literal,message)
+batchrefusal: procedure = .int
+  arg subject = .llirssa..persistent, packet = .binary, message = .string
+  failures = 0
+  do
+    reply = subject.querybatch(packet)
+    failures = check(<blen>(reply) = 0 & subject.status() = 'invalid',message)
+  on signal as problem
+    failures = check(0,message || ': unexpected signal ' || problem.name())
+  end
+  return failures
+
+querybatches: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('synchronous query batch hand target')
+  fn = draft.function('batch',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  foreignfn = draft.function('foreign',contract.voidtype()); foreignentry = foreignfn.block('entry'); call foreignentry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  complete = .llirssa..persistent(reference index,'fixture.batch')
+  x = complete.location(fn.id()); y = complete.location(fn.id()); other = complete.location(foreignfn.id())
+  initial = complete.entry(fn.id()); foreignstate = complete.entry(foreignfn.id())
+  literal = complete.value('constant',1,11,0,0,0,0,1,1)
+  loaded = complete.transfer(initial,entry.id()); ignored = complete.write(loaded,initial,x,1,literal)
+  linked = complete.transfer(loaded,entry.id()); ignored = complete.map(linked,y,'copy',loaded,x)
+  unknown = complete.transfer(linked,entry.id()); ignored = complete.map(unknown,y,'unknown')
+  failures = check(complete.freeze(),'batch hand inventory freezes')
+  packet = batchpacket(linked,x,y); saved = packet; scalar = complete
+  sx = scalar.storage(linked,x); sy = scalar.storage(linked,y)
+  vx = scalar.component(linked,sx,1); vy = scalar.component(linked,sy,1)
+  reply = complete.querybatch(packet)
+  failures = failures + batchanswers(reply,x,literal,'batch publishes the independent BASE x / constant11 IDs')
+  failures = failures + check(sx = x & sy = x & vx = literal & vy = literal,'unchanged scalar methods retain their independent hand target')
+  failures = failures + check(complete.usedwork() = scalar.usedwork() + 4 & complete.usedbytes() = scalar.usedbytes() + 4 * <sizeof..int>,'batch charges exactly its explicit dispatch/export in addition to the same solver fees')
+  names = 'states locations map.updates value.updates storages values storage.cache value.cache storage.phis value.phis storage.requests value.requests storage.cache.hits value.cache.hits storage.cache.misses value.cache.misses storage.parents value.parents storage.join.inputs value.join.inputs storage.walk.visits cache.probes'
+  do i = 1 to words(names)
+    name = word(names,i)
+    failures = failures + check(complete.metrics(name) = scalar.metrics(name),'scalar/batch solver metric ' || name)
+  end
+  failures = failures + check(bin2x(packet) == bin2x(saved),'VALUE request capture preserves the caller packet')
+  heldstorages = complete.metrics('storages'); heldvalues = complete.metrics('values')
+  heldstoragecache = complete.metrics('storage.cache'); heldvaluecache = complete.metrics('value.cache')
+  again = complete.querybatch(packet)
+  failures = failures + batchanswers(again,x,literal,'repeated batch returns exactly the same identities')
+  failures = failures + check(complete.metrics('storages') = heldstorages & complete.metrics('values') = heldvalues & complete.metrics('storage.cache') = heldstoragecache & complete.metrics('value.cache') = heldvaluecache,'repeated batch grows no persistent cache/version arena')
+  <packed..int>(0) reply = 999
+  failures = failures + check(<packed..int>(0) again = x & complete.valid(),'owned replies remain independent across later queries and caller writes')
+  alias = packet; alias = complete.querybatch(alias)
+  failures = failures + batchanswers(alias,x,literal,'request and result destination may be the same caller variable')
+  empty = .binary; empty = complete.querybatch(empty)
+  failures = failures + check(<blen>(empty) = 0 & complete.status() = 'ok','empty success is identified by live owner status')
+  unknownpacket = batchpacket(unknown,x,y); unknownreply = complete.querybatch(unknownpacket)
+  failures = failures + check(<blen>(unknownreply) = 4 * <sizeof..int> & complete.status() = 'ok','unknown storage is an admitted batch answer')
+  if <blen>(unknownreply) = 4 * <sizeof..int> then do
+    unknownvalue = <packed..int>(3) unknownreply
+    failures = failures + check(<packed..int>(1) unknownreply = 0 & complete.valuekind(unknownvalue) = 'unknown','negative reference to storage0 produces a conservative unknown component')
+  end
+  malformed = .binary; call binresize malformed,<sizeof..int> + 1
+  failures = failures + batchrefusal(complete,malformed,'malformed extent refuses before packed access')
+  do sample = 1 to 10
+    malformed = packet
+    select
+      when sample = 1 then <packed..int>(0) malformed = 3
+      when sample = 2 then <packed..int>(1) malformed = 0
+      when sample = 3 then <packed..int>(2) malformed = 99999
+      when sample = 4 then <packed..int>(3) malformed = 1
+      when sample = 5 then <packed..int>(10) malformed = -3
+      when sample = 6 then <packed..int>(10) malformed = -4
+      when sample = 7 then <packed..int>(10) malformed = -9223372036854775807 - 1
+      when sample = 8 then <packed..int>(14) malformed = -3
+      when sample = 9 then <packed..int>(1) malformed = foreignstate
+      otherwise <packed..int>(11) malformed = 0
+    end
+    failures = failures + batchrefusal(complete,malformed,'invalid batch row/reference ' || sample)
+  end
+  malformed = packet; <packed..int>(0) malformed = 2; <packed..int>(1) malformed = foreignstate; <packed..int>(2) malformed = x; <packed..int>(3) malformed = 1
+  failures = failures + batchrefusal(complete,malformed,'foreign component storage refuses')
+  malformed = packet; <packed..int>(10) malformed = 99999
+  failures = failures + batchrefusal(complete,malformed,'out-of-range component storage refuses')
+  worklimited = complete; heldrequests = worklimited.metrics('storage.requests')
+  ignored = worklimited.tighten(3,67108864); refused = worklimited.querybatch(packet)
+  failures = failures + check(<blen>(refused) = 0 & worklimited.status() = 'limit' & worklimited.metrics('storage.requests') = heldrequests,'dispatch preallocation refusal runs no resolver')
+  byteslimited = complete; ignored = byteslimited.tighten(1000000,0); refused = byteslimited.querybatch(packet)
+  failures = failures + check(<blen>(refused) = 0 & byteslimited.status() = 'limit' & byteslimited.metrics('storage.requests') = heldrequests,'reply byte preallocation refusal runs no resolver')
+  failures = failures + check(complete.valid() & complete.constant(literal) = 11,'invalid and resource-refused copies preserve the independent held owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + batchrefusal(complete,packet,'replaced index prevents all batch publication')
+  failures = failures + check(complete.status() = 'invalid','stale owner remains unavailable after refusal')
+  return failures
 
 /** A deliberately finite hand lattice. Zero is pending; 1 and 2 are distinct
  * dirty/absent facts, 11 and 12 are distinct constants, and 3 is overdefined.
@@ -334,7 +436,7 @@ componentcontinuations: procedure = .int
   failures = failures + check(native.freeze(),'deep component inventory freezes')
   if native.status() <> 'ok' then do; say native.message(); return failures; end
   base = native.storage(initial,x)
-  worklimited = native; byteslimited = native
+  worklimited = native; byteslimited = native; batchworklimited = native; batchbyteslimited = native
   value = native.component(current,base,1)
   failures = failures + check(value = one & native.constant(value) = 11 & native.valid(),'deep mixed component provenance returns the independent constant11 target')
   failures = failures + check(native.metrics('value.parents') = 2050 & native.metrics('value.join.inputs') = 64,'deep query schedules all2048 main and two cold-source parents plus both ordinals of each join')
@@ -350,6 +452,12 @@ componentcontinuations: procedure = .int
   failures = failures + check(ignored & refused = 0 & worklimited.status() = 'limit' & worklimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight component work refusal preserves the successful independent owner')
   ignored = byteslimited.tighten(1000000,4096); refused = byteslimited.component(current,base,1)
   failures = failures + check(ignored & refused = 0 & byteslimited.status() = 'limit' & byteslimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight continuation growth refusal publishes no value or damage to the held owner')
+  packet = .binary; call binresize packet,4 * <sizeof..int>
+  <packed..int>(0) packet = 2; <packed..int>(1) packet = current; <packed..int>(2) packet = base; <packed..int>(3) packet = 1
+  ignored = batchworklimited.tighten(512,67108864); batchrefused = batchworklimited.querybatch(packet)
+  failures = failures + check(ignored & <blen>(batchrefused) = 0 & batchworklimited.status() = 'limit' & batchworklimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight batch work refusal keeps a private prefix but no reply and preserves the held owner')
+  ignored = batchbyteslimited.tighten(1000000,4096); batchrefused = batchbyteslimited.querybatch(packet)
+  failures = failures + check(ignored & <blen>(batchrefused) = 0 & batchbyteslimited.status() = 'limit' & batchbyteslimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight batch continuation growth refusal publishes no reply or damage to the held owner')
   return failures
 
 /** The unchanged loop value is a trivial cyclic phi. A distinct cyclic term

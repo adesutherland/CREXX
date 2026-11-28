@@ -9,7 +9,7 @@ an end-to-end compilation speedup. The existing LLVM/MLIR stream remains in
 
 | Stream | Implementation and independent contract |
 |---|---|
-| Rexx | `../rexx/ssa-kernel.crexx` calls the existing persistent SSA owner; `../rexx/ownership-kernel.crexx` isolates the five-facet ownership equations. |
+| Rexx | `../rexx/ssa-kernel.crexx` compares scalar and batched queries on the existing persistent SSA owner; `../rexx/ownership-kernel.crexx` owns the five-facet ownership algorithm and oracle for both array and generated packed storage. |
 | Native C | `../native/ssa-kernel.c` includes the existing native SSA owner; `../native/ownership-kernel.c` preserves the projected ownership equations and scheduling. |
 | Common | [SSA graph/query oracle](ssa-contract.md) and [ownership equations, cases and oracle](ownership-contract.md). These are experiment contracts, not additional plans. |
 
@@ -25,8 +25,8 @@ and its prepared import closure:
 
 ```sh
 cmake --build BUILD --target levell_native_ssa_kernel levell_native_ssa_kernel_counts levell_native_ssa_kernel_prep
-cmake --build BUILD --target levell_ownership_kernel levell_ownership_kernel_prep
-ctest --test-dir BUILD -R '^levell_(native_ssa|ownership)_kernel_' --output-on-failure
+cmake --build BUILD --target levell_ownership_kernel levell_ownership_kernel_prep levell_ownership_kernel_packed_prep levell_ownership_packed_bounds_prep
+ctest --test-dir BUILD -R '^levell_((native_ssa|ownership)_kernel_|ownership_packed_bounds$)' --output-on-failure
 ```
 
 Do not launch these preparation targets blindly in an unprepared tree: their
@@ -64,11 +64,13 @@ matched-chain request/cache control and retain the other shapes as evidence.
 
 ## Measurement and attribution
 
-Run timed arms serially. SSA uses fresh BATCHES and warm REPEATS; ownership uses
-fresh `--iterations` and disables event counters with `--counts 0`. For inclusive
-ownership timing also use `--timers 0` and divide `batch.wall.us` by iterations.
-That arm retains independent oracle checks and cleanup while suppressing inner
-clock reads; phase clocks are diagnostic attribution only. Normalize
+Run timed arms serially. SSA uses fresh BATCHES and warm REPEATS; explicitly
+select `scalar` or `batch` and use TIMERS0 for inclusive `batch.wall.us / BATCHES`.
+The packet controls include capture and owned output in both modes. Ownership
+uses fresh `--iterations`, disables event counters with `--counts 0`, and uses
+`--timers 0` for inclusive `batch.wall.us / iterations`. These arms retain
+independent oracle checks and cleanup while suppressing inner clock reads; phase
+clocks are diagnostic attribution only. Normalize
 aggregate clocks by their declared work, and retain preparation, cold query,
 cache hit, closure, snapshot, oracle and cleanup boundaries. Increase only a
 sub-resolution arm's batch. Instrumented native SSA timings are diagnostic;
@@ -96,8 +98,11 @@ cost can dominate small intervals. Calibrate it before interpreting cold SSA
 query/phase times. Aggregation improves quantization but does not remove one
 clock-read cost charged to every separately timed cell. SSA repeated-query
 rounds amortise the two reads across REPEATS; its cold first-query figures remain
-diagnostic until that overhead is negligible or separately bounded. The
-ownership timers-off batch is the inclusive wall-time control. Do not subtract
+diagnostic until that overhead is negligible or separately bounded. Both
+timers-off owner batches are inclusive wall-time controls. Process launch, image
+loading, one-time carrier construction, report formatting and process teardown
+are outside those owner intervals. Measure their combined residual separately;
+do not label the entire residual as startup or silently subtract it. Do not subtract
 an assumed fixed clock cost from results or silently substitute CPU time.
 
 ## Algorithm lessons and limits
@@ -120,3 +125,15 @@ checked arrays, method dispatch, validation, allocation, intrinsic accounting an
 explicit continuation stacks remain. A measured ratio is specific to these
 implementations. Prioritise a production boundary only after confirming that its
 construction or closure contributes materially to the real consumer's total.
+
+Packed storage changes representation without removing the surrounding helper
+and receiver machinery. In the generated ownership control, scalar accesses
+still lower to `LINKATTR1`, `PGETI`/`PSETI`, `UNLINK`; inlined `at`/`cell` retain
+argument-copy chains, receiver checks and facet-index arithmetic. Inspect these
+sequences before proposing a new instruction. Safe borrow reuse, copy propagation
+and redundant-check/index simplification are compiler candidates, not established
+repairs. Preserve VALUE capture and handler/lifetime obligations when proving them.
+A fused checked attribute/packed access is an ISA candidate only if existing
+code generation cannot eliminate the material overhead safely. Whole-request
+construction/closure and retained queries are the corresponding bulk RXPA
+candidates; per-cell native calls would retain the boundary overhead.
