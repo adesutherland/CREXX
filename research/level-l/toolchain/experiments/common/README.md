@@ -470,3 +470,27 @@ must still match, and independent cells/hand targets remain binding. The native
 copy counters describe admitted logical copy roles; native compiler elimination
 of physical allocations is allowed. Do not equate them with VM copy dispatches
 or claim all C convenience counters have a literal B counterpart.
+
+The optional `LIVENESS_BINDING_DEMAND=ON` cleanup-generation flag is the sole
+B1 organisation change: move the existing `bindingdefinition(item,value)` call
+inside the immediately following frame-kind2 branch, where its answer is used.
+The default B0 generation is unchanged. The flag composes with ordinary cost,
+capture and counted private images; preserve `all` capabilities, normal compiler
+and assembler optimisation, and every downstream rewrite opportunity. No owning
+production source or catalogue representation changes here.
+
+Generate a separate B1 cleanup with the same command plus that flag; reuse the
+unchanged prepared import closure and replace only cleanup and the linked driver
+as their metadata dependencies require. C1 uses `LC_BINDING_DEMAND=1` on the same
+native pass source. Current/direct B0/C0 remain the rollback controls. Complete
+pre/post state, ledger, independent hand target and binding-view behaviour remain
+required. On a scalar-only admission the guard can remove binding queries; it
+must still request them for retained kind2 views, including defining and ordinary
+read uses. Query counts alone do not establish the elapsed saving.
+
+The bounded binding-view control reuses
+[loop hand target](../../tests/optimization-confidence/loop.expected.rxas.in) at its maintained size-one
+expansion, separately from the aggregate runner. Require a retained kind-2 domain,
+the LINK/read/UNLINK path and its independent output oracle. This control covers
+required binding demand; the coalescing hand target covers retained positive
+rewrites. Neither is a medium-size scaling or integrated-provider result.

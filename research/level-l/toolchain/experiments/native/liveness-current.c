@@ -1078,8 +1078,13 @@ int lc_current_run(lc_state *s) {
                 if(strcmp(str(value._kind),"R")||strcmp(str(value._bank),"r")) continue;
                 d=framedomain(s,f,value._index);if(!d) continue;
                 if(!kindis(s,item,"instruction")) { if(!liveadd(s,&observes,d)) { livefailed(s);goto done; }continue; }
+#if !LC_BINDING_DEMAND
                 binding=bindingdefinition(s,item,&value);
+#endif
                 if(framekind(s,f,value._index)==2) {
+#if LC_BINDING_DEMAND
+                    binding=bindingdefinition(s,item,&value);
+#endif
                     if(binding) {
                         if(!liveadd(s,&writes,d)||!liveadd(s,&kills,d)) { livefailed(s);goto done; }
                     } else if(!liveadd(s,&reads,d)) { livefailed(s);goto done; }

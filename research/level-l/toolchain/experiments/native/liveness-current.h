@@ -7,6 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* C0 is the default; C1 changes only binding-query demand in liveness. */
+#ifndef LC_BINDING_DEMAND
+#define LC_BINDING_DEMAND 0
+#endif
+
 typedef struct { unsigned char *p; size_t n; } lc_bytes;
 typedef struct { lc_bytes *v; lcg_int n; } lc_blobs;
 /* Logical vectors/objects are one based. Strings are owned NUL-terminated

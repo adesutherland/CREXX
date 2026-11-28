@@ -26,6 +26,15 @@ function(_once old new)
   string(REPLACE "${old}" "${new}" _result "${_code}")
   set(_code "${_result}" PARENT_SCOPE)
 endfunction()
+# Sole B1 algorithm change: the binding answer is consumed only by kind2.
+# Keep the original call in the default image; all capture/count seams follow.
+if(LIVENESS_BINDING_DEMAND)
+  _once([=[          binding = bindingdefinition(item,value)
+          if _frames[f].kind(value.index()) = 2 then do
+]=] [=[          if _frames[f].kind(value.index()) = 2 then do
+            binding = bindingdefinition(item,value)
+]=])
+endif()
 _once("namespace lltargetcleanup expose cleanup boundedcleanup result effortresult"
   "namespace lltargetcleanup expose cleanup cleanupcost boundedcleanup result effortresult")
 _once("  _assign = .int\n  *: factory" [=[  _assign = .int

@@ -25,17 +25,19 @@ shape through both isolated and native-default assembly/execution. Its overflow
 and status-band controls retain required copies. Ordinary, passive-observer and
 private timing drivers agree on output and public accounting.
 
-**Current liveness comparison checked; next: one demand change in both languages.**
+**Current and demand-revised liveness comparisons checked.**
 The tiny all-group consumer has exact Rexx/C post-state parity at all three
 liveness entries and matching bounded construction/query work counters. This
 qualifies a current-work comparison, not an integrated accelerator or a universal
 language multiplier. Liveness construction/analysis is the largest selected
 pass; branch analysis remains a major unmatched stage. Initial canonical-profile
 construction alone is not a material acceleration boundary on this consumer.
-Compare the current algorithm before one revised algorithm in both languages. This 2x2 is required
-to distinguish algorithm/representation work from execution and code-generation
-cost. Deliver the successful C kernel through RXPA afterward, including its
-full boundary cost. Keep any compact representation compact through consumption. The focused sequence below governs this work;
+The tiny current/demand-revised 2x2 distinguishes one unnecessary query family
+from execution and code-generation cost. It does not establish a whole-compiler
+ratio or remove the remaining repeated catalogue decoding and checked-access
+work. Deliver the successful C kernel through RXPA afterward, including its full
+boundary cost. Keep any compact representation compact through consumption.
+The focused sequence below governs this work;
 more closure tuning, retained sessions and new opcodes must follow measured demand.
 
 Adrian approved STEP01/02 and the bounded packed/batch/RXPA extensions. STEP04's
@@ -134,7 +136,7 @@ no fixed interpreter multiplier or complete native speedup has been established.
 | Step | Question, scope and completion |
 |---|---|
 | **RPERF-STEP01 — execution calibration** | **Done for the bounded kernel control.** Extend the existing matched native/Rexx SSA kernel with a small transfer-chain and join/backedge size ladder. Retain identical queries and independent value/identity/no-repeat-growth checks. Compare dynamic visits as well as retained rows; account for validation and recursive versus explicit-stack differences. Establish kernel-specific execution/representation costs, not a universal VM multiplier. |
-| **RPERF-STEP02 — algorithm crossover** | **Projected kernel comparison and small raw-target bridge checked; real-consumer construction comparison open.** Follow STEP02-A/B below before another implementation. Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
+| **RPERF-STEP02 — algorithm crossover** | **Projected kernel comparison, small raw-target bridge and tiny liveness crossover checked; wider construction and integration open.** Follow STEP02-A/B below before another implementation. Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
 | **RPERF-STEP03 — optional bulk provider** | **One-shot ownership cell locally checked; retained-session portion open.** Select one material kernel from STEP01/02. Compare Rexx, direct native and native-through-RXPA on the same request, including import/export/lifetime costs. Integrate the useful bulk operation under STEP03-A below. Keep algorithms behind batch operations rather than per-node native calls. Retained opaque sessions remain open and follow a measured reuse consumer. Check provider absence, explicit capability selection, stale owners, refusal, cleanup and last-good-output preservation. A useful provider need not depend on LLVM. |
 | **RPERF-STEP04 — useful native/LLVM widening and decision** | After selecting the kernel boundary, exercise one COPY/forwarding duty through the existing checked target owner. Use removable-copy, alias-write, handler-read/resuming-write and unrelated-unknown controls. Add real MLIR interfaces/representation only for this selected scope; opaque C transport is not an equivalent optimisation arm. Measure a tiny executable witness, then one frozen medium function/procedure drawn from llirssa if it exercises the same duty. Report inclusive cost, peak memory, emitted quality and generated-program benefit before choosing the stream to invest in, retain or retire. |
 
@@ -263,13 +265,17 @@ evaluation and validation frequency. Counted images remain separate from ordinar
 timing images. Packet refusals, independent graph oracles and focused native
 memory checks cover this experimental boundary, not a general native compiler.
 
-**Selected B1/C1 change:** in liveness access construction, request
+**B1/C1 demand change checked:** in liveness access construction, request
 `bindingdefinition` only for frame-kind-2 pointer-view operands, where its result
 is consumed. Scalar-frame handling keeps its existing catalogue-derived facts.
 Preserve required binding behavior, all six optimisation groups, the independent
-hand target and complete post-state parity. Compare this one demand change in
-Rexx and C before selecting catalogue decoding, operand batching or a provider
-boundary; do not bundle those independent changes into this cell.
+hand target and complete post-state parity. The separate size-one maintained
+loop hand target exercises a retained kind-2 binding domain and the LINK/read/
+UNLINK path through both implementations. B0/C0 remain the default controls;
+B1/C1 are explicit research variants, with production sources unchanged.
+Select the next material catalogue/checked-access representation or provider
+boundary from the remaining work; do not present this isolated demand change as
+complete feasibility or bundle unrelated edits into its comparison.
 
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 
@@ -428,9 +434,9 @@ percentage of all possible optimisation. This is distinct from required validati
 
 | Criterion | Observable condition / state |
 |---|---|
-| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Array/packed/borrowed, scalar/batch and one-shot ownership provider controls checked; real-consumer duties open.** |
-| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel and small raw-target phase/counter attribution checked; native construction parity, wider production and retained-session attribution open.** |
-| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Bounded SSA/ownership ladders including packed/batch controls checked; production crossover and retained opportunity coverage open.** |
+| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Array/packed/borrowed, scalar/batch and one-shot ownership controls plus tiny current/revised liveness state and work parity checked; wider real-consumer duties open.** |
+| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel, small raw-target and tiny liveness current/revised attribution checked; other major stages, wider production and retained-session attribution open.** |
+| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Bounded SSA/ownership ladders and tiny liveness demand crossover checked; medium scaling, wider crossover and retained opportunity coverage open.** |
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |

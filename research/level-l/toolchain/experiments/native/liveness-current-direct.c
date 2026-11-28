@@ -55,7 +55,7 @@ static int run(const char *pre,const char *post,unsigned iterations) {
         lc_state_release(&state); elapsed[5]+=now(CLOCK_PROCESS_CPUTIME_ID)-start;
     }
     batch=now(CLOCK_MONOTONIC)-batch;
-    printf("LIVENESS_CURRENT|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|counter.scope=owner|time.scope=mean|import.bytes=%zu|import.cells=%" PRIu64,site,scope,iterations,LC_COUNTS,bytes,cells);
+    printf("LIVENESS_CURRENT|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|algorithm=%s|counter.scope=owner|time.scope=mean|import.bytes=%zu|import.cells=%" PRIu64,site,scope,iterations,LC_COUNTS,LC_BINDING_DEMAND?"binding-demand":"current",bytes,cells);
     static const char *names[]={"import.cpu.us","admission.cpu.us","pass.cpu.us","export.cpu.us","check.cpu.us","release.cpu.us"};
     for(unsigned i=0;i<6;i++)printf("|%s=%.3f",names[i],(double)elapsed[i]/iterations/1000.0);
     printf("|boundary.wall.us=%.3f|boundary.scope=file-backed-control",(double)batch/iterations/1000.0);
@@ -71,7 +71,16 @@ static int run(const char *pre,const char *post,unsigned iterations) {
 int main(int argc,char **argv) {
     if(argc==3&&!strcmp(argv[1],"--inspect")) {
         lc_state state={0};if(!lc_packet_read(&state,argv[2])){int rc=problem(&state);lc_state_release(&state);return rc;}
-        lcg_int loaded=0;
+        lcg_int loaded=0,kind2=0,kind2domains=0;
+        const lc_request *request=&state.data._request;
+        for(lcg_int f=1;f<=request->_frames.n;f++) {
+            const lc_frame *frame=&request->_frames.v[f];
+            for(lcg_int i=1;i<=frame->_kind.n;i++)if(frame->_kind.v[i]==2) {
+                kind2++;
+                if(frame->_allowed&&i<=frame->_domain.n&&frame->_domain.v[i]>0)kind2domains++;
+            }
+        }
+        printf("LIVENESS_CAPTURE_VIEWS|kind2.cells=%" PRId64 "|kind2.domains=%" PRId64 "\n",kind2,kind2domains);
         const lc_cohort *cohort=&state.data._request._profile._linkedproviders._owner;
         for(lcg_int i=1;i<=cohort->_loaded.n;i++)if(cohort->_loaded.v[i]==2)loaded++;
         printf("LIVENESS_CAPTURE_ROWS|access.rows=%" PRId64 "\n",state.data._request._access._accessdomain.n+state.data._request._access._edgedomain.n+state.data._request._access._boundarydomain.n);
