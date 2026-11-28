@@ -1370,7 +1370,9 @@ static void output_imported_proc_meta(FILE *stream, module_file *module, bin_spa
     }
 }
 
-/* Print Meta Data for address starting a procedure - before the procedure header  */
+/* Print class/layout and clear metadata at the procedure-start address. The
+ * defined header must already be emitted: an earlier imported declaration may
+ * still be the assembler/typed reader context, which cannot own these forms. */
 static void output_meta_pre_proc(FILE *stream, module_file *module, bin_space *pgm, size_t address, int globals, int locals) {
     char line_buffer[MAX_LINE_SIZE];
     int  m;
@@ -2331,7 +2333,6 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
     i = first;
     while (i < last) {
         if (source[i].flags == show_proc) {
-            output_meta_pre_proc(stream, module, pgm, i, globals, locals);
             pentry = (proc_constant *)(pgm->const_pool +
                                        source[i].proc_index);
             if (pentry->exposed == SIZE_MAX) {
@@ -2353,6 +2354,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                         selected_procedure == SIZE_MAX && source[i].proc_index == program_entry ? " .entry=program-default" : "");
                 line_buffer[0] = 0;
             }
+            output_meta_pre_proc(stream, module, pgm, i, globals, locals);
             output_meta_post_proc(stream, module, pgm, i, globals, locals);
             if (inline_labels[i]) fprintf(stream,"lb_%lx:\n",(unsigned long)i);
             rxda_output_jtable_declarations(stream, jump_tables, i);

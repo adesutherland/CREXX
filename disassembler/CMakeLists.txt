@@ -170,6 +170,8 @@ crexx_add_rxdas_roundtrip(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_disassembler_imported.rxas
         EXPECT_DISASSEMBLY_TEXT_1 ".provider.optional"
         EXPECT_DISASSEMBLY_TEXT_2 "rx_test_words"
+        EXPECT_DISASSEMBLY_TEXT_3 [=[.meta "disassembler_imported.box"="b" ".unknown" .class]=]
+        EXPECT_DISASSEMBLY_TEXT_4 [=[.meta "disassembler_imported.box.value"="b" ".int" .attr 7]=]
 )
 
 crexx_add_rxdas_roundtrip(
