@@ -286,11 +286,7 @@ static int aownerlive(lcg_access *a) {
     lcg_graph *g = a->owner;
     COUNT(a->context, owner_checks, 1);
     if (!g || !g->stamp || !g->stamp->alive || !lcg_graph_valid(g)) return 0;
-    /* Source '&' evaluates every stamp accessor. */
-    {
-        lcg_int id = G(g,G_ID,0), revision = G(g,G_REVISION,0), schema = G(g,G_SCHEMA,0);
-        return id == a->indexid && revision == a->revision && schema == a->schema;
-    }
+    return G(g,G_ID,0)==a->indexid&&G(g,G_REVISION,0)==a->revision&&G(g,G_SCHEMA,0)==a->schema;
 }
 void lcg_access_init(lcg_access *a, lcg_graph *g, const char *profile,
                      lcg_int entries, lcg_int bytes, lcg_int work) {
@@ -311,15 +307,18 @@ void lcg_access_init(lcg_access *a, lcg_graph *g, const char *profile,
     a->operations=G(g,G_OPERATIONS,0); a->functions=G(g,G_FUNCTIONS,0);
     a->core=G(g,G_SLOTS,0); a->domains=a->core;
 }
-void lcg_access_prepare(lcg_access *a) {
-    lcg_graph *g=a->owner; lcg_context *c=a->context;
+typedef struct { unsigned char *data; lcg_int length; } textbinary;
+static textbinary textasbinary(lcg_context *c,const char *text) {
+    textbinary b={NULL,0};size_t n=strlen(text);
+    if(n>INT64_MAX) { fault(c,"native.binary.extent");return b; }
+    b.data=cells(c,n,1);if(!b.data) return b;
+    if(n) memcpy(b.data,text,n);
+    b.length=(lcg_int)n;COUNT(c,copied_bytes,n);return b;
+}
+static void access_prepare_rows(lcg_access *a,lcg_int profilebytes) {
+    lcg_graph *g=a->owner;lcg_context *c=a->context;
     lcg_int f,d,op,slot,i,edge,edges;
-    if (a->prepared) return;
-    a->prepared=1; if (a->status!=LCG_BUILDING) return;
-    if (!aownerlive(a)) { areject(a,LCG_INVALID,"LL_IR_GRAPH_OWNER: access index expired or replaced"); return; }
-    /* UTF-8 binary conversion is a logical copy, as in profile as .binary. */
-    COUNT(c,copied_bytes,strlen(a->profile));
-    if (!areserve(a,0,(lcg_int)strlen(a->profile),1) ||
+    if (!areserve(a,0,profilebytes,1) ||
         !areserve(a,a->operations,a->operations,48)) return;
     { lcg_int left=G(g,G_EDGES,0), right=G(g,G_EDGES,0);
       if (!areserve(a,left,right,24)) return; }
@@ -347,6 +346,17 @@ void lcg_access_prepare(lcg_access *a) {
         }
     }
 }
+void lcg_access_prepare(lcg_access *a) {
+    textbinary profilebits;
+    if(a->prepared) return;
+    a->prepared=1;if(a->status!=LCG_BUILDING) return;
+    if(!aownerlive(a)) { areject(a,LCG_INVALID,"LL_IR_GRAPH_OWNER: access index expired or replaced");return; }
+    /* The source's profile-as-binary temporary lives through row preparation,
+     * including an ordinary refusal; normal C optimization may elide it. */
+    profilebits=textasbinary(a->context,a->profile);
+    if(profilebits.data) access_prepare_rows(a,profilebits.length);
+    free(profilebits.data);
+}
 static int amutable(lcg_access *a) {
     if(a->sealed) { fault(a->context,"LL_IR_ACCESS_FROZEN: projection is sealed"); return 0; }
     if(!a->prepared) lcg_access_prepare(a);
@@ -369,7 +379,7 @@ static int canonical_key(const char *key) {
     return !*p;
 }
 lcg_int lcg_access_domain(lcg_access *a, lcg_int f, const char *key) {
-    lcg_context *c=a->context; lcg_int d; size_t i; int reserved=1;
+    lcg_context *c=a->context;lcg_int d,result=0;size_t i;int reserved=1;textbinary bits;
     static const char prefix[]="core.slot.";
     if(!amutable(a)) return 0;
     for(i=0;i<10;i++) { unsigned char ch=(unsigned char)key[i]; if(ch>='A'&&ch<='Z') ch=(unsigned char)(ch+'a'-'A'); if(ch!=(unsigned char)prefix[i]) { reserved=0; break; } }
@@ -380,11 +390,14 @@ lcg_int lcg_access_domain(lcg_access *a, lcg_int f, const char *key) {
         COUNT(c,linear_probes,1);
         if(at(&a->domainfn,d)==f && !strcmp(a->keys.v[d],key)) return d;
     }
-    COUNT(c,copied_bytes,strlen(key));
-    if(!areserve(a,1,1,32)||!areserve(a,0,(lcg_int)strlen(key),1)||!aspend(a,1)) return 0;
-    a->domains++; SETR(c,a->domainfn,a->domains,f,0);
-    if(!stringset(c,&a->keys,a->domains,key)) return 0;
-    COUNT(c,materialized_rows,1); return a->domains;
+    bits=textasbinary(c,key);if(!bits.data) return 0;
+    if(!areserve(a,1,1,32)||!areserve(a,0,bits.length,1)||!aspend(a,1)) goto done;
+    a->domains++;
+    if(!lcg_vec_set(c,&a->domainfn,a->domains,f)) goto done;
+    if(!stringset(c,&a->keys,a->domains,key)) goto done;
+    COUNT(c,materialized_rows,1);result=a->domains;
+done:
+    free(bits.data);return result;
 }
 static lcg_int validatevectors(lcg_access *a, const lcg_vec *const vectors[4],
                                lcg_int f, int edge) {
@@ -455,11 +468,11 @@ static void access_put_body(lcg_access *a,lcg_int op,const lcg_vec *reads,
 static void access_edgeput_body(lcg_access *a,lcg_int op,lcg_int ordinal,const lcg_vec *reads,
                         const lcg_vec *observations,const lcg_vec *writes,const lcg_vec *kills) {
     const lcg_vec *vectors[4]={reads,observations,writes,kills};
-    lcg_graph *g=a->owner; lcg_context *c=a->context; lcg_int b,edge,f,amount,next,succ;
+    lcg_graph *g=a->owner; lcg_context *c=a->context; lcg_int b,edge,f,amount;
     if(!amutable(a)) return;
     if(op<1||op>a->operations) { areject(a,LCG_INVALID,"LL_IR_ACCESS_ID: edge operation outside index"); return; }
-    b=G(g,G_OPBLOCK,op); next=G(g,G_NEXTOP,op); succ=G(g,G_SUCCESSORS,b);
-    if(next!=0||ordinal<1||ordinal>succ) { areject(a,LCG_INVALID,"LL_IR_ACCESS_ID: edge is not an actual terminal successor"); return; }
+    b=G(g,G_OPBLOCK,op);
+    if(G(g,G_NEXTOP,op)!=0||ordinal<1||ordinal>G(g,G_SUCCESSORS,b)) { areject(a,LCG_INVALID,"LL_IR_ACCESS_ID: edge is not an actual terminal successor"); return; }
     edge=G_EDGEID(g,op,ordinal);
     if(at(&a->edgeknown,edge)) { areject(a,LCG_INVALID,"LL_IR_ACCESS: duplicate edge description"); return; }
     if(G(g,G_OPCODE,op)<=16 && (writes->n>0||kills->n>0)) { areject(a,LCG_INVALID,"LL_IR_ACCESS: core edge cannot redefine canonical writes"); return; }
@@ -526,10 +539,8 @@ void lcg_access_pincontinuation(lcg_access *a,lcg_int op) {
     SET(a->context,a->pinned,G(a->owner,G_BLOCKFN,G(a->owner,G_OPBLOCK,op)),1);
 }
 int lcg_access_valid(lcg_access *a) {
-    int owner;
     if(!a||!a->alive) return 0;
-    owner=aownerlive(a);
-    return a->sealed && a->status==LCG_OK && owner;
+    return a->sealed&&a->status==LCG_OK&&aownerlive(a);
 }
 int lcg_access_matches(lcg_access *a,lcg_graph *g) { int valid=lcg_access_valid(a); return valid && a->owner==g; }
 static int arequire(lcg_access *a) {
@@ -568,12 +579,12 @@ int lcg_access_seal(lcg_access *a) {
 }
 int lcg_access_status(lcg_access *a) {
     if(!a->prepared) lcg_access_prepare(a);
-    { int live=aownerlive(a); if(a->status==LCG_OK && !live) return LCG_INVALID; }
+    if(a->status==LCG_OK&&!aownerlive(a)) return LCG_INVALID;
     return a->status;
 }
 const char *lcg_access_message(lcg_access *a) {
     if(!a->prepared) lcg_access_prepare(a);
-    { int live=aownerlive(a); if(a->status==LCG_OK && !live) return "LL_IR_GRAPH_OWNER: access index expired or replaced"; }
+    if(a->status==LCG_OK&&!aownerlive(a)) return "LL_IR_GRAPH_OWNER: access index expired or replaced";
     return a->message;
 }
 lcg_int lcg_access_domains(lcg_access *a) { return arequire(a) ? a->domains : 0; }
@@ -653,31 +664,24 @@ void lcg_access_release(lcg_access *a) {
 }
 static int cownerlive(lcg_census *s) {
     lcg_graph *g=s->owner; lcg_access *a=s->access;
-    int valid,match; lcg_int id;
     COUNT(s->context,owner_checks,1);
     if(!g||!g->stamp||!g->stamp->alive||!a||!a->alive) return 0;
-    valid=lcg_graph_valid(g); id=G(g,G_ID,0); match=lcg_access_matches(a,g);
-    return valid && id==s->identity && match && a->identity==s->accessid;
+    return lcg_graph_valid(g)&&G(g,G_ID,0)==s->identity&&lcg_access_matches(a,g)&&a->identity==s->accessid;
 }
 void lcg_census_init(lcg_census *s,lcg_graph *g,lcg_access *a,lcg_int work,lcg_int bytes) {
-    int valid,match;
     memset(s,0,sizeof(*s)); s->context=g->context; s->owner=g; s->access=a;
     s->status=LCG_BUILDING; s->message=""; s->worklimit=work; s->bytelimit=bytes;
     if(!lcg_allowance(s->context,work)||!lcg_allowance(s->context,bytes)) { s->status=LCG_LIMIT; s->message="LL_RESOURCE_LIMIT: ir.readcensus budgets must be positive"; return; }
     if(!g->stamp||!g->stamp->alive||!a||!a->alive) { s->status=LCG_INVALID; s->message="ir.readcensus.owner.expired"; return; }
-    valid=lcg_graph_valid(g); match=lcg_access_matches(a,g);
-    if(!valid||!match) { s->status=LCG_INVALID; s->message="ir.readcensus.owner.unavailable"; return; }
+    if(!lcg_graph_valid(g)||!lcg_access_matches(a,g)) { s->status=LCG_INVALID; s->message="ir.readcensus.owner.unavailable"; return; }
     s->identity=G(g,G_ID,0); s->accessid=a->identity;
 }
 static int cdebit(lcg_census *s,lcg_int work,lcg_int bytes) {
     int wok=policyguard(s->context,s->worklimit,s->work,work,1);
     int bok=policyguard(s->context,s->bytelimit,s->bytes,bytes,1);
     if(!wok||!bok) {
-        /* Source '|' evaluates both fallback admissions, retaining warning
-         * order and atomic ledgers even when only one fast guard crossed. */
-        wok=lcg_admit(s->context,"ir.readcensus.work",s->worklimit,s->work,work,1);
-        bok=lcg_admit(s->context,"ir.readcensus.bytes",s->bytelimit,s->bytes,bytes,1);
-        if(!wok||!bok) { s->status=LCG_LIMIT; s->message="LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes"; return 0; }
+        if(!lcg_admit(s->context,"ir.readcensus.work",s->worklimit,s->work,work,1)||
+           !lcg_admit(s->context,"ir.readcensus.bytes",s->bytelimit,s->bytes,bytes,1)) { s->status=LCG_LIMIT; s->message="LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes"; return 0; }
     }
     s->work+=work; s->bytes+=bytes; return 1;
 }
@@ -813,7 +817,7 @@ void lcg_live_run(lcg_live *l) {
     lcg_int successorcapacity=0,growth,j,target,kind,cells_count,head=1,tail=0,waiting=0;
     lcg_int limit,rposize,predecessors;
     size_t cell;
-    int pinned,changed,after,before,incoming,edgeuse,e1,e2,ek;
+    int pinned,changed,after,before,incoming,edgeuse;
     if(l->status!=LCG_BUILDING || c->fault) return;
     if(!lcg_allowance(c,l->worklimit)||!lcg_allowance(c,l->bytelimit)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live budgets must be positive"); return; }
     if(!g||!g->stamp||!g->stamp->alive) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: index expired"); return; }
@@ -912,8 +916,8 @@ void lcg_live_run(lcg_live *l) {
                     if(at(&successorcounts,j)>0) {
                         if(at(&successorcounts,j)>INT64_MAX/3) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.work exhausted"); goto done; }
                         if(!lspend(l,at(&successorcounts,j)*3)) goto done;
-                        e1=lcg_access_edgehas(a,terminal,j,s,1); e2=lcg_access_edgehas(a,terminal,j,s,2); edgeuse=e1|e2;
-                        ek=lcg_access_edgehas(a,terminal,j,s,8); incoming=edgeuse|(incoming&!ek);
+                        edgeuse=lcg_access_edgehas(a,terminal,j,s,1)||lcg_access_edgehas(a,terminal,j,s,2);
+                        incoming=edgeuse||(incoming&&!lcg_access_edgehas(a,terminal,j,s,8));
                     }
                     after|=incoming;
                 }
@@ -944,14 +948,15 @@ done:
 int lcg_live_status(lcg_live *l) { if(l->status==LCG_BUILDING) lcg_live_run(l); return l->status; }
 const char *lcg_live_message(lcg_live *l) { if(l->status==LCG_BUILDING) lcg_live_run(l); return l->message; }
 int lcg_live_valid(lcg_live *l) {
-    lcg_graph *g=l->owner; lcg_access *a=l->projection; lcg_int id; int valid;
+    lcg_graph *g=l->owner;lcg_access *a=l->projection;
     if(l->status==LCG_BUILDING) lcg_live_run(l);
     if(l->status!=LCG_OK) return 0;
     if(!g||!g->stamp||!g->stamp->alive) return 0;
-    valid=lcg_graph_valid(g); id=G(g,G_ID,0); if(!valid||id!=l->identity) return 0;
+    if(!lcg_graph_valid(g)||G(g,G_ID,0)!=l->identity) return 0;
     if(!a||!a->alive||!lcg_access_matches(a,g)) return 0;
+    if(a->identity!=l->accessid) return 0;
     if(!arequire(a)) return 0;
-    return a->identity==l->accessid&&!strcmp(a->profile,l->profile);
+    return !strcmp(a->profile,l->profile);
 }
 static int lrequire(lcg_live *l) {
     if(!lcg_live_valid(l)) { fault(l->context,"LL_IR_GRAPH_OWNER: liveness unavailable or expired"); return 0; }
@@ -995,7 +1000,7 @@ int lcg_live_domainpoint(lcg_live *l,lcg_int op,lcg_int d,int after) {
     return lcg_live_domainout(l,b,d);
 }
 int lcg_live_domainedge(lcg_live *l,lcg_int op,lcg_int ordinal,lcg_int d) {
-    lcg_graph *g=l->owner; lcg_access *a=l->projection; lcg_int b,target,count; int incoming,e1,e2,ek;
+    lcg_graph *g=l->owner; lcg_access *a=l->projection; lcg_int b,target,count;int incoming;
     if(!lrequire(l)) return 0;
     if(!bounds(l->context,op,G(g,G_OPERATIONS,0),"LL_IR_GRAPH_ID: entity outside index")||!bounds(l->context,d,l->slots,"LL_IR_GRAPH_ID: entity outside index")) return 0;
     b=G(g,G_OPBLOCK,op);
@@ -1019,8 +1024,8 @@ int lcg_live_domainedge(lcg_live *l,lcg_int op,lcg_int ordinal,lcg_int d) {
         fault(l->context,"LL_RESOURCE_LIMIT: ir.live.edge query work exhausted"); return 0;
     }
 edge_admitted:
-    e1=lcg_access_edgehas(a,op,ordinal,d,1); e2=lcg_access_edgehas(a,op,ordinal,d,2); ek=lcg_access_edgehas(a,op,ordinal,d,8);
-    return e1|e2|(incoming&!ek);
+    return lcg_access_edgehas(a,op,ordinal,d,1)||lcg_access_edgehas(a,op,ordinal,d,2)||
+           (incoming&&!lcg_access_edgehas(a,op,ordinal,d,8));
 }
 void lcg_live_release(lcg_live *l) {
     free(l->profile); free(l->in); free(l->out); memset(l,0,sizeof(*l));
@@ -1129,3 +1134,6 @@ done:
 }
 
 int lcg_access_spend(lcg_access *a,lcg_int amount) { return aspend(a,amount); }
+
+int lcg_graph_require(lcg_graph *g) { return grequire(g); }
+lcg_int lcg_graph_opcode(lcg_graph *g,lcg_int op) { return G_OPCODE(g,op); }

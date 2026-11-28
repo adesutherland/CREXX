@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 # Private current-algorithm diagnostic image; no production source edits.
+if(LIVENESS_COUNTS AND NOT LIVENESS_CAPTURE)
+  message(FATAL_ERROR "liveness work counts require the separate capture image")
+endif()
 if(NOT DEFINED INPUT OR NOT DEFINED OUTPUT)
   message(FATAL_ERROR "cleanup cost generation requires INPUT and OUTPUT")
 endif()
@@ -189,6 +192,9 @@ cleanupcost: procedure = .lltargetcleanup..result
 # transformations finish before either output is published.
 if(LIVENESS_AUDIT)
   include("${CMAKE_CURRENT_LIST_DIR}/prepare-liveness-demand.cmake")
+endif()
+if(LIVENESS_CAPTURE)
+  include("${CMAKE_CURRENT_LIST_DIR}/prepare-liveness-current.cmake")
 endif()
 get_filename_component(_directory "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${_directory}")

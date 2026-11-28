@@ -304,7 +304,28 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
       TIMEOUT 60 LABELS "level-l;research;liveness;component")
     crexx_register_test_prep_targets(TESTS ${_liveness_graph}
       TARGETS ${_liveness_graph})
+    set(_liveness_direct "levell_liveness_current${_liveness_suffix}")
+    add_executable(${_liveness_direct}
+      "native/liveness-current-direct.c"
+      "native/liveness-current-packet.c"
+      "native/liveness-current-graph.c"
+      "native/liveness-current.c")
+    target_include_directories(${_liveness_direct} PRIVATE
+      "${CMAKE_SOURCE_DIR}/third_party/utf8")
+    set_target_properties(${_liveness_direct} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    if(_liveness_variant STREQUAL "counts")
+      target_compile_definitions(${_liveness_direct} PRIVATE
+        LC_COUNTS=1 LCG_COUNTS=1)
+    endif()
   endforeach()
+  add_executable(levell_liveness_capture
+    "native/liveness-current-direct.c"
+    "native/liveness-current-packet.c"
+    "native/liveness-current-graph.c")
+  target_compile_definitions(levell_liveness_capture PRIVATE LC_PACKET_ONLY=1)
+  set_target_properties(levell_liveness_capture PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED YES)
 endif()
 
 crexx_finalize_directory_qa_tiers()

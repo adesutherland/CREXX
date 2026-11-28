@@ -112,6 +112,8 @@ void lcg_vec_release(lcg_vec *);
  * admission, not repeated graph.valid() work or pass work. */
 int lcg_graph_admit(lcg_graph *);
 int lcg_graph_valid(lcg_graph *);
+int lcg_graph_require(lcg_graph *);
+lcg_int lcg_graph_opcode(lcg_graph *, lcg_int op);
 
 void lcg_access_init(lcg_access *, lcg_graph *, const char *profile,
                      lcg_int entries, lcg_int bytes, lcg_int work);

@@ -25,8 +25,11 @@ shape through both isolated and native-default assembly/execution. Its overflow
 and status-band controls retain required copies. Ordinary, passive-observer and
 private timing drivers agree on output and public accounting.
 
-**Next: compare the complete current liveness path in Rexx and C.** Liveness
-construction/analysis across its three actual invocations is the largest selected
+**Current liveness comparison checked; next: one demand change in both languages.**
+The tiny all-group consumer has exact Rexx/C post-state parity at all three
+liveness entries and matching bounded construction/query work counters. This
+qualifies a current-work comparison, not an integrated accelerator or a universal
+language multiplier. Liveness construction/analysis is the largest selected
 pass; branch analysis remains a major unmatched stage. Initial canonical-profile
 construction alone is not a material acceleration boundary on this consumer.
 Compare the current algorithm before one revised algorithm in both languages. This 2x2 is required
@@ -252,6 +255,21 @@ retain their actual cache warmth. This admission is specific to this fixture.
 A different input that demands an unimplemented lazy route must refuse explicitly,
 not receive answers prepared by the Rexx arm. Capture includes raw inputs and
 outputs for parity; it is not a timed arm or a replacement implementation.
+
+The raw capture, checked native importer/current-pass control and bounded work
+counters are qualified for this tiny consumer. Complete logical state includes
+array lengths and cache mutations; source and emitted RXAS determine conditional
+evaluation and validation frequency. Counted images remain separate from ordinary
+timing images. Packet refusals, independent graph oracles and focused native
+memory checks cover this experimental boundary, not a general native compiler.
+
+**Selected B1/C1 change:** in liveness access construction, request
+`bindingdefinition` only for frame-kind-2 pointer-view operands, where its result
+is consumed. Scalar-frame handling keeps its existing catalogue-derived facts.
+Preserve required binding behavior, all six optimisation groups, the independent
+hand target and complete post-state parity. Compare this one demand change in
+Rexx and C before selecting catalogue decoding, operand batching or a provider
+boundary; do not bundle those independent changes into this cell.
 
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 

@@ -1,0 +1,72 @@
+/* cREXX License (MIT). Private raw current-liveness capture carrier.
+ * Generated owner methods borrow this sink synchronously. Capture is outside
+ * the pass interval and never prepares or hydrates an analysis owner.
+ */
+options levelb
+namespace livenesscapture expose packet layout
+import rxfnsb
+
+layout: procedure = .string
+  return '@CAPTURE_LAYOUT@'
+
+packet: class
+  _data = .binary
+  _begun = .int
+  *: factory
+    call binclear _data
+    _begun = 0
+    magic = 'LCLIVE01' as .binary
+    assembler bappend _data,magic
+    return
+  begin: method = .void
+    if _begun then assembler signal 'ERROR','liveness capture packet already begun'
+    _begun = 1
+    call puttext(layout())
+    return
+  putint: method = .void
+    arg value = .int
+    bits = .binary; call binresize bits,8
+    at = .int; byte = .int
+    do at = 0 to 7
+      assembler iand byte,value,255
+      <at..u8>(at) bits = byte
+      assembler ishr value,value,8
+    end
+    assembler bappend _data,bits
+    if <blen>(_data) > 67108864 then assembler signal 'OUT_OF_RANGE','liveness capture packet exceeds 64 MiB'
+    return
+  putbytes: method = .void
+    arg expose value = .binary
+    size = <blen>(value)
+    if size > 67108864 - <blen>(_data) - 8 then assembler signal 'OUT_OF_RANGE','liveness capture binary extent'
+    call putint(size)
+    assembler bappend _data,value
+    return
+  puttext: method = .void
+    arg value = .string
+    bytes = value as .binary
+    call putbytes(bytes)
+    return
+  putints: method = .void
+    arg expose values = .int[]
+    if values[0] > 1048576 then assembler signal 'OUT_OF_RANGE','liveness capture vector extent'
+    call putint(values[0])
+    do i = 1 to values[0]; call putint(values[i]); end
+    return
+  puttexts: method = .void
+    arg expose values = .string[]
+    if values[0] > 1048576 then assembler signal 'OUT_OF_RANGE','liveness capture text vector extent'
+    call putint(values[0])
+    do i = 1 to values[0]; call puttext(values[i]); end
+    return
+  putblobs: method = .void
+    arg expose values = .binary[]
+    if values[0] > 1048576 then assembler signal 'OUT_OF_RANGE','liveness capture binary vector extent'
+    call putint(values[0])
+    do i = 1 to values[0]; call putbytes(values[i]); end
+    return
+  savefile: method = .void
+    arg path = .string
+    written = writebinary(path,_data)
+    if written <> <blen>(_data) then assembler signal 'NOTREADY','liveness capture write incomplete'
+    return

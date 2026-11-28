@@ -358,3 +358,115 @@ transpose; repeated owner checks remain inside the current algorithm. Report
 import and pass costs separately. Graph/stamp storage outlives its access, census
 and live owners; release dependents first. This synchronous private interface
 does not qualify retained handles, asynchronous mutation or a public ABI.
+
+### Complete current liveness capture and C0
+
+The current comparison enters immediately before each actual `liveness()` call,
+including metadata pins, component census, the original discardability preflight,
+access construction/sealing, read census, Boolean solving and ordinary settle.
+B0 reruns the real all/current consumer. It does not hydrate reconstructed B
+owners. Preserve the components/results/assignment entry states in that order,
+including their distinct discard-cache warmth and prior child lifetimes. The
+admitted tiny path makes six cold discard scans and consumes existing canonical
+action rows; importing their later answers would change the duties. A new sparse,
+window-owner, callback/action replay or solver demand needs its current native
+implementation or an explicit capability refusal. No B1 reuse shortcut is part
+of C0. Branch analysis and other cleanup stages remain outside this native pass.
+
+`liveness-current-fields.def` is the ordered shared schema for raw B capture and
+native structs/codec. It retains raw arena tables/capacities and schema lookup
+rows, original operand bytes, current edits/drop flags, existing canonical action
+and reference rows, frame/cache fields, current graph arrays and complete selected
+access/census/live state. The existing index slot-function array is authoritative.
+It is borrowed during native import, not reconstructed from a different table.
+Object presence is tested by its actual class/interface and initialization;
+plain null and typed-uninitialized slots are not instantiated. Primitive fields
+are their typed raw logical values, not a dump of VM register flags.
+
+Reference links become explicit raw valid/same-owner facts, checked against the
+known common-owner topology before binding concrete C owners. Repeated owner and
+stamp checks stay in C0. Linked-provider validity remains actual work: capture
+its referenced cohort, root and loaded unit source states and retain the
+provider/cohort/root/unit validation chain. A captured `providers.valid()` answer
+is not an input. Unit profiles are omitted because the source validity method
+reads only its source/identity; unsupported new provider policy is not inferred.
+No capture helper calls `fields()`, status/valid/preparation/proof APIs or a new
+semantic getter. Raw policy warning names preserve insertion order.
+
+Enable `LIVENESS_CAPTURE=ON` on `prepare-cleanup-cost.cmake`, with `ROOT`,
+`CAPTURE_DIRECTORY`, `CATALOG_INPUT` and `CAPTURE_PREFIX`. It includes
+`prepare-liveness-current.cmake`, checks all owning hashes and schema/class seams,
+and emits a private helper plus matching provider images. The prepared generated
+catalogue is reused, not regenerated. Compile `livenesscapture`, `lllimits`,
+`llir`/`llrxascatalog`, `llirgraph`, `lltarget`, `lltargettransfer`, `lltargetcfg`,
+`lltargetflow`, `lltargetcleanup`, then `llrxaspost`, against isolated imports;
+reuse other unchanged prerequisites and the same postlink-cost driver. Keep
+generated sources separate from the RXBIN-only import/output root: expose only
+one intended provider per namespace. Compile the post/ADDRESS entry with compiler
+exits enabled (no `-x`), from a directory containing only its source and with
+binary-only imports; sibling generated sources must not be found through its
+input-directory or working-directory fallback. `-x` disables compiler exits,
+not optimisation. Default cost generation is unchanged. Use a fresh scratch
+prefix distinct from frozen
+inputs. Each static site admits exactly one pre/post pair; repeats or unmatched
+posts refuse the diagnostic rather than overwrite a state. A signal may leave
+an incomplete pair, which cannot qualify that invocation.
+
+The pointer-free packet uses `LCLIVE01`, an exact shared schema-layout spelling,
+little-endian i64 values, length-prefixed bytes/vectors and explicit object
+presence. Reject a different layout, embedded NUL in text, invalid presence,
+truncation, trailing bytes, dimension/allocation overflow and excessive lengths.
+Binary operands preserve arbitrary bytes. Current admission uses bounded canonical
+metadata/domain spellings; it does not promise arbitrary Rexx loose/Unicode
+comparison semantics. Packet size is capped at 64 MiB, decoder allocation at
+128 MiB and a logical array at 1,048,576 cells; pass admission further bounds the
+selected target/index. Decode, common admission and analysis counts are distinct.
+
+`native/liveness-current-direct.c` supports `--inspect INPUT` and
+`--roundtrip INPUT OUTPUT`; `LC_PACKET_ONLY=1` links these against the packet and
+graph components before the full pass is available. Roundtrip outputs must be
+distinct from the input, including filesystem aliases. `--run PRE EXPECTED_POST
+[ITERATIONS]` additionally links `liveness-current.c`, admits one raw pre-state,
+executes the current algorithm and checks every selected resulting field against
+the separate B post-state. Independent graph/hand-target and classification
+expectations remain necessary; a captured post-state alone is not an oracle.
+All count macros compile out of ordinary builds; build both `LC_COUNTS` and
+`LCG_COUNTS` consistently for the separate work-correspondence arm.
+
+Capture is correctness/prestate work, even with ticks enabled. Time B0 with the
+ordinary source-cost image without capture/audit. Compare its selected-pass
+parent CPU interval to native pass CPU, with no clocks inside getters. The native
+control reports raw file decode, admission, pass, output export, complete-state
+check and release separately. Its inclusive wall interval is a file-backed
+research-control boundary, not a measured RXPA or whole-constructor replacement.
+Expected-post loading is caller verification preparation outside that interval;
+per-owner comparison remains included and separately exposed. Preserve the
+independent one-local/no-ICOPY emitted target and 9/7 execution. Tiny admission,
+one genuine medium input, work/copy parity and the full C0 comparison remain open
+until their selected controls actually pass.
+
+`LIVENESS_COUNTS=ON` additionally enables the bounded work overlay in the private
+capture image. It changes five owners (target, IR, catalogue, cleanup and graph)
+and the existing capture helper. Counters start after pre-capture and stop before
+post-capture; ordinary source-cost/timing products remain unchanged. There are
+no getter clocks or instrumentation-only semantic queries. Compare this subset
+of named logical units, not the C convenience-helper totals or VM instructions:
+
+| Matched unit | Definition |
+|---|---|
+| `source_visits` | One iteration of each of liveness's four current-record scans. |
+| `catalog_fields`, `catalog_rowbytes` | Field entry; valid row's existing byte extent once per owned slice. Row bytes exclude the other VALUE/cast/argument copies and are not a CPU estimate. |
+| `operand_decodes`, `operand_probes` | `unpack` entry; each skipped ordinal-prefix header, excluding the selected header. |
+| `module_prepare`, `record_require`, `table_get` | Corresponding owning method entry, including provider-root and loaded-source validation calls. |
+| `attributes`, `schema_probes` | Arena attribute entry; each indexed or linear field-ordinal candidate/name test. |
+| `discard_hits`, `discard_misses` | Original ready-cache branch outcome, before charge/scan. |
+| Census/live queue pushes | Initial census seed versus initial reverse-RPO/predecessor live enqueue, reported separately. Their sum matches the C graph aggregate on this pass. |
+| Live queue pops/block visits | One waiting-ring pop; the pass does not consume the retirement census queue. |
+| `access.rows` | Retained ordinary/edge/boundary access-row cardinalities from the full post-state; append-only in each fresh owner. Domain and census rows in the C aggregate are separate. |
+
+Every replacement has a bounded exact anchor/count. Existing locals or raw
+cardinalities supply quantities. Complete pre/post state and ordinary ledgers
+must still match, and independent cells/hand targets remain binding. The native
+copy counters describe admitted logical copy roles; native compiler elimination
+of physical allocations is allowed. Do not equate them with VM copy dispatches
+or claim all C convenience counters have a literal B counterpart.
