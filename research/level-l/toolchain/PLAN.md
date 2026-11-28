@@ -25,7 +25,7 @@ shape through both isolated and native-default assembly/execution. Its overflow
 and status-band controls retain required copies. Ordinary, passive-observer and
 private timing drivers agree on output and public accounting.
 
-**Current, demand-revised and typed-catalogue liveness comparisons checked.**
+**Matched liveness comparisons through trusted traversal checked.**
 The tiny all-group consumer has exact Rexx/C post-state parity at all three
 liveness entries and matching bounded construction/query work counters. This
 qualifies a current-work comparison, not an integrated accelerator or a universal
@@ -33,9 +33,9 @@ language multiplier. Liveness construction/analysis is the largest selected
 pass; branch analysis remains a major unmatched stage. Initial canonical-profile
 construction alone is not a material acceleration boundary on this consumer.
 The tiny matched comparisons distinguish unnecessary binding queries and
-repeated catalogue decoding from execution and code-generation cost. They do not
-establish a whole-compiler ratio or remove the remaining checked-access and
-projection-validation amplification. Deliver the successful C kernel through RXPA afterward, including its full
+repeated catalogue decoding and redundant per-field owner validation from
+execution and code-generation cost. They do not establish a whole-compiler ratio
+or remove all remaining construction and checked-access costs. Deliver the successful C kernel through RXPA afterward, including its full
 boundary cost. Keep any compact representation compact through consumption.
 The focused sequence below governs this work;
 more closure tuning, retained sessions and new opcodes must follow measured demand.
@@ -271,8 +271,9 @@ is consumed. Scalar-frame handling keeps its existing catalogue-derived facts.
 Preserve required binding behavior, all six optimisation groups, the independent
 hand target and complete post-state parity. The separate size-one maintained
 loop hand target exercises a retained kind-2 binding domain and the LINK/read/
-UNLINK path through both implementations. B0/C0 remain the default controls;
-B1/C1 are explicit research variants, with production sources unchanged.
+UNLINK path through both implementations. B0/C0 remain frozen comparison controls;
+B1/C1 are explicit research variants. The later B3 shared traversal repair is
+separate from this demand change.
 Select the next material catalogue/checked-access representation or provider
 boundary from the remaining work; do not present this isolated demand change as
 complete feasibility or bundle unrelated edits into its comparison.
@@ -308,17 +309,47 @@ the retained-view entry with pending flow construction is still outside that
 boundary. This is an opt-in research representation, not a default-provider or
 whole-compiler feasibility qualification.
 
-**Next bounded crossover — proposed:** prioritise repeated projection-owner
-validation inside read-census and projected liveness, before convergence tuning.
-Compare the same algorithms in B/C using a private traversal view qualified at
-each kernel entry, with exact owner/revision validation before publication.
-Preserve bounds, accounting, queue order, required output and public stale-owner
-refusals; keep final settlement outside the view. Establish the actual mutation/
-callback boundaries before reuse, without adding a public unchecked API or a new
-proof framework. Repeated record-opcode retrieval and operand-vector prefix
-rescanning remain separate candidates. Native convenience-validation counts are
-not independently matched Rexx counts, and cached prepare calls are not repeated
-construction. Keep the medium consumer and real provider boundary open.
+**B3/C3 checked entry and trusted traversal — bounded comparison checked.**
+Replace repeated projection-owner validation inside read-census and projected
+liveness before convergence tuning. Finish lazy preparation and qualify the exact
+sealed input tuple once at kernel entry. During the synchronous observer-off
+region, those owners, bindings, semantic health and lifetimes cannot change;
+only disjoint result/work state is written. This invariant removes per-field and
+exit owner revalidation within that region. Callback, transformation, rebinding
+and external-reuse boundaries require fresh qualification. Own result completion,
+status/resource checks and required arithmetic/bounds duties remain binding.
+Combine each domain/kind read through private trusted access without allocating
+row objects, copying input vectors, exporting an unchecked public API or adding
+a mutable validation lease. Level B exports methods of public classes, so use
+module-private kernels with explicitly named, same-source physical field mappings
+for scoped RXAS borrowing; keep mappings and helpers coupled and preserve public
+method access. Do not infer private visibility from underscore names or introduce
+a capability-token framework. Preserve public stale-owner refusal, queue order,
+accounting, all six optimisation groups and independent handwritten quality.
+Retain checked access on any path lacking the closed-region proof.
+
+Compare the frozen B2/C2 control with the same revised access discipline in Rexx
+and C on the existing tiny all-group consumer. Reuse prepared Release inputs;
+separate ordinary serial timing from work/profile diagnostics. Check complete
+state/accounting, maintained graph lifecycle/bounds negatives and independent
+coalescing/retained-binding hand targets. Report pass and whole-consumer saving,
+remaining native ratio and causal residual costs in conversation. This qualifies
+only this bounded shared repair; medium scaling and the real provider boundary
+remain open. Repeated record-opcode retrieval and operand-vector prefix rescanning
+remain separate candidates. Native convenience-validation counts are not matched
+Rexx counts, and cached prepare calls are not repeated construction.
+
+The shared traversal repair, private borrowing/RXAS shape, complete physical
+attribute maps, graph lifecycle/refusal controls and checked-observer parity are
+qualified for this increment. All-group consumer state/accounting and independent
+coalescing/retained-binding quality are preserved; matched ordinary comparisons
+are complete. The selected pass remains outside the approximately 10x target.
+Access construction, metadata/component census and discard preflight are now the
+material remaining sections on this fixture. Diagnose those before more solver
+or queue tuning; source-level borrow setup remains included in measured costs.
+Native phase probes that materially perturb the sub-millisecond pass do not
+establish precise shares or deltas. Medium scaling and provider delivery remain
+open under the existing acceptance criteria.
 
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 

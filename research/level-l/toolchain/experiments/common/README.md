@@ -590,3 +590,35 @@ proof requests or reordered factories. Returned-result/counter/report overhead
 belongs to this diagnostic only. The surrounding pass clock is inclusive and
 must not be added to these section intervals. Ordinary B2/C2 timings and counted
 correctness controls remain free of the section probes.
+
+
+The B3/C3 comparison applies checked entry and trusted reads to read-census
+construction and observer-off projected liveness. B3 uses the shared graph
+owner's private, synchronous borrowed traversal; the solver equations, queue,
+fees and public checked queries remain shared. No view or copied input vector
+escapes. C3 uses `LCG_TRUSTED_TRAVERSAL=1` in addition to the C2 typed-catalogue
+and binding-demand definitions. Its ordinary, counted and diagnostic targets are
+`levell_liveness_trusted_traversal`, `levell_liveness_trusted_traversal_counts`
+and `levell_liveness_trusted_traversal_phases`; the two
+`levell_liveness_trusted_graph` controls reuse the independent graph oracle.
+The request/poststate format, descriptor argument and admitted capabilities are
+unchanged. Existing C0/C1/C2 targets keep the checked traversal.
+
+Use `LIVENESS_TRUSTED_TRAVERSAL=ON` for B3 capture preparation with the current
+reviewed graph source. The generator keeps explicit old/new graph source pins;
+`LIVENESS_GRAPH_INPUT` can select the frozen qualified graph input for a prior
+arm without another checkout. Do not silently regenerate an old B0/B1/B2 arm
+against the newly changed shared graph and describe it as the old algorithm.
+Preserve valid prepared comparison images before rebuilding affected members.
+Recheck the complete index/access attribute maps when changing internal physical
+bindings, and refresh affected imported-inline callers if their layout or code
+changes. Ordinary current graph controls compare with C3; historical checked
+controls require their matching frozen graph.
+
+Qualify the graph lifecycle/bounds controls, checked-observer/trusted parity,
+complete consumer state/accounting and independent coalescing/retained-binding
+hand targets before serial timing. Keep all six optimisation groups enabled.
+Report B2 versus B3 and C2 versus C3 in the same session, with whole-consumer and
+matched-pass intervals separate. Native helper-validation counters are not
+literal Rexx instruction counts. Any remaining input-borrow setup or per-read
+VM cost stays in the Rexx timing; it must not be subtracted as overhead.

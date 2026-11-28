@@ -5,6 +5,7 @@ import llir
 import llirgraph
 import llireffects
 import llirservices
+import llgraphobserve
 
 main: procedure = .int
   failures = diamond() + cycles() + protection() + effects() + accessdomains() + declaredcontrol() + typededges() + readcensus()
@@ -406,6 +407,22 @@ accessdomains: procedure = .int
   failures = failures + check(projection.domainname(slot.id()) = 'core.slot.' || slot.id(),'core slot domain identity remains canonical')
   failures = failures + check(live.slotbefore(storeop,slot.id()) = 0 & live.slotafter(storeop,slot.id()) & live.slotbefore(readop,slot.id()) & live.slotafter(readop,slot.id()) = 0,'core load and store retain canonical access semantics in a projection')
   failures = failures + check(projection.writes(conditional,intdomain) & projection.kills(conditional,intdomain) = 0 & projection.observes(watched,intdomain) & projection.reads(watched,intdomain) = 0,'observation and possible-write premises stay distinct')
+  /* The observer retains checked reads while the ordinary projected solve uses
+   * the closed borrowed traversal. Both must publish the same graph cells and
+   * charge the same logical work/storage, independently of diagnostic work. */
+  filter = .llgraphobserve..focus('ir.live')
+  recorder = .llgraphobserve..session(filter,128,262144,65536)
+  observedlive = index.accessliveness(reference projection)
+  attached = observedlive.observe(reference recorder,'components.parity')
+  failures = failures + check(attached & observedlive.status() = live.status() & recorder.events() > 0,'projected observer selects the checked traversal')
+  failures = failures + check(observedlive.usedwork() = live.usedwork() & observedlive.usedbytes() = live.usedbytes(),'projected checked and borrowed traversals retain exact logical accounting')
+  samecells = 1
+  do blockid = 1 to index.blocks()
+    do domainid = 1 to projection.domains()
+      if observedlive.domainin(blockid,domainid) <> live.domainin(blockid,domainid) | observedlive.domainout(blockid,domainid) <> live.domainout(blockid,domainid) then samecells = 0
+    end
+  end
+  failures = failures + check(samecells,'projected checked and borrowed traversals agree on every independent graph IN/OUT cell')
   partial = .llirgraph..access(reference index,'incomplete.v1'); unknown = partial.domain(fn.id(),'cell.unknown'); sealed = partial.seal()
   pinned = index.accessliveness(reference partial)
   failures = failures + check(sealed & pinned.status() = 'ok' & pinned.complete(fn.id()) = 0 & pinned.domainin(entry.id(),unknown) & pinned.domainout(done.id(),unknown),'missing access descriptions pin all function domains')

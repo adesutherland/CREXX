@@ -70,7 +70,7 @@ static int runowners(const char *pre,const char *post,unsigned iterations,const 
         lc_state_release(&state); elapsed[5]+=now(CLOCK_PROCESS_CPUTIME_ID)-start;
     }
     batch=now(CLOCK_MONOTONIC)-batch;
-    printf("LIVENESS_CURRENT|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|algorithm=%s|counter.scope=owner|time.scope=mean|import.bytes=%zu|import.cells=%" PRIu64,site,scope,iterations,LC_COUNTS,LC_TYPED_CATALOG?"typed-catalog+binding-demand":LC_BINDING_DEMAND?"binding-demand":"current",bytes,cells);
+    printf("LIVENESS_CURRENT|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|algorithm=%s|counter.scope=owner|time.scope=mean|import.bytes=%zu|import.cells=%" PRIu64,site,scope,iterations,LC_COUNTS,LCG_TRUSTED_TRAVERSAL?"trusted-traversal+typed-catalog+binding-demand":LC_TYPED_CATALOG?"typed-catalog+binding-demand":LC_BINDING_DEMAND?"binding-demand":"current",bytes,cells);
     static const char *names[]={"import.cpu.us","admission.cpu.us","pass.cpu.us","export.cpu.us","check.cpu.us","release.cpu.us"};
     for(unsigned i=0;i<6;i++)printf("|%s=%.3f",names[i],(double)elapsed[i]/iterations/1000.0);
     printf("|boundary.wall.us=%.3f|boundary.scope=file-backed-control",(double)batch/iterations/1000.0);

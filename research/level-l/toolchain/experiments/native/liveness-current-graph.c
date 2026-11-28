@@ -195,37 +195,53 @@ static lcg_int G_ID(lcg_graph *g,lcg_int unused) {
 GRAPH0(G_REVISION,g->stamp->revision)
 GRAPH0(G_SCHEMA,g->stamp->schema)
 GRAPH0(G_FUNCTIONS,g->functions)
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH0(G_BLOCKS,g->blocks)
+#endif
 GRAPH0(G_OPERATIONS,g->operations)
 GRAPH0(G_SLOTS,g->slots)
 GRAPH0(G_EDGES,g->edgeto.n)
 GRAPH0(G_TYPED,g->typed)
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH0(G_RPOSIZE,g->rpo.n)
+#endif
 GRAPH1(G_BLOCKFN,g->blocks,at(&g->blockfn,x))
 GRAPH1(G_OPBLOCK,g->operations,at(&g->opblock,x))
 GRAPH1(G_OPCODE,g->operations,at(&g->opcode,x))
 GRAPH1(G_OPSLOT,g->operations,at(&g->opslot,x))
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH1(G_FIRSTOP,g->blocks,at(&g->firstop,x))
+#endif
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH1(G_LASTOP,g->blocks,at(&g->lastop,x))
+#endif
 GRAPH1(G_NEXTOP,g->operations,at(&g->nextop,x))
 GRAPH1(G_SUCCESSORS,g->blocks,at(&g->succcount,x))
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH1(G_PREDECESSORS,g->blocks,at(&g->predcount,x))
+#endif
 GRAPH1(G_REACHABLE,g->blocks,at(&g->reachable,x))
 GRAPH1(G_SLOTFN,g->slots,at(&g->slotfn,x))
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH1(G_PINNEDSLOT,g->slots,at(&g->pinned,at(&g->slotfn,x)))
+#endif
+#if !LCG_TRUSTED_TRAVERSAL
 GRAPH1(G_RPO,g->rpo.n,at(&g->rpo,x))
+#endif
 static lcg_int G_SUCCESSOR(lcg_graph *g,lcg_int b,lcg_int ordinal) {
     COUNT(g->context,graph_calls,1);
     if(!grequire(g)||!bounds(g->context,b,g->blocks,"LL_IR_GRAPH_ID: entity outside index")||
        !bounds(g->context,ordinal,at(&g->succcount,b),"LL_IR_GRAPH_ID: entity outside index")) return 0;
     return at(&g->edgeto,at(&g->succstart,b)+ordinal-1);
 }
+#if !LCG_TRUSTED_TRAVERSAL
 static lcg_int G_PREDECESSOR(lcg_graph *g,lcg_int b,lcg_int ordinal) {
     COUNT(g->context,graph_calls,1);
     if(!grequire(g)||!bounds(g->context,b,g->blocks,"LL_IR_GRAPH_ID: entity outside index")||
        !bounds(g->context,ordinal,at(&g->predcount,b),"LL_IR_GRAPH_ID: entity outside index")) return 0;
     return at(&g->preds,at(&g->predstart,b)+ordinal-1);
 }
+#endif
 static lcg_int G_EDGEID(lcg_graph *g,lcg_int op,lcg_int ordinal) {
     lcg_int b;
     COUNT(g->context,graph_calls,1);
@@ -662,6 +678,142 @@ void lcg_access_release(lcg_access *a) {
     free(a->keys.v); free(a->profile);
     { lcg_context *context=a->context; memset(a,0,sizeof(*a)); a->context=context; a->status=LCG_INVALID; a->message="LL_IR_GRAPH_OWNER: access projection expired"; }
 }
+#if LCG_TRUSTED_TRAVERSAL
+/* Only census_build/live_run use these private reads, after qualifying their
+ * exact sealed graph/projection tuple. No callback, input mutation/rebinding
+ * or retained view crosses that synchronous region. Public getters below
+ * remain checked. IDs/ordinals still pass the same bounds authority; each
+ * paired row reads its domain/kind at one admitted row position. */
+#define KGRAPH0(name, expression) \
+static lcg_int K_##name(lcg_graph *g,lcg_int unused) { \
+    (void)unused;COUNT(g->context,graph_calls,1);return (expression); \
+}
+#define KGRAPH1(name, maximum, expression) \
+static lcg_int K_##name(lcg_graph *g,lcg_int x) { \
+    COUNT(g->context,graph_calls,1); \
+    if(!bounds(g->context,x,(maximum),"LL_IR_GRAPH_ID: entity outside index")) return 0; \
+    return (expression); \
+}
+KGRAPH0(G_BLOCKS,g->blocks)
+KGRAPH0(G_OPERATIONS,g->operations)
+KGRAPH0(G_SLOTS,g->slots)
+KGRAPH0(G_RPOSIZE,g->rpo.n)
+KGRAPH1(G_BLOCKFN,g->blocks,at(&g->blockfn,x))
+KGRAPH1(G_OPBLOCK,g->operations,at(&g->opblock,x))
+KGRAPH1(G_FIRSTOP,g->blocks,at(&g->firstop,x))
+KGRAPH1(G_LASTOP,g->blocks,at(&g->lastop,x))
+KGRAPH1(G_NEXTOP,g->operations,at(&g->nextop,x))
+KGRAPH1(G_SUCCESSORS,g->blocks,at(&g->succcount,x))
+KGRAPH1(G_PREDECESSORS,g->blocks,at(&g->predcount,x))
+KGRAPH1(G_REACHABLE,g->blocks,at(&g->reachable,x))
+KGRAPH1(G_PINNEDSLOT,g->slots,at(&g->pinned,at(&g->slotfn,x)))
+KGRAPH1(G_RPO,g->rpo.n,at(&g->rpo,x))
+#undef KGRAPH0
+#undef KGRAPH1
+static lcg_int K_SUCCESSOR(lcg_graph *g,lcg_int b,lcg_int ordinal) {
+    COUNT(g->context,graph_calls,1);
+    if(!bounds(g->context,b,g->blocks,"LL_IR_GRAPH_ID: entity outside index")||
+       !bounds(g->context,ordinal,at(&g->succcount,b),"LL_IR_GRAPH_ID: entity outside index")) return 0;
+    return at(&g->edgeto,at(&g->succstart,b)+ordinal-1);
+}
+static lcg_int K_PREDECESSOR(lcg_graph *g,lcg_int b,lcg_int ordinal) {
+    COUNT(g->context,graph_calls,1);
+    if(!bounds(g->context,b,g->blocks,"LL_IR_GRAPH_ID: entity outside index")||
+       !bounds(g->context,ordinal,at(&g->predcount,b),"LL_IR_GRAPH_ID: entity outside index")) return 0;
+    return at(&g->preds,at(&g->predstart,b)+ordinal-1);
+}
+static lcg_int k_edgeid(lcg_graph *g,lcg_int op,lcg_int ordinal) {
+    lcg_int b;COUNT(g->context,graph_calls,1);
+    if(!bounds(g->context,op,g->operations,"LL_IR_GRAPH_ID: entity outside index")) return 0;
+    b=at(&g->opblock,op);
+    if(at(&g->lastop,b)!=op) { fault(g->context,"LL_IR_EDGE_ID: operation is not a block terminator");return 0; }
+    if(!bounds(g->context,ordinal,at(&g->succcount,b),"LL_IR_GRAPH_ID: entity outside index")) return 0;
+    return at(&g->succstart,b)+ordinal-1;
+}
+static int k_aid(lcg_access *a,lcg_int id,lcg_int n) {
+    return bounds(a->context,id,n,"LL_IR_ACCESS_ID: entity outside projection");
+}
+static lcg_int K_DOMAINS(lcg_access *a) { return a->domains; }
+static lcg_int K_DOMAINFUNCTION(lcg_access *a,lcg_int d) {
+    return k_aid(a,d,a->domains) ? at(&a->domainfn,d) : 0;
+}
+static lcg_int K_FUNCTIONDOMAINS(lcg_access *a,lcg_int f) {
+    return k_aid(a,f,a->functions) ? at(&a->fncount,f) : 0;
+}
+static lcg_int K_FUNCTIONDOMAIN(lcg_access *a,lcg_int f,lcg_int i) {
+    if(!k_aid(a,f,a->functions)||!k_aid(a,i,at(&a->fncount,f))) return 0;
+    return at(&a->members,at(&a->fnstart,f)+i-1);
+}
+static int K_COMPLETE(lcg_access *a,lcg_int f) {
+    return k_aid(a,f,a->functions) ? at(&a->pinned,f)==0 : 0;
+}
+static lcg_int K_ACCESSES(lcg_access *a,lcg_int op) {
+    return k_aid(a,op,a->operations) ? at(&a->count,op) : 0;
+}
+static int k_accesspair(lcg_access *a,lcg_int op,lcg_int i,lcg_int *d,lcg_int *kind) {
+    lcg_int row;
+    if(!k_aid(a,op,a->operations)||!k_aid(a,i,at(&a->count,op))) return 0;
+    row=at(&a->start,op)+i-1;*d=at(&a->accessdomain,row);*kind=at(&a->accesskind,row);return 1;
+}
+static lcg_int K_EDGEACCESSES(lcg_access *a,lcg_int op,lcg_int ordinal) {
+    if(!k_aid(a,op,a->operations)) return 0;
+    return at(&a->edgecount,k_edgeid(a->owner,op,ordinal));
+}
+static int k_edgepair(lcg_access *a,lcg_int op,lcg_int ordinal,lcg_int i,lcg_int *d,lcg_int *kind) {
+    lcg_int edge,row;
+    if(!k_aid(a,op,a->operations)) return 0;
+    edge=k_edgeid(a->owner,op,ordinal);
+    if(!k_aid(a,i,at(&a->edgecount,edge))) return 0;
+    row=at(&a->edgestart,edge)+i-1;*kind=at(&a->edgekind,row);
+    if(*kind==1||*kind==2) *d=at(&a->edgedomain,row);
+    return 1;
+}
+static int K_EDGEHAS(lcg_access *a,lcg_int op,lcg_int ordinal,lcg_int d,lcg_int kind) {
+    lcg_int edge,i,end;
+    if(!k_aid(a,op,a->operations)||!k_aid(a,d,a->domains)) return 0;
+    edge=k_edgeid(a->owner,op,ordinal);end=at(&a->edgestart,edge)+at(&a->edgecount,edge)-1;
+    for(i=at(&a->edgestart,edge);i<=end;i++) { COUNT(a->context,linear_probes,1);if(at(&a->edgedomain,i)==d&&at(&a->edgekind,i)==kind) return 1; }
+    return 0;
+}
+static lcg_int K_BOUNDARYACCESSES(lcg_access *a,lcg_int op) {
+    return k_aid(a,op,a->operations) ? at(&a->boundarycount,op) : 0;
+}
+static lcg_int K_BOUNDARYDOMAIN(lcg_access *a,lcg_int op,lcg_int i) {
+    if(!k_aid(a,op,a->operations)||!k_aid(a,i,at(&a->boundarycount,op))) return 0;
+    return at(&a->boundarydomain,at(&a->boundarystart,op)+i-1);
+}
+static int K_BOUNDARYOBSERVES(lcg_access *a,lcg_int op,lcg_int d) {
+    lcg_int i,end;
+    if(!k_aid(a,op,a->operations)||!k_aid(a,d,a->domains)) return 0;
+    end=at(&a->boundarystart,op)+at(&a->boundarycount,op)-1;
+    for(i=at(&a->boundarystart,op);i<=end;i++) { COUNT(a->context,linear_probes,1);if(at(&a->boundarydomain,i)==d) return 1; }
+    return 0;
+}
+#define K_G_ID G_ID
+#define K_G(g,method,x) K_##method((g),(x))
+#define K_LPINNED(l,f) (K_COMPLETE((l)->projection,(f))==0)
+#define K_LDOMAINS(l,f) K_FUNCTIONDOMAINS((l)->projection,(f))
+#define K_LDOMAIN(l,f,i) K_FUNCTIONDOMAIN((l)->projection,(f),(i))
+#else
+#define K_G(g,method,x) G(g,method,x)
+#define K_LPINNED lpinned
+#define K_LDOMAINS ldomains
+#define K_LDOMAIN ldomain
+#define K_SUCCESSOR G_SUCCESSOR
+#define K_PREDECESSOR G_PREDECESSOR
+#define K_DOMAINS lcg_access_domains
+#define K_DOMAINFUNCTION lcg_access_domainfunction
+#define K_FUNCTIONDOMAINS lcg_access_functiondomains
+#define K_FUNCTIONDOMAIN lcg_access_functiondomain
+#define K_COMPLETE lcg_access_complete
+#define K_ACCESSES lcg_access_accesses
+#define K_EDGEACCESSES lcg_access_edgeaccesses
+#define K_EDGEHAS lcg_access_edgehas
+#define K_BOUNDARYACCESSES lcg_access_boundaryaccesses
+#define K_BOUNDARYDOMAIN lcg_access_boundarydomain
+#define K_BOUNDARYOBSERVES lcg_access_boundaryobserves
+#endif
+
 static int cownerlive(lcg_census *s) {
     lcg_graph *g=s->owner; lcg_access *a=s->access;
     COUNT(s->context,owner_checks,1);
@@ -699,21 +851,26 @@ void lcg_census_build(lcg_census *s) {
     if(s->prepared||s->status!=LCG_BUILDING) return;
     s->prepared=1;
     if(!cownerlive(s)) { s->status=LCG_INVALID; s->message="ir.readcensus.owner.stale"; return; }
-    operations=G(g,G_OPERATIONS,0); domains=lcg_access_domains(a); slots=G(g,G_SLOTS,0);
+    operations=K_G(g,G_OPERATIONS,0); domains=K_DOMAINS(a); slots=K_G(g,G_SLOTS,0);
     if(!cdebit(s,0,128)||!cprepay(s,operations,4,56)||!cprepay(s,domains,2,24)||!cprepay(s,slots,1,0)) return;
     s->queuecap=operations;
     for(d=1;d<=domains;d++) {
-        SET(c,s->counts,d,lcg_access_complete(a,lcg_access_domainfunction(a,d))==0);
+        SET(c,s->counts,d,K_COMPLETE(a,K_DOMAINFUNCTION(a,d))==0);
         SET(c,s->readerxor,d,0); SET(c,s->writerhead,d,0); COUNT(c,domain_visits,1);
-        if(d<=slots) { if(G(g,G_PINNEDSLOT,d)) { SET(c,s->counts,d,1); } }
+        if(d<=slots) { if(K_G(g,G_PINNEDSLOT,d)) { SET(c,s->counts,d,1); } }
     }
     for(op=1;op<=operations;op++) {
         COUNT(c,record_visits,1);
         SET(c,s->start,op,s->reads.n+1); SET(c,s->count,op,0); SET(c,s->retired,op,0);
         SET(c,s->queued,op,1); SET(c,s->queue,op,op); COUNT(c,queue_pushes,1);
-        accesses=lcg_access_accesses(a,op); if(!cprepay(s,accesses,4,0)) return;
+        accesses=K_ACCESSES(a,op); if(!cprepay(s,accesses,4,0)) return;
         for(i=1;i<=accesses;i++) {
+#if LCG_TRUSTED_TRAVERSAL
+            if(!k_accesspair(a,op,i,&d,&kind)) return;
+            COUNT(c,domain_visits,1);
+#else
             d=lcg_access_accessdomain(a,op,i); kind=lcg_access_accesskind(a,op,i); COUNT(c,domain_visits,1);
+#endif
             if(kind==1||kind==2) { SET(c,s->counts,d,at(&s->counts,d)+1); }
             if(kind==1) {
                 if(!cdebit(s,5,8)) return;
@@ -726,18 +883,24 @@ void lcg_census_build(lcg_census *s) {
                 SET(c,s->writerop,n,op); SET(c,s->writernext,n,at(&s->writerhead,d)); SET(c,s->writerhead,d,n); COUNT(c,materialized_rows,1);
             }
         }
-        boundaries=lcg_access_boundaryaccesses(a,op);
+        boundaries=K_BOUNDARYACCESSES(a,op);
         if(!cprepay(s,boundaries,1,0)||!cdebit(s,1,0)) return;
-        for(i=1;i<=boundaries;i++) { d=lcg_access_boundarydomain(a,op,i); SET(c,s->counts,d,at(&s->counts,d)+1); COUNT(c,domain_visits,1); }
-        if(G(g,G_NEXTOP,op)!=0) continue;
-        succ=G(g,G_SUCCESSORS,G(g,G_OPBLOCK,op));
+        for(i=1;i<=boundaries;i++) { d=K_BOUNDARYDOMAIN(a,op,i); SET(c,s->counts,d,at(&s->counts,d)+1); COUNT(c,domain_visits,1); }
+        if(K_G(g,G_NEXTOP,op)!=0) continue;
+        succ=K_G(g,G_SUCCESSORS,K_G(g,G_OPBLOCK,op));
         for(j=1;j<=succ;j++) {
             COUNT(c,edge_visits,1);
-            edgeaccesses=lcg_access_edgeaccesses(a,op,j);
+            edgeaccesses=K_EDGEACCESSES(a,op,j);
             if(!cprepay(s,edgeaccesses,3,0)||!cdebit(s,1,0)) return;
             for(i=1;i<=edgeaccesses;i++) {
+#if LCG_TRUSTED_TRAVERSAL
+                if(!k_edgepair(a,op,j,i,&d,&kind)) return;
+                if(kind!=1&&kind!=2) continue;
+                SET(c,s->counts,d,at(&s->counts,d)+1); COUNT(c,domain_visits,1);
+#else
                 kind=lcg_access_edgeaccesskind(a,op,j,i); if(kind!=1&&kind!=2) continue;
                 d=lcg_access_edgeaccessdomain(a,op,j,i); SET(c,s->counts,d,at(&s->counts,d)+1); COUNT(c,domain_visits,1);
+#endif
             }
         }
     }
@@ -807,8 +970,10 @@ void lcg_live_init(lcg_live *l,lcg_graph *g,lcg_access *a,lcg_int work,lcg_int b
     l->status=LCG_BUILDING; l->message=""; l->worklimit=work; l->bytelimit=bytes;
 }
 static int lpinned(lcg_live *l,lcg_int f) { return lcg_access_complete(l->projection,f)==0; }
+#if !LCG_TRUSTED_TRAVERSAL
 static lcg_int ldomains(lcg_live *l,lcg_int f) { return lcg_access_functiondomains(l->projection,f); }
 static lcg_int ldomain(lcg_live *l,lcg_int f,lcg_int i) { return lcg_access_functiondomain(l->projection,f,i); }
+#endif
 void lcg_live_run(lcg_live *l) {
     lcg_graph *g=l->owner; lcg_access *a=l->projection; lcg_context *c=l->context;
     lcg_vec pending={0},queued={0},successorids={0},successorcounts={0};
@@ -822,13 +987,13 @@ void lcg_live_run(lcg_live *l) {
     if(!lcg_allowance(c,l->worklimit)||!lcg_allowance(c,l->bytelimit)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live budgets must be positive"); return; }
     if(!g||!g->stamp||!g->stamp->alive) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: index expired"); return; }
     if(!lcg_graph_valid(g)) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: index unavailable"); return; }
-    l->identity=G(g,G_ID,0); l->blocks=G(g,G_BLOCKS,0); l->slots=G(g,G_SLOTS,0);
+    l->identity=K_G(g,G_ID,0); l->blocks=K_G(g,G_BLOCKS,0); l->slots=K_G(g,G_SLOTS,0);
     if(!a||!a->alive) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: access projection expired"); return; }
     if(!lcg_access_matches(a,g)) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: access projection unavailable or foreign"); return; }
     l->accessid=a->identity;
     if(!arequire(a)) return;
     l->profile=textcopy(c,a->profile); if(!l->profile) return;
-    l->slots=lcg_access_domains(a);
+    l->slots=K_DOMAINS(a);
     if(!policycheck(c,"ir.live.bytes",l->bytelimit,0,l->blocks,24)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.bytes exhausted"); return; }
     l->bytes=l->blocks*24;
     if(l->slots>0) {
@@ -844,35 +1009,40 @@ void lcg_live_run(lcg_live *l) {
     COUNT(c,cell_visits,(uint64_t)cells_count*4);
     for(b=1;b<=l->blocks;b++) {
         if(!lcg_vec_set(c,&queued,b,0)) goto done;
-        if(!G(g,G_REACHABLE,b)) continue;
-        f=G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
-        if(lpinned(l,f)) {
-            limit=ldomains(l,f);
+        if(!K_G(g,G_REACHABLE,b)) continue;
+        f=K_G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
+        if(K_LPINNED(l,f)) {
+            limit=K_LDOMAINS(l,f);
             for(i=1;i<=limit;i++) {
                 if(!lspend(l,1)) goto done;
-                s=ldomain(l,f,i); cell=(size_t)(offset+s-1);
+                s=K_LDOMAIN(l,f,i); cell=(size_t)(offset+s-1);
                 l->in[cell]=1; l->out[cell]=1; use[cell]=1; COUNT(c,cell_visits,1);
             }
         } else {
-            op=G(g,G_FIRSTOP,b);
+            op=K_G(g,G_FIRSTOP,b);
             while(op>0) {
                 if(!lspend(l,1)) goto done;
-                COUNT(c,record_visits,1); limit=lcg_access_accesses(a,op);
+                COUNT(c,record_visits,1); limit=K_ACCESSES(a,op);
                 for(i=1;i<=limit;i++) {
                     if(!lspend(l,1)) goto done;
+#if LCG_TRUSTED_TRAVERSAL
+                    if(!k_accesspair(a,op,i,&s,&kind)) goto done;
+                    cell=(size_t)(offset+s-1);
+#else
                     s=lcg_access_accessdomain(a,op,i); kind=lcg_access_accesskind(a,op,i); cell=(size_t)(offset+s-1);
+#endif
                     if(kind==1||kind==2) { if(!kill[cell]) use[cell]=1; }
                     else if(kind==8) kill[cell]=1;
                     COUNT(c,domain_visits,1);
                 }
-                op=G(g,G_NEXTOP,op);
+                op=K_G(g,G_NEXTOP,op);
             }
         }
     }
-    rposize=G(g,G_RPOSIZE,0);
+    rposize=K_G(g,G_RPOSIZE,0);
     for(p=rposize;p>=1;p--) {
         if(!lspend(l,1)) goto done;
-        b=G(g,G_RPO,p); tail++;
+        b=K_G(g,G_RPO,p); tail++;
         if(!lcg_vec_set(c,&pending,tail,b)||!lcg_vec_set(c,&queued,b,1)) goto done;
         waiting++; COUNT(c,queue_pushes,1);
     }
@@ -880,17 +1050,17 @@ void lcg_live_run(lcg_live *l) {
         b=at(&pending,head++); if(head>l->blocks) head=1;
         waiting--; if(!lcg_vec_set(c,&queued,b,0)) goto done;
         changed=0; COUNT(c,queue_pops,1); COUNT(c,block_visits,1);
-        f=G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
+        f=K_G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
         if(!lspend(l,1)) goto done;
-        domaincount=ldomains(l,f); pinned=0; successorcount=0; boundarycount=0;
+        domaincount=K_LDOMAINS(l,f); pinned=0; successorcount=0; boundarycount=0;
         if(domaincount>0) {
             if(!lspend(l,1)) goto done;
-            pinned=lpinned(l,f);
+            pinned=K_LPINNED(l,f);
             if(!pinned) {
                 if(!lspend(l,2)) goto done;
-                terminal=G(g,G_LASTOP,b); successorcount=G(g,G_SUCCESSORS,b);
+                terminal=K_G(g,G_LASTOP,b); successorcount=K_G(g,G_SUCCESSORS,b);
                 if(!lspend(l,1)) goto done;
-                boundarycount=lcg_access_boundaryaccesses(a,terminal);
+                boundarycount=K_BOUNDARYACCESSES(a,terminal);
                 if(successorcount>successorcapacity) {
                     growth=successorcount-successorcapacity;
                     if(!policycheck(c,"ir.live.bytes",l->bytelimit,l->bytes,growth,16)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.bytes exhausted"); goto done; }
@@ -898,26 +1068,26 @@ void lcg_live_run(lcg_live *l) {
                 }
                 for(j=1;j<=successorcount;j++) {
                     if(!lspend(l,2)) goto done;
-                    if(!lcg_vec_set(c,&successorids,j,G_SUCCESSOR(g,b,j)) ||
-                       !lcg_vec_set(c,&successorcounts,j,lcg_access_edgeaccesses(a,terminal,j))) goto done;
+                    if(!lcg_vec_set(c,&successorids,j,K_SUCCESSOR(g,b,j)) ||
+                       !lcg_vec_set(c,&successorcounts,j,K_EDGEACCESSES(a,terminal,j))) goto done;
                     COUNT(c,edge_visits,1);
                 }
             }
         }
         for(i=1;i<=domaincount;i++) {
             if(!lspend(l,1)) goto done;
-            s=ldomain(l,f,i); cell=(size_t)(offset+s-1); after=0; COUNT(c,domain_visits,1);
+            s=K_LDOMAIN(l,f,i); cell=(size_t)(offset+s-1); after=0; COUNT(c,domain_visits,1);
             if(pinned) after=1;
             else {
-                if(boundarycount>0) { if(!lspend(l,boundarycount)) goto done; after=lcg_access_boundaryobserves(a,terminal,s); }
+                if(boundarycount>0) { if(!lspend(l,boundarycount)) goto done; after=K_BOUNDARYOBSERVES(a,terminal,s); }
                 for(j=1;j<=successorcount;j++) {
                     if(!lspend(l,1)) goto done;
                     target=at(&successorids,j); incoming=l->in[(size_t)((target-1)*l->slots+s-1)]; COUNT(c,edge_visits,1);
                     if(at(&successorcounts,j)>0) {
                         if(at(&successorcounts,j)>INT64_MAX/3) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.work exhausted"); goto done; }
                         if(!lspend(l,at(&successorcounts,j)*3)) goto done;
-                        edgeuse=lcg_access_edgehas(a,terminal,j,s,1)||lcg_access_edgehas(a,terminal,j,s,2);
-                        incoming=edgeuse||(incoming&&!lcg_access_edgehas(a,terminal,j,s,8));
+                        edgeuse=K_EDGEHAS(a,terminal,j,s,1)||K_EDGEHAS(a,terminal,j,s,2);
+                        incoming=edgeuse||(incoming&&!K_EDGEHAS(a,terminal,j,s,8));
                     }
                     after|=incoming;
                 }
@@ -927,11 +1097,11 @@ void lcg_live_run(lcg_live *l) {
             COUNT(c,cell_visits,1);
         }
         if(changed) {
-            predecessors=G(g,G_PREDECESSORS,b);
+            predecessors=K_G(g,G_PREDECESSORS,b);
             for(p=1;p<=predecessors;p++) {
                 if(!lspend(l,1)) goto done;
-                source=G_PREDECESSOR(g,b,p);
-                if(G(g,G_REACHABLE,source)&&!at(&queued,source)) {
+                source=K_PREDECESSOR(g,b,p);
+                if(K_G(g,G_REACHABLE,source)&&!at(&queued,source)) {
                     tail++; if(tail>l->blocks) tail=1;
                     if(!lcg_vec_set(c,&pending,tail,source)||!lcg_vec_set(c,&queued,source,1)) goto done;
                     waiting++; COUNT(c,queue_pushes,1);

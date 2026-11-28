@@ -304,7 +304,23 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
       TIMEOUT 60 LABELS "level-l;research;liveness;component")
     crexx_register_test_prep_targets(TESTS ${_liveness_graph}
       TARGETS ${_liveness_graph})
-    foreach(_liveness_algorithm IN ITEMS current binding_demand typed_catalog)
+    # Exercise the same independent graph cells under the C3-only discipline.
+    set(_liveness_trusted_graph "levell_liveness_trusted_graph${_liveness_suffix}")
+    add_executable(${_liveness_trusted_graph}
+      "native/liveness-current-graph.c" "native/liveness-current-graph-test.c")
+    set_target_properties(${_liveness_trusted_graph} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    target_compile_definitions(${_liveness_trusted_graph} PRIVATE LCG_TRUSTED_TRAVERSAL=1)
+    if(_liveness_variant STREQUAL "counts")
+      target_compile_definitions(${_liveness_trusted_graph} PRIVATE LCG_COUNTS=1)
+    endif()
+    add_test(NAME ${_liveness_trusted_graph} COMMAND $<TARGET_FILE:${_liveness_trusted_graph}>)
+    set_tests_properties(${_liveness_trusted_graph} PROPERTIES
+      PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=5[|]failures=0"
+      TIMEOUT 60 LABELS "level-l;research;liveness;component")
+    crexx_register_test_prep_targets(TESTS ${_liveness_trusted_graph}
+      TARGETS ${_liveness_trusted_graph})
+    foreach(_liveness_algorithm IN ITEMS current binding_demand typed_catalog trusted_traversal)
       set(_liveness_direct "levell_liveness_${_liveness_algorithm}${_liveness_suffix}")
       add_executable(${_liveness_direct}
         "native/liveness-current-direct.c"
@@ -319,8 +335,12 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
       if(NOT _liveness_algorithm STREQUAL "current")
         target_compile_definitions(${_liveness_direct} PRIVATE LC_BINDING_DEMAND=1)
       endif()
-      if(_liveness_algorithm STREQUAL "typed_catalog")
+      if(_liveness_algorithm STREQUAL "typed_catalog" OR
+         _liveness_algorithm STREQUAL "trusted_traversal")
         target_compile_definitions(${_liveness_direct} PRIVATE LC_TYPED_CATALOG=1)
+      endif()
+      if(_liveness_algorithm STREQUAL "trusted_traversal")
+        target_compile_definitions(${_liveness_direct} PRIVATE LCG_TRUSTED_TRAVERSAL=1)
       endif()
       if(_liveness_variant STREQUAL "counts")
         target_compile_definitions(${_liveness_direct} PRIVATE
@@ -329,7 +349,7 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
     endforeach()
   endforeach()
   # Coarse cost attribution is deliberately separate from ordinary timing.
-  foreach(_liveness_algorithm IN ITEMS binding_demand typed_catalog)
+  foreach(_liveness_algorithm IN ITEMS binding_demand typed_catalog trusted_traversal)
     set(_liveness_phases "levell_liveness_${_liveness_algorithm}_phases")
     add_executable(${_liveness_phases}
       "native/liveness-current-direct.c" "native/liveness-current-packet.c"
@@ -341,8 +361,12 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
       C_STANDARD 11 C_STANDARD_REQUIRED YES)
     target_compile_definitions(${_liveness_phases} PRIVATE
       LC_BINDING_DEMAND=1 LC_PHASE_TIMERS=1)
-    if(_liveness_algorithm STREQUAL "typed_catalog")
+    if(_liveness_algorithm STREQUAL "typed_catalog" OR
+       _liveness_algorithm STREQUAL "trusted_traversal")
       target_compile_definitions(${_liveness_phases} PRIVATE LC_TYPED_CATALOG=1)
+    endif()
+    if(_liveness_algorithm STREQUAL "trusted_traversal")
+      target_compile_definitions(${_liveness_phases} PRIVATE LCG_TRUSTED_TRAVERSAL=1)
     endif()
   endforeach()
   add_executable(levell_liveness_capture

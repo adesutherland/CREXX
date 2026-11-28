@@ -55,6 +55,33 @@ query is supported; unavailable or stale owners signal instead of supplying a
 graph fact. Single-bound queries retain one owner guard, and queries with
 several bounds share that guard before checking each dimension. Checking
 `status()` first lets a caller handle bounded construction failure explicitly.
+Read-census construction and observer-off projected liveness use a closed,
+synchronous traversal after lazy preparation and exact owner admission. The
+sealed graph/access inputs, their reference bindings, semantic health and storage
+lifetimes remain unchanged throughout that region; only separate result and
+accounting state is written. Callers must not mutate or rebind these borrowed
+inputs reentrantly during an operation, including through an asynchronous
+handler. The API does not support concurrent or reentrant input mutation; public
+checks continue to reject replacement between calls. Module-private kernels
+borrow the required arrays once and read each domain/kind pair together. They do not revalidate owners per
+field or at an unchanged exit. Required bounds, arithmetic, resource and result
+completion checks remain. Observer/callback paths without this invariant retain
+checked access; transformation, rebinding and later external reuse are fresh
+admission boundaries.
+
+The private borrowing code and explicitly mapped owner attributes live together
+in `llirgraph.crexx`. Those mappings support this internal RXAS access only, not
+a public storage ABI. Public factories/getters retain their checked contracts;
+no unchecked view, mutable validity lease or copied array snapshot escapes the
+kernel. Acquisition reports success only after every input reference is acquired
+and temporary raw links are restored. Failure cleanup uses the existing named
+selector and typed relay, preserving normally ignored notifications; a resumed
+failed acquisition cannot publish a partial result. A valid transformed graph
+may differ from its predecessor: structural validity, live reference identity
+and applicability of previously computed facts
+are separate obligations. This scoped traversal change introduces no cross-edit
+analysis reuse or automatic invalidation framework.
+
 `loops(work,bytes)` adds SCCs, cyclic/irreducible classification, backedges and
 natural-loop header/membership queries. It does not claim a nesting forest for
 irreducible control. `liveness(work,bytes)` supplies slot entry/exit and operation

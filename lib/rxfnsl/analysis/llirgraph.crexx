@@ -18,6 +18,240 @@ bad: procedure = .void
   assembler signal "ERROR",message
   return
 
+/** Module-private borrowed input columns for checked census/projected-live
+ * traversals. The caller qualifies the sealed access/index tuple before entry
+ * and keeps its owners, bindings and semantic health unchanged through the
+ * synchronous observer-off region. Only disjoint result/work state is written.
+ * Reentrant input mutation/rebinding is outside this stable-input precondition;
+ * the borrow does not provide a general concurrency guarantee.
+ * Each explicit slot is paired with a named register mapping on its owner below;
+ * neither the slots nor these helpers are a public layout/access contract.
+ * Return references to linked owner attributes, never to local placeholder arrays.
+ * Authored links are unlinked on both normal and relayed-signal exits; caller
+ * dereference bindings have normal lexical cleanup on every kernel exit.
+ */
+walkaccess: procedure = .int
+  arg owner = reference .llirgraph..access, expose starts_ref = reference .int[], expose counts_ref = reference .int[], expose domains_ref = reference .int[], expose kinds_ref = reference .int[], expose domainfn_ref = reference .int[], expose pinned_ref = reference .int[], expose fnstarts_ref = reference .int[], expose fncounts_ref = reference .int[], expose members_ref = reference .int[], expose edgestarts_ref = reference .int[], expose edgecounts_ref = reference .int[], expose edgedomains_ref = reference .int[], expose edgekinds_ref = reference .int[], expose boundarystarts_ref = reference .int[], expose boundarycounts_ref = reference .int[], expose boundarydomains_ref = reference .int[]
+  constant WALK_ACCESS_STARTS = 37
+  constant WALK_ACCESS_COUNTS = 10
+  constant WALK_ACCESS_DOMAINS = 1
+  constant WALK_ACCESS_KINDS = 2
+  constant WALK_ACCESS_DOMAINFN = 11
+  constant WALK_ACCESS_PINNED = 31
+  constant WALK_ACCESS_FNSTARTS = 21
+  constant WALK_ACCESS_FNCOUNTS = 20
+  constant WALK_ACCESS_MEMBERS = 27
+  constant WALK_ACCESS_EDGESTARTS = 17
+  constant WALK_ACCESS_EDGECOUNTS = 13
+  constant WALK_ACCESS_EDGEDOMAINS = 14
+  constant WALK_ACCESS_EDGEKINDS = 15
+  constant WALK_ACCESS_BOUNDARYSTARTS = 6
+  constant WALK_ACCESS_BOUNDARYCOUNTS = 3
+  constant WALK_ACCESS_BOUNDARYDOMAINS = 4
+  inputs = dereference owner
+  starts = .int[]
+  counts = .int[]
+  domains = .int[]
+  kinds = .int[]
+  domainfn = .int[]
+  pinned = .int[]
+  fnstarts = .int[]
+  fncounts = .int[]
+  members = .int[]
+  edgestarts = .int[]
+  edgecounts = .int[]
+  edgedomains = .int[]
+  edgekinds = .int[]
+  boundarystarts = .int[]
+  boundarycounts = .int[]
+  boundarydomains = .int[]
+  do
+    assembler linkattr1 starts,inputs,WALK_ACCESS_STARTS
+    assembler linkattr1 counts,inputs,WALK_ACCESS_COUNTS
+    assembler linkattr1 domains,inputs,WALK_ACCESS_DOMAINS
+    assembler linkattr1 kinds,inputs,WALK_ACCESS_KINDS
+    assembler linkattr1 domainfn,inputs,WALK_ACCESS_DOMAINFN
+    assembler linkattr1 pinned,inputs,WALK_ACCESS_PINNED
+    assembler linkattr1 fnstarts,inputs,WALK_ACCESS_FNSTARTS
+    assembler linkattr1 fncounts,inputs,WALK_ACCESS_FNCOUNTS
+    assembler linkattr1 members,inputs,WALK_ACCESS_MEMBERS
+    assembler linkattr1 edgestarts,inputs,WALK_ACCESS_EDGESTARTS
+    assembler linkattr1 edgecounts,inputs,WALK_ACCESS_EDGECOUNTS
+    assembler linkattr1 edgedomains,inputs,WALK_ACCESS_EDGEDOMAINS
+    assembler linkattr1 edgekinds,inputs,WALK_ACCESS_EDGEKINDS
+    assembler linkattr1 boundarystarts,inputs,WALK_ACCESS_BOUNDARYSTARTS
+    assembler linkattr1 boundarycounts,inputs,WALK_ACCESS_BOUNDARYCOUNTS
+    assembler linkattr1 boundarydomains,inputs,WALK_ACCESS_BOUNDARYDOMAINS
+    starts_ref = reference starts
+    counts_ref = reference counts
+    domains_ref = reference domains
+    kinds_ref = reference kinds
+    domainfn_ref = reference domainfn
+    pinned_ref = reference pinned
+    fnstarts_ref = reference fnstarts
+    fncounts_ref = reference fncounts
+    members_ref = reference members
+    edgestarts_ref = reference edgestarts
+    edgecounts_ref = reference edgecounts
+    edgedomains_ref = reference edgedomains
+    edgekinds_ref = reference edgekinds
+    boundarystarts_ref = reference boundarystarts
+    boundarycounts_ref = reference boundarycounts
+    boundarydomains_ref = reference boundarydomains
+  on signal failure,error,overflow_underflow,division_by_zero,conversion_error,invalid_arguments,out_of_range,unicode_error,reference_invalid,object_not_initialized,rxbin_corruption,unknown_instruction,function_not_found,not_implemented,invalid_signal_code,notready,cancel,quit,term,posix_int,channel_error,task_failure,other as problem
+    assembler unlink starts
+    assembler unlink counts
+    assembler unlink domains
+    assembler unlink kinds
+    assembler unlink domainfn
+    assembler unlink pinned
+    assembler unlink fnstarts
+    assembler unlink fncounts
+    assembler unlink members
+    assembler unlink edgestarts
+    assembler unlink edgecounts
+    assembler unlink edgedomains
+    assembler unlink edgekinds
+    assembler unlink boundarystarts
+    assembler unlink boundarycounts
+    assembler unlink boundarydomains
+    call rxfnsb..signalrelay(problem)
+    return 0
+  end
+  assembler unlink starts
+  assembler unlink counts
+  assembler unlink domains
+  assembler unlink kinds
+  assembler unlink domainfn
+  assembler unlink pinned
+  assembler unlink fnstarts
+  assembler unlink fncounts
+  assembler unlink members
+  assembler unlink edgestarts
+  assembler unlink edgecounts
+  assembler unlink edgedomains
+  assembler unlink edgekinds
+  assembler unlink boundarystarts
+  assembler unlink boundarycounts
+  assembler unlink boundarydomains
+  return 1
+
+walkindex: procedure = .int
+  arg owner = reference .llirgraph..index, expose blockfn_ref = reference .int[], expose edgeto_ref = reference .int[], expose firstop_ref = reference .int[], expose lastop_ref = reference .int[], expose nextop_ref = reference .int[], expose opblock_ref = reference .int[], expose pinned_ref = reference .int[], expose predcounts_ref = reference .int[], expose preds_ref = reference .int[], expose predstarts_ref = reference .int[], expose reachable_ref = reference .int[], expose rpo_ref = reference .int[], expose slotfn_ref = reference .int[], expose succcounts_ref = reference .int[], expose succstarts_ref = reference .int[]
+  constant WALK_INDEX_BLOCKFN = 1
+  constant WALK_INDEX_EDGETO = 11
+  constant WALK_INDEX_FIRSTOP = 13
+  constant WALK_INDEX_LASTOP = 27
+  constant WALK_INDEX_NEXTOP = 30
+  constant WALK_INDEX_OPBLOCK = 31
+  constant WALK_INDEX_PINNED = 37
+  constant WALK_INDEX_PREDCOUNTS = 38
+  constant WALK_INDEX_PREDS = 41
+  constant WALK_INDEX_PREDSTARTS = 42
+  constant WALK_INDEX_REACHABLE = 44
+  constant WALK_INDEX_RPO = 53
+  constant WALK_INDEX_SLOTFN = 55
+  constant WALK_INDEX_SUCCCOUNTS = 58
+  constant WALK_INDEX_SUCCSTARTS = 59
+  inputs = dereference owner
+  blockfn = .int[]
+  edgeto = .int[]
+  firstop = .int[]
+  lastop = .int[]
+  nextop = .int[]
+  opblock = .int[]
+  pinned = .int[]
+  predcounts = .int[]
+  preds = .int[]
+  predstarts = .int[]
+  reachable = .int[]
+  rpo = .int[]
+  slotfn = .int[]
+  succcounts = .int[]
+  succstarts = .int[]
+  do
+    assembler linkattr1 blockfn,inputs,WALK_INDEX_BLOCKFN
+    assembler linkattr1 edgeto,inputs,WALK_INDEX_EDGETO
+    assembler linkattr1 firstop,inputs,WALK_INDEX_FIRSTOP
+    assembler linkattr1 lastop,inputs,WALK_INDEX_LASTOP
+    assembler linkattr1 nextop,inputs,WALK_INDEX_NEXTOP
+    assembler linkattr1 opblock,inputs,WALK_INDEX_OPBLOCK
+    assembler linkattr1 pinned,inputs,WALK_INDEX_PINNED
+    assembler linkattr1 predcounts,inputs,WALK_INDEX_PREDCOUNTS
+    assembler linkattr1 preds,inputs,WALK_INDEX_PREDS
+    assembler linkattr1 predstarts,inputs,WALK_INDEX_PREDSTARTS
+    assembler linkattr1 reachable,inputs,WALK_INDEX_REACHABLE
+    assembler linkattr1 rpo,inputs,WALK_INDEX_RPO
+    assembler linkattr1 slotfn,inputs,WALK_INDEX_SLOTFN
+    assembler linkattr1 succcounts,inputs,WALK_INDEX_SUCCCOUNTS
+    assembler linkattr1 succstarts,inputs,WALK_INDEX_SUCCSTARTS
+    blockfn_ref = reference blockfn
+    edgeto_ref = reference edgeto
+    firstop_ref = reference firstop
+    lastop_ref = reference lastop
+    nextop_ref = reference nextop
+    opblock_ref = reference opblock
+    pinned_ref = reference pinned
+    predcounts_ref = reference predcounts
+    preds_ref = reference preds
+    predstarts_ref = reference predstarts
+    reachable_ref = reference reachable
+    rpo_ref = reference rpo
+    slotfn_ref = reference slotfn
+    succcounts_ref = reference succcounts
+    succstarts_ref = reference succstarts
+  on signal failure,error,overflow_underflow,division_by_zero,conversion_error,invalid_arguments,out_of_range,unicode_error,reference_invalid,object_not_initialized,rxbin_corruption,unknown_instruction,function_not_found,not_implemented,invalid_signal_code,notready,cancel,quit,term,posix_int,channel_error,task_failure,other as problem
+    assembler unlink blockfn
+    assembler unlink edgeto
+    assembler unlink firstop
+    assembler unlink lastop
+    assembler unlink nextop
+    assembler unlink opblock
+    assembler unlink pinned
+    assembler unlink predcounts
+    assembler unlink preds
+    assembler unlink predstarts
+    assembler unlink reachable
+    assembler unlink rpo
+    assembler unlink slotfn
+    assembler unlink succcounts
+    assembler unlink succstarts
+    call rxfnsb..signalrelay(problem)
+    return 0
+  end
+  assembler unlink blockfn
+  assembler unlink edgeto
+  assembler unlink firstop
+  assembler unlink lastop
+  assembler unlink nextop
+  assembler unlink opblock
+  assembler unlink pinned
+  assembler unlink predcounts
+  assembler unlink preds
+  assembler unlink predstarts
+  assembler unlink reachable
+  assembler unlink rpo
+  assembler unlink slotfn
+  assembler unlink succcounts
+  assembler unlink succstarts
+  return 1
+
+/* The row scans retain the checked getters' order and early return, but accept
+ * only input columns already borrowed by the closed kernel. ARG EXPOSE avoids
+ * array VALUE copies; these procedures are not exported from this module. */
+walkhas: procedure = .int
+  arg expose domains = .int[], expose kinds = .int[], first = .int, count = .int, domain = .int, kind = .int
+  do i = first to first + count - 1
+    if domains[i] = domain & kinds[i] = kind then return 1
+  end
+  return 0
+walkcontains: procedure = .int
+  arg expose domains = .int[], first = .int, count = .int, domain = .int
+  do i = first to first + count - 1
+    if domains[i] = domain then return 1
+  end
+  return 0
+
 /** Sealed typed annotations of actual ordered successors. Adapters split
  * edge-bearing operations into terminal positions before constructing this
  * profile. Boundary rows never invent cross-function IR successors.
@@ -298,27 +532,28 @@ index: class
   _fnopstart = .int[]
   _fnopcount = .int[]
   _fnops = .int[]
-  _pinned = .int[]
-  _blockfn = .int[]
-  _firstop = .int[]
-  _lastop = .int[]
-  _nextop = .int[]
-  _opblock = .int[]
+  /* Same-module walkindex interop: keep named mappings and helper constants paired. */
+  _pinned = .int[] with register.37
+  _blockfn = .int[] with register.1
+  _firstop = .int[] with register.13
+  _lastop = .int[] with register.27
+  _nextop = .int[] with register.30
+  _opblock = .int[] with register.31
   _opposition = .int[]
   _opcode = .int[]
   _opslot = .int[]
-  _succstart = .int[]
-  _succcount = .int[]
+  _succstart = .int[] with register.59
+  _succcount = .int[] with register.58
   _predhead = .int[]
-  _predcount = .int[]
-  _predstart = .int[]
-  _preds = .int[]
+  _predcount = .int[] with register.38
+  _predstart = .int[] with register.42
+  _preds = .int[] with register.41
   _edgefrom = .int[]
-  _edgeto = .int[]
+  _edgeto = .int[] with register.11
   _prednext = .int[]
-  _reachable = .int[]
+  _reachable = .int[] with register.44
   _entry = .int[]
-  _rpo = .int[]
+  _rpo = .int[] with register.53
   _rank = .int[]
   _idom = .int[]
   _dompre = .int[]
@@ -332,7 +567,7 @@ index: class
   _useop = .int[]
   _usenext = .int[]
   _lastuse = .int[]
-  _slotfn = .int[]
+  _slotfn = .int[] with register.55
   _readhead = .int[]
   _readtail = .int[]
   _readcount = .int[]
@@ -1075,26 +1310,27 @@ access: class
   _functions = .int
   _core = .int
   _domains = .int
-  _domainfn = .int[]
+  /* Same-module walkaccess interop: keep named mappings and helper constants paired. */
+  _domainfn = .int[] with register.11
   _keys = .string[]
   _known = .int[]
-  _start = .int[]
-  _count = .int[]
-  _accessdomain = .int[]
-  _accesskind = .int[]
-  _pinned = .int[]
-  _fnstart = .int[]
-  _fncount = .int[]
-  _members = .int[]
-  _edgestart = .int[]
-  _edgecount = .int[]
+  _start = .int[] with register.37
+  _count = .int[] with register.10
+  _accessdomain = .int[] with register.1
+  _accesskind = .int[] with register.2
+  _pinned = .int[] with register.31
+  _fnstart = .int[] with register.21
+  _fncount = .int[] with register.20
+  _members = .int[] with register.27
+  _edgestart = .int[] with register.17
+  _edgecount = .int[] with register.13
   _edgeknown = .int[]
-  _edgedomain = .int[]
-  _edgekind = .int[]
-  _boundarystart = .int[]
-  _boundarycount = .int[]
+  _edgedomain = .int[] with register.14
+  _edgekind = .int[] with register.15
+  _boundarystart = .int[] with register.6
+  _boundarycount = .int[] with register.3
   _boundaryknown = .int[]
-  _boundarydomain = .int[]
+  _boundarydomain = .int[] with register.4
   *: factory
     arg owner = reference .llirgraph..index, profile = .string, entries = 1000000, bytes = 67108864, work = 1000000
     graph = .llirgraph..index
@@ -1623,6 +1859,71 @@ readcensus: class
     d = .int; op = .int; i = .int; j = .int; n = .int; kind = .int
     accesses = .int; boundaries = .int; edgeaccesses = .int; readers = .int
     graph = dereference _owner; rows = dereference _access
+    a_starts_ref = reference .int[]
+    a_counts_ref = reference .int[]
+    a_domains_ref = reference .int[]
+    a_kinds_ref = reference .int[]
+    a_domainfn_ref = reference .int[]
+    a_pinned_ref = reference .int[]
+    a_fnstarts_ref = reference .int[]
+    a_fncounts_ref = reference .int[]
+    a_members_ref = reference .int[]
+    a_edgestarts_ref = reference .int[]
+    a_edgecounts_ref = reference .int[]
+    a_edgedomains_ref = reference .int[]
+    a_edgekinds_ref = reference .int[]
+    a_boundarystarts_ref = reference .int[]
+    a_boundarycounts_ref = reference .int[]
+    a_boundarydomains_ref = reference .int[]
+    g_blockfn_ref = reference .int[]
+    g_edgeto_ref = reference .int[]
+    g_firstop_ref = reference .int[]
+    g_lastop_ref = reference .int[]
+    g_nextop_ref = reference .int[]
+    g_opblock_ref = reference .int[]
+    g_pinned_ref = reference .int[]
+    g_predcounts_ref = reference .int[]
+    g_preds_ref = reference .int[]
+    g_predstarts_ref = reference .int[]
+    g_reachable_ref = reference .int[]
+    g_rpo_ref = reference .int[]
+    g_slotfn_ref = reference .int[]
+    g_succcounts_ref = reference .int[]
+    g_succstarts_ref = reference .int[]
+    if walkaccess(_access,a_starts_ref,a_counts_ref,a_domains_ref,a_kinds_ref,a_domainfn_ref,a_pinned_ref,a_fnstarts_ref,a_fncounts_ref,a_members_ref,a_edgestarts_ref,a_edgecounts_ref,a_edgedomains_ref,a_edgekinds_ref,a_boundarystarts_ref,a_boundarycounts_ref,a_boundarydomains_ref) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.borrow.unavailable'; return; end
+    if walkindex(_owner,g_blockfn_ref,g_edgeto_ref,g_firstop_ref,g_lastop_ref,g_nextop_ref,g_opblock_ref,g_pinned_ref,g_predcounts_ref,g_preds_ref,g_predstarts_ref,g_reachable_ref,g_rpo_ref,g_slotfn_ref,g_succcounts_ref,g_succstarts_ref) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.borrow.unavailable'; return; end
+    a_starts = dereference a_starts_ref
+    a_counts = dereference a_counts_ref
+    a_domains = dereference a_domains_ref
+    a_kinds = dereference a_kinds_ref
+    a_domainfn = dereference a_domainfn_ref
+    a_pinned = dereference a_pinned_ref
+    a_fnstarts = dereference a_fnstarts_ref
+    a_fncounts = dereference a_fncounts_ref
+    a_members = dereference a_members_ref
+    a_edgestarts = dereference a_edgestarts_ref
+    a_edgecounts = dereference a_edgecounts_ref
+    a_edgedomains = dereference a_edgedomains_ref
+    a_edgekinds = dereference a_edgekinds_ref
+    a_boundarystarts = dereference a_boundarystarts_ref
+    a_boundarycounts = dereference a_boundarycounts_ref
+    a_boundarydomains = dereference a_boundarydomains_ref
+    g_blockfn = dereference g_blockfn_ref
+    g_edgeto = dereference g_edgeto_ref
+    g_firstop = dereference g_firstop_ref
+    g_lastop = dereference g_lastop_ref
+    g_nextop = dereference g_nextop_ref
+    g_opblock = dereference g_opblock_ref
+    g_pinned = dereference g_pinned_ref
+    g_predcounts = dereference g_predcounts_ref
+    g_preds = dereference g_preds_ref
+    g_predstarts = dereference g_predstarts_ref
+    g_reachable = dereference g_reachable_ref
+    g_rpo = dereference g_rpo_ref
+    g_slotfn = dereference g_slotfn_ref
+    g_succcounts = dereference g_succcounts_ref
+    g_succstarts = dereference g_succstarts_ref
+    row = .int; edge = .int
     operations = graph.operations(); domains = rows.domains(); slots = graph.slots()
     if debit(0,128) = 0 then return
     if prepay(operations,4,56) = 0 then return
@@ -1630,15 +1931,15 @@ readcensus: class
     if prepay(slots,1,0) = 0 then return
     _queuecap = operations
     do d = 1 to domains
-      _counts[d] = rows.complete(rows.domainfunction(d)) = 0; _readerxor[d] = 0; _writerhead[d] = 0
-      if d <= slots then do; if graph.pinnedslot(d) then _counts[d] = 1; end
+      _counts[d] = a_pinned[a_domainfn[d]] <> 0; _readerxor[d] = 0; _writerhead[d] = 0
+      if d <= slots then do; if g_pinned[g_slotfn[d]] then _counts[d] = 1; end
     end
     do op = 1 to operations
       _start[op] = _reads[0] + 1; _count[op] = 0; _retired[op] = 0; _queued[op] = 1; _queue[op] = op
-      accesses = rows.accesses(op)
+      accesses = a_counts[op]
       if prepay(accesses,4,0) = 0 then return
       do i = 1 to accesses
-        d = rows.accessdomain(op,i); kind = rows.accesskind(op,i)
+        row = a_starts[op] + i - 1; d = a_domains[row]; kind = a_kinds[row]
         if kind = 1 | kind = 2 then _counts[d] = _counts[d] + 1
         if kind = 1 then do
           if debit(5,8) = 0 then return
@@ -1655,23 +1956,23 @@ readcensus: class
           n = _writerop[0] + 1; _writerop[n] = op; _writernext[n] = _writerhead[d]; _writerhead[d] = n
         end
       end
-      boundaries = rows.boundaryaccesses(op)
+      boundaries = a_boundarycounts[op]
       if prepay(boundaries,1,0) = 0 then return
       if debit(1) = 0 then return
       if boundaries > 0 then do
         do i = 1 to boundaries
-          d = rows.boundarydomain(op,i); _counts[d] = _counts[d] + 1
+          d = a_boundarydomains[a_boundarystarts[op] + i - 1]; _counts[d] = _counts[d] + 1
         end
       end
-      if graph.nextop(op) <> 0 then iterate
-      do j = 1 to graph.successors(graph.opblock(op))
-        edgeaccesses = rows.edgeaccesses(op,j)
+      if g_nextop[op] <> 0 then iterate
+      do j = 1 to g_succcounts[g_opblock[op]]
+        edge = g_succstarts[g_opblock[op]] + j - 1; edgeaccesses = a_edgecounts[edge]
         if prepay(edgeaccesses,3,0) = 0 then return
         if debit(1) = 0 then return
         do i = 1 to edgeaccesses
-          kind = rows.edgeaccesskind(op,j,i)
+          row = a_edgestarts[edge] + i - 1; kind = a_edgekinds[row]
           if kind <> 1 & kind <> 2 then iterate
-          d = rows.edgeaccessdomain(op,j,i); _counts[d] = _counts[d] + 1
+          d = a_edgedomains[row]; _counts[d] = _counts[d] + 1
         end
       end
     end
@@ -1827,7 +2128,7 @@ live: class
     if _status <> 'building' then return
     work = _worklimit; bytes = _bytelimit; owner = _owner
     b = .int; f = .int; offset = .int; i = .int; s = .int; at = .int; op = .int; p = .int; source = .int
-    projection = .llirgraph..access; kind = .int
+    projection = .llirgraph..access; kind = .int; edgeuse = .int
     domaincount = .int; pinned = .int; terminal = .int; successorcount = .int; boundarycount = .int
     successorids = .int[]; successorcounts = .int[]
     successorcapacity = 0; successorwidth = 8; growth = .int; j = .int; target = .int
@@ -1852,6 +2153,79 @@ live: class
       if projection.matches(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: access projection unavailable or foreign'); return; end
       _accessid = projection.identity(); _profile = projection.profile(); _slots = projection.domains()
     end
+    /* No callbacks or input writes occur in this projected observer-off region.
+     * The entry checks above finish lazy preparation and qualify the exact tuple.
+     * Checked paths bind empty local columns and never read them. One body owns
+     * the transfer equations, queue order and resource accounting for both. */
+    trusted = _projected & _observing = 0
+    emptycolumns = .int[]
+    a_starts_ref = reference emptycolumns
+    a_counts_ref = reference emptycolumns
+    a_domains_ref = reference emptycolumns
+    a_kinds_ref = reference emptycolumns
+    a_domainfn_ref = reference emptycolumns
+    a_pinned_ref = reference emptycolumns
+    a_fnstarts_ref = reference emptycolumns
+    a_fncounts_ref = reference emptycolumns
+    a_members_ref = reference emptycolumns
+    a_edgestarts_ref = reference emptycolumns
+    a_edgecounts_ref = reference emptycolumns
+    a_edgedomains_ref = reference emptycolumns
+    a_edgekinds_ref = reference emptycolumns
+    a_boundarystarts_ref = reference emptycolumns
+    a_boundarycounts_ref = reference emptycolumns
+    a_boundarydomains_ref = reference emptycolumns
+    g_blockfn_ref = reference emptycolumns
+    g_edgeto_ref = reference emptycolumns
+    g_firstop_ref = reference emptycolumns
+    g_lastop_ref = reference emptycolumns
+    g_nextop_ref = reference emptycolumns
+    g_opblock_ref = reference emptycolumns
+    g_pinned_ref = reference emptycolumns
+    g_predcounts_ref = reference emptycolumns
+    g_preds_ref = reference emptycolumns
+    g_predstarts_ref = reference emptycolumns
+    g_reachable_ref = reference emptycolumns
+    g_rpo_ref = reference emptycolumns
+    g_slotfn_ref = reference emptycolumns
+    g_succcounts_ref = reference emptycolumns
+    g_succstarts_ref = reference emptycolumns
+    if trusted then do
+      if walkaccess(projection_ref,a_starts_ref,a_counts_ref,a_domains_ref,a_kinds_ref,a_domainfn_ref,a_pinned_ref,a_fnstarts_ref,a_fncounts_ref,a_members_ref,a_edgestarts_ref,a_edgecounts_ref,a_edgedomains_ref,a_edgekinds_ref,a_boundarystarts_ref,a_boundarycounts_ref,a_boundarydomains_ref) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: traversal inputs unavailable'); return; end
+      if walkindex(owner,g_blockfn_ref,g_edgeto_ref,g_firstop_ref,g_lastop_ref,g_nextop_ref,g_opblock_ref,g_pinned_ref,g_predcounts_ref,g_preds_ref,g_predstarts_ref,g_reachable_ref,g_rpo_ref,g_slotfn_ref,g_succcounts_ref,g_succstarts_ref) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: traversal inputs unavailable'); return; end
+    end
+    a_starts = dereference a_starts_ref
+    a_counts = dereference a_counts_ref
+    a_domains = dereference a_domains_ref
+    a_kinds = dereference a_kinds_ref
+    a_domainfn = dereference a_domainfn_ref
+    a_pinned = dereference a_pinned_ref
+    a_fnstarts = dereference a_fnstarts_ref
+    a_fncounts = dereference a_fncounts_ref
+    a_members = dereference a_members_ref
+    a_edgestarts = dereference a_edgestarts_ref
+    a_edgecounts = dereference a_edgecounts_ref
+    a_edgedomains = dereference a_edgedomains_ref
+    a_edgekinds = dereference a_edgekinds_ref
+    a_boundarystarts = dereference a_boundarystarts_ref
+    a_boundarycounts = dereference a_boundarycounts_ref
+    a_boundarydomains = dereference a_boundarydomains_ref
+    g_blockfn = dereference g_blockfn_ref
+    g_edgeto = dereference g_edgeto_ref
+    g_firstop = dereference g_firstop_ref
+    g_lastop = dereference g_lastop_ref
+    g_nextop = dereference g_nextop_ref
+    g_opblock = dereference g_opblock_ref
+    g_pinned = dereference g_pinned_ref
+    g_predcounts = dereference g_predcounts_ref
+    g_preds = dereference g_preds_ref
+    g_predstarts = dereference g_predstarts_ref
+    g_reachable = dereference g_reachable_ref
+    g_rpo = dereference g_rpo_ref
+    g_slotfn = dereference g_slotfn_ref
+    g_succcounts = dereference g_succcounts_ref
+    g_succstarts = dereference g_succstarts_ref
+    row = .int; edge = .int; accesscount = .int; reachable = .int; rposize = .int; predecessorcount = .int
     policy_guard1 = 0
     if (0) >= 0 & (_blocks) >= 0 & (24) >= 1 then do
       if (_blocks) <= (9223372036854775807 - (0)) <idiv> (24) then policy_guard1 = (0) + (_blocks) * (24) <= (bytes)
@@ -1876,23 +2250,40 @@ live: class
     pending = .int[]; queued = .int[]; head = 1; tail = 0; waiting = 0
     do b = 1 to _blocks
       queued[b] = 0
-      if graph.reachable(b) = 0 then iterate
-      f = graph.blockfunction(b); offset = (b - 1) * _slots
-      if pinnedfunction(f) then do
-        do i = 1 to functiondomains(f)
+      if trusted then reachable = g_reachable[b]
+      else reachable = graph.reachable(b)
+      if reachable = 0 then iterate
+      if trusted then f = g_blockfn[b]
+      else f = graph.blockfunction(b)
+      offset = (b - 1) * _slots
+      if trusted then pinned = a_pinned[f] <> 0
+      else pinned = pinnedfunction(f)
+      if pinned then do
+        if trusted then domaincount = a_fncounts[f]
+        else domaincount = functiondomains(f)
+        do i = 1 to domaincount
           if spend(1) = 0 then return
-          s = functiondomain(f,i); at = offset + s - 1
+          if trusted then s = a_members[a_fnstarts[f] + i - 1]
+          else s = functiondomain(f,i)
+          at = offset + s - 1
           <at..u8>(at) _in = 1; <at..u8>(at) _out = 1; <at..u8>(at) use = 1
         end
       end
       else do
-        op = graph.firstop(b)
+        if trusted then op = g_firstop[b]
+        else op = graph.firstop(b)
         do while op > 0
           if spend(1) = 0 then return
           if _projected then do
-            do i = 1 to projection.accesses(op)
+            if trusted then accesscount = a_counts[op]
+            else accesscount = projection.accesses(op)
+            do i = 1 to accesscount
               if spend(1) = 0 then return
-              s = projection.accessdomain(op,i); kind = projection.accesskind(op,i); at = offset + s - 1
+              if trusted then do
+                row = a_starts[op] + i - 1; s = a_domains[row]; kind = a_kinds[row]
+              end
+              else do; s = projection.accessdomain(op,i); kind = projection.accesskind(op,i); end
+              at = offset + s - 1
               if kind = 1 | kind = 2 then do
                 if <at..u8>(at) kill = 0 then <at..u8>(at) use = 1
               end
@@ -1909,16 +2300,20 @@ live: class
               else <at..u8>(at) kill = 1
             end
           end
-          op = graph.nextop(op)
+          if trusted then op = g_nextop[op]
+          else op = graph.nextop(op)
         end
       end
     end
     /* The index RPO contains every reachable block once. Reverse it for
      * successor-first backward transfer on a DAG; cycles still use the same
      * predecessor wakeups and one-entry-per-block bounded ring below. */
-    do p = graph.rposize() to 1 by -1
+    if trusted then rposize = g_rpo[0]
+    else rposize = graph.rposize()
+    do p = rposize to 1 by -1
       if spend(1) = 0 then return
-      b = graph.rpo(p)
+      if trusted then b = g_rpo[p]
+      else b = graph.rpo(p)
       tail = tail + 1; pending[tail] = b; queued[b] = 1; waiting = waiting + 1
       if _observing then do
         queuedelta = traceevent('enqueue',b)
@@ -1935,21 +2330,28 @@ live: class
         firstdelta = 0; stamp = tracenote('version',0,0,0,'block.' || b)
         visit = traceevent('visit',b,0,stamp,stamp >= 0)
       end
-      f = graph.blockfunction(b); offset = (b - 1) * _slots
+      if trusted then f = g_blockfn[b]
+      else f = graph.blockfunction(b)
+      offset = (b - 1) * _slots
       /* These sealed structural inputs do not change between domains in
        * this visit. Empty continuation rows have exactly no extra effects. */
       if spend(1) = 0 then return
-      domaincount = functiondomains(f); pinned = 0
+      if trusted then domaincount = a_fncounts[f]
+      else domaincount = functiondomains(f)
+      pinned = 0
       successorcount = 0; boundarycount = 0
       if domaincount > 0 then do
         if spend(1) = 0 then return
-        pinned = pinnedfunction(f)
+        if trusted then pinned = a_pinned[f] <> 0
+        else pinned = pinnedfunction(f)
         if pinned = 0 then do
           if spend(2) = 0 then return
-          terminal = graph.lastop(b); successorcount = graph.successors(b)
+          if trusted then do; terminal = g_lastop[b]; successorcount = g_succcounts[b]; end
+          else do; terminal = graph.lastop(b); successorcount = graph.successors(b); end
           if _projected then do
             if spend(1) = 0 then return
-            boundarycount = projection.boundaryaccesses(terminal)
+            if trusted then boundarycount = a_boundarycounts[terminal]
+            else boundarycount = projection.boundaryaccesses(terminal)
           end
           if successorcount > successorcapacity then do
             growth = successorcount - successorcapacity
@@ -1967,20 +2369,29 @@ live: class
           end
           do j = 1 to successorcount
             if spend(1 + _projected) = 0 then return
-            successorids[j] = graph.successor(b,j)
-            if _projected then successorcounts[j] = projection.edgeaccesses(terminal,j)
+            if trusted then do
+              edge = g_succstarts[b] + j - 1
+              successorids[j] = g_edgeto[edge]; successorcounts[j] = a_edgecounts[edge]
+            end
+            else do
+              successorids[j] = graph.successor(b,j)
+              if _projected then successorcounts[j] = projection.edgeaccesses(terminal,j)
+            end
           end
         end
       end
       do i = 1 to domaincount
         if spend(1) = 0 then return
-        s = functiondomain(f,i); at = offset + s - 1; after = 0
+        if trusted then s = a_members[a_fnstarts[f] + i - 1]
+        else s = functiondomain(f,i)
+        at = offset + s - 1; after = 0
         if pinned then after = 1
         else do
           if _projected then do
             if boundarycount > 0 then do
               if spend(boundarycount) = 0 then return
-              after = projection.boundaryobserves(terminal,s)
+              if trusted then after = walkcontains(a_boundarydomains,a_boundarystarts[terminal],boundarycount,s)
+              else after = projection.boundaryobserves(terminal,s)
             end
           end
           do j = 1 to successorcount
@@ -1993,8 +2404,15 @@ live: class
             if _projected then do
               if successorcounts[j] > 0 then do
                 if spend(successorcounts[j] * 3) = 0 then return
-                edgeuse = projection.edgehas(terminal,j,s,1) | projection.edgehas(terminal,j,s,2)
-                incoming = edgeuse | (incoming & (projection.edgehas(terminal,j,s,8) = 0))
+                if trusted then do
+                  edge = g_succstarts[b] + j - 1
+                  edgeuse = walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,1) | walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,2)
+                  incoming = edgeuse | (incoming & (walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,8) = 0))
+                end
+                else do
+                  edgeuse = projection.edgehas(terminal,j,s,1) | projection.edgehas(terminal,j,s,2)
+                  incoming = edgeuse | (incoming & (projection.edgehas(terminal,j,s,8) = 0))
+                end
               end
             end
             after = after | incoming
@@ -2016,16 +2434,23 @@ live: class
         if changed then stamp = tracenote('version',0,1,0,'block.' || b)
         call tracenote('visit',visit)
       end
-      if changed then do p = 1 to graph.predecessors(b)
-        if spend(1) = 0 then return
-        source = graph.predecessor(b,p)
-        if graph.reachable(source) & queued[source] = 0 then do
-          tail = tail + 1
-          if tail > _blocks then tail = 1
-          pending[tail] = source; queued[source] = 1; waiting = waiting + 1
-          if _observing then do
-            queuedelta = traceevent('enqueue',source)
-            call tracenote('enqueue',queuedelta,source,firstdelta,'live-in.changed')
+      if changed then do
+        if trusted then predecessorcount = g_predcounts[b]
+        else predecessorcount = graph.predecessors(b)
+        do p = 1 to predecessorcount
+          if spend(1) = 0 then return
+          if trusted then source = g_preds[g_predstarts[b] + p - 1]
+          else source = graph.predecessor(b,p)
+          if trusted then reachable = g_reachable[source]
+          else reachable = graph.reachable(source)
+          if reachable & queued[source] = 0 then do
+            tail = tail + 1
+            if tail > _blocks then tail = 1
+            pending[tail] = source; queued[source] = 1; waiting = waiting + 1
+            if _observing then do
+              queuedelta = traceevent('enqueue',source)
+              call tracenote('enqueue',queuedelta,source,firstdelta,'live-in.changed')
+            end
           end
         end
       end

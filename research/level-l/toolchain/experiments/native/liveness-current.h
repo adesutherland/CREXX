@@ -18,6 +18,9 @@
 #if LC_TYPED_CATALOG && !LC_BINDING_DEMAND
 #error C2 typed catalogue is layered on the checked binding-demand variant
 #endif
+#if LCG_TRUSTED_TRAVERSAL && !LC_TYPED_CATALOG
+#error C3 trusted traversal is layered on the checked typed-catalogue variant
+#endif
 #ifndef LC_PHASE_TIMERS
 #define LC_PHASE_TIMERS 0
 #endif

@@ -4,6 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* C3 is an opt-in closed census/live traversal; C2 remains the default.
+ * Public accessors retain their checked contract in both builds. */
+#ifndef LCG_TRUSTED_TRAVERSAL
+#define LCG_TRUSTED_TRAVERSAL 0
+#endif
+
 /* All integer vectors are one based; n is the Rexx array's element zero.
  * Physical capacity is private allocation bookkeeping, never logical usage.
  * This bounded control admits NUL-free canonical ASCII profile/domain keys.
