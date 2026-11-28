@@ -244,6 +244,15 @@ pre-solved answers cannot replace that work. Compare complete resulting state an
 independent live/dead cells, retaining the emitted hand target. Branch analysis and
 other common stages stay visible outside this stage's native denominator.
 
+The passive readiness audit qualifies the tiny consumer's three actual entries:
+flow is already projected and settled, and liveness demands no callback/action
+replay or new flow solve. C0 must still execute the first entry's uncached
+discardability scans and the ordinary settle/accounting checks; later entries
+retain their actual cache warmth. This admission is specific to this fixture.
+A different input that demands an unimplemented lazy route must refuse explicitly,
+not receive answers prepared by the Rexx arm. Capture includes raw inputs and
+outputs for parity; it is not a timed arm or a replacement implementation.
+
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 
 | | Current algorithm/representation roles | One revised algorithm/representation |

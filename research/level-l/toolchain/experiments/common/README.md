@@ -296,3 +296,65 @@ their nested facts/render work; never add them to the inner detail again. Getter
 clocks and extra proof/status queries remain excluded. Uncovered dispatch,
 accounting, result/report and cleanup costs remain explicit remainder, not an
 attribution inferred from charged work.
+
+The optional `-DLIVENESS_AUDIT=ON` cleanup generator extension also requires
+`FLOW_INPUT` (the unchanged owning `lltargetflow.crexx`) and `FLOW_OUTPUT` for
+its matching private image. `prepare-liveness-demand.cmake` is an included
+transform, not a second algorithm. Both exact original source identities and
+all unique seams are checked before either output is written. Compile the
+private flow first, then the private cleanup against that import; retain the
+ordinary import closure separately. The same generated postlink driver and
+arguments apply. Default generation without this option is unchanged.
+
+The audit is active only between the existing four guarded liveness callsites;
+the actual consumer may execute fewer. Static site and captured phase identify
+each invocation. Begin/end hooks read raw receiver fields, never status/proof
+getters. They record incoming flow/sparse/window readiness and discard-cache
+population, count the original discard hit/miss branches, and identify newly
+scanned operations using the one existing `item.id()` evaluation at the ready
+assignment. Existing callback and window-query arguments are recorded without
+additional semantic getters. Query-mode and ordinary settle calls are counted.
+
+The private flow records actual run requests, building-state requests, solver
+starts, callback queries/answers, direct normal/edge action-cache hits, primary
+index misses, linked-cache probes/hits and action replay-build starts. A solved
+flow owner does not imply every action replay is cached. Start counts do not
+promise successful completion; existing status, work/byte deltas and the
+unchanged ordinary result expose failure. ABI callback routes are identified
+separately. Sparse callback demand is reported at the cleanup boundary; this
+extension does not instrument the sparse solver or turn its answers into inputs.
+
+Per-flow event rows are bounded at 1024 per invocation; cleanup event rows at
+4096 plus the bounded imported flow rows. Drop counts must be zero and all
+entered sites must close before drawing a readiness conclusion. Ordinary zero
+returns still close the audit; an original propagated signal remains an original
+signal. No handler is added to turn it into success. This is a passive diagnostic
+of the current live consumer, not hydration/replay or a source of pre-solved C0
+inputs. Its extra counter branches, cache-population scan, rows and formatting
+perturb execution even with ticks0; use it to select the required cold-miss port,
+not as a comparative speed arm. It does not change product APIs/defaults, invoke
+new facts, prewarm a cache, or excuse unmatched lazy analysis in C0.
+
+### Current liveness graph control
+
+`native/liveness-current-graph.{h,c}` ports the existing `llirgraph` access,
+read-census and projected Boolean liveness algorithms for STEP02-B. It retains
+ordered linear searches, VALUE argument/list copies, validation frequency,
+reverse-RPO predecessor wakeups and logical accounting. This is one component
+of the complete current-pass comparison, not a native replacement consumer or
+an end-to-end speed claim. Core-only liveness and unrelated solvers are outside
+this component. Input strings admit the declared canonical domain/profile keys.
+
+`CREXX_ENABLE_LIVENESS_CURRENT_CONTROL=ON` registers the ordinary
+`levell_liveness_current_graph` and counted
+`levell_liveness_current_graph_counts` controls. Both are C11 native targets
+without compiler, VM or library preparation dependencies. They use the same
+hand-specified cyclic graph and independent before/after, successor and census
+expectations, plus stale-owner, sealed-mutation, strict/advisory resource and
+malformed-import controls. Counts compile out of the ordinary target.
+
+Common raw graph import is checked once, including the exact ordered predecessor
+transpose; repeated owner checks remain inside the current algorithm. Report
+import and pass costs separately. Graph/stamp storage outlives its access, census
+and live owners; release dependents first. This synchronous private interface
+does not qualify retained handles, asynchronous mutation or a public ABI.

@@ -281,4 +281,30 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   include("${_ownership_experiments}/common/ownership-real-targets.cmake")
 endif()
 
+# Private current-algorithm controls have no compiler/library build dependency.
+# Capture preparation remains explicit so this option cannot start a broad build.
+if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
+  foreach(_liveness_variant IN ITEMS ordinary counts)
+    set(_liveness_suffix "")
+    if(_liveness_variant STREQUAL "counts")
+      set(_liveness_suffix "_counts")
+    endif()
+    set(_liveness_graph "levell_liveness_current_graph${_liveness_suffix}")
+    add_executable(${_liveness_graph}
+      "native/liveness-current-graph.c"
+      "native/liveness-current-graph-test.c")
+    set_target_properties(${_liveness_graph} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED YES)
+    if(_liveness_variant STREQUAL "counts")
+      target_compile_definitions(${_liveness_graph} PRIVATE LCG_COUNTS=1)
+    endif()
+    add_test(NAME ${_liveness_graph} COMMAND $<TARGET_FILE:${_liveness_graph}>)
+    set_tests_properties(${_liveness_graph} PROPERTIES
+      PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=5[|]failures=0"
+      TIMEOUT 60 LABELS "level-l;research;liveness;component")
+    crexx_register_test_prep_targets(TESTS ${_liveness_graph}
+      TARGETS ${_liveness_graph})
+  endforeach()
+endif()
+
 crexx_finalize_directory_qa_tiers()

@@ -185,6 +185,16 @@ cleanupcost: procedure = .lltargetcleanup..result
   call request.costreport(diagnostics)
   return result
 ]=])
+# Optional passive demand audit uses a matching private flow image. Both source
+# transformations finish before either output is published.
+if(LIVENESS_AUDIT)
+  include("${CMAKE_CURRENT_LIST_DIR}/prepare-liveness-demand.cmake")
+endif()
 get_filename_component(_directory "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${_directory}")
 file(WRITE "${OUTPUT}" "/* Private cleanup observation from source SHA256 ${_identity}. */\n${_code}\n${_wrapper}")
+if(LIVENESS_AUDIT)
+  get_filename_component(_flow_directory "${FLOW_OUTPUT}" DIRECTORY)
+  file(MAKE_DIRECTORY "${_flow_directory}")
+  file(WRITE "${FLOW_OUTPUT}" "/* Private liveness demand observation from source SHA256 ${_flow_identity}. */\n${_flow_code}")
+endif()

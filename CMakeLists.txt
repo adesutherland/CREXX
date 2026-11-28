@@ -431,7 +431,9 @@ option(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL
   "Register opt-in prepared-state native/L SSA calibration controls" OFF)
 option(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL
   "Register opt-in native/L finite ownership crossover controls" OFF)
-if(BUILD_TESTING AND (CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL OR CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL))
+option(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL
+  "Register opt-in matched current liveness controls" OFF)
+if(BUILD_TESTING AND (CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL OR CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL OR CREXX_ENABLE_LIVENESS_CURRENT_CONTROL))
   add_subdirectory(research/level-l/toolchain/experiments)
 endif()
 add_subdirectory(rexxscript)
