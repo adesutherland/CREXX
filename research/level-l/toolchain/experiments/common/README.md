@@ -213,3 +213,86 @@ intervals are not interchangeable with uninstrumented wall time. Binary caller
 carriers may retain capacity after logical clearing; native analysis owners are
 fresh and released on every one-shot call. The C matched control models required
 capture/publication duties, not identical allocator call counts.
+
+## Actual postlink consumer attribution
+
+`prepare-postlink-cost.cmake` generates a research diagnostic driver from the
+exact maintained `llrxaspost-cli.crexx` and the `llrxaspost.optimise` composition.
+Pass `CLI_INPUT`, `POST_INPUT` and `OUTPUT` to the generator. Source hashes and
+unique anchors fail closed. No parsing, transfer, proof or cleanup algorithm is
+reimplemented: the generated composition calls the same existing owners. Compile
+and link with the prepared ordinary postlink import closure. Products belong in
+the build/scratch tree. No production CLI or default library API changes.
+
+The driver accepts the maintained postlink arguments plus `--ticks 0|1` and
+`--observe 0|1`; it requires capabilities `all`. Default ticks1/observe0 adds four
+broad process-CPU intervals: reader construction/input read/ordinary parse and
+managed target binding, linked cohort preparation, complete cleanup, and final
+render. The actual reader path remains `reader.parse`: lexer, parse_tokens, AST,
+then managed records. It does not substitute parseforoptimisation or physical
+compact records. Cleanup retains current engine/all capability passes, including
+new facts after a changed-owner render. The same helper export, native -n assembly,
+image replacement and publication run as in the maintained command.
+
+TIME('TS') is read once before the ordinary wall interval. Ticks0 suppresses all
+inner CPU clock reads; one wall interval includes process composition, helper
+subprocesses, I/O, publication and local cleanup, excluding argument decoding,
+clock-frequency sampling and final diagnostic printing. Parent process-CPU ticks
+do not include child helper/assembler CPU. The ordinary maintained command remains
+the timing baseline; the generated driver can change compiler inlining and has
+clock/wrapper/report costs. Do not use CPU ticks as wall shares or subtract them
+from wall totals. First-use grammar and parser preparation stays inside reader
+ticks; process/image startup precedes this driver interval.
+
+Observe1 attaches only the existing bounded passive cleanup observer. It reports
+facts-entry events with their owner/revision and existing per-phase work/byte
+counters, including profile/CFG/point and render-round records. It requests no
+additional semantic facts. Counter inspection/formatting is outside the cleanup
+CPU interval and remains in inclusive wall time. Dropped/truncated observation
+means incomplete diagnostic evidence, never a clean zero. Observe0 is required
+for ordinary cost controls; compare output/ledger parity before interpreting
+observer-on evidence. Compare the emitted cleaned-root text before any native
+default optimisation against the independent coalescing hand target: choose has
+one local, both ICOPYs disappear, the diamond remains and output is 9 then 7.
+Native -n isolation and native defaults use that same emitted text as separate
+observations. This driver measures the actual producer/consumer route; it is not
+a native construction implementation or an end-to-end compiler feasibility claim.
+
+When the outer evidence selects cleanup, `prepare-cleanup-cost.cmake` takes
+`INPUT` (the unchanged owning cleanup source) and `OUTPUT` for a private generated
+`lltargetcleanup.crexx`. Its exact source hash and unique anchors fail closed.
+Generate the driver with `-DCLEANUP_COST=ON` and compile/link both against a
+separate matching private cleanup import. The default outer driver is unchanged.
+The private entry uses the same request factory and one run with the admitted
+all/current/default-entry/member0 settings; no product API/default is changed.
+
+Receiver-local CPU intervals bracket the existing profile factory+status and CFG
+factory+status calls. Facts remainder is accumulated from its own entry/profile,
+profile/CFG and CFG/return segments; it excludes those two child intervals.
+`facts.total.ticks` includes all three and must not be added to them. Internal
+render timing closes only on its original successful final return. Attempted and
+closed counts expose incomplete/early-failed facts or render calls; missing closure
+is not a clean zero. Existing passive facts events supply owner/revision; no new
+identity/status/proof queries are added. All original policies, charges, loops,
+conditions and return expressions remain in place. Ticks0 bypasses inner clock
+reads. Field/counter initialization, clock wrappers and metric formatting add
+diagnostic costs; the ordinary maintained consumer remains the performance
+baseline, with exact output/ledger parity required before interpretation.
+
+The same private cleanup image also brackets only the existing top-level
+`runpasses` calls, grouped by codeview/prune/permutations/forward/aliases/branches/
+liveness/dead/emptymaps/assignmentbindings/coalesce/assignment/layout/facts/render.
+Codeview includes its original construction, accounting/admission and status
+checks. Each guarded call still executes once with its original arguments and
+result condition. Source anchors enforce the exact reviewed static callsite counts;
+reports aggregate dynamic attempted, returned and successful calls by name and
+retain static-site records with the existing phase scope so repeated components/
+results/assignment calls remain distinguishable. Exactly 33 guarded sites and
+one codeview site are admitted.
+An exception or early codeview accounting refusal leaves calls greater than
+closed, rather than claiming zero cost. Constructor timing includes the original
+request admission and VALUE-copy duties. These broad callsite intervals contain
+their nested facts/render work; never add them to the inner detail again. Getter
+clocks and extra proof/status queries remain excluded. Uncovered dispatch,
+accounting, result/report and cleanup costs remain explicit remainder, not an
+attribution inferred from charged work.

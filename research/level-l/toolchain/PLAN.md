@@ -20,10 +20,16 @@ complete native construction parity or end-to-end compiler feasibility. The
 latest real-owner bridge still constructs all Rexx facts before calling the native
 closure as an independent check.
 
-**Next: establish one actual optimising consumer through emitted output and
-execution before implementing another accelerator.** Then select a material
-construction/access slice and compare the current algorithm in Rexx and C
-before comparing a revised algorithm in both languages. This 2x2 is required
+The actual all-group coalescing consumer now preserves the independent hand
+shape through both isolated and native-default assembly/execution. Its overflow
+and status-band controls retain required copies. Ordinary, passive-observer and
+private timing drivers agree on output and public accounting.
+
+**Next: compare the complete current liveness path in Rexx and C.** Liveness
+construction/analysis across its three actual invocations is the largest selected
+pass; branch analysis remains a major unmatched stage. Initial canonical-profile
+construction alone is not a material acceleration boundary on this consumer.
+Compare the current algorithm before one revised algorithm in both languages. This 2x2 is required
 to distinguish algorithm/representation work from execution and code-generation
 cost. Deliver the successful C kernel through RXPA afterward, including its
 full boundary cost. Keep any compact representation compact through consumption. The focused sequence below governs this work;
@@ -203,12 +209,40 @@ Freeze the current checked implementation as the baseline. Use ordinary Release
 prepared tools/images and enumerate missing dependencies before building. A local
 research increment does not commission aggregate QA or a broad dependency build.
 
+The selected consumer requires `all`: values, control, layout, dead, copies and
+assignment. Preserve the ordinary AST/managed-target producer in the baseline.
+The private postlink diagnostic derives orchestration from hash-checked owning
+sources; it records broad CPU phases and separate inclusive wall time, with an
+optional existing passive observer. If cleanup dominates, a generated private
+cleanup image may time profile construction/status, CFG construction/status,
+the remaining facts segments and internal rendering. The tiny all-group consumer
+places most cleanup cost outside initial fact construction. Attribute the existing
+top-level optimisation calls, including their lazy fact demands, before selecting
+C0; a faster constructor alone cannot explain that consumer. Private call-site
+intervals cover the existing runpasses calls and constructor, without changing
+the pass schedule or timing every accessor. The diagnostic preserves source order,
+charges and decisions, requests no additional proofs, and exposes attempted versus
+completed intervals. Nested totals are not additive. Observer/ticks-off output
+and ledger parity, plus the independent hand target, qualify these observations;
+this diagnostic changes no product API or optimisation policy.
+
 | Next cell | Work and observable exit |
 |---|---|
-| **RPERF-STEP02-A — real consumer first** | Run the maintained coalescing path from frozen input through actual cleanup, publication, native assembly/link and execution. Inspect selected RXAS before assembly so a later rewrite cannot hide a missed edit. Reuse `coalescing.expected.rxas`: both ICOPYs disappear, the chosen body uses one local, output is `9` then `7`. Record the enabled optimisation inventory and preserve its existing alias/handler/unknown negatives. Separate preparation, construction, analysis, transforms, export and execution. This is a complete postlink-consumer anchor, not a source-compiler claim. |
-| **RPERF-STEP02-B — one material construction slice** | Use that consumer's profile to select frozen operand decoding or ordered component/action-row materialisation only if its inclusive saving can matter. Compare B0/C0 for the current algorithm and B1/C1 for one revised algorithm/representation, with exact required work and output-quality controls. C0 must exist before claiming the cause of the current gap; comparing only a revised Rexx implementation with C is insufficient. Start with the tiny input; select one genuine medium llirssa procedure with relevant opportunities by cheap candidate discovery, preserving its envelope. Do not manufacture scale by repeating tiny diamonds. |
+| **RPERF-STEP02-A — real consumer first** | **Bounded coalescing anchor checked, including overflow/status negatives.** Run the maintained coalescing path from frozen input through actual cleanup, publication, native assembly/link and execution. Inspect selected RXAS before assembly so a later rewrite cannot hide a missed edit. Reuse `coalescing.expected.rxas`: both ICOPYs disappear, the chosen body uses one local, output is `9` then `7`. Record the enabled optimisation inventory and preserve its existing alias/handler/unknown negatives. Separate preparation, construction, analysis, transforms, export and execution. This is a complete postlink-consumer anchor, not a source-compiler claim. |
+| **RPERF-STEP02-B — one material algorithm slice** | Use that consumer's profile to select a dominant optimisation pass with its lazy fact demands, or frozen operand decoding/ordered component-row construction only if its inclusive saving can matter. Compare B0/C0 for the current algorithm and B1/C1 for one revised algorithm/representation, with exact required work and output-quality controls. C0 must exist before claiming the cause of the current gap; comparing only a revised Rexx implementation with C is insufficient. Start with the tiny input; select one genuine medium llirssa procedure with relevant opportunities by cheap candidate discovery, preserving its envelope. Do not manufacture scale by repeating tiny diamonds. |
 | **RPERF-STEP03-A — replace work in the consumer** | Integrate the successful compact path into that same consumer, replacing the measured work. Include input capture, validation, native boundary, output consumption/publication and cleanup. Preserve complete required facts and positive rewrites. Report whole-consumer elapsed time, footprint, code quality and reuse behaviour. An additive native check is not a replacement arm. Add retention only when repeated actual demands amortise import/construction/export; retained lifetime and stale-owner checks remain open until tested. |
 | **RPERF-STEP04-A — useful outcome and stream decision** | After the tiny path qualifies, run the selected medium procedure and a common admitted small/medium source-to-artifact path. Keep native compiler, optional LLVM and Rexx capability differences explicit. Require practical build time and retained useful optimisations; measure generated-program benefit on a workload capable of showing it. Tiny SAY output establishes correctness, not runtime speedup. Invest, retain or retire a capability from this evidence before widening/packaging. STEP04 remains proposed. |
+
+For the selected liveness comparison, enter before metadata pinning, component
+domain census and discardability preflight. Preserve each actual invocation's raw
+records/operand vectors, existing edits/drop state, frames, windows, owner stamps,
+budgets and cache warmth. Capture must not call `fields()` or request new semantic
+answers. C0 includes current classification, validation, access construction,
+readcensus and solving, plus frame/cache mutations and accounting. It must perform
+any newly demanded lazy analysis or explicitly refuse that admission; supplied
+pre-solved answers cannot replace that work. Compare complete resulting state and
+independent live/dead cells, retaining the emitted hand target. Branch analysis and
+other common stages stay visible outside this stage's native denominator.
 
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 
@@ -237,8 +271,8 @@ validation, required outputs and lifecycle must be declared before timing. All
 arms retain the same handwritten output-quality targets and useful positive
 rewrites. Equal final values alone do not prove equal work or equal code quality.
 
-The reference must cover the dominant admitted construction path, not merely a
-convenient subloop after costly Rexx classification. If the proposed mechanical
+The reference must cover the dominant admitted pass and its demanded work, not merely a
+convenient subloop after costly Rexx classification or lazy analysis. If the proposed mechanical
 slice is not material in the consumer, select the substantial path rather than
 claiming that the original language-versus-algorithm question is answered. Share
 catalogue-derived semantics and explicitly refuse unimplemented features in the
