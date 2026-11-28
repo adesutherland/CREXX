@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 # Private current-algorithm diagnostic image; no production source edits.
+if((LIVENESS_SOLVER OR LIVENESS_SOLVER_COUNTS) AND NOT LIVENESS_CAPTURE)
+  message(FATAL_ERROR "prepared solver requires the separate capture image")
+endif()
+if(LIVENESS_SOLVER_COUNTS AND NOT LIVENESS_SOLVER)
+  message(FATAL_ERROR "prepared solver counts require LIVENESS_SOLVER")
+endif()
 if(LIVENESS_COUNTS AND NOT LIVENESS_CAPTURE)
   message(FATAL_ERROR "liveness work counts require the separate capture image")
 endif()

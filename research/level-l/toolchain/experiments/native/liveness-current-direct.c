@@ -13,6 +13,9 @@
 #ifndef LC_PACKET_ONLY
 #define LC_PACKET_ONLY 0
 #endif
+#ifndef LCG_COUNTS
+#define LCG_COUNTS 0
+#endif
 static int problem(lc_state *s) {
     fprintf(stderr,"LIVENESS_CURRENT_REFUSED|reason=%s\n",s->error?s->error:(s->context.fault?s->context.fault:"unavailable")); return 3;
 }
@@ -24,6 +27,9 @@ static int usage(void) {
     fputs("usage: liveness-current-direct --inspect INPUT | --roundtrip INPUT OUTPUT | --run PRE EXPECTED_POST [ITERATIONS]",stderr);
 #if LC_TYPED_CATALOG
     fputs(" --catalog DESCRIPTOR.bin",stderr);
+#endif
+#if LCG_TRUSTED_TRAVERSAL && !LC_PACKET_ONLY
+    fputs(" | --solve READY EXPECTED_POST [ITERATIONS]",stderr);
 #endif
     fputc('\n',stderr);return 2;
 }
@@ -91,6 +97,130 @@ static int runowners(const char *pre,const char *post,unsigned iterations,const 
 #endif
     lc_state_release(&expected);return 0;
 }
+#if LCG_TRUSTED_TRAVERSAL
+/* Same prepared-input/fresh-result job as the private Rexx control. The raw
+ * full oracle and input checks are outside the ordinary outer-clock batch. */
+static int solver_remaining(lc_state *s,lcg_int limit,lcg_int used,lcg_int *grant) {
+    if(used<0||limit<INT64_MIN+used) return lc_reject(s,"solver.remaining.underflow");
+    *grant=limit-used;return 1;
+}
+static int solver_live_equal(lc_state *s,const lcg_live *actual,const lc_live *expected) {
+    if(!expected->_capture_present||expected->_projected!=1||expected->_observing||
+       expected->_observerrun||expected->_observerrevision||expected->_observersession||
+       (expected->_observerscope&&*expected->_observerscope)) return lc_reject(s,"solver.expected.mode");
+#define SAME(name) if(actual->name!=expected->_##name) return lc_reject(s,"solver.result." #name)
+    SAME(identity);SAME(accessid);SAME(work);SAME(bytes);SAME(worklimit);SAME(bytelimit);SAME(blocks);SAME(slots);
+#undef SAME
+    if(strcmp(lcg_status_name(actual->status),expected->_status)||
+       strcmp(actual->message,expected->_message)||strcmp(actual->profile,expected->_profile)) return lc_reject(s,"solver.result.text");
+    if(actual->cells!=expected->_in.n||actual->cells!=expected->_out.n||
+       (actual->cells&&(memcmp(actual->in,expected->_in.p,actual->cells)||memcmp(actual->out,expected->_out.p,actual->cells))))
+        return lc_reject(s,"solver.result.cells");
+    return 1;
+}
+static int solver_check_once(lc_state *s,const lc_live *expected,lcg_int work,lcg_int bytes) {
+    lcg_live owner={0};int ok=0;
+    if(!lcg_graph_require(&s->graph)) goto done;
+    lcg_live_init(&owner,&s->graph,&s->access,work,bytes);
+    lcg_live_run(&owner);
+    if(s->context.fault||!lcg_live_valid(&owner)) { lc_reject(s,"solver.correctness.unavailable");goto done; }
+    ok=solver_live_equal(s,&owner,expected);
+done:
+    lcg_live_release(&owner);return ok;
+}
+static int solver_once(lc_state *s,lcg_int work,lcg_int bytes,unsigned iteration,
+                       uint64_t *digest,lcg_int *worksum,lcg_int *bytesum) {
+    lcg_live owner={0};int ok=0;size_t cell;unsigned sample;
+    /* index.accessliveness performs this entry require in the Rexx arm. */
+    if(!lcg_graph_require(&s->graph)) goto done;
+    lcg_live_init(&owner,&s->graph,&s->access,work,bytes);
+    lcg_live_run(&owner);
+    if(s->context.fault||lcg_live_status(&owner)!=LCG_OK||!owner.cells) { lc_reject(s,"solver.batch.unavailable");goto done; }
+    cell=(iteration-1)%owner.cells;sample=owner.in[cell]+2u*owner.out[cell];
+    *digest=(UINT64_C(131)*(*digest)+sample+1)%UINT64_C(1000000007);
+    if(owner.work<0||owner.bytes<0||owner.work>INT64_MAX/4096||owner.bytes>INT64_MAX/4096||
+       *worksum>INT64_MAX-owner.work||*bytesum>INT64_MAX-owner.bytes) {
+        lc_reject(s,"solver.receipt.overflow");goto done;
+    }
+    *worksum+=owner.work;*bytesum+=owner.bytes;ok=1;
+done:
+    lcg_live_release(&owner);return ok;
+}
+static int solveprepared(const char *ready,const char *post,unsigned iterations) {
+    lc_state state={0},pristine={0},expected={0};int rc=3;const char *difference=NULL;
+    uint64_t start,ready_ns,expected_ns,admit_ns,check_ns,final_ns,release_ns;
+    uint64_t batch_cpu=0,batch_wall=0,digest=0,wanted=0;lcg_counts counts={0};
+    lcg_int work=0,bytes=0,worksum=0,bytesum=0,site=0,blocks=0,domains=0,edge_rows=0;
+    size_t cell_count=0;char scope[96]={0};
+    start=now(CLOCK_PROCESS_CPUTIME_ID);
+    if(!lc_packet_read(&state,ready)||!lc_packet_read(&pristine,ready)) goto refused;
+    ready_ns=now(CLOCK_PROCESS_CPUTIME_ID)-start;
+    start=now(CLOCK_PROCESS_CPUTIME_ID);
+    if(!lc_packet_read(&expected,post)) { problem(&expected);goto done; }
+    expected_ns=now(CLOCK_PROCESS_CPUTIME_ID)-start;
+    start=now(CLOCK_PROCESS_CPUTIME_ID);
+    if(!lc_state_bind_prepared(&state)||!lc_prepared_input_equal(&state.data,&expected.data,&difference)||
+       !solver_remaining(&state,state.data._request._worklimit,state.data._request._work,&work)||
+       !solver_remaining(&state,state.data._request._bytelimit,state.data._request._bytes,&bytes)) goto refused;
+    admit_ns=now(CLOCK_PROCESS_CPUTIME_ID)-start;
+    const lc_live *answer=&expected.data._request._live;
+    if(answer->_work<0||answer->_bytes<0||answer->_work>INT64_MAX/4096||answer->_bytes>INT64_MAX/4096||
+       answer->_work>INT64_MAX/(lcg_int)iterations||answer->_bytes>INT64_MAX/(lcg_int)iterations||!answer->_in.n||answer->_in.n!=answer->_out.n) {
+        lc_reject(&state,"solver.expected.receipt.extent");goto refused;
+    }
+    cell_count=answer->_in.n;
+    for(size_t i=0;i<cell_count;i++) if(answer->_in.p[i]>1||answer->_out.p[i]>1) {
+        lc_reject(&state,"solver.expected.nonboolean");goto refused;
+    }
+    for(unsigned k=1;k<=iterations;k++) {
+        size_t cell=(k-1)%cell_count;unsigned sample=answer->_in.p[cell]+2u*answer->_out.p[cell];
+        wanted=(UINT64_C(131)*wanted+sample+1)%UINT64_C(1000000007);
+    }
+    start=now(CLOCK_PROCESS_CPUTIME_ID);
+    if(!solver_check_once(&state,answer,work,bytes)||!lc_state_prepared_unchanged(&state)||
+       !lc_snapshot_equal(&state.data,&pristine.data,&difference)) goto refused;
+    check_ns=now(CLOCK_PROCESS_CPUTIME_ID)-start;
+    site=state.data._site;blocks=state.graph.blocks;domains=state.access.domains;
+    edge_rows=state.access.edgedomain.n;snprintf(scope,sizeof(scope),"%s",state.data._scope?state.data._scope:"");
+    memset(&state.context.counts,0,sizeof(state.context.counts));
+    batch_wall=now(CLOCK_MONOTONIC);batch_cpu=now(CLOCK_PROCESS_CPUTIME_ID);
+    for(unsigned k=1;k<=iterations;k++) if(!solver_once(&state,work,bytes,k,&digest,&worksum,&bytesum)) goto refused;
+    batch_cpu=now(CLOCK_PROCESS_CPUTIME_ID)-batch_cpu;batch_wall=now(CLOCK_MONOTONIC)-batch_wall;
+    counts=state.context.counts;
+    start=now(CLOCK_PROCESS_CPUTIME_ID);
+    if(digest!=wanted||worksum!=answer->_work*(lcg_int)iterations||bytesum!=answer->_bytes*(lcg_int)iterations) {
+        lc_reject(&state,"solver.receipt.mismatch");goto refused;
+    }
+    if(!solver_check_once(&state,answer,work,bytes)||!lc_state_prepared_unchanged(&state)||
+       !lc_snapshot_equal(&state.data,&pristine.data,&difference)) goto refused;
+    final_ns=now(CLOCK_PROCESS_CPUTIME_ID)-start;
+    start=now(CLOCK_PROCESS_CPUTIME_ID);
+    lc_state_release(&state);lc_state_release(&pristine);lc_state_release(&expected);
+    release_ns=now(CLOCK_PROCESS_CPUTIME_ID)-start;
+    printf("LIVENESS_SOLVER_SETUP|site=%" PRId64 "|ready.import.cpu.us=%.3f|ready.import.reads=2|expected.import.cpu.us=%.3f|admission.cpu.us=%.3f|warmup.check.cpu.us=%.3f|final.check.cpu.us=%.3f|prepared.release.cpu.us=%.3f|setup.scope=once-outside-batch\n",
+           site,ready_ns/1000.0,expected_ns/1000.0,admit_ns/1000.0,check_ns/1000.0,final_ns/1000.0,release_ns/1000.0);
+    printf("LIVENESS_SOLVER|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|input=reused-prepared|result=fresh|algorithm=trusted-traversal|clock.reads.in.loop=0|time.scope=batch-and-owner-mean|batch.cpu.us=%.3f|batch.wall.us=%.3f|owner.cpu.us=%.3f|owner.wall.us=%.3f|blocks=%" PRId64 "|domains=%" PRId64 "|cells=%zu|edge.rows=%" PRId64 "|work.limit=%" PRId64 "|byte.limit=%" PRId64 "|work.sum=%" PRId64 "|bytes.sum=%" PRId64 "|digest=%" PRIu64 "|counter.scope=batch",
+           site,scope,iterations,LCG_COUNTS,batch_cpu/1000.0,batch_wall/1000.0,batch_cpu/(double)iterations/1000.0,batch_wall/(double)iterations/1000.0,blocks,domains,cell_count,edge_rows,work,bytes,worksum,bytesum,digest);
+#define FIELD(name) printf("|graph." #name "=%" PRIu64,counts.name)
+    FIELD(graph_calls);FIELD(owner_checks);FIELD(bounds_checks);FIELD(allowance_checks);FIELD(record_visits);FIELD(edge_visits);FIELD(domain_visits);FIELD(linear_probes);FIELD(vector_copies);FIELD(copied_bytes);FIELD(materialized_rows);FIELD(allocation_growths);FIELD(queue_pushes);FIELD(queue_pops);FIELD(writer_visits);FIELD(block_visits);FIELD(cell_visits);
+#undef FIELD
+    puts("|full.state.checks=2|prepared.unchanged=1|failures=0");
+#if LCG_COUNTS
+    printf("LIVENESS_SOLVER_WORK|site=%" PRId64 "|iterations=%u|counter.scope=batch",site,iterations);
+#define FIELD(name) printf("|" #name "=%" PRIu64,counts.solver_##name)
+    FIELD(solve_calls);FIELD(spend_checks);FIELD(initial_blocks);FIELD(operations);FIELD(access_rows);FIELD(queue_initial_pushes);FIELD(queue_pops);FIELD(domain_visits);FIELD(successor_domain_visits);FIELD(queue_requeues);FIELD(edgehas_calls);FIELD(edgehas_probes);
+#undef FIELD
+    puts("|failures=0");
+#endif
+    return 0;
+refused:
+    if(difference) fprintf(stderr,"LIVENESS_SOLVER_MISMATCH|field=%s\n",difference);
+    problem(&state);
+done:
+    lc_state_release(&state);lc_state_release(&pristine);lc_state_release(&expected);return rc;
+}
+#endif
+
 static int run(const char *pre,const char *post,unsigned iterations,const char *catalog_path) {
 #if LC_TYPED_CATALOG
     lc_typed_catalog typed={0};uint64_t start=now(CLOCK_PROCESS_CPUTIME_ID);int rc;
@@ -133,6 +263,18 @@ int main(int argc,char **argv) {
         puts("LIVENESS_CAPTURE_ROUNDTRIP|failures=0");return 0;
     }
 #if !LC_PACKET_ONLY
+#if LCG_TRUSTED_TRAVERSAL
+    if((argc==4||argc==5)&&!strcmp(argv[1],"--solve")) {
+        unsigned iterations=1;
+        if(argc==5) {
+            char *end=NULL;errno=0;unsigned long value=strtoul(argv[4],&end,10);
+            const unsigned long maximum=1048576UL;
+            if(errno||!end||*end||value<1||value>maximum) return usage();
+            iterations=(unsigned)value;
+        }
+        return solveprepared(argv[2],argv[3],iterations);
+    }
+#endif
     {
         const char *catalog_path=NULL;int runargc=argc;
 #if LC_TYPED_CATALOG

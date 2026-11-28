@@ -146,6 +146,10 @@ void lc_state_release(lc_state *);
  * demand is refused when reached; no unknown/false answer substitutes for it.
  */
 int lc_state_bind(lc_state *);
+/* Prepared-solver control: import existing sealed access rows once; never build them. */
+int lc_state_bind_prepared(lc_state *);
+int lc_state_prepared_unchanged(lc_state *);
+int lc_prepared_input_equal(const lc_snapshot *,const lc_snapshot *,const char **first_difference);
 /* Read into a fresh descriptor; rejected/truncated input owns no allocation. */
 int lc_typed_catalog_read(lc_typed_catalog *, const char *path);
 void lc_typed_catalog_release(lc_typed_catalog *);

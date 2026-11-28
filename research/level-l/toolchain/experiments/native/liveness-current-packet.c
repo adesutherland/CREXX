@@ -283,13 +283,126 @@ static char *copy_text(const char *text) {
     size_t n=text?strlen(text):0; char *p=calloc(n+1,1); if(p&&n)memcpy(p,text,n); return p;
 }
 static int clone_texts(lc_state *s,lcg_strings *out,const lcg_strings *in) {
-    out->n=in->n; out->capacity=in->n; out->v=calloc((size_t)in->n+1,sizeof(*out->v)); if(!out->v)return lc_reject(s,"export.allocation.failed");
+    out->n=in->n; out->capacity=in->n; out->v=calloc((size_t)in->n+1,sizeof(*out->v));
+    if(!out->v) { out->n=0; out->capacity=0;return lc_reject(s,"export.allocation.failed"); }
     for(lcg_int n=1;n<=in->n;n++)if(!(out->v[n]=copy_text(in->v[n])))return lc_reject(s,"export.allocation.failed");
     return 1;
 }
 static int clone_bytes(lc_state *s,lc_bytes *out,const unsigned char *p,size_t n) {
     out->p=calloc(n+1,1); if(!out->p)return lc_reject(s,"export.allocation.failed"); out->n=n; if(n)memcpy(out->p,p,n); return 1;
 }
+/* Only import existing sealed access rows. This does not call prepare/seal or
+ * reconstruct classification; all copying and range admission is setup work. */
+static int ready_span(lcg_int first,lcg_int count,lcg_int length) {
+    if(count<0||count>length) return 0;
+    if(!count) return first>=0&&first<=length+1;
+    return first>=1&&first<=length-count+1;
+}
+static int ready_rows(const lc_access *x,const lcg_graph *g) {
+    lcg_int op,d,f,i,row,edge;
+    if(!x->_capture_present||x->_sealed!=1||x->_prepared!=1||!x->_status||strcmp(x->_status,"ok")||
+       !x->_profile||strcmp(x->_profile,"rxas.cleanup.closed-owned.v1")||
+       x->_identity<1||x->_indexid!=g->stamp->identity||x->_revision!=g->module->identity||
+       x->_schema!=g->stamp->schema||x->_operations!=g->operations||x->_functions!=g->functions||
+       x->_core!=g->slots||x->_domains<x->_core||x->_domains>LC_MAX_CELLS||
+       x->_entries<0||x->_bytes<0||x->_work<0) return 0;
+    if(g->blocks<1||x->_domains<1||x->_domains>LC_MAX_CELLS/g->blocks) return 0;
+    if(x->_domainfn.n<x->_domains||x->_keys.n<x->_domains||x->_pinned.n<x->_functions||
+       x->_fnstart.n<x->_functions||x->_fncount.n<x->_functions||x->_members.n!=x->_domains||
+       x->_known.n<x->_operations||x->_start.n<x->_operations||x->_count.n<x->_operations||
+       x->_boundarystart.n<x->_operations||x->_boundarycount.n<x->_operations||
+       x->_boundaryknown.n<x->_operations||x->_edgestart.n<g->edgeto.n||
+       x->_edgecount.n<g->edgeto.n||x->_edgeknown.n<g->edgeto.n||
+       x->_accessdomain.n!=x->_accesskind.n||x->_edgedomain.n!=x->_edgekind.n) return 0;
+    for(d=1;d<=x->_domains;d++) if(x->_domainfn.v[d]<1||x->_domainfn.v[d]>g->functions) return 0;
+    for(f=1;f<=x->_functions;f++) {
+        if((x->_pinned.v[f]!=0&&x->_pinned.v[f]!=1)||
+           !ready_span(x->_fnstart.v[f],x->_fncount.v[f],x->_members.n)) return 0;
+        for(i=0;i<x->_fncount.v[f];i++) {
+            d=x->_members.v[x->_fnstart.v[f]+i];
+            if(d<1||d>x->_domains||x->_domainfn.v[d]!=f) return 0;
+        }
+    }
+    for(row=1;row<=x->_accessdomain.n;row++) {
+        d=x->_accessdomain.v[row];i=x->_accesskind.v[row];
+        if(d<1||d>x->_domains||(i!=1&&i!=2&&i!=4&&i!=8)) return 0;
+    }
+    for(row=1;row<=x->_edgedomain.n;row++) {
+        d=x->_edgedomain.v[row];i=x->_edgekind.v[row];
+        if(d<1||d>x->_domains||(i!=1&&i!=2&&i!=4&&i!=8)) return 0;
+    }
+    for(row=1;row<=x->_boundarydomain.n;row++)
+        if(x->_boundarydomain.v[row]<1||x->_boundarydomain.v[row]>x->_domains) return 0;
+    for(op=1;op<=x->_operations;op++) {
+        f=g->blockfn.v[g->opblock.v[op]];
+        if(!ready_span(x->_start.v[op],x->_count.v[op],x->_accessdomain.n)||
+           !ready_span(x->_boundarystart.v[op],x->_boundarycount.v[op],x->_boundarydomain.n)) return 0;
+        for(i=0;i<x->_count.v[op];i++)
+            if(x->_domainfn.v[x->_accessdomain.v[x->_start.v[op]+i]]!=f) return 0;
+        for(i=0;i<x->_boundarycount.v[op];i++)
+            if(x->_domainfn.v[x->_boundarydomain.v[x->_boundarystart.v[op]+i]]!=f) return 0;
+    }
+    for(edge=1;edge<=g->edgeto.n;edge++)
+        if(!ready_span(x->_edgestart.v[edge],x->_edgecount.v[edge],x->_edgedomain.n)) return 0;
+    return 1;
+}
+#define READY_SCALARS(X) X(indexid);X(revision);X(schema);X(identity);X(sealed);X(prepared);X(entries);X(bytes);X(work);X(entrylimit);X(bytelimit);X(worklimit);X(operations);X(functions);X(core);X(domains)
+#define READY_VECTORS(X) X(domainfn);X(known);X(start);X(count);X(accessdomain);X(accesskind);X(pinned);X(fnstart);X(fncount);X(members);X(edgestart);X(edgecount);X(edgeknown);X(edgedomain);X(edgekind);X(boundarystart);X(boundarycount);X(boundaryknown);X(boundarydomain)
+int lc_state_bind_prepared(lc_state *s) {
+    if(s->bound) return lc_reject(s,"prepared.already.bound");
+    if(!lc_state_bind(s)) return 0;
+    const lc_access *x=&s->data._request._access;lcg_access *a=&s->access;
+    if(!ready_rows(x,&s->graph)) return lc_reject(s,"prepared.access.shape.or.state");
+    a->context=&s->context;a->owner=&s->graph;a->alive=1;a->status=LCG_OK;
+#define COPY_SCALAR(name) a->name=x->_##name
+    READY_SCALARS(COPY_SCALAR);
+#undef COPY_SCALAR
+    a->profile=copy_text(x->_profile);a->message=x->_message;
+    if(!a->profile) return lc_reject(s,"prepared.access.allocation");
+#define COPY_VECTOR(name) if(!clone_vec(s,&a->name,&x->_##name)) return 0
+    READY_VECTORS(COPY_VECTOR);
+#undef COPY_VECTOR
+    if(!clone_texts(s,&a->keys,&x->_keys)) return 0;
+    if(!lcg_access_valid(a)) return lc_reject(s,"prepared.access.owner");
+    memset(&s->context.counts,0,sizeof(s->context.counts));
+    return 1;
+}
+int lc_state_prepared_unchanged(lc_state *s) {
+    const lc_access *x=&s->data._request._access;const lcg_access *a=&s->access;
+    const lc_cfg *cfg=&s->data._request._cfg;const lc_index *i=&cfg->_index;
+    const lc_arena *store=&cfg->_ir._store;const lcg_graph *g=&s->graph;
+    if(g->context!=&s->context||g->stamp!=&s->index_stamp||g->module!=&s->module_stamp||
+       g->edgeprofile!=&s->edge_stamp||g->admitted!=1||g->typed!=i->_typed||
+       g->module_identity!=i->_revision||g->edgeprofile_identity!=i->_edgeprofileid||
+       g->functions!=i->_functions||g->blocks!=i->_blocks||g->operations!=i->_operations||g->slots!=i->_slots||
+       s->index_stamp.alive!=i->_capture_present||s->index_stamp.identity!=i->_identity||
+       s->index_stamp.revision!=i->_revision||s->index_stamp.schema!=i->_schema||strcmp(s->index_stamp.error,i->_message?i->_message:"")||
+       s->module_stamp.alive!=store->_capture_present||s->module_stamp.identity!=store->_identity||
+       s->module_stamp.revision||s->module_stamp.schema!=store->_contract._data._identity||strcmp(s->module_stamp.error,store->_error?store->_error:"")||
+       s->edge_stamp.alive!=cfg->_edges._capture_present||s->edge_stamp.identity!=cfg->_edges._identity||
+       s->edge_stamp.revision!=cfg->_edges._revision||s->edge_stamp.schema||strcmp(s->edge_stamp.error,cfg->_edges._message?cfg->_edges._message:""))
+        return lc_reject(s,"prepared.changed.graph.tuple");
+#define SAME_GRAPH(name) if(g->name.n!=i->_##name.n||g->name.v!=i->_##name.v) return lc_reject(s,"prepared.changed.graph." #name)
+    SAME_GRAPH(blockfn);SAME_GRAPH(opblock);SAME_GRAPH(opcode);SAME_GRAPH(opslot);SAME_GRAPH(firstop);SAME_GRAPH(lastop);SAME_GRAPH(nextop);SAME_GRAPH(succstart);SAME_GRAPH(succcount);SAME_GRAPH(edgeto);SAME_GRAPH(predstart);SAME_GRAPH(predcount);SAME_GRAPH(preds);SAME_GRAPH(reachable);SAME_GRAPH(rpo);SAME_GRAPH(pinned);SAME_GRAPH(slotfn);
+#undef SAME_GRAPH
+    if(g->profilecomplete.n!=cfg->_edges._complete.n||g->profilecomplete.v!=cfg->_edges._complete.v||
+       g->profilesourceop.n!=cfg->_edges._source.n||g->profilesourceop.v!=cfg->_edges._source.v)
+        return lc_reject(s,"prepared.changed.graph.profile");
+#define SAME_SCALAR(name) if(a->name!=x->_##name) return lc_reject(s,"prepared.changed." #name)
+    READY_SCALARS(SAME_SCALAR);
+#undef SAME_SCALAR
+    if(a->owner!=&s->graph||a->context!=&s->context||!a->alive||a->status!=LCG_OK||
+       strcmp(a->profile,x->_profile)||strcmp(a->message,x->_message)) return lc_reject(s,"prepared.changed.owner.or.text");
+#define SAME_VECTOR(name) if(a->name.n!=x->_##name.n||(a->name.n&&memcmp(a->name.v+1,x->_##name.v+1,(size_t)a->name.n*sizeof(*a->name.v)))) return lc_reject(s,"prepared.changed." #name)
+    READY_VECTORS(SAME_VECTOR);
+#undef SAME_VECTOR
+    if(a->keys.n!=x->_keys.n) return lc_reject(s,"prepared.changed.keys");
+    for(lcg_int i=1;i<=a->keys.n;i++)if(strcmp(a->keys.v[i],x->_keys.v[i])) return lc_reject(s,"prepared.changed.key");
+    return 1;
+}
+#undef READY_SCALARS
+#undef READY_VECTORS
+
 int lc_state_export(lc_state *s) {
     lc_request *r=&s->data._request;
     if(s->access_reached) {
@@ -364,3 +477,9 @@ static int eqtext(const char *a,const char *b) { return !strcmp(a?a:"",b?b:""); 
 #undef LC_R
 #undef LC_A
 int lc_snapshot_equal(const lc_snapshot *a,const lc_snapshot *b,const char **reason) { return equal_snapshot(a,b,reason); }
+int lc_prepared_input_equal(const lc_snapshot *a,const lc_snapshot *b,const char **reason) {
+    if(a->_site!=b->_site) return different(reason,"prepared.site");
+    if(a->_graphserial!=b->_graphserial) return different(reason,"prepared.graphserial");
+    return equal_cfg(&a->_request._cfg,&b->_request._cfg,reason)&&
+           equal_access(&a->_request._access,&b->_request._access,reason);
+}

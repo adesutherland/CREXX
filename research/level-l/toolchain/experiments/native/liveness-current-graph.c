@@ -649,10 +649,10 @@ lcg_int lcg_access_edgeaccesskind(lcg_access *a,lcg_int op,lcg_int ordinal,lcg_i
     return at(&a->edgekind,at(&a->edgestart,edge)+i-1);
 }
 int lcg_access_edgehas(lcg_access *a,lcg_int op,lcg_int ordinal,lcg_int d,lcg_int kind) {
-    lcg_int edge,i,end;
+    lcg_int edge,i,end;COUNT(a->context,solver_edgehas_calls,1);
     if(!aid(a,op,a->operations)||!aid(a,d,a->domains)) return 0;
     edge=G_EDGEID(a->owner,op,ordinal); end=at(&a->edgestart,edge)+at(&a->edgecount,edge)-1;
-    for(i=at(&a->edgestart,edge);i<=end;i++) { COUNT(a->context,linear_probes,1); if(at(&a->edgedomain,i)==d && at(&a->edgekind,i)==kind) return 1; }
+    for(i=at(&a->edgestart,edge);i<=end;i++) { COUNT(a->context,linear_probes,1); COUNT(a->context,solver_edgehas_probes,1); if(at(&a->edgedomain,i)==d && at(&a->edgekind,i)==kind) return 1; }
     return 0;
 }
 lcg_int lcg_access_boundaryaccesses(lcg_access *a,lcg_int op) { return aid(a,op,a->operations) ? at(&a->boundarycount,op) : 0; }
@@ -769,10 +769,10 @@ static int k_edgepair(lcg_access *a,lcg_int op,lcg_int ordinal,lcg_int i,lcg_int
     return 1;
 }
 static int K_EDGEHAS(lcg_access *a,lcg_int op,lcg_int ordinal,lcg_int d,lcg_int kind) {
-    lcg_int edge,i,end;
+    lcg_int edge,i,end;COUNT(a->context,solver_edgehas_calls,1);
     if(!k_aid(a,op,a->operations)||!k_aid(a,d,a->domains)) return 0;
     edge=k_edgeid(a->owner,op,ordinal);end=at(&a->edgestart,edge)+at(&a->edgecount,edge)-1;
-    for(i=at(&a->edgestart,edge);i<=end;i++) { COUNT(a->context,linear_probes,1);if(at(&a->edgedomain,i)==d&&at(&a->edgekind,i)==kind) return 1; }
+    for(i=at(&a->edgestart,edge);i<=end;i++) { COUNT(a->context,linear_probes,1);COUNT(a->context,solver_edgehas_probes,1);if(at(&a->edgedomain,i)==d&&at(&a->edgekind,i)==kind) return 1; }
     return 0;
 }
 static lcg_int K_BOUNDARYACCESSES(lcg_access *a,lcg_int op) {
@@ -961,6 +961,7 @@ static void lreject(lcg_live *l,int status,const char *message) {
     if(l->status==LCG_BUILDING) { l->status=status; l->message=message; }
 }
 static int lspend(lcg_live *l,lcg_int amount) {
+    COUNT(l->context,solver_spend_checks,1);
     if(l->status!=LCG_BUILDING) return 0;
     if(!policycheck(l->context,"ir.live.work",l->worklimit,l->work,amount,1)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.work exhausted"); return 0; }
     l->work+=amount; return 1;
@@ -984,6 +985,7 @@ void lcg_live_run(lcg_live *l) {
     size_t cell;
     int pinned,changed,after,before,incoming,edgeuse;
     if(l->status!=LCG_BUILDING || c->fault) return;
+    COUNT(c,solver_solve_calls,1);
     if(!lcg_allowance(c,l->worklimit)||!lcg_allowance(c,l->bytelimit)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live budgets must be positive"); return; }
     if(!g||!g->stamp||!g->stamp->alive) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: index expired"); return; }
     if(!lcg_graph_valid(g)) { lreject(l,LCG_INVALID,"LL_IR_GRAPH_OWNER: index unavailable"); return; }
@@ -1008,6 +1010,7 @@ void lcg_live_run(lcg_live *l) {
     if(!l->in||!l->out||!use||!kill) goto done;
     COUNT(c,cell_visits,(uint64_t)cells_count*4);
     for(b=1;b<=l->blocks;b++) {
+        COUNT(c,solver_initial_blocks,1);
         if(!lcg_vec_set(c,&queued,b,0)) goto done;
         if(!K_G(g,G_REACHABLE,b)) continue;
         f=K_G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
@@ -1021,9 +1024,11 @@ void lcg_live_run(lcg_live *l) {
         } else {
             op=K_G(g,G_FIRSTOP,b);
             while(op>0) {
+                COUNT(c,solver_operations,1);
                 if(!lspend(l,1)) goto done;
                 COUNT(c,record_visits,1); limit=K_ACCESSES(a,op);
                 for(i=1;i<=limit;i++) {
+                    COUNT(c,solver_access_rows,1);
                     if(!lspend(l,1)) goto done;
 #if LCG_TRUSTED_TRAVERSAL
                     if(!k_accesspair(a,op,i,&s,&kind)) goto done;
@@ -1044,12 +1049,12 @@ void lcg_live_run(lcg_live *l) {
         if(!lspend(l,1)) goto done;
         b=K_G(g,G_RPO,p); tail++;
         if(!lcg_vec_set(c,&pending,tail,b)||!lcg_vec_set(c,&queued,b,1)) goto done;
-        waiting++; COUNT(c,queue_pushes,1);
+        waiting++; COUNT(c,queue_pushes,1); COUNT(c,solver_queue_initial_pushes,1);
     }
     while(waiting>0) {
         b=at(&pending,head++); if(head>l->blocks) head=1;
         waiting--; if(!lcg_vec_set(c,&queued,b,0)) goto done;
-        changed=0; COUNT(c,queue_pops,1); COUNT(c,block_visits,1);
+        changed=0; COUNT(c,queue_pops,1); COUNT(c,block_visits,1); COUNT(c,solver_queue_pops,1);
         f=K_G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
         if(!lspend(l,1)) goto done;
         domaincount=K_LDOMAINS(l,f); pinned=0; successorcount=0; boundarycount=0;
@@ -1075,12 +1080,14 @@ void lcg_live_run(lcg_live *l) {
             }
         }
         for(i=1;i<=domaincount;i++) {
+            COUNT(c,solver_domain_visits,1);
             if(!lspend(l,1)) goto done;
             s=K_LDOMAIN(l,f,i); cell=(size_t)(offset+s-1); after=0; COUNT(c,domain_visits,1);
             if(pinned) after=1;
             else {
                 if(boundarycount>0) { if(!lspend(l,boundarycount)) goto done; after=K_BOUNDARYOBSERVES(a,terminal,s); }
                 for(j=1;j<=successorcount;j++) {
+                    COUNT(c,solver_successor_domain_visits,1);
                     if(!lspend(l,1)) goto done;
                     target=at(&successorids,j); incoming=l->in[(size_t)((target-1)*l->slots+s-1)]; COUNT(c,edge_visits,1);
                     if(at(&successorcounts,j)>0) {
@@ -1104,7 +1111,7 @@ void lcg_live_run(lcg_live *l) {
                 if(K_G(g,G_REACHABLE,source)&&!at(&queued,source)) {
                     tail++; if(tail>l->blocks) tail=1;
                     if(!lcg_vec_set(c,&pending,tail,source)||!lcg_vec_set(c,&queued,source,1)) goto done;
-                    waiting++; COUNT(c,queue_pushes,1);
+                    waiting++; COUNT(c,queue_pushes,1); COUNT(c,solver_queue_requeues,1);
                 }
             }
         }

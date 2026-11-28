@@ -26,6 +26,11 @@ typedef struct {
     uint64_t record_visits, edge_visits, domain_visits, linear_probes;
     uint64_t vector_copies, copied_bytes, materialized_rows, allocation_growths;
     uint64_t queue_pushes, queue_pops, writer_visits, block_visits, cell_visits;
+    /* Exact prepared-solver diagnostic units; all writes compile out normally. */
+    uint64_t solver_solve_calls, solver_spend_checks, solver_initial_blocks;
+    uint64_t solver_operations, solver_access_rows, solver_queue_initial_pushes;
+    uint64_t solver_queue_pops, solver_domain_visits, solver_successor_domain_visits;
+    uint64_t solver_queue_requeues, solver_edgehas_calls, solver_edgehas_probes;
 } lcg_counts;
 typedef struct {
     char *name;

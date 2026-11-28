@@ -157,31 +157,7 @@ foreach(_site RANGE 12 15)
   _once("call livenesscapturesnapshot(${_site},-1); costpassmark = costclock();" "call livenesscapturesnapshot(${_site},-1); call livenesscapture..counterbegin(); costpassmark = costclock();")
   _once("costpassmark; call livenesscapturesnapshot(${_site},costpassvalue);" "costpassmark; call livenesscapture..counterend(${_site},_phase,_capturecountrows); call livenesscapturesnapshot(${_site},costpassvalue);")
 endforeach()
-set(_counter_helper [=[
-counterstate: initialiser expose _counteractive _countervalues
-  _counteractive = 0; _countervalues = .int[]
-  counterindex = .int
-  do counterindex = 1 to 20; _countervalues[counterindex] = 0; end
-  return
-counterbegin: procedure = .void expose _counteractive _countervalues
-  if _counteractive then assembler signal 'ERROR','nested liveness work counters'
-  counterindex = .int
-  do counterindex = 1 to 20; _countervalues[counterindex] = 0; end
-  _counteractive = 1
-  return
-counternote: procedure = .void expose _counteractive _countervalues
-  arg metric = .int, amount = 1
-  if _counteractive = 0 then return
-  if metric < 1 | metric > 20 | amount < 0 then assembler signal 'ERROR','invalid liveness work metric'
-  _countervalues[metric] = _countervalues[metric] + amount
-  return
-counterend: procedure = .void expose _counteractive _countervalues
-  arg site = .int, scope = .string, expose rows = .string[]
-  if _counteractive = 0 then assembler signal 'ERROR','unmatched liveness work counters'
-  _counteractive = 0
-  rows[rows[0] + 1] = 'LIVENESS_WORK|site=' || site || '|scope=' || scope || @WORK_FIELDS@ || '|graph.queue_pushes=' || (_countervalues[13] + _countervalues[14]) || '|graph.queue_pops=' || _countervalues[15]
-  return
-]=])
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../rexx/liveness-work-counters.crexx.in" _counter_helper)
 set(_work_names source_visits catalog_fields catalog_rowbytes operand_decodes operand_probes module_prepare record_require table_get attributes schema_probes discard_hits discard_misses census.queue_pushes live.queue_pushes live.queue_pops live.block_visits typed_queries descriptor_reads descriptor_bytes typed_stringbytes)
 set(_index 0)
 set(_work_fields "")

@@ -622,3 +622,44 @@ Report B2 versus B3 and C2 versus C3 in the same session, with whole-consumer an
 matched-pass intervals separate. Native helper-validation counters are not
 literal Rexx instruction counts. Any remaining input-borrow setup or per-read
 VM cost stays in the Rexx timing; it must not be subtracted as overhead.
+
+
+### Prepared projected-liveness solver comparison
+
+STEP02-C isolates the reviewed B3/C3 solver from access construction. Generate a
+separate B3 capture image with `LIVENESS_SOLVER=ON`, compile its generated
+`livenessprepared` helper after `llirgraph` and before the cleanup caller, and
+reuse the qualified Release tools/import closure. Set
+`CREXX_LIVENESS_SOLVER_ITERATIONS` to a bounded batch size (1..4096). Run the same
+all-six-group consumer with observer off and `--ticks 0`; the enclosing consumer
+clocks are contaminated by this diagnostic and are not ordinary compilation
+measurements. Input packets use the existing schema and the additional
+`CAPTURE_PREFIX-solver-SITE-pre.bin` / `-post.bin` names.
+
+The native `levell_liveness_trusted_traversal` control accepts:
+
+```sh
+BUILD/bin/levell_liveness_trusted_traversal --solve READY EXPECTED_POST ITERATIONS
+```
+
+Use the same iteration count (at most 4096) for paired runs. The native control
+also admits longer bounded batches for ordinary native sampling; these are
+diagnostics, not an extra timing arm. Its ready import and admission happen once
+outside the batch; no catalogue is needed because the prepared access rows are
+complete. Both arms time checked
+entry, a fresh result owner, the complete unchanged solve, varying scalar result
+consumption and release. Full result/accounting and input-immutability checks
+stay outside the timed batch. Report batch means, ordinary serial variability,
+and import/preparation separately. Do not infer a cold-start or complete native
+compiler ratio from these reused prepared inputs.
+
+`LIVENESS_SOLVER_COUNTS=ON` creates a separate B diagnostic image; native uses
+`levell_liveness_trusted_traversal_counts --solve`. The twelve matched source
+units distinguish solves, budget checks, initial blocks, operations/access rows,
+initial queue pushes, pops, domain and successor-domain visits, requeues and
+edge-query calls/probes. Existing general native graph counters may combine
+other units and are not interchangeable. Ordinary images contain no counter
+hooks. Inspect actual optimized C machine code, RXAS and VM handlers alongside
+separate VM counts/sampling; neither instruction counts nor instrumented clocks
+are CPU shares. Keep the existing independent graph and assembler-quality
+controls as the semantic oracle.
