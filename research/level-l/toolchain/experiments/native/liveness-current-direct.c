@@ -21,7 +21,11 @@ static int same_file(const char *a,const char *b) {
     return !strcmp(a,b)||(!stat(a,&x)&&!stat(b,&y)&&x.st_dev==y.st_dev&&x.st_ino==y.st_ino);
 }
 static int usage(void) {
-    fputs("usage: liveness-current-direct --inspect INPUT | --roundtrip INPUT OUTPUT | --run PRE EXPECTED_POST [ITERATIONS]\n",stderr); return 2;
+    fputs("usage: liveness-current-direct --inspect INPUT | --roundtrip INPUT OUTPUT | --run PRE EXPECTED_POST [ITERATIONS]",stderr);
+#if LC_TYPED_CATALOG
+    fputs(" --catalog DESCRIPTOR.bin",stderr);
+#endif
+    fputc('\n',stderr);return 2;
 }
 #if !LC_PACKET_ONLY
 static uint64_t now(clockid_t clock) {
@@ -29,18 +33,29 @@ static uint64_t now(clockid_t clock) {
     if(clock_gettime(clock,&t)) { perror("liveness clock"); exit(3); }
     return (uint64_t)t.tv_sec*UINT64_C(1000000000)+(uint64_t)t.tv_nsec;
 }
-static int run(const char *pre,const char *post,unsigned iterations) {
+static int runowners(const char *pre,const char *post,unsigned iterations,const lc_typed_catalog *typed) {
     lc_state expected={0}; if(!lc_packet_read(&expected,post)){int rc=problem(&expected);lc_state_release(&expected);return rc;}
     uint64_t elapsed[6]={0}; lc_counts counts={0}; lcg_counts graphcounts={0};
+#if LC_PHASE_TIMERS
+    uint64_t phase_ns[5]={0};unsigned phase_completed=0;
+#endif
     size_t bytes=0; uint64_t cells=0; lcg_int site=0,accessrows=0; char scope[96]={0};
     uint64_t batch=now(CLOCK_MONOTONIC);
     for(unsigned k=0;k<iterations;k++) {
         lc_state state={0}; uint64_t start=now(CLOCK_PROCESS_CPUTIME_ID),mark;
         if(!lc_packet_read(&state,pre)){int rc=problem(&state);lc_state_release(&state);lc_state_release(&expected);return rc;}
         mark=now(CLOCK_PROCESS_CPUTIME_ID);elapsed[0]+=mark-start;start=mark;
+        state.typed_catalog=typed;
         if(!lc_state_bind(&state)){int rc=problem(&state);lc_state_release(&state);lc_state_release(&expected);return rc;}
+#if LC_TYPED_CATALOG
+        if(!lc_typed_catalog_admit(&state)){int rc=problem(&state);lc_state_release(&state);lc_state_release(&expected);return rc;}
+#endif
         mark=now(CLOCK_PROCESS_CPUTIME_ID);elapsed[1]+=mark-start;start=mark;
         state.returned=lc_current_run(&state);
+#if LC_PHASE_TIMERS
+        for(unsigned i=0;i<5;i++) phase_ns[i]+=state.phase_ns[i];
+        phase_completed+=state.phase_completed;
+#endif
         mark=now(CLOCK_PROCESS_CPUTIME_ID);elapsed[2]+=mark-start;start=mark;
         if(state.error||state.context.fault){int rc=problem(&state);lc_state_release(&state);lc_state_release(&expected);return rc;}
         if(!lc_state_export(&state)){int rc=problem(&state);lc_state_release(&state);lc_state_release(&expected);return rc;}
@@ -55,17 +70,39 @@ static int run(const char *pre,const char *post,unsigned iterations) {
         lc_state_release(&state); elapsed[5]+=now(CLOCK_PROCESS_CPUTIME_ID)-start;
     }
     batch=now(CLOCK_MONOTONIC)-batch;
-    printf("LIVENESS_CURRENT|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|algorithm=%s|counter.scope=owner|time.scope=mean|import.bytes=%zu|import.cells=%" PRIu64,site,scope,iterations,LC_COUNTS,LC_BINDING_DEMAND?"binding-demand":"current",bytes,cells);
+    printf("LIVENESS_CURRENT|site=%" PRId64 "|scope=%s|iterations=%u|counts=%d|algorithm=%s|counter.scope=owner|time.scope=mean|import.bytes=%zu|import.cells=%" PRIu64,site,scope,iterations,LC_COUNTS,LC_TYPED_CATALOG?"typed-catalog+binding-demand":LC_BINDING_DEMAND?"binding-demand":"current",bytes,cells);
     static const char *names[]={"import.cpu.us","admission.cpu.us","pass.cpu.us","export.cpu.us","check.cpu.us","release.cpu.us"};
     for(unsigned i=0;i<6;i++)printf("|%s=%.3f",names[i],(double)elapsed[i]/iterations/1000.0);
     printf("|boundary.wall.us=%.3f|boundary.scope=file-backed-control",(double)batch/iterations/1000.0);
 #define FIELD(name) printf("|" #name "=%" PRIu64,counts.name)
-    FIELD(module_prepare);FIELD(record_require);FIELD(table_get);FIELD(table_bounds);FIELD(attributes);FIELD(schema_probes);FIELD(operand_decodes);FIELD(operand_probes);FIELD(catalog_fields);FIELD(catalog_rowbytes);FIELD(catalog_words);FIELD(catalog_scanbytes);FIELD(profile_getters);FIELD(cfg_getters);FIELD(frame_getters);FIELD(helper_calls);FIELD(vector_copies);FIELD(logical_copies);FIELD(logical_copybytes);FIELD(source_visits);FIELD(set_probes);FIELD(discard_hits);FIELD(discard_misses);FIELD(settle_calls);FIELD(charge_calls);FIELD(utf8_validations);FIELD(utf8_bytes);FIELD(utf8_chars);
+    FIELD(module_prepare);FIELD(record_require);FIELD(table_get);FIELD(table_bounds);FIELD(attributes);FIELD(schema_probes);FIELD(operand_decodes);FIELD(operand_probes);FIELD(catalog_fields);FIELD(catalog_rowbytes);FIELD(catalog_words);FIELD(catalog_scanbytes);FIELD(profile_getters);FIELD(cfg_getters);FIELD(frame_getters);FIELD(helper_calls);FIELD(vector_copies);FIELD(logical_copies);FIELD(logical_copybytes);FIELD(source_visits);FIELD(set_probes);FIELD(discard_hits);FIELD(discard_misses);FIELD(settle_calls);FIELD(charge_calls);FIELD(utf8_validations);FIELD(utf8_bytes);FIELD(utf8_chars);FIELD(typed_queries);FIELD(descriptor_reads);FIELD(descriptor_bytes);FIELD(typed_stringbytes);
 #undef FIELD
 #define FIELD(name) printf("|graph." #name "=%" PRIu64,graphcounts.name)
     FIELD(graph_calls);FIELD(owner_checks);FIELD(bounds_checks);FIELD(allowance_checks);FIELD(record_visits);FIELD(edge_visits);FIELD(domain_visits);FIELD(linear_probes);FIELD(vector_copies);FIELD(copied_bytes);FIELD(materialized_rows);FIELD(allocation_growths);FIELD(queue_pushes);FIELD(queue_pops);FIELD(writer_visits);FIELD(block_visits);FIELD(cell_visits);
 #undef FIELD
-    printf("|access.rows=%" PRId64 "|failures=0\n",accessrows);lc_state_release(&expected);return 0;
+    printf("|access.rows=%" PRId64 "|failures=0\n",accessrows);
+#if LC_PHASE_TIMERS
+    {
+        static const char *groups[]={"metadata-census","discard-settle","access-seal","readcensus","live-settle"};
+        printf("LIVENESS_PHASES|site=%" PRId64 "|iterations=%u|time.scope=mean|clock.scope=process-cpu|clock.reads.per.owner=6|completed=%u|diagnostic=1",site,iterations,phase_completed);
+        for(unsigned i=0;i<5;i++) printf("|%s.cpu.us=%.3f",groups[i],(double)phase_ns[i]/iterations/1000.0);
+        fputc('\n',stdout);
+    }
+#endif
+    lc_state_release(&expected);return 0;
+}
+static int run(const char *pre,const char *post,unsigned iterations,const char *catalog_path) {
+#if LC_TYPED_CATALOG
+    lc_typed_catalog typed={0};uint64_t start=now(CLOCK_PROCESS_CPUTIME_ID);int rc;
+    if(!catalog_path||!lc_typed_catalog_read(&typed,catalog_path)) {
+        fprintf(stderr,"LIVENESS_CURRENT_REFUSED|reason=%s\n",typed.error?typed.error:"native.current.typed.path");
+        lc_typed_catalog_release(&typed);return 3;
+    }
+    printf("LIVENESS_TYPED_INPUT|bytes=%zu|load.cpu.us=%.3f|load.scope=once|lifetime=immutable-shared\n",typed.bytes.n,(double)(now(CLOCK_PROCESS_CPUTIME_ID)-start)/1000.0);
+    rc=runowners(pre,post,iterations,&typed);lc_typed_catalog_release(&typed);return rc;
+#else
+    (void)catalog_path;return runowners(pre,post,iterations,NULL);
+#endif
 }
 #endif
 int main(int argc,char **argv) {
@@ -96,10 +133,17 @@ int main(int argc,char **argv) {
         puts("LIVENESS_CAPTURE_ROUNDTRIP|failures=0");return 0;
     }
 #if !LC_PACKET_ONLY
-    if((argc==4||argc==5)&&!strcmp(argv[1],"--run")) {
-        unsigned iterations=1;
-        if(argc==5){char *end=NULL;errno=0;unsigned long value=strtoul(argv[4],&end,10);if(errno||!end||*end||value<1||value>4096)return usage();iterations=(unsigned)value;}
-        return run(argv[2],argv[3],iterations);
+    {
+        const char *catalog_path=NULL;int runargc=argc;
+#if LC_TYPED_CATALOG
+        if(argc>=6&&!strcmp(argv[argc-2],"--catalog")) { catalog_path=argv[argc-1];runargc-=2; }
+        else if(argc>1&&!strcmp(argv[1],"--run")) return usage();
+#endif
+        if((runargc==4||runargc==5)&&!strcmp(argv[1],"--run")) {
+            unsigned iterations=1;
+            if(runargc==5){char *end=NULL;errno=0;unsigned long value=strtoul(argv[4],&end,10);if(errno||!end||*end||value<1||value>4096)return usage();iterations=(unsigned)value;}
+            return run(argv[2],argv[3],iterations,catalog_path);
+        }
     }
 #endif
     return usage();

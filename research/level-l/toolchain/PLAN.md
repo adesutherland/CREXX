@@ -25,17 +25,17 @@ shape through both isolated and native-default assembly/execution. Its overflow
 and status-band controls retain required copies. Ordinary, passive-observer and
 private timing drivers agree on output and public accounting.
 
-**Current and demand-revised liveness comparisons checked.**
+**Current, demand-revised and typed-catalogue liveness comparisons checked.**
 The tiny all-group consumer has exact Rexx/C post-state parity at all three
 liveness entries and matching bounded construction/query work counters. This
 qualifies a current-work comparison, not an integrated accelerator or a universal
 language multiplier. Liveness construction/analysis is the largest selected
 pass; branch analysis remains a major unmatched stage. Initial canonical-profile
 construction alone is not a material acceleration boundary on this consumer.
-The tiny current/demand-revised 2x2 distinguishes one unnecessary query family
-from execution and code-generation cost. It does not establish a whole-compiler
-ratio or remove the remaining repeated catalogue decoding and checked-access
-work. Deliver the successful C kernel through RXPA afterward, including its full
+The tiny matched comparisons distinguish unnecessary binding queries and
+repeated catalogue decoding from execution and code-generation cost. They do not
+establish a whole-compiler ratio or remove the remaining checked-access and
+projection-validation amplification. Deliver the successful C kernel through RXPA afterward, including its full
 boundary cost. Keep any compact representation compact through consumption.
 The focused sequence below governs this work;
 more closure tuning, retained sessions and new opcodes must follow measured demand.
@@ -276,6 +276,49 @@ B1/C1 are explicit research variants, with production sources unchanged.
 Select the next material catalogue/checked-access representation or provider
 boundary from the remaining work; do not present this isolated demand change as
 complete feasibility or bundle unrelated edits into its comparison.
+
+**B2/C2 compact catalogue descriptors — bounded comparison checked.** Generate one
+compact typed view from the existing immutable native catalogue owner for the
+selected liveness query surface. Keep the shared semantic fingerprint, raw row/
+field compatibility, named-getter guards, sentinels and fallback errors. Rexx and
+C consume the same generated blob; no runtime cache, new opcode policy or public
+ISA is introduced. Preserve B0/C0 and demand-revised B1/C1 controls, all six
+optimisation groups, complete state/accounting and the independent coalescing and
+retained-binding hand targets. Generated-image/storage growth and preparation
+cost are separate from query savings. Keep immutable descriptor input separate
+from frozen request snapshots so the existing baseline remains replayable.
+
+Report a cumulative same-fixture comparison in conversation: original, demand-
+revised and typed-descriptor pass CPU; Rexx whole-cleanup CPU and complete-consumer
+wall time; matching native pass and import/admission/export/check/release costs;
+and each matched pass ratio against the approximately 10x target. Do not combine
+unrelated historical fixtures or CPU and wall intervals. Use a separate diagnostic
+image with a few non-overlapping liveness section clocks plus work/copy counters
+and source/RXAS or profiler evidence to explain the residual costs in both
+languages. Ordinary timed images contain no inner getter clocks. A slice-native
+denominator remains distinct from whole-compiler feasibility.
+
+The selected named-query compatibility, complete coalescing state/accounting,
+matched representation counters and retained kind-2 binding control are checked.
+Rebuild affected imported-inline callers when changing the catalogue; relinking
+its member alone does not replace embedded getter bodies. Descriptor reads use
+fixed-width binary instructions without whole-descriptor copies. Shared raw
+catalogue compatibility and the existing native admission boundary remain intact;
+the retained-view entry with pending flow construction is still outside that
+boundary. This is an opt-in research representation, not a default-provider or
+whole-compiler feasibility qualification.
+
+**Next bounded crossover — proposed:** prioritise repeated projection-owner
+validation inside read-census and projected liveness, before convergence tuning.
+Compare the same algorithms in B/C using a private traversal view qualified at
+each kernel entry, with exact owner/revision validation before publication.
+Preserve bounds, accounting, queue order, required output and public stale-owner
+refusals; keep final settlement outside the view. Establish the actual mutation/
+callback boundaries before reuse, without adding a public unchecked API or a new
+proof framework. Repeated record-opcode retrieval and operand-vector prefix
+rescanning remain separate candidates. Native convenience-validation counts are
+not independently matched Rexx counts, and cached prepare calls are not repeated
+construction. Keep the medium consumer and real provider boundary open.
 
 STEP02-B uses a causal 2x2, prepared in dependency order on the same frozen input:
 

@@ -1,6 +1,8 @@
 /* cREXX License (MIT). Build-time SDK view of the owning native metadata. */
 #include "rxdefs.h"
 #include "rxvmentry.h"
+#include "rxas-catalog-liveness.h"
+#include <errno.h>
 #include "../assembler/rxas_local_rules.h"
 
 #include <ctype.h>
@@ -358,9 +360,194 @@ static int close_catalog_data(FILE *stream, const char *path) {
     return failed;
 }
 
+/* Optional storage projection of the existing native-owned textual rows. */
+typedef struct { uint32_t column, kind, offset; } TypedField;
+#define TYPED_FIELD(column,kind,offset) {column,LL_RXAS_TYPED_##kind,offset},
+static const TypedField typed_fields[] = { LL_RXAS_LIVENESS_FIELDS(TYPED_FIELD) };
+#undef TYPED_FIELD
+static const TypedField *typed_field(unsigned int column) {
+    size_t i;
+    for (i=0; i<sizeof(typed_fields)/sizeof(*typed_fields); ++i)
+        if (typed_fields[i].column==column) return &typed_fields[i];
+    return NULL;
+}
+static void typed_u32(unsigned char *p, uint32_t value) {
+    unsigned int i; for (i=0; i<4; ++i) p[i]=(unsigned char)(value>>(i*8));
+}
+static void typed_i64(unsigned char *p, int64_t value) {
+    unsigned int i; uint64_t bits=(uint64_t)value;
+    for (i=0; i<8; ++i) p[i]=(unsigned char)(bits>>(i*8));
+}
+static int typed_integer(const unsigned char *p,size_t n,int64_t *value) {
+    char *text,*end; long long number;
+    if (!n || n==SIZE_MAX) return 0;
+    text=malloc(n+1); if (!text) return 0;
+    memcpy(text,p,n); text[n]=0; errno=0;
+    number=strtoll(text,&end,10);
+    if (errno || end!=text+n || end==text) { free(text); return 0; }
+    *value=(int64_t)number; free(text); return 1;
+}
+typedef struct { unsigned char *p; size_t n, capacity; } TypedPool;
+static int typed_push(TypedPool *pool,int64_t value) {
+    if (pool->n>LL_RXAS_TYPED_LIMIT-8) return 0;
+    if (pool->n+8>pool->capacity) {
+        size_t next=pool->capacity?pool->capacity*2:4096;
+        unsigned char *p;
+        if (next>LL_RXAS_TYPED_LIMIT) next=LL_RXAS_TYPED_LIMIT;
+        p=realloc(pool->p,next); if (!p) return 0;
+        pool->p=p;pool->capacity=next;
+    }
+    typed_i64(pool->p+pool->n,value);pool->n+=8;return 1;
+}
+static int typed_blob(FILE *out,FILE *rows,const uint32_t *starts,const uint32_t *sizes) {
+    unsigned char *raw=NULL,*blob=NULL; TypedPool pool={NULL,0,0};
+    size_t rawsize,base,poolbase,opcode,i; long length; int result=0;
+    if (strlen(LL_RXAS_CATALOG_FINGERPRINT)!=64) goto done;
+    for (i=0;i<64;i++) if (!isxdigit((unsigned char)LL_RXAS_CATALOG_FINGERPRINT[i])) goto done;
+    if (fseek(rows,0,SEEK_END) || (length=ftell(rows))<0 || (unsigned long)length>UINT32_MAX) goto done;
+    rawsize=(size_t)length;
+    if ((size_t)OP_MAX_INSTRUCTIONS>(LL_RXAS_TYPED_LIMIT-LL_RXAS_TYPED_ROWS)/LL_RXAS_TYPED_STRIDE) goto done;
+    poolbase=LL_RXAS_TYPED_ROWS+(size_t)OP_MAX_INSTRUCTIONS*LL_RXAS_TYPED_STRIDE;
+    raw=malloc(rawsize?rawsize:1);blob=calloc(poolbase,1);
+    if (!raw || !blob || fseek(rows,0,SEEK_SET) || fread(raw,1,rawsize,rows)!=rawsize) goto done;
+    for (opcode=0;opcode<OP_MAX_INSTRUCTIONS;opcode++) {
+        size_t cursor=starts[opcode],end=cursor+sizes[opcode]; unsigned int column=0;
+        if (cursor>rawsize || sizes[opcode]>rawsize-cursor) goto done;
+        while (cursor<end) {
+            size_t first,n; const TypedField *field; unsigned char *cell;
+            while (cursor<end && isspace(raw[cursor])) cursor++;
+            if (cursor==end) break;
+            first=cursor;while (cursor<end && !isspace(raw[cursor])) cursor++;
+            n=cursor-first;column++;field=typed_field(column);if (!field) continue;
+            cell=blob+LL_RXAS_TYPED_ROWS+opcode*LL_RXAS_TYPED_STRIDE+field->offset;
+            if (field->kind==LL_RXAS_TYPED_SCALAR) {
+                int64_t value;if (!typed_integer(raw+first,n,&value)) goto done;typed_i64(cell,value);
+            } else if (field->kind==LL_RXAS_TYPED_VECTOR) {
+                size_t item=first,finish=first+n,count=0;
+                if (pool.n>LL_RXAS_TYPED_LIMIT-poolbase) goto done;
+                typed_u32(cell,(uint32_t)(poolbase+pool.n));
+                if (!(n==1 && raw[first]=='-')) while (item<finish) {
+                    size_t stop=item;int64_t value;
+                    while (stop<finish && raw[stop]!=',') stop++;
+                    if (!typed_integer(raw+item,stop-item,&value) || !typed_push(&pool,value)) goto done;
+                    count++;item=stop+1;
+                    if (stop+1==finish) goto done;
+                }
+                if (count>UINT32_MAX) goto done;
+                typed_u32(cell+4,(uint32_t)count);
+            } else {
+                if (field->kind==LL_RXAS_TYPED_BITS) {
+                    size_t j;for (j=0;j<n;j++)
+                        if (raw[first+j]!='0' && raw[first+j]!='1' && !(n==1 && raw[first]=='-')) goto done;
+                }
+                typed_u32(cell,(uint32_t)first);typed_u32(cell+4,(uint32_t)n);
+            }
+        }
+        if (column!=139) goto done;
+    }
+    if (pool.n>LL_RXAS_TYPED_LIMIT-poolbase) goto done;
+    memcpy(blob,LL_RXAS_TYPED_MAGIC,8);typed_u32(blob+8,LL_RXAS_TYPED_VERSION);
+    typed_u32(blob+12,LL_RXAS_TYPED_HEADER);typed_u32(blob+16,(uint32_t)(poolbase+pool.n));
+    typed_u32(blob+20,OP_MAX_INSTRUCTIONS);typed_u32(blob+24,LL_RXAS_TYPED_FIELDS);
+    typed_u32(blob+28,LL_RXAS_TYPED_STRIDE);typed_u32(blob+32,(uint32_t)rawsize);
+    typed_u32(blob+36,LL_RXAS_TYPED_DIRECTORY);typed_u32(blob+40,LL_RXAS_TYPED_ROWS);
+    typed_u32(blob+44,(uint32_t)poolbase);typed_u32(blob+48,(uint32_t)(pool.n/8));
+    memcpy(blob+64,LL_RXAS_CATALOG_FINGERPRINT,64);
+    for (i=0;i<LL_RXAS_TYPED_FIELDS;i++) {
+        base=LL_RXAS_TYPED_DIRECTORY+i*LL_RXAS_TYPED_DIRECTORY_STRIDE;
+        typed_u32(blob+base,typed_fields[i].column);typed_u32(blob+base+4,typed_fields[i].kind);
+        typed_u32(blob+base+8,typed_fields[i].offset);
+    }
+    fputs("  constant LL_RXAS_LIVENESS_TYPED = '",out);
+    for (i=0;i<poolbase;i++) fprintf(out,"%02X",blob[i]);
+    for (i=0;i<pool.n;i++) fprintf(out,"%02X",pool.p[i]);
+    fputs("'x as .binary\n",out);result=!ferror(out);
+done:
+    if (!result) fputs("typed liveness catalogue projection failed\n",stderr);
+    free(raw);free(blob);free(pool.p);return result;
+}
+/* Emit only a guarded fast path. The original body remains the fallback, so
+ * invalid opcodes/operands keep each owning getter's distinct signal/sentinel. */
+static void typed_fast(FILE *out,const TypedField *field,int valuewriter) {
+    unsigned int at=LL_RXAS_TYPED_ROWS+field->offset;
+    if (field->kind==LL_RXAS_TYPED_SCALAR) {
+        fprintf(out,"    if opcode >= 0 & opcode < count() then do\n"
+            "      /* LCTYP query scalar */\n      /* LCTYP read 8 */\n"
+            "      return <at..i64>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n    end\n",
+            LL_RXAS_TYPED_STRIDE,at);
+    } else if (field->kind==LL_RXAS_TYPED_TEXT) {
+        fprintf(out,"    if opcode >= 0 & opcode < count() then do\n"
+            "      typedvalue = livenesstypedtext(opcode,%u)\n"
+            "      if typedvalue = '-' then return ''\n      return typedvalue\n    end\n",field->offset);
+    } else {
+        fprintf(out,"    if opcode >= 0 & opcode < count() & operand >= 1 then do\n"
+            "      /* LCTYP query %s */\n      /* LCTYP read 4 */\n"
+            "      size = <at..u32>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n",
+            field->kind==LL_RXAS_TYPED_BITS?"bits":"vector",LL_RXAS_TYPED_STRIDE,at+4);
+        if (field->kind==LL_RXAS_TYPED_BITS) {
+            fputs("      if operand > size then return 0\n",out);
+            fprintf(out,"      /* LCTYP read 4 */\n      start = <at..u32>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n"
+                "      return <at..u8>(start + operand - 1) LL_RXAS_ROWS = 49\n    end\n",
+                LL_RXAS_TYPED_STRIDE,at);
+        } else {
+            if (valuewriter) fputs("      if operand > size then return 'unknown'\n",out);
+            else fputs("      if operand <= size then do\n",out);
+            fprintf(out,"      /* LCTYP read 4 */\n      start = <at..u32>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n"
+                "      /* LCTYP read 8 */\n",LL_RXAS_TYPED_STRIDE,at);
+            if (valuewriter) fputs("      typedkind = <at..i64>(start + (operand - 1) * 8) LL_RXAS_LIVENESS_TYPED\n"
+                "      if typedkind = 0 then return 'none'\n"
+                "      if typedkind = 1 then return 'field'\n"
+                "      if typedkind = 2 then return 'setter'\n"
+                "      return 'unknown'\n    end\n",out);
+            else fputs("      return <at..i64>(start + (operand - 1) * 8) LL_RXAS_LIVENESS_TYPED\n      end\n    end\n",out);
+        }
+    }
+}
+typedef struct { const char *name; unsigned int column; } TypedOperand;
+static const TypedOperand typed_operands[] = {
+    {"reads",9},{"writes",10},{"failurewrites",20},{"writecomplete",42},
+    {"writecomponents",14},{"clearcomponents",31},{"mayreadcomponents",60},
+    {"maywritecomponents",61},{"mayreadflags",62},{"maywriteflags",63},
+    {"observedcomponents",73},{"observedflags",74},{"observationcomplete",76},{"valuewriter",102}
+};
+/* The chunks retain their exact default spelling. Only opt-in named getters
+ * receive fixed schema offsets, with no runtime column-to-policy dispatch. */
+static void typed_fputs(FILE *out,int enabled,const char *text) {
+    const TypedOperand *pending=NULL;
+    if (!enabled) { fputs(text,out);return; }
+    while (*text) {
+        const char *end=strchr(text,'\n');size_t n=end?(size_t)(end-text)+1:strlen(text),i;
+        if (n>2 && text[0]==' ' && text[1]==' ' && text[2]!=' ') {
+            pending=NULL;
+            for (i=0;i<sizeof(typed_operands)/sizeof(*typed_operands);i++) {
+                size_t name=strlen(typed_operands[i].name);
+                if (n>name+3 && !memcmp(text+2,typed_operands[i].name,name) && text[name+2]==':') pending=&typed_operands[i];
+            }
+        }
+        fwrite(text,1,n,out);
+        if (pending && n>=8 && !memcmp(text,"    arg ",8)) {
+            typed_fast(out,typed_field(pending->column),pending->column==102);pending=NULL;
+        }
+        text+=n;
+    }
+}
+static void typed_methods(FILE *out) {
+    fputs("  /* Private immutable descriptor export; not a snapshot field. */\n"
+          "  livenesstypedblob: method = .binary\n    return LL_RXAS_LIVENESS_TYPED\n"
+          "  livenesstypedtext: method = .string\n    arg opcode = .int, slot = .int\n"
+          "    /* LCTYP query text */\n    /* LCTYP read 4 */\n"
+          "    start = <at..u32>(816 + opcode * 344 + slot) LL_RXAS_LIVENESS_TYPED\n"
+          "    /* LCTYP read 4 */\n"
+          "    size = <at..u32>(820 + opcode * 344 + slot) LL_RXAS_LIVENESS_TYPED\n"
+          "    /* LCTYP stringbytes size */\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n    return slice as .string\n",out);
+}
+
 int main(int argc, char **argv) {
     FILE *out = NULL, *rows = NULL, *keys = NULL;
-    char *temporary, *rows_path, *keys_path;
+    char *temporary=NULL, *rows_path=NULL, *keys_path=NULL;
+    const char *output;int typed=0;
     size_t path_size;
     int opcode, write_failed, temporary_owned = 0, result = 1;
     Lookup lookup[OP_MAX_INSTRUCTIONS];
@@ -368,8 +555,10 @@ int main(int argc, char **argv) {
     uint32_t key_start[OP_MAX_INSTRUCTIONS], key_size[OP_MAX_INSTRUCTIONS];
     size_t lookup_count = 0, entry, abi_count = 1u;
     AbiTable abi_tables[ABI_TABLE_LIMIT] = { { { RXOP_ABI_UNKNOWN, NULL, 0u }, 0u, 0u } };
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s OUTPUT\n", argv[0]);
+    if (argc==3 && !strcmp(argv[1],"--typed-liveness")) { typed=1;output=argv[2]; }
+    else if (argc==2 && strcmp(argv[1],"--typed-liveness")) output=argv[1];
+    else {
+        fprintf(stderr, "usage: %s [--typed-liveness] OUTPUT\n", argv[0]);
         return 2;
     }
     if (!program_defaults_valid()) {
@@ -380,7 +569,7 @@ int main(int argc, char **argv) {
         fputs("invalid native local RXAS rule inventory\n", stderr);
         return 1;
     }
-    path_size = strlen(argv[1]) + sizeof(".rows.tmp");
+    path_size = strlen(output) + sizeof(".rows.tmp");
     temporary = malloc(path_size);
     rows_path = malloc(path_size);
     keys_path = malloc(path_size);
@@ -388,9 +577,9 @@ int main(int argc, char **argv) {
         fputs("catalog output path allocation failed\n", stderr);
         goto cleanup;
     }
-    snprintf(temporary, path_size, "%s.tmp", argv[1]);
-    snprintf(rows_path, path_size, "%s.rows.tmp", argv[1]);
-    snprintf(keys_path, path_size, "%s.keys.tmp", argv[1]);
+    snprintf(temporary, path_size, "%s.tmp", output);
+    snprintf(rows_path, path_size, "%s.rows.tmp", output);
+    snprintf(keys_path, path_size, "%s.keys.tmp", output);
     out = fopen(temporary, "wb");
     if (!out) { perror(temporary); goto cleanup; }
     temporary_owned = 1;
@@ -402,8 +591,9 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION\n"
-          "  /* Exact binary constants share read-only module-pool operands. */\n", out);
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION", out);
+    if (typed) fputs(" LL_RXAS_LIVENESS_TYPED",out);
+    fputs("\n  /* Exact binary constants share read-only module-pool operands. */\n",out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         const OpInfo *op = &op_table[opcode];
         RxOpEffects effect = rxop_effects(opcode);
@@ -610,10 +800,13 @@ int main(int argc, char **argv) {
     hex_local_program(out);
     fputs("'x as .binary\n  constant LL_RXAS_FUSION = '", out);
     hex_branch_fusions(out);
-    fputs("'x as .binary\n  return\n\ncatalog: class\n  *: factory\n    return\n", out);
+    fputs("'x as .binary\n",out);
+    if (typed && !typed_blob(out,rows,row_start,row_size)) goto cleanup;
+    fputs("  return\n\ncatalog: class\n  *: factory\n    return\n",out);
+    if (typed) typed_methods(out);
     fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);
-    fputs("\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
+    typed_fputs(out,typed,"\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
           "  /* Preflight before the one owned descriptor slice per opcode. */\n"
           "  rowextent: method = .int\n    arg opcode = .int\n"
           "    if opcode < 0 | opcode >= count() then return 0\n"
@@ -662,8 +855,8 @@ int main(int argc, char **argv) {
           "  /* Operand queries are one-based; derivationsource retains the native\n"
           "   * zero-based operand index, with -1 for no derivation source. */\n"
           "  clearcomponents: method = .int\n    arg opcode = .int, operand = .int\n"
-          "    return word(translate(field(opcode,31),' ',','),operand) as .int\n", out);
-    fputs("  /* Complete conservative may-effects are separate from optional\n"
+          "    return word(translate(field(opcode,31),' ',','),operand) as .int\n");
+    typed_fputs(out,typed,"  /* Complete conservative may-effects are separate from optional\n"
           "   * precise success/value projections. No may-write proves a kill. */\n"
           "  relocation: method = .int\n    arg opcode = .int, operand = .int\n"
           "    return word(translate(field(opcode,59),' ',','),operand) as .int\n"
@@ -682,7 +875,7 @@ int main(int argc, char **argv) {
           "  observedflags: method = .int\n    arg opcode = .int, operand = .int\n"
           "    return word(translate(field(opcode,74),' ',','),operand) as .int\n"
           "  observationcomplete: method = .int\n    arg opcode = .int, operand = .int\n"
-          "    return word(translate(field(opcode,76),' ',','),operand) as .int\n", out);
+          "    return word(translate(field(opcode,76),' ',','),operand) as .int\n");
     fprintf(out,
           "  /* Symbolic declarations qualify the existing native table role. */\n"
           "  tableoperand: method = .int\n    arg opcode = .int\n"
@@ -772,7 +965,7 @@ int main(int argc, char **argv) {
                     "    if value = '-' then return ''\n    return value\n",
                     fields[entry], columns[entry]);
     }
-    fputs("  callbackinputs: method = .int\n    arg opcode = .int, operand = .int\n"
+    typed_fputs(out,typed,"  callbackinputs: method = .int\n    arg opcode = .int, operand = .int\n"
           "    return word(translate(field(opcode,95),' ',','),operand) as .int\n"
           "  callbackoutputs: method = .int\n    arg opcode = .int, operand = .int\n"
           "    return word(translate(field(opcode,96),' ',','),operand) as .int\n"
@@ -784,7 +977,7 @@ int main(int argc, char **argv) {
           "    if encoded = '-' | operand > words(translate(encoded,' ',',')) then return 'unknown'\n"
           "    kind = word(translate(encoded,' ',','),operand) as .int\n"
           "    if kind < 0 | kind > 3 then return 'unknown'\n"
-          "    return word('none field setter unknown',kind + 1)\n", out);
+          "    return word('none field setter unknown',kind + 1)\n");
     fputs("  callvariant: method = .int\n    arg opcode = .int, count = .int\n"
           "    if count < 0 | count > 4 then return 0\n"
           "    return word(translate(field(opcode,91),' ',','),count + 1) as .int\n", out);
@@ -876,6 +1069,7 @@ int main(int argc, char **argv) {
         if (query->field >= 111 && query->field <= 116)
             fputs("    state = callframestate(opcode)\n"
                   "    if state <> 'known' then return state\n", out);
+        if (typed && typed_field((unsigned int)query->field)) typed_fast(out,typed_field((unsigned int)query->field),0);
         if (query->numeric) fprintf(out, "    return field(opcode,%d) as .int\n", query->field);
         else fprintf(out, "    value = field(opcode,%d)\n    if value = '-' then return ''\n"
                           "    return value\n", query->field);
@@ -977,8 +1171,8 @@ int main(int argc, char **argv) {
     if (write_failed) {
         perror(temporary); goto cleanup;
     }
-    if (replace_output(temporary, argv[1])) {
-        perror(argv[1]); goto cleanup;
+    if (replace_output(temporary, output)) {
+        perror(output); goto cleanup;
     }
     temporary_owned = 0;
     result = 0;

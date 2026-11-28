@@ -441,9 +441,10 @@ check and release separately. Its inclusive wall interval is a file-backed
 research-control boundary, not a measured RXPA or whole-constructor replacement.
 Expected-post loading is caller verification preparation outside that interval;
 per-owner comparison remains included and separately exposed. Preserve the
-independent one-local/no-ICOPY emitted target and 9/7 execution. Tiny admission,
-one genuine medium input, work/copy parity and the full C0 comparison remain open
-until their selected controls actually pass.
+independent one-local/no-ICOPY emitted target and 9/7 execution. The
+independently checked tiny current/demand/typed controls do not establish
+medium-size scaling or an integrated provider. The owning plan retains those
+open criteria and the exact admitted native boundary.
 
 `LIVENESS_COUNTS=ON` additionally enables the bounded work overlay in the private
 capture image. It changes five owners (target, IR, catalogue, cleanup and graph)
@@ -494,3 +495,98 @@ expansion, separately from the aggregate runner. Require a retained kind-2 domai
 the LINK/read/UNLINK path and its independent output oracle. This control covers
 required binding demand; the coalescing hand target covers retained positive
 rewrites. Neither is a medium-size scaling or integrated-provider result.
+
+The optional B2 catalogue representation builds on binding-demand B1, with C2
+using `LC_BINDING_DEMAND=1` and `LC_TYPED_CATALOG=1`. The native semantic generator
+owns every selected value and emits the opt-in source with
+`--typed-liveness OUTPUT.crexx`; its default output stays unchanged.
+[Shared layout](../../../../../tools/rxas-catalog-liveness.h) selects 43 columns:
+24 signed i64 scalars, ten i64-vector spans, four bit spans and five text spans.
+A 128-byte versioned header and 43 sixteen-byte directory entries precede
+344-byte opcode rows at byte 816. Vector items occupy a pooled i64 section;
+bits and text reference token bytes in the unchanged raw rows. All integers use
+explicit little-endian fields. Native admission validates layout version, schema, complete extents and
+fingerprint pairing with the raw owner. The differential export gate establishes
+selected-value equivalence; native admission does not decode those raw tokens
+again. Image storage and preparation are separate costs from querying the
+descriptor.
+
+Named Rexx getters read the immutable constant directly at emitted fixed offsets,
+with no per-instance descriptor allocation or runtime cache. The existing body
+remains the fallback for invalid or unsupported arguments; this retains distinct
+sentinels, WORD/SUBSTR errors, nonpositive ordinals and numeric conversion rules.
+`valuewriter` keeps its explicit unknown guard and enum-to-name mapping. Explicit
+`field()`, `row()` and `find()` retain their original bodies and raw data.
+The token-only binary-to-string conversion remains real work. A shared text
+helper is an explicit representation decision; this is not an unchanged-call or
+unchanged-instruction-count experiment.
+
+Prepare the focused differential source control in a separate source directory:
+
+```sh
+cmake -DROOT="$checkout" -DBASELINE_INPUT="$plain_catalogue" \
+  -DTYPED_INPUT="$typed_catalogue" -DOUTPUT_DIRECTORY="$typed_control_sources" \
+  -P "$experiments/common/prepare-liveness-catalog.cmake"
+```
+
+The validator pins the original generated source and compares all seven original
+immutable constants plus count/fingerprint/version/rowextent/row/field/find
+verbatim. It refuses changed metadata or compatibility bodies before writing.
+The driver obtains the selected getter names from the original generated owner
+and the shared column/type schema, rather than owning a second policy table.
+Compile/assemble the renamed `llrxascatalogbaseline`, typed `llrxascatalog` and
+`liveness-catalog-contract` with normal optimisation; link with the prepared
+library. Run the driver with one distinct output path for `DESCRIPTOR.bin`.
+It compares the selected named surface across all opcodes and operand endpoints,
+bounded invalid opcodes/ordinals and raw-field errors, and independent
+LOAD/ICOPY/LINK duties. It then exports the actual compiled immutable blob once
+through `livenesstypedblob()`. C2 loads this separate checked input with
+`--run PRE POST [N] --catalog DESCRIPTOR.bin`; C0/C1 frozen packets stay unchanged.
+Expected poststates and native descriptor input must never be used as pre-solved
+inputs to the pass.
+
+Keep B2 ordinary, capture and counted products separate from prior arms. Use the
+same prepared consumer, all six optimisation groups and default compiler and
+assembler optimisation. For typed capture/count generation add
+`-DLIVENESS_TYPED_CATALOG=ON -DCATALOG_BASELINE_INPUT="$plain_catalogue"` and set
+`CATALOG_INPUT` to the typed source. The shared validator admits the unchanged
+raw metadata before adding the existing capture methods; packet layout stays
+unchanged. Keep generated sources separate from the RXBIN-only import/output
+root, and retain compiler exits for the postlink ADDRESS route. Replace the
+catalogue and rebuild affected catalogue consumers and their transitive inline
+callers in dependency order against the new RXBIN metadata. Relinking the new
+catalogue alone is insufficient: imported inline bodies remain embedded in old
+caller images. In particular, shared llrxas effect/commit premises and cleanup's
+liveness helpers must consume the new named getter bodies. Refresh the affected
+whole-consumer closure before reporting whole-consumer B2 costs; raw/unselected
+getter users can remain unchanged when their emitted obligations are unchanged.
+Reuse prepared tools and unaffected imports. Inspect the ordinary liveness caller
+RXAS for typed constant reads or calls to the new typed getters before timing;
+a separately recompiled counted image cannot prove the ordinary image's path.
+Require positive typed-query activity and exact paired C2 typed-query/read/byte
+counters as well as retained raw-fallback counts. Require complete three-entry raw
+poststates, ordinary ledger/text, the one-local/no-ICOPY 9/7 hand target and the
+retained kind-2 LINK/read/UNLINK control before timing.
+
+Counted B2 retains the same active liveness region. `catalog_fields` and
+`catalog_rowbytes` now describe only actual remaining raw-field expansion.
+`typed_queries` counts an entered guarded fast path; a vector query can fall back
+after reading its length. `descriptor_reads` and `descriptor_bytes` count actual
+4/8-byte loads from the typed blob, excluding raw bit-byte reads.
+`typed_stringbytes` counts selected raw token bytes copied for text conversion.
+These are matched source-work units, not estimates of CPU share or physical
+allocation traffic. Stable inert generator markers are replaced only in the
+private counts image; unsupported marker sets refuse preparation.
+
+`LIVENESS_PHASES=ON` adds a separate coarse CPU diagnostic to cleanup generation;
+it refuses capture, counts and demand-audit composition. Six shared `TIME('T')`
+markers delimit five successive liveness sections: metadata/component census,
+discard preflight and settle, access/domain/row construction and seal,
+readcensus construction, projected live construction and final settle. The image
+records attempted/closed sections for each of at most four invocations, with
+existing phase names. An early return leaves an attempted section unclosed; do
+not interpret its zero as a completed cost. There are no getter clocks, extra
+proof requests or reordered factories. Returned-result/counter/report overhead
+belongs to this diagnostic only. The surrounding pass clock is inclusive and
+must not be added to these section intervals. Ordinary B2/C2 timings and counted
+correctness controls remain free of the section probes.

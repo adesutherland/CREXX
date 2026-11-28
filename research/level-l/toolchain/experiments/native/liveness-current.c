@@ -3,12 +3,19 @@
  * This ports the current loop/copy/search roles, not a predecoded algorithm.
  * Owning source: lltargetcleanup.crexx liveness and the named helper methods.
  */
+#define _POSIX_C_SOURCE 200809L
 #include "liveness-current.h"
+#if LC_TYPED_CATALOG
+#include "../../../../../tools/rxas-catalog-liveness.h"
+#endif
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if LC_PHASE_TIMERS
+#include <time.h>
+#endif
 
 #ifndef LC_NUTF8
 #define LC_NUTF8 0
@@ -29,6 +36,18 @@ static lcg_int va(const lcg_vec *v,lcg_int i) { return i==0 ? v->n : i>0&&i<=v->
 static int good(lc_state *s) { return !s->error&&!s->context.fault; }
 static int fail(lc_state *s,const char *reason) { return lc_reject(s,reason); }
 static int check(lc_state *s,int condition,const char *reason) { return condition ? 1 : fail(s,reason); }
+#if LC_PHASE_TIMERS
+/* Separate diagnostic image: six coarse boundaries, no accessor clocks. */
+static int phaseclock(lc_state *s,uint64_t *value) {
+    struct timespec time;
+    if(clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&time)) return fail(s,"native.current.phase.clock");
+    *value=(uint64_t)time.tv_sec*UINT64_C(1000000000)+(uint64_t)time.tv_nsec;return 1;
+}
+static int phaseclose(lc_state *s,unsigned phase,uint64_t *mark) {
+    uint64_t finish;if(!phaseclock(s,&finish)) return 0;
+    s->phase_ns[phase]=finish-*mark;*mark=finish;s->phase_completed=phase+1;return 1;
+}
+#endif
 static void *allocate(lc_state *s,size_t n,size_t width) {
     void *p;
     if(width&&n>SIZE_MAX/width) { fail(s,"native.current.allocation.overflow"); return NULL; }
@@ -351,6 +370,47 @@ static char *catfield(lc_state *s,lcg_int opcode,lcg_int column) {
     if(!row) { free(slice.p);return NULL; }
     result=word(s,row,column); free(row); free(slice.p); return result;
 }
+#if LC_TYPED_CATALOG
+/* These routes stand for named catalogue getters only. Explicit field()/row()
+ * callers retain the raw path, even when that column has a typed descriptor. */
+static size_t typedcell(lc_state *s,lcg_int opcode,lcg_int column,unsigned int kind) {
+    unsigned int offset;
+    if(opcode<0||(uint64_t)opcode>=s->typed_catalog->opcode_count) return SIZE_MAX;
+    switch(column) {
+#define TYPED_CASE(col,type,at) case col: if(kind!=LL_RXAS_TYPED_##type) return SIZE_MAX;offset=at;break;
+        LL_RXAS_LIVENESS_FIELDS(TYPED_CASE)
+#undef TYPED_CASE
+        default:return SIZE_MAX;
+    }
+    return LL_RXAS_TYPED_ROWS+(size_t)opcode*LL_RXAS_TYPED_STRIDE+offset;
+}
+static uint32_t typed32(lc_state *s,size_t at) {
+    LC_COUNT(s,descriptor_reads,1);LC_COUNT(s,descriptor_bytes,4);
+    return u32(s,&s->typed_catalog->bytes,at);
+}
+static lcg_int typed64(lc_state *s,size_t at) {
+    LC_COUNT(s,descriptor_reads,1);LC_COUNT(s,descriptor_bytes,8);
+    return i64(s,&s->typed_catalog->bytes,at);
+}
+static char *typedtext(lc_state *s,size_t cell) {
+    uint32_t first,size;lc_bytes slice;char *text;
+    LC_COUNT(s,typed_queries,1);
+    first=typed32(s,cell);size=typed32(s,cell+4);LC_COUNT(s,typed_stringbytes,size);
+    slice=binarycopy(s,s->data._catalog._rows.p+first,size);
+    text=binarytext(s,slice.p,slice.n);free(slice.p);return text;
+}
+#endif
+static char *cattext(lc_state *s,lcg_int opcode,lcg_int column) {
+#if LC_TYPED_CATALOG
+    size_t cell=typedcell(s,opcode,column,LL_RXAS_TYPED_TEXT);
+    if(cell!=SIZE_MAX) {
+        char *value=typedtext(s,cell);
+        if(value&&!strcmp(value,"-")) { free(value);return stringcopy(s,""); }
+        return value;
+    }
+#endif
+    return catfield(s,opcode,column);
+}
 static lcg_int number(lc_state *s,const char *text) {
     char *end; long long n;
     if(!str(text)[0]) return 0;
@@ -361,17 +421,36 @@ static lcg_int number(lc_state *s,const char *text) {
 static lcg_int catint(lc_state *s,lcg_int opcode,lcg_int column) {
     char *v;lcg_int n;
     if(column>=134&&column<=139&&(opcode<0||(uint64_t)opcode>=s->data._catalog._rowindex.n/8)) return 0;
+#if LC_TYPED_CATALOG
+    { size_t cell=typedcell(s,opcode,column,LL_RXAS_TYPED_SCALAR);
+      if(cell!=SIZE_MAX) { LC_COUNT(s,typed_queries,1);return typed64(s,cell); } }
+#endif
     v=catfield(s,opcode,column);n=number(s,v);free(v);return n;
 }
 static int cateq(lc_state *s,lcg_int opcode,lcg_int column,const char *expected) {
     char *v;int equal;
     if(column==125&&(opcode<0||(uint64_t)opcode>=s->data._catalog._rowindex.n/8)) return !strcmp(expected,"unknown");
-    v=catfield(s,opcode,column);equal=v&&!strcmp(v,expected);free(v);return equal;
+    v=cattext(s,opcode,column);equal=v&&!strcmp(v,expected);free(v);return equal;
 }
 static int catbit(lc_state *s,lcg_int code,lcg_int column,lcg_int operand) {
+#if LC_TYPED_CATALOG
+    size_t cell=typedcell(s,code,column,LL_RXAS_TYPED_BITS);
+    if(cell!=SIZE_MAX&&operand>=1) {
+        uint32_t size,first;LC_COUNT(s,typed_queries,1);size=typed32(s,cell+4);
+        if((uint64_t)operand>size) return 0;
+        first=typed32(s,cell);return s->data._catalog._rows.p[first+(size_t)operand-1]=='1';
+    }
+#endif
     char *v=catfield(s,code,column); size_t n=strlen(str(v)); int bit=operand>=1&&(uint64_t)operand<=n&&v[operand-1]=='1'; free(v); return bit;
 }
 static lcg_int catlist(lc_state *s,lcg_int code,lcg_int column,lcg_int operand) {
+#if LC_TYPED_CATALOG
+    size_t cell=typedcell(s,code,column,LL_RXAS_TYPED_VECTOR);
+    if(cell!=SIZE_MAX&&operand>=1) {
+        uint32_t size,first;LC_COUNT(s,typed_queries,1);size=typed32(s,cell+4);
+        if((uint64_t)operand<=size) { first=typed32(s,cell);return typed64(s,first+((size_t)operand-1)*8); }
+    }
+#endif
     char *encoded=catfield(s,code,column),*translated=stringcopy(s,encoded),*item; char *p; lcg_int result;
     if(!translated) { free(encoded); return 0; }
     for(p=translated;*p;p++) if(*p==',') *p=' ';
@@ -380,6 +459,16 @@ static lcg_int catlist(lc_state *s,lcg_int code,lcg_int column,lcg_int operand) 
 static int valuewriterfield(lc_state *s,lcg_int code,lcg_int operand) {
     char *encoded,*translated=NULL,*value,*p;lcg_int count;int result=0;
     if(code<0||(uint64_t)code>=s->data._catalog._rowindex.n/8||operand<1) return 0;
+#if LC_TYPED_CATALOG
+    { size_t cell=typedcell(s,code,102,LL_RXAS_TYPED_VECTOR);
+      if(cell!=SIZE_MAX) {
+        uint32_t size,first;lcg_int kind;
+        LC_COUNT(s,typed_queries,1);size=typed32(s,cell+4);
+        if((uint64_t)operand>size) return 0;
+        first=typed32(s,cell);kind=typed64(s,first+((size_t)operand-1)*8);
+        return kind==1;
+      } }
+#endif
     encoded=catfield(s,code,102);
     if(!strcmp(str(encoded),"-")) goto done;
     translated=stringcopy(s,encoded);if(!translated) goto done;
@@ -726,7 +815,7 @@ static lcg_int localwindow(lc_state *s,lcg_int code,const operands *values) {
     LC_COUNT(s,helper_calls,1);
     if(catint(s,code,83)>0) ordinal=catint(s,code,88);
     if(ordinal<1||ordinal>values->n) return -1;
-    recipe=catfield(s,code,64); snprintf(expected,sizeof(expected),"windowafter:%lld",(long long)ordinal);
+    recipe=cattext(s,code,64); snprintf(expected,sizeof(expected),"windowafter:%lld",(long long)ordinal);
     if(strcmp(str(recipe),expected)) { free(recipe); return -1; } free(recipe);
     if(!operandcopy(s,&value,&values->v[ordinal])) return -1;
     if(!strcmp(str(value._kind),"R")&&!strcmp(str(value._bank),"r")) result=value._index;
@@ -739,7 +828,7 @@ static lcg_int windowcount(lc_state *s,lcg_int operation) {
     (void)operation; fail(s,"native.current.unsupported.window.owner.validation"); return -1;
 }
 static int catnonempty(lc_state *s,lcg_int code,lcg_int column) {
-    char *v=catfield(s,code,column); int result=str(v)[0]&&strcmp(str(v),"-"); free(v); return result;
+    char *v=cattext(s,code,column); int result=str(v)[0]&&strcmp(str(v),"-"); free(v); return result;
 }
 static lcg_int readflagmask(lc_state *s,record item,lcg_int ordinal,const operands *values) {
     lcg_int code=recordopcode(s,item),mask,selected,tc,all; lc_operand value={0};
@@ -896,9 +985,18 @@ int lc_current_run(lc_state *s) {
     lcg_int i,j,f,d,op,binding,width,extentbits,ordinal,bit,mask,part,represented;
     lcg_int windowstart,windowlength,root,readmask,writemask,maximumfields=0,rows,bodies,locals,handlers;
     lcg_int fee,bytes;int result=0,fw;
+#if LC_PHASE_TIMERS
+    uint64_t phase_mark=0;memset(s->phase_ns,0,sizeof(s->phase_ns));s->phase_completed=0;
+#endif
     if(!s->bound||!good(s)) return fail(s,"native.current.pass.not.bound");
     s->returned=0;
+#if LC_TYPED_CATALOG
+    if(!s->typed_bound) return fail(s,"native.current.typed.not.admitted");
+#endif
     if(r->_observing) return fail(s,"native.current.unsupported.observer");
+#if LC_PHASE_TIMERS
+    if(!phaseclock(s,&phase_mark)) goto done;
+#endif
     /* _cfg.index() validates its owning CFG before any selected-pass charge. */
     if(!cfgrequire(s)) goto done;
     rows=records(s);fee=extent(s,extent(s,r->_localwork,r->_renderwork,3),rows,2);bytes=extent(s,0,records(s),32);
@@ -959,6 +1057,9 @@ int lc_current_run(lc_state *s) {
         if(!good(s)) goto done;
     }
     bytes=extent(s,128,maximumfields,(width+1)*32);if(!charge(s,0,bytes)) goto done;
+#if LC_PHASE_TIMERS
+    if(!phaseclose(s,0,&phase_mark)) goto done;
+#endif
     rows=records(s);
     for(i=1;i<=rows;i++) {
         item=currentrecord(s,i);f=recordfunction(s,item);LC_COUNT(s,source_visits,1);
@@ -978,6 +1079,9 @@ int lc_current_run(lc_state *s) {
         if(!good(s)) goto done;
     }
     if(!settle(s,0)) goto done;
+#if LC_PHASE_TIMERS
+    if(!phaseclose(s,1,&phase_mark)) goto done;
+#endif
     {
         lcg_access next;
         lcg_int bytecap=remaining(s,r->_bytelimit,r->_bytes),workcap=remaining(s,r->_worklimit,r->_work);
@@ -1127,6 +1231,9 @@ int lc_current_run(lc_state *s) {
     if(!s->access.prepared) lcg_access_prepare(&s->access);
     if(!account(s,s->access.work,s->access.bytes)) goto done;
     if(!lcg_access_valid(&s->access)) { const char *message=lcg_access_message(&s->access);int status=lcg_access_status(&s->access);stop(s,message,lcg_status_name(status));goto done; }
+#if LC_PHASE_TIMERS
+    if(!phaseclose(s,2,&phase_mark)) goto done;
+#endif
     {
         lcg_census next;lcg_int workcap=remaining(s,r->_worklimit,r->_work),bytecap=remaining(s,r->_bytelimit,r->_bytes);
         lcg_census_init(&next,&s->graph,&s->access,workcap,bytecap);
@@ -1138,6 +1245,9 @@ int lc_current_run(lc_state *s) {
         if(!account(s,s->census.work,s->census.bytes)) goto done;
         if(status!=LCG_OK) { stop(s,lcg_census_message(&s->census),lcg_status_name(status));goto done; }
     }
+#if LC_PHASE_TIMERS
+    if(!phaseclose(s,3,&phase_mark)) goto done;
+#endif
     {
         lcg_int workcap=remaining(s,r->_worklimit,r->_work),bytecap=remaining(s,r->_bytelimit,r->_bytes);
         if(!lcg_graph_require(&s->graph)) goto done;
@@ -1146,6 +1256,9 @@ int lc_current_run(lc_state *s) {
     lcg_live_run(&s->live);if(!account(s,s->live.work,s->live.bytes)) goto done;
     if(!lcg_live_valid(&s->live)) { const char *message=lcg_live_message(&s->live);int status=lcg_live_status(&s->live);stop(s,message,lcg_status_name(status));goto done; }
     result=settle(s,0);
+#if LC_PHASE_TIMERS
+    if(!phaseclose(s,4,&phase_mark)) goto done;
+#endif
 done:
     operandsrelease(&values);operandrelease(&value);
     lcg_vec_release(&reads);lcg_vec_release(&writes);lcg_vec_release(&kills);lcg_vec_release(&observes);

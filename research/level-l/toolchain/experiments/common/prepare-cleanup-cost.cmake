@@ -199,6 +199,9 @@ cleanupcost: procedure = .lltargetcleanup..result
 ]=])
 # Optional passive demand audit uses a matching private flow image. Both source
 # transformations finish before either output is published.
+if(LIVENESS_PHASES)
+  include("${CMAKE_CURRENT_LIST_DIR}/prepare-liveness-phases.cmake")
+endif()
 if(LIVENESS_AUDIT)
   include("${CMAKE_CURRENT_LIST_DIR}/prepare-liveness-demand.cmake")
 endif()

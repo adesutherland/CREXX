@@ -12,7 +12,25 @@
 #define LC_BINDING_DEMAND 0
 #endif
 
+#ifndef LC_TYPED_CATALOG
+#define LC_TYPED_CATALOG 0
+#endif
+#if LC_TYPED_CATALOG && !LC_BINDING_DEMAND
+#error C2 typed catalogue is layered on the checked binding-demand variant
+#endif
+#ifndef LC_PHASE_TIMERS
+#define LC_PHASE_TIMERS 0
+#endif
+
 typedef struct { unsigned char *p; size_t n; } lc_bytes;
+/* Separately loaded immutable generated input. Never serialized in packets;
+ * shared by fresh owner states and released after those states are gone. */
+typedef struct {
+    lc_bytes bytes;
+    uint32_t opcode_count, rawrows_bytes, vector_offset, vector_count;
+    const char *error;
+    int valid;
+} lc_typed_catalog;
 typedef struct { lc_bytes *v; lcg_int n; } lc_blobs;
 /* Logical vectors/objects are one based. Strings are owned NUL-terminated
  * copies of length-checked, NUL-free admitted text; binary operands are bytes.
@@ -65,6 +83,7 @@ typedef struct {
     uint64_t attributes, schema_probes, operand_decodes, operand_probes;
     uint64_t catalog_fields, catalog_rowbytes, catalog_words, catalog_scanbytes;
     uint64_t utf8_validations, utf8_bytes, utf8_chars;
+    uint64_t typed_queries, descriptor_reads, descriptor_bytes, typed_stringbytes;
     uint64_t profile_getters, cfg_getters, frame_getters, helper_calls;
     uint64_t vector_copies, logical_copies, logical_copybytes;
     uint64_t source_visits, set_probes, discard_hits, discard_misses;
@@ -84,10 +103,16 @@ typedef struct {
     lcg_census census;
     lcg_live live;
     lc_counts counts;
+    const lc_typed_catalog *typed_catalog;
+#if LC_PHASE_TIMERS
+    uint64_t phase_ns[5];
+    unsigned phase_completed;
+#endif
     const char *error;
     size_t imported_bytes;
     uint64_t imported_cells;
     int bound, returned;
+    int typed_bound;
     int access_reached, census_reached, live_reached;
 } lc_state;
 
@@ -118,6 +143,10 @@ void lc_state_release(lc_state *);
  * demand is refused when reached; no unknown/false answer substitutes for it.
  */
 int lc_state_bind(lc_state *);
+/* Read into a fresh descriptor; rejected/truncated input owns no allocation. */
+int lc_typed_catalog_read(lc_typed_catalog *, const char *path);
+void lc_typed_catalog_release(lc_typed_catalog *);
+int lc_typed_catalog_admit(lc_state *);
 /* Native worker owns this full current-pass implementation. */
 int lc_current_run(lc_state *);
 /* Copy completed native graph outputs to raw snapshot fields for comparison.
