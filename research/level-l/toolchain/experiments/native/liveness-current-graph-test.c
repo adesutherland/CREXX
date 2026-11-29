@@ -109,6 +109,77 @@ done:
     return ok;
 }
 
+/* Independent two-function queue oracle: f1 has writer1/read2 plus a
+ * permanent boundary root; f2 has only empty row3 and no domains. Selecting
+ * either function preserves full counts. The selected writer wakes, while
+ * an excluded writer never wakes even if an outside reader is retired.
+ * Fees: base12+domains4+scope6+access8+writer6+reader5+boundary1+rows3=45;
+ * bytes128+3*56+2*24+64+8=416. Unscoped construction omits scope6.
+ */
+static int initialise_scoped(fixture *f) {
+    memset(f,0,sizeof(*f));
+    lcg_context_init(&f->context,31);
+    f->module=(lcg_stamp){1,11,0,1,""}; f->index=(lcg_stamp){1,21,11,1,""};
+    f->graph.context=&f->context; f->graph.stamp=&f->index; f->graph.module=&f->module;
+    f->graph.module_identity=11; f->graph.functions=2; f->graph.blocks=2; f->graph.operations=3;
+    ROWS(blockfn,1,2); ROWS(opblock,1,1,2); ROWS(opcode,17,17,17); ROWS(opslot,0,0,0);
+    ROWS(firstop,1,3); ROWS(lastop,2,3); ROWS(nextop,2,0,0);
+    ROWS(succstart,1,1); ROWS(succcount,0,0); ROWS(predstart,1,1); ROWS(predcount,0,0);
+    ROWS(reachable,1,1); ROWS(rpo,1,2); ROWS(pinned,0,0);
+    return lcg_graph_admit(&f->graph) && !f->context.fault;
+}
+static int scoped_queue(void) {
+    fixture storage={0},*f=&storage;
+    lcg_census plain={0},zero={0},limited={0},invalid={0};
+    lcg_vec empty={0},first={0},permanent={0},selected={0},zeromask={0},badmask={0};
+    int ok=0; lcg_int op;
+    REQUIRE(initialise_scoped(f));
+    lcg_access_init(&f->access,&f->graph,PROFILE,CAP,CAP,CAP);
+    REQUIRE(lcg_access_domain(&f->access,1,"owned.cell.0")==1);
+    REQUIRE(lcg_access_domain(&f->access,1,"owned.cell.1")==2);
+    REQUIRE(lcg_vec_set(&f->context,&first,1,1));
+    REQUIRE(lcg_vec_set(&f->context,&permanent,1,2));
+    lcg_access_put(&f->access,1,&empty,&empty,&first,&empty);
+    lcg_access_put(&f->access,2,&first,&empty,&empty,&empty);
+    lcg_access_put(&f->access,3,&empty,&empty,&empty,&empty);
+    lcg_access_boundaryput(&f->access,2,&permanent);
+    lcg_access_boundaryput(&f->access,3,&empty);
+    REQUIRE(lcg_access_seal(&f->access));
+    REQUIRE(lcg_access_functiondomains(&f->access,2)==0);
+    REQUIRE(lcg_vec_set(&f->context,&selected,2,0)&&lcg_vec_set(&f->context,&selected,1,1));
+    REQUIRE(lcg_vec_set(&f->context,&zeromask,2,1));
+    lcg_census_init(&plain,&f->graph,&f->access,CAP,CAP); lcg_census_build(&plain);
+    lcg_census_init(&f->census,&f->graph,&f->access,45,416); lcg_census_build_scoped(&f->census,&selected);
+    lcg_census_init(&zero,&f->graph,&f->access,CAP,CAP); lcg_census_build_scoped(&zero,&zeromask);
+    REQUIRE(lcg_census_valid(&plain)&&lcg_census_valid(&f->census)&&lcg_census_valid(&zero));
+    REQUIRE(plain.work==39&&f->census.work==45&&zero.work==45&&f->census.bytes==416);
+    REQUIRE(f->census.counts.v[1]==1&&f->census.counts.v[2]==1&&zero.counts.v[1]==1&&zero.counts.v[2]==1);
+    REQUIRE(f->census.readerxor.v[1]==2&&zero.readerxor.v[1]==2&&f->census.readerxor.v[2]==0&&zero.readerxor.v[2]==0);
+    for(op=1;op<=3;op++) REQUIRE(lcg_census_next(&plain)==op);
+    REQUIRE(lcg_census_next(&plain)==0);
+    REQUIRE(lcg_census_next(&f->census)==1&&lcg_census_next(&f->census)==2&&lcg_census_next(&f->census)==0);
+    REQUIRE(lcg_census_next(&zero)==3&&lcg_census_next(&zero)==0);
+    REQUIRE(f->census.queued.v[3]==-1&&zero.queued.v[1]==-1&&zero.queued.v[2]==-1);
+    REQUIRE(lcg_census_retire(&plain,2)&&lcg_census_retire(&f->census,2)&&lcg_census_retire(&zero,2));
+    REQUIRE(lcg_census_next(&plain)==1&&lcg_census_next(&f->census)==1&&lcg_census_next(&zero)==0);
+    REQUIRE(!lcg_census_needed(&zero,1)&&lcg_census_needed(&zero,2));
+    REQUIRE(lcg_census_next(&f->census)==0&&f->census.counts.v[2]==1);
+    lcg_census_init(&limited,&f->graph,&f->access,44,416); lcg_census_build_scoped(&limited,&selected);
+    REQUIRE(lcg_census_status(&limited)==LCG_LIMIT&&limited.work==44&&limited.bytes==416);
+    REQUIRE(lcg_vec_set(&f->context,&badmask,1,1));
+    lcg_census_init(&invalid,&f->graph,&f->access,CAP,CAP); lcg_census_build_scoped(&invalid,&badmask);
+    REQUIRE(lcg_census_status(&invalid)==LCG_INVALID&&!strcmp(invalid.message,"ir.readcensus.scope.extent"));
+    lcg_census_build_scoped(&plain,&selected);
+    REQUIRE(lcg_census_status(&plain)==LCG_INVALID&&!strcmp(plain.message,"ir.readcensus.scope.closed"));
+    f->index.identity++;
+    REQUIRE(!lcg_census_valid(&f->census)&&!f->context.fault);
+    ok=1;
+done:
+    lcg_census_release(&plain); lcg_census_release(&zero); lcg_census_release(&limited); lcg_census_release(&invalid);
+    lcg_vec_release(&first); lcg_vec_release(&permanent); lcg_vec_release(&selected); lcg_vec_release(&zeromask); lcg_vec_release(&badmask);
+    release(f); return ok;
+}
+
 static int cells_and_retirement(void) {
     fixture f={0}; int ok=0; lcg_int b,op;
 #if LCG_COUNTS
@@ -353,10 +424,11 @@ done:
 int main(void) {
     int failures=0;
     failures+=!cells_and_retirement();
+    failures+=!scoped_queue();
     failures+=!sealed_mutation();
     failures+=!strict_partial_ledgers();
     failures+=!advisory_negative_balances();
     failures+=!malformed_reverse_transpose();
-    printf("LIVENESS_CURRENT_GRAPH|checks=5|failures=%d\n",failures);
+    printf("LIVENESS_CURRENT_GRAPH|checks=6|failures=%d\n",failures);
     return failures ? 1 : 0;
 }

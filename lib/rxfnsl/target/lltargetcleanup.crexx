@@ -2437,7 +2437,8 @@ request: class
     row_opcode = .int; row_opcode_ready = .int
     value = .lltarget..operand; action = .lltargettransfer..action; ref = .lltargettransfer..refview
     item = .lltarget..record; values = .object[]; body = .lltarget..body
-    reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]
+    reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]; censusfunctions = .int[]
+    functioncount = .int
     catalog = .llrxascatalog..catalog(); indexref = _cfg.index(); index = dereference indexref
     if charge(_renderwork * 3 + _current.records() * 2 + _localwork,_current.records() * 32) = 0 then return 0
     /* A retained metadata use is an exact obligation, not an instruction
@@ -2534,10 +2535,15 @@ request: class
       end
     end
     if settle() = 0 then return 0
+    functioncount = index.functions()
+    if charge(functioncount + 1,functioncount * 8 + 8) = 0 then return 0
+    assembler setattrs censusfunctions,functioncount
     _access = .llirgraph..access(indexref,'rxas.cleanup.closed-owned.v1',_entries,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_worklimit,_work))
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _frames[f].allowed() = 0 then iterate
+      /* Zero-local bodies still contain unreachable/control candidates. */
+      censusfunctions[f] = 1
       do j = 0 to body.locals() - 1
         if _frames[f].kind(j) = 0 & _frames[f].componenteligible(j) = 0 then iterate
         d = _access.domain(f,'owned.cell.' || j); call _frames[f].setdomain(j,d)
@@ -2707,6 +2713,7 @@ request: class
     if account(_access.usedwork(),_access.usedbytes()) = 0 then return 0
     if _access.valid() = 0 then return stop(_access.message(),_access.status())
     _readcensus = .llirgraph..readcensus(indexref,reference _access,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    call _readcensus.build(reference censusfunctions)
     censusstate = _readcensus.status()
     if account(_readcensus.usedwork(),_readcensus.usedbytes()) = 0 then return 0
     if censusstate <> 'ok' then return stop(_readcensus.message(),censusstate)

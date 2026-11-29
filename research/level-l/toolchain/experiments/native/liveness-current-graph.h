@@ -167,6 +167,8 @@ int lcg_access_boundaryobserves(lcg_access *, lcg_int op, lcg_int domain);
 void lcg_census_init(lcg_census *, lcg_graph *, lcg_access *, lcg_int work, lcg_int bytes);
 void lcg_census_release(lcg_census *);
 void lcg_census_build(lcg_census *);
+/* First construction only; the borrowed mask has one cell per function. */
+void lcg_census_build_scoped(lcg_census *, const lcg_vec *functions);
 int lcg_census_valid(lcg_census *);
 int lcg_census_status(lcg_census *);
 const char *lcg_census_message(lcg_census *);

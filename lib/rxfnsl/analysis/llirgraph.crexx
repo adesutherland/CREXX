@@ -1852,13 +1852,30 @@ readcensus: class
       end
     end
     return debit(count * workwidth,count * bytewidth)
+  /** Build on the surviving receiver. An optional function mask selects
+   * queue candidates, never the rows contributing read/permanent counts.
+   * The exact-extent mask is borrowed only during this first construction. */
   build: method = .void
-    if _prepared | _status \== 'building' then return
+    arg ?functions = reference .int[]
+    scoped = ?functions
+    if _prepared then do
+      if scoped & _status == 'ok' then do; _status = 'invalid'; _message = 'ir.readcensus.scope.closed'; end
+      return
+    end
+    if _status \== 'building' then return
     _prepared = 1
     if ownerlive() = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.owner.stale'; return; end
-    d = .int; op = .int; i = .int; j = .int; n = .int; kind = .int
+    d = .int; op = .int; i = .int; j = .int; n = .int; kind = .int; f = .int
     accesses = .int; boundaries = .int; edgeaccesses = .int; readers = .int
     graph = dereference _owner; rows = dereference _access
+    scope = .int[]
+    if scoped then do
+      if <refvalid>(functions) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.scope.expired'; return; end
+    end
+    if scoped then scope = dereference functions
+    if scoped then do
+      if scope[0] <> graph.functions() then do; _status = 'invalid'; _message = 'ir.readcensus.scope.extent'; return; end
+    end
     a_starts_ref = reference .int[]
     a_counts_ref = reference .int[]
     a_domains_ref = reference .int[]
@@ -1929,13 +1946,20 @@ readcensus: class
     if prepay(operations,4,56) = 0 then return
     if prepay(domains,2,24) = 0 then return
     if prepay(slots,1,0) = 0 then return
+    if scoped then do; if prepay(operations,2,0) = 0 then return; end
     _queuecap = operations
     do d = 1 to domains
       _counts[d] = a_pinned[a_domainfn[d]] <> 0; _readerxor[d] = 0; _writerhead[d] = 0
       if d <= slots then do; if g_pinned[g_slotfn[d]] then _counts[d] = 1; end
     end
     do op = 1 to operations
-      _start[op] = _reads[0] + 1; _count[op] = 0; _retired[op] = 0; _queued[op] = 1; _queue[op] = op
+      _start[op] = _reads[0] + 1; _count[op] = 0; _retired[op] = 0
+      if scoped then do
+        f = g_blockfn[g_opblock[op]]
+        if scope[f] then do; _queued[op] = 1; _queue[_queue[0] + 1] = op; end
+        else _queued[op] = -1
+      end
+      else do; _queued[op] = 1; _queue[op] = op; end
       accesses = a_counts[op]
       if prepay(accesses,4,0) = 0 then return
       do i = 1 to accesses

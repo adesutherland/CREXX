@@ -233,7 +233,7 @@ foreach(kind coalescing coalescing-unselected coalescing-overflow coalescing-fla
   set(hand_input "${SOURCE}/${kind}.expected.rxas")
   if(kind STREQUAL "coalescing-unselected")
     # Preserve the matched source/hand pair. Only this generated variant adds
-    # an untouched, unselected attribute body with a large local frontier.
+    # an untouched, unselected attribute body and a selected zero-local exit.
     file(READ "${SOURCE}/coalescing.rxas" original)
     file(READ "${SOURCE}/coalescing.expected.rxas" handwritten)
     set(padding [=[
@@ -246,10 +246,21 @@ padded_unselected() .locals=128
   igetattr1 r3,1,r0
   ret r3
 ]=])
+    set(zero [=[
+scoped_zero() .locals=0
+  br scoped_zero_done
+  exit 99
+scoped_zero_done:
+  ret 0
+]=])
+    set(zero_hand [=[
+scoped_zero() .locals=0
+  ret 0
+]=])
     set(input "${arm}/padded.rxas")
     set(hand_input "${arm}/padded.expected.rxas")
-    file(WRITE "${input}" "${original}\n${padding}")
-    file(WRITE "${hand_input}" "${handwritten}\n${padding}")
+    file(WRITE "${input}" "${original}\n${zero}\n${padding}")
+    file(WRITE "${hand_input}" "${handwritten}\n${zero_hand}\n${padding}")
   endif()
   run_checked("${ASSEMBLER}" -n -o "${arm}/root" "${input}")
   run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${hand_input}")
@@ -259,6 +270,7 @@ padded_unselected() .locals=128
   set(capabilities "layout dead copies assign")
   if(kind STREQUAL "coalescing-unselected")
     set(capabilities all)
+    list(APPEND procedures --procedure scoped_zero)
   endif()
   if(kind STREQUAL "coalescing" OR kind STREQUAL "coalescing-unselected")
     list(APPEND procedures --procedure choose)
@@ -291,6 +303,24 @@ padded_unselected() .locals=128
       message(FATAL_ERROR "unselected padded frame must retain its declared extent\n${cleaned}")
     endif()
     string(FIND "${cleaned}" "${header}" padded_start)
+    string(REGEX MATCH "(^|\n)[ \t]*scoped_zero\\(\\)[^\n]*" zero_header "${cleaned}")
+    string(STRIP "${zero_header}" zero_header)
+    string(FIND "${cleaned}" "${zero_header}" zero_start)
+    if(NOT zero_header MATCHES "[.]locals=0([ \t]|$)" OR zero_start LESS 0 OR zero_start GREATER_EQUAL padded_start)
+      message(FATAL_ERROR "selected zero-local body was lost or changed its extent\n${cleaned}")
+    endif()
+    math(EXPR zero_length "${padded_start} - ${zero_start}")
+    string(SUBSTRING "${cleaned}" ${zero_start} ${zero_length} zero_body)
+    string(REGEX MATCHALL "(^|\n)[ \t]*[A-Za-z][A-Za-z0-9]*[ \t]+[^\n]*" zero_rows "${zero_body}")
+    set(actual_zero "")
+    foreach(row IN LISTS zero_rows)
+      string(STRIP "${row}" row)
+      string(REGEX REPLACE "[ \t]+" " " row "${row}")
+      list(APPEND actual_zero "${row}")
+    endforeach()
+    if(NOT actual_zero STREQUAL "ret 0")
+      message(FATAL_ERROR "selected zero-local body missed its independent RET0 target: [${actual_zero}]")
+    endif()
     string(SUBSTRING "${cleaned}" ${padded_start} -1 padded)
     string(REGEX MATCHALL "(^|\n)[ \t]*[A-Za-z][A-Za-z0-9]*[ \t]+[^\n]*" rows "${padded}")
     set(actual_padding "")

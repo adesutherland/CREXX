@@ -981,10 +981,10 @@ static int editmatches(lc_state *s,record item) {
 }
 int lc_current_run(lc_state *s) {
     lc_request *r=REQUEST(s); record item={0};body b={0};operands values={0};lc_operand value={0};
-    lcg_vec reads={0},writes={0},kills={0},observes={0};lc_frame *p;
+    lcg_vec reads={0},writes={0},kills={0},observes={0},censusfunctions={0};lc_frame *p;
     lcg_int i,j,f,d,op,binding,width,extentbits,ordinal,bit,mask,part,represented;
     lcg_int windowstart,windowlength,root,readmask,writemask,maximumfields=0,rows,bodies,locals,handlers;
-    lcg_int fee,bytes;int result=0,fw;
+    lcg_int fee,bytes,functioncount;int result=0,fw;
 #if LC_PHASE_TIMERS
     uint64_t phase_mark=0;memset(s->phase_ns,0,sizeof(s->phase_ns));s->phase_completed=0;
 #endif
@@ -1082,6 +1082,9 @@ int lc_current_run(lc_state *s) {
 #if LC_PHASE_TIMERS
     if(!phaseclose(s,1,&phase_mark)) goto done;
 #endif
+    functioncount=s->graph.functions;
+    if(!charge(s,functioncount+1,extent(s,8,functioncount,8))||
+       !lcg_vec_set(&s->context,&censusfunctions,functioncount,0)) goto done;
     {
         lcg_access next;
         lcg_int bytecap=remaining(s,r->_bytelimit,r->_bytes),workcap=remaining(s,r->_worklimit,r->_work);
@@ -1092,7 +1095,9 @@ int lc_current_run(lc_state *s) {
     }
     bodies=procedures(s);
     for(i=1;i<=bodies;i++) {
-        b=procedure(s,i);f=bodyfunction(s,b);if(!allowed(s,f)) continue;locals=bodylocals(s,b);
+        b=procedure(s,i);f=bodyfunction(s,b);if(!allowed(s,f)) continue;
+        if(!lcg_vec_set(&s->context,&censusfunctions,f,1)) goto done;
+        locals=bodylocals(s,b);
         for(j=0;j<locals;j++) {
             if(framekind(s,f,j)==0&&!eligible(s,f,j)) continue;
             { char key[96];snprintf(key,sizeof(key),"owned.cell.%lld",(long long)j);d=lcg_access_domain(&s->access,f,key); }
@@ -1241,6 +1246,7 @@ int lc_current_run(lc_state *s) {
         if(!good(s)) { lcg_census_release(&next);goto done; }
         lc_census_release(&r->_readcensus);lcg_census_release(&s->census);s->census=next;s->census_reached=1;
     }
+    lcg_census_build_scoped(&s->census,&censusfunctions);
     {
         int status=lcg_census_status(&s->census);
         if(!account(s,s->census.work,s->census.bytes)) goto done;
@@ -1262,7 +1268,7 @@ int lc_current_run(lc_state *s) {
 #endif
 done:
     operandsrelease(&values);operandrelease(&value);
-    lcg_vec_release(&reads);lcg_vec_release(&writes);lcg_vec_release(&kills);lcg_vec_release(&observes);
+    lcg_vec_release(&reads);lcg_vec_release(&writes);lcg_vec_release(&kills);lcg_vec_release(&observes);lcg_vec_release(&censusfunctions);
     s->returned=good(s)?result:0;
     return s->returned;
 }

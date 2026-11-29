@@ -854,14 +854,23 @@ static int cprepay(lcg_census *s,lcg_int count,lcg_int workwidth,lcg_int bytewid
     }
     return cdebit(s,count*workwidth,count*bytewidth);
 }
-void lcg_census_build(lcg_census *s) {
+static void census_build(lcg_census *s,const lcg_vec *functions,int scoped) {
     lcg_graph *g=s->owner; lcg_access *a=s->access; lcg_context *c=s->context;
-    lcg_int operations,domains,slots,d,op,i,j,n,kind,accesses,boundaries,edgeaccesses,succ;
+    lcg_int operations,domains,slots,d,op,i,j,n,kind,accesses,boundaries,edgeaccesses,succ,f;
+    if(scoped&&s->prepared) {
+        if(s->status==LCG_OK) { s->status=LCG_INVALID; s->message="ir.readcensus.scope.closed"; }
+        return;
+    }
     if(s->prepared||s->status!=LCG_BUILDING) return;
     s->prepared=1;
     if(!cownerlive(s)) { s->status=LCG_INVALID; s->message="ir.readcensus.owner.stale"; return; }
+    if(scoped) {
+        if(!functions) { s->status=LCG_INVALID; s->message="ir.readcensus.scope.expired"; return; }
+        if(functions->n!=G(g,G_FUNCTIONS,0)||(functions->n&&!functions->v)) { s->status=LCG_INVALID; s->message="ir.readcensus.scope.extent"; return; }
+    }
     operations=K_G(g,G_OPERATIONS,0); domains=K_DOMAINS(a); slots=K_G(g,G_SLOTS,0);
     if(!cdebit(s,0,128)||!cprepay(s,operations,4,56)||!cprepay(s,domains,2,24)||!cprepay(s,slots,1,0)) return;
+    if(scoped&&!cprepay(s,operations,2,0)) return;
     s->queuecap=operations;
     for(d=1;d<=domains;d++) {
         SET(c,s->counts,d,K_COMPLETE(a,K_DOMAINFUNCTION(a,d))==0);
@@ -871,7 +880,11 @@ void lcg_census_build(lcg_census *s) {
     for(op=1;op<=operations;op++) {
         COUNT(c,record_visits,1);
         SET(c,s->start,op,s->reads.n+1); SET(c,s->count,op,0); SET(c,s->retired,op,0);
-        SET(c,s->queued,op,1); SET(c,s->queue,op,op); COUNT(c,queue_pushes,1);
+        if(scoped) {
+            f=K_G(g,G_BLOCKFN,K_G(g,G_OPBLOCK,op));
+            if(at(functions,f)) { SET(c,s->queued,op,1); SET(c,s->queue,s->queue.n+1,op); COUNT(c,queue_pushes,1); }
+            else { SET(c,s->queued,op,-1); }
+        } else { SET(c,s->queued,op,1); SET(c,s->queue,op,op); COUNT(c,queue_pushes,1); }
         accesses=K_ACCESSES(a,op); if(!cprepay(s,accesses,4,0)) return;
         for(i=1;i<=accesses;i++) {
 #if LCG_TRUSTED_TRAVERSAL
@@ -915,6 +928,8 @@ void lcg_census_build(lcg_census *s) {
     }
     s->head=1; s->status=LCG_OK;
 }
+void lcg_census_build(lcg_census *s) { census_build(s,NULL,0); }
+void lcg_census_build_scoped(lcg_census *s,const lcg_vec *functions) { census_build(s,functions,1); }
 int lcg_census_valid(lcg_census *s) { lcg_census_build(s); if(s->status!=LCG_OK) return 0; return cownerlive(s); }
 int lcg_census_status(lcg_census *s) { lcg_census_build(s); if(s->status==LCG_OK&&!lcg_census_valid(s)) return LCG_INVALID; return s->status; }
 const char *lcg_census_message(lcg_census *s) { lcg_census_build(s); if(s->status==LCG_OK&&!cownerlive(s)) return "ir.readcensus.owner.stale"; return s->message; }

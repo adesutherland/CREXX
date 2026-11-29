@@ -300,7 +300,7 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
     endif()
     add_test(NAME ${_liveness_graph} COMMAND $<TARGET_FILE:${_liveness_graph}>)
     set_tests_properties(${_liveness_graph} PROPERTIES
-      PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=5[|]failures=0"
+      PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=6[|]failures=0"
       TIMEOUT 60 LABELS "level-l;research;liveness;component")
     crexx_register_test_prep_targets(TESTS ${_liveness_graph}
       TARGETS ${_liveness_graph})
@@ -317,7 +317,7 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
     endif()
     add_test(NAME ${_liveness_trusted_graph} COMMAND $<TARGET_FILE:${_liveness_trusted_graph}>)
     set_tests_properties(${_liveness_trusted_graph} PROPERTIES
-      PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=5[|]failures=0"
+      PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=6[|]failures=0"
       TIMEOUT 60 LABELS "level-l;research;liveness;component")
     crexx_register_test_prep_targets(TESTS ${_liveness_trusted_graph}
       TARGETS ${_liveness_trusted_graph})

@@ -368,6 +368,42 @@ generic: procedure = .int
   failures = failures + check(unrelatedrecorder.usedbytes() = retainedbefore & unrelated.usedwork() = plain.usedwork(),'off-focus observation consumes no retained recorder space or ordinary analysis work')
   return failures
 
+/** Queue scope is independent of domain count and opcode effects. Both
+ * functions have zero slots/domains; selected return2 must still be dequeued.
+ * The independent scoped fee is2*4 base+2 row debits+2*2 scope=14 work;
+ * bytes128+2*56=240. No output from another engine supplies these values. */
+scopedcensus: procedure = .int
+  failures = 0
+  schema = .llir..schema(); family = schema.family('independent.scoped.census',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('independent zero-domain queue')
+  firstfn = draft.function('outside',contract.voidtype()); firstentry = firstfn.block('entry')
+  call firstentry.returnvoid(origin)
+  zerofn = draft.function('selected_zero',contract.voidtype()); zeroentry = zerofn.block('entry')
+  call zeroentry.returnvoid(origin)
+  graph = draft.finish(); failures = failures + check(graph.error() = '','zero-domain queue source verifies')
+  if graph.error() <> '' then return failures
+  index = .llirgraph..index(reference graph)
+  if index.status() <> 'ok' then return failures + check(0,'zero-domain queue index verifies')
+  projection = .llirgraph..access(reference index,'independent.scoped.census')
+  sealed = projection.seal()
+  failures = failures + check(sealed & projection.domains() = 0 & index.functions() = 2,'both authored functions have no census domains')
+  if sealed = 0 then return failures
+  selected = .int[]; selected[1] = 0; selected[2] = 1
+  strict = lllimits..beginpolicy(0)
+  plain = .llirgraph..readcensus(reference index,reference projection)
+  scoped = .llirgraph..readcensus(reference index,reference projection,14,240)
+  below = .llirgraph..readcensus(reference index,reference projection,13,240)
+  call scoped.build(reference selected); call below.build(reference selected)
+  failures = failures + check(plain.status() = 'ok' & scoped.status() = 'ok' & scoped.usedwork() = 14 & scoped.usedbytes() = 240,'first scoped build admits its independent exact fee')
+  failures = failures + check(plain.next() = index.firstop(firstentry.id()) & plain.next() = index.firstop(zeroentry.id()) & plain.next() = 0,'unscoped queue retains global operation order')
+  failures = failures + check(scoped.next() = index.firstop(zeroentry.id()) & scoped.next() = 0,'selected zero-domain operation is admitted without an outside prefix')
+  failures = failures + check(below.status() = 'limit' & below.usedwork() = 13 & below.valid() = 0,'one-short scoped work refuses before publication')
+  call scoped.build(reference selected)
+  failures = failures + check(scoped.status() = 'invalid' & scoped.message() = 'ir.readcensus.scope.closed','a late explicit scope cannot pretend to rebuild a published census')
+  call lllimits..endpolicy(strict)
+  return failures
+
 /** A two-block/two-slot projected graph with an independent fee derivation.
  * Both slots are read in entry. The edge observes second; done's boundary
  * observes first. Hence entry has both IN/OUT, done has only first IN/OUT.
@@ -525,6 +561,6 @@ targetcache: procedure = .int
   return failures
 
 main: procedure = .int
-  failures = cycles() + bounds() + rendering() + focuschecks() + generic() + projectedbudget() + targetcache()
+  failures = cycles() + bounds() + rendering() + focuschecks() + generic() + scopedcensus() + projectedbudget() + targetcache()
   say 'TARGET_PROOF_OBSERVER|failures=' || failures
   return failures

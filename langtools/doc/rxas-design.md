@@ -2363,6 +2363,18 @@ case; count-one and count-zero transitions wake affected writers. Permanent
 roots never cancel, and invalid/stale/refused queries remain needed. This
 supports a stranded read/modify/write row after its downstream reader retires
 without rerunning liveness or weakening its all-output/quietness proof.
+The census's existing `build` accepts an optional borrowed function mask only
+on its first construction. Cleanup builds that mask from allowed frames and
+applies it after the census reaches its persistent receiving slot. Every row
+still contributes its ordinary read/XOR and permanent roots; only initial queue
+admission and later writer wakeups are scoped. Nonzero mask entries include
+zero-local and zero-domain functions, preserving unreachable effectful candidates.
+Initial candidates keep global operation order. Excluded rows use queued state
+`-1`, distinct from retired and from a dequeued row eligible for a wakeup.
+Mask storage is charged, with two additional logical work units per operation
+for scoped admission; these fees are not CPU instruction or access counts.
+No mask reference or new owner field survives construction. An explicit scope
+after publication refuses rather than silently reporting an unapplied scope.
 The census prepays a conservative bound for retirement and wakeup work/storage;
 that debit is not a report of completed visits. It adds no dataflow solver.
 The original CFG remains a conservative supergraph of quiet deletions.

@@ -385,10 +385,15 @@ it must not replace the measured execution work with an expanding proof project.
   order and suppress excluded writer wakes with a distinct queued state. Pay
   the mask and membership work explicitly. No new owner fields, stored borrow,
   solver or operation-sized selection map is required. Default unscoped
-  construction stays unchanged. Qualify direct zero-domain queue admission,
-  selected order/wakeups and permanent roots in existing B/native controls,
-  alongside the selected zero-local unreachable instruction and untouched
-  padded-body integration target, then replay the unchanged cost baseline.
+  construction stays unchanged. Direct zero-domain queue admission, exact/short
+  budgets, selected order/wakeups and permanent roots pass in the B/native
+  controls. The selected zero-local handwritten target and untouched padded
+  body pass with all groups; fresh matched Rexx/C pass and solver captures
+  preserve complete state, accounting and final output. The unchanged-target
+  diagnostic now completes the first dead traversal, but later liveness remains
+  incomplete within its bounded cell. Audit whether an empty candidate queue
+  has any demanded liveness domains before adding more proof or claiming a
+  generated-worker benefit; the empty queue alone does not prove that boundary.
   The original selected spend body remains a cost-diagnosis baseline. The current
   native producer inlines that helper, so optimising the old exported helper
   cannot establish generated improvement for the current worker. The ensuing
