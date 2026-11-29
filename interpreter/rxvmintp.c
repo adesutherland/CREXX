@@ -2265,19 +2265,10 @@ static void print_runtime_source_line(const string_constant *source) {
 
 static int runtime_procedure_contains(const module *mod,
                                        const proc_runtime *procedure, size_t address) {
-    size_t index, end;
     if (!mod || !procedure || procedure->binarySpace != &mod->segment ||
         address < procedure->start || address >= mod->segment.inst_size)
         return 0;
-    end = mod->segment.inst_size;
-    for (index = 0; index < mod->procedure_count; ++index) {
-        const proc_runtime *candidate = &mod->procedures[index];
-        size_t start;
-        if (candidate->binarySpace != &mod->segment) continue;
-        start = candidate->start;
-        if (start > procedure->start && start < end) end = start;
-    }
-    return address < end;
+    return address < procedure->end;
 }
 
 static void print_runtime_panic_location(rxvm_context *context, rxinteger module_number, rxinteger address) {

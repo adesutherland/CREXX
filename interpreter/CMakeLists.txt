@@ -1660,14 +1660,16 @@ foreach(_diagnostic_vm rxbvm rxtvm)
 endforeach()
 
 crexx_add_rxas_vm_binary(tests_signal_instruction_errors "signal self-errors and native policy recovery")
+crexx_add_rxas_vm_binary(tests_signal_extent_import "signal target extent through a foreign import")
 function(crexx_configure_signal_instruction_test target)
     target_include_directories(${target} PRIVATE . ./rxvmplugin ./rxvml
             ../assembler ../binutils/include ../rxpa ../platform
             ../third_party/avl_tree ../third_party/utf8)
     target_link_libraries(${target} Threads::Threads)
-    add_dependencies(${target} run_tests_signal_instruction_errors)
+    add_dependencies(${target} run_tests_signal_instruction_errors run_tests_signal_extent_import)
     add_test(NAME ${target} COMMAND ${target}
-            ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_instruction_errors.rxbin)
+            ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_instruction_errors.rxbin
+            ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_extent_import.rxbin)
     set_tests_properties(${target} PROPERTIES TIMEOUT 60
             LABELS "interpreter;signal;ownership;regression"
             PASS_REGULAR_EXPRESSION "SIGNAL_INSTRUCTION_ERRORS[|]failures=0")

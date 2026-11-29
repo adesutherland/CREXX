@@ -237,3 +237,12 @@ native_escape() .locals=0
   sigignore "POSIX_USR1"
   signal "OTHER"
   ret
+
+/* Two physical declarations share the next DISTINCT procedure boundary. */
+extent_alias() .locals=1 .expose=signaltest.extent.alias
+
+extent_owner() .locals=1 .expose=signaltest.extent.owner
+  sigbrv extent_handler,r0,"OTHER"
+  signal "OTHER"
+extent_handler:
+  ret 0

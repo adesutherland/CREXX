@@ -755,6 +755,18 @@ static int compare_proc_runtime_lookup_entries(const void *left, const void *rig
     return 0;
 }
 
+/* Only local bytecode entries have a binarySpace during initial construction.
+ * Temporarily sort the existing lookup storage; its offset order is restored
+ * before any lookup or external binding can observe it. */
+static int compare_proc_runtime_starts(const void *left, const void *right) {
+    const proc_runtime *a = ((const proc_runtime_lookup_entry *)left)->runtime;
+    const proc_runtime *b = ((const proc_runtime_lookup_entry *)right)->runtime;
+    int a_owned = a->binarySpace != NULL;
+    int b_owned = b->binarySpace != NULL;
+    if (a_owned != b_owned) return b_owned - a_owned;
+    return (a->start > b->start) - (a->start < b->start);
+}
+
 static int module_runtime_procedure_seen(const proc_runtime_lookup_entry *lookup, size_t count, size_t offset) {
     size_t i;
 
@@ -814,6 +826,7 @@ static void init_module_runtime_procedure(module *mod, proc_runtime *runtime, si
     runtime->frame_free_list_head = 0;
     runtime->frame_free_list = &runtime->frame_free_list_head;
     runtime->start = definition->start;
+    runtime->end = 0u;
     runtime->name = definition->name;
 #ifdef CREXX_VM_PROFILING
     runtime->profile_id = SIZE_MAX;
@@ -1025,6 +1038,7 @@ static void build_module_runtime_procedures(module *mod) {
     int i;
     size_t proc_index;
     size_t lookup_capacity;
+    size_t bytecode_count = 0u;
 
     mod->procedures = 0;
     mod->procedure_count = 0;
@@ -1082,11 +1096,32 @@ static void build_module_runtime_procedures(module *mod) {
         proc_runtime *runtime = &mod->procedures[proc_index];
         init_module_runtime_procedure(mod, runtime, mod->proc_runtime_lookup[proc_index].offset);
         mod->proc_runtime_lookup[proc_index].runtime = runtime;
+        if (runtime->binarySpace) bytecode_count++;
     }
 
     if (mod->proc_runtime_lookup_size > 1) {
+        if (bytecode_count) {
+            size_t first = 0u;
+            qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
+                  sizeof(proc_runtime_lookup_entry), compare_proc_runtime_starts);
+            while (first < bytecode_count) {
+                size_t after = first + 1u;
+                size_t start = mod->proc_runtime_lookup[first].runtime->start;
+                size_t end = mod->segment.inst_size;
+                while (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start == start)
+                    after++;
+                if (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start < end)
+                    end = mod->proc_runtime_lookup[after].runtime->start;
+                while (first < after)
+                    mod->proc_runtime_lookup[first++].runtime->end = end;
+            }
+        }
         qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
               sizeof(proc_runtime_lookup_entry), compare_proc_runtime_lookup_entries);
+    } else if (bytecode_count) {
+        mod->proc_runtime_lookup[0].runtime->end = mod->segment.inst_size;
     }
     {
         int metadata = mod->meta_head;
@@ -1258,6 +1293,7 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
                                 p_entry->inlined_private_owner = p_entry_linked->inlined_private_owner;
                                 p_entry->entry_state_kind = p_entry_linked->entry_state_kind;
                                 p_entry->start = p_entry_linked->start;
+                                p_entry->end = p_entry_linked->end;
                                 p_entry->binarySpace =
                                         p_entry_linked->binarySpace;
                                 p_entry->frame_free_list =

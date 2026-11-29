@@ -376,14 +376,61 @@ it must not replace the measured execution work with an expanding proof project.
   and frame-observation checks pass. The unchanged-target replay still stops
   in dead cleanup; removal of the catalogue-wide validity scan does not explain
   its dominant remaining cost. Keep scoped dead traversal and the exact point
-  of any demanded proof open;
-  any later narrowing must retain permanent read roots, selected unreachable
-  operations and writer wakeups, rather than filtering only writer rows.
+  of any demanded proof open. The demonstrated full-prefix dequeue cost now
+  selects function-scoped census admission: its existing build method accepts
+  an optional borrowed function mask only before first construction. Cleanup
+  derives that small mask from allowed frames, including zero-local bodies,
+  and invokes build on the persistent receiver. Keep complete read/XOR and
+  permanent-root counts over all rows; filter only the initial queue in global
+  order and suppress excluded writer wakes with a distinct queued state. Pay
+  the mask and membership work explicitly. No new owner fields, stored borrow,
+  solver or operation-sized selection map is required. Default unscoped
+  construction stays unchanged. Qualify direct zero-domain queue admission,
+  selected order/wakeups and permanent roots in existing B/native controls,
+  alongside the selected zero-local unreachable instruction and untouched
+  padded-body integration target, then replay the unchanged cost baseline.
   The original selected spend body remains a cost-diagnosis baseline. The current
   native producer inlines that helper, so optimising the old exported helper
   cannot establish generated improvement for the current worker. The ensuing
   generated comparison must select actually executed current implementation code
   in its full checked module/provider envelope.
+
+**VM-PROC-EXTENT01 — focused repair and first Release comparison checked.**
+The prepared solver's borrowing helpers repeatedly install branch-value signal
+handlers. Ordinary native samples identify the per-installation scan for the
+procedure's end, not delivery of an exceptional event. The observable duty is
+unchanged: the target must be within the current procedure in its owning module,
+with the existing signal/register checks and failure ordering. Its weakest fact
+is immutable loaded bytecode extent, independent of invocation or signal state.
+The hand target is the existing owner/start/image guards plus one end comparison;
+no catalogue traversal belongs on that repeated normal path.
+
+Compare the status quo's O(P) scan per check with lazy first-use extent caching
+and eager extent preparation. Select eager preparation in the existing runtime
+procedure-table builder: reuse its lookup storage for one additional O(P log P)
+start sort and linear duplicate-start grouping, then restore the required offset
+sort. Add one private size_t end per runtime procedure, with no new allocation,
+public ABI, ISA or image-format field. Equal starts share the next strictly
+greater owned start, capped by the segment end. Imported wrappers copy the
+resolved owner's extent; native/unresolved entries retain no bytecode extent.
+Owned segments and starts are immutable, so late imports add no new owned
+boundary. Lazy caching avoids the extra startup sort but adds mutable first-use
+state and possible alias cold scans; a signal-only index duplicates the same
+procedure authority used by other checked VM entries. Keep startup cost and
+memory explicit rather than claiming eager work is free.
+
+The independent strict-next-start oracle, duplicate-start and foreign-import
+signal controls, invalid next-procedure targets and ordinary error recovery pass.
+Independent/shared-generation isolation, late binding and teardown controls pass.
+The frozen native candidate reduces ordinary profiling-off Release cost on the
+unchanged prepared solver while preserving complete state, fees and emitted
+output; the native sample confirms that the scan has disappeared. The compiler
+and generated worker are unchanged in this comparison. Wider product/platform
+performance acceptance, startup-cost attribution and the approximately 10x
+research outcome remain open. No universal Rexx execution multiplier follows.
+The residual sample contains return/value transport and frame/reference cleanup
+as well as common dispatch and inline handlers; its aggregated native PCs do not
+establish exclusive opcode CPU shares. Continue E3/E4 on those measured limits.
 
 The blocker audit distinguishes three remaining families. Operational duties
 (selected handler effects, live parent/EXPOSE aliases, argument capture, numeric
@@ -635,12 +682,16 @@ Keep this limitation explicit, and use STEP02-D before treating current emitted
 code as the best Rexx implementation. The independent instruction audit also
 found that module initializers and nested native-to-bytecode run entries
 rebuild profiling catalogues and overwrite the same output. Until the owning
-profiler is repaired, a private counts-only root-run diagnostic suppresses
+profiler is repaired, a private root-run diagnostic suppresses
 initializer and child instrumentation before setup. It includes ordinary
 bytecode call frames but explicitly omits initializer and nested-run instruction,
 call and branch counts. TLS allocation/value counts include nested activity
 while the root profile is active; pre-root initialization is excluded. This is
-a scoped solver census, not a whole-image report or timing baseline. Preserve runtime execution and normal owner cleanup; do not infer
+a scoped solver census, not a whole-image report or timing baseline. The
+corresponding opcode-timing diagnostic retains the existing clocks and reports
+identity/retirement completeness; call/value attribution overhead can bias its
+ranking, so ordinary native sampling and same-input Release runs remain decisive.
+Preserve runtime execution and normal owner cleanup; do not infer
 solver counts from a child callback's overwritten file. Medium scaling, actual upstream algorithm
 comparison and complete consumer feasibility remain open.
 

@@ -74,6 +74,7 @@ typedef struct proc_runtime {
     stack_frame **frame_free_list;
     stack_frame *frame_free_list_head;
     size_t start;
+    size_t end; /* Exclusive strict-next-start bound; zero for native/unresolved. */
     char *name;
 #ifdef CREXX_VM_PROFILING
     size_t profile_id;

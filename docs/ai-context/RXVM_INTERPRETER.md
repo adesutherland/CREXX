@@ -388,9 +388,18 @@ typedef struct proc_runtime {
     stack_frame **frame_free_list;  /* Shared frame recycler head */
     stack_frame *frame_free_list_head;
     size_t start;                   /* Resolved code address / native entry */
+    size_t end;                     /* Exclusive bytecode bound; 0 for native/unresolved */
     char *name;                     /* Cached pointer to definition->name */
 } proc_runtime;
 ```
+
+The loader prepares bytecode extents once: declarations at the same start share
+the next strictly greater owned start, capped at the segment instruction size.
+An extra start-order sort reuses the existing procedure lookup storage before
+its offset order is restored. Imported wrappers copy the defining owner's
+extent when linked; late binding adds aliases of existing owned entries rather
+than new code boundaries. Signal target validation retains its owner, lower and
+upper checks without scanning the procedure table at each installation.
 
 ### `stack_frame`
 To minimize heap allocation overhead, the VM uses a custom call stack model. `stack_frame` structs maintain scope, local variables, and return state. When a function returns, the `stack_frame` is not immediately freed; it is placed onto a `frame_free_list` associated with the procedure, allowing the VM to rapidly reuse stack blocks for repeated calls.

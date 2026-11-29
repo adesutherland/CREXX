@@ -71,6 +71,19 @@ static proc_runtime *find_procedure(module *owner, const char *name) {
     return NULL;
 }
 
+/* Independent semantic oracle: preserve the old strict-next-start query,
+ * including aliases and the module-size cap, rather than the new sort. */
+static size_t strict_next_end(const module *owner, const proc_runtime *procedure) {
+    size_t index, end = owner->segment.inst_size;
+    for (index = 0; index < owner->procedure_count; index++) {
+        const proc_runtime *candidate = &owner->procedures[index];
+        if (candidate->binarySpace == &owner->segment &&
+                candidate->start > procedure->start && candidate->start < end)
+            end = candidate->start;
+    }
+    return end;
+}
+
 static rxvm_context *open_context(const char *image, probe *state) {
     rxvm_context *context = rxvm_create();
     CHECK(context);
@@ -113,11 +126,17 @@ static void check_self_error(const char *image, int selector, int expected, int 
     if (selector >= 27 && selector <= 29) {
         int opcode = selector == 27 ? OP_SIGBR_ID_STRING :
                      selector == 28 ? OP_SIGBRV_ID_REG_STRING : OP_SIGCALLBR_ID_FUNC_STRING;
+        proc_runtime *main_proc = find_procedure(owner, "main");
+        size_t bad_target;
+        CHECK(main_proc);
+        if (!main_proc) { rxvm_destroy(context); return; }
+        bad_target = target_kind == 2 ? strict_next_end(owner, main_proc) : SIZE_MAX;
+        CHECK(target_kind != 2 || (bad_target > main_proc->start && bad_target < owner->segment.inst_size));
         for (address = 0; address < owner->segment.inst_size;
              address += 1u + owner->segment.binary[address].instruction.no_ops)
             if (owner->segment.binary[address].instruction.opcode == opcode) {
-                owner->segment.binary[address + 1u].index = SIZE_MAX;
-                if (owner->execution_image) owner->execution_image[address + 1u].index = SIZE_MAX;
+                owner->segment.binary[address + 1u].index = bad_target;
+                if (owner->execution_image) owner->execution_image[address + 1u].index = bad_target;
             }
     }
     status = rxvm_call(context, "signaltest.selferror", 0, NULL);
@@ -140,6 +159,43 @@ static void check_self_error(const char *image, int selector, int expected, int 
      * OTHER event is caught, while false conditional invalid tags stay idle. */
     CHECK(rxvm_call(context, "signaltest.good", 0, NULL) == 0);
     CHECK(owner->globals[1]->int_value == 1);
+    rxvm_destroy(context);
+}
+
+static void check_extents(const char *image, const char *import_image) {
+    probe state = {0};
+    rxvm_context *context = open_context(image, &state);
+    module *owner, *importer;
+    proc_runtime *alias, *body, *imported, *main_proc;
+    size_t index;
+    if (!context) return;
+    owner = context->modules[0];
+    CHECK(rxvm_load_file(context, (char *)import_image) != NULL);
+    CHECK(rxvm_link(context) == 0 && rxvm_prepare(context) == 0);
+    CHECK(rxvm_initialize(context) == 0);
+    CHECK(context->num_modules == 2u);
+    if (context->num_modules != 2u) { rxvm_destroy(context); return; }
+    importer = context->modules[1];
+    for (index = 0; index < owner->procedure_count; index++) {
+        const proc_runtime *p = &owner->procedures[index];
+        CHECK(p->end == (p->binarySpace ? strict_next_end(p->binarySpace->module, p) : 0u));
+    }
+    alias = find_procedure(owner, "extent_alias");
+    body = find_procedure(owner, "extent_owner");
+    imported = find_procedure(importer, "extent_import");
+    main_proc = find_procedure(owner, "main");
+    CHECK(alias && body && imported && main_proc);
+    if (alias && body && imported && main_proc) {
+        CHECK(main_proc->start == 0u && main_proc->end > 0u);
+        CHECK(alias != body && alias->start == body->start && alias->end == body->end);
+        CHECK(body->end > body->start && body->end == owner->segment.inst_size);
+        CHECK(imported->definition->start == SIZE_MAX && imported->start == body->start);
+        CHECK(imported->binarySpace == body->binarySpace && imported->end == body->end);
+        CHECK(imported->binarySpace->module == owner && importer != owner);
+        CHECK(rxvm_call(context, "signaltest.extent.owner", 0, NULL) == 0);
+        CHECK(rxvm_call(context, "signaltest.extent.alias", 0, NULL) == 0);
+        CHECK(rxvm_call(context, "signaltest.extent.imported", 0, NULL) == 0);
+    }
     rxvm_destroy(context);
 }
 
@@ -182,7 +238,8 @@ static void check_native_modes(const char *image) {
 
 int main(int argc, char **argv) {
     int selector;
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
+    check_extents(argv[1], argv[2]);
     for (selector = 1; selector <= 29; ++selector) {
         int expected = selector == 20 || selector >= 25 ?
                        RXSIGNAL_INVALID_ARGUMENTS : RXSIGNAL_INVALID_SIGNAL_CODE;
@@ -190,6 +247,7 @@ int main(int argc, char **argv) {
         if (selector == 25 || selector == 26)
             check_self_error(argv[1], selector, expected, 1);
     }
+    check_self_error(argv[1], 28, RXSIGNAL_INVALID_ARGUMENTS, 2);
 #ifdef CREXX_VM_INSTRUMENTATION_TEST
     for (selector = 30; selector <= 32; ++selector)
         check_self_error(argv[1], selector, RXSIGNAL_FAILURE, 0);

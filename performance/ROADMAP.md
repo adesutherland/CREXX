@@ -22,6 +22,14 @@ is the sole account of the former interpreted performance programme.
 Compiler language scope, implemented shared APIs and runtime contracts remain
 owned by their existing guides; this roadmap adds no Level L continuation queue.
 
+**VM-PROC-EXTENT01 — focused checks and first Release comparison complete.** The
+[owning Level L comparison](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
+owns the bounded native repair for repeated procedure-extent scans during signal
+handler setup. Signal/alias and generation controls pass; the unchanged prepared
+solver benefits on ordinary Release. Alternatives, immutable-boundary duties and
+remaining startup/platform qualification stay in that plan. This is not a
+portfolio or general VM-overhead verdict.
+
 **QA-PERF-SMOKE-01 — bounded routine scope qualified; no performance verdict.** Ordinary
 correctness precedes timing. Explicit qualification keeps the 27 deterministic
 code-generation, runner self-test and stem-semantic cells in ordinary QA,
