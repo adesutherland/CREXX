@@ -3795,6 +3795,29 @@ profile: class
     i = .int; j = .int; f = .int; child = .int; flags = .int; n = .int; head = 1; edge = .int
     item = .lltarget..record; catalog = .llrxascatalog..catalog()
     profile_ref = reference self; profile = dereference profile_ref
+    /* Only procedure-handler installations seed this inherited exposure.
+     * With no seeds the existing closure is zero without inspecting calls.
+     * Local branch handlers and direct/escaped parent duties remain separate. */
+    seeded = 1
+    if _premise = 'canonical' then do
+      seeded = 0
+      do i = 1 to _handlerops[0]
+        if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+        item = source.at(_handlerops[i])
+        if catalog.policyeffect(item.opcode()) = 15 then do; seeded = 1; leave; end
+        do j = 1 to item.operands()
+          if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+          if profile.ownershiphandler(item.id(),j) <> 0 then do; seeded = 1; leave; end
+        end
+        if seeded then leave
+      end
+    end
+    if seeded = 0 then do
+      if account.charge(functions,functions * 8 + 64) = 0 then do; _parentready = 0; return 1; end
+      do f = 1 to functions; _parentexposure[f] = 0; end
+      _parentready = 2
+      return 0
+    end
     if account.charge(functions * 4,functions * 40 + 256) = 0 then do; _parentready = 0; return 1; end
     do f = 1 to functions
       _parentexposure[f] = 0; heads[f] = 0; backheads[f] = 0; observes[f] = 0

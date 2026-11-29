@@ -174,9 +174,69 @@ receiptlifecycle: procedure = .int
   failures = failures + check(receiving.provisionalstamp() = stamp & receiving.usedwork() > used,'admitted COPY preserves prior budget provenance and adds only its new receipt work')
   return failures
 
+/** Ordinary calls cannot seed inherited procedure-handler exposure by
+ * themselves. This graph has more body work than the small query grant;
+ * no value/ownership inventory is needed merely to establish empty seeds. */
+parentseeds: procedure = .int
+  failures = 0; source = graph(0)
+  profile = .lltargettransfer..profile(reference source); state = profile.status()
+  mainid = source.procedureid('main'); leaf = source.procedureid('leaf')
+  failures = failures + check(state == 'ok','empty-seed target has a checked canonical profile')
+  if state \== 'ok' then return failures
+  short = .lltargettransfer..ownershipfact(reference profile,mainid,1,512)
+  observed = profile.parentobserved(leaf,reference short)
+  failures = failures + check(observed = 1 & short.charge(0) = 0,'short seed query publishes no absent answer')
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,32,512)
+  observed = profile.parentobserved(leaf,reference budget)
+  failures = failures + check(observed = 0 & budget.charge(0) & budget.accountedwork() <= 32,'empty seeds need no whole-body call-observation closure')
+  warm = .lltargettransfer..ownershipfact(reference profile,mainid,1,1)
+  observed = profile.parentobserved(mainid,reference warm)
+  failures = failures + check(observed = 0 & warm.charge(0) & warm.accountedwork() = 1 & warm.accountedbytes() = 0,'warm exact-owner absence uses no discovery or vector allocation')
+  source = graph(1)
+  stale = .lltargettransfer..ownershipfact(reference profile,mainid,32,512)
+  failures = failures + check(profile.valid() = 0 & stale.valid() = 0,'replacement owner invalidates cached empty-seed facts')
+  return failures
+
+/** The declared handler may read the installing frame's r0. Ordinary
+ * noncanonical profiles have no canonical installer inventory; a foreign
+ * unresolved P-handler likewise grants no absence conclusion. */
+parenthandlergraph: procedure = .lltarget..module
+  arg target = 'writer'
+  draft = .lltarget..draft('parent.seeds','fixture:parent.seeds',0)
+  at = draft.synthetic('independent real parent-storage duty')
+  if target <> 'writer' then do
+    imported = .object[]; imported[1] = .lltarget..operand.procedure(target) as .object
+    imported[2] = .lltarget..operand.symbol('foreign.external') as .object
+    ignoredimport = draft.record('.import',imported,at)
+  end
+  body = draft.procedure('main',1,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(41),at)
+  ignored = two(body,'sigcall',.lltarget..operand.procedure(target),.lltarget..operand.string('OTHER' as .binary),at)
+  ignored = one(body,'ret',body.reg('r',0),at)
+  body = draft.procedure('writer',2,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+  ignored = two(body,'metalinkpreg',body.reg('r',1),body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(77),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  return draft.finish()
+
+parentfallbacks: procedure = .int
+  failures = 0; source = parenthandlergraph()
+  mainid = source.procedureid('main')
+  profile = .lltargettransfer..profile.premises(reference source,'fixture.parent.seeds')
+  sealed = profile.seal()
+  failures = failures + check(sealed & profile.handleroperations() = 0,'noncanonical profile has no canonical installer inventory')
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,1000000,67108864)
+  failures = failures + check(profile.parentobserved(mainid,reference budget) = 1 & budget.charge(0),'noncanonical empty inventory retains real parent-handler exposure')
+  source = parenthandlergraph('foreign.writer'); mainid = source.procedureid('main')
+  profile = .lltargettransfer..profile(reference source); state = profile.status()
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,1000000,67108864)
+  failures = failures + check(state == 'ok' & profile.parentobserved(mainid,reference budget) = 1 & budget.charge(0),'unresolved procedure handler retains conservative exposure')
+  return failures
+
 main: procedure = .int
   token = lllimits..beginpolicy(0)
-  failures = completed(0) + completed(1) + provisional() + receiptlifecycle()
+  failures = completed(0) + completed(1) + provisional() + receiptlifecycle() + parentseeds() + parentfallbacks()
   call lllimits..endpolicy(token)
   say 'TARGET_OWNERSHIP_REUSE|failures=' || failures
   return failures

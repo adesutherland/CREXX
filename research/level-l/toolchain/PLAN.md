@@ -456,6 +456,26 @@ it must not replace the measured execution work with an expanding proof project.
   and refusal controls pass, and emitted warm code excludes cold scratch. The
   unchanged-input ordinary self-application remains incomplete within its bounded
   cell; no completed generated image or end-to-end timing gain is established.
+  The next bounded parent-exposure increment discovers authored procedure-handler
+  seeds before building the whole call-observation closure. The already-prepared
+  canonical installer inventory and existing handler selector suffice: if every
+  installer operand has no procedure handler, the existing exposure closure has
+  no seeds and its answer is zero independently of ordinary calls. Noncanonical
+  profiles, unknown policy or an unresolved procedure handler retain the existing
+  construction route; an unbuilt installer inventory is never absence evidence.
+  Preserve exact-owner validation, the in-progress reentrant guard, refusal and
+  cache publication; charge actual discovery visits and the admitted zero-vector
+  construction. Publish no absence after partial/refused work. Direct parent
+  storage, retained-child/rootcall duties, local branch handlers, inherited
+  handler propagation and actual/global/reference effects stay separate and
+  unchanged. Add no owner fields, solver or native semantic change. Reuse the
+  real parent-write/branch-handler controls and check bounded empty-seed queries,
+  refusal/retry, warm reuse and stale owners before the same current self-application.
+  Focused absence/refusal/retry/cache/stale-owner and noncanonical/unresolved
+  handler controls pass, as do the executable parent-write and local-handler
+  witnesses with all groups. The emitted early path precedes the old closure.
+  Current bounded self-application remains incomplete; generated-worker benefit
+  and the overall feasibility target stay open.
 
 **VM-PROC-EXTENT01 — focused repair and first Release comparison checked.**
 The prepared solver's borrowing helpers repeatedly install branch-value signal
