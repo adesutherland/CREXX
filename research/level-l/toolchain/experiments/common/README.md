@@ -658,6 +658,16 @@ clocks are contaminated by this diagnostic and are not ordinary compilation
 measurements. Input packets use the existing schema and the additional
 `CAPTURE_PREFIX-solver-SITE-pre.bin` / `-post.bin` names.
 
+Preparation must keep the current `llcore` packed stream/tree owners and their
+imported-inline producers and consumers in one coherent cohort. Native B can
+embed imported getters' physical attribute ordinals in caller RXAS; relinking
+a new owner alone does not refresh those instructions. Do not mix old bundled
+boxed-stream/tree definitions with current individual modules or current
+inlined getters. Recompile affected callers in dependency order, ensure the
+linked graph selects the prepared owners, and establish ordinary reader/solver
+correctness before freezing the comparison inputs. A successful parse status
+alone does not establish that its expected procedures or tokens were retained.
+
 The native `levell_liveness_trusted_traversal` control accepts:
 
 ```sh
@@ -685,3 +695,57 @@ hooks. Inspect actual optimized C machine code, RXAS and VM handlers alongside
 separate VM counts/sampling; neither instruction counts nor instrumented clocks
 are CPU shares. Keep the existing independent graph and assembler-quality
 controls as the semantic oracle.
+
+The optional STEP02-D current-ISA hand arm uses
+`prepare-liveness-spend-hand.cmake` on the actual full `llirgraph.rxas` emitted
+for this prepared B3 image:
+
+```sh
+mkdir -p /path/to/hand
+cmake -DINPUT=/path/to/reviewed/llirgraph.rxas \
+  -DINPUT_SHA256=REVIEWED_FULL_INPUT_SHA256 \
+  -DOUTPUT=/path/to/hand/llirgraph.rxas \
+  -P research/level-l/toolchain/experiments/common/prepare-liveness-spend-hand.cmake
+```
+
+Supply the reviewed baseline's full SHA256 explicitly. The generator requires
+an existing output parent and refuses a baseline/symlink output alias. It pins
+the owning graph source and complete actual `live.spend` RXAS body, and requires
+exactly one `idiv r3,r3,1` and one `imult r1,r4,1` there. It changes those two
+instructions to `ior r3,r3,0` and `ior r1,r4,0`; every other byte of the full
+module, including NUMSCI, frame size, metadata, fallback and other procedures,
+is retained. Assemble both arms with the same ordinary native-assembler options
+and link each with the same prepared members in the same order. Keep generated
+sources and executables in disposable build/scratch storage.
+
+IOR uses the same integer setter as the original arithmetic, retaining old
+reference/native-payload retirement without requiring ICOPY absence facts.
+Signed extremes, self-assignment and dirty resource/scalar state need the
+independent primitive control alongside complete solver facts, accounting,
+input immutability and the existing hand target. This is an executable
+counterfactual for this consumer, not a product optimisation or a code-observer
+exemption. Its execution comparison measures the cost of these two arithmetic
+operations; equal instruction counts do not predict a gain.
+
+The independent `-DARM=fields` arm starts from that same original input and
+retains its multiply/divide operations and helper calls. It retains the first
+checked `_work` read in unused `r7` and replaces three later fast-path getters
+with integer field copies. The fallback keeps its original argument reads and
+reloads `_work` after `admit`; one branch on that fallback bypasses the retained
+fast-path read. No locals are added. Only the first `_work` TRACE register
+association changes from `r5` to `r7`; all other source/TRACE record values and
+their order remain. Check that exact descriptive-mapping exception independently.
+The sealed prepared consumer supplies a valid receiver with attribute21 and no
+intervening fast-path callback, attribute-layout change or `_work` write. This
+does not qualify malformed/resuming getters or a generic field-retention rule.
+
+`-DARM=clean` is a separate narrow current-ISA counterfactual: remove the
+self-divide after the successful ISUB setter and replace the multiply with
+ICOPY. On first frame allocation `r1` has no reference/native payload; this
+procedure has no such producer for it, and its fallback returns a literal
+integer to that register. These premises preserve resource absence on reuse;
+recycled VM locals are not assumed to be zeroed.
+The independent lifecycle oracle must check repeated same-procedure reuse and
+fallback-to-fast-path transitions. Those scoped premises do not change ICOPY's
+public field-only contract or permit dirty-destination identity rewriting.
+Neither additional arm is combined with `arithmetic`, the default arm.

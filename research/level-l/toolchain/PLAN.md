@@ -413,7 +413,55 @@ oracles. The hand arm measures code-generation headroom; it is not a production
 optimiser or an exemption from raw-code observation contracts. Change one mechanism
 at a time, then codify successful transformations in the shared rules. Only the
 remaining measured operations justify testing bulk RXPA or proposing an ISA change;
-a residual ratio alone does not identify a missing opcode.
+a residual ratio alone does not identify a missing opcode. The instruction
+contracts themselves are reviewable: candidates may change ICOPY's cleanup
+semantics, add a distinct retiring integer-copy variant, or simplify arithmetic
+cleanup with explicit lifetime operations where required. Establish what current
+cleanup protects and migrate any affected consumers and contracts deliberately;
+do not treat current opcode behaviour as immutable or silently change it in a
+hand comparison. Existing reference/native-retirement observations remain the
+baseline until a concrete semantic change is selected.
+
+Include whole-object VALUE copies whose temporary is used only to read an
+attribute. Establish the actual copied payload and size-sensitive cost; COPY
+counts alone do not distinguish large snapshots from small handles. Prefer a
+shared direct-attribute-read rule when the temporary does not escape and the
+original remains unchanged over the relevant interval. Preserve snapshot/value
+independence, required owner/bounds checks, aliasing, observable clone/retirement
+and getter effects; a raw typed field read is not an arbitrary method call.
+Use the same selected consumer where this pattern occurs and a bounded payload
+size ladder to distinguish constant access cost from whole-object copying.
+Codify a useful repair in the shared rules and teach the warning tool the
+remaining candidate shape where its evidence supports that diagnostic.
+The maintained linked-child scalar getter already has an aggregate-copy rule.
+The next bounded control is its direct typed-GET variant: retain the pre-read
+initialization guard and an explicit NULL retiring the old temporary, compare
+COPY-to-temporary plus IGETATTR1 with the independent direct-source IGETATTR1
+target, and keep the real call, checksum and cold uninitialized-object error.
+Use parent sizes 1, 64 and 4096 at a fixed iteration count; assemble each arm
+once, and inspect the current all-group output before timing. This bounded
+control is checked: current all-group output retains the parent snapshot, while
+the independent direct-read target preserves values and the cold error and
+removes the size-dependent copy work. This establishes headroom, not a generic
+permission rule. The measured rich postlink route calls lltargetcleanup directly;
+it does not use the physical assembler's aggregate pass. Repair the rich owner
+using canonical attribute descriptors and its existing isolation, use and CFG
+facts; a physical-only repair cannot close this gap. Preserve snapshot,
+backing-exposure and resuming-handler negatives. Physical integration remains
+separate; do not duplicate a proof algorithm or build adapters speculatively.
+No large parent snapshot was identified in the selected prepared solver itself.
+The first rich repair is restricted to consecutive executable NULL/COPY/integer
+GET in one checked source record.blockid(), with literal index, distinct source
+and output, and unchanged records. Existing complete frame first/last-use and
+root-isolation/handler facts must prove the temporary private and confined to
+this triple, including implicit windows and earlier backing exposure. Normal
+canonical-control and codeview admission remain binding. Preserve NULL and GET,
+including failures/provenance; publish GET object substitution and COPY removal
+together before liveness. A label entering COPY/GET rejects this scope, while a
+loop entering the group recaptures. No new CFG walk, global solver or whole-value
+emptiness proof is needed. Check the positive against its independent hand target
+and a retained source-mutation/retry negative; reuse existing escape/mutation
+controls. Physical aggregate integration and wider typed getters remain open.
 
 An immediate hand-target candidate is integer multiply/divide by literal one.
 The VM arithmetic setters retire reference/native payloads whereas ICOPY does not,
@@ -425,6 +473,16 @@ identity is not a speed claim. Reconcile the integer guide's broad payload-
 preservation wording with the owning lifetime contract before publishing a general
 rewrite. Isolate helper calls or field reloads next only if measured costs warrant
 it. Do not let observation-gate work replace this optimisation-versus-ISA comparison.
+
+The three narrow hand arms now preserve the current all-group consumer output,
+complete prepared solver results, accounting and input immutability. The
+arithmetic-only arm does not justify adoption; retained fields and clean-copy
+changes do not establish a stable material gain. They do not explain the major
+matched execution gap or justify a new opcode. These are bounded counterfactual
+controls: separate signed/dirty-resource primitive tests and direct helper
+threshold/advisory/fallback lifecycle tests remain pending before promotion to
+general rewrites. Keep constructor/call/representation costs and the separate
+whole-object copy opportunity under investigation.
 
 Preserve that qualified baseline. From the measured hot procedures, select one
 representative, independently executable optimisation-tool slice and its required

@@ -18,6 +18,18 @@ They are semantic and code-shape oracles, not captured optimizer output.
 | `handler-reuse-retain` | `41`, `7`, `9`, `7` | Local SIGBR skips normal UNLINKs before handler reuse, preserving the original root and child. A separate update commits child 9 on success, but a caught precommit initialization failure must still return the old child 7. Retain the snapshot and both update COPYs. |
 | `call-escape-retain` | `7`, `41` | An earlier CALL1 lets its callee retain a weak reference to the caller's destination cell. The later ancestor COPY must write that same cell so DEREF observes root integer 41. Replacing COPY with LINK would leave the escaped cell at 99. |
 
+The additional `argument-typed-scalar-getter` original/hand/output pair is an
+**open research control**, excluded from the registered green aggregate cases
+until the typed-GET transformation is implemented and qualified. Its main and
+CLI are unchanged from `argument-scalar-getter`. The original helper checks
+initialization, clears its old temporary, copies the parent, then reads child 1
+with IGETATTR1. The independent hand target retains the guard and NULL but
+reads that integer directly from the stable incoming parent. Keeping NULL in
+both makes old temporary retirement independent of snapshot removal. The real
+CALL, frame extent, `7*N` checksum and second uninitialized-receiver `caught`
+exit remain binding. This pair targets typed attribute-read admission rather
+than claiming a gap in the already qualified LINKATTR/ICOPY case above.
+
 The handler case reuses the compact local-handler/normal-restoration-skipped
 control idiom of the maintained `inliner2-outward-window.rxas` witness; it does
 not modify or resume the old inliner.
