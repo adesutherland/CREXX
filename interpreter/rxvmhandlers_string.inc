@@ -1367,7 +1367,7 @@ RXVM_HANDLER(BCOPY_REG_BINARY_REG, VM_ADVANCE(3);
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
- *  Strict typed little-endian binary reads
+ *  Typed little-endian binary reads
  *  -----------------------------------------------------------------------------------
  */
 
@@ -1376,13 +1376,9 @@ RXVM_HANDLER(BCOPY_REG_BINARY_REG, VM_ADVANCE(3);
 RXVM_HANDLER(BGETU8_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETU8 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
-        size_t offset;
-        if (!rxvm_binary_range(op2R, op3R->int_value, 1, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-        }
-        else {
-            REG_RETURN_INT((rxinteger)rxvm_binary_read_le(op2R, offset, 1))
-        }
+        rxinteger offset = op3R->int_value;
+        rxinteger octet = ((const unsigned char *)op2R->binary_value)[(size_t)offset];
+        op1R->int_value = octet;
     }
     DISPATCH;
 
@@ -1394,13 +1390,9 @@ RXVM_HANDLER(BGETU8_REG_BINARY_REG, VM_ADVANCE(3);
           (int)REG_IDX(1), (size_t)(pc + 2)->index, (int)REG_IDX(3));
     {
         string_constant *source = op2S;
-        size_t offset;
-        if (!rxvm_memory_range(source->string_len, op3R->int_value, 1, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-        }
-        else {
-            REG_RETURN_INT((rxinteger)rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 1))
-        }
+        rxinteger offset = op3R->int_value;
+        rxinteger octet = ((const unsigned char *)source->string)[(size_t)offset];
+        op1R->int_value = octet;
     }
     DISPATCH;
 

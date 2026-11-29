@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the guarded widening and its scalar fallback through physical llrxas."""
+"""Check guarded byte-copy widening on admitted ranges and its alias fallback."""
 from pathlib import Path
 import re
 import subprocess
@@ -59,32 +59,39 @@ def fixture():
     def equal(op, args, failure):
         emit(f"{op} r0,{args}", f"brf {failure},r0")
 
-    emit('load r5,"source"', "load r6,-437", "load r7,-4.75", "load r12,2",
+    emit('load r5,"source"', "load r6,-437", "load r7,-4.75",
          'sigcall bounds_response(),"OUT_OF_RANGE"')
+    # Explicit caller admission rejects the old short-range request once.
+    # No trusted read follows this failing check; loops contain no checks.
+    emit("load g0,0", f"load r10,0x{source[:270].hex()}", "load r11,269",
+         "load r12,5", "load r8,-55", "bcheckrange r10,r12,r11")
+    equal("ieq", "g0,1", "signals_fail")
+    equal("ieq", "r8,-55", "live_fail")
     cases = [
         ("copy_sparrow", n, source, False) for n in (0, 9, 256, 257, 258, 269)
-    ] + [("copy_sparrow", 269, source[:270], False), ("copy_mirror", 9, source, True)]
+    ] + [("copy_sparrow", 265, source[:270], False), ("copy_mirror", 9, source, True)]
     for proc, n, supplied, linked in cases:
-        # A positive input origin of 5. The inherited handler returns to the
-        # next operation; failed reads therefore reuse the previous octet.
+        # Sparrow reads an admitted origin5 range, including the last byte.
+        # Mirror resizes its aliased source, so origin0 keeps all n reads valid
+        # while retaining the same-object scalar-fallback and facet duties.
+        origin = 0 if linked else 5
         available = supplied[:n] if linked else supplied
-        window = available[5:5 + n]
-        missing = n - len(window)
-        expected = window + (bytes([window[-1]]) * missing if missing else b"")
+        expected = available[origin:origin + n]
+        assert len(expected) == n, "fixture must admit every raw byte read"
         emit("load g0,0", f"load r10,0x{supplied.hex()}", "scopy r10,r5",
              "icopy r10,r6", "fcopy r10,r7", "setattrs r10,1", "isetattr1 r10,1,618",
-             f"load r11,{n}", f"call3 r13,{proc}(),r10,r11,r12")
+             f"load r11,{n}", f"load r12,{origin - 3}", f"call3 r13,{proc}(),r10,r11,r12")
         if n:
             equal("bineq", f"r13,0x{expected.hex()}", "bytes_fail")
         else:
             emit("blen r8,r13")
             equal("ieq", "r8,0", "bytes_fail")
-        equal("ieq", f"g0,{missing}", "signals_fail")
+        equal("ieq", "g0,0", "signals_fail")
         equal("ieq", f"r13,{-437 if linked else 873}", "facets_fail")
         name = "source" if linked else "destination"
         equal("seq", f'r13,"{name}"', "facets_fail")
         equal("feq", f"r13,{-4.75 if linked else 9.5}", "facets_fail")
-        live = (n, 1, n + 4 if n else -44, expected[-1] if n else -55, -437)
+        live = (n, 1, origin + n - 1 if n else -44, expected[-1] if n else -55, -437)
         for field, value in enumerate(live, 1):
             emit(f"igetattr1 r8,{field},r13")
             equal("ieq", f"r8,{value}", "live_fail")

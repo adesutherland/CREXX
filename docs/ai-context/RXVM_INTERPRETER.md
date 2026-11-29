@@ -1784,28 +1784,39 @@ cache flags on the destination. `BCHECKRANGE` validates a zero-based byte offset
 length without mutating either register; negative values and ranges that do not
 fit inside the current logical binary length raise `OUT_OF_RANGE`.
 
-Typed binary memory opcodes are strict fixed-width views over the same binary
+Typed binary memory opcodes are fixed-width views over the same binary
 slot. `BGETU8`, `BGETI8`, `BGETU16`, `BGETI16`, `BGETU32`, `BGETI32`,
 `BGETI64`, `BGETF32`, and `BGETF64` read from zero-based byte offsets, with
 register and binary-constant source forms where the source is read-only.
 `BSETU8`, `BSETI8`, `BSETU16`, `BSETI16`, `BSETU32`, `BSETI32`, `BSETI64`,
 `BSETF32`, and `BSETF64` write to zero-based byte offsets. These opcodes use
 canonical little-endian storage order and do not use host-native struct layout,
-alignment, or padding. Invalid ranges, negative offsets, and integer values
-outside the target storage type raise `OUT_OF_RANGE`. `BRESIZE` preserves
+alignment, or padding. `BGETU8` is a trusted read as specified below; other
+typed reads and all typed writes check their ranges. Invalid checked ranges,
+negative offsets, and integer values outside the target storage type raise
+`OUT_OF_RANGE`. `BRESIZE` preserves
 existing bytes, zero-fills growth, sets only the logical byte length, and may
 reuse/grow the private physical binary capacity in blocks. It raises
 `OUT_OF_RANGE` for negative lengths. `BCLEAR` sets the logical binary length
 to zero. `BFILL`
 fills the current logical byte range and requires a byte value in `0..255`.
 
-For `BGETU8_REG_REG_REG`, the intrinsic range check precedes every destination
-write and raises only `OUT_OF_RANGE`; the source and offset are read-only.
-Success defines the destination integer through `set_int`, releasing any old
-reference/native payload. That cleanup may clear native binary storage, while
-ordinary binary storage in the integer destination is preserved. The opcode
-catalogue therefore separates its normal I/B write footprint from its definite
-I result. Selected handler effects remain separate from this intrinsic contract.
+Both `BGETU8` forms trust the caller/compiler to supply
+`0 <= offset < source logical byte length`. They capture the unsigned byte
+before writing only the destination I component, including when the destination
+aliases the source or offset. No bounds check, catchable condition, allocation,
+conversion or payload retirement occurs. Other scalar components, status,
+binary storage, attributes and reference/native ownership remain unchanged.
+Explicit cleanup retains its retirement duty. A checked owner may admit a
+complete span with `BCHECKRANGE` and must skip its reads if that check fails.
+`GETBYTE` remains the sentinel-returning alternative; invalid offsets return
+`-1`. Invalid trusted operands violate the instruction precondition and do not
+introduce a resuming-handler edge in the catalogue.
+
+Level B `<at..u8>` reads and `<compare..u8>` use this trusted contract directly,
+without a compiler-added per-read check. Their owners validate a requested span
+or maintain valid loop bounds. Other binary-memory source forms retain their
+existing contracts.
 
 `LOAD_REG_BINARY` releases an old destination reference payload before reserving
 binary storage. Both binary LOAD and `BRESIZE` retire an old native carrier before

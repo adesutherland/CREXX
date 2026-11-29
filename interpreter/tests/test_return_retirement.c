@@ -252,8 +252,8 @@ static void check_integer_components(value *item, rxvm_reference_cell *payload,
     CHECK(item->num_attributes == 1 && item->attributes[0]->int_value == 77);
 }
 
-/* Arithmetic and ICOPY share a component-write contract even when the same
- * destination also owns real reference/native payloads. NULL owns retirement. */
+/* Arithmetic, ICOPY and trusted byte reads share a component-write contract
+ * even on real reference/native payloads. NULL owns retirement. */
 static void check_integer_arithmetic(const char *path) {
     rxvm_context *context = load(path);
     module *owner;
@@ -289,6 +289,12 @@ static void check_integer_arithmetic(const char *path) {
         check_integer_components(owner->globals[i], cell, identities[i], flags[i],
                                  (unsigned int)i + 1);
     }
+    CHECK(rxvm_call(context, "returnretirement.byteread", 0, NULL) == 0);
+    CHECK(owner->globals[9]->int_value == 0 &&
+          owner->globals[0]->int_value == 128 && owner->globals[1]->int_value == 255);
+    for (i = 0; i < 2; ++i)
+        check_integer_components(owner->globals[i], cell, identities[i], flags[i],
+                                 (unsigned int)i + 1);
     owner->globals[0]->int_value = 123;
     CHECK(rxvm_call(context, "returnretirement.arithmeticoverflow", 0, NULL) == 0);
     CHECK(owner->globals[9]->int_value == 0 && owner->globals[0]->int_value == 123);

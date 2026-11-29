@@ -32,6 +32,9 @@ focused correctness and independent emitted-code checks; its first ordinary
 Release VM-only comparison establishes no material elapsed gain. Trusted integer
 attribute reads also pass their focused controls; shorter native handlers do not
 establish a material solver gain, and the four-read hand candidate is not promoted.
+Trusted unsigned-byte loads pass native component/lifecycle and current byte-copy
+controls, but their shorter native paths yield a small repeated slowdown on the
+frozen solver. This is a contract simplification, not an accepted speed claim.
 Remaining hot accesses and generation benefit stay open. No portfolio verdict is claimed.
 
 **VM-PROC-EXTENT01 — focused checks and first Release comparison complete.** The

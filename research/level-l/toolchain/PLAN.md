@@ -266,8 +266,43 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   fewer dispatches did not provide reliable benefit. No general array rule is
   justified by this result. BGETU8 remains next for deliberate source-API admission
   review; broader binary migration is not implicit.
-- **ISA01-3 — signal and database simplification: integer family checked;
-  remaining hot instructions open.** The selected identity has no possible
+- **ISA01-2B — trusted unsigned-byte read: focused checks complete; speed gain absent.**
+  Under Adrian's trusted-opcode direction, migrate BGETU8 forms 585/603 together
+  to raw existing-byte reads and I-only destination writes. The caller supplies
+  a binary value and offset in `0..logical-length-1`; capture the byte and offset
+  before writing I, including aliased operands. No intrinsic range branch,
+  setter cleanup, allocation or catchable signal remains. Independent target:
+  one byte load and one I-component store plus VM decode/dispatch. Other
+  destination components survive until explicit lifetime cleanup. The weakest
+  fact is the caller's admitted range, not an ownership or whole-VALUE proof.
+  Deliberately migrate the directly lowered raw `<at..u8>` read and
+  `<compare..u8>` contract to this trusted precondition; their former implicit
+  range signal is superseded, not silently preserved by per-read compiler checks.
+  Explicit BCHECKRANGE and checked input owners retain their required failures;
+  other widths, writes, GETBYTE/BINBYTE sentinel behaviour and packed accesses
+  are outside this change. Use the canonical catalogue for both forms and keep
+  binary/offset dependencies while removing obsolete signal/retirement effects.
+  Migrate the binary-memory negative controls to explicit checked admission.
+  The byte-copy widening fixture currently exercises invalid raw reads and
+  previous-byte reuse after a signal; replace those superseded raw-read cases
+  with valid range/alias fallback cases and retain checked-boundary negatives,
+  without inserting a check into every iteration or blessing captured output.
+  Reuse the component/alias/lifecycle harness and native metadata controls;
+  inspect emitted source/bytecopy shapes before one unchanged-solver ordinary
+  Release comparison against the immediately preceding VM and matched C.
+  The native binary/component/lifecycle controls and exact maintained byte-copy
+  widening/alias/cross-frame control pass with a current coherent producer.
+  Ordinary Release native readback confirms removal of the bounds and cleanup
+  guards, but the unchanged solver comparison and its single repeat show a small
+  slowdown, not a speed gain. Retain this as the approved contract simplification;
+  it is not a successful runtime optimisation or a closed feasibility criterion.
+  The reason for the whole-solver slowdown is unassigned; shorter static native
+  paths do not establish exclusive CPU savings or prove a layout explanation.
+  Keep the ineffective four-read hand candidate out. Preparation/check scope is
+  the changed VM/catalogue and these directly affected controls only; wider
+  product, platform and performance acceptance remain open.
+- **ISA01-3 — signal and database simplification: selected integer, attribute
+  and unsigned-byte families checked; remaining hot instructions open.** The selected identity has no possible
   overflow and its replacement carries no catchable failure. I-only operations
   no longer acquire generic whole-VALUE/flag may-effects. Distinguish explicit
   catchable failures, selected handler continuations and

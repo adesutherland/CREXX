@@ -245,9 +245,10 @@ static void check_target_contract(const OpInfo *op) {
                 expected_components = attribute.component;
                 expected_flags = attribute.flag_mask;
             }
-            /* ICOPY and the seven component arithmetic writers have exact
-             * I-only writes, independently checked below. */
+            /* These component copies, byte reads and arithmetic writers
+             * have exact I-only writes, independently checked below. */
             if (op->opcode == OP_ICOPY_REG_REG ||
+                    op->opcode == OP_BGETU8_REG_REG_REG || op->opcode == OP_BGETU8_REG_BINARY_REG ||
                     (op->opcode >= OP_IADD_REG_REG_REG && op->opcode <= OP_IMULT_REG_REG_INT)) {
                 expected_components = RXOP_COMPONENT_INTEGER;
                 expected_flags = UINT32_C(0);
@@ -2804,41 +2805,43 @@ int main(void) {
               signal.failure_writes == RXOP_OP_NONE,
           "explicit BSLICE effects/component regression",
           &op_table[OP_BSLICE_REG_REG_REG_REG]);
-    effects = rxop_effects(OP_BGETU8_REG_REG_REG);
-    signal = rxop_execution_signal_contract(OP_BGETU8_REG_REG_REG);
-    check(effects.callback_inventory_complete &&
-              !rxop_callback_obligations(OP_BGETU8_REG_REG_REG) &&
-              effects.reads == RXOP_OP_23 && effects.writes == RXOP_OP_1 &&
-              rxop_component_reads(OP_BGETU8_REG_REG_REG, 0) == RXOP_COMPONENT_NONE &&
-              rxop_component_reads(OP_BGETU8_REG_REG_REG, 1) == RXOP_COMPONENT_BINARY &&
-              rxop_component_reads(OP_BGETU8_REG_REG_REG, 2) == RXOP_COMPONENT_INTEGER &&
-              rxop_component_write_is_known(OP_BGETU8_REG_REG_REG, 0) &&
-              rxop_component_writes(OP_BGETU8_REG_REG_REG, 0) ==
-                  (RXOP_COMPONENT_INTEGER | RXOP_COMPONENT_BINARY) &&
-              rxop_definition_components(OP_BGETU8_REG_REG_REG, 0) == RXOP_COMPONENT_INTEGER &&
-              rxop_component_clears(OP_BGETU8_REG_REG_REG, 0) ==
-                  (RXOP_COMPONENT_REFERENCE | RXOP_COMPONENT_NATIVE_PAYLOAD) &&
-              rxop_value_writer(OP_BGETU8_REG_REG_REG, 0) == RXOP_VALUE_WRITER_SETTER,
-          "BGETU8 defines only I while retaining conditional native B retirement",
-          &op_table[OP_BGETU8_REG_REG_REG]);
-    check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
-              signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
-              signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
-              signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
-              signal.failure_writes == RXOP_OP_NONE &&
-              signal.failure_component_writes == RXOP_COMPONENT_NONE &&
-              signal.failure_context_writes == RXOP_CONTEXT_NONE &&
-              signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
-              signal.continuations == RXOP_SIGNAL_CONT_ALL &&
-              (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
-          "BGETU8 range failure precedes the result setter and leaves every operand unchanged",
-          &op_table[OP_BGETU8_REG_REG_REG]);
-    for (i = 0; i < 3; ++i)
-        check(!rxop_signal_failure_writes_operand(&signal, (size_t)i) &&
-                  (i == 0 || rxop_component_writes(OP_BGETU8_REG_REG_REG, (size_t)i) ==
-                                 RXOP_COMPONENT_NONE),
-              "BGETU8 source and offset never acquire intrinsic writes",
-              &op_table[OP_BGETU8_REG_REG_REG]);
+    {
+        static const int byte_reads[] = { OP_BGETU8_REG_REG_REG, OP_BGETU8_REG_BINARY_REG };
+        size_t byte_index;
+        for (byte_index = 0; byte_index < sizeof(byte_reads) / sizeof(byte_reads[0]); ++byte_index) {
+            int code = byte_reads[byte_index];
+            effects = rxop_effects(code); signal = rxop_execution_signal_contract(code);
+            check(effects.callback_inventory_complete && !rxop_callback_obligations(code) &&
+                      effects.reads == (code == OP_BGETU8_REG_REG_REG ? RXOP_OP_23 : RXOP_OP_3) &&
+                      effects.writes == RXOP_OP_1 &&
+                      rxop_component_reads(code, 0) == RXOP_COMPONENT_NONE &&
+                      rxop_component_reads(code, 1) == (code == OP_BGETU8_REG_REG_REG
+                            ? RXOP_COMPONENT_BINARY : RXOP_COMPONENT_NONE) &&
+                      rxop_component_reads(code, 2) == RXOP_COMPONENT_INTEGER &&
+                      rxop_component_write_is_known(code, 0) &&
+                      rxop_component_writes(code, 0) == RXOP_COMPONENT_INTEGER &&
+                      rxop_component_may_writes(code, 0) == RXOP_COMPONENT_INTEGER &&
+                      rxop_definition_components(code, 0) == RXOP_COMPONENT_INTEGER &&
+                      rxop_component_clears(code, 0) == RXOP_COMPONENT_NONE &&
+                      rxop_value_writer(code, 0) == RXOP_VALUE_WRITER_FIELD,
+                  "trusted BGETU8 defines only I without payload retirement", &op_table[code]);
+            check(signal.state == RXOP_SIGNAL_STATE_NONE &&
+                      signal.phase == RXOP_SIGNAL_PHASE_NONE &&
+                      signal.source == RXOP_SIGNAL_SOURCE_NONE && !signal.static_names &&
+                      signal.failure_writes == RXOP_OP_NONE &&
+                      signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+                      signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+                      signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
+                      signal.continuations == RXOP_SIGNAL_CONT_NORMAL,
+                  "trusted BGETU8 has no catchable range edge", &op_table[code]);
+            for (i = 0; i < 3; ++i)
+                check(!rxop_signal_failure_writes_operand(&signal, (size_t)i) &&
+                          (i == 0 || rxop_component_writes(code, (size_t)i) == RXOP_COMPONENT_NONE) &&
+                          rxop_flag_may_reads(code, (size_t)i) == 0 &&
+                          rxop_flag_may_writes(code, (size_t)i) == 0,
+                      "BGETU8 preserves source, offset, other payloads and flags", &op_table[code]);
+        }
+    }
     effects = rxop_effects(OP_LOAD_REG_BINARY);
     signal = rxop_execution_signal_contract(OP_LOAD_REG_BINARY);
     check(effects.callback_inventory_complete &&

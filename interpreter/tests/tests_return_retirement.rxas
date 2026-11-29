@@ -143,6 +143,28 @@ arithmetic() .locals=2 .expose=returnretirement.arithmetic
 arithmeticfailed:
   ret 0
 
+/* Register/constant sources preserve real destination ownership. The local
+ * aliases also prove the byte and offset are consumed before the I write. */
+byteread() .locals=2 .expose=returnretirement.byteread
+  load g9,1
+  load r0,0
+  load r1,0x80ff
+  bgetu8 g0,r1,r0
+  bne bytereadfailed,g0,128
+  load r0,1
+  bgetu8 g1,0x80ff,r0
+  bne bytereadfailed,g1,255
+  bgetu8 r1,r1,r0
+  bne bytereadfailed,r1,255
+  bineq r0,r1,0x80ff
+  brf bytereadfailed,r0
+  load r0,0
+  bgetu8 r0,0x80,r0
+  bne bytereadfailed,r0,128
+  load g9,0
+bytereadfailed:
+  ret 0
+
 /* A real overflow is still catchable and writes no destination component. */
 arithmeticoverflow() .locals=2 .expose=returnretirement.arithmeticoverflow
   load g9,1

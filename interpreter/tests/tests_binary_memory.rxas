@@ -381,8 +381,10 @@ catch_read_oob:
     load r2,4
     load r3,0xaabb
     load r3,91
+    /* The caller rejects an invalid byte range before a trusted read. */
     sigbr catch_bgetu8_oob,"OUT_OF_RANGE"
-    bgetu8 r3,r1,r2
+    load r4,1
+    bcheckrange r1,r2,r4
     br fail_bgetu8_oob
 
 catch_bgetu8_oob:

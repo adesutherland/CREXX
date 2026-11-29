@@ -2341,10 +2341,10 @@ The maintained `target-bounded-read` client and
 its independent `bounded-read/expected.rxas` witness require that useful
 positive shape and retain capture after source writes or a selected resuming
 handler. Its positive source has an entry-prefix reset and a checked B-only
-producer. A direct `BGETU8_REG_REG_REG` control permits the same edit: its range
-failure precedes all writes and its source is read-only. Its integer setter may
-retire a native binary destination, so the normal write footprint includes B
-while only I is definitely defined; an ordinary binary destination survives.
+producer. A direct `BGETU8_REG_REG_REG` control permits the same edit: it reads
+an admitted byte from the stable source and writes only I. Both `BGETU8` forms
+trust the caller's in-range offset, have no catchable range edge and preserve
+all other destination components, flags and reference/native ownership.
 A literal binary LOAD remains a conservative control: its known partial failure
 footprint includes destination reference/native retirement. The shared failure
 projection represents these as possible writes, rather than clear-only facts,

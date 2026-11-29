@@ -647,8 +647,9 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
     if (opcode == OP_BSLICE_REG_REG_REG_REG)
         return operand_index == 1 ? RXOP_COMPONENT_BINARY
                                   : RXOP_COMPONENT_INTEGER;
-    if (opcode == OP_BGETU8_REG_REG_REG) {
-        if (operand_index == 1) return RXOP_COMPONENT_BINARY;
+    if (opcode == OP_BGETU8_REG_REG_REG || opcode == OP_BGETU8_REG_BINARY_REG) {
+        if (operand_index == 1 && opcode == OP_BGETU8_REG_REG_REG)
+            return RXOP_COMPONENT_BINARY;
         if (operand_index == 2) return RXOP_COMPONENT_INTEGER;
         return RXOP_COMPONENT_NONE;
     }
@@ -923,10 +924,9 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     if (opcode == OP_MOVE_REG_REG && operand_index == 1)
         return RXOP_COMPONENT_ALL;
     if (operand_index != 0) return RXOP_COMPONENT_NONE;
-    /* set_int defines I, and retires B only when it held native payload.
-     * Keep that conditional mutation separate from the definite I result. */
-    if (opcode == OP_BGETU8_REG_REG_REG)
-        return RXOP_COMPONENT_INTEGER | RXOP_COMPONENT_BINARY;
+    /* Trusted byte reads capture the source before replacing only I. */
+    if (opcode == OP_BGETU8_REG_REG_REG || opcode == OP_BGETU8_REG_BINARY_REG)
+        return RXOP_COMPONENT_INTEGER;
     if (opcode == OP_COPY_REG_REG || opcode == OP_MOVE_REG_REG ||
         opcode == OP_NULL_REG)
         return RXOP_COMPONENT_ALL;
@@ -2480,11 +2480,12 @@ uint32_t rxop_flag_mask_named(const char *name) {
     return UINT32_C(0);
 }
 
-/* ICOPY transports only I. The seven checked arithmetic operations also
- * have an I-only successful write and a before-write overflow edge. None of
- * these paths reads flags or retires other payloads. */
+/* ICOPY and trusted unsigned-byte reads write only I. The seven checked
+ * arithmetic operations have the same successful write and a before-write
+ * overflow edge. None reads flags or retires other payloads. */
 static int integer_component_only(int opcode) {
     return opcode == OP_ICOPY_REG_REG ||
+           opcode == OP_BGETU8_REG_REG_REG || opcode == OP_BGETU8_REG_BINARY_REG ||
            (opcode >= OP_IADD_REG_REG_REG && opcode <= OP_IMULT_REG_REG_INT);
 }
 
@@ -2598,8 +2599,8 @@ unsigned int rxop_definition_components(int opcode, size_t operand_index) {
         return RXOP_COMPONENT_NONE;
     if (operand_index == 0 && rxop_literal_operand(opcode))
         return rxop_literal_components(opcode);
-    if (opcode == OP_BGETU8_REG_REG_REG && operand_index == 0)
-        return RXOP_COMPONENT_INTEGER;
+    if ((opcode == OP_BGETU8_REG_REG_REG || opcode == OP_BGETU8_REG_BINARY_REG) &&
+        operand_index == 0) return RXOP_COMPONENT_INTEGER;
     if (rxop_effect_writes_operand(&effects, operand_index) &&
         rxop_component_write_is_known(opcode, operand_index))
         return rxop_component_writes(opcode, operand_index);

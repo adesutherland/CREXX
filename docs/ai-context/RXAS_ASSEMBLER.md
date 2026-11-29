@@ -582,9 +582,13 @@ slot, not its string slot. Binary-memory VM instructions exposed at RXAS are:
 
 Indexes, offsets, and lengths are bytes and zero-based. The typed `bget*` and
 `bset*` instructions use canonical little-endian storage order; they do not use
-host-native struct layout, alignment, or padding. `bgetu8` is the strict
-counterpart to current `getbyte`: `getbyte` still returns `-1` for
-out-of-range reads, while typed reads raise `OUT_OF_RANGE`. Typed writes raise
+host-native struct layout, alignment, or padding. Both `bgetu8` forms trust
+the caller to supply an offset inside the source's logical byte extent. They
+capture one unsigned byte and write only I, preserving every other destination
+component and payload; no bounds check or catchable condition occurs.
+`getbyte` retains its `-1` result for out-of-range reads. Other typed reads
+raise `OUT_OF_RANGE`. Checked owners may use `bcheckrange` to admit a complete
+span and must skip the trusted reads on failure. Typed writes raise
 `OUT_OF_RANGE` when the field does not fit or when an integer value is outside
 the target storage type's range. `bgeti64`/`bseti64` are the Release 1 `.int`
 storage form. `bgetf32`/`bsetf32` store IEEE binary32 values and widen/narrow
