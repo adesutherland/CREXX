@@ -844,11 +844,47 @@ static int inline_candidate_cleanup_fixed_point(Context *context,
     return 1;
 }
 
+/* The call/return and ordinary transport overhead is not a semantic gate.
+ * Keep the existing Pareto wins; this additional final policy spends at most
+ * ten conservative AST work units for each net call removed. Structural size
+ * remains bounded independently, and unpriced payload/allocator work cannot
+ * consume a scalar call credit. Cleanup-local comparisons do not use this. */
+static int inline_expansion_saved_call_improvement(const InlineExpansionPlan *plan) {
+    const InlineExpansionCost *reference;
+    const InlineExpansionCost *candidate;
+    size_t saved_calls;
+    size_t credit;
+    size_t delta;
+
+    if (!plan || plan->unpriced_resource_transports) return 0;
+    reference = &plan->reference_candidate_cost;
+    candidate = &plan->final_candidate_cost;
+    if (!reference->valid || !candidate->valid ||
+        candidate->structural_nodes > INLINE_MAX_NODES ||
+        candidate->calls >= reference->calls) return 0;
+    saved_calls = reference->calls - candidate->calls;
+    if (saved_calls > (size_t)-1 / 10) return 0;
+    credit = saved_calls * 10;
+#define INLINE_SPEND_ADDED(metric) do { \
+    delta = candidate->metric > reference->metric ? \
+            candidate->metric - reference->metric : 0; \
+    if (delta >= credit) return 0; \
+    credit -= delta; \
+} while (0)
+    INLINE_SPEND_ADDED(structural_nodes);
+    INLINE_SPEND_ADDED(assignments);
+    INLINE_SPEND_ADDED(branches);
+    INLINE_SPEND_ADDED(inline_temp_definitions);
+#undef INLINE_SPEND_ADDED
+    return 1;
+}
+
 static int inline_expansion_plan_commit(Context *context,
                                         InlineExpansionPlan *plan,
                                         ASTNode *candidate_root) {
     int exact_scalar_accessor;
     int tiny_callable;
+    int call_plus_body_reference;
     size_t implicit_factory_nodes;
 
     if (!plan || !plan->original_call || !plan->replacement_target ||
@@ -888,7 +924,8 @@ static int inline_expansion_plan_commit(Context *context,
     tiny_callable = plan->callee_symbol && plan->callee_symbol->inline_summary &&
                     implicit_factory_nodes <= plan->callee_symbol->inline_summary->structural_nodes &&
                     plan->callee_symbol->inline_summary->structural_nodes - implicit_factory_nodes <= 20;
-    if (!exact_scalar_accessor && !tiny_callable) {
+    call_plus_body_reference = !exact_scalar_accessor && !tiny_callable;
+    if (call_plus_body_reference) {
         InlineExpansionCost executable_reference;
 
         if (!inline_expansion_cost_build_executable_reference(plan, &executable_reference)) {
@@ -915,13 +952,14 @@ static int inline_expansion_plan_commit(Context *context,
     }
     if (plan->profitability_required &&
         !inline_expansion_cost_is_strict_improvement(&plan->reference_candidate_cost,
-                                                     &plan->final_candidate_cost)) {
+                                                     &plan->final_candidate_cost) &&
+        !(call_plus_body_reference && inline_expansion_saved_call_improvement(plan))) {
         inline_debug_fail_closed(context,
                                  plan->original_call,
                                  plan->callee_symbol,
-                                 "inline candidate is not a strict multi-metric improvement "
+                                 "inline candidate has no bounded cost improvement "
                                  "(nodes %zu/%zu, assignments %zu/%zu, branches %zu/%zu, "
-                                 "calls %zu/%zu, inline temps %zu/%zu)",
+                                 "calls %zu/%zu, inline temps %zu/%zu, unpriced transports %zu)",
                                  plan->final_candidate_cost.structural_nodes,
                                  plan->reference_candidate_cost.structural_nodes,
                                  plan->final_candidate_cost.assignments,
@@ -931,7 +969,8 @@ static int inline_expansion_plan_commit(Context *context,
                                  plan->final_candidate_cost.calls,
                                  plan->reference_candidate_cost.calls,
                                  plan->final_candidate_cost.inline_temp_definitions,
-                                 plan->reference_candidate_cost.inline_temp_definitions);
+                                 plan->reference_candidate_cost.inline_temp_definitions,
+                                 plan->unpriced_resource_transports);
         inline_expansion_plan_abort(context, plan);
         return 0;
     }
@@ -1031,6 +1070,41 @@ static ASTNode *inline_create_receiver_cleanup_leave_wrapper(Context *context,
     return wrapper;
 }
 
+/* RETURN can transfer a private callee-owned value. The existing block
+ * lowerer can donate a single owned scalar result, but object/binary/reference
+ * and aggregate LEAVE_WITH results retain a whole-value COPY. Borrowed class
+ * storage already needs that copy on the ordinary route. Unknown ownership or
+ * an extra receiver-cleanup capture is deliberately not assigned a scalar fee. */
+static int inline_return_transport_is_unpriced(ASTNode *value,
+                                                Scope *inline_scope,
+                                                InlineCloneState *state,
+                                                int block_result) {
+    Symbol *symbol;
+    const InlineCallableSummary *summary;
+
+    if (!inline_transport_is_nontrivial(value)) return 0;
+    if (!state || state->method_receiver_needs_unlink ||
+        value->node_type != VAR_SYMBOL || !value->symbolNode ||
+        !(symbol = value->symbolNode->symbol)) return 1;
+    if (symbol->is_factory) return 1; /* Fresh owned factory result, not a borrow. */
+    if (symbol->inline_value_alias || symbol->exposed || symbol->is_global_var ||
+        symbol->is_this || inline_symbol_is_class_attribute(symbol))
+        return 0;
+    if (!block_result || value->flow_substitute_symbol ||
+        symbol->symbol_type != VARIABLE_SYMBOL ||
+        symbol->scope != inline_scope || symbol->inline_owned_formal ||
+        symbol->is_arg || symbol->is_ref_arg || symbol->has_reference_target ||
+        symbol->value_dims || value->value_dims ||
+        symbol->type == TP_OBJECT || symbol->type == TP_BINARY ||
+        symbol->type == TP_REFERENCE) return 1;
+    summary = state->expansion_plan && state->expansion_plan->callee_symbol ?
+              state->expansion_plan->callee_symbol->inline_summary : NULL;
+    return !summary || symbol->type != summary->result_type ||
+           value->value_type != summary->result_type ||
+           (value->target_type != TP_UNKNOWN && value->target_type != summary->result_type) ||
+           (summary->result_flags & RXCP_INLINE_RESULT_MULTIPLE) != 0;
+}
+
 typedef struct {
     ASTNode **node_ref;
     ASTNode *block_expr;
@@ -1082,6 +1156,8 @@ static int inline_rewrite_return_nodes_impl(Context *context,
         add_ast(node, leave_expr);
     }
 
+    if (inline_return_transport_is_unpriced(node->child, inline_scope, clone_state, 1))
+        inline_note_unpriced_transport(clone_state);
     node->node_type = LEAVE_WITH;
     ast_str(node, "leave");
     node->association = block_expr;
@@ -1309,6 +1385,14 @@ static ASTNode *inline_build_block_expr(Context *context,
 
     memset(&clone_state, 0, sizeof(clone_state));
     clone_state.expansion_plan = expansion_plan;
+
+    /* An ordinary call result can fill its enclosing VALUE argument slot.
+     * BLOCK_EXPR is allocated separately by the existing register owner, so
+     * its additional whole-value slot copy has no scalar-size price. */
+    if (inline_node_is_call_argument(call_node) &&
+        inline_transport_is_nontrivial(call_node) &&
+        ast_argument_passing_mode(call_node->parent, call_node) == AST_ARGUMENT_VALUE)
+        inline_note_unpriced_transport(&clone_state);
 
     if (!inline_build_symbol_map(proc_def->scope, inline_scope, &clone_state)) {
         inline_debug_fail_closed(context, call_node, proc_sym, "failed to build inline symbol/scope map");
@@ -1659,6 +1743,8 @@ static int ast_inline_statement(Context *context,
              * inlined body but route its result through the ordinary ASSIGN
              * emitter; that emitter materialises link/copy/unlink for the
              * receiver slot. */
+            if (inline_return_transport_is_unpriced(ret_rhs, inline_scope, &clone_state, 0))
+                inline_note_unpriced_transport(&clone_state);
             if ((inline_node_has_array_shape(ret_rhs) ||
                  (inline_node_needs_attr_copy(ret_rhs) &&
                   (ret_rhs->value_type == TP_BINARY || ret_rhs->target_type == TP_BINARY))) &&

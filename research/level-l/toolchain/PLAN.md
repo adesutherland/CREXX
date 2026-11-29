@@ -227,8 +227,8 @@ it must not replace the measured execution work with an expanding proof project.
   actual duty; remove representation-preservation-only rules, retain scoped
   operational obligations and name remaining implementation gaps. Do not require
   signal-receiver provenance merely to prove absence of image inspection.
-- **E2 — budget execution: numeric fast path checked; normal-producer inlining
-  open.** The real prepared liveness solver retains identical complete state,
+- **E2 — budget execution: checked for the prepared solver with the ordinary
+  producer.** The real prepared liveness solver retains identical complete state,
   fees and all-group emitted quality. Exact/strict limits, overflow and lifecycle
   boundaries are checked with current inline metadata. Use numeric internal
   status and an inlined normal debit path with no
@@ -237,25 +237,29 @@ it must not replace the measured execution work with an expanding proof project.
   warning/error behavior. Initially retain warning timing. Reduce check frequency
   only with a proved block bound and correct exit/handoff accounting; do not
   postpone strict refusal or silently change public counters.
-- **E3 — useful inlining and scalar rules: open.** Extend the native B producer's
+- **E3 — useful inlining and scalar rules: saved-call cost policy checked;
+  wider scalar rules open.** The ordinary native B producer emits the independently
+  reviewed inlined budget path without a helper-name exception or diagnostic
+  override. The focused scalar-positive, heavy-negative and extra-object-copy
+  controls pass. Extend the native B producer's
   observed scalar borrowing/helper shapes and shared Level L arithmetic/copy
   rules. Preserve actual receiver evaluation, mutation, lifetime and failure
   duties without demanding unused facts. The rich all-group postlink path has no
   generic call-inlining pass; name the actual producer/consumer for every change.
-  The delegated signal work retains concrete VM-created receiver facts across
-  generic call parameters and permits known wrappers to retain unresolved inner
-  interface calls. Unknown signal kinds alone do not veto cloning; an unknown
-  actual callee keeps that call, not unrelated edits. Preserve evaluation order,
-  method effects, selected handlers and origin/payload without signal-route
-  enumeration or a special exemption for a helper name. For the existing checked
-  body-view child query, project only unchanged formal-entry object types from
-  captured actuals, preserving initializer ingress. Resolve a demanded exact
-  type/selector with indexed immutable RxGraph dispatch and the existing checked
-  certificate owner through a private lookup. Do not pre-enrol a class/site
-  cross-product or introduce a context cache, new solver or public schema.
-  Selected operational parent-storage effects remain a scoped wrapper-removal
-  obligation. The independent gateway target removes only the outer CALL;
-  method dispatch remains. A real METALINKPREG child retains its wrapper.
+  Signal gateway type preservation and unresolved-inner-call support remain
+  open. SIGBRV already supplies the concrete runtime_signal type; generic call
+  analysis loses actual-to-formal context, and dynamic method selection lacks
+  the demanded certificate consumer. The reviewed design projects unchanged
+  formal-entry object types, preserves initializer ingress and uses indexed
+  immutable RxGraph dispatch for only a demanded type/selector. It must retain
+  every actual caller-context dependency, with no class/site cross-product,
+  new solver or public schema. Unknown signal kinds alone are not a cloning
+  veto; genuine access to the eliminated parent's storage is a scoped duty.
+  A retained grandchild's access to its still-retained parent is different.
+  The only identified consumer is the retained research inliner, whose service
+  image is unprepared and whose build closure is stopped. No signal repair is
+  applied or qualified, and no old broad preparation follows automatically.
+  Establish a useful active consumer before resuming that implementation.
   The final call-plus-body profitability decision may trade a removed call for
   fewer than ten added cheap-operation proxy units. Keep existing Pareto wins,
   cleanup-local comparisons and the existing node ceiling. This is a conservative

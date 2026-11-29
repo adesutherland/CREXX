@@ -137,6 +137,8 @@ struct InlineExpansionPlan {
     InlineExpansionCost final_candidate_cost;
     InlineExpansionCost cleanup_delta;
     int profitability_required;
+    /* Detached-site cost only; never serialized as callable metadata. */
+    size_t unpriced_resource_transports;
     int committed;
     int abandoned;
 };

@@ -1362,6 +1362,22 @@ static int inline_capture_ref_varg_actuals(Context *context, ASTNode *instr_list
                                            Scope *inline_scope, ASTNode *actual_arg,
                                            InlineCloneState *state);
 
+/* A scalar call credit cannot price a variable-size payload copy, decimal
+ * provider operation or materialized argument array. Record only newly built
+ * transport whose cost is not already the same ordinary passing-mode duty. */
+static int inline_transport_is_nontrivial(ASTNode *value) {
+    ValueType type;
+    if (!value) return 0;
+    if (value->value_dims || value->target_dims) return 1;
+    type = value->target_type != TP_UNKNOWN ? value->target_type : value->value_type;
+    return type != TP_VOID && type != TP_BOOLEAN && type != TP_INTEGER && type != TP_FLOAT;
+}
+
+static void inline_note_unpriced_transport(InlineCloneState *state) {
+    if (state && state->expansion_plan)
+        state->expansion_plan->unpriced_resource_transports++;
+}
+
 /* Capture the converted argument value, not a raw value whose conversion
  * would otherwise be delayed until after later actuals have run. */
 static Symbol *inline_create_argument_capture(Context *context, Scope *scope,
@@ -1518,6 +1534,12 @@ static int inline_capture_scoped_call_actuals(Context *context,
 
         rxcp_remap_append_assignment_node(instr_list, capture_assign, capture_lhs, capture_rhs);
 
+        /* A direct VALUE symbol needs its independent copy on both routes.
+         * A fresh producer can instead fill an ordinary call slot directly;
+         * do not assume this separate whole-value capture is free. */
+        if (inline_transport_is_nontrivial(capture_lhs) &&
+            !inline_is_direct_symbol_actual(actual_arg) && !is_constant(actual_arg))
+            inline_note_unpriced_transport(clone_state);
         captured_symbols[actual_index] = temp_symbol;
         if (param_arg != varg_arg) param_arg = param_arg->sibling;
         actual_arg = actual_arg->sibling;
@@ -3227,8 +3249,13 @@ static int inline_bind_call_arguments_impl(Context *context,
             if (!bind_copy) INLINE_BIND_RETURN(0);
 
             add_ast(instr_list, bind_copy);
+            /* MOVE consumes the already-required owned snapshot. An additional
+             * COPY from non-owned/default storage has no scalar-size price. */
+            if (!captured_actual_symbol) inline_note_unpriced_transport(clone_state);
         } else {
             rxcp_remap_append_assignment_node(instr_list, bind_assign, bind_lhs, bind_rhs);
+            if (captured_actual_symbol && inline_transport_is_nontrivial(bind_lhs))
+                inline_note_unpriced_transport(clone_state);
         }
 
         param_arg = param_arg->sibling;
@@ -3267,6 +3294,8 @@ static int inline_bind_call_arguments_impl(Context *context,
     }
 
     if (actual_arg || param_arg) INLINE_BIND_RETURN(0);
+    if (clone_state->varg_array_symbol)
+        inline_note_unpriced_transport(clone_state);
 
     INLINE_BIND_RETURN(1);
 #undef INLINE_BIND_RETURN

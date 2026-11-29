@@ -8,6 +8,7 @@ every source fixture.
 
 | Target | Shared source/golden families | Independent obligation |
 |---|---|---|
+| [inline_call_cost.rxas](inline_call_cost.rxas) | `inline_late_profitability_guard` | Four scalar additions produce `14`; a fresh owned value containing integers `1..64` sums to `2080`. This independent ordinary-return target separates arithmetic/value correctness from the compiler's saved-call allowance and extra-copy retention policy. |
 | [argument_value_modes.rxas](argument_value_modes.rxas) | `arg_semantics_scalar`, `inline_test_byvalue_arg_reuse`, `inline_test_object_const_arg_mutation`, and ordinary/inlined typed-value call lowering | Capture each plain actual at its evaluation point. Repeated actuals remain distinct from an EXPOSE alias; later-actual mutation cannot change an earlier value. Mutation of a plain owned object, including its nested state, leaves the original isolated. The target observes `78`, `8`, `78`, `seed`. |
 | [receiver_argument_modes.rxas](receiver_argument_modes.rxas) | `receiver_argument_modes` and changed local/imported receiver-binding families | METHOD and explicit EXPOSE use live selected storage. Direct and indexed replacement is immediately visible, indexed selection occurs once, and a returning handler can replace that same receiver. The initialization guard precedes an omitted default's evaluation. The real getter loop reads an array-owning receiver without copying its owner. |
 | [typed_attribute_access.rxas](typed_attribute_access.rxas) | `typed_attribute_access` and positive scalar class-slot lowering | Authored integer/boolean, float and owned Unicode string fields use component GET/SET with receiver checks and real method calls. Three loop iterations sum `8+9+10=27`, preserve the receiver's array and report float `3` with string `café`. The source also keeps an ordinary procedure boundary around its inlined field loop. |
@@ -38,7 +39,7 @@ METHOD, object or EXPOSE syntax support.
 
 Register numbers, frame layouts and equivalent temporary transport may differ.
 Required value isolation, live bindings, checks, lifetimes and observations may
-not. Retained helpers such as `buildBox` can reflect the existing strict
-multi-expansion improvement/profitability policy. Such calls are current code
+not. Retained helpers such as `buildBox` can reflect unpriced additional
+whole-value transport under the bounded saved-call profitability policy. Such calls are current code
 cost, not necessary language semantics; owner diagnostics distinguish that
 policy decision from a failed binding or ownership rewrite.

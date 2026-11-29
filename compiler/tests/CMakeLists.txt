@@ -4345,6 +4345,7 @@ add_test(NAME inline_late_profitability_guard
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_late_profitability_guard.crexx
+                 -DHAND_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/inline_call_cost.rxas
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_late_profitability_guard_ws

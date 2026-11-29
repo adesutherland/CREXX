@@ -4,9 +4,11 @@ namespace inline_late_profitability_guard
 main: procedure = .int
   probe = .Probe(10)
   small = addone(4)
+  medium = addten(4)
+  owned = packetchecksum(ownedpacket(64))
   large = probe.updateandsum(2, 3)
-  if small <> 5 | large <> 30 | probe.current() <> 15 then do
-    say "FAIL: late inline profitability" small large probe.current()
+  if small <> 5 | medium <> 14 | owned <> 2080 | large <> 30 | probe.current() <> 15 then do
+    say "FAIL: late inline profitability" small medium owned large probe.current()
     return 1
   end
   say "PASS: late inline profitability"
@@ -15,6 +17,45 @@ main: procedure = .int
 addone: procedure = .int
   arg value = .int
   return value + 1
+
+/* Four nonconstant additions keep this body above the tiny-call policy.
+ * Inlining still needs the two scalar capture/formal assignments. */
+addten: procedure = .int
+  arg value = .int
+  first = value + 1
+  second = first + 2
+  third = second + 3
+  fourth = third + 4
+  return fourth
+
+/* A real call can transfer this private owned result. The present inline
+ * block result would add a whole-value copy of its 64-child array. */
+ownedpacket: procedure = .Packet
+  arg count = .int
+  low = count - 2
+  middle = low + 1
+  extent = middle + 1
+  ownedvalue = .Packet(extent)
+  return ownedvalue
+
+packetchecksum: procedure = .int
+  arg value = .Packet
+  return value.total()
+
+Packet: class
+  _cells = .int[]
+  *: factory
+    arg count = .int
+    do i = 1 to count
+      _cells[i] = i
+    end
+    return
+  total: method = .int
+    sum = 0
+    do i = 1 to _cells[0]
+      sum = sum + _cells[i]
+    end
+    return sum
 
 Probe: class
   stored = .int

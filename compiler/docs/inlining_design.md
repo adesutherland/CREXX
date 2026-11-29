@@ -40,6 +40,25 @@ separate costs. An adverse end-to-end result needs causal profiling before a
 performance claim. General ingress borrowing is not selected; current value
 capture and the qualified source repairs remain the baseline.
 
+## Final call-site cost policy
+
+Semantic eligibility and profitability are separate decisions. Existing
+candidate-local cleanup and Pareto improvements retain their original checks.
+For the final call-plus-body comparison only, removing a net call can fund
+fewer than ten added proxy units, counting positive increases in structural
+nodes, assignments, branches and temporary definitions. This is a conservative
+engineering heuristic, not a promise about VM dispatch counts or elapsed time.
+The new route retains the existing 300-node candidate ceiling.
+
+The call allowance is independent of scalar or object result type. Newly built
+transport with an unpriced variable-size copy or allocation cannot spend that
+scalar allowance. Required VALUE snapshots and live receivers retain their
+ordinary passing-mode duties; an owned MOVE is not counted as another clone.
+Borrowed value returns whose copy is already required remain eligible. An extra
+owned object-result copy remains a cost reason to keep the call until its
+transport is improved or priced. These local cost notes are never serialized
+as callable metadata and do not alter semantic binding or cleanup authority.
+
 ## Current Strategy
 
 ### April 2026 review stance

@@ -13,6 +13,9 @@ endif()
 if(NOT DEFINED SOURCE OR NOT EXISTS "${SOURCE}")
   message(FATAL_ERROR "late-profitability source was not provided")
 endif()
+if(NOT DEFINED HAND_SOURCE OR NOT EXISTS "${HAND_SOURCE}")
+  message(FATAL_ERROR "independent inline-cost target was not provided")
+endif()
 if(NOT DEFINED INCLUDE_DIR OR NOT IS_DIRECTORY "${INCLUDE_DIR}")
   message(FATAL_ERROR "compiler include directory was not provided")
 endif()
@@ -46,8 +49,16 @@ foreach(mode IN ITEMS opt noopt)
   if(mode STREQUAL "opt")
     file(READ "${output_base}.rxas" optimized_rxas)
     if(optimized_rxas MATCHES
-       "call[0-9]*[^\n]*inline_late_profitability_guard\\.addone\\(\\)")
+       "(^|\n)[ \t]*call[0-9]*[ \t]+[^,\n]+,[ \t]*(§inline_late_profitability_guard\\.|inline_late_profitability_guard\\.)?addone\\(\\)")
       message(FATAL_ERROR "tiny addone() body did not retain the bounded inline path")
+    endif()
+    if(optimized_rxas MATCHES
+       "(^|\n)[ \t]*call[0-9]*[ \t]+[^,\n]+,[ \t]*(§inline_late_profitability_guard\\.|inline_late_profitability_guard\\.)?addten\\(\\)")
+      message(FATAL_ERROR "saved-call scalar allowance did not admit addten()")
+    endif()
+    if(NOT optimized_rxas MATCHES
+       "(^|\n)[ \t]*call[0-9]*[ \t]+[^,\n]+,[ \t]*(§inline_late_profitability_guard\\.|inline_late_profitability_guard\\.)?ownedpacket\\(\\)")
+      message(FATAL_ERROR "unpriced owned-result copy bypassed the cost guard")
     endif()
     if(NOT optimized_rxas MATCHES
        "call[0-9]*[^\n]*inline_late_profitability_guard\\.probe\\.updateandsum\\(\\)")
@@ -79,6 +90,24 @@ foreach(mode IN ITEMS opt noopt)
         "${mode} late-profitability runtime mismatch for ${vm}:\n${runtime_output}${runtime_error}")
     endif()
   endforeach()
+endforeach()
+
+set(hand_base "${WORK}/inline_call_cost_hand")
+execute_process(
+  COMMAND "${RXAS}" -o "${hand_base}.rxbin" "${HAND_SOURCE}"
+  OUTPUT_VARIABLE hand_output ERROR_VARIABLE hand_error RESULT_VARIABLE hand_result)
+if(NOT hand_result EQUAL 0)
+  message(FATAL_ERROR "independent inline-cost assembly failed:\n${hand_output}${hand_error}")
+endif()
+foreach(vm IN ITEMS "${RXVM}" "${RXBVM}")
+  execute_process(
+    COMMAND "${vm}" "${hand_base}.rxbin" "${LIBRARY}"
+    OUTPUT_VARIABLE hand_output ERROR_VARIABLE hand_error RESULT_VARIABLE hand_result)
+  string(REPLACE "\r\n" "\n" hand_output "${hand_output}")
+  if(NOT hand_result EQUAL 0 OR
+     NOT hand_output STREQUAL "PASS: late inline profitability\n")
+    message(FATAL_ERROR "independent inline-cost runtime mismatch:\n${hand_output}${hand_error}")
+  endif()
 endforeach()
 
 message(STATUS "late inline profitability admission and fallback are correct")

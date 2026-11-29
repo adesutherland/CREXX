@@ -1,0 +1,59 @@
+/* Independent scalar/value target for inline_late_profitability_guard.
+ * 4+1+2+3+4=14. A fresh 64-cell value contains 1..64 and sums to2080.
+ * Ordinary owned return keeps this independent from the candidate inline
+ * copy policy; no compiler-generated register or automatic field map is used. */
+.meta "inline_call_cost.packet"="b" ".unknown" .class
+.meta "inline_call_cost.packet.cells"="b" ".int[*]" .attr 1
+.globals=0
+
+main() .locals=4
+  load r0,4
+  iadd r1,r0,1
+  iadd r1,r1,2
+  iadd r1,r1,3
+  iadd r1,r1,4
+  ieq r2,r1,14
+  brf failed,r2
+  load r0,64
+  call1 r1,ownedpacket(),r0
+  call1 r2,packetchecksum(),r1
+  ieq r3,r2,2080
+  brf failed,r3
+  say "PASS: late inline profitability"
+  ret 0
+failed:
+  say "FAIL: late inline profitability hand target"
+  ret 1
+
+ownedpacket() .locals=4
+  setattrs r0,1
+  setobjtype r0,"inline_call_cost.packet"
+  linkattr1 r1,r0,1
+  setattrs r1,a1
+  load r2,1
+fill:
+  igt r3,r2,a1
+  brt filled,r3
+  isetattr1 r1,r2,r2
+  inc r2
+  br fill
+filled:
+  unlink r1
+  ret r0
+
+packetchecksum() .locals=5
+  assertinitialized a1
+  linkattr1 r0,a1,1
+  getattrs r1,r0
+  load r2,1
+  load r3,0
+sum_next:
+  igt r4,r2,r1
+  brt sum_done,r4
+  igetattr1 r4,r2,r0
+  iadd r3,r3,r4
+  inc r2
+  br sum_next
+sum_done:
+  unlink r0
+  ret r3
