@@ -2135,6 +2135,9 @@ live: class
     domaincount = .int; pinned = .int; terminal = .int; successorcount = .int; boundarycount = .int
     successorids = .int[]; successorcounts = .int[]
     successorcapacity = 0; successorwidth = 8; growth = .int; j = .int; target = .int
+    chargefee = .int; chargebound = .int; chargeedge = .int; chargerows = .int
+    chargefast = .int; chargewarn = .int; chargestart = .int; chargelimit = .int
+    chargeused = .int; chargeamount = .int
     if _projected then successorwidth = 16
     visit = .int; delta = .int; firstdelta = .int
     queuedelta = .int; oldbefore = .int; stamp = .int; ignored = .int
@@ -2156,8 +2159,9 @@ live: class
       if projection.matches(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: access projection unavailable or foreign'); return; end
       _accessid = projection.identity(); _profile = projection.profile(); _slots = projection.domains()
     end
-    /* No callbacks or input writes occur in this projected observer-off region.
-     * The entry checks above finish lazy preparation and qualify the exact tuple.
+    /* The entry checks above finish lazy preparation and qualify the sealed
+     * tuple. Policy callbacks remain at checked preparation/handoff points;
+     * a granted domain window has no callbacks before its boundary.
      * Checked paths bind empty local columns and never read them. One body owns
      * the transfer equations, queue order and resource accounting for both. */
     trusted = _projected & _observing = 0
@@ -2343,6 +2347,9 @@ live: class
       else domaincount = functiondomains(f)
       pinned = 0
       successorcount = 0; boundarycount = 0
+      /* This is an upper-bound proof, not an advance debit. The existing
+       * closed input borrow makes the fee template stable for this visit. */
+      chargefee = 1; chargebound = trusted; chargefast = 0; chargewarn = 0
       if domaincount > 0 then do
         if spend(1) = 0 then return
         if trusted then pinned = a_pinned[f] <> 0
@@ -2355,6 +2362,10 @@ live: class
             if spend(1) = 0 then return
             if trusted then boundarycount = a_boundarycounts[terminal]
             else boundarycount = projection.boundaryaccesses(terminal)
+          end
+          if chargebound then do
+            if boundarycount < 0 | boundarycount > 9223372036854775806 then chargebound = 0
+            else chargefee = chargefee + boundarycount
           end
           if successorcount > successorcapacity then do
             growth = successorcount - successorcapacity
@@ -2380,11 +2391,44 @@ live: class
               successorids[j] = graph.successor(b,j)
               if _projected then successorcounts[j] = projection.edgeaccesses(terminal,j)
             end
+            if chargebound then do
+              chargerows = successorcounts[j]
+              if chargerows < 0 | chargerows > (9223372036854775807 <idiv> 3) then chargebound = 0
+              else do
+                chargeedge = chargerows * 3
+                if chargefee > 9223372036854775807 - chargeedge - 1 then chargebound = 0
+                else chargefee = chargefee + chargeedge + 1
+              end
+            end
+          end
+        end
+      end
+      /* Every earlier cold callback has finished. First prefer policy
+       * headroom without a policy query, then admit an arithmetic-safe
+       * advisory window. A bad bound or strict shortage keeps ordered spend. */
+      if chargebound & domaincount > 0 & chargefee > 0 & _budgetactive & _observing = 0 then do
+        chargestart = _work; chargelimit = _worklimit; chargeamount = 0
+        if chargestart >= 0 then do
+          if chargefee = 1 then do
+            if domaincount <= 9223372036854775807 - chargestart then chargeamount = domaincount
+          end
+          else do
+            if domaincount <= (9223372036854775807 - chargestart) <idiv> chargefee then chargeamount = domaincount * chargefee
+          end
+          if chargeamount > 0 then do
+            if chargelimit >= chargestart then do
+              if chargeamount <= chargelimit - chargestart then chargefast = 1
+            end
+            if chargefast = 0 then do
+              if lllimits..advisory() then do; chargefast = 1; chargewarn = 1; end
+            end
+            if chargefast then chargeused = chargestart
           end
         end
       end
       do i = 1 to domaincount
-        if spend(1) = 0 then return
+        if chargefast then do; chargeused = chargeused + 1; _work = chargeused; end
+        else if spend(1) = 0 then return
         if trusted then s = a_members[a_fnstarts[f] + i - 1]
         else s = functiondomain(f,i)
         at = offset + s - 1; after = 0
@@ -2392,13 +2436,15 @@ live: class
         else do
           if _projected then do
             if boundarycount > 0 then do
-              if spend(boundarycount) = 0 then return
+              if chargefast then do; chargeused = chargeused + boundarycount; _work = chargeused; end
+              else if spend(boundarycount) = 0 then return
               if trusted then after = walkcontains(a_boundarydomains,a_boundarystarts[terminal],boundarycount,s)
               else after = projection.boundaryobserves(terminal,s)
             end
           end
           do j = 1 to successorcount
-            if spend(1) = 0 then return
+            if chargefast then do; chargeused = chargeused + 1; _work = chargeused; end
+            else if spend(1) = 0 then return
             target = successorids[j]; incoming = <at..u8>((target - 1) * _slots + s - 1) _in
             if _observing then do
               stamp = tracenote('version',0,0,0,'block.' || target)
@@ -2406,7 +2452,8 @@ live: class
             end
             if _projected then do
               if successorcounts[j] > 0 then do
-                if spend(successorcounts[j] * 3) = 0 then return
+                if chargefast then do; chargeused = chargeused + successorcounts[j] * 3; _work = chargeused; end
+                else if spend(successorcounts[j] * 3) = 0 then return
                 if trusted then do
                   edge = g_succstarts[b] + j - 1
                   edgeuse = walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,1) | walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,2)
@@ -2431,6 +2478,19 @@ live: class
             call tracenote('change',delta,oldbefore,before)
             if firstdelta = 0 then firstdelta = delta
           end
+        end
+      end
+      /* Public work was stored at each original debit point. End the grant
+       * before warning delivery: a callback can charge or reject this owner,
+       * so no cached counter is written after the shared policy call. */
+      if chargefast then do
+        chargefast = 0
+        if chargewarn then do
+          chargewarn = 0; chargeamount = chargeused - chargestart
+          if lllimits..admit('ir.live.work',chargelimit,chargestart,chargeamount) = 0 then do
+            call reject('limit','LL_RESOURCE_LIMIT: ir.live.work exhausted'); return
+          end
+          if _budgetactive = 0 then return
         end
       end
       if _observing then do

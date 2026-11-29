@@ -10,6 +10,9 @@
 #ifndef LCG_COUNTS
 #define LCG_COUNTS 0
 #endif
+#ifndef LCG_BLOCK_CHARGING
+#define LCG_BLOCK_CHARGING 0
+#endif
 #define CAP INT64_C(1000000)
 #define PROFILE "rxas.cleanup.closed-owned.v1"
 
@@ -202,6 +205,91 @@ done:
     release(&f); return ok;
 }
 
+/* Same independent two-block/core-slot graph as target-proof-observer.
+ * entry reads both slots, then its edge observes second; done's boundary
+ * observes first. Core LOAD=3, JUMP=5, RETURN=7 are llir's canonical codes.
+ * The expected 53 work and 80 bytes are derived from the fee schedule, not
+ * obtained from another engine. */
+static int initialise_budget(fixture *f) {
+    lcg_vec empty={0},first={0},second={0}; int ok=0;
+    memset(f,0,sizeof(*f)); lcg_context_init(&f->context,31);
+    f->module=(lcg_stamp){1,11,0,1,""}; f->index=(lcg_stamp){1,21,11,1,""};
+    f->graph.context=&f->context; f->graph.stamp=&f->index;
+    f->graph.module=&f->module; f->graph.module_identity=11;
+    f->graph.functions=1; f->graph.blocks=2; f->graph.operations=4; f->graph.slots=2;
+    ROWS(blockfn,1,1); ROWS(opblock,1,1,1,2);
+    ROWS(opcode,3,3,5,7); ROWS(opslot,1,2,0,0); ROWS(slotfn,1,1);
+    ROWS(firstop,1,4); ROWS(lastop,3,4); ROWS(nextop,2,3,0,0);
+    ROWS(succstart,1,2); ROWS(succcount,1,0); ROWS(edgeto,2);
+    ROWS(predstart,1,1); ROWS(predcount,0,1); ROWS(preds,1);
+    ROWS(reachable,1,1); ROWS(rpo,1,2); ROWS(pinned,0);
+    if(!lcg_graph_admit(&f->graph) || f->context.fault) goto done;
+    lcg_access_init(&f->access,&f->graph,PROFILE,CAP,CAP,CAP);
+    if(!lcg_vec_set(&f->context,&first,1,1) || !lcg_vec_set(&f->context,&second,1,2)) goto done;
+    lcg_access_edgeput(&f->access,3,1,&empty,&second,&empty,&empty);
+    lcg_access_boundaryput(&f->access,4,&first);
+    ok=lcg_access_seal(&f->access) && !f->context.fault;
+done:
+    lcg_vec_release(&first); lcg_vec_release(&second); return ok;
+}
+
+static int budget_facts(lcg_live *live) {
+    return lcg_live_valid(live) && live->work==53 && live->bytes==80 &&
+        lcg_live_domainin(live,1,1)==1 && lcg_live_domainout(live,1,1)==1 &&
+        lcg_live_domainin(live,1,2)==1 && lcg_live_domainout(live,1,2)==1 &&
+        lcg_live_domainin(live,2,1)==1 && lcg_live_domainout(live,2,1)==1 &&
+        lcg_live_domainin(live,2,2)==0 && lcg_live_domainout(live,2,2)==0;
+}
+
+static int projected_budget_windows(void) {
+    fixture f={0}; int ok=0; uint64_t warnings;
+    REQUIRE(initialise_budget(&f));
+    lcg_live_init(&f.live,&f.graph,&f.access,CAP,CAP); lcg_live_run(&f.live);
+    REQUIRE(budget_facts(&f.live));
+    lcg_live_release(&f.live);
+    lcg_live_init(&f.live,&f.graph,&f.access,53,CAP); lcg_live_run(&f.live);
+    REQUIRE(budget_facts(&f.live));
+    lcg_live_release(&f.live);
+    lcg_live_init(&f.live,&f.graph,&f.access,52,CAP); lcg_live_run(&f.live);
+    REQUIRE(f.live.status==LCG_LIMIT && !lcg_live_valid(&f.live));
+    REQUIRE(f.live.work==50 && f.live.bytes==80);
+    lcg_live_release(&f.live);
+    lcg_live_init(&f.live,&f.graph,&f.access,CAP,79); lcg_live_run(&f.live);
+    REQUIRE(f.live.status==LCG_LIMIT && f.live.work==41 && f.live.bytes==64);
+    lcg_live_release(&f.live);
+
+    f.context.advisory=1; f.context.emit_warnings=0;
+    lcg_live_init(&f.live,&f.graph,&f.access,52,CAP); lcg_live_run(&f.live);
+    REQUIRE(budget_facts(&f.live));
+    REQUIRE(f.context.warning_count==1 && f.context.warnings_emitted==1);
+    REQUIRE(!strcmp(f.context.warnings[0].name,"ir.live.work"));
+    REQUIRE(f.context.warnings[0].limit==52 && f.context.warnings[0].width==1 &&
+        f.context.warnings[0].observed==53);
+#if LCG_BLOCK_CHARGING && LCG_TRUSTED_TRAVERSAL
+    REQUIRE(f.context.warnings[0].used==43 && f.context.warnings[0].count==10);
+#else
+    REQUIRE(f.context.warnings[0].used==50 && f.context.warnings[0].count==3);
+#endif
+    lcg_live_release(&f.live);
+    lcg_live_init(&f.live,&f.graph,&f.access,52,CAP); lcg_live_run(&f.live);
+    REQUIRE(budget_facts(&f.live));
+    REQUIRE(f.context.warning_count==1 && f.context.warnings_emitted==1);
+    lcg_live_release(&f.live);
+
+    /* Fresh request inventory, same immutable graph: arithmetic overflow is
+     * a hard refusal even under advisory policy, never a warning/fast grant. */
+    lcg_context_release(&f.context); warnings=f.context.warnings_emitted;
+    lcg_live_init(&f.live,&f.graph,&f.access,INT64_MAX,CAP);
+    f.live.work=INT64_MAX-43; lcg_live_run(&f.live);
+    REQUIRE(f.live.status==LCG_LIMIT && f.live.work==INT64_MAX);
+    REQUIRE(!strcmp(f.live.message,"LL_RESOURCE_LIMIT: ir.live.work exhausted"));
+    REQUIRE(f.context.warning_count==0 && f.context.warnings_emitted==warnings);
+    REQUIRE(!f.context.fault);
+    ok=1;
+done:
+    release(&f); return ok;
+}
+
 static int strict_partial_ledgers(void) {
     fixture f={0}; int ok=0;
     REQUIRE(initialise(&f));
@@ -219,6 +307,7 @@ static int strict_partial_ledgers(void) {
     REQUIRE(lcg_access_status(&f.access)==LCG_LIMIT);
     REQUIRE(f.access.entries==8 && f.access.bytes==316 && f.access.work==0);
     REQUIRE(!f.context.fault);
+    REQUIRE(projected_budget_windows());
     ok=1;
 done:
     release(&f); return ok;

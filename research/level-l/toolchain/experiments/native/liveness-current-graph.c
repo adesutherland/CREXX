@@ -13,6 +13,15 @@
 #ifndef LCG_COUNTS
 #define LCG_COUNTS 0
 #endif
+/* Keep the frozen per-charge control distinct from the matched block arm. */
+#ifndef LCG_BLOCK_CHARGING
+#define LCG_BLOCK_CHARGING 0
+#endif
+#if LCG_BLOCK_CHARGING && LCG_TRUSTED_TRAVERSAL
+#define LCG_BUDGET_WINDOW 1
+#else
+#define LCG_BUDGET_WINDOW 0
+#endif
 #if LCG_COUNTS
 #define COUNT(c, field, amount) ((c)->counts.field += (uint64_t)(amount))
 #else
@@ -984,6 +993,18 @@ void lcg_live_run(lcg_live *l) {
     lcg_int limit,rposize,predecessors;
     size_t cell;
     int pinned,changed,after,before,incoming,edgeuse;
+#if LCG_BUDGET_WINDOW
+    lcg_int chargefee=1,chargeedge,chargerows,chargestart=0,chargelimit=0;
+    lcg_int chargeused=0,chargeamount=0;
+    int chargebound=0,chargefast=0,chargewarn=0;
+#define LIVE_DOMAIN_DEBIT(amount_) do { \
+    lcg_int charge_debit_amount=(amount_); \
+    if(chargefast) { chargeused+=charge_debit_amount; l->work=chargeused; } \
+    else if(!lspend(l,charge_debit_amount)) goto done; \
+} while(0)
+#else
+#define LIVE_DOMAIN_DEBIT(amount_) do { if(!lspend(l,(amount_))) goto done; } while(0)
+#endif
     if(l->status!=LCG_BUILDING || c->fault) return;
     COUNT(c,solver_solve_calls,1);
     if(!lcg_allowance(c,l->worklimit)||!lcg_allowance(c,l->bytelimit)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live budgets must be positive"); return; }
@@ -1058,6 +1079,9 @@ void lcg_live_run(lcg_live *l) {
         f=K_G(g,G_BLOCKFN,b); offset=(b-1)*l->slots;
         if(!lspend(l,1)) goto done;
         domaincount=K_LDOMAINS(l,f); pinned=0; successorcount=0; boundarycount=0;
+#if LCG_BUDGET_WINDOW
+        chargefee=1; chargebound=1; chargefast=0; chargewarn=0;
+#endif
         if(domaincount>0) {
             if(!lspend(l,1)) goto done;
             pinned=K_LPINNED(l,f);
@@ -1066,6 +1090,10 @@ void lcg_live_run(lcg_live *l) {
                 terminal=K_G(g,G_LASTOP,b); successorcount=K_G(g,G_SUCCESSORS,b);
                 if(!lspend(l,1)) goto done;
                 boundarycount=K_BOUNDARYACCESSES(a,terminal);
+#if LCG_BUDGET_WINDOW
+                if(boundarycount<0 || boundarycount>INT64_MAX-1) chargebound=0;
+                else chargefee+=boundarycount;
+#endif
                 if(successorcount>successorcapacity) {
                     growth=successorcount-successorcapacity;
                     if(!policycheck(c,"ir.live.bytes",l->bytelimit,l->bytes,growth,16)) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.bytes exhausted"); goto done; }
@@ -1076,23 +1104,51 @@ void lcg_live_run(lcg_live *l) {
                     if(!lcg_vec_set(c,&successorids,j,K_SUCCESSOR(g,b,j)) ||
                        !lcg_vec_set(c,&successorcounts,j,K_EDGEACCESSES(a,terminal,j))) goto done;
                     COUNT(c,edge_visits,1);
+#if LCG_BUDGET_WINDOW
+                    if(chargebound) {
+                        chargerows=at(&successorcounts,j);
+                        if(chargerows<0 || chargerows>INT64_MAX/3) chargebound=0;
+                        else {
+                            chargeedge=chargerows*3;
+                            if(chargefee>INT64_MAX-chargeedge-1) chargebound=0;
+                            else chargefee+=chargeedge+1;
+                        }
+                    }
+#endif
                 }
             }
         }
+#if LCG_BUDGET_WINDOW
+        if(chargebound && domaincount>0 && chargefee>0 && l->status==LCG_BUILDING) {
+            chargestart=l->work; chargelimit=l->worklimit; chargeamount=0;
+            if(chargestart>=0) {
+                if(chargefee==1) {
+                    if(domaincount<=INT64_MAX-chargestart) chargeamount=domaincount;
+                } else if(domaincount<=(INT64_MAX-chargestart)/chargefee)
+                    chargeamount=domaincount*chargefee;
+                if(chargeamount>0) {
+                    if(chargelimit>=chargestart && chargeamount<=chargelimit-chargestart)
+                        chargefast=1;
+                    else if(c->advisory) { chargefast=1; chargewarn=1; }
+                    if(chargefast) chargeused=chargestart;
+                }
+            }
+        }
+#endif
         for(i=1;i<=domaincount;i++) {
             COUNT(c,solver_domain_visits,1);
-            if(!lspend(l,1)) goto done;
+            LIVE_DOMAIN_DEBIT(1);
             s=K_LDOMAIN(l,f,i); cell=(size_t)(offset+s-1); after=0; COUNT(c,domain_visits,1);
             if(pinned) after=1;
             else {
-                if(boundarycount>0) { if(!lspend(l,boundarycount)) goto done; after=K_BOUNDARYOBSERVES(a,terminal,s); }
+                if(boundarycount>0) { LIVE_DOMAIN_DEBIT(boundarycount); after=K_BOUNDARYOBSERVES(a,terminal,s); }
                 for(j=1;j<=successorcount;j++) {
                     COUNT(c,solver_successor_domain_visits,1);
-                    if(!lspend(l,1)) goto done;
+                    LIVE_DOMAIN_DEBIT(1);
                     target=at(&successorids,j); incoming=l->in[(size_t)((target-1)*l->slots+s-1)]; COUNT(c,edge_visits,1);
                     if(at(&successorcounts,j)>0) {
                         if(at(&successorcounts,j)>INT64_MAX/3) { lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.work exhausted"); goto done; }
-                        if(!lspend(l,at(&successorcounts,j)*3)) goto done;
+                        LIVE_DOMAIN_DEBIT(at(&successorcounts,j)*3);
                         edgeuse=K_EDGEHAS(a,terminal,j,s,1)||K_EDGEHAS(a,terminal,j,s,2);
                         incoming=edgeuse||(incoming&&!K_EDGEHAS(a,terminal,j,s,8));
                     }
@@ -1103,6 +1159,18 @@ void lcg_live_run(lcg_live *l) {
             if(before!=l->in[cell]) { l->in[cell]=(unsigned char)before; changed=1; }
             COUNT(c,cell_visits,1);
         }
+#if LCG_BUDGET_WINDOW
+        if(chargefast) {
+            chargefast=0;
+            if(chargewarn) {
+                chargewarn=0; chargeamount=chargeused-chargestart;
+                if(!lcg_admit(c,"ir.live.work",chargelimit,chargestart,chargeamount,1)) {
+                    lreject(l,LCG_LIMIT,"LL_RESOURCE_LIMIT: ir.live.work exhausted"); goto done;
+                }
+                if(l->status!=LCG_BUILDING) goto done;
+            }
+        }
+#endif
         if(changed) {
             predecessors=K_G(g,G_PREDECESSORS,b);
             for(p=1;p<=predecessors;p++) {
@@ -1121,6 +1189,7 @@ void lcg_live_run(lcg_live *l) {
 done:
     free(use); free(kill); lcg_vec_release(&pending); lcg_vec_release(&queued);
     lcg_vec_release(&successorids); lcg_vec_release(&successorcounts);
+#undef LIVE_DOMAIN_DEBIT
 }
 int lcg_live_status(lcg_live *l) { if(l->status==LCG_BUILDING) lcg_live_run(l); return l->status; }
 const char *lcg_live_message(lcg_live *l) { if(l->status==LCG_BUILDING) lcg_live_run(l); return l->message; }

@@ -368,6 +368,78 @@ generic: procedure = .int
   failures = failures + check(unrelatedrecorder.usedbytes() = retainedbefore & unrelated.usedwork() = plain.usedwork(),'off-focus observation consumes no retained recorder space or ordinary analysis work')
   return failures
 
+/** A two-block/two-slot projected graph with an independent fee derivation.
+ * Both slots are read in entry. The edge observes second; done's boundary
+ * observes first. Hence entry has both IN/OUT, done has only first IN/OUT.
+ * Setup/rows/enqueue=26; done prep/domain/predecessor=5+4+1;
+ * entry prep/cache/domain=5+2+10: total work53, bytes48+16+16=80.
+ */
+projectedbudget: procedure = .int
+  failures = 0; i = .int; attached = .int
+  schema = .llir..schema(); family = schema.family('independent.projected.budget',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('independent projected budget')
+  fn = draft.function('projected_budget',contract.voidtype())
+  entry = fn.block('entry'); done = fn.block('done')
+  first = fn.slot('first',integer); second = fn.slot('second',integer)
+  readfirst = entry.load(first,origin); readsecond = entry.load(second,origin)
+  call entry.jump(done,origin); call done.returnvoid(origin)
+  graph = draft.finish()
+  failures = failures + check(graph.error() = '','projected budget graph verifies')
+  if graph.error() <> '' then return failures
+  index = .llirgraph..index(reference graph)
+  failures = failures + check(index.status() = 'ok','projected budget index succeeds')
+  if index.status() <> 'ok' then return failures
+  projection = .llirgraph..access(reference index,'independent.projected.budget')
+  empty = .int[]; observesfirst = .int[]; observessecond = .int[]
+  observesfirst[1] = first.id(); observessecond[1] = second.id()
+  call projection.edgeput(index.lastop(entry.id()),1,empty,observessecond,empty,empty)
+  call projection.boundaryput(index.lastop(done.id()),observesfirst)
+  sealed = projection.seal()
+  failures = failures + check(sealed & projection.domains() = 2,'projected budget has two sealed canonical domains')
+  if sealed = 0 then return failures
+
+  strict = lllimits..beginpolicy(0)
+  plain = index.accessliveness(reference projection)
+  exact = index.accessliveness(reference projection,53)
+  filter = .llgraphobserve..focus(); recorder = .llgraphobserve..session(filter,128,65536)
+  observed = index.accessliveness(reference projection,53)
+  attached = observed.observe(reference recorder,'independent.projected.budget')
+  failures = failures + check(plain.status() = 'ok' & exact.status() = 'ok' & attached & observed.status() = 'ok','projected normal, exact-limit and observed fallback all complete')
+  failures = failures + check(plain.usedwork() = 53 & exact.usedwork() = 53 & observed.usedwork() = 53 & plain.usedbytes() = 80 & exact.usedbytes() = 80 & observed.usedbytes() = 80,'projected fees match the independent53/80 derivation')
+  do i = 1 to 2
+    failures = failures + check(exact.domainin(entry.id(),i) = 1 & exact.domainout(entry.id(),i) = 1 & observed.domainin(entry.id(),i) = 1 & observed.domainout(entry.id(),i) = 1,'both projected entry domains are independently live')
+  end
+  failures = failures + check(exact.domainin(done.id(),first.id()) = 1 & exact.domainout(done.id(),first.id()) = 1 & exact.domainin(done.id(),second.id()) = 0 & exact.domainout(done.id(),second.id()) = 0,'only the first domain crosses the terminal boundary')
+  below = index.accessliveness(reference projection,52)
+  failures = failures + check(below.status() = 'limit' & below.valid() = 0 & below.usedwork() = 50 & below.usedbytes() = 80,'strict shortage retains ordered failure before the final three-unit charge')
+  byteshort = index.accessliveness(reference projection,1000000,79)
+  failures = failures + check(byteshort.status() = 'limit' & byteshort.usedwork() = 41 & byteshort.usedbytes() = 64,'byte refusal before the next window preserves only performed work and reservations')
+  call lllimits..endpolicy(strict)
+
+  /* A nested strict scope must not inherit the enclosing advisory grant.
+   * Both advisory solves share its one-warning inventory; the warning emitted
+   * by the first crossing is threshold52/used43/count10/observed53. */
+  outer = lllimits..beginpolicy(1); inner = lllimits..beginpolicy(0)
+  nested = index.accessliveness(reference projection,52)
+  failures = failures + check(nested.status() = 'limit' & nested.usedwork() = 50 & lllimits..advisory() = 0,'nested strict policy refuses at the actual ordered charge')
+  call lllimits..endpolicy(inner)
+  advisory = index.accessliveness(reference projection,52)
+  repeated = index.accessliveness(reference projection,52)
+  failures = failures + check(lllimits..advisory() = 1 & advisory.status() = 'ok' & repeated.status() = 'ok' & advisory.usedwork() = 53 & repeated.usedwork() = 53 & advisory.usedbytes() = 80,'advisory crossing performs exact work and reuses the outer warning inventory')
+  failures = failures + check(advisory.domainin(entry.id(),first.id()) = 1 & advisory.domainin(entry.id(),second.id()) = 1 & advisory.domainout(done.id(),first.id()) = 1 & advisory.domainout(done.id(),second.id()) = 0,'delayed advisory crossing preserves the independent live facts')
+  call lllimits..endpolicy(outer)
+  failures = failures + check(lllimits..advisory() = 0,'ending the advisory request restores direct strict policy')
+
+  /* Preparation reaches MAX exactly. An advisory policy cannot grant even
+   * the next one-unit domain debit beyond the representation ceiling. */
+  overflowpolicy = lllimits..beginpolicy(1)
+  overflow = index.accessliveness(reference projection,9223372036854775807)
+  prefilled = overflow.spend(9223372036854775764)
+  failures = failures + check(prefilled & overflow.status() = 'limit' & overflow.usedwork() = 9223372036854775807 & overflow.message() == 'LL_RESOURCE_LIMIT: ir.live.work exhausted','arithmetic headroom failure uses ordered refusal without wrapping under advisory policy')
+  call lllimits..endpolicy(overflowpolicy)
+  return failures
+
 /** Independently authored target: a program-default root clears its only local
  * and returns no value. It creates no descriptor, imports none, exposes no real
  * child and changes no policy. Both owned-reference absence facets must hold.
@@ -453,6 +525,6 @@ targetcache: procedure = .int
   return failures
 
 main: procedure = .int
-  failures = cycles() + bounds() + rendering() + focuschecks() + generic() + targetcache()
+  failures = cycles() + bounds() + rendering() + focuschecks() + generic() + projectedbudget() + targetcache()
   say 'TARGET_PROOF_OBSERVER|failures=' || failures
   return failures

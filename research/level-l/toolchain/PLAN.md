@@ -227,16 +227,29 @@ it must not replace the measured execution work with an expanding proof project.
   actual duty; remove representation-preservation-only rules, retain scoped
   operational obligations and name remaining implementation gaps. Do not require
   signal-receiver provenance merely to prove absence of image inspection.
-- **E2 — budget execution: checked for the prepared solver with the ordinary
-  producer.** The real prepared liveness solver retains identical complete state,
+- **E2 — budget execution: checked with the ordinary compiler and bounded
+  domain charging.** The real prepared liveness solver retains identical complete state,
   fees and all-group emitted quality. Exact/strict limits, overflow and lifecycle
   boundaries are checked with current inline metadata. Use numeric internal
   status and an inlined normal debit path with no
   string comparison or helper subcall; preserve public status strings at the
   boundary. Keep exact fees, overflow/dimension checks, strict refusal and cold
-  warning/error behavior. Initially retain warning timing. Reduce check frequency
-  only with a proved block bound and correct exit/handoff accounting; do not
-  postpone strict refusal or silently change public counters.
+  warning/error behavior. The trusted, projected, observer-off domain loop
+  uses one arithmetic-safe block window. For D
+  domains, B boundary entries and S successors with access counts Cj, its exact
+  normal fee is D times F, where pinned F=1 and otherwise
+  F=1+B+S+3*sum(Cj). Construct the bound with checked arithmetic during existing
+  successor preparation; an unavailable bound falls back to ordered spend.
+  Publish each performed debit at its original site, without precharging work.
+  Strict shortage keeps the original operation/refusal point. Advisory shortage
+  may warn at the block boundary; invalidate cached grant state before the cold
+  callback, preserve callback counter changes and stop on terminal owner status.
+  No callbacks or early exits occur inside the granted read-only traversal.
+  Keep public spend and the owner layout unchanged. Match this protocol in the
+  existing C control; distinguish old/new C denominators when reporting savings.
+  The independent two-block/two-slot oracle checks facts and exact fees, strict
+  refusal, overflow, bytes refusal, advisory scope and callback lifecycle; reuse
+  the prepared tuples and all-group handwritten consumer for integration.
 - **E3 — useful inlining and scalar rules: saved-call cost policy checked;
   wider scalar rules open.** The ordinary native B producer emits the independently
   reviewed inlined budget path without a helper-name exception or diagnostic
@@ -256,9 +269,12 @@ it must not replace the measured execution work with an expanding proof project.
   new solver or public schema. Unknown signal kinds alone are not a cloning
   veto; genuine access to the eliminated parent's storage is a scoped duty.
   A retained grandchild's access to its still-retained parent is different.
-  The only identified consumer is the retained research inliner, whose service
-  image is unprepared and whose build closure is stopped. No signal repair is
-  applied or qualified, and no old broad preparation follows automatically.
+  The only identified provenance-dependent consumer is the retained research
+  inliner, whose service image is unprepared and whose build closure is stopped.
+  That issue is no longer a prerequisite for the selected spend self-application:
+  the active rich postlink path has no generic inlining pass and E1 removed its
+  obsolete image-inspection veto. Do not claim the broader signal capability is
+  implemented; it remains open. No old broad preparation follows automatically.
   Establish a useful active consumer before resuming that implementation.
   The final call-plus-body profitability decision may trade a removed call for
   fewer than ten added cheap-operation proxy units. Keep existing Pareto wins,
@@ -269,6 +285,30 @@ it must not replace the measured execution work with an expanding proof project.
   ordinary ABI duties. Use actual passing modes and return ownership, with no
   callee-name exemption or new serialized cost schema. Independent scalar-positive,
   heavy-negative and added-object-copy witnesses qualify this new admission route.
+  The independent VM/C instruction audit next selects literal binding at the
+  native B inline boundary. An already-normalized, exact-type integer/Boolean
+  VALUE actual may become an explicit inline-scope constant when the existing
+  formal summary proves read-only, exact shape and no escape/reference/vararg,
+  and the shared assembler-form classifier permits substitution. Preserve all
+  actual/default evaluation order, presence markers, conversions and receiver
+  checks. Omitted/default, written, escaping and unsupported operand forms keep
+  ordinary binding. No capture/formal register is created for the admitted
+  literal; do not invent retirement work for a nonexistent temporary. Reuse
+  explicit constant folding and unchanged callable-entry safeguards. Local and
+  imported positive controls, signed extremes, conversion/default/escape/ASM
+  negatives and a hand target qualify this shared rule. The next native B
+  increment lowers an exact typed-integer comparison used directly by IF into
+  branch control before register allocation, preserving operand evaluation and
+  actual operand cleanup. A compared integer BLOCK_EXPR with exclusively literal
+  integer LEAVE_WITH results may branch directly to the IF continuations after
+  existing crossed cleanup, signal unwind and block-end cleanup. No result
+  temporary is constructed merely to compare that literal. Retain ordinary
+  lowering for conversions, nonliteral results and unsupported types; this does
+  not migrate loop/Boolean-combinator lowering or add a CFG/proof schema. Use
+  the maintained literal/control fixture and real cleanup/evaluation negatives.
+  Retained opcode counts and ordinary producer output, not an ideal hand sketch,
+  establish progress; post-RXAS removal retains its distinct real-destination
+  retirement duties.
   Existing small hand-arm arithmetic/field changes alone did not establish a
   material saving. Require useful emitted code and measure the resulting worker.
 - **E4 — generation and native comparison: open.** Source/compiler improvements
@@ -279,7 +319,17 @@ it must not replace the measured execution work with an expanding proof project.
   all-group consumer, then retry bounded genuine self-application. No full corpus
   rebuild follows automatically. Report complete facts, meaningful work/access/
   call counts, timings and the remaining native ratio; no kernel result closes
-  whole-compiler feasibility.
+  whole-compiler feasibility. The current bounded self-application also exposes
+  unused access-row construction: only allowed selected frames receive domains,
+  yet the access builder scans fields and attribute aliases for other frames.
+  Gate that heavy body on the existing allowed-frame fact, preserving empty
+  access rows, complete coverage/seal validation, metadata and all selected
+  duties. No new proof, CFG or owner schema is needed. Match the condition in
+  the existing native full-pass control. Keep canonical matched inputs unchanged;
+  one padded unselected-body variant must preserve its whole body and the
+  existing selected handwritten target, alongside the maintained denied-frame
+  witness. Coarse stage markers are diagnostic; validate unchanged ordinary
+  output and measure preparation separately after the repair.
 
 The blocker audit distinguishes three remaining families. Operational duties
 (selected handler effects, live parent/EXPOSE aliases, argument capture, numeric

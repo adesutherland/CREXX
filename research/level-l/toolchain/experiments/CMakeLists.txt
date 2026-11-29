@@ -310,7 +310,8 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
       "native/liveness-current-graph.c" "native/liveness-current-graph-test.c")
     set_target_properties(${_liveness_trusted_graph} PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED YES)
-    target_compile_definitions(${_liveness_trusted_graph} PRIVATE LCG_TRUSTED_TRAVERSAL=1)
+    target_compile_definitions(${_liveness_trusted_graph} PRIVATE
+      LCG_TRUSTED_TRAVERSAL=1 LCG_BLOCK_CHARGING=1)
     if(_liveness_variant STREQUAL "counts")
       target_compile_definitions(${_liveness_trusted_graph} PRIVATE LCG_COUNTS=1)
     endif()
