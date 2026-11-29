@@ -18,17 +18,33 @@ They are semantic and code-shape oracles, not captured optimizer output.
 | `handler-reuse-retain` | `41`, `7`, `9`, `7` | Local SIGBR skips normal UNLINKs before handler reuse, preserving the original root and child. A separate update commits child 9 on success, but a caught precommit initialization failure must still return the old child 7. Retain the snapshot and both update COPYs. |
 | `call-escape-retain` | `7`, `41` | An earlier CALL1 lets its callee retain a weak reference to the caller's destination cell. The later ancestor COPY must write that same cell so DEREF observes root integer 41. Replacing COPY with LINK would leave the escaped cell at 99. |
 
-The additional `argument-typed-scalar-getter` original/hand/output pair is an
-**open research control**, excluded from the registered green aggregate cases
-until the typed-GET transformation is implemented and qualified. Its main and
-CLI are unchanged from `argument-scalar-getter`. The original helper checks
-initialization, clears its old temporary, copies the parent, then reads child 1
-with IGETATTR1. The independent hand target retains the guard and NULL but
-reads that integer directly from the stable incoming parent. Keeping NULL in
-both makes old temporary retirement independent of snapshot removal. The real
+The additional `argument-typed-scalar-getter` original/hand/output pair qualifies
+the rich postlink owner's narrow typed-GET rule. It accepts consecutive executable
+NULL/COPY/literal integer GET in one original source block, with a private owned
+temporary confined to those spelled uses and no implicit-window or handler use.
+Its main and CLI are unchanged from `argument-scalar-getter`. The original helper
+checks initialization, clears its old temporary, copies the parent, then reads
+child 1 with IGETATTR1. The independent hand target retains the guard and NULL
+but reads that integer directly from the stable incoming parent. Keeping NULL
+in both makes old temporary retirement independent of snapshot removal. The real
 CALL, frame extent, `7*N` checksum and second uninitialized-receiver `caught`
-exit remain binding. This pair targets typed attribute-read admission rather
-than claiming a gap in the already qualified LINKATTR/ICOPY case above.
+exit remain binding. This pair remains outside the physical level-2 aggregate
+registrations; its separate typed-GET integration is open. The LINKATTR/ICOPY
+case above is already qualified there.
+
+`typed-getter-retry-retain` is its independent retry negative. The temporary
+appears only at NULL, COPY and GET, but a label permits retrying GET without
+recapture. Its first range failure grows and changes only the original parent;
+the unchanged snapshot must fail again and return `2`. Replacing its GET owner
+with the original source would incorrectly return `9`. The original and hand
+target retain the COPY and bounded local handler. These typed-GET controls run
+through the rich postlink test; they are not physical level-2 registrations.
+
+`typed-getter-window-retain` isolates implicit argument use. Its temporary is
+spelled only in NULL/COPY/GET, then passed by a counted CALL window. The consumer
+must return the copied parent's root integer `41`; deleting COPY would pass the
+cleared temporary and return `0`. The rich rule rejects window membership
+independently of scalar eligibility and retains this snapshot.
 
 The handler case reuses the compact local-handler/normal-restoration-skipped
 control idiom of the maintained `inliner2-outward-window.rxas` witness; it does

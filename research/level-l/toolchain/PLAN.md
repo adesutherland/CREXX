@@ -434,34 +434,45 @@ size ladder to distinguish constant access cost from whole-object copying.
 Codify a useful repair in the shared rules and teach the warning tool the
 remaining candidate shape where its evidence supports that diagnostic.
 The maintained linked-child scalar getter already has an aggregate-copy rule.
-The next bounded control is its direct typed-GET variant: retain the pre-read
-initialization guard and an explicit NULL retiring the old temporary, compare
-COPY-to-temporary plus IGETATTR1 with the independent direct-source IGETATTR1
-target, and keep the real call, checksum and cold uninitialized-object error.
-Use parent sizes 1, 64 and 4096 at a fixed iteration count; assemble each arm
-once, and inspect the current all-group output before timing. This bounded
-control is checked: current all-group output retains the parent snapshot, while
-the independent direct-read target preserves values and the cold error and
-removes the size-dependent copy work. This establishes headroom, not a generic
-permission rule. The measured rich postlink route calls lltargetcleanup directly;
-it does not use the physical assembler's aggregate pass. Repair the rich owner
-using canonical attribute descriptors and its existing isolation, use and CFG
-facts; a physical-only repair cannot close this gap. Preserve snapshot,
-backing-exposure and resuming-handler negatives. Physical integration remains
-separate; do not duplicate a proof algorithm or build adapters speculatively.
+The direct typed-GET control and narrow rich repair are checked. The current
+all-group output now matches the independent direct-source IGETATTR1 target,
+retaining the pre-read initialization guard, NULL cleanup, real call, checksum
+and cold uninitialized-object error. The bounded parent-size ladder distinguishes
+whole-parent copying from a scalar read. Required snapshots survive retry,
+implicit-call-window, source-mutation and escaped-backing controls; the existing
+coalescing hand target remains intact. Copies-only admission also remains valid.
+This is a qualified local rule, not whole-compiler feasibility or arbitrary
+getter elision. The rich postlink route calls lltargetcleanup directly and does
+not use the physical assembler's aggregate pass. Canonical attribute metadata
+and existing structural facts remain shared authorities. Physical integration
+remains separate; do not duplicate a proof algorithm or build adapters
+speculatively. The terminal placement avoids an extra global fact-rebuild round;
+ordinary generated-program and optimizer-process costs remain separate measures.
 No large parent snapshot was identified in the selected prepared solver itself.
 The first rich repair is restricted to consecutive executable NULL/COPY/integer
 GET in one checked source record.blockid(), with literal index, distinct source
 and output, and unchanged records. Existing complete frame first/last-use and
-root-isolation/handler facts must prove the temporary private and confined to
-this triple, including implicit windows and earlier backing exposure. Normal
-canonical-control and codeview admission remain binding. Preserve NULL and GET,
+slot-privacy/handler facts must prove the temporary private and confined to
+this triple. Exclude all finite/unknown implicit-window membership using the
+existing window census, recorded independently of scalar/resource pins; earlier
+backing exposure remains binding. Normal canonical-control and codeview admission remain binding. Preserve NULL and GET,
 including failures/provenance; publish GET object substitution and COPY removal
-together before liveness. A label entering COPY/GET rejects this scope, while a
+together in the terminal assignment phase, after late forwarding and before
+existing final liveness/dead processing. Keep the values/copies gate outside
+refine so copies-only requests remain admitted. Later assignment/layout/render
+consume effective rows; do not force another global render/facts round solely
+for this projection. A label entering COPY/GET rejects this scope, while a
 loop entering the group recaptures. No new CFG walk, global solver or whole-value
-emptiness proof is needed. Check the positive against its independent hand target
-and a retained source-mutation/retry negative; reuse existing escape/mutation
-controls. Physical aggregate integration and wider typed getters remain open.
+emptiness proof is needed. The independent hand target, source-mutation/retry,
+implicit-window and existing escape/mutation controls own this narrow scope. Physical aggregate integration and wider typed getters remain open.
+The existing rootisolated query additionally requires absent payload duties;
+COPY from an unknown argument therefore cannot satisfy it. Keep that query
+unchanged for its current consumers. A separate rootprivate query reuses the
+same owned/layout/identity/binding facts without asserting payload absence;
+the confined-use rule itself discharges copied-content and retirement duties.
+The window-membership witness is immutable input inventory, not a new analysis
+or a change to existing allocation/census decisions. The implicit-call retention
+negative complements the retry case.
 
 An immediate hand-target candidate is integer multiply/divide by literal one.
 The VM arithmetic setters retire reference/native payloads whereas ICOPY does not,

@@ -8,7 +8,8 @@ endforeach()
 file(READ "${INPUT}" _source)
 string(SHA256 _identity "${_source}")
 # A source change needs an affected seam review, not a best-effort transform.
-if(NOT _identity STREQUAL "ea24bdc41b902b9b6afb42eefcb9c69b9aa84683fe18d1212d7bc94fcf33bcf8")
+if(NOT _identity STREQUAL "ea24bdc41b902b9b6afb42eefcb9c69b9aa84683fe18d1212d7bc94fcf33bcf8" AND
+   NOT _identity STREQUAL "219595674ad4387b8d5b01fe28880e8d2df2dcf70db5b862b7f01a09479f0fc4")
   message(FATAL_ERROR "ownership real owning transfer source changed; review observation seams")
 endif()
 string(FIND "${_source}" "ownershipfact: class\n" _begin)

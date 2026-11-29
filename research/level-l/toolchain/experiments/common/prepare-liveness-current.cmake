@@ -41,6 +41,15 @@ if(LIVENESS_TRUSTED_TRAVERSAL AND (NOT LIVENESS_BINDING_DEMAND OR NOT LIVENESS_T
 endif()
 foreach(_path IN LISTS _relative)
   list(GET _hashes ${_ordinal} _expected)
+  # The current private-getter increment changes no capture fields. Preserve
+  # the frozen comparison cohort while admitting its reviewed current owners.
+  if(_typed_getters)
+    if(_path STREQUAL "lib/rxfnsl/target/lltargetcleanup.crexx")
+      set(_expected "a2ad7bdd8baca20add750ae54b99adc9207697d4f2af78563bff90729cd28b66")
+    elseif(_path STREQUAL "lib/rxfnsl/target/lltargettransfer.crexx")
+      set(_expected "219595674ad4387b8d5b01fe28880e8d2df2dcf70db5b862b7f01a09479f0fc4")
+    endif()
+  endif()
   set(_input "${ROOT}/${_path}")
   if(_path STREQUAL "lib/rxfnsl/analysis/llirgraph.crexx")
     if(DEFINED LIVENESS_GRAPH_INPUT)

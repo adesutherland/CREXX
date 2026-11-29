@@ -14,7 +14,12 @@ if(NOT DEFINED INPUT OR NOT DEFINED OUTPUT)
 endif()
 file(READ "${INPUT}" _code)
 string(SHA256 _identity "${_code}")
-if(NOT _identity STREQUAL "8080797b4e447fa410d0ba3efa1012c49ef52350fa14c99c59ca33c096303b1d")
+set(_typed_getters OFF)
+set(_site_count 34)
+if(_identity STREQUAL "a2ad7bdd8baca20add750ae54b99adc9207697d4f2af78563bff90729cd28b66")
+  set(_typed_getters ON)
+  set(_site_count 35)
+elseif(NOT _identity STREQUAL "8080797b4e447fa410d0ba3efa1012c49ef52350fa14c99c59ca33c096303b1d")
   message(FATAL_ERROR "cleanup cost source changed; review receiver and phase seams")
 endif()
 function(_once old new)
@@ -63,6 +68,9 @@ _once("    _observing = 0; _observersession = 0; _observerparent = parent; _obse
     do costindex = 1 to 34; _costpasscalls[costindex] = 0; _costpassclosed[costindex] = 0; _costpasssuccess[costindex] = 0; _costpassticks[costindex] = 0; _costsitenames[costindex] = ''; _costsitephase[costindex] = ''; end
     _costconstructedticks = 0
 ]=])
+if(_typed_getters)
+  string(REPLACE "do costindex = 1 to 34;" "do costindex = 1 to 35;" _code "${_code}")
+endif()
 # Every marker is read once and shared by adjacent intervals. The facts
 # remainder is measured in segments, never total-minus-inclusive children.
 _once("    _flowready = 0; _ssaready = 0; _ssacollecting = 0; _windowready = 0\n" [=[    costbegin = costclock(); costlast = costbegin; costmark = .int
@@ -101,6 +109,10 @@ _once("    _current = candidate; _committed = _changes\n    return 1\n" [=[    _
     return 1
 ]=])
 set(_names prune permutations forward aliases branches liveness dead emptymaps assignmentbindings coalesce assignment layout facts render)
+if(_typed_getters)
+  # Append only: the frozen baseline's name and callsite IDs remain stable.
+  list(APPEND _names typedgetters)
+endif()
 set(_name_rows "    names = .string[]\n")
 set(_report_index 0)
 foreach(_name IN ITEMS codeview ${_names})
@@ -135,6 +147,10 @@ set(_methods [=[  costconfigure: method = .void
     diagnostics[diagnostics[0] + 1] = 'POSTLINK_COST_CONSTRUCTOR|ticks=' || _costconstructedticks
     return
 ]=])
+if(_typed_getters)
+  string(REPLACE "do costreportindex = 1 to 15" "do costreportindex = 1 to 16" _methods "${_methods}")
+  string(REPLACE "do costsite = 1 to 34" "do costsite = 1 to 35" _methods "${_methods}")
+endif()
 string(REPLACE "@COST_PASS_NAMES@" "${_name_rows}" _methods "${_methods}")
 _once("  facts: method = .int\n" "${_methods}  facts: method = .int\n")
 # Instrument only these existing runpasses callsites, not nested helpers.
@@ -150,6 +166,9 @@ string(SUBSTRING "${_code}" ${_begin} ${_length} _passes)
 string(SUBSTRING "${_code}" ${_end} -1 _after)
 string(REPLACE "  runpasses: method = .void\n" "  runpasses: method = .void\n    costpassmark = .int; costpassvalue = .int\n" _passes "${_passes}")
 set(_counts 1 1 4 2 2 4 4 5 1 1 1 1 3 3)
+if(_typed_getters)
+  list(APPEND _counts 1)
+endif()
 set(_index 1)
 set(_ordinal 0)
 foreach(_name IN LISTS _names)
@@ -172,8 +191,8 @@ foreach(_name IN LISTS _names)
     set(_passes "${_before_match}${_replacement}${_after_match}")
   endforeach()
 endforeach()
-if(NOT _index EQUAL 34)
-  message(FATAL_ERROR "cleanup cost expected 34 reviewed callsites")
+if(NOT _index EQUAL _site_count)
+  message(FATAL_ERROR "cleanup cost expected ${_site_count} reviewed callsites")
 endif()
 set(_code "${_before}${_passes}${_after}")
 _once("    context = lltargetnormalize..codeview(reference _current," "    _costsitenames[1] = 'codeview'; _costsitephase[1] = 'codeview'; _costpasscalls[1] = _costpasscalls[1] + 1; costpassmark = costclock()\n    context = lltargetnormalize..codeview(reference _current,")

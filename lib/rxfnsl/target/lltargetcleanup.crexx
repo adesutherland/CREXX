@@ -136,6 +136,7 @@ frame: class
   _families = .int[]
   _bindingunsafe = .int[]
   _windowmovable = .int[]
+  _windowused = .int[]
   _componentwidth = .int
   _componentmasks = .int[]
   _componentids = .int[]
@@ -150,6 +151,7 @@ frame: class
     do i = 0 to locals - 1
       _kind[i + 1] = 0; _mapping[i + 1] = i; _redirect[i + 1] = i
       _families[i + 1] = 0; _bindingunsafe[i + 1] = 0
+      _windowused[i + 1] = 0
       _returncomponents[i + 1] = 0
       if i < owned then _kind[i + 1] = 1
     end
@@ -175,8 +177,14 @@ frame: class
   windowmember: method = .void
     arg index = .int
     if index < 0 | index >= _locals then return
+    _windowused[index + 1] = 1
     if _kind[index + 1] = 1 then do; _kind[index + 1] = 0; _windowmovable[index + 1] = 1; end
     return
+  /** Membership is independent of scalar eligibility or a resource pin. */
+  windowused: method = .int
+    arg index = .int
+    if index < 0 | index >= _locals then return 1
+    return _windowused[index + 1]
   windowmovable: method = .int
     arg index = .int
     if index < 0 | index >= _locals then return 0
@@ -924,7 +932,7 @@ request: class
     end
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
-      if charge(body.locals() * 2 + 1,body.locals() * 136 + 64) = 0 then return 0
+      if charge(body.locals() * 2 + 1,body.locals() * 144 + 64) = 0 then return 0
       _localwork = _localwork + body.locals()
       _frames[f] = .frame(body.locals(),body.ownedlocals())
       _selected[f] = 0
@@ -1051,7 +1059,7 @@ request: class
       end
       else do
         if charge(last - start + 1) = 0 then return 0
-        do j = start to last; call _frames[f].pin(j); end
+        do j = start to last; call _frames[f].windowmember(j); call _frames[f].pin(j); end
       end
     end
     return 1
@@ -1856,6 +1864,82 @@ request: class
       if value.kind() = 'R' & value.bank() = 'r' then do; if _frames[f].family(value.index()) then return 1; end
     end
     return 0
+  /** One private snapshot feeds one direct integer child read. Original
+   * physical groups, spelled uses and implicit-window membership exclude
+   * retry/reentry or other uses; the prepared inventory excludes exposed
+   * backing. Payload may exist: canonical COPY hooks are transparent and
+   * private finalization may wait for frame retirement. Retained NULL owns
+   * prior payload retirement; the checked GET stays. No resource solve. */
+  typedgetter: method = .int
+    arg resetid = .int, copyid = .int, getter = .lltarget..record, resetordinal = .int, getordinal = .int
+    ignored = .int
+    catalog = .llrxascatalog..catalog(); code = getter.opcode()
+    if catalog.attributekind(code) <> 1 then return 1
+    if catalog.attributecomponent(code) <> catalog.componentmask('I') | catalog.attributeflags(code) <> 0 then return 1
+    if charge(getter.operands() + 12) = 0 then return 0
+    f = getter.procedureid()
+    if _cfg.localcomplete(f) = 0 then return 1
+    reset = _current.at(resetid); captured = _current.at(copyid)
+    if reset.procedureid() <> f | captured.procedureid() <> f then return 1
+    if reset.blockid() <> captured.blockid() | captured.blockid() <> getter.blockid() then do
+      if _observing then ignored = observergate('typed-getter',getter.id(),'original-block-boundary')
+      return 1
+    end
+    if _drop[resetid] | _drop[copyid] | _drop[getter.id()] | _edited[resetid] | _edited[copyid] | _edited[getter.id()] then return 1
+    temporary = reset.operand(1); destination = captured.operand(1); source = captured.operand(2)
+    if temporary.kind() <> 'R' | temporary.bank() <> 'r' | destination.kind() <> 'R' | source.kind() <> 'R' then return 1
+    n = temporary.index()
+    if destination.bank() <> 'r' | destination.index() <> n then return 1
+    objectordinal = catalog.attributeobject(code); indexordinal = catalog.attributeindex(code); resultordinal = catalog.attributevalue(code)
+    object = getter.operand(objectordinal); index = getter.operand(indexordinal); output = getter.operand(resultordinal)
+    if object.kind() <> 'R' | object.bank() <> 'r' | object.index() <> n | index.kind() <> 'I' | output.kind() <> 'R' then return 1
+    if source.bank() = 'r' & source.index() = n then return 1
+    if output.bank() = 'r' & output.index() = n then return 1
+    frame_ref = reference _frames[f]; frame = dereference frame_ref
+    if frame.first(n) <> resetordinal | frame.last(n) <> getordinal then return 1
+    if frame.windowused(n) then return 1
+    if frame.handlerreads(n) <> 0 | frame.handlerwrites(n) <> 0 then return 1
+    fact_ref = reference _ssaownership[f]; fact = dereference fact_ref
+    profile_ref = reference _profile
+    if fact.matches(profile_ref,f) = 0 then return stop('cleanup.typed.getter.ownership.owner.stale','invalid')
+    if fact.rootprivate('r',n) = 0 then do
+      if _observing then ignored = observergate('typed-getter',getter.id(),'snapshot-root-not-isolated')
+      return 1
+    end
+    values = fields(getter); values[objectordinal] = source as .object
+    /* replace() admits all edit storage before publishing either half. There
+     * is no later fallible query between the rewrite and snapshot removal. */
+    if replace(getter,values) = 0 then return 0
+    _drop[copyid] = 1; _changes = _changes + 1
+    if _observing then ignored = observergate('typed-getter',getter.id(),'private-consecutive-integer-read','proved')
+    return 1
+  /** Cheap rolling discovery precedes role/ownership queries. Metadata and
+   * labels may intervene; original block IDs reject another control entry. */
+  typedgetters: method = .int
+    if _profile.premise() <> 'canonical' then return 1
+    catalog = .llrxascatalog..catalog(); nullcode = catalog.find('null','R'); copycode = catalog.find('copy','RR')
+    if nullcode < 0 | copycode < 0 then return stop('cleanup.typed.getter.catalogue.missing','invalid')
+    resetid = 0; copyid = 0; resetordinal = 0
+    if charge(_current.records() + 2) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); kind = item.kind()
+      if kind <> 'instruction' then do
+        if kind <> '.meta' & kind <> '.srcstep' & kind <> '.traceevent' & kind <> 'label' then do; resetid = 0; copyid = 0; end
+        iterate
+      end
+      f = item.procedureid()
+      if f < 2 then do; resetid = 0; copyid = 0; iterate; end
+      if _selected[f] = 0 | _frames[f].allowed() = 0 | _permutedfunctions[f] | _drop[item.id()] | _edited[item.id()] then do; resetid = 0; copyid = 0; iterate; end
+      code = item.opcode()
+      if copyid > 0 then do
+        if typedgetter(resetid,copyid,item,resetordinal,i) = 0 then return 0
+        resetid = 0; copyid = 0
+      end
+      if code = nullcode then do; resetid = item.id(); resetordinal = i; copyid = 0; end
+      else if resetid > 0 & code = copycode then copyid = item.id()
+      else do; resetid = 0; copyid = 0; end
+    end
+    return 1
   forward: method = .int
     arg whole = 0
     if _ssaready then return ssaforward(whole)
@@ -3690,6 +3774,7 @@ request: class
         /* Keep the exact frozen point owner. Only disjoint late COPY reads
          * use it; renamed families proceed through structural rows only. */
         if _copies & refine then do; if forward(1) = 0 then leave; end
+        if _values | _copies then do; if typedgetters() = 0 then leave; end
         if refine then do
           if _deadvalues | _copies then do; if liveness() = 0 then leave; end
           if _deadvalues then do; if dead() = 0 then leave; end

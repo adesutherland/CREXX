@@ -303,14 +303,17 @@ baseline, with exact output/ledger parity required before interpretation.
 
 The same private cleanup image also brackets only the existing top-level
 `runpasses` calls, grouped by codeview/prune/permutations/forward/aliases/branches/
-liveness/dead/emptymaps/assignmentbindings/coalesce/assignment/layout/facts/render.
+liveness/dead/emptymaps/assignmentbindings/coalesce/assignment/layout/facts/render,
+with typedgetters appended for the current source.
 Codeview includes its original construction, accounting/admission and status
 checks. Each guarded call still executes once with its original arguments and
 result condition. Source anchors enforce the exact reviewed static callsite counts;
 reports aggregate dynamic attempted, returned and successful calls by name and
 retain static-site records with the existing phase scope so repeated components/
-results/assignment calls remain distinguishable. Exactly 33 guarded sites and
-one codeview site are admitted.
+results/assignment calls remain distinguishable. The frozen comparison source
+admits 33 guarded sites and one codeview site. The reviewed current source adds
+typedgetters as site 35 without renumbering existing sites. Both source identities
+are checked; unrelated source changes require renewed anchor review.
 An exception or early codeview accounting refusal leaves calls greater than
 closed, rather than claiming zero cost. Constructor timing includes the original
 request admission and VALUE-copy duties. These broad callsite intervals contain
@@ -667,6 +670,9 @@ inlined getters. Recompile affected callers in dependency order, ensure the
 linked graph selects the prepared owners, and establish ordinary reader/solver
 correctness before freezing the comparison inputs. A successful parse status
 alone does not establish that its expected procedures or tokens were retained.
+The same requirement applies to graph/index stamp getters embedded in persistent
+SSA kernels: current `llirgraph` needs `llirssa` compiled against its declared
+attribute layout, including when a bundle supplies the kernel.
 
 The native `levell_liveness_trusted_traversal` control accepts:
 

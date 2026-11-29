@@ -995,6 +995,14 @@ ownershipfact: class
     ordinal = rootordinal(bank,index)
     if ordinal = 0 then return 2
     return _rootpayload[ordinal]
+  /** Owned backing with no pointer binding incidence or observed identity.
+   * Payload may have been copied into this private slot. This grants neither
+   * content absence nor permission to discard its value/retirement duties. */
+  rootprivate: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 0
+    return _rootowned[ordinal] & _layoutobserved = 0 & _rootidentity[ordinal] = 0 & _rootbindings[ordinal] = 0
   /** Exact direct owned slot, with no pointer binding incidence or observed
    * identity/descriptor. This proves slot isolation, not a scalar value or
    * native-payload absence. */
