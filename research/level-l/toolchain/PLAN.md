@@ -29,9 +29,9 @@ private timing drivers agree on output and public accounting.
 The tiny all-group consumer has exact Rexx/C post-state parity at all three
 liveness entries and matching bounded construction/query work counters. This
 qualifies a current-work comparison, not an integrated accelerator or a universal
-language multiplier. Liveness construction/analysis is the largest selected
-pass; branch analysis remains a major unmatched stage. Initial canonical-profile
-construction alone is not a material acceleration boundary on this consumer.
+language multiplier. Liveness construction/analysis is the largest matched
+stage; branch analysis is a larger remaining stage without a native counterpart.
+Initial canonical-profile construction alone is not a material acceleration boundary on this consumer.
 The tiny matched comparisons distinguish unnecessary binding queries and
 repeated catalogue decoding and redundant per-field owner validation from
 execution and code-generation cost. They do not establish a whole-compiler ratio
@@ -352,6 +352,52 @@ measured costs.
 Native phase probes that materially perturb the sub-millisecond pass do not
 establish precise shares or deltas. Medium scaling and provider delivery remain
 open under the existing acceptance criteria.
+
+**B4/C4 row-local opcode reuse — matched comparison and shared repair checked.**
+The same all-group consumer preserves complete Rexx/C pre/post states, public
+accounting and the independent coalescing target. Reuse each opcode from its
+first checked demand to the end of that immutable census/preflight/access row;
+preflight remains lazy. Public getters, first-demand errors, owner/lifetime
+boundaries and fees remain binding. The promoted cleanup changes only this reuse;
+its binding-demand and catalogue policy are unchanged. Matched research arms
+retain their explicit B3 settings. Keep frozen uncached inputs replayable and
+refuse a mislabeled baseline or duplicate rewrite. The
+[experiment guide](experiments/common/README.md#row-local-opcode-counterfactual)
+owns generation, counters, timing boundaries and capture compatibility.
+
+Source-local reuse is not a generic redundant-getter elimination rule. Its
+shared-rule opportunity needs receiver/owner stability and a returned-value or
+read-location effect summary. Native B also blocks this getter's reference and
+dereference AST below the size cutoff. A bounded scalar-return borrowing inline
+shape must preserve receiver evaluation, owner errors and cleanup, admit no
+escaping view, and demonstrate useful emitted code before promotion. Increasing
+a size threshold alone cannot remove that gate.
+
+**Next material slice — projected call-state transfer.** The branch diagnostic
+separates scan/rewrite, quiet/discard and point/settle windows without adding
+nested totals. Its retained integer query returns unknown. A bounded passive
+replay positively shows a pending projected run nested under that query, with
+reconciled preparation/solve/query accounting. Call-state transfer, including
+foreign resume joins, is the next concrete cost owner. Attribute its capture,
+resume, return and repeated-state work on the same consumer, alongside remaining
+operand decoding, list copies and first-read access costs; do not stop at the
+first finding. Logical work is not an exclusive CPU share. Observer loss limits
+completeness/absence claims, but does not invalidate the retained parent/child
+run. Query-event storage zero is a reserved header, not the requested register's
+mapping. Unrequested scalar content can still support dominated-branch
+constraints through storage identity. Preserve those opportunities and later
+reuse before any query shortcut. The existing C comparison covers liveness, not
+this producer; its next native counterpart must execute the admitted transfer
+work rather than import solved answers. Do not repeat the global trace merely
+to re-establish this causal chain.
+
+**RPERF-LOOP-LITERAL01 — existing emitted-quality gap.** The size-one kind-2 loop
+retains LINK/read/UNLINK and passes the independent runtime oracle. Frozen
+pre-repair and promoted cleanup emit identical RXAS/accounting, but both retain
+a temporary literal LOAD before IADD and miss the maintained literal-forwarding
+hand shape. The cleanup values/forwarding owner must explain the retained
+transport and close that structural assertion without changing the independent
+target. This remains distinct from the checked row-reuse repair.
 
 **RPERF-STEP02-C — matched prepared-solver execution diagnosis — bounded comparison checked.**
 Before changing access construction, measure the reviewed B3/C3 projected-liveness

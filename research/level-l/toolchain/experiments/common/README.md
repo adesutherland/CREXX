@@ -268,6 +268,19 @@ Native -n isolation and native defaults use that same emitted text as separate
 observations. This driver measures the actual producer/consumer route; it is not
 a native construction implementation or an end-to-end compiler feasibility claim.
 
+For a selected point-producer diagnosis, `-DFLOW_POINTS=ON` changes only this
+private driver's observer focus/report. With `--observe 1` it admits cleanup
+ancestry and flow integer-predicate events, retains at most 1024 events/counter
+keys within the same 1 MiB allowances, and prints existing run/terminal events and
+integer-query result/work/byte deltas. Other proofs retain causal ancestry under
+the recorder's existing coarse-focus contract. No producer or query is added.
+Query `complete` records the sealed pre-body readiness and may be downgraded by
+lost ancestry; require zero dropped/truncated evidence before interpreting it.
+The event's storage coordinate is not the queried component's mapped storage.
+Existing contract-only/demand/prepare/solve/freeze counters distinguish production
+scope without establishing a particular register's demand membership. This is
+perturbed diagnostic execution; keep it separate from ordinary timing arms.
+
 When the outer evidence selects cleanup, `prepare-cleanup-cost.cmake` takes
 `INPUT` (the unchanged owning cleanup source) and `OUTPUT` for a private generated
 `lltargetcleanup.crexx`. Its exact source hash and unique anchors fail closed.
@@ -321,6 +334,16 @@ their nested facts/render work; never add them to the inner detail again. Getter
 clocks and extra proof/status queries remain excluded. Uncovered dispatch,
 accounting, result/report and cleanup costs remain explicit remainder, not an
 attribution inferred from charged work.
+
+The separate `BRANCH_PHASES=ON` cost overlay brackets the existing branch pass
+into disjoint coarse scan/rewrite, quiet/discard and point-query-plus-settle intervals.
+The demand intervals include any lazy producer setup they trigger; do not add a
+nested setup estimate. It preserves call order and logical accounting, records
+attempted/closed intervals, and reports existing integer/flag results without
+new point queries. Scalar result breadcrumbs stop after sixteen entries and
+report truncation explicitly. The intervals include clock/bookkeeping overhead
+and are not exclusive callee CPU or ordinary pass timing. Keep this diagnostic
+separate from capture, counts and liveness phase clocks.
 
 The optional `-DLIVENESS_AUDIT=ON` cleanup generator extension also requires
 `FLOW_INPUT` (the unchanged owning `lltargetflow.crexx`) and `FLOW_OUTPUT` for
@@ -648,6 +671,53 @@ matched-pass intervals separate. Native helper-validation counters are not
 literal Rexx instruction counts. Any remaining input-borrow setup or per-read
 VM cost stays in the Rexx timing; it must not be subtracted as overhead.
 
+
+### Row-local opcode counterfactual
+
+`prepare-liveness-opcode.cmake` creates private B4/C4 full-owner sources from
+the reviewed cleanup/C inputs. Frozen B3/C3 remain comparison controls. Row-local
+opcode reuse is now implemented in the owning cleanup source, independently of
+the optional binding-demand and typed-catalogue research variants. It reuses an
+opcode only after its first existing checked query in
+each domain-census, discard-preflight or access row. Preflight remains lazy when
+no operand is eligible. It changes 35 liveness-level getter expressions to three
+static checked captures; nested helper queries, catalogue meanings, fees and
+solver work remain unchanged. The C arm includes the four fieldwrite queries
+written inline at each of the two Rexx sites.
+The generator accepts both the frozen uncached cleanup source and the reviewed
+current source. Applying reuse to the current source is idempotent. A B3 request
+with reuse OFF requires the frozen uncached input; it cannot silently undo the
+promoted source rule. Capture validates that exact cleanup `INPUT`, independently
+of the checkout's current cleanup source, while retaining the other owner pins.
+
+Create the output parents first, then generate matching sources:
+
+```sh
+cmake -DLANGUAGE=REXX -DINPUT=ROOT/lib/rxfnsl/target/lltargetcleanup.crexx -DOUTPUT=SCRATCH/rexx/lltargetcleanup.crexx -DLIVENESS_BINDING_DEMAND=ON -DLIVENESS_ROW_OPCODE=ON -P ROOT/research/level-l/toolchain/experiments/common/prepare-liveness-opcode.cmake
+cmake -DLANGUAGE=C -DINPUT=ROOT/research/level-l/toolchain/experiments/native/liveness-current.c -DOUTPUT=SCRATCH/native/liveness-current.c -DLIVENESS_ROW_OPCODE=ON -P ROOT/research/level-l/toolchain/experiments/common/prepare-liveness-opcode.cmake
+```
+
+Compile the Rexx owner with the same prepared imports and ordinary native B/RXAS
+settings. Compile the generated C file in place of `native/liveness-current.c`
+with the existing C3 driver, packet, graph and catalogue sources, C3 definitions
+and include paths, adding the native source directory to the include path.
+`prepare-cleanup-cost.cmake` also accepts `LIVENESS_ROW_OPCODE=ON` before its
+existing phase/capture overlays, retaining B3's binding-demand and trusted-access
+settings for complete captured-state comparisons. Do not time a counted image.
+
+`LIVENESS_ROW_OPCODE_COUNTS=ON` is a separate narrow diagnostic for either
+language. Set reuse OFF for its B3/C3 baseline or ON for B4/C4. It reports
+`LIVENESS_ROW_OPCODE|queries=...` for only those liveness-level queries, excluding
+unchanged helper queries. The C counter is private serial diagnostic state;
+Rexx reports the existing phase as scope. No additional owner counters or proof
+queries are needed. Source identities and exact replacement counts fail closed.
+
+These are source-work counterfactuals on the same successful admitted consumer,
+and the promoted source rule is not a generic CSE pass or a new purity assertion.
+Public getters
+stay checked. General optimizer reuse still needs a returned-value/read-location
+summary or supported inlining, plus receiver/owner stability across intervening
+effects and preservation of the first demand and destination retirement.
 
 ### Prepared projected-liveness solver comparison
 

@@ -2421,6 +2421,7 @@ request: class
     width = .int; extent = .int; ordinal = .int; bit = .int; mask = .int; part = .int; represented = .int
     windowstart = .int; windowlength = .int; root = .int
     readmask = .int; writemask = .int; maximumfields = .int; fieldwrite = .int
+    row_opcode = .int; row_opcode_ready = .int
     value = .lltarget..operand; action = .lltargettransfer..action; ref = .lltargettransfer..refview
     item = .lltarget..record; values = .object[]; body = .lltarget..body
     reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]
@@ -2460,7 +2461,7 @@ request: class
       /* The reused observation vector also holds implicit exact actuals,
        * including each member's represented component domains. */
       if charge(1) = 0 then return 0
-      windowstart = localwindow(item.opcode(),values)
+      row_opcode = item.opcode(); windowstart = localwindow(row_opcode,values)
       if windowstart >= 0 then do
         windowlength = windowcount(item.id())
         if _status <> 'ok' then return 0
@@ -2473,18 +2474,18 @@ request: class
         if _edited[item.id()] then do
           if _edits[item.id()].name() <> item.mnemonic() then do; call _frames[f].blockcomponents(value.index()); iterate; end
         end
-        mask = catalog.mayreadcomponents(item.opcode(),j)
-        if catalog.writecomplete(item.opcode(),j) then part = catalog.writecomponents(item.opcode(),j)
-        else part = catalog.maywritecomponents(item.opcode(),j)
+        mask = catalog.mayreadcomponents(row_opcode,j)
+        if catalog.writecomplete(row_opcode,j) then part = catalog.writecomponents(row_opcode,j)
+        else part = catalog.maywritecomponents(row_opcode,j)
         assembler ior mask,mask,part
-        part = catalog.clearcomponents(item.opcode(),j); assembler ior mask,mask,part
-        if catalog.failurewrites(item.opcode(),j) then do
-          part = catalog.failurecomponents(item.opcode()); assembler ior mask,mask,part
+        part = catalog.clearcomponents(row_opcode,j); assembler ior mask,mask,part
+        if catalog.failurewrites(row_opcode,j) then do
+          part = catalog.failurecomponents(row_opcode); assembler ior mask,mask,part
         end
         /* Canonical ATTRIBUTES is VM status, not child-count backing. The
          * broad may-flag inventory remains conservative for readers/setters. */
-        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
-        if readflagmask(item,j,values) <> 0 | (fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0) then do
+        fieldwrite = catalog.writecomplete(row_opcode,j) & catalog.valuewriter(row_opcode,j) = 'field' & catalog.flagrule(row_opcode) = 'none' & catalog.attributeflags(row_opcode) = 0
+        if readflagmask(item,j,values) <> 0 | (fieldwrite = 0 & catalog.maywriteflags(row_opcode,j) <> 0) then do
           part = catalog.componentmask('attributes'); assembler ior mask,mask,part
         end
         part = catalog.componentmask('all'); assembler iand represented,mask,part
@@ -2507,12 +2508,15 @@ request: class
       if index.opcode(op) <= 16 then iterate
       values = fields(item)
       if charge(values[0]) = 0 then return 0
+      row_opcode_ready = 0
       do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' | value.bank() <> 'r' then iterate
-        if _frames[f].componenteligible(value.index()) = 0 | catalog.writes(item.opcode(),j) = 0 then iterate
+        if _frames[f].componenteligible(value.index()) = 0 then iterate
+        if row_opcode_ready = 0 then do; row_opcode = item.opcode(); row_opcode_ready = 1; end
+        if catalog.writes(row_opcode,j) = 0 then iterate
         if wholedefinition(item,j) = 0 & _frames[f].components(value.index()) = 0 then iterate
-        if catalog.writecomplete(item.opcode(),j) = 0 then iterate
+        if catalog.writecomplete(row_opcode,j) = 0 then iterate
         ignored = discardable(item); leave
       end
     end
@@ -2571,7 +2575,7 @@ request: class
          * actual's value/status/resource reads explicitly at the real CALL. */
         if item.kind() = 'instruction' then do
           if _access.spend(1) = 0 then return livefailed()
-          windowstart = localwindow(item.opcode(),values)
+          row_opcode = item.opcode(); windowstart = localwindow(row_opcode,values)
           if windowstart >= 0 then do
             windowlength = windowcount(item.id())
             if _status <> 'ok' then return 0
@@ -2592,9 +2596,9 @@ request: class
          * masked component may-access and the coarse whole-value content
          * shadow, which can retain unrelated whole-value edits. This grants
          * no identity/lifetime exposure, definite kill or parent write. */
-        if item.kind() = 'instruction' & catalog.attributekind(item.opcode()) <> 0 then do
-          mask = catalog.attributecomponent(item.opcode())
-          if catalog.attributeflags(item.opcode()) <> 0 then do
+        if item.kind() = 'instruction' & catalog.attributekind(row_opcode) <> 0 then do
+          mask = catalog.attributecomponent(row_opcode)
+          if catalog.attributeflags(row_opcode) <> 0 then do
             part = catalog.componentmask('attributes'); assembler ior mask,mask,part
           end
           body = _current.body(f)
@@ -2605,7 +2609,7 @@ request: class
           do j = 0 to body.locals() - 1
             d = _frames[f].domain(j)
             if d > 0 then do
-              if catalog.attributekind(item.opcode()) = 1 then do; if liveadd(observes,d) = 0 then return livefailed(); end
+              if catalog.attributekind(row_opcode) = 1 then do; if liveadd(observes,d) = 0 then return livefailed(); end
               else if liveadd(writes,d) = 0 then return livefailed()
             end
             bit = 1
@@ -2614,7 +2618,7 @@ request: class
               if part then do
                 d = _frames[f].componentdomain(j,ordinal)
                 if d > 0 then do
-                  if catalog.attributekind(item.opcode()) = 1 then do; if liveadd(observes,d) = 0 then return livefailed(); end
+                  if catalog.attributekind(row_opcode) = 1 then do; if liveadd(observes,d) = 0 then return livefailed(); end
                   else if liveadd(writes,d) = 0 then return livefailed()
                 end
               end
@@ -2636,29 +2640,29 @@ request: class
             else if liveadd(reads,d) = 0 then return livefailed()
           end
           else do
-            if catalog.reads(item.opcode(),j) then do; if liveadd(reads,d) = 0 then return livefailed(); end
-            if catalog.writes(item.opcode(),j) then do
+            if catalog.reads(row_opcode,j) then do; if liveadd(reads,d) = 0 then return livefailed(); end
+            if catalog.writes(row_opcode,j) then do
               if liveadd(writes,d) = 0 then return livefailed()
               if definitewrite(item,j) then do; if liveadd(kills,d) = 0 then return livefailed(); end
             end
             mask = _frames[f].components(value.index())
             if mask = 0 then iterate
-            readmask = catalog.mayreadcomponents(item.opcode(),j)
+            readmask = catalog.mayreadcomponents(row_opcode,j)
             if readflagmask(item,j,values) <> 0 then do
               part = catalog.componentmask('attributes'); assembler ior readmask,readmask,part
             end
             /* The complete direct write/clear projection is the same one
              * admitted by the domain census. The broader alias envelope is
              * not another scalar write. Real failure writes remain separate. */
-            if catalog.writecomplete(item.opcode(),j) then writemask = catalog.writecomponents(item.opcode(),j)
-            else writemask = catalog.maywritecomponents(item.opcode(),j)
-            part = catalog.clearcomponents(item.opcode(),j)
+            if catalog.writecomplete(row_opcode,j) then writemask = catalog.writecomponents(row_opcode,j)
+            else writemask = catalog.maywritecomponents(row_opcode,j)
+            part = catalog.clearcomponents(row_opcode,j)
             assembler ior writemask,writemask,part
-            if catalog.failurewrites(item.opcode(),j) then do
-              part = catalog.failurecomponents(item.opcode()); assembler ior writemask,writemask,part
+            if catalog.failurewrites(row_opcode,j) then do
+              part = catalog.failurecomponents(row_opcode); assembler ior writemask,writemask,part
             end
-            fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
-            if fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0 then do
+            fieldwrite = catalog.writecomplete(row_opcode,j) & catalog.valuewriter(row_opcode,j) = 'field' & catalog.flagrule(row_opcode) = 'none' & catalog.attributeflags(row_opcode) = 0
+            if fieldwrite = 0 & catalog.maywriteflags(row_opcode,j) <> 0 then do
               part = catalog.componentmask('attributes'); assembler ior writemask,writemask,part
             end
             bit = 1

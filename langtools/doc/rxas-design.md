@@ -1136,6 +1136,11 @@ The vector encoding and target validation grants are unchanged.
 During inline metadata, cold metadata and control-flow validation, a walker
 can reuse a record kind or instruction opcode from its first checked access
 to the end of that row. Public record queries still check the live owner.
+Cleanup access construction uses the same row-local allowance: its source
+record and module owner remain immutable while only disjoint analysis/results
+change. Retain the first actual opcode demand; a preflight row with no eligible
+operand still makes no query. Discard the cached value at the next row.
+This source-level reuse is not a general callee-purity or getter-CSE declaration.
 The control-flow validator also records one byte per source record while it
 checks source order. The jump-table passes use that byte to distinguish an
 instruction, label, declaration, case or other record. They retain the original

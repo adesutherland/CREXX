@@ -5,6 +5,15 @@ foreach(_argument CLI_INPUT POST_INPUT OUTPUT)
     message(FATAL_ERROR "postlink cost generation requires ${_argument}")
   endif()
 endforeach()
+# Optional causal point reporting uses only the existing passive recorder.
+# The ordinary facts-focused driver is unchanged when omitted.
+if(NOT DEFINED FLOW_POINTS)
+  set(FLOW_POINTS OFF)
+endif()
+string(TOUPPER "${FLOW_POINTS}" _flow_points)
+if(NOT _flow_points MATCHES "^(0|1|OFF|ON|FALSE|TRUE)$")
+  message(FATAL_ERROR "postlink FLOW_POINTS must be OFF or ON")
+endif()
 file(READ "${CLI_INPUT}" _cli)
 file(READ "${POST_INPUT}" _post)
 string(SHA256 _cli_hash "${_cli}")
@@ -61,6 +70,18 @@ _once("  cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,
   phases[3] = posttick(ticks) - started
   if observe then call postcounts(recorder,diagnostics)
 ]=])
+if(_flow_points MATCHES "^(1|ON|TRUE)$")
+  # A target.cleanup algorithm filter prevents flow.observe from attaching.
+  # Wildcard algorithm retains cleanup ancestry and admits current flow points;
+  # the proof focus suppresses unrelated details but keeps causal run ancestry.
+  _once("    focus = .llgraphobserve..focus('target.cleanup','cleanup.','facts')"
+    "    focus = .llgraphobserve..focus('','cleanup.','integer-predicate')")
+  # Each attached analysis reserves67 existing first-degeneration counter keys.
+  # Keep one bounded request while allowing both pending contracts/projected
+  # owners and their existing prepare/solve/freeze/query counters to be retained.
+  _once("    recorder = .llgraphobserve..session(focus,128,1048576,1048576,8,256)"
+    "    recorder = .llgraphobserve..session(focus,1024,1048576,1048576,8,256)")
+endif()
 _once("  candidate = cleaned.result(); rendered =" "  started = posttick(ticks)\n  candidate = cleaned.result(); rendered =")
 _once("  if rendered.usedwork() < 0 |" "  phases[4] = posttick(ticks) - started\n  if rendered.usedwork() < 0 |")
 set(_composition "${_code}")
@@ -149,6 +170,19 @@ postcounts: procedure = .void
   end
   return
 ]=])
+if(_flow_points MATCHES "^(1|ON|TRUE)$")
+  set(_code_saved "${_code}")
+  set(_code "${_helpers}")
+  _once("    if row.kind() == 'enter' & row.proof() == 'facts' then do\n" [=[    if row.algorithm() == 'target.flow' then do
+      if row.kind() == 'run' | row.kind() == 'convergence' | row.kind() == 'failure' | (row.kind() == 'enter' & row.proof() == 'integer-predicate') then do
+        diagnostics[diagnostics[0] + 1] = 'POSTLINK_COST_FLOW|kind=' || row.kind() || '|handle=' || row.handle() || '|parent=' || row.parent() || '|scope=' || row.scope() || '|proof=' || row.proof() || '|site=' || row.site() || '|owner=' || row.owner() || '|analysis=' || row.analysis() || '|operation=' || row.operation() || '|complete=' || row.complete() || '|finished=' || row.finished() || '|result=' || row.field('result') || '|work=' || row.field('work') || '|bytes=' || row.field('bytes')
+      end
+    end
+    if row.kind() == 'enter' & row.proof() == 'facts' then do
+]=])
+  set(_helpers "${_code}")
+  set(_code "${_code_saved}")
+endif()
 get_filename_component(_directory "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${_directory}")
 file(WRITE "${OUTPUT}" "/* Research observation derived from current postlink CLI ${_cli_hash}\n * and composition ${_post_hash}; semantic owners remain unchanged. */\n${_code}\n${_composition}${_helpers}")
