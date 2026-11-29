@@ -334,8 +334,9 @@ it must not replace the measured execution work with an expanding proof project.
   source mutation or nonneutral continuation. Borrow the CFG index directly in
   that existing structural query, without starting scalar production. This needs
   neither static value-ID equality nor new lifetime/resource facts. The original
-  complete hand-shape assertion and the alias-modified negative remain binding;
-  a literal-only repair does not close that quality criterion.
+  complete hand-shape assertion and alias-modified negative now pass with all
+  groups enabled. Current adjacency is between projected record points, so
+  intervening metadata can retain a copy; wider forwarding remains open.
   Existing small hand-arm arithmetic/field changes alone did not establish a
   material saving. Require useful emitted code and measure the resulting worker.
 - **E4 — generation and native comparison: open.** Source/compiler improvements
@@ -355,8 +356,12 @@ it must not replace the measured execution work with an expanding proof project.
   the existing native full-pass control. Keep canonical matched inputs unchanged;
   one padded unselected-body variant must preserve its whole body and the
   existing selected handwritten target, alongside the maintained denied-frame
-  witness. Coarse stage markers are diagnostic; validate unchanged ordinary
-  output and measure preparation separately after the repair.
+  witness. The selected/padded/denied-frame controls and fresh current-catalogue
+  Rexx/C full-state and accounting comparisons are checked. Keep executable and
+  capture catalogues/descriptors in the same semantic cohort; a stale capture
+  provider must fail identity admission. Coarse stage markers are diagnostic;
+  measure preparation separately from generated execution. Self-application
+  and the approximately 10x outcome remain open.
 
 The blocker audit distinguishes three remaining families. Operational duties
 (selected handler effects, live parent/EXPOSE aliases, argument capture, numeric

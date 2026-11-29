@@ -8909,10 +8909,12 @@ analysis: class
     return defaultignoreedge(edge)
   /** One normal outcome plus neutral parallel delivery edges. Predecessor
    * rows count edges, including parallel copies, rather than source blocks.
-   * Function entry has an additional implicit ingress absent from those rows. */
+   * Function entry has an additional implicit ingress absent from those rows.
+   * Borrow the prepared CFG index without initiating scalar production; absent
+   * point rows keep every possible delivery edge conservative. */
   committedsuccessor: method = .int
     arg operation = .int, block = .int
-    cfg = dereference _cfg; index = dereference _index; source = dereference _owner
+    cfg = dereference _cfg; index = dereference cfg.index(); source = dereference _owner
     item = source.at(operation); previous = cfg.projectedblock(operation)
     i = .int; normals = 0; edge = .lltargetcfg..edge
     if index.entryblock(block) then return 0

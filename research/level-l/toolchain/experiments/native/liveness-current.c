@@ -1115,7 +1115,8 @@ int lc_current_run(lc_state *s) {
         if(!op) continue;
         if(lcg_graph_opcode(&s->graph,op)<=16) continue;
         reads.n=0;writes.n=0;kills.n=0;observes.n=0;
-        if(f>=2&&!av(s,&r->_drop,recordid(s,item))) {
+        /* Denied frames still receive their required empty descriptive row. */
+        if(f>=2&&!av(s,&r->_drop,recordid(s,item))&&allowed(s,f)) {
             handlers=handlercount(s,f);
             for(j=1;j<=handlers;j++) {
                 root=handlerroot(s,f,j);readmask=handlerreads(s,f,root);writemask=handlerwrites(s,f,root);

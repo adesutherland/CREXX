@@ -2279,6 +2279,24 @@ producer and are discarded when canonical facts are rebuilt.
 The stopped inliner2 experiment's request/CLI integration is closed research,
 not an active baseline tool or a completed general inlining capability. Its
 separate boundary belongs to the [research architecture](../../research/level-l/toolchain/doc/inlining.md).
+Integer literal forwarding queries the original read operand on the exact
+immutable checked owner, including after an equivalent component-transport
+rewrite has staged a different carrier. A staged register name is not a new
+point-fact coordinate. Only an owned scalar integer read and an existing legal
+immediate instruction form qualify; an unknown fact retains the equivalent
+carrier. This changes the read operand only: the instruction's setter, overflow,
+signal and retirement effects remain. Ordinary dead cleanup independently proves
+removal of any real setup or transport.
+The current forwarding route also admits an integer read through a complete
+pure two-operand integer transport when its use is the next executable CFG
+operation. The retained transport and ordinary destination-stability proof stay;
+its source needs no owned-slot isolation because no write, binding or lifetime
+change can intervene. Exact structural adjacency rejects independent or cold
+ingress and permits only the existing neutral committed delivery continuation.
+A selected handler or unknown continuation reaching the use, or an intervening
+source mutation, retains the snapshot. Current admission requires adjacent
+projected record points; intervening metadata can therefore keep an otherwise
+removable copy. Static definition IDs are not dynamic value-equality proofs.
 Component forwarding may project a typed read through a whole COPY when its
 exact source component and destination snapshot remain stable. The current
 engine applies the same matching-component rule to binary snapshots: a quiet

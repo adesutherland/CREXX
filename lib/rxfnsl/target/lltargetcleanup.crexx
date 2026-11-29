@@ -1919,6 +1919,28 @@ request: class
       else do; resetid = 0; copyid = 0; end
     end
     return 1
+  /** A complete typed copy can feed the next executable read even when its
+   * source is a linked view. Exact CFG adjacency excludes intervening writes,
+   * rebinding and lifetime changes; only neutral committed delivery may join
+   * that continuation. No scalar identities or resource absence are queried. */
+  adjacentintegercopy: method = .int
+    arg first = .lltarget..record, last = .lltarget..record
+    f = first.procedureid()
+    if last.procedureid() <> f | _cfg.localcomplete(f) = 0 then return 0
+    catalog = .llrxascatalog..catalog(); code = first.opcode(); integer = catalog.componentmask('I')
+    if first.operands() <> 2 | catalog.transportsource(code) <> 2 | catalog.transportcomponents(code) <> integer then return 0
+    if catalog.reads(code,1) | catalog.writes(code,1) = 0 | catalog.reads(code,2) = 0 | catalog.writes(code,2) then return 0
+    if catalog.writecomponents(code,1) <> integer | catalog.clearcomponents(code,1) <> 0 then return 0
+    firstblock = _cfg.projectedblock(first.id()); lastblock = _cfg.projectedblock(last.id())
+    if firstblock < 1 | lastblock < 1 then return 0
+    index = dereference _cfg.index()
+    if index.lastop(firstblock) <> _cfg.projectedop(first.id()) then return 0
+    if index.firstop(lastblock) <> index.lastop(lastblock) then return 0
+    if _cfg.sourceop(index.firstop(lastblock)) <> last.id() | _cfg.coldroot(lastblock) then return 0
+    if settle(1) = 0 then return 0
+    answer = _flow.committedsuccessor(first.id(),lastblock)
+    if settle() = 0 then return 0
+    return answer
   forward: method = .int
     arg whole = 0
     if _ssaready then return ssaforward(whole)
@@ -1937,7 +1959,7 @@ request: class
     arg whole = 0, wholeonly = 0
     i = .int; j = .int; k = .int; sourceordinal = .int; mask = .int; overlap = .int
     flags = .int; flagordinal = .int; bits = .int; windowordinal = .int; flagliteral = .lltarget..operand; visited = .int[]
-    catalog = .llrxascatalog..catalog(); value = .lltarget..operand; replacement = .lltarget..operand
+    catalog = .llrxascatalog..catalog(); value = .lltarget..operand; replacement = .lltarget..operand; original = .lltarget..operand
     candidate = .lltarget..record; destination = .lltarget..operand; copied = .lltarget..operand
     if charge(_current.records()) = 0 then return 0
     do i = 1 to _current.records()
@@ -1996,24 +2018,36 @@ request: class
             if copied.kind() <> 'R' | candidate.id() = item.id() then iterate
             if copied.bank() = replacement.bank() & copied.index() = replacement.index() then iterate
             if catalog.writes(candidate.opcode(),sourceordinal) then iterate
-            if stable(candidate.id(),item.id(),replacement,1,mask,flags) = 0 | stable(candidate.id(),item.id(),copied,1,mask,flags) = 0 then iterate
+            if stable(candidate.id(),item.id(),replacement,1,mask,flags) = 0 then iterate
+            if stable(candidate.id(),item.id(),copied,1,mask,flags) = 0 then do
+              if mask <> catalog.componentmask('I') | flags <> 0 then iterate
+              if adjacentintegercopy(candidate,item) = 0 then iterate
+            end
             visited[candidate.id()] = 1; replacement = copied; found = 1; leave
           end
           if found = 0 then leave
         end
-        if _values & whole = 0 & mask = catalog.componentmask('I') & replacement.bank() = value.bank() & replacement.index() = value.index() then do
-          signature = ''
-          do k = 1 to values[0]
-            operand = values[k] as .lltarget..operand
-            if k = j then signature = signature || 'I'
-            else signature = signature || operand.kind()
-          end
-          if catalog.find(item.mnemonic(),signature) >= 0 then do
-            if settle(1) = 0 then return 0
-            fact = pointvalue(item.id(),value.bank(),value.index(),_integer)
-            if fact.known() then do
-              literal = fact.literal()
-              if literal.kind() = 'I' then replacement = literal
+        if _values & whole = 0 & mask = catalog.componentmask('I') then do
+          /* The checked read still denotes its original integer after an
+           * equivalent transport rewrite. Facts belong to that frozen read,
+           * never to a carrier staged in fields() or found above. */
+          original = item.operand(j)
+          if original.kind() == 'R' & original.bank() == 'r' then do
+            if _frames[f].kind(original.index()) = 1 then do
+              signature = ''
+              do k = 1 to values[0]
+                operand = values[k] as .lltarget..operand
+                if k = j then signature = signature || 'I'
+                else signature = signature || operand.kind()
+              end
+              if catalog.find(item.mnemonic(),signature) >= 0 then do
+                if settle(1) = 0 then return 0
+                fact = pointvalue(item.id(),original.bank(),original.index(),_integer)
+                if fact.known() then do
+                  literal = fact.literal()
+                  if literal.kind() = 'I' then replacement = literal
+                end
+              end
             end
           end
         end
@@ -2524,7 +2558,9 @@ request: class
       if index.opcode(op) <= 16 then iterate
       assembler setattrs reads,0; assembler setattrs writes,0
       assembler setattrs kills,0; assembler setattrs observes,0
-      if f >= 2 & _drop[item.id()] = 0 then do
+      /* Denied frames have no domains. Keep their required empty put below,
+       * without decoding operands or scanning an unused component frontier. */
+      if f >= 2 & _drop[item.id()] = 0 then if _frames[f].allowed() then do
         /* Retained local handlers can observe these values and can resume
          * with these fields changed. One finite frame envelope replaces
          * per-origin signal edges; it never contributes a must-kill. */

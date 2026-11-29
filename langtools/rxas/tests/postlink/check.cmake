@@ -226,23 +226,49 @@ endforeach()
 # Matching-component interference has independent value/status and ignored
 # BEFORE_WRITES failure targets. The diamond's two explicit calls select
 # zero/one actuals independently of the native main argv-vector convention.
-foreach(kind coalescing coalescing-overflow coalescing-flags)
+foreach(kind coalescing coalescing-unselected coalescing-overflow coalescing-flags)
   set(arm "${task}/${kind}")
   file(MAKE_DIRECTORY "${arm}" "${arm}/context")
-  run_checked("${ASSEMBLER}" -n -o "${arm}/root" "${SOURCE}/${kind}.rxas")
-  run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${SOURCE}/${kind}.expected.rxas")
+  set(input "${SOURCE}/${kind}.rxas")
+  set(hand_input "${SOURCE}/${kind}.expected.rxas")
+  if(kind STREQUAL "coalescing-unselected")
+    # Preserve the matched source/hand pair. Only this generated variant adds
+    # an untouched, unselected attribute body with a large local frontier.
+    file(READ "${SOURCE}/coalescing.rxas" original)
+    file(READ "${SOURCE}/coalescing.expected.rxas" handwritten)
+    set(padding [=[
+padded_unselected() .locals=128
+  null r0
+  load r1,1
+  setattrs r0,r1
+  load r2,7
+  isetattr1 r0,1,r2
+  igetattr1 r3,1,r0
+  ret r3
+]=])
+    set(input "${arm}/padded.rxas")
+    set(hand_input "${arm}/padded.expected.rxas")
+    file(WRITE "${input}" "${original}\n${padding}")
+    file(WRITE "${hand_input}" "${handwritten}\n${padding}")
+  endif()
+  run_checked("${ASSEMBLER}" -n -o "${arm}/root" "${input}")
+  run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${hand_input}")
   run_checked("${LINKER}" -o "${arm}/normal" "${arm}/root.rxbin")
   run_checked("${LINKER}" -o "${arm}/hand-linked" "${arm}/hand.rxbin")
   set(procedures --procedure main)
-  if(kind STREQUAL "coalescing")
+  set(capabilities "layout dead copies assign")
+  if(kind STREQUAL "coalescing-unselected")
+    set(capabilities all)
+  endif()
+  if(kind STREQUAL "coalescing" OR kind STREQUAL "coalescing-unselected")
     list(APPEND procedures --procedure choose)
   endif()
   run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
     --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
     --scratch "${arm}/context" ${procedures}
-    --capabilities "layout dead copies assign" -o "${arm}/cleaned.rxbin")
+    --capabilities "${capabilities}" -o "${arm}/cleaned.rxbin")
   file(READ "${arm}/context/cleaned-root.rxas" cleaned)
-  if(kind STREQUAL "coalescing")
+  if(kind STREQUAL "coalescing" OR kind STREQUAL "coalescing-unselected")
     set(expected "9\n7\n")
     if(cleaned MATCHES "(^|\n)[ \t]*icopy[ \t]")
       message(FATAL_ERROR "coalescing: compatible diamond lifelines retained a typed commit\n${cleaned}")
@@ -256,6 +282,27 @@ foreach(kind coalescing coalescing-overflow coalescing-flags)
     set(expected "7\n256\n512\n")
     if(NOT cleaned MATCHES "(^|\n)[ \t]*icopy[ \t]")
       message(FATAL_ERROR "flags: equal integers cannot merge distinct observed status bands\n${cleaned}")
+    endif()
+  endif()
+  if(kind STREQUAL "coalescing-unselected")
+    string(REGEX MATCH "(^|\n)[ \t]*padded_unselected\\(\\)[^\n]*" header "${cleaned}")
+    string(STRIP "${header}" header)
+    if(NOT header MATCHES "[.]locals=128([ \t]|$)")
+      message(FATAL_ERROR "unselected padded frame must retain its declared extent\n${cleaned}")
+    endif()
+    string(FIND "${cleaned}" "${header}" padded_start)
+    string(SUBSTRING "${cleaned}" ${padded_start} -1 padded)
+    string(REGEX MATCHALL "(^|\n)[ \t]*[A-Za-z][A-Za-z0-9]*[ \t]+[^\n]*" rows "${padded}")
+    set(actual_padding "")
+    foreach(row IN LISTS rows)
+      string(STRIP "${row}" row)
+      string(REGEX REPLACE "[ \t]+" " " row "${row}")
+      string(REGEX REPLACE "[ \t]*,[ \t]*" "," row "${row}")
+      list(APPEND actual_padding "${row}")
+    endforeach()
+    set(expected_padding "null r0;load r1,1;setattrs r0,r1;load r2,7;isetattr1 r0,1,r2;igetattr1 r3,1,r0;ret r3")
+    if(NOT actual_padding STREQUAL expected_padding)
+      message(FATAL_ERROR "unselected padded body changed: [${actual_padding}]")
     endif()
   endif()
   foreach(image normal hand-linked cleaned)
