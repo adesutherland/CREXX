@@ -1871,7 +1871,13 @@ ordinary imported identities supplied by the graph. The cohort owns frozen
 procedure identities and lazily parsed selected-body snapshots. Native projection
 checks the original image digest once per requested body; ordinary reuse checks
 loaded owner/revision identities without rereading the image or recursively
-validating profiles. Replacing or expiring the source cohort invalidates facts.
+validating profiles. A sparse successful-load index bounds those checks by the
+actual ready providers, independently of the manifest's procedure count. The
+canonical state map still rejects recursive in-progress and failed loads. Each
+new ready index entry charges one preparation work unit and eight logical bytes
+before publication; reuse neither republishes nor recharges it. Root and every
+ready source owner remain checked, including after source replacement. Replacing
+or expiring the source cohort invalidates facts.
 Qualified calls back into the current original member map to their canonical
 procedure name and then the current rewritten owner. They never borrow an old
 root-body summary after that owner changes.

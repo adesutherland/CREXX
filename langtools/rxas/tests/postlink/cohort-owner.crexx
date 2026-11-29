@@ -104,6 +104,12 @@ main: procedure = .int
   fact = profile.ownedtreeeffects(functionid)
   failures = failures + check(fact.valid(),'structural inventory belongs to the exact source')
   observations = fact.observations(); catalog = .llrxascatalog..catalog(); bit = .int; selected = .int
+  firstobservations = context.observations(0,'probe',reference fact,8)
+  readywork = context.profilework(); preparationwork = context.usedwork(); preparationbytes = context.usedbytes()
+  secondobservations = context.observations(0,'probe',reference fact,8)
+  failures = failures + check(firstobservations >= 0 & secondobservations = firstobservations,'a loaded provider is reusable with the same observation result')
+  failures = failures + check(context.valid() & readywork > 0 & context.profilework() = readywork,'ready provider validation preserves the completed profile subset')
+  failures = failures + check(context.usedwork() = preparationwork & context.usedbytes() = preparationbytes,'ready provider reuse neither republishes nor recharges preparation')
   select kind
     when 'quiet' then failures = failures + check(observations = 0,'ordinary scalar provider has no physical observations')
     when 'frame' then do
@@ -118,6 +124,16 @@ main: procedure = .int
   end
   affected[1] = 'main'
   if kind = 'quiet' then do
+    failedcontext = .llrxaspost..cohort(helper,directory || '/missing-provider-image.rxbin',directory)
+    failedprepared = failedcontext.prepare(reference root,0,0)
+    failures = failures + check(failedprepared,'failed-provider control retains an independent valid manifest')
+    if failedprepared then do
+      failedwork = failedcontext.usedwork(); failedbytes = failedcontext.usedbytes()
+      firstflags = failedcontext.ownershipflags(0,'probe',reference fact,8)
+      secondflags = failedcontext.ownershipflags(0,'probe',reference fact,8)
+      failures = failures + check(firstflags = 63 & secondflags = 63 & failedcontext.valid(),'failed provider requests remain unknown without invalidating the root')
+      failures = failures + check(failedcontext.profilework() = 0 & failedcontext.usedwork() = failedwork & failedcontext.usedbytes() = failedbytes,'failed loads publish no ready profile or repeated preparation charge')
+    end
     failures = failures + quietpanel(helper,image,directory,reference root,'all')
     failures = failures + quietpanel(helper,image,directory,reference root,'dead assign')
   end

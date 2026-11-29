@@ -362,6 +362,28 @@ it must not replace the measured execution work with an expanding proof project.
   provider must fail identity admission. Coarse stage markers are diagnostic;
   measure preparation separately from generated execution. Self-application
   and the approximately 10x outcome remain open.
+  The current selected-body diagnostic exposes another whole-envelope cost:
+  the read census initially queues every projected operation, and dead cleanup
+  repeats census/CFG/record checks before rejecting unselected frames. The
+  linked-provider validity chain amplifies each CFG getter by scanning every
+  manifest procedure even when only a few provider bodies are loaded. First
+  replace that scan with a sparse successful-load index, preserving root and
+  every published provider's source validation, the canonical loading/failed
+  state map and strict refusal. Charge each new ready index entry once before
+  publication; profile-work diagnostics reuse the same index without counting
+  it again. Reuse the existing quiet/frame, failed-provider, refusal and source
+  replacement controls. Focused reuse, failed-provider, refusal, stale-root
+  and frame-observation checks pass. The unchanged-target replay still stops
+  in dead cleanup; removal of the catalogue-wide validity scan does not explain
+  its dominant remaining cost. Keep scoped dead traversal and the exact point
+  of any demanded proof open;
+  any later narrowing must retain permanent read roots, selected unreachable
+  operations and writer wakeups, rather than filtering only writer rows.
+  The original selected spend body remains a cost-diagnosis baseline. The current
+  native producer inlines that helper, so optimising the old exported helper
+  cannot establish generated improvement for the current worker. The ensuing
+  generated comparison must select actually executed current implementation code
+  in its full checked module/provider envelope.
 
 The blocker audit distinguishes three remaining families. Operational duties
 (selected handler effects, live parent/EXPOSE aliases, argument capture, numeric
@@ -599,16 +621,27 @@ The prepared comparison preserves complete result/input state, public accounting
 all-six-group consumer output and the independent hand shape. The declared source
 work units agree with the native port; this tiny control has no requeue
 amplification. Its current execution ratio remains outside the research target.
-Current RXAS and VM counts expose repeated budget-helper calls, field loads,
-generic string-status comparisons and integer identity arithmetic; native C uses
-scalar fields and an integer status and eliminates that identity arithmetic.
-Reference setup, generic arrays, call/frame handling and result retirement also
-remain execution/representation costs. These findings do not justify removing
+The baseline RXAS exposed repeated budget-helper calls, field loads, generic
+string-status comparisons and integer identity arithmetic. E2/E3 remove the
+hot budget-helper calls and string-status tests, batch domain charging and
+simplify literal/control transport. Field access, reference setup, generic
+arrays, remaining scalar transport, call/frame handling and result retirement
+remain execution/representation candidates; native C retains ordinary scalar
+fields and compiler simplification. These findings do not justify removing
 validation or claiming that every remaining cost is unavoidable interpreter work.
 Whole-image marginal VM counts include the driver's untimed receipt oracle;
 bounded native samples do not supply exclusive Rexx procedure/opcode CPU shares.
 Keep this limitation explicit, and use STEP02-D before treating current emitted
-code as the best Rexx implementation. Medium scaling, actual upstream algorithm
+code as the best Rexx implementation. The independent instruction audit also
+found that module initializers and nested native-to-bytecode run entries
+rebuild profiling catalogues and overwrite the same output. Until the owning
+profiler is repaired, a private counts-only root-run diagnostic suppresses
+initializer and child instrumentation before setup. It includes ordinary
+bytecode call frames but explicitly omits initializer and nested-run instruction,
+call and branch counts. TLS allocation/value counts include nested activity
+while the root profile is active; pre-root initialization is excluded. This is
+a scoped solver census, not a whole-image report or timing baseline. Preserve runtime execution and normal owner cleanup; do not infer
+solver counts from a child callback's overwritten file. Medium scaling, actual upstream algorithm
 comparison and complete consumer feasibility remain open.
 
 **RPERF-STEP02-D — apply the improved optimiser to its own code — bounded attempt diagnosed; transformed comparison open.**

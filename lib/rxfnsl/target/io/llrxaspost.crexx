@@ -126,6 +126,8 @@ cohort: class
   _units = .llrxaspost..unit[]
   _loaded = .int[]
   _reader = .llrxasinput..reader
+  /* Sparse successful-publication index; the canonical state map stays dense. */
+  _zzreadyunits = .int[]
   *: factory
     arg helper = .string, image = .string, directory = .string, preparationwork = 5000000, bytes = 67108864
     _helper = helper; _image = image; _directory = directory
@@ -213,8 +215,10 @@ cohort: class
     if _ready = 0 | _status <> 'ok' | <refvalid>(_root) = 0 then return 0
     root = dereference _root
     if root.valid() = 0 | root.identity() <> _rootidentity then return 0
-    do i = 1 to _loaded[0]
-      if _loaded[i] = 2 then do; if _units[i].valid() = 0 then return 0; end
+    i = .int; found = .int
+    do i = 1 to _zzreadyunits[0]
+      found = _zzreadyunits[i]
+      if _loaded[found] = 2 then do; if _units[found].valid() = 0 then return 0; end
     end
     return 1
   target: method = .int
@@ -288,6 +292,13 @@ cohort: class
       unit_ref = reference _units[found]; selected = dereference unit_ref
       facade = .llrxaspost..providers(reference self) as .lltargettransfer..linkedproviders
       if selected.prepare(facade,_member[found],budget) = 0 then do; _loaded[found] = 3; return 0; end
+      /* Charge before publication: an advisory callback still sees state1.
+       * Index first, then publish state2 without an intervening callback. */
+      if preparecharge(1,8) = 0 then do
+        _loaded[found] = 3
+        ignored = account.constructionfailure('limit',_message); return 0
+      end
+      _zzreadyunits[_zzreadyunits[0] + 1] = found
       _loaded[found] = 2
     end
     return 1
@@ -304,9 +315,10 @@ cohort: class
   /** Diagnostic subset of already charged cleanup work. These completed
    * profile constructions are not added to the enclosing total again. */
   profilework: method = .int
-    work = 0
-    do i = 1 to _loaded[0]
-      if _loaded[i] = 2 then work = work + _units[i].profilework()
+    work = 0; i = .int; found = .int
+    do i = 1 to _zzreadyunits[0]
+      found = _zzreadyunits[i]
+      if _loaded[found] = 2 then work = work + _units[found].profilework()
     end
     return work
 
