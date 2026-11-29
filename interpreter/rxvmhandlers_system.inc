@@ -2150,10 +2150,6 @@ RXVM_HANDLER(IGETATTR1_REG_INT_REG, VM_ADVANCE(3);
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
-        }
         selected = object->attributes[(size_t)index - 1u];
         rxinteger source = selected->int_value;
         REG_OP(1)->int_value = source;
@@ -2166,10 +2162,6 @@ RXVM_HANDLER(IGETATTR1_REG_REG_REG, VM_ADVANCE(3);
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(3);
         value *selected;
-        if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
-        }
         selected = object->attributes[(size_t)index - 1u];
         rxinteger source = selected->int_value;
         REG_OP(1)->int_value = source;

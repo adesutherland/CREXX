@@ -1485,9 +1485,13 @@ clearing an externally linked register when a logical attribute slot is deleted.
 
 `IGETATTR1`/`FGETATTR1`/`SGETATTR1` and their `*SETATTR1` counterparts
 access one existing one-based child directly, without a temporary pointer
-binding or count growth. Bounds are checked before writes; `OUT_OF_RANGE`
-leaves the destination unchanged. The instruction captures register indexes
-and sources before destination mutation, including self/linked aliases.
+binding or count growth. The two `IGETATTR1` forms trust the caller/compiler
+to supply a positive index selecting an existing child. They perform no bounds
+check and raise no catchable condition. Checked callers can use `GETATTRS` and
+`ICHKRNG` at their admission boundary; a failing check must skip the read.
+The other typed forms check bounds before writes; `OUT_OF_RANGE` leaves the
+destination unchanged. Each instruction captures register indexes and sources
+before destination mutation, including self/linked aliases.
 Integer/float forms touch only that scalar field. String forms own exact bytes
 and byte/character metrics, reset the private lookup cache and replace only
 UTF-valid/count and normalization certificates. Object initialization, other
@@ -1495,6 +1499,12 @@ status bands, native/reference payloads, other scalar facets and children stay
 unchanged; neither the native COPY hook nor whole-value setter cleanup runs.
 The literal installer uses existing constant metrics; NUTF8 builds infer no
 UTF/count or normalization certificates. See the [RXAS attribute contract](RXAS_ASSEMBLER.md#attribute-array-helpers).
+
+Initialized typed class-field emission already supplies existing slots and
+needs no additional per-read check. Growing array indexing still uses
+`MINLINKATTR1` when it must create a missing child; a trusted getter never
+performs that construction. Invalid trusted operands violate the instruction
+precondition; they do not introduce a resuming-handler edge in the catalogue.
 
 `status.all_type_flags` is a partitioned 32-bit status word stored as
 `uint32_t`. The masks live in `binutils/include/rxflags.h` so

@@ -361,8 +361,9 @@ typed_aliases() .locals=12
 typed_aliases_fail:
     ret 0
 
-/* Each member has one causal failure control, rather than a form matrix.
- * Ignoring a failure skips the instruction without changing any value. */
+/* IGETATTR1 trusts an existing child: checked callers validate at their
+ * boundary and skip the read on failure. Other typed forms still check their
+ * own bounds. Ignoring a failure changes no value and does not admit a read. */
 typed_bounds() .locals=8
     setattrs r1, 1
     isetattr1 r1, 1, 7
@@ -376,7 +377,8 @@ typed_bounds() .locals=8
     fcopy r2, r3
 
     sigbr typed_bounds_iget, "OUT_OF_RANGE"
-    igetattr1 r2, 0, r1
+    getattrs r4, r1
+    ichkrng 0, 1, r4
     ret 0
 typed_bounds_iget:
     sigbr typed_bounds_fget, "OUT_OF_RANGE"
@@ -402,7 +404,8 @@ typed_bounds_fset:
     ret 0
 typed_bounds_sset:
     sigignore "OUT_OF_RANGE"
-    igetattr1 r2, 2, r1
+    getattrs r4, r1
+    ichkrng 2, 1, r4
     ieq r0, r2, 17
     brf typed_bounds_fail, r0
     feq r0, r2, 8.5

@@ -21,6 +21,8 @@ retry_getter() .locals=4
   null r0
   copy r0,a1
 retry:
+  getattrs r1,r0
+  ichkrng 2,1,r1
   igetattr1 r2,2,r0
   ret r2
 failed:

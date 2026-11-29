@@ -14,7 +14,9 @@ raising operation encounters a dead target.
 
 Typed attribute GET/SET forms access one existing child without a pointer
 binding or growth. Their one-based index must be in `1..num_attributes`;
-`OUT_OF_RANGE` occurs before any destination write. Index and source values
+`igetattr1` trusts this precondition and raises no catchable condition.
+The other forms check bounds and raise `OUT_OF_RANGE` before any destination
+write. Index and source values
 are captured before a destination can overwrite them, including linked aliases.
 Integer/float access changes only that scalar component. String access owns
 the exact bytes and logical metrics, resets the private lookup cache, and
@@ -57,7 +59,13 @@ Read an existing child's integer component into the destination integer componen
 | `0x029a` | `igetattr1 rDest,rIndex,rObject` | Integer register index. |
 
 The [typed component contract](#typed-scalar-components) applies. This also
-transfers Boolean values represented in the integer component.
+transfers Boolean values represented in the integer component. Both forms
+trust the caller/compiler to supply a positive index selecting an existing
+child; they perform no bounds check or child creation. Checked callers may
+validate with `getattrs` and `ichkrng` at their boundary, skipping the read on
+failure. Initialized typed class fields already provide this precondition.
+Growing array indexing continues to use `minlinkattr1` when construction is
+required. All other destination components, payloads and status survive.
 
 ## `sgetattr1`
 

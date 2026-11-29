@@ -1,6 +1,7 @@
-/* cREXX License (MIT). Retry enters GET without recapturing the snapshot.
- * The handler repairs only the original source. The old snapshot must fail
- * twice and return 2; an unsafe direct-source GET would instead return 9. */
+/* cREXX License (MIT). Retry checks the snapshot before its trusted GET,
+ * without recapturing it. The handler repairs only the original source.
+ * The old snapshot must fail twice and return 2; forwarding this checked
+ * read to the changed original would instead return 9. */
 .globals=1
 main() .locals=3 .entry=program-default
   null g0
@@ -21,6 +22,8 @@ retry_getter() .locals=4
   null r0
   copy r0,a1
 retry:
+  getattrs r1,r0
+  ichkrng 2,1,r1
   igetattr1 r2,2,r0
   ret r2
 failed:

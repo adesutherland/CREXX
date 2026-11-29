@@ -221,8 +221,8 @@ in the selected operations. It does not erase explicit resource lifetimes,
 required language errors or the independent handwritten-code target.
 
 Start with the observed scalar arithmetic/ICOPY discrepancy, then the measured
-BGETU8 read; inspect the same slice's attribute/copy/branch instructions before
-widening. Keep implementation costs, optimiser preparation and generated execution
+existing-child attribute and BGETU8 reads; inspect the same slice's copy/branch
+instructions before widening. Keep implementation costs, optimiser preparation and generated execution
 separate. Existing historical fixtures are migration inputs, not authority for a
 superseded opcode contract. Do not add a proof framework to preserve removed duties.
 
@@ -241,14 +241,31 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   controls are checked. Native metadata retention and rich cleanup's existing
   partial diagnostic-mapping policy remain distinct; no TRACE implementation
   change is selected by this increment.
-- **ISA01-2 — remaining hot accesses: todo, after ISA01-1 measurement.** Rank
-  the measured attribute/link/get/unlink sequences and BGETU8 by actual use and
-  removable VM work, not by which opcode was discussed first. Review BGETU8
-  checks and component-write cost against the trusted instruction contract.
-  State the compiler/source API admission contract explicitly; retain genuinely
-  checked APIs through their owning checks, without adding per-read runtime proof
-  machinery to a trusted operation. Classify remaining hot opcode costs before
-  selecting additional families. Broader binary/float migration is not implicit.
+- **ISA01-2 — hot existing-child reads: focused checks complete.** Compare the retained
+  four-read solver hand candidate against the unchanged packets, full state,
+  accounting and C control. Sealed prefix/member arrays and same-visit prepared
+  successor arrays establish its existing-child precondition. This is a
+  source-specific headroom comparison, not a general array rewrite.
+  Select IGETATTR1 forms 665/666 as trusted existing-child I-only reads: caller
+  admission owns a positive existing index; remove intrinsic range branches and
+  catchable signals, without adding a runtime proof token or changing payload
+  retirement. Preserve operand capture, aliases and hidden child/topology
+  dependencies. Independent target is one direct getter with no intrinsic
+  range branch. Existing checked negative controls use explicit GETATTRS and
+  ICHKRNG at their actual entry/retry point, checking the snapshot owner rather
+  than a subsequently modified original. Keep growing MINLINKATTR1 unchanged:
+  ordinary source array indexing creates missing children and cannot blindly
+  become a noncreating read. No general induction solver, global setter change,
+  float/string getter migration or new opcode is selected. Reuse native
+  attribute/metadata controls and the checked snapshot-retry witness, then
+  compare the same ordinary VM/solver with bounds overhead separately from
+  eliminated dispatches. The metadata, native attribute controls and maintained
+  positive all-group/copies-only and checked snapshot-retry witnesses pass.
+  Ordinary Release shows the intended shorter native handler but no established
+  material solver gain; the four-read hand candidate remains unapplied because
+  fewer dispatches did not provide reliable benefit. No general array rule is
+  justified by this result. BGETU8 remains next for deliberate source-API admission
+  review; broader binary migration is not implicit.
 - **ISA01-3 — signal and database simplification: integer family checked;
   remaining hot instructions open.** The selected identity has no possible
   overflow and its replacement carries no catchable failure. I-only operations

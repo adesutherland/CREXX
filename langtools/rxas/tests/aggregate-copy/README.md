@@ -32,13 +32,16 @@ exit remain binding. This pair remains outside the physical level-2 aggregate
 registrations; its separate typed-GET integration is open. The LINKATTR/ICOPY
 case above is already qualified there.
 
-`typed-getter-retry-retain` is its independent retry negative. The temporary
-appears only at NULL, COPY and GET, but a label permits retrying GET without
-recapture. Its first range failure grows and changes only the original parent;
-the unchanged snapshot must fail again and return `2`. Replacing its GET owner
-with the original source would incorrectly return `9`. The original and hand
-target retain the COPY and bounded local handler. These typed-GET controls run
-through the rich postlink test; they are not physical level-2 registrations.
+`typed-getter-retry-retain` is its independent retry negative. The retry
+label checks the captured snapshot's attribute count with GETATTRS/ICHKRNG
+before its trusted existing-child IGETATTR1; it never recaptures the parent.
+Its first range failure grows and changes only the original parent. The
+unchanged snapshot must fail again and return `2`; forwarding the checked read
+to the changed original would incorrectly return `9`. The original and hand
+target retain the snapshot COPY, explicit range admission on every retry and
+bounded local handler. The check belongs to the snapshot, not the changed
+original or a point before the retry label. These typed-GET controls run through
+the rich postlink test; they are not physical level-2 registrations.
 
 `typed-getter-window-retain` isolates implicit argument use. Its temporary is
 spelled only in NULL/COPY/GET, then passed by a counted CALL window. The consumer

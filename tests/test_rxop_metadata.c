@@ -664,14 +664,26 @@ static void check_typed_attribute_contracts(void) {
                   attribute.component == cases[i].component &&
                   attribute.flag_mask == flag_mask,
               "typed attribute selected-child projection differs from its authored contract", op);
-        check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
-                  signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
-                  signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
-                  signal.failure_writes == RXOP_OP_NONE &&
-                  signal.failure_component_writes == RXOP_COMPONENT_NONE &&
-                  signal.failure_context_writes == RXOP_CONTEXT_NONE &&
-                  (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
-              "typed attribute bounds failure must precede all writes", op);
+        if (code == OP_IGETATTR1_REG_INT_REG || code == OP_IGETATTR1_REG_REG_REG) {
+            check(signal.state == RXOP_SIGNAL_STATE_NONE &&
+                      signal.phase == RXOP_SIGNAL_PHASE_NONE &&
+                      signal.source == RXOP_SIGNAL_SOURCE_NONE && !signal.static_names &&
+                      signal.failure_writes == RXOP_OP_NONE &&
+                      signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+                      signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+                      signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
+                      signal.continuations == RXOP_SIGNAL_CONT_NORMAL,
+                  "trusted existing-child integer GET has no catchable bounds edge", op);
+        } else {
+            check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+                      signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                      signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
+                      signal.failure_writes == RXOP_OP_NONE &&
+                      signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+                      signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+                      (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
+                  "checked typed attribute bounds failure must precede all writes", op);
+        }
         check(effects.state == RXOP_EFFECT_CLASSIFIED &&
                   effects.callback_inventory_complete && !rxop_callback_obligations(code) &&
                   !(effects.semantics & (RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE |

@@ -673,8 +673,14 @@ index still must be in range. Invalid ranges raise `OUT_OF_RANGE`.
 Typed scalar access uses `igetattr1`, `fgetattr1`, `sgetattr1`
 `destination,index,object` and `isetattr1`, `fsetattr1`, `ssetattr1`
 `object,index,source`. Indexes are integer literals or registers; SET sources
-are registers or matching typed literals. All forms check `1..num_attributes`
-before any write and raise `OUT_OF_RANGE` without growing or rebinding a slot.
+are registers or matching typed literals. The two `igetattr1` forms trust
+the caller/compiler to supply an index in `1..num_attributes`. They do not
+check bounds or raise a catchable condition. A checked caller can use
+`getattrs` and `ichkrng` before admission and must skip the read if validation
+fails. Initialized class-field access needs no additional per-read check.
+The other typed forms check bounds before any write and raise `OUT_OF_RANGE`.
+None of these transfers grows or rebinds a slot; growing array access retains
+`minlinkattr1` when a missing child must be created.
 Index and source are captured before a destination can overwrite either.
 I/F access changes only the selected integer/float component. S access owns
 bytes and logical metrics, resets its private lookup cache, and transfers only
