@@ -892,30 +892,9 @@ request: class
     if _observing then call observerflow()
     _flowwork = 0; _flowbytes = 0; _flowready = 1
     if settle() = 0 then return 0
-    if _linked then do
-      /* A foreign METALOADCALLERADDR observes physical continuation offsets,
-       * so pinning register layout alone cannot authorize control/dead edits.
-       * Reuse the same structural inventory/cache needed by ownership below;
-       * no point solve is requested merely to close executable observations. */
-      catalog = .llrxascatalog..catalog(); observationmask = catalog.observationmask('code')
-      bit = catalog.observationmask('module'); assembler ior observationmask,observationmask,bit
-      bit = catalog.observationmask('unknown'); assembler ior observationmask,observationmask,bit
-      mask = .int; overlap = .int
-      do i = 1 to _current.procedures()
-        body = _current.procedure(i)
-        inventorywork = _work; inventorybytes = _bytes
-        if settle(1) = 0 then return 0
-        ownership = _flow.ownershipinventory(body.functionid())
-        if settle() = 0 then return 0
-        if _observing then call observerusage('subset.observation.inventory',_work - inventorywork,_bytes - inventorybytes)
-        status = ownership.status()
-        if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
-        mask = ownership.observations()
-        if mask < 0 then return stop('cleanup.linked.executable.observation.unproved','keep')
-        assembler iand overlap,mask,observationmask
-        if overlap <> 0 then return stop('cleanup.linked.executable.observation','keep')
-      end
-    end
+    /* Reflection describes the transformed image. Selected frame/effect and
+     * ownership inventories below protect actual state without a module-wide
+     * proof that unrelated callees cannot inspect code or publish a module. */
     assembler setattrs _ssaownership,0
     assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
     assembler setattrs _edited,0; assembler setattrs _edits,0; assembler setattrs _drop,0

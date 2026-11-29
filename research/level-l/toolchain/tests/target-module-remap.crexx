@@ -117,7 +117,7 @@ main: procedure = .int
   canonicalresult = canonicalmap.rewrite(reference caller,callerload)
   failures = failures + check(canonical.complete(callerload,'relocation') & canonicalresult.status() = 'ok' & canonicalresult.renderable(),'canonical typed LOAD relocation authorizes the same checked identity map')
   observerdraft = .lltarget..draft('physical.observer','fixture:physical.observer',0)
-  observerat = observerdraft.synthetic('caller-frame reflection retains physical observation')
+  observerat = observerdraft.synthetic('caller address describes the transformed image')
   observerbody = observerdraft.procedure('main',1,observerat)
   call objectarraydrop fields; fields[1] = observerbody.reg('r',0) as .object
   observerop = observerbody.emit('metaloadcalleraddr',fields,observerat)
@@ -128,11 +128,11 @@ main: procedure = .int
   /* Canonical construction is lazy; seal before selecting a relocation
    * premise, just as the ordinary canonical LOAD control above does. */
   failures = failures + check(observerprofile.status() = 'ok','canonical observer profile is sealed before remap admission')
-  failures = failures + check(observerprofile.unknownreason(observerop,'relocation') = 'catalog.physical.observation.unknown','caller-frame reflection retains its exact canonical relocation obligation')
+  failures = failures + check(observerprofile.complete(observerop,'relocation') & observerprofile.unknownreason(observerop,'relocation') = '','descriptive caller address has ordinary canonical relocation coverage')
   observermap = .lltargetremap..modulemap(reference observer)
   ignored = observermap.selectprofile(reference observer,1,reference observerprofile); ignored = observermap.seal()
   observerresult = observermap.rewrite(reference observer,observerop)
-  failures = failures + check(observerprofile.complete(observerop,'relocation') = 0 & observerresult.status() = 'keep' & observerresult.message() = 'remap.relocation.unknown','canonical caller-frame reflection still requires a physical-observation adapter')
+  failures = failures + check(observerresult.status() = 'ok' & observerresult.renderable(),'caller-address reflection remaps without an old-image observation adapter')
   omittedprofile = relocationpremises(reference caller,callerload,'omitted')
   omittedmap = .lltargetremap..modulemap(reference caller)
   ignored = omittedmap.selectprofile(reference caller,3,reference omittedprofile); ignored = omittedmap.seal()

@@ -208,10 +208,91 @@ may avoid. Do not generalise that cost to every frontend.
 
 ### Focused sequence and decision points
 
+**RPERF-STEP02-E — remove representation-preservation vetoes and reduce the
+matched execution gap — active.** The outcome remains approximately 10x the
+comparable C implementation with all optimisation groups and independent
+handwritten quality retained. A delegated blocker audit supports that outcome;
+it must not replace the measured execution work with an expanding proof project.
+
+- **E1 — current-image reflection checked; blocker dispositions recorded.**
+  Native catalogue, quiet/code/parent-frame reflection, normalisation, remapping
+  and raw-control checks pass; all-group coalescing retains its independent hand
+  quality. Remaining implementation support gaps follow E3. Introspection
+  describes the transformed running image. Numeric addresses, opcodes, instruction
+  counts and descriptive frame/image information need not match the unoptimised
+  image. Remove whole-module CODE/MODULE/UNKNOWN observation vetoes in shared
+  normalisation and linked cleanup. Preserve raw executable-target relocation,
+  operational parent-frame aliases, actual call/initializer effects and truthful
+  metadata. Audit native B, shared Level L and research inliner blockers by their
+  actual duty; remove representation-preservation-only rules, retain scoped
+  operational obligations and name remaining implementation gaps. Do not require
+  signal-receiver provenance merely to prove absence of image inspection.
+- **E2 — budget execution: numeric fast path checked; normal-producer inlining
+  open.** The real prepared liveness solver retains identical complete state,
+  fees and all-group emitted quality. Exact/strict limits, overflow and lifecycle
+  boundaries are checked with current inline metadata. Use numeric internal
+  status and an inlined normal debit path with no
+  string comparison or helper subcall; preserve public status strings at the
+  boundary. Keep exact fees, overflow/dimension checks, strict refusal and cold
+  warning/error behavior. Initially retain warning timing. Reduce check frequency
+  only with a proved block bound and correct exit/handoff accounting; do not
+  postpone strict refusal or silently change public counters.
+- **E3 — useful inlining and scalar rules: open.** Extend the native B producer's
+  observed scalar borrowing/helper shapes and shared Level L arithmetic/copy
+  rules. Preserve actual receiver evaluation, mutation, lifetime and failure
+  duties without demanding unused facts. The rich all-group postlink path has no
+  generic call-inlining pass; name the actual producer/consumer for every change.
+  The delegated signal work retains concrete VM-created receiver facts across
+  generic call parameters and permits known wrappers to retain unresolved inner
+  interface calls. Unknown signal kinds alone do not veto cloning; an unknown
+  actual callee keeps that call, not unrelated edits. Preserve evaluation order,
+  method effects, selected handlers and origin/payload without signal-route
+  enumeration or a special exemption for a helper name. For the existing checked
+  body-view child query, project only unchanged formal-entry object types from
+  captured actuals, preserving initializer ingress. Resolve a demanded exact
+  type/selector with indexed immutable RxGraph dispatch and the existing checked
+  certificate owner through a private lookup. Do not pre-enrol a class/site
+  cross-product or introduce a context cache, new solver or public schema.
+  Selected operational parent-storage effects remain a scoped wrapper-removal
+  obligation. The independent gateway target removes only the outer CALL;
+  method dispatch remains. A real METALINKPREG child retains its wrapper.
+  The final call-plus-body profitability decision may trade a removed call for
+  fewer than ten added cheap-operation proxy units. Keep existing Pareto wins,
+  cleanup-local comparisons and the existing node ceiling. This is a conservative
+  cost policy, not a semantic permission or an RXAS instruction count. Apply the
+  same saved-call allowance to scalar and object calls; separately retain a call
+  when expansion adds unpriced full-VALUE transport or allocation beyond its
+  ordinary ABI duties. Use actual passing modes and return ownership, with no
+  callee-name exemption or new serialized cost schema. Independent scalar-positive,
+  heavy-negative and added-object-copy witnesses qualify this new admission route.
+  Existing small hand-arm arithmetic/field changes alone did not establish a
+  material saving. Require useful emitted code and measure the resulting worker.
+- **E4 — generation and native comparison: open.** Source/compiler improvements
+  first benefit the native-built G0 worker after an affected rebuild. Level L
+  emitted-code rules benefit its generated G1 implementation and therefore G1's
+  execution when producing G2. Keep preparation, optimiser execution and generated
+  execution separate. Reuse the prepared solver, matching C control and the tiny
+  all-group consumer, then retry bounded genuine self-application. No full corpus
+  rebuild follows automatically. Report complete facts, meaningful work/access/
+  call counts, timings and the remaining native ratio; no kernel result closes
+  whole-compiler feasibility.
+
+The blocker audit distinguishes three remaining families. Operational duties
+(selected handler effects, live parent/EXPOSE aliases, argument capture, numeric
+restoration, reference expiry, raw-target relocation and atomic publication)
+remain scoped to the edit. Reference-borrowing getters, wider imported codec
+shapes and retained virtual calls are implementation support gaps, not semantic
+impossibilities. Node/growth thresholds, recursion limits and profitability are
+resource/cost policies, not correctness proofs. Diagnostic TRACE, code-layout
+concealment and mere signal possibility must not be reintroduced as such duties.
+
 This refines the existing numbered steps, without closing their open acceptance.
 Freeze the current checked implementation as the baseline. Use ordinary Release
 `rxbvm`, optimised producers and exact matching metadata/providers/runtime. Reuse
-prepared tools/images and enumerate missing dependencies before building. A local
+prepared tools/images and enumerate missing dependencies before building.
+A replaced owner requires current executable field layouts and current transitive
+inline-template exports: an old bundle must not reintroduce that owner's stale
+metadata merely because its executable consumers call public methods. A local
 research increment does not commission aggregate QA or a broad dependency build.
 
 The selected consumer requires `all`: values, control, layout, dead, copies and
@@ -373,12 +454,13 @@ shape must preserve receiver evaluation, owner errors and cleanup, admit no
 escaping view, and demonstrate useful emitted code before promotion. Increasing
 a size threshold alone cannot remove that gate.
 
-**Next material slice — projected call-state transfer.** The branch diagnostic
+**Remaining unmatched slice — projected call-state transfer.** The branch diagnostic
 separates scan/rewrite, quiet/discard and point/settle windows without adding
 nested totals. Its retained integer query returns unknown. A bounded passive
 replay positively shows a pending projected run nested under that query, with
 reconciled preparation/solve/query accounting. Call-state transfer, including
-foreign resume joins, is the next concrete cost owner. Attribute its capture,
+foreign resume joins, is a concrete remaining cost owner after the selected
+matched-execution work in E2/E3. Attribute its capture,
 resume, return and repeated-state work on the same consumer, alongside remaining
 operand decoding, list copies and first-read access costs; do not stop at the
 first finding. Logical work is not an exclusive CPU share. Observer loss limits
@@ -456,7 +538,8 @@ prepared solver using current RXAS, an independently reviewed hand target using
 existing instructions, and the matched C implementation. Keep the same all-group
 consumer, accounting, lifetime/refusal duties and independent assembler-quality
 oracles. The hand arm measures code-generation headroom; it is not a production
-optimiser or an exemption from raw-code observation contracts. Change one mechanism
+optimiser or an exemption from operational frame/control contracts. Pure image
+inspection follows E1 and describes the transformed image. Change one mechanism
 at a time, then codify successful transformations in the shared rules. Only the
 remaining measured operations justify testing bulk RXPA or proposing an ISA change;
 a residual ratio alone does not identify a missing opcode. The instruction
@@ -577,29 +660,17 @@ round-trip control; do not broaden reader admission or discard metadata. This
 narrow compatibility repair is implemented with the maintained imported-module
 round-trip regression.
 
-The bounded input currently returns KEEP before any optimisation group: the
-module-wide observation gate reaches unselected `walkaccess`, whose relay path
-loses the concrete `runtime_signal` receiver supplied by SIGBRV. The first recorded
-unknown is `problem.name()` interface dispatch in `signalrelay(.signal)`, before
-SIGNALORIGIN delivery. This does not prove a code observation occurred. The trace
-is bounded and does not establish that this is the only blocker. No transformed
-worker or self-application speedup is qualified.
-
-Two shared repairs remain distinct. First, query canonical `procedureobservations`
-through an observation-only charged receipt instead of constructing unrelated
-full ownership/root/payload inventories for this gate. Such a receipt must not
-trigger lazy ownership construction or certify ownership; preserve passive status,
-stale-owner checks and complete fees. This can only make the current KEEP cheaper.
-Second, retain exact VM-created receiver provenance through the relay boundary
-while preserving arbitrary `.signal` implementations and the maintained raw-address
-negative. Do not exempt signalrelay globally or infer purity from its name. That
-precision repair needs its own coherent contract/review before implementation;
-then retry the optimiser-produced comparison when its measured headroom warrants
-that repair. The independent current-ISA hand comparison can identify headroom
-before this precision extension; it does not qualify production rewriting. The
-existing bounded private negative-branch diagnostic owns provenance and gate
-attribution, without new
-proof queries. An ownership residual reason is not observation provenance.
+The bounded input previously reached a whole-module observation refusal through
+unselected `walkaccess` and `signalrelay(.signal)`. Losing the concrete receiver
+at `problem.name()` made possible image inspection unknown. E1 supersedes that
+layout-freeze policy: no precise receiver proof is required merely to permit
+changed physical code representation. Preserve ordinary method effects and
+scoped operational frame obligations. The existing raw-address fixture must
+verify truthful transformed-image reflection and retained useful results;
+raw jump-table relocation remains a distinct control. No transformed-worker
+speedup is qualified until the bounded replay actually changes and runs the
+implementation. Do not add an observation-only receipt just to make an obsolete
+refusal cheaper.
 
 Native export/link preparation precedes the first optimisation attempt. Record
 whole-member preparation separately even though only one body is selected. The

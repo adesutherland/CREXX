@@ -115,6 +115,19 @@ weakening stable program semantics or changing the ISA.
     ordinary duties. The owning contract is
     [Diagnostic TRACE and optimization](langtools/doc/rxas-design.md#diagnostic-trace-and-optimization).
 
+11. **Optimisation need not hide itself.** Physical instruction addresses,
+    opcode sequences, instruction counts and descriptive call-stack/image
+    information may change under optimisation. Introspection describes the
+    transformed running image; no rule, proof or test may require the original
+    representation merely to conceal the transformation. Possible image
+    inspection, including through an unresolved call, is not a whole-module
+    veto. Preserve actual values, aliasing, call/initializer effects and
+    executable-address relocation. Operational parent-frame access is distinct
+    from descriptive frame inspection and may require a scoped adapter or
+    retained call. Hard-coded physical-layout assumptions need no-opt execution
+    or supported relocation. Before strengthening any blocker, name its real
+    observable duty; an existing conservative test is not that duty.
+
 ## Checkout, branches and release status
 
 Use the existing synchronized `develop` checkout for ordinary development,

@@ -2491,7 +2491,10 @@ profile: class
     normalcovered = .int; latecovered = .int; definitionmask = .int
     flagrule = .string; flagcapture = .int; flagreadmask = .int; flagwriter = .int; selectedmask = .int
     attributekind = .int; attributeref = .int; attributeindex = .int; attributemask = .int; attributeflags = .int
+    operational_observations = .int; observed = .int
     target = dereference _owner; catalog = .llrxascatalog..catalog(); value = .lltarget..operand
+    operational_observations = catalog.observationmask('code')
+    assembler inot operational_observations,operational_observations
     do n = 1 to target.records()
       item = target.record(n); opid = item.id()
       if operation(opid) = 0 then return
@@ -2840,7 +2843,11 @@ profile: class
       end
       if lltarget..normalsuccessors(code) = -2 & target.tablesite(opid) = 0 then call unknown(opid,'control','catalog.normal.successors.unknown')
       if catalog.unbounded(code) then call unknown(opid,'ownership','catalog.indirect.ownership.unknown')
-      if catalog.observations(code) <> 0 then do
+      /* Pure image descriptions follow this transformed owner. Every other
+       * observation, including an unknown mask, keeps its operational guard. */
+      observed = catalog.observations(code)
+      assembler iand observed,observed,operational_observations
+      if observed <> 0 then do
         call unknown(opid,'observations','catalog.physical.observation.unknown')
         call unknown(opid,'relocation','catalog.physical.observation.unknown')
       end

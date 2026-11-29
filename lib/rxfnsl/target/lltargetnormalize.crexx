@@ -684,27 +684,22 @@ bindingsteps: procedure = .int
   end
   return first
 
-/** Check whether an executable stream can change without an unadapted image
- * observer. Raw module/cell readers can inspect another procedure, so this is
- * a whole-module inventory rather than a local call-closure query. Dynamic
- * module publication is a separate unavailable-observer boundary. The catalogue
- * owns all observation categories; no source opcode names are selected here.
+/** Check whether the executable image contains unrelocatable raw control.
+ * Image readers describe the transformed canonical image; their presence does
+ * not require preserving old instruction addresses, opcodes or module contents.
+ * Actual frame, call and value effects remain with their scoped shared owners.
  * @param owner Exact checked source module, never mutated.
- * @param work Elementary whole-module inventory allowance.
+ * @param work Allowance for the one checked raw-control marker query.
  * @param bytes Diagnostic snapshot allowance.
  * @param effort Set to 1 to receive only status, diagnostics and usage with
  * typed effort.work or effort.bytes refusal at the checked allowance gate.
- * An observation names the exact owner and operation without source text.
- * @return change with keep when checked, unknown with the exact observer
- * diagnostic, and invalid or limit on failure. Ordinary requests with a
+ * @return change with keep when checked, unknown for raw unrelocatable control,
+ * and invalid or limit on failure. Ordinary requests with a
  * live owner retain the original module. Effort receipts carry no module.
  */
 codeview: procedure = .lltargetnormalize..change
   arg owner = reference .lltarget..module, work = 10000000, bytes = 67108864, effort = 0
-  resource_debit = .int
-  initialwork = work; initialbytes = bytes
-  item = .lltarget..record; source = .lltarget..module; i = .int; mask = .int; overlap = .int
-  reason = .string; diagnostic = .string
+  source = .lltarget..module
   if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.codeview.owner.expired')
   source = dereference owner
   if source.valid() = 0 then do
@@ -723,46 +718,8 @@ codeview: procedure = .lltargetnormalize..change
     if effort then return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',,,,1,0)
     return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',source,,,1,0)
   end
-  catalog = .llrxascatalog..catalog(); code = catalog.observationmask('code'); unknown = catalog.observationmask('unknown'); publication = catalog.observationmask('module')
-  if code = 0 | unknown = 0 | publication = 0 then do
-    if effort then return .change.resolved('invalid','normalization.codeview.catalogue.categories.missing')
-    return .change.resolved('invalid','normalization.codeview.catalogue.categories.missing',source)
-  end
-  do i = 1 to source.records()
-    resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
-    if (1 > work) then do
-      if effort then return .change.resolved('effort.work','normalization.codeview.work',,,,initialwork - work - 1,0)
-      if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.codeview.work',source)
-    end
-    item = source.record(i); if item.kind() <> 'instruction' then iterate
-    mask = catalog.observations(item.opcode()); reason = ''
-    assembler ior overlap,code,unknown
-    assembler iand overlap,overlap,mask
-    if overlap <> 0 then reason = 'normalization.codeview.executable.observation'
-    else do
-      assembler iand overlap,publication,mask
-      if overlap <> 0 then reason = 'normalization.codeview.runtime.observer.unavailable'
-    end
-    if reason = '' then iterate
-    if effort then do
-      /* Record the exact owner and operation without reading or constructing
-       * potentially large source and procedure names before byte admission. */
-      identity = source.identity() as .string; operation = item.id() as .string
-      extent = length(reason) + length(identity) + length(operation) + 82
-      if extent > bytes then return .change.resolved('effort.bytes','normalization.codeview.bytes',,,,initialwork - work,0)
-      diagnostic = reason || '|owner=' || identity || '|operation=' || operation
-      return .change.resolved('unknown',diagnostic,,,,initialwork - work,extent)
-    end
-    body = source.body(item.procedureid()); at = item.origin()
-    diagnostic = reason || '|module=' || source.name() || '|procedure=' || body.name() || '|operation=' || item.id() || '|source=' || at.filename() || ':' || at.first()
-    if ((length(diagnostic) + 64) < 0 | (length(diagnostic) + 64) > bytes) then do
-      if lllimits..admit('lltargetnormalize.bytes',bytes,length(diagnostic) + 64,0) = 0 then return .change.resolved('limit','normalization.codeview.bytes',source)
-    end
-    bytes = lllimits..remaining(lllimits..remaining(bytes,length(diagnostic)),64)
-    return .change.resolved('unknown',diagnostic,source,,,initialwork - work,initialbytes - bytes)
-  end
-  if effort then return .change.resolved('keep','normalization.codeview.checked',,,,initialwork - work,initialbytes - bytes)
-  return .change.resolved('keep','normalization.codeview.checked',source,,,initialwork - work,initialbytes - bytes)
+  if effort then return .change.resolved('keep','normalization.codeview.checked',,,,1,0)
+  return .change.resolved('keep','normalization.codeview.checked',source,,,1,0)
 
 /** A bounded source call/handler inventory rooted in checked main. This proves
  * observer ingress, not inherited policy values or signal destinations. Only
@@ -1026,6 +983,7 @@ placementchecked: procedure = .lltargetnormalize..change
   programroot = 0; rooted = 0; callbackclosed = 1; helperaffected = 0
   i = .int; j = .int; k = .int; e = .int; p = .int; fn = .int; child = .int; cursor = .int; installedop = .int; n = .int; found = .int; currentowner = .int; childowner = .int; next = .int
   flowwork = .int; flowbytes = .int; flowid = .int; profileid = .int; cfgid = .int; code = .int
+  operational_observations = .int; observed = .int
   item = .lltarget..record; installed = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; edge = .lltargetcfg..edge
   do
@@ -1060,6 +1018,8 @@ placementchecked: procedure = .lltargetnormalize..change
       bytes = lllimits..remaining(lllimits..remaining(bytes,graph.functions() * 24),64)
     end
     catalog = .llrxascatalog..catalog()
+    operational_observations = catalog.observationmask('code')
+    assembler inot operational_observations,operational_observations
     resource_debit = (source.procedures()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
     if (1 > work) then do
       if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
@@ -1135,7 +1095,9 @@ placementchecked: procedure = .lltargetnormalize..change
         item = body.record(j)
         if item.kind() <> 'instruction' then iterate
         if walkflow.reached(item.id()) = 0 then iterate
-        if catalog.observations(item.opcode()) <> 0 then do
+        observed = catalog.observations(item.opcode())
+        assembler iand observed,observed,operational_observations
+        if observed <> 0 then do
           unknown = 'normalization.placement.physical.observation|procedure=' || body.name() || '|operation=' || item.id()
           leave
         end

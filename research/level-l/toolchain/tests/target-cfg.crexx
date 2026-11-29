@@ -464,6 +464,7 @@ binaryliterals: procedure = .int
   return failures
 
 packedoperands: procedure = .int
+  row = .lltarget..record; actual = .lltarget..operand
   payload = '4100C3A9'x as .binary
   draft = .lltarget..draft('cfg.vector','fixture:cfg.vector',0)
   at = draft.synthetic('mixed packed operand fields')

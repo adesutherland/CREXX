@@ -1286,6 +1286,42 @@ retain diagnostic metadata. Retained events keep their order and valid
 coordinates. Source positions, executable TRACE controls and user handlers
 remain observable. The VM owns cold delivery and diagnostic presentation.
 
+### Transformed-image reflection
+
+Optimisation may change instruction addresses, opcode sequences, instruction
+counts and descriptive caller/stack information. Image introspection describes
+the transformed running canonical image, not the representation before
+optimisation. `METALOADCALLERADDR` returns that image's actual caller module and
+continuation, or the existing root sentinel. It reads no parent register and
+does not pin the parent's local layout. `METALOADINST`, operand readers and
+`METALOADDATA` likewise describe the resulting image. A possible image reader,
+including an unresolved call or dynamically loaded provider, is not a
+whole-module transformation veto or a demand to solve its signal routes.
+
+This allowance does not remove operational effects. `METALINKPREG` creates a
+real alias to physical parent storage; its selected values, mutations and
+lifetime remain binding. Dynamic call selection, argument/result capture,
+module initializers, handlers and ownership effects keep their scoped shared
+proofs. A known wrapper can retain an unresolved inner call rather than require
+devirtualisation before cloning. Unresolved executable control and raw packed
+jump-table addresses still require relocation or a scoped refusal. Source,
+procedure, class, signature and control metadata must remain consistent with
+the emitted image; descriptive associations may be partial under the preceding
+diagnostic-mapping contract.
+
+`lltargetnormalize.codeview` therefore checks the validated owner's cached raw
+control marker, without scanning for code/module/unknown observation masks.
+Linked cleanup applies frame/effect/ownership checks to the selected edits;
+it does not inventory every procedure merely to exclude image inspection.
+Shared placement and canonical relocation omit only the CODE bit from their
+operational-observation guard; every other bit and an unknown mask retain their
+existing scoped meaning.
+The canonical CODE observation describes reflection, not permission to freeze
+the old executable. Actual FRAME, MODULE, DEBUG and UNKNOWN effects retain their
+separate duties. The native source inliner, prepared inline transport and shared
+IR/target services must apply this same distinction; a catalogue classification
+alone does not supply missing inline payload or call-binding support.
+
 ### Ordinary control and the accepted SHRUG
 
 The shared library defaults to authored normal control plus retained cold
@@ -1845,8 +1881,9 @@ canonical frame/code/module/unknown observation mask over exact static callees
 and declared procedure handlers. A negative result is unknown, including a
 recursive or unavailable dependency. The existing ownership inventory retains
 that mask separately from argument/result descriptor and native-payload effects.
-`METALINKPREG` keeps physical caller slots; `METALOADCALLERADDR` also exposes a
-numeric continuation offset and therefore keeps caller instruction-cell layout.
+`METALINKPREG` keeps operational physical caller-slot access;
+`METALOADCALLERADDR` describes the transformed image's actual continuation and
+does not require old instruction-cell or register layout.
 Foreign initializer work remains unknown unless the selected target is in an
 already active member or has no initializers. No inherited default-HALT context,
 signal-route solving, scalar solve or private inliner algorithm is implied.
@@ -1863,8 +1900,9 @@ construction once. Observer OFF/ON accounting comparisons use matching initial
 profile-cache states; a cold construction and a warm lookup do different work.
 `layoutobserved()` separately retains physical frame layouts for real reflection
 and parent-observing handler envelopes, including otherwise-unused tail slots.
-Reference creation alone does not grant that frame-wide authority. Executable
-or module observations retain the shared code-view edit boundary.
+Reference creation alone does not grant that frame-wide authority. Code/image
+observation alone grants no frame-wide or module-wide veto under the
+[transformed-image reflection contract](#transformed-image-reflection).
 
 The canonical catalogue exposes `integerbranchrelation(opcode)` as an LT=1,
 EQ=2, GT=4 outcome subset and `integerbranchleft/right(opcode)` as one-based

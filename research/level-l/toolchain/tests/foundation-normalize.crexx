@@ -395,7 +395,7 @@ codeviewforms: procedure = .int
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; item = .lltarget..record; edge = .lltargetcfg..edge
   code = catalog.find('metaloadcalleraddr','R'); observations = catalog.observations(code)
   mask = catalog.observationmask('frame'); assembler iand overlap,observations,mask
-  failures = failures + check(overlap <> 0,'caller address retains its physical-frame observation')
+  failures = failures + check(overlap = 0,'descriptive caller address does not read physical parent storage')
   mask = catalog.observationmask('code'); assembler iand overlap,observations,mask
   failures = failures + check(overlap <> 0,'caller return-PC offset also observes executable stream layout')
   text = '.globals=1' || nl || 'main() .locals=3 .entry=program-default' || nl || 'null g0' || nl || 'load g0,5' || nl || 'isetunlink g0,g0' || nl
@@ -404,23 +404,39 @@ codeviewforms: procedure = .int
   failures = failures + check(parsed.status() = 0,'absolute executable-cell observer witness parses')
   if parsed.status() <> 0 then return failures
   observed = parsed.result(); graph = dereference observed.ir(); saved = graph.binary()
-  refused = lltargetnormalize..bindings(reference observed)
-  failures = failures + check(refused.status() = 'unknown' & pos('codeview.executable.observation',refused.message()) > 0 & pos('procedure=main',refused.message()) > 0 & refused.result().identity() = observed.identity(),'no-scratch compound retains original executable image for a catalogue code observer')
-  graph = dereference observed.ir(); failures = failures + check(graph.binary() = saved,'code observer refusal preserves exact input bytes')
+  reflectedprofile = .lltargettransfer..profile(reference observed)
+  do i = 1 to observed.records()
+    item = observed.record(i)
+    if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() <> 'metaloadinst' then iterate
+    instruction = reflectedprofile.instruction(item.id())
+    failures = failures + check(instruction.complete('relocation'),'pure image reader retains ordinary typed relocation authority')
+  end
+  admitted = lltargetnormalize..codeview(reference observed,1,1,1)
+  failures = failures + check(admitted.status() = 'keep' & admitted.reservedwork() = 1 & admitted.reservedbytes() = 0,'image reflection admission reads one raw-control marker without a record census')
+  limited = lltargetnormalize..codeview(reference observed,0,1,1)
+  failures = failures + check(limited.status() = 'effort.work','image reflection keeps typed effort exhaustion before its marker query')
+  limited = lltargetnormalize..codeview(reference observed,1,0,1)
+  failures = failures + check(limited.status() = 'effort.bytes','image reflection keeps typed byte admission')
+  absent = reference .lltarget..module; invalid = lltargetnormalize..codeview(absent)
+  failures = failures + check(invalid.status() = 'invalid','image reflection rejects an unavailable source owner')
+  rewritten = lltargetnormalize..bindings(reference observed)
+  failures = failures + check(rewritten.status() = 'changed','no-scratch compound can change the image inspected by a code reader')
+  graph = dereference observed.ir(); failures = failures + check(graph.binary() = saved,'image reflection rewrite preserves its input owner')
   text = '.globals=0' || nl || 'main() .locals=3 .entry=program-default' || nl || 'load r0,0' || nl || 'inc0' || nl || 'load r1,1' || nl || 'load r2,2' || nl || 'metaloadinst r0,r1,r2' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'explicit-code-observer.rxas','fixture:explicit.code.observer')
   failures = failures + check(parsed.status() = 0,'implicit rewrite executable-observer control parses')
   if parsed.status() <> 0 then return failures
-  explicitinput = parsed.result(); explicitrefusal = lltargetnormalize..explicit(reference explicitinput)
-  failures = failures + check(explicitrefusal.status() = 'unknown' & pos('codeview.executable.observation',explicitrefusal.message()) > 0 & explicitrefusal.result().identity() = explicitinput.identity(),'standalone implicit normalization also preserves observed instruction cells')
-  /* Runtime publication can introduce a reader outside this checked owner.
-   * Its availability gap is distinct from a known local code-reader opcode. */
+  explicitinput = parsed.result(); explicitrewrite = lltargetnormalize..explicit(reference explicitinput)
+  failures = failures + check(explicitrewrite.status() = 'changed','implicit normalization may change inspected instruction cells')
+  /* Runtime publication retains its real execution effects, while a possible
+   * newly loaded image reader does not freeze the pre-transform image. */
   text = '.globals=1' || nl || 'main() .locals=2 .entry=program-default' || nl || 'null g0' || nl || 'load g0,5' || nl || 'isetunlink g0,g0' || nl || 'load r1,"unselected-runtime-body"' || nl || 'metaloadmodule r0,r1' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'runtime-observer.rxas','fixture:binding.runtime.observer')
   failures = failures + check(parsed.status() = 0,'runtime observer publication control parses')
   if parsed.status() <> 0 then return failures
   published = parsed.result(); runtime = lltargetnormalize..bindings(reference published)
-  failures = failures + check(runtime.status() = 'unknown' & pos('codeview.runtime.observer.unavailable',runtime.message()) > 0 & runtime.result().identity() = published.identity(),'unselected runtime observers retain a distinct availability reason')
+  failures = failures + check(runtime.status() = 'changed','runtime module publication does not veto a no-scratch image rewrite')
   /* Static opcode descriptions do not inspect a module's executable cells.
    * Isolate the decoder from main's independent callback/context proof. */
   code = catalog.find('metadecodeinst','RR'); observations = catalog.observations(code)

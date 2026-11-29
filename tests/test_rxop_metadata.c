@@ -121,10 +121,10 @@ static void check_clone_contract(const OpInfo *op, int *categories,
               "direct conditional lacks ordered targets/fallthrough", op);
     }
     if (category == RXOP_CLONE_ORDINARY)
-        check(activation == RXOP_ACTIVATION_NONE &&
+        check((activation & ~RXOP_ACTIVATION_CODE) == RXOP_ACTIVATION_NONE &&
                   effects.implicit == RXOP_IMPLICIT_NONE &&
                   binding == RXOP_BINDING_NONE && successors != -2,
-              "ordinary clone hides an activation adapter/observation", op);
+              "ordinary clone hides an operational activation adapter/observation", op);
     if (binding != RXOP_BINDING_NONE)
         check((activation & RXOP_ACTIVATION_BINDING) &&
                   category != RXOP_CLONE_ORDINARY,
@@ -486,9 +486,15 @@ static void check_observation_masks(void) {
     check(rxop_observation_mask(OP_METALINKPREG_REG_REG) == RXOP_ACTIVATION_FRAME &&
               rxop_observation_mask(OP_METALOADMODULE_REG_REG) == RXOP_ACTIVATION_MODULE &&
               rxop_observation_mask(OP_METALOADINST_REG_REG_REG) == RXOP_ACTIVATION_CODE &&
+              rxop_observation_mask(OP_METALOADCALLERADDR_REG) == RXOP_ACTIVATION_CODE &&
               rxop_observation_mask(OP_BPON_FUNC) == RXOP_ACTIVATION_DEBUG &&
               rxop_observation_mask(OP_RESERVED_088) == RXOP_ACTIVATION_UNKNOWN,
           "named observation bits distinguish frame/module/code/debug/unknown", NULL);
+    check(rxop_clone_category(OP_METALOADINST_REG_REG_REG) == RXOP_CLONE_ORDINARY &&
+              rxop_clone_category(OP_METALOADCALLERADDR_REG) == RXOP_CLONE_ORDINARY &&
+              rxop_clone_category(OP_METALINKPREG_REG_REG) == RXOP_CLONE_RETAINED &&
+              rxop_clone_category(OP_METALOADMODULE_REG_REG) == RXOP_CLONE_RETAINED,
+          "current-image descriptions do not freeze code while actual frame/module effects remain", NULL);
     check(rxop_observation_mask(OP_BPON) == RXOP_ACTIVATION_NONE &&
               rxop_observation_mask(OP_BPOFF) == RXOP_ACTIVATION_NONE,
           "pending breakpoint enable/disable does not observe physical code or frames", NULL);
@@ -2995,8 +3001,9 @@ int main(void) {
           "register LOAD is rebinding rather than an ordinary value write", NULL);
     check(rxop_clone_category(OP_SAY_REG) == RXOP_CLONE_ORDINARY &&
               rxop_clone_category(OP_TIME_REG) == RXOP_CLONE_ORDINARY &&
-              rxop_clone_category(OP_METALOADCALLERADDR_REG) == RXOP_CLONE_RETAINED,
-          "external opacity is distinct from physical-frame observation", NULL);
+              rxop_clone_category(OP_METALOADCALLERADDR_REG) == RXOP_CLONE_ORDINARY &&
+              rxop_clone_category(OP_METALINKPREG_REG_REG) == RXOP_CLONE_RETAINED,
+          "external/image descriptions are distinct from operational parent-storage observation", NULL);
     check(rxop_component_write_is_known(OP_LOAD_REG_INT, 0) &&
               !rxop_component_write_is_known(OP_FADD_REG_REG_REG, 0) &&
               rxop_clone_category(OP_FADD_REG_REG_REG) == RXOP_CLONE_ORDINARY,

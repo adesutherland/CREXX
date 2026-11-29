@@ -379,9 +379,9 @@ unsigned int rxop_activation_effects(int opcode) {
         case OP_METALINKPREG_REG_REG:
             result |= RXOP_ACTIVATION_FRAME; break;
         case OP_METALOADCALLERADDR_REG:
-            /* The returned physical continuation offset changes when the
-             * caller's instruction stream is rewritten, without local growth. */
-            result |= RXOP_ACTIVATION_FRAME | RXOP_ACTIVATION_CODE; break;
+            /* Describes the current image's actual caller/continuation. It
+             * neither reads nor aliases any physical parent-frame storage. */
+            result |= RXOP_ACTIVATION_CODE; break;
         case OP_METALOADMODULE_REG_REG:
             result |= RXOP_ACTIVATION_MODULE; break;
         case OP_METALOADINST_REG_REG_REG:
@@ -405,9 +405,12 @@ RxOpCloneCategory rxop_clone_category(int opcode) {
         !rxop_is_source_mnemonic(op_table[opcode].mnemonic) ||
         effects.state != RXOP_EFFECT_CLASSIFIED)
         return RXOP_CLONE_MISSING;
+    /* Code/stack descriptions follow the transformed canonical image. Their
+     * presence alone is no activation-equivalence or relocation veto. */
+    activation &= ~RXOP_ACTIVATION_CODE;
     if (activation & (RXOP_ACTIVATION_UNKNOWN | RXOP_ACTIVATION_FRAME |
-                      RXOP_ACTIVATION_MODULE | RXOP_ACTIVATION_CODE |
-                      RXOP_ACTIVATION_DEBUG)) return RXOP_CLONE_RETAINED;
+                      RXOP_ACTIVATION_MODULE | RXOP_ACTIVATION_DEBUG))
+        return RXOP_CLONE_RETAINED;
     if (activation & RXOP_ACTIVATION_CALL) return RXOP_CLONE_CALL;
     if (activation & RXOP_ACTIVATION_RETURN) return RXOP_CLONE_RETURN;
     if (activation & RXOP_ACTIVATION_BINDING)
