@@ -240,6 +240,73 @@ static void check_nested_reference(const char *path) {
     rxvm_destroy(context);
 }
 
+static void check_integer_components(value *item, rxvm_reference_cell *payload,
+                                     rxvm_reference_cell *identity,
+                                     uint32_t flags, unsigned int id) {
+    CHECK(item->float_value == 2.5 && item->string_length == 9 &&
+          !memcmp(item->string_value, "component", 9));
+    CHECK(item->status.all_type_flags == flags);
+    CHECK(item->reference_payload == payload && item->reference_identity == identity);
+    CHECK(rxvm_reference_cell_is_valid(identity));
+    CHECK(payload_id(item) == id && finalizers[id] == 0);
+    CHECK(item->num_attributes == 1 && item->attributes[0]->int_value == 77);
+}
+
+/* Arithmetic and ICOPY share a component-write contract even when the same
+ * destination also owns real reference/native payloads. NULL owns retirement. */
+static void check_integer_arithmetic(const char *path) {
+    rxvm_context *context = load(path);
+    module *owner;
+    rxvm_reference_cell *cell, *identities[2];
+    uint32_t flags[2];
+    size_t i;
+    if (!context) return;
+    owner = context->modules[0];
+    memset(finalizers, 0, sizeof(finalizers));
+    cell = rxvm_reference_identity_for_context(&context->references,
+            owner->globals[8], RXVM_REF_GLOBAL, owner, 0, "arithmetic payload target");
+    CHECK(cell != NULL);
+    if (!cell) { rxvm_destroy(context); return; }
+    for (i = 0; i < 2; ++i) {
+        value *item = owner->globals[i];
+        set_string(item, "component", 9);
+        item->float_value = 2.5;
+        set_num_attributes(item, 1);
+        item->attributes[0]->int_value = 77;
+        mark(item, (unsigned int)i + 1);
+        rxvm_reference_value_set_payload(item, cell);
+        identities[i] = rxvm_reference_identity_for_context(&context->references,
+                item, RXVM_REF_GLOBAL, owner, 0, "arithmetic destination");
+        item->status.all_type_flags = REGTP_VAL | UINT32_C(0x00010000) |
+                                     UINT32_C(0x01000000);
+        flags[i] = item->status.all_type_flags;
+    }
+    CHECK(cell->retain_count == 3);
+    CHECK(rxvm_call(context, "returnretirement.arithmetic", 0, NULL) == 0);
+    CHECK(owner->globals[9]->int_value == 0);
+    for (i = 0; i < 2; ++i) {
+        CHECK(owner->globals[i]->int_value == RXINTEGER_MIN);
+        check_integer_components(owner->globals[i], cell, identities[i], flags[i],
+                                 (unsigned int)i + 1);
+    }
+    owner->globals[0]->int_value = 123;
+    CHECK(rxvm_call(context, "returnretirement.arithmeticoverflow", 0, NULL) == 0);
+    CHECK(owner->globals[9]->int_value == 0 && owner->globals[0]->int_value == 123);
+    for (i = 0; i < 2; ++i)
+        check_integer_components(owner->globals[i], cell, identities[i], flags[i],
+                                 (unsigned int)i + 1);
+    CHECK(cell->retain_count == 3);
+    CHECK(rxvm_call(context, "returnretirement.arithmeticclear", 0, NULL) == 0);
+    for (i = 0; i < 2; ++i) {
+        CHECK(owner->globals[i]->reference_payload == NULL &&
+              owner->globals[i]->native_payload_ops == NULL);
+        CHECK(finalizers[i + 1] == 1);
+    }
+    CHECK(cell->retain_count == 1);
+    rxvm_destroy(context);
+    CHECK(finalizers[1] == 1 && finalizers[2] == 1);
+}
+
 static void check_retirement(const char *path, int outward) {
     rxvm_context *context = load(path);
     module *owner;
@@ -303,6 +370,7 @@ int main(int argc, char **argv) {
     check_nested_reference(argv[1]);
     CHECK(!rxvm_native_payload_scan_required());
     check_borrowed_return(argv[1]);
+    check_integer_arithmetic(argv[1]);
     /* The test's setter and the VM's free_frame share one TLS certificate.
      * Destroying its first payload-bearing context must not reset it. */
     CHECK(rxvm_native_payload_scan_required());

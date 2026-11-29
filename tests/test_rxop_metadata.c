@@ -245,6 +245,13 @@ static void check_target_contract(const OpInfo *op) {
                 expected_components = attribute.component;
                 expected_flags = attribute.flag_mask;
             }
+            /* ICOPY and the seven component arithmetic writers have exact
+             * I-only writes, independently checked below. */
+            if (op->opcode == OP_ICOPY_REG_REG ||
+                    (op->opcode >= OP_IADD_REG_REG_REG && op->opcode <= OP_IMULT_REG_REG_INT)) {
+                expected_components = RXOP_COMPONENT_INTEGER;
+                expected_flags = UINT32_C(0);
+            }
             check(rxop_component_may_writes(op->opcode, i) ==
                       expected_components &&
                       rxop_flag_may_writes(op->opcode, i) == expected_flags,
@@ -320,7 +327,7 @@ static void check_checked_integer_opcode(int opcode) {
     RxOpSignalContract signal = rxop_signal_contract(opcode);
     RxOpEffects effects = rxop_effects(opcode);
     int partial = opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG;
-    int setter = opcode >= OP_IADD_REG_REG_REG && opcode <= OP_IMOD_REG_INT_REG;
+    int setter = opcode >= OP_IDIV_REG_REG_REG && opcode <= OP_IMOD_REG_INT_REG;
     const char *names = opcode >= OP_IDIV_REG_REG_REG && opcode <= OP_IMOD_REG_INT_REG
             ? "DIVISION_BY_ZERO|OVERFLOW_UNDERFLOW" : "OVERFLOW_UNDERFLOW";
     size_t operand;
@@ -354,10 +361,41 @@ static void check_checked_integer_opcode(int opcode) {
 
 static void check_checked_integer_family(void) {
     int opcode;
-    for (opcode = OP_IADD_REG_REG_REG; opcode <= OP_DEC2; ++opcode)
+    for (opcode = OP_IADD_REG_REG_REG; opcode <= OP_DEC2; ++opcode) {
         check_checked_integer_opcode(opcode);
+        if (opcode <= OP_IMULT_REG_REG_INT) {
+            unsigned int expected_identity = 0u;
+            if (opcode == OP_IADD_REG_REG_INT || opcode == OP_ISUB_REG_REG_INT)
+                expected_identity = 50u; /* source2, literal3, integer0 */
+            if (opcode == OP_IMULT_REG_REG_INT)
+                expected_identity = 306u; /* source2, literal3, integer1 */
+            check(rxop_value_writer(opcode, 0) == RXOP_VALUE_WRITER_FIELD &&
+                      rxop_component_may_writes(opcode, 0) == RXOP_COMPONENT_INTEGER &&
+                      rxop_definition_components(opcode, 0) == RXOP_COMPONENT_INTEGER &&
+                      rxop_component_clears(opcode, 0) == RXOP_COMPONENT_NONE &&
+                      rxop_flag_may_reads(opcode, 1) == 0 &&
+                      rxop_flag_may_writes(opcode, 0) == 0,
+                  "add/subtract/multiply write only I, preserving payloads and flags",
+                  &op_table[opcode]);
+            check(rxop_integer_identity(opcode) == expected_identity,
+                  "canonical immediate integer identity descriptor", &op_table[opcode]);
+        }
+    }
+    check(rxop_integer_identity(OP_IDIV_REG_REG_INT) == 0u &&
+              rxop_integer_identity(-1) == 0u && rxop_integer_identity(OP_MAX_INSTRUCTIONS) == 0u,
+          "integer identities do not broaden to other families or invalid opcodes",
+          &op_table[OP_IDIV_REG_REG_INT]);
     for (opcode = OP_IPOW_REG_REG_REG; opcode <= OP_ISEX_REG; ++opcode)
         check_checked_integer_opcode(opcode);
+    check(rxop_component_may_reads(OP_ICOPY_REG_REG, 1) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_may_writes(OP_ICOPY_REG_REG, 0) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_clears(OP_ICOPY_REG_REG, 0) == RXOP_COMPONENT_NONE &&
+              rxop_flag_may_reads(OP_ICOPY_REG_REG, 1) == 0 &&
+              rxop_flag_may_writes(OP_ICOPY_REG_REG, 0) == 0 &&
+              rxop_transport_source_operand(OP_ICOPY_REG_REG) == 2 &&
+              rxop_transport_components(OP_ICOPY_REG_REG) == RXOP_COMPONENT_INTEGER,
+          "ICOPY transports only I, preserving other payloads and flags",
+          &op_table[OP_ICOPY_REG_REG]);
 }
 
 static size_t abi_operation_index(RxOpAbiContract contract, RxOpAbiOperation operation,
@@ -1827,15 +1865,9 @@ int main(void) {
                     RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
               rxop_signal_contract(OP_ISUB_REG_INT_REG).phase ==
                     RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
-              rxop_component_clears(OP_ISUB_REG_REG_REG, 0) ==
-                    (RXOP_COMPONENT_REFERENCE |
-                     RXOP_COMPONENT_NATIVE_PAYLOAD) &&
-              rxop_component_clears(OP_ISUB_REG_REG_INT, 0) ==
-                    (RXOP_COMPONENT_REFERENCE |
-                     RXOP_COMPONENT_NATIVE_PAYLOAD) &&
-              rxop_component_clears(OP_ISUB_REG_INT_REG, 0) ==
-                    (RXOP_COMPONENT_REFERENCE |
-                     RXOP_COMPONENT_NATIVE_PAYLOAD),
+              rxop_component_clears(OP_ISUB_REG_REG_REG, 0) == RXOP_COMPONENT_NONE &&
+              rxop_component_clears(OP_ISUB_REG_REG_INT, 0) == RXOP_COMPONENT_NONE &&
+              rxop_component_clears(OP_ISUB_REG_INT_REG, 0) == RXOP_COMPONENT_NONE,
           "integer subtract component/failure-atomic signal metadata regression",
           &op_table[OP_ISUB_REG_REG_INT]);
     check(rxop_component_reads(OP_REQ_REG_REG_REG, 1) ==

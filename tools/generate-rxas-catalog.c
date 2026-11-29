@@ -1083,6 +1083,13 @@ int main(int argc, char **argv) {
     }
     fputs("    return 0\n", out);
     /* Additive direct queries preserve every existing row-column identity. */
+    fputs("  integeridentity: method = .int\n    arg opcode = .int\n", out);
+    for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
+        unsigned int identity = rxop_integer_identity((int)entry);
+        if (identity) fprintf(out, "    if opcode = %lu then return %u\n",
+                (unsigned long)entry, identity);
+    }
+    fputs("    return 0\n", out);
     fputs("  policybindingoperand: method = .int\n    arg opcode = .int\n", out);
     for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
         unsigned int slot = rxop_policy_binding_operand((int)entry);

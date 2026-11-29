@@ -1779,6 +1779,29 @@ none, so fixed-point iteration terminates by a strictly decreasing instruction
 count. `rxas -d` prints per-candidate accept/reject reasons and a per-procedure
 summary. `-n` bypasses both the local and whole-procedure optimizers.
 
+The seven integer add/subtract/multiply forms (RRR/RRI and subtraction RIR)
+write only the destination I component on success. They preserve other scalar
+components, flags, references and native payloads, including a recycled slot's
+prior payload. Genuine overflow still occurs before the write; explicit cleanup
+and general setters retain their independent retirement duties. Division,
+increment/decrement and other numeric families keep their existing contracts.
+
+The canonical `rxop_integer_identity()` projection owns the immediate identities
+`iadd d,s,0`, `isub d,s,0` and `imult d,s,1`. One numeric descriptor encodes the
+source/literal operand roles and required literal, with zero for no identity.
+The existing catalogue generator exports that additive query without changing
+packed rows or RXBIN metadata. Native local assembly applies a cheap RRI
+shape/literal gate before the query; rich cleanup queries selected instructions
+by numeric opcode and materializes original operands only on a hit. Both emit
+`icopy d,s`, or remove the operation when both operands name the same register
+bank/index. These exact identities
+cannot overflow and need no destination-emptiness, lifetime or point-state proof.
+Native queue compaction leaves adjacent source/TRACE/control records in place.
+Rich cleanup retains its existing partial diagnostic-mapping policy, including
+omission of register-value TRACE descriptors; executable TRACE evaluation and
+settings are unchanged. Nonidentity arithmetic keeps its required failure and
+destination duties.
+
 NR-18 adds one reverse direction for surviving `icopy`/`fcopy` records. For an
 immediately adjacent, metadata-classified, non-signalling, context-neutral,
 single-component producer, the proof service may return an immutable plan that

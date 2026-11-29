@@ -44,7 +44,9 @@ Adrian approved STEP01/02 and the bounded packed/batch/RXPA extensions. STEP04's
 wider integration remains proposed. The approved self-contained LLVM/MLIR RXPA
 provider outcome remains open; packaging follows a useful consumer boundary.
 Reuse the existing branch, controls and qualified shared repairs. No broad build
-campaign, product rewrite or public ISA change is selected by this review.
+campaign or product rewrite is selected. The approved hot-opcode semantic
+simplification is bounded by RPERF-ISA01 below; other ISA changes retain their
+separate decision gates.
 
 Use one semantic catalogue and shared RXIR contracts. Keep upstream C++ APIs
 private behind a versioned CREXX C/RXPA interface, opaque owners and bulk
@@ -165,9 +167,9 @@ compiler-wide improvement from the synthetic closure.
 STEP01 and the source/fixture preparation for STEP02 may proceed independently;
 run their timing cells serially. Complete the first decisive comparison before
 expanding the matrix. Native production changes, public ISA/ABI changes and
-platform expansion retain their existing decision gates. Opcode simplification
-may be proposed when an actual duty is disproportionate; tests must not silently
-change semantics. Threading is a later measured choice after serial attribution.
+platform expansion retain their existing decision gates. Adrian has selected
+RPERF-ISA01 for the measured hot operations; migrate their contracts explicitly
+rather than treating implementation-added checks as immutable semantics. Threading is a later measured choice after serial attribution.
 
 Established worklists are algorithm references, not automatic CREXX semantic
 models. Start with the finite ownership lattice, whose equations are already
@@ -207,6 +209,68 @@ The selected raw draft route also pays authoring/slot work that managed producer
 may avoid. Do not generalise that cost to every frontend.
 
 ### Focused sequence and decision points
+
+**RPERF-ISA01 — minimal hot instructions and shared identities — active.**
+Adrian approves revising opcode semantics to restore the trusted VM principle:
+compiler/user logic owns valid operands and required checks; instructions do the
+minimum stated operation. Only genuinely catchable language/instruction conditions
+belong in optimisation signal effects. An uncatchable internal panic is not a
+resuming-handler edge or permission to havoc ordinary state. This authority
+supersedes preserving incidental generic-setter cleanup or redundant bounds checks
+in the selected operations. It does not erase explicit resource lifetimes,
+required language errors or the independent handwritten-code target.
+
+Start with the observed scalar arithmetic/ICOPY discrepancy, then the measured
+BGETU8 read; inspect the same slice's attribute/copy/branch instructions before
+widening. Keep implementation costs, optimiser preparation and generated execution
+separate. Existing historical fixtures are migration inputs, not authority for a
+superseded opcode contract. Do not add a proof framework to preserve removed duties.
+
+- **ISA01-1 — integer component semantics: focused checks complete.** Integer add/subtract/
+  multiply success writes only I, consistently with ICOPY; other destination
+  components and payloads survive. Retain genuine overflow before mutation and
+  leave general value setters, allocation, conversions and division unchanged.
+  The weakest shared fact for multiplication by one or add/subtract zero is the
+  literal integer identity itself. No destination ownership/emptiness fact is
+  required. Independent target: one ICOPY, or no operation for a self-copy.
+  Update the canonical opcode effects, shared simplification and maintained
+  normal/alias/extreme/overflow/lifecycle controls together. Explicit cleanup
+  remains the owner of reference/native retirement, including recycled slots.
+  The seven native forms, ICOPY's exact I-only/no-flags catalogue effects,
+  immediate rules in native and rich consumers, overflow and explicit cleanup
+  controls are checked. Native metadata retention and rich cleanup's existing
+  partial diagnostic-mapping policy remain distinct; no TRACE implementation
+  change is selected by this increment.
+- **ISA01-2 — remaining hot accesses: todo, after ISA01-1 measurement.** Rank
+  the measured attribute/link/get/unlink sequences and BGETU8 by actual use and
+  removable VM work, not by which opcode was discussed first. Review BGETU8
+  checks and component-write cost against the trusted instruction contract.
+  State the compiler/source API admission contract explicitly; retain genuinely
+  checked APIs through their owning checks, without adding per-read runtime proof
+  machinery to a trusted operation. Classify remaining hot opcode costs before
+  selecting additional families. Broader binary/float migration is not implicit.
+- **ISA01-3 — signal and database simplification: integer family checked;
+  remaining hot instructions open.** The selected identity has no possible
+  overflow and its replacement carries no catchable failure. I-only operations
+  no longer acquire generic whole-VALUE/flag may-effects. Distinguish explicit
+  catchable failures, selected handler continuations and
+  uncatchable runtime panics in the single catalogue and shared rules. Remove
+  only effects made obsolete by the selected contract; maintain genuine failure
+  ordering and real caller/handler state. No duplicate opcode policy table.
+- **ISA01-4 — practical comparison: first VM-only comparison and independent
+  code-shape controls checked; generation/target open.** The same frozen solver
+  produces identical complete results and accounting, but removing native
+  arithmetic retirement guards alone establishes no material elapsed gain.
+  Both shared-rule consumers produce the independent ICOPY target and retain
+  the existing all-group coalescing hand quality. Freeze source after focused
+  contract and independent output-quality checks. Compare old/new ordinary profiling-off
+  Release VM on the same prepared solver, then the actual all-group identity
+  consumer, against the retained matched C control. Record complete results,
+  accounting, opcode counts and elapsed cost in conversation. Separate VM-only
+  effects from newly optimised images; a source repair is not self-application
+  completion or proof of the 10x target. The frozen self-application attempt
+  remains incomplete; its next diagnosis is governed by E4 below. Broader
+  initiative/platform QA stays open.
 
 **RPERF-STEP02-E — remove representation-preservation vetoes and reduce the
 matched execution gap — active.** The outcome remains approximately 10x the
@@ -324,7 +388,8 @@ it must not replace the measured execution work with an expanding proof project.
   existing integer fact rather than suppressing that query because its staged
   carrier changed. Require the existing owned-frame/read/component gates and
   catalogue-admitted immediate form; unknown retains the valid carrier rewrite.
-  Preserve the arithmetic setter, overflow, retirement and alias/handler duties.
+  Preserve genuine overflow and alias/handler duties; arithmetic destination
+  semantics now follow ISA01-1 rather than incidental generic-setter retirement.
   Add no solver, pass, catalogue policy or producer rewrite; existing dead cleanup
   retires unused producers. The independent loop and alias-modified controls
   must retain their values and safe immediate operand. The linked-view snapshot
@@ -339,7 +404,19 @@ it must not replace the measured execution work with an expanding proof project.
   intervening metadata can retain a copy; wider forwarding remains open.
   Existing small hand-arm arithmetic/field changes alone did not establish a
   material saving. Require useful emitted code and measure the resulting worker.
-- **E4 — generation and native comparison: open.** Source/compiler improvements
+- **E4 — generation and native comparison: open.** Before another long
+  self-application attempt, diagnose the preserved incomplete run and its source.
+  A wall-time guard is emergency protection, not a performance threshold or
+  evidence of nonlinear scaling. Existing C parity covers selected analyses,
+  not the entire six-group optimiser pipeline; the incomplete whole run does
+  not establish a language multiplier. Identify the dominant stage, actual
+  record/edge/root visits, state dimensions, repetitions and materialisation,
+  distinct from logical fees and warning positions. Use smaller matched inputs
+  to test the predicted scaling law, then the same-algorithm C control for that
+  stage with equivalent duties before attributing execution overhead. Reuse
+  existing counters/artifacts first; no blind long replay, whole-optimiser port
+  or additional archive follows. This diagnosis is todo after the selected
+  ICOPY/hot-instruction increment. Source/compiler improvements
   first benefit the native-built G0 worker after an affected rebuild. Level L
   emitted-code rules benefit its generated G1 implementation and therefore G1's
   execution when producing G2. Keep preparation, optimiser execution and generated

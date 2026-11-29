@@ -1948,6 +1948,54 @@ request: class
     answer = _flow.committedsuccessor(first.id(),lastblock)
     if settle() = 0 then return 0
     return answer
+  /** Immediate integer identities come directly from the opcode owner.
+   * They preserve every other VALUE component, even on a cold dirty local or
+   * an aliased receiver. No point/resource/lifetime fact is a prerequisite. */
+  integeridentities: method = .int
+    j = .int; f = .int; count = .int; code = .int; identity = .int; sourceordinal = .int; literalordinal = .int
+    item = .lltarget..record; destination = .lltarget..operand; source = .lltarget..operand; literal = .lltarget..operand
+    values = .object[]; catalog = .llrxascatalog..catalog()
+    if charge(_current.procedures()) = 0 then return 0
+    do f = 2 to _current.procedures()
+      if _selected[f] = 0 then iterate
+      count = _current.bodyrecords(f)
+      if charge(count) = 0 then return 0
+      do j = 1 to count
+        item = _current.bodyrecord(f,j)
+        if item.kind() <> 'instruction' | _drop[item.id()] then iterate
+        code = item.opcode()
+        if _edited[item.id()] then do
+          values = fields(item)
+          if values[0] <> 3 then iterate
+          destination = values[1] as .lltarget..operand; source = values[2] as .lltarget..operand; literal = values[3] as .lltarget..operand
+          if destination.kind() <> 'R' | source.kind() <> 'R' | literal.kind() <> 'I' then iterate
+          code = catalog.find(_edits[item.id()].name(),'RRI')
+        end
+        /* Three canonical hits imply their RRI shape; do not decode a string
+         * signature or materialize operands for every noncandidate. */
+        identity = catalog.integeridentity(code)
+        if identity = 0 then iterate
+        sourceordinal = identity % 16; literalordinal = identity <idiv> 16 % 16
+        if _edited[item.id()] then do
+          source = values[sourceordinal] as .lltarget..operand; literal = values[literalordinal] as .lltarget..operand
+        end
+        else do
+          literal = item.operand(literalordinal)
+          destination = item.operand(1); source = item.operand(sourceordinal)
+        end
+        if literal.index() <> identity <idiv> 256 then iterate
+        if destination.bank() = source.bank() & destination.index() = source.index() then do
+          if charge(1,8) = 0 then return 0
+          _drop[item.id()] = 1; _changes = _changes + 1
+        end
+        else do
+          call objectarraydrop values
+          values[1] = destination as .object; values[2] = source as .object
+          if replace(item,values,'icopy') = 0 then return 0
+        end
+      end
+    end
+    return 1
   forward: method = .int
     arg whole = 0
     if _ssaready then return ssaforward(whole)
@@ -3807,6 +3855,7 @@ request: class
         /* Keep the exact frozen point owner. Only disjoint late COPY reads
          * use it; renamed families proceed through structural rows only. */
         if _copies & refine then do; if forward(1) = 0 then leave; end
+        if _values then do; if integeridentities() = 0 then leave; end
         if _values | _copies then do; if typedgetters() = 0 then leave; end
         if refine then do
           if _deadvalues | _copies then do; if liveness() = 0 then leave; end

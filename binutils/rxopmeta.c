@@ -2480,7 +2480,17 @@ uint32_t rxop_flag_mask_named(const char *name) {
     return UINT32_C(0);
 }
 
+/* ICOPY transports only I. The seven checked arithmetic operations also
+ * have an I-only successful write and a before-write overflow edge. None of
+ * these paths reads flags or retires other payloads. */
+static int integer_component_only(int opcode) {
+    return opcode == OP_ICOPY_REG_REG ||
+           (opcode >= OP_IADD_REG_REG_REG && opcode <= OP_IMULT_REG_REG_INT);
+}
+
 unsigned int rxop_component_may_writes(int opcode, size_t operand_index) {
+    if (integer_component_only(opcode))
+        return rxop_component_writes(opcode, operand_index);
     RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
     if (attribute.kind != RXOP_ATTRIBUTE_NONE)
         return rxop_component_writes(opcode, operand_index);
@@ -2498,6 +2508,7 @@ unsigned int rxop_component_may_writes(int opcode, size_t operand_index) {
 }
 
 uint32_t rxop_flag_may_reads(int opcode, size_t operand_index) {
+    if (integer_component_only(opcode)) return UINT32_C(0);
     RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
     if (attribute.kind != RXOP_ATTRIBUTE_NONE)
         return attribute.kind == RXOP_ATTRIBUTE_SET &&
@@ -2513,6 +2524,7 @@ uint32_t rxop_flag_may_reads(int opcode, size_t operand_index) {
 }
 
 uint32_t rxop_flag_may_writes(int opcode, size_t operand_index) {
+    if (integer_component_only(opcode)) return UINT32_C(0);
     RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
     if (attribute.kind != RXOP_ATTRIBUTE_NONE)
         return attribute.kind == RXOP_ATTRIBUTE_GET &&
@@ -2592,6 +2604,19 @@ unsigned int rxop_definition_components(int opcode, size_t operand_index) {
         rxop_component_write_is_known(opcode, operand_index))
         return rxop_component_writes(opcode, operand_index);
     return RXOP_COMPONENT_NONE;
+}
+
+unsigned int rxop_integer_identity(int opcode) {
+    unsigned int operands = 2u | (3u << RXOP_INTEGER_IDENTITY_LITERAL_SHIFT);
+    switch (opcode) {
+        case OP_IADD_REG_REG_INT:
+        case OP_ISUB_REG_REG_INT:
+            return operands;
+        case OP_IMULT_REG_REG_INT:
+            return operands | (1u << RXOP_INTEGER_IDENTITY_VALUE_SHIFT);
+        default:
+            return 0u;
+    }
 }
 
 RxOpSignalContract rxop_signal_contract(int opcode) {

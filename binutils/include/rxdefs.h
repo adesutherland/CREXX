@@ -1216,6 +1216,15 @@ unsigned int rxop_transport_source_operand(int opcode);
 unsigned int rxop_transport_components(int opcode);
 unsigned int rxop_literal_operand(int opcode);
 unsigned int rxop_literal_components(int opcode);
+/* Integer component identities, independent of payload lifetime or point facts.
+ * Zero means none. Otherwise destination is operand1, bits0..3 select the
+ * one-based source operand, bits4..7 the literal operand, and bit8 its required
+ * integer value (0/1). The admitted identity cannot fail and changes only I.
+ * These descriptor bits are an additive catalogue query, not an RXBIN layout. */
+#define RXOP_INTEGER_IDENTITY_SOURCE_MASK 15u
+#define RXOP_INTEGER_IDENTITY_LITERAL_SHIFT 4u
+#define RXOP_INTEGER_IDENTITY_VALUE_SHIFT 8u
+unsigned int rxop_integer_identity(int opcode);
 RxOpSignalContract rxop_signal_contract(int opcode);
 size_t rxop_signal_contract_count(void);
 int rxop_can_signal(int opcode);

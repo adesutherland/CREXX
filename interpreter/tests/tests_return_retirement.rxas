@@ -111,3 +111,86 @@ stop:
   sigshalt "OTHER"
   signal "OTHER","terminal owned backing"
   ret 1
+
+/* Every successful arithmetic form must preserve the independently seeded
+ * reference/native/string/float/attribute components, including aliased inputs. */
+arithmetic() .locals=2 .expose=returnretirement.arithmetic
+  load g9,1
+  load r0,3
+  load r1,4
+  iadd g0,r0,r1
+  bne arithmeticfailed,g0,7
+  iadd g0,g0,1
+  bne arithmeticfailed,g0,8
+  isub g0,g0,r0
+  bne arithmeticfailed,g0,5
+  isub g0,g0,1
+  bne arithmeticfailed,g0,4
+  isub g0,9,g0
+  bne arithmeticfailed,g0,5
+  imult g0,g0,r0
+  bne arithmeticfailed,g0,15
+  imult g0,g0,1
+  bne arithmeticfailed,g0,15
+  load r0,-9223372036854775808
+  load r1,1
+  imult g0,r0,r1
+  bne arithmeticfailed,g0,-9223372036854775808
+  imult g0,g0,1
+  icopy g1,r0
+  bne arithmeticfailed,g0,g1
+  load g9,0
+arithmeticfailed:
+  ret 0
+
+/* A real overflow is still catchable and writes no destination component. */
+arithmeticoverflow() .locals=2 .expose=returnretirement.arithmeticoverflow
+  load g9,1
+  load r0,9223372036854775807
+  load r1,1
+  sigbr addregisteroverflow,"OVERFLOW_UNDERFLOW"
+  iadd g0,r0,r1
+  br arithmeticoverflowfailed
+addregisteroverflow:
+  bne arithmeticoverflowfailed,g0,123
+  sigbr addliteraloverflow,"OVERFLOW_UNDERFLOW"
+  iadd g0,r0,1
+  br arithmeticoverflowfailed
+addliteraloverflow:
+  bne arithmeticoverflowfailed,g0,123
+  load r0,-9223372036854775808
+  sigbr subtractregisteroverflow,"OVERFLOW_UNDERFLOW"
+  isub g0,r0,r1
+  br arithmeticoverflowfailed
+subtractregisteroverflow:
+  bne arithmeticoverflowfailed,g0,123
+  sigbr subtractliteraloverflow,"OVERFLOW_UNDERFLOW"
+  isub g0,r0,1
+  br arithmeticoverflowfailed
+subtractliteraloverflow:
+  bne arithmeticoverflowfailed,g0,123
+  sigbr subtractleftliteraloverflow,"OVERFLOW_UNDERFLOW"
+  isub g0,9223372036854775807,r0
+  br arithmeticoverflowfailed
+subtractleftliteraloverflow:
+  bne arithmeticoverflowfailed,g0,123
+  load r0,9223372036854775807
+  load r1,2
+  sigbr multiplyregisteroverflow,"OVERFLOW_UNDERFLOW"
+  imult g0,r0,r1
+  br arithmeticoverflowfailed
+multiplyregisteroverflow:
+  bne arithmeticoverflowfailed,g0,123
+  sigbr multiplyliteraloverflow,"OVERFLOW_UNDERFLOW"
+  imult g0,r0,2
+  br arithmeticoverflowfailed
+multiplyliteraloverflow:
+  bne arithmeticoverflowfailed,g0,123
+  load g9,0
+arithmeticoverflowfailed:
+  ret 0
+
+arithmeticclear() .locals=0 .expose=returnretirement.arithmeticclear
+  null g0
+  null g1
+  ret 0

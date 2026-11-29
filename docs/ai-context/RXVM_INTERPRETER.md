@@ -894,6 +894,17 @@ are direct. Allocation capacities, allocation arithmetic, binary actual length,
 decimal sizes and attribute counts remain `size_t`. They are not encoded,
 shifted or decoded on access.
 
+The seven register/literal `IADD`, `ISUB` and `IMULT` forms write only the
+destination integer component, like `ICOPY`. They read both operands and check
+the result before storing it, so destination/source aliasing is supported and
+`OVERFLOW_UNDERFLOW` leaves the destination unchanged. String, decimal, binary,
+reference/native payloads, attributes, object type and status flags are
+preserved; arithmetic does not retire an unrelated component. In particular,
+integer multiply by one has the same value effects as `ICOPY`. Whole-value
+reset and retirement remain explicit lifetime operations. The generic
+`set_int` helper retains its reference/native retirement behavior for the
+instructions and native callers that use that value-overwrite contract.
+
 String, decimal, binary and attribute storage are side allocations owned by the
 same worker allocator as the containing register. String storage begins in the
 32-byte capacity class and grows through power-of-two classes. Decimal storage

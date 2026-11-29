@@ -120,8 +120,8 @@ failed:
     ret 1
 
 /* Failure retains the destination's old integer and reference payload.
- * Successful setter arithmetic releases the reference, but direct integer
- * field operations (including power) deliberately retain it. */
+ * Successful add, subtract and multiply now update only the integer
+ * component; like the other direct integer operations, they retain it. */
 check_integer_setters() .locals=8
     load r4,55
     mkref r1,r4
@@ -181,7 +181,7 @@ checked_power_overflow:
     ieq r0,r1,7
     brf setter_failed,r0
     refvalid r0,r1
-    brt setter_failed,r0
+    brf setter_failed,r0
     ieq r0,r4,55
     brf setter_failed,r0
 

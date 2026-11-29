@@ -22,6 +22,16 @@ is the sole account of the former interpreted performance programme.
 Compiler language scope, implemented shared APIs and runtime contracts remain
 owned by their existing guides; this roadmap adds no Level L continuation queue.
 
+**RPERF-ISA01 — approved, in progress.** The existing
+[Level L plan](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
+owns the measured hot-opcode simplification: integer component writes and ICOPY
+identities first, then BGETU8 and a bounded hot-instruction review. Compiler/user
+admission replaces incidental VM validation where semantics permit; uncatchable
+panics are not optimiser handler effects. The integer/ICOPY increment has
+focused correctness and independent emitted-code checks; its first ordinary
+Release VM-only comparison establishes no material elapsed gain. Remaining hot
+accesses and generation benefit stay open. No portfolio verdict is claimed.
+
 **VM-PROC-EXTENT01 — focused checks and first Release comparison complete.** The
 [owning Level L comparison](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
 owns the bounded native repair for repeated procedure-extent scans during signal

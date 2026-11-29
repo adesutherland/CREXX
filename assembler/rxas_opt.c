@@ -1483,11 +1483,67 @@ static int optimise_rule_in_queue(Assembler_Context *context, rule **r ) {
     return result;
 }
 
+/* The metadata owner admits only nonfailing integer-component identities.
+ * No payload/alias/point theorem is needed; register tokens keep their banks.
+ * Source/TRACE/control records stay in place when a self-identity disappears. */
+static int optimise_integer_identities(Assembler_Context *context) {
+    size_t i, kept = 0, count = context->optimiser_queue_items;
+    int changed = 0;
+    for (i = 0; i < count; i++) {
+        instruction_queue *item = &context->optimiser_queue[i];
+        Assembler_Token *destination, *source, *literal;
+        Assembler_Token *replacement[2];
+        const OpInfo *op;
+        unsigned int identity, source_operand, literal_operand;
+        if (item->instrType != OP_CODE || item->borrowed_private_boundary ||
+                item->operandCount != 3) goto keep;
+        destination = rxas_queue_operand(item, 0);
+        source = rxas_queue_operand(item, 1);
+        literal = rxas_queue_operand(item, 2);
+        if (operand_type(destination) != OP_REG || operand_type(source) != OP_REG ||
+                !literal || literal->token_type != INT ||
+                (literal->token_value.integer != 0 && literal->token_value.integer != 1))
+            goto keep;
+        op = find_optimiser_opcode(item);
+        identity = op ? rxop_integer_identity(op->opcode) : 0u;
+        if (!identity) goto keep;
+        source_operand = identity & RXOP_INTEGER_IDENTITY_SOURCE_MASK;
+        literal_operand = (identity >> RXOP_INTEGER_IDENTITY_LITERAL_SHIFT) & 15u;
+        if (!source_operand || source_operand > item->operandCount ||
+                !literal_operand || literal_operand > item->operandCount)
+            goto keep;
+        source = rxas_queue_operand(item, source_operand - 1u);
+        literal = rxas_queue_operand(item, literal_operand - 1u);
+        if (literal->token_value.integer !=
+                (rxinteger)(identity >> RXOP_INTEGER_IDENTITY_VALUE_SHIFT))
+            goto keep;
+        changed = 1;
+        if (destination->token_type == source->token_type &&
+                destination->token_value.integer == source->token_value.integer) {
+            rxas_free_queue_item(item);
+            continue;
+        }
+        replacement[0] = destination; replacement[1] = source;
+        item->instrToken = rxas_tid(context, item->instrToken, "icopy");
+        rxas_set_queue_operands(context, item, replacement, 2);
+keep:
+        if (kept != i) context->optimiser_queue[kept] = *item;
+        kept++;
+    }
+    /* One stable compaction preserves every metadata/control row and avoids
+     * shifting a large queue once for each self-identity in a run. */
+    if (kept != count) {
+        memset(&context->optimiser_queue[kept], 0, sizeof(*context->optimiser_queue) * (count - kept));
+        context->optimiser_queue_items = kept;
+    }
+    return changed;
+}
+
 static void optimise(Assembler_Context *context) {
     rule *r;
     int changed;
     do {
-        changed = 0;
+        changed = optimise_integer_identities(context);
         r = &rules[0];
         while (r->flag != END_OF_RULE)
             if (optimise_rule_in_queue(context, &r)) changed = 1;
