@@ -404,6 +404,28 @@ prepared native B compiler and native RXAS assembler; it does not establish the
 best code the improved Level L optimiser can produce for that implementation.
 Its residual native ratio is therefore not an irreducible language multiplier.
 
+Keep algorithmic work, emitted-code quality and execution primitives in one
+comparison. Before extending a blocked proof framework, compare the same real
+prepared solver using current RXAS, an independently reviewed hand target using
+existing instructions, and the matched C implementation. Keep the same all-group
+consumer, accounting, lifetime/refusal duties and independent assembler-quality
+oracles. The hand arm measures code-generation headroom; it is not a production
+optimiser or an exemption from raw-code observation contracts. Change one mechanism
+at a time, then codify successful transformations in the shared rules. Only the
+remaining measured operations justify testing bulk RXPA or proposing an ISA change;
+a residual ratio alone does not identify a missing opcode.
+
+An immediate hand-target candidate is integer multiply/divide by literal one.
+The VM arithmetic setters retire reference/native payloads whereas ICOPY does not,
+so ICOPY/deletion requires the appropriate absent-or-redundant-retirement fact.
+Existing `IOR destination,source,0` uses the same integer setter and preserves
+that retirement while avoiding multiply/divide-specific arithmetic checks. Review
+actual emitted operands and full semantics before measuring it; instruction-count
+identity is not a speed claim. Reconcile the integer guide's broad payload-
+preservation wording with the owning lifetime contract before publishing a general
+rewrite. Isolate helper calls or field reloads next only if measured costs warrant
+it. Do not let observation-gate work replace this optimisation-versus-ISA comparison.
+
 Preserve that qualified baseline. From the measured hot procedures, select one
 representative, independently executable optimisation-tool slice and its required
 closure. Estimate the improved llrxas preparation cost on this bounded input,
@@ -457,8 +479,11 @@ Second, retain exact VM-created receiver provenance through the relay boundary
 while preserving arbitrary `.signal` implementations and the maintained raw-address
 negative. Do not exempt signalrelay globally or infer purity from its name. That
 precision repair needs its own coherent contract/review before implementation;
-only then retry the transformed comparison. The existing bounded private
-negative-branch diagnostic owns provenance and gate attribution, without new
+then retry the optimiser-produced comparison when its measured headroom warrants
+that repair. The independent current-ISA hand comparison can identify headroom
+before this precision extension; it does not qualify production rewriting. The
+existing bounded private negative-branch diagnostic owns provenance and gate
+attribution, without new
 proof queries. An ownership residual reason is not observation provenance.
 
 Native export/link preparation precedes the first optimisation attempt. Record
