@@ -972,8 +972,9 @@ request: class
     end
     return 1
   /** One independent narrow count producer, shared by both point strategies.
-   * Only actual counted windows seed integer/binding requests. Its immutable
-   * facts use original coordinates through final assignment and never retry. */
+   * Only consumer-admissible counted windows seed integer/binding requests.
+   * Root entries are request operands, not unique allocated sparse states.
+   * Immutable facts use original coordinates through assignment and never retry. */
   windows: method = .int
     functions = .int[]; roots = .object[]; operations = .int[]
     i = .int; f = .int; ordinal = .int; j = .int; count = .int; last = .int; start = .int
@@ -986,12 +987,18 @@ request: class
       item = _current.record(i); f = item.procedureid()
       if item.kind() <> 'instruction' | f < 2 | _selected[f] = 0 then iterate
       if _frames[f].allowed() = 0 then iterate
-      values = fields(item); start = localwindow(item.opcode(),values)
-      if start < 0 then iterate
       ordinal = catalog.callcount(item.opcode())
       if ordinal < 1 then iterate
+      values = fields(item); start = localwindow(item.opcode(),values)
+      if start < 0 then iterate
       value = item.operand(ordinal)
       if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+      /* The consumer windowcount requires these same immutable ingress facts.
+       * Keep unknown/pinning below, without producing unusable SSA requests. */
+      if charge(1) = 0 then return 0
+      if _profile.callexacttarget(item.id()) = 0 then iterate
+      if charge(1) = 0 then return 0
+      if _profile.callinitializerfree(item.id()) = 0 then iterate
       if charge(functions[0] + 2,96) = 0 then return 0
       call unique functions,f
       roots[roots[0] + 1] = value as .object; operations[operations[0] + 1] = item.id()

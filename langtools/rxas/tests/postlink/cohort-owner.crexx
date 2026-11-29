@@ -21,7 +21,7 @@ check: procedure = .int
 /** Reuse the authored quiet target for both requested schedules. Independent
  * cohorts make observer parity compare equal cold inputs, including profiles. */
 quietpanel: procedure = .int
-  arg helper = .string, image = .string, directory = .string, root = reference .lltarget..module, capabilities = .string
+  arg helper = .string, image = .string, directory = .string, root = reference .lltarget..module, capabilities = .string, expectwindow = -1
   failures = 0; affected = .string[]; affected[1] = 'main'; i = .int; same = .int
   firstcontext = .llrxaspost..cohort(helper,image,directory)
   secondcontext = .llrxaspost..cohort(helper,image,directory)
@@ -35,6 +35,14 @@ quietpanel: procedure = .int
   failures = failures + check(plain.status() = 'changed' & observed.status() = plain.status(),'quiet ' || capabilities || ' publishes useful cleanup with observer on/off')
   if plain.status() <> 'changed' | observed.status() <> 'changed' then return failures
   failures = failures + check(plain.usedwork() = observed.usedwork() & plain.usedbytes() = observed.usedbytes(),'observer preserves quiet schedule accounting')
+  if expectwindow = 0 then do
+    windowseen = 0
+    do i = 1 to recorder.counters()
+      key = recorder.counterkey(i)
+      if left(key,length('ir.ssa:cleanup.window:')) == 'ir.ssa:cleanup.window:' then windowseen = 1
+    end
+    failures = failures + check(recorder.interested('ir.ssa','cleanup.window') & recorder.dropped() = 0 & recorder.truncated() = 0 & windowseen = 0,'initializer-rejected windows produce no sparse count analysis')
+  end
   first = plain.result(); second = observed.result()
   firstrender = llrxasoutput..render(reference first); secondrender = llrxasoutput..render(reference second)
   failures = failures + check(firstrender.error() = '' & secondrender.error() = '','quiet comparison results render')
@@ -152,8 +160,10 @@ main: procedure = .int
       failures = failures + check(firstflags = 63 & secondflags = 63 & failedcontext.valid(),'failed provider requests remain unknown without invalidating the root')
       failures = failures + check(failedcontext.profilework() = 0 & failedcontext.usedwork() = failedwork & failedcontext.usedbytes() = failedbytes,'failed loads publish no ready profile or repeated preparation charge')
     end
-    failures = failures + quietpanel(helper,image,directory,reference root,'all')
-    failures = failures + quietpanel(helper,image,directory,reference root,'dead assign')
+    expectwindow = -1
+    if kind = 'initializer-quiet' then expectwindow = 0
+    failures = failures + quietpanel(helper,image,directory,reference root,'all',expectwindow)
+    failures = failures + quietpanel(helper,image,directory,reference root,'dead assign',expectwindow)
   end
   refused = lltargetcleanup..cleanup(reference root,affected,1,,,,,,'all',facade,0)
   failures = failures + check(refused.status() = 'limit' & refused.result().identity() = original,'one-work refusal publishes the original source')

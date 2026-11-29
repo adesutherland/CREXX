@@ -2273,6 +2273,14 @@ ingress. Canonical ordered preparation must leave count integer/binding intact;
 flags-only preparation is neutral, while a fused clear/swap or unavailable
 capture retains unknown. `-1` means no bound; consumers separately propagate
 producer `limit`/`invalid` rather than treating refusal as free uncertainty.
+Cleanup discovers count operands only after the validated current instruction's
+catalogue count-ordinal test, before materializing unrelated operand arrays.
+It admits sparse requests only for the exact-target/initializer-free ingress
+already required by the count consumer. Rejected windows retain the existing
+unknown count and physical-bank pinning; no capture or invocation is removed.
+Each admission query pays its ordinary work unit, while omitted requests avoid
+their root/storage and producer charges. Root entries count requested operands;
+the sparse owner separately deduplicates actual states.
 The canonical `profile.invocationeffectowned(operation,ordinal)` predicate owns
 the invocation callback/external/call category once. Exact foreign selection
 uses the same predicate as local selection. This is not purity or callback

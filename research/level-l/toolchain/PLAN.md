@@ -419,6 +419,20 @@ it must not replace the measured execution work with an expanding proof project.
   escaped-reference, refusal/retry/cache and source-replacement controls pass.
   Existing observation semantics and required object copies remain intact. This
   qualifies these admission boundaries; the actual generated comparison is open.
+  The actual solver attempt reaches counted-window SSA without completing its
+  bounded cell. The checked window-discovery repair filters requests before
+  optional fact construction using
+  the same immutable exact-target and initializer-free gates required by the
+  existing window-count consumer. Keep rejected counts unknown and retain the
+  existing conservative call-window pinning; do not change calls, startup,
+  capture order, aliases or valid eligible requests. Check the cheap counted-call
+  shape before materializing operands that this request cannot consume.
+  Initializer quiet/frame and eligible exact/unknown-window controls pass,
+  including observer/accounting parity and no rejected-window producer. Report
+  changed requested endpoints and honest accounting separately from elapsed
+  savings. Function-scoped SSA states do not establish function-scoped footprint
+  preparation; isolate the existing preparation stages before selecting more
+  algorithm changes. A post-timeout retirement sample is not compiler CPU data.
   Any no-consumer bypass must retain passive-observer noninterference and public
   accounting; an empty queue alone is not a proof or generated-worker benefit.
   The original selected spend body remains a cost-diagnosis baseline. The current
