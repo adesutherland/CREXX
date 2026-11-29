@@ -1209,10 +1209,8 @@ static walker_result opt1_walker(walker_direction direction,
                     ast_rpl(node, child1);
                     payload->changed = 1;
                 }
-                else {
-                    /* The result must be false */
-                    rewrite_to_boolean_constant(node, payload,0);
-                }
+                /* With a nonconstant left operand, AND false still evaluates
+                 * that operand. Keep its effects and possible failure. */
             }
         }
 
@@ -1238,16 +1236,13 @@ static walker_result opt1_walker(walker_direction direction,
 
             /* If child2 is constant - either fold or prune */
             else if (child2->node_type == CONSTANT) {
-                if (child2->int_value) {
-                    /* The result must be true */
-                    rewrite_to_boolean_constant(node, payload,1);
-                }
-                else {
+                if (!child2->int_value) {
 
                     /* The result == child1 */
                     ast_rpl(node, child1);
                     payload->changed = 1;
                 }
+                /* OR true still evaluates a nonconstant left operand. */
             }
         }
 
@@ -2100,8 +2095,8 @@ static OperandType constant_substitution_assembler_operand_type(ASTNode *node,
  * validation pass. Constant propagation may remove one of those assignments,
  * but only when every affected assembler statement has a legal immediate
  * form. A read-only RXAS operand is not necessarily an immediate operand. */
-static int constant_substitution_preserves_assembler_forms(Symbol *symbol,
-                                                           ValueType replacement_type) {
+int rxcp_constant_substitution_preserves_assembler_forms(Symbol *symbol,
+                                                         ValueType replacement_type) {
     size_t i;
 
     if (!symbol) return 1;
@@ -2304,6 +2299,20 @@ static void explicit_constant_in_scope(Symbol *symbol, Payload *payload) {
         return;
     }
 
+    /* Inline literal bindings are optional facts introduced after assembler
+     * validation. Admit them sequentially against the current operand forms:
+     * two individually legal immediate substitutions can conflict together.
+     * An ordinary assignment retains this exact initializer when storage is
+     * still needed. Authored constants keep their existing mandatory folding
+     * and subsequent validation; they are never silently made mutable. */
+    if (target_node->parent->is_compiler_added &&
+        !rxcp_constant_substitution_preserves_assembler_forms(
+                symbol, value_node->value_type)) {
+        target_node->parent->node_type = ASSIGN;
+        payload->changed = 1;
+        return;
+    }
+
     prepare_explicit_binary_constant_alias(symbol, value_node);
     copy_constant_value_to_symbol_nodes(symbol, payload, value_node);
     ast_prun(target_node->parent);
@@ -2405,7 +2414,11 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
     char *node_string;
     size_t node_string_length;
 
-    if (payload->explicit_constants_only) {
+    /* An inline binding may introduce an explicit constant after validation.
+     * Its initializer belongs to that invocation, including inside a loop;
+     * it is not an implicit callable-entry constant. */
+    if (payload->explicit_constants_only ||
+        constant_definition_for_symbol(symbol, NULL, NULL)) {
         explicit_constant_in_scope(symbol, payload);
         return;
     }
@@ -2443,7 +2456,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
         node_string = value_node->node_string;
         node_string_length = value_node->node_string_length;
 
-        if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+        if (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
 
         /* Prune the original assignment from the tree */
         ast_prun(n->parent);
@@ -2475,7 +2488,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string = value_node->node_string;
                 node_string_length = value_node->node_string_length;
 
-                if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+                if (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
 
                 /* Remove the assign */
                 ast_prun(m->parent);
@@ -2512,7 +2525,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string_length = 1;
             }
 
-            if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+            if (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
 
             /* Remove the define */
             m = sym_trnd(symbol,0)->node->parent;

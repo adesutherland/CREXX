@@ -915,6 +915,11 @@ void emit_expression(ASTNode *node, void *payload) {
     ASTNode *child3 = node->child && node->child->sibling ? node->child->sibling->sibling : 0;
     ASTSemanticContextKind semantic_kind = ast_semantic_context_kind(node);
 
+    if (integer_if_comparison(node)) {
+        emit_integer_if_comparison(node);
+        return;
+    }
+
     switch (node->node_type) {
 
         case FACTORY_CALL:
@@ -2498,22 +2503,13 @@ void emit_expression(ASTNode *node, void *payload) {
 
             if (child1 && child1->output) output_concat(node->output, child1->output);
 
+            if (integer_if_literal_block(node)) break;
+
             temp1 = mprintf("l%dbexprend:\n", node->node_number);
             output_append_text(node->output, temp1);
             free(temp1);
 
-            if (node->scope && node->scope->defining_node == node) {
-                size_t i;
-                for (i = scp_dereference_symbol_count(node->scope); i > 0; i--) {
-                    Symbol *symbol = scp_dereference_symbol_at(node->scope, i - 1);
-                    if (!symbol || symbol->register_num < 0 || symbol->register_type != 'r') continue;
-                    temp1 = mprintf("   unlink %c%d\n", symbol->register_type, symbol->register_num);
-                    output_append_text(node->output, temp1);
-                    free(temp1);
-                }
-                emit_scope_reference_lifetimes(node->output, node);
-                clear_scope_variable_metadata(node->output, node);
-            }
+            emit_block_expr_end_cleanup(node->output, node);
 
             type_promotion(node);
             break;

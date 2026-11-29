@@ -138,6 +138,22 @@ More precisely:
 - Procedure-level `expose` clauses are not inlineable yet. This is separate from `arg expose` / by-reference formals: a procedure-level expose changes global binding semantics and must stay as a real call until the clone/bind core models that environment explicitly.
 - Callable bodies containing raw assembler aliasing statements such as `link`, `linkattr*`, `linktoattr*`, or `unlink` are not inlineable yet. Pure indexed string helpers such as `strchar` and `substring` read their private value formal directly and require no hidden-state isolation. Content-mutating helpers such as `substcut` and `dropchar` are inlineable when they operate through ordinary formal/local symbol bindings: assembler operands are marked read/write and ordinary actuals retain evaluation-time value isolation.
 - Method and factory inlining capture ordinary actual values at each actual's evaluation point in the caller scope before introducing the callee instance scope. The method's receiver selection is evaluated once and bound live to inline `§this`; a factory initializes `§factory` with `setattrs` and `setobjtype` after the actual captures. Later actuals must not retroactively change earlier captured values, even when a formal body only reads them.
+- A supplied, already-normalized integer or Boolean literal with exactly the
+  formal's type may bind as an explicit inline-scope constant. The existing
+  formal summary must prove read-only, exact shape and no escape, reference or
+  vararg duty; the shared constant owner must admit every affected assembler
+  operand form. This creates no capture or formal register. It preserves the
+  literal's full signed width and each supplied optional argument's presence.
+  Omitted/default arguments, conversions, writes, escaped storage and
+  register-only assembler operands retain ordinary binding. Receiver checks
+  and the evaluation order of all remaining actuals/defaults stay unchanged.
+  Local bodies and imported templates use the same binding rule. The shared
+  constant owner rechecks these optional compiler-added definitions in sequence
+  against the current assembler operands. If two literal bindings cannot both
+  be immediate operands, the conflicting binding stays an ordinary assignment
+  with its original initializer. Authored constant declarations retain their
+  mandatory folding and validation. Explicit folding at this invocation does
+  not relax implicit callable-entry promotion.
 - Method inlining must bind the selected receiver storage once to the callee's
   internal `§this`, using the same EXPOSE mode as an explicit exposed formal.
   Captured indexed/stem locator children retain once-only evaluation and caller
@@ -180,6 +196,21 @@ More precisely:
   local contains an invalid reference, while an explicit factory-time snapshot
   remains valid.
 
+An exact integer comparison used directly by an optimized `IF` lowers to an
+existing integer branch before register allocation. Operands retain left-to-right
+evaluation, and the branch consumes their selected values before real operand
+cleanup runs on either outcome. No comparison-result value is constructed.
+A compared integer `BLOCK_EXPR` whose early and final `LEAVE_WITH` results are
+all exact integer literals can likewise select the enclosing `IF` continuation
+directly. An exact integer literal returned through receiver cleanup remains a
+literal: cleanup cannot change it, so no return capture is constructed. Other
+return expressions retain their snapshot before receiver cleanup.
+Every such exit runs its existing crossed cleanup and signal unwind,
+then the block's own end cleanup exactly once. Conversions, other types and
+nonliteral block results retain ordinary value lowering. Loop conditions and
+Boolean combinators are outside this rule. This source lowering does not waive
+retirement facts required to remove an already-emitted RXAS destination.
+
 Expression rewriting is still bucketed, but the `BLOCK_EXPR` bucket now covers composed expression parents whose evaluation order is already modelled by the emitter. The register allocator must not return a child register when the parent expression has adopted that same register as its own result; otherwise a later sibling, especially a nested `BLOCK_EXPR`, can reuse and clobber the value before the parent expression emits.
 
 The same ownership rule has a deliberately narrower reverse form for an exact
@@ -187,8 +218,8 @@ packed getter: when a single direct final `LEAVE_WITH` returns the packed load
 itself, crosses no runtime cleanup, and has no assignment-destination
 coalescing opportunity, the load temporary becomes the `BLOCK_EXPR` result.
 The final leave then performs its normal cleanup and falls through to the
-immediately following block-end label. Early, nested and cleanup-crossing exits
-retain a distinct result and branch.
+immediately following block-end label. Outside predicate-only lowering, early,
+nested and cleanup-crossing exits retain a distinct result and branch.
 
 The discriminator therefore keeps these sites out of the `BLOCK_EXPR` path:
 

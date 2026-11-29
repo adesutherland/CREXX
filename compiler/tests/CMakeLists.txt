@@ -3159,7 +3159,7 @@ endif()
 file(READ \"${WORK_DIR}/${BASE}.rxas\" rxas)
 foreach(shape IN ITEMS
         \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+doend\"
-        \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+bexprend\")
+        \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+(bexprend|iftrue|iffalse)\")
   string(REGEX MATCH \"\${shape}\" unwind_match \"\${rxas}\")
   if(unwind_match STREQUAL \"\")
     message(FATAL_ERROR \"Missing signal control unwind shape: \${shape}\")
@@ -3174,7 +3174,7 @@ if(\"${MODE}\" STREQUAL \"noopt\")
   endif()
 else()
   string(REGEX MATCHALL
-         \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+bexprend\"
+         \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+(bexprend|iftrue|iffalse)\"
          inlined_unwinds \"\${rxas}\")
   list(LENGTH inlined_unwinds inlined_unwind_count)
   if(inlined_unwind_count LESS 2)
@@ -4353,6 +4353,21 @@ add_test(NAME inline_late_profitability_guard
 set_tests_properties(inline_late_profitability_guard PROPERTIES
         LABELS "compiler;inlining;performance;regression;qualification")
 crexx_register_test_prep_targets(TESTS inline_late_profitability_guard TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
+add_test(NAME inline_scalar_literal_contract
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXLINK=$<TARGET_FILE:rxlink>
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DBIN=${CMAKE_BINARY_DIR}/bin
+                 -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                 -DHAND_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/inline_scalar_literal.rxas
+                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/inline_scalar_literal_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/inline_scalar_literal_contract.cmake)
+set_tests_properties(inline_scalar_literal_contract PROPERTIES
+        TIMEOUT 120 LABELS "compiler;inlining;regression")
+crexx_register_test_prep_targets(TESTS inline_scalar_literal_contract
+        TARGETS rxc rxas rxlink rxbvm compiler_exit_bin library)
 add_crexx_run_test(flow_copy_fixed_point_inline_result rexx_src/flow_copy_fixed_point_inline_result.crexx)
 add_test(
         NAME flow_copy_fixed_point_inline_result_contract

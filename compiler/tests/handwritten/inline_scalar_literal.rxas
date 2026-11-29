@@ -1,0 +1,191 @@
+/* Independent integer/Boolean VALUE target. The loop yields 2+3+4=9;
+ * full-width values survive unchanged. A private writable/register-only
+ * formal and a reference-bearing formal retain real scalar storage. Default
+ * work occurs only for the omitted actual. First-actual conversion precedes
+ * the later actual's side effect. No compiler output supplied this target. */
+.meta "inline_scalar_literal.handchoice"="b" ".unknown" .class
+.meta "inline_scalar_literal.handchoice.stored"="b" ".int" .attr 1
+.meta "inline_scalar_literal.handchoice.calls"="b" ".int" .attr 2
+.globals=4
+main() .locals=7
+  load g1,0
+  load g2,0
+  load g3,0
+  load r0,2
+  iadd r0,r0,3
+  iadd r0,r0,4
+  call1 r3,printint(),r0
+  load r0,9223372036854775807
+  call1 r3,printint(),r0
+  load r0,-9223372036854775808
+  call1 r3,printint(),r0
+  load r0,1
+  call1 r3,printint(),r0
+  load r0,0
+  call1 r3,printint(),r0
+  load r0,1
+  call1 r1,writable(),r0
+  call1 r3,printint(),r1
+  load r0,1
+  call1 r1,registeronly(),r0
+  call1 r3,printint(),r1
+  /* Independent joint-immediate target: one scalar register is sufficient. */
+  load r0,11
+  isub r0,r0,7
+  call1 r3,printint(),r0
+  load r0,1
+  call1 r1,referenceformal(),r0
+  call1 r3,printint(),r1
+  load r0,7
+  call1 r3,printint(),r0
+  inc g1
+  load r0,41
+  call1 r3,printint(),r0
+  call1 r3,printint(),g1
+  sigbr caught,"CONVERSION_ERROR"
+  load r0,"invalid"
+  stoi r0
+  inc g2
+  ret 1
+caught:
+  load r0,1
+  call1 r3,printint(),r0
+  call1 r3,printint(),g2
+  /* Left effects execute despite a dominating right Boolean result. */
+  inc g3
+  load r0,0
+  call1 r3,printint(),r0
+  inc g3
+  load r0,1
+  call1 r3,printint(),r0
+  call1 r3,printint(),g3
+  /* Six independent signed comparisons and three selected-array reads. */
+  load r0,1
+  load r6,0
+  bne failed,r0,1
+  inc r6
+  beq failed,r0,0
+  inc r6
+  ble failed,r0,0
+  inc r6
+  bge failed,r0,2
+  inc r6
+  blt failed,r0,1
+  inc r6
+  bgt failed,r0,1
+  inc r6
+  setattrs r1,1
+  isetattr1 r1,1,7
+  linkattr1 r2,r1,1
+  bne array_failed,r2,7
+  unlink r2
+  inc r6
+  linkattr1 r2,r1,1
+  bne array_failed,r2,7
+  unlink r2
+  inc r6
+  isetattr1 r1,1,8
+  linkattr1 r2,r1,1
+  bne array_failed,r2,8
+  unlink r2
+  inc r6
+  load r0,1
+  call1 r1,writable(),r0
+  bne failed,r1,11
+  inc r6
+  call1 r3,printint(),r6
+  load r0,0
+  load r1,1
+  call2 r2,stamp(),r0,r1
+  load r1,2
+  call2 r4,stamp(),r0,r1
+  bge failed,r2,r4
+  call1 r3,printint(),r0
+  /* Constant early/final returns select the two IF continuations. */
+  load r6,0
+  load r0,1
+  call1 r1,verdict(),r0
+  bne failed,r1,0
+  inc r6
+  load r0,-1
+  call1 r1,verdict(),r0
+  beq failed,r1,0
+  inc r6
+  setattrs r5,1
+  linkattr1 r0,r5,1
+  setattrs r0,2
+  setobjtype r0,"inline_scalar_literal.handchoice"
+  isetattr1 r0,1,7
+  isetattr1 r0,2,0
+  unlink r0
+  load r1,-1
+  linkattr1 r0,r5,1
+  call2 r2,classify(),r0,r1
+  unlink r0
+  beq failed,r2,0
+  inc r6
+  load r1,0
+  linkattr1 r0,r5,1
+  call2 r2,classify(),r0,r1
+  unlink r0
+  bne failed,r2,0
+  inc r6
+  linkattr1 r0,r5,1
+  igetattr1 r1,2,r0
+  bne choice_failed,r1,2
+  null r0
+  setattrs r0,2
+  setobjtype r0,"inline_scalar_literal.handchoice"
+  isetattr1 r0,1,9
+  igetattr1 r4,1,r0
+  unlink r0
+  call1 r3,printint(),r6
+  call1 r3,printint(),r4
+  ret 0
+choice_failed:
+  unlink r0
+  ret 1
+array_failed:
+  unlink r2
+failed:
+  ret 1
+printint() .locals=1
+  icopy r0,a1
+  itos r0
+  say r0
+  ret 0
+writable() .locals=1
+  icopy r0,a1
+  iadd r0,r0,10
+  ret r0
+registeronly() .locals=1
+  icopy r0,a1
+  ret r0
+referenceformal() .locals=3
+  icopy r0,a1
+  mkref r1,r0
+  linkref r2,r1
+  iadd r2,r2,2
+  unlink r2
+  ret r0
+
+stamp() .locals=1
+  imult a1,a1,10
+  iadd a1,a1,a2
+  icopy r0,a2
+  ret r0
+verdict() .locals=0
+  blt negative,a1,0
+  ret 0
+negative:
+  ret 7
+
+classify() .locals=1
+  assertinitialized a1
+  igetattr1 r0,2,a1
+  iadd r0,r0,1
+  isetattr1 a1,2,r0
+  blt classify_negative,a2,0
+  ret 0
+classify_negative:
+  ret 1

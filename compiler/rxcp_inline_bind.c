@@ -1412,6 +1412,50 @@ static Symbol *inline_create_argument_capture(Context *context, Scope *scope,
     return symbol;
 }
 
+/* The actual already is its converted value. A read-only, nonescaping scalar
+ * formal can denote that literal without creating capture or formal storage.
+ * Keep all other VALUE evaluation and binding on the ordinary path. */
+static int inline_bind_scalar_literal(ASTNode *param_arg,
+                                      ASTNode *actual_arg,
+                                      size_t formal_index,
+                                      InlineCloneState *state) {
+    const InlineCallableSummary *summary;
+    const InlineFormalSummary *formal;
+    ASTNode *target;
+    Symbol *symbol;
+    unsigned int required = RXCP_INLINE_FORMAL_READ_ONLY |
+                            RXCP_INLINE_FORMAL_EXACT_SHAPE;
+    unsigned int forbidden = RXCP_INLINE_FORMAL_BY_REF |
+                             RXCP_INLINE_FORMAL_WRITTEN |
+                             RXCP_INLINE_FORMAL_ESCAPES |
+                             RXCP_INLINE_FORMAL_VARG;
+
+    if (!param_arg || !actual_arg || !state || !state->expansion_plan ||
+        !state->expansion_plan->callee_symbol ||
+        ast_argument_passing_mode(NULL, param_arg) != AST_ARGUMENT_VALUE ||
+        inline_is_missing_actual(actual_arg) || actual_arg->child ||
+        actual_arg->node_type != CONSTANT || actual_arg->value_dims ||
+        actual_arg->target_dims ||
+        (actual_arg->value_type != TP_INTEGER &&
+         actual_arg->value_type != TP_BOOLEAN) ||
+        actual_arg->target_type != actual_arg->value_type) return 0;
+
+    summary = state->expansion_plan->callee_symbol->inline_summary;
+    if (!summary || summary->schema_version != RXCP_INLINE_CALLABLE_SUMMARY_SCHEMA ||
+        formal_index >= summary->formal_count || !summary->formals) return 0;
+    formal = &summary->formals[formal_index];
+    if ((formal->flags & required) != required ||
+        (formal->flags & forbidden) || formal->dims ||
+        formal->type != actual_arg->value_type) return 0;
+
+    target = inline_formal_target(param_arg);
+    symbol = target && target->symbolNode ? target->symbolNode->symbol : NULL;
+    if (!symbol || symbol->has_reference_target || target->value_dims ||
+        target->value_type != actual_arg->value_type) return 0;
+    return rxcp_constant_substitution_preserves_assembler_forms(
+            symbol, actual_arg->value_type);
+}
+
 static int inline_capture_scoped_call_actuals(Context *context,
                                               ASTNode *instr_list,
                                               Scope *inline_scope,
@@ -1496,6 +1540,14 @@ static int inline_capture_scoped_call_actuals(Context *context,
         }
         if (inline_is_missing_actual(actual_arg)) {
             if (param_arg != varg_arg) param_arg = param_arg->sibling;
+            actual_arg = actual_arg->sibling;
+            actual_index++;
+            continue;
+        }
+
+        if (inline_bind_scalar_literal(param_arg, actual_arg, actual_index,
+                                       clone_state)) {
+            param_arg = param_arg->sibling;
             actual_arg = actual_arg->sibling;
             actual_index++;
             continue;
@@ -3167,6 +3219,7 @@ static int inline_bind_call_arguments_impl(Context *context,
         ASTNode *bind_rhs;
         ASTNode *bind_source;
         Symbol *captured_actual_symbol;
+        int literal_binding;
 
         if (param_arg == varg_arg) break;
 
@@ -3175,6 +3228,8 @@ static int inline_bind_call_arguments_impl(Context *context,
         captured_actual_symbol = actual_index < captured_scoped_actual_count ?
                                  captured_scoped_actuals[actual_index] : NULL;
         if (!formal_target || !actual_arg) INLINE_BIND_RETURN(0);
+        literal_binding = inline_bind_scalar_literal(param_arg, actual_arg,
+                                                     actual_index, clone_state);
 
         if (param_arg->is_opt_arg &&
             !inline_register_optional_presence(clone_state,
@@ -3200,6 +3255,11 @@ static int inline_bind_call_arguments_impl(Context *context,
 
         bind_assign = rxcp_remap_create_assignment_node(context, inline_scope, formal_target, formal_target);
         if (!bind_assign) INLINE_BIND_RETURN(0);
+        if (literal_binding) {
+            bind_assign->node_type = CONSTANT_DEF;
+            /* Optional compiler fact, unlike an authored constant declaration. */
+            bind_assign->is_compiler_added = 1;
+        }
 
         bind_lhs = inline_clone_subtree(context, formal_target, clone_state);
         if (inline_is_missing_actual(actual_arg)) {

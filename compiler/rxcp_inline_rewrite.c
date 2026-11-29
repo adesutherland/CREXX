@@ -1020,6 +1020,19 @@ static ASTNode *inline_create_receiver_cleanup_leave_wrapper(Context *context,
     leave_expr = leave_node->child;
     if (!leave_expr) return NULL;
 
+    /* Cleanup cannot change an already-converted integer literal. Keep that
+     * literal available to a predicate consumer without creating return
+     * storage; real expressions still capture their value before cleanup. */
+    if (leave_expr->node_type == CONSTANT && !leave_expr->child &&
+        !leave_expr->sibling && !leave_expr->value_dims && !leave_expr->target_dims &&
+        leave_expr->value_type == TP_INTEGER && leave_expr->target_type == TP_INTEGER &&
+        !block_expr->value_dims && !block_expr->target_dims &&
+        block_expr->value_type == TP_INTEGER && block_expr->target_type == TP_INTEGER) {
+        if (!inline_append_method_receiver_cleanup(context, wrapper, inline_scope,
+                                                   leave_node, clone_state)) return NULL;
+        return wrapper;
+    }
+
     temp_symbol = inline_create_temp_symbol(context,
                                             inline_scope,
                                             leave_expr,

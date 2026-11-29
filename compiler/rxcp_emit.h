@@ -116,6 +116,12 @@ const char *typed_attribute_access_prefix(ASTNode *node);
 void add_variable_metadata(ASTNode* node);
 void clear_variable_metadata(ASTNode* node);
 void emit_scope_reference_lifetimes(OutputFragment *output, ASTNode *node);
+/* Exact source predicate contexts; these do not create a value temporary. */
+int integer_if_comparison(ASTNode *node);
+int integer_if_literal_block(ASTNode *node);
+int integer_if_literal_leave(ASTNode *node);
+void emit_integer_if_comparison(ASTNode *node);
+void emit_block_expr_end_cleanup(OutputFragment *output, ASTNode *node);
 void clear_scope_variable_metadata(OutputFragment *output, ASTNode *node);
 void clear_global_variable_metadata(ASTNode *node);
 

@@ -250,8 +250,8 @@ it must not replace the measured execution work with an expanding proof project.
   The independent two-block/two-slot oracle checks facts and exact fees, strict
   refusal, overflow, bytes refusal, advisory scope and callback lifecycle; reuse
   the prepared tuples and all-group handwritten consumer for integration.
-- **E3 — useful inlining and scalar rules: saved-call cost policy checked;
-  wider scalar rules open.** The ordinary native B producer emits the independently
+- **E3 — useful inlining and scalar rules: saved-call policy, literal bindings
+  and direct integer IF lowering checked; shared-rule widening open.** The ordinary native B producer emits the independently
   reviewed inlined budget path without a helper-name exception or diagnostic
   override. The focused scalar-positive, heavy-negative and extra-object-copy
   controls pass. Extend the native B producer's
@@ -285,19 +285,26 @@ it must not replace the measured execution work with an expanding proof project.
   ordinary ABI duties. Use actual passing modes and return ownership, with no
   callee-name exemption or new serialized cost schema. Independent scalar-positive,
   heavy-negative and added-object-copy witnesses qualify this new admission route.
-  The independent VM/C instruction audit next selects literal binding at the
+  The independent VM/C instruction audit qualifies literal binding at the
   native B inline boundary. An already-normalized, exact-type integer/Boolean
   VALUE actual may become an explicit inline-scope constant when the existing
   formal summary proves read-only, exact shape and no escape/reference/vararg,
   and the shared assembler-form classifier permits substitution. Preserve all
   actual/default evaluation order, presence markers, conversions and receiver
   checks. Omitted/default, written, escaping and unsupported operand forms keep
-  ordinary binding. No capture/formal register is created for the admitted
+  ordinary binding. Recheck compiler-generated optional constant bindings
+  sequentially in the shared constant owner against the current assembler
+  operands: two separately legal substitutions may be illegal together. If a
+  later substitution conflicts, retain that literal initializer as an ordinary
+  scalar assignment. Preserve mandatory source-constant behavior and reuse the
+  existing compiler-added marker and shared form classifier, without a codec
+  change. A two-formal ISUB control must retain one register operand.
+  No capture/formal register is created for the admitted
   literal; do not invent retirement work for a nonexistent temporary. Reuse
   explicit constant folding and unchanged callable-entry safeguards. Local and
   imported positive controls, signed extremes, conversion/default/escape/ASM
-  negatives and a hand target qualify this shared rule. The next native B
-  increment lowers an exact typed-integer comparison used directly by IF into
+  negatives, joint-form admission and a hand target qualify this shared rule.
+  The qualified native B increment lowers an exact typed-integer comparison used directly by IF into
   branch control before register allocation, preserving operand evaluation and
   actual operand cleanup. A compared integer BLOCK_EXPR with exclusively literal
   integer LEAVE_WITH results may branch directly to the IF continuations after
@@ -308,7 +315,27 @@ it must not replace the measured execution work with an expanding proof project.
   the maintained literal/control fixture and real cleanup/evaluation negatives.
   Retained opcode counts and ordinary producer output, not an ideal hand sketch,
   establish progress; post-RXAS removal retains its distinct real-destination
-  retirement duties.
+  retirement duties. Local/imported optimized and no-opt fixtures, selected
+  signal unwind, complete prepared-solver state/accounting and the all-group
+  hand-quality consumer are checked. The matched execution gap remains outside
+  the research target; this qualifies producer improvement, not feasibility.
+  The maintained loop witness selects a shared literal-forwarding repair:
+  after equivalent register forwarding, query the immutable original read's
+  existing integer fact rather than suppressing that query because its staged
+  carrier changed. Require the existing owned-frame/read/component gates and
+  catalogue-admitted immediate form; unknown retains the valid carrier rewrite.
+  Preserve the arithmetic setter, overflow, retirement and alias/handler duties.
+  Add no solver, pass, catalogue policy or producer rewrite; existing dead cleanup
+  retires unused producers. The independent loop and alias-modified controls
+  must retain their values and safe immediate operand. The linked-view snapshot
+  repair uses only an adjacent executable integer-copy/use pair: preserve the
+  quiet complete transport and destination stability, require the existing
+  committed normal successor with no independent/cold ingress, and retain every
+  source mutation or nonneutral continuation. Borrow the CFG index directly in
+  that existing structural query, without starting scalar production. This needs
+  neither static value-ID equality nor new lifetime/resource facts. The original
+  complete hand-shape assertion and the alias-modified negative remain binding;
+  a literal-only repair does not close that quality criterion.
   Existing small hand-arm arithmetic/field changes alone did not establish a
   material saving. Require useful emitted code and measure the resulting worker.
 - **E4 — generation and native comparison: open.** Source/compiler improvements

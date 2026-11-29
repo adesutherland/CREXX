@@ -31,6 +31,82 @@
 #include "rxcp_emit.h"
 #include "rxcp_util.h"
 
+static int integer_if_relation(ASTNode *node) {
+    if (!node) return 0;
+    switch (node->node_type) {
+        case OP_COMPARE_EQUAL: return 1;
+        case OP_COMPARE_NEQ: return 2;
+        case OP_COMPARE_GT: return 3;
+        case OP_COMPARE_LT: return 4;
+        case OP_COMPARE_GTE: return 5;
+        case OP_COMPARE_LTE: return 6;
+        default: return 0;
+    }
+}
+
+static int integer_if_operand(ASTNode *node) {
+    return node && node->value_type == TP_INTEGER &&
+           node->target_type == TP_INTEGER &&
+           !node->value_dims && !node->target_dims;
+}
+
+int integer_if_comparison(ASTNode *node) {
+    Context *context;
+    ASTNode *left, *right;
+    if (!node || !node->parent || node->parent->node_type != IF ||
+        node->parent->child != node || !integer_if_relation(node) ||
+        node->value_type != TP_BOOLEAN || node->target_type != TP_BOOLEAN ||
+        node->value_dims || node->target_dims) return 0;
+    context = node->context;
+    if (context && context->master_context) context = context->master_context;
+    if (!context || !context->optimise) return 0;
+    left = node->child;
+    right = left ? left->sibling : NULL;
+    return integer_if_operand(left) && integer_if_operand(right) && !right->sibling &&
+           (left->node_type != CONSTANT || right->node_type != CONSTANT);
+}
+
+static int integer_block_leaves(ASTNode *node, ASTNode *block, size_t *count) {
+    ASTNode *child;
+    if (!node) return 1;
+    if (node != block && (node->node_type == PROCEDURE ||
+        node->node_type == METHOD || node->node_type == FACTORY)) return 1;
+    if (node->node_type == LEAVE_WITH && node->association == block) {
+        child = node->child;
+        if (!integer_if_operand(child) || child->node_type != CONSTANT ||
+            child->child || child->sibling) return 0;
+        ++*count;
+    }
+    for (child = node->child; child; child = child->sibling) {
+        if (!integer_block_leaves(child, block, count)) return 0;
+    }
+    return 1;
+}
+
+int integer_if_literal_block(ASTNode *node) {
+    ASTNode *comparison, *other, *last;
+    size_t count = 0;
+    if (!node || node->node_type != BLOCK_EXPR || !integer_if_operand(node) ||
+        !(comparison = node->parent) || !integer_if_comparison(comparison)) return 0;
+    other = comparison->child == node ? node->sibling : comparison->child;
+    if (!integer_if_operand(other) || other->node_type != CONSTANT || other->child)
+        return 0;
+    last = node->child;
+    if (!last || last->node_type != INSTRUCTIONS) return 0;
+    do {
+        last = last->child;
+        if (!last) return 0;
+        while (last->sibling) last = last->sibling;
+    } while (last->node_type == INSTRUCTIONS);
+    if (last->node_type != LEAVE_WITH || last->association != node) return 0;
+    return integer_block_leaves(node, node, &count) && count != 0;
+}
+
+int integer_if_literal_leave(ASTNode *node) {
+    return node && node->node_type == LEAVE_WITH &&
+           integer_if_literal_block(node->association);
+}
+
 static const char *signal_block_catch_all_names[] = {
         "FAILURE", "ERROR", "OVERFLOW_UNDERFLOW", "DIVISION_BY_ZERO",
         "CONVERSION_ERROR", "INVALID_ARGUMENTS", "OUT_OF_RANGE", "UNICODE_ERROR",
@@ -498,6 +574,78 @@ static void flow_append_output_copy(OutputFragment *output,
     }
 }
 
+void emit_block_expr_end_cleanup(OutputFragment *output, ASTNode *node) {
+    size_t i;
+    if (!output || !node || !node->scope || node->scope->defining_node != node) return;
+    for (i = scp_dereference_symbol_count(node->scope); i > 0; i--) {
+        Symbol *symbol = scp_dereference_symbol_at(node->scope, i - 1);
+        char *line;
+        if (!symbol || symbol->register_num < 0 || symbol->register_type != 'r') continue;
+        line = mprintf("   unlink %c%d\n", symbol->register_type, symbol->register_num);
+        output_append_text(output, line);
+        free(line);
+    }
+    emit_scope_reference_lifetimes(output, node);
+    clear_scope_variable_metadata(output, node);
+}
+
+/* Read selected operands before their cleanup. The same real cleanup must run
+ * on both outcomes; copying its text avoids sharing intrusive fragment links. */
+void emit_integer_if_comparison(ASTNode *node) {
+    static const char *false_branch[] = {NULL, "bne", "beq", "ble", "bge", "blt", "bgt"};
+    static const int reverse[] = {0, 1, 2, 4, 3, 6, 5};
+    ASTNode *left = node->child, *right = left->sibling;
+    ASTNode *owner = node->parent;
+    ASTNode *first = left, *second = right;
+    OutputFragment *cleanup;
+    char *line, *lhs, *rhs;
+    int relation = integer_if_relation(node);
+
+    if (!node->output) node->output = output_f();
+    if (integer_if_literal_block(left) || integer_if_literal_block(right)) {
+        ASTNode *block = left->node_type == BLOCK_EXPR ? left : right;
+        if (block->output) output_concat(node->output, block->output);
+        return;
+    }
+
+    cleanup = output_f();
+    flow_append_output_copy(cleanup, right->cleanup);
+    flow_append_output_copy(cleanup, left->cleanup);
+    if (left->output) output_concat(node->output, left->output);
+    if (right->output) output_concat(node->output, right->output);
+    if (left->register_num == DONT_ASSIGN_REGISTER) {
+        first = right;
+        second = left;
+        relation = reverse[relation];
+    }
+    lhs = mprintf("%c%d", first->register_type, first->register_num);
+    rhs = second->register_num == DONT_ASSIGN_REGISTER ?
+          format_constant(TP_INTEGER, second) :
+          mprintf("%c%d", second->register_type, second->register_num);
+    if (cleanup->output && cleanup->output[0]) {
+        line = mprintf("   %s l%dpredicatefalse,%s,%s\n",
+                       false_branch[relation], node->node_number, lhs, rhs);
+        output_append_text(node->output, line);
+        free(line);
+        flow_append_output_copy(node->output, cleanup);
+        line = mprintf("   br l%dpredicateend\nl%dpredicatefalse:\n",
+                       node->node_number, node->node_number);
+        output_append_text(node->output, line);
+        free(line);
+        flow_append_output_copy(node->output, cleanup);
+        line = mprintf("   br l%diffalse\nl%dpredicateend:\n",
+                       owner->node_number, node->node_number);
+    } else {
+        line = mprintf("   %s l%diffalse,%s,%s\n",
+                       false_branch[relation], owner->node_number, lhs, rhs);
+    }
+    output_append_text(node->output, line);
+    free(line);
+    free(lhs);
+    free(rhs);
+    f_output(cleanup);
+}
+
 /* A structured exit may bypass the normal end of one or more lexical scopes
  * and counted loops, including live IF-condition temporaries. Their cleanup
  * cannot be moved into the exit path because
@@ -915,11 +1063,15 @@ void emit_flow(ASTNode *node, void *pl) {
             if (child1->output) output_concat(node->output, child1->output);
             output_apply_trace_source_ids(node->output, trace_step_id, trace_clause_id);
             comment_meta = get_metaline_token_after(child1);
-            temp1 = mprintf("   brf l%diffalse,%c%d\n%s",
-                            node->node_number,
-                            node->register_type,
-                            node->register_num,
-                            comment_meta);
+            if (integer_if_comparison(child1)) {
+                temp1 = mprintf("l%diftrue:\n%s", node->node_number, comment_meta);
+            } else {
+                temp1 = mprintf("   brf l%diffalse,%c%d\n%s",
+                                node->node_number,
+                                node->register_type,
+                                node->register_num,
+                                comment_meta);
+            }
             output_append_text(node->output, temp1);
             free(temp1);
             free(comment_meta);
@@ -1366,6 +1518,32 @@ void emit_flow(ASTNode *node, void *pl) {
 
             /* Add Variable Metadata */
             add_variable_metadata(node);
+
+            if (integer_if_literal_leave(node)) {
+                ASTNode *block = node->association;
+                ASTNode *comparison = block->parent;
+                ASTNode *owner = comparison->parent;
+                ASTNode *other = comparison->child == block ? block->sibling : comparison->child;
+                rxinteger left = comparison->child == block ? child1->int_value : other->int_value;
+                rxinteger right = comparison->child == block ? other->int_value : child1->int_value;
+                int truth = 0;
+                switch (integer_if_relation(comparison)) {
+                    case 1: truth = left == right; break;
+                    case 2: truth = left != right; break;
+                    case 3: truth = left > right; break;
+                    case 4: truth = left < right; break;
+                    case 5: truth = left >= right; break;
+                    case 6: truth = left <= right; break;
+                }
+                flow_emit_crossed_cleanups(node->output, node, block);
+                signal_emit_unwind_for_control(node->output, node, block);
+                emit_block_expr_end_cleanup(node->output, block);
+                temp1 = mprintf("   br l%dif%s\n", owner->node_number,
+                                truth ? "true" : "false");
+                output_append_text(node->output, temp1);
+                free(temp1);
+                break;
+            }
 
             if (child1) {
                 char *result_prefix;

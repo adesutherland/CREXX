@@ -1155,6 +1155,10 @@ walker_result register_walker(walker_direction direction,
 
             case BLOCK_EXPR:
                 assign_scoped_registers_for_node(node, payload);
+                if (integer_if_literal_block(node)) {
+                    node->register_num = DONT_ASSIGN_REGISTER;
+                    break;
+                }
                 /* A block result written by an early exit must remain distinct
                  * from linked condition/repeat registers cleaned up on that
                  * path. Reserve it before allocating the crossed subtree;
@@ -1162,6 +1166,12 @@ walker_result register_walker(walker_direction direction,
                  * allocation and register reuse. */
                 if (block_expr_has_crossed_cleanup_exit(node, node)) {
                     assign_block_expr_result_register(node);
+                }
+                break;
+
+            case LEAVE_WITH:
+                if (integer_if_literal_leave(node)) {
+                    child1->register_num = DONT_ASSIGN_REGISTER;
                 }
                 break;
 
@@ -1558,7 +1568,9 @@ walker_result register_walker(walker_direction direction,
                 /* Set result temporary register */
                 /* DONT_ASSIGN_REGISTER means that the register number will be set later  but this must be overrider
                  * if we have deferred register actions (unlink) */
-                if (node->register_num != DONT_ASSIGN_REGISTER
+                if (integer_if_comparison(node)) {
+                    node->register_num = DONT_ASSIGN_REGISTER;
+                } else if (node->register_num != DONT_ASSIGN_REGISTER
                     || defer_reg_return(child1)
                     || defer_reg_return(child2))
                         node->register_num = get_reg(node->scope);
@@ -1980,6 +1992,7 @@ walker_result register_walker(walker_direction direction,
 
             case LEAVE_WITH: {
                 int result_register;
+                if (integer_if_literal_leave(node)) break;
                 /*
                  * LEAVE_WITH is the statement form used by BLOCK_EXPR returns.
                  * The value child is copied/loaded into the block result by the
@@ -2001,7 +2014,7 @@ walker_result register_walker(walker_direction direction,
             }
 
             case BLOCK_EXPR:
-                assign_block_expr_result_register(node);
+                if (!integer_if_literal_block(node)) assign_block_expr_result_register(node);
                 break;
 
             case IF:
