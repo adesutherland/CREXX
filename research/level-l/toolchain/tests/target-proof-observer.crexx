@@ -3,6 +3,7 @@ options levelb
 import rxfnsb
 import llir
 import llirgraph
+import lllimits
 import llgraphobserve
 import lltarget
 import lltargettransfer
@@ -266,6 +267,40 @@ generic: procedure = .int
   plain = index.liveness()
   failures = failures + check(plain.status() = 'ok','unobserved generic liveness completes')
   if plain.status() <> 'ok' then return failures
+
+  /* The same independent loop must accept its exact cumulative work budget
+   * and refuse one unit less. Explicit strict policy keeps this independent
+   * of an enclosing tool's advisory mode. */
+  budgettoken = lllimits..beginpolicy(0); budgetwork = plain.usedwork()
+  budgetexact = index.liveness(budgetwork)
+  budgetbelow = index.liveness(budgetwork - 1)
+  failures = failures + check(budgetexact.status() = 'ok' & budgetexact.usedwork() = budgetwork & budgetexact.usedbytes() = plain.usedbytes(),'exact cumulative liveness work is admitted')
+  failures = failures + check(budgetbelow.status() = 'limit' & budgetbelow.valid() = 0 & budgetbelow.usedwork() <= budgetwork - 1,'one less unit refuses without charging the failed work')
+  do i = 1 to index.blocks()
+    do s = 1 to index.slots()
+      failures = failures + check(budgetexact.slotin(i,s) = plain.slotin(i,s) & budgetexact.slotout(i,s) = plain.slotout(i,s),'exact-budget liveness preserves every independent loop fact')
+    end
+  end
+
+  /* MAX is a valid charge at the exact limit; the next unit must refuse
+   * before addition. This tests a public resource boundary without building
+   * an impossibly large graph or depending on an arithmetic signal. */
+  budgetoverflow = index.liveness(9223372036854775807)
+  budgetfirst = budgetoverflow.spend(9223372036854775807)
+  budgetsecond = budgetoverflow.spend(1)
+  failures = failures + check(budgetfirst = 1 & budgetsecond = 0 & budgetoverflow.status() = 'limit' & budgetoverflow.usedwork() = 9223372036854775807,'liveness charge overflow refuses without wrapping or changing prior work')
+  failures = failures + check(budgetoverflow.message() == 'LL_RESOURCE_LIMIT: ir.live.work exhausted','overflow refusal retains the owning liveness resource diagnostic')
+
+  budgetcontinued = index.liveness()
+  call budgetcontinued.reject('building','independent building continuation')
+  failures = failures + check(budgetcontinued.status() = 'ok' & budgetcontinued.usedwork() = budgetwork,'reject building retains a live request that can still solve')
+  budgetclosed = index.liveness()
+  call budgetclosed.reject('invalid','independent terminal rejection')
+  call budgetclosed.reject('building','must not reopen a terminal request')
+  failures = failures + check(budgetclosed.status() = 'invalid' & budgetclosed.message() == 'independent terminal rejection' & budgetclosed.usedwork() = 0,'a terminal rejection cannot reopen or charge the request')
+  call budgetexact.reject('building','must not restart a completed request')
+  failures = failures + check(budgetexact.status() = 'ok' & budgetexact.usedwork() = budgetwork,'successful liveness cannot be restarted by a later rejection')
+  call lllimits..endpolicy(budgettoken)
   filter = .llgraphobserve..focus(); recorder = .llgraphobserve..session(filter,128,65536,65536,8,256)
   observed = index.liveness(); attached = observed.observe(reference recorder,'independent.generic')
   failures = failures + check(attached & observed.status() = 'ok','real generic liveness accepts the observer before its first run')

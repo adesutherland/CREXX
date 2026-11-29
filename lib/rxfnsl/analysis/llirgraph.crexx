@@ -2050,6 +2050,9 @@ live: class
   _profile = .string
   _identity = .int
   _status = .string
+  /* Private numeric mirror of the building state. Public status and captured
+   * snapshots keep their existing strings; every lifecycle writer updates both. */
+  _budgetactive = .int
   _message = .string
   _work = .int
   _bytes = .int
@@ -2063,20 +2066,20 @@ live: class
   _observing = .int; _observerscope = .string; _observerrun = .int; _observerrevision = .int; _observersession = .int
   *: factory
     arg owner = reference .llirgraph..index, work = 1000000, bytes = 67108864
-    _owner = owner; _status = 'building'; _message = ''; _work = 0; _bytes = 0; _worklimit = work
+    _owner = owner; _status = 'building'; _budgetactive = 1; _message = ''; _work = 0; _bytes = 0; _worklimit = work
     _bytelimit = bytes; _projected = 0
     _observing = 0; _observerrun = 0; _observersession = 0; _observerrevision = 0; _observerscope = ''
     return
   projected: factory
     arg owner = reference .llirgraph..index, projection = reference .llirgraph..access, work = 1000000, bytes = 67108864
-    _owner = owner; _status = 'building'; _message = ''; _work = 0; _bytes = 0; _worklimit = work
+    _owner = owner; _status = 'building'; _budgetactive = 1; _message = ''; _work = 0; _bytes = 0; _worklimit = work
     _bytelimit = bytes; _projected = 1; _projection = projection
     _observing = 0; _observerrun = 0; _observersession = 0; _observerrevision = 0; _observerscope = ''
     return
   /** Attach before evaluation. Observation is optional and never reruns work. */
   observe: method = .int
     arg observer = reference .llgraphobserve..session, scope = ''
-    if _status <> 'building' | <refvalid>(observer) = 0 then return 0
+    if _budgetactive = 0 | <refvalid>(observer) = 0 then return 0
     recorder = dereference observer
     _observer = observer; _observerscope = scope; _observing = recorder.interested('ir.live',scope); _observersession = recorder.identity()
     return _observing
@@ -2117,7 +2120,7 @@ live: class
     end
     return 1
   run: method = .void
-    if _status <> 'building' then return
+    if _budgetactive = 0 then return
     if _observing then do; if <refvalid>(_observer) = 0 then _observing = 0; end
     if _observing then do; if tracenote('identity') <> _observersession then _observing = 0; end
     call solve()
@@ -2125,7 +2128,7 @@ live: class
     return
   solve: method = .void
     policy_guard1 = .int
-    if _status <> 'building' then return
+    if _budgetactive = 0 then return
     work = _worklimit; bytes = _bytelimit; owner = _owner
     b = .int; f = .int; offset = .int; i = .int; s = .int; at = .int; op = .int; p = .int; source = .int
     projection = .llirgraph..access; kind = .int; edgeuse = .int
@@ -2455,38 +2458,50 @@ live: class
         end
       end
     end
-    _status = 'ok'
+    _status = 'ok'; _budgetactive = 0
     return
   reject: method = .void
     arg status = .string, message = .string
-    if _status = 'building' then do; _status = status; _message = message; end
+    if _budgetactive then do
+      _status = status; _message = message
+      /* Keep the existing status comparison for a caller-supplied cold value. */
+      _budgetactive = _status = 'building'
+    end
     return
   spend: method = .int
     arg amount = .int
-    policy_guard1 = .int
-    if _status <> 'building' then return 0
-    policy_guard1 = 0
-    if (_work) >= 0 & (amount) >= 0 & (1) >= 1 then do
-      if (amount) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (amount) * (1) <= (_worklimit)
+    used = .int; limit = .int; prospective = .int
+    if _budgetactive = 0 then return 0
+    used = _work; limit = _worklimit
+    if used >= 0 & amount >= 0 then do
+      if amount <= 9223372036854775807 - used then do
+        prospective = used + amount
+        if prospective <= limit then do; _work = prospective; return 1; end
+      end
     end
-    if policy_guard1 = 0 then do
-      if lllimits..admit('ir.live.work',_worklimit,_work,amount) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.work exhausted'); return 0; end
+    if lllimits..admit('ir.live.work',limit,used,amount) = 0 then do
+      /* The cold policy call may invoke a warning callback. Preserve reject's
+       * building-only transition and reload the counter after an admitted call. */
+      if _budgetactive then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.live.work exhausted'; _budgetactive = 0
+      end
+      return 0
     end
     _work = _work + amount; return 1
   status: method = .string
-    if _status = 'building' then call run()
+    if _budgetactive then call run()
     return _status
   message: method = .string
-    if _status = 'building' then call run()
+    if _budgetactive then call run()
     return _message
   usedwork: method = .int
-    if _status = 'building' then call run()
+    if _budgetactive then call run()
     return _work
   usedbytes: method = .int
-    if _status = 'building' then call run()
+    if _budgetactive then call run()
     return _bytes
   valid: method = .int
-    if _status = 'building' then call run()
+    if _budgetactive then call run()
     if _status <> 'ok' then return 0
     if <refvalid>(_owner) = 0 then return 0
     graph = dereference _owner
