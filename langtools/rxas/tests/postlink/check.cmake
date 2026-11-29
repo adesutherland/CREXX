@@ -165,6 +165,80 @@ foreach(kind quiet frame code)
   endif()
 endforeach()
 
+# Initializer execution has its own VM root. Its helper observes that root's
+# local77; only the actual probe can expose main's physical local9. Both calls
+# and the once-only/global order have independent handwritten targets.
+run_checked("${ASSEMBLER}" -n -o "${task}/initializer-root" "${SOURCE}/initializer-root.rxas")
+foreach(kind initializer-quiet initializer-frame)
+  set(arm "${task}/${kind}")
+  file(MAKE_DIRECTORY "${arm}" "${arm}/context")
+  run_checked("${ASSEMBLER}" -n -o "${arm}/provider" "${SOURCE}/${kind}.rxas")
+  run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${SOURCE}/${kind}.expected.rxas")
+  run_checked("${LINKER}" -o "${arm}/normal" "${task}/initializer-root.rxbin" "${arm}/provider.rxbin")
+  run_checked("${LINKER}" -o "${arm}/hand-linked" "${arm}/hand.rxbin" "${arm}/provider.rxbin")
+  if(kind STREQUAL "initializer-quiet")
+    set(expected "init\n77\n12\n13\n8\n")
+    set(owner_kind "initializer-quiet")
+  else()
+    set(expected "init\n77\n9\n12\n9\n13\n8\n")
+    set(owner_kind "initializer-frame")
+  endif()
+  run_checked("${VM}" "${arm}/normal.rxbin")
+  set(normal "${last_output}")
+  run_checked("${VM}" "${arm}/hand-linked.rxbin")
+  if(NOT normal STREQUAL expected OR NOT last_output STREQUAL expected)
+    message(FATAL_ERROR "${kind}: independent startup/global/caller values disagree: [${normal}] [${last_output}]")
+  endif()
+  run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
+    --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
+    --scratch "${arm}/context" --procedure main --capabilities all -o "${arm}/cleaned.rxbin")
+  set(diagnostic "${last_output}")
+  file(READ "${arm}/context/cleaned-root.rxas" cleaned)
+  run_checked("${VM}" "${arm}/cleaned.rxbin")
+  if(NOT last_output STREQUAL expected)
+    message(FATAL_ERROR "${kind}: cleanup changed startup order, once-only execution, global values or the real parent read: [${last_output}]")
+  endif()
+  if(kind STREQUAL "initializer-quiet")
+    if(NOT diagnostic MATCHES "linked-root: changed:" OR cleaned MATCHES "load[ \t]+r[0-9]+,[ \t]*9([ \t\r\n]|$)")
+      message(FATAL_ERROR "${kind}: initializer presence retained the dead caller literal9\n${diagnostic}\n${cleaned}")
+    endif()
+  elseif(NOT cleaned MATCHES "load[ \t]+r1,[ \t]*9([ \t\r\n]|$)")
+    message(FATAL_ERROR "${kind}: actual callee parent read lost caller r1=9\n${cleaned}")
+  endif()
+  # Existing lifecycle/owner assertions also cover warm provider reuse, failed
+  # loads, one-work refusal and replacement under this initializer-bearing call.
+  run_checked("${VM}" "${OWNER_IMAGE}" -a "${HELPER}" "${arm}/normal.rxbin" "${arm}/context" "${owner_kind}")
+  if(NOT last_output MATCHES "POSTLINK_OWNER[|]PASS[|]${owner_kind}")
+    message(FATAL_ERROR "${kind}: exact-source lifecycle/resource control missing\n${last_output}")
+  endif()
+endforeach()
+
+# A retained grandchild's parent is middle, not main. Both scopes are selected
+# so the target proves useful A cleanup while preserving B's observed location.
+set(arm "${task}/nested-parent")
+file(MAKE_DIRECTORY "${arm}" "${arm}/context")
+run_checked("${ASSEMBLER}" -n -o "${arm}/root" "${SOURCE}/nested-parent.rxas")
+run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${SOURCE}/nested-parent.expected.rxas")
+run_checked("${LINKER}" -o "${arm}/normal" "${arm}/root.rxbin")
+run_checked("${LINKER}" -o "${arm}/hand-linked" "${arm}/hand.rxbin")
+run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
+  --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
+  --scratch "${arm}/context" --procedure main --procedure middle --capabilities all
+  -o "${arm}/cleaned.rxbin")
+set(diagnostic "${last_output}")
+file(READ "${arm}/context/cleaned-root.rxas" cleaned)
+if(NOT diagnostic MATCHES "linked-root: changed:" OR
+    cleaned MATCHES "load[ \t]+r[0-9]+,[ \t]*9([ \t\r\n]|$)" OR
+    NOT cleaned MATCHES "load[ \t]+r1,[ \t]*37([ \t\r\n]|$)")
+  message(FATAL_ERROR "nested parent: A cleanup or B's physical local37 missing\n${diagnostic}\n${cleaned}")
+endif()
+foreach(image normal hand-linked cleaned)
+  run_checked("${VM}" "${arm}/${image}.rxbin")
+  if(NOT last_output STREQUAL "37\n8\n")
+    message(FATAL_ERROR "nested parent/${image}: independent immediate-parent value mismatch [${last_output}]")
+  endif()
+endforeach()
+
 # Three authored mechanisms, one ordinary VM: component transport through
 # irrelevant flags, a finite nonadjacent count, and an unknown retained suffix.
 foreach(kind transport window-exact window-unknown)

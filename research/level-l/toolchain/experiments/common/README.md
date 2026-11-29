@@ -224,15 +224,16 @@ reimplemented: the generated composition calls the same existing owners. Compile
 and link with the prepared ordinary postlink import closure. Products belong in
 the build/scratch tree. No production CLI or default library API changes.
 
-The bounded STEP02-D self-application control may explicitly generate with
-`-DSOURCE_BYTES=2097152` for its full graph member. This constructs a checked
-reader policy and overrides only `source.bytes`; omission retains the default
-driver. Other values fail generation. Keep the full module envelope and exact
-linked provider cohort, with the selected member first in both baseline and
-candidate packages. Use the normal checked-entry driver to optimise the actual
-`llirgraph.live.spend` body; the solver-capture package is the input and runtime
-consumer, not the optimiser. Keep the external wall guard and report preparation
-separately from the prepared solver comparison.
+The bounded STEP02-D self-application control explicitly generates with
+`-DSOURCE_BYTES=4194304` for the full exported graph member containing the frozen
+qualified `llirgraph.live.solve`. The historical `2097152` setting remains
+available for the earlier `live.spend` cost diagnosis. These two reviewed settings
+construct a checked reader policy overriding only `source.bytes`; omission
+retains the default driver and other values fail generation. Keep the full module
+envelope and exact linked provider cohort, with the selected member first in both
+baseline and candidate packages. Use the normal checked-entry driver to optimise;
+the solver-capture package is the input and runtime consumer. Keep the external
+wall guard and report preparation separately from the prepared solver comparison.
 
 The driver accepts the maintained postlink arguments plus `--ticks 0|1` and
 `--observe 0|1`; it requires capabilities `all`. Default ticks1/observe0 adds four

@@ -391,9 +391,36 @@ it must not replace the measured execution work with an expanding proof project.
   body pass with all groups; fresh matched Rexx/C pass and solver captures
   preserve complete state, accounting and final output. The unchanged-target
   diagnostic now completes the first dead traversal, but later liveness remains
-  incomplete within its bounded cell. Audit whether an empty candidate queue
-  has any demanded liveness domains before adding more proof or claiming a
-  generated-worker benefit; the empty queue alone does not prove that boundary.
+  incomplete within its bounded cell. Its selected frame is denied because a
+  foreign initializer-bearing call returned all ownership flags before inspecting
+  the actual callee. The shared admission repair is checked: VM initializer
+  execution enters a separate root activation, so initializer presence alone
+  does not expose the suspended caller's registers. Retain conservative resource,
+  global/escaped-reference, result and failure duties; derive only caller-frame
+  access from the retained actual callee's direct canonical activation flags.
+  A named `directparentstorage` query reuses the exact-owner provider/unit/profile
+  boundary and its existing budget. Scan only the requested body, including its
+  local branch-handler records; cache absence/presence in one appended vector,
+  charging growth and actual visits before publication. Missing/stale bodies or
+  refusal remain unknown. Do not change generic transitive observation queries,
+  add a descendant solver, assume READY, suppress initialization or change capture
+  order. A retained ordinary child or procedure handler can address its immediate
+  parent's storage, not arbitrary ancestor indices. When composing its ownership
+  summary outward, omit only that incoming parent-storage bit; retain the current
+  body's direct bit and every actual/global/result/reference effect. Root-call
+  and inherited-handler consumers still protect their actual observed frame.
+  The independent hand targets preserve once-only global initialization and
+  initializer-helper parent access while allowing quiet-call dead cleanup.
+  Direct callee parent access retains caller storage; a grandchild observer keeps
+  its own parent's layout without freezing the outer frame. Explicitly forwarded
+  or escaped references retain their identity/pointee duties. Reuse existing
+  initialization failure/cycle and stale-provider controls. Focused ordinary
+  quiet/frame/code, initializer order/global state, nested-parent, transitive
+  escaped-reference, refusal/retry/cache and source-replacement controls pass.
+  Existing observation semantics and required object copies remain intact. This
+  qualifies these admission boundaries; the actual generated comparison is open.
+  Any no-consumer bypass must retain passive-observer noninterference and public
+  accounting; an empty queue alone is not a proof or generated-worker benefit.
   The original selected spend body remains a cost-diagnosis baseline. The current
   native producer inlines that helper, so optimising the old exported helper
   cannot establish generated improvement for the current worker. The ensuing
@@ -811,20 +838,25 @@ widening; it does not commission a full tool rebuild or establish whole-tool
 self-application speedup. Keep frozen inputs and reusable qualified images so the
 comparison can be reversed without another checkout or plan.
 
-The first selected body is the actual `llirgraph.live.spend` from the qualified
-prepared-solver image. Edit duty: optimise its existing implementation without
-changing accepted/refused budget behavior, numeric context, owner fields or fees.
-The weakest fact is the existing checked body and exact linked provider cohort;
-no synthetic pure helper or analysis-only procedure projection substitutes for
-that executable input. Keep its full module/procedure/metadata envelope. Put the
-graph member first in an otherwise equivalent linked package, retaining the
-marked driver main; qualify that baseline, then use the existing root replacement
-checks and run baseline/candidate in the same ordering. The normal checked-entry
-worker performs self-optimisation; the solver-capture worker is only its input and
-measurement consumer. All six groups remain enabled. The private research driver
-uses an explicit 2 MiB `source.bytes` policy for this exported module; all other
-reader and cleanup limits and validation remain unchanged. This opt-in admission
-is not a change to product defaults or permission for automatic limit increases.
+The selected generated comparison is the actually executed `llirgraph.live.solve`
+from the frozen qualified prepared-solver image. The earlier `live.spend` body is
+only a cost-diagnosis baseline: the current producer already inlines that helper.
+Edit duty: optimise the solver implementation without changing complete facts,
+accepted/refused budget behavior, numeric context, owner fields or fees. The
+weakest fact is the existing checked body and exact linked provider cohort; no
+synthetic pure helper or analysis-only procedure projection substitutes for that
+executable input. Keep the full module/procedure/metadata envelope. The graph-first
+relink retains the marked driver main and all providers; its selected body is
+identical and its all-group consumer preserves complete results/accounting/output.
+Use that qualified ordering in both baseline and candidate, with existing root
+replacement checks. The normal checked-entry worker performs self-optimisation;
+the solver-capture worker is only its input and measurement consumer. All six
+groups remain enabled. The private research driver explicitly admits 4 MiB
+`source.bytes` for this full exported graph member; the historical 2 MiB setting
+remains available for the earlier diagnosis. Other reader/cleanup limits, wall
+protection and validation stay unchanged. The two explicit research bounds are
+not product-default changes or permission for automatic limit increases. Report
+preparation separately and retain the original frozen comparison package.
 
 Native postlink export must produce legal metadata placement across an imported
 declaration followed by a defined procedure. Preserve every class, attribute,

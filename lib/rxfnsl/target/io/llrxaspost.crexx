@@ -49,6 +49,11 @@ providers: class implements .lltargettransfer..linkedproviders
     if valid() = 0 then return -1
     owner = dereference _owner
     return owner.observations(member,name,budget,depth)
+  directparentstorage: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact
+    if valid() = 0 then return -1
+    owner = dereference _owner
+    return owner.directparentstorage(member,name,budget)
 
 /** One immutable demand-loaded body and its canonical structural profile.
  * The source and profile remain distinct owners; profile creation is delayed
@@ -91,6 +96,12 @@ unit: class
     functionid = _source.procedureid(name)
     if functionid < 2 then return -1
     return _profile.procedureobservations(functionid,budget,depth)
+  directparentstorage: method = .int
+    arg name = .string, budget = reference .lltargettransfer..ownershipfact
+    if valid() = 0 | _ready <> 2 then return -1
+    functionid = _source.procedureid(name)
+    if functionid < 2 then return -1
+    return _profile.directparentstorage(functionid,budget)
   profilework: method = .int
     if _ready <> 2 then return 0
     return _profile.usedwork()
@@ -260,6 +271,14 @@ cohort: class
     if load(found,budget) = 0 then return -1
     unit_ref = reference _units[found]; selected = dereference unit_ref
     return selected.observations(_names[found],budget,depth)
+  directparentstorage: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact
+    found = target(member,name); account = dereference budget
+    if found = 0 then return -1
+    if account.charge(length(name) + 2) = 0 then return -1
+    if load(found,budget) = 0 then return -1
+    unit_ref = reference _units[found]; selected = dereference unit_ref
+    return selected.directparentstorage(_names[found],budget)
   load: method = .int
     arg found = .int, budget = reference .lltargettransfer..ownershipfact
     ignored = .int

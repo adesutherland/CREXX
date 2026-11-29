@@ -19,7 +19,7 @@ file(READ "${POST_INPUT}" _post)
 string(SHA256 _cli_hash "${_cli}")
 string(SHA256 _post_hash "${_post}")
 if(NOT _cli_hash STREQUAL "6d4e60504b58c715092f890752d88e170df95b04a6bbbce0c8f268b2094b4979" OR
-   NOT _post_hash STREQUAL "f1f32a298aac2a7713b77de3513b9c9ffbf3258d4366150e716a213d788bb5fe")
+   NOT _post_hash STREQUAL "9329653d828351c5186215192428a581cdcda57271ce85ad4bf713740b8743ca")
   message(FATAL_ERROR "postlink cost source changed; review orchestration and phase seams")
 endif()
 function(_once old new)
@@ -48,12 +48,12 @@ _once("optimise: procedure = .llrxasopt..result" "postoptimise: procedure = .llr
 _once("  arg helper = .string, image = .string, directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'\n"
 "  arg helper = .string, image = .string, directory = .string, affected = .string[], work = .int, bytes = .int, preparationwork = .int, capabilities = .string, ticks = .int, observe = .int, expose phases = .int[], expose diagnostics = .string[]\n")
 _once("  reader = .llrxasinput..reader()" "  started = posttick(ticks)\n  reader = .llrxasinput..reader()")
-# Explicit STEP02-D reader allowance for the frozen graph member.
-# Omission leaves the generated baseline byte-for-byte unchanged. This private
-# control admits only the reviewed 2 MiB override; other limits keep defaults.
+# Explicit STEP02-D reader allowances for reviewed graph members.
+# Omission leaves the generated baseline byte-for-byte unchanged. Other limits
+# keep their defaults.
 if(DEFINED SOURCE_BYTES)
-  if(NOT SOURCE_BYTES STREQUAL "2097152")
-    message(FATAL_ERROR "postlink cost SOURCE_BYTES must be the reviewed 2097152")
+  if(NOT SOURCE_BYTES STREQUAL "2097152" AND NOT SOURCE_BYTES STREQUAL "4194304")
+    message(FATAL_ERROR "postlink cost SOURCE_BYTES must be reviewed 2097152 or 4194304")
   endif()
   _once("  parsed = reader.parse(source,'linked-root','linked:root',,1000000,bytes,preparationwork)\n"
     "  sourcepolicy = .lllimits..policy()\n  if sourcepolicy.set('source.bytes',${SOURCE_BYTES}) = 0 then return .llrxasopt..result('invalid',sourcepolicy.error(),'linked-root','current',0,0)\n  parsed = reader.parse(source,'linked-root','linked:root',sourcepolicy,1000000,bytes,preparationwork)\n")

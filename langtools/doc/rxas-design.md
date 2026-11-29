@@ -1890,9 +1890,28 @@ that mask separately from argument/result descriptor and native-payload effects.
 `METALINKPREG` keeps operational physical caller-slot access;
 `METALOADCALLERADDR` describes the transformed image's actual continuation and
 does not require old instruction-cell or register layout.
-Foreign initializer work remains unknown unless the selected target is in an
-already active member or has no initializers. No inherited default-HALT context,
-signal-route solving, scalar solve or private inliner algorithm is implied.
+The transitive observation family's initializer-admission rules remain unchanged.
+The separate `directparentstorage(functionid,budget)` query scans only one exact
+canonical body's activation FRAME/UNKNOWN bits, including lexical branch-handler
+records. Its selected-image provider/unit transport reuses the same checked
+owner and lazy preparation; unavailable bodies return unknown. A private cache
+stores unbuilt/absent/present per function, charges new logical cells and actual
+cold scan work once, and never publishes a refused partial scan as absence.
+A retained ordinary child or procedure handler can observe its parent (the
+current frame), not that frame's parent. Therefore incoming child bit4 is not
+lifted into the current procedure's outward parent-storage clause; the unchanged
+root inventory still uses that direct child duty to protect the current layout.
+Actual/global aliases and every other descriptor/payload ownership bit remain
+transitive. Direct FRAME/UNKNOWN instructions still retain the outward clause.
+
+A foreign initializer-bearing call keeps conservative non-frame ownership bits.
+Initializers execute as separate VM roots, so presence alone cannot expose the
+invoking frame's layout; the actual callee's direct query supplies that one duty.
+An initializer helper can still observe its initializer frame, and a retained
+callee can observe its real caller. This neither assumes READY state nor changes
+initializer execution, ordering, failures, invocation ingress or call/effect
+authority. No inherited default-HALT context, signal-route solving, scalar solve
+or private inliner algorithm is implied.
 Preparation checks the existing native producer before looking for facts that
 cannot occur. A finite exact-profile static caller/handler inventory is prepared
 once and published atomically; a failed preparation supplies no membership.

@@ -1400,6 +1400,9 @@ linkedproviders: interface
     arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
   observations: method = .int
     arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+  /** Direct physical parent storage only; -1 means unavailable. */
+  directparentstorage: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact
 
 /** Finite structural may-effects of retained handlers for one physical
  * procedure. No signal-origin, policy-history or point-value solver is used.
@@ -1845,6 +1848,8 @@ profile: class
   _unknownnext = .int[]
   _unknownfamily = .string[]
   _unknownreason = .string[]
+  /* Appended cache: zero unbuilt, one absent, two physically observable. */
+  _zzdirectparentstorage = .int[]
   *: factory
     arg owner = reference .lltarget..module, work = 1000000, bytes = 67108864
     _identity = nextidentity(); _owner = owner; _premise = 'canonical'
@@ -3426,7 +3431,11 @@ profile: class
         if domain.kind() = 'whole' | overlap > 0 then assembler ior result,result,32
       end
       if catalog.callinvokes(item.opcode()) then do
-        flags = ownershipcallflags(item.id(),budget,depth - 1); assembler ior result,result,flags
+        flags = ownershipcallflags(item.id(),budget,depth - 1)
+        /* A retained child's parent is this frame, not this frame's parent.
+         * Its actual/global reference and payload duties remain transitive. */
+        assembler iand flags,flags,59
+        assembler ior result,result,flags
         if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
       end
       if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
@@ -3436,7 +3445,9 @@ profile: class
           if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
           child = profile.ownershiphandler(item.id(),j)
           if child = 0 then iterate
-          flags = ownershiphandlerflags(item.id(),j,budget,depth - 1); assembler ior result,result,flags
+          flags = ownershiphandlerflags(item.id(),j,budget,depth - 1)
+          assembler iand flags,flags,59
+          assembler ior result,result,flags
           if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
         end
       end
@@ -3480,6 +3491,14 @@ profile: class
     return target.text()
   linkedcontext: method = .int
     return _linked
+  /** Initializers execute as nested VM roots, without the invoking frame as
+   * their parent. Keep their global/escaped-reference and payload uncertainty;
+   * only the retained callee can supply a direct physical parent observation.
+   * This is not initializer purity or permission to change invocation ingress. */
+  initializerownershipflags: method = .int
+    arg parentstorage = .int
+    if parentstorage <> 0 then return 63
+    return 59
   ownershipcallflags: method = .int
     arg opid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
     call require(); account = dereference budget
@@ -3489,12 +3508,12 @@ profile: class
       if selected.valid() = 0 | selected.typeoperation() <> 0 then return 63
       provider = selected.provider(); points = selected.providerprofile()
       if provider <refsame> _owner then return ownershipchildflags(selected.procedure(),budget,depth)
-      if callinitializerfree(opid) = 0 & callinitializeringress(opid) = 0 then return 63
       if <refvalid>(points) = 0 then return 63
       profile = dereference points
       if profile.matches(provider) = 0 then return 63
       if account.charge(1,96) = 0 then return 63
       _ownershipproofs[_ownershipproofs[0] + 1] = selected
+      if callinitializerfree(opid) = 0 & callinitializeringress(opid) = 0 then return initializerownershipflags(profile.directparentstorage(selected.procedure(),budget))
       return profile.ownershipchildflags(selected.procedure(),budget,depth)
     end
     local = calllocaltarget(opid)
@@ -3502,7 +3521,7 @@ profile: class
     if _linked then do
       name = linkedname(opid); providers = _linkedproviders
       if name <> '' & providers.selected(_linkedmember,name) then do
-        if providers.initializerfree(_linkedmember,name) = 0 then return 63
+        if providers.initializerfree(_linkedmember,name) = 0 then return initializerownershipflags(providers.directparentstorage(_linkedmember,name,budget))
         return providers.ownershipflags(_linkedmember,name,budget,depth)
       end
     end
@@ -3515,7 +3534,7 @@ profile: class
       source = dereference _owner; item = source.at(opid); value = item.operand(ordinal)
       providers = _linkedproviders
       if providers.selected(_linkedmember,value.text()) then do
-        if providers.initializerfree(_linkedmember,value.text()) = 0 then return 63
+        if providers.initializerfree(_linkedmember,value.text()) = 0 then return initializerownershipflags(providers.directparentstorage(_linkedmember,value.text(),budget))
         return providers.ownershipflags(_linkedmember,value.text(),budget,depth)
       end
     end
@@ -3590,6 +3609,37 @@ profile: class
     call require()
     if ordinal < 1 | ordinal > _handlerops[0] then call bad('LL_TARGET_HANDLERS: installation ordinal')
     return _handlerops[ordinal]
+  /** One canonical body's direct physical parent-storage demand. Retained
+   * ordinary/procedure-handler children have their own parent frame; lexical
+   * branch-handler instructions remain part of this body's scan. References
+   * exported through actuals/globals retain the separate ownership clauses.
+   * Return -1 without publishing a fact on unavailable or refused input. */
+  directparentstorage: method = .int
+    arg functionid = .int, budget = reference .lltargettransfer..ownershipfact
+    if functionid < 2 | _premise <> 'canonical' | ownershipvalid() = 0 then return -1
+    account = dereference budget; source = dereference _owner
+    if functionid > source.procedures() + 1 then return -1
+    if account.charge(1) = 0 then return -1
+    if functionid <= _zzdirectparentstorage[0] then do
+      if _zzdirectparentstorage[functionid] > 0 then return _zzdirectparentstorage[functionid] - 1
+    end
+    if account.charge(1,max(0,functionid - _zzdirectparentstorage[0]) * 8) = 0 then return -1
+    /* Materialize charged growth even if a later scan charge refuses. Zero
+     * remains unbuilt, so a partial scan never supplies an absence premise. */
+    _zzdirectparentstorage[functionid] = 0
+    body = source.body(functionid); catalog = .llrxascatalog..catalog()
+    present = 0; mask = .int; i = .int
+    do i = 1 to body.records()
+      if account.charge(1) = 0 then return -1
+      item = body.record(i)
+      if item.kind() <> 'instruction' then iterate
+      mask = catalog.activation(item.opcode())
+      /* Canonical activation FRAME=256 and UNKNOWN=4096, the same owner
+       * bits used by ownershipchildflags; observation masks differ. */
+      if (mask <idiv> 256) % 2 | (mask <idiv> 4096) % 2 then do; present = 1; leave; end
+    end
+    _zzdirectparentstorage[functionid] = present + 1
+    return present
   /** Canonical frame/code/module/unknown observation closure. No scalar,
    * result-payload or reference solver is needed for this family. A negative
    * mask is unknown (including a recursive dependency); it is never absence. */

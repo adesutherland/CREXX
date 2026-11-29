@@ -22,6 +22,11 @@ main() .locals=6 .entry=program-default
   say r5
   ret 0
 
-leak_ref() .locals=0
+/* The reference duty crosses a retained ordinary child; it must survive
+ * caller-relative physical-frame summary composition. */
+leak_ref() .locals=1
+  call1 r0,capture_ref(),a1
+  ret 0
+capture_ref() .locals=0
   mkref g0,a1
   ret 0
