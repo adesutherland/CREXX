@@ -440,6 +440,22 @@ it must not replace the measured execution work with an expanding proof project.
   cannot establish generated improvement for the current worker. The ensuing
   generated comparison must select actually executed current implementation code
   in its full checked module/provider envelope.
+  The bounded cold-index increment separates the existing warm `prepare` guard
+  from one unchanged cold-construction body. Cold scratch belongs only to the
+  helper activation, so repeated prepared queries cannot retire its historical
+  VALUE backing. Preserve the first `_prepared = 1` publication, owner/cache
+  checks, construction/error/refusal order, exact logical fees and all cold
+  region/private-binding/reanchor duties. The weakest fact is this existing
+  prepared-state branch; add no semantic proof, layout field or ISA change.
+  Do not combine the separate no-procedure-handler demand reduction. Require
+  native-B emitted warm code to contain only the prepared guard and cold call,
+  with no cold array/COPY locals or reinlined construction body. Reuse the
+  independent cold-metadata, invalid-region, refusal and copied-owner controls;
+  compare their existing values/regions/fees and selected current self-application
+  before claiming a practical improvement. Focused cold-metadata, copied-owner
+  and refusal controls pass, and emitted warm code excludes cold scratch. The
+  unchanged-input ordinary self-application remains incomplete within its bounded
+  cell; no completed generated image or end-to-end timing gain is established.
 
 **VM-PROC-EXTENT01 — focused repair and first Release comparison checked.**
 The prepared solver's borrowing helpers repeatedly install branch-value signal

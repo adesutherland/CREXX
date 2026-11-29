@@ -2552,8 +2552,13 @@ coldindex: class
     if _inline.rebind(owner,records_ref) = 0 then return 0
     _owner = owner; _recordsref = records_ref
     return 1
+  /** Keep cold VALUE scratch out of repeated prepared-query activations.
+   * The cold builder owns the original publication, failure and fee order. */
   prepare: method = .void
     if _prepared then return
+    call preparecold()
+    return
+  preparecold: method = .void
     _prepared = 1
     if <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then do; _error = 'LL_TARGET_OWNER: expired cold metadata input'; return; end
     owner = _owner; records_ref = _recordsref; addresses = _inline; globals = _globals
