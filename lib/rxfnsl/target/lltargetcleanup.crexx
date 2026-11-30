@@ -919,6 +919,9 @@ request: class
     end
     if carrierinventory() = 0 then return 0
     if inventory() = 0 then return 0
+    /* Structural layout needs frame observation and checked control. Only
+     * value, binding and allocation consumers need windows or return pins. */
+    if _engine == 'current' & _layout & (_values | _control | _deadvalues | _copies | _assign) = 0 then return 1
     if windows() = 0 then return 0
     if pointvalues = 0 then return 1
     beforepoints = _work; beforepointbytes = _bytes
@@ -3544,15 +3547,17 @@ request: class
    * output would otherwise be a quiet scalar definition. */
   layoutpure: method = .int
     arg item = .lltarget..record
-    if quiet(item) = 0 then return 0
+    if llrxas..commitcomplete(item.opcode()) = 0 then return quiet(item)
     instruction = _profile.instruction(item.id()); kind = .string
     if instruction.complete('order') = 0 | instruction.complete('bindings') = 0 then return 0
     if charge(instruction.actions() + 1) = 0 then return 0
+    /* This admission rejects every callback action before quiet could ask
+     * for its point feasibility. A quiet callback still bars this rewrite. */
     do j = 1 to instruction.actions()
       action = instruction.action(j); kind = action.effectkind()
       if kind <> 'read' & kind <> 'observe' & kind <> 'capture' & kind <> 'edge' then return 0
     end
-    return 1
+    return discardable(item)
   /** Structural successor shape is only candidate discovery. Canonical
    * purity excludes compound value/binding/context/lifetime branches. */
   layoutbranch: method = .int
