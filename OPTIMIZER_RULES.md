@@ -82,6 +82,11 @@ Bootstrap and existing controls MUST be reused, not reinvented:
 
 ## 2. Asymptotic-First Law (Hard Ban on Premature Tactical Tuning):
 
+Current oracle tooling uses N=64,128,256,512,1024, a hard 2-second (pass, size)
+cutoff and 15-second CLI cap (diff: 10 seconds). Stop doubling that pass at its cap;
+mark larger sizes `STOPPED_AT_CAP`. Report only available completed ratios.
+This bounded baseline does not require the full research ladder below.
+
 - Before editing, freeze the pass, input family, algorithm, all-six-group
   configuration, output oracle, VM/providers and measurement boundaries.
   Use **N = 125, 250, 500, 1000, 2000** and all four adjacent doubling pairs:
@@ -176,7 +181,9 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   Preserve independent handwritten quality/positive-rewrite oracles. The accepted
   descriptive TRACE/address/introspection SHRUGs still apply; executable TRACE
   and SIGNAL semantics remain binding. Identical instruction layout is not required.
-- **Bit-identical self-hosting bootstrap: `Stage2.rxbin == Stage3.rxbin`.**
+- **Future self-hosting target: `Stage2.rxbin == Stage3.rxbin`.**
+  Bootstrap is NOT the current baseline or a current tooling/pass-exit check.
+  Do not build or execute Stage2/Stage3 until a future scope explicitly selects it.
   For this llrxas scope, Stage1 is the native-built seed (runner G0); Stage1
   processes frozen original module RXAS into Stage2 (G1); Stage2 processes the
   SAME RXAS into Stage3 (G2). Link the identical ordered module closure with
@@ -184,10 +191,8 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   every generated module and the final linked worker byte-for-byte (`cmp`),
   without post-hoc stripping/normalization to manufacture equality. No native
   optimizer fallback may supply the work claimed as llrxas self-application.
-- The bootstrap gate applies to each accepted pass version, not as a recursive
-  rebuild during every invocation. It remains OPEN until actually run; the
-  existing reader-bootstrap equality or one module is insufficient. Local
-  checks may support diagnosis but cannot close full self-build acceptance.
+- Keep future bootstrap acceptance unverified; reader-bootstrap equality or
+  one module cannot establish it. Current lightweight tools must not launch it.
   Retain atomic publication and last-good artifacts on refusal/failure.
 
 ## 5. Two-Strike Rollback Protocol:
@@ -201,7 +206,7 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   same maximum-pair measure and all required oracles pass. A lower wall time,
   smaller instruction count or alpha <= 1.25 alone cannot replace the 0.6 gate.
   This strict requirement can reject a near-linear candidate; agents MUST NOT
-  silently relax it. Missing measurements or bootstrap proof are not passes.
+  silently relax it. Missing required measurements are not passes.
 - If improvement is less than 0.6 after the allowed attempts, or any oracle
   validation fails on two attempts (even for different oracles), STOP and restore
   the session baseline. Any unaccepted candidate after attempt two is rolled

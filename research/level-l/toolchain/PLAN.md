@@ -20,7 +20,11 @@ research feasibility target; kernel ratios alone do not establish it. Rexx remai
 an active candidate, and LLVM/MLIR remains an independently assessable capability.
 Full backend parity is not an assumed requirement.
 
-The next phase's primary objective is systematic enablement and repair of
+**Current scope is only the three lightweight optimizer oracles and their
+calibration/baseline under RPERF-VERIFY01. Full self-hosting is a future target,
+not the current baseline. Do not build, fix or execute Stage2/Stage3 here.**
+
+The longer-term objective remains systematic enablement and repair of
 **llrxas building llrxas**, with all six optimisation groups enabled. E4 owns
 this progression from the retained real self-application input to a complete
 current llrxas module closure and usable linked worker. Opcode work serves
@@ -58,8 +62,8 @@ Adrian approved STEP01/02 and the bounded packed/batch/RXPA extensions. STEP04's
 wider integration remains proposed. The approved self-contained LLVM/MLIR RXPA
 provider outcome remains open; packaging follows a useful consumer boundary.
 Reuse the existing branch, controls and qualified shared repairs. E4's systematic
-self-build is selected; this does not restart the stopped broad campaign or
-commission unrelated compiler rewrites, corpus builds or platform QA. The
+self-build is future work, not selected for this session; it does not commission
+unrelated compiler rewrites, corpus builds or platform QA. The
 approved hot-opcode semantic simplification is bounded by RPERF-ISA01 below;
 other ISA changes retain their separate decision gates.
 
@@ -98,28 +102,57 @@ and continuation owner; do not create another plan, checkout or results archive.
   leading explanation, not a proved cache/predictor mechanism. Reuse this evidence;
   do not restart those completed diagnostics or promote the ineffective four-read
   hand candidate. The approximately 10x target is still unmet.
-- **Next — systematic self-build (E4):** use the retained real llrxas input to
-  identify the next semantic/capability blocker or dominant cost; repair its
-  canonical owner, rebuild only affected worker dependencies, and requalify that
-  same bounded input. Widen the admitted procedures/modules systematically until
-  the complete current llrxas closure builds and links to an executable worker.
-  Preserve all six groups, complete accounting and independent handwritten code
-  quality. Remaining opcode review supports this work; it is not a prerequisite
-  to self-build progress.
-- **Before another long attempt:** diagnose the retained incomplete run,
-  establish dominant-stage work and scaling, and use equivalent C stage controls
-  to distinguish algorithmic waste from execution overhead. The wall guard
-  establishes only an incomplete run, not a complexity result. Do not blindly
-  replay it, port the whole optimiser to C as a prerequisite, or relaunch the
-  stopped broad campaign. Genuine generated-worker benefit and RPERF-AC07 remain
-  open, alongside the existing causal/scaling and feasibility criteria.
+- **Now — lightweight oracles:** finish only the three tools, tiny seeded-fault
+  calibrations, fast differential panel and capped scaling table below, then stop.
+  Bootstrap execution has been stopped and task-owned workers removed; no
+  generated generation is qualified. Do not investigate that stopped workload.
+- **Future — systematic self-build (E4):** wider module closure and generated
+  worker benefit remain research targets. They are not prerequisites for this
+  baseline. RPERF-AC07/08 remain unverified and cannot trigger automatic execution.
 
-The constitution adds exact bootstrap convergence as RPERF-AC08. Its Stage1,
-Stage2 and Stage3 names map to the existing runner's G0, G1 and G2; they do not
-request an extra generation or establish that convergence has passed.
-The runner already compares module bytes/ledgers, but final linked-worker byte
-equality remains to be checked. Explicitly select all six groups; the runner's
-default omits values/control.
+### RPERF-VERIFY01 — optimizer oracle tooling
+
+Build `tools/opt_verify/scale_probe`, `diff_oracle` and `rxas_smt.rexx` only;
+change no optimisation or ISA behaviour. This is oracle construction/calibration,
+not a pass repair. Reuse existing prepared tools, canonical readers and small
+independent fixtures. No large rebuild, self-hosting run, self-hosting diagnosis
+or optimizer refactor is in scope. Only tiny affected tool drivers need rebuilding.
+
+1. `scale_probe`: intra-procedure and inter-procedure shapes, N=64,128,256,512,1024,
+   actual pass-entry/primary-loop counts for existing passes. Enforce a hard
+   **2-second cutoff per (pass, size) cell** and **15-second whole-tool cap**.
+   Stop larger sizes only for the capped pass; keep completed observations and
+   mark unrun sizes `STOPPED_AT_CAP`, distinguishing per-cell and total caps. Partial scopes must be labelled partial. Compute alpha only
+   from completed comparable adjacent points; a timeout alone is not an exponent
+   or a mathematical complexity proof. Meter ticks are visits, not logical fees
+   or elapsed time; the constitution's ordinary-time gate is separate.
+2. `diff_oracle`: a small representative regression/edge panel under **10 seconds
+   total**, no-opt/full-opt execution on the same RXVM, exact stdout/status and
+   actual nonempty TRACE comparisons, canonical typed RXAS/IR checks and ordinary/
+   metered output/accounting parity. Batch identical validation duties; do not
+   weaken them. `--bootstrap` is a non-executed future-work refusal only.
+3. `rxas_smt.rexx`: Level B, RXVM executed, external z3/cvc5 via ADDRESS, with a
+   **15-second whole-tool cap**. Preserve the admitted integer/control/opaque
+   contract, explicit UNKNOWN for unsupported/errors, and concrete SAT witnesses.
+   No custom solver, false proof by omitted effects, or assumed-away overflow.
+4. Run only tiny calibrations: real nested-loop alpha near 2; a temporary
+   optimized-register fault rejected by its named invariant; one valid and one
+   invalid three-line RXAS rewrite through Z3. Immediately remove temporary
+   faults. Reuse unaffected prior checks; no broader test matrix.
+5. Run the fast differential panel and capped scale probe, save the unedited
+   scale table to root `BASELINE_SCALE.md`, then **STOP**. This artifact is the
+   explicitly requested exception to result-retention policy. A capped partial
+   baseline is permitted; missing points must remain explicit. No bootstrap is
+   a required check or acceptance gate for this increment.
+
+**Done for the consolidated lightweight-tool scope.** The three seeded-fault
+calibrations, fast six-case differential panel, ordinary/metered parity and capped
+per-pass probe are checked. The unedited partial table is in root
+`BASELINE_SCALE.md`; real-pass alpha is unresolved where no complete adjacent
+pair exists. Expected cap stops are reported, never inferred exponents.
+Bootstrap is excluded, all task-owned workers are stopped, and no optimiser
+pass was changed. Ordinary sources/images contain no meter code; generated
+instrumentation writes only diagnostic-owned state. Stop after this delivery.
 
 ### Reusable local preparation
 
@@ -1347,8 +1380,8 @@ percentage of all possible optimisation. This is distinct from required validati
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
-| **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Open; primary next phase under E4.** |
-| **RPERF-AC08 — exact self-build convergence** | Under the constitution, Stage1/native-built G0 processes the frozen module RXAS to Stage2/G1; Stage2 processes the identical inputs to Stage3/G2. Preserve all six groups, identical ordered closure, metadata, settings, VM and providers. Every generated module and the final linked worker must compare byte-for-byte (`Stage2.rxbin == Stage3.rxbin`) without post-hoc normalization or native optimizer substitution. Retain independent semantic/accounting/handwritten-quality controls. Reader L1/L2 RXAS agreement is separate evidence. **Open; E4 convergence gate, not a claim of current success.** |
+| **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Future target; not the current baseline or tooling gate.** |
+| **RPERF-AC08 — exact self-build convergence** | Under the constitution, Stage1/native-built G0 processes the frozen module RXAS to Stage2/G1; Stage2 processes the identical inputs to Stage3/G2. Preserve all six groups, identical ordered closure, metadata, settings, VM and providers. Every generated module and the final linked worker must compare byte-for-byte (`Stage2.rxbin == Stage3.rxbin`) without post-hoc normalization or native optimizer substitution. Retain independent semantic/accounting/handwritten-quality controls. Reader L1/L2 RXAS agreement is separate evidence. **Future target, unverified; execution excluded from the current tooling scope.** |
 
 ### Research stream organization
 
