@@ -93,10 +93,11 @@ render, values, control, layout, dead, copies or assign. The --generate DIR
 form writes Level B and RXAS projections of the same input family. No hidden
 build occurs inside any measurement.
 
-The source-qualified overlay and shared quadratic calibration use the same
-loop-body insertion function. Generated comments enumerate original body sites;
-source hashes and exact pass seams refuse drift. This is deliberately not a
-general Rexx parser. Ordinary sources have no meter imports or branches.
+The overlay and shared quadratic calibration use the same loop-body insertion
+function. Each preparation derives the site list from the current named owners
+and checks the required pass seams by their exact forms and occurrence counts.
+The insertion supports the owners' reviewed loop forms. Ordinary sources have
+no meter imports or branches.
 Calibration's same-line nested loops have the independent N*N+N+1 count and
 must produce adjacent alpha within 1.9..2.1. Calibration never supplies an
 optimizer result.

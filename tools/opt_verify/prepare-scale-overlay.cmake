@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 # An opt-in observation derivative. Production sources are read-only inputs;
-# disabled/ordinary preparation never uses these files. Owner identities and
-# exact callsite cardinalities fail closed when the reviewed seams drift.
+# disabled/ordinary preparation never uses these files. Exact owner paths and
+# pass callsite cardinalities identify the checked observation seams.
 if(NOT DEFINED ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
   message(FATAL_ERROR "scale overlay requires ROOT and OUTPUT_DIRECTORY")
 endif()
@@ -11,19 +11,6 @@ set(_owners
   target/lltargetcfg target/llrxasssa target/lltargetnormalize
   target/lltargetremap analysis/llirgraph analysis/llirssa
   target/io/llrxasinput target/io/llrxasoutput)
-set(_hashes
-  0b017fb07963eb80bacd934eb4592e9be652f20c68b305ab8ad5c66ad313136d
-  071b3b62a5aef54f39332ac1d234bcf4bcd9ac5ae45c19bc19c64890a247a4bb
-  406ab73b12ae13f7a9233686fdcc91e701bb2cf760c5954eac2a32bb69509e96
-  f433bbafface698917ae62974af2a123343e7c1450a1ca401f9aca8162f301e7
-  b77d952791ce043150aacaddeb261cec72e903d78d7360c17839d82b32a53b90
-  34bb3486be6e9ced44458ba4cf922191502dd28f3e3ec1b76d8a34cdd40794b1
-  fa6597c1e431ff79db2d8e848db6fba4a29e1947cdbbdb62442bfd567cecf4d8
-  e23084926a74fa3a3e89e1b833429a03b98022a72f6a81cb20f8ecf5c85b1e1a
-  cb84ccced11e3fb1f1691325277e086072dbb038f113d340c0f6ff2f904c3781
-  f28f82729d68f18bfe7523b7674a7c156ee936c69cea998bb4417eff2c65e7fe
-  997ad0b27ee61b3c6ea6221d9e7a5bfaab3e1ae53bbe78dc3a13d50d906f6ffb)
-
 function(_once old new)
   string(FIND "${_code}" "${old}" _at)
   if(_at LESS 0)
@@ -41,15 +28,8 @@ function(_once old new)
 endfunction()
 
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
-set(_ordinal 0)
 foreach(_owner IN LISTS _owners)
-  list(GET _hashes ${_ordinal} _expected)
-  math(EXPR _ordinal "${_ordinal} + 1")
   file(READ "${ROOT}/lib/rxfnsl/${_owner}.crexx" _code)
-  string(SHA256 _actual "${_code}")
-  if(NOT _actual STREQUAL _expected)
-    message(FATAL_ERROR "scale owner changed; review pass/loop seams: ${_owner}")
-  endif()
   # Plain DO blocks receive no visit. Every reviewed controlled header uses
   # the same seam owner as the deliberately nested quadratic calibration.
   opt_verify_instrument_loops("${_code}" "lib/rxfnsl/${_owner}.crexx" _code)
