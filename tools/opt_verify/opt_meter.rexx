@@ -3,41 +3,45 @@
  * These counts are deterministic work observations, never elapsed ticks or
  * logical resource fees. Ordinary optimizer sources do not import this module. */
 options levelb
-namespace opt_meter expose reset setprogress beginpass endpass tick visits calls cputicks wallus complete name alpha
+namespace opt_meter expose reset setprogress beginpass endpass tick visits calls cputicks wallus complete name alpha reportreal
 import rxfnsb
 
-boot: initialiser expose meter_visits meter_calls meter_cputicks meter_wallus meter_closed meter_stack meter_started meter_wallstarted meter_depth meter_progress
+boot: initialiser expose meter_visits meter_calls meter_cputicks meter_wallus meter_closed meter_stack meter_started meter_wallstarted meter_depth meter_progress meter_real
   meter_visits = .int[]; meter_calls = .int[]; meter_cputicks = .int[]; meter_closed = .int[]
   meter_wallus = .int[]; meter_wallstarted = .int[]
   meter_stack = .int[]; meter_started = .int[]; meter_depth = 0; meter_progress = ''
+  meter_real = 0
   return
 
-reset: procedure = .void expose meter_visits meter_calls meter_cputicks meter_wallus meter_closed meter_depth meter_progress
+reset: procedure = .void expose meter_visits meter_calls meter_cputicks meter_wallus meter_closed meter_depth meter_progress meter_real
   meter_depth = 0; meter_progress = ''
-  do i = 1 to 10
+  meter_real = 0
+  do i = 1 to 11
     meter_visits[i] = 0; meter_calls[i] = 0; meter_cputicks[i] = 0; meter_closed[i] = 0
     meter_wallus[i] = 0
   end
   return
 
-setprogress: procedure = .void expose meter_progress
-  arg label = .string
+setprogress: procedure = .void expose meter_progress meter_real
+  arg label = .string, real = 0
   meter_progress = label
+  meter_real = real
   return
 
-beginpass: procedure = .void expose meter_visits meter_calls meter_stack meter_started meter_wallstarted meter_depth meter_progress
+beginpass: procedure = .void expose meter_visits meter_calls meter_stack meter_started meter_wallstarted meter_depth meter_progress meter_real
   arg pass = .int
-  if pass < 1 | pass > 10 then assembler signal 'ERROR','OPT_METER invalid pass'
+  if pass < 1 | pass > 11 then assembler signal 'ERROR','OPT_METER invalid pass'
   meter_depth = meter_depth + 1
   meter_stack[meter_depth] = pass
   meter_started[meter_depth] = time('T') as .int
   meter_wallstarted[meter_depth] = time('us') as .int
   meter_calls[pass] = meter_calls[pass] + 1
   meter_visits[pass] = meter_visits[pass] + 1
-  if meter_progress \== '' then say 'SCALE_BEGIN|' || meter_progress || '|' || name(pass)
+  if meter_real then say 'REAL_METER_BEGIN|pass=' || name(pass) || '|started=' || meter_calls[pass]
+  else if meter_progress \== '' then say 'SCALE_BEGIN|' || meter_progress || '|' || name(pass)
   return
 
-endpass: procedure = .void expose meter_visits meter_cputicks meter_wallus meter_closed meter_stack meter_started meter_wallstarted meter_depth meter_progress
+endpass: procedure = .void expose meter_visits meter_cputicks meter_wallus meter_closed meter_stack meter_started meter_wallstarted meter_depth meter_progress meter_real
   arg pass = .int
   if meter_depth < 1 then assembler signal 'ERROR','OPT_METER empty scope'
   if meter_stack[meter_depth] <> pass then assembler signal 'ERROR','OPT_METER scope mismatch'
@@ -50,7 +54,8 @@ endpass: procedure = .void expose meter_visits meter_cputicks meter_wallus meter
   meter_depth = meter_depth - 1
   /* These are completed-scope prefixes. A later invocation can add more work;
    * only the caller knows when an entire pass/group total is final. */
-  if meter_progress \== '' then say 'SCALE_SCOPE|' || meter_progress || '|' || name(pass) || '|visits=' || meter_visits[pass] || '|calls=' || meter_closed[pass] || '|cpu_ticks=' || meter_cputicks[pass] || '|wall_us=' || meter_wallus[pass]
+  if meter_real then call realscope(pass,'prefix')
+  else if meter_progress \== '' then say 'SCALE_SCOPE|' || meter_progress || '|' || name(pass) || '|visits=' || meter_visits[pass] || '|calls=' || meter_closed[pass] || '|cpu_ticks=' || meter_cputicks[pass] || '|wall_us=' || meter_wallus[pass]
   return
 
 tick: procedure = .void expose meter_visits meter_stack meter_depth
@@ -89,9 +94,29 @@ name: procedure = .string
     when pass = 8 then return 'input'
     when pass = 9 then return 'render'
     when pass = 10 then return 'calibration'
+    when pass = 11 then return 'cleanup'
     otherwise return 'unknown'
   end
   return 'unknown'
+
+/** Totals are final only after the full rich operation and its output succeed. */
+reportreal: procedure = .int expose meter_calls meter_depth
+  if meter_depth <> 0 then return 1
+  if meter_calls[8] <> 2 | meter_calls[9] <> 1 | meter_calls[11] <> 1 then return 1
+  do pass = 1 to 11
+    if pass = 10 then iterate
+    if meter_calls[pass] = 0 then call realscope(pass,'not_entered')
+    else do
+      if complete(pass) = 0 then return 1
+      call realscope(pass,'complete')
+    end
+  end
+  return 0
+
+realscope: procedure = .void expose meter_visits meter_calls meter_closed meter_cputicks meter_wallus
+  arg pass = .int, state = .string
+  say 'REAL_METER_SCOPE|pass=' || name(pass) || '|status=' || state || '|started=' || meter_calls[pass] || '|completed=' || meter_closed[pass] || '|visits=' || meter_visits[pass] || '|cpu_ticks=' || meter_cputicks[pass] || '|wall_us=' || meter_wallus[pass]
+  return
 
 /** Binary logarithm of an adjacent positive integer ratio. Forty fractional
  * bits are ample for the displayed four decimal places. No timing or runtime

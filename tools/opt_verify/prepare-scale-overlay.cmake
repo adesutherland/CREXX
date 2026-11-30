@@ -11,6 +11,9 @@ set(_owners
   target/lltargetcfg target/llrxasssa target/lltargetnormalize
   target/lltargetremap analysis/llirgraph analysis/llirssa
   target/io/llrxasinput target/io/llrxasoutput)
+if(REAL_METER)
+  list(APPEND _owners target/io/llrxasopt)
+endif()
 function(_once old new)
   string(FIND "${_code}" "${old}" _at)
   if(_at LESS 0)
@@ -81,6 +84,14 @@ foreach(_owner IN LISTS _owners)
       endforeach()
     endforeach()
     set(_code "${_prefix}${_passes}${_suffix}")
+  elseif(_owner STREQUAL "target/io/llrxasopt")
+    _once("    _reader = .llrxasinput..reader()\n" "    call opt_meter..beginpass(8)\n    _reader = .llrxasinput..reader()\n    call opt_meter..endpass(8)\n")
+    _once("      admitted = admit(reference source,module,selected,reference affected,?affected,reference limits,?limits,name,artifact,engine,entries,bytes,preparationwork,usedwork,usedbytes)\n"
+          "      call opt_meter..beginpass(8)\n      admitted = admit(reference source,module,selected,reference affected,?affected,reference limits,?limits,name,artifact,engine,entries,bytes,preparationwork,usedwork,usedbytes)\n      call opt_meter..endpass(8)\n")
+    _once("        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine,capabilities)\n"
+          "        call opt_meter..beginpass(11)\n        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine,capabilities)\n        call opt_meter..endpass(11)\n")
+    _once("      emitted = llrxasoutput..render(reference candidate,bytes,work)\n"
+          "      call opt_meter..beginpass(9)\n      emitted = llrxasoutput..render(reference candidate,bytes,work)\n      call opt_meter..endpass(9)\n")
   endif()
   get_filename_component(_name "${_owner}" NAME)
   file(WRITE "${OUTPUT_DIRECTORY}/${_name}.crexx" "/* Private deterministic primary-visit overlay; source owner ${_owner}. */\n${_code}")
@@ -88,3 +99,12 @@ endforeach()
 file(READ "${CMAKE_CURRENT_LIST_DIR}/scale_quadratic.rexx.in" _calibration)
 opt_verify_instrument_loops("${_calibration}" "tools/opt_verify/scale_quadratic.rexx.in" _calibration)
 file(WRITE "${OUTPUT_DIRECTORY}/scalequadratic.rexx" "${_calibration}")
+if(REAL_METER)
+  file(READ "${ROOT}/tools/opt_verify/real_meter.rexx" _code)
+  _once("options levelb\n" "options levelb\nimport opt_meter\n")
+  _once("    optimizer = .llrxasopt..service()\n"
+        "    call opt_meter..reset()\n    call opt_meter..setprogress('',1)\n    optimizer = .llrxasopt..service()\n")
+  _once("    rendered = transformed.output()\n"
+        "    if opt_meter..reportreal() <> 0 then do; say 'FAIL|incomplete meter scopes'; return 1; end\n    rendered = transformed.output()\n")
+  file(WRITE "${OUTPUT_DIRECTORY}/real_meter-meter.rexx" "${_code}")
+endif()

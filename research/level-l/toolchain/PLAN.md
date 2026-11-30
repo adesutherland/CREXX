@@ -601,15 +601,30 @@ it must not replace the measured execution work with an expanding proof project.
      fees. A cutoff identifies incomplete work.
   2. Use the constitution's size ladder to test the suspected growth.
      `scale_probe` uses synthetic shapes and isolated groups. If those shapes
-     miss the real demand, reuse the meter in a generated diagnostic image
-     on the frozen real RXAS, checking ordinary/metered parity. Choose one
-     structural repair at the measured owner under the constitution.
+     miss the real demand, run the bounded
+     [`real_meter` procedure](../../../tools/opt_verify/README.md#real_meter)
+     on the frozen RXAS in ordinary and metered modes. Give each invocation an
+     explicit finite cap and keep all writable diagnostic outputs outside the
+     frozen input directory. Verify both rich RXAS checkpoints and the public
+     rich result records against the ordinary worker before using the counts.
+     Choose one structural repair at the measured owner under the constitution.
   3. Rebuild affected dependencies and replay the same real all-six input.
      Check the output image, public accounting, defined behaviour and
      independent emitted shape. A valid keep establishes completion. Report
      the matched scale-gate result and the ordinary real-module wall-time
      change separately from useful rewrites. Repeat for the next measured
      blocker or widen to the next useful workload.
+
+  On the current all-group `lltargetcfg` input, projected flow repeatedly
+  scans module-wide storage and registers to compute `valuesupport` at a
+  write. Its `compactwrite` consumer scans the dense result again. First
+  measure comparable ladder pairs that exercise this path, varying the number
+  of writes and unrelated owned registers independently. Test a procedure
+  register index and a sparse support/demand intersection against the existing
+  semantics for globals, borrowed storage, incoming mappings, explicit cells
+  and unknown frames. Replay the same all-group module after any qualified
+  repair. Procedure-name lookup's repeated header decoding is a separate
+  measured candidate for a subsequent increment.
 
   Reuse a completed G1 module only with the same frozen G0 worker, exact RXAS
   and logical module identity, provider/VM cohort and settings, and a validated

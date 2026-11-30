@@ -12,9 +12,10 @@ Prerequisites: CMake 3.24+, prepared Release native `rxc`, `rxas`, `rxlink`,
 `rxbvm`, and a current maintained Level L package/common bytecode cohort.
 Reuse existing inputs; no bootstrap preparation target is required or invoked.
 The SMT client additionally needs `z3` or `cvc5` on PATH. No Python runtime is
-used by these tools. Public tool invocations have a whole-process cap of
-15 seconds; the default differential panel has the stricter 10-second cap.
-Preparation is separate and never occurs implicitly during an invocation.
+used by these tools. The three fast oracles have whole-process caps of 15
+seconds for `scale_probe` and `rxas_smt` and 10 seconds for `diff_oracle`.
+The E4-only `real_meter` requires an explicit finite cap for each real RXAS
+file. Preparation is separate from every invocation.
 
 ```sh
 export OPT_VERIFY_NATIVE="$PWD/cmake-build-release"
@@ -101,6 +102,39 @@ no meter imports or branches.
 Calibration's same-line nested loops have the independent N*N+N+1 count and
 must produce adjacent alpha within 1.9..2.1. Calibration never supplies an
 optimizer result.
+
+## real_meter
+
+For a bounded E4 session, prepare with `OPT_VERIFY_TOOLS` and run one frozen
+real module per invocation. Set `CAP` to the authorised process budget in
+seconds and `DIAG` to a writable directory outside the frozen input directory.
+The rich request matches `self-assemble shared all`, including the input
+basename, policy and allowances. It ends at rich RXAS publication. Use the
+maintained worker to measure materialisation and physical assembly.
+
+```sh
+tools/opt_verify/real_meter --ordinary --seconds "$CAP" frozen/module.rxas "$DIAG/ordinary.rxas"
+tools/opt_verify/real_meter --seconds "$CAP" frozen/module.rxas "$DIAG/metered.rxas"
+cmp "$DIAG/ordinary.rxas" "$DIAG/metered.rxas"
+```
+
+Compare the complete `SELFASSEMBLE_SHARED_RESULT` records and checkpoint bytes
+from both runs with the ordinary worker's `--checkpoint` run before using the
+counts. Set
+`OPT_VERIFY_PROVIDER_PATH` to the worker's provider directory when it differs
+from the prepared native build. The paired launchers share the same cohort.
+Preparation is separate from either run.
+
+Each final scope record reports started and completed invocations. Exclusive
+visits count pass entries and iterations of instrumented loop bodies. The
+input scope covers reader construction and admission. The self-assembly
+rich wall timer starts after reader construction. Cleanup's exclusive visits
+cover orchestration outside its preparation and six capability groups.
+Cleanup wall time and CPU ticks include the child scopes. Use the ordinary
+worker for elapsed-time comparisons. A cutoff or failed request returns a
+nonzero status and reports a partial run. Interim scope records are
+cumulative closed prefixes. Only a complete run publishes the requested
+output path.
 
 ## diff_oracle
 
