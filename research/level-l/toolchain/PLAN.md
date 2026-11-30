@@ -13,6 +13,13 @@ research feasibility target; kernel ratios alone do not establish it. Rexx remai
 an active candidate, and LLVM/MLIR remains an independently assessable capability.
 Full backend parity is not an assumed requirement.
 
+The next phase's primary objective is systematic enablement and repair of
+**llrxas building llrxas**, with all six optimisation groups enabled. E4 owns
+this progression from the retained real self-application input to a complete
+current llrxas module closure and usable linked worker. Opcode work serves
+concrete blockers or material costs on that path; an exhaustive opcode review,
+more isolated microbenchmarks or native-layout tuning must not replace it.
+
 The bounded SSA/ownership, packed storage, query batching, one-shot RXPA and
 bytecode-VM construction controls are checked. They establish algorithmic and
 execution overhead, and a useful bulk-call mechanism. They do not yet establish
@@ -43,10 +50,11 @@ more closure tuning, retained sessions and new opcodes must follow measured dema
 Adrian approved STEP01/02 and the bounded packed/batch/RXPA extensions. STEP04's
 wider integration remains proposed. The approved self-contained LLVM/MLIR RXPA
 provider outcome remains open; packaging follows a useful consumer boundary.
-Reuse the existing branch, controls and qualified shared repairs. No broad build
-campaign or product rewrite is selected. The approved hot-opcode semantic
-simplification is bounded by RPERF-ISA01 below; other ISA changes retain their
-separate decision gates.
+Reuse the existing branch, controls and qualified shared repairs. E4's systematic
+self-build is selected; this does not restart the stopped broad campaign or
+commission unrelated compiler rewrites, corpus builds or platform QA. The
+approved hot-opcode semantic simplification is bounded by RPERF-ISA01 below;
+other ISA changes retain their separate decision gates.
 
 Use one semantic catalogue and shared RXIR contracts. Keep upstream C++ APIs
 private behind a versioned CREXX C/RXPA interface, opaque owners and bulk
@@ -61,6 +69,62 @@ This is the authoritative implementation and delivery plan. The
 [native component guide](../rxir/README.md) owns build and control instructions.
 The [compiler plan](../compilers/PLAN.md) retains the separate C research scope,
 known language limits and wider delivery criteria.
+
+## Current continuation point
+
+Continue in the existing `/Users/adrian/.codex/worktrees/hotfix2/CREXX` checkout,
+branch `hotfix2`; reconcile its current HEAD and preserve unrelated work. The
+session's default working directory may be a different checkout. Read AGENTS
+and the acceptance criteria below before resuming. This plan is the sole scope
+and continuation owner; do not create another plan, checkout or results archive.
+
+- **Established:** E1's selected current-image/parent-frame route is checked.
+  E2's cheap numeric/inlined budget path and bounded exact
+  charging are qualified for the prepared solver. E3's selected producer/rule
+  improvements and ISA01's integer component/identity, trusted attribute and
+  unsigned-byte contracts are committed with focused correctness and independent
+  emitted-quality controls. Broader inlining and opcode review remain open.
+- **Latest conclusion:** BGETU8 improves the independent byte-read loops and the
+  solver comparison within one executable. Separate ordinary VM binaries showed
+  a small repeatable solver regression. Both executed identical frozen RXBIN;
+  extra compiler-emitted RXAS is excluded. Collateral native code context is the
+  leading explanation, not a proved cache/predictor mechanism. Reuse this evidence;
+  do not restart those completed diagnostics or promote the ineffective four-read
+  hand candidate. The approximately 10x target is still unmet.
+- **Next — systematic self-build (E4):** use the retained real llrxas input to
+  identify the next semantic/capability blocker or dominant cost; repair its
+  canonical owner, rebuild only affected worker dependencies, and requalify that
+  same bounded input. Widen the admitted procedures/modules systematically until
+  the complete current llrxas closure builds and links to an executable worker.
+  Preserve all six groups, complete accounting and independent handwritten code
+  quality. Remaining opcode review supports this work; it is not a prerequisite
+  to self-build progress.
+- **Before another long attempt:** diagnose the retained incomplete run,
+  establish dominant-stage work and scaling, and use equivalent C stage controls
+  to distinguish algorithmic waste from execution overhead. The wall guard
+  establishes only an incomplete run, not a complexity result. Do not blindly
+  replay it, port the whole optimiser to C as a prerequisite, or relaunch the
+  stopped broad campaign. Genuine generated-worker benefit and RPERF-AC07 remain
+  open, alongside the existing causal/scaling and feasibility criteria.
+
+### Reusable local preparation
+
+These are temporary build inputs with a current purpose, not durable results.
+Verify their presence and semantic cohort before reuse; do not rebuild a whole
+closure because one entry point or provider is missing.
+
+| Input | Location / purpose |
+|---|---|
+| Ordinary profiling-off Release VM and tools | Existing checkout's `cmake-build-release/`; use concrete `bin/rxbvm`, with matching `bin/providers/`. |
+| Current physical assembler and previous ordinary VM | `/private/tmp/crexx-bget-trusted-run/`: `llrxas-current` wrapper, linked CLI, imports and `rxbvm-before`. Wrapper passes codec/fs RXPA plugins as VM inputs; legacy `-p` does not load them. |
+| Frozen prepared solver | `/private/tmp/crexx-rperf-compiler-next/graph/b3-linked.rxbin`; its driver accepts 1..4096 iterations. Keep this image fixed for VM-only comparisons. |
+| Matched C solver and request/oracle packets | `/private/tmp/crexx-rperf-block/levell_liveness_trusted_block` and adjacent `packets/`; use matching frozen tuples and equivalent lifecycle. |
+| Incomplete E4 diagnostic inputs | `/private/tmp/crexx-e4-completion-review/`; retained only for the still-open causal/scaling diagnosis. |
+
+The isolated BGET timing fixtures and private selectable-body VM were disposed
+of after diagnosis. Their results and limits are recorded in the conversation;
+the durable interpretation is in ISA01 below. No background build or test is
+required while moving sessions. Keep the remaining acceptance criteria open.
 
 <a id="selected-increment--native-rxir-end-to-end-poc"></a>
 
@@ -483,8 +547,18 @@ it must not replace the measured execution work with an expanding proof project.
   intervening metadata can retain a copy; wider forwarding remains open.
   Existing small hand-arm arithmetic/field changes alone did not establish a
   material saving. Require useful emitted code and measure the resulting worker.
-- **E4 — generation and native comparison: open.** Before another long
-  self-application attempt, diagnose the preserved incomplete run and its source.
+- **E4 — systematic llrxas self-build and generation comparison: primary next
+  phase; open.** Enable or repair llrxas building its own current module closure
+  with all six groups, then link and qualify the generated worker under
+  RPERF-AC07. Start with the retained real input, not a new synthetic surrogate.
+  For each blocker, distinguish missing supported semantics, incorrect analysis,
+  excessive algorithmic work and VM execution cost; repair the owning shared
+  rule/algorithm or required runtime contract rather than disabling optimisation.
+  Rebuild only affected dependencies, preserve a usable baseline, requalify the
+  same input, then widen. Opcode/VM changes must serve this progression rather
+  than delaying it for exhaustive inventory coverage or minor layout tuning.
+  Before another long self-application attempt, diagnose the preserved
+  incomplete run and its source.
   A wall-time guard is emergency protection, not a performance threshold or
   evidence of nonlinear scaling. Existing C parity covers selected analyses,
   not the entire six-group optimiser pipeline; the incomplete whole run does
@@ -494,8 +568,9 @@ it must not replace the measured execution work with an expanding proof project.
   to test the predicted scaling law, then the same-algorithm C control for that
   stage with equivalent duties before attributing execution overhead. Reuse
   existing counters/artifacts first; no blind long replay, whole-optimiser port
-  or additional archive follows. This diagnosis is todo after the selected
-  ICOPY/hot-instruction increment. Source/compiler improvements
+  or additional archive follows. This diagnosis is the next E4 action;
+  the completed selected ICOPY/attribute/byte-read increment is reused.
+  Source/compiler improvements
   first benefit the native-built G0 worker after an affected rebuild. Level L
   emitted-code rules benefit its generated G1 implementation and therefore G1's
   execution when producing G2. Keep preparation, optimiser execution and generated
@@ -1258,6 +1333,7 @@ percentage of all possible optimisation. This is distinct from required validati
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
+| **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Open; primary next phase under E4.** |
 
 ### Research stream organization
 

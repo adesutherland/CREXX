@@ -21,6 +21,10 @@ owns focused Rexx/native/LLVM algorithm research and optional RXPA delivery. The
 is the sole account of the former interpreted performance programme.
 Compiler language scope, implemented shared APIs and runtime contracts remain
 owned by their existing guides; this roadmap adds no Level L continuation queue.
+The primary next phase is E4's systematic **llrxas building llrxas**, through a
+complete usable generated worker and matched execution comparison. Remaining
+opcode work supports concrete self-build blockers/costs; it must not replace
+that outcome with an exhaustive inventory or isolated tuning programme.
 
 **RPERF-ISA01 — approved, in progress.** The existing
 [Level L plan](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
