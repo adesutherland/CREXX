@@ -47,7 +47,11 @@ Bootstrap and existing controls MUST be reused, not reinvented:
 - `performance/tools/run_llrxas_selfbuild.crexx` freezes native-produced RXAS,
   assembles G0→G1→G2, links workers and compares module bytes/public ledgers.
   Its default omits two groups: explicitly select `--capabilities all`.
-  Reuse its mechanisms under E4; do not blindly relaunch the stopped campaign.
+  Explicitly authorized E4 sessions MAY reuse these mechanisms as bounded
+  benchmark/debug workloads outside `diff_oracle` (10s) and `scale_probe` (15s).
+  Wrappers retain their caps and never launch self-build; RPERF-VERIFY01's
+  completed tooling exclusion does not prohibit such Section 4 workloads.
+  This policy update alone does not launch or resume the stopped campaign.
 - Rich optimization groups are **values, control, layout, dead, copies, assign**.
   `all` enables all six; this does not imply a generic call-inlining pass.
   `llrxasopt --engine none|current|ssa` and `llrxas --opt-level 0|1|2` are
@@ -82,45 +86,48 @@ Bootstrap and existing controls MUST be reused, not reinvented:
 
 ## 2. Asymptotic-First Law (Hard Ban on Premature Tactical Tuning):
 
-Current oracle tooling uses N=64,128,256,512,1024, a hard 2-second (pass, size)
-cutoff and 15-second CLI cap (diff: 10 seconds). Stop doubling that pass at its cap;
-mark larger sizes `STOPPED_AT_CAP`. Report only available completed ratios.
-This bounded baseline does not require the full research ladder below.
-
-- Before editing, freeze the pass, input family, algorithm, all-six-group
-  configuration, output oracle, VM/providers and measurement boundaries.
-  Use **N = 125, 250, 500, 1000, 2000** and all four adjacent doubling pairs:
-  `alpha = log2(Ticks(2N) / Ticks(N))`.
-- `Ticks(N)` means measured elapsed monotonic-clock ticks for one complete
-  invocation of that pass, including demanded callees and first-use preparation.
-  Use ordinary profiling-off Release and serial matched runs for the time gate.
-  Use the same counter/frequency and adequate resolution; normalize batches by
-  invocations, with identical explicitly reset cold/reuse state in both versions.
-  Existing logical budget fees are NOT ticks or CPU work.
-  Keep preparation of tools, process startup, observers and output separately
-  visible; no guessed overhead subtraction or overlapping inclusive totals.
-- Define N's scaled dimension before running. Report instructions I, referenced
-  registers R, blocks, CFG edges, operand occurrences, queries and payload bytes;
-  hold other independent dimensions fixed or state their growth. Exercise the
-  real self-build shape and adverse order, not only an easily folded chain.
-- Use the **maximum** adjacent-pair alpha across admitted shapes as pass alpha.
-  Retain the four values in the conversation. Missing, noisy, truncated,
-  timed-out or zero-work cells are unresolved, never evidence of linearity.
-  Confirm time growth with actual visits, dispatches, copies/bytes and source
-  loop bounds. Finite-range alpha is empirical evidence, not a complexity proof.
-- **Any pass with alpha <= 1.25 is OFF-LIMITS for optimization edits.**
-  **While ANY pass has alpha > 1.25, constant-factor micro-optimizations are
-  strictly forbidden**, including helper inlining, leaf-lookup tuning and
-  unrolling. Unmeasured passes do not grant tactical-tuning permission.
-- A flat leaf-profiler ranking MUST NEVER justify a helper change. Trace upward
-  to its callers, outer loop/cross-product, multiplicity, repeated proof demand
-  and copied volume. Identify the shared owner of the excessive work first.
-  Do not disguise a helper-tuning project as an algorithmic repair.
-- Compare the selected algorithm in Rexx and C with equivalent validation,
-  scheduling, precision and lifecycle. A faster different algorithm or a tiny
-  LLVM kernel is not evidence of language overhead for the complete pass.
-  Preserve the plan's approximately 10x comparable-native target as a separate
-  outcome; a reduced exponent alone does not establish feasibility.
+- **Use N=64,128,256,512,1024 and/or `scale_probe --cell MODE N PASS` for
+  immediate triage and structural refactoring.** Do not wait for N=125..2000
+  or a complete five-size run. Keep 2s per-cell and 15s tool caps; stop a series
+  at its cap and retain partial output. Larger ladders are optional scoped work.
+- Before editing, freeze the pass, input family, algorithm, capability mode,
+  output oracle, VM/providers, cold/reuse state and measurement boundaries. Isolated-group
+  census is valid; keep all six groups in differential/quality and self-build
+  controls. Record scaled instructions I, referenced registers R, blocks, edges,
+  operand occurrences, queries and payload bytes; state other growing dimensions.
+- `alpha = log2(Ticks(2N) / Ticks(N))`. For `scale_probe`, Ticks are actual
+  primary-loop/pass-entry visits, including demanded input, preparation and
+  dependencies by summing exclusive counts. They are a valid immediate selection
+  and refactoring metric; reject logical fees and incomplete or zero-work cell counts.
+  Separate elapsed-time alpha uses ordinary profiling-off Release, monotonic
+  elapsed ticks and serial matched runs. Never compare visit alpha with time alpha
+  or claim visits are CPU shares. Keep startup/tool preparation visible separately.
+- Pick the worst observed alpha > 1.25 or an actually attempted pass/size cutoff
+  (`STOPPED_AT_CAP` with `PASS_SIZE_CAP`) using counts and the responsible outer
+  loop/dependency. A row unrun because of `TOTAL_WALL_CAP` is unmeasured, not a
+  demonstrated slow pass; use a targeted bounded `--cell` to investigate it.
+  An actual cutoff permits structural diagnosis/refactoring without a numeric
+  alpha. A timeout is not an exponent; never assign one or infer linearity from it.
+- Use the maximum completed adjacent-pair alpha over admitted shapes; report pairs and gaps.
+  The >=0.6 reduction gate in Section 5 MAY use this bounded visit ladder:
+  compare before/after maxima over the SAME completed pairs, shapes, tick units,
+  capability mode and inclusive duties. Obtain comparable baseline/candidate
+  points with bounded `--cell` calls where necessary (including smaller N).
+  No common completed pair means reduction is unverified; merely removing a
+  cutoff cannot satisfy >=0.6. Inspect newly completed larger points separately;
+  never compare different surviving maxima.
+- A pass with measured alpha <=1.25 and no actual pass/size cutoff is OFF-LIMITS
+  for optimization edits. While any pass has alpha >1.25 or an unresolved actual
+  cutoff, constant-factor micro-optimizations remain forbidden: helper inlining,
+  leaf-lookup tuning and unrolling. Unmeasured passes grant no tactical permission.
+- A flat leaf-profiler ranking MUST NEVER justify a helper change. Trace callers,
+  outer loops/cross-products, repeated proof demand and copied volume to the
+  shared owner of excessive work. Confirm growth with source bounds and actual
+  visits/dispatches/bytes. Finite-range alpha is evidence, not a complexity proof.
+- Compare Rexx and C with equivalent algorithm, validation, scheduling, precision
+  and lifecycle. A faster different algorithm or tiny LLVM kernel does not show
+  whole-pass language overhead. Keep the plan's approximately 10x comparable-native
+  target separate; reducing an exponent alone does not establish feasibility.
 
 ## 3. cREXX Level B / Level L Scalable Data-Structure Idioms:
 
@@ -181,19 +188,26 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   Preserve independent handwritten quality/positive-rewrite oracles. The accepted
   descriptive TRACE/address/introspection SHRUGs still apply; executable TRACE
   and SIGNAL semantics remain binding. Identical instruction layout is not required.
-- **Future self-hosting target: `Stage2.rxbin == Stage3.rxbin`.**
-  Bootstrap is NOT the current baseline or a current tooling/pass-exit check.
-  Do not build or execute Stage2/Stage3 until a future scope explicitly selects it.
-  For this llrxas scope, Stage1 is the native-built seed (runner G0); Stage1
-  processes frozen original module RXAS into Stage2 (G1); Stage2 processes the
-  SAME RXAS into Stage3 (G2). Link the identical ordered module closure with
-  identical providers, metadata policy, settings and all six groups. Compare
-  every generated module and the final linked worker byte-for-byte (`cmp`),
-  without post-hoc stripping/normalization to manufacture equality. No native
-  optimizer fallback may supply the work claimed as llrxas self-application.
-- Keep future bootstrap acceptance unverified; reader-bootstrap equality or
-  one module cannot establish it. Current lightweight tools must not launch it.
-  Retain atomic publication and last-good artifacts on refusal/failure.
+- **Explicitly authorized bounded llrxas self-build is permitted as a benchmark/
+  debug workload outside the lightweight oracle wrappers.** Full multi-module
+  self-build has historically timed out or been stopped incomplete ("never done");
+  it is not an established baseline. Declare a strict finite overall timeout and
+  module/step cap before each run; terminate owned workers at the cap and report
+  incomplete work. Do not blindly replay a full run or treat a cap as a repair.
+  A session MAY start with `llrxas_self_assemble` or a named small subset before
+  attempting the full closure; identify generated modules and unchanged seed inputs.
+- **Convergence target: `Stage2.rxbin == Stage3.rxbin`.** Stage1/native-built G0
+  processes frozen original RXAS into Stage2/G1; G1 processes the SAME RXAS into
+  Stage3/G2. Use `--capabilities all`, matching ordered inputs, metadata policy,
+  settings, VM and providers; no native optimizer fallback may supply work
+  claimed as llrxas self-application. Compare completed matching G1/G2 modules
+  and linked workers byte-for-byte with `cmp`, without stripping/normalization.
+  Keep preparation cost separate from optimizer/generated-worker execution.
+- A completed module/subset comparison qualifies only that scope. Full closure,
+  linked-worker convergence and generated-worker benefit remain open until their
+  own criteria complete; timeouts, unrun stages and reader-bootstrap equality
+  cannot close them. Self-build is not a mandatory fast-oracle or per-pass exit
+  check. Retain atomic publication and last-good artifacts on refusal/failure.
 
 ## 5. Two-Strike Rollback Protocol:
 
@@ -203,8 +217,9 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   is one coherent candidate plus its checks; do not reset the count by renaming
   helpers, splitting patches or moving to another session on the same blocker.
 - Accept only if `alpha_before - alpha_after >= 0.6` exponent points on the
-  same maximum-pair measure and all required oracles pass. A lower wall time,
-  smaller instruction count or alpha <= 1.25 alone cannot replace the 0.6 gate.
+  same completed-pair set and metric defined in Section 2, with all required
+  oracles passing. Lower wall time, fewer instructions or alpha <=1.25 alone
+  cannot replace the 0.6 gate.
   This strict requirement can reject a near-linear candidate; agents MUST NOT
   silently relax it. Missing required measurements are not passes.
 - If improvement is less than 0.6 after the allowed attempts, or any oracle
