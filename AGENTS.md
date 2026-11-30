@@ -3,6 +3,11 @@
 `AGENTS.md` is the canonical repository instruction file. `GEMINI.md` refers
 here; do not duplicate repository policy elsewhere.
 
+Optimizer scaling and llrxas self-build sessions MUST also obey the
+[Optimizer Scaling Constitution](OPTIMIZER_RULES.md). It owns the explicit
+asymptotic selection, structural invariants and two-attempt rollback rules;
+the existing Level L toolchain plan remains the scope and acceptance owner.
+
 ## Project context
 
 The CMake toolchain is `rxc` (REXX to RXAS), `rxas` (assembly to bytecode),

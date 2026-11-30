@@ -2,6 +2,13 @@
 
 ## Active strategy
 
+The [Optimizer Scaling Constitution](../../../OPTIMIZER_RULES.md) is binding
+for the next phase: inspect per-pass scaling on the specified size ladder before
+selecting one pass for repair; its thresholds, two-attempt limit and rollback
+protocol supersede earlier tactical priorities. Reuse the mapped tools and
+maintain the complete self-build outcome below. This plan remains the sole
+scope, acceptance and current-blocker owner.
+
 The goal is useful, practical optimisation with Rexx retaining language and
 optimisation policy, and optional native capabilities accelerating measured work.
 Preserve the demonstrated handwritten-assembler quality while making the
@@ -106,6 +113,13 @@ and continuation owner; do not create another plan, checkout or results archive.
   replay it, port the whole optimiser to C as a prerequisite, or relaunch the
   stopped broad campaign. Genuine generated-worker benefit and RPERF-AC07 remain
   open, alongside the existing causal/scaling and feasibility criteria.
+
+The constitution adds exact bootstrap convergence as RPERF-AC08. Its Stage1,
+Stage2 and Stage3 names map to the existing runner's G0, G1 and G2; they do not
+request an extra generation or establish that convergence has passed.
+The runner already compares module bytes/ledgers, but final linked-worker byte
+equality remains to be checked. Explicitly select all six groups; the runner's
+default omits values/control.
 
 ### Reusable local preparation
 
@@ -1334,6 +1348,7 @@ percentage of all possible optimisation. This is distinct from required validati
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
 | **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Open; primary next phase under E4.** |
+| **RPERF-AC08 — exact self-build convergence** | Under the constitution, Stage1/native-built G0 processes the frozen module RXAS to Stage2/G1; Stage2 processes the identical inputs to Stage3/G2. Preserve all six groups, identical ordered closure, metadata, settings, VM and providers. Every generated module and the final linked worker must compare byte-for-byte (`Stage2.rxbin == Stage3.rxbin`) without post-hoc normalization or native optimizer substitution. Retain independent semantic/accounting/handwritten-quality controls. Reader L1/L2 RXAS agreement is separate evidence. **Open; E4 convergence gate, not a claim of current success.** |
 
 ### Research stream organization
 
