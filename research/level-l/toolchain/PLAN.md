@@ -264,9 +264,9 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   Ordinary Release shows the intended shorter native handler but no established
   material solver gain; the four-read hand candidate remains unapplied because
   fewer dispatches did not provide reliable benefit. No general array rule is
-  justified by this result. BGETU8 remains next for deliberate source-API admission
-  review; broader binary migration is not implicit.
-- **ISA01-2B — trusted unsigned-byte read: focused checks complete; speed gain absent.**
+  justified by this result. The selected BGETU8 migration is covered by ISA01-2B;
+  broader binary migration is not implicit.
+- **ISA01-2B — trusted unsigned-byte read: focused checks complete; local gain, product regression unresolved.**
   Under Adrian's trusted-opcode direction, migrate BGETU8 forms 585/603 together
   to raw existing-byte reads and I-only destination writes. The caller supplies
   a binary value and offset in `0..logical-length-1`; capture the byte and offset
@@ -283,10 +283,10 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   are outside this change. Use the canonical catalogue for both forms and keep
   binary/offset dependencies while removing obsolete signal/retirement effects.
   Migrate the binary-memory negative controls to explicit checked admission.
-  The byte-copy widening fixture currently exercises invalid raw reads and
-  previous-byte reuse after a signal; replace those superseded raw-read cases
-  with valid range/alias fallback cases and retain checked-boundary negatives,
-  without inserting a check into every iteration or blessing captured output.
+  The byte-copy widening fixture now uses valid range/alias fallback cases and
+  an explicit checked-boundary negative in place of superseded invalid raw reads
+  and previous-byte reuse after a signal. Its scalar loop has no added per-read
+  check; expected bytes and retained/widened shapes are independently authored.
   Reuse the component/alias/lifecycle harness and native metadata controls;
   inspect emitted source/bytecopy shapes before one unchanged-solver ordinary
   Release comparison against the immediately preceding VM and matched C.
@@ -295,9 +295,11 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   Ordinary Release native readback confirms removal of the bounds and cleanup
   guards, but the unchanged solver comparison and its single repeat show a small
   slowdown, not a speed gain. Retain this as the approved contract simplification;
-  it is not a successful runtime optimisation or a closed feasibility criterion.
-  The reason for the whole-solver slowdown is unassigned; shorter static native
-  paths do not establish exclusive CPU savings or prove a layout explanation.
+  the separate product comparison does not establish a solver speedup or close
+  feasibility. Independent read loops and the controlled same-executable solver
+  comparison favor the direct body. Thus additional RXAS or an intrinsically
+  slower local byte-read body do not explain the product regression. Collateral
+  native code context is the remaining lead; its exact CPU mechanism is open.
   Keep the ineffective four-read hand candidate out. Preparation/check scope is
   the changed VM/catalogue and these directly affected controls only; wider
   product, platform and performance acceptance remain open.
@@ -323,6 +325,31 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   completion or proof of the 10x target. The frozen self-application attempt
   remains incomplete; its next diagnosis is governed by E4 below. Broader
   initiative/platform QA stays open.
+
+**ISA01 review coverage and slowdown diagnosis.** The complete scoped opcode
+census is an inventory, not a completed performance review. Arithmetic/ICOPY,
+trusted integer/byte reads and the four-read hand counterfactual have the focused
+checks stated above. Calls/returns, ordinary copies/NULL and reference/link
+lifecycle have partial mechanism reviews. Remaining comparisons/branches,
+conversions, status/context, division/increment and other binary/attribute
+operations retain an open performance review; do not mark them complete merely
+because their contracts or counts were inspected.
+
+The VM-only slowdown comparison executes the exact same frozen solver image;
+compiler-emitted RXAS changes are excluded. Diagnose direct byte-read throughput
+separately using matched ordinary VM loops with independently checked results
+and an unchanged non-byte-read control. Review collateral native code generation
+and actual destination-lifetime duties before attributing the whole-solver change.
+Native code addresses/alignment are candidate mechanisms, not an established CPU
+cause. The independent ordinary read loops favor the direct read; the unchanged
+LOAD control has no stable direction. The checked private same-executable
+comparison selects the old checked/retiring or trusted body once at core entry,
+keeping all other code addresses fixed across timed arms. It also favors the
+direct body, with exact solver state/accounting/output parity. Its extra selector
+and common diagnostic layout preclude treating absolute times as production
+performance or identifying a particular cache/predictor effect. No
+per-instruction timing subtraction, new proof framework or long self-application
+replay follows from this diagnostic.
 
 **RPERF-STEP02-E — remove representation-preservation vetoes and reduce the
 matched execution gap — active.** The outcome remains approximately 10x the
@@ -984,25 +1011,24 @@ The window-membership witness is immutable input inventory, not a new analysis
 or a change to existing allocation/census decisions. The implicit-call retention
 negative complements the retry case.
 
-An immediate hand-target candidate is integer multiply/divide by literal one.
-The VM arithmetic setters retire reference/native payloads whereas ICOPY does not,
-so ICOPY/deletion requires the appropriate absent-or-redundant-retirement fact.
-Existing `IOR destination,source,0` uses the same integer setter and preserves
-that retirement while avoiding multiply/divide-specific arithmetic checks. Review
-actual emitted operands and full semantics before measuring it; instruction-count
-identity is not a speed claim. Reconcile the integer guide's broad payload-
-preservation wording with the owning lifetime contract before publishing a general
-rewrite. Isolate helper calls or field reloads next only if measured costs warrant
-it. Do not let observation-gate work replace this optimisation-versus-ISA comparison.
+ISA01-1 now owns literal multiply-by-one and add/subtract-zero: the selected
+arithmetic operations and ICOPY write only I, so those identities require no
+retirement-absence proof. Their shared native/rich rules and lifecycle controls
+are checked. Division and IOR retain their separate setter contracts; neither
+inherits this identity permission. In particular, IOR-zero is not an equivalent
+replacement for a component-only multiplication when retirement is observable.
+Instruction-count reduction is not a speed claim. Isolate helper calls or field
+reloads next only if measured costs warrant it; observation-gate work must not
+replace this optimisation-versus-ISA comparison.
 
 The three narrow hand arms now preserve the current all-group consumer output,
 complete prepared solver results, accounting and input immutability. The
 arithmetic-only arm does not justify adoption; retained fields and clean-copy
 changes do not establish a stable material gain. They do not explain the major
 matched execution gap or justify a new opcode. These are bounded counterfactual
-controls: separate signed/dirty-resource primitive tests and direct helper
-threshold/advisory/fallback lifecycle tests remain pending before promotion to
-general rewrites. Keep constructor/call/representation costs and the separate
+controls; their arbitrary generalisation remains unqualified. The selected
+ISA01 component/lifecycle controls and E2 helper threshold/advisory/fallback
+checks are complete within their stated scope. Keep constructor/call/representation costs and the separate
 whole-object copy opportunity under investigation.
 
 Preserve that qualified baseline. From the measured hot procedures, select one
