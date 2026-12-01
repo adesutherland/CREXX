@@ -51,7 +51,7 @@ Bootstrap and existing controls MUST be reused, not reinvented:
   benchmark/debug workloads outside `diff_oracle` (10s) and `scale_probe` (15s).
   Wrappers retain their caps and never launch self-build; RPERF-VERIFY01's
   completed tooling exclusion does not prohibit such Section 4 workloads.
-  This policy update alone does not launch or resume the stopped campaign.
+  The owning Level L toolchain plan records the qualified generation scope.
 - Rich optimization groups are **values, control, layout, dead, copies, assign**.
   `all` enables all six; this does not imply a generic call-inlining pass.
   `llrxasopt --engine none|current|ssa` and `llrxas --opt-level 0|1|2` are
@@ -189,9 +189,9 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   descriptive TRACE/address/introspection SHRUGs still apply; executable TRACE
   and SIGNAL semantics remain binding. Identical instruction layout is not required.
 - **Explicitly authorized bounded llrxas self-build is permitted as a benchmark/
-  debug workload outside the lightweight oracle wrappers.** Full multi-module
-  self-build has historically timed out or been stopped incomplete ("never done");
-  it is not an established baseline. Declare a strict finite overall timeout and
+  debug workload outside the lightweight oracle wrappers.** E4 qualified the
+  frozen 66-module closure after earlier full runs stopped incomplete. Each
+  newly selected cohort still requires a strict finite overall timeout and
   module/step cap before each run; terminate owned workers at the cap and report
   incomplete work. Do not blindly replay a full run or treat a cap as a repair.
   A session MAY start with `llrxas_self_assemble` or a named small subset before

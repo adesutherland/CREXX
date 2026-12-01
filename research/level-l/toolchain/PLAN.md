@@ -23,8 +23,8 @@ Full backend parity is not an assumed requirement.
 **E4 uses real llrxas modules to diagnose and repair inefficient algorithms**
 with all six optimisation groups enabled. Each bounded run supplies a
 representative input for the next diagnosis. Reuse the completed RPERF-VERIFY01
-oracles. A complete current module closure and usable linked worker remain
-the wider outcomes.
+oracles. The frozen 66-module closure has reproduced all package and command
+images. Improving the runtime of the generated worker remains open.
 
 The bounded SSA/ownership, packed storage, query batching, one-shot RXPA and
 bytecode-VM construction controls are checked. They establish algorithmic and
@@ -99,10 +99,10 @@ and continuation owner; do not create another plan, checkout or results archive.
 - **Done — lightweight oracles:** the seeded-fault calibrations, fast
   differential panel and capped scaling baseline qualify RPERF-VERIFY01.
 - **Now — real-module diagnosis (E4):** use the maintained one-module worker
-  and owning inventories. Use each named input to find the costly pass and
-  owning algorithm, then replay it after the selected repair. Widen the
-  workloads as the evidence warrants. Full closure, exact convergence and
-  worker benefit remain open under RPERF-AC07/08.
+  and owning inventories. Exact self-build convergence is checked for the
+  frozen 66-module closure (RPERF-AC08). RPERF-AC07 remains open for
+  generated-worker benefit. Its next comparison uses the emitted branch
+  shapes and copy controls specified in E4.
 
 ### RPERF-VERIFY01 — optimizer oracle tooling
 
@@ -160,7 +160,7 @@ closure because one entry point or provider is missing.
 | Frozen prepared solver | `/private/tmp/crexx-rperf-compiler-next/graph/b3-linked.rxbin`; its driver accepts 1..4096 iterations. Keep this image fixed for VM-only comparisons. |
 | Matched C solver and request/oracle packets | `/private/tmp/crexx-rperf-block/levell_liveness_trusted_block` and adjacent `packets/`; use matching frozen tuples and equivalent lifecycle. |
 | Incomplete E4 diagnostic inputs | `/private/tmp/crexx-e4-completion-review/`; retained only for the still-open causal/scaling diagnosis. |
-| E4 module working inputs | `/private/tmp/crexx-e4-completion-review/selfbuild-253f89e2c/manifest.json`; verify the frozen RXAS, worker, settings and provider cohort before replay. |
+| Qualified E4 self-build inputs and workers | `/private/tmp/crexx-e4-repaired.y3b61F/candidate-ca1fba1ed8/`: verify `cohort.json`, the frozen RXAS, VM and providers before reusing the generated commands. The maintained [self-build guide](../../../performance/README.md) owns preparation and link order. |
 
 The isolated BGET timing fixtures and private selectable-body VM were disposed
 of after diagnosis. Their results and limits are recorded in the conversation;
@@ -428,7 +428,7 @@ superseded opcode contract. Do not add a proof framework to preserve removed dut
   accounting, opcode counts and elapsed cost in conversation. Separate VM-only
   effects from newly optimised images; a source repair is not self-application
   completion or proof of the 10x target. The frozen self-application attempt
-  remains incomplete; its next diagnosis is governed by E4 below. Broader
+  was superseded by the complete assembler comparison in E4 below. Broader
   initiative/platform QA stays open.
 
 **ISA01 review coverage and slowdown diagnosis.** The complete scoped opcode
@@ -620,8 +620,10 @@ it must not replace the measured execution work with an expanding proof project.
   bindings and cells. Keep the dense public APIs, foreign-owner fallback and
   conservative unknown-frame result. The write/register ladder includes
   index construction and ordered consumption. Its selected-owner scaling
-  and the frozen `lltargetcfg` replay are qualified. The whole all-six
-  request remains superlinear on that family.
+  and the frozen `lltargetcfg` replay are qualified. The matched all-six
+  diagonal at W=R=64 and 128 has ordinary/metered rich RXAS and ledger
+  parity and primary visits in the linear band. The earlier W=R=256 cell
+  reached its cap, and wider whole-request scaling remains open.
 
   Ownership inventory constructs its dense private prefix once: argument
   count first, then declared locals in register order. Resolve their ordinals
@@ -647,8 +649,8 @@ it must not replace the measured execution work with an expanding proof project.
   qualify the sparse change. Packed lookups use binary search. Genuine dense
   demand can still produce a block/domain product and uses more bytes per
   pair. The prepared C comparison remains a dense-solver calibration on its
-  frozen producer and consumer. Sparse native comparison and combined-head
-  generation qualification remain open.
+  frozen producer and consumer. The combined repairs are in the qualified
+  self-build. A matched sparse native comparison remains open.
 
   COPY forwarding checks the initial consumer prefix and, when a backedge
   reaches the consumer before the producer runs again, the remaining consumer
@@ -656,6 +658,34 @@ it must not replace the measured execution work with an expanding proof project.
   The bounded loop-copy regression and the generated packed scanner exercise
   this distinction. A generated worker must pass a tiny physical and all-six
   assembly control before its wider second-generation work begins.
+
+  Classic native `rxas` assembled the G0 seed with its default optimisations.
+  On the same Release RXVM, G0 assembled G1 and G1 assembled G2 from the
+  same original RXAS using all six rich groups and Level L physical level 0.
+  All 66 module images, six packages and three commands matched byte for byte.
+  Public ledgers and ordered advisories matched on every module. Both
+  generated workers passed the independent handwritten and public controls.
+  The fresh checkpoint-off `llirssa` pair showed no generated-worker benefit.
+  The generated G1 also removed a private whole-object copy feeding IGETATTR1
+  and retained the snapshot required on retry in the maintained controls below.
+  For a classic C comparison, use the same original module for the default
+  routes and the same frozen rich RXAS for a separate optimisation-off physical
+  pair. Both comparisons produced different native and Level L images on
+  `llirssa`. Their elapsed times measure tool routes. Attributing a language
+  cost still requires equal algorithmic duties and checked results.
+
+  For generated-code quality, compare independent hand targets for the
+  BR-to-conditional pairs in `llir.table.offset` and the INC/BR backedge
+  in `llrecords.plan.prepare`. Rich RXAS retains the opportunities.
+  Native assembly emits BRTF and BCTP. Level 0 encodes the separate
+  instructions. Check rich RXAS and physical instructions because native
+  final assembly in `diff_oracle` can mask the missed fusions. Pair a
+  frozen fixture and its hand target in a manifest for the existing Level B
+  `run_evidence_bundle` and `run_llrxas_selfbuild` tools. Use `rxdas` and
+  separate `rxseq` or RXVM counts to map the actual dispatches. Measure
+  ordinary profiling-off elapsed time separately. Attribute whole-copy logical
+  bytes by site only if payload counts and the size ladder leave a material
+  copy unresolved.
 
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,
@@ -713,8 +743,8 @@ it must not replace the measured execution work with an expanding proof project.
   Rexx/C full-state and accounting comparisons are checked. Keep executable and
   capture catalogues/descriptors in the same semantic cohort; a stale capture
   provider must fail identity admission. Coarse stage markers are diagnostic;
-  measure preparation separately from generated execution. Self-application
-  and the approximately 10x outcome remain open.
+  measure preparation separately from generated execution. Generated-worker
+  benefit and the approximately 10x comparable-native target remain open.
   The current selected-body diagnostic exposes another whole-envelope cost:
   the read census initially queues every projected operation, and dead cleanup
   repeats census/CFG/record checks before rejecting unselected frames. The
@@ -1455,8 +1485,8 @@ percentage of all possible optimisation. This is distinct from required validati
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
-| **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Open.** |
-| **RPERF-AC08 — exact self-build convergence** | Under the constitution, Stage1/native-built G0 processes the frozen module RXAS to Stage2/G1; Stage2 processes the identical inputs to Stage3/G2. Preserve all six groups, identical ordered closure, metadata, settings, VM and providers. Every generated module and the final linked worker must compare byte-for-byte (`Stage2.rxbin == Stage3.rxbin`) without post-hoc normalization or native optimizer substitution. Retain independent semantic/accounting/handwritten-quality controls. Reader L1/L2 RXAS agreement is separate evidence. **Open.** |
+| **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Closure and controls checked. Open for a generated-worker benefit on the representative job.** |
+| **RPERF-AC08 — exact self-build convergence** | Under the constitution, Stage1/native-built G0 processes the frozen module RXAS to Stage2/G1; Stage2 processes the identical inputs to Stage3/G2. Preserve all six groups, identical ordered closure, metadata, settings, VM and providers. Every generated module and the final linked worker must compare byte-for-byte (`Stage2.rxbin == Stage3.rxbin`) without post-hoc normalization or native optimizer substitution. Retain independent semantic/accounting/handwritten-quality controls. Reader L1/L2 RXAS agreement is separate evidence. **Qualified on the frozen 66-module E4 closure, including all six linked packages and three commands.** |
 
 ### Research stream organization
 
