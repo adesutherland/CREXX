@@ -435,6 +435,9 @@ accessdomains: procedure = .int
   copied = index; rejected = copied.accessliveness(reference projection)
   failures = failures + check(projection.matches(reference copied) = 0 & rejected.status() = 'invalid' & live.valid(),'byte-identical foreign index is rejected')
   failures = failures + accessrefusals(reference index,fn.id(),other.id(),strong,storeop)
+  failures = failures + orderedaccess(reference index,fn.id(),other.id(),strong)
+  pending = .llirgraph..access(reference index,'ordered.stale')
+  ignored = pending.ownedcell(fn.id(),0)
   caught = 0
   do; call projection.put(watched,empty,empty,empty,empty); on signal; caught = 1; end
   failures = failures + check(caught & live.valid(),'sealed projection cannot be changed')
@@ -443,9 +446,52 @@ accessdomains: procedure = .int
   failures = failures + check(live.valid() = 0 & retry.valid() = 0 & ordinary.valid(),'replacing the projection invalidates its demands only')
   index = .llirgraph..index(reference graph)
   failures = failures + check(projection.valid() = 0 & pinned.valid() = 0,'replacing the exact index expires access premises and demands')
+  failures = failures + check(pending.ownedcell(fn.id(),1) = 0 & pending.seal() = 0 & pending.status() = 'invalid','ordered admission rejects a replaced index')
   fresh = .llirgraph..access(reference index,'module.owner'); sealed = fresh.seal()
   graph = llir..loadbinary(contract,saved)
   failures = failures + check(fresh.valid() = 0 & index.valid() = 0,'replacing the frozen module expires the complete chain')
+  return failures
+
+/** Independently ordered whole/component cells and a separate function. The
+ * middle admission switches functions without ending the first function. */
+orderedaccess: procedure = .int
+  arg index_ref = reference .llirgraph..index, fn = .int, other = .int, extension = .int
+  index = dereference index_ref; base = index.slots(); empty = .int[]; wrong = .int[]
+  rows = .llirgraph..access(index_ref,'ordered.cells')
+  cell = rows.ownedcell(fn,0)
+  lookup = rows.domain(fn,'owned.cell.0 ')
+  foreign = rows.ownedcell(other,0)
+  field = rows.ownedcell(fn,0,16)
+  arbitrary = rows.domain(fn,'001')
+  numericid = rows.domain(fn,'1')
+  padded = rows.domain(fn,'owned.cell.9 ')
+  late = rows.ownedcell(fn,9)
+  next = rows.ownedcell(fn,9,128)
+  failures = check(rows.seal(),'ordered and arbitrary names coexist')
+  if rows.valid() = 0 then return failures
+  failures = failures + check(cell = base + 1 & lookup = cell & foreign = base + 2 & field = base + 3 & arbitrary = base + 4 & numericid = arbitrary & padded = base + 5 & late = padded & next = base + 6,'dense IDs preserve loose named equality, including numeric and padded keys')
+  failures = failures + check(rows.domains() = base + 6 & rows.domainfunction(foreign) = other & rows.domainname(cell) == 'owned.cell.0' & rows.domainname(field) == 'owned.cell.0.component.16' & rows.domainname(late) == 'owned.cell.9 ' & rows.domainname(next) == 'owned.cell.9.component.128','ordered domains retain function and name identity')
+  caught = 0
+  do; ignored = rows.ownedcell(fn,10); on signal; caught = 1; end
+  failures = failures + check(caught & rows.valid(),'ordered admission cannot mutate sealed rows')
+  refused = .llirgraph..access(index_ref,'ordered.invalid')
+  cell = refused.ownedcell(fn,0)
+  failures = failures + check(cell = base + 1 & refused.ownedcell(fn,0) = 0 & refused.seal() = 0 & refused.status() = 'invalid','ordered duplicate fails closed')
+  refused = .llirgraph..access(index_ref,'ordered.invalid')
+  failures = failures + check(refused.ownedcell(fn,-1) = 0 & refused.seal() = 0 & refused.status() = 'invalid','negative owned root fails closed')
+  refused = .llirgraph..access(index_ref,'ordered.invalid')
+  wrong[1] = refused.ownedcell(other,0); call refused.put(extension,wrong,empty,empty,empty)
+  failures = failures + check(wrong[1] = base + 1 & refused.seal() = 0 & refused.status() = 'invalid','an ordered foreign domain cannot describe a local operation')
+
+  measured = .llirgraph..access(index_ref,'ordered.budget')
+  cell = measured.ownedcell(fn,0); sealed = measured.seal()
+  workcap = measured.usedwork(); bytecap = measured.usedbytes()
+  exact = .llirgraph..access(index_ref,'ordered.budget',1000000,bytecap,workcap)
+  shortwork = .llirgraph..access(index_ref,'ordered.budget',1000000,bytecap,workcap - 1)
+  shortbytes = .llirgraph..access(index_ref,'ordered.budget',1000000,bytecap - 1,workcap)
+  exactid = exact.ownedcell(fn,0); workid = shortwork.ownedcell(fn,0); byteid = shortbytes.ownedcell(fn,0)
+  failures = failures + check(sealed & cell = base + 1 & exactid = cell & exact.seal() & exact.usedwork() = workcap & exact.usedbytes() = bytecap,'ordered admission succeeds at exact work and byte budgets')
+  failures = failures + check(workid = cell & shortwork.seal() = 0 & shortwork.status() = 'limit' & byteid = 0 & shortbytes.seal() = 0 & shortbytes.status() = 'limit','short work or bytes refuse before usable rows')
   return failures
 
 accessrefusals: procedure = .int

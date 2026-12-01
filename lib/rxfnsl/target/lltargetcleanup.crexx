@@ -2604,12 +2604,13 @@ request: class
       censusfunctions[f] = 1
       do j = 0 to body.locals() - 1
         if _frames[f].kind(j) = 0 & _frames[f].componenteligible(j) = 0 then iterate
-        d = _access.domain(f,'owned.cell.' || j); call _frames[f].setdomain(j,d)
+        d = _access.ownedcell(f,j); if d = 0 then return livefailed()
+        call _frames[f].setdomain(j,d)
         mask = _frames[f].components(j); bit = 1
         do ordinal = 1 to width
           assembler iand part,mask,bit
           if part then do
-            d = _access.domain(f,'owned.cell.' || j || '.component.' || bit)
+            d = _access.ownedcell(f,j,bit); if d = 0 then return livefailed()
             call _frames[f].setcomponentdomain(j,ordinal,d)
           end
           bit = bit * 2

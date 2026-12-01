@@ -18,6 +18,17 @@ bad: procedure = .void
   assembler signal "ERROR",message
   return
 
+/** The checked caller has established the live mutable owner, function scope
+ * and a new key. Complete all resource admission before publishing the ID. */
+appenddomain: procedure = .int
+  arg owner = reference .llirgraph..access, expose domains = .int, expose functions = .int[], expose keys = .string[], f = .int, key = .string
+  rows = dereference owner; bits = key as .binary
+  if rows.reserve(1,1,32) = 0 then return 0
+  if rows.reserve(0,<blen>(bits),1) = 0 then return 0
+  if rows.spend(1) = 0 then return 0
+  domains = domains + 1; functions[domains] = f; keys[domains] = key
+  return domains
+
 /** Module-private borrowed input columns for checked census/projected-live
  * traversals. The caller qualifies the sealed access/index tuple before entry
  * and keeps its owners, bindings and semantic health unchanged through the
@@ -1310,6 +1321,9 @@ access: class
   _functions = .int
   _core = .int
   _domains = .int
+  _keyed = .int
+  _ownedroot = .int[]
+  _ownedcomponent = .int[]
   /* Same-module walkaccess interop: keep named mappings and helper constants paired. */
   _domainfn = .int[] with register.11
   _keys = .string[]
@@ -1337,6 +1351,7 @@ access: class
     _owner = owner; _profile = profile; _identity = nextidentity(); _status = 'building'; _message = ''
     _entrylimit = entries; _bytelimit = bytes; _worklimit = work
     _entries = 0; _bytes = 0; _work = 0; _sealed = 0; _prepared = 0
+    _keyed = 0
     if lllimits..allowance(entries) = 0 | lllimits..allowance(bytes) = 0 | lllimits..allowance(work) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.access budgets must be positive'; return; end
     if profile = '' then do; _status = 'invalid'; _message = 'LL_IR_ACCESS: profile is empty'; return; end
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_IR_GRAPH_OWNER: access index expired'; return; end
@@ -1429,19 +1444,40 @@ access: class
     return 1
   domain: method = .int
     arg f = .int, key = .string
-    d = .int; bits = .binary
+    d = .int
     if mutable() = 0 then return 0
     if f < 1 | f > _functions | key = '' | left(lower(key),10) = 'core.slot.' then do; call reject('invalid','LL_IR_ACCESS_DOMAIN: invalid function, empty or reserved key'); return 0; end
     do d = _core + 1 to _domains
       if spend(1) = 0 then return 0
       if _domainfn[d] = f & _keys[d] = key then return d
     end
-    bits = key as .binary
-    if reserve(1,1,32) = 0 then return 0
-    if reserve(0,<blen>(bits),1) = 0 then return 0
-    if spend(1) = 0 then return 0
-    _domains = _domains + 1; _domainfn[_domains] = f; _keys[_domains] = key
-    return _domains
+    d = appenddomain(reference self,_domains,_domainfn,_keys,f,key)
+    if d > 0 then _keyed = 1
+    return d
+  /** Increasing canonical coordinates establish distinct names within each
+   * function. Arbitrary named insertion can introduce an equivalent spelling,
+   * so coordinate calls after such an insertion use ordinary Rexx equality. */
+  ownedcell: method = .int
+    arg f = .int, root = .int, component = 0
+    d = .int; key = .string
+    if mutable() = 0 then return 0
+    if f < 1 | f > _functions | root < 0 | component < 0 then do
+      call reject('invalid','LL_IR_ACCESS_DOMAIN: invalid owned cell coordinates'); return 0
+    end
+    key = 'owned.cell.' || root
+    if component > 0 then key = key || '.component.' || component
+    if _keyed then return domain(f,key)
+    if _ownedroot[0] = 0 then do
+      if reserve(0,_functions,16) = 0 then return 0
+      if spend(_functions) = 0 then return 0
+      do d = 1 to _functions; _ownedroot[d] = -1; _ownedcomponent[d] = 0; end
+    end
+    if root < _ownedroot[f] | (root = _ownedroot[f] & component <= _ownedcomponent[f]) then do
+      call reject('invalid','LL_IR_ACCESS_DOMAIN: owned cell coordinates must increase within a function'); return 0
+    end
+    d = appenddomain(reference self,_domains,_domainfn,_keys,f,key)
+    if d > 0 then do; _ownedroot[f] = root; _ownedcomponent[f] = component; end
+    return d
   put: method = .void
     arg op = .int, reads = .int[], observations = .int[], writes = .int[], kills = .int[]
     policy_guard1 = .int

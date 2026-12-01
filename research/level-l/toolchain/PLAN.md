@@ -627,10 +627,20 @@ it must not replace the measured execution work with an expanding proof project.
   count first, then declared locals in register order. Resolve their ordinals
   directly and retain sparse lookup for borrowed selectors. The fixed-body,
   increasing-local ladder, strict resource limits, ownership facets and
-  frozen module replay qualify this repair. On the same liveness family,
-  investigate repeated access-domain admission and the separate block/domain
-  propagation cost. A pass-level gain alone does not establish a comparable
-  whole-module saving.
+  frozen module replay qualify this repair.
+
+  Cleanup appends owned access domains in increasing root/component order
+  within each function. Preserve their names, ordinary named-key equality and
+  shared resource limits. The matched admission ladder, handwritten shapes and
+  frozen `lltargetcfg` replay qualify this construction. The separate liveness
+  block/domain propagation cost remains open.
+
+  Prepared solver comparisons on the same frozen access rows remain valid.
+  Earlier whole-pass Rexx/C captures retain their original domain admission and
+  accounting. A current whole-pass comparison needs a matching C admission
+  path and fresh capture of the exact owning sources, catalogue, three access
+  construction and solve states, and logical work and bytes. Keep the frozen
+  earlier cohort available for its original comparison.
 
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,

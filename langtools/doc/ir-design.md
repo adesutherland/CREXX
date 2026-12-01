@@ -419,6 +419,14 @@ Authored `core.slot.*` keys and replacement core-operation descriptions are
 rejected. Core loads read their slot, core stores may write and definitely kill
 its incoming value, and core `protect` retains invocation-wide pinning.
 
+The owned-cell adapter can call `ownedcell(function_id,root,component=0)`
+with nonnegative root and component IDs. Component zero names the whole cell.
+Before any arbitrary name is inserted, this form appends domains in increasing
+`(root,component)` order within each function. Named lookup can retrieve these
+domains using ordinary Rexx equality. If it inserts an arbitrary name, later
+coordinate calls use the same checked named lookup. The projection charges its
+per-function ordering state before first use.
+
 `put(operation_id,reads,observations,writes,kills)` accepts four integer domain
 vectors for one complete extension-operation description. Every domain must
 belong to that operation's function. Duplicate members, repeated descriptions,
