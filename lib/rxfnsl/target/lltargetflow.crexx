@@ -1257,6 +1257,14 @@ state: class
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.controlstore(ordinal); end
     return _storekeys[ordinal]
+  controlmapping: method = .int
+    arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.controlmapping(ordinal); end
+    return _map[ordinal]
+  controlbase: method = .int
+    arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.controlbase(ordinal); end
+    return _base[ordinal]
   cellstorage: method = .int
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.cellstorage(ordinal); end
@@ -1746,12 +1754,24 @@ state: class
     return 0
   invalidate: method = .void
     arg expose supported = .int[], expose masks = .int[]
-    storage = .int; word = .int; key = .int; mask = .int
+    call invalidatecoordinates(supported,masks,0)
+    return
+  invalidateprojected: method = .void
+    arg expose supported = .int[], expose masks = .int[]
+    call invalidatecoordinates(supported,masks,1)
+    return
+  invalidatecoordinates: method = .void
+    arg expose supported = .int[], expose masks = .int[], sparse = .int
+    i = .int; storage = .int; word = .int; key = .int; mask = .int
     call materialize()
     if _checkpoint > 0 then return
     words = (_domains + 29) <idiv> 30
-    do storage = 1 to supported[0]
-      if supported[storage] = 0 then iterate
+    do i = 1 to supported[0]
+      if sparse then storage = supported[i]
+      else do
+        if supported[i] = 0 then iterate
+        storage = i
+      end
       do word = 1 to masks[0]
         if masks[word] = 0 then iterate
         key = (storage - 1) * words + word; mask = invalidword(key)
@@ -3465,6 +3485,10 @@ analysis: class
   /* Append private state after the serialized slots of earlier providers. */
   _zzpointroots = .int[]
   _zzpointsrestricted = .int
+  _zzwritesupportheads = .int[]
+  _zzwritesupportnext = .int[]
+  _zzwritesupportseen = .int[]
+  _zzwritesupportgeneration = .int
   *: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
@@ -4565,10 +4589,13 @@ analysis: class
    * join per supported root and component. Definite writes clear their bit. */
   compactwrite: method = .int
     arg expose current = .state, expose supported = .int[], first = .int, last = .int, onlyflags = 0, flagmask = 0
+    return compactprojectedwrite(current,first,last,0,onlyflags,flagmask,supported)
+  compactprojectedwrite: method = .int
+    arg expose current = .state, first = .int, last = .int, functionid = .int, onlyflags = 0, flagmask = 0, expose ?given = .int[], sparse = 0
     masks = .int[]; selected = .int[]; profile_ref = _transfers; profile = dereference profile_ref
-    domain = .lltargettransfer..domain; d = .int; word = .int; shift = .int; bit = .int; i = .int; count = 0; stores = 0; resources = 0; nativebit = .int; overlap = .int; available = .int; growth = .int
+    domain = .lltargettransfer..domain; d = .int; word = .int; shift = .int; bit = .int; i = .int; count = 0; stores = .int; resources = 0; nativebit = .int; overlap = .int; available = .int; growth = .int
     words = (_domains + 29) <idiv> 30
-    if spend(last - first + supported[0] + words + 2) = 0 | scratch(supported[0] * 8 + words * 8,2) = 0 then return 0
+    if spend(last - first + words + 2) = 0 | scratch(words,16) = 0 then return 0
     do word = 1 to words; masks[word] = 0; end
     do d = first to last
       if _demanddomains[d] = 0 then iterate
@@ -4594,10 +4621,13 @@ analysis: class
       end
     end
     if count = 0 then return 1
-    do i = 1 to supported[0]
-      selected[i] = supported[i] & _demandstores[i] & (_storebank[i] <> 'context')
-      stores = stores + selected[i]
+    if ?given then do
+      if sparse then selected = given
+      else selected = projectdensewritesupport(given)
     end
+    else selected = projectedwritesupport(current,functionid)
+    if _status <> 'building' & _status <> 'ok' then return 0
+    stores = selected[0]
     if stores = 0 then return 1
     if scaledwork(stores,words) = 0 then return 0
     if _bytes < 0 | _bytelimit < _bytes - 9223372036854775807 - 1 then return fail('invalid','LL_REPRESENTATION_LIMIT: compact byte balance')
@@ -4606,11 +4636,11 @@ analysis: class
       if lllimits..admit('target.flow.write.compact.bytes',available,current.bytes(),stores,16 * words) = 0 then return fail('limit','target.flow.write.compact.bytes')
     end
     growth = stores * words
-    if scratch(current.bytes() + growth * 16,2) = 0 then return 0
-    call current.invalidate(selected,masks)
+    if scratch(current.bytes() + growth * 16 + (stores + words) * 8,2) = 0 then return 0
+    call current.invalidateprojected(selected,masks)
     if resources then do
       if spend(stores) = 0 then return 0
-      do i = 1 to selected[0]; if selected[i] then call current.setcapacity(i,0); end
+      do i = 1 to selected[0]; call current.setcapacity(selected[i],0); end
     end
     if _observing then do
       call observercost('write.compact.actions',1)
@@ -4641,11 +4671,15 @@ analysis: class
     arg expose current = .state, storage = .int, domain = .int, value = .cell, definite = .int, functionid = 0
     id = _arena.intern(value)
     if id = 0 then return 0
-    return writeid(current,storage,domain,id,definite,functionid)
+    return applywriteid(current,storage,domain,id,definite,functionid)
   writeid: method = .int
     arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int, functionid = 0, expose ?supported = .int[]
+    if ?supported then return applywriteid(current,storage,domain,incomingid,definite,functionid,supported)
+    return applywriteid(current,storage,domain,incomingid,definite,functionid)
+  applywriteid: method = .int
+    arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int, functionid = 0, expose ?supported = .int[], sparse = 0
     ownership_ref = reference self; ownership = dereference ownership_ref
-    oldid = .int; resultid = .int; i = .int
+    oldid = .int; resultid = .int; i = .int; ordinal = .int; extent = .int
     descriptor = .lltargettransfer..domain; bit = .int; resources = .int; overlap = .int
     if spend(3) = 0 then return 0
     arena_ref = reference _arena; arena = dereference arena_ref
@@ -4653,7 +4687,7 @@ analysis: class
     if _projectedfacts & storage > 0 then do
       if ownership.requested(storage,domain) = 0 & ownership.ownedbase(storage) then return 1
     end
-    if ?supported then do
+    if ?supported & sparse = 0 then do
       if supported[0] <> _storefunction[0] then return fail('invalid','target.flow.write.support.extent')
     end
     if storage = 0 then do
@@ -4662,9 +4696,8 @@ analysis: class
         if domain > 0 & domain <= _domains then do
           descriptor = profile.domain(domain)
           if wordpos(descriptor.kind(),'component flag') > 0 then do
-            if ?supported = 0 then supported = valuesupport(current,functionid)
-            if _status <> 'building' & _status <> 'ok' then return 0
-            return compactwrite(current,supported,domain,domain)
+            if ?supported then return compactprojectedwrite(current,domain,domain,functionid,0,0,supported,sparse)
+            return compactprojectedwrite(current,domain,domain,functionid)
           end
         end
         call current.clobber(); return 1
@@ -4704,11 +4737,21 @@ analysis: class
      * operation. Its ordered guard extension derives only from these IDs
      * and the exact writer/root/definite inputs. */
     if _storebank[storage] <> 'context' & ownership.ownedbase(storage) = 0 then do
-      if ?supported = 0 then supported = valuesupport(current,functionid)
+      if ?supported = 0 then do
+        sparse = _projectedfacts
+        if sparse then supported = projectedwritesupport(current,functionid)
+        else supported = valuesupport(current,functionid)
+      end
       if _status <> 'building' & _status <> 'ok' then return 0
-      if spend(_storefunction[0]) = 0 then return 0
-      do i = 1 to _storefunction[0]
-        if supported[i] = 0 | i = storage | _storebank[i] = 'context' | ownership.ownedbase(i) then iterate
+      extent = supported[0]
+      if spend(extent) = 0 then return 0
+      do ordinal = 1 to extent
+        if sparse then i = supported[ordinal]
+        else do
+          if supported[ordinal] = 0 then iterate
+          i = ordinal
+        end
+        if i = storage | _storebank[i] = 'context' | ownership.ownedbase(i) then iterate
         if _projectedfacts then do; if ownership.requested(i,domain) = 0 then iterate; end
         oldid = current.idat(i,domain)
         if oldid = 0 then oldid = arena.defaultid(current.isunknown(),i,entryvalue(i,domain))
@@ -5244,16 +5287,15 @@ analysis: class
         iterate
       end
       if kind = 'status' then do
+        if _projectedfacts & storage = 0 then do
+          if compactprojectedwrite(current,1,_domains,instruction.function(),1) = 0 then return current
+          iterate
+        end
         supportready = storage = 0
         if storage > 0 then supportready = _storebank[storage] <> 'context' & ownership.ownedbase(storage) = 0
         if supportready then do
-          writesupport = valuesupport(current,instruction.function())
+          writesupport = preparewriteaction(current,instruction.function(),storage)
           if _status <> 'building' & _status <> 'ok' then return current
-          if storage > 0 then writesupport[storage] = 1
-        end
-        if _projectedfacts & storage = 0 then do
-          if compactwrite(current,writesupport,1,_domains,1) = 0 then return current
-          iterate
         end
         /* Requested status bits do not replace the entire readable status.
          * Preserve payloads; unknown per-flag results remain unknown. */
@@ -5268,8 +5310,8 @@ analysis: class
               writerreported = 1
             end
           end
-          if supportready then writeanswer = writeid(current,storage,d,valueid,0,instruction.function(),writesupport)
-          else writeanswer = writeid(current,storage,d,valueid,0,instruction.function())
+          if supportready then writeanswer = applywriteid(current,storage,d,valueid,0,instruction.function(),writesupport,_projectedfacts)
+          else writeanswer = applywriteid(current,storage,d,valueid,0,instruction.function())
           if writeanswer = 0 then return current
         end
         iterate
@@ -5363,14 +5405,13 @@ analysis: class
           if domain.kind() = 'context' then supportready = 0
         end
         if supportready then do
-          writesupport = valuesupport(current,instruction.function())
+          if _projectedfacts & storage = 0 then do
+            if compactprojectedwrite(current,first,last,instruction.function(),action.kind() = 'flagmask',action.flagmask()) = 0 then return current
+            iterate
+          end
+          writesupport = preparewriteaction(current,instruction.function(),storage)
           if _status <> 'building' & _status <> 'ok' then return current
-          if storage > 0 then writesupport[storage] = 1
         end
-      end
-      if _projectedfacts & storage = 0 & supportready then do
-        if compactwrite(current,writesupport,first,last,action.kind() = 'flagmask',action.flagmask()) = 0 then return current
-        iterate
       end
       do d = first to last
         if _projectedfacts then do; if _demanddomains[d] = 0 then iterate; end
@@ -5428,8 +5469,8 @@ analysis: class
             writerreported = 1
           end
         end
-        if supportready then writeanswer = writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function(),writesupport)
-        else writeanswer = writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function())
+        if supportready then writeanswer = applywriteid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function(),writesupport,_projectedfacts)
+        else writeanswer = applywriteid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function())
         if writeanswer = 0 then return current
       end
     end
@@ -5466,19 +5507,19 @@ analysis: class
       if poststorage > 0 & postcaptured then do
         do postordinal = 1 to postdomains[0]
           d = postdomains[postordinal]; postvalue = postvalues[postordinal]
-          if writeid(current,poststorage,d,postvalue,1,instruction.function()) = 0 then return current
+          if applywriteid(current,poststorage,d,postvalue,1,instruction.function()) = 0 then return current
         end
         do d = 1 to _domains
           if spend(1) = 0 then return current
           domain = profile.domain(d)
           if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('native-payload') then do
-            if writeid(current,poststorage,d,absentid(),1,instruction.function()) = 0 then return current
+            if applywriteid(current,poststorage,d,absentid(),1,instruction.function()) = 0 then return current
           end
           /* The finalizer ran during the setter and may have reinstalled a
            * reference or attributes after their direct clear. Only the
            * native payload's postwrite absence is guaranteed. */
           if domain.kind() = 'component' & (domain.nativebit() = catalog.componentmask('reference') | domain.nativebit() = catalog.componentmask('attribute-count')) then do
-            if writeid(current,poststorage,d,unknownid(),1,instruction.function()) = 0 then return current
+            if applywriteid(current,poststorage,d,unknownid(),1,instruction.function()) = 0 then return current
           end
         end
       end
@@ -6097,7 +6138,7 @@ analysis: class
         else if domain.kind() == 'context' & bank == 'context' then mask = handlers.writecomponents(row)
         bit = domain.nativebit(); assembler iand overlap,mask,bit
         if overlap = 0 then iterate
-        if writeid(current,storage,d,foreign,0,functionid) = 0 then return
+        if applywriteid(current,storage,d,foreign,0,functionid) = 0 then return
       end
     end
     do i = 1 to _storefunction[0]
@@ -7742,6 +7783,133 @@ analysis: class
     end
     call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
     return result
+  /** Static write support is closed only after roots, bindings and domains
+   * have been projected. Owner 1 lists ambient global and borrowed r storage.
+   * All other lists contain demanded non-context storage for one frame. */
+  preparewritesupport: method = .int
+    n = _demandstores[0]; frames = _scope[0]; f = .int; storage = .int
+    if scaledwork(n,2) = 0 | spend(frames) = 0 then return 0
+    if reserve(64 + frames * 8 + n * 16) = 0 then return 0
+    do f = 1 to frames; _zzwritesupportheads[f] = 0; end
+    do storage = n to 1 by -1
+      _zzwritesupportseen[storage] = 0; _zzwritesupportnext[storage] = 0
+      if _demandstores[storage] = 0 | _storebank[storage] = 'context' then iterate
+      f = _storefunction[storage]
+      if _storebank[storage] = 'g' | (_storebank[storage] = 'r' & _storeowned[storage] = 0) then f = 1
+      _zzwritesupportnext[storage] = _zzwritesupportheads[f]
+      _zzwritesupportheads[f] = storage
+    end
+    return 1
+  /** A caller-provided dense mask keeps its established storage-ID contract. */
+  projectdensewritesupport: method = .int[]
+    arg expose dense = .int[]
+    selected = .int[]
+    if spend(dense[0]) = 0 then return selected
+    do storage = 1 to dense[0]
+      if dense[storage] = 0 | _demandstores[storage] = 0 | _storebank[storage] = 'context' then iterate
+      n = selected[0] + 1
+      if scratch(n,24) = 0 then return selected
+      selected[n] = storage
+    end
+    return selected
+  /** One finite set per request. A successful request debits work before
+   * increasing the generation, which keeps it within the signed work limit. */
+  appendwritesupport: method = .int
+    arg expose selected = .int[], storage = .int
+    if spend(1) = 0 then return 0
+    if storage < 1 | storage > _demandstores[0] then return 1
+    if _demandstores[storage] = 0 | _storebank[storage] = 'context' then return 1
+    if _zzwritesupportseen[storage] = _zzwritesupportgeneration then return 1
+    n = selected[0] + 1
+    if scratch(n,24) = 0 then return 0
+    _zzwritesupportseen[storage] = _zzwritesupportgeneration
+    selected[n] = storage
+    return 1
+  /** Preserve ascending writes into the state's sorted vectors. The static
+   * lists are already in order, so only a disordered imported tail needs sorting. */
+  orderwritesupport: method = .int
+    arg expose selected = .int[], firstextra = .int
+    n = selected[0]; i = .int
+    do i = max(2,firstextra) to n
+      if spend(1) = 0 then return 0
+      if selected[i] < selected[i - 1] then leave
+    end
+    if i > n then return 1
+    if scratch(n,32) = 0 then return 0
+    ordered = .int[]; width = 1
+    do while width < n
+      if scaledwork(n,3) = 0 then return 0
+      do first = 1 to n by width * 2
+        middle = min(first + width,n + 1); last = min(first + width * 2,n + 1)
+        a = first; b = middle
+        do i = first to last - 1
+          if b >= last then do; ordered[i] = selected[a]; a = a + 1; end
+          else if a >= middle then do; ordered[i] = selected[b]; b = b + 1; end
+          else if selected[a] <= selected[b] then do; ordered[i] = selected[a]; a = a + 1; end
+          else do; ordered[i] = selected[b]; b = b + 1; end
+        end
+      end
+      selected = ordered; width = width * 2
+    end
+    return 1
+  /** Default register bases are already represented by the current frame
+   * and ambient lists. Only explicit binding rows can add foreign storage.
+   * Explicit value rows can independently carry a foreign value coordinate. */
+  projectedwritesupport: method = .int[]
+    arg expose incoming = .state, functionid = .int, selectedstorage = 0
+    selected = .int[]; storage = .int; ordinal = .int
+    known = 0
+    if functionid >= 2 & functionid <= _scope[0] then known = _scope[functionid]
+    if known = 0 then return projectdensewritesupport(_demandstores)
+    inowner = incoming.catalogueref(); owner = reference self
+    if <refvalid>(inowner) then do
+      if (inowner <refsame> owner) = 0 then do
+        dense = valuesupport(incoming,functionid)
+        if _status <> 'building' & _status <> 'ok' then return selected
+        if selectedstorage > 0 then dense[selectedstorage] = 1
+        return projectdensewritesupport(dense)
+      end
+    end
+    /* The catalogue and demand closure are sealed before transfer. Delay
+     * this once-only index until a projected write actually needs it. */
+    if _zzwritesupportheads[0] = 0 then do
+      if preparewritesupport() = 0 then return selected
+    end
+    if spend(1) = 0 then return selected
+    _zzwritesupportgeneration = _zzwritesupportgeneration + 1
+    localstore = _zzwritesupportheads[functionid]; ambientstore = _zzwritesupportheads[1]
+    do while localstore > 0 | ambientstore > 0
+      if ambientstore = 0 | (localstore > 0 & localstore < ambientstore) then do
+        storage = localstore; localstore = _zzwritesupportnext[storage]
+      end
+      else do
+        storage = ambientstore; ambientstore = _zzwritesupportnext[storage]
+      end
+      if appendwritesupport(selected,storage) = 0 then return selected
+    end
+    firstextra = selected[0] + 1
+    do ordinal = 1 to incoming.controlregisters()
+      if spend(1) = 0 then return selected
+      reg = incoming.controlregister(ordinal)
+      if reg < 1 | reg > _regfunction[0] then iterate
+      if _regfunction[reg] <> functionid then iterate
+      if appendwritesupport(selected,incoming.controlmapping(ordinal)) = 0 then return selected
+      if appendwritesupport(selected,incoming.controlbase(ordinal)) = 0 then return selected
+    end
+    do ordinal = 1 to incoming.count()
+      if appendwritesupport(selected,incoming.cellstorage(ordinal)) = 0 then return selected
+    end
+    if selectedstorage > 0 then do
+      if appendwritesupport(selected,selectedstorage) = 0 then return selected
+    end
+    if orderwritesupport(selected,firstextra) = 0 then return selected
+    return selected
+  preparewriteaction: method = .int[]
+    arg expose incoming = .state, functionid = .int, storage = .int
+    if _projectedfacts then return projectedwritesupport(incoming,functionid,storage)
+    supported = valuesupport(incoming,functionid)
+    if storage > 0 & (_status = 'building' | _status = 'ok') then supported[storage] = 1
+    return supported
   /** One current-entry support closure for resumed havoc and typed unknown
    * value writes. Ownership alone cannot exclude explicit/imported bindings. */
   valuesupport: method = .int[]

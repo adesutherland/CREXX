@@ -615,15 +615,19 @@ it must not replace the measured execution work with an expanding proof project.
      change separately from useful rewrites. Repeat for the next measured
      blocker or widen to the next useful workload.
 
-  On the current all-group `lltargetcfg` input, projected flow repeatedly
-  scans module-wide storage and registers to compute `valuesupport` at a
-  write. Its `compactwrite` consumer scans the dense result again. First
-  measure comparable ladder pairs that exercise this path, varying the number
-  of writes and unrelated owned registers independently. Test a procedure
-  register index and a sparse support/demand intersection against the existing
-  semantics for globals, borrowed storage, incoming mappings, explicit cells
-  and unknown frames. Replay the same all-group module after any qualified
-  repair.
+  Projected writes use an owner-local index of demanded storage, built on
+  first use. Merge static frame/global/borrowed roots with explicit incoming
+  bindings and cells. Keep the dense public APIs, foreign-owner fallback and
+  conservative unknown-frame result. The write/register ladder includes
+  index construction and ordered consumption. Its selected-owner scaling
+  and the frozen `lltargetcfg` replay are qualified. The whole all-six
+  request remains superlinear on that family.
+
+  Next, measure ownership root insertion with fixed executable code and
+  increasing owned-local counts. Keep the linked generation workload on one
+  frozen source and execution cohort while qualifying a later repair
+  independently. Compare all generated modules, packages and command images
+  on a completed cohort before claiming full self-build convergence.
 
   Procedure-name resolution uses the sorted binding index on the validated
   target revision. Preserve strict internal spelling, the distinction between

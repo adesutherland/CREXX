@@ -1461,7 +1461,7 @@ unknownvaluewrite: procedure = .int
   ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   body = draft.procedure('unused',3,at)
   foreignpoint = one(body,'null',body.reg('r',0),at)
-  ignored = one(body,'null',body.reg('r',1),at)
+  foreignneighbourpoint = one(body,'null',body.reg('r',1),at)
   ignored = one(body,'null',body.reg('r',2),at)
   foreignformalpoint = one(body,'itos',body.reg('a',1),at)
   ignored = one(body,'itos',body.reg('a',2),at)
@@ -1610,6 +1610,46 @@ unknownvaluewrite: procedure = .int
   copiedafter = copiedprojection.componentat(saved,'r',1,integer,1); literal = copiedafter.literal()
   copiedomitted = copiedprojection.componentat(saved,'r',0,integer)
   failures = failures + check(copiedbefore.known() = 0 & copiedbefore.availability() = 'unknown' & copiedafter.known() & literal.kind() = 'I' & literal.index() = 18 & copiedomitted.known() = 0 & copiedomitted.availability() = 'unknown','copied projected checkpoints reanchor packed maps after the prior owner is replaced')
+  /* Independently demand two neighbours from a second frame. Main's
+   * unresolved write reaches neither default, but it reaches an explicit
+   * imported row. An unknown frame must include both demanded neighbours. */
+  requestedfunctions[2] = target.procedureid('unused')
+  requestedroots[2] = target.at(foreignpoint).operand(1) as .object
+  requestedroots[3] = target.at(foreignneighbourpoint).operand(1) as .object
+  supportflow = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,requestedfunctions,requestedroots,'bindings integer',10000000)
+  failures = failures + check(supportflow.status() = 'ok','two-frame projected write support builds')
+  if supportflow.status() <> 'ok' then return failures
+  point = supportflow.sitebefore(changed)
+  seedbinding = supportflow.storageat(changed,'r',1)
+  seedid = supportflow.readid(point,seedbinding.active(),integer)
+  importstore = supportflow.storageat(foreignpoint,'r',0)
+  neighbourstore = supportflow.storageat(foreignpoint,'r',1)
+  imported = importstore.base(); neighbour = neighbourstore.base()
+  defaultimport = supportflow.readid(point,imported,integer)
+  defaultneighbour = supportflow.readid(point,neighbour,integer)
+  failures = failures + check(seedid > 0 & imported > 0 & neighbour > 0 & defaultimport > 0 & defaultneighbour > 0,'both foreign entry rows have real projected integer coordinates')
+  ignored = supportflow.writeid(point,0,integer,seedid,1,functionid)
+  failures = failures + check(ignored & supportflow.readid(point,imported,integer) = defaultimport & supportflow.readid(point,neighbour,integer) = defaultneighbour,'known frame leaves unrelated demanded storage unchanged')
+  ignored = supportflow.writeid(point,imported,integer,seedid,1,functionid)
+  failures = failures + check(ignored & supportflow.readid(point,imported,integer) = seedid,'explicit foreign write establishes a supported cell')
+  ignored = supportflow.writeid(point,0,integer,seedid,1,functionid)
+  failures = failures + check(ignored & supportflow.readid(point,imported,integer) <> seedid & supportflow.readid(point,neighbour,integer) = defaultneighbour,'known frame invalidates its explicit foreign cell alone')
+  point = supportflow.sitebefore(changed)
+  ignored = supportflow.writeid(point,0,integer,seedid,1)
+  failures = failures + check(ignored & supportflow.readid(point,imported,integer) <> defaultimport & supportflow.readid(point,neighbour,integer) <> defaultneighbour,'unknown frame invalidates every demanded foreign row')
+  /* The existing caller-supplied mask and the projected storage IDs must
+   * make the same coordinate unknown without invalidating its neighbour. */
+  densepoint = supportflow.sitebefore(changed); sparsepoint = supportflow.sitebefore(changed)
+  ignored = supportflow.writeid(densepoint,imported,integer,seedid,1,functionid)
+  ignored = supportflow.writeid(sparsepoint,imported,integer,seedid,1,functionid)
+  densemask = supportflow.valuesupport(densepoint,functionid)
+  densewritten = supportflow.writeid(densepoint,0,integer,seedid,1,functionid,densemask)
+  sparsewritten = supportflow.writeid(sparsepoint,0,integer,seedid,1,functionid)
+  densevalue = supportflow.readid(densepoint,imported,integer)
+  sparsevalue = supportflow.readid(sparsepoint,imported,integer)
+  failures = failures + check(densewritten & sparsewritten & densevalue <> seedid & densevalue = sparsevalue & supportflow.readid(densepoint,neighbour,integer) = defaultneighbour & supportflow.readid(sparsepoint,neighbour,integer) = defaultneighbour,'dense and sparse write support agree on the selected storage and preserve its neighbour')
+  assembler setattrs requestedfunctions,1
+  assembler setattrs requestedroots,1
   /* Empty scalar projection remains distinct from ordinary full mode. */
   bindingonly = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,requestedfunctions,requestedroots,'bindings lifetime',10000000)
   failures = failures + check(bindingonly.status() = 'ok','a zero-scalar projection keeps its separate binding/lifetime mode: ' || bindingonly.message())
@@ -1874,11 +1914,11 @@ effortcontract: procedure = .int
   failures = failures + check(limited.status() == 'partial' & limited.stopreason() == 'bytes' & limited.committedchanges() = 0 & limited.usedbytes() = 0 & limited.identity() = source.identity() & target.identity() = referenceid,'zero optional bytes keeps the exact admitted input: ' || limited.message())
 
   graph_ref = source.ir(); graph = dereference graph_ref
-  /* Pay the admitted name, logical snapshot and one code-view unit to reach
-   * the child scanner's own work refusal. */
+  /* Pay setup exactly. The child code view checks the raw table marker
+   * in one work unit, so it must start with zero optional work left. */
   snapshotbytes = graph.capacity() + 4096 + graph.operations() * 768 + graph.blocks() * 256 + graph.functions() * 128 + graph.bytes() * 16
   snapshotwork = snapshotbytes <idiv> 64 + 1
-  childcut = 5 + snapshotwork + 1
+  childcut = 5 + snapshotwork
   scope = lllimits..beginpolicy()
   do
     limited = lltargetcleanup..boundedcleanup(owner,selection,target,childcut,BYTES,0,0)
