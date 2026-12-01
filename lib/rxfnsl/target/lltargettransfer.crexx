@@ -375,20 +375,35 @@ ownershipfact: class
    * edges describe possible pointer bindings, not value equivalence. Its two
    * duties are independent of native finalizers and scalar availability.
    * Zero is proved absence, one a direct duty, two an unresolved duty. */
+  fixedrootordinal: method = .int
+    arg bank = .string, index = .int
+    if bank = 'a' & index = 0 then return 1
+    if bank = 'r' & index >= 0 & index < _ownedlocals then return index + 2
+    return 0
+  appendroot: method = .int
+    arg bank = .string, index = .int, owned = .int
+    if charge(1,112 + length(bank)) = 0 then return 0
+    i = _rootbanks[0] + 1; _rootbanks[i] = bank; _rootindices[i] = index
+    _rootowned[i] = owned
+    _rootidentity[i] = 0; _rootpayload[i] = 0; _rootvalues[i] = 0; _rootbindings[i] = 0
+    _copyvalues[i] = 2; _copywrites[i] = 0; _copyseen[i] = 0
+    if owned = 0 then _rootvalues[i] = 2
+    return i
   rootnode: method = .int
     arg bank = .string, index = .int
-    i = .int
-    do i = 1 to _rootbanks[0]
+    /* rootinventory completes the checked owned prefix before resolving
+     * operands. The remaining keys may be sparse, including argument
+     * selectors far beyond the declared frame. */
+    i = fixedrootordinal(bank,index)
+    if i > 0 then do
+      if charge(1) = 0 then return 0
+      return i
+    end
+    do i = _ownedlocals + 2 to _rootbanks[0]
       if charge(1) = 0 then return 0
       if _rootbanks[i] = bank & _rootindices[i] = index then return i
     end
-    if charge(1,112 + length(bank)) = 0 then return 0
-    i = _rootbanks[0] + 1; _rootbanks[i] = bank; _rootindices[i] = index
-    _rootowned[i] = (bank = 'r' & index >= 0 & index < _ownedlocals) | (bank = 'a' & index = 0)
-    _rootidentity[i] = 0; _rootpayload[i] = 0; _rootvalues[i] = 0; _rootbindings[i] = 0
-    _copyvalues[i] = 2; _copywrites[i] = 0; _copyseen[i] = 0
-    if _rootowned[i] = 0 then _rootvalues[i] = 2
-    return i
+    return appendroot(bank,index,0)
   rootedge: method = .void
     arg destination = .int, source = .int, transport = 0
     n = .int
@@ -517,11 +532,14 @@ ownershipfact: class
     item = .lltarget..record; instruction = .lltargettransfer..instruction; domain = .lltargettransfer..domain
     view = .lltargettransfer..refview
     /* a0 is owned count storage too; a1+ and globals are borrowed inputs. */
-    ignored = rootnode('a',0)
+    ignored = appendroot('a',0,1)
+    if ignored = 0 then return
     /* Canonical bytecode entry value_init/value_zero resets a0's active
      * payload before assigning the count; dirty ordinary locals differ. */
     if profile.premise() = 'canonical' then _copyvalues[ignored] = 0
-    do i = 0 to _ownedlocals - 1; ignored = rootnode('r',i); end
+    do i = 0 to _ownedlocals - 1
+      if appendroot('r',i,1) = 0 then return
+    end
     if profile.parentobserved(_function,reference self) then do
       _layoutobserved = 1
       do j = 1 to _rootbanks[0]
@@ -982,9 +1000,7 @@ ownershipfact: class
   rootordinal: method = .int
     arg bank = .string, index = .int
     if valid() = 0 then return 0
-    if bank = 'a' & index = 0 then return 1
-    if bank = 'r' & index >= 0 & index < _ownedlocals then return index + 2
-    return 0
+    return fixedrootordinal(bank,index)
   rootidentity: method = .int
     arg bank = .string, index = .int
     ordinal = rootordinal(bank,index)

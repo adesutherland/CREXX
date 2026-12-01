@@ -623,11 +623,20 @@ it must not replace the measured execution work with an expanding proof project.
   and the frozen `lltargetcfg` replay are qualified. The whole all-six
   request remains superlinear on that family.
 
-  Next, measure ownership root insertion with fixed executable code and
-  increasing owned-local counts. Keep the linked generation workload on one
-  frozen source and execution cohort while qualifying a later repair
-  independently. Compare all generated modules, packages and command images
-  on a completed cohort before claiming full self-build convergence.
+  Ownership inventory constructs its dense private prefix once: argument
+  count first, then declared locals in register order. Resolve their ordinals
+  directly and retain sparse lookup for borrowed selectors. The fixed-body,
+  increasing-local ladder, strict resource limits, ownership facets and
+  frozen module replay qualify this repair. On the same liveness family,
+  investigate repeated access-domain admission and the separate block/domain
+  propagation cost. A pass-level gain alone does not establish a comparable
+  whole-module saving.
+
+  Keep the generation workload on one frozen source and execution cohort
+  while qualifying later repairs independently. After a bounded module stops,
+  diagnose the last observed phase and continue other independent modules.
+  Compare all generated modules, packages and command images before claiming
+  full self-build convergence.
 
   Procedure-name resolution uses the sorted binding index on the validated
   target revision. Preserve strict internal spelling, the distinction between

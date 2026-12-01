@@ -234,9 +234,74 @@ parentfallbacks: procedure = .int
   failures = failures + check(state == 'ok' & profile.parentobserved(mainid,reference budget) = 1 & budget.charge(0),'unresolved procedure handler retains conservative exposure')
   return failures
 
+/** Two aliases select one near-maximum borrowed argument slot; the procedure
+ * is analyzed only. MKREF through an alias retains the borrowed identity
+ * separately from the descriptor carrier and the unrelated scalar root. */
+prefixgraph: procedure = .lltarget..module
+  draft = .lltarget..draft('ownership.prefix','fixture:ownership.prefix',1)
+  at = draft.synthetic('owned root prefix and sparse selectors')
+  body = draft.procedure('main',0,at,'',1)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+
+  body = draft.procedure('sparse',64,at)
+  ignored = one(body,'null',body.reg('r',3),at)
+  ignored = two(body,'load',body.reg('r',3),.lltarget..operand.integer(73),at)
+  ignored = two(body,'linkarg',body.reg('r',0),.lltarget..operand.integer(9223372036854775806),at)
+  ignored = two(body,'linkarg',body.reg('r',1),.lltarget..operand.integer(9223372036854775806),at)
+  ignored = two(body,'mkref',body.reg('r',2),body.reg('r',1),at)
+  ignored = one(body,'unlink',body.reg('r',0),at)
+  ignored = one(body,'unlink',body.reg('r',1),at)
+  ignored = one(body,'ret',body.reg('r',3),at)
+
+  body = draft.procedure('dynamic',4,at)
+  fields = .object[]
+  fields[1] = body.reg('r',0) as .object
+  fields[2] = body.reg('a',0) as .object
+  fields[3] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('linkarg',fields,at)
+  ignored = two(body,'mkref',body.reg('r',1),body.reg('r',0),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  return draft.finish()
+
+rootprefix: procedure = .int
+  source = prefixgraph(); failures = 0
+  failures = failures + check(source.valid(),'target draft validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  state = profile.status()
+  failures = failures + check(state == 'ok','canonical profile validates')
+  if state \== 'ok' then return failures
+  emptyid = source.procedureid('main')
+  emptyfact = profile.ownedtreeeffects(emptyid)
+  failures = failures + check(emptyfact.status() == 'proved' & emptyfact.rootordinal('a',0) = 1 & emptyfact.rootcopyfree('a',0),'zero owned local procedure has the private count root')
+  failures = failures + check(emptyfact.rootordinal('r',0) = 0 & emptyfact.rootretirementneeded('r',0),'out-of-frame root is unknown')
+  failures = failures + check(emptyfact.rootordinal('a ',0) = 1,'published selector comparison retains historic padding semantics')
+
+  sparseid = source.procedureid('sparse')
+  first = profile.ownedtreeeffects(sparseid)
+  failures = failures + check(first.valid() & first.status() == 'unknown','sparse alias/reference inventory completes with conservative residual')
+  failures = failures + check(first.rootordinal('r',0) = 2 & first.rootordinal('r',63) = 65,'dense prefix preserves low and last owned ordinals')
+  failures = failures + check(first.rootprivate('r',0) = 0 & first.rootidentity('r',1) > 0 & first.rootpayload('r',2) > 0,'aliased node, identity target and descriptor carrier preserve distinct duties')
+  failures = failures + check(first.rootprivate('r',3) & first.rootisolated('r',3) & first.rootcopyfree('r',3) & first.rootretirementneeded('r',63) = 0,'independent scalar and unused tail retain their separate facts')
+  failures = failures + check((first.outwardownership() <idiv> 2) % 2 = 1 & first.rootordinal('a',9223372036854775806) = 0 & first.rootretirementneeded('a',9223372036854775806),'sparse argument propagates identity and does not become owned')
+  failures = failures + check(first.rootordinal('g',0) = 0 & first.rootcopyfree('g',0) = 0,'borrowed global remains outside owned proofs')
+
+  dynamicid = source.procedureid('dynamic')
+  dynamic = profile.ownedtreeeffects(dynamicid)
+  failures = failures + check(dynamic.valid() & dynamic.rootretirementneeded('a',0) & dynamic.rootretirementneeded('r',2) = 0,'unknown argument selector conservatively reaches count without exposing unrelated locals')
+
+  exact = profile.ownedtreeeffects(sparseid,first.usedwork(),first.usedbytes())
+  workshort = profile.ownedtreeeffects(sparseid,first.usedwork() - 1,first.usedbytes())
+  byteshort = profile.ownedtreeeffects(sparseid,first.usedwork(),first.usedbytes() - 1)
+  prefixshort = profile.ownedtreeeffects(sparseid,first.usedwork(),512)
+  failures = failures + check(exact.valid() & exact.rootidentity('r',1) = first.rootidentity('r',1),'exact cold allowance succeeds with matching facets')
+  failures = failures + check(workshort.status() == 'limit' & byteshort.status() == 'limit' & prefixshort.status() == 'limit','short limits refuse, including a small grant inside prefix')
+  failures = failures + check(prefixshort.valid() = 0 & prefixshort.rootisolated('a',0) = 0 & prefixshort.rootretirementneeded('r',63),'partially built prefix grants no omission')
+  return failures
+
 main: procedure = .int
   token = lllimits..beginpolicy(0)
-  failures = completed(0) + completed(1) + provisional() + receiptlifecycle() + parentseeds() + parentfallbacks()
+  failures = completed(0) + completed(1) + provisional() + receiptlifecycle() + parentseeds() + parentfallbacks() + rootprefix()
   call lllimits..endpolicy(token)
   say 'TARGET_OWNERSHIP_REUSE|failures=' || failures
   return failures
