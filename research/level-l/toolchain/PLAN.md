@@ -709,6 +709,15 @@ it must not replace the measured execution work with an expanding proof project.
   copy payloads by site if the size ladder leaves a material copy unexplained.
   A language-overhead comparison requires matched work and checked results.
 
+  The shared llrxas optimiser owns VALUE-copy elision for simple producers.
+  Use explicit source borrowing as a cost control. Check unchanged producer
+  output after inlining and at surviving known calls. Preserve the value
+  captured at argument evaluation through its last observable use, including
+  mutations through aliases or a resuming handler. For surviving calls, check
+  caller setup, callee ingress, flag observations and public entry behaviour
+  together. Qualify an independently expected removable copy and a required
+  snapshot before claiming a generated-worker saving.
+
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,
   diagnose the last observed phase and continue other independent modules.

@@ -109,6 +109,15 @@ weakening stable program semantics or changing the ISA.
    actual risk; reuse maintained controls/hand targets under the existing
    lifecycle.
 
+   When a published language or VM guarantee materially increases optimiser
+   work or blocks a measured opportunity, explicitly propose a semantic
+   alternative to Adrian. Give a minimal program that distinguishes the two
+   behaviours, identify which compilers, runtimes or users rely on the current
+   guarantee, and state which proofs and costs would disappear or remain.
+   Distinguish a measured saving from a hypothesis. Include a narrower option
+   that preserves existing behaviour when one exists. Continue work under the
+   current contract until Adrian approves a change.
+
 10. **Diagnostic mappings are descriptive.** Runtime instruction-address to
     source and register-to-variable mappings may be partial after optimisation.
     Use existing transformation mappings for a reasonable source association;
