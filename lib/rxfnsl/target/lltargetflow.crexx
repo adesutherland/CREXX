@@ -770,6 +770,13 @@ cellarena: class
     if owner.scaledwork(rows,width * 2 + 2) = 0 then return 0
     if space = 0 then return 1
     return owner.vectorscratch(payload,space,width * 8)
+  ownsmergescratch: method = .int
+    arg owner = reference .lltargetflow..analysis
+    return _budget <refsame> owner
+  mergevalueinsertions: method = .int
+    arg expose result = .state, expose leftstate = .state, expose rightstate = .state, domains = .int
+    owner = dereference _budget
+    return owner.mergevalueinsertions(result,leftstate,rightstate,domains)
   /** Defaults are exact immutable templates, independent of explicit sparse
    * membership. Entry value IDs are the checked storage/domain coordinate;
    * caching their descriptor IDs does not turn them into arena identities. */
@@ -1862,6 +1869,122 @@ state: class
     if _checkpoint > 0 then return
     _bindingmode = bindings; _lifetimemode = lifetimes; _lifedefextent = lifetimeextent
     return
+  /** Advancing masks are private to a sorted value traversal. An absent
+   * explicit value can still be invalidated by its coordinate's packed mask. */
+  mergevalueinvalid: method = .int
+    arg storage = .int, domain = .int, expose cursor = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.mergevalueinvalid(storage,domain,cursor); end
+    if _invalidkeys[0] = 0 then return 0
+    key = invalidkey(storage,domain)
+    if key = 0 then return 0
+    do while cursor <= _invalidkeys[0]
+      if _invalidkeys[cursor] >= key then leave
+      if vectorwork(1,2) = 0 then return -1
+      cursor = cursor + 1
+    end
+    if cursor > _invalidkeys[0] then return 0
+    if _invalidkeys[cursor] <> key then return 0
+    shift = (domain - 1) % 30; bit = 1; overlap = .int
+    assembler ishl bit,bit,shift; assembler iand overlap,_invalid[cursor],bit
+    return overlap <> 0
+  rawcellid: method = .int
+    arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.rawcellid(ordinal); end
+    return _cells[ordinal]
+  /** Visit the left coordinates first, preserving the arena's descriptor
+   * admission order and effective-ID no-op rule at an already explicit key. */
+  mergevalueleft: method = .int
+    arg expose leftstate = .state, expose rightstate = .state, domains = .int
+    i = .int; storage = .int; domain = .int; raw = .int; id = .int; incoming = .int; merged = .int
+    rightrow = 1; rightcount = rightstate.count(); overlap = 0; leftmask = 1; rightmask = 1
+    arena = dereference _arena
+    do i = 1 to leftstate.count()
+      if vectorwork(1,6) = 0 then return -1
+      storage = leftstate.cellstorage(i); domain = leftstate.celldomain(i)
+      incoming = 0
+      do while rightrow <= rightcount
+        rightstorage = rightstate.cellstorage(rightrow); rightdomain = rightstate.celldomain(rightrow)
+        if rightstorage > storage | (rightstorage = storage & rightdomain > domain) then leave
+        if vectorwork(1,3) = 0 then return -1
+        if rightstorage = storage & rightdomain = domain then do
+          overlap = overlap + 1
+          incoming = rightstate.rawcellid(rightrow)
+        end
+        rightrow = rightrow + 1
+      end
+      raw = leftstate.rawcellid(i); id = raw
+      leftinvalid = leftstate.mergevalueinvalid(storage,domain,leftmask)
+      rightinvalid = rightstate.mergevalueinvalid(storage,domain,rightmask)
+      if min(leftinvalid,rightinvalid) < 0 then return -1
+      if leftinvalid then id = arena.defaultid(1,0,0)
+      if rightinvalid then incoming = arena.defaultid(1,0,0)
+      if id = 0 | (rightinvalid & incoming = 0) then return -1
+      if id = incoming then iterate
+      if incoming = 0 then incoming = arena.defaultid(rightstate.isunknown(),storage,(storage - 1) * domains + domain)
+      if incoming = 0 then return -1
+      merged = arena.joined(id,incoming,1)
+      if merged = 0 then return -1
+      if merged = id | merged = raw then iterate
+      /* The legacy post-merge invalidation union restores the left mask.
+       * Retain it during private updates of these distinct row ordinals. */
+      call materialize()
+      if _checkpoint > 0 then return -1
+      _cells[i] = merged
+    end
+    return overlap
+  /** Stage only right-only insertions. Their effective IDs are computed in
+   * original order. A final reverse merge reads immutable incoming keys. */
+  mergevalueright: method = .int
+    arg expose leftstate = .state, expose rightstate = .state, domains = .int
+    i = .int; storage = .int; domain = .int; id = .int; incoming = .int; merged = .int
+    leftrow = 1; leftcount = leftstate.count(); leftmask = 1; rightmask = 1
+    index = .int; ordinals = .int[]; ids = .int[]
+    arena = dereference _arena
+    do i = 1 to rightstate.count()
+      if vectorwork(1,6) = 0 then return 0
+      storage = rightstate.cellstorage(i); domain = rightstate.celldomain(i)
+      present = 0
+      do while leftrow <= leftcount
+        leftstorage = leftstate.cellstorage(leftrow); leftdomain = leftstate.celldomain(leftrow)
+        if leftstorage > storage | (leftstorage = storage & leftdomain > domain) then leave
+        if vectorwork(1,3) = 0 then return 0
+        present = leftstorage = storage & leftdomain = domain
+        leftrow = leftrow + 1
+      end
+      if present then iterate
+      id = arena.defaultid(leftstate.isunknown(),storage,(storage - 1) * domains + domain)
+      incoming = rightstate.rawcellid(i)
+      rightinvalid = rightstate.mergevalueinvalid(storage,domain,rightmask)
+      if rightinvalid < 0 then return 0
+      if rightinvalid then incoming = arena.defaultid(1,0,0)
+      if id = 0 | incoming = 0 then return 0
+      merged = arena.joined(id,incoming,2)
+      if merged = 0 then return 0
+      leftinvalid = leftstate.mergevalueinvalid(storage,domain,leftmask)
+      if leftinvalid < 0 then return 0
+      if leftinvalid then do
+        unknown = arena.defaultid(1,0,0)
+        if unknown = 0 then return 0
+        if merged = unknown then iterate
+      end
+      index = ordinals[0] + 1; ordinals[index] = i; ids[index] = merged
+    end
+    if ordinals[0] = 0 then return 1
+    call materialize()
+    if _checkpoint > 0 then return 0
+    leftrow = _cells[0]; index = ordinals[0]; destination = leftrow + index
+    if vectorwork(destination,3,destination) = 0 then return 0
+    do i = index to 1 by -1
+      storage = rightstate.cellstorage(ordinals[i]); domain = rightstate.celldomain(ordinals[i])
+      do while leftrow > 0
+        if _storage[leftrow] < storage | (_storage[leftrow] = storage & _domain[leftrow] < domain) then leave
+        _storage[destination] = _storage[leftrow]; _domain[destination] = _domain[leftrow]; _cells[destination] = _cells[leftrow]
+        destination = destination - 1; leftrow = leftrow - 1
+      end
+      _storage[destination] = storage; _domain[destination] = domain; _cells[destination] = ids[i]
+      destination = destination - 1
+    end
+    return 1
   merge: method = .state
     arg expose other = .state, domains = .int
     i = .int; a = .int; b = .int; key = .int; reg = .int; storage = .int; domain = .int
@@ -1946,6 +2069,16 @@ state: class
     end
     call result.initialize(ready(),isunknown() | other.isunknown(),domains)
     arena = dereference _arena; otherarena = other.arenaref(); sharedarena = _arena <refsame> otherarena
+    if sharedarena & point.domains() = domains & other.domains() = domains then do
+      overlap = result.mergevalueleft(self,other,domains)
+      if overlap < 0 then return result
+      if other.count() > overlap then do
+        if arena.mergevalueinsertions(result,self,other,domains) = 0 then return result
+      end
+      call result.mergeinvalid(self)
+      call result.mergeinvalid(other)
+      return result
+    end
     do i = 1 to count()
       if vectorwork(1,3) = 0 then return result
       storage = cellstorage(i); domain = celldomain(i); id = idat(storage,domain); otherid = other.idat(storage,domain)
@@ -4195,6 +4328,26 @@ analysis: class
       if lllimits..admit('target.flow.scratch.bytes',_bytelimit,_bytes,count,width) = 0 then return fail('limit','target.flow.scratch.bytes|count=' || count || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit || '|remaining=' || (lllimits..remaining(_bytelimit,_bytes)))
     end
     return 1
+  /** Hold both insertion columns under the owner while the descriptor
+   * arena and the resized result use their own scratch envelopes. */
+  mergevalueinsertions: method = .int
+    arg expose result = .state, expose leftstate = .state, expose rightstate = .state, domains = .int
+    arena_ref = result.arenaref(); leftarena = leftstate.arenaref(); rightarena = rightstate.arenaref()
+    if <refvalid>(arena_ref) = 0 | (arena_ref <refsame> leftarena) = 0 | (arena_ref <refsame> rightarena) = 0 then return fail('invalid','target.flow.merge.arena')
+    arena = dereference arena_ref
+    if arena.ownsmergescratch(reference self) = 0 then return fail('invalid','target.flow.merge.owner')
+    rows = rightstate.count()
+    if rows < 1 | rows > (9223372036854775807 - 64) <idiv> 16 then return fail('limit','target.flow.merge.temporary.bytes')
+    bytes = 64 + rows * 16
+    if scratch(bytes,2) = 0 | reserve(bytes) = 0 then return 0
+    accepted = 0
+    do
+      accepted = result.mergevalueright(leftstate,rightstate,domains)
+    on signal as problem
+      accepted = fail('invalid','target.flow.merge.insertions.' || problem.name() || ': ' || problem.message())
+    end
+    _bytes = _bytes - bytes
+    return accepted
   /** Check the existing mutable payload and a packed-vector resize together,
    * before multiplying or growing any array. No logical namespace tail is
    * allocated merely because the inserted key has a high global ID. */

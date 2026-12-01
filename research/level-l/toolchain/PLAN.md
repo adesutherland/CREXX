@@ -683,15 +683,31 @@ it must not replace the measured execution work with an expanding proof project.
   both branch outcomes. The optional manifest feeds the existing Level B
   evidence runner. Measure actual dispatches and ordinary elapsed time separately.
 
-  For the next algorithm investigation, start from the frozen original
-  `llirssa`. Attribute rich processing time and visits to their owning stages,
-  then isolate the dominant work on a small input that reproduces it. Compare
-  equivalent classic and Level L rule duties. Count candidates, fact builds
-  and invalidations, revisits and useful edits. Preserve an independent case
-  where the stronger analysis earns its cost. The physical-only ratio gives
-  a working target for full-route time. Attributing a language cost requires
-  equivalent work and checked results. Add whole-copy payload attribution by
-  site only if the existing size ladder leaves a material copy unresolved.
+  The projected-flow VALUE-row join in `lltargetflow.state.merge` is
+  qualified on the frozen `llirssa` workload. For matching arenas and
+  domains, walk both sparse predecessor lists in key order, join descriptors
+  in their original admission order and insert right-only rows in one reverse
+  merge. Include the temporary columns in the owner's scratch allowance.
+  Preserve implicit defaults, masked explicit values, immutable predecessors
+  and cross-arena translation. The cold ladder joins alternating explicit
+  keys at increasing widths. The maintained `projectedsparsejoin()` test also
+  checks one-sided and overlapping values through a real control-flow join.
+  The native-built worker preserved the rich text and physical image. The
+  generated worker preserved the physical image with checkpointing off and
+  passed the independent hand-code controls. Its other 65 generated modules
+  were reused from the verified cohort.
+
+  The full-route time target remains open. On the same frozen input, measure
+  remaining projected transfer work, including foreign resume's scans of
+  unrelated storage. Vary procedure count independently of the reachable
+  registers and explicit bindings on a small fixture. Preserve captured
+  resources, unknown caller state and valid profitable rewrites. Keep the
+  two fact builds on their own revisions and report input, liveness, rebuild
+  and final emission separately. Compare equivalent classic and Level L rule
+  duties, counting candidates, fact builds, invalidations, revisits and useful
+  edits. Retain a case where the stronger analysis earns its cost. Attribute
+  copy payloads by site if the size ladder leaves a material copy unexplained.
+  A language-overhead comparison requires matched work and checked results.
 
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,

@@ -1280,6 +1280,54 @@ idempotentjoins: procedure = .int
   failures = failures + check(work[1] < work[2],'identical predecessor states use less work than required heterogeneous meets')
   return failures
 
+/* The two incoming edges share r2 and each carries its own explicit integer
+ * cell. A projected join must include the implicit value from the other arm. */
+projectedsparsejoin: procedure = .int
+  failures = 0; ignored = .int; domain = .int
+  draft = .lltarget..draft('flow.join.sparse','fixture:flow.join.sparse',0)
+  at = draft.synthetic('interleaved projected predecessor values')
+  body = draft.procedure('main',3,at)
+  ignored = two(body,'brf',.lltarget..operand.symbol('other'),body.reg('a',1),at)
+  leftonly = two(body,'load',body.reg('r',0),.lltarget..operand.integer(17),at)
+  leftcommon = two(body,'load',body.reg('r',2),.lltarget..operand.integer(37),at)
+  ignored = one(body,'br',.lltarget..operand.symbol('joined'),at)
+  ignored = label(body,'other',at)
+  rightonly = two(body,'load',body.reg('r',1),.lltarget..operand.integer(23),at)
+  rightcommon = two(body,'load',body.reg('r',2),.lltarget..operand.integer(41),at)
+  ignored = label(body,'joined',at)
+  returned = one(body,'ret',body.reg('r',2),at)
+  target = draft.finish()
+  if target.valid() = 0 then return check(0,'sparse join source validates')
+  profile = .lltargettransfer..profile(reference target)
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  selection = .int[]; roots = .object[]
+  selection[1] = target.procedureid('main')
+  first = target.at(leftonly); second = target.at(rightonly); common = target.at(leftcommon)
+  roots[1] = first.operand(1) as .object; roots[2] = second.operand(1) as .object
+  roots[3] = common.operand(1) as .object
+  flow = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,selection,roots,'bindings lifetime integer')
+  if flow.status() <> 'ok' then return check(0,'sparse projection completes: ' || flow.message())
+  catalog = .llrxascatalog..catalog()
+  do ordinal = 1 to profile.domains()
+    field = profile.domain(ordinal)
+    if field.kind() = 'component' & field.nativebit() = catalog.componentmask('I') then domain = ordinal
+  end
+  if domain = 0 then return check(0,'projected integer component exists')
+  failures = failures + check(flow.reached(leftcommon) & flow.reached(rightcommon),'both sparse predecessor edges are reachable')
+  leftvalue = flow.componentat(leftcommon,'r',0,domain); rightvalue = flow.componentat(rightcommon,'r',1,domain)
+  leftliteral = leftvalue.literal(); rightliteral = rightvalue.literal()
+  failures = failures + check(leftvalue.known() & leftliteral.index() = 17 & rightvalue.known() & rightliteral.index() = 23,'each frozen predecessor carries its distinct written local')
+  leftvalue = flow.componentat(rightcommon,'r',0,domain); rightvalue = flow.componentat(leftcommon,'r',1,domain)
+  failures = failures + check(leftvalue.availability() = 'entry' & rightvalue.availability() = 'entry','the opposite predecessors carry implicit entry values')
+  leftvalue = flow.componentat(leftcommon,'r',2,domain,1); rightvalue = flow.componentat(rightcommon,'r',2,domain,1)
+  leftliteral = leftvalue.literal(); rightliteral = rightvalue.literal()
+  failures = failures + check(leftvalue.known() & leftliteral.index() = 37 & rightvalue.known() & rightliteral.index() = 41,'both arms define the common coordinate independently')
+  leftvalue = flow.componentat(returned,'r',0,domain); rightvalue = flow.componentat(returned,'r',1,domain)
+  failures = failures + check(leftvalue.availability() = 'mixed' & rightvalue.availability() = 'mixed','one-sided writes merge with their implicit entry facts')
+  value = flow.componentat(returned,'r',2,domain)
+  failures = failures + check(value.known() = 0 & value.availability() = 'defined','the common coordinate stays defined without claiming either literal')
+  return failures
+
 /** Outward alternatives have exact queryable states but cannot feed a local
  * fixed point. The byte cap admits point/local-edge facts and one transient
  * sink, not a complete register snapshot for each of 256 departures. */
@@ -2600,7 +2648,7 @@ main: procedure = .int
   failures = failures + callavailability('defined',1) + callavailability('dirty',1) + callavailability('constant',1) + callavailability('unknown',1) + callavailability('unknown-observe',1)
   failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3) + ownedreferenceabsence(4) + ownedreferenceabsence(5)
   failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
-  failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + registrationadmission() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
+  failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + registrationadmission() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + projectedsparsejoin() + sinkbudget()
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupbranchstaging(0) + cleanupbranchstaging(1)
