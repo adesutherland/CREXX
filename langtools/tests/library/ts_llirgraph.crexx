@@ -123,7 +123,13 @@ typededges: procedure = .int
   contract = .llir..contract; graph = .llir..module; foreign = .llir..module
   profile = .llirgraph..edgeprofile; badprofile = .llirgraph..edgeprofile; tiny = .llirgraph..edgeprofile
   index = .llirgraph..index; refused = .llirgraph..index; projection = .llirgraph..access; live = .llirgraph..live
-  scratchlimited = .llirgraph..live; latticebytes = .int
+  exact = .llirgraph..live; shortwork = .llirgraph..live; shortbytes = .llirgraph..live
+  work = .int; bytes = .int
+  seed = .int; localread = .int; outonly = .int; deadread = .int
+  seeds = .int[]; locals = .int[]; outgoing = .int[]; deadreads = .int[]; commonkills = .int[]
+  bank = .int[]; d = .int; expected = .int; cell = .int; exactcells = .int
+  filter = .llgraphobserve..focus; observation = .llgraphobserve..session
+  observed = .llirgraph..live; event = .llgraphobserve..event; selected = .int; retained = .int
   empty = .int[]; values = .int[]; flags = .int[]; failures = .int; ignored = .int; domain = .int; flag = .int
   contract = controlcontract(); graph = controlgraph(contract); saved = graph.binary()
   profile = .llirgraph..edgeprofile(reference graph)
@@ -137,17 +143,58 @@ typededges: procedure = .int
   failures = failures + check(index.edgeid(1,1) <> index.edgeid(1,3) & index.edgeordinal(index.edgeid(1,2)) = 2,'duplicate destinations preserve successor identity')
   projection = .llirgraph..access(reference index,'independent.typed')
   domain = projection.domain(1,'cell.integer'); flag = projection.domain(1,'cell.flag.256'); values[1] = domain; flags[1] = flag
-  call projection.put(1,empty,empty,empty,empty); call projection.put(2,empty,empty,empty,empty); call projection.put(4,empty,empty,empty,empty)
-  call projection.edgeput(1,1,empty,empty,values,values); call projection.edgeput(1,3,empty,empty,values,values)
-  call projection.boundaryput(3,values); call projection.boundaryput(2,flags)
+  seed = projection.domain(1,'cell.edge.read-kill'); seeds[1] = seed
+  localread = projection.domain(1,'cell.common.read-kill'); locals[1] = localread
+  outonly = projection.domain(1,'cell.out-only'); outgoing[1] = outonly
+  deadread = projection.domain(1,'cell.unreachable'); deadreads[1] = deadread
+  commonkills[1] = localread; commonkills[2] = outonly
+  call projection.put(1,locals,empty,commonkills,commonkills)
+  call projection.put(2,outgoing,empty,empty,empty); call projection.put(4,empty,empty,empty,empty)
+  values[2] = seed
+  call projection.edgeput(1,1,seeds,empty,values,values)
+  values = .int[]; values[1] = domain
+  call projection.edgeput(1,3,empty,empty,values,values)
+  do d = 1 to 32
+    bank[d] = projection.domain(1,'cell.bank.' || d)
+    if (d <and> 1) = 0 then values[values[0] + 1] = bank[d]
+  end
+  call projection.boundaryput(3,values); call projection.boundaryput(2,flags); call projection.boundaryput(4,deadreads)
   ignored = projection.seal(); live = index.accessliveness(reference projection)
   failures = failures + check(ignored & live.status() = 'ok' & live.complete(1),'edge-qualified liveness is complete')
   if live.status() <> 'ok' then do; say live.message(); return failures; end
-  latticebytes = index.blocks() * 24 + index.blocks() * projection.domains() * 4
-  scratchlimited = index.accessliveness(reference projection,1000000,latticebytes)
-  failures = failures + check(scratchlimited.status() = 'limit' & scratchlimited.valid() = 0 & pos('ir.live.bytes',scratchlimited.message()) > 0 & scratchlimited.usedbytes() = latticebytes & live.valid() & projection.valid() & bin2x(graph.binary()) == bin2x(saved),'successor scratch refuses after the old lattice fits, preserving source and prior proofs')
+  work = live.usedwork(); bytes = live.usedbytes()
+  exact = index.accessliveness(reference projection,work,bytes)
+  shortwork = index.accessliveness(reference projection,work - 1,bytes)
+  shortbytes = index.accessliveness(reference projection,work,bytes - 1)
+  failures = failures + check(exact.valid() & exact.usedwork() = work & exact.usedbytes() = bytes,'sparse solver admits exact work and byte limits')
+  failures = failures + check(shortwork.status() = 'limit' & shortwork.valid() = 0 & pos('ir.live.work',shortwork.message()) > 0,'one-short work publishes no sparse result')
+  failures = failures + check(shortbytes.status() = 'limit' & shortbytes.valid() = 0 & pos('ir.live.bytes',shortbytes.message()) > 0 & live.valid() & projection.valid() & bin2x(graph.binary()) == bin2x(saved),'one-short bytes preserves the source and prior result')
   failures = failures + check(live.domainedge(1,1,domain) = 0 & live.domainedge(1,3,domain) = 0 & live.domainedge(1,2,domain),'success kills do not kill resumed incoming state')
   failures = failures + check(live.domainbefore(1,domain) & live.domainbefore(1,flag) & live.domainedge(1,1,flag),'independent flags and boundary observations remain live')
+  failures = failures + check(live.domainedge(1,1,seed) & live.domainedge(1,3,seed) = 0 & live.domainout(1,seed) & live.domainin(2,seed) = 0,'a parallel edge generates independently of its own kill')
+  failures = failures + check(live.domainin(1,localread) & live.domainout(1,localread) = 0 & live.domainbefore(1,localread) & live.domainafter(1,localread) = 0,'same-operation common read is before its kill')
+  failures = failures + check(live.domainin(1,outonly) = 0 & live.domainout(1,outonly) & live.domainin(2,outonly),'a local strong write keeps successor demand live only after the write')
+  failures = failures + check(index.reachable(4) = 0 & live.domainin(4,deadread) = 0 & live.domainout(4,deadread) = 0 & live.domainin(1,deadread) = 0,'unreachable boundary does not seed demand')
+  exactcells = 1
+  do d = 1 to bank[0]
+    cell = bank[d]; expected = (d <and> 1) = 0
+    if live.domainin(1,cell) <> expected | live.domainout(1,cell) <> expected then exactcells = 0
+    if live.domainin(2,cell) <> 0 | live.domainin(3,cell) <> expected then exactcells = 0
+  end
+  failures = failures + check(exactcells,'packed rows find present domains and reject interleaved absent domains')
+  filter = .llgraphobserve..focus('ir.live',,,,seed)
+  observation = .llgraphobserve..session(filter,128,262144,65536)
+  observed = index.accessliveness(reference projection,work,bytes)
+  selected = observed.observe(reference observation,'typed-edge')
+  failures = failures + check(selected & observed.valid() & observed.usedwork() = work & observed.usedbytes() = bytes,'observer preserves exact sparse budgets')
+  retained = 0
+  do d = 1 to observation.events()
+    event = observation.event(observation.handle(d))
+    if event.kind() \== 'change' | event.field('field') \== 'live-out' then iterate
+    if event.domain() = seed & event.block() = 1 & event.edge() = index.edgeid(1,1) & event.field('old') == '0' & event.field('new') == '1' then retained = 1
+  end
+  failures = failures + check(retained,'observer identifies the exact edge generating live-out')
+
   foreign = graph; refused = .llirgraph..index.typed(reference foreign,reference profile)
   failures = failures + check(refused.status() = 'invalid' & index.valid() & live.valid(),'copied module cannot borrow a typed profile')
   badprofile = .llirgraph..edgeprofile(reference graph); call badprofile.put(1,1,'normal','none'); ignored = badprofile.seal()
@@ -164,6 +211,7 @@ typededges: procedure = .int
   domain = projection.domain(1,'cell.integer'); call projection.put(1,empty,empty,empty,empty); call projection.put(2,empty,empty,empty,empty); call projection.put(4,empty,empty,empty,empty)
   ignored = projection.seal(); live = index.accessliveness(reference projection)
   failures = failures + check(ignored & live.status() = 'ok' & live.complete(1) = 0 & live.domainbefore(1,domain),'unknown boundary remains conservatively pinned')
+  failures = failures + check(live.domainin(4,domain) & live.domainout(4,domain) & live.domainin(5,domain) = 0,'pin defaults cover same-function unreachable blocks only')
   /* The adapter supplies complete observations of a nonlocal departure;
    * the unknown ancestor destination does not observe this private domain. */
   profile = .llirgraph..edgeprofile(reference graph)

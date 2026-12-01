@@ -722,6 +722,13 @@ effects and preservation of the first demand and destination retirement.
 
 ### Prepared projected-liveness solver comparison
 
+The prepared STEP02-C controls use the frozen dense B3/C3 comparison cohort.
+Their source-anchored counters, generated ISA controls and budget checks
+require that cohort's algorithm and accounting. The sparse production solver
+uses a different schedule and logical ledger. A sparse B/C comparison
+requires equivalent native construction, propagation, packing, query and
+refusal behavior.
+
 STEP02-C isolates the reviewed B3/C3 solver from access construction. Generate a
 separate B3 capture image with `LIVENESS_SOLVER=ON`, compile its generated
 `livenessprepared` helper after `llirgraph` and before the cleanup caller, and

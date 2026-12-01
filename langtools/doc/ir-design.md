@@ -522,24 +522,40 @@ one-short allowances, foreign/unsealed inputs and stale tuples before/after
 construction.
 
 `index.accessliveness(reference projection,work=1000000,bytes=67108864)` reuses
-the same bounded backward solver and predecessor worklist as `liveness()`.
+the same bounded backward solver and sparse predecessor worklist as `liveness()`.
 `domainin(block,domain)`, `domainout(block,domain)`, `domainbefore(op,domain)` and
 `domainafter(op,domain)` expose its result. Slot queries address the reserved
 canonical domains. `complete(function)` describes domain-access completeness
 over declared control; it does not prove result availability, alias safety,
 hidden cleanup or instruction equivalence. Existing value queries retain the
 index's conservative lifetime rules. Default `liveness()` behavior is unchanged.
-The projection cannot add control edges or supply path-specific kills.
-Within one backward transfer, the solver prepares immutable function/pin and
-block/terminal/successor inputs once. A sealed empty boundary/edge row set has no
-extra continuation effects, so its domain searches are omitted. Nonempty
-read/observation/kill equations, protected or unknown pinning, predecessor
-wakeups and exact-owner checks are unchanged; distinct effective access views
-still require distinct solves. Preparation and nonempty scans use the same work
-allowance. Local successor inputs are bounded before allocation; their peak
-logical footprint is eight bytes per successor for ordinary liveness and sixteen
-for projected liveness, in addition to the existing lattice/worklist storage.
-Failure publishes no usable partial liveness result and preserves prior owners.
+The projection cannot add control edges. It can describe reads, observations
+and definite kills on each actual edge, including parallel edges. The solver
+groups reachable, unpinned occurrences by domain and composes each block's
+common transfer in reverse operation order. A common read before a definite
+kill generates live-in. Terminal observations and edge reads generate
+live-out independently of successor input. A successor's live-in propagates
+through an exact incoming edge unless that edge kills the domain. Each newly
+live input examines its incoming cursor once, with one constant-time record
+step per edge, including parallel edges. The checked path validates its
+cursor queries. The closed path borrows the same index columns. If a block's
+first demand produces only live-out,
+its common kill and lack of a common generator keep live-in false throughout
+the solve. Cyclic propagation ends when the queue drains.
+
+Only true IN or OUT pairs are published. Each block's result is sorted by
+domain ID. Lookup takes logarithmic probes in that block's live row count
+and no probes for an empty row. Same-function pinned queries are live
+even for unreachable blocks. Other unreachable pairs and foreign domains
+return false. Point and edge queries keep their existing local transfer rules.
+Construction includes the blocks, domains, operations, explicit access rows,
+and edges needed for the inventory, then the realized pairs and exact incoming
+edges traversed for live inputs. Its logical byte ledger charges work arrays
+and result starts per block, occurrence heads per domain, kill stamps per
+projected edge, staged occurrences, and both staging and packed result rows.
+Fully live inputs can still produce a dense result. Work and byte allowances
+cover sparse construction and packing. Failure publishes no usable partial
+result and preserves prior owners.
 
 Construction checks entries, logical bytes and work before retaining rows.
 Entry accounting includes one row per operation, function, domain and access
@@ -567,11 +583,6 @@ publication and one enclosing cumulative allowance. Per-worker default budgets
 cannot multiply the caller's quota, and logical byte accounting is not an
 aggregate worker-RSS bound. No such scheduler or cross-revision repair API is
 implemented.
-The current liveness representation still allocates four total-blocks by
-total-domains matrices, even when domains belong to disjoint functions. A future
-per-function/ragged layout could reduce that cross-product without changing
-public domain IDs; no such representation or parallel implementation is claimed.
-
 `llireffects.summary(inputs,results,version=1)` separates domain reads, writes,
 observations, allocation/release, operand value/borrow/escape modes, result
 normal/conditional/unknown availability, and failure/transfer/resume. Set the
@@ -732,11 +743,15 @@ and changed-dependency handles are either retained or explicitly marked omitted;
 filtering cannot produce an unexplained dangling cause. Event eviction never
 turns an incomplete input stamp into an equality claim.
 
-Initial integration observes `llirgraph.live`'s existing ring worklist and
-`lltargetflow`'s solve/freeze/query execution. It records initial scheduling,
-input changes, forced return revisits, edge changes/retractions and convergence.
-The adapters emit the scheduling and comparison causes available at their
-existing branches; an omitted dependency never becomes a complete stamp.
+The generic liveness observer records productive block/domain updates, IN and
+OUT changes, actual IN scheduling and convergence. Productive visits are tied
+to a common, boundary or edge generator, or to a consumed successor IN version.
+IN versions use `block.<block>.domain.<domain>` keys and edge-caused updates carry
+the exact edge ID. The visit counter counts productive updates. These events
+leave the complete dependency flag unset. A solve without realized demand
+still records its run and terminal outcome.
+`lltargetflow` records its solve/freeze/query execution, including initial
+scheduling, forced return revisits and edge changes or retractions.
 Target proof/cache hooks cover owned-tree, reference-call, callback, integer
 predicate and entry-dependency recursion; cleanup contributes the first rejected
 or accepted existing rule gate. Inliner/cleanup adapters supply stage/source

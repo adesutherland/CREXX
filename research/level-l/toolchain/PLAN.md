@@ -632,15 +632,23 @@ it must not replace the measured execution work with an expanding proof project.
   Cleanup appends owned access domains in increasing root/component order
   within each function. Preserve their names, ordinary named-key equality and
   shared resource limits. The matched admission ladder, handwritten shapes and
-  frozen `lltargetcfg` replay qualify this construction. The separate liveness
-  block/domain propagation cost remains open.
+  frozen `lltargetcfg` replay qualify this construction.
 
-  Prepared solver comparisons on the same frozen access rows remain valid.
-  Earlier whole-pass Rexx/C captures retain their original domain admission and
-  accounting. A current whole-pass comparison needs a matching C admission
-  path and fresh capture of the exact owning sources, catalogue, three access
-  construction and solve states, and logical work and bytes. Keep the frozen
-  earlier cohort available for its original comparison.
+  Earlier whole-pass Rexx/C captures retain their original domain admission
+  and accounting. A current comparison needs matching C admission and sparse
+  solve paths, and fresh captures of the exact owners, catalogue, access
+  construction, result facts and logical work and bytes.
+
+  Generic liveness groups common, boundary and exact-edge occurrences by
+  domain, propagates each newly live input through its incoming edges once
+  and packs true block/domain pairs. The bounded diagonal and independent
+  write/domain ladders include cold inventory and packing. Independent
+  graph and hand targets plus the isolated frozen `lltargetcfg` replay
+  qualify the sparse change. Packed lookups use binary search. Genuine dense
+  demand can still produce a block/domain product and uses more bytes per
+  pair. The prepared C comparison remains a dense-solver calibration on its
+  frozen producer and consumer. Sparse native comparison and combined-head
+  generation qualification remain open.
 
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,

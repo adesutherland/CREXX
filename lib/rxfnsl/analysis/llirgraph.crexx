@@ -148,7 +148,7 @@ walkaccess: procedure = .int
   return 1
 
 walkindex: procedure = .int
-  arg owner = reference .llirgraph..index, expose blockfn_ref = reference .int[], expose edgeto_ref = reference .int[], expose firstop_ref = reference .int[], expose lastop_ref = reference .int[], expose nextop_ref = reference .int[], expose opblock_ref = reference .int[], expose pinned_ref = reference .int[], expose predcounts_ref = reference .int[], expose preds_ref = reference .int[], expose predstarts_ref = reference .int[], expose reachable_ref = reference .int[], expose rpo_ref = reference .int[], expose slotfn_ref = reference .int[], expose succcounts_ref = reference .int[], expose succstarts_ref = reference .int[]
+  arg owner = reference .llirgraph..index, expose blockfn_ref = reference .int[], expose edgeto_ref = reference .int[], expose firstop_ref = reference .int[], expose lastop_ref = reference .int[], expose nextop_ref = reference .int[], expose opblock_ref = reference .int[], expose pinned_ref = reference .int[], expose predhead_ref = reference .int[], expose edgefrom_ref = reference .int[], expose prednext_ref = reference .int[], expose reachable_ref = reference .int[], expose rpo_ref = reference .int[], expose slotfn_ref = reference .int[], expose succcounts_ref = reference .int[], expose succstarts_ref = reference .int[]
   constant WALK_INDEX_BLOCKFN = 1
   constant WALK_INDEX_EDGETO = 11
   constant WALK_INDEX_FIRSTOP = 13
@@ -156,9 +156,9 @@ walkindex: procedure = .int
   constant WALK_INDEX_NEXTOP = 30
   constant WALK_INDEX_OPBLOCK = 31
   constant WALK_INDEX_PINNED = 37
-  constant WALK_INDEX_PREDCOUNTS = 38
-  constant WALK_INDEX_PREDS = 41
-  constant WALK_INDEX_PREDSTARTS = 42
+  constant WALK_INDEX_PREDHEAD = 39
+  constant WALK_INDEX_EDGEFROM = 8
+  constant WALK_INDEX_PREDNEXT = 40
   constant WALK_INDEX_REACHABLE = 44
   constant WALK_INDEX_RPO = 53
   constant WALK_INDEX_SLOTFN = 55
@@ -172,9 +172,9 @@ walkindex: procedure = .int
   nextop = .int[]
   opblock = .int[]
   pinned = .int[]
-  predcounts = .int[]
-  preds = .int[]
-  predstarts = .int[]
+  predhead = .int[]
+  edgefrom = .int[]
+  prednext = .int[]
   reachable = .int[]
   rpo = .int[]
   slotfn = .int[]
@@ -188,9 +188,9 @@ walkindex: procedure = .int
     assembler linkattr1 nextop,inputs,WALK_INDEX_NEXTOP
     assembler linkattr1 opblock,inputs,WALK_INDEX_OPBLOCK
     assembler linkattr1 pinned,inputs,WALK_INDEX_PINNED
-    assembler linkattr1 predcounts,inputs,WALK_INDEX_PREDCOUNTS
-    assembler linkattr1 preds,inputs,WALK_INDEX_PREDS
-    assembler linkattr1 predstarts,inputs,WALK_INDEX_PREDSTARTS
+    assembler linkattr1 predhead,inputs,WALK_INDEX_PREDHEAD
+    assembler linkattr1 edgefrom,inputs,WALK_INDEX_EDGEFROM
+    assembler linkattr1 prednext,inputs,WALK_INDEX_PREDNEXT
     assembler linkattr1 reachable,inputs,WALK_INDEX_REACHABLE
     assembler linkattr1 rpo,inputs,WALK_INDEX_RPO
     assembler linkattr1 slotfn,inputs,WALK_INDEX_SLOTFN
@@ -203,9 +203,9 @@ walkindex: procedure = .int
     nextop_ref = reference nextop
     opblock_ref = reference opblock
     pinned_ref = reference pinned
-    predcounts_ref = reference predcounts
-    preds_ref = reference preds
-    predstarts_ref = reference predstarts
+    predhead_ref = reference predhead
+    edgefrom_ref = reference edgefrom
+    prednext_ref = reference prednext
     reachable_ref = reference reachable
     rpo_ref = reference rpo
     slotfn_ref = reference slotfn
@@ -219,9 +219,9 @@ walkindex: procedure = .int
     assembler unlink nextop
     assembler unlink opblock
     assembler unlink pinned
-    assembler unlink predcounts
-    assembler unlink preds
-    assembler unlink predstarts
+    assembler unlink predhead
+    assembler unlink edgefrom
+    assembler unlink prednext
     assembler unlink reachable
     assembler unlink rpo
     assembler unlink slotfn
@@ -237,31 +237,15 @@ walkindex: procedure = .int
   assembler unlink nextop
   assembler unlink opblock
   assembler unlink pinned
-  assembler unlink predcounts
-  assembler unlink preds
-  assembler unlink predstarts
+  assembler unlink predhead
+  assembler unlink edgefrom
+  assembler unlink prednext
   assembler unlink reachable
   assembler unlink rpo
   assembler unlink slotfn
   assembler unlink succcounts
   assembler unlink succstarts
   return 1
-
-/* The row scans retain the checked getters' order and early return, but accept
- * only input columns already borrowed by the closed kernel. ARG EXPOSE avoids
- * array VALUE copies; these procedures are not exported from this module. */
-walkhas: procedure = .int
-  arg expose domains = .int[], expose kinds = .int[], first = .int, count = .int, domain = .int, kind = .int
-  do i = first to first + count - 1
-    if domains[i] = domain & kinds[i] = kind then return 1
-  end
-  return 0
-walkcontains: procedure = .int
-  arg expose domains = .int[], first = .int, count = .int, domain = .int
-  do i = first to first + count - 1
-    if domains[i] = domain then return 1
-  end
-  return 0
 
 /** Sealed typed annotations of actual ordered successors. Adapters split
  * edge-bearing operations into terminal positions before constructing this
@@ -555,13 +539,13 @@ index: class
   _opslot = .int[]
   _succstart = .int[] with register.59
   _succcount = .int[] with register.58
-  _predhead = .int[]
+  _predhead = .int[] with register.39
   _predcount = .int[] with register.38
   _predstart = .int[] with register.42
   _preds = .int[] with register.41
-  _edgefrom = .int[]
+  _edgefrom = .int[] with register.8
   _edgeto = .int[] with register.11
-  _prednext = .int[]
+  _prednext = .int[] with register.40
   _reachable = .int[] with register.44
   _entry = .int[]
   _rpo = .int[] with register.53
@@ -1935,16 +1919,16 @@ readcensus: class
     g_nextop_ref = reference .int[]
     g_opblock_ref = reference .int[]
     g_pinned_ref = reference .int[]
-    g_predcounts_ref = reference .int[]
-    g_preds_ref = reference .int[]
-    g_predstarts_ref = reference .int[]
+    g_predhead_ref = reference .int[]
+    g_edgefrom_ref = reference .int[]
+    g_prednext_ref = reference .int[]
     g_reachable_ref = reference .int[]
     g_rpo_ref = reference .int[]
     g_slotfn_ref = reference .int[]
     g_succcounts_ref = reference .int[]
     g_succstarts_ref = reference .int[]
     if walkaccess(_access,a_starts_ref,a_counts_ref,a_domains_ref,a_kinds_ref,a_domainfn_ref,a_pinned_ref,a_fnstarts_ref,a_fncounts_ref,a_members_ref,a_edgestarts_ref,a_edgecounts_ref,a_edgedomains_ref,a_edgekinds_ref,a_boundarystarts_ref,a_boundarycounts_ref,a_boundarydomains_ref) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.borrow.unavailable'; return; end
-    if walkindex(_owner,g_blockfn_ref,g_edgeto_ref,g_firstop_ref,g_lastop_ref,g_nextop_ref,g_opblock_ref,g_pinned_ref,g_predcounts_ref,g_preds_ref,g_predstarts_ref,g_reachable_ref,g_rpo_ref,g_slotfn_ref,g_succcounts_ref,g_succstarts_ref) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.borrow.unavailable'; return; end
+    if walkindex(_owner,g_blockfn_ref,g_edgeto_ref,g_firstop_ref,g_lastop_ref,g_nextop_ref,g_opblock_ref,g_pinned_ref,g_predhead_ref,g_edgefrom_ref,g_prednext_ref,g_reachable_ref,g_rpo_ref,g_slotfn_ref,g_succcounts_ref,g_succstarts_ref) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.borrow.unavailable'; return; end
     a_starts = dereference a_starts_ref
     a_counts = dereference a_counts_ref
     a_domains = dereference a_domains_ref
@@ -1968,9 +1952,9 @@ readcensus: class
     g_nextop = dereference g_nextop_ref
     g_opblock = dereference g_opblock_ref
     g_pinned = dereference g_pinned_ref
-    g_predcounts = dereference g_predcounts_ref
-    g_preds = dereference g_preds_ref
-    g_predstarts = dereference g_predstarts_ref
+    g_predhead = dereference g_predhead_ref
+    g_edgefrom = dereference g_edgefrom_ref
+    g_prednext = dereference g_prednext_ref
     g_reachable = dereference g_reachable_ref
     g_rpo = dereference g_rpo_ref
     g_slotfn = dereference g_slotfn_ref
@@ -2120,8 +2104,8 @@ live: class
   _bytelimit = .int
   _blocks = .int
   _slots = .int
-  _in = .binary
-  _out = .binary
+  _rowstarts = .int[] with register.7
+  _rowvalues = .int[] with register.15
   _observer = reference .llgraphobserve..session
   _observing = .int; _observerscope = .string; _observerrun = .int; _observerrevision = .int; _observersession = .int
   *: factory
@@ -2144,11 +2128,11 @@ live: class
     _observer = observer; _observerscope = scope; _observing = recorder.interested('ir.live',scope); _observersession = recorder.identity()
     return _observing
   traceevent: method = .int
-    arg kind = .string, block = 0, domain = 0, version = 0, complete = 0, parent = -1
+    arg kind = .string, block = 0, domain = 0, version = 0, complete = 0, parent = -1, edge = 0
     if _observing = 0 then return 0
     if parent < 0 then parent = _observerrun
     observer_ref = _observer; recorder = dereference observer_ref
-    return recorder.reserve(kind,parent,'ir.live',_observerscope,'solve',_identity,_observerrevision,_observerrun,'llirgraph.live.run',0,domain,0,0,version,complete,'',0,block)
+    return recorder.reserve(kind,parent,'ir.live',_observerscope,'solve',_identity,_observerrevision,_observerrun,'llirgraph.live.run',0,domain,0,0,version,complete,'',0,block,edge)
   tracenote: method = .int
     arg kind = .string, handle = 0, first = 0, second = 0, label = ''
     if _observing = 0 then return 0
@@ -2160,7 +2144,7 @@ live: class
       when 'dependency' then call recorder.depends(handle,label,first)
       when 'enqueue' then call recorder.enqueue(handle,first,second,label)
       when 'change' then do
-        call recorder.change(handle,'live-in',first as .string,second as .string)
+        call recorder.change(handle,label,first as .string,second as .string)
         call recorder.seal(handle)
       end
       when 'visit' then do
@@ -2187,20 +2171,13 @@ live: class
     if _observing then call tracenote('finish')
     return
   solve: method = .void
-    policy_guard1 = .int
     if _budgetactive = 0 then return
     work = _worklimit; bytes = _bytelimit; owner = _owner
-    b = .int; f = .int; offset = .int; i = .int; s = .int; at = .int; op = .int; p = .int; source = .int
-    projection = .llirgraph..access; kind = .int; edgeuse = .int
-    domaincount = .int; pinned = .int; terminal = .int; successorcount = .int; boundarycount = .int
-    successorids = .int[]; successorcounts = .int[]
-    successorcapacity = 0; successorwidth = 8; growth = .int; j = .int; target = .int
-    chargefee = .int; chargebound = .int; chargeedge = .int; chargerows = .int
-    chargefast = .int; chargewarn = .int; chargestart = .int; chargelimit = .int
-    chargeused = .int; chargeamount = .int
-    if _projected then successorwidth = 16
-    visit = .int; delta = .int; firstdelta = .int
-    queuedelta = .int; oldbefore = .int; stamp = .int; ignored = .int
+    projection = .llirgraph..access
+    b = .int; d = .int; i = .int; j = .int; row = .int; op = .int; edge = .int
+    terminal = .int; accesscount = .int; boundarycount = .int; successorcount = .int
+    source = .int; kind = .int; pinned = .int; reachable = .int; allowed = .int
+    code = .int; node = .int; bits = .int; old = .int; merged = .int
     projection_ref = _projection
     if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live budgets must be positive'); return; end
     if <refvalid>(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index expired'); return; end
@@ -2219,11 +2196,8 @@ live: class
       if projection.matches(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: access projection unavailable or foreign'); return; end
       _accessid = projection.identity(); _profile = projection.profile(); _slots = projection.domains()
     end
-    /* The entry checks above finish lazy preparation and qualify the sealed
-     * tuple. Policy callbacks remain at checked preparation/handoff points;
-     * a granted domain window has no callbacks before its boundary.
-     * Checked paths bind empty local columns and never read them. One body owns
-     * the transfer equations, queue order and resource accounting for both. */
+    /* Lazy preparation and exact owner checks above admit the synchronous
+     * closed borrow. The checked traversal uses the same sparse kernel. */
     trusted = _projected & _observing = 0
     emptycolumns = .int[]
     a_starts_ref = reference emptycolumns
@@ -2249,9 +2223,9 @@ live: class
     g_nextop_ref = reference emptycolumns
     g_opblock_ref = reference emptycolumns
     g_pinned_ref = reference emptycolumns
-    g_predcounts_ref = reference emptycolumns
-    g_preds_ref = reference emptycolumns
-    g_predstarts_ref = reference emptycolumns
+    g_predhead_ref = reference emptycolumns
+    g_edgefrom_ref = reference emptycolumns
+    g_prednext_ref = reference emptycolumns
     g_reachable_ref = reference emptycolumns
     g_rpo_ref = reference emptycolumns
     g_slotfn_ref = reference emptycolumns
@@ -2259,7 +2233,7 @@ live: class
     g_succstarts_ref = reference emptycolumns
     if trusted then do
       if walkaccess(projection_ref,a_starts_ref,a_counts_ref,a_domains_ref,a_kinds_ref,a_domainfn_ref,a_pinned_ref,a_fnstarts_ref,a_fncounts_ref,a_members_ref,a_edgestarts_ref,a_edgecounts_ref,a_edgedomains_ref,a_edgekinds_ref,a_boundarystarts_ref,a_boundarycounts_ref,a_boundarydomains_ref) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: traversal inputs unavailable'); return; end
-      if walkindex(owner,g_blockfn_ref,g_edgeto_ref,g_firstop_ref,g_lastop_ref,g_nextop_ref,g_opblock_ref,g_pinned_ref,g_predcounts_ref,g_preds_ref,g_predstarts_ref,g_reachable_ref,g_rpo_ref,g_slotfn_ref,g_succcounts_ref,g_succstarts_ref) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: traversal inputs unavailable'); return; end
+      if walkindex(owner,g_blockfn_ref,g_edgeto_ref,g_firstop_ref,g_lastop_ref,g_nextop_ref,g_opblock_ref,g_pinned_ref,g_predhead_ref,g_edgefrom_ref,g_prednext_ref,g_reachable_ref,g_rpo_ref,g_slotfn_ref,g_succcounts_ref,g_succstarts_ref) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: traversal inputs unavailable'); return; end
     end
     a_starts = dereference a_starts_ref
     a_counts = dereference a_counts_ref
@@ -2284,302 +2258,259 @@ live: class
     g_nextop = dereference g_nextop_ref
     g_opblock = dereference g_opblock_ref
     g_pinned = dereference g_pinned_ref
-    g_predcounts = dereference g_predcounts_ref
-    g_preds = dereference g_preds_ref
-    g_predstarts = dereference g_predstarts_ref
+    g_predhead = dereference g_predhead_ref
+    g_edgefrom = dereference g_edgefrom_ref
+    g_prednext = dereference g_prednext_ref
     g_reachable = dereference g_reachable_ref
     g_rpo = dereference g_rpo_ref
     g_slotfn = dereference g_slotfn_ref
     g_succcounts = dereference g_succcounts_ref
     g_succstarts = dereference g_succstarts_ref
-    row = .int; edge = .int; accesscount = .int; reachable = .int; rposize = .int; predecessorcount = .int
-    policy_guard1 = 0
-    if (0) >= 0 & (_blocks) >= 0 & (24) >= 1 then do
-      if (_blocks) <= (9223372036854775807 - (0)) <idiv> (24) then policy_guard1 = (0) + (_blocks) * (24) <= (bytes)
+    /* Each occurrence belongs to one domain, including exact edge IDs for
+     * edge effects. Prepend common rows in forward program order so a
+     * domain's first pass can compose its common transfer backwards. */
+    eventhead = .int[]; eventnext = .int[]; eventdata = .int[]
+    blockkill = .int[]; blockgen = .int[]; edgekill = .int[]
+    flags = .int[]; touched = .int[]; blockrows = .int[]
+    rownext = .int[]; rowvalue = .int[]
+    if reservebytes(_blocks,48) = 0 | reservebytes(1,8) = 0 then return
+    if reservebytes(_slots,8) = 0 then return
+    edges = 0
+    if _projected then do
+      if trusted then edges = g_edgefrom[0]
+      else edges = graph.edges()
+      if reservebytes(edges,8) = 0 then return
     end
-    if policy_guard1 = 0 then do
-      if lllimits..admit('ir.live.bytes',bytes,0,_blocks,24) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return; end
-    end
-    _bytes = _blocks * 24
-    if _slots > 0 then do
-      policy_guard1 = 0
-      if (_bytes) >= 0 & (_blocks) >= 0 & (_slots * 4) >= 1 then do
-        if (_blocks) <= (9223372036854775807 - (_bytes)) <idiv> (_slots * 4) then policy_guard1 = (_bytes) + (_blocks) * (_slots * 4) <= (bytes)
-      end
-      if policy_guard1 = 0 then do
-        if lllimits..admit('ir.live.bytes',bytes,_bytes,_blocks,_slots * 4) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return; end
-      end
-    end
-    cells = _blocks * _slots; _bytes = _bytes + cells * 4
-    if spend(cells * 4 + _blocks) = 0 then return
-    use = .binary; kill = .binary
-    call binresize _in,cells; call binresize _out,cells; call binresize use,cells; call binresize kill,cells
-    pending = .int[]; queued = .int[]; head = 1; tail = 0; waiting = 0
+    if spend(_blocks) = 0 | spend(_slots) = 0 | spend(edges) = 0 then return
+    do d = 1 to _slots; eventhead[d] = 0; end
+    do edge = 1 to edges; edgekill[edge] = 0; end
     do b = 1 to _blocks
-      queued[b] = 0
+      blockkill[b] = 0; blockgen[b] = 0; flags[b] = 0; blockrows[b] = 0
       if trusted then reachable = g_reachable[b]
       else reachable = graph.reachable(b)
       if reachable = 0 then iterate
-      if trusted then f = g_blockfn[b]
-      else f = graph.blockfunction(b)
-      offset = (b - 1) * _slots
-      if trusted then pinned = a_pinned[f] <> 0
-      else pinned = pinnedfunction(f)
-      if pinned then do
-        if trusted then domaincount = a_fncounts[f]
-        else domaincount = functiondomains(f)
-        do i = 1 to domaincount
-          if spend(1) = 0 then return
-          if trusted then s = a_members[a_fnstarts[f] + i - 1]
-          else s = functiondomain(f,i)
-          at = offset + s - 1
-          <at..u8>(at) _in = 1; <at..u8>(at) _out = 1; <at..u8>(at) use = 1
-        end
-      end
-      else do
-        if trusted then op = g_firstop[b]
-        else op = graph.firstop(b)
-        do while op > 0
-          if spend(1) = 0 then return
-          if _projected then do
-            if trusted then accesscount = a_counts[op]
-            else accesscount = projection.accesses(op)
-            do i = 1 to accesscount
-              if spend(1) = 0 then return
-              if trusted then do
-                row = a_starts[op] + i - 1; s = a_domains[row]; kind = a_kinds[row]
-              end
-              else do; s = projection.accessdomain(op,i); kind = projection.accesskind(op,i); end
-              at = offset + s - 1
-              if kind = 1 | kind = 2 then do
-                if <at..u8>(at) kill = 0 then <at..u8>(at) use = 1
-              end
-              else if kind = 8 then <at..u8>(at) kill = 1
-            end
-          end
-          else do
-            s = graph.opslot(op)
-            if s > 0 then do
-              at = offset + s - 1
-              if graph.opcode(op) = 3 then do
-                if <at..u8>(at) kill = 0 then <at..u8>(at) use = 1
-              end
-              else <at..u8>(at) kill = 1
-            end
-          end
-          if trusted then op = g_nextop[op]
-          else op = graph.nextop(op)
-        end
-      end
-    end
-    /* The index RPO contains every reachable block once. Reverse it for
-     * successor-first backward transfer on a DAG; cycles still use the same
-     * predecessor wakeups and one-entry-per-block bounded ring below. */
-    if trusted then rposize = g_rpo[0]
-    else rposize = graph.rposize()
-    do p = rposize to 1 by -1
-      if spend(1) = 0 then return
-      if trusted then b = g_rpo[p]
-      else b = graph.rpo(p)
-      tail = tail + 1; pending[tail] = b; queued[b] = 1; waiting = waiting + 1
-      if _observing then do
-        queuedelta = traceevent('enqueue',b)
-        call tracenote('enqueue',queuedelta,b,0,'initial')
-      end
-    end
-    /* Union/kill on a finite Boolean lattice only adds bits. Wake predecessors
-     * when live-in changes; the ring holds at most one pending block. */
-    do while waiting > 0
-      b = pending[head]; head = head + 1
-      if head > _blocks then head = 1
-      waiting = waiting - 1; queued[b] = 0; changed = 0
-      if _observing then do
-        firstdelta = 0; stamp = tracenote('version',0,0,0,'block.' || b)
-        visit = traceevent('visit',b,0,stamp,stamp >= 0)
-      end
-      if trusted then f = g_blockfn[b]
-      else f = graph.blockfunction(b)
-      offset = (b - 1) * _slots
-      /* These sealed structural inputs do not change between domains in
-       * this visit. Empty continuation rows have exactly no extra effects. */
-      if spend(1) = 0 then return
-      if trusted then domaincount = a_fncounts[f]
-      else domaincount = functiondomains(f)
-      pinned = 0
-      successorcount = 0; boundarycount = 0
-      /* This is an upper-bound proof, not an advance debit. The existing
-       * closed input borrow makes the fee template stable for this visit. */
-      chargefee = 1; chargebound = trusted; chargefast = 0; chargewarn = 0
-      if domaincount > 0 then do
+      if trusted then pinned = a_pinned[g_blockfn[b]] <> 0
+      else pinned = pinnedfunction(graph.blockfunction(b))
+      if pinned then iterate
+      if trusted then op = g_firstop[b]
+      else op = graph.firstop(b)
+      do while op > 0
         if spend(1) = 0 then return
-        if trusted then pinned = a_pinned[f] <> 0
-        else pinned = pinnedfunction(f)
-        if pinned = 0 then do
-          if spend(2) = 0 then return
-          if trusted then do; terminal = g_lastop[b]; successorcount = g_succcounts[b]; end
-          else do; terminal = graph.lastop(b); successorcount = graph.successors(b); end
-          if _projected then do
+        if _projected then do
+          if trusted then accesscount = a_counts[op]
+          else accesscount = projection.accesses(op)
+          do i = 1 to accesscount
             if spend(1) = 0 then return
-            if trusted then boundarycount = a_boundarycounts[terminal]
-            else boundarycount = projection.boundaryaccesses(terminal)
-          end
-          if chargebound then do
-            if boundarycount < 0 | boundarycount > 9223372036854775806 then chargebound = 0
-            else chargefee = chargefee + boundarycount
-          end
-          if successorcount > successorcapacity then do
-            growth = successorcount - successorcapacity
-            policy_guard1 = 0
-            if (_bytes) >= 0 & (growth) >= 0 & (successorwidth) >= 1 then do
-              if (growth) <= (9223372036854775807 - (_bytes)) <idiv> (successorwidth) then policy_guard1 = (_bytes) + (growth) * (successorwidth) <= (bytes)
-            end
-            if policy_guard1 = 0 then do
-              if lllimits..admit('ir.live.bytes',bytes,_bytes,growth,successorwidth) = 0 then do
-                call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return
-              end
-            end
-            _bytes = _bytes + growth * successorwidth
-            successorcapacity = successorcount
-          end
-          do j = 1 to successorcount
-            if spend(1 + _projected) = 0 then return
             if trusted then do
-              edge = g_succstarts[b] + j - 1
-              successorids[j] = g_edgeto[edge]; successorcounts[j] = a_edgecounts[edge]
+              row = a_starts[op] + i - 1; d = a_domains[row]; kind = a_kinds[row]
             end
-            else do
-              successorids[j] = graph.successor(b,j)
-              if _projected then successorcounts[j] = projection.edgeaccesses(terminal,j)
-            end
-            if chargebound then do
-              chargerows = successorcounts[j]
-              if chargerows < 0 | chargerows > (9223372036854775807 <idiv> 3) then chargebound = 0
-              else do
-                chargeedge = chargerows * 3
-                if chargefee > 9223372036854775807 - chargeedge - 1 then chargebound = 0
-                else chargefee = chargefee + chargeedge + 1
-              end
-            end
+            else do; d = projection.accessdomain(op,i); kind = projection.accesskind(op,i); end
+            if kind = 4 then iterate
+            if recordevent(eventhead,eventnext,eventdata,d,b,kind = 8) = 0 then return
           end
         end
-      end
-      /* Every earlier cold callback has finished. First prefer policy
-       * headroom without a policy query, then admit an arithmetic-safe
-       * advisory window. A bad bound or strict shortage keeps ordered spend. */
-      if chargebound & domaincount > 0 & chargefee > 0 & _budgetactive & _observing = 0 then do
-        chargestart = _work; chargelimit = _worklimit; chargeamount = 0
-        if chargestart >= 0 then do
-          if chargefee = 1 then do
-            if domaincount <= 9223372036854775807 - chargestart then chargeamount = domaincount
-          end
-          else do
-            if domaincount <= (9223372036854775807 - chargestart) <idiv> chargefee then chargeamount = domaincount * chargefee
-          end
-          if chargeamount > 0 then do
-            if chargelimit >= chargestart then do
-              if chargeamount <= chargelimit - chargestart then chargefast = 1
-            end
-            if chargefast = 0 then do
-              if lllimits..advisory() then do; chargefast = 1; chargewarn = 1; end
-            end
-            if chargefast then chargeused = chargestart
-          end
-        end
-      end
-      do i = 1 to domaincount
-        if chargefast then do; chargeused = chargeused + 1; _work = chargeused; end
-        else if spend(1) = 0 then return
-        if trusted then s = a_members[a_fnstarts[f] + i - 1]
-        else s = functiondomain(f,i)
-        at = offset + s - 1; after = 0
-        if pinned then after = 1
         else do
-          if _projected then do
-            if boundarycount > 0 then do
-              if chargefast then do; chargeused = chargeused + boundarycount; _work = chargeused; end
-              else if spend(boundarycount) = 0 then return
-              if trusted then after = walkcontains(a_boundarydomains,a_boundarystarts[terminal],boundarycount,s)
-              else after = projection.boundaryobserves(terminal,s)
-            end
-          end
-          do j = 1 to successorcount
-            if chargefast then do; chargeused = chargeused + 1; _work = chargeused; end
-            else if spend(1) = 0 then return
-            target = successorids[j]; incoming = <at..u8>((target - 1) * _slots + s - 1) _in
-            if _observing then do
-              stamp = tracenote('version',0,0,0,'block.' || target)
-              call tracenote('dependency',visit,stamp,0,'successor.' || target)
-            end
-            if _projected then do
-              if successorcounts[j] > 0 then do
-                if chargefast then do; chargeused = chargeused + successorcounts[j] * 3; _work = chargeused; end
-                else if spend(successorcounts[j] * 3) = 0 then return
-                if trusted then do
-                  edge = g_succstarts[b] + j - 1
-                  edgeuse = walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,1) | walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,2)
-                  incoming = edgeuse | (incoming & (walkhas(a_edgedomains,a_edgekinds,a_edgestarts[edge],successorcounts[j],s,8) = 0))
-                end
-                else do
-                  edgeuse = projection.edgehas(terminal,j,s,1) | projection.edgehas(terminal,j,s,2)
-                  incoming = edgeuse | (incoming & (projection.edgehas(terminal,j,s,8) = 0))
-                end
-              end
-            end
-            after = after | incoming
+          d = graph.opslot(op)
+          if d > 0 then do
+            if recordevent(eventhead,eventnext,eventdata,d,b,graph.opcode(op) <> 3) = 0 then return
           end
         end
-        before = <at..u8>(at) use | (after & (<at..u8>(at) kill = 0))
-        <at..u8>(at) _out = after
-        oldbefore = <at..u8>(at) _in
-        if before <> oldbefore then do
-          <at..u8>(at) _in = before; changed = 1
-          if _observing then do
-            delta = traceevent('change',b,s,oldbefore,1,visit)
-            call tracenote('change',delta,oldbefore,before)
-            if firstdelta = 0 then firstdelta = delta
-          end
+        if trusted then op = g_nextop[op]
+        else op = graph.nextop(op)
+      end
+      if _projected then do
+        if spend(1) = 0 then return
+        if trusted then do
+          terminal = g_lastop[b]; boundarycount = a_boundarycounts[terminal]; successorcount = g_succcounts[b]
         end
-      end
-      /* Public work was stored at each original debit point. End the grant
-       * before warning delivery: a callback can charge or reject this owner,
-       * so no cached counter is written after the shared policy call. */
-      if chargefast then do
-        chargefast = 0
-        if chargewarn then do
-          chargewarn = 0; chargeamount = chargeused - chargestart
-          if lllimits..admit('ir.live.work',chargelimit,chargestart,chargeamount) = 0 then do
-            call reject('limit','LL_RESOURCE_LIMIT: ir.live.work exhausted'); return
-          end
-          if _budgetactive = 0 then return
+        else do
+          terminal = graph.lastop(b); boundarycount = projection.boundaryaccesses(terminal); successorcount = graph.successors(b)
         end
-      end
-      if _observing then do
-        if changed then stamp = tracenote('version',0,1,0,'block.' || b)
-        call tracenote('visit',visit)
-      end
-      if changed then do
-        if trusted then predecessorcount = g_predcounts[b]
-        else predecessorcount = graph.predecessors(b)
-        do p = 1 to predecessorcount
+        do i = 1 to boundarycount
           if spend(1) = 0 then return
-          if trusted then source = g_preds[g_predstarts[b] + p - 1]
-          else source = graph.predecessor(b,p)
-          if trusted then reachable = g_reachable[source]
-          else reachable = graph.reachable(source)
-          if reachable & queued[source] = 0 then do
-            tail = tail + 1
-            if tail > _blocks then tail = 1
-            pending[tail] = source; queued[source] = 1; waiting = waiting + 1
-            if _observing then do
-              queuedelta = traceevent('enqueue',source)
-              call tracenote('enqueue',queuedelta,source,firstdelta,'live-in.changed')
+          if trusted then d = a_boundarydomains[a_boundarystarts[terminal] + i - 1]
+          else d = projection.boundarydomain(terminal,i)
+          if recordevent(eventhead,eventnext,eventdata,d,b,2) = 0 then return
+        end
+        do j = 1 to successorcount
+          if spend(1) = 0 then return
+          if trusted then do
+            edge = g_succstarts[b] + j - 1; accesscount = a_edgecounts[edge]
+          end
+          else do; edge = graph.edgeid(terminal,j); accesscount = projection.edgeaccesses(terminal,j); end
+          do i = 1 to accesscount
+            if spend(1) = 0 then return
+            if trusted then do
+              row = a_edgestarts[edge] + i - 1; d = a_edgedomains[row]; kind = a_edgekinds[row]
             end
+            else do; d = projection.edgeaccessdomain(terminal,j,i); kind = projection.edgeaccesskind(terminal,j,i); end
+            if kind = 4 then iterate
+            if recordevent(eventhead,eventnext,eventdata,d,edge,3 + (kind = 8)) = 0 then return
           end
         end
       end
     end
+
+    /* Globally unique domain IDs are stamps, so independent domains do not
+     * clear any block/edge column. IN uses bit 1 and OUT bit 2. An OUT-only
+     * block has a common kill and no common gen, so its IN cannot change
+     * later. Every touched block is queued once, and only IN crosses edges. */
+    do d = 1 to _slots
+      if spend(1) = 0 then return
+      row = eventhead[d]
+      if row = 0 then iterate
+      do while row > 0
+        if spend(1) = 0 then return
+        code = eventdata[row]; node = code <idiv> 8; kind = code <and> 7; row = eventnext[row]
+        select kind
+          when 0 then blockgen[node] = d
+          when 1 then do; blockgen[node] = 0; blockkill[node] = d; end
+          when 4 then edgekill[node] = d
+          otherwise nop
+        end
+      end
+      base = d * 4; waiting = 0
+      row = eventhead[d]
+      do while row > 0
+        if spend(1) = 0 then return
+        code = eventdata[row]; node = code <idiv> 8; kind = code <and> 7; row = eventnext[row]
+        edge = 0; b = node
+        select kind
+          when 0 then do
+            if blockgen[b] <> d then iterate
+            bits = 1
+          end
+          when 2 then bits = 2 + (blockgen[b] = d | blockkill[b] <> d)
+          when 3 then do
+            edge = node
+            if trusted then b = g_edgefrom[edge]
+            else b = graph.opblock(graph.edgeop(edge))
+            bits = 2 + (blockgen[b] = d | blockkill[b] <> d)
+          end
+          otherwise iterate
+        end
+        old = flags[b] - base
+        if old < 0 then old = 0
+        merged = bits <or> old
+        if merged = old then iterate
+        flags[b] = base + merged
+        if old = 0 then do; waiting = waiting + 1; touched[waiting] = b; end
+        if _observing then call tracefact(b,d,old,merged,kind,0,edge,blockgen[b] = d)
+      end
+      head = 1
+      do while head <= waiting
+        if spend(1) = 0 then return
+        b = touched[head]; head = head + 1
+        if (flags[b] <and> 1) = 0 then iterate
+        if trusted then edge = g_predhead[b]
+        else edge = graph.firstincoming(b)
+        do while edge > 0
+          if spend(1) = 0 then return
+          if trusted then do; source = g_edgefrom[edge]; reachable = g_reachable[source]; end
+          else do; source = graph.opblock(graph.edgeop(edge)); reachable = graph.reachable(source); end
+          if reachable then do
+            if _projected then allowed = edgekill[edge] <> d
+            else allowed = 1
+            if allowed then do
+              old = flags[source] - base
+              if old < 0 then old = 0
+              if old < 2 then do
+                merged = 2 + (blockgen[source] = d | blockkill[source] <> d)
+                flags[source] = base + merged
+                if old = 0 then do; waiting = waiting + 1; touched[waiting] = source; end
+                if _observing then call tracefact(source,d,old,merged,5,b,edge,blockgen[source] = d)
+              end
+            end
+          end
+          if trusted then edge = g_prednext[edge]
+          else edge = graph.nextincoming(edge)
+        end
+      end
+      /* Each block's append-only list is already descending by domain
+       * because domains are processed in ascending ID order. */
+      if reservebytes(waiting,24) = 0 then return
+      if spend(waiting) = 0 then return
+      do i = 1 to waiting
+        b = touched[i]; row = rowvalue[0] + 1
+        rowvalue[row] = flags[b]; rownext[row] = blockrows[b]; blockrows[b] = row
+      end
+    end
+    if spend(_blocks) = 0 | spend(rowvalue[0]) = 0 then return
+    next = 1
+    do b = 1 to _blocks
+      _rowstarts[b] = next; row = blockrows[b]
+      do while row > 0
+        _rowvalues[next] = rowvalue[row]; next = next + 1; row = rownext[row]
+      end
+    end
+    _rowstarts[_blocks + 1] = next
     _status = 'ok'; _budgetactive = 0
     return
+  recordevent: method = .int
+    arg expose heads = .int[], expose links = .int[], expose values = .int[], domain = .int, node = .int, kind = .int
+    if reservebytes(1,16) = 0 then return 0
+    row = values[0] + 1
+    values[row] = node * 8 + kind; links[row] = heads[domain]; heads[domain] = row
+    return 1
+  reservebytes: method = .int
+    arg count = .int, width = .int
+    if _budgetactive = 0 then return 0
+    used = _bytes
+    if count >= 0 & used >= 0 & width > 0 then do
+      if count <= (9223372036854775807 - used) <idiv> width then do
+        prospective = used + count * width
+        if prospective <= _bytelimit then do; _bytes = prospective; return 1; end
+      end
+    end
+    if lllimits..admit('ir.live.bytes',_bytelimit,used,count,width) = 0 then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return 0
+    end
+    if _budgetactive = 0 then return 0
+    _bytes = _bytes + count * width
+    return 1
+  tracefact: method = .void
+    arg b = .int, d = .int, old = .int, merged = .int, kind = .int, successor = .int, edge = .int, localgen = .int
+    /* Each event describes a single productive fact update. A predecessor
+     * input version identifies the consumed successor IN for this domain.
+     * This witness does not claim a complete block dependency tuple. */
+    key = 'block.' || b || '.domain.' || d
+    visit = traceevent('visit',b,d,0,0,-1,edge)
+    source = .string; delta = .int
+    select kind
+      when 0 then source = 'common.gen'
+      when 2 then source = 'boundary.gen'
+      when 3 then source = 'edge.gen.' || edge
+      otherwise do
+        source = 'edge.' || edge
+        successorversion = tracenote('version',0,0,0,'block.' || successor || '.domain.' || d)
+        call tracenote('dependency',visit,successorversion,0,source)
+      end
+    end
+    if old < 2 & merged >= 2 then do
+      delta = traceevent('change',b,d,0,1,visit,edge)
+      call tracenote('change',delta,0,1,'live-out')
+    end
+    if (old <and> 1) = 0 & (merged <and> 1) <> 0 then do
+      delta = traceevent('change',b,d,0,1,visit,edge)
+      call tracenote('change',delta,0,1,'live-in')
+      call tracenote('version',0,1,0,key)
+      queuedelta = traceevent('enqueue',b,d,0,0,visit,edge)
+      if localgen then source = 'common.gen'
+      call tracenote('enqueue',queuedelta,b,delta,source)
+    end
+    call tracenote('visit',visit)
+    return
+  rowbits: method = .int
+    arg b = .int, d = .int
+    lo = _rowstarts[b]; hi = _rowstarts[b + 1] - 1
+    do while lo <= hi
+      mid = lo + (hi - lo) <idiv> 2; value = _rowvalues[mid]
+      domain = value <idiv> 4
+      if domain = d then return value <and> 3
+      if domain > d then lo = mid + 1
+      else hi = mid - 1
+    end
+    return 0
   reject: method = .void
     arg status = .string, message = .string
     if _budgetactive then do
@@ -2679,13 +2610,13 @@ live: class
     call require(); graph = dereference _owner; call graph.checkid(b,_blocks); call graph.checkid(d,_slots)
     if graph.blockfunction(b) <> domainfunction(d) then return 0
     if pinnedfunction(domainfunction(d)) then return 1
-    return <at..u8>((b - 1) * _slots + d - 1) _in
+    return (rowbits(b,d) <and> 1) <> 0
   domainout: method = .int
     arg b = .int, d = .int
     call require(); graph = dereference _owner; call graph.checkid(b,_blocks); call graph.checkid(d,_slots)
     if graph.blockfunction(b) <> domainfunction(d) then return 0
     if pinnedfunction(domainfunction(d)) then return 1
-    return <at..u8>((b - 1) * _slots + d - 1) _out
+    return (rowbits(b,d) <and> 2) <> 0
   slotbefore: method = .int
     arg op = .int, s = .int
     return slotpoint(op,s,0)
