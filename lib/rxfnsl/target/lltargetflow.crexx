@@ -9446,17 +9446,23 @@ analysis: class
     if firstblock < 1 | lastblock < 1 | index.dominates(firstblock,lastblock) = 0 then return 0
     if scratch(index.edges() + index.blocks() + 1,24) = 0 then return 0
     pending = .int[]; seen = .int[]; pending[1] = lastblock; head = 1
-    block = .int; op = .int; sourceop = .int; i = .int; previous = .int; j = .int
+    block = .int; op = .int; sourceop = .int; i = .int; previous = .int; j = .int; reentry = .int
+    /* The initial use stops before its instruction. A predecessor cycle
+     * reached before the producer executes again can pass through the use
+     * block in an earlier iteration. Check that remaining suffix once. */
     do while head <= pending[0]
-      block = pending[head]; head = head + 1
+      block = pending[head]; reentry = block = lastblock & head > 1
+      head = head + 1
       if seen[block] then iterate
-      seen[block] = 1
+      if block <> lastblock | reentry then seen[block] = 1
       if spend(1) = 0 then return 0
       op = index.firstop(block)
       do while op > 0
         sourceop = cfg.sourceop(op)
         if sourceop > 0 then do
-          if (block <> firstblock | sourceop > first) & (block <> lastblock | sourceop < last) then do
+          inside = (block <> firstblock | sourceop > first)
+          if block = lastblock then inside = inside & ((sourceop >= last) = reentry)
+          if inside then do
             if _observing then _intervalvisits = _intervalvisits + 1
             _intervalreason = 'write-or-effect'
             if componenttouches(sourceop,value,components,flags) then return 0
@@ -9464,7 +9470,7 @@ analysis: class
         end
         op = index.nextop(op)
       end
-      if block = firstblock then iterate
+      if block = firstblock | reentry then iterate
       _intervalreason = 'missing-ingress'
       if index.predecessors(block) = 0 then return 0
       do i = 1 to index.predecessors(block)

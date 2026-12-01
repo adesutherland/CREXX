@@ -650,6 +650,13 @@ it must not replace the measured execution work with an expanding proof project.
   frozen producer and consumer. Sparse native comparison and combined-head
   generation qualification remain open.
 
+  COPY forwarding checks the initial consumer prefix and, when a backedge
+  reaches the consumer before the producer runs again, the remaining consumer
+  block once. Preserve forwarding when each path refreshes the producer.
+  The bounded loop-copy regression and the generated packed scanner exercise
+  this distinction. A generated worker must pass a tiny physical and all-six
+  assembly control before its wider second-generation work begins.
+
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,
   diagnose the last observed phase and continue other independent modules.

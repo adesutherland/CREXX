@@ -1,0 +1,48 @@
+/* Each protected read belongs to the current traversal. The counter bounds
+ * all loops even if the optimiser mistakenly reuses a preheader value. */
+.globals=0
+main() .locals=2 .entry=program-default
+  load r0,2
+  call1 r1,advance(),r0
+  itos r1
+  say r1
+  load r0,2
+  call1 r1,observe(),r0
+  itos r1
+  say r1
+  load r0,2
+  call1 r1,refresh(),r0
+  itos r1
+  say r1
+  ret 0
+
+advance() .locals=3
+  iadd r0,a1,3
+  icopy r1,r0
+  load r2,0
+advanceAgain:
+  iadd r1,r1,1
+  iadd r2,r2,1
+  blt advanceAgain,r2,3
+  ret r1
+
+observe() .locals=4
+  iadd r0,a1,3
+  icopy r1,r0
+  load r2,0
+observeAgain:
+  iadd r3,r1,1
+  iadd r1,r1,1
+  iadd r2,r2,1
+  blt observeAgain,r2,3
+  ret r3
+
+refresh() .locals=4
+  iadd r0,a1,6
+  load r2,0
+refreshAgain:
+  icopy r1,r0
+  iadd r2,r2,1
+  iadd r3,r1,1
+  blt refreshAgain,r2,3
+  ret r3

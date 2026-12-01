@@ -80,11 +80,11 @@ def main():
             run([tool('rxbvm'), compiler, '-a', '-i', runtime, '-o', target, source])
             return target
 
-        def optimize(source, name, workcap=jobwork, bytecap=jobbytes):
+        def optimize(source, name, workcap=jobwork, bytecap=jobbytes, *, capabilities="all"):
             target = work / (name + '.rxas')
             started = time.monotonic()
             report = run([optimizer, '--engine', args.engine, '--work', workcap,
-                          '--bytes', bytecap, '-o', target, source],
+                          '--bytes', bytecap, '--capabilities', capabilities, '-o', target, source],
                          timeout=1200 if workcap > 1000000 else 180)
             assert re.search(rb'LL_RXAS_OPT: .*: (changed|keep):', report.stdout), report.stdout
             ledger = re.search(rb'\|engine=' + args.engine.encode() + rb'\|work=(\d+)\|bytes=(\d+)', report.stdout)
@@ -138,6 +138,25 @@ def main():
         require_resource_warning(policy_report.stderr)
         assert re.search(rb'LL_RXAS_OPT: .*: (changed|keep):', policy_report.stdout), policy_report.stdout
         execute('advisory-consumer', [assemble(policy_output)], b'42\n')
+
+        if args.engine == 'current':
+            # Each walk has an independent trip counter. An incorrect copy
+            # rewrite yields a wrong value even if every walk still returns.
+            loop = work / 'loop-copy.rxas'
+            loop_hand = work / 'loop-copy.expected.rxas'
+            shutil.copy2(Path(__file__).with_name(loop.name), loop)
+            shutil.copy2(Path(__file__).with_name(loop_hand.name), loop_hand)
+            expected = b'8\n8\n9\n'
+            all_groups = optimize(loop, 'loop-copy-all', 1000000, 67108864)
+            values = optimize(loop, 'loop-copy-values', 1000000, 67108864, capabilities='values')
+            for label, code in (('original', loop), ('hand', loop_hand), ('values', values), ('all', all_groups)):
+                execute('loop-copy-' + label, [assemble(code)], expected)
+            emitted = bodies(values.read_text())
+            handwritten = bodies(loop_hand.read_text())
+            for procedure in ('advance', 'observe', 'refresh'):
+                actual_adds = [op for op in emitted[procedure][1] if op.startswith('iadd ')]
+                hand_adds = [op for op in handwritten[procedure][1] if op.startswith('iadd ')]
+                assert actual_adds == hand_adds, (procedure, actual_adds, hand_adds)
 
         if args.installed:
             hand = work / 'installed-hand.rxas'
