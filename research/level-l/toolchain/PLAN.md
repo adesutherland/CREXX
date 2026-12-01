@@ -623,8 +623,16 @@ it must not replace the measured execution work with an expanding proof project.
   register index and a sparse support/demand intersection against the existing
   semantics for globals, borrowed storage, incoming mappings, explicit cells
   and unknown frames. Replay the same all-group module after any qualified
-  repair. Procedure-name lookup's repeated header decoding is a separate
-  measured candidate for a subsequent increment.
+  repair.
+
+  Procedure-name resolution uses the sorted binding index on the validated
+  target revision. Preserve strict internal spelling, the distinction between
+  imports and local bodies, and the separate authority for export aliases and
+  qualified calls. Cold validation owns construction and its charge, including
+  on a module with no symbolic calls. Exercise lookup hits and misses together
+  as procedure count grows, include index construction in the visit count,
+  and retain the handwritten Leaf call and exact/short allowance controls in
+  the target-bodyview fixture.
 
   Reuse a completed G1 module only with the same frozen G0 worker, exact RXAS
   and logical module identity, provider/VM cohort and settings, and a validated

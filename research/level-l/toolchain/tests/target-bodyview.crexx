@@ -223,8 +223,75 @@ invocationpremises: procedure = .int
   else failures = failures + check(invocation.status() = 'unknown' & invocation.reason() = 'target.abi.invocation.premise.unproved','independent unknown call or capture order cannot borrow canonical deferral ' || mode || ': ' || invocation.reason())
   return failures
 
+/** Hand target: the entry retains an exact call to Leaf and a separate
+ * import call. The Leaf body returns 7, its case mate returns 9, and the
+ * exposure alias cannot bind either executable call. The no-call arm must
+ * still seal an externally queryable module using its exact work grant. */
+namedmodel: procedure = .lltarget..module
+  arg selected = ''
+  ignored = .int
+  draft = .lltarget..draft('named.inventory','fixture:named.inventory',0)
+  at = draft.synthetic('exact procedure binding inventory')
+  fields = .object[]
+  if selected <> '' then do
+    fields[1] = .lltarget..operand.procedure('Foreign') as .object
+    fields[2] = .lltarget..operand.symbol('upstream.Foreign') as .object
+    ignored = draft.record('.import',fields,at)
+    fields[1] = .lltarget..operand.procedure('Leaf') as .object
+    fields[2] = .lltarget..operand.symbol('upstream.Leaf') as .object
+    ignored = draft.record('.import',fields,at)
+    call objectarraydrop fields
+  end
+  root = draft.managedprocedure('main',0,at,'',1)
+  if selected <> '' then do
+    fields[1] = .lltarget..operand.procedure(selected) as .object
+    ignored = root.emit('call',fields,at)
+    fields[1] = .lltarget..operand.procedure('Foreign') as .object
+    ignored = root.emit('call',fields,at)
+  end
+  fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = root.emit('ret',fields,at)
+  leaf = draft.managedprocedure('Leaf',0,at,'PublicLeaf')
+  fields[1] = .lltarget..operand.integer(7) as .object
+  ignored = leaf.emit('ret',fields,at)
+  leaf = draft.managedprocedure('leaf',0,at)
+  fields[1] = .lltarget..operand.integer(9) as .object
+  ignored = leaf.emit('ret',fields,at)
+  leaf = draft.managedprocedure('Leaf#',0,at)
+  ignored = leaf.emit('ret',fields,at)
+  leaf = draft.managedprocedure('§Leaf',0,at)
+  ignored = leaf.emit('ret',fields,at)
+  return draft.finish()
+
+namedbindings: procedure = .int
+  failures = 0; arm = .int; spelling = .string
+  do arm = 0 to 1
+    spelling = ''
+    if arm then spelling = 'Leaf'
+    source = namedmodel(spelling)
+    failures = failures + check(source.valid(),'procedure index seals both with and without a symbolic call: ' || source.error())
+    if source.valid() = 0 then iterate
+    failures = failures + check(source.procedureid('Leaf') = 3 & source.procedureid('leaf') = 4 & source.procedureid('Leaf#') = 5 & source.procedureid('§Leaf') = 6,'exact case, prefix, punctuation and section-sign lookups')
+    failures = failures + check(source.procedureid('LEAF') = 0 & source.procedureid('Foreign') = 0 & source.procedureid('PublicLeaf') = 0 & source.procedureid('Leaf ') = 0,'unknown, import and export spellings do not select a local body')
+    if arm then do
+      entry = source.procedure(1); callsite = entry.record(1); foreigncall = entry.record(2)
+      target = callsite.operand(1); external = foreigncall.operand(1)
+      leaf = source.body(source.procedureid(target.text())); row = leaf.record(1); result = row.operand(1)
+      failures = failures + check(callsite.mnemonic() == 'call' & target.text() == 'Leaf' & foreigncall.mnemonic() == 'call' & external.text() == 'Foreign' & leaf.name() == 'Leaf' & row.mnemonic() == 'ret' & result.index() = 7,'retained exact calls and Leaf return match the hand target')
+    end
+    work = source.validationwork(); graphref = source.ir(); graph = dereference graphref
+    exact = .lltarget..module(graph,work); short = .lltarget..module(graph,work - 1)
+    failures = failures + check(exact.valid() & exact.procedureid('Leaf') = 3 & exact.validationwork() = work,'warm lookups reuse the complete, exact validation charge')
+    failures = failures + check(short.status() == 'limit' & short.procedureid('Leaf') = 0,'short allowance never publishes an incomplete binding')
+  end
+  qualifiedowner = namedmodel('@0::1')
+  failures = failures + check(qualifiedowner.valid() & qualifiedowner.procedureid('@0::1') = 0,'qualified executable references retain separate binding authority')
+  aliasowner = namedmodel('PublicLeaf')
+  failures = failures + check(aliasowner.error() == 'LL_TARGET_BINDING: unresolved procedure PublicLeaf' & aliasowner.procedureid('Leaf') = 0,'a rejected binding cannot publish a usable local index')
+  return failures
+
 main: procedure = .int
-  failures = run() + indexedbodies(); mode = .int
+  failures = run() + indexedbodies() + namedbindings(); mode = .int
   do mode = 0 to 3; failures = failures + invocationpremises(mode); end
   say 'TARGET_BODYVIEW|failures=' || failures
   return failures

@@ -301,45 +301,61 @@ syntheticorigin: procedure = .llir..origin
   id = store.origin(source,0,0,4)
   return .llir..origin(owner,id)
 
-findprocedure: procedure = .int
-  arg owner = reference .llir..module, headers_ref = reference .int[], name = .string
-  headers = dereference headers_ref
-  do i = 1 to headers[0]
-    header = .record(owner,headers[i]); item = header.operand(1)
-    if item.text() == name then return header.procedureid()
-  end
-  return 0
-
-/** The validator needs exact membership, independently of import placement
- * and without treating an external export spelling as an internal name. */
+/* A key is the exact spelling, SOH, then a ten-digit header ordinal.
+ * SOH precedes every byte allowed in a spelling. A strict lower bound for
+ * the unadorned name therefore finds its first header even when another
+ * procedure has the same prefix. Imports sort after all local ordinals. */
 bindingnames: procedure = .void
-  arg owner = reference .llir..module, headers_ref = reference .int[], imports_ref = reference .int[], expose names = .string[]
+  arg owner = reference .llir..module, headers_ref = reference .int[], imports_ref = reference .int[], expose names = .string[], namebytes = .int, namewidth = .int, expose depth = .int, expose work = .int, expose error = .string
   headers = dereference headers_ref; imports = dereference imports_ref
+  count = headers[0] + imports[0]; extent = count
+  do while extent > 0
+    depth = depth + 1; extent = extent <idiv> 2
+  end
+  /* The draft's target validation envelope includes row slots, sort keys,
+   * ordinal suffixes and name temporaries. Admit work before materializing. */
+  scratch = count * 150 + (namewidth + 12) * 4
+  if namebytes > (9223372036854775807 - scratch) <idiv> 2 then do
+    error = 'LL_REPRESENTATION_LIMIT: target binding index extent'; return
+  end
+  width = (depth + 1) * (namewidth + 12) * 8
+  if lllimits..admit('target.binding.work',work,0,count,width) = 0 then do
+    error = 'LL_RESOURCE_LIMIT: target binding work'; return
+  end
+  work = lllimits..remaining(work,count * width)
   declaration = .record; field = .operand; i = .int
   do i = 1 to headers[0]
     declaration = .record(owner,headers[i]); field = declaration.operand(1)
-    names[i] = field.text()
+    names[i] = field.text() || '01'x || right(i as .string,10,'0')
   end
   do i = 1 to imports[0]
     declaration = .record(owner,imports[i]); field = declaration.operand(1)
-    names[names[0] + 1] = field.text()
+    spelling = field.text()
+    /* A malformed later import cannot mask a valid earlier call. The
+     * normal record walk still owns the import diagnostic and its order. */
+    if namesafe(spelling) = 0 then iterate
+    names[names[0] + 1] = spelling || '01'x || '9999999999'
   end
   ignored = arraysort(names)
   return
 
-bindingpresent: procedure = .int
+/* A positive result selects a local header ordinal. Import-only is -1. */
+bindingrow: procedure = .int
   arg names_ref = reference .string[], name = .string
   names = dereference names_ref
-  low = 1; high = names[0]; mid = .int; equal = .int; earlier = .int
-  do while low <= high
+  low = 1; high = names[0] + 1; mid = .int; earlier = .int
+  do while low < high
     mid = low + ((high - low) <idiv> 2)
-    assembler seq equal,name,names[mid]
-    if equal then return 1
-    assembler slt earlier,name,names[mid]
-    if earlier then high = mid - 1
-    else low = mid + 1
+    assembler slt earlier,names[mid],name
+    if earlier then low = mid + 1
+    else high = mid
   end
-  return 0
+  if low > names[0] then return 0
+  key = names[low]
+  if left(key,length(key) - 11) \== name then return 0
+  ordinal = right(key,10) as .int
+  if ordinal = 9999999999 then return -1
+  return ordinal
 
 namesafe: procedure = .int
   arg text = .string, empty = 0
@@ -2841,12 +2857,13 @@ bindcold: procedure = .int
  * Persistent index owners use the supplied field references, never helper
  * locals or a copied module receiver. The warm guard owns revision selection. */
 preparemodule: procedure = .void
-  arg graph_ref = reference .llir..module, records_ref = reference .int[], expose _cfg = .cfgcheck, expose _inline = .inlineindex, expose _cold = .coldindex, expose _headers = .int[], expose _bodyoffsets = .int[], expose _bodycounts = .int[], expose _bodyrecords = .int[], expose _error = .string, expose _name = .string, expose _artifact = .string, expose _globals = .int, expose _validationwork = .int, _validationlimit = .int, expose _prepared = .int, expose _revision = .int, revision = .int
+  arg graph_ref = reference .llir..module, records_ref = reference .int[], expose _cfg = .cfgcheck, expose _inline = .inlineindex, expose _cold = .coldindex, expose _headers = .int[], expose _bodyoffsets = .int[], expose _bodycounts = .int[], expose _bodyrecords = .int[], expose _error = .string, expose _name = .string, expose _artifact = .string, expose _globals = .int, expose _validationwork = .int, _validationlimit = .int, expose _prepared = .int, expose _revision = .int, revision = .int, expose _verifiedbindings = .string[]
   resource_debit = .int
   _graph = dereference graph_ref; _records = dereference records_ref
   if _prepared then do
     assembler setattrs _records,0
     assembler setattrs _headers,0
+    assembler setattrs _verifiedbindings,0
     assembler setattrs _bodyoffsets,0
     assembler setattrs _bodycounts,0
     assembler setattrs _bodyrecords,0
@@ -2883,9 +2900,10 @@ preparemodule: procedure = .void
   descriptor = 0
   slotfn = .int[]; slotbank = .string[]; slotindex = .int[]
   headerfn = .int[]; localcount = .int[]; type = contract.type('rxas.target.cell')
-  importrows = .int[]; bindings = .string[]; bindingready = 0
+  importrows = .int[]; bindingready = 0
   namebytes = 0; namewidth = 0; namedepth = 0
-  count = .int; extent = .int; scratch = .int; width = .int
+  localnamebytes = 0; localnamewidth = 0
+  width = .int
   kind = .string; operandkind = .string; spelling = .string; qualified = .int
   do i = 1 to _graph.operations()
     resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
@@ -2981,6 +2999,9 @@ preparemodule: procedure = .void
       if size > 9223372036854775807 - namebytes then do; _error = 'LL_REPRESENTATION_LIMIT: target binding names'; return; end
       namebytes = namebytes + size; namewidth = max(namewidth,size)
       if kind == '.import' then importrows[importrows[0] + 1] = i
+      else do
+        localnamebytes = localnamebytes + size; localnamewidth = max(localnamewidth,size)
+      end
     end
   end
   if descriptor <> 1 then _error = 'LL_TARGET_SCHEMA: expected one module descriptor'
@@ -3095,28 +3116,16 @@ preparemodule: procedure = .void
           if namesafe(spelling,kind == 'procedure' & j = 3) = 0 then do; _error = 'LL_TARGET_NAME: unsupported identifier spelling'; return; end
           if tag = 5 & kind == 'instruction' then do
             if bindingready = 0 then do
-              count = _headers[0] + importrows[0]
-              extent = count
-              do while extent > 0
-                namedepth = namedepth + 1; extent = extent <idiv> 2
-              end
-              /* Count and maximum key width come from u32 arena dimensions.
-               * The draft's validation envelope includes row slots, sort
-               * keys and name temporaries; check their total extent here. */
-              scratch = count * 128 + (namewidth + 1) * 4
-              if namebytes > (9223372036854775807 - scratch) <idiv> 2 then do; _error = 'LL_REPRESENTATION_LIMIT: target binding index extent'; return; end
-              width = (namedepth + 1) * (namewidth + 1) * 8
-              if lllimits..admit('target.binding.work',work,0,count,width) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target binding work'; return; end
-              work = lllimits..remaining(work,count * width)
-              call bindingnames(graph_ref,reference _headers,reference importrows,bindings)
+              call bindingnames(graph_ref,reference _headers,reference importrows,_verifiedbindings,namebytes,namewidth,namedepth,work,_error)
+              if _error <> '' then return
               bindingready = 1
             end
-            /* Two strict comparisons per examined row, plus its key access.
-             * The widest stored key bounds the temporary as well as compare. */
-            width = (max(namewidth,payloadbytes) + 1) * 3
+            /* Bound the strict comparison and unpacking of one selected
+             * key as well as the lookup's bounded number of probes. */
+            width = (max(namewidth,payloadbytes) + 12) * 3
             if lllimits..admit('target.binding.work',work,0,namedepth,width) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target binding work'; return; end
             work = lllimits..remaining(work,namedepth * width)
-            if bindingpresent(reference bindings,spelling) = 0 then do
+            if bindingrow(reference _verifiedbindings,spelling) = 0 then do
               _error = 'LL_TARGET_BINDING: unresolved procedure ' || spelling; return
             end
           end
@@ -3151,12 +3160,20 @@ preparemodule: procedure = .void
   call _cfg.prepare(graph_ref,records_ref,work,_inline)
   if _cfg.error() <> '' then _error = _cfg.error()
   else do
+    cfgwork = _cfg.usedwork()
+    if bindingready = 0 & _headers[0] > 0 then do
+      work = lllimits..remaining(work,cfgwork)
+      noimports = .int[]
+      call bindingnames(graph_ref,reference _headers,reference noimports,_verifiedbindings,localnamebytes,localnamewidth,namedepth,work,_error)
+      if _error <> '' then return
+      cfgwork = 0
+    end
     if work < 0 then do
       if initialwork > 9223372036854775807 + work then do; _error = 'LL_REPRESENTATION_LIMIT: target validation usage'; return; end
     end
     _validationwork = initialwork - work
-    if _cfg.usedwork() < 0 | _cfg.usedwork() > 9223372036854775807 - _validationwork then do; _error = 'LL_REPRESENTATION_LIMIT: target validation usage'; return; end
-    _validationwork = _validationwork + _cfg.usedwork()
+    if cfgwork < 0 | cfgwork > 9223372036854775807 - _validationwork then do; _error = 'LL_REPRESENTATION_LIMIT: target validation usage'; return; end
+    _validationwork = _validationwork + cfgwork
   end
   on signal as problem
     if _error = '' then _error = 'LL_TARGET_INVALID: ' || problem.name() || ': ' || problem.message()
@@ -3182,6 +3199,7 @@ module: class
   _validationlimit = .int
   _prepared = .int
   _revision = .int
+  _verifiedbindings = .string[]
   *: factory
     arg graph = .llir..module, work = 1000000
     _graph = graph; _validationlimit = work; _validationwork = work
@@ -3194,7 +3212,7 @@ module: class
      * A failed repair invalidates _revision, keeping _prepared set so the
      * original full preparation clears its old owned arrays on retry. */
     if _prepared & _revision = revision then return
-    call preparemodule(graph_ref,reference _records,_cfg,_inline,_cold,_headers,_bodyoffsets,_bodycounts,_bodyrecords,_error,_name,_artifact,_globals,_validationwork,_validationlimit,_prepared,_revision,revision)
+    call preparemodule(graph_ref,reference _records,_cfg,_inline,_cold,_headers,_bodyoffsets,_bodycounts,_bodyrecords,_error,_name,_artifact,_globals,_validationwork,_validationlimit,_prepared,_revision,revision,_verifiedbindings)
     return
   error: method = .string
     call prepare()
@@ -3502,7 +3520,11 @@ module: class
   procedureid: method = .int
     arg name = .string
     call prepare()
-    return findprocedure(reference _graph,reference _headers,name)
+    if _error <> '' then return 0
+    ordinal = bindingrow(reference _verifiedbindings,name)
+    if ordinal < 1 then return 0
+    header = .record(reference _graph,_headers[ordinal])
+    return header.procedureid()
   body: method = .lltarget..body
     arg functionid = .int
     call prepare()
