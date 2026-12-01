@@ -132,6 +132,53 @@ borrowedcall: procedure = .int
   failures = failures + check(after.valid() & after.reason() = '' & after.known() = 0,'borrowed alias mutation cannot preserve the caller actual as 11')
   return failures
 
+/** A local relay passes its leaf's global clobber to the caller.
+ * The same relay with a private leaf leaves both caller facts known. */
+callchain: procedure = .int
+  arg globalwrite = .int
+  ignored = .int; i = .int; integer = .int
+  draft = .lltarget..draft('ssa.callchain','fixture:ssa.callchain',1)
+  at = draft.synthetic('transitive global and private call footprints')
+  body = draft.procedure('main',2,at,'',1)
+  ignored = two(body,'load',body.reg('g',0),.lltarget..operand.integer(11),at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(17),at)
+  called = two(body,'call',body.reg('r',0),.lltarget..operand.procedure('relay'),at)
+  observed = one(body,'say',body.reg('g',0),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('relay',1,at)
+  relayed = two(body,'call',body.reg('r',0),.lltarget..operand.procedure('leaf'),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('leaf',2,at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(99),at)
+  bank = 'r'
+  if globalwrite then bank = 'g'
+  ignored = two(body,'icopy',body.reg(bank,0),body.reg('r',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = check(source.valid(),'call chain validates')
+  if source.valid() = 0 then return failures
+
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' then return failures + check(0,'call chain inputs prepare')
+  catalog = .llrxascatalog..catalog(); integer = 0
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+  end
+  failures = failures + check(profile.localdependency(called) = source.procedureid('relay') & profile.localdependency(relayed) = source.procedureid('leaf'),'both call chain edges are exact and local')
+  if integer = 0 then return failures + check(0,'call chain has its integer domain')
+  functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
+  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  requested = flow.requestvalue(observed,'g',0,integer) & flow.requestvalue(observed,'r',1,integer)
+  if requested = 0 | flow.prepare() = 0 then return failures + check(0,'call chain facts prepare: ' || flow.message())
+  localfact = flow.componentat(observed,'r',1,integer); literal = localfact.literal()
+  failures = failures + check(localfact.known() & literal.kind() = 'I' & literal.index() = 17,'transitive calls preserve independent caller local')
+  globalfact = flow.componentat(observed,'g',0,integer); literal = globalfact.literal()
+  failures = failures + check(globalfact.valid() & globalfact.reason() = '','caller global fact was successfully queried')
+  if globalwrite then failures = failures + check(globalfact.known() = 0,'a relayed global write clobbers the old global fact')
+  else failures = failures + check(globalfact.known() & literal.kind() = 'I' & literal.index() = 11,'a relayed private leaf preserves the caller global')
+  return failures
+
 /** Repeated uncertain bindings keep all affected values unknown. Preparation
  * and the selected query share one allowance; refusal changes no input/result. */
 census: procedure = .int
@@ -240,7 +287,7 @@ windowfacts: procedure = .int
   return failures
 
 main: procedure = .int
-  failures = phases() + borrowedcall() + census() + windowfacts(0) + windowfacts(1) + windowfacts(2) + windowfacts(3); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
+  failures = phases() + borrowedcall() + callchain(0) + callchain(1) + census() + windowfacts(0) + windowfacts(1) + windowfacts(2) + windowfacts(3); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
   record = .lltarget..record
   draft = .lltarget..draft('target.ssa','fixture:target.ssa',0)
   at = draft.synthetic('finite alias and pre-effect callback facts')

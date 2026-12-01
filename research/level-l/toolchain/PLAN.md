@@ -697,6 +697,15 @@ it must not replace the measured execution work with an expanding proof project.
   passed the independent hand-code controls. Its other 65 generated modules
   were reused from the verified cohort.
 
+  For window SSA, build each local callee's may-effect summary from its
+  ordered body records. Stop when the summary reaches unknown. Propagate
+  unknown first, then global writes, over reverse local call edges. An
+  unresolved callee stays unknown. Check propagation on private and mutating
+  callees through an intermediate call. Charge the summary vectors and
+  retained edges before publishing facts. Measure the whole window request
+  from its shared, validated target/profile/CFG through the consumer, and
+  report cold input construction and ordinary full-module time separately.
+
   The full-route time target remains open. On the same frozen input, measure
   remaining projected transfer work, including foreign resume's scans of
   unrelated storage. Vary procedure count independently of the reachable
@@ -719,7 +728,11 @@ it must not replace the measured execution work with an expanding proof project.
   snapshot before claiming a generated-worker saving.
 
   Keep the generation workload on one frozen source and execution cohort
-  while qualifying later repairs independently. After a bounded module stops,
+  while qualifying later repairs independently. Check the emitted instructions,
+  branch targets and frames in unchanged procedures when replacing an owner.
+  If their code changes on recompilation, time an unedited owner built with
+  the same compiler, imports and options as the candidate.
+  After a bounded module stops,
   diagnose the last observed phase and continue other independent modules.
   Compare all generated modules, packages and command images before claiming
   full self-build convergence.

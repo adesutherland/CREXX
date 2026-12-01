@@ -2213,78 +2213,113 @@ analysis: class
       if cfg.edgefeasible(edge.id()) & edge.targetblock() > 0 then return 0
     end
     return 1
+  /** Same-owner may effects form an ordered summary: private, global or
+   * unknown. Unknown covers global writes and binding effects at every call
+   * consumer. Only checked profile actions and dependencies establish it. */
   footprint: method = .int
-    i = .int; j = .int; f = .int; child = .int; changed = .int; mask = .int; bit = .int; overlap = .int; ignored = .int; item = .lltarget..record; body = .lltarget..body; instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; view = .lltargettransfer..refview
+    p = .int; i = .int; j = .int; f = .int; child = .int; edge = .int
+    priority = .int; head = .int; tail = .int; functions = .int
+    mask = .int; bit = .int; overlap = .int; item = .lltarget..record; body = .lltarget..body
+    instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; view = .lltargettransfer..refview
+    strength = .int[]; first = .int[]; parent = .int[]; previous = .int[]; pending = .int[]
     source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog()
-    do i = 1 to source.records()
-      if charge(1) = 0 then return 0
-      item = source.record(i); f = item.procedureid()
-      if f < 2 | item.kind() <> 'instruction' then iterate
-      code = item.opcode()
-      if catalog.framecontrolstate(code) <> 'known' then _callunknown[f] = 1
-      mask = catalog.framecontrolmask(code); bit = catalog.framecontrolmasknamed('ancestor-references'); assembler iand overlap,mask,bit
-      if overlap then _callunknown[f] = 1
-      bit = catalog.framecontrolmasknamed('unknown'); assembler iand overlap,mask,bit
-      if overlap then _callunknown[f] = 1
-      instruction = profile.instruction(item.id())
-      if instruction.complete('effects') = 0 | instruction.complete('references') = 0 then _callunknown[f] = 1
-      body = source.body(f)
-      do j = 1 to instruction.references()
+    functions = source.procedures()
+    if functions > (9223372036854775807 <idiv> 40) - 2 then return fail('invalid','LL_REPRESENTATION_LIMIT: rxas.ssa.footprint')
+    /* Function IDs include the module pseudo-function. Fund the three
+     * temporary vectors and both published flag vectors before any writes. */
+    if charge(functions + 1,(functions + 2) * 40) = 0 then return 0
+    do p = 1 to functions
+      body = source.procedure(p); f = body.functionid()
+      do i = 1 to body.records()
         if charge(1) = 0 then return 0
-        view = instruction.ref(j)
-        if view.bank() = 'a' then _callunknown[f] = 1
-      end
-      do j = 1 to instruction.actions()
-        action = instruction.action(j); kind = action.effectkind()
-        if kind = 'unknown' | kind = 'select' | kind = 'resize' then _callunknown[f] = 1
-        if kind = 'external' & action.intrinsicfootprint() = 0 then do
-          if invocationowned(instruction,action) = 0 then _callunknown[f] = 1
+        item = body.record(i)
+        if item.kind() <> 'instruction' then iterate
+        code = item.opcode()
+        if catalog.framecontrolstate(code) <> 'known' then strength[f] = 2
+        mask = catalog.framecontrolmask(code); bit = catalog.framecontrolmasknamed('ancestor-references'); assembler iand overlap,mask,bit
+        if overlap then strength[f] = 2
+        bit = catalog.framecontrolmasknamed('unknown'); assembler iand overlap,mask,bit
+        if overlap then strength[f] = 2
+        if strength[f] = 2 then leave
+        instruction = profile.instruction(item.id())
+        if instruction.complete('effects') = 0 | instruction.complete('references') = 0 then strength[f] = 2
+        if strength[f] = 2 then leave
+        do j = 1 to instruction.references()
+          if charge(1) = 0 then return 0
+          view = instruction.ref(j)
+          if view.bank() = 'a' then do; strength[f] = 2; leave; end
         end
-        if kind = 'callback' then do
-          /* Literal/scalar RET cleanup is non-reentrant by the shared native
-           * row contract. A copied regid payload remains unproved here. */
-          if invocationowned(instruction,action) = 0 then do
-            if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') = 0 | catalog.returnkind(code) = 2 then _callunknown[f] = 1
+        if strength[f] = 2 then leave
+        do j = 1 to instruction.actions()
+          if charge(1) = 0 then return 0
+          action = instruction.action(j); kind = action.effectkind()
+          if kind = 'unknown' | kind = 'select' | kind = 'resize' then strength[f] = 2
+          if kind = 'external' & action.intrinsicfootprint() = 0 then do
+            if invocationowned(instruction,action) = 0 then strength[f] = 2
           end
-        end
-        if wordpos(kind,'write transport derive clear lifetime link swap status flagwrite') = 0 then iterate
-        if action.subject() = 0 then do; _callunknown[f] = 1; iterate; end
-        view = profile.ref(action.subject())
-        if view.kind() <> 'explicit' | wordpos(view.bank(),'a g r context') = 0 then _callunknown[f] = 1
-        if view.bank() = 'r' then do; if view.index() >= body.ownedlocals() then _callunknown[f] = 1; end
-        if view.bank() = 'g' then do
-          _callglobal[f] = 1
-          if wordpos(kind,'link swap') > 0 then _callunknown[f] = 1
-        end
-        if view.bank() = 'a' then _callunknown[f] = 1
-        if wordpos(kind,'link swap') > 0 then do
-          if action.sourcekind() <> 'reference' | action.sourceid() < 1 then _callunknown[f] = 1
-          else do
-            view = profile.ref(action.sourceid())
-            if view.kind() <> 'explicit' | view.bank() <> 'r' then _callunknown[f] = 1
-            else if view.index() >= body.ownedlocals() then _callunknown[f] = 1
+          if kind = 'callback' then do
+            /* Literal/scalar RET cleanup is non-reentrant by the shared native
+             * row contract. A copied regid payload remains unproved here. */
+            if invocationowned(instruction,action) = 0 then do
+              if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') = 0 | catalog.returnkind(code) = 2 then strength[f] = 2
+            end
           end
+          if strength[f] = 2 then leave
+          if wordpos(kind,'write transport derive clear lifetime link swap status flagwrite') = 0 then iterate
+          if action.subject() = 0 then do; strength[f] = 2; leave; end
+          view = profile.ref(action.subject())
+          if view.kind() <> 'explicit' | wordpos(view.bank(),'a g r context') = 0 then strength[f] = 2
+          if view.bank() = 'r' then do; if view.index() >= body.ownedlocals() then strength[f] = 2; end
+          if strength[f] = 2 then leave
+          if view.bank() = 'g' then do
+            strength[f] = 1
+            if wordpos(kind,'link swap') > 0 then strength[f] = 2
+          end
+          if view.bank() = 'a' then strength[f] = 2
+          if strength[f] = 2 then leave
+          if wordpos(kind,'link swap') > 0 then do
+            if action.sourcekind() <> 'reference' | action.sourceid() < 1 then strength[f] = 2
+            else do
+              view = profile.ref(action.sourceid())
+              if view.kind() <> 'explicit' | view.bank() <> 'r' then strength[f] = 2
+              else if view.index() >= body.ownedlocals() then strength[f] = 2
+            end
+          end
+          if strength[f] = 2 then leave
+        end
+        if strength[f] = 2 then leave
+        if catalog.callinvokes(code) then do
+          child = profile.localdependency(item.id())
+          if child < 2 then do; strength[f] = 2; leave; end
+          if charge(1,16) = 0 then return 0
+          edge = parent[0] + 1; parent[edge] = f; previous[edge] = first[child]; first[child] = edge
         end
       end
     end
-    /* Only finite may-effects propagate. No return value or child-local point
-     * fact is computed, and recursion never establishes absence by itself. */
-    changed = 1
-    do while changed
-      changed = 0
-      do i = 1 to source.records()
+    /* Close the stronger summary first. Each procedure enters one queue
+     * at most once. A caller already unknown needs no later weaker effect. */
+    do priority = 2 to 1 by -1
+      head = 1; tail = 0
+      do f = 2 to functions + 1
         if charge(1) = 0 then return 0
-        item = source.record(i); f = item.procedureid()
-        if f < 2 | item.kind() <> 'instruction' then iterate
-        if catalog.callinvokes(item.opcode()) = 0 then iterate
-        child = profile.localdependency(item.id())
-        if child < 2 then do
-          if _callunknown[f] = 0 then do; _callunknown[f] = 1; changed = 1; end
-          iterate
-        end
-        if _callunknown[child] & _callunknown[f] = 0 then do; _callunknown[f] = 1; changed = 1; end
-        if _callglobal[child] & _callglobal[f] = 0 then do; _callglobal[f] = 1; changed = 1; end
+        if strength[f] = priority then do; tail = tail + 1; pending[tail] = f; end
       end
+      do while head <= tail
+        if charge(1) = 0 then return 0
+        child = pending[head]; head = head + 1; edge = first[child]
+        do while edge > 0
+          if charge(1) = 0 then return 0
+          f = parent[edge]
+          if strength[f] < priority then do
+            strength[f] = priority; tail = tail + 1; pending[tail] = f
+          end
+          edge = previous[edge]
+        end
+      end
+    end
+    if charge(functions) = 0 then return 0
+    do f = 2 to functions + 1
+      _callunknown[f] = strength[f] = 2; _callglobal[f] = strength[f] = 1
     end
     return 1
   /** One ordered catalogue action, reduced for one demanded key. The action
