@@ -265,6 +265,17 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS llrxas_fast_service_rxbvm
     TARGETS llrxas_assembly_service llrxas_self_assemble llrxas rxdas rxbvm)
+  add_test(NAME llrxas_generated_quality_rxbvm COMMAND ${CMAKE_COMMAND}
+    "-DVM=$<TARGET_FILE:rxbvm>" "-DWORKER=${_self_assemble}-linked.rxbin"
+    "-DPROVIDER=${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin"
+    "-DRXLINK=$<TARGET_FILE:rxlink>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/generated-quality"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-generated-quality.cmake")
+  set_tests_properties(llrxas_generated_quality_rxbvm PROPERTIES
+    TIMEOUT 45 PASS_REGULAR_EXPRESSION "RXAS_GENERATED_QUALITY[|]PASS"
+    LABELS "level-l;research;rxas;component")
+  crexx_register_test_prep_targets(TESTS llrxas_generated_quality_rxbvm
+    TARGETS llrxas_self_assemble llrxas rxbvm rxlink rxdas)
   add_test(NAME llrxas_aggregate_copy_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
     "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"

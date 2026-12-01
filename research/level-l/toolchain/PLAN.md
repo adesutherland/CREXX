@@ -671,21 +671,27 @@ it must not replace the measured execution work with an expanding proof project.
   For a classic C comparison, use the same original module for the default
   routes and the same frozen rich RXAS for a separate optimisation-off physical
   pair. Both comparisons produced different native and Level L images on
-  `llirssa`. Their elapsed times measure tool routes. Attributing a language
-  cost still requires equal algorithmic duties and checked results.
+  `llirssa`. For the physical pair, the ordered disassembled RXAS agrees
+  after matching disassembler-generated jump-table names and display padding.
+  Keep raw byte comparison for generation convergence. Use the same input
+  representation and a promptly reaped process for short route timings.
 
-  For generated-code quality, compare independent hand targets for the
-  BR-to-conditional pairs in `llir.table.offset` and the INC/BR backedge
-  in `llrecords.plan.prepare`. Rich RXAS retains the opportunities.
-  Native assembly emits BRTF and BCTP. Level 0 encodes the separate
-  instructions. Check rich RXAS and physical instructions because native
-  final assembly in `diff_oracle` can mask the missed fusions. Pair a
-  frozen fixture and its hand target in a manifest for the existing Level B
-  `run_evidence_bundle` and `run_llrxas_selfbuild` tools. Use `rxdas` and
-  separate `rxseq` or RXVM counts to map the actual dispatches. Measure
-  ordinary profiling-off elapsed time separately. Attribute whole-copy logical
-  bytes by site only if payload counts and the size ladder leave a material
-  copy unresolved.
+  The [paired generated-code test](../../../langtools/rxas/tests/generated-quality/README.md)
+  checks the BR-to-conditional shape from `llir.table.offset` and the INC/BR
+  backedge from `llrecords.plan.prepare`. Both source and handwritten variants
+  go through rich `all` and physical level 0. Check the final linked code and
+  both branch outcomes. The optional manifest feeds the existing Level B
+  evidence runner. Measure actual dispatches and ordinary elapsed time separately.
+
+  For the next algorithm investigation, start from the frozen original
+  `llirssa`. Attribute rich processing time and visits to their owning stages,
+  then isolate the dominant work on a small input that reproduces it. Compare
+  equivalent classic and Level L rule duties. Count candidates, fact builds
+  and invalidations, revisits and useful edits. Preserve an independent case
+  where the stronger analysis earns its cost. The physical-only ratio gives
+  a working target for full-route time. Attributing a language cost requires
+  equivalent work and checked results. Add whole-copy payload attribution by
+  site only if the existing size ladder leaves a material copy unresolved.
 
   Keep the generation workload on one frozen source and execution cohort
   while qualifying later repairs independently. After a bounded module stops,
