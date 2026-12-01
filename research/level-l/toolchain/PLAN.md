@@ -725,15 +725,54 @@ it must not replace the measured execution work with an expanding proof project.
   growth, pure hits and non-resizing misses on the same frame.
   Preserve canonical IDs, resource charges and failure ordering.
 
-  The full-route time target remains open. On the frozen all-six input,
-  `analysis.transfer()` and `analysis.refstorage()` now account for most
-  remaining inactive child visits. Measure their share of ordinary elapsed
-  time and which arguments or locals retain that backing before selecting
-  another repair. A general RXVM retirement change has a separate contract. A raw link can create a live reference in an inactive
-  child, even while its owning frame is recycled. Any sparse native retirement
-  mechanism must find that physical child, expire its identity and release its
-  payload, including writes through aliases. Check the reference and native
-  finalizer paths independently.
+  The full-route time target remains open. In the two fixed-point windows,
+  `analysis.refstorage()` copies a state into a call argument and
+  `analysis.transfer()` also retains state in locals and call arguments.
+  Direct field counts on the frozen input identify three owned integer
+  columns, `state._storage`, `_domain` and `_cells`, as the largest source
+  of inactive visits across four measured state registers. The releases
+  occurred in separate reference fields. First test avoiding the whole-state
+  argument copy for the ordinary register path in `refstorage()`. Use the
+  matched reference view once and retain address resolution for address
+  operands. Separately compare a packed representation of the three columns
+  on lookup, insertion, merge and VALUE snapshot, including the cost of
+  growing and moving rows. Check visits and ordinary whole-module time.
+
+  **Integer-array review.** Inventory owning fields, local grow/reset sites,
+  parameters, references and results separately. For a frequent procedure,
+  follow emitted COPY, link, return and resize operations into the physical
+  register and its child fields. Match the worker, solve revision and time
+  window. A register can serve several source variables. Check growth-local
+  bucket copies in `lltargetsummary.row.add()` and `llirssair.analysis.intern()`
+  on workloads that exercise those owners. Compare direct owner construction
+  with packing only where element references, signed range, index zero, array
+  growth, copy semantics and charged limits can be preserved. Existing packed
+  machine rows and true scalar side indexes serve different access patterns.
+
+  <a id="vm-ref-retire-01"></a>
+  **VM-REF-RETIRE-01 — native research, production decision open.** Keep
+  the existing frame cleanup gate. A second bit in the frame's existing
+  byte stops repeated marking when the entire active ancestor chain is known
+  to be marked. A local reference can mark only its own frame, so the
+  existing bit alone cannot justify stopping. The scratch implementation
+  preserved output and public charges and reduced ordinary elapsed time on
+  frozen `llirssa`. Qualify it independently of changes to backing scans.
+  For a storage-level flag, always handle the root's own identity and payload.
+  Mark physical parents when a descendant acquires an identity or payload.
+  Stop propagation at the first marked ancestor on a certified path. Retain
+  marks across logical shrink and frame recycling. On aggregate MOVE, update
+  the new owner's path even for an already marked child. Cover COPY, backing
+  relocation, host writes and untracked ownership with an explicit fallback.
+  Keep native finalization separate.
+
+  Compare root-only gating with marked child groups in both flat and nested
+  backing. Exercise clean, once-contaminated, sparse, dense and copy-heavy
+  cases under the same frame gate. Include physical-owner lookup, growth,
+  storage overhead and unmarked scalar traffic. A root stays marked after
+  its first reference. This limits root-only savings on the hot state copies.
+  Compare indices of marked child groups against scanning every child flag
+  on wide flat tables. Check exact reference expiration and retain counts,
+  then compare the ordinary Release generated worker on frozen input.
 
   Keep input, liveness, rebuild and emission visible in the whole-module
   comparison. Compare equivalent classic and Level L rules by counting
