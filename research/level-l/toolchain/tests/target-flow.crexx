@@ -1280,6 +1280,61 @@ idempotentjoins: procedure = .int
   failures = failures + check(work[1] < work[2],'identical predecessor states use less work than required heterogeneous meets')
   return failures
 
+/* The two joins demand the same 34 ordered pairs. The second join must reuse
+ * entries already present when the memo grew past its initial table. */
+grownjoinmemo: procedure = .int
+  width = 34; failures = 0; i = .int; ignored = .int
+  draft = .lltarget..draft('flow.join.growth','fixture:flow.join.growth',0)
+  at = draft.synthetic('growing and revisiting the join memo')
+  body = draft.procedure('main',width,at)
+  writes = .int[]; base = .int[]
+  ignored = two(body,'brf',.lltarget..operand.symbol('right'),body.reg('a',1),at)
+  do arm = 0 to 1
+    if arm = 1 then ignored = label(body,'right',at)
+    do i = 0 to width - 1
+      entry = arm * width + i + 1
+      base[entry] = 100 + i + arm * (i % 2) * 1000
+      writes[entry] = two(body,'load',body.reg('r',i),.lltarget..operand.integer(base[entry]),at)
+    end
+    ignored = two(body,'brf',.lltarget..operand.symbol('mirror'),body.reg('a',2),at)
+    ignored = one(body,'br',.lltarget..operand.symbol('joined'),at)
+  end
+  returns = .int[]
+  ignored = label(body,'joined',at)
+  returns[1] = one(body,'ret',.lltarget..operand.integer(0),at)
+  ignored = label(body,'mirror',at)
+  returns[2] = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish()
+  premise = .lltargettransfer..profiledraft(reference target,'fixture.join.growth.v1')
+  integer = premise.domain('component','fixture.integer')
+  do i = 1 to target.records()
+    record = target.record(i)
+    if record.procedureid() > 1 & record.kind() <> 'procedure' then ignored = premise.operation(record.id())
+  end
+  do i = 1 to writes[0]
+    subject = premise.ref(writes[i],1)
+    ignored = premise.event(writes[i],'write',subject,integer,'literal',0,.lltarget..operand.integer(base[i]))
+  end
+  do i = 1 to returns[0]
+    ignored = premise.event(returns[i],'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  end
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference target,reference profile)
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  filter = .llgraphobserve..focus('target.flow','join-growth')
+  recorder = .llgraphobserve..session(filter,256,1048576,65536,8,256)
+  ignored = flow.observe(reference recorder,'join-growth')
+  if flow.status() <> 'ok' then return check(0,'grown join memo completes: ' || flow.message())
+  prefix = 'target.flow:join-growth:join.'
+  failures = failures + check(observercounter(reference recorder,prefix || 'miss') >= width,'distinct input pairs grow the memo')
+  failures = failures + check(observercounter(reference recorder,prefix || 'hit') >= width,'both joins reuse the same input pairs')
+  do point = 1 to returns[0]; do i = 0 to width - 1
+    value = flow.componentat(returns[point],'r',i,integer); literal = value.literal()
+    failures = failures + check(value.availability() = 'defined','both predecessors define the merged register ' || i)
+    if i % 2 = 0 then failures = failures + check(value.known() & literal.index() = 100 + i,'the same literal survives both joins ' || i)
+    else failures = failures + check(value.known() = 0,'neither sibling literal survives the join ' || i)
+  end; end
+  return failures
+
 /* The two incoming edges share r2 and each carries its own explicit integer
  * cell. A projected join must include the implicit value from the other arm. */
 projectedsparsejoin: procedure = .int
@@ -1696,6 +1751,14 @@ unknownvaluewrite: procedure = .int
   densevalue = supportflow.readid(densepoint,imported,integer)
   sparsevalue = supportflow.readid(sparsepoint,imported,integer)
   failures = failures + check(densewritten & sparsewritten & densevalue <> seedid & densevalue = sparsevalue & supportflow.readid(densepoint,neighbour,integer) = defaultneighbour & supportflow.readid(sparsepoint,neighbour,integer) = defaultneighbour,'dense and sparse write support agree on the selected storage and preserve its neighbour')
+  /* A projected resume reaches an imported VALUE through its explicit row.
+   * A different owned slot in that frame is outside the caller's reach. */
+  point = supportflow.sitebefore(changed)
+  ignored = supportflow.writeid(point,imported,integer,seedid,1,functionid)
+  resumed = supportflow.foreignresume(point,functionid)
+  resumedid = supportflow.readid(resumed,imported,integer)
+  failures = failures + check(ignored & supportflow.status() = 'ok' & resumedid > 0 & resumedid <> seedid,'projected resume changes the explicitly imported foreign value')
+  failures = failures + check(supportflow.readid(resumed,neighbour,integer) = defaultneighbour & supportflow.readid(point,imported,integer) = seedid,'projected resume preserves the unrelated foreign value and its input')
   assembler setattrs requestedfunctions,1
   assembler setattrs requestedroots,1
   /* Empty scalar projection remains distinct from ordinary full mode. */
@@ -2649,6 +2712,7 @@ main: procedure = .int
   failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3) + ownedreferenceabsence(4) + ownedreferenceabsence(5)
   failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + registrationadmission() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + projectedsparsejoin() + sinkbudget()
+  failures = failures + grownjoinmemo()
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupbranchstaging(0) + cleanupbranchstaging(1)

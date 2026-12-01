@@ -706,17 +706,40 @@ it must not replace the measured execution work with an expanding proof project.
   from its shared, validated target/profile/CFG through the consumer, and
   report cold input construction and ordinary full-module time separately.
 
-  The full-route time target remains open. On the same frozen input, measure
-  remaining projected transfer work, including foreign resume's scans of
-  unrelated storage. Vary procedure count independently of the reachable
-  registers and explicit bindings on a small fixture. Preserve captured
-  resources, unknown caller state and valid profitable rewrites. Keep the
-  two fact builds on their own revisions and report input, liveness, rebuild
-  and final emission separately. Compare equivalent classic and Level L rule
-  duties, counting candidates, fact builds, invalidations, revisits and useful
-  edits. Retain a case where the stronger analysis earns its cost. Attribute
-  copy payloads by site if the size ladder leaves a material copy unexplained.
-  A language-overhead comparison requires matched work and checked results.
+  Projected foreign resume builds ordered storage lists for the current frame
+  and for globals and borrowed registers. Explicit bindings and incoming VALUE
+  rows can add storage owned by another frame. Invalidate lifetime and capacity
+  across that entire set. Only requested storage and domains need VALUE joins.
+  Preserve the dense query for unknown frames and foreign catalogues. The
+  `unknownvaluewrite()` regression checks an imported value, its unreachable
+  neighbour and the original input.
+
+  The two point solves consume different target revisions. Compare distinct
+  slots accessed and changed, checkpoint detachments and rows copied at each
+  transfer. Attribute native retirement visits to their procedure and register.
+  The late solve exposed a large bucket array retained in the recycled frame
+  of `cellarena.joined()`. A later call that borrows references can traverse
+  that backing at return without resizing the table. Pure memo hits return
+  before the borrow. The arena now grows and zeroes its own buckets, then
+  relinks existing rows in insertion order. Check collision chains across
+  growth, pure hits and non-resizing misses on the same frame.
+  Preserve canonical IDs, resource charges and failure ordering.
+
+  The full-route time target remains open. On the frozen all-six input,
+  `analysis.transfer()` and `analysis.refstorage()` now account for most
+  remaining inactive child visits. Measure their share of ordinary elapsed
+  time and which arguments or locals retain that backing before selecting
+  another repair. A general RXVM retirement change has a separate contract. A raw link can create a live reference in an inactive
+  child, even while its owning frame is recycled. Any sparse native retirement
+  mechanism must find that physical child, expire its identity and release its
+  payload, including writes through aliases. Check the reference and native
+  finalizer paths independently.
+
+  Keep input, liveness, rebuild and emission visible in the whole-module
+  comparison. Compare equivalent classic and Level L rules by counting
+  candidates, fact builds, invalidations, revisits and useful edits. Retain a
+  case where the stronger analysis earns its cost. A language-overhead
+  comparison requires matched work and checked results.
 
   The shared llrxas optimiser owns VALUE-copy elision for simple producers.
   Use explicit source borrowing as a cost control. Check unchanged producer

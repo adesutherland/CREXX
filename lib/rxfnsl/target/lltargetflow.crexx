@@ -986,11 +986,13 @@ cellarena: class
       capacity = max(31,capacity * 2 + 1)
       if owner.scaledwork(capacity,2) = 0 | owner.scaledwork(_joinleft[0],2) = 0 | owner.scratch(capacity,16) = 0 then return 0
       if owner.reserve((capacity - _joinheads[0]) * 8) = 0 then return 0
-      heads = .int[]; heads[capacity] = 0
+      /* Keep the grown buckets in the arena across calls. Clear every
+       * bucket before relinking the existing rows in insertion order. */
+      assembler setattrs _joinheads,capacity
+      do i = 1 to capacity; _joinheads[i] = 0; end
       do i = 1 to _joinleft[0]
-        bucket = _joinhash[i] % capacity + 1; _joinnext[i] = heads[bucket]; heads[bucket] = i
+        bucket = _joinhash[i] % capacity + 1; _joinnext[i] = _joinheads[bucket]; _joinheads[bucket] = i
       end
-      _joinheads = heads
     end
     if owner.spend(6) = 0 | owner.reserve(40) = 0 then return 0
     i = _joinleft[0] + 1; _joinleft[i] = left; _joinright[i] = right; _joinresult[i] = result; _joinhash[i] = hash
@@ -7936,21 +7938,40 @@ analysis: class
     end
     call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
     return result
-  /** Static write support is closed only after roots, bindings and domains
-   * have been projected. Owner 1 lists ambient global and borrowed r storage.
-   * All other lists contain demanded non-context storage for one frame. */
+  /** Demand-only heads and links keep their original positions. A foreign
+   * resume also needs undemanded storage for lifetime and capacity. Append
+   * its lists only on first use, after the frozen frame and demand extents. */
   preparewritesupport: method = .int
-    n = _demandstores[0]; frames = _scope[0]; f = .int; storage = .int
+    return indexwritesupport(0)
+  indexwritesupport: method = .int
+    arg complete = .int
+    frames = _scope[0]; n = _demandstores[0]; f = .int; storage = .int
+    headbase = 0; linkbase = 0
+    if complete then do
+      /* The first partition exists before any second partition is appended. */
+      if _zzwritesupportheads[0] > frames then return 1
+      if _zzwritesupportheads[0] = 0 then do; if preparewritesupport() = 0 then return 0; end
+      headbase = frames; linkbase = n; n = _storefunction[0]
+    end
+    else if _zzwritesupportheads[0] > 0 then return 1
+    seen = _zzwritesupportseen[0]; growth = max(0,n - seen)
+    /* Each partition retains one head per frame and one link per storage.
+     * Both partitions use the same generation vector, charged on growth. */
+    if frames > (9223372036854775807 - 64) <idiv> 8 then return fail('invalid','LL_REPRESENTATION_LIMIT: target.flow.support.frames')
+    room = (9223372036854775807 - 64 - frames * 8) <idiv> 8
+    if n > room - growth | n > 9223372036854775807 - linkbase then return fail('invalid','LL_REPRESENTATION_LIMIT: target.flow.support.storages')
     if scaledwork(n,2) = 0 | spend(frames) = 0 then return 0
-    if reserve(64 + frames * 8 + n * 16) = 0 then return 0
-    do f = 1 to frames; _zzwritesupportheads[f] = 0; end
+    if reserve(64 + (frames + n + growth) * 8) = 0 then return 0
+    do f = 1 to frames; _zzwritesupportheads[headbase + f] = 0; end
     do storage = n to 1 by -1
-      _zzwritesupportseen[storage] = 0; _zzwritesupportnext[storage] = 0
-      if _demandstores[storage] = 0 | _storebank[storage] = 'context' then iterate
+      if storage > seen then _zzwritesupportseen[storage] = 0
+      _zzwritesupportnext[linkbase + storage] = 0
+      if _storebank[storage] = 'context' then iterate
+      if complete = 0 then do; if _demandstores[storage] = 0 then iterate; end
       f = _storefunction[storage]
       if _storebank[storage] = 'g' | (_storebank[storage] = 'r' & _storeowned[storage] = 0) then f = 1
-      _zzwritesupportnext[storage] = _zzwritesupportheads[f]
-      _zzwritesupportheads[f] = storage
+      _zzwritesupportnext[linkbase + storage] = _zzwritesupportheads[headbase + f]
+      _zzwritesupportheads[headbase + f] = storage
     end
     return 1
   /** A caller-provided dense mask keeps its established storage-ID contract. */
@@ -7969,9 +7990,16 @@ analysis: class
    * increasing the generation, which keeps it within the signed work limit. */
   appendwritesupport: method = .int
     arg expose selected = .int[], storage = .int
+    return appendindexedsupport(selected,storage,0)
+  appendindexedsupport: method = .int
+    arg expose selected = .int[], storage = .int, complete = .int
     if spend(1) = 0 then return 0
-    if storage < 1 | storage > _demandstores[0] then return 1
-    if _demandstores[storage] = 0 | _storebank[storage] = 'context' then return 1
+    if storage < 1 | storage > _storefunction[0] then return 1
+    if _storebank[storage] = 'context' then return 1
+    if complete = 0 then do
+      if storage > _demandstores[0] then return 1
+      if _demandstores[storage] = 0 then return 1
+    end
     if _zzwritesupportseen[storage] = _zzwritesupportgeneration then return 1
     n = selected[0] + 1
     if scratch(n,24) = 0 then return 0
@@ -8010,7 +8038,7 @@ analysis: class
    * Explicit value rows can independently carry a foreign value coordinate. */
   projectedwritesupport: method = .int[]
     arg expose incoming = .state, functionid = .int, selectedstorage = 0
-    selected = .int[]; storage = .int; ordinal = .int
+    selected = .int[]
     known = 0
     if functionid >= 2 & functionid <= _scope[0] then known = _scope[functionid]
     if known = 0 then return projectdensewritesupport(_demandstores)
@@ -8023,22 +8051,29 @@ analysis: class
         return projectdensewritesupport(dense)
       end
     end
-    /* The catalogue and demand closure are sealed before transfer. Delay
-     * this once-only index until a projected write actually needs it. */
-    if _zzwritesupportheads[0] = 0 then do
-      if preparewritesupport() = 0 then return selected
+    return indexedwritesupport(incoming,functionid,selectedstorage,0)
+  /** Default bases lie in the frame/ambient lists. Explicit controls or
+   * cells can additionally name another procedure's private storage. */
+  indexedwritesupport: method = .int[]
+    arg expose incoming = .state, functionid = .int, selectedstorage = .int, complete = .int
+    selected = .int[]; storage = .int; ordinal = .int
+    headbase = 0; linkbase = 0
+    if complete then do
+      headbase = _scope[0]; linkbase = _demandstores[0]
+      if _zzwritesupportheads[0] <= headbase then do; if indexwritesupport(1) = 0 then return selected; end
     end
+    else if _zzwritesupportheads[0] = 0 then do; if preparewritesupport() = 0 then return selected; end
     if spend(1) = 0 then return selected
     _zzwritesupportgeneration = _zzwritesupportgeneration + 1
-    localstore = _zzwritesupportheads[functionid]; ambientstore = _zzwritesupportheads[1]
+    localstore = _zzwritesupportheads[headbase + functionid]; ambientstore = _zzwritesupportheads[headbase + 1]
     do while localstore > 0 | ambientstore > 0
       if ambientstore = 0 | (localstore > 0 & localstore < ambientstore) then do
-        storage = localstore; localstore = _zzwritesupportnext[storage]
+        storage = localstore; localstore = _zzwritesupportnext[linkbase + storage]
       end
       else do
-        storage = ambientstore; ambientstore = _zzwritesupportnext[storage]
+        storage = ambientstore; ambientstore = _zzwritesupportnext[linkbase + storage]
       end
-      if appendwritesupport(selected,storage) = 0 then return selected
+      if appendindexedsupport(selected,storage,complete) = 0 then return selected
     end
     firstextra = selected[0] + 1
     do ordinal = 1 to incoming.controlregisters()
@@ -8046,14 +8081,14 @@ analysis: class
       reg = incoming.controlregister(ordinal)
       if reg < 1 | reg > _regfunction[0] then iterate
       if _regfunction[reg] <> functionid then iterate
-      if appendwritesupport(selected,incoming.controlmapping(ordinal)) = 0 then return selected
-      if appendwritesupport(selected,incoming.controlbase(ordinal)) = 0 then return selected
+      if appendindexedsupport(selected,incoming.controlmapping(ordinal),complete) = 0 then return selected
+      if appendindexedsupport(selected,incoming.controlbase(ordinal),complete) = 0 then return selected
     end
     do ordinal = 1 to incoming.count()
-      if appendwritesupport(selected,incoming.cellstorage(ordinal)) = 0 then return selected
+      if appendindexedsupport(selected,incoming.cellstorage(ordinal),complete) = 0 then return selected
     end
     if selectedstorage > 0 then do
-      if appendwritesupport(selected,selectedstorage) = 0 then return selected
+      if appendindexedsupport(selected,selectedstorage,complete) = 0 then return selected
     end
     if orderwritesupport(selected,firstextra) = 0 then return selected
     return selected
@@ -8152,14 +8187,30 @@ analysis: class
     supported = .int[]; selecteddomains = .int[]; storage = .int; count = 0; supportcount = 0
     d = .int; ordinal = .int; id = .int; domain = .lltargettransfer..domain; temporary = 0
     domaincount = 0; footprint = .int; available = .int; ignored = .int
-    supported = valuesupport(incoming,functionid)
-    if _status <> 'building' & _status <> 'ok' then return result
-    if _projectedfacts then do
-      temporary = (supported[0] + _domains) * 8 + 128
-      if scratch(temporary,1) = 0 | spend(_storefunction[0]) = 0 then return result
+    /* A foreign catalogue may supply implicit aliases outside our frame.
+     * Unknown frames and unprojected requests retain the dense closure. */
+    sparse = 0; position = .int
+    if _projectedfacts & functionid >= 2 & functionid <= _scope[0] then do
+      if _scope[functionid] then do
+        sparse = 1; sourcecatalogue = incoming.catalogueref(); owner = reference self
+        if <refvalid>(sourcecatalogue) then sparse = sourcecatalogue <refsame> owner
+      end
     end
-    do storage = 1 to _storefunction[0]
-      if supported[storage] = 0 | _storebank[storage] = 'context' then iterate
+    if sparse then supported = indexedwritesupport(incoming,functionid,0,1)
+    else supported = valuesupport(incoming,functionid)
+    if _status <> 'building' & _status <> 'ok' then return result
+    extent = supported[0]
+    if _projectedfacts then do
+      if extent > ((9223372036854775807 - 128) <idiv> 8) - _domains then do; ignored = fail('invalid','LL_REPRESENTATION_LIMIT: target.flow.resume.support'); return result; end
+      temporary = (extent + _domains) * 8 + 128
+      if scratch(temporary,1) = 0 | spend(extent) = 0 then return result
+    end
+    do position = 1 to extent
+      if sparse then storage = supported[position]
+      else do
+        storage = position
+        if supported[storage] = 0 | _storebank[storage] = 'context' then iterate
+      end
       supportcount = supportcount + 1
       if _projectedfacts then do; if _demandstores[storage] = 0 then iterate; end
       count = count + 1
@@ -8192,9 +8243,12 @@ analysis: class
       if scaledwork(supportcount,2) = 0 | scaledwork(count,max(1,domaincount) * 3) = 0 then return result
     end
     else if scaledwork(count,max(1,_domains) * 3) = 0 then return result
-    do storage = 1 to _storefunction[0]
-      if supported[storage] = 0 then iterate
-      if _storebank[storage] = 'context' then iterate
+    do position = 1 to extent
+      if sparse then storage = supported[position]
+      else do
+        storage = position
+        if supported[storage] = 0 | _storebank[storage] = 'context' then iterate
+      end
       call result.setlifetime(storage,'unknown',0)
       call result.setcapacity(storage,0)
       if _projectedfacts then do
