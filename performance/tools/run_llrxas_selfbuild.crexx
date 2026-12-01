@@ -214,7 +214,7 @@ link_generation: procedure = .int expose tools work names packages inputs includ
   root = work || '/G' || generation
   if make_directory(root || '/packages') <> 0 then return 1
   if make_directory(root || '/commands') <> 0 then return 1
-  p = .int; i = .int; id = .int
+  p = .int; i = .int; id = .int; first = .int; file = .string
   command = .string[]
   do p = 1 to packages[0]
     rows = .string[]
@@ -229,16 +229,30 @@ link_generation: procedure = .int expose tools work names packages inputs includ
     call arraydrop command
     command[1] = tools || '/bin/rxlink'; command[2] = '-c'; command[3] = control
     if stage('link-G' || generation || '-' || packages[p],command) <> 0 then return 1
+    if generation == 2 then do
+      file = '/packages/' || packages[p] || '.rxbin'
+      if \same_binary(work || '/G1' || file,root || file) then return execution_error('generation package mismatch: ' || packages[p])
+    end
   end
   do id = 1 to command_ids[0]
     call arraydrop command
     command[1] = tools || '/bin/rxlink'; command[2] = '-s'; command[3] = '-o'
     command[4] = root || '/commands/' || names[command_ids[id]]
     command[5] = root || '/modules/' || names[command_ids[id]] || '.rxbin'
-    do p = 1 to packages[0]; command[command[0]+1] = root || '/packages/' || packages[p] || '.rxbin'; end
+    /* Match langtools/rxas/CMakeLists.txt: the physical commands prepend
+     * the assembler package to the common, most-dependent-first packages. */
+    first = packages[0]
+    if names[command_ids[id]] == 'llrxasopt-command' then first = first - 1
+    do p = first to 1 by -1
+      command[command[0]+1] = root || '/packages/' || packages[p] || '.rxbin'
+    end
     do i = 1 to common_ids[0]; command[command[0]+1] = root || '/modules/' || names[common_ids[i]] || '.rxbin'; end
     command[command[0]+1] = work || '/runtime/library.rxbin'
     if stage('link-G' || generation || '-command-' || names[command_ids[id]],command) <> 0 then return 1
+    if generation == 2 then do
+      file = '/commands/' || names[command_ids[id]] || '.rxbin'
+      if \same_binary(work || '/G1' || file,root || file) then return execution_error('generation command mismatch: ' || names[command_ids[id]])
+    end
   end
   return 0
 
@@ -316,7 +330,7 @@ prepare_controls: procedure = .int expose tools source work compiler
   end
   return 0
 
-check_controls: procedure = .int expose vm work codec
+check_controls: procedure = .int expose tools vm work codec
   arg generation = .int
   root = work || '/G' || generation
   if make_directory(root || '/controls') <> 0 then return 1
@@ -324,9 +338,10 @@ check_controls: procedure = .int expose vm work codec
   i = .int; command = .string[]
   do i = 1 to fixtures[0]
     call arraydrop command
-    command[1] = vm; command[2] = '--no-autoload'; command[3] = root || '/commands/self-assemble.rxbin'; command[4] = codec
-    command[5] = '-a'; command[6] = work || '/controls/' || fixtures[i] || '.rxas'
-    command[7] = root || '/controls/' || fixtures[i] || '.rxbin'; command[8] = '0'
+    command[1] = vm; command[2] = '--no-autoload'; command[3] = '--provider-path'; command[4] = tools || '/bin/providers'
+    command[5] = root || '/commands/self-assemble.rxbin'; command[6] = codec
+    command[7] = '-a'; command[8] = work || '/controls/' || fixtures[i] || '.rxas'
+    command[9] = root || '/controls/' || fixtures[i] || '.rxbin'; command[10] = '0'
     if stage('G' || generation || '-assemble-control-' || fixtures[i],command) <> 0 then return 1
     if generation == 2 then do
       if \same_binary(work || '/G1/controls/' || fixtures[i] || '.rxbin',root || '/controls/' || fixtures[i] || '.rxbin') then
@@ -335,8 +350,9 @@ check_controls: procedure = .int expose vm work codec
   end
   do i = 2 to fixtures[0]
     call arraydrop command
-    command[1] = vm; command[2] = '--no-autoload'; command[3] = root || '/controls/' || fixtures[i] || '.rxbin'
-    if i == 3 then command[4] = root || '/controls/inlineprovider.rxbin'
+    command[1] = vm; command[2] = '--no-autoload'; command[3] = '--provider-path'; command[4] = tools || '/bin/providers'
+    command[5] = root || '/controls/' || fixtures[i] || '.rxbin'
+    if i == 3 then command[6] = root || '/controls/inlineprovider.rxbin'
     if stage('G' || generation || '-execute-control-' || fixtures[i],command) <> 0 then return 1
     output = read_lines(last_stage_path() || '.stdout.txt'); errors = read_lines(last_stage_path() || '.stderr.txt')
     if errors[0] <> 0 | \control_output(fixtures[i],output) then return execution_error('independent G control output: ' || fixtures[i])

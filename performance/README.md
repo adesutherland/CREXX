@@ -37,6 +37,7 @@ merely to preserve investigation history.
 | Tool | Purpose |
 | --- | --- |
 | `tools/run_cross_runtime.crexx` | Serial correctness-gated capture for one workload/runtime cell |
+| `tools/run_llrxas_selfbuild.crexx` | Two-generation Level L assembler self-build from prepared RXAS and image pairs |
 | `tools/run_cross_runtime_matrix.crexx` | Formal timing/RSS matrix, summaries and aggregate reporting |
 | `tools/run_lifecycle.crexx` | Compile/translate and cold load-to-first-result capture |
 | `tools/run_evidence_bundle.crexx` | Exact-image timing, profiling and RXSEQ orchestration |
@@ -75,8 +76,24 @@ RXAS and public-service fixtures remain independent controls. Their API,
 resource and ownership duties live in the
 [IR](../langtools/doc/ir-design.md) and
 [RXAS](../langtools/doc/rxas-design.md) guides. The former interpreted programme
-has one [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach);
-there is no active multi-generation or interpreted tuning recipe here.
+has one [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach).
+
+The `performance_llrxas_selfbuild_preparation` CMake target prepares the
+runner, native-built RXAS/image pairs in their owning build tree, and the G
+compiler and process-capture controls. Give the runner that tree as
+`--tools`, its matching checkout as `--source`, a new absolute `--work`
+directory, and prepared profiling-off and profiling-on Release VM builds as
+`--build` and `--profile-build`. Select `--capabilities all` for E4. The
+runner checks G1/G2 module bytes and public accounting, links each command
+using the owning link order, and compares the linked packages and commands
+byte-for-byte. A fresh preparation supplies a fresh input cohort. Keep the
+checkout and prepared tools, providers, recipes and pairs fixed during the run.
+
+E4 also requires finite elapsed limits for the full run and each step. The
+runner's work and byte thresholds are advisory. A bounded full run still
+needs a deadline-aware stage launcher with descendant cleanup and an overall
+wall-clock limit. Use the maintained `llrxas_self_assemble` one-module worker
+with explicit process limits for bounded E4 cells.
 
 `tools/run_lifecycle.crexx` is also Level B cREXX. It keeps lifecycle phases
 outside the steady-state aggregate and emits one CSV row per runtime, phase and
