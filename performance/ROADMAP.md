@@ -318,6 +318,18 @@ The Level L RXIR prototype on local `hotfix2` (`4894fdf8c`,
 RXAS selectors, then assembles, links and interprets the resulting RXBIN. VM
 machine-code generation and runtime integration would need their own proof.
 
+**Research controls.** The [isolated loop and RXPA experiments](../research/rxvm-jit/README.md)
+compare stock Level B with AOT and LLVM ORC. The Bounce batch moves state out
+of objects and amortizes one native entry across many updates. A guarded native
+region on unchanged RXBIN must still prove alias visibility, precise exits,
+fallback, startup and memory cost. The decimal control retains the owning
+decNumber operations. Check the native pipelines as well as the source:
+Clang and LLVM's library O3 pipeline can make different SLP vectorization
+choices. Link order and handler tier are separate experimental variables.
+Retain `profile-20` as the common control. Qualify GCC threaded
+`profile-30` on held-out workloads before selecting a product change, and
+isolate the CALL1 family before crediting it with a panel-level effect.
+
 ### Acceptance criteria
 
 1. **PERF-JIT-01-AC01 — done.** Identify the current execution, placement and
@@ -370,7 +382,13 @@ machine-code generation and runtime integration would need their own proof.
    [Ertl and Paysan, instruction-pointer updates](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2024.14),
    [Measurement governance](PERFORMANCE-GOVERNANCE.md).
 3. **PERF-JIT-01-STEP03 — todo, AC03.** Start with matched current `profile-20`
-   and `all-inline` binaries. Inspect the final linked `rxvm` target for each
+   and `all-inline` binaries. For the duplicated normal/worker body, scope the
+   string handlers’ five local C labels to the worker expansion. Verify the
+   affected handlers and the selected engine’s optimized all-inline build before
+   timing it. A syntax-only pass does not establish that GCC can optimize the
+   full threaded core within a memory-limited guest. Use a named intermediate
+   panel there and keep the full comparison open.
+   Inspect the final linked `rxvm` target for each
    contender and distinguish handler placement from block and function layout.
    Screen profile-guided optimization, link-time optimization, linker function
    ordering or post-link layout only when the profile and supported toolchain

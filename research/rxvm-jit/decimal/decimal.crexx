@@ -1,0 +1,44 @@
+/* Repeat the decimal string increment from the taken RexxCPS j-loop path. */
+options levelb comments_dash numeric_classic
+import rxfnsb
+
+numeric digits 9
+arg argv = .string[]
+
+if argv[0] <> 2 then return 2
+if length(argv[1]) < 1 | length(argv[1]) > 8 then return 2
+if length(argv[2]) < 1 | length(argv[2]) > 9 then return 2
+if verify(argv[1], "0123456789") <> 0 then return 2
+if verify(argv[2], "0123456789") <> 0 then return 2
+count = argv[1] as .int
+seed = argv[2] as .int
+if count > 20000000 | seed > 900000000 then return 2
+
+one = "1" as .decimal
+initial_text = seed as .string
+first_result = ""
+first_elapsed = .int
+elapsed = .int
+result = .string
+
+do sample = 1 to 2
+  state_text = initial_text
+  checksum = 0
+  started = time("us") as .int
+  do count
+    state_text = ((state_text as .decimal) + one) as .string
+    checksum = checksum + length(state_text)
+  end
+  elapsed = (time("us") as .int) - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  result = "result kernel=decimal count="count "value="state_text "checksum="checksum
+  if sample = 1 then do
+    first_result = result
+    first_elapsed = elapsed
+  end
+end
+
+if first_result <> result then return 1
+say result
+say "timing mode=rxvm first_us="first_elapsed "warm_us="elapsed
+return 0

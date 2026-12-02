@@ -1,0 +1,49 @@
+/*
+ * Isolated scalar control for the seed recurrence in awfy_bounce.crexx.
+ * Derived from the SOM benchmark suite under the MIT license.
+ */
+options levelb comments_dash
+import rxfnsb
+
+arg argv = .string[]
+
+if argv[0] <> 2 then return 2
+count = read_integer(argv[1])
+initial_seed = read_integer(argv[2])
+if count < 0 | count > 20000000 then return 2
+if initial_seed < 0 | initial_seed > 1000000 then return 2
+
+first_result = ""
+first_elapsed = .int
+elapsed = .int
+result = .string
+do sample = 1 to 2
+  state_seed = initial_seed
+  checksum = 0
+  started = time("us") as .int
+  do count
+    state_seed = ((state_seed * 1309) + 13849) <mod> 65536
+    checksum = checksum + state_seed
+  end
+  elapsed = (time("us") as .int) - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  result = "result kernel=random count=" || count || " seed=" || state_seed || " checksum=" || checksum
+  if sample = 1 then do
+    first_result = result
+    first_elapsed = elapsed
+  end
+end
+
+if first_result <> result then return 1
+say result
+say "timing mode=rxvm first_us=" || first_elapsed || " warm_us=" || elapsed
+return 0
+
+read_integer: procedure = .int
+  arg source_text = .string
+  if length(source_text) > 8 then return -20000001
+  digits_text = source_text
+  if left(digits_text, 1) = "-" then digits_text = substr(digits_text, 2)
+  if digits_text = "" then return -20000001
+  if verify(digits_text, "0123456789") <> 0 then return -20000001
+  return source_text as .int
