@@ -2,6 +2,7 @@
 options levelb
 namespace context_output expose saytext textwrite codepoint tracewrite failure capture crexxwrite
 import rxfnsb
+import _rxsysb
 
 main: procedure = .int
   arg arguments = .string[]
@@ -55,8 +56,38 @@ capture: procedure = .int
   address CONSOLE "emit" output output_text error error_text
   if output_text <> "ADDRESS_PRIVATE" then return 1
   if error_text <> "ADDRESS_ERROR_PRIVATE" then return 2
+  lines = .string[]
+  error_text = "prefix:"
+  address CONSOLE "chunks" output lines error error_text
+  if lines[0] <> 2 then return 3
+  if lines[1] <> "first" | lines[2] <> "second" then return 4
+  if error_text <> "prefix:stderr" then return 5
+  counts = .int[]; counts[1] = 0; counts[2] = 0
+  stream = .addressredirect.output_stream(.flushcounter(reference counts))
+  status = _address("CONSOLE","chunks",.addressredirect.none(),stream,_redir2string(reference error_text))
+  if status <> 0 | counts[1] <> 13 | counts[2] <> 2 then return 6
   return 0
 
 crexxwrite: procedure = .int
   address crexx "echo CREXX_PRIVATE"
   return rc
+
+/** Count delivered bytes and calls on the underlying stream across copied
+ * request endpoints and a new write after the provider's explicit flush. */
+flushcounter: class implements .addressbytestream
+  _counts = reference .int[]
+  *: factory
+    arg counts = reference .int[]
+    _counts = counts
+    return
+  input_snapshot: method = .binary
+    return ''x as .binary
+  append_bytes: method = .void
+    arg bytes = .binary
+    counts = dereference _counts
+    counts[1] = counts[1] + <blen>(bytes)
+    return
+  finish: method = .void
+    counts = dereference _counts
+    counts[2] = counts[2] + 1
+    return
