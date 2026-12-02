@@ -187,6 +187,7 @@ typedef struct { char key[256]; int opcode; } Lookup;
 typedef struct { const char *name; int field; int numeric; } Query;
 typedef struct { RxOpAbiContract contract; uint32_t start; uint32_t size; } AbiTable;
 #define ABI_TABLE_LIMIT 64u
+enum { CATALOG_FIELDS = 139 };
 
 static size_t abi_table(AbiTable *tables, size_t *count, RxOpAbiContract contract) {
     size_t i;
@@ -268,6 +269,43 @@ static void hex_file(FILE *out, FILE *input) {
 static void hex_u32(FILE *out, uint32_t value) {
     unsigned int i;
     for (i = 0; i < 4; ++i) fprintf(out, "%02X", (value >> (i * 8)) & 255u);
+}
+
+static int catalog_position(FILE *stream, uint32_t *position) {
+    long offset = ftell(stream);
+    if (offset < 0 || (unsigned long)offset > UINT32_MAX) return 0;
+    *position = (uint32_t)offset;
+    return 1;
+}
+
+static void hex_u16(FILE *out, uint16_t value) {
+    fprintf(out, "%02X%02X", (unsigned int)value & 255u, (unsigned int)value >> 8);
+}
+
+/* Each opcode has CATALOG_FIELDS starts and one row-end sentinel. The
+ * difference between adjacent starts includes one ASCII space or newline.
+ * Check that invariant and the offset width before publishing the index. */
+static int hex_field_index(FILE *out, FILE *rows, const uint32_t *sizes) {
+    int opcode;
+    if (fseek(rows, 0, SEEK_SET)) return 0;
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+        uint32_t position, start = 0, size = sizes[opcode];
+        unsigned int column = 0;
+        if (size > UINT16_MAX) return 0;
+        hex_u16(out, 0);
+        for (position = 0; position < size; ++position) {
+            int byte = fgetc(rows);
+            if (byte == ' ' || byte == '\n') {
+                if (position == start || (byte == '\n') != (position + 1 == size) ||
+                    ++column > CATALOG_FIELDS) return 0;
+                start = position + 1;
+                hex_u16(out, (uint16_t)start);
+            }
+            else if (byte < '!' || byte > '~') return 0;
+        }
+        if (start != size || column != CATALOG_FIELDS) return 0;
+    }
+    return 1;
 }
 
 static size_t local_rule_count(void) {
@@ -550,6 +588,7 @@ int main(int argc, char **argv) {
     const char *output;int typed=0;
     size_t path_size;
     int opcode, write_failed, temporary_owned = 0, result = 1;
+    uint32_t end;
     Lookup lookup[OP_MAX_INSTRUCTIONS];
     uint32_t row_start[OP_MAX_INSTRUCTIONS], row_size[OP_MAX_INSTRUCTIONS];
     uint32_t key_start[OP_MAX_INSTRUCTIONS], key_size[OP_MAX_INSTRUCTIONS];
@@ -591,7 +630,7 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION", out);
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION", out);
     if (typed) fputs(" LL_RXAS_LIVENESS_TYPED",out);
     fputs("\n  /* Exact binary constants share read-only module-pool operands. */\n",out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
@@ -622,7 +661,7 @@ int main(int argc, char **argv) {
                      "%s|%s", name, op->format);
             lookup[lookup_count++].opcode = opcode;
         }
-        row_start[opcode] = (uint32_t)ftell(rows);
+        if (!catalog_position(rows, &row_start[opcode])) goto invalid_extent;
         fprintf(rows, "%s %s %d %d %d %u %d %d ",
                 name, nonempty(op->format), (int)effect.flow,
                 (int)effect.state, (int)effect.implicit, effect.semantics,
@@ -749,14 +788,15 @@ int main(int argc, char **argv) {
                 (unsigned int)attribute.kind, attribute.object_operand,
                 attribute.index_operand, attribute.value_operand,
                 attribute.component, attribute.flag_mask);
-        row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
+        if (!catalog_position(rows, &end) || end < row_start[opcode]) goto invalid_extent;
+        row_size[opcode] = end - row_start[opcode];
     }
     /* Store each native immutable contract once. The opcode row holds only
      * mode-specific table IDs; common leave templates are not duplicated. */
     for (entry = 0u; entry < abi_count; ++entry) {
         const RxOpAbiContract *contract = &abi_tables[entry].contract;
         size_t i;
-        abi_tables[entry].start = (uint32_t)ftell(rows);
+        if (!catalog_position(rows, &abi_tables[entry].start)) goto invalid_extent;
         fprintf(rows, "%s %lu", rxop_abi_state_name(contract->state),
                 (unsigned long)contract->count);
         for (i = 0u; i < contract->count; ++i) {
@@ -772,19 +812,26 @@ int main(int argc, char **argv) {
                     rxop_abi_repeat_name(step->repeat));
         }
         fputc('\n', rows);
-        abi_tables[entry].size = (uint32_t)ftell(rows) - abi_tables[entry].start;
+        if (!catalog_position(rows, &end) || end < abi_tables[entry].start) goto invalid_extent;
+        abi_tables[entry].size = end - abi_tables[entry].start;
     }
     qsort(lookup, lookup_count, sizeof(*lookup), compare_lookup);
     for (entry = 0; entry < lookup_count; ++entry) {
-        key_start[entry] = (uint32_t)ftell(keys);
+        if (!catalog_position(keys, &key_start[entry])) goto invalid_extent;
         fputs(lookup[entry].key, keys);
-        key_size[entry] = (uint32_t)ftell(keys) - key_start[entry];
+        if (!catalog_position(keys, &end) || end < key_start[entry]) goto invalid_extent;
+        key_size[entry] = end - key_start[entry];
     }
     write_failed = ferror(rows) || ferror(keys);
     fputs("  constant LL_RXAS_ROWS = '", out); hex_file(out, rows);
     fputs("'x as .binary\n  constant LL_RXAS_ROWINDEX = '", out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         hex_u32(out, row_start[opcode]); hex_u32(out, row_size[opcode]);
+    }
+    fputs("'x as .binary\n  constant LL_RXAS_FIELDINDEX = '", out);
+    if (!hex_field_index(out, rows, row_size)) {
+        fputs("invalid catalogue field count, separators or offset width\n", stderr);
+        goto cleanup;
     }
     fputs("'x as .binary\n  constant LL_RXAS_ABIINDEX = '", out);
     for (entry = 0u; entry < abi_count; ++entry) {
@@ -806,7 +853,7 @@ int main(int argc, char **argv) {
     if (typed) typed_methods(out);
     fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);
-    typed_fputs(out,typed,"\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
+    fputs("\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
           "  /* Preflight before the one owned descriptor slice per opcode. */\n"
           "  rowextent: method = .int\n    arg opcode = .int\n"
           "    if opcode < 0 | opcode >= count() then return 0\n"
@@ -817,15 +864,21 @@ int main(int argc, char **argv) {
           "    size = <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
           "    slice = .binary\n    assembler bresize slice,size\n"
           "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
-          "    return slice as .string\n"
-          "  field: method = .string\n    arg opcode = .int, column = .int\n"
+          "    return slice as .string\n", out);
+    fprintf(out, "  field: method = .string\n    arg opcode = .int, column = .int\n"
           "    if opcode < 0 | opcode >= count() then return ''\n"
-          "    start = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
-          "    size = <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
+          "    if column < 1 then return word('',column)\n"
+          "    if column > %d then return ''\n"
+          "    offset = (opcode * %d + column - 1) * 2\n"
+          "    start = <at..u16>(offset) LL_RXAS_FIELDINDEX\n"
+          "    next = <at..u16>(offset + 2) LL_RXAS_FIELDINDEX\n"
+          "    size = next - start - 1\n"
+          "    rowstart = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
+          "    start = rowstart + start\n"
           "    slice = .binary\n    assembler bresize slice,size\n"
           "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
-          "    row = slice as .string\n    return word(row,column)\n"
-          "  find: method = .int\n    arg mnemonic = .string, signature = .string\n"
+          "    return slice as .string\n", CATALOG_FIELDS, CATALOG_FIELDS + 1);
+    typed_fputs(out,typed,"  find: method = .int\n    arg mnemonic = .string, signature = .string\n"
           "    key = lower(mnemonic) || '|' || signature\n"
           "    low = 0; high = <blen>(LL_RXAS_KEYINDEX) <idiv> 12 - 1\n    do while low <= high\n"
           "      middle = low + (high - low) <idiv> 2\n"
@@ -1183,6 +1236,10 @@ int main(int argc, char **argv) {
     }
     temporary_owned = 0;
     result = 0;
+    goto cleanup;
+
+invalid_extent:
+    fputs("invalid catalogue row or key extent\n", stderr);
 
 cleanup:
     if (close_catalog_data(rows, rows_path)) result = 1;
