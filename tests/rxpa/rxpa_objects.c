@@ -145,7 +145,7 @@ METHODPROCEDURE(callback_box)
 {
     rxpa_attribute_value args[1];
     args[0] = ARG0;
-    if (CALLMETHOD(ARG1, "rxsig1|apply|.int|value=.rxpa_objects..counter", 1, args, RETURN)) return;
+    if (CALLMETHOD(ARG1, "rxsig1|apply|.int|expose value=.rxpa_objects..counter", 1, args, RETURN)) return;
     RESETSIGNAL
 }
 METHODPROCEDURE(fail_box)
@@ -193,7 +193,7 @@ ADDMETHOD("rxpa_objects.counter", "read", ".int", "");
 ADDMETHOD("rxpa_objects.counter", "add", ".int", "amount=.int");
 ADDDEFAULTMETHODPROC(double_box, "rxpa_objects.counter", "doubled", ".int", "");
 ADDINTERFACE("rxpa_objects.callback");
-ADDMETHOD("rxpa_objects.callback", "apply", ".int", "value=.rxpa_objects..counter");
+ADDMETHOD("rxpa_objects.callback", "apply", ".int", "expose value=.rxpa_objects..counter");
 ADDCLASS("rxpa_objects.box");
 ADDIMPLEMENTS("rxpa_objects.box", "rxpa_objects.counter");
 ADDFACTORYPROC(make_box, "rxpa_objects.box", ".rxpa_objects..box", "initial=.int");

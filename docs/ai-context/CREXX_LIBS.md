@@ -1393,7 +1393,9 @@ PROCEDURE(invoke)
 }
 ```
 
-The receiver must be a live, initialized cREXX object. The descriptor is the
+The receiver must be a live, initialized cREXX object. When a plugin forwards receiver changes to its caller, declare the native
+procedure parameter as `expose receiver=.callback` in its `ADDPROC` signature.
+A VALUE parameter gives the callback a local copy. The descriptor is the
 canonical `rxsig1|name|return_type|arguments` form, with fully qualified user
 types in the argument signature, and is checked against the
 concrete receiver class at runtime. The argument array and result are borrowed
