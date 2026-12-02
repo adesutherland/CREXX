@@ -1715,13 +1715,11 @@ static int ast_inline_statement(Context *context,
             } else if (inline_node_has_array_shape(ret_expr) ||
                 (inline_node_needs_attr_copy(ret_expr) &&
                  (ret_expr->value_type == TP_BINARY || ret_expr->target_type == TP_BINARY))) {
-                ret_rhs = inline_clone_subtree(context, ret_expr, &clone_state);
-                if (!ret_rhs) {
-                    inline_debug_fail_closed(context, call_node, proc_sym, "failed to clone aggregate return expression");
-                    goto fail;
-                }
-
-                if (!inline_is_direct_symbol_actual(ret_expr)) {
+                /* Capture owns its clone. Cloning the same aggregate twice
+                 * in one map would reuse nested scopes/associations. */
+                if (inline_is_direct_symbol_actual(ret_expr)) {
+                    ret_rhs = inline_clone_subtree(context, ret_expr, &clone_state);
+                } else {
                     ret_rhs = inline_create_temp_value_ref(context,
                                                            instr_list,
                                                            inline_scope,

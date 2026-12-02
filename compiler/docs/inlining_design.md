@@ -72,6 +72,15 @@ that is intentional. The general part is the reusable inline expansion core:
 - clone the callee instruction tree
 - rewrite returns according to the call-site bucket
 
+Aggregate return capture owns exactly one clone of its source expression.
+A direct symbol return is cloned once; a computed aggregate is cloned by the
+capture-once materializer. Do not preclone it and then recapture the original
+through the same map: that reuses nested scope/exit associations and can bind
+an already-inlined getter to a stale receiver instead of the constructed local.
+The `inline_nested_receiver_clone` fixture keeps construction as an ordinary
+factory call and checks the getter through nested procedure expansion against
+independently authored binary length and byte values.
+
 The call-site buckets are deliberately specific. They are the points where
 control-flow, expression value delivery, live receiver binding, and register
 liveness differ. Treating those as "just tree copying" is unsafe, because a
