@@ -731,12 +731,17 @@ it must not replace the measured execution work with an expanding proof project.
   Direct field counts on the frozen input identify three owned integer
   columns, `state._storage`, `_domain` and `_cells`, as the largest source
   of inactive visits across four measured state registers. The releases
-  occurred in separate reference fields. First test avoiding the whole-state
-  argument copy for the ordinary register path in `refstorage()`. Use the
-  matched reference view once and retain address resolution for address
-  operands. Separately compare a packed representation of the three columns
-  on lookup, insertion, merge and VALUE snapshot, including the cost of
-  growing and moving rows. Check visits and ordinary whole-module time.
+  occurred in separate reference fields. Two independent generated-worker
+  experiments passed on frozen `llirssa` with all six groups, exact rich RXAS,
+  bytecode and public accounting. Resolving the matched ordinary register
+  view directly avoids the `refstorage()` state copy and retains address
+  resolution for address operands. A separate worker packs the three columns
+  into fixed-width binary rows, keeps the logical length exact for VALUE
+  copies, and moves consecutive rows on insertion and merge. Packing removed
+  more physical visits and gave the larger ordinary elapsed-time saving.
+  The packed arm also passed exact admission, one-unit refusal and fresh
+  retry on the sparse-join fixture. The isolated arms share the frame fix.
+  A joint speedup requires its own matched worker and measurement.
 
   **Integer-array review.** Inventory owning fields, local grow/reset sites,
   parameters, references and results separately. For a frequent procedure,
