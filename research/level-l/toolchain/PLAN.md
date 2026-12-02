@@ -103,8 +103,9 @@ and continuation owner; do not create another plan, checkout or results archive.
   frozen 66-module closure (RPERF-AC08). RPERF-AC07 remains open for
   generated-worker benefit. The independent module comparison found a
   width-sensitive preparation cost on the bounded ladder and missed fused
-  branches in generated `llrxasmachine`. Next attribute projected call-state
-  transfer on the two fact revisions. Retain the frozen routes for comparison.
+  branches in generated `llrxasmachine`. Survey real-module opportunities and
+  estimate their recoverable time before agreeing a repair. Retain the frozen
+  routes for comparison.
 
 ### RPERF-VERIFY01 — optimizer oracle tooling
 
@@ -613,7 +614,13 @@ it must not replace the measured execution work with an expanding proof project.
      explicit finite cap and keep all writable diagnostic outputs outside the
      frozen input directory. Verify both rich RXAS checkpoints and the public
      rich result records against the ordinary worker before using the counts.
-     Choose one structural repair at the measured owner under the constitution.
+     Before proposing a repair, use the [impact reporting tools](../../../performance/README.md#optimizer-impact-estimates)
+     to rank the opportunities together. Record the ordinary unchanged-run
+     spread, attributable time, eligible occurrences or bytes, and any overlap.
+     Price removable work with matched, output-checked replay pairs, including
+     replacement and setup costs. Show unpriced regions and bounds explicitly.
+     Agree one scope under the constitution, then compare the forecast with the
+     profiling-off real-module result. Keep research measurements in conversation.
   3. Rebuild affected dependencies and replay the same real all-six input.
      Check the output image, public accounting, defined behaviour and
      independent emitted shape. A valid keep establishes completion. Report
@@ -1289,6 +1296,15 @@ reuse before any query shortcut. The existing C comparison covers liveness, not
 this producer; its next native counterpart must execute the admitted transfer
 work rather than import solved answers. Do not repeat the global trace merely
 to re-establish this causal chain.
+
+The all-six `llrxasmachine` survey priced direct field access against the
+ordered calls on the frozen worker. The generated catalogue materialises a
+whole row for one column; immutable field offsets kept every checked value
+and signal in the isolated replay. Integrated wall time, encoded index size
+and the applicable scaling gate still need a decision before a product edit.
+The nested plain register resolutions in transfer have a smaller measured
+cost. Setup outside point facts, other cleanup work and VALUE retirement
+remain candidates with unpriced removable work.
 
 On frozen `llrxasmachine`, the hot fact requests straddle an early rewrite
 and a render into a fresh arena. A whole-solve cache keyed to the old arena
