@@ -7179,7 +7179,19 @@ START_OF_INSTRUCTIONS
 #include "rxvmhandlers_core.inc"
 #include "rxvmhandlers_control.inc"
 #include "rxvmhandlers_numeric.inc"
+/* The sparse worker shares this function with ordinary dispatch. C labels
+ * have function scope, so namespace the string handlers' local labels here. */
+#define hexm2 rxvm_sparse_hexm2
+#define hexm3 rxvm_sparse_hexm3
+#define hexdispatch rxvm_sparse_hexdispatch
+#define blankfound rxvm_sparse_blankfound
+#define nonblankfound rxvm_sparse_nonblankfound
 #include "rxvmhandlers_string.inc"
+#undef nonblankfound
+#undef blankfound
+#undef hexdispatch
+#undef hexm3
+#undef hexm2
 #include "rxvmhandlers_system.inc"
 #include "rxvmhandlers_channel.inc"
 
