@@ -82,6 +82,39 @@ endif()
 if(NOT profile_csv MATCHES "call,\"procedure_profile.worker\",\"direct_bytecode\"")
     message(FATAL_ERROR "profile CSV does not contain per-site call rows")
 endif()
+function(check_reference_cleanup report)
+    # The first worker and root are flagged. The recycled second worker is
+    # clean. Owned top-level slots are five locals and the two a0 cells.
+    foreach(row IN ITEMS
+            "frames_flagged:2" "frames_skipped:1" "frame_owned_slots:7"
+            "attribute_capacity_slots:16" "attribute_active_slots:5"
+            "attribute_inactive_slots:11" "identities_released:1"
+            "payloads_released:3" "ancestor_probes:3" "ancestor_writes:2"
+            "ancestor_covered_stops:1" "attribution_unavailable:0")
+        string(REPLACE ":" ";" fields "${row}")
+        list(GET fields 0 metric)
+        list(GET fields 1 expected)
+        if(NOT report MATCHES
+                "(^|\n)reference_cleanup,\"retirement\",\"${metric}\",,${expected},0,0,0,0,0[^\r\n]*,\"complete\"(\r?\n|$)")
+            message(FATAL_ERROR "reference cleanup row differs for ${metric}: expected count ${expected} and complete status")
+        endif()
+    endforeach()
+
+    # The active caller at worker's RET is main. Attribute the retired
+    # backing to the worker, including when its frame comes from the recycler.
+    foreach(row IN ITEMS "frames_flagged:1" "frame_owned_slots:6"
+            "attribute_capacity_slots:16" "attribute_inactive_slots:11")
+        string(REPLACE ":" ";" fields "${row}")
+        list(GET fields 0 metric)
+        list(GET fields 1 expected)
+        if(NOT report MATCHES
+                "(^|\n)reference_cleanup_procedure,\"procedure_profile.worker\",\"${metric}\",,${expected},0,0,0,0,0[^\r\n]*,\"complete\"(\r?\n|$)")
+            message(FATAL_ERROR "worker retirement row differs for ${metric}: expected count ${expected} and complete status")
+        endif()
+    endforeach()
+endfunction()
+check_reference_cleanup("${profile_csv}")
+
 if(profile_error MATCHES "VM PROFILE")
     message(FATAL_ERROR "profile table leaked to stderr despite file output")
 endif()
@@ -141,6 +174,7 @@ if(NOT counts_census_compare EQUAL 0)
     message(FATAL_ERROR "counts-only value censuses are not deterministic")
 endif()
 file(READ "${counts_output}" counts_csv)
+check_reference_cleanup("${counts_csv}")
 if(NOT counts_csv MATCHES "summary,profile_mode,counts")
     message(FATAL_ERROR "counts CSV does not identify counts mode")
 endif()
@@ -160,6 +194,10 @@ if(NOT table_result EQUAL 0)
             "table-profiled VM failed with ${table_result}\nstdout:\n${table_program_output}\nstderr:\n${table_error}")
 endif()
 file(READ "${table_output}" profile_table)
+if(NOT profile_table MATCHES
+        "Reference cleanup.*attribute_inactive_slots[ ]+11.*Reference cleanup by retired callable.*procedure_profile.worker[ ]+1[ ]+6[ ]+16[ ]+11")
+    message(FATAL_ERROR "profile table does not contain expected cleanup counts")
+endif()
 if(NOT profile_table MATCHES
         "VM PROFILE.*Instructions.*Procedures and methods.*procedure_profile.worker.*Value operations.*Frame-entry phases.*Branch sites.*Call-path census.*Observed exact call rows.*Return placement.*Dynamic selection.*Call-window attribution.*Signal-unwind call-window restoration")
     message(FATAL_ERROR "non-CSV filename did not select table output")

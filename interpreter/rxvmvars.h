@@ -1050,19 +1050,57 @@ RX_INLINE void null_terminate_string_buffer(value *v) {
 /* Releases reference identities/payload retains for storage whose lifetime ended.
  * Reusable buffers and ordinary value contents are intentionally left intact.
  */
+#ifdef CREXX_VM_PROFILING
+static void rxvm_reference_lifetime_walk(value* v,
+                                         rxvm_profile_reference_walk *counts) {
+#else
 RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
+#endif
     size_t i;
 
     if (!v) return;
-    if (v->reference_identity) rxvm_reference_identity_release(v);
-    if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (v->reference_identity) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) counts->identities_released++;
+#endif
+        rxvm_reference_identity_release(v);
+    }
+    if (v->reference_payload) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) counts->payloads_released++;
+#endif
+        rxvm_reference_value_release_payload(v);
+    }
 
     if (v->unlinked_attributes) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) {
+            counts->capacity_slots += v->max_num_attributes;
+            counts->active_slots += v->num_attributes;
+        }
+#endif
         for (i = 0; i < v->max_num_attributes; i++) {
+#ifdef CREXX_VM_PROFILING
+            rxvm_reference_lifetime_walk(v->unlinked_attributes[i], counts);
+#else
             release_value_reference_lifetime(v->unlinked_attributes[i]);
+#endif
         }
     }
 }
+
+#ifdef CREXX_VM_PROFILING
+RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
+    rxvm_profile_state *profile = rxvm_profile_reference_cleanup_scope();
+    if (!profile) {
+        rxvm_reference_lifetime_walk(v, NULL);
+        return;
+    }
+    rxvm_profile_reference_walk counts = {0};
+    rxvm_reference_lifetime_walk(v, &counts);
+    rxvm_profile_record_reference_walk(profile, &counts);
+}
+#endif
 
 /* Clears a value's contents while preserving its own storage reference identity. */
 RX_MOSTLYINLINE void clear_value_contents(value* v) {

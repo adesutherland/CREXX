@@ -19,6 +19,7 @@
 #endif
 
 struct rxvm_context;
+struct proc_runtime;
 
 typedef struct rxvm_profile_counter {
     uint64_t count;
@@ -48,6 +49,13 @@ typedef enum rxvm_profile_callable_kind {
     RXVM_PROFILE_FACTORY
 } rxvm_profile_callable_kind;
 
+typedef struct rxvm_profile_reference_frame {
+    uint64_t flagged;
+    uint64_t owned_slots;
+    uint64_t capacity_slots;
+    uint64_t inactive_slots;
+} rxvm_profile_reference_frame;
+
 typedef struct rxvm_profile_procedure {
     char *module_name;
     char *name;
@@ -65,6 +73,7 @@ typedef struct rxvm_profile_procedure {
     rxvm_profile_counter entry_overhead;
     rxvm_profile_counter exit_overhead;
     rxvm_profile_counter native_total;
+    rxvm_profile_reference_frame reference_frame;
 } rxvm_profile_procedure;
 
 typedef enum rxvm_profile_call_path {
@@ -309,6 +318,31 @@ typedef struct rxvm_profile_branch_row {
     uint64_t cross_module;
 } rxvm_profile_branch_row;
 
+typedef enum rxvm_profile_reference_cleanup_metric {
+    RXVM_PROFILE_REFERENCE_FRAMES_FLAGGED = 0,
+    RXVM_PROFILE_REFERENCE_FRAMES_SKIPPED,
+    RXVM_PROFILE_REFERENCE_FRAME_OWNED_SLOTS,
+    RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS,
+    RXVM_PROFILE_REFERENCE_ATTRIBUTE_ACTIVE_SLOTS,
+    RXVM_PROFILE_REFERENCE_ATTRIBUTE_INACTIVE_SLOTS,
+    RXVM_PROFILE_REFERENCE_IDENTITIES_RELEASED,
+    RXVM_PROFILE_REFERENCE_PAYLOADS_RELEASED,
+    RXVM_PROFILE_REFERENCE_ANCESTOR_PROBES,
+    RXVM_PROFILE_REFERENCE_ANCESTOR_WRITES,
+    RXVM_PROFILE_REFERENCE_ANCESTOR_COVERED_STOPS,
+    RXVM_PROFILE_REFERENCE_CLEANUP_METRIC_COUNT
+} rxvm_profile_reference_cleanup_metric;
+
+/* Batched per retired frame or standalone owned value walk. Each visited
+ * child is individually backed by a value and belongs to a unique physical
+ * parent, so one walk fits the process address space. Run totals saturate. */
+typedef struct rxvm_profile_reference_walk {
+    uint64_t capacity_slots;
+    uint64_t active_slots;
+    uint64_t identities_released;
+    uint64_t payloads_released;
+} rxvm_profile_reference_walk;
+
 typedef struct rxvm_profile_state {
     int enabled;
     int timing_enabled;
@@ -429,6 +463,8 @@ typedef struct rxvm_profile_state {
     uint64_t swap_operations;
     uint64_t defensive_argument_copies;
     uint64_t attribution_degraded;
+    uint64_t reference_cleanup[RXVM_PROFILE_REFERENCE_CLEANUP_METRIC_COUNT];
+    int reference_cleanup_attribution_unavailable;
     uint64_t signal_unwind_events;
     uint64_t signal_bytecode_frames_discarded;
     uint64_t signal_argument_windows_restored;
@@ -464,6 +500,14 @@ void rxvm_profile_record_allocation(rxvm_profile_allocation_kind kind,
 void rxvm_profile_record_frame_activation(int reused, size_t frame_bytes,
                                           size_t value_slots);
 void rxvm_profile_record_frame_release(void);
+rxvm_profile_state *rxvm_profile_reference_cleanup_scope(void);
+void rxvm_profile_record_reference_frame(rxvm_profile_state *state,
+                                         const struct proc_runtime *runtime,
+                                         size_t owned_slots,
+                                         const rxvm_profile_reference_walk *walk);
+void rxvm_profile_record_reference_walk(rxvm_profile_state *state,
+                                        const rxvm_profile_reference_walk *walk);
+void rxvm_profile_record_reference_ancestors(size_t writes, int covered_stop);
 void rxvm_profile_record_value_operation(rxvm_profile_value_operation operation,
                                          const value *payload);
 void rxvm_profile_record_value_typed(rxvm_profile_value_operation operation,

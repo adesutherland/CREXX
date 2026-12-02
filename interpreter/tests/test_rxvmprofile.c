@@ -4,6 +4,7 @@
 #include <string.h>
 #include "platform.h"
 #include "rxvmprofile.h"
+#include "rxvmintp.h"
 #include "rxvmvars.h"
 
 static void test_value_census_reinitialization(void) {
@@ -69,6 +70,60 @@ static void test_value_census_reinitialization(void) {
         assert(state.value_census_current_totals[metric] == 0u);
     assert(!state.overflowed && !state.value_census_tracking_unavailable);
     rxvm_profile_destroy(&state);
+}
+
+static void test_reference_cleanup_accounting(void) {
+    rxvm_profile_state state = {0};
+    rxvm_profile_procedure procedure = {0};
+    rxvm_profile_reference_walk walk = {3, 1, 1, 2};
+    rxvm_profile_reference_walk empty = {0};
+    rxvm_context context = {0};
+    module owner = {0};
+    module foreign = {0};
+    module *modules[] = {&owner};
+    proc_runtime runtime = {0};
+    proc_runtime foreign_runtime = {0};
+    uint64_t *totals = state.reference_cleanup;
+
+    owner.module_number = foreign.module_number = 1;
+    owner.segment.module = &owner;
+    foreign.segment.module = &foreign;
+    runtime.binarySpace = &owner.segment;
+    foreign_runtime.binarySpace = &foreign.segment;
+    context.modules = modules;
+    context.num_modules = 1;
+    state.context = &context;
+    state.enabled = 1;
+    state.procedures = &procedure;
+    state.procedure_count = 1;
+    totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS] = UINT64_MAX - 1;
+    procedure.reference_frame.capacity_slots = UINT64_MAX - 1;
+    rxvm_profile_record_reference_frame(&state, NULL, 0, NULL);
+    rxvm_profile_record_reference_frame(&state, &runtime, 2, &walk);
+    rxvm_profile_record_reference_walk(&state, &walk);
+
+    assert(state.overflowed);
+    assert(!state.procedure_tracking_unavailable);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAMES_FLAGGED] == 1);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAMES_SKIPPED] == 1);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAME_OWNED_SLOTS] == 2);
+    assert(totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS] == UINT64_MAX);
+    assert(totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_ACTIVE_SLOTS] == 2);
+    assert(totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_INACTIVE_SLOTS] == 4);
+    assert(totals[RXVM_PROFILE_REFERENCE_IDENTITIES_RELEASED] == 2);
+    assert(totals[RXVM_PROFILE_REFERENCE_PAYLOADS_RELEASED] == 4);
+    assert(procedure.reference_frame.flagged == 1);
+    assert(procedure.reference_frame.owned_slots == 2);
+    assert(procedure.reference_frame.capacity_slots == UINT64_MAX);
+    assert(procedure.reference_frame.inactive_slots == 2);
+    assert(!state.reference_cleanup_attribution_unavailable);
+
+    /* A nested unprofiled module can have the same numeric catalogue ID. */
+    rxvm_profile_record_reference_frame(&state, &foreign_runtime, 0, &empty);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAMES_FLAGGED] == 2);
+    assert(procedure.reference_frame.flagged == 1);
+    assert(state.reference_cleanup_attribution_unavailable);
+    assert(!state.procedure_tracking_unavailable);
 }
 
 static void test_balanced_procedure_accounting(void) {
@@ -620,6 +675,7 @@ int main(void) {
     test_restoration_sequence_accounting();
     test_branch_site_accounting();
     test_value_census_reinitialization();
+    test_reference_cleanup_accounting();
 
     return 0;
 }

@@ -1226,14 +1226,23 @@ enum {
 };
 
 static void rxvm_mark_reference_lifetime_ancestors(stack_frame *frame) {
+#ifdef CREXX_VM_PROFILING
+    size_t writes = 0;
+#endif
     /* Borrowed storage can belong to any active ancestor. A covered frame
      * already has its whole parent chain marked for owned-backing retirement.
      * Parent links are fixed for each activation and retirement is LIFO. */
     while (frame && !(frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_CHAIN_COVERED)) {
         frame->reference_lifetime_flags =
                 RXVM_FRAME_REFERENCE_DIRTY | RXVM_FRAME_REFERENCE_CHAIN_COVERED;
+#ifdef CREXX_VM_PROFILING
+        writes++;
+#endif
         frame = frame->parent;
     }
+#ifdef CREXX_VM_PROFILING
+    rxvm_profile_record_reference_ancestors(writes, frame != NULL);
+#endif
 }
 
 static rxvm_ref_owner_kind rxvm_reference_owner_kind_for_storage(stack_frame *frame,
@@ -1291,19 +1300,43 @@ static void rxvm_release_frame_reference_lifetimes(stack_frame *frame) {
     size_t i;
     size_t globals;
     size_t a0_index;
+#ifdef CREXX_VM_PROFILING
+    rxvm_profile_state *profile = rxvm_profile_reference_cleanup_scope();
+    rxvm_profile_reference_walk counts = {0};
+    rxvm_profile_reference_walk *walk = profile ? &counts : NULL;
+#endif
 
     if (!frame || !frame->procedure ||
-        !(frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY)) return;
+        !(frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY)) {
+#ifdef CREXX_VM_PROFILING
+        if (profile && frame && frame->procedure)
+            rxvm_profile_record_reference_frame(profile, NULL, 0, NULL);
+#endif
+        return;
+    }
 
     for (i = 0; i < (size_t)rxvm_owned_local_count(frame->procedure); i++) {
+#ifdef CREXX_VM_PROFILING
+        rxvm_reference_lifetime_walk(frame->baselocals[i], walk);
+#else
         release_value_reference_lifetime(frame->baselocals[i]);
+#endif
     }
 
     globals = frame->procedure->binarySpace ? (size_t)frame->procedure->binarySpace->globals : 0;
     a0_index = (size_t)frame->procedure->locals + globals;
     if (a0_index < frame->number_locals) {
+#ifdef CREXX_VM_PROFILING
+        rxvm_reference_lifetime_walk(frame->baselocals[a0_index], walk);
+#else
         release_value_reference_lifetime(frame->baselocals[a0_index]);
+#endif
     }
+#ifdef CREXX_VM_PROFILING
+    if (profile)
+        rxvm_profile_record_reference_frame(profile, frame->procedure,
+                                            i + (a0_index < frame->number_locals), walk);
+#endif
 
     frame->reference_lifetime_flags = 0;
 }

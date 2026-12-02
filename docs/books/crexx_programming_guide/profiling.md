@@ -159,7 +159,33 @@ The report then contains complementary views of the run:
 | **Return placement** | The actual runtime `RET_REG` local-move/non-local-copy decision plus void, ignored, immediate, and terminal returns. |
 | **Dynamic selection** | Method/factory selector attempts and their success/failure outcomes, kept separate from subsequent `DCALL` activity. |
 | **Call-window attribution** | Effects-backed setup swaps and defensive argument copies, completed mapping-recovery swap sequences, and all remaining unclassified `SWAP`/`COPY` executions. |
+| **Reference cleanup** | Flagged and skipped frame retirements, owned backing slots walked, reference identities and payload retains released, and ancestor marking work. |
 | **Signal-unwind restoration** | Branch-unwind events, discarded bytecode frames, restored bytecode/native windows and slots, and restoration failures. |
+
+Reference cleanup is a count in both timing and counts profiles. It shows work
+done by reference retirement, including return and unwind. `frame_owned_slots`
+counts the flagged frame's owned local slots and its argument-count cell, when
+present. It excludes borrowed arguments and globals. The three
+`attribute_*_slots` counters count the physical attribute slots walked by the
+reference-lifetime helper, including nested backing, explicit lifetime ends and
+invocation-window retirement. Slots in the logical extent count as active even
+when their access pointer redirects elsewhere. The inactive count is the
+capacity minus the logical extent summed over those walks. A visit is an
+occurrence, so the same slot can count again after frame reuse.
+
+`identities_released` and `payloads_released` count release operations during
+those walks, including payload retain decrements. Ancestor probes count examined
+flags, writes count frames marked, and covered stops count the probes that end
+a walk at a previously covered frame. The `reference_cleanup` CSV rows report
+these same counts with zero timing fields. The table and
+`reference_cleanup_procedure` CSV rows attribute flagged frame retirements
+and their backing to the retiring callable, including when a caller is already
+active at return. Sort the CSV `attribute_inactive_slots` rows by `count` to
+locate callables that repeatedly walk unused backing. Procedure rows contain
+frame retirement only. Their status is degraded if any retiring frame could
+not be attributed to the active callable catalogue. Use the value-operation, return-placement and
+signal-unwind sections for their respective work. Cleanup counts do not
+measure time or native-payload finalization.
 
 The final **Interrupt sub-phases** section separates interrupt scans from the
 mechanics of entering, resuming, or terminating an interrupt path. These

@@ -2690,6 +2690,13 @@ does not by itself imply lost profiling data. All remaining executed
 swaps/copies stay unclassified. The cold signal paths report discarded frames, restored
 bytecode/native call windows, actual inverse pointer swaps, and restoration
 failures without changing the existing restoration algorithm.
+Reference cleanup records work at the existing retirement boundary. A flagged
+frame accumulates its owned roots and recursive physical attribute visits
+locally, then publishes the counts once under the retiring frame's profile ID.
+Standalone lifetime ends also contribute to run totals. See the
+[profiling guide](../books/crexx_programming_guide/profiling.md#reading-the-table-report)
+for the distinction between logical extent, physical capacity and actual
+reference releases.
 
 Native plugin calls are listed with call count and total time around
 `rxvm_callfunc`. Body/self and entry/exit breakdowns are intentionally omitted
