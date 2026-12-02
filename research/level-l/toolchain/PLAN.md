@@ -103,10 +103,10 @@ and continuation owner; do not create another plan, checkout or results archive.
   frozen 66-module closure (RPERF-AC08). RPERF-AC07 remains open for
   generated-worker benefit. The independent module comparison found a
   width-sensitive preparation cost on the bounded ladder and missed fused
-  branches in generated `llrxasmachine`. Catalogue field access is queued for
-  the next implementation slice. Reuse the frozen worker and input for that
-  comparison. The E4 fact-preparation and solver dispositions below identify
-  which costs to revisit once catalogue access is cheaper.
+  branches in generated `llrxasmachine`. Direct catalogue field lookup is
+  qualified on that frozen input. Use the retained catalogue worker for the
+  next comparison. Inventory register-count reuse and ownership snapshot reuse
+  have separate dispositions below.
 
 ### RPERF-VERIFY01 — optimizer oracle tooling
 
@@ -621,7 +621,11 @@ it must not replace the measured execution work with an expanding proof project.
      Price removable work with matched, output-checked replay pairs, including
      replacement and setup costs. Show unpriced regions and bounds explicitly.
      Agree one scope under the constitution, then compare the forecast with the
-     profiling-off real-module result. Keep research measurements in conversation.
+     profiling-off real-module result. Adrian approved the catalogue field
+     index and inventory register-count reuse as two tactical changes judged on
+     whole-worker savings and correctness. Report their visit exponents
+     separately. The constitution's exponent gate still applies to scaling
+     repairs. Keep research measurements in conversation.
   3. Rebuild affected dependencies and replay the same real all-six input.
      Check the output image, public accounting, defined behaviour and
      independent emitted shape. A valid keep establishes completion. Report
@@ -1298,35 +1302,43 @@ this producer; its next native counterpart must execute the admitted transfer
 work rather than import solved answers. Do not repeat the global trace merely
 to re-establish this causal chain.
 
-The all-six `llrxasmachine` survey priced direct field access against the
-ordered calls on the frozen worker. The generated catalogue materialises a
-whole row for one column; immutable field offsets kept every checked value
-and signal in the isolated replay. Catalogue field access is scheduled for
-the next implementation slice. Verify the field encoding's range and footprint,
-exercise its applicable scaling gate and compare the integrated generated
-worker on the unchanged input; the replay alone does not qualify the change.
-The nested plain register resolutions in transfer have a smaller measured
-cost. Other cleanup work and VALUE retirement retain open impact estimates.
+The generated catalogue now reads the selected column by checked 16-bit
+row-relative offsets. The generator checks the schema, delimiters and bounds
+before publishing. Full-catalogue checks covered values and invalid access.
+The frozen all-six `llrxasmachine` comparison verified the whole-worker
+saving, output and accounting. Doubling row width with fixed-size results
+leaves copied bytes per lookup constant. The bounded intra-procedure copies
+ladder had identical visits. The nested plain register resolutions in
+transfer have a smaller measured cost. Other
+cleanup work and VALUE retirement retain open impact estimates.
 
 Fact preparation runs before and after a rewrite into a fresh arena. The
-canonical transfer builder repeats catalogue decoding inside both requests.
-Reprice it after the catalogue change. A reusable local transfer description
-must admit exact operands and schema, then bind operations, references and
-edges to the new owner. For interprocedural facts, also check callees,
-providers, handlers and the requested projection. Byte-identical procedure
+canonical transfer builder consults the catalogue in both requests. Reprice
+that work using the indexed worker before proposing cross-revision reuse.
+A reusable local transfer description must admit exact operands and schema,
+then bind operations, references and edges to the new owner. For
+interprocedural facts, also check callees, providers, handlers and the
+requested projection. Byte-identical procedure
 bodies often have different IDs. A replay priced matching and ID translation on
 preloaded data. Full payload reuse still needs a check of materialization,
 rebinding, exact charges and first refusal.
 
-For the same-owner inventory, the matched typed-record replay supports
-retaining the first `registerrefs()` count for the render work tally and the
-register loop bound. Preserve the first charge, register order and first
-refusal. Qualify the saving in the generated worker after catalogue access.
-Ownership inventory also rebuilds stable child facts later requested directly
-in the same profile. Price selective retention starting with
-`llrxasmachine.epoch.buildgraph`. The existing snapshot copier debits a
-different receipt from a fresh build. Compare cache storage, copy time,
-historical work/bytes and first refusal before treating reuse as a saving.
+Holding the first `registerrefs()` count preserves record visits, the first
+refusal, generated output and public accounting. It saved time in the isolated
+typed inventory, but a second balanced whole-module comparison did not
+reproduce the first block's saving. Keep the current inventory implementation.
+Reopen only with evidence that separates the incremental benefit from
+whole-worker timing variation on the selected workload.
+The same-profile `llrxasmachine.epoch.buildgraph` experiment published a
+completed child ownership fact on its later direct request. An independent
+slot kept its original profile and procedure identity. Replaying the historical
+receipt passed both real revisions and the tested strict refusal boundaries.
+A typed counterexample gives identical public facets with different cold and
+warm debits because the donor constructed the parent-observation inventory.
+Keep ownership reuse experimental. A production design must account for the
+initial state and side effects of every dependency consulted by a reused fact,
+bound combined retained storage and fall back before a different first
+refusal. Provisional results remain ineligible.
 Narrow window SSA preparation dominates the time spent computing call windows.
 Eager operand collection for records with no local window has a small measured
 ceiling on this module.
