@@ -288,6 +288,121 @@ performance edit is automatically authorized. New production work requires a
 separately selected gate and the first ordinary profiling-off Release verdict
 defined in [`AGENTS.md`](AGENTS.md).
 
+## RXVM performance investigation — PERF-JIT-01
+
+**Local `rxvm` branch, investigation selected 2026-12-02.** Find material
+product speedups across a bounded, correctness-gated workload set. Establish
+what can be gained from the current interpreter and whether enough hot bytecode
+work remains for LLVM compilation to pay for itself. This opens the investigation
+under [PERF-DEC-08](DECISIONS.md#consolidated-programme-decisions). Adrian retains
+production design, platform, ISA, RXBIN and ABI decisions. The existing Beta 6
+and Release 1 selection and qualification gates apply.
+
+**Starting point.** `rxvm` selects a concrete engine at build time. `rxbvm`
+switches on opcodes and `rxtvm` uses computed goto with handler addresses in
+its owned execution image. Both share the handler definitions and preserve
+canonical instruction coordinates. The ordinary hot path and the sparse
+worker's cancel-observing dispatch share the core and have distinct entry
+paths to account for in comparisons. CMake defaults to `profile-20` and retains
+`all-inline` as a control. The prior placement work selected a shared cold
+entry and scalar snapshot for Clang and per-identity calls with a pointer
+facade for GCC. The historical GCC threaded Bounce loss persisted even when
+almost every executed handler was inline, implicating whole-owner code shape.
+The earlier dispatch side-table diagnosis preceded today's owned execution
+image. Verify current effects in the linked binaries before attributing a cost
+to dispatch or selecting a layout change. [VM execution and placement](../docs/ai-context/RXVM_INTERPRETER.md#3-the-execution-loop),
+[historical compiler and placement investigation](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/planning/release-1/vm-c-compiler-optimisation-report-2026-08-09.md).
+
+The Level L RXIR prototype on local `hotfix2` (`4894fdf8c`,
+`research/level-l/rxir/README.md`) runs MLIR passes upstream of the existing
+RXAS selectors, then assembles, links and interprets the resulting RXBIN. VM
+machine-code generation and runtime integration would need their own proof.
+
+### Acceptance criteria
+
+1. **PERF-JIT-01-AC01 — done.** Identify the current execution, placement and
+   measurement owners and distinguish the relevant historical decisions.
+2. **PERF-JIT-01-AC02 — todo.** Establish a current product baseline and rank
+   material costs across the selected workloads. Use matching images, independent
+   result oracles, VM profiles and native evidence from the exact linked executable.
+   Identify which costs a dispatch, code-layout, emitted-code or runtime change
+   could remove. Bound uncertainty where attribution remains incomplete.
+3. **PERF-JIT-01-AC03 — todo.** Compare the most plausible isolated interpreter
+   changes against unchanged product inputs and remeasure residual costs after
+   each selected repair. Establish the best measured interpreter control for a
+   possible JIT. Keep throughput, lifecycle, peak RSS and artifact size visible.
+4. **PERF-JIT-01-AC04 — todo.** Decide whether LLVM research should advance
+   from measured residual cost, semantic feasibility and total payoff. If a
+   prototype runs, verify interpreter-equivalent outcomes and exits, break-even
+   including compilation and entry/exit cost, and behavior when native execution
+   is unavailable. Record a reason if evidence supports deferral.
+5. **PERF-JIT-01-AC05 — todo, conditional on production selection.** After
+   Adrian selects a design, complete the minimum focused correctness checks and
+   first ordinary profiling-off Release verdict. Pause for his verdict before
+   broader qualification or further production work. [Implementation gates](AGENTS.md#implementation-gates).
+
+### Steps
+
+1. **PERF-JIT-01-STEP01 — done, AC01.** Review the VM owner, CMake and placement
+   policy, instrumentation and existing runners, and the retained placement
+   and dispatch decisions. Use the existing diagnostics and portfolio tools.
+   [Profiling guide](../docs/books/crexx_programming_guide/profiling.md),
+   [performance tools](README.md#maintained-tools).
+2. **PERF-JIT-01-STEP02 — todo, AC02.** Record the source revision, compiler
+   and linker settings and executable identity. Freeze exact RXBIN, library,
+   provider, source/TRACE and argument inputs. Use one product cell per
+   workload under `rxvm` and name each concrete engine in dispatch comparisons.
+   Include canonical RexxCPS and applicable comparators in representative
+   sets. Use profiling-off Release for timing and native sampling. Use a
+   dedicated VM profile build for counts, branch sites, call/frame/value and
+   handler placement attribution, and separate RXSEQ runs for short executed
+   windows. Canonical opcode rows can combine private fused and public
+   execution, and RXSEQ windows stop at taken branches. Inspect emitted RXAS.
+   Match sampled images to linked Mach-O UUIDs or ELF build IDs, normalize
+   sample PCs using the recorded load slide and symbol base, and overlay the
+   symbol-relative offsets on linked `objdump` disassembly. Examine indirect
+   branches, spills, helper calls and hot text. Start with macOS
+   `sample`/`xctrace` and `xcrun llvm-objdump`/`otool`. For Linux `perf`, check
+   AArch64 guest PMU and event exposure separately from sampling permissions.
+   Inspect the next-PC dependency chain in a lightweight loop and compare a
+   handler-heavy control. Where the chain appears material, test a same-work
+   loop with a shorter chain.
+   [Ertl and Paysan, instruction-pointer updates](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2024.14),
+   [Measurement governance](PERFORMANCE-GOVERNANCE.md).
+3. **PERF-JIT-01-STEP03 — todo, AC03.** Start with matched current `profile-20`
+   and `all-inline` binaries. Inspect the final linked `rxvm` target for each
+   contender and distinguish handler placement from block and function layout.
+   Screen profile-guided optimization, link-time optimization, linker function
+   ordering or post-link layout only when the profile and supported toolchain
+   warrant the change. Use ExtTSP as a reference for weighting block edges,
+   favoring hot fall-throughs and keeping frequently connected blocks close.
+   Vary one mechanism at a time. Use a matched layout-only control and verify
+   transfer to held-out inputs. BOLT is an ELF experiment and needs checks that it
+   reconstructs computed-goto control flow correctly. Compare the smallest
+   relevant controls for RXAS fusion, quickening, handler/helper work or load
+   cost as attribution warrants (`VM-FUSION-OWNERSHIP-01`,
+   `VM-QUICKEN-REVIEW-01`, `PERF-RUNTIME-01`, `PERF-LINK-01`).
+   [Mytkowicz et al., measurement bias](https://sape.inf.usi.ch/publications/asplos09.html),
+   [ExtTSP block placement](https://arxiv.org/abs/1809.04676),
+   [Clang PGO](https://clang.llvm.org/docs/UsersManual.html#profile-guided-optimization),
+   [ThinLTO](https://clang.llvm.org/docs/ThinLTO.html),
+   [BOLT input requirements](https://github.com/llvm/llvm-project/blob/main/bolt/README.md#input-binary-requirements).
+4. **PERF-JIT-01-STEP04 — todo, AC04.** If a material compilable cost remains,
+   time-box one hot loop or block proof of concept in an isolated build.
+   Compare the best interpreter, a native ceiling for the same work, and the
+   LLVM path with warmup, compilation, guards and exits charged to it. Reuse
+   existing value, signal and frame semantics. Check exact canonical resume
+   and fault addresses, live-state materialization, interrupt polling,
+   TRACE/breakpoints, late linking, worker lifetime and teardown. Check LLVM
+   dependency and executable-memory requirements for the named host and verify
+   interpreter fallback on unsupported inputs, hosts or compilation failure.
+   Compare compile cost against a cheap region execution control before adding
+   tiers or speculative optimizations. [LLVM ORC](https://llvm.org/docs/ORCv2.html),
+   [CPython hot-region and copy-and-patch precedent](https://peps.python.org/pep-0744/).
+5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
+   alternatives, with their measured trade-offs, for Adrian's production
+   selection. Apply the first Release verdict gate only to the selected edit.
+
 ## Beta 6 Performance Beta — selected phase, mechanisms pending evidence
 
 This phase is part of the [Release 1 plan](../docs/release-1-plan.md), serving
@@ -427,8 +542,9 @@ are recorded here or appeared in the completed programme ledger:
 - `PERF-ISA-01`: file-I/O call migration and measured RXAS instruction-family
   review. These remain post-Release-1 design studies; no opcode or RXBIN change
   follows from the old ledger alone.
-- `PERF-JIT-01`: MIR/JIT/LLVM-style backend research. This remains exploratory
-  and outside the interpreter and bytecode release contract.
+- `PERF-JIT-01`: [local RXVM investigation](#rxvm-performance-investigation--perf-jit-01)
+  with an evidence gate for an isolated LLVM hot-region prototype. Production
+  JIT, MIR and other backends remain unselected.
 - `RXAS-MAINT-01`: proposed incremental proof/typed-plan/application
   consolidation, preserving the cheap local engine and RXC AST framework.
   Existing shared APIs are the foundation; duplicated semantic scans and
