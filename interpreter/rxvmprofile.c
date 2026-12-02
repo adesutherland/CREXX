@@ -3,6 +3,7 @@
 #include "rxvmprofile.h"
 #include "rxvmintp.h"
 #include "rxvmvars.h"
+#include "rxvmprofile_loop.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -108,6 +109,14 @@ static const char *const rxvm_profile_frame_source_names[
 #endif
 
 static RXVM_PROFILE_THREAD_LOCAL rxvm_profile_state *rxvm_active_allocation_profile;
+static RXVM_PROFILE_THREAD_LOCAL rxvm_profile_state *rxvm_active_panel;
+
+static void rxvm_panel_catalog(rxvm_profile_state *, rxvm_context *);
+static struct rxvm_profile_panel *rxvm_panel_create(void);
+static void rxvm_panel_free(struct rxvm_profile_panel *);
+static void rxvm_panel_call(rxvm_profile_state *, const stack_frame *, size_t, size_t,
+                            size_t, int64_t, int, rxvm_profile_call_outcome);
+static void rxvm_panel_actual_copy(rxvm_profile_state *, size_t);
 
 static size_t rxvm_profile_value_census_hash(const value *payload,
                                              size_t capacity) {
@@ -154,7 +163,7 @@ static rxvm_profile_value_census_entry *rxvm_profile_value_census_entry_for(
     size_t position;
     size_t start;
 
-    if (!state || !state->enabled || !payload ||
+    if (!state || !state->enabled || state->panel || !payload ||
             state->value_census_tracking_unavailable)
         return 0;
     if (!state->value_census_capacity) {
@@ -526,18 +535,25 @@ uint64_t rxvm_profile_now_ns(void) {
 
 void rxvm_profile_record_allocation(rxvm_profile_allocation_kind kind,
                                     size_t bytes, size_t value_slots) {
+    if (rxvm_active_allocation_profile && rxvm_active_allocation_profile->panel) return;
     rxvm_profile_add_allocation_at(rxvm_active_allocation_profile, kind,
                                    (uint64_t)bytes, (uint64_t)value_slots);
 }
 
 void rxvm_profile_record_frame_activation(int reused, size_t frame_bytes,
                                           size_t value_slots) {
+    if (rxvm_active_allocation_profile && rxvm_active_allocation_profile->panel) {
+        rxvm_active_allocation_profile->last_frame_disposition =
+                reused ? RXVM_PROFILE_FRAME_REUSED : RXVM_PROFILE_FRAME_FRESH;
+        return;
+    }
     rxvm_profile_frame_activation_at(rxvm_active_allocation_profile, reused,
                                      (uint64_t)frame_bytes,
                                      (uint64_t)value_slots);
 }
 
 void rxvm_profile_record_frame_release(void) {
+    if (rxvm_active_allocation_profile && rxvm_active_allocation_profile->panel) return;
     rxvm_profile_frame_release_at(rxvm_active_allocation_profile);
 }
 
@@ -599,6 +615,13 @@ void rxvm_profile_record_value_typed(rxvm_profile_value_operation operation,
                                      size_t bytes) {
     rxvm_profile_state *state = rxvm_active_allocation_profile;
     if (!state || !state->enabled) return;
+    if (state->panel) {
+        if (operation == RXVM_PROFILE_VALUE_INTEGER_COPY ||
+                operation == RXVM_PROFILE_VALUE_FLOAT_COPY ||
+                operation == RXVM_PROFILE_VALUE_STATUS_COPY)
+            rxvm_panel_actual_copy(state, bytes);
+        return;
+    }
     if (operation < 0 || operation >= RXVM_PROFILE_VALUE_OPERATION_COUNT ||
             shape < 0 || shape >= RXVM_PROFILE_VALUE_SHAPE_COUNT) {
         rxvm_profile_increment(state, &state->invalid_events);
@@ -616,7 +639,32 @@ void rxvm_profile_record_value_typed(rxvm_profile_value_operation operation,
 
 void rxvm_profile_record_value_operation(rxvm_profile_value_operation operation,
                                          const value *payload) {
-    uint64_t bytes = rxvm_profile_value_payload_bytes(payload);
+    rxvm_profile_state *state = rxvm_active_allocation_profile;
+    uint64_t bytes;
+    if (!state || !state->enabled) return;
+    if (state->panel) {
+        switch (operation) {
+            case RXVM_PROFILE_VALUE_COPY:
+                if (state->panel_selected)
+                    rxvm_profile_panel_metric(RXVM_PANEL_LOGICAL_COPY, 1,
+                                              rxvm_profile_value_payload_bytes(payload));
+                break;
+            case RXVM_PROFILE_VALUE_MOVE:
+                if (state->panel_selected)
+                    rxvm_profile_panel_metric(RXVM_PANEL_LOGICAL_MOVE, 1,
+                                              rxvm_profile_value_payload_bytes(payload));
+                break;
+            case RXVM_PROFILE_VALUE_RESET_REUSE:
+                rxvm_profile_panel_metric(RXVM_PANEL_VALUE_RESET, 1, 0);
+                break;
+            case RXVM_PROFILE_VALUE_CLEAR_CONTENTS:
+                rxvm_profile_panel_metric(RXVM_PANEL_VALUE_CLEAR, 1, 0);
+                break;
+            default: break;
+        }
+        return;
+    }
+    bytes = rxvm_profile_value_payload_bytes(payload);
     rxvm_profile_record_value_storage(payload);
     rxvm_profile_record_value_typed(
             operation, rxvm_profile_value_payload_shape(payload),
@@ -638,6 +686,13 @@ void rxvm_profile_record_reference_frame(rxvm_profile_state *state,
     size_t procedure_id;
     uint64_t *totals;
     if (!state) return;
+    if (state->panel) {
+        if (walk) {
+            rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_OWNED, owned_slots, 0);
+            rxvm_profile_record_reference_walk(state, walk);
+        }
+        return;
+    }
     totals = state->reference_cleanup;
     if (!walk) {
         rxvm_profile_increment(state, &totals[RXVM_PROFILE_REFERENCE_FRAMES_SKIPPED]);
@@ -672,6 +727,17 @@ void rxvm_profile_record_reference_frame(rxvm_profile_state *state,
 void rxvm_profile_record_reference_walk(rxvm_profile_state *state,
                                         const rxvm_profile_reference_walk *walk) {
     uint64_t *totals = state->reference_cleanup;
+    if (state->panel) {
+        if (walk->active_slots)
+            rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_ACTIVE, walk->active_slots, 0);
+        if (walk->capacity_slots > walk->active_slots)
+            rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_INACTIVE, walk->capacity_slots - walk->active_slots, 0);
+        if (walk->identities_released)
+            rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_IDENTITIES, walk->identities_released, 0);
+        if (walk->payloads_released)
+            rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_PAYLOADS, walk->payloads_released, 0);
+        return;
+    }
     if (!walk->capacity_slots && !walk->identities_released &&
             !walk->payloads_released) return;
     rxvm_profile_add_total(state, &totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS],
@@ -690,6 +756,11 @@ void rxvm_profile_record_reference_ancestors(size_t writes, int covered_stop) {
     rxvm_profile_state *state = rxvm_active_allocation_profile;
     uint64_t *totals;
     if (!state || !state->enabled) return;
+    if (state->panel) {
+        rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_PROBES, writes + (covered_stop != 0), 0);
+        rxvm_profile_panel_metric(RXVM_PANEL_REFERENCE_WRITES, writes, 0);
+        return;
+    }
     totals = state->reference_cleanup;
     /* A non-null terminal frame is the one additional covered probe. */
     rxvm_profile_add_total(state, &totals[RXVM_PROFILE_REFERENCE_ANCESTOR_PROBES],
@@ -994,7 +1065,7 @@ void rxvm_profile_trace_instruction_at(rxvm_profile_state *state,
     RxOpEffects previous_effects;
     (void)module_id;
     (void)instruction_index;
-    if (!state || !state->enabled || !frame_pointer || !pc ||
+    if (!state || !state->enabled || state->panel || !frame_pointer || !pc ||
             !instruction_map || opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS)
         return;
     activation = rxvm_profile_find_activation(state, frame_pointer);
@@ -1266,6 +1337,11 @@ void rxvm_profile_record_call_at(rxvm_profile_state *state,
     uint64_t exact_arity = arity >= 0 ? (uint64_t)arity : 0;
     int arity_valid = arity >= 0;
     if (!state || !state->enabled) return;
+    if (state->panel) {
+        rxvm_panel_call(state, (const stack_frame *)caller_frame, site_module, site_index,
+                        argument_base, arity, has_argument_window, outcome);
+        return;
+    }
     if (path < 0 || path >= RXVM_PROFILE_CALL_PATH_COUNT ||
             outcome < 0 || outcome >= RXVM_PROFILE_CALL_OUTCOME_COUNT) {
         rxvm_profile_increment(state, &state->invalid_events);
@@ -1583,6 +1659,10 @@ void rxvm_profile_refresh_catalog(rxvm_profile_state *state,
 #ifdef CREXX_VM_PROFILING
     size_t module_index;
     if (!state || !state->enabled || !context) return;
+    if (state->panel) {
+        rxvm_panel_catalog(state, context);
+        return;
+    }
 
     for (module_index = 0; module_index < context->num_modules; module_index++) {
         module *mod = context->modules[module_index];
@@ -1691,7 +1771,7 @@ void rxvm_profile_finish_value_census(rxvm_profile_state *state,
     size_t module_index;
     int argument_index;
 
-    if (!state || !state->enabled || !context) return;
+    if (!state || !state->enabled || state->panel || !context) return;
     for (module_index = 0; module_index < context->num_modules;
          module_index++) {
         module *mod = context->modules[module_index];
@@ -1726,7 +1806,33 @@ void rxvm_profile_begin(rxvm_profile_state *state, int enabled,
     state->instruction_activation_index = SIZE_MAX;
     state->native_procedure_id = SIZE_MAX;
     state->context = context;
+    if (rxvm_active_panel) {
+        state->enabled = 0;
+        state->panel_suspended = 1;
+        state->previous_allocation_profile = rxvm_active_allocation_profile;
+        rxvm_active_allocation_profile = NULL;
+        return;
+    }
     if (!state->enabled) return;
+    if (context && context->profile_mode == 3) {
+        if (context->initializer_depth != 0u) {
+            state->enabled = 0;
+            return;
+        }
+        state->panel = rxvm_panel_create();
+        if (!state->panel) {
+            fprintf(stderr, "ERROR: Unable to allocate selected VM profile state\n");
+            context->profile_panel_error = 1;
+            state->enabled = 0;
+            return;
+        }
+        state->panel_copy_role = RXVM_PANEL_BODY_COPY;
+        rxvm_profile_refresh_catalog(state, context);
+        state->previous_allocation_profile = rxvm_active_allocation_profile;
+        rxvm_active_allocation_profile = state;
+        rxvm_active_panel = state;
+        return;
+    }
 
     state->activations = (rxvm_profile_activation *)calloc(
             64, sizeof(rxvm_profile_activation));
@@ -1754,6 +1860,15 @@ void rxvm_profile_begin(rxvm_profile_state *state, int enabled,
 void rxvm_profile_destroy(rxvm_profile_state *state) {
     size_t i;
     if (!state) return;
+    if (state->panel_suspended) {
+        rxvm_active_allocation_profile = state->previous_allocation_profile;
+        return;
+    }
+    if (state->panel) {
+        rxvm_panel_free(state->panel);
+        state->panel = NULL;
+        rxvm_active_panel = NULL;
+    }
     for (i = 0; i < state->procedure_count; i++) {
         free(state->procedures[i].module_name);
         free(state->procedures[i].name);
@@ -3231,6 +3346,9 @@ static void rxvm_profile_write_value_census(
     free(census_path);
 }
 
+#include "rxvmprofile_loop.inc"
+#include "rxvmprofile_panel.inc"
+
 void rxvm_profile_report(const rxvm_profile_state *state,
                          const char *output_path,
                          const char *vm_mode,
@@ -3240,7 +3358,7 @@ void rxvm_profile_report(const rxvm_profile_state *state,
     FILE *out = stderr;
     int close_output = 0;
 
-    if (!state->enabled || !rxvm_profile_total_instruction_count(state)) return;
+    if (!state->enabled || (!state->panel && !rxvm_profile_total_instruction_count(state))) return;
     if (output_path) {
         out = fopen(output_path, "w");
         if (!out) {
@@ -3252,7 +3370,9 @@ void rxvm_profile_report(const rxvm_profile_state *state,
         }
     }
 
-    if (rxvm_profile_csv_path(output_path)) {
+    if (state->panel) {
+        rxvm_panel_report(out, state, result);
+    } else if (rxvm_profile_csv_path(output_path)) {
         rxvm_profile_write_csv(out, state, vm_mode, result, instruction_map,
                                signal_name);
     } else {
@@ -3261,5 +3381,5 @@ void rxvm_profile_report(const rxvm_profile_state *state,
     }
 
     if (close_output) fclose(out);
-    rxvm_profile_write_value_census(state, output_path, vm_mode, result);
+    if (!state->panel) rxvm_profile_write_value_census(state, output_path, vm_mode, result);
 }

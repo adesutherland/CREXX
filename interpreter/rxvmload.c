@@ -433,6 +433,8 @@ static int rxinimod_common(rxvm_context *context,
 #ifdef CREXX_VM_PROFILING
     context->profile_mode = 0;
     context->profile_output = 0;
+    context->profile_select = 0;
+    context->profile_panel_error = 0;
     context->sequence_count = 0;
     context->sequence_output = 0;
 #endif

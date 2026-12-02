@@ -1835,6 +1835,24 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
     set_tests_properties(rxvmprofilecsv rxbvmprofilecsv PROPERTIES
             LABELS "interpreter;profiling")
 
+    add_test(NAME rxbvmpanelloop
+            COMMAND ${CMAKE_COMMAND}
+                    "-DVM=$<TARGET_FILE:rxbvm>"
+                    "-DAS=$<TARGET_FILE:rxas>"
+                    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_loop.rxas"
+                    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/profile-loop-test"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vm_panel_loop.cmake)
+    set_tests_properties(rxbvmpanelloop PROPERTIES LABELS "interpreter;profiling")
+
+    add_test(NAME rxbvmprofilepanel
+            COMMAND ${CMAKE_COMMAND}
+                    "-DVM=$<TARGET_FILE:rxbvm>"
+                    "-DAS=$<TARGET_FILE:rxas>"
+                    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_panel.rxas"
+                    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/profile-panel-test"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vm_profile_panel.cmake)
+    set_tests_properties(rxbvmprofilepanel PROPERTIES LABELS "interpreter;profiling")
+
     function(crexx_add_vm_call_census_test NAME VM_TARGET INPUT_TARGET CASE)
         if(VM_TARGET STREQUAL "rxvm")
             set(_vm_executable "${CREXX_RXVM_EXECUTABLE}")

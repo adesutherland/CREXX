@@ -742,6 +742,8 @@ typedef struct rxvm_context {
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
     const char *profile_output;
+    const char *profile_select;
+    int profile_panel_error;
     unsigned int sequence_count;
     const char *sequence_output;
 #endif

@@ -2214,6 +2214,7 @@ RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
                 "copy decimal sidecar payload", decimal_length,
                 "DCOPY destination");
         memcpy(decimal, rxvm_value_decimal_data(op2R), decimal_length);
+        RXVM_PANEL_COPY_BYTES(decimal_length);
     }
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2683,6 +2684,10 @@ RXVM_HANDLER(RET,
                         current_frame->parent
                             ? RXVM_PROFILE_RETURN_VOID
                             : RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL);
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        current_frame->parent ? RXVM_PROFILE_RETURN_VOID
+                                              : RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL,
+                        NULL, RXVM_PROFILE_VALUE_EMPTY);
                 /* Where we return to */
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
@@ -2728,6 +2733,11 @@ RXVM_HANDLER(RET_REG,
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
                 int return_rc = (int)op1R->int_value;
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                        : current_frame->return_reg ? RXVM_PROFILE_RETURN_COPY_VALUE
+                                                    : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                        op1R, RXVM_PROFILE_VALUE_EMPTY);
                 /* Set the result register */
                 if (current_frame->return_reg) {
                     const rxvm_native_payload_ops *return_ops = rxvm_value_native_ops(op1R);
@@ -2738,7 +2748,9 @@ RXVM_HANDLER(RET_REG,
                     /* RETURN assigns the value without relocating either
                      * storage identity or active attribute bindings. Required
                      * native copy hooks run before callee-owned expiry. */
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                     copy_value(current_frame->return_reg, op1R);
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
                     /* A copied descriptor may now live in caller backing even
                      * when MKREF marked only the callee. Aggregate contents
                      * may carry nested descriptors, and a real COPY hook can
@@ -2787,11 +2799,20 @@ RXVM_HANDLER(RET_FLOAT,
                                 ? RXVM_PROFILE_RETURN_IMMEDIATE
                                 : RXVM_PROFILE_RETURN_VALUE_IGNORED));
                 /* Where we return to */
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                        : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                                    : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                        NULL, RXVM_PROFILE_VALUE_SCALAR);
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
                 /* Set the result register */
-                if (current_frame->return_reg)
+                if (current_frame->return_reg) {
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                     current_frame->return_reg->float_value = op1F;
+                    RXVM_PANEL_COPY_BYTES(sizeof(current_frame->return_reg->float_value));
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+                }
                 /* back to the parents stack frame */
                 if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;
@@ -2831,11 +2852,19 @@ RXVM_HANDLER(RET_STRING,
                                 ? RXVM_PROFILE_RETURN_IMMEDIATE
                                 : RXVM_PROFILE_RETURN_VALUE_IGNORED));
                 /* Where we return to */
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                        : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                                    : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                        NULL, RXVM_PROFILE_VALUE_STRING);
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
                 /* Set the result register */
-                if (current_frame->return_reg)
+                if (current_frame->return_reg) {
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                     set_const_string(current_frame->return_reg, CONSTSTRING_OP(1));
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+                }
                 /* back to the parents stack frame */
                 if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;

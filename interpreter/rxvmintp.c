@@ -4211,18 +4211,21 @@ RX_INLINE proc_runtime *resolve_runtime_graph_method_cached(
     proc_runtime *target;
     uint32_t way;
 
-    if (!cache) return resolve_runtime_graph_method(binding,
-                                                    object_value,
-                                                    member);
+    if (!cache) {
+        RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0);
+        return resolve_runtime_graph_method(binding, object_value, member);
+    }
     if (cache->generation != context->semantic_generation) {
         memset(&cache->value, 0, sizeof(cache->value));
         cache->generation = context->semantic_generation;
     }
     for (way = 0u; way < RXVM_METHOD_CACHE_WAYS; way++) {
         if (cache->value.method.types[way] == object_value->object_type) {
+            RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_HIT, 1, 0);
             return cache->value.method.targets[way];
         }
     }
+    RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_MISS, 1, 0);
     target = resolve_runtime_graph_method(binding, object_value, member);
     if (target) {
         way = cache->value.method.next_way++ % RXVM_METHOD_CACHE_WAYS;
@@ -5160,6 +5163,9 @@ RX_INLINE void free_frame(stack_frame *frame) {
     /* Add to free list */
     frame->prev_free = *(frame->procedure->frame_free_list);
     *(frame->procedure->frame_free_list) = frame;
+#ifdef CREXX_VM_PROFILING
+    rxvm_profile_panel_frame_released(frame);
+#endif
 }
 
 static void free_external_entry_arguments(stack_frame *frame) {
@@ -5406,6 +5412,7 @@ static stack_frame *rxsignal_unwind_to_frame(
 #ifdef CREXX_VM_PROFILING
         if (profile && profile->enabled) {
             if (!unwind_time_ns) unwind_time_ns = rxvm_profile_timestamp(profile);
+            if (profile->panel) rxvm_profile_panel_cancel_return();
             rxvm_profile_frame_unwind_at(profile, discard, unwind_time_ns);
         }
 #endif
@@ -6945,6 +6952,13 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             interrupt_arg, RXVM_PROFILE_VALUE_ORIGIN_SCRATCH);
 #endif
 
+#ifdef CREXX_VM_PROFILING
+    if (!vm_profile.panel_suspended && !context->initializer_depth && context->profile_panel_error) {
+        rc = RXSIGNAL_INVALID_ARGUMENTS;
+        goto interprt_finished;
+    }
+#endif
+
     /* Thread code - we need to do it here because address_map is only valid
      * in this run() function */
     DEBUG("Threading/Preparing\n");
@@ -7045,7 +7059,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                         RXVM_PROFILE_VALUE_ORIGIN_SCRATCH);
 #endif
                 current_locals[a1 + i] = current_frame->baselocals[a1 + i];
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_EXTERNAL_ARG_COPY);
                 copy_value(current_frame->baselocals[a1 + i], context->ext_args[i]);
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
             }
         }
     } else {
@@ -7077,7 +7093,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             set_num_attributes(current_frame->baselocals[a1], argc);
 
             for (i = 0; i < argc; i++) {
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_EXTERNAL_ARG_COPY);
                 set_null_string(current_frame->baselocals[a1]->attributes[i], argv[i]);
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
             }
         }
     }

@@ -1269,6 +1269,7 @@ RXVM_HANDLER(BRESIZE_REG_REG, VM_ADVANCE(2);
         else {
             if (new_length > old_length) {
                 memset(op1R->binary_value + old_length, 0, new_length - old_length);
+                RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_ZERO_FILL, 1, new_length - old_length);
             }
             op1R->binary_length = new_length;
             clear_vm_private_flags(op1R);
@@ -1335,7 +1336,10 @@ RXVM_HANDLER(BCOPY_REG_REG_REG, VM_ADVANCE(3);
         }
         else {
             op1R->binary_length = length;
-            if (length) memmove(op1R->binary_value, op2R->binary_value + offset, length);
+            if (length) {
+                memmove(op1R->binary_value, op2R->binary_value + offset, length);
+                RXVM_PANEL_COPY_BYTES(length);
+            }
             clear_vm_private_flags(op1R);
         }
     }
@@ -1360,7 +1364,10 @@ RXVM_HANDLER(BCOPY_REG_BINARY_REG, VM_ADVANCE(3);
         }
         else {
             op1R->binary_length = length;
-            if (length) memcpy(op1R->binary_value, source->string + offset, length);
+            if (length) {
+                memcpy(op1R->binary_value, source->string + offset, length);
+                RXVM_PANEL_COPY_BYTES(length);
+            }
             clear_vm_private_flags(op1R);
         }
     }
@@ -2086,7 +2093,10 @@ RXVM_HANDLER(BMOVE_REG_REG_REG, VM_ADVANCE(3);
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
-            if (length) memmove(op1R->binary_value + target_offset, op2R->binary_value + source_offset, length);
+            if (length) {
+                memmove(op1R->binary_value + target_offset, op2R->binary_value + source_offset, length);
+                RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_MOVE, 1, length);
+            }
             clear_vm_private_flags(op1R);
         }
     }
@@ -2107,7 +2117,10 @@ RXVM_HANDLER(BMEMMOVE_REG_REG_REG, VM_ADVANCE(3);
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
         else {
-            if (length) memmove(op1R->binary_value + target_offset, op1R->binary_value + source_offset, length);
+            if (length) {
+                memmove(op1R->binary_value + target_offset, op1R->binary_value + source_offset, length);
+                RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_MOVE, 1, length);
+            }
             clear_vm_private_flags(op1R);
         }
     }

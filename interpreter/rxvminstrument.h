@@ -53,4 +53,8 @@ typedef enum rxvm_transition_reason {
 #include RXVM_INSTRUMENTATION_BACKEND
 #endif
 
+#ifndef RXVM_INSTRUMENTATION_PANEL_RETURN
+#define RXVM_INSTRUMENTATION_PANEL_RETURN(placement_, payload_, shape_) ((void)0)
+#endif
+
 #endif

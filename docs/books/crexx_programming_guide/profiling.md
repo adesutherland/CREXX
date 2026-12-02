@@ -1,17 +1,19 @@
 # Profiling cREXX VM Execution
 
-cREXX can profile an RXBIN program at three complementary levels:
+The VM can collect several kinds of profiles for an RXBIN program.
 
 - **timing and counts** for VM instructions, dispatch transitions,
   procedures, methods, factories, native calls, and interrupt handling;
 - **runtime storage counts** for VM values, frame allocation/reuse, attribute
   storage, and string/binary buffers;
+- **selected bytecode work** for procedure, call-site, and loop counts on a
+  workload with many dynamic call sites.
 - **dynamic instruction sequences** for finding frequently executed runs of
   two, three, or four sequential instructions.
 
 These are development facilities. They are compiled into a dedicated VM build
 and are absent from a normal build. They are also separate run modes: one run
-collects timing data or instruction-sequence data, never both.
+selects timing, counts, the selected work panel, or instruction sequences.
 
 ## Building the Profiling Tools
 
@@ -287,7 +289,7 @@ with parser loss.
 ### CSV Format
 
 CSV is the best input for spreadsheets, scripts, and comparisons between runs.
-The current format identifies itself as schema version 5 and preserves the
+Timing and count reports identify themselves as schema version 5 and preserve the
 schema-4 24-column header:
 
 ```text
@@ -380,6 +382,37 @@ sections or all procedure rows together as if they partition elapsed time.
 `allocation tracking=degraded` in the table heading—and their CSV summary or
 allocation-row equivalents—mean that the affected view is incomplete.
 Preserve those status fields whenever profiles are processed automatically.
+
+## Selected Bytecode Work
+
+Use the selected panel when you know which callables to inspect on a large
+program. Give the exact callable name from RXBIN metadata. Use commas to
+select several names in one run.
+
+```sh
+rxbvm --profile=panel --profile-select=profiling_demo.worker \
+  --profile-output=work.csv profiling_demo.rxbin
+```
+
+The schema-6 CSV gives exclusive instruction counts, entry depth, return shape,
+actual copy and move work, storage reuse and retirement, and VM dispatch
+cache events for each selected callable. Incoming call-site rows identify
+the caller module and canonical RXBIN word index. Branch rows identify actual
+source and target coordinates. The procedure and call-site views describe
+the same work. Run totals reconcile the selected and other dispatches.
+
+Argument pointer bindings reuse existing payload storage. The panel separates return
+and external argument assignment from observed body copies. When it can link
+a recent caller-side copy to a particular argument slot, the staged-copy
+row records that portion of body copying. Unresolved copies appear separately.
+Logical value sizes and bytes transferred at measured VM operations have
+separate rows. Native code and reentrant VM entries have limited visibility.
+
+The panel retains up to eight invocations with the most exclusive work for
+each selected callable, together with eligible counts and an instruction
+distribution for all observed invocations. Use the ordinary Release VM for
+elapsed comparisons. For CSV coordinates, accounting scope and optional loop
+selection, see the [VM instrumentation guide](../../ai-context/RXVM_INTERPRETER.md#selected-bytecode-work-panel).
 
 ## Dynamic Instruction-Sequence Profiles
 

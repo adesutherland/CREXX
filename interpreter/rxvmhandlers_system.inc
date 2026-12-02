@@ -547,7 +547,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
                           site_cache,
                           op2R,
                           member)
-                    : 0;
+                    : (RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0), NULL);
                 if (!called_function) {
                     descriptor = rx_graph_operand_text(graph,
                                                        OP_SRCMETHODSEL_REG_REG_STRING,
@@ -623,6 +623,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 if (site_cache) {
                     if (site_cache->value.factory.state ==
                         RXVM_FACTORY_CACHE_UNKNOWN) {
+                        RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_CACHE_MISS, 1, 0);
                         factory_binding = rxvm_bound_graph_factory(
                             current_module->graph_binding, factory);
                         site_cache->value.factory.binding = factory_binding;
@@ -636,6 +637,11 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                                 RXVM_FACTORY_CACHE_GENERAL;
                         }
                     } else {
+                        RXVM_PANEL_COUNT(
+                            site_cache->value.factory.state == RXVM_FACTORY_CACHE_DIRECT
+                                ? RXVM_PANEL_FACTORY_DIRECT_CACHE_HIT
+                                : RXVM_PANEL_FACTORY_BINDING_CACHE_HIT,
+                            1, 0);
                         factory_binding = site_cache->value.factory.binding;
                     }
                     if (site_cache->value.factory.state ==
@@ -643,6 +649,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                         called_function = site_cache->value.factory.target;
                     }
                 } else {
+                    RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_CACHE_BYPASS, 1, 0);
                     factory_binding = rxvm_bound_graph_factory(
                         current_module->graph_binding, factory);
                     if (factory_binding) {
@@ -652,6 +659,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 if (called_function) {
                     graph_result = 1;
                 } else {
+                    RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_GENERAL_RESOLUTION, 1, 0);
                     graph_result = resolve_runtime_graph_factory(
                         context,
                         factory_binding,

@@ -2805,6 +2805,138 @@ baseline: the enabled backend still contains inexpensive runtime guards. Only
 a build configured without `CREXX_VM_PROFILING` has the compile-time no-op
 shape.
 
+### Selected bytecode work panel
+
+Use `--profile=panel` with exact callable names from runtime `META_FUNC` and
+a CSV output path. A comma-separated filter accepts up to 32 names. Use
+the metadata symbol as written, for example `llrxasssa.analysis.reg`.
+The corresponding disassembly may put a section sign before the symbol.
+Selection is resolved in the loaded image. A missing name or non-bytecode
+match fails before the program root executes.
+
+```sh
+rxbvm --profile=panel --profile-select=llrxasssa.analysis.reg \
+  --profile-output=work.csv program.rxbin
+```
+
+The panel describes one program-root run and its bytecode frames. It
+suspends both instruction and VALUE accounting for initializer runs and
+nested VM entries. Native plugin implementation internals and other
+threads are outside the panel. The panel can observe instrumented VALUE
+helpers called by the active root on the same thread. Each selected frame
+uses the preassigned callable ID. The current activation supplies its
+exclusive work without an accumulated call-row search or per-frame
+call-window trace allocation. Call-site and edge rows use keyed lookup.
+The build without `CREXX_VM_PROFILING` preprocesses the panel hooks away.
+
+The schema-6 panel uses the existing 24 CSV columns. Normal timing and
+census output retain schema 5. The `selected` column holds a one-based
+callable ID. `panel_module` maps module IDs to loaded module names.
+`entries` and `resumes` hold source module ID and canonical RXBIN word
+index. `panel_procedure,entry_coordinate` identifies the selected callee
+entry. `panel_call` describes the observed incoming call site, where zero
+coordinates denote a root entry. `panel_edge` records actual transfers
+at branch sites, including executed switch edges. Its `terminals` and
+`high_water` fields hold target module and word index. Procedure/site
+work rows overlap by design. `panel_run` and `panel_unattributed`
+reconcile selected and remaining dispatches and frame activations.
+Compare complete rows and inspect partial or overflowed status before
+using counts.
+
+Entry depth starts at one. `panel_depth` and `panel_invocation` bucket
+depth and exclusive dispatches by `bit_length`. Bucket zero means zero
+and bucket `n` covers `2^(n-1)` through `2^n-1`. The invocation sample
+retains up to eight completed or unwound activations with the most
+exclusive instructions, retaining earlier observations on a tie. It
+reports eligible and retained totals. It is a tail of exclusive work,
+with per-invocation measured transfer bytes and depth, and has no per-call
+clock reads.
+
+A bytecode argument mapping binds pointers and transfers no VALUE
+payload. The panel observes actual copies made for external entry and
+return assignment at those VM boundaries. For ordinary staged arguments
+it can additionally prove that a recent whole-VALUE copy's destination
+is an actual argument at the same executed call site. The proof window
+covers up to eight instructions and 32 actual slots and follows only
+admitted copies, pointer swaps and direct call forms. Opaque operations,
+unsafe overlaps and other possible copy candidates remain unresolved.
+`staged_argument_copy_actual_bytes` is a subset of
+`body_copy_candidate_actual_bytes`, which is itself a subset of
+`body_copy_actual_bytes`. Use `other_body_copy_actual_bytes` and
+`unresolved_copy_candidate_actual_bytes` to see the remaining split.
+
+Logical copy and move sizes count flat string, binary, decimal and
+attribute-pointer extents for each observed VALUE helper invocation.
+They are estimates. Actual byte rows tally explicit scalar field
+assignments, payload transfers at the instrumented seams, successful
+binary move/zero-fill operations and relocation copies. A backing
+ownership move can have a logical extent with no payload bytes copied.
+Binary growth uses requested capacity added and reuse uses the requested
+nonzero length that fit existing backing. Binary release records owned
+capacity at its release boundary. Reference metrics count visited
+owned/active/inactive slots and actual descriptor or payload release
+events. Return placement and shape are recorded before retiring the
+callee frame. Final recycler teardown is observed in unattributed
+resource rows. Native payload copy and finalization hooks are counted as
+events, with plugin-private byte volume outside the measured seams. Logical
+VALUE estimates apply to the selected procedures. Resource rows usually
+appear when an event occurs. An absent row in a complete applicable scope
+means zero observed events at those instrumented seams.
+
+In a return row, the shape in the id column uses these values.
+
+| ID | Shape |
+|---|---|
+| 0 | Empty |
+| 1 | Scalar |
+| 2 | String |
+| 3 | Binary |
+| 4 | Decimal |
+| 5 | Reference |
+| 6 | Object |
+| 7 | Native |
+| 8 | Compound |
+
+Method lookup reports cache hits, misses, and bypass. Bypass includes a
+missing site cache or a graph mismatch that uses the legacy lookup.
+Factory lookup reports cached target hits and cached binding hits separately,
+along with misses, bypass, and the number of general resolution calls.
+A cached binding reuses the binding lookup result while general resolution
+can still evaluate providers. These counters describe the VM dispatch caches.
+Level L pass-specific caches have their own counters.
+
+#### Measuring a natural loop
+
+Set `CREXX_PROFILE_LOOP=first` or a header offset in RXBIN words relative to
+the selected procedure entry. An explicit offset accepts decimal or `0x` hex.
+For each selected callable the panel constructs the normal control-flow graph
+once from the loaded instructions and opcode metadata. It verifies that the
+header dominates each admitted latch, then includes their predecessor paths.
+`first` tries the lowest reachable backward target. An unsupported successor
+or a selection without a natural loop produces a status row. `loop` rows
+use the absolute module word index of the selected header in the `id` column.
+
+Entries, completed backedges, normal exits, returns, unwinds and side entries
+are separate counts. Exclusive instructions exclude called procedures. Divide
+`completed_cycle_instructions` by `completed_backedges` for mean work on a
+completed header-to-header traversal. The final partial iteration contributes
+only to the overall instruction count.
+
+`CREXX_PROFILE_LOOP_TIME=0` is the count-only default. Set a power of two
+to time roughly one in that many header visits using a reproducible selector.
+A sampled span includes callees. At most one loop clock is open per panel run.
+`nested_samples_suppressed` reports skipped nested samples. Completed cycles
+and exit segments have separate sample counts and elapsed nanoseconds.
+Compare duration with the reported clock-pair calibration before interpreting
+short intervals. Measure end-to-end elapsed savings in a profiling-off build.
+
+The Level L `target-flow` fixture accepts
+`--profile-state RETAINED CHANGED DESCENDING UNUSED_LOCALS PADDING`. It
+checks the resulting join values and reports explicit hits and misses from
+the flow owner's intern, join, alias-write and replay caches. Vary one axis
+at a time. Use a panel on `lltargetflow.state.putid` to measure physical
+suffix movement for the same inputs.
+
 ### Dynamic instruction-sequence profiles
 
 The same `CREXX_VM_PROFILING` build can extract executed windows of two,

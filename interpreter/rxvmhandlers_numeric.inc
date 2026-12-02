@@ -1857,6 +1857,7 @@ RXVM_HANDLER(RLTE_REG_STRING_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(COPY_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - COPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            RXVM_PANEL_COPY_CANDIDATE(op1R, op2R);
             copy_value(op1R, op2R);
             DISPATCH;
 

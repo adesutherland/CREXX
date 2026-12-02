@@ -124,11 +124,20 @@ RXVM_HANDLER(RET_INT,
                     : (current_frame->return_reg
                         ? RXVM_PROFILE_RETURN_IMMEDIATE
                         : RXVM_PROFILE_RETURN_VALUE_IGNORED));
+        RXVM_INSTRUMENTATION_PANEL_RETURN(
+                !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                            : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                NULL, RXVM_PROFILE_VALUE_SCALAR);
         next_pc = current_frame->return_pc;
         {
             unsigned char is_interrupt = current_frame->is_interrupt;
-            if (current_frame->return_reg)
+            if (current_frame->return_reg) {
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                 current_frame->return_reg->int_value = op1I;
+                RXVM_PANEL_COPY_BYTES(sizeof(current_frame->return_reg->int_value));
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+            }
             if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;
             VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent,
