@@ -68,6 +68,15 @@ owned object-result copy remains a cost reason to keep the call until its
 transport is improved or priced. These local cost notes are never serialized
 as callable metadata and do not alter semantic binding or cleanup authority.
 
+**Open integration check for repeated SELECT calls.** The five
+`compiler/tests/rexx_src/select_dispatch_*.crexx` fixtures produce the
+expected answers. Inlining their dispatch sites can still increase the
+number of executable bytecode instructions and branches across the module.
+The native assembler retains this growth. Compare caller and retained
+callee bodies together when qualifying a change to the call-site cost rule.
+Use the existing scalar and owned-result controls to check that useful
+small inlines remain available. Runtime effects require a separate measurement.
+
 ## Current Strategy
 
 ### April 2026 review stance
