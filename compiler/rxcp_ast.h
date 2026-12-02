@@ -148,6 +148,7 @@ struct ASTNode {
     OutputFragment *branch_cleanup;  /* Detached cleanup copy for non-local control transfers */
     size_t deferred_register_mark;   /* Register-pass boundary for nested statement temporaries */
     char is_duplicate_warning;
+    char from_inline_literal; /* Optional call-site value, used only by constant folding. */
 };
 
 /* AST Functions */

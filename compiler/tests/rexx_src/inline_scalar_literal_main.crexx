@@ -70,4 +70,44 @@ main: procedure = .int
   choices[1] = .Choice(9)
   say fused
   say choices[1].value()
+  /* A literal actual may reach a guarded overflow or invalid subscript.
+   * Its runtime signal belongs to the path that executes that operation. */
+  path = arguments[0] - 1; traps = 0; result = .int
+  if guardedproduct(9223372036854775807,path) <> 42 then return 8
+  if guardedindex(-2,path) <> 43 then return 9
+  do
+    result = guardedproduct(9223372036854775807,path + 1)
+  on signal overflow_underflow
+    traps = traps + 1
+  end
+  do
+    result = guardedindex(-2,path + 1)
+  on signal out_of_range
+    traps = traps + 1
+  end
+  do
+    result = guardeddirectindex(-1,path + 1)
+  on signal out_of_range
+    traps = traps + 1
+  end
+  if traps <> 3 then return 10
   return 0
+
+guardedproduct: procedure = .int
+  arg value = .int, path = .int
+  if path = 0 then return 42
+  return value * 24
+
+guardedindex: procedure = .int
+  arg index = .int, path = .int
+  if path = 0 then return 43
+  cells = .int[]
+  cells[index + 1] = 4
+  return 17
+
+guardeddirectindex: procedure = .int
+  arg index = .int, path = .int
+  if path = 0 then return 44
+  cells = .int[]
+  cells[index] = 4
+  return 17
