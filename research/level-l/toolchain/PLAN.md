@@ -725,23 +725,22 @@ it must not replace the measured execution work with an expanding proof project.
   growth, pure hits and non-resizing misses on the same frame.
   Preserve canonical IDs, resource charges and failure ordering.
 
-  The full-route time target remains open. In the two fixed-point windows,
-  `analysis.refstorage()` copies a state into a call argument and
-  `analysis.transfer()` also retains state in locals and call arguments.
-  Direct field counts on the frozen input identify three owned integer
-  columns, `state._storage`, `_domain` and `_cells`, as the largest source
-  of inactive visits across four measured state registers. The releases
-  occurred in separate reference fields. Two independent generated-worker
-  experiments passed on frozen `llirssa` with all six groups, exact rich RXAS,
-  bytecode and public accounting. Resolving the matched ordinary register
-  view directly avoids the `refstorage()` state copy and retains address
-  resolution for address operands. A separate worker packs the three columns
-  into fixed-width binary rows, keeps the logical length exact for VALUE
-  copies, and moves consecutive rows on insertion and merge. Packing removed
-  more physical visits and gave the larger ordinary elapsed-time saving.
-  The packed arm also passed exact admission, one-unit refusal and fresh
-  retry on the sparse-join fixture. The isolated arms share the frame fix.
-  A joint speedup requires its own matched worker and measurement.
+  The full-route time target remains open. Fixed-point profiles identified
+  three VALUE columns as the largest source of inactive backing visits across
+  four measured state registers. The state now owns one host-local packed
+  binary of (storage, domain, descriptor ID) rows. Its byte length covers
+  exactly the logical rows. Insertions and merges move consecutive rows
+  together. VALUE snapshots remain independent. Resource charges still use
+  logical row counts. Exact admission, one-unit refusal and fresh retry were
+  checked on the sparse-join fixture. The generated worker preserved rich
+  RXAS, bytecode and public accounting on frozen all-six `llirssa`.
+
+  An independent experiment avoided a state argument copy in
+  `analysis.refstorage()` by resolving the matched ordinary register view
+  directly. Address operands retain their resolver. Measure its incremental
+  effect against the packed worker. Attribute the full search-budget call
+  chain, including frame retirement, before choosing a budget change.
+  Use ordinary Release time for the verdict and profiler counts for the work.
 
   **Integer-array review.** Inventory owning fields, local grow/reset sites,
   parameters, references and results separately. For a frequent procedure,

@@ -1118,9 +1118,11 @@ state: class
   _lifetime = .string[]
   _generation = .int[]
   _capacityclean = .int[]
-  _storage = .int[]
-  _domain = .int[]
-  _cells = .int[]
+  /* Sorted rows store (storage, domain, descriptor ID) in native integer
+   * slots. Keep the binary length exact so VALUE copies move only live rows.
+   * BRESIZE grows its private backing geometrically. */
+  _valuerows = .binary
+  _valuecount = .int
   _invalidkeys = .int[]
   _invalid = .int[]
   _lookuprows = reference .int[]
@@ -1207,7 +1209,7 @@ state: class
     arg destination = reference .lltargetflow..state
     target = dereference destination
     call target.loadbackground(_catalogue,_ready,_unknown,_domains,_registerextent,_storeextent,_entryregisters,_lifedefextent,_bindingmode,_lifetimemode,_capacityextent,_invalidextent)
-    call target.loadarrays(_regkeys,_map,_base,_slots,_storekeys,_lifetime,_generation,_capacityclean,_storage,_domain,_cells,_invalidkeys,_invalid)
+    call target.loadarrays(_regkeys,_map,_base,_slots,_storekeys,_lifetime,_generation,_capacityclean,_valuerows,_valuecount,_invalidkeys,_invalid)
     return
   loadbackground: method = .void
     arg catalogue = reference .analysis, readyvalue = .int, unknownvalue = .int, domaincount = .int, registers = .int, stores = .int, entryregisters = .int, lifedefextent = .int, bindingmode = .int, lifetimemode = .int, capacityextent = .int, invalidextent = .int
@@ -1216,24 +1218,24 @@ state: class
     _bindingmode = bindingmode; _lifetimemode = lifetimemode; _capacityextent = capacityextent; _invalidextent = invalidextent
     return
   loadarrays: method = .void
-    arg expose regkeys = .int[], expose maps = .int[], expose bases = .int[], expose slots = .int[], expose storekeys = .int[], expose lifetimes = .string[], expose generations = .int[], expose capacities = .int[], expose storages = .int[], expose domainids = .int[], expose cells = .int[], expose invalidkeys = .int[], expose invalids = .int[]
+    arg expose regkeys = .int[], expose maps = .int[], expose bases = .int[], expose slots = .int[], expose storekeys = .int[], expose lifetimes = .string[], expose generations = .int[], expose capacities = .int[], expose valuerows = .binary, valuecount = .int, expose invalidkeys = .int[], expose invalids = .int[]
     _regkeys = regkeys; _map = maps; _base = bases; _slots = slots
     _storekeys = storekeys; _lifetime = lifetimes; _generation = generations; _capacityclean = capacities
-    _storage = storages; _domain = domainids; _cells = cells; _invalidkeys = invalidkeys; _invalid = invalids
+    _valuerows = valuerows; _valuecount = valuecount; _invalidkeys = invalidkeys; _invalid = invalids
     call usearena(_arena)
     return
   copywork: method = .int
     if _checkpoint > 0 then return 1
-    return 32 + _regkeys[0] * 4 + _storekeys[0] * 4 + _cells[0] * 3 + _invalidkeys[0] * 2
+    return 32 + _regkeys[0] * 4 + _storekeys[0] * 4 + _valuecount * 3 + _invalidkeys[0] * 2
   traversalwork: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.traversalwork(); end
-    return 8 + _regkeys[0] * 4 + _storekeys[0] * 4 + _cells[0] * 3 + _invalidkeys[0] * 2
+    return 8 + _regkeys[0] * 4 + _storekeys[0] * 4 + _valuecount * 3 + _invalidkeys[0] * 2
   ready: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.ready(); end
     return _ready
   count: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.count(); end
-    return _cells[0]
+    return _valuecount
   registers: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.registers(); end
     return _registerextent
@@ -1277,11 +1279,11 @@ state: class
   cellstorage: method = .int
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.cellstorage(ordinal); end
-    return _storage[ordinal]
+    return <packed..int>((ordinal - 1) * 3) _valuerows
   celldomain: method = .int
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.celldomain(ordinal); end
-    return _domain[ordinal]
+    return <packed..int>((ordinal - 1) * 3 + 1) _valuerows
   cellat: method = .cell
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.cellat(ordinal); end
@@ -1291,14 +1293,16 @@ state: class
   cellid: method = .int
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.cellid(ordinal); end
-    if invalidated(_storage[ordinal],_domain[ordinal]) then do; arena = dereference _arena; return arena.defaultid(1,0,0); end
-    return _cells[ordinal]
+    offset = (ordinal - 1) * 3
+    storage = <packed..int>(offset) _valuerows; domain = <packed..int>(offset + 1) _valuerows
+    if invalidated(storage,domain) then do; arena = dereference _arena; return arena.defaultid(1,0,0); end
+    return <packed..int>(offset + 2) _valuerows
   bytes: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.bytes(); end
-    return stateheaderbytes() + _regkeys[0] * 32 + _storekeys[0] * 48 + _cells[0] * 24 + _invalidkeys[0] * 16
+    return stateheaderbytes() + _regkeys[0] * 32 + _storekeys[0] * 48 + _valuecount * 24 + _invalidkeys[0] * 16
   indexbytes: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.indexbytes(); end
-    return (_regkeys[0] + _storekeys[0] + _cells[0] * 2 + _invalidkeys[0] * 2) * 8
+    return (_regkeys[0] + _storekeys[0] + _valuecount * 2 + _invalidkeys[0] * 2) * 8
   /** Bound searches and scalar-vector shifts under the same analysis budget. */
   searchwork: method = .int
     arg rows = .int
@@ -1338,12 +1342,19 @@ state: class
     arg storage = .int, domain = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.valueposition(storage,domain); end
     low = .int; high = .int; middle = .int
-    if searchwork(_cells[0]) = 0 then return 0
-    low = 1; high = _cells[0]
+    if searchwork(_valuecount) = 0 then return 0
+    low = 1; high = _valuecount
     do while low <= high
       middle = low + (high - low) <idiv> 2
-      if _storage[middle] = storage & _domain[middle] = domain then return middle
-      if _storage[middle] < storage | (_storage[middle] = storage & _domain[middle] < domain) then low = middle + 1
+      offset = (middle - 1) * 3
+      currentstorage = <packed..int>(offset) _valuerows
+      if currentstorage = storage then do
+        currentdomain = <packed..int>(offset + 1) _valuerows
+        if currentdomain = domain then return middle
+        if currentdomain < domain then low = middle + 1
+        else high = middle - 1
+      end
+      else if currentstorage < storage then low = middle + 1
       else high = middle - 1
     end
     return -low
@@ -1645,7 +1656,7 @@ state: class
     if admitted(storage,domain) = 0 then return arena.defaultcell(1,0,0)
     if invalidated(storage,domain) then return arena.at(arena.defaultid(1,0,0))
     row = valueposition(storage,domain)
-    if row > 0 then return arena.at(_cells[row])
+    if row > 0 then return arena.at(<packed..int>((row - 1) * 3 + 2) _valuerows)
     if row = 0 then return .cell()
     return arena.defaultcell(_unknown,storage,entryvalue)
   put: method = .void
@@ -1656,7 +1667,7 @@ state: class
     return
   putid: method = .void
     arg storage = .int, domain = .int, id = .int
-    i = .int; row = .int
+    row = .int
     if admitted(storage,domain) = 0 then return
     row = valueposition(storage,domain)
     if row = 0 then return
@@ -1670,13 +1681,25 @@ state: class
     call materialize()
     if _checkpoint > 0 then return
     call clearinvalid(storage,domain)
-    if row > 0 then do; _cells[row] = id; return; end
+    if row > 0 then do; <packed..int>((row - 1) * 3 + 2) _valuerows = id; return; end
     row = -row
-    if vectorwork(_cells[0] - row + 2,3,_cells[0] + 1) = 0 then return
-    do i = _cells[0] to row by -1
-      _storage[i + 1] = _storage[i]; _domain[i + 1] = _domain[i]; _cells[i + 1] = _cells[i]
+    freshcount = _valuecount + 1
+    if vectorwork(freshcount - row + 1,3,freshcount) = 0 then return
+    rowbytes = 3 * <sizeof..int>; extent = freshcount * rowbytes
+    assembler bresize _valuerows,extent
+    if row <= _valuecount then do
+      frombyte = (row - 1) * rowbytes
+      tobyte = row * rowbytes
+      bytes = (_valuecount - row + 1) * rowbytes
+      /* BMEMMOVE reads its source offset from the binary's integer component. */
+      assembler icopy _valuerows,frombyte
+      assembler bmemmove _valuerows,tobyte,bytes
     end
-    _storage[row] = storage; _domain[row] = domain; _cells[row] = id
+    offset = (row - 1) * 3
+    <packed..int>(offset) _valuerows = storage
+    <packed..int>(offset + 1) _valuerows = domain
+    <packed..int>(offset + 2) _valuerows = id
+    _valuecount = freshcount
     return
   idat: method = .int
     arg storage = .int, domain = .int
@@ -1684,7 +1707,7 @@ state: class
     if admitted(storage,domain) = 0 then return 0
     if invalidated(storage,domain) then do; arena = dereference _arena; return arena.defaultid(1,0,0); end
     row = valueposition(storage,domain)
-    if row > 0 then return _cells[row]
+    if row > 0 then return <packed..int>((row - 1) * 3 + 2) _valuerows
     return 0
   invalidkey: method = .int
     arg storage = .int, domain = .int
@@ -1818,15 +1841,14 @@ state: class
   clobber: method = .void
     call materialize()
     if _checkpoint > 0 then return
-    if vectorwork(_storekeys[0] * 6 + _cells[0] * 3 + _invalidkeys[0] * 2,1) = 0 then return
+    if vectorwork(_storekeys[0] * 6 + _valuecount * 3 + _invalidkeys[0] * 2,1) = 0 then return
     _unknown = 1; _lifetimemode = -2; _capacityextent = 0; _invalidextent = 0
     assembler setattrs _storekeys,0
     assembler setattrs _lifetime,0
     assembler setattrs _generation,0
     assembler setattrs _capacityclean,0
-    assembler setattrs _cells,0
-    assembler setattrs _storage,0
-    assembler setattrs _domain,0
+    assembler bclear _valuerows
+    _valuecount = 0
     assembler setattrs _invalidkeys,0
     assembler setattrs _invalid,0
     return
@@ -1892,7 +1914,7 @@ state: class
   rawcellid: method = .int
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.rawcellid(ordinal); end
-    return _cells[ordinal]
+    return <packed..int>((ordinal - 1) * 3 + 2) _valuerows
   /** Visit the left coordinates first, preserving the arena's descriptor
    * admission order and effective-ID no-op rule at an already explicit key. */
   mergevalueleft: method = .int
@@ -1931,7 +1953,7 @@ state: class
        * Retain it during private updates of these distinct row ordinals. */
       call materialize()
       if _checkpoint > 0 then return -1
-      _cells[i] = merged
+      <packed..int>((i - 1) * 3 + 2) _valuerows = merged
     end
     return overlap
   /** Stage only right-only insertions. Their effective IDs are computed in
@@ -1974,18 +1996,39 @@ state: class
     if ordinals[0] = 0 then return 1
     call materialize()
     if _checkpoint > 0 then return 0
-    leftrow = _cells[0]; index = ordinals[0]; destination = leftrow + index
-    if vectorwork(destination,3,destination) = 0 then return 0
+    leftrow = _valuecount; index = ordinals[0]; freshcount = leftrow + index
+    if vectorwork(freshcount,3,freshcount) = 0 then return 0
+    rowbytes = 3 * <sizeof..int>; extent = freshcount * rowbytes
+    assembler bresize _valuerows,extent
     do i = index to 1 by -1
       storage = rightstate.cellstorage(ordinals[i]); domain = rightstate.celldomain(ordinals[i])
+      runend = leftrow
       do while leftrow > 0
-        if _storage[leftrow] < storage | (_storage[leftrow] = storage & _domain[leftrow] < domain) then leave
-        _storage[destination] = _storage[leftrow]; _domain[destination] = _domain[leftrow]; _cells[destination] = _cells[leftrow]
-        destination = destination - 1; leftrow = leftrow - 1
+        offset = (leftrow - 1) * 3
+        packedstorage = <packed..int>(offset) _valuerows
+        if packedstorage < storage then leave
+        if packedstorage = storage then do
+          packeddomain = <packed..int>(offset + 1) _valuerows
+          if packeddomain < domain then leave
+        end
+        leftrow = leftrow - 1
       end
-      _storage[destination] = storage; _domain[destination] = domain; _cells[destination] = ids[i]
-      destination = destination - 1
+      /* Leave lower rows in place. Move the consecutive higher rows together,
+       * past the incoming row and the remaining insertions. */
+      destination = leftrow + i
+      if runend > leftrow then do
+        frombyte = leftrow * rowbytes
+        tobyte = destination * rowbytes
+        bytes = (runend - leftrow) * rowbytes
+        assembler icopy _valuerows,frombyte
+        assembler bmemmove _valuerows,tobyte,bytes
+      end
+      offset = (destination - 1) * 3
+      <packed..int>(offset) _valuerows = storage
+      <packed..int>(offset + 1) _valuerows = domain
+      <packed..int>(offset + 2) _valuerows = ids[i]
     end
+    _valuecount = freshcount
     return 1
   merge: method = .state
     arg expose other = .state, domains = .int
