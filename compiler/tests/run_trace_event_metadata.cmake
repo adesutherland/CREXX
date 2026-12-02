@@ -41,6 +41,13 @@ if(NOT RXC_RESULT EQUAL 0)
 endif()
 
 file(READ "${OUT_BASE}.rxas" RXAS)
+# TRACE must read the formal's captured value. Verify the binding and its
+# source before comparing the event stream with the expected records.
+string(FIND "${RXAS}" [=[.meta "trace_event_metadata.test.i"="b" ".int" r1
+   icopy r1,a1]=] formal_capture)
+if(formal_capture EQUAL -1)
+    message(FATAL_ERROR "Missing captured integer formal i for TRACE events")
+endif()
 string(REPLACE "\n" ";" RXAS_LINES "${RXAS}")
 set(METADATA "")
 foreach(line IN LISTS RXAS_LINES)
@@ -60,20 +67,20 @@ file(WRITE "${EXPECTED}" [[.srcstep 3 3 17 "trace_event_metadata.crexx" 2 1 16 "
 .srcstep 4 4 17 "trace_event_metadata.crexx" 7 7 13 "  arg i=.int"
 .srcstep 5 5 17 "trace_event_metadata.crexx" 10 3 14 "  s = .string[]"
 .srcstep 6 6 17 "trace_event_metadata.crexx" 8 3 8 "  a = i"
-.traceevent "V" 6 "R" "I" "a" 1 6 6 0 "i" ""
+.traceevent "V" 6 "R" "I" "r" 1 6 6 0 "i" ""
 .traceevent "A" 6 "R" "I" "r" 0 6 6 0 "a" ""
 .srcstep 7 7 17 "trace_event_metadata.crexx" 9 3 12 "  a = a + 1"
 .traceevent "V" 6 "R" "I" "r" 0 7 7 0 "a" ""
 .traceevent "O" 4 "R" "I" "r" 0 7 7 0 "" ""
 .traceevent "A" 6 "R" "I" "r" 0 7 7 0 "a" ""
 .srcstep 8 8 17 "trace_event_metadata.crexx" 11 3 15 "  s[i] = \"one\""
-.traceevent "V" 6 "R" "I" "a" 1 8 8 0 "i" ""
-.traceevent "C" 4 "R" "I" "a" 1 8 8 0 "s" ""
+.traceevent "V" 6 "R" "I" "r" 1 8 8 0 "i" ""
+.traceevent "C" 4 "R" "I" "r" 1 8 8 0 "s" ""
 .traceevent "L" 4 "R" "S" "r" 5 8 8 0 "" ""
 .traceevent "A" 6 "R" "S" "r" 4 8 8 0 "s" ""
 .srcstep 9 9 17 "trace_event_metadata.crexx" 12 3 10 "  x = s[i]"
-.traceevent "V" 6 "R" "I" "a" 1 9 9 0 "i" ""
-.traceevent "C" 4 "R" "I" "a" 1 9 9 0 "s" ""
+.traceevent "V" 6 "R" "I" "r" 1 9 9 0 "i" ""
+.traceevent "C" 4 "R" "I" "r" 1 9 9 0 "s" ""
 .traceevent "V" 6 "R" "S" "r" 5 9 9 0 "s" ""
 .traceevent "A" 6 "R" "S" "r" 3 9 9 0 "x" ""
 .srcstep 11 11 17 "trace_event_metadata.crexx" 13 3 11 "  if a > 0 then say x"

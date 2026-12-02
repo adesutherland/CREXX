@@ -1,9 +1,10 @@
-Warning in test_meth_vs_proc.crexx @ 56:9 - #SHADOWING original="test_meth_vs_proc.myobj.val" line="29" column="3", "val"
-Warning in test_meth_vs_proc.crexx @ 58:12 - #SHADOWING original="test_meth_vs_proc.myobj.val" line="29" column="3", "val"
+Warning in test_meth_vs_proc.crexx @ 63:9 - #SHADOWING original="test_meth_vs_proc.myobj.val" line="36" column="3", "val"
+Warning in test_meth_vs_proc.crexx @ 65:12 - #SHADOWING original="test_meth_vs_proc.myobj.val" line="36" column="3", "val"
 2 warning(s) in source file
 Testing Methods vs Procedures...
 Initial: initial
-After testProc: changed_in_proc
+After VALUE procedure: initial
+After EXPOSE procedure: changed_in_proc
 passThrough: hello_world_5
 shadowing: shadow_arg
 After shadowing val: changed_in_proc

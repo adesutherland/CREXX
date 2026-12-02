@@ -9,7 +9,9 @@ obj = .MyObj("initial")
 say "Initial:" obj.getval()
 
 call testProc obj
-say "After testProc:" obj.getval()
+say "After VALUE procedure:" obj.getval()
+call testExposed obj
+say "After EXPOSE procedure:" obj.getval()
 
 res = obj.passThrough("hello", "world")
 say "passThrough:" res
@@ -22,6 +24,11 @@ return 0
 
 testProc: procedure
   arg obj = .MyObj
+  call obj.modifySelf("changed_in_proc")
+  return
+
+testExposed: procedure
+  arg expose obj = .MyObj
   call obj.modifySelf("changed_in_proc")
   return
 
