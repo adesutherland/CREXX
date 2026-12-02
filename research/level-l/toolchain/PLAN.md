@@ -101,8 +101,10 @@ and continuation owner; do not create another plan, checkout or results archive.
 - **Now — real-module diagnosis (E4):** use the maintained one-module worker
   and owning inventories. Exact self-build convergence is checked for the
   frozen 66-module closure (RPERF-AC08). RPERF-AC07 remains open for
-  generated-worker benefit. Its next comparison uses the emitted branch
-  shapes and copy controls specified in E4.
+  generated-worker benefit. The independent module comparison found a
+  width-sensitive preparation cost on the bounded ladder and missed fused
+  branches in generated `llrxasmachine`. Next attribute projected call-state
+  transfer on the two fact revisions. Retain the frozen routes for comparison.
 
 ### RPERF-VERIFY01 — optimizer oracle tooling
 
@@ -533,6 +535,10 @@ it must not replace the measured execution work with an expanding proof project.
   ordinary ABI duties. Use actual passing modes and return ownership, with no
   callee-name exemption or new serialized cost schema. Independent scalar-positive,
   heavy-negative and added-object-copy witnesses qualify this new admission route.
+  Check both the runtime-argument and exact-literal sites for the same mutating
+  method. A change in capture cost can legitimately change admission. For
+  frozen modules, compare native B default and no-opt RXAS with the original
+  imports before attributing any call removal to the rich assembler.
   The independent VM/C instruction audit qualifies literal binding at the
   native B inline boundary. An already-normalized, exact-type integer/Boolean
   VALUE actual may become an explicit inline-scope constant when the existing
@@ -682,6 +688,9 @@ it must not replace the measured execution work with an expanding proof project.
   go through rich `all` and physical level 0. Check the final linked code and
   both branch outcomes. The optional manifest feeds the existing Level B
   evidence runner. Measure actual dispatches and ordinary elapsed time separately.
+  Frozen `llrxasmachine.stream.fieldoffset` has the same extra branch. The
+  Level L physical level-1 route fuses the guard on the matched small witness.
+  Qualify that routing choice separately from timing the rich level-0 cohort.
 
   The projected-flow VALUE-row join in `lltargetflow.state.merge` is
   qualified on the frozen `llirssa` workload. For matching arenas and
@@ -1280,6 +1289,14 @@ reuse before any query shortcut. The existing C comparison covers liveness, not
 this producer; its next native counterpart must execute the admitted transfer
 work rather than import solved answers. Do not repeat the global trace merely
 to re-establish this causal chain.
+
+On frozen `llrxasmachine`, the hot fact requests straddle an early rewrite
+and a render into a fresh arena. A whole-solve cache keyed to the old arena
+cannot serve the second request. Measure capture, resume and return visits
+per revision as live width grows inside one procedure. Vary procedure count
+separately. Count skipped block positions separately from transferred states
+and retain processing order, public charges and failure coordinates when
+testing a sparse schedule.
 
 **RPERF-LOOP-LITERAL01 — existing emitted-quality gap.** The size-one kind-2 loop
 retains LINK/read/UNLINK and passes the independent runtime oracle. Frozen

@@ -60,11 +60,32 @@ foreach(mode IN ITEMS opt noopt)
        "(^|\n)[ \t]*call[0-9]*[ \t]+[^,\n]+,[ \t]*(§inline_late_profitability_guard\\.|inline_late_profitability_guard\\.)?ownedpacket\\(\\)")
       message(FATAL_ERROR "unpriced owned-result copy bypassed the cost guard")
     endif()
-    if(NOT optimized_rxas MATCHES
-       "call[0-9]*[^\n]*inline_late_profitability_guard\\.probe\\.updateandsum\\(\\)")
-      message(FATAL_ERROR
-        "expansion-heavy updateandsum() site bypassed the late profitability gate")
+  endif()
+
+  # The identical method body needs argument captures only at the runtime site.
+  file(STRINGS "${output_base}.rxas" sites ENCODING UTF-8 REGEX
+    "^[^ \t]+\\(\\) [.]locals=|^[ \t]+call[0-9]*[ \t]+[^,]+,[ \t]*(§)?inline_late_profitability_guard[.]probe[.]updateandsum\\(\\)")
+  set(callers)
+  set(saw_literalcase FALSE)
+  foreach(site IN LISTS sites)
+    if(site MATCHES "^([^ \t]+)\\(\\) [.]locals=")
+      set(caller "${CMAKE_MATCH_1}")
+      if(caller STREQUAL "literalcase")
+        set(saw_literalcase TRUE)
+      endif()
+    else()
+      list(APPEND callers "${caller}")
     endif()
+  endforeach()
+  set(expected_callers main)
+  if(mode STREQUAL "noopt")
+    list(APPEND expected_callers literalcase)
+  endif()
+  list(SORT callers)
+  list(SORT expected_callers)
+  if(NOT saw_literalcase OR NOT "${callers}" STREQUAL "${expected_callers}")
+    message(FATAL_ERROR
+      "${mode}: updateandsum() callers [${callers}], expected [${expected_callers}]")
   endif()
 
   execute_process(

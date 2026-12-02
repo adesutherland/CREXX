@@ -1,18 +1,30 @@
 options levelb
-namespace inline_late_profitability_guard
+namespace inline_late_profitability_guard expose literalcase
 
 main: procedure = .int
+  arg argv = .string[]
+  argc = argv[0]
   probe = .Probe(10)
   small = addone(4)
-  medium = addten(4)
+  medium = addten(4 + argc)
   owned = packetchecksum(ownedpacket(64))
-  large = probe.updateandsum(2, 3)
-  if small <> 5 | medium <> 14 | owned <> 2080 | large <> 30 | probe.current() <> 15 then do
-    say "FAIL: late inline profitability" small medium owned large probe.current()
+  large = probe.updateandsum(2 + argc, 3 + argc)
+  literal = literalcase()
+  expected = 15 + 2 * argc
+  if small <> 5 | medium <> 14 + argc | owned <> 2080 | large <> expected + 15 |,
+     probe.current() <> expected | literal <> 30 then do
+    say "FAIL: late inline profitability" small medium owned large probe.current() literal
     return 1
   end
   say "PASS: late inline profitability"
   return 0
+
+/* Exact literals need no scalar captures at this otherwise identical call. */
+literalcase: procedure = .int
+  probe = .Probe(10)
+  result = probe.updateandsum(2, 3)
+  if probe.current() <> 15 then return -1
+  return result
 
 addone: procedure = .int
   arg value = .int
