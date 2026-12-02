@@ -6,9 +6,12 @@ owns experimental algorithms and the [new compiler programme](compilers/README.m
 not a second copy of the production libraries.
 
 The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
-Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. Its
-[proposed experiments](toolchain/PLAN.md#comparative-research-proposal) separate
-algorithmic work from representation and execution costs. The current
+Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. The llrxas comparative
+and self-build stream is paused, with generated-worker benefit open and exact
+convergence qualified only on its frozen 66-module cohort. Its retained
+[comparison contracts](toolchain/PLAN.md#comparative-research) and
+[experiment guide](toolchain/experiments/common/README.md) distinguish portable
+controls from historical source-pinned arms. The separate
 [RXIR prototype](rxir/README.md) remains a bounded development executable;
 self-contained static LLVM/MLIR RXPA delivery is an open outcome. Capabilities
 may differ between providers without requiring full backend parity.

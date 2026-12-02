@@ -7,6 +7,33 @@ an end-to-end compilation speedup. The existing LLVM/MLIR stream remains in
 `research/level-l/rxir/`; shared implementation owners remain in `lib/rxfnsl/`,
 `langtools/` and `assembler/`.
 
+The llrxas comparative/self-build stream is paused. This guide retains commands
+and comparison contracts for selected later use; reading it does not schedule
+preparation, timing or another self-build. The plan owns the retained catalogue
+change, withdrawn register-count candidate, experimental ownership reuse and
+open generated-worker benefit. Exact convergence applies only to the frozen
+66-module E4 cohort.
+
+## Inputs, owners and portability
+
+Run command templates from the repository root. `ROOT`, `BUILD`, `IMPORTS`,
+`PROFILE_BUILD` and `SCRATCH` denote explicitly selected paths, not checked-in
+directories; create writable output parents and use a coherent prepared cohort.
+No historical `/private/tmp` directory is a required input.
+
+| Maintained inputs and entry point | Boundary |
+|---|---|
+| [CMake registration](../CMakeLists.txt), SSA/ownership drivers, common contracts and authored graph/facet oracles | Portable opt-in controls built from their declared owners. The ownership equations live in Rexx and the matched native core; the RXPA wrapper shares that core and remains private and uninstalled. |
+| [real-owner registration](ownership-real-targets.cmake), [driver template](../rexx/ownership-real.crexx.in), [generator](prepare-ownership-real.cmake) | Real construction bridge with exact reviewed transfer-source pins. Registration exists under the ownership switch; changed owners can deliberately refuse preparation. |
+| [postlink](prepare-postlink-cost.cmake) and [cleanup](prepare-cleanup-cost.cmake) generators and included liveness/observation overlays; [packet schema](../native/liveness-current-fields.def) and native liveness controls | Historical source-pinned comparison cohorts and packet schema. Names such as `current`, B0/C0 and B3/C3 identify their reviewed algorithm, not automatic compatibility with today's owners. The native dense solver is not a matched sparse production solver. |
+| [`tools/opt_verify`](../../../../../tools/opt_verify/README.md) | Current-owner diagnostic preparation, checked seams, separate ordinary/metered products and capped invocations. `real_meter` ends at rich RXAS; it does not qualify physical assembly or self-build convergence. |
+| [`run_llrxas_selfbuild.crexx`](../../../../../performance/tools/run_llrxas_selfbuild.crexx) and [self-build guide](../../../../../performance/README.md#maintained-tools) | Inventory comes from owning package/link recipes. A later cohort must be frozen and qualified independently; 66 is the historical qualified scope. Reader bootstrap and C compiler closure remain separate. |
+
+Generators must retain their refusal on source drift. Do not repin hashes,
+substitute current owners in old comparison arms or bless captured post-state
+to make historical commands pass. Review any resumed arm's actual algorithm,
+source seams, layout, accounting, dependencies and independent oracle first.
+
 | Stream | Implementation and independent contract |
 |---|---|
 | Rexx | `../rexx/ssa-kernel.crexx` compares scalar and batched queries on the existing persistent SSA owner; `../rexx/ownership-kernel.crexx` owns the five-facet ownership algorithm and oracle for both array and generated packed storage. |
@@ -16,9 +43,11 @@ an end-to-end compilation speedup. The existing LLVM/MLIR stream remains in
 
 ## Preparation and correctness
 
-Enable `CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL` and/or
-`CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL` in a prepared Release build. They default
-to OFF. With `BUILD_TESTING` enabled, these root switches add only the
+For a selected resumed control, enable `CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL`
+and/or `CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL` in a prepared Release build.
+`CREXX_ENABLE_LIVENESS_CURRENT_CONTROL` separately admits the native graph/pass
+controls below without preparing Rexx captures. All three default to OFF.
+With `BUILD_TESTING` enabled, these root switches add only the
 experiment directory; they do not enable the older toolchain/IO registrations.
 Generated experiment images live under
 `BUILD/research/level-l/toolchain/experiments/`. Build only the selected driver
@@ -384,7 +413,7 @@ perturb execution even with ticks0; use it to select the required cold-miss port
 not as a comparative speed arm. It does not change product APIs/defaults, invoke
 new facts, prewarm a cache, or excuse unmatched lazy analysis in C0.
 
-### Current liveness graph control
+### Frozen current-algorithm liveness graph control
 
 `native/liveness-current-graph.{h,c}` ports the existing `llirgraph` access,
 read-census and projected Boolean liveness algorithms for STEP02-B. It retains
@@ -408,7 +437,7 @@ import and pass costs separately. Graph/stamp storage outlives its access, censu
 and live owners; release dependents first. This synchronous private interface
 does not qualify retained handles, asynchronous mutation or a public ABI.
 
-### Complete current liveness capture and C0
+### Frozen liveness capture and C0
 
 The current comparison enters immediately before each actual `liveness()` call,
 including metadata pins, component census, the original discardability preflight,
@@ -723,8 +752,9 @@ effects and preservation of the first demand and destination retirement.
 ### Prepared projected-liveness solver comparison
 
 The prepared STEP02-C controls use the frozen dense B3/C3 comparison cohort.
-Their source-anchored counters, generated ISA controls and budget checks
-require that cohort's algorithm and accounting. The sparse production solver
+These are retained historical arms, not preparation instructions for the current
+sparse production owner. Their source-anchored counters, generated ISA controls
+and budget checks require that cohort's algorithm and accounting. The sparse production solver
 uses a different schedule and logical ledger. A sparse B/C comparison
 requires equivalent native construction, propagation, packing, query and
 refusal behavior.

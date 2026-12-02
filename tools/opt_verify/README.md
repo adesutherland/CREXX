@@ -1,7 +1,7 @@
 # Optimizer verification tools
 
 Read [the constitution](../../OPTIMIZER_RULES.md) and
-[the active plan](../../research/level-l/toolchain/PLAN.md#rperf-verify01--optimizer-oracle-tooling).
+[the toolchain plan](../../research/level-l/toolchain/PLAN.md#rperf-verify01--optimizer-oracle-tooling).
 These are diagnostic clients, not optimizer implementations. Ordinary producer
 sources are never patched. Preparation generates separately linked copies for
 measurement and checks them against ordinary current-source owners.
