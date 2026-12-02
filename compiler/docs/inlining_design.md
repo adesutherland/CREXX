@@ -34,6 +34,15 @@ cover the selected local correctness baseline.
 Normal calls and supported local/imported inline rewrites must obey the same
 contract; an unsupported rewrite keeps the correct ordinary call.
 
+A rewritten return assignment has two lexical contexts: its destination stays
+in the caller's receiver scope, while attribute reads in the returned expression
+stay in the callee's mapped receiver scope. Cloning a nested inline body must
+preserve each attribute node's mapped scope; a store selects its owner from the
+left-hand storage node rather than the surrounding assignment. Two receivers
+of the same class are still distinct storage. The `inline_receiver_return_target`
+fixture checks direct and computed reads, ordinary exposed scalar writeback and
+block-local shadowing against independently authored output.
+
 Removing receiver snapshots is not a general runtime or compiler-throughput
 guarantee. Required ordinary-value captures and their register lifetimes have
 separate costs. An adverse end-to-end result needs causal profiling before a

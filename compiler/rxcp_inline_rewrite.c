@@ -1645,9 +1645,11 @@ static int ast_inline_statement(Context *context,
             if (return_plan && return_plan->return_target) {
                 Scope *caller_scope;
 
-                caller_scope = call_node->scope ? call_node->scope :
-                               (return_plan->return_target->scope ?
-                                return_plan->return_target->scope :
+                /* The destination belongs to the caller, even when the
+                 * call itself already carries an inline callee scope. */
+                caller_scope = return_plan->return_target->scope ? return_plan->return_target->scope :
+                               (call_node->scope ?
+                                call_node->scope :
                                 inline_scope);
                 ret_assign->scope = caller_scope;
                 ret_lhs = inline_clone_subtree_in_scope(context,

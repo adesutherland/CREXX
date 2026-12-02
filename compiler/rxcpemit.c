@@ -1651,7 +1651,7 @@ static walker_result emit_walker(walker_direction direction,
                     int index = class_attribute_register_index(child1->symbolNode->symbol);
 
                     char this_type = 'a'; int this_num = 1; /* Default for METHOD */
-                    attribute_owner_register(node, child1, &this_type, &this_num);
+                    attribute_owner_register(child1, child1, &this_type, &this_num);
                     const char *typed_prefix = typed_attribute_access_prefix(child1);
                     if (typed_prefix) {
                         char *source = register_operand(child2, child1->value_type);
