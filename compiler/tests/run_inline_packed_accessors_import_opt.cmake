@@ -15,14 +15,29 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "rxc failed on no-opt packed-accessor dependency: ${out}${err}")
 endif()
 file(READ "${noopt}/inline_packed_accessors_dep.rxas" noopt_image)
-foreach(shape IN ITEMS
-        "psetf a1,a2,a3"
-        "pgetf r[0-9]+,a1,a2"
-        "pseti a1,a2,a3"
-        "pgeti r[0-9]+,a1,a2")
-    if(NOT noopt_image MATCHES "${shape}")
-        message(FATAL_ERROR
-                "No-opt packed accessor did not use receiver storage directly (${shape}):\n${noopt_image}")
+foreach(accessor IN ITEMS readfloat writefloat readint writeint)
+    string(REGEX MATCH "§inline_packed_accessors_dep[.]packedbox[.]${accessor}[(][)] [.]locals=[^\n]*(\n [^\n]*)*"
+           body "${noopt_image}")
+    set(index "a2")
+    if(body MATCHES "\n[ \t]+icopy (r[0-9]+),a2\n")
+        set(index "${CMAKE_MATCH_1}")
+    endif()
+    if(accessor MATCHES "float$")
+        set(suffix f)
+    else()
+        set(suffix i)
+    endif()
+    if(accessor MATCHES "^write")
+        set(value "a3")
+        if(body MATCHES "\n[ \t]+${suffix}copy (r[0-9]+),a3\n")
+            set(value "${CMAKE_MATCH_1}")
+        endif()
+        set(shape "pset${suffix} a1,${index},${value}")
+    else()
+        set(shape "pget${suffix} r[0-9]+,a1,${index}")
+    endif()
+    if(NOT body MATCHES "\n[ \t]+${shape}\n")
+        message(FATAL_ERROR "No-opt ${accessor} lost direct receiver or VALUE operands (${shape}):\n${body}")
     endif()
 endforeach()
 

@@ -1020,22 +1020,19 @@ static Symbol *inline_find_callsite_instance_symbol(ASTNode *call_node) {
     return inline_find_instance_source_symbol(callable);
 }
 
-static ASTNode *inline_scope_callable_association(Scope *scope) {
+/* Only a method or factory supplies a receiver to an actual evaluated in
+ * its scope. An ordinary procedure is a scope boundary with no receiver. */
+static ASTNode *inline_scope_receiver_association(Scope *scope) {
     while (scope) {
-        ASTNode *defining_node;
-
-        defining_node = scope->defining_node;
-        if (inline_node_is_callable_def(defining_node)) return defining_node;
-        if (defining_node && inline_node_is_callable_def(defining_node->association)) {
-            return defining_node->association;
-        }
-
+        ASTNode *owner = scope->defining_node;
+        if (owner && !inline_node_is_callable_def(owner))
+            owner = owner->association;
+        if (inline_node_is_callable_def(owner))
+            return (inline_callable_is_method(owner) || owner->node_type == FACTORY) ? owner : NULL;
         scope = scope->parent;
     }
-
     return NULL;
 }
-
 
 static Symbol *inline_find_instance_symbol(ASTNode *proc_def,
                                            InlineCloneState *state);
@@ -1061,7 +1058,7 @@ static int inline_capture_actual_locator(Context *context,
     if (!expression_scope) expression_scope = actual->scope ? actual->scope : storage_scope;
     return rxcp_remap_capture_locator_once(context, instr_list, storage_scope,
                                            expression_scope,
-                                           inline_scope_callable_association(expression_scope),
+                                           inline_scope_receiver_association(expression_scope),
                                            actual, prefix,
                                            inline_materialize_locator_capture_clone,
                                            state, locator);
@@ -1337,7 +1334,7 @@ static Symbol *inline_capture_method_receiver_for_scoped_args(Context *context,
 
     capture_assign = rxcp_remap_create_assignment_node(context, caller_scope, receiver, receiver);
     if (!capture_assign) return NULL;
-    capture_assign->association = inline_scope_callable_association(caller_scope);
+    capture_assign->association = inline_scope_receiver_association(caller_scope);
     capture_assign->inherit_parent_scope = 1;
 
     capture_lhs = rxcp_remap_create_symbol_node(context,
@@ -1545,8 +1542,15 @@ static int inline_capture_scoped_call_actuals(Context *context,
             continue;
         }
 
-        if (inline_bind_scalar_literal(param_arg, actual_arg, actual_index,
-                                       clone_state)) {
+        /* The empty string has no payload to preserve across later actuals
+         * or defaults. Initialize its private VALUE formal once at binding.
+         * Nonempty string snapshots retain the existing resource-cost policy. */
+        ASTNode *formal = inline_formal_target(param_arg);
+        if ((param_arg != varg_arg && formal && formal->value_type == TP_STRING &&
+             !inline_node_has_array_shape(formal) && actual_arg->node_type == CONSTANT &&
+             !actual_arg->child && !actual_arg->node_string_length &&
+             !inline_node_has_array_shape(actual_arg) && actual_arg->value_type == TP_STRING && actual_arg->target_type == TP_STRING) ||
+            inline_bind_scalar_literal(param_arg, actual_arg, actual_index, clone_state)) {
             param_arg = param_arg->sibling;
             actual_arg = actual_arg->sibling;
             actual_index++;
@@ -1566,7 +1570,7 @@ static int inline_capture_scoped_call_actuals(Context *context,
             free(captured_symbols);
             return 0;
         }
-        capture_assign->association = inline_scope_callable_association(caller_scope);
+        capture_assign->association = inline_scope_receiver_association(caller_scope);
         capture_assign->inherit_parent_scope = 1;
         capture_assign->value_type = temp_symbol->type;
         capture_assign->target_type = temp_symbol->type;

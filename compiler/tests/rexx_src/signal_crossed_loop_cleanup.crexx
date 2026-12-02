@@ -9,17 +9,18 @@ main: procedure = .int
   return 0
 
 SignalLoopCleanup: class
-  limit_ = .int
+  /* The handler must restore the indexed bound when it exits the loop. */
+  limit_ = .int[]
 
   *: factory
-    limit_ = 2
+    limit_[1] = 2
     return
 
   run: method = .int
     caught = 0
     after = .int
     do
-      do index = 1 to limit_
+      do index = 1 to limit_[1]
         data = '01'x as .binary
         ignored = <at..binary>(2, 1) data
       end
@@ -33,7 +34,7 @@ SignalLoopCleanup: class
       fourth = third + caught
       after = first + second + third + fourth
     end
-    return caught * 100 + limit_ * 10 + after
+    return caught * 100 + limit_[1] * 10 + after
 
   limit: method = .int
-    return limit_
+    return limit_[1]

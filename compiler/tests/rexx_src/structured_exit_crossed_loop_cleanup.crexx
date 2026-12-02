@@ -12,18 +12,19 @@ main: procedure = .int
   return 0
 
 CrossedLoopCleanup: class
-  outer_limit_ = .int
-  inner_limit_ = .int
+  /* Indexed bounds keep locator links live across labelled transfers. */
+  outer_limit_ = .int[]
+  inner_limit_ = .int[]
 
   *: factory
-    outer_limit_ = 3
-    inner_limit_ = 2
+    outer_limit_[1] = 3
+    inner_limit_[1] = 2
     return
 
   iterateOuter: method = .int
     total = 0
-    do outer = 1 to outer_limit_
-      do inner = 1 to inner_limit_
+    do outer = 1 to outer_limit_[1]
+      do inner = 1 to inner_limit_[1]
         total = total + 1
         iterate outer
       end
@@ -33,8 +34,8 @@ CrossedLoopCleanup: class
 
   leaveOuter: method = .int
     total = 0
-    do outer = 1 to outer_limit_
-      do inner = 1 to inner_limit_
+    do outer = 1 to outer_limit_[1]
+      do inner = 1 to inner_limit_[1]
         total = total + 1
         leave outer
       end
@@ -43,7 +44,7 @@ CrossedLoopCleanup: class
     return total
 
   outerLimit: method = .int
-    return outer_limit_
+    return outer_limit_[1]
 
   innerLimit: method = .int
-    return inner_limit_
+    return inner_limit_[1]

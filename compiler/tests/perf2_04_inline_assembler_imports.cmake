@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/check_perf2_case_formals.cmake")
+
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
@@ -70,10 +72,7 @@ foreach(mode opt noopt)
         "${mode_dir}/case_helpers.rxas")
 
     file(READ "${mode_dir}/case_helpers.rxas" dep_rxas)
-    if(NOT dep_rxas MATCHES "strupper[ \t]+r[0-9]+,a1" OR
-       NOT dep_rxas MATCHES "strlower[ \t]+r[0-9]+,a1")
-        message(FATAL_ERROR "${mode} dependency did not share its classified read-only input:\n${dep_rxas}")
-    endif()
+    check_case_formals("${dep_rxas}")
 
     run_checked("${mode} source-import compile"
         "${RXC}" -x --no-exe-import ${mode_args} -s "${DEP_DIR}"

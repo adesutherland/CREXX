@@ -77,22 +77,40 @@ if(direct_body MATCHES "copy[ \t]+a1,r[0-9]+")
   message(FATAL_ERROR
     "Proved nested §this receiver retained a copyback copy:\n${direct_body}")
 endif()
-if(branch_body MATCHES "call[0-9]*[ \t]+[^\n]*branchandmutate\\(\\)")
-  if(branch_body MATCHES "copy[ \t]+r[0-9]+,a1" OR
-     branch_body MATCHES "copy[ \t]+a1,r[0-9]+")
-    message(FATAL_ERROR
-      "Bounded ordinary §this receiver fallback retained inline materialisation copies:\n${branch_body}")
+# A METHOD receiver is live on both branches. Check stores to that actual
+# receiver after the choice, excluding the unrelated factory initialization.
+function(check_branch_receiver body receiver)
+  if(receiver STREQUAL "a1")
+    set(callsite "${body}")
+  else()
+    string(FIND "${body}" "return other.branchAndMutate(choose_first)" call_start)
+    if(call_start LESS 0)
+      message(FATAL_ERROR "Missing local receiver call")
+    endif()
+    string(SUBSTRING "${body}" ${call_start} -1 callsite)
   endif()
-elseif(NOT branch_body MATCHES "copy[ \t]+r[0-9]+,a1" OR
-       NOT branch_body MATCHES "copy[ \t]+a1,r[0-9]+")
-  message(FATAL_ERROR
-    "Inlined multiple-return nested §this receiver lost its conservative copy path:\n${branch_body}")
+  if(callsite MATCHES "\n[ \t]+copy (${receiver},r[0-9]+|r[0-9]+,${receiver})\n")
+    message(FATAL_ERROR "Branch receiver was materialized or copied back")
+  endif()
+  if(body MATCHES "call[0-9]*[ \t]+[^\n]*branchandmutate\\(\\)")
+    return()
+  endif()
+  if(NOT body MATCHES "\n[ \t]+brf ")
+    message(FATAL_ERROR "Inlined branch receiver lost its decision")
+  endif()
+  string(FIND "${body}" "brf " decision)
+  string(SUBSTRING "${body}" ${decision} -1 arms)
+  string(REGEX MATCHALL "\n[ \t]+isetattr1 ${receiver},1,r[0-9]+\n" stores "${arms}")
+  list(LENGTH stores writes)
+  if(NOT writes EQUAL 2)
+    message(FATAL_ERROR "Branch arms lost the live receiver mutations: ${arms}")
+  endif()
+endfunction()
+check_branch_receiver("${branch_body}" a1)
+if(NOT local_branch_body MATCHES "[.]meta \"[^\"]+[.]localbranchcaller[.]other\"=\"b\" \"[.]probe\" (r[0-9]+)")
+  message(FATAL_ERROR "Missing local object receiver")
 endif()
-if(NOT local_branch_body MATCHES "call[0-9]*[ \t]+[^\n]*branchandmutate\\(\\)" OR
-   local_branch_body MATCHES "copy[ \t]+r[0-9]+,r1")
-  message(FATAL_ERROR
-    "Bounded ordinary direct-object receiver fallback regressed:\n${local_branch_body}")
-endif()
+check_branch_receiver("${local_branch_body}" "${CMAKE_MATCH_1}")
 if(NOT single_caller_body MATCHES "brf" OR
    single_caller_body MATCHES "copy[ \t]+r[0-9]+,a1" OR
    single_caller_body MATCHES "copy[ \t]+a1,r[0-9]+")

@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/check_perf2_case_formals.cmake")
+
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
 set(expected "LITERAL\nMIXED ÄÖ\näöüé\nAB\nMiXeD äÖ\n")
@@ -41,10 +43,7 @@ foreach(mode opt noopt)
             message(FATAL_ERROR "optimized owned case-helper results retained a default initialization:\n${rxas_text}")
         endif()
     else()
-        if(NOT rxas_text MATCHES "strupper[ \t]+r[0-9]+,a1" OR
-           NOT rxas_text MATCHES "strlower[ \t]+r[0-9]+,a1")
-            message(FATAL_ERROR "no-opt normal-call bodies did not share the proved read-only input register:\n${rxas_text}")
-        endif()
+        check_case_formals("${rxas_text}")
     endif()
 
     execute_process(
