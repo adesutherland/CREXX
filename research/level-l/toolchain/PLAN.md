@@ -103,9 +103,10 @@ and continuation owner; do not create another plan, checkout or results archive.
   frozen 66-module closure (RPERF-AC08). RPERF-AC07 remains open for
   generated-worker benefit. The independent module comparison found a
   width-sensitive preparation cost on the bounded ladder and missed fused
-  branches in generated `llrxasmachine`. Survey real-module opportunities and
-  estimate their recoverable time before agreeing a repair. Retain the frozen
-  routes for comparison.
+  branches in generated `llrxasmachine`. Catalogue field access is queued for
+  the next implementation slice. Reuse the frozen worker and input for that
+  comparison. The E4 fact-preparation and solver dispositions below identify
+  which costs to revisit once catalogue access is cheaper.
 
 ### RPERF-VERIFY01 — optimizer oracle tooling
 
@@ -1300,19 +1301,42 @@ to re-establish this causal chain.
 The all-six `llrxasmachine` survey priced direct field access against the
 ordered calls on the frozen worker. The generated catalogue materialises a
 whole row for one column; immutable field offsets kept every checked value
-and signal in the isolated replay. Integrated wall time, encoded index size
-and the applicable scaling gate still need a decision before a product edit.
+and signal in the isolated replay. Catalogue field access is scheduled for
+the next implementation slice. Verify the field encoding's range and footprint,
+exercise its applicable scaling gate and compare the integrated generated
+worker on the unchanged input; the replay alone does not qualify the change.
 The nested plain register resolutions in transfer have a smaller measured
-cost. Setup outside point facts, other cleanup work and VALUE retirement
-remain candidates with unpriced removable work.
+cost. Other cleanup work and VALUE retirement retain open impact estimates.
 
-On frozen `llrxasmachine`, the hot fact requests straddle an early rewrite
-and a render into a fresh arena. A whole-solve cache keyed to the old arena
-cannot serve the second request. Measure capture, resume and return visits
-per revision as live width grows inside one procedure. Vary procedure count
-separately. Count skipped block positions separately from transferred states
-and retain processing order, public charges and failure coordinates when
-testing a sparse schedule.
+Fact preparation runs before and after a rewrite into a fresh arena. The
+canonical transfer builder repeats catalogue decoding inside both requests.
+Reprice it after the catalogue change. A reusable local transfer description
+must admit exact operands and schema, then bind operations, references and
+edges to the new owner. For interprocedural facts, also check callees,
+providers, handlers and the requested projection. Byte-identical procedure
+bodies often have different IDs. A replay priced matching and ID translation on
+preloaded data. Full payload reuse still needs a check of materialization,
+rebinding, exact charges and first refusal.
+
+For the same-owner inventory, the matched typed-record replay supports
+retaining the first `registerrefs()` count for the render work tally and the
+register loop bound. Preserve the first charge, register order and first
+refusal. Qualify the saving in the generated worker after catalogue access.
+Ownership inventory also rebuilds stable child facts later requested directly
+in the same profile. Price selective retention starting with
+`llrxasmachine.epoch.buildgraph`. The existing snapshot copier debits a
+different receipt from a fresh build. Compare cache storage, copy time,
+historical work/bytes and first refusal before treating reuse as a saving.
+Narrow window SSA preparation dominates the time spent computing call windows.
+Eager operand collection for records with no local window has a small measured
+ceiling on this module.
+
+Defer a packed work queue for this module. A replay of both solves preserved
+rank order, duplicate notifications, forced returns and the first refusal at
+a skipped position. Dense initial sweeps and queue setup consumed most of the
+gain on sparse final sweeps. For further solver work, measure active capture,
+resume and return transfers as live width grows in one procedure. Vary
+procedure count separately.
 
 **RPERF-LOOP-LITERAL01 — existing emitted-quality gap.** The size-one kind-2 loop
 retains LINK/read/UNLINK and passes the independent runtime oracle. Frozen
