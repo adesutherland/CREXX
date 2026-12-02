@@ -2731,7 +2731,8 @@ RXVM_HANDLER(RET_REG,
                 /* Set the result register */
                 if (current_frame->return_reg) {
                     const rxvm_native_payload_ops *return_ops = rxvm_value_native_ops(op1R);
-                    int reference_result = current_frame->has_reference_lifetimes ||
+                    int reference_result =
+                            (current_frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY) ||
                             op1R->reference_payload || op1R->reference_identity ||
                             op1R->num_attributes || (return_ops && return_ops->copy);
                     /* RETURN assigns the value without relocating either
@@ -2945,8 +2946,11 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
                     DISPATCH;
                 }
 
-                if (current_frame_owner) current_frame->has_reference_lifetimes = 1;
-                else rxvm_mark_reference_lifetime_ancestors(current_frame);
+                if (current_frame_owner) {
+                    current_frame->reference_lifetime_flags |= RXVM_FRAME_REFERENCE_DIRTY;
+                } else {
+                    rxvm_mark_reference_lifetime_ancestors(current_frame);
+                }
                 clear_value_contents(op1R);
                 rxvm_reference_value_set_payload(op1R, cell);
             }

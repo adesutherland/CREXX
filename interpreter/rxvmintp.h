@@ -336,7 +336,7 @@ struct stack_frame {
     size_t nominal_number_locals;
     size_t number_args;
     unsigned char external_receiver_borrowed; /* Private owned-method a1 belongs to its host. */
-    unsigned char has_reference_lifetimes; /* Frame-owned storage has reference cells to release on exit */
+    unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks for this activation. */
     unsigned char is_interrupt;  /* Set to the interrupt number that the frame is handling (or zero) */
     unsigned char is_interrupt_action; /* Set when an interrupt handler return value is action-aware */
     uint32_t caller_arg_base; /* First caller call-window argument, or UINT32_MAX */

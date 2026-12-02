@@ -468,14 +468,14 @@ Native COPY hooks only clone/retain the payload's value and ownership; their
 call count, reentry or other program-visible side effects are not a program
 contract. Actual value/component and reference effects remain binding. General
 storage-relocation MOVE retains its own semantics. Other dirty contents and
-reusable storage remain
-until the recycler is drained. Because references are
-rare, frames carry a
-small flag that enables reference-lifetime cleanup. A helper may execute
-`MKREF` against caller-owned receiver storage. For a fallback reference, the
-VM marks the active frame and its ancestors; it does not search every physical
-attribute tree to identify one owner. Only flagged frames run the
-reference-lifetime cleanup on return, invalidating
+reusable storage remain until the recycler is drained. One bit in each
+frame requests reference-lifetime cleanup. Creating a reference to an owned
+local can set that bit on the current frame alone. A helper can also execute
+`MKREF` on borrowed storage. That path marks the active ancestor chain.
+A second bit records that the whole chain has already been marked, so
+subsequent walks can stop there. Both bits reset before the next activation.
+Only frames marked for cleanup run the reference-lifetime walk on return,
+invalidating
 frame-owned local and `a0` storage plus nested attribute storage without freeing
 reusable buffers. Incoming `a1+` pointers are borrowed and never released by
 the callee's frame cleanup; a linked global or external value retains its own

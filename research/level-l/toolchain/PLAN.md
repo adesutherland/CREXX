@@ -750,13 +750,13 @@ it must not replace the measured execution work with an expanding proof project.
   machine rows and true scalar side indexes serve different access patterns.
 
   <a id="vm-ref-retire-01"></a>
-  **VM-REF-RETIRE-01 — native research, production decision open.** Keep
-  the existing frame cleanup gate. A second bit in the frame's existing
-  byte stops repeated marking when the entire active ancestor chain is known
-  to be marked. A local reference can mark only its own frame, so the
-  existing bit alone cannot justify stopping. The scratch implementation
-  preserved output and public charges and reduced ordinary elapsed time on
-  frozen `llirssa`. Qualify it independently of changes to backing scans.
+  **VM-REF-RETIRE-01 — ancestor marking locally qualified.** A second bit
+  in the existing frame byte stops repeated marking at a covered ancestor.
+  A locally owned reference can mark its own frame alone. The generated
+  worker examined fewer ancestors on frozen `llirssa`, with identical backing
+  visits, release counts, output and public charges. The focused reference,
+  frame reuse and signal-unwind controls passed. Skipping clean backing at
+  retirement remains a separate research question.
   For a storage-level flag, always handle the root's own identity and payload.
   Mark physical parents when a descendant acquires an identity or payload.
   Stop propagation at the first marked ancestor on a certified path. Retain

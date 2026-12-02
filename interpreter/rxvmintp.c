@@ -1220,13 +1220,18 @@ static int rxvm_delete_attributes1_checked(value *array, rxinteger index, rxinte
     return rxvm_delete_attributes_checked(array, index - 1, count);
 }
 
+enum {
+    RXVM_FRAME_REFERENCE_DIRTY = 1u,
+    RXVM_FRAME_REFERENCE_CHAIN_COVERED = 2u
+};
+
 static void rxvm_mark_reference_lifetime_ancestors(stack_frame *frame) {
-    /* A borrowed a1+ value can belong to any active ancestor, including a
-     * nested physical attribute. Each flagged frame releases only its own
-     * locals and a0 on exit, so marking the chain cannot expire a borrowed
-     * target early. It avoids searching every backing tree on each MKREF. */
-    while (frame) {
-        frame->has_reference_lifetimes = 1;
+    /* Borrowed storage can belong to any active ancestor. A covered frame
+     * already has its whole parent chain marked for owned-backing retirement.
+     * Parent links are fixed for each activation and retirement is LIFO. */
+    while (frame && !(frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_CHAIN_COVERED)) {
+        frame->reference_lifetime_flags =
+                RXVM_FRAME_REFERENCE_DIRTY | RXVM_FRAME_REFERENCE_CHAIN_COVERED;
         frame = frame->parent;
     }
 }
@@ -1287,7 +1292,8 @@ static void rxvm_release_frame_reference_lifetimes(stack_frame *frame) {
     size_t globals;
     size_t a0_index;
 
-    if (!frame || !frame->procedure || !frame->has_reference_lifetimes) return;
+    if (!frame || !frame->procedure ||
+        !(frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY)) return;
 
     for (i = 0; i < (size_t)rxvm_owned_local_count(frame->procedure); i++) {
         release_value_reference_lifetime(frame->baselocals[i]);
@@ -1299,7 +1305,7 @@ static void rxvm_release_frame_reference_lifetimes(stack_frame *frame) {
         release_value_reference_lifetime(frame->baselocals[a0_index]);
     }
 
-    frame->has_reference_lifetimes = 0;
+    frame->reference_lifetime_flags = 0;
 }
 
 /* This defines the expected max number of args - if a call has more args than
@@ -5045,7 +5051,7 @@ RX_INLINE stack_frame *frame_f(
     this->external_receiver_borrowed = 0;
     this->return_reg = return_reg;
     this->procedure = procedure;
-    this->has_reference_lifetimes = 0;
+    this->reference_lifetime_flags = 0;
     this->is_interrupt_action = 0;
     this->caller_arg_base = UINT32_MAX;
     /* Both complete frame extents were checked against INT_MAX above. Reset
