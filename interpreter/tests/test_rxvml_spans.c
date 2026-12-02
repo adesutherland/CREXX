@@ -602,8 +602,17 @@ int main(int argc, char **argv) {
     if (result) {
         CHECK(attribute_int(ctx, result, 4) == 12); check_diagnostic(ctx, result);
         CHECK(attribute_int(ctx, result, 5) == 1); list = rxvml_get_attribute(ctx, result, 6);
-        binding = rxvml_get_attribute(ctx, list, 1); check_attribute_text(ctx, binding, 5, output, sizeof(output));
-        rxvml_value_free(binding); rxvml_value_free(list); rxvml_value_free(result);
+        CHECK(list);
+        if (list) {
+            binding = rxvml_get_attribute(ctx, list, 1);
+            CHECK(binding);
+            if (binding) {
+                check_attribute_text(ctx, binding, 5, output, sizeof(output));
+                rxvml_value_free(binding);
+            }
+            rxvml_value_free(list);
+        }
+        rxvml_value_free(result);
     }
     args[0] = name; args[1] = text;
     for (index = 0; index < sizeof(names) / sizeof(*names); ++index) {
