@@ -786,15 +786,39 @@ it must not replace the measured execution work with an expanding proof project.
     The fixture checks both branch results and publishes the flow owner's
     intern, join, alias-write and replay cache observations.
 
-  **Open measured candidates.** Sorted VALUE insertion in `state.putid()`
-  moves 24-byte suffix rows. Fixed storage IDs give zero suffix movement for
-  ascending insertion and exactly `24*N*(N-1)/2` bytes for descending
-  insertion. It also moves suffixes on real `llirssa`. Measure elapsed
-  opportunity and preserve keyed lookup, VALUE snapshots and public charges
-  before choosing a replacement. Investigate internal and returned VALUE
-  copies in `cellarena.joined()` and attribute remaining inactive backing
-  visits to retiring frames. Keep these candidates distinct from the register
-  fix and require an ordinary matched time comparison for any repair.
+  **E4 state.putid — retain packed, contiguous VALUE rows.** Inserting
+  descending storage IDs shifts exactly `24*N*(N-1)/2` bytes. A packed
+  page index with subtree counts preserves sorted ordinals and insertion rank
+  on mixed keys and reduces shifted bytes. The Release comparison through
+  the largest real state size found higher search/maintenance cost and larger
+  VALUE snapshots. Flat rows were faster in both run orders. Most real moves
+  start above the first row. On the matched full input, sampled direct calls
+  attributed more insertion time to clearing invalidation bits and finding
+  the ordered key than to materializing the checkpoint. Measure those paths
+  against invalidation density before changing the storage structure.
+  Reopen the page proposal if a representative workload crosses a
+  measured elapsed-time crossover. Preserve logical shift fees, failure order,
+  linear ordered traversal and independent checkpoints in any alternative.
+
+  **E4 cellarena.joined — retain the current miss path on the frozen worker.**
+  Memo hits reuse the immutable result. On a miss the generated call to
+  `cell.merged` stages the right descriptor by VALUE before constructing a
+  new descriptor. The borrow experiment removed that recursive staging copy
+  through a reference lasting only until `intern` can grow the arena. It
+  preserved canonical IDs, warmed hits, public charges and the existing
+  VALUE caller's semantics. Integer return transport is a separate cost.
+  A shared wide literal discarded by the merge can make the avoided bytes
+  grow with both literal width and miss count. On frozen `llirssa` the
+  measured descriptor payloads were small and the ordinary native-built
+  full-route comparison yielded no reproducible material elapsed gain.
+  The candidate checkpoint matched frozen rich RXAS, RXBIN, public charges
+  and advisories. Branch and COPY quality controls passed.
+  The measured miss-time exponent reduction fell short of the scaling gate.
+  Reopen for a representative wide-descriptor workload, using both width
+  and distinct misses as axes. Check the cost of the VALUE entry's extra
+  call/return and reference cleanup. The indexed generated worker remains
+  the qualified baseline. Attribution of remaining inactive backing visits
+  to their retiring frames remains open.
 
   **Integer-array review.** Inventory owning fields, local grow/reset sites,
   parameters, references and results separately. For a frequent procedure,
