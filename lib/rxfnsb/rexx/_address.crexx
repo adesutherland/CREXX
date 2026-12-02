@@ -1287,7 +1287,7 @@ _address_apply_response_sandbox: procedure = .void
   return
 
 _address_apply_response_stem: procedure = .void
-  arg response = .addressresponse, internal_name = .string, stem = .addressstem
+  arg response = .addressresponse, internal_name = .string, expose stem = .addressstem
 
   update = .addressbinding
   update_kind = .string
@@ -1322,7 +1322,7 @@ _address_apply_response_stem: procedure = .void
   return
 
 _address_apply_response_request_stem: procedure = .void
-  arg response = .addressresponse, request = .addressrequest, binding_index = .int, internal_name = .string
+  arg response = .addressresponse, expose request = .addressrequest, binding_index = .int, internal_name = .string
   call _address_apply_response_request_stem_ref(reference response, reference request, binding_index, internal_name)
   return
 

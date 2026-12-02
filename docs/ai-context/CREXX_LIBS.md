@@ -380,6 +380,16 @@ read scalar bindings auto-exposed from ADDRESS host-variable anchors such as
 `:name` and `${name}`. Anchor interpretation remains provider-specific; the VM
 only carries binding values and write-back updates.
 
+The internal `_address_apply_response_*` write-back helpers bind their output
+storage explicitly with `ARG EXPOSE`: scalar `target`, `sandbox`, `stem`, or
+`request` as appropriate. Their response input remains an ordinary value.
+The `_ref` workers instead borrow explicit references for the duration of the
+call. Generated ADDRESS stem updates name a writable request temporary; a
+plain by-value request or stem formal would update only a private snapshot.
+Ordered matching, last-update wins, explicit empty writes and no-match
+preservation remain the same contracts. The maintained
+`ts_address_protocol` fixture covers both ordinary and borrowed entry points.
+
 `lib/rxfnsg/rexx/llm.crexx` contains the Level G LLM integration surface. The
 module is `options levelg`, builds into `rxfnsg.rxbin`, uses `rxjson`, and sends
 through the public Level G `.httpclient` plus the shared private `_rxhttpcore`.
