@@ -164,8 +164,9 @@ foreach(_test llirgraph llirssa llirinline llrxas llirexecute llirexecute_dynami
       list(APPEND _producers rxfnsl_execute)
     endif()
   else()
-    list(APPEND _images "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
-    list(APPEND _producers rxfnsl_rxas)
+    list(APPEND _images "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
+    list(APPEND _producers rxfnsl rxfnsl_rxas)
   endif()
   crexx_add_import_root(${_name}_imports
     DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${_name}-imports"
