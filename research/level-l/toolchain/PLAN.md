@@ -748,37 +748,53 @@ it must not replace the measured execution work with an expanding proof project.
   retirement path on frozen packed `llirssa`. A wider census separated other
   flow helpers, window SSA charges and accounting in other modules. It
   excludes inlined debits and caller setup outside the selected call sites.
-  Keep nested clocks out of the outer-only sample. Use ordinary Release for
-  elapsed verdicts. The window SSA register scan calls its charging routine
-  on every key comparison, making its inventory a priority for diagnosis.
 
-  **Proposed profiling panel.** Start from the existing
-  [RXVM report](../../../docs/books/crexx_programming_guide/profiling.md).
-  Use count-only runs for attribution and profiling-off runs for elapsed
-  comparisons. Select a procedure, call site or loop before timing short events.
+  **Window SSA register index — locally qualified.** The declared local,
+  global and context banks occupy contiguous ordinals per function. Use the
+  function base and bank extent for direct access, with an exact sparse key
+  for residual references. Preserve the existing comparison's trailing-space
+  semantics. Charge the old logical scan distance in batches, preserving
+  strict refusal, first advisory, overflow and a retained child graph's first
+  failed debit. New fields preserve existing compiled caller offsets.
+  The maintained `target-ssa` size argument varies declared registers from
+  64 through 1024 at a fixed two target instructions. Compare the same
+  prepared owner, component result, pass visits and public ledger in each arm.
+  The indexed owner passed the matched scaling gate. Ordinary Release runs
+  in both orders on frozen all-six `llirssa` saved elapsed time. Separate
+  rich checkpoints, identical RXBIN, exact ledgers, advisories, branch and
+  COPY controls qualified the generated owner. The full-route time target is open.
 
-  - Add exclusive instruction counts and entry-depth histograms by procedure.
-    Use callable and call-site IDs. Attribute return assignment to the callee
-    before frame recycling. Break out argument, result and internal copies,
-    and distinguish logical VALUE size from actual bytes copied or moved.
-  - Count successful binary moves, resize zero-fill, backing growth and
-    retirement work at their existing VM boundaries. Give resource owners
-    their own cache hit/miss counters. Reconcile counts with run totals and
-    identify unattributed events. For per-invocation tails, keep distributions
-    and a bounded sample with eligible and sampled counts.
-  - Map branch sites to the exact RXBIN CFG. For a selected loop, count
-    entries, backedges, exits and work per iteration. Use separate size axes
-    for instruction count, register count, retained rows and changed rows.
-    Vary insertion order. Calibrate timing on short spans with outer-only
-    sampling before adding nested clocks.
+  **RXVM profiling panel — implemented and locally checked.** The
+  [user guide](../../../docs/books/crexx_programming_guide/profiling.md)
+  and [VM guide](../../../docs/ai-context/RXVM_INTERPRETER.md#selected-bytecode-work-panel)
+  define the counters, scope, sample selection and CSV columns. Use the
+  complete panel when investigating a new owner:
 
-  The window SSA register inventory admits locals, globals and context by
-  scanning all previously admitted keys. A fixed two-instruction public SSA
-  query reproduces quadratic comparison growth as declared locals increase.
-  Test a function/bank index with stable ordinals and sparse residual keys.
-  Cross-check VALUE insertion using moved suffix bytes on the real workload.
-  A descending-key ladder exercises its quadratic byte volume even with
-  packed binary rows. Require matched real-module elapsed time for either repair.
+  - Attribute exclusive dispatches, depth, return shape, logical and actual
+    copy/move bytes, argument binding/staging, frame cleanup, growth/reuse and
+    VM dispatch-cache activity to procedure and incoming call site. Report
+    unresolved staging and unattributed work explicitly. Use invocation
+    distributions and bounded tails. Use the existing timing mode for
+    procedure self/inclusive time and ordinary Release for elapsed comparisons.
+  - Map executed edges to loaded RXBIN. Select a natural loop and count its
+    entries, completed traversals, exits and exclusive instructions. Optional
+    calibrated sampling holds one outer clock across calls. Count-only
+    profiles on both generated workers reconciled with total dispatches and
+    frame retirements. Compare matching logical outputs before interpreting.
+  - Use `target-flow --profile-state` for independent retained rows, changed
+    rows, physical insertion order, unused locals and instruction padding.
+    The fixture checks both branch results and publishes the flow owner's
+    intern, join, alias-write and replay cache observations.
+
+  **Open measured candidates.** Sorted VALUE insertion in `state.putid()`
+  moves 24-byte suffix rows. Fixed storage IDs give zero suffix movement for
+  ascending insertion and exactly `24*N*(N-1)/2` bytes for descending
+  insertion. It also moves suffixes on real `llirssa`. Measure elapsed
+  opportunity and preserve keyed lookup, VALUE snapshots and public charges
+  before choosing a replacement. Investigate internal and returned VALUE
+  copies in `cellarena.joined()` and attribute remaining inactive backing
+  visits to retiring frames. Keep these candidates distinct from the register
+  fix and require an ordinary matched time comparison for any repair.
 
   **Integer-array review.** Inventory owning fields, local grow/reset sites,
   parameters, references and results separately. For a frequent procedure,

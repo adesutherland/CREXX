@@ -431,6 +431,10 @@ the owning algorithms; distinguish explained costs, independent candidates
 and unresolved gaps. After a repair, remeasure the unchanged workload and
 investigate the remaining costs before declaring the diagnosis complete.
 Keep a concise checklist in the existing authoritative plan or conversation.
+Present the full set of recommended changes together, including the evidence,
+disposition and remaining verification for each item. Prioritise and sequence
+implementation explicitly. Keep every approved item visible through completion
+or a scope decision by the user.
 This is a completeness rule within the agreed scope; it does not commission
 an unbounded search, a new plan/archive or broader QA without a concrete need.
 

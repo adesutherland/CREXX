@@ -1283,17 +1283,41 @@ idempotentjoins: procedure = .int
 /* The two joins demand the same 34 ordered pairs. The second join must reuse
  * entries already present when the memo grew past its initial table. */
 grownjoinmemo: procedure = .int
-  width = 34; failures = 0; i = .int; ignored = .int
+  arg width = 34, changes = -1, descending = 0, unused = 0, padding = 0
+  step = .int; entry = .int; metric = .int; label = .string; subject = .int
+  scaling = changes >= 0
+  if width < 1 | changes > width | changes < -1 | unused < 0 | padding < 0 then return 64
+  failures = 0; i = .int; ignored = .int
   draft = .lltarget..draft('flow.join.growth','fixture:flow.join.growth',0)
   at = draft.synthetic('growing and revisiting the join memo')
-  body = draft.procedure('main',width,at)
-  writes = .int[]; base = .int[]
+  body = draft.procedure('main',width + unused,at)
+  writes = .int[]; base = .int[]; probes = .int[]
+  if scaling then do
+    /* The initial bindings at the fork are independent of the number changed
+     * on its right path. Reference the registers in a fixed order first so
+     * changing write order also changes physical sorted-row insertion order. */
+    do i = 0 to width - 1
+      probes[i + 1] = one(body,'say',body.reg('r',i),at)
+    end
+    do i = 1 to padding
+      probes[width + i] = one(body,'say',body.reg('r',0),at)
+    end
+    do step = 0 to width - 1
+      i = step; if descending then i = width - 1 - step
+      entry = writes[0] + 1; base[entry] = 100 + i
+      writes[entry] = two(body,'load',body.reg('r',i),.lltarget..operand.integer(base[entry]),at)
+    end
+  end
   ignored = two(body,'brf',.lltarget..operand.symbol('right'),body.reg('a',1),at)
   do arm = 0 to 1
     if arm = 1 then ignored = label(body,'right',at)
-    do i = 0 to width - 1
-      entry = arm * width + i + 1
-      base[entry] = 100 + i + arm * (i % 2) * 1000
+    count = width
+    if scaling then count = arm * changes
+    do step = 0 to count - 1
+      i = step; if descending then i = count - 1 - step
+      entry = writes[0] + 1
+      if scaling then base[entry] = 1100 + i
+      else base[entry] = 100 + i + arm * (i % 2) * 1000
       writes[entry] = two(body,'load',body.reg('r',i),.lltarget..operand.integer(base[entry]),at)
     end
     ignored = two(body,'brf',.lltarget..operand.symbol('mirror'),body.reg('a',2),at)
@@ -1311,6 +1335,10 @@ grownjoinmemo: procedure = .int
     record = target.record(i)
     if record.procedureid() > 1 & record.kind() <> 'procedure' then ignored = premise.operation(record.id())
   end
+  do i = 1 to probes[0]
+    subject = premise.ref(probes[i],1)
+    ignored = premise.event(probes[i],'observe',subject,integer)
+  end
   do i = 1 to writes[0]
     subject = premise.ref(writes[i],1)
     ignored = premise.event(writes[i],'write',subject,integer,'literal',0,.lltarget..operand.integer(base[i]))
@@ -1322,15 +1350,34 @@ grownjoinmemo: procedure = .int
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
   filter = .llgraphobserve..focus('target.flow','join-growth')
   recorder = .llgraphobserve..session(filter,256,1048576,65536,8,256)
+  if scaling then do
+    do metric = 1 to 8
+      label = word('intern.hit intern.miss join.hit join.miss aliaswrite.hit aliaswrite.miss replay.hit replay.miss',metric)
+      ignored = recorder.counter('target.flow:join-growth:' || label,0)
+    end
+    if recorder.counters() <> 8 then return check(0,'missing reserved cache counters')
+  end
   ignored = flow.observe(reference recorder,'join-growth')
   if flow.status() <> 'ok' then return check(0,'grown join memo completes: ' || flow.message())
   prefix = 'target.flow:join-growth:join.'
-  failures = failures + check(observercounter(reference recorder,prefix || 'miss') >= width,'distinct input pairs grow the memo')
-  failures = failures + check(observercounter(reference recorder,prefix || 'hit') >= width,'both joins reuse the same input pairs')
+  if scaling then do
+    prefix = 'target.flow:join-growth:'
+    say 'STATE_SHAPE|' || width || '|' || changes || '|' || descending || '|' || unused || '|' || padding
+    do metric = 1 to 8
+      label = word('intern.hit intern.miss join.hit join.miss aliaswrite.hit aliaswrite.miss replay.hit replay.miss',metric)
+      say 'CACHE|' || label || '|' || observercounter(reference recorder,prefix || label)
+    end
+  end
+  else do
+    failures = failures + check(observercounter(reference recorder,prefix || 'miss') >= width,'distinct input pairs grow the memo')
+    failures = failures + check(observercounter(reference recorder,prefix || 'hit') >= width,'both joins reuse the same input pairs')
+  end
   do point = 1 to returns[0]; do i = 0 to width - 1
     value = flow.componentat(returns[point],'r',i,integer); literal = value.literal()
     failures = failures + check(value.availability() = 'defined','both predecessors define the merged register ' || i)
-    if i % 2 = 0 then failures = failures + check(value.known() & literal.index() = 100 + i,'the same literal survives both joins ' || i)
+    same = i % 2 = 0
+    if scaling then same = i >= changes
+    if same then failures = failures + check(value.known() & literal.index() = 100 + i,'the same literal survives both joins ' || i)
     else failures = failures + check(value.known() = 0,'neither sibling literal survives the join ' || i)
   end; end
   return failures
@@ -2546,6 +2593,16 @@ cleanupbranchstaging: procedure = .int
   return failures
 
 main: procedure = .int
+  arg arguments = .string[]
+  if arguments[0] > 0 then do
+    if arguments[0] <> 6 | arguments[1] <> '--profile-state' then return 64
+    do position = 2 to 6
+      if datatype(arguments[position],'W') = 0 then return 64
+    end
+    if arguments[4] <> 0 & arguments[4] <> 1 then return 64
+    if arguments[3] < 0 then return 64
+    return grownjoinmemo(arguments[2] as .int,arguments[3] as .int,arguments[4] as .int,arguments[5] as .int,arguments[6] as .int)
+  end
   failures = 0; ignored = .int; i = .int; normaledge = .int; beforeedge = .int; partialedge = .int; afteredge = .int
   haswitness = 0
   ref0 = .int; ref1 = .int; ref2 = .int; labelref = .int
