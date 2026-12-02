@@ -380,6 +380,16 @@ read scalar bindings auto-exposed from ADDRESS host-variable anchors such as
 `:name` and `${name}`. Anchor interpretation remains provider-specific; the VM
 only carries binding values and write-back updates.
 
+**Open integration issue for existing ADDRESS callers.** A provider may write
+directly to a bound stem or sandbox during dispatch. The caller must see those
+writes even when the provider returns zero update records. VALUE copies of a
+request can detach a linked map from the storage the caller reads afterwards.
+The Rexx-side ADDRESS owner and native request decoder must preserve that
+storage identity throughout the synchronous call. Keep both a previously
+compiled caller and a freshly compiled caller in the compatibility check.
+`crexxsaa_variables` covers native stem and sandbox writes.
+`testRexxClassicAddressCommand` covers direct growth, shrink and update order.
+
 The internal `_address_apply_response_*` write-back helpers bind their output
 storage explicitly with `ARG EXPOSE`: scalar `target`, `sandbox`, `stem`, or
 `request` as appropriate. Their response input remains an ordinary value.
