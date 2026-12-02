@@ -735,12 +735,50 @@ it must not replace the measured execution work with an expanding proof project.
   checked on the sparse-join fixture. The generated worker preserved rich
   RXAS, bytecode and public accounting on frozen all-six `llirssa`.
 
-  An independent experiment avoided a state argument copy in
-  `analysis.refstorage()` by resolving the matched ordinary register view
-  directly. Address operands retain their resolver. Measure its incremental
-  effect against the packed worker. Attribute the full search-budget call
-  chain, including frame retirement, before choosing a budget change.
-  Use ordinary Release time for the verdict and profiler counts for the work.
+  A generated-worker experiment removed the `analysis.refstorage()` state
+  argument copy on the matched ordinary register path. Address operands
+  retained their resolver. On the packed worker, the change reduced inactive
+  visits and gave a small elapsed saving in both run orders. Rich RXAS, bytecode,
+  public charges, advisories and independent branch/COPY controls matched.
+  The canonical source retains the original `refstorage()`. Treat packing
+  and copy removal as overlapping savings.
+
+  A temporary RXVM observer sampled search charging from caller setup through
+  the post-return decision. All four search-chain helper frames took the clean
+  retirement path on frozen packed `llirssa`. A wider census separated other
+  flow helpers, window SSA charges and accounting in other modules. It
+  excludes inlined debits and caller setup outside the selected call sites.
+  Keep nested clocks out of the outer-only sample. Use ordinary Release for
+  elapsed verdicts. The window SSA register scan calls its charging routine
+  on every key comparison, making its inventory a priority for diagnosis.
+
+  **Proposed profiling panel.** Start from the existing
+  [RXVM report](../../../docs/books/crexx_programming_guide/profiling.md).
+  Use count-only runs for attribution and profiling-off runs for elapsed
+  comparisons. Select a procedure, call site or loop before timing short events.
+
+  - Add exclusive instruction counts and entry-depth histograms by procedure.
+    Use callable and call-site IDs. Attribute return assignment to the callee
+    before frame recycling. Break out argument, result and internal copies,
+    and distinguish logical VALUE size from actual bytes copied or moved.
+  - Count successful binary moves, resize zero-fill, backing growth and
+    retirement work at their existing VM boundaries. Give resource owners
+    their own cache hit/miss counters. Reconcile counts with run totals and
+    identify unattributed events. For per-invocation tails, keep distributions
+    and a bounded sample with eligible and sampled counts.
+  - Map branch sites to the exact RXBIN CFG. For a selected loop, count
+    entries, backedges, exits and work per iteration. Use separate size axes
+    for instruction count, register count, retained rows and changed rows.
+    Vary insertion order. Calibrate timing on short spans with outer-only
+    sampling before adding nested clocks.
+
+  The window SSA register inventory admits locals, globals and context by
+  scanning all previously admitted keys. A fixed two-instruction public SSA
+  query reproduces quadratic comparison growth as declared locals increase.
+  Test a function/bank index with stable ordinals and sparse residual keys.
+  Cross-check VALUE insertion using moved suffix bytes on the real workload.
+  A descending-key ladder exercises its quadratic byte volume even with
+  packed binary rows. Require matched real-module elapsed time for either repair.
 
   **Integer-array review.** Inventory owning fields, local grow/reset sites,
   parameters, references and results separately. For a frequent procedure,

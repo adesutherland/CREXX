@@ -156,7 +156,7 @@ The report then contains complementary views of the run:
 | **Frame-entry phases** | Fresh/reused counts and diagnostic time for local/global pointer relinking, argument-count reset, inherited/root context setup and final frame fields. |
 | **Branch sites** | Canonical module/index executions, taken/fall-through direction, same-module backward targets and cross-module targets for RXAS branch-flow opcodes. |
 | **Call-path census** | Dynamic call attempts by direct/dynamic/native/root/signal path, exact arity, callable kind, frame disposition, outcome, target, and site. |
-| **Return placement** | The actual runtime `RET_REG` local-move/non-local-copy decision plus void, ignored, immediate, and terminal returns. |
+| **Return placement** | Register-result assignments, ignored results, immediate values, void returns and terminal returns. |
 | **Dynamic selection** | Method/factory selector attempts and their success/failure outcomes, kept separate from subsequent `DCALL` activity. |
 | **Call-window attribution** | Effects-backed setup swaps and defensive argument copies, completed mapping-recovery swap sequences, and all remaining unclassified `SWAP`/`COPY` executions. |
 | **Reference cleanup** | Flagged and skipped frame retirements, owned backing slots walked, reference identities and payload retains released, and ancestor marking work. |
@@ -270,12 +270,13 @@ into another call or to frame completion is not treated as a tracking failure.
 Every other executed `SWAP_REG_REG` or `COPY_REG_REG`
 remains explicitly unclassified.
 
-`RET_REG` placement is measured inside its real VM branch. A true
-local with unchanged base mapping is moved; an argument, global, linked/swapped
-local, or other non-local source is copied. This internal copy decision is not
-a `COPY_REG_REG` instruction and is therefore separate from
-call-window copy counts. Exceptional unwind is also separate from ordinary
-return placement.
+When `RET_REG` assigns a result, the VM calls `copy_value` for both
+local and borrowed sources. A normal assignment increments `ret_reg_copy`.
+A root return is classified as terminal even when it writes an external
+result. The legacy `ret_reg_move_local` field remains zero. The return row
+counts decisions. Copy volume is reported separately in run-wide value
+operations and includes other assignments. Exceptional unwinds have their
+own counters.
 
 All counters saturate. Non-zero `census_tracking_unavailable`,
 `attribution_degraded`, `restoration_failures`, or an
