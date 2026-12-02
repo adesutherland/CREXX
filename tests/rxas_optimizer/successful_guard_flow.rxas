@@ -14,9 +14,18 @@ direct_object_guard_after_attr_store() .locals=3
     setobjtype r0,"successful_guard_flow.box"
     load r2,7
     isetattr1 r0,1,r2
-    * Full COPY retains its real source-hook uncertainty for a nonempty tree.
+    * Full COPY preserves the initialized status of the source tree.
     copy r2,r0
     assertinitialized r2
+    ret
+
+copied_uninitialized_tree_guard() .locals=5
+    setattrs r0,1
+    setobjuninit r0,"successful_guard_flow.box"
+    load r2,7
+    isetattr1 r0,1,r2
+    copy r4,r0
+    assertinitialized r4
     ret
 
 direct_object_guard_after_igetunlink() .locals=4
