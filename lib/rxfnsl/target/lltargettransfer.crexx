@@ -2890,7 +2890,7 @@ profile: class
      * preserving the existing domain IDs. */
     bit = 1; ordinal = 0
     do while returncomponents > 0
-      if returncomponents % 2 then ignored = adddomain('component','component.bit.' || ordinal,bit)
+      if returncomponents % 2 then call adddomain('component','component.bit.' || ordinal,bit)
       returncomponents = returncomponents <idiv> 2; ordinal = ordinal + 1; bit = bit * 2
     end
     return
