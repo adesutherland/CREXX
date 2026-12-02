@@ -371,6 +371,10 @@ analysis: class
   _handlerwritefirst = .int[]
   _handlerwritenext = .int[]
   _callsupport = .stem
+  _zregbase = .int[]
+  _zreglocals = .int[]
+  _zregglobals = .int
+  _zsparseregs = .stem
   *: factory
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], families = .string, work = 1000000, bytes = 67108864
     _owner = owner; _profile = profile; _cfg = cfg; _functions = functions; _roots = roots; _families = families
@@ -1362,21 +1366,75 @@ analysis: class
       return 1
     end
     return 1
-  /** Keep retained rehash backing out of the frequently recycled intern
-   * activation. Growth thresholds, publication and logical fees are unchanged. */
+  /** Preserve the logical unit charge and the consumed prefix at a limit.
+   * Advisory policy reports the first crossing as a single unit. */
+  chargeregister: method = .int
+    arg work = .int
+    if work = 0 then return 1
+    if _status <> 'building' & _status <> 'ok' then return 0
+    if _graphready then do
+      /* A lazy query may already have refused in the retained graph. The
+       * first unit carries the same debit if tightening that graph fails. */
+      if charge(1) = 0 then return 0
+      work = work - 1
+      if work = 0 then return 1
+    end
+    currentwork = _work
+    if _graphready then currentwork = usedwork()
+    prefix = 0
+    if _worklimit > currentwork then prefix = min(work,_worklimit - currentwork)
+    if prefix = work then return charge(work)
+    if prefix > 0 then do; if charge(prefix) = 0 then return 0; end
+    if charge(1) = 0 then return 0
+    suffix = work - prefix - 1
+    available = 9223372036854775807 - currentwork - prefix - 1
+    if suffix > available then do
+      if available > 0 then do; if charge(available) = 0 then return 0; end
+      return charge(1)
+    end
+    if suffix > 0 then return charge(suffix)
+    return 1
+  /** Declared registers retain their contiguous per-function ordinals.
+   * Residual references use an exact key, independent of the largest index.
+   * The original comparison right-pads these nonnumeric bank names with spaces.
+   * The previous scan position remains the logical lookup charge. */
   reg: method = .int
     arg functionid = .int, bank = .string, number = .int
-    do i = 1 to _regfunction[0]
-      if charge(1) = 0 then return 0
-      if _regfunction[i] = functionid & _regbank[i] = bank & _regindex[i] = number then return i
+    found = 0
+    if functionid >= 2 & functionid <= _zregbase[0] then do
+      base = _zregbase[functionid]
+      if base > 0 then do
+        locals = _zreglocals[functionid]
+        select
+          when bank = 'r' & number >= 0 & number < locals then found = base + number
+          when bank = 'g' & number >= 0 & number < _zregglobals then found = base + locals + number
+          when bank = 'context' & number = 0 then found = base + locals + _zregglobals
+          otherwise do
+            stored = _zsparseregs.get(functionid || ':' || strip(bank,'T',' ') || ':' || number)
+            if stored <> '' then found = stored as .int
+          end
+        end
+      end
     end
-    return 0
+    visits = found
+    if visits = 0 then visits = _regfunction[0]
+    if chargeregister(visits) = 0 then return 0
+    return found
+  appendreg: method = .int
+    arg functionid = .int, bank = .string, number = .int
+    if charge(1,64 + length(bank)) = 0 then return 0
+    n = _regfunction[0] + 1; _regfunction[n] = functionid; _regbank[n] = bank; _regindex[n] = number; _rebound[n] = 0
+    return n
+  declarereg: method = .int
+    arg functionid = .int, bank = .string, number = .int
+    if chargeregister(_regfunction[0]) = 0 then return 0
+    return appendreg(functionid,bank,number)
   admitreg: method = .int
     arg functionid = .int, bank = .string, number = .int
     found = reg(functionid,bank,number)
     if found > 0 then return found
-    if charge(1,64 + length(bank)) = 0 then return 0
-    n = _regfunction[0] + 1; _regfunction[n] = functionid; _regbank[n] = bank; _regindex[n] = number; _rebound[n] = 0
+    n = appendreg(functionid,bank,number)
+    if n > 0 then call _zsparseregs.set(functionid || ':' || strip(bank,'T',' ') || ':' || number,n as .string)
     return n
   inventory: method = .int
     child = .int; ignored = .int; changed = .int; resources = .int; instruction = .lltargettransfer..instruction
@@ -1409,12 +1467,19 @@ analysis: class
       child = index.blockfunction(edge.targetblock())
       if child <> edge.function() then _foreignentry[child] = 1
     end
+    _zregglobals = source.globals(); _zsparseregs = .stem()
     do i = 1 to source.procedures()
       body = source.procedure(i); f = body.functionid()
       if _scope[f] = 0 then iterate
-      do j = 0 to body.locals() - 1; ignored = admitreg(f,'r',j); end
-      do j = 0 to source.globals() - 1; ignored = admitreg(f,'g',j); end
-      ignored = admitreg(f,'context',0)
+      base = _regfunction[0] + 1; locals = body.locals()
+      do j = 0 to locals - 1
+        if declarereg(f,'r',j) = 0 then return 0
+      end
+      do j = 0 to _zregglobals - 1
+        if declarereg(f,'g',j) = 0 then return 0
+      end
+      if declarereg(f,'context',0) = 0 then return 0
+      _zregbase[f] = base; _zreglocals[f] = locals
     end
     do i = 1 to source.records()
       item = source.record(i); f = item.procedureid()

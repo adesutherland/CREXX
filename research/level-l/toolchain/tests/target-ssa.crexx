@@ -286,8 +286,99 @@ windowfacts: procedure = .int
   end
   return failures
 
+/** Fixed public register demand for the N=64/128/256/512/1024 diagnostic ladder.
+ * Two instructions, one referenced key, one request, and one result. */
+registerladder: procedure = .int
+  arg locals = .int, refuse = 0
+  failures = .int
+  draft = .lltarget..draft('ssa.registerladder','fixture:ssa.registerladder',0)
+  at = draft.synthetic('fixed LOAD and RET with a growing declared register bank')
+  body = draft.procedure('main',locals,at)
+  endpoint = body.reg('r',locals - 1)
+  seeded = two(body,'load',endpoint,.lltarget..operand.integer(37),at)
+  observed = one(body,'ret',endpoint,at)
+  source = draft.finish()
+  if source.valid() = 0 then return check(0,'register ladder validates: ' || source.error())
+
+  premise = .lltargettransfer..profiledraft(reference source,'fixture.ssa.registerladder.v1')
+  catalog = .llrxascatalog..catalog()
+  integer = premise.domain('component','fixture.integer',catalog.componentmask('I'))
+  subject = premise.ref(seeded,1)
+  ignored = premise.event(seeded,'write',subject,integer,'literal',0,.lltarget..operand.integer(37))
+  subject = premise.ref(observed,1)
+  ignored = premise.event(observed,'return',subject,integer,'reference',subject)
+  profile = premise.finish()
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
+  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  if flow.requestvalue(observed,'r',locals - 1,integer) = 0 | flow.prepare() = 0 then return check(0,'register ladder prepares: ' || flow.message())
+  prework = flow.usedwork(); prebytes = flow.usedbytes()
+  if refuse then do
+    if flow.limitremaining(1000,0) = 0 then return check(0,'lazy register refusal installs the work and byte allowances')
+    /* pointnode reaches the persistent limit before the adapter attempts to
+     * tighten it. The next lookup must debit only its first unit. */
+    node = flow.pointnode(observed,locals,integer); previous = flow.usedwork()
+    failures = check(node = 0 & flow.status() = 'limit' & flow.usedbytes() = prebytes,'lazy register demand refuses at the retained byte allowance')
+    ordinal = flow.operationregister(observed,'r',locals - 1)
+    return failures + check(ordinal = 0 & flow.status() = 'limit' & flow.usedwork() = previous + 1 & flow.usedbytes() = prebytes,'lookup against a refused retained graph preserves the first work debit')
+  end
+
+  point = flow.componentat(observed,'r',locals - 1,integer); literal = point.literal()
+  failures = check(point.valid() & point.known() & literal.kind() = 'I' & literal.index() = 37,'last declared local keeps the independently authored value')
+  say 'TARGET_SSA_REGISTER_LADDER|locals=' || locals || '|status=' || flow.status() || '|literal=' || literal.index() || '|prepare_work=' || prework || '|prepare_bytes=' || prebytes || '|work=' || flow.usedwork() || '|bytes=' || flow.usedbytes() || '|failures=' || failures
+  return failures
+
+/** Dense banks retain declaration order. Exact sparse keys retain discovery
+ * order and include the procedure identity, even when two bodies use a1. */
+registerbanks: procedure = .int
+  draft = .lltarget..draft('ssa.registerbanks','fixture:ssa.registerbanks',2)
+  at = draft.synthetic('declared locals, globals and context with sparse arguments')
+  body = draft.procedure('first',2,at)
+  ignored = one(body,'say',body.reg('a',1000000),at)
+  ignored = one(body,'say',body.reg('a',1),at)
+  ignored = one(body,'say',body.reg('a',1000000),at)
+  first = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('second',0,at)
+  ignored = one(body,'say',body.reg('a',1),at)
+  second = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('outside',1,at)
+  outside = one(body,'ret',body.reg('r',0),at)
+  source = draft.finish()
+  if source.valid() = 0 then return check(0,'register-bank source validates: ' || source.error())
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  functions = .int[]; roots = .object[]
+  functions[1] = source.procedureid('second'); functions[2] = source.procedureid('first')
+  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings')
+  if flow.requeststorage(first,'r',1) = 0 | flow.prepare() = 0 then return check(0,'register-bank census prepares: ' || flow.message())
+  failures = check(flow.operationregister(first,'r',1) = 2,'last first-body local is the second declared register')
+  failures = failures + check(flow.operationregister(first,'g',0) = 3 & flow.operationregister(first,'g',1) = 4,'global bank starts after the first-body locals')
+  failures = failures + check(flow.operationregister(first,'context',0) = 5,'first-body context follows its globals')
+  failures = failures + check(flow.operationregister(second,'g',0) = 6 & flow.operationregister(second,'context',0) = 8,'zero-local body still gets its own globals and context')
+  failures = failures + check(flow.operationregister(first,'a',1000000) = 9 & flow.operationregister(first,'a ',1) = 10 & flow.operationregister(second,'a',1) = 11,'sparse arguments keep first use, deduplication, spelling and scope')
+  failures = failures + check(flow.operationregister(first,'a',999999) = 0 & flow.operationregister(first,'r',-1) = 0 & flow.operationregister(first,'r',2) = 0 & flow.operationregister(second,'r',0) = 0,'negative and absent bank indices stay absent')
+  failures = failures + check(flow.operationregister(first,'A',1) = 0 & flow.operationregister(first,' a ',1) = 0 & flow.operationregister(first,'context',1) = 0 & flow.operationregister(outside,'r',0) = 0,'different bank spelling, context and unscoped operations cannot match')
+  failures = failures + check(flow.status() = 'ok','read-only misses preserve the completed register inventory')
+  short = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings')
+  if short.requeststorage(first,'r',1) = 0 | short.prepare() = 0 then return failures + check(0,'register cap control prepares: ' || short.message())
+  previous = short.usedwork(); bytes = short.usedbytes()
+  ignored = short.limitremaining(10,0)
+  missing = short.operationregister(second,'a',1)
+  failures = failures + check(missing = 0 & short.status() = 'limit' & short.usedwork() = previous + 10 & short.usedbytes() = bytes,'one-short indexed lookup consumes the old prefix and refuses without changing bytes')
+  previous = flow.usedwork(); bytes = flow.usedbytes()
+  ignored = flow.limitremaining(11,0)
+  found = flow.operationregister(second,'a',1)
+  failures = failures + check(found = 11 & flow.status() = 'ok' & flow.usedwork() = previous + 11 & flow.usedbytes() = bytes,'exact register lookup allowance publishes the stable ordinal')
+  return failures
+
 main: procedure = .int
-  failures = phases() + borrowedcall() + callchain(0) + callchain(1) + census() + windowfacts(0) + windowfacts(1) + windowfacts(2) + windowfacts(3); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
+  arg argv = .string[]
+  if argv[0] > 0 then do
+    size = argv[1]
+    if argv[0] <> 1 | (size \== '64' & size \== '128' & size \== '256' & size \== '512' & size \== '1024') then return check(0,'expected register-ladder size 64, 128, 256, 512 or 1024')
+    return registerladder(size as .int)
+  end
+  failures = registerbanks() + registerladder(64,1) + phases() + borrowedcall() + callchain(0) + callchain(1) + census() + windowfacts(0) + windowfacts(1) + windowfacts(2) + windowfacts(3); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
   record = .lltarget..record
   draft = .lltarget..draft('target.ssa','fixture:target.ssa',0)
   at = draft.synthetic('finite alias and pre-effect callback facts')
