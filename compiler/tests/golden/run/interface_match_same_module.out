@@ -4,3 +4,7 @@ truck:other
 car:named:car gamma
 bike:named:bike delta
 truck:named:other
+bike:bike beta
+source:bike beta
+car:named:car gamma
+source:car gamma

@@ -233,7 +233,7 @@ static int fixed_call_local_bytecode(ASTNode *node) {
     return body && body->node_type != NOP;
 }
 
-static int fixed_call_argument_status(ASTNode *call, ASTNode *argument, int *flags) {
+static int call_argument_status(ASTNode *call, ASTNode *argument, int *flags) {
     int needs_status = 0;
     int status = 0;
 
@@ -245,8 +245,10 @@ static int fixed_call_argument_status(ASTNode *call, ASTNode *argument, int *fla
          argument->target_type == TP_BINARY ||
          argument->target_type == TP_REFERENCE)) {
         needs_status = 1;
-        /* Ordinary actuals already own their evaluation-time snapshot. */
-        status |= REGTP_NOTSYM;
+        /* Factory selection invokes every matcher over this same snapshot.
+         * Keep it stable through selection and the selected DCALL; ordinary
+         * terminal calls may consume their private evaluation-time value. */
+        if (!is_interface_factory_call(call)) status |= REGTP_NOTSYM;
     }
     if (argument->is_opt_arg) needs_status = 1;
     if (flags) *flags = status;
@@ -265,8 +267,8 @@ static int fixed_call_eligible(ASTNode *node) {
         for (earlier = node->child; earlier != argument; earlier = earlier->sibling) {
             if (earlier->register_type == argument->register_type &&
                 earlier->register_num == argument->register_num &&
-                (fixed_call_argument_status(node, earlier, 0) ||
-                 fixed_call_argument_status(node, argument, 0))) {
+                (call_argument_status(node, earlier, 0) ||
+                 call_argument_status(node, argument, 0))) {
                 /* One physical value cannot simultaneously carry independent
                  * per-formal status. Keep the existing snapshot/window path. */
                 return 0;
@@ -962,7 +964,7 @@ void emit_expression(ASTNode *node, void *payload) {
              * contiguous-window marshalling. */
             if (use_fixed_call) {
                 for (n = child1; n; n = n->sibling) {
-                    if (fixed_call_argument_status(node, n, &j)) {
+                    if (call_argument_status(node, n, &j)) {
                         temp1 = mprintf("   settp %c%d,%d\n",
                                         n->register_type,
                                         n->register_num,
@@ -1011,26 +1013,7 @@ void emit_expression(ASTNode *node, void *payload) {
                     i++;
                     continue;
                 }
-                k = 0; /* 1 if we need to settp */
-                j = 0; /* The required value of settp */
-
-                /* Set value provided flag */
-                if (n->node_type != NOVAL) j |= REGTP_VAL;
-
-                /* Used for "pass be value" large (strings, objects) registers ONLY
-                 * set (2) means that it is not a symbol so its value does not need
-                 * preserving */
-                if (ast_argument_passing_mode(node, n) == AST_ARGUMENT_VALUE &&
-                    (n->value_dims || n->target_type == TP_STRING || n->target_type == TP_OBJECT ||
-                     n->target_type == TP_BINARY || n->target_type == TP_REFERENCE)) {
-                    k = 1; /* This means we will settp */
-                    j |= REGTP_NOTSYM; /* The evaluated value is privately owned. */
-                }
-
-                /* Optional arguments need to use the settp flag */
-                if (n->is_opt_arg) {
-                    k = 1; /* means we have to settp */
-                }
+                k = call_argument_status(node, n, &j);
                 /* Moving a caller's pointer table entry would hide its live
                  * cell from aliases/returning handlers until restoration.
                  * Borrow the selected cell in the call slot instead. */
@@ -1070,7 +1053,7 @@ void emit_expression(ASTNode *node, void *payload) {
                         output_append_text(node->output, temp1);
                         free(temp1);
                     }
-                    if (fixed_call_argument_status(node, n, &j)) {
+                    if (call_argument_status(node, n, &j)) {
                         temp1 = mprintf("   settp r%d,%d\n", i, j);
                         output_append_text(node->output, temp1);
                         free(temp1);

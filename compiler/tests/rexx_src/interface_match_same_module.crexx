@@ -1,14 +1,22 @@
 options levelb
 namespace interface_match_same_module
 
-main: procedure
+main: procedure = .int
   say .vehicle("car alpha").describe()
   say .vehicle("bike beta").describe()
   say .vehicle("other").describe()
   say .vehicle.from_name("car gamma").describe()
   say .vehicle.from_name("bike delta").describe()
   say .vehicle.from_name("other").describe()
-  return
+  name = "bike beta"
+  current = .vehicle(name)
+  say current.describe()
+  say "source:" || name
+  name = "car gamma"
+  current = .vehicle.from_name(name)
+  say current.describe()
+  say "source:" || name
+  return 0
 
 vehicle: interface
   *: factory

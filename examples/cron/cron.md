@@ -12,7 +12,7 @@ From the cREXX project root, run:
 crexx examples/cron/cron.graph.build
 ```
 
-This assumes the graph definition is named `cron.graph.build`; use its actual filename if different. RXBUILD compiles `examples/cron/cron.crexx` to `.crexx-build/cron/cron.rxbin` and runs the built-in `selftest` in `.crexx-build/cron`. The self-test is the default target. This build tests CRON; it does not start the scheduler.
+This assumes the graph definition is named `cron.graph.build`; use its actual filename if different. RXBUILD compiles `examples/cron/cron.crexx` to `.crexx-build/cron/cron.rxbin` and runs the built-in `selftest` in `.crexx-build/cron`. The self-test is the default target and returns a nonzero exit status if any check fails. This build tests CRON; it does not start the scheduler.
 
 ## Run CRON
 
@@ -133,7 +133,7 @@ Jobs start in the background by default. Use `SYNC` when you want the scheduler 
 
 The example is intended for Linux, Windows and macOS. The information supplied with the original project reports that the cREXX self-test passed on Linux; its Windows version was not yet tested there. Verify the current project build and tests on each platform before relying on them.
 
-In the cREXX beta 1 environment described by the source, `ADDRESS` does not use a shell. CRON therefore writes each job to a small script alongside the crontab (`.job.sh` or `.job.cmd`) and runs that script. **File names must not contain spaces** in that version. Set `CRON_OS` to `WIN` or `UNIX` to override operating-system detection if needed.
+`ADDRESS SYSTEM` uses the platform command processor (`sh -c` on POSIX and `cmd.exe` on Windows). CRON writes each job to a small script alongside the crontab (`.job.sh` or `.job.cmd`) to carry its environment and background-job commands. **Crontab and script file names must not contain spaces** because this example splits its command arguments on whitespace. Set `CRON_OS` to `WIN` or `UNIX` to override operating-system detection if needed.
 
 A previous version of the source also documented a `lineout` workaround for bare variables. Consult the source for the current implementation and its compatibility notes.
 
