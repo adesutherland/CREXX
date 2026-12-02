@@ -233,7 +233,7 @@ crexx_add_rxdas_roundtrip(
 add_executable(test_disassembler_dump tests/test_disassembler_dump.c rxdadism.c
         ../binutils/include/opdata.c)
 add_dependencies(test_disassembler_dump avl_tree platform rxdas_test_prereqs)
-target_link_libraries(test_disassembler_dump avl_tree rxbin platform)
+target_link_libraries(test_disassembler_dump rxaslib avl_tree rxbin platform)
 target_include_directories(test_disassembler_dump PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ../assembler
