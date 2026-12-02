@@ -234,6 +234,8 @@ The generated Classic body receives a visible pool, configuration reference, act
 
 A separately compiled Classic routine uses `--levelc-routine`; an external Level B/G provider must expose the approved `.void` entry with a by-value `.RexxActivationArguments`. The provider must be visible during caller compilation and included in the execution image. Missing compile-time targets and missing linked providers have distinct existing error timing. No late routine lookup or new linker/VM ABI is implied.
 
+A signed external CALL passes the activation by value. Before dispatch, the caller binds its return value and presence fields as the output locations for that invocation. The provider publishes an explicit value, an empty value or a bare RETURN to those fields. Other activation state keeps its existing value or explicit-reference semantics. A nested external CALL owns its own result locations.
+
 [RXVML](../../interpreter/rxvml.h) provides host loading/run/result services, including the existing length-aware run entry. C-string argv cannot represent embedded NUL. Neither API presence nor a callback smoke proves all Classic COMMAND/FUNCTION/SUBROUTINE modes, trap overrides, pool windows or completion classes.
 
 ### 5.3 Numeric configuration and typed B/G BIFs

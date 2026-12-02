@@ -95,12 +95,17 @@ RexxActivationArguments: class
   zz_zz_host_zcompletion_signal = .runtime_signal
 
   zz_zz_zdynamic_policy = .object[]
+  /* By-value provider frames publish only their result into the live caller. */
+  zz_zz_zexternal_value = reference .RexxValue
+  zz_zz_zexternal_presence = reference .boolean
+  zz_zz_zhas_external_result = .boolean
 
   *: factory
     slot_count = 0
     supplied_count = 0
     returned_value = .RexxValue("")
     return_present = 0
+    zz_zz_zhas_external_result = 0
     procedure_eligible = 0
     function_call = 0
     address_state = .RexxAddressState()
@@ -591,6 +596,9 @@ RexxActivationArguments: class
    * Preserve an explicit CALL-entry marker for condition-scope normalization.
    */
   beginExternalProgram: method = .void
+    zz_zz_zexternal_value = reference returned_value
+    zz_zz_zexternal_presence = reference return_present
+    zz_zz_zhas_external_result = 1
     has_program_root = 0
     program_exit_requested = 0
     zz_suppression_condition = 0
@@ -994,12 +1002,24 @@ RexxActivationArguments: class
     arg value = .RexxValue
     returned_value = value
     return_present = 1
+    if zz_zz_zhas_external_result then do
+      shared_value = dereference zz_zz_zexternal_value
+      shared_presence = dereference zz_zz_zexternal_presence
+      shared_value = value
+      shared_presence = 1
+    end
     return
 
   /** Clear the optional result for a bare RETURN or fresh dispatch. */
   clearReturnValue: method = .void
     returned_value = .RexxValue("")
     return_present = 0
+    if zz_zz_zhas_external_result then do
+      shared_value = dereference zz_zz_zexternal_value
+      shared_presence = dereference zz_zz_zexternal_presence
+      shared_value = returned_value
+      shared_presence = 0
+    end
     return
 
   /** @return true only when this invocation explicitly returned a value */
