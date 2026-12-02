@@ -407,8 +407,12 @@ scopedcensus: procedure = .int
 /** A two-block/two-slot projected graph with an independent fee derivation.
  * Both slots are read in entry. The edge observes second; done's boundary
  * observes first. Hence entry has both IN/OUT, done has only first IN/OUT.
- * Setup/rows/enqueue=26; done prep/domain/predecessor=5+4+1;
- * entry prep/cache/domain=5+2+10: total work53, bytes48+16+16=80.
+ * Sparse inventory work: 2 blocks + 2 domains + 1 edge, 4 ops, 2 reads,
+ * 2 boundaries, 1 boundary read, 1 successor and 1 edge read = 16.
+ * Two domain heads, two passes over 4 occurrences, 3 queued pairs and 1
+ * incoming edge cost 14. Stage 3 pairs, pack 2 blocks and 3 pairs: 38.
+ * Bytes: 2*48 blocks + 8 end + 2*8 heads + 8 edge + 4*16 occurrences
+ * + 3*24 pairs = 264. First domain stages 2 pairs, second stages 1.
  */
 projectedbudget: procedure = .int
   failures = 0; i = .int; attached = .int
@@ -437,41 +441,41 @@ projectedbudget: procedure = .int
 
   strict = lllimits..beginpolicy(0)
   plain = index.accessliveness(reference projection)
-  exact = index.accessliveness(reference projection,53)
+  exact = index.accessliveness(reference projection,38,264)
   filter = .llgraphobserve..focus(); recorder = .llgraphobserve..session(filter,128,65536)
-  observed = index.accessliveness(reference projection,53)
+  observed = index.accessliveness(reference projection,38,264)
   attached = observed.observe(reference recorder,'independent.projected.budget')
   failures = failures + check(plain.status() = 'ok' & exact.status() = 'ok' & attached & observed.status() = 'ok','projected normal, exact-limit and observed fallback all complete')
-  failures = failures + check(plain.usedwork() = 53 & exact.usedwork() = 53 & observed.usedwork() = 53 & plain.usedbytes() = 80 & exact.usedbytes() = 80 & observed.usedbytes() = 80,'projected fees match the independent53/80 derivation')
+  failures = failures + check(plain.usedwork() = 38 & exact.usedwork() = 38 & observed.usedwork() = 38 & plain.usedbytes() = 264 & exact.usedbytes() = 264 & observed.usedbytes() = 264,'projected fees match the independent 38/264 derivation')
   do i = 1 to 2
     failures = failures + check(exact.domainin(entry.id(),i) = 1 & exact.domainout(entry.id(),i) = 1 & observed.domainin(entry.id(),i) = 1 & observed.domainout(entry.id(),i) = 1,'both projected entry domains are independently live')
   end
   failures = failures + check(exact.domainin(done.id(),first.id()) = 1 & exact.domainout(done.id(),first.id()) = 1 & exact.domainin(done.id(),second.id()) = 0 & exact.domainout(done.id(),second.id()) = 0,'only the first domain crosses the terminal boundary')
-  below = index.accessliveness(reference projection,52)
-  failures = failures + check(below.status() = 'limit' & below.valid() = 0 & below.usedwork() = 50 & below.usedbytes() = 80,'strict shortage retains ordered failure before the final three-unit charge')
-  byteshort = index.accessliveness(reference projection,1000000,79)
-  failures = failures + check(byteshort.status() = 'limit' & byteshort.usedwork() = 41 & byteshort.usedbytes() = 64,'byte refusal before the next window preserves only performed work and reservations')
+  below = index.accessliveness(reference projection,37)
+  failures = failures + check(below.status() = 'limit' & below.valid() = 0 & below.usedwork() = 35 & below.usedbytes() = 264,'strict shortage retains ordered failure before the final three-unit charge')
+  byteshort = index.accessliveness(reference projection,1000000,263)
+  failures = failures + check(byteshort.status() = 'limit' & byteshort.usedwork() = 32 & byteshort.usedbytes() = 240,'byte refusal before the last staged pair preserves only performed work and reservations')
   call lllimits..endpolicy(strict)
 
   /* A nested strict scope must not inherit the enclosing advisory grant.
    * Both advisory solves share its one-warning inventory; the warning emitted
-   * by the first crossing is threshold52/used43/count10/observed53. */
+   * by the first crossing is threshold37/used35/count3/observed38. */
   outer = lllimits..beginpolicy(1); inner = lllimits..beginpolicy(0)
-  nested = index.accessliveness(reference projection,52)
-  failures = failures + check(nested.status() = 'limit' & nested.usedwork() = 50 & lllimits..advisory() = 0,'nested strict policy refuses at the actual ordered charge')
+  nested = index.accessliveness(reference projection,37)
+  failures = failures + check(nested.status() = 'limit' & nested.usedwork() = 35 & lllimits..advisory() = 0,'nested strict policy refuses at the actual ordered charge')
   call lllimits..endpolicy(inner)
-  advisory = index.accessliveness(reference projection,52)
-  repeated = index.accessliveness(reference projection,52)
-  failures = failures + check(lllimits..advisory() = 1 & advisory.status() = 'ok' & repeated.status() = 'ok' & advisory.usedwork() = 53 & repeated.usedwork() = 53 & advisory.usedbytes() = 80,'advisory crossing performs exact work and reuses the outer warning inventory')
+  advisory = index.accessliveness(reference projection,37)
+  repeated = index.accessliveness(reference projection,37)
+  failures = failures + check(lllimits..advisory() = 1 & advisory.status() = 'ok' & repeated.status() = 'ok' & advisory.usedwork() = 38 & repeated.usedwork() = 38 & advisory.usedbytes() = 264,'advisory crossing performs exact work and reuses the outer warning inventory')
   failures = failures + check(advisory.domainin(entry.id(),first.id()) = 1 & advisory.domainin(entry.id(),second.id()) = 1 & advisory.domainout(done.id(),first.id()) = 1 & advisory.domainout(done.id(),second.id()) = 0,'delayed advisory crossing preserves the independent live facts')
   call lllimits..endpolicy(outer)
   failures = failures + check(lllimits..advisory() = 0,'ending the advisory request restores direct strict policy')
 
-  /* Preparation reaches MAX exactly. An advisory policy cannot grant even
-   * the next one-unit domain debit beyond the representation ceiling. */
+  /* Packing the block starts reaches MAX exactly. Advisory policy cannot grant
+   * the remaining three-pair debit beyond the representation ceiling. */
   overflowpolicy = lllimits..beginpolicy(1)
   overflow = index.accessliveness(reference projection,9223372036854775807)
-  prefilled = overflow.spend(9223372036854775764)
+  prefilled = overflow.spend(9223372036854775772)
   failures = failures + check(prefilled & overflow.status() = 'limit' & overflow.usedwork() = 9223372036854775807 & overflow.message() == 'LL_RESOURCE_LIMIT: ir.live.work exhausted','arithmetic headroom failure uses ordered refusal without wrapping under advisory policy')
   call lllimits..endpolicy(overflowpolicy)
   return failures

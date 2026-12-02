@@ -1594,6 +1594,10 @@ Existing append-only IDs and first/last/count fields certify a contiguous range
 when span equals count; ordinal selection then uses a direct offset. Interleaved
 operational drafts retain their original linked order and lookup path.
 
+The canonical profile records the caller result component of an integer, float
+or string literal return, even when no explicit operand uses that component.
+It appends any such missing domains after the ordinary operand scan.
+
 The canonical profile owns an exact-spelling index into its immutable domain
 rows. A repeated exact key keeps the original ID and kind/native-selector
 conflict checks. Misses use the original key-comparison admission path; independent

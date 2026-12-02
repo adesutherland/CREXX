@@ -204,7 +204,7 @@ retained: procedure = .int
   if source.valid() = 0 then do; say source.error(); return failures; end
   profile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
   cfg = .lltargetcfg..graph(reference source,reference profile)
-  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
   summaries = .lltargetsummary..analysis(reference flow)
   layout = summaries.calllayout(called)
   failures = failures + check(layout.status() = 'proved' & layout.countknown() & layout.count() = count,'normal setter postwrite certifies the local captured count without root freshness ' || count)
@@ -610,15 +610,16 @@ abiqueries: procedure = .int
   failures = failures + check(stale.status() = 'invalid' & staleproof.valid() = 0 & staleproof.possible() & staleproof.rows() = 0,'replacing the profile before first ABI demand cannot construct a certificate from a stale owner')
   return failures
 
-/** Both paths use the same signal tag and AFTER phase. Only the canonical
- * async producer may classify its added cleanup as ambient. */
+/** Implicit failures retain their VM phase. Only authored signal transfers
+ * add a departure to the canonical ordinary graph. */
 abicauses: procedure = .int
-  failures = 0; ignored = .int; i = .int; synchronous = .int; asynchronous = .int
+  failures = 0; ignored = .int; i = .int; authored = .int
   draft = .lltarget..draft('site.abi.causes','fixture:site.abi.causes',0)
   at = draft.synthetic('intrinsic instruction proof and continuation uncertainty')
   root = draft.procedure('main',1,at)
   ignored = one(root,'sighalt',.lltarget..operand.string('CONVERSION_ERROR' as .binary),at)
   converted = one(root,'ftoi',root.reg('r',0),at)
+  raised = one(root,'signal',.lltarget..operand.string('CONVERSION_ERROR' as .binary),at)
   empty = .object[]; returned = root.emit('ret',empty,at)
   source = draft.finish()
   failures = failures + check(source.valid(),'ABI cause source validates')
@@ -628,23 +629,18 @@ abicauses: procedure = .int
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','ABI cause flow builds')
   if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
-  do i = 1 to cfg.outedges(converted)
-    edge = cfg.outedge(converted,i)
-    if edge.boundarykind() <> 'policy-halt' | edge.signalname() <> 'CONVERSION_ERROR' | edge.phase() <> 'after' then iterate
-    fact = flow.abicallbackat(converted,edge.id())
-    failures = failures + check(fact.status() = 'proved' & fact.possible() = 0 & fact.rows() = 10,'terminal retirement is cleanup-only even for a physical root')
-    if edge.asynchronous() then do
-      asynchronous = asynchronous + 1
-      failures = failures + check(fact.intrinsicstatus() = 'proved' & fact.intrinsicpossible() = 0 & fact.intrinsicrows() = 0,'certified async suffix preserves independent intrinsic proof')
-    end
-    else do
-      synchronous = synchronous + 1
-      failures = failures + check(fact.intrinsicstatus() = 'proved' & fact.intrinsicpossible() = 0 & fact.intrinsicrows() = 10,'same-phase same-tag synchronous cleanup remains intrinsic and non-reentrant')
-    end
+  catalog = .llrxascatalog..catalog(); code = source.at(converted).opcode()
+  failures = failures + check(catalog.signalnames(code) = 'CONVERSION_ERROR' & catalog.signalphase(code) = 2,'native FTOI can signal after writing I')
+  failures = failures + check(cfg.outedges(converted) = 1 & cfg.outedge(converted,1).role() = 'normal' & cfg.asynchronouscomplete(source.procedureid('main')) = 0,'ordinary conversion has only its normal successor and no ambient timing proof')
+  do i = 1 to cfg.outedges(raised)
+    edge = cfg.outedge(raised,i)
+    if edge.signalname() <> 'CONVERSION_ERROR' then iterate
+    authored = authored + 1; fact = flow.abicallbackat(raised,edge.id())
+    failures = failures + check(edge.asynchronous() = 0 & edge.phase() = 'before' & fact.status() = 'proved' & fact.possible() = 0 & fact.rows() = 10 & fact.intrinsicrows() = 10,'authored synchronous departure retains all ten intrinsic cleanup rows')
   end
-  failures = failures + check(synchronous > 0 & asynchronous > 0,'control pairs canonical synchronous and asynchronous origins')
+  failures = failures + check(authored = 1,'one authored conversion signal departure is present')
   access_ref = flow.projection(); access = dereference access_ref
-  failures = failures + check(access.known(cfg.projectedop(converted)),'known conversion and terminal cleanup retain complete operation-local component accesses')
+  failures = failures + check(access.known(cfg.projectedop(converted)),'conversion retains complete operation-local component accesses')
   rootreturn = flow.abicallbackat(returned)
   live = flow.liveness()
   failures = failures + check(rootreturn.possible() & rootreturn.reason() = 'target.abi.root.copyback.footprint.unrepresented' & live.status() = 'ok' & live.complete(source.procedureid('main')) = 0,'unrepresented active-argument root reads retain the real liveness boundary')
@@ -669,7 +665,8 @@ nestedunwind: procedure = .int
   if mode = 2 then ignored = two(body,'mkref',body.reg('r',0),body.reg('a',0),at)
   fields = .object[]; fields[1] = body.reg('a',0) as .object
   fields[2] = .lltarget..operand.integer(1) as .object; fields[3] = .lltarget..operand.integer(1) as .object
-  probe = body.emit('ichkrng',fields,at); ignored = body.emit('ret',empty,at)
+  checked = body.emit('ichkrng',fields,at)
+  probe = one(body,'signal',.lltarget..operand.string('OUT_OF_RANGE' as .binary),at); ignored = body.emit('ret',empty,at)
   source = draft.finish()
   failures = failures + check(source.valid(),'nested unwind source validates ' || mode)
   if source.valid() = 0 then do; say source.error(); return failures; end
@@ -678,10 +675,11 @@ nestedunwind: procedure = .int
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','nested unwind flow builds ' || mode)
   if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
-  expectedclean = mode = 0
+  catalog = .llrxascatalog..catalog(); code = source.at(checked).opcode()
+  failures = failures + check(catalog.signalnames(code) = 'OUT_OF_RANGE' & catalog.signalphase(code) = 1 & cfg.outedges(checked) = 1 & cfg.outedge(checked,1).role() = 'normal','checked range retains a VM-owned before-write failure and ordinary successor')
   do i = 1 to cfg.outedges(probe)
     edge = cfg.outedge(probe,i)
-    if edge.boundarykind() <> 'closed-main-default-halt' | edge.signalname() <> 'OUT_OF_RANGE' | edge.asynchronous() then iterate
+    if edge.signalname() <> 'OUT_OF_RANGE' | edge.asynchronous() then iterate
     matched = matched + 1; fact = flow.abicallbackat(probe,edge.id())
     failures = failures + check(fact.status() = 'proved' & fact.possible() = 0 & fact.rows() = 10,'physical retirement preserves cleanup-only behavior with borrowed/reference-bearing roots ' || mode)
     if fact.rows() <> 10 then iterate

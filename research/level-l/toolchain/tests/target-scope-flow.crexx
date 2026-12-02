@@ -149,9 +149,15 @@ stringresult: procedure = .int
   failures = failures + check(binary > 0 & string > 0 & flag > 0,'independent binary, string and flag domains are represented')
   if binary > 0 & string > 0 & flag > 0 then do
     prior = flow.componentat(binarydefinition,'r',1,binary,1)
-    failures = failures + check(prior.known(),'prior binary constant is independently known before status/reference preparation')
-    /* The continuation label also joins failed/resumed call paths. Only the
-     * CALL's normal-after projection licenses its successful string setter. */
+    row = profile.instruction(binarydefinition); committed = 0
+    do i = 1 to row.actions()
+      action = row.action(i)
+      if action.kind() <> 'write' | action.domain() <> binary | action.path() <> 'normal' | action.certainty() <> 'must' then iterate
+      initializedvalue = action.literal()
+      if initializedvalue.kind() = 'B' & initializedvalue.text() = '0x00FF' then committed = 1
+    end
+    failures = failures + check(committed & prior.known() = 0 & prior.kind() = 'phi','successful binary load sets its literal while a skipped allocation preserves the prior component')
+    /* Inspect the successful call result at the instruction. */
     payload = flow.componentat(entry,'r',1,string,1)
     oldbinary = flow.componentat(entry,'r',1,binary,1)
     oldflag = flow.flagat(entry,'r',1,flag,1)

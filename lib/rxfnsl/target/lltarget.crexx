@@ -228,15 +228,10 @@ unpack: procedure = .operand
   do i = 1 to ordinal - 1
     at = at + 28 + (<at..u32>(at + 24) bits)
   end
-  length = <at..u32>(at + 24) bits; bytes = .binary
-  if length <= <blen>(bits) - at - 28 then bytes = <at..binary>(at + 28,length) bits
-  else do
-    /* Standalone raw record views retain their existing bounds failure. */
-    call binresize bytes,length
-    do i = 0 to length - 1
-      <at..u8>(i) bytes = <at..u8>(at + 28 + i) bits
-    end
-  end
+  /* The public raw-record view accepts unvalidated vectors. A typed slice
+   * checks the complete span before reading or allocating its result. */
+  length = <at..u32>(at + 24) bits
+  bytes = <at..binary>(at + 28,length) bits
   kind = word('R I S L P F D C B',<at..u32>(at) bits)
   bank = ''; bankid = <at..u32>(at + 4) bits
   /* Zero is the declared nonregister bank sentinel, not a WORD ordinal. */

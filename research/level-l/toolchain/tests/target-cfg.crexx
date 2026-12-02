@@ -510,7 +510,11 @@ packedoperands: procedure = .int
   vector = .binary; call binresize vector,33
   <at..u32>(0) vector = 1; <at..u32>(4) vector = 3; <at..u32>(28) vector = 2
   call operation.attribute('operands',vector)
-  op = operation.finish(); call block.returnvoid(at)
+  op = operation.finish()
+  operation = block.operation(contract.operation('rxas.target.record'),at)
+  <at..u32>(28) vector = 4294967295
+  call operation.attribute('operands',vector); oversized = operation.finish()
+  call block.returnvoid(at)
   graph = builder.finish(); row = .lltarget..record(reference graph,op.id())
   failures = failures + check(graph.error() == '' & row.valid() & row.operands() = 1,'unvalidated target view has a complete raw operand header')
   caught = 0
@@ -520,6 +524,13 @@ packedoperands: procedure = .int
     caught = 1
   end
   failures = failures + check(caught,'truncated raw payload retains its out-of-range signal')
+  row = .lltarget..record(reference graph,oversized.id()); caught = 0
+  do
+    actual = row.operand(1)
+  on signal out_of_range
+    caught = 1
+  end
+  failures = failures + check(caught,'maximum wire length outside a one-byte payload raises OUT_OF_RANGE before allocation')
   return failures
 
 main: procedure = .int

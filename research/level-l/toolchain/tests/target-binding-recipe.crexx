@@ -19,7 +19,7 @@ emit: procedure = .int
 orderedclear: procedure = .int
   arg owner = reference .lltargettransfer..profile, operation = .int, residual = 0, preceding = 0
   profile = dereference owner; row = profile.instruction(operation); catalog = .llrxascatalog..catalog()
-  failures = 0; i = .int; cleared = .int; sentinel = .int
+  failures = 0; i = .int; cleared = .int; sentinel = .int; captured = .int; called = .int
   action = .lltargettransfer..action; ref = .lltargettransfer..refview
   do i = 1 to row.actions()
     action = row.action(i)
@@ -29,10 +29,15 @@ orderedclear: procedure = .int
       failures = failures + check(i > preceding & action.domain() = 0 & ref.operandordinal() = 1 & ref.anchor() = 'active','whole clear retains its exact ordered active destination')
     end
     if action.kind() = 'callback' & action.detail() = 'catalog.callback.residual.' || catalog.callbackmask('invocation') then sentinel = 1
+    if action.kind() = 'callcapture' then captured = i
+    if action.kind() = 'call' then called = i
     if action.kind() = 'callcapture' then failures = failures + check(cleared > preceding & cleared < i,'argument/result pointer capture remains after the preparation clear')
   end
   failures = failures + check(cleared > preceding,'one semantic clear follows earlier binding actions')
-  if residual then failures = failures + check(sentinel,'call invocation retains its independent residual callback route')
+  if residual >= 0 then do
+    failures = failures + check(captured > cleared & called > captured,'invocation follows the ordered result clear and pointer capture')
+    failures = failures + check(sentinel = residual & profile.callframedeferred(operation) = (residual = 0),'only a retained local invocation delegates its callback route to the exact child')
+  end
   return failures
 
 /** Writer implementation owns prewrite release. Destination cleanup adds no
@@ -132,6 +137,8 @@ main: procedure = .int
   catalog = .llrxascatalog..catalog(); opcode = .int
   draft = .lltarget..draft('ordered.recipes','fixture:ordered.recipes',0)
   at = draft.synthetic('independent recipe semantics')
+  imported = .object[]; imported[1] = .lltarget..operand.procedure('external_provider') as .object
+  imported[2] = .lltarget..operand.symbol('foreign.external') as .object; ignored = draft.record('.import',imported,at)
   root = draft.procedure('main',8,at)
   fields = .object[]; fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object
   copy = emit(root,'copy',fields,at)
@@ -152,6 +159,8 @@ main: procedure = .int
   fused = emit(root,'settpswapcall',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',6) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
   resetcall = emit(root,'call',fields,at)
+  fields[2] = .lltarget..operand.procedure('external_provider') as .object
+  foreigncall = emit(root,'call',fields,at)
   call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object
   ignored = emit(root,'ret',fields,at)
   leaf = draft.procedure('leaf',0,at); ignored = emit(leaf,'ret',fields,at)
@@ -230,11 +239,12 @@ main: procedure = .int
     end
   end
   failures = failures + check(statusat > 0 & statusat < swapat & swapat < callcaptureat & callcaptureat < callat,'fused status/swap precede pointer capture and call')
-  failures = failures + orderedclear(reference profile,resetcall,1)
+  failures = failures + orderedclear(reference profile,resetcall,0)
+  failures = failures + orderedclear(reference profile,foreigncall,1)
   independent = .lltargettransfer..profiledraft(reference source,'ordered-swap-clear-control')
   ignored = independent.binding(copy,'swap:1:2;clear:1'); projected = independent.finish()
   failures = failures + check(projected.status() = 'ok','generic ordered clear recipe seals independently of native opcode admission')
-  failures = failures + orderedclear(reference projected,copy,0,1)
+  failures = failures + orderedclear(reference projected,copy,-1,1)
   independent = .lltargettransfer..profiledraft(reference source,'unsupported-program')
   ignored = independent.binding(copy,'link:1:2;future:1'); projected = independent.finish()
   row = projected.instruction(copy); action = row.action(1)

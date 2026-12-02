@@ -2507,6 +2507,7 @@ profile: class
     j = .int; mask = .int; bit = .int; ordinal = .int; id = .int; refid = .int; flagmask = .int
     resmask = .int; othermask = .int; allmask = .int; numericfield = .int; field = .lltarget..operand
     program = .bindingprogram; integerdomain = .int; selectionkind = .int; windowref = .int
+    returncomponents = 0; returnkind = .int
     hookcaptures = .int[]; derivationcapture = .int; sourcedomain = .int; derivation = .int; derivationcontext = .int
     contextreads = .int; contextwrites = .int; contextreader = .int
     normalcovered = .int; latecovered = .int; definitionmask = .int
@@ -2591,7 +2592,14 @@ profile: class
          * their provider envelope; unknown recipes retain their own refusal. */
         if (binding = 0 | callsite) & llrxas..localeffecteligible(code) = 0 then ignored = event(opid,'external',0,0,'none',0,.lltarget..operand(),'may','all','none','catalog.opaque',0,'unknown',catalog.intrinsicfootprint(code))
       end
-      if (catalog.semantics(code) <idiv> 8) % 2 then ignored = event(opid,'return',0,0)
+      if (catalog.semantics(code) <idiv> 8) % 2 then do
+        ignored = event(opid,'return',0,0)
+        returnkind = catalog.returnkind(code)
+        if returnkind >= 3 & returnkind <= 5 then do
+          bit = catalog.componentmask(word('I F S',returnkind - 2))
+          assembler ior returncomponents,returncomponents,bit
+        end
+      end
       refs = .int[]
       do j = 1 to item.operands()
         value = item.operand(j); refid = 0
@@ -2876,6 +2884,14 @@ profile: class
        * incoming conditions and callback observations explicit; only the
        * flow owner's licensed normal postwrite may restore computed cells. */
       call callbackevents(opid,hookcaptures)
+    end
+    /* A literal return sets its caller's captured result. Admit any of
+     * those components missing from the explicit operands after the scan,
+     * preserving the existing domain IDs. */
+    bit = 1; ordinal = 0
+    do while returncomponents > 0
+      if returncomponents % 2 then ignored = adddomain('component','component.bit.' || ordinal,bit)
+      returncomponents = returncomponents <idiv> 2; ordinal = ordinal + 1; bit = bit * 2
     end
     return
   deferredlocalcall: method = .int

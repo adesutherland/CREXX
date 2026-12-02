@@ -136,31 +136,24 @@ runone: procedure = .int
   failures = failures + check(graph.binary() = saved,'bounded-read cleanup preserves frozen source ' || mode)
   return failures
 
-/** Consume the generated native catalogue through the existing transfer
- * owner: conditional B retirement must not become a definite B definition. */
+/** BGETU8 trusts a checked source extent and updates only I. Its field write
+ * preserves every other component, flag and resource of an aliased output. */
 bgetprojection: procedure = .int
   arg owner = reference .lltarget..module, opid = .int
   profile = .lltargettransfer..profile(owner); instruction = profile.instruction(opid)
-  integerwrite = 0; binarywrite = 0; binarydefinition = 0; referenceclear = 0; nativeclear = 0; failurewrite = 0
-  action = .lltargettransfer..action; domain = .lltargettransfer..domain; view = .lltargettransfer..refview
+  integerwrite = 0; otherwrites = 0
   do i = 1 to instruction.actions()
     action = instruction.action(i)
-    if action.kind() == 'write' & action.path() == 'failure' then failurewrite = failurewrite + 1
-    if action.subject() < 1 | action.domain() < 1 then iterate
-    view = profile.ref(action.subject()); domain = profile.domain(action.domain())
-    if view.operandordinal() <> 1 | domain.kind() <> 'component' | action.path() <> 'normal' then iterate
-    bit = domain.nativebit()
-    if action.kind() == 'write' then do
-      if bit = 1 & action.certainty() == 'must' then integerwrite = integerwrite + 1
-      if bit = 16 & action.certainty() == 'may' then binarywrite = binarywrite + 1
-      if bit = 16 & action.certainty() == 'must' then binarydefinition = binarydefinition + 1
+    if wordpos(action.kind(),'read observe') > 0 then iterate
+    if action.kind() == 'write' & action.subject() > 0 & action.domain() > 0 then do
+      view = profile.ref(action.subject()); domain = profile.domain(action.domain())
+      if view.operandordinal() = 1 & domain.kind() == 'component' & domain.nativebit() = 1 & action.path() == 'normal' & action.certainty() == 'must' then do
+        integerwrite = integerwrite + 1; iterate
+      end
     end
-    if action.kind() == 'clear' then do
-      if bit = 64 then referenceclear = referenceclear + 1
-      if bit = 128 then nativeclear = nativeclear + 1
-    end
+    otherwrites = otherwrites + 1
   end
-  return check(integerwrite = 1 & binarywrite = 1 & binarydefinition = 0 & referenceclear = 1 & nativeclear = 1 & failurewrite = 0,'BGETU8 transfer retains must-I, conditional-B, resource clears and before-write range failure')
+  return check(integerwrite = 1 & otherwrites = 0 & instruction.complete('signals'),'trusted BGETU8 writes only I, with no failure, resource release or other effects')
 
 main: procedure = .int
   failures = runone(0) + runone(1) + runone(2) + runone(3) + runone(4)
