@@ -32,9 +32,8 @@ main() .locals=8
    say r7
    .srcstep 9 9 17 "val_magic_01.crexx" 9 1 13 "if len \\= 10 then do"
    .traceevent "V" 6 "R" "I" "r" 3 9 9 0 "len" ""
-   ine r7,r3,10
-   .traceevent "O" 4 "R" "B" "r" 7 9 9 0 "" ""
-   brf l28iffalse,r7
+   beq l28iffalse,r3,10
+l28iftrue:
    .srcstep 10 10 17 "val_magic_01.crexx" 9 14 18 "if len \\= 10 then do"
    .srcstep 7 7 17 "val_magic_01.crexx" 10 5 35 "    say \"FAILED: a[] should be 10\""
    say "FAILED: a[] should be 10"
@@ -55,9 +54,8 @@ l28iffalse:
    say r7
    .srcstep 15 15 17 "val_magic_01.crexx" 17 1 14 "if len_b \\= 5 then do"
    .traceevent "V" 6 "R" "I" "r" 4 15 15 0 "len_b" ""
-   ine r7,r4,5
-   .traceevent "O" 4 "R" "B" "r" 7 15 15 0 "" ""
-   brf l51iffalse,r7
+   beq l51iffalse,r4,5
+l51iftrue:
    .srcstep 16 16 17 "val_magic_01.crexx" 17 15 19 "if len_b \\= 5 then do"
    .srcstep 13 13 17 "val_magic_01.crexx" 18 5 35 "    say \"FAILED: b[0] should be 5\""
    say "FAILED: b[0] should be 5"
@@ -81,9 +79,8 @@ l51iffalse:
    say r7
    .srcstep 21 21 17 "val_magic_01.crexx" 25 1 14 "if len_c \\= 4 then do"
    .traceevent "V" 6 "R" "I" "r" 5 21 21 0 "len_c" ""
-   ine r7,r5,4
-   .traceevent "O" 4 "R" "B" "r" 7 21 21 0 "" ""
-   brf l78iffalse,r7
+   beq l78iffalse,r5,4
+l78iftrue:
    .srcstep 22 22 17 "val_magic_01.crexx" 25 15 19 "if len_c \\= 4 then do"
    .srcstep 19 19 17 "val_magic_01.crexx" 26 5 37 "    say \"FAILED: c[1, ] should be 4\""
    say "FAILED: c[1, ] should be 4"

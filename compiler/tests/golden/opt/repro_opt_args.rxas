@@ -4,119 +4,53 @@
 
 .globals=0
 
-main() .locals=6
+main() .locals=2
    .meta "repro_opt_args.main"="b" ".int" main() ""
    numsci 18,1,1
-   .srcstep 7 7 17 "repro_opt_args.crexx" 3 1 21 "call test_opt 1, , 3"
-   .srcstep 1 1 33 "repro_opt_args.crexx" 3 15 16 "call test_opt 1, , 3"
-   load r0,1
+   .srcstep 3 3 17 "repro_opt_args.crexx" 3 1 21 "call test_opt 1, , 3"
+   .srcstep 1 1 33 "repro_opt_args.crexx" 9 13 14 "  arg a=10, b=20, c=30"
+   load r0,20
    .traceevent "L" 4 "R" "I" "r" 0 1 1 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 0 1 1 0 "__inline_value_arg_4_0" ""
-   .srcstep 2 2 33 "repro_opt_args.crexx" 3 20 21 "call test_opt 1, , 3"
-   load r1,3
-   .traceevent "L" 4 "R" "I" "r" 1 2 2 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 1 2 2 0 "__inline_value_arg_6_2" ""
-   .srcstep 3 3 33 "repro_opt_args.crexx" 9 7 8 "  arg a=10, b=20, c=30"
-   .traceevent "V" 6 "R" "I" "r" 0 3 3 0 "__inline_value_arg_4_0" ""
-   .traceevent "A" 6 "R" "I" "r" 0 3 3 0 "a" ""
-   .srcstep 4 4 33 "repro_opt_args.crexx" 9 13 14 "  arg a=10, b=20, c=30"
-   load r3,20
-   .traceevent "L" 4 "R" "I" "r" 3 4 4 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 3 4 4 0 "b" ""
-   .srcstep 5 5 33 "repro_opt_args.crexx" 9 19 20 "  arg a=10, b=20, c=30"
-   .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "__inline_value_arg_6_2" ""
-   .traceevent "A" 6 "R" "I" "r" 1 5 5 0 "c" ""
-   .srcstep 6 6 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
+   .traceevent "A" 6 "R" "I" "r" 0 1 1 0 "b" ""
+   .srcstep 2 2 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
    itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "a" ""
-   sconcat r5,"a=",r0
-   .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""
-   sconcat r5,r5,"b="
-   .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""
-   itos r3
-   .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "b" ""
-   sconcat r5,r5,r3
-   .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""
-   sconcat r5,r5,"c="
-   .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""
-   itos r1
-   .traceevent "V" 6 "R" "S" "r" 1 6 6 0 "c" ""
-   sconcat r5,r5,r1
-   .traceevent "O" 4 "R" "S" "r" 5 6 6 0 "" ""
-   say r5
-   .srcstep 14 14 17 "repro_opt_args.crexx" 4 1 19 "call test_opt 1, 2"
-   .srcstep 8 8 33 "repro_opt_args.crexx" 4 15 16 "call test_opt 1, 2"
-   load r5,1
-   .traceevent "L" 4 "R" "I" "r" 5 8 8 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 8 8 0 "__inline_value_arg_10_0" ""
-   .srcstep 9 9 33 "repro_opt_args.crexx" 4 18 19 "call test_opt 1, 2"
-   load r4,2
-   .traceevent "L" 4 "R" "I" "r" 4 9 9 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 4 9 9 0 "__inline_value_arg_11_1" ""
-   .srcstep 10 10 33 "repro_opt_args.crexx" 9 7 8 "  arg a=10, b=20, c=30"
-   .traceevent "V" 6 "R" "I" "r" 5 10 10 0 "__inline_value_arg_10_0" ""
-   .traceevent "A" 6 "R" "I" "r" 5 10 10 0 "a" ""
-   .srcstep 11 11 33 "repro_opt_args.crexx" 9 13 14 "  arg a=10, b=20, c=30"
-   .traceevent "V" 6 "R" "I" "r" 4 11 11 0 "__inline_value_arg_11_1" ""
-   .traceevent "A" 6 "R" "I" "r" 4 11 11 0 "b" ""
-   .srcstep 12 12 33 "repro_opt_args.crexx" 9 19 20 "  arg a=10, b=20, c=30"
+   .traceevent "V" 6 "R" "S" "r" 0 2 2 0 "b" ""
+   sconcat r1,"a= 1 b=",r0
+   .traceevent "O" 4 "R" "S" "r" 1 2 2 0 "" ""
+   sconcat r1,r1,"c="
+   .traceevent "O" 4 "R" "S" "r" 1 2 2 0 "" ""
+   sconcat r1,r1,"3"
+   .traceevent "O" 4 "R" "S" "r" 1 2 2 0 "" ""
+   say r1
+   .srcstep 6 6 17 "repro_opt_args.crexx" 4 1 19 "call test_opt 1, 2"
+   .srcstep 4 4 33 "repro_opt_args.crexx" 9 19 20 "  arg a=10, b=20, c=30"
    load r1,30
-   .traceevent "L" 4 "R" "I" "r" 1 12 12 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 1 12 12 0 "c" ""
-   .srcstep 13 13 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
-   itos r5
-   .traceevent "V" 6 "R" "S" "r" 5 13 13 0 "a" ""
-   sconcat r0,"a=",r5
-   .traceevent "O" 4 "R" "S" "r" 0 13 13 0 "" ""
-   sconcat r0,r0,"b="
-   .traceevent "O" 4 "R" "S" "r" 0 13 13 0 "" ""
-   itos r4
-   .traceevent "V" 6 "R" "S" "r" 4 13 13 0 "b" ""
-   sconcat r0,r0,r4
-   .traceevent "O" 4 "R" "S" "r" 0 13 13 0 "" ""
-   sconcat r0,r0,"c="
-   .traceevent "O" 4 "R" "S" "r" 0 13 13 0 "" ""
+   .traceevent "L" 4 "R" "I" "r" 1 4 4 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 1 4 4 0 "c" ""
+   .srcstep 5 5 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
    itos r1
-   .traceevent "V" 6 "R" "S" "r" 1 13 13 0 "c" ""
-   sconcat r0,r0,r1
-   .traceevent "O" 4 "R" "S" "r" 0 13 13 0 "" ""
+   .traceevent "V" 6 "R" "S" "r" 1 5 5 0 "c" ""
+   sconcat r0,"a= 1 b= 2 c=",r1
+   .traceevent "O" 4 "R" "S" "r" 0 5 5 0 "" ""
    say r0
-   .srcstep 21 21 17 "repro_opt_args.crexx" 5 1 21 "call test_opt , 2, 3"
-   .srcstep 15 15 33 "repro_opt_args.crexx" 5 17 18 "call test_opt , 2, 3"
-   load r5,2
-   .traceevent "L" 4 "R" "I" "r" 5 15 15 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 15 15 0 "__inline_value_arg_15_1" ""
-   .srcstep 16 16 33 "repro_opt_args.crexx" 5 20 21 "call test_opt , 2, 3"
-   load r4,3
-   .traceevent "L" 4 "R" "I" "r" 4 16 16 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 4 16 16 0 "__inline_value_arg_16_2" ""
-   .srcstep 17 17 33 "repro_opt_args.crexx" 9 7 8 "  arg a=10, b=20, c=30"
-   load r3,10
-   .traceevent "L" 4 "R" "I" "r" 3 17 17 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 3 17 17 0 "a" ""
-   .srcstep 18 18 33 "repro_opt_args.crexx" 9 13 14 "  arg a=10, b=20, c=30"
-   .traceevent "V" 6 "R" "I" "r" 5 18 18 0 "__inline_value_arg_15_1" ""
-   .traceevent "A" 6 "R" "I" "r" 5 18 18 0 "b" ""
-   .srcstep 19 19 33 "repro_opt_args.crexx" 9 19 20 "  arg a=10, b=20, c=30"
-   .traceevent "V" 6 "R" "I" "r" 4 19 19 0 "__inline_value_arg_16_2" ""
-   .traceevent "A" 6 "R" "I" "r" 4 19 19 0 "c" ""
-   .srcstep 20 20 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
-   itos r3
-   .traceevent "V" 6 "R" "S" "r" 3 20 20 0 "a" ""
-   sconcat r0,"a=",r3
-   .traceevent "O" 4 "R" "S" "r" 0 20 20 0 "" ""
+   .srcstep 9 9 17 "repro_opt_args.crexx" 5 1 21 "call test_opt , 2, 3"
+   .srcstep 7 7 33 "repro_opt_args.crexx" 9 7 8 "  arg a=10, b=20, c=30"
+   load r1,10
+   .traceevent "L" 4 "R" "I" "r" 1 7 7 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 1 7 7 0 "a" ""
+   .srcstep 8 8 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
+   itos r1
+   .traceevent "V" 6 "R" "S" "r" 1 8 8 0 "a" ""
+   sconcat r0,"a=",r1
+   .traceevent "O" 4 "R" "S" "r" 0 8 8 0 "" ""
    sconcat r0,r0,"b="
-   .traceevent "O" 4 "R" "S" "r" 0 20 20 0 "" ""
-   itos r5
-   .traceevent "V" 6 "R" "S" "r" 5 20 20 0 "b" ""
-   sconcat r0,r0,r5
-   .traceevent "O" 4 "R" "S" "r" 0 20 20 0 "" ""
+   .traceevent "O" 4 "R" "S" "r" 0 8 8 0 "" ""
+   sconcat r0,r0,"2"
+   .traceevent "O" 4 "R" "S" "r" 0 8 8 0 "" ""
    sconcat r0,r0,"c="
-   .traceevent "O" 4 "R" "S" "r" 0 20 20 0 "" ""
-   itos r4
-   .traceevent "V" 6 "R" "S" "r" 4 20 20 0 "c" ""
-   sconcat r0,r0,r4
-   .traceevent "O" 4 "R" "S" "r" 0 20 20 0 "" ""
+   .traceevent "O" 4 "R" "S" "r" 0 8 8 0 "" ""
+   sconcat r0,r0,"3"
+   .traceevent "O" 4 "R" "S" "r" 0 8 8 0 "" ""
    say r0
-   .srcstep 22 22 17 "repro_opt_args.crexx" 6 1 9 "return 0"
+   .srcstep 10 10 17 "repro_opt_args.crexx" 6 1 9 "return 0"
    ret 0

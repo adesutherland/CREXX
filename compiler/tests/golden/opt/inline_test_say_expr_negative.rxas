@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=8
+main() .locals=7
    .meta "inline_test_say_expr_negative.main"="b" ".int" main() ""
    .srcstep 17 17 17 "inline_test_say_expr_negative.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -35,14 +35,13 @@ l8dostart:
    .traceevent "A" 6 "R" "I" "r" 4 6 6 0 "val" ""
    .srcstep 8 8 17 "inline_test_say_expr_negative.crexx" 13 3 13 "  if val = 2 then return \"two\""
    .traceevent "V" 6 "R" "I" "r" 4 8 8 0 "val" ""
-   ieq r6,r4,2
-   .traceevent "O" 4 "R" "B" "r" 6 8 8 0 "" ""
-   brf l51iffalse,r6
+   bne l51iffalse,r4,2
+l51iftrue:
    .srcstep 9 9 17 "inline_test_say_expr_negative.crexx" 13 14 18 "  if val = 2 then return \"two\""
    .srcstep 7 7 17 "inline_test_say_expr_negative.crexx" 13 19 31 "  if val = 2 then return \"two\""
-   load r7,"two"
-   .traceevent "L" 4 "R" "S" "r" 7 12 12 0 "" ""
-   scopy r5,r7
+   load r6,"two"
+   .traceevent "L" 4 "R" "S" "r" 6 12 12 0 "" ""
+   scopy r5,r6
    br l43bexprend
 l51iffalse:
    .srcstep 10 10 17 "inline_test_say_expr_negative.crexx" 14 3 13 "  return val"

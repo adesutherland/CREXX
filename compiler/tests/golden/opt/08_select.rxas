@@ -114,9 +114,8 @@ l174iffalse:
 l174ifend:
    .srcstep 27 27 17 "08_select.crexx" 31 1 21 "if classic_seen \\= 1 then do"
    .traceevent "V" 6 "R" "I" "r" 0 27 27 0 "classic_seen" ""
-   ine r6,r0,1
-   .traceevent "O" 4 "R" "B" "r" 6 27 27 0 "" ""
-   brf l110iffalse,r6
+   beq l110iffalse,r0,1
+l110iftrue:
    .srcstep 28 28 17 "08_select.crexx" 31 22 26 "if classic_seen \\= 1 then do"
    .srcstep 25 25 17 "08_select.crexx" 32 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 2 25 25 0 "errors" ""
@@ -128,9 +127,8 @@ l174ifend:
 l110iffalse:
    .srcstep 31 31 17 "08_select.crexx" 36 1 20 "if cstyle_seen \\= 1 then do"
    .traceevent "V" 6 "R" "I" "r" 1 31 31 0 "cstyle_seen" ""
-   ine r6,r1,1
-   .traceevent "O" 4 "R" "B" "r" 6 31 31 0 "" ""
-   brf l122iffalse,r6
+   beq l122iffalse,r1,1
+l122iftrue:
    .srcstep 32 32 17 "08_select.crexx" 36 21 25 "if cstyle_seen \\= 1 then do"
    .srcstep 29 29 17 "08_select.crexx" 37 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 2 29 29 0 "errors" ""
@@ -142,9 +140,8 @@ l110iffalse:
 l122iffalse:
    .srcstep 35 35 17 "08_select.crexx" 41 1 20 "if nested_seen \\= 1 then do"
    .traceevent "V" 6 "R" "I" "r" 3 35 35 0 "nested_seen" ""
-   ine r6,r3,1
-   .traceevent "O" 4 "R" "B" "r" 6 35 35 0 "" ""
-   brf l134iffalse,r6
+   beq l134iffalse,r3,1
+l134iftrue:
    .srcstep 36 36 17 "08_select.crexx" 41 21 25 "if nested_seen \\= 1 then do"
    .srcstep 33 33 17 "08_select.crexx" 42 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 2 33 33 0 "errors" ""
@@ -156,9 +153,8 @@ l122iffalse:
 l134iffalse:
    .srcstep 38 38 17 "08_select.crexx" 46 1 14 "if errors = 0 then say \"PASS: select\""
    .traceevent "V" 6 "R" "I" "r" 2 38 38 0 "errors" ""
-   ieq r6,r2,0
-   .traceevent "O" 4 "R" "B" "r" 6 38 38 0 "" ""
-   brf l140iffalse,r6
+   bne l140iffalse,r2,0
+l140iftrue:
    .srcstep 39 39 17 "08_select.crexx" 46 15 19 "if errors = 0 then say \"PASS: select\""
    .srcstep 37 37 17 "08_select.crexx" 46 20 38 "if errors = 0 then say \"PASS: select\""
    say "PASS: select"

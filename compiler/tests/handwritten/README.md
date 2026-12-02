@@ -38,6 +38,40 @@ ordinary actuals captured from the same caller value: changing the second
 formal yields `78` while the caller remains `7`. It does not imply research
 METHOD, object or EXPOSE syntax support.
 
+The integer IF and multi-return comparison goldens share the signed branch
+witnesses in `inline_scalar_literal.rxas`: `08_select`, `13_stems`,
+`18_array_class`, `arg_semantics_scalar`, `basic_loops`, `block_expr_basic`,
+`inline_test_array_multi_return_*`, `inline_test_byvalue_arg_reuse`,
+`inline_test_call_arg_expr`, `inline_test_compare_expr`,
+`inline_test_multi_return_*`, `inline_test_nested_scope_if_do`,
+`inline_test_say_expr_negative`, `repro_multi_tail_stems`,
+`test_select_classic` and `val_magic_01`. A comparison feeding only its IF
+branch may use the corresponding direct integer branch; its operands, taken
+continuation and cleanup order retain their source meaning.
+
+The scalar constant/copy-folding families `10_procs`, `15_imports`,
+`inline_test2`, `inline_test_array_return_temp`,
+`inline_test_composed_expr_contexts`, `inline_test_vararg`,
+`inline_test_void_fallthrough_call`, `repro_duplicate_call_argument` and
+`repro_opt_args` share the exact integer and ordinary-return targets above.
+Their independently authored per-source output remains binding, including
+omitted defaults, vararg presence and side-effect order. Required array/value
+captures and opaque helper calls cannot disappear merely because an unrelated
+scalar expression folds. The self- and mutual-recursive negative fixtures
+retain their recursive call edges; only the nonrecursive prefix's constant
+arithmetic may fold. Those intentionally nonterminating fixtures are structural
+controls, not executable output tests.
+
+`address_expose` shares the counted-LIVE result/cleanup witness in
+`deferred_live_call.rxas`. Its return value stays outside the borrowed argument
+window through UNLINK; an assignment to RC may then require a scalar copy.
+The default/named factory selection fixtures share ordinary value isolation
+with `argument_value_modes.rxas`; the
+[factory dispatch contract](../../docs/classes.md#factory-dispatch) additionally
+requires stable nonconsumable snapshots throughout selection and independently
+authored factory/matcher result assertions. Register-status changes must serve
+that published selection duty rather than a captured operand spelling.
+
 Register numbers, frame layouts and equivalent temporary transport may differ.
 Required value isolation, live bindings, checks, lifetimes and observations may
 not. Retained helpers such as `buildBox` can reflect unpriced additional

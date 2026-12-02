@@ -86,9 +86,8 @@ l41d:
    .srcstep 21 21 17 "18_array_class_main.crexx" 20 5 19 "    if items.0 < 1 then return \"\""
    getattrs r3,r1,0
    .traceevent "V" 6 "R" "I" "r" 3 21 21 0 "items" ""
-   ilt r3,r3,1
-   .traceevent "O" 4 "R" "B" "r" 3 21 21 0 "" ""
-   brf l59iffalse,r3
+   bge l59iffalse,r3,1
+l59iftrue:
    .srcstep 22 22 17 "18_array_class_main.crexx" 20 20 24 "    if items.0 < 1 then return \"\""
    .srcstep 20 20 17 "18_array_class_main.crexx" 20 25 34 "    if items.0 < 1 then return \"\""
    ret ""

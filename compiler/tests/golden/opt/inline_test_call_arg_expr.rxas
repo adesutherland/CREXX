@@ -49,14 +49,13 @@ l71bexprend:
    .traceevent "A" 6 "R" "I" "r" 4 10 10 0 "val" ""
    .srcstep 12 12 17 "inline_test_call_arg_expr.crexx" 13 3 15 "  if val > 100 then return 100"
    .traceevent "V" 6 "R" "I" "r" 4 12 12 0 "val" ""
-   igt r9,r4,100
-   .traceevent "O" 4 "R" "B" "r" 9 12 12 0 "" ""
-   brf l86iffalse,r9
+   ble l86iffalse,r4,100
+l86iftrue:
    .srcstep 13 13 17 "inline_test_call_arg_expr.crexx" 13 16 20 "  if val > 100 then return 100"
    .srcstep 11 11 17 "inline_test_call_arg_expr.crexx" 13 21 31 "  if val > 100 then return 100"
-   load r8,100
-   .traceevent "L" 4 "R" "I" "r" 8 16 16 0 "" ""
-   icopy r5,r8
+   load r9,100
+   .traceevent "L" 4 "R" "I" "r" 9 16 16 0 "" ""
+   icopy r5,r9
    br l67bexprend
 l86iffalse:
    .srcstep 14 14 17 "inline_test_call_arg_expr.crexx" 14 3 13 "  return val"

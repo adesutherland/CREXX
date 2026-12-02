@@ -36,7 +36,7 @@ main() .locals=8
    unlink r4
    .traceevent "O" 4 "R" "S" "r" 2 7 7 0 "" ""
    scopy r5,r2
-l177bexprend:
+l174bexprend:
    endlife r1
    .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_10_0"
    say r5
@@ -66,7 +66,7 @@ l177bexprend:
    unlink r2
    .traceevent "O" 4 "R" "S" "r" 3 13 13 0 "" ""
    scopy r1,r3
-l261bexprend:
+l255bexprend:
    endlife r5
    .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_14_0"
    say r1
@@ -96,7 +96,7 @@ l261bexprend:
    unlink r2
    .traceevent "O" 4 "R" "S" "r" 3 19 19 0 "" ""
    scopy r1,r3
-l345bexprend:
+l336bexprend:
    endlife r5
    .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_18_0"
    say r1
@@ -165,9 +165,8 @@ selectArray() .locals=6
    unlink r5
    .srcstep 34 34 17 "inline_test_array_multi_return_expr.crexx" 22 3 14 "  if flag < 0 then return neg"
    .traceevent "V" 6 "R" "I" "r" 0 34 34 0 "flag" ""
-   ilt r5,r0,0
-   .traceevent "O" 4 "R" "B" "r" 5 34 34 0 "" ""
-   brf l81iffalse,r5
+   bge l81iffalse,r0,0
+l81iftrue:
    .srcstep 35 35 17 "inline_test_array_multi_return_expr.crexx" 22 15 19 "  if flag < 0 then return neg"
    .srcstep 33 33 17 "inline_test_array_multi_return_expr.crexx" 22 20 30 "  if flag < 0 then return neg"
    .traceevent "V" 6 "R" "S" "r" 1 33 33 0 "neg" ""
@@ -175,9 +174,8 @@ selectArray() .locals=6
 l81iffalse:
    .srcstep 37 37 17 "inline_test_array_multi_return_expr.crexx" 23 3 14 "  if flag > 0 then return pos"
    .traceevent "V" 6 "R" "I" "r" 0 37 37 0 "flag" ""
-   igt r5,r0,0
-   .traceevent "O" 4 "R" "B" "r" 5 37 37 0 "" ""
-   brf l87iffalse,r5
+   ble l87iffalse,r0,0
+l87iftrue:
    .srcstep 38 38 17 "inline_test_array_multi_return_expr.crexx" 23 15 19 "  if flag > 0 then return pos"
    .srcstep 36 36 17 "inline_test_array_multi_return_expr.crexx" 23 20 30 "  if flag > 0 then return pos"
    .traceevent "V" 6 "R" "S" "r" 2 36 36 0 "pos" ""

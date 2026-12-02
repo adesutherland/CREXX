@@ -27,9 +27,8 @@ main() .locals=3
    .traceevent "A" 6 "R" "I" "r" 0 7 7 0 "b" ""
    .srcstep 10 10 6 "test_select_classic.crexx" 41 5 11 "    select"
    .traceevent "V" 6 "R" "I" "r" 0 10 10 0 "b" ""
-   ieq r2,r0,5
-   .traceevent "O" 4 "R" "B" "r" 2 10 10 0 "" ""
-   brf l132iffalse,r2
+   bne l132iffalse,r0,5
+l132iftrue:
    .srcstep 11 11 17 "test_select_classic.crexx" 42 18 22 "      when b = 5 then say \"Nested 5\""
    .srcstep 8 8 17 "test_select_classic.crexx" 42 23 37 "      when b = 5 then say \"Nested 5\""
    say "Nested 5"

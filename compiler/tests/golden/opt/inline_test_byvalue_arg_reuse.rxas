@@ -178,9 +178,8 @@ l239bexprend:
    .traceevent "A" 6 "R" "I" "r" 0 39 39 0 "errors" ""
    .srcstep 41 41 17 "inline_test_byvalue_arg_reuse.crexx" 21 3 16 "  if errors = 0 then say \"ok\""
    .traceevent "V" 6 "R" "I" "r" 0 41 41 0 "errors" ""
-   ieq r10,r0,0
-   .traceevent "O" 4 "R" "B" "r" 10 41 41 0 "" ""
-   brf l117iffalse,r10
+   bne l117iffalse,r0,0
+l117iftrue:
    .srcstep 42 42 17 "inline_test_byvalue_arg_reuse.crexx" 21 17 21 "  if errors = 0 then say \"ok\""
    .srcstep 40 40 17 "inline_test_byvalue_arg_reuse.crexx" 21 22 30 "  if errors = 0 then say \"ok\""
    say "ok"

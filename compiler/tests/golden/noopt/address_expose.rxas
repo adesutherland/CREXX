@@ -40,9 +40,10 @@ main() .locals=11
    settp r6,768
    settp r7,768
    link r9,r1
-   call r0,_rxsysb._address(),r2
+   call r10,_rxsysb._address(),r2
    unlink r9
-   .traceevent "F" 4 "R" "I" "r" 0 3 3 0 "_address" ""
+   .traceevent "F" 4 "R" "I" "r" 10 3 3 0 "_address" ""
+   icopy r0,r10
    .traceevent "A" 6 "R" "I" "r" 0 3 3 0 "rc" ""
    .srcstep 4 4 17 "address_expose.crexx" 6 3 9 "  return"
    ret

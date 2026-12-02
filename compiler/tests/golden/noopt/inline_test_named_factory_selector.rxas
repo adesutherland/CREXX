@@ -52,7 +52,7 @@ directNamed() .locals=3
    load r1,"alpha"
    .traceevent "L" 4 "R" "S" "r" 1 6 6 0 "" ""
    load r0,1
-   settp r1,768
+   settp r1,256
    srcfprocsel r2,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r0
    dcall r2,r2,r0
    .traceevent "F" 4 "R" "O" "r" 2 6 6 0 "§factory.from_name" ""
@@ -75,7 +75,7 @@ l31d:
    .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "name" ""
    scopy r3,r1
    load r2,1
-   settp r3,768
+   settp r3,256
    srcfprocsel r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
    .traceevent "F" 4 "R" "O" "r" 4 9 9 0 "§factory.from_name" ""
@@ -117,7 +117,7 @@ l52d:
    .traceevent "V" 6 "R" "S" "r" 1 16 16 0 "name" ""
    scopy r3,r1
    load r2,1
-   settp r3,768
+   settp r3,256
    srcfprocsel r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
    .traceevent "F" 4 "R" "O" "r" 4 16 16 0 "§factory.from_name" ""

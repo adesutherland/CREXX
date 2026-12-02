@@ -39,25 +39,24 @@ l8dostart:
    .traceevent "O" 4 "R" "I" "r" 5 11 11 0 "" ""
    icopy r6,r5
 l49bexprend:
-   ieq r6,r6,3
-   .traceevent "O" 4 "R" "B" "r" 6 11 11 0 "" ""
-   brf l27iffalse,r6
+   bne l27iffalse,r6,3
+l27iftrue:
    .srcstep 12 12 17 "inline_test_compare_expr.crexx" 6 22 26 "    if addOne(i) = 3 then say \"matched\" i"
    .srcstep 9 9 17 "inline_test_compare_expr.crexx" 6 27 42 "    if addOne(i) = 3 then say \"matched\" i"
    itos r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
-   sconcat r4,"matched",r0
-   .traceevent "O" 4 "R" "S" "r" 4 9 9 0 "" ""
-   say r4
+   sconcat r6,"matched",r0
+   .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""
+   say r6
    br l27ifend
    .srcstep 13 13 17 "inline_test_compare_expr.crexx" 7 5 9 "    else say \"missed\" i"
 l27iffalse:
    .srcstep 10 10 17 "inline_test_compare_expr.crexx" 7 10 24 "    else say \"missed\" i"
    itos r0
    .traceevent "V" 6 "R" "S" "r" 0 10 10 0 "i" ""
-   sconcat r3,"missed",r0
-   .traceevent "O" 4 "R" "S" "r" 3 10 10 0 "" ""
-   say r3
+   sconcat r4,"missed",r0
+   .traceevent "O" 4 "R" "S" "r" 4 10 10 0 "" ""
+   say r4
 l27ifend:
 l8doinc:
    .srcstep 4 4 17 "inline_test_compare_expr.crexx" 5 6 7 "  do i = 1 to 4"

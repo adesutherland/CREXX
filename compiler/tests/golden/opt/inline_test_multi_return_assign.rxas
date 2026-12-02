@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=9
+main() .locals=8
    .meta "inline_test_multi_return_assign.main"="b" ".int" main() ""
    .srcstep 21 21 17 "inline_test_multi_return_assign.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -36,21 +36,19 @@ l8dostart:
    .traceevent "A" 6 "R" "I" "r" 5 6 6 0 "val" ""
    .srcstep 8 8 17 "inline_test_multi_return_assign.crexx" 14 3 13 "  if val < 0 then return -1"
    .traceevent "V" 6 "R" "I" "r" 5 8 8 0 "val" ""
-   ilt r7,r5,0
-   .traceevent "O" 4 "R" "B" "r" 7 8 8 0 "" ""
-   brf l62iffalse,r7
+   bge l62iffalse,r5,0
+l62iftrue:
    .srcstep 9 9 17 "inline_test_multi_return_assign.crexx" 14 14 18 "  if val < 0 then return -1"
    .srcstep 7 7 17 "inline_test_multi_return_assign.crexx" 14 19 28 "  if val < 0 then return -1"
-   load r8,-1
-   .traceevent "L" 4 "R" "I" "r" 8 15 15 0 "" ""
-   icopy r6,r8
+   load r7,-1
+   .traceevent "L" 4 "R" "I" "r" 7 15 15 0 "" ""
+   icopy r6,r7
    br l54bexprend
 l62iffalse:
    .srcstep 11 11 17 "inline_test_multi_return_assign.crexx" 15 3 13 "  if val > 0 then return 1"
    .traceevent "V" 6 "R" "I" "r" 5 11 11 0 "val" ""
-   igt r8,r5,0
-   .traceevent "O" 4 "R" "B" "r" 8 11 11 0 "" ""
-   brf l68iffalse,r8
+   ble l68iffalse,r5,0
+l68iftrue:
    .srcstep 12 12 17 "inline_test_multi_return_assign.crexx" 15 14 18 "  if val > 0 then return 1"
    .srcstep 10 10 17 "inline_test_multi_return_assign.crexx" 15 19 27 "  if val > 0 then return 1"
    load r7,1
@@ -59,9 +57,9 @@ l62iffalse:
    br l54bexprend
 l68iffalse:
    .srcstep 13 13 17 "inline_test_multi_return_assign.crexx" 16 3 11 "  return 0"
-   load r8,0
-   .traceevent "L" 4 "R" "I" "r" 8 15 15 0 "" ""
-   icopy r6,r8
+   load r7,0
+   .traceevent "L" 4 "R" "I" "r" 7 15 15 0 "" ""
+   icopy r6,r7
 l54bexprend:
    icopy r1,r6
    .traceevent "A" 6 "R" "I" "r" 1 15 15 0 "result" ""

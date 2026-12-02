@@ -4,27 +4,17 @@
 
 .globals=0
 
-main() .locals=4
+main() .locals=2
    .meta "15_imports.main"="b" ".void" main() ""
    numsci 18,1,1
-   .srcstep 5 5 17 "15_imports.crexx" 6 1 15 "say myfunc(10)"
-   .srcstep 4 4 17 "15_imports.crexx" 6 5 11 "say myfunc(10)"
-   .srcstep 1 1 33 "15_imports.crexx" 6 12 14 "say myfunc(10)"
-   load r0,10
-   .traceevent "L" 4 "R" "I" "r" 0 1 1 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 0 1 1 0 "__inline_value_arg_5_0" ""
-   .srcstep 2 2 33 "15_imports.crexx" 6 14 14 "say myfunc(10)"
-   .traceevent "V" 6 "R" "I" "r" 0 2 2 0 "__inline_value_arg_5_0" ""
+   .srcstep 3 3 17 "15_imports.crexx" 6 1 15 "say myfunc(10)"
+   .srcstep 2 2 17 "15_imports.crexx" 6 5 11 "say myfunc(10)"
+   .srcstep 1 1 25 "mymath.crexx" 7 3 15 "  return x * x"
+   load r0,100
+   .traceevent "L" 4 "R" "I" "r" 0 3 3 0 "" ""
    icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 2 2 0 "x" ""
-   .srcstep 3 3 25 "mymath.crexx" 7 3 15 "  return x * x"
-   .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "x" ""
-   .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "x" ""
-   imult r2,r1,r1
-   .traceevent "O" 4 "R" "I" "r" 2 5 5 0 "" ""
-   icopy r3,r2
 l39bexprend:
-   itos r3
-   say r3
-   .srcstep 6 6 1 "15_imports.crexx" 6 15 15 "say myfunc(10)"
+   itos r1
+   say r1
+   .srcstep 4 4 1 "15_imports.crexx" 6 15 15 "say myfunc(10)"
    ret

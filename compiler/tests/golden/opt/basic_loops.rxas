@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=9
+main() .locals=8
    .meta "basic_loops.main"="b" ".void" main() ""
    numsci 18,1,1
    .srcstep 1 1 17 "basic_loops.crexx" 2 1 10 "count = 0"
@@ -29,25 +29,24 @@ l7dostart:
    .traceevent "V" 6 "R" "I" "r" 3 7 7 0 "i" ""
    imod r6,r3,2
    .traceevent "O" 4 "R" "I" "r" 6 7 7 0 "" ""
-   ieq r6,r6,0
-   .traceevent "O" 4 "R" "B" "r" 6 7 7 0 "" ""
-   brf l27iffalse,r6
+   bne l27iffalse,r6,0
+l27iftrue:
    .srcstep 8 8 17 "basic_loops.crexx" 4 16 20 "  if i % 2 = 0 then say i || \" is even\""
    .srcstep 5 5 17 "basic_loops.crexx" 4 21 40 "  if i % 2 = 0 then say i || \" is even\""
    itos r3
    .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "i" ""
-   concat r7,r3," is even"
-   .traceevent "O" 4 "R" "S" "r" 7 5 5 0 "" ""
-   say r7
+   concat r6,r3," is even"
+   .traceevent "O" 4 "R" "S" "r" 6 5 5 0 "" ""
+   say r6
    br l27ifend
    .srcstep 9 9 17 "basic_loops.crexx" 5 3 7 "  else say i || \" is odd\""
 l27iffalse:
    .srcstep 6 6 17 "basic_loops.crexx" 5 8 26 "  else say i || \" is odd\""
    itos r3
    .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "i" ""
-   concat r8,r3," is odd"
-   .traceevent "O" 4 "R" "S" "r" 8 6 6 0 "" ""
-   say r8
+   concat r7,r3," is odd"
+   .traceevent "O" 4 "R" "S" "r" 7 6 6 0 "" ""
+   say r7
 l27ifend:
    .srcstep 10 10 17 "basic_loops.crexx" 6 3 20 "  count = count + 1"
    .traceevent "V" 6 "R" "I" "r" 0 10 10 0 "count" ""
@@ -70,15 +69,15 @@ l7doend:
 l37dostart:
    .srcstep 14 14 17 "basic_loops.crexx" 10 4 15 "do while j > 0"
    .traceevent "V" 6 "R" "I" "r" 1 0 0 0 "j" ""
-   igt r8,r1,0
-   .traceevent "O" 4 "R" "B" "r" 8 0 0 0 "" ""
-   brf l37doend,r8
+   igt r7,r1,0
+   .traceevent "O" 4 "R" "B" "r" 7 0 0 0 "" ""
+   brf l37doend,r7
    .srcstep 15 15 17 "basic_loops.crexx" 11 3 16 "  say \"j=\" || j"
    itos r1
    .traceevent "V" 6 "R" "S" "r" 1 15 15 0 "j" ""
-   concat r7,"j=",r1
-   .traceevent "O" 4 "R" "S" "r" 7 15 15 0 "" ""
-   say r7
+   concat r6,"j=",r1
+   .traceevent "O" 4 "R" "S" "r" 6 15 15 0 "" ""
+   say r6
    .srcstep 16 16 17 "basic_loops.crexx" 12 3 12 "  j = j - 1"
    .traceevent "V" 6 "R" "I" "r" 1 16 16 0 "j" ""
    isub r1,r1,1
@@ -103,9 +102,9 @@ l61dostart:
    .srcstep 22 22 17 "basic_loops.crexx" 18 3 16 "  say \"k=\" || k"
    itos r2
    .traceevent "V" 6 "R" "S" "r" 2 22 22 0 "k" ""
-   concat r7,"k=",r2
-   .traceevent "O" 4 "R" "S" "r" 7 22 22 0 "" ""
-   say r7
+   concat r6,"k=",r2
+   .traceevent "O" 4 "R" "S" "r" 6 22 22 0 "" ""
+   say r6
    .srcstep 23 23 17 "basic_loops.crexx" 19 3 12 "  k = k + 1"
    .traceevent "V" 6 "R" "I" "r" 2 23 23 0 "k" ""
    iadd r2,r2,1
@@ -119,18 +118,18 @@ l61dostart:
 l61doinc:
    .srcstep 21 21 17 "basic_loops.crexx" 17 4 15 "do until k = 3"
    .traceevent "V" 6 "R" "I" "r" 2 0 0 0 "k" ""
-   ieq r8,r2,3
-   .traceevent "O" 4 "R" "B" "r" 8 0 0 0 "" ""
-   brt l61doend,r8
+   ieq r7,r2,3
+   .traceevent "O" 4 "R" "B" "r" 7 0 0 0 "" ""
+   brt l61doend,r7
    .srcstep 26 26 17 "basic_loops.crexx" 21 1 4 "end"
    br l61dostart
 l61doend:
    .srcstep 27 27 17 "basic_loops.crexx" 22 1 23 "say \"Total: \" || count"
    itos r0
    .traceevent "V" 6 "R" "S" "r" 0 27 27 0 "count" ""
-   concat r8,"Total: ",r0
-   .traceevent "O" 4 "R" "S" "r" 8 27 27 0 "" ""
-   say r8
+   concat r7,"Total: ",r0
+   .traceevent "O" 4 "R" "S" "r" 7 27 27 0 "" ""
+   say r7
    .srcstep 28 28 17 "basic_loops.crexx" 23 1 7 "return"
    ret
    .meta "basic_loops.main.count"

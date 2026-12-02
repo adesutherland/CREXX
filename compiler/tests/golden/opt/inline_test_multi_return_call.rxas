@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=9
+main() .locals=8
    .meta "inline_test_multi_return_call.main"="b" ".int" main() ""
    .srcstep 19 19 17 "inline_test_multi_return_call.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -36,26 +36,25 @@ l8dostart:
    .traceevent "A" 6 "R" "I" "r" 5 6 6 0 "val" ""
    .srcstep 8 8 17 "inline_test_multi_return_call.crexx" 13 3 13 "  if val = 0 then return"
    .traceevent "V" 6 "R" "I" "r" 5 8 8 0 "val" ""
-   ieq r7,r5,0
-   .traceevent "O" 4 "R" "B" "r" 7 8 8 0 "" ""
-   brf l54iffalse,r7
+   bne l54iffalse,r5,0
+l54iftrue:
    .srcstep 9 9 17 "inline_test_multi_return_call.crexx" 13 14 18 "  if val = 0 then return"
    .srcstep 7 7 17 "inline_test_multi_return_call.crexx" 13 19 25 "  if val = 0 then return"
-   load r8,0
-   .traceevent "L" 4 "R" "I" "r" 8 13 13 0 "" ""
-   icopy r6,r8
+   load r7,0
+   .traceevent "L" 4 "R" "I" "r" 7 13 13 0 "" ""
+   icopy r6,r7
    br l46bexprend
 l54iffalse:
    .srcstep 10 10 17 "inline_test_multi_return_call.crexx" 14 3 18 "  say \"value\" val"
    itos r5
    .traceevent "V" 6 "R" "S" "r" 5 10 10 0 "val" ""
-   sconcat r8,"value",r5
-   .traceevent "O" 4 "R" "S" "r" 8 10 10 0 "" ""
-   say r8
+   sconcat r7,"value",r5
+   .traceevent "O" 4 "R" "S" "r" 7 10 10 0 "" ""
+   say r7
    .srcstep 11 11 17 "inline_test_multi_return_call.crexx" 15 3 9 "  return"
-   load r8,0
-   .traceevent "L" 4 "R" "I" "r" 8 13 13 0 "" ""
-   icopy r6,r8
+   load r7,0
+   .traceevent "L" 4 "R" "I" "r" 7 13 13 0 "" ""
+   icopy r6,r7
 l46bexprend:
    icopy r3,r6
    .traceevent "A" 6 "R" "I" "r" 3 13 13 0 "__inline_unused_17" ""

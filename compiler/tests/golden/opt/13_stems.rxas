@@ -143,9 +143,8 @@ l72iffalse:
 l92iffalse:
    .srcstep 24 24 17 "13_stems.crexx" 32 1 14 "if errors = 0 then say \"PASS: stem object access\""
    .traceevent "V" 6 "R" "I" "r" 3 24 24 0 "errors" ""
-   ieq r9,r3,0
-   .traceevent "O" 4 "R" "B" "r" 9 24 24 0 "" ""
-   brf l98iffalse,r9
+   bne l98iffalse,r3,0
+l98iftrue:
    .srcstep 25 25 17 "13_stems.crexx" 32 15 19 "if errors = 0 then say \"PASS: stem object access\""
    .srcstep 23 23 17 "13_stems.crexx" 32 20 50 "if errors = 0 then say \"PASS: stem object access\""
    say "PASS: stem object access"

@@ -322,9 +322,8 @@ l225iffalse:
 l240iffalse:
    .srcstep 53 53 17 "repro_multi_tail_stems.crexx" 60 1 14 "if errors = 0 then say \"PASS: multi-tail stem object access\""
    .traceevent "V" 6 "R" "I" "r" 5 53 53 0 "errors" ""
-   ieq r11,r5,0
-   .traceevent "O" 4 "R" "B" "r" 11 53 53 0 "" ""
-   brf l246iffalse,r11
+   bne l246iffalse,r5,0
+l246iftrue:
    .srcstep 54 54 17 "repro_multi_tail_stems.crexx" 60 15 19 "if errors = 0 then say \"PASS: multi-tail stem object access\""
    .srcstep 52 52 17 "repro_multi_tail_stems.crexx" 60 20 61 "if errors = 0 then say \"PASS: multi-tail stem object access\""
    say "PASS: multi-tail stem object access"
