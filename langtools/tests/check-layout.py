@@ -38,6 +38,14 @@ for owner in ['research/level-l','langtools','lib/rxfnsl']:
             if not p.is_file() or '__pycache__' in p.parts:continue
             assert not p.is_symlink(),str(p)
             assert 'evidence' not in p.relative_to(root).parts,str(p)
-            assert p.suffix not in ['.log','.stdout','.stderr','.timing'],str(p)
+            # The inliner and bounded-read suites have authored stdout oracles
+            # paired with RXAS inputs. Keep generated run output out of all trees.
+            oracle_root = root / 'research/level-l/toolchain/tests'
+            stdout_oracle = ((p.parent == oracle_root and p.match('inliner2-*.stdout')) or
+                             p == oracle_root / 'bounded-read/expected.stdout')
+            if stdout_oracle:
+                assert p.with_suffix('.rxas').is_file(), str(p)
+            else:
+                assert p.suffix not in ['.log','.stdout','.stderr','.timing'],str(p)
             assert p.name not in ['receipt.json','manifest.json','hashes.json'],str(p)
 print('LEVEL_L_LAYOUT|PASS')

@@ -90,6 +90,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
     parser.add_argument('--config', required=True)
+    parser.add_argument('--target-io', action='store_true', help='verify the configured optional target I/O products')
     parser.add_argument('--language', choices=('c', 'g'), action='append', default=[])
     args = parser.parse_args()
     build = args.build.resolve()
@@ -123,7 +124,8 @@ def main():
         ('analysis', 'analysis.ctl', 'rxfnsl-analysis', ANALYSIS,
          core | ANALYSIS | {'rxfnsb'}, [base, core_image]),
         ('rxas', 'rxas.ctl', 'rxfnsl-rxas', {'llrxascatalog', 'llrxas', 'llrxasinline'},
-         {'llrxascatalog', 'llrxas', 'llrxasinline', 'rxfnsb'}, [base]),
+         {'llrxascatalog', 'llrxas', 'llrxasinline', 'lllimits', 'rxfnsb'},
+         [base, sdk / 'rexx/lllimits.rxbin']),
         ('execute', 'execute.ctl', 'rxfnsl-execute', {'llirexecute'},
          core | {'llirgraph', 'llireffects', 'llirexecute', 'rxfnsb'},
          [base, core_image, analysis_image]),
@@ -150,28 +152,31 @@ def main():
             ('target/io', 'target-io.ctl', 'rxfnsl-target-io')):
         public_image = build / 'bin' / (image + '.rxbin')
         private_image = sdk / directory / 'linked' / (image + '.rxbin')
-        if not private_image.is_file():
+        if not args.target_io and (directory == 'target/io' or not private_image.is_file()):
             continue
         inputs, selectors, output = control(sdk / directory / filename)
         assert output == sdk / directory / 'linked' / image
         assert digest(output.with_suffix('.rxbin')) == digest(public_image), \
             (image, 'stale published optional image')
         if directory == 'target/io':
-            members = {'llrxasgrammar', 'llrxasrecords', 'llrxasprojection', 'llrxasinput', 'llrxasoutput', 'llrxasopt'}
+            members = {'llrxasgrammar', 'llrxasrecords', 'llrxasprojection', 'llrxasinput', 'llrxasoutput', 'llrxasopt', 'llrxaspost'}
             assert selectors == members == {path.stem for path in inputs}, (image, selectors)
             assert all(path.parent == sdk / directory for path in inputs), image
             allowed = core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxastext', 'lltarget',
-                              'lltargetcleanup', 'llrxasinput', 'llrxasoutput', 'llrxasgrammar',
+                              'lltargetcleanup', 'lltargettransfer', 'llrxasinput', 'llrxasopt', 'llrxasoutput', 'llrxasgrammar',
                               'llrxasrecords', 'llrxasprojection'}
             source_imports([ROOT / 'lib/rxfnsl/target/io' / (name + '.crexx')
                             for name in members - {'llrxasgrammar'}], allowed)
-            imports(sdk / directory / 'imports', [base, core_image, analysis_image,
-                    build / 'bin/rxfnsl-rxas.rxbin', build / 'bin/rxfnsl-target.rxbin',
-                    build / 'langtools/common/llrxastext.rxbin'])
+            io_dependencies = [base, core_image, analysis_image, build / 'bin/rxfnsl-rxas.rxbin',
+                               build / 'bin/rxfnsl-target.rxbin', build / 'langtools/common/llrxastext.rxbin']
+            imports(sdk / directory / 'imports', io_dependencies)
+            imports(sdk / directory / 'postlink-imports',
+                    io_dependencies + [build / 'bin/rxcexits.rxbin']
+                    + [sdk / directory / (name + '.rxbin') for name in members - {'llrxaspost'}])
 
     assembler_image = build / 'bin/rxfnsl-rxas-assemble.rxbin'
     assembler_private = sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble.rxbin'
-    if assembler_private.is_file():
+    if args.target_io:
         inputs, selectors, output = control(sdk / 'target/io/assembler.ctl')
         assembler_members = {'llrxasmachine', 'llrxaslegacyproof', 'llrxaslegacy',
                              'llrxasassemble'}

@@ -1757,6 +1757,11 @@ endif()
 # The generic test directory is configured before these selected host products.
 # Check their actual member/import controls here without rebuilding in the test.
 set(_package_closure_args)
+set(_package_closure_io_targets)
+if(CREXX_BUILD_TARGET_IO)
+  list(APPEND _package_closure_args --target-io)
+  list(APPEND _package_closure_io_targets rxfnsl_target rxfnsl_target_io rxfnsl_rxas_assemble)
+endif()
 foreach(_language IN LISTS _languages)
   list(APPEND _package_closure_args --language "${_language}")
 endforeach()
@@ -1766,6 +1771,6 @@ add_test(NAME llcompiler_package_closures COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(llcompiler_package_closures PROPERTIES
   PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
   LABELS "level-l;compiler;component")
-crexx_register_test_prep_targets(TESTS llcompiler_package_closures TARGETS ${_selected}
+crexx_register_test_prep_targets(TESTS llcompiler_package_closures TARGETS ${_selected} ${_package_closure_io_targets}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute rxlang
   llrxastext llfileoutput llbinmeta)
