@@ -73,7 +73,8 @@ def service_shape(path):
         asmwrap asmdefault'''.split()
     assert exports == {'llgenerate.request.' + name for name in methods}, exports
     signature = ('source=.binary,?format=.string,?filename=.string,'
-                 '?limits=.lllimits..policy,?rxl=.int,?bytes=.int,?lexical=.binary,?workers=.int')
+                 '?limits=.lllimits..policy,?rxl=.int,?bytes=.int,?lexical=.binary,'
+                 '?workers=.int,?records=.string')
     assert f'"{signature}"' in bodies['llgenerate.request.§factory']
 
     def executable(name):
@@ -81,7 +82,7 @@ def service_shape(path):
                 if line.strip() and not line.lstrip().startswith(('.', '/*', '*'))]
 
     integer, put, ensure = map(executable, ['integer', 'put', 'ensure'])
-    forbidden = re.compile(r'^(?:bappend|concat|concatc|bresize)\b')
+    forbidden = re.compile(r'^(?:bappend|concat|concatc)\b')
     assert not any(forbidden.match(line) for line in integer + put)
     writes = [index for index, line in enumerate(integer) if line.startswith('bseti32 ')]
     assert len(writes) == 1
@@ -89,20 +90,48 @@ def service_shape(path):
     destination = integer[write].split()[1].split(',')[0]
     data_attr = re.search(r'^\.meta "llgenerate\.lexicalbuffer\._data"[^\n]*\.attr (\d+)$',
                           source, re.M)[1]
+    capacity_attr = re.search(r'^\.meta "llgenerate\.lexicalbuffer\._capacity"[^\n]*\.attr (\d+)$',
+                              source, re.M)[1]
     assert any(line == f'linkattr1 {destination},a1,{data_attr}' for line in integer[:write])
     assert any(line.startswith(('unlink ', 'unlinkn ')) and
                destination in line.split(' ', 1)[1].split(',') for line in integer[write + 1:])
     assert sum('rxfnsb.bincopy()' in line for line in put) == 1
-    assert any('llgenerate.lexicalbuffer.ensure()' in line for line in put)
-    resizes = [index for index, line in enumerate(ensure) if line.startswith('bresize ')]
-    assert len(resizes) == 1
-    resize = resizes[0]
-    # A false growth test jumps over the sole resize; doubling remains in that arm.
-    assert any(line.startswith('brf ') and
-               line.split()[1].split(',')[0] + ':' in ensure[resize + 1:]
-               for line in ensure[:resize])
-    assert any(re.match(r'imult [^,]+,[^,]+,2$', line) for line in ensure[:resize])
-    print('LEXICAL_REUSE_SHAPE|exports=30|linked_integer=1|growth_resize=1|span_copy=1', flush=True)
+
+    def guarded_growth(lines):
+        """One reachable growth arm bypasses a linked resize when capacity suffices."""
+        resizes = [index for index, line in enumerate(lines) if line.startswith('bresize ')]
+        assert len(resizes) == 1, resizes
+        resize = resizes[0]
+        destination = lines[resize].split()[1].split(',')[0]
+        assert any(line == f'linkattr1 {destination},a1,{data_attr}'
+                   for line in lines[:resize])
+        assert any(line == f'unlink {destination}' for line in lines[resize + 1:])
+        assert any(re.match(r'^imult [^,]+,[^,]+,2$', line)
+                   for line in lines[:resize])
+        capacity = next((index for index, line in enumerate(lines[resize + 1:], resize + 1)
+                         if re.match(rf'^isetattr1 a1,{capacity_attr},', line)), None)
+        assert capacity is not None
+        exit_label = next((line[:-1] for line in lines[capacity + 1:]
+                           if re.match(r'^\S+:$', line)), None)
+        assert exit_label is not None
+        assert any(re.match(r'^(?:brf|ble) \S+,', line) and
+                   line.split()[1].split(',')[0] == exit_label
+                   for line in lines[:resize]), 'growth resize lacked a false-arm bypass'
+
+    guarded_growth(ensure)
+    for lines, write in [(integer, writes[0]),
+                         (put, next(index for index, line in enumerate(put)
+                                    if 'rxfnsb.bincopy()' in line))]:
+        calls = [index for index, line in enumerate(lines)
+                 if 'llgenerate.lexicalbuffer.ensure()' in line]
+        resizes = [index for index, line in enumerate(lines) if line.startswith('bresize ')]
+        assert (len(calls), len(resizes)) in ((1, 0), (0, 1))
+        if calls:
+            assert calls[0] < write
+        else:
+            assert resizes[0] < write
+            guarded_growth(lines)
+    print('LEXICAL_REUSE_SHAPE|exports=30|linked_integer=1|guarded_growth=1|span_copy=1', flush=True)
 
 
 if args.service_rxas:
