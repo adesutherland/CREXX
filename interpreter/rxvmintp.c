@@ -6176,7 +6176,8 @@ static int rxvm_jit_poll_pending(void *opaque, size_t canonical_pc) {
     return rxvm_compatibility_pending_load(poll->pending) != 0;
 }
 
-static value *rxvm_jit_locate_iv(const stack_frame *frame, size_t index) {
+static value *rxvm_jit_locate_owned_integer(const stack_frame *frame,
+                                            size_t index) {
     value *iv;
 
     if (index >= (size_t)frame->procedure->locals || index >= frame->number_locals) {
@@ -6188,6 +6189,65 @@ static value *rxvm_jit_locate_iv(const stack_frame *frame, size_t index) {
         return NULL;
     }
     return iv;
+}
+
+/* Borrow the live attribute table only for this entry. The native poll reads
+ * the pending word and cannot run a handler or mutate the observed array. */
+static value *rxvm_jit_prepare_attribute_prefix(const stack_frame *frame,
+        const rxvm_jit_region *region, rxvm_jit_state *state) {
+    value *condition = rxvm_jit_locate_owned_integer(frame,
+                                                    region->condition_reg);
+    if (!condition || region->condition_reg == region->destination_reg ||
+        region->iv_reg >= frame->number_locals ||
+        region->bound_reg >= frame->number_locals ||
+        region->object_reg >= frame->number_locals ||
+        region->destination_reg >= frame->number_locals) {
+        return NULL;
+    }
+
+    value *index = frame->locals[region->iv_reg];
+    value *bound = frame->locals[region->bound_reg];
+    value *object = frame->locals[region->object_reg];
+    /* IGT runs before MINLINKATTR1 and must not invalidate a snapshot. */
+    if (!index || !bound || !object || condition == index || condition == bound ||
+        condition == object) {
+        return NULL;
+    }
+#if SIZE_MAX > INT64_MAX
+    if (object->num_attributes > (size_t)INT64_MAX) return NULL;
+#endif
+    state->iv = index->int_value;
+    state->bound = bound->int_value;
+    state->attribute_count = (int64_t)object->num_attributes;
+    state->attributes = object->attributes;
+    return condition;
+}
+
+static int rxvm_jit_valid_attribute_exit(const rxvm_jit_region *region,
+        uint32_t outcome, const rxvm_jit_state *state) {
+    if (state->iterations || (state->condition != 0 && state->condition != 1) ||
+        (state->completed == 3) != (state->selected != NULL)) {
+        return 0;
+    }
+
+    size_t exit_pc = state->exit_pc;
+    switch (outcome) {
+        case RXVM_JIT_EXIT_RESUME:
+            if (exit_pc == region->taken_pc) {
+                return state->completed == 2 && state->condition == 1;
+            }
+            return exit_pc == region->exit_pc && state->completed == 3 &&
+                   state->condition == 0;
+        case RXVM_JIT_EXIT_INTERRUPT:
+            if (exit_pc == region->header_pc) return state->completed == 0;
+            if (exit_pc == region->branch_pc) return state->completed == 1;
+            /* fall through */
+        case RXVM_JIT_EXIT_GUARD:
+            return exit_pc == region->attribute_pc && state->completed == 2 &&
+                   state->condition == 0;
+        default:
+            return 0;
+    }
 }
 
 static int rxvm_jit_valid_exit(const rxvm_jit_region *region, uint32_t outcome,
@@ -7072,21 +7132,43 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 rxvm_jit_enter:
     {
         const rxvm_jit_region *region = &jit_site->region;
-        value *iv = rxvm_jit_locate_iv(current_frame, region->iv_reg);
-        if (!iv) {
+        int attribute_prefix = region->kind == RXVM_JIT_ATTRIBUTE_PREFIX;
+        rxvm_jit_state state = {0};
+        value *written = NULL;
+
+        if (attribute_prefix) {
+            written = rxvm_jit_prepare_attribute_prefix(current_frame, region,
+                                                       &state);
+        } else if (region->kind == RXVM_JIT_SIGNAL_LOOP) {
+            written = rxvm_jit_locate_owned_integer(current_frame,
+                                                  region->iv_reg);
+            if (written) state.iv = written->int_value;
+        }
+        if (!written) {
             rxvm_jit_site_guard(jit_site);
             goto rxvm_jit_interpret;
         }
 
-        rxvm_jit_state state = { .iv = iv->int_value };
         uint32_t outcome = jit_site->program.entry(
                 &state, rxvm_jit_poll_pending, &jit_poll);
-        if (!rxvm_jit_valid_exit(region, outcome, state.exit_pc)) {
-            rxvm_jit_site_record(jit_site, RXVM_JIT_EXIT_GUARD, 0);
+        int valid = attribute_prefix
+                ? rxvm_jit_valid_attribute_exit(region, outcome, &state)
+                : rxvm_jit_valid_exit(region, outcome, state.exit_pc);
+        if (!valid) {
+            rxvm_jit_site_record(jit_site, RXVM_JIT_EXIT_GUARD, NULL);
             goto rxvm_jit_interpret;
         }
-        rxvm_jit_site_record(jit_site, outcome, state.iterations);
-        if (state.iterations) set_int(iv, state.iv);
+        rxvm_jit_site_record(jit_site, outcome, &state);
+        if (attribute_prefix) {
+            if (state.completed) set_int(written, state.condition);
+            if (state.completed == 3) {
+                /* MINLINKATTR1 rebinds the live register only. The canonical
+                 * MKREF that follows owns the identity and lifetime checks. */
+                current_locals[region->destination_reg] = state.selected;
+            }
+        } else if (state.iterations) {
+            set_int(written, state.iv);
+        }
 
         /* A native exit has no interpreted predecessor. An overflow guard
          * at the header therefore executes the original IADD exactly once. */

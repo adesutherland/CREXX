@@ -32,7 +32,7 @@ def same_execution(reference, result):
     require(expected == observed, f"Interpreter {expected!r}\nResearch VM {observed!r}")
 
 
-def compare_modes(name, args, root, env):
+def compare_modes(name, args, root, env, hot_threshold=2):
     assembler, stock, jit = args
     source = Path(__file__).resolve().with_name(name)
     image = root / name
@@ -42,7 +42,7 @@ def compare_modes(name, args, root, env):
     same_execution(reference, execute([jit, image], env))
 
     results = []
-    for threshold in (2, 1000):
+    for threshold in (hot_threshold, 1000):
         path = root / f"{name}-{threshold}.csv"
         settings = dict(env, CREXX_RXVM_JIT="1", CREXX_RXVM_JIT_PROFILE=str(path),
                         CREXX_RXVM_JIT_HOT_THRESHOLD=str(threshold))

@@ -33,6 +33,7 @@ typedef struct site_record {
     struct site_record *next;
     const proc_runtime *procedure;
     size_t procedure_pc;
+    size_t procedure_end;
     size_t blocked_target_pc;
     char *procedure_name;
     char *signal_name;
@@ -45,6 +46,8 @@ typedef struct site_record {
     uint64_t interrupt_exits;
     uint64_t guard_exits;
     uint64_t runtime_guards;
+    uint64_t attribute_links;
+    uint64_t around_exits;
     const char *refusal;
 } site_record;
 
@@ -141,13 +144,14 @@ static size_t procedure_end(const module *mod, const proc_runtime *procedure)
     return end;
 }
 
-static int match_shape(const module *mod, const proc_runtime *procedure,
-                       size_t from_pc, size_t pc, rxvm_jit_region *region)
+static int match_signal_loop(const bin_space *image, const site_record *record,
+                             rxvm_jit_region *region)
 {
-    const bin_space *image = &mod->segment;
+    const size_t pc = record->site.region.header_pc;
+    const size_t from_pc = record->site.region.latch_pc;
     const size_t latch_offset = 11;
     const size_t width = 15;
-    if (procedure->locals <= 0 || image->inst_size - pc <= width ||
+    if (record->procedure->locals <= 0 || image->inst_size - pc <= width ||
         from_pc != pc + latch_offset)
         return 0;
 
@@ -160,7 +164,7 @@ static int match_shape(const module *mod, const proc_runtime *procedure,
 
     const size_t iv = code[1].index;
     /* VM frames put procedure locals first, then append module globals. */
-    if (iv >= (size_t)procedure->locals || code[2].index != iv ||
+    if (iv >= (size_t)record->procedure->locals || code[2].index != iv ||
         code[3].iconst <= 0 || code[5].index != from_pc ||
         code[6].index != iv ||
         code[10].index != iv || code[12].index != pc ||
@@ -176,9 +180,91 @@ static int match_shape(const module *mod, const proc_runtime *procedure,
         .iv_reg = iv,
         .step = code[3].iconst,
         .signal_at = code[7].iconst,
-        .limit = code[14].iconst
+        .limit = code[14].iconst,
+        .kind = RXVM_JIT_SIGNAL_LOOP
     };
     return 1;
+}
+
+static int match_attribute_prefix(const bin_space *image, const site_record *record,
+                                   rxvm_jit_region *region)
+{
+    enum {
+        BRANCH_OFFSET = 4,
+        ATTRIBUTE_OFFSET = 7,
+        MKREF_OFFSET = 12,
+        AFTER_MKREF_OFFSET = 15,
+        LATCH_WIDTH = 3
+    };
+    const size_t pc = record->site.region.header_pc;
+    const size_t latch = record->site.region.latch_pc;
+    const size_t end = record->procedure_end;
+    if (record->procedure->locals <= 0 || end - pc <= AFTER_MKREF_OFFSET ||
+        latch - pc < AFTER_MKREF_OFFSET || end - latch <= LATCH_WIDTH)
+        return 0;
+
+    const bin_code *header = image->binary + pc;
+    const bin_code *branch = header + BRANCH_OFFSET;
+    const bin_code *attribute = header + ATTRIBUTE_OFFSET;
+    const bin_code *mkref = header + MKREF_OFFSET;
+    const bin_code *backedge = image->binary + latch;
+    if (!has_opcode(header, OP_IGT_REG_REG_REG, 3) ||
+        !has_opcode(branch, OP_BRT_ID_REG, 2) ||
+        !has_opcode(attribute, OP_MINLINKATTR1_REG_REG_REG_INT, 4) ||
+        !has_opcode(mkref, OP_MKREF_REG_REG, 2) ||
+        !has_opcode(backedge, OP_BCTP_ID_REG, 2))
+        return 0;
+
+    const size_t condition = header[1].index;
+    const size_t iv = header[2].index;
+    const size_t bound = header[3].index;
+    const size_t object = attribute[2].index;
+    const size_t destination = attribute[1].index;
+    const size_t locals = (size_t)record->procedure->locals;
+    const size_t registers[] = {condition, iv, bound, object, destination};
+    const size_t register_count = sizeof(registers) / sizeof(registers[0]);
+    for (size_t i = 0; i < register_count; ++i) {
+        if (registers[i] >= locals) return 0;
+        for (size_t previous = 0; previous < i; ++previous) {
+            if (registers[i] == registers[previous]) return 0;
+        }
+    }
+
+    if (branch[1].index != latch + LATCH_WIDTH || branch[2].index != condition ||
+        attribute[3].index != iv || mkref[1].index >= locals ||
+        mkref[2].index != destination || backedge[1].index != pc ||
+        backedge[2].index != iv)
+        return 0;
+
+    *region = (rxvm_jit_region) {
+        .header_pc = pc,
+        .branch_pc = pc + BRANCH_OFFSET,
+        .latch_pc = latch,
+        .exit_pc = pc + MKREF_OFFSET,
+        .iv_reg = iv,
+        .kind = RXVM_JIT_ATTRIBUTE_PREFIX,
+        .attribute_pc = pc + ATTRIBUTE_OFFSET,
+        .taken_pc = latch + LATCH_WIDTH,
+        .condition_reg = condition,
+        .bound_reg = bound,
+        .object_reg = object,
+        .destination_reg = destination,
+        .offset = attribute[4].iconst
+    };
+    return 1;
+}
+
+static int match_shape(const bin_space *image, site_record *record)
+{
+    rxvm_jit_region *region = &record->site.region;
+    switch (image->binary[region->header_pc].instruction.opcode) {
+    case OP_IADD_REG_REG_INT:
+        return match_signal_loop(image, record, region);
+    case OP_IGT_REG_REG_REG:
+        return match_attribute_prefix(image, record, region);
+    default:
+        return 0;
+    }
 }
 
 static module_sites *get_module_sites(rxvm_jit_sites *sites, const module *mod)
@@ -348,6 +434,67 @@ static const char *scan_module(const module *mod, unsigned char *words)
     return NULL;
 }
 
+static const char *interior_root_reason(unsigned char marks)
+{
+    if (marks & WORD_HANDLER) return "handler-interior-entry";
+    if (marks & WORD_PROCEDURE) return "procedure-interior-entry";
+    if (marks & WORD_TABLE) return "jump-table-interior-entry";
+    return NULL;
+}
+
+/* scan_module has already checked every instruction boundary and direct target.
+ * Keep source provenance here so branches within the interpreted tail can
+ * reach the latch without turning it into an alternate loop entry. */
+static size_t outside_loop_target(const bin_space *image,
+                                  const rxvm_jit_region *region)
+{
+    for (size_t pc = 0; pc < image->inst_size;) {
+        const bin_code *code = image->binary + pc;
+        const opcode_layout *layout = &layouts[code->instruction.opcode];
+        const size_t operands = (size_t)code->instruction.no_ops;
+        if ((pc < region->header_pc || pc >= region->taken_pc) &&
+            (layout->flow == FLOW_COND || layout->flow == FLOW_JUMP)) {
+            for (size_t i = 0; i < operands; ++i) {
+                if (layout->operands[i] != 'L') continue;
+                const size_t target = code[i + 1].index;
+                if (target > region->header_pc && target < region->taken_pc)
+                    return target;
+            }
+        }
+        pc += operands + 1;
+    }
+    return SIZE_MAX;
+}
+
+static const char *validate_attribute_prefix(const module_sites *image,
+                                              site_record *record)
+{
+    const rxvm_jit_region *region = &record->site.region;
+    const bin_space *binary = &image->owner->segment;
+    const unsigned char *words = image->words;
+    const size_t after_mkref = region->exit_pc +
+        (size_t)binary->binary[region->exit_pc].instruction.no_ops + 1;
+    if (!(words[after_mkref] & WORD_INSTRUCTION) ||
+        !(words[region->taken_pc] & WORD_INSTRUCTION))
+        return "unresolved-region-boundary";
+
+    /* The native prefix has no internal direct branch targets. All roots of
+     * the containing counted loop must also pass through its header. */
+    for (size_t pc = region->header_pc + 1; pc < region->taken_pc; ++pc) {
+        const unsigned char marks = words[pc];
+        const char *refusal = interior_root_reason(marks);
+        if (!refusal && pc < region->exit_pc && (marks & WORD_BRANCH))
+            refusal = "external-interior-entry";
+        if (refusal) {
+            record->blocked_target_pc = pc;
+            return refusal;
+        }
+    }
+    record->blocked_target_pc = outside_loop_target(binary, region);
+    if (record->blocked_target_pc != SIZE_MAX) return "external-interior-entry";
+    return NULL;
+}
+
 static const char *validate_site(module_sites *image, site_record *record)
 {
     const module *mod = image->owner;
@@ -364,6 +511,8 @@ static const char *validate_site(module_sites *image, site_record *record)
     if (!(words[region->header_pc] & WORD_INSTRUCTION) ||
         !(words[region->exit_pc] & WORD_INSTRUCTION))
         return "unresolved-region-boundary";
+    if (region->kind == RXVM_JIT_ATTRIBUTE_PREFIX)
+        return validate_attribute_prefix(image, record);
 
     /* The exact shape contains only one branch to its interior, the BNE
      * targeting the latch. With no other entry, the header dominates it.
@@ -371,12 +520,9 @@ static const char *validate_site(module_sites *image, site_record *record)
      * instruction is a call or admits an outside fallthrough to its interior. */
     for (size_t pc = region->header_pc + 1; pc < region->exit_pc; ++pc) {
         const unsigned char marks = words[pc];
-        const char *refusal = NULL;
-        if (marks & WORD_HANDLER) refusal = "handler-interior-entry";
-        else if (marks & WORD_PROCEDURE) refusal = "procedure-interior-entry";
-        else if (marks & WORD_TABLE) refusal = "jump-table-interior-entry";
-        else if ((marks & WORD_MULTIPLE_BRANCHES) ||
-                 ((marks & WORD_BRANCH) && pc != region->latch_pc))
+        const char *refusal = interior_root_reason(marks);
+        if (!refusal && ((marks & WORD_MULTIPLE_BRANCHES) ||
+                         ((marks & WORD_BRANCH) && pc != region->latch_pc)))
             refusal = "external-interior-entry";
         if (refusal) {
             record->blocked_target_pc = pc;
@@ -412,13 +558,15 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
                       record->site.region.latch_pc != from_pc))
         record = record->next;
     if (!record) {
-        if (from_pc >= procedure_end(mod, procedure)) return NULL;
+        const size_t end = procedure_end(mod, procedure);
+        if (from_pc >= end) return NULL;
         record = calloc(1, sizeof(*record));
         if (!record) return NULL;
         record->site.region.header_pc = pc;
         record->site.region.latch_pc = from_pc;
         record->procedure = procedure;
         record->procedure_pc = procedure->start;
+        record->procedure_end = end;
         record->blocked_target_pc = SIZE_MAX;
         if (sites->profile_path) record->procedure_name = copy_string(procedure->name);
         record->next = image->sites;
@@ -428,7 +576,7 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
     if (record->taken_backedges < UINT64_MAX) ++record->taken_backedges;
     if (record->taken_backedges < sites->threshold || record->refusal) return NULL;
     if (!record->site.program.entry) {
-        if (!match_shape(mod, procedure, from_pc, pc, &record->site.region)) {
+        if (!match_shape(&mod->segment, record)) {
             record->refusal = "unsupported-loop-shape";
             return NULL;
         }
@@ -449,15 +597,22 @@ static uint64_t add_count(uint64_t value, uint64_t add)
 }
 
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
-                          uint64_t iterations)
+                          const rxvm_jit_state *state)
 {
     /* site is the leading member of its private, mutable record. */
     site_record *record = (site_record *)site;
     record->entries = add_count(record->entries, 1);
-    record->native_iterations = add_count(record->native_iterations, iterations);
+    if (state && site->region.kind == RXVM_JIT_SIGNAL_LOOP)
+        record->native_iterations = add_count(record->native_iterations, state->iterations);
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
         record->normal_exits = add_count(record->normal_exits, 1);
+        if (state && site->region.kind == RXVM_JIT_ATTRIBUTE_PREFIX) {
+            if (state->exit_pc == site->region.exit_pc && state->selected)
+                record->attribute_links = add_count(record->attribute_links, 1);
+            else if (state->exit_pc == site->region.taken_pc)
+                record->around_exits = add_count(record->around_exits, 1);
+        }
         break;
     case RXVM_JIT_EXIT_SIGNAL:
         record->signal_exits = add_count(record->signal_exits, 1);
@@ -501,10 +656,12 @@ static void write_profile(const rxvm_jit_sites *sites)
     fputs("module_id,module,procedure,procedure_pc,header_pc,latch_pc,signal_pc,exit_pc,"
           "iv_reg,limit,signal_name,taken_backedges,hot_threshold,decision,reason,compiled,"
           "entries,native_iterations,exits,normal_exits,signals,interrupts,guards,"
-          "runtime_guards,blocked_target_pc\n", out);
+          "runtime_guards,blocked_target_pc,region_kind,attribute_links,around_exits,"
+          "attribute_pc,taken_pc\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
+            const int prefix = record->region_valid && region->kind == RXVM_JIT_ATTRIBUTE_PREFIX;
             const int compiled = record->site.program.entry != NULL;
             const char *decision = compiled ? "compiled" :
                 (record->refusal ? "refused" : "cold");
@@ -516,7 +673,9 @@ static void write_profile(const rxvm_jit_sites *sites)
             csv_text(out, record->procedure_name);
             fprintf(out, ",%zu,%zu,%zu,",
                     record->procedure_pc, region->header_pc, region->latch_pc);
-            if (record->region_valid)
+            if (prefix)
+                fprintf(out, ",%zu,%zu,,", region->exit_pc, region->iv_reg);
+            else if (record->region_valid)
                 fprintf(out, "%zu,%zu,%zu,%" PRId64 ",",
                         region->signal_pc, region->exit_pc, region->iv_reg, region->limit);
             else
@@ -531,6 +690,14 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
+            const char *kind = prefix ? "attribute-prefix" :
+                               (record->region_valid ? "signal-loop" : "");
+            fprintf(out, ",%s,%" PRIu64 ",%" PRIu64 ",",
+                    kind, record->attribute_links, record->around_exits);
+            if (prefix)
+                fprintf(out, "%zu,%zu", region->attribute_pc, region->taken_pc);
+            else
+                fputc(',', out);
             fputc('\n', out);
         }
     }

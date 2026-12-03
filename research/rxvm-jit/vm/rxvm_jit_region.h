@@ -9,6 +9,11 @@
 extern "C" {
 #endif
 
+typedef enum rxvm_jit_kind {
+    RXVM_JIT_SIGNAL_LOOP,
+    RXVM_JIT_ATTRIBUTE_PREFIX
+} rxvm_jit_kind;
+
 /*
  * The VM validates this canonical sequence and its external entries.
  *
@@ -32,6 +37,18 @@ typedef struct rxvm_jit_region {
     int64_t step;
     int64_t signal_at;
     int64_t limit;
+
+    /* Counted prefix: IGT condition,IV,bound; BRT taken,condition;
+     * MINLINKATTR1 destination,object,IV,offset. exit_pc is the original
+     * MKREF consuming destination. The latch stays in the interpreter. */
+    rxvm_jit_kind kind;
+    size_t attribute_pc;
+    size_t taken_pc;
+    size_t condition_reg;
+    size_t bound_reg;
+    size_t object_reg;
+    size_t destination_reg;
+    int64_t offset;
 } rxvm_jit_region;
 
 typedef enum rxvm_jit_exit {
@@ -51,6 +68,16 @@ typedef struct rxvm_jit_state {
     int64_t iv;
     uint64_t iterations;
     size_t exit_pc;
+
+    /* The VM lends the object's live attribute-pointer array for this entry.
+     * completed counts retired prefix instructions. condition and selected
+     * become observable after IGT and MINLINKATTR1 retire, respectively. */
+    int64_t bound;
+    int64_t attribute_count;
+    const void *attributes;
+    void *selected;
+    uint32_t completed;
+    int64_t condition;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

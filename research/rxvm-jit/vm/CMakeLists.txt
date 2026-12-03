@@ -50,6 +50,20 @@ if(BUILD_TESTING)
         CREXX_PREP_TARGETS test_rxvm_jit_native_exits)
     set_tests_properties(rxvm_jit_hot_signals rxvm_jit_native_exits PROPERTIES
         LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_attribute_prefix COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/attribute_prefix.py" fixture
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    add_test(NAME rxvm_jit_stock_bounce COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/attribute_prefix.py" bounce
+            $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+            "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    set_tests_properties(rxvm_jit_attribute_prefix PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit")
+    set_tests_properties(rxvm_jit_stock_bounce PROPERTIES
+        CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit")
+    set_tests_properties(rxvm_jit_attribute_prefix rxvm_jit_stock_bounce PROPERTIES
+        LABELS "interpreter;jit" TIMEOUT 60)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
         target_compile_definitions(rxbvm_jit_async PRIVATE CREXX_RXVM_JIT_ASYNC_TEST=1)

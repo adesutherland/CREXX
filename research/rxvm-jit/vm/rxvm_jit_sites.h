@@ -24,9 +24,10 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         const struct module *mod, const struct proc_runtime *procedure,
         size_t from_pc, size_t pc);
 
-/* Call once after each actual native entry, using its validated outcome. */
+/* Call once after each actual native entry. A rejected native result has a
+ * guard outcome and no state. */
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
-                          uint64_t iterations);
+                          const rxvm_jit_state *state);
 
 /* Record a VM entry guard on a compiled site that stayed in interpretation. */
 void rxvm_jit_site_guard(const rxvm_jit_site *site);

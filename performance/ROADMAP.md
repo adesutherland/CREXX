@@ -457,19 +457,20 @@ with Adrian.
    engine and then on the second. Count compilations, entries, native
    iterations and exits. Measure cold, warm and full-process times, RSS and
    break-even against the interpreter and the existing native ceiling.
-   Next use unchanged stock Bounce to establish the cost and coverage of
-   guarded object accesses and calls, including alias visibility and precise
-   state on exit. Keep canonical RexxCPS as the mixed-workload guard.
-   First deliver a real process signal to an active native region and verify
-   single delivery, committed state and continuation against interpretation.
+   Use unchanged stock Bounce to establish the cost and coverage of guarded
+   object accesses and calls, including alias visibility and precise state
+   on exit. Keep canonical RexxCPS as the mixed-workload guard.
    Retain polling at each canonical boundary for this correctness control.
    Evaluate any wider external-event polling interval separately, with a
    bounded response delay and exact exits for synchronous conditions.
-   Then exercise a native prefix of the stock Bounce counted loop. Lower its
-   comparison, branch and in-bounds attribute selection. Return to the VM for
-   growth, exceptional cases, reference construction and the method call.
-   Profile actual attribute selections separately from completed native loop
-   iterations. Compare an identical RXBIN and executable with JIT off/on.
+   The stock Bounce counted-loop prefix now lowers the comparison, branch and
+   in-bounds attribute selection. Growth, exceptional cases, reference
+   construction and the method call retain their VM owners. Its profile counts
+   attribute selections separately from completed native loop iterations.
+   Counting direct backedges at every dispatch cost more than this prefix
+   recovered. Compare recording branch selections with observing every
+   predecessor. Preserve complete hot/refused-site accounting, precise
+   interrupt handling and execution-image invalidation under either scheme.
    [LLVM ORC](https://llvm.org/docs/ORCv2.html).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production

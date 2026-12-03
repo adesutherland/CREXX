@@ -34,7 +34,10 @@ struct ExpectedExit {
 };
 
 bool check_exit(const rxvm_jit_program &program, const ExpectedExit &expected, Poll &poll) {
-    rxvm_jit_state state{expected.initial_iv, UINT64_MAX, SIZE_MAX};
+    rxvm_jit_state state{};
+    state.iv = expected.initial_iv;
+    state.iterations = UINT64_MAX;
+    state.exit_pc = SIZE_MAX;
     uint32_t outcome = program.entry(&state, poll_opcode, &poll);
     if (outcome != expected.outcome || state.exit_pc != expected.exit_pc ||
         state.iv != expected.iv || state.iterations != expected.iterations) {
@@ -76,7 +79,10 @@ bool check_regular_exits(const rxvm_jit_program &program) {
         }
     }
 
-    rxvm_jit_state state{1, UINT64_MAX, SIZE_MAX};
+    rxvm_jit_state state{};
+    state.iv = 1;
+    state.iterations = UINT64_MAX;
+    state.exit_pc = SIZE_MAX;
     if (program.entry(&state, nullptr, nullptr) != RXVM_JIT_EXIT_GUARD ||
         state.iv != 1 || state.iterations != 0 || state.exit_pc != 100) {
         std::fprintf(stderr, "FAIL: missing poll did not decline at the original header\n");
@@ -85,12 +91,109 @@ bool check_regular_exits(const rxvm_jit_program &program) {
     return true;
 }
 
+struct ExpectedPrefixExit {
+    const char *name;
+    int64_t iv;
+    int64_t bound;
+    int64_t count;
+    const void *table;
+    size_t poll_stop;
+    uint32_t outcome;
+    size_t pc;
+    uint32_t completed;
+    int64_t condition;
+    void *selected;
+};
+
+bool check_prefix_exit(const rxvm_jit_program &program, const ExpectedPrefixExit &expected) {
+    rxvm_jit_state state{};
+    state.iv = expected.iv;
+    state.bound = expected.bound;
+    state.attribute_count = expected.count;
+    state.attributes = expected.table;
+    state.iterations = UINT64_MAX;
+    state.exit_pc = SIZE_MAX;
+    state.completed = UINT32_MAX;
+    state.condition = INT64_MIN;
+    state.selected = &state;
+
+    Poll poll{expected.poll_stop};
+    const bool no_poll = expected.poll_stop == SIZE_MAX;
+    uint32_t outcome = program.entry(&state, no_poll ? nullptr : poll_opcode, &poll);
+    if (outcome != expected.outcome || state.exit_pc != expected.pc ||
+        state.completed != expected.completed || state.condition != expected.condition ||
+        state.selected != expected.selected || state.iv != expected.iv || state.iterations != 0) {
+        std::fprintf(stderr, "FAIL: %s (outcome=%" PRIu32 " pc=%zu completed=%" PRIu32
+                             " condition=%" PRId64 " selected=%p)\n",
+                     expected.name, outcome, state.exit_pc, state.completed,
+                     state.condition, state.selected);
+        return false;
+    }
+
+    constexpr std::array<size_t, 3> canonical_order{100, 104, 107};
+    size_t polls = expected.completed;
+    if (!no_poll && expected.outcome != RXVM_JIT_EXIT_RESUME) {
+        ++polls;
+    }
+    if (poll.size != polls ||
+        !std::equal(poll.observed.begin(), poll.observed.begin() + poll.size,
+                    canonical_order.begin())) {
+        std::fprintf(stderr, "FAIL: %s did not poll at the expected original PCs\n", expected.name);
+        return false;
+    }
+    return true;
+}
+
+bool check_attribute_prefix(const rxvm_jit_program &program) {
+    int first = 11;
+    int second = 22;
+    int replacement = 33;
+    void *table[] = {&first, &second, nullptr};
+    const ExpectedPrefixExit cases[] = {
+        {"taken without table", 3, 2, 0, nullptr, 0, RXVM_JIT_EXIT_RESUME, 300, 2, 1, nullptr},
+        {"bound equality", 0, 0, 3, table, 0, RXVM_JIT_EXIT_RESUME, 112, 3, 0, &second},
+        {"signed bound", -1, 0, 3, table, 0, RXVM_JIT_EXIT_RESUME, 112, 3, 0, &first},
+        {"zero index", -2, 0, 3, table, 0, RXVM_JIT_EXIT_GUARD, 107, 2, 0, nullptr},
+        {"requires growth", 2, 2, 3, table, 0, RXVM_JIT_EXIT_GUARD, 107, 2, 0, nullptr},
+        {"missing table", 0, 0, 3, nullptr, 0, RXVM_JIT_EXIT_GUARD, 107, 2, 0, nullptr},
+        {"null slot", 1, 1, 3, table, 0, RXVM_JIT_EXIT_GUARD, 107, 2, 0, nullptr},
+        {"index overflow", INT64_MAX, INT64_MAX, 3, table, 0,
+         RXVM_JIT_EXIT_GUARD, 107, 2, 0, nullptr},
+        {"pending at IGT", 3, 2, 3, table, 100, RXVM_JIT_EXIT_INTERRUPT, 100, 0, 0, nullptr},
+        {"pending at BRT", 3, 2, 3, table, 104, RXVM_JIT_EXIT_INTERRUPT, 104, 1, 1, nullptr},
+        {"pending at MINLINKATTR1", 0, 0, 3, table, 107,
+         RXVM_JIT_EXIT_INTERRUPT, 107, 2, 0, nullptr},
+        {"missing poll", 3, 2, 3, table, SIZE_MAX, RXVM_JIT_EXIT_GUARD, 100, 0, 0, nullptr},
+    };
+    for (const auto &test : cases) {
+        if (!check_prefix_exit(program, test)) {
+            return false;
+        }
+    }
+
+    table[1] = &replacement;
+    const ExpectedPrefixExit relinked{
+        "relinked live slot", 0, 0, 3, table, 0, RXVM_JIT_EXIT_RESUME, 112, 3, 0, &replacement
+    };
+    return check_prefix_exit(program, relinked);
+}
+
 } // namespace
 
 int main() {
     rxvm_jit_program program{};
     // Deliberately use different literals from the RXBIN integration fixture.
-    const rxvm_jit_region region{100, 104, 108, 111, 115, 3, 3, 10, 21};
+    rxvm_jit_region region{};
+    region.header_pc = 100;
+    region.branch_pc = 104;
+    region.signal_pc = 108;
+    region.latch_pc = 111;
+    region.exit_pc = 115;
+    region.iv_reg = 3;
+    region.step = 3;
+    region.signal_at = 10;
+    region.limit = 21;
+    region.kind = RXVM_JIT_SIGNAL_LOOP;
     if (!rxvm_jit_compile(&region, &program) || !program.entry) {
         std::fprintf(stderr, "FAIL: could not compile the decoded region with LLVM ORC\n");
         rxvm_jit_dispose(&program);
@@ -130,6 +233,26 @@ int main() {
         rxvm_jit_dispose(&program);
         return 1;
     }
-    std::puts("PASS: native exits, canonical polling, guard state and disposal");
+    rxvm_jit_region prefix{};
+    prefix.kind = RXVM_JIT_ATTRIBUTE_PREFIX;
+    prefix.header_pc = 100;
+    prefix.branch_pc = 104;
+    prefix.attribute_pc = 107;
+    prefix.exit_pc = 112;
+    prefix.latch_pc = 280;
+    prefix.taken_pc = 300;
+    prefix.offset = 2;
+    if (!rxvm_jit_compile(&prefix, &program) || !program.entry) {
+        std::fprintf(stderr, "FAIL: could not compile a counted attribute prefix\n");
+        rxvm_jit_dispose(&program);
+        return 1;
+    }
+    const bool attribute_exits = check_attribute_prefix(program);
+    rxvm_jit_dispose(&program);
+    if (!attribute_exits) {
+        return 1;
+    }
+
+    std::puts("PASS: native exits, canonical polling, live attributes, guard state and disposal");
     return 0;
 }
