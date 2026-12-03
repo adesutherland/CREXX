@@ -165,9 +165,40 @@ the 2× whole-program hypothesis on both hosts. Native sampling identified
 the per-instruction VM adapter, reference construction and scalar-return
 transfer as major remaining costs. The ordinary profiled workload
 completed its sweeps without restoring an interpreted callee frame.
-A follow-up can measure a generated common path for reference binding
-and return transfer, retaining each poll and preserving observable state
-and ownership on the slow path.
+
+### Specializing references and returns
+
+With `CREXX_RXVM_JIT=sweep`, set `CREXX_RXVM_JIT_SWEEP_DIRECT` to
+`mkref`, `ret` or `both` to emit the corresponding common path in LLVM.
+Leave it unset for the preceding full-sweep implementation. Keep both
+`FAST` switches enabled in each timing configuration so the VM fallbacks
+are comparable. The outer loop and the nested `intabs` return retain their
+existing implementation.
+
+The generated `MKREF` checks that the selected ball occupies the original
+attribute slot and has a valid reference identity. It preserves aliases to
+the caller's destination and adjusts the outgoing and incoming retains
+when the payload changes. Creating an identity or releasing the last
+retain goes through the VM. The generated method `RET` moves an unowned
+local scalar into the caller's result and resets the callee source.
+Cells with owned storage or references use the ordinary transfer. Both
+instructions poll before committing. The following poll sees the completed
+operation and the correct active frame.
+
+To measure the whole program, compare stock, the frozen preceding JIT
+and the candidate on the same RXBIN and library, including fresh-process
+compilation. To attribute the change to an operation, also run the same
+candidate executable with the option unset, `mkref`, `ret` and `both`.
+Use `CREXX_RXVM_JIT_PROFILE` in a separate run to record direct completions
+in `fused_direct_mkref` and `fused_direct_ret`. Their `_fallback` columns
+count transfers to the VM helper, including operations the interpreter
+must finish after a side exit.
+
+In paired runs on the Mac and Linux ARM64 guest, enabling each operation
+independently reduced whole-program Bounce time in the same executable.
+Enabling both gave the largest reduction on each host. The extended run
+crossed twice stock throughput on the Mac. On Linux the sweep exceeded
+that threshold while whole-program throughput remained just below it.
 
 The default `CREXX_RXVM_JIT_POLL=strict` checks for an external interrupt at
 each reached canonical instruction boundary. Set `CREXX_RXVM_JIT_POLL=header`

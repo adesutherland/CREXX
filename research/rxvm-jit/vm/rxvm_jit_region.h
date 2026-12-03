@@ -64,6 +64,11 @@ typedef enum rxvm_jit_fused_step {
     RXVM_JIT_FUSED_SWEEP_CALL, RXVM_JIT_FUSED_SWEEP_SWAP, RXVM_JIT_FUSED_SWEEP_RET
 } rxvm_jit_fused_step;
 
+enum {
+    RXVM_JIT_SWEEP_DIRECT_MKREF = 1u << 0,
+    RXVM_JIT_SWEEP_DIRECT_RET = 1u << 1
+};
+
 typedef enum rxvm_jit_sweep_op {
     RXVM_JIT_SWEEP_LOAD, RXVM_JIT_SWEEP_LINKATTR, RXVM_JIT_SWEEP_IADD,
     RXVM_JIT_SWEEP_UNLINK, RXVM_JIT_SWEEP_UNLINK2, RXVM_JIT_SWEEP_ISETATTR,
@@ -107,6 +112,8 @@ typedef struct rxvm_jit_fused {
     int test_poll, header_poll;
     size_t max_unpolled;
     int fast_mkref, fast_ret, profile_fast_paths;
+    unsigned sweep_direct;
+    size_t direct_value_size;
     const rxvm_jit_fused_sweep *sweep;
 } rxvm_jit_fused;
 
@@ -267,6 +274,12 @@ typedef struct rxvm_jit_state {
     uint64_t general_direct, general_helpers;
     uint64_t general_strlen_direct, general_strlen_fallback;
     uint32_t general_exit_reason, general_exit_node;
+
+    unsigned char *fused_caller_reference_lifetimes;
+    int *fused_active_depth;
+    uint64_t fused_sweep_finished_collision_arms;
+    uint64_t fused_direct_mkref, fused_direct_ret;
+    uint64_t fused_direct_mkref_fallback, fused_direct_ret_fallback;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

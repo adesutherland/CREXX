@@ -6743,7 +6743,6 @@ typedef struct {
     stack_frame *callee;
     stack_frame *abs;
     const rxvm_jit_region *region;
-    uint64_t finished_collision_arms;
     int in_callee;
     int reference_oom;
 } rxvm_jit_fused_run;
@@ -6902,13 +6901,12 @@ static int rxvm_jit_sweep_return_abs(rxvm_jit_fused_run *run, size_t pc) {
     return 1;
 }
 
-static void rxvm_jit_sweep_record_ball(rxvm_jit_fused_run *run, rxvm_jit_state *state,
-                                       rxinteger result) {
+static void rxvm_jit_sweep_record_ball(rxvm_jit_state *state, rxinteger result) {
     uint64_t arms = 0;
     for (size_t i = 0; i < RXVM_JIT_SWEEP_ARMS; ++i) arms += state->fused_sweep_collisions[i];
     if (result) ++state->fused_sweep_collided_balls;
-    if (arms - run->finished_collision_arms > 1) ++state->fused_sweep_corner_balls;
-    run->finished_collision_arms = arms;
+    if (arms - state->fused_sweep_finished_collision_arms > 1) ++state->fused_sweep_corner_balls;
+    state->fused_sweep_finished_collision_arms = arms;
 }
 
 static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
@@ -6969,7 +6967,7 @@ static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
         if (source != callee->baselocals[fused->callee_return_reg] ||
             !rxvm_jit_fused_can_discard(destination)) return 0;
         if (fused->sweep && fused->profile_fast_paths)
-            rxvm_jit_sweep_record_ball(run, state, source->int_value);
+            rxvm_jit_sweep_record_ball(state, source->int_value);
         if (fused->fast_ret && rxvm_jit_fused_move_scalar(destination, source)) {
             if (fused->profile_fast_paths) ++state->fused_fast_ret;
         } else {
@@ -8229,6 +8227,8 @@ rxvm_jit_interpret:
             .pending = &pending_interrupts, .fused_locals = callee->locals,
             .fused_base_locals = callee->baselocals, .fused_opaque = &run,
             .fused_step = rxvm_jit_fused_step_vm,
+            .fused_caller_reference_lifetimes = &current_frame->has_reference_lifetimes,
+            .fused_active_depth = &run.in_callee,
         };
         uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, &jit_poll);
         stack_frame *resume_frame = run.in_callee == 2 ? run.abs :

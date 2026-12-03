@@ -1,4 +1,6 @@
 #include "rxvm_jit_region.h"
+#include "../../../binutils/include/rxflags.h"
+#include "../../../interpreter/rxvalue.h"
 
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -719,6 +721,7 @@ bool graph_acyclic_between_polls(const llvm::Function &function,
 }
 
 #include "rxvm_jit_sweep_orc.inc"
+#include "rxvm_jit_sweep_direct_orc.inc"
 
 rxvm_jit_region fused_method_region(const rxvm_jit_region &region) {
     rxvm_jit_region method{};
@@ -749,6 +752,8 @@ bool valid_fused(const rxvm_jit_region &region) {
         fused.callee_return_reg >= fused.callee_locals ||
         fused.test_poll != region.method->test_poll ||
         !fused.max_unpolled || region.method->side_count)
+        return false;
+    if (fused.sweep_direct && (!fused.sweep || fused.direct_value_size != sizeof(value)))
         return false;
     return valid_method(fused_method_region(region)) && (!fused.sweep || valid_sweep(region));
 }
@@ -849,10 +854,29 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
         ir.SetInsertPoint(success);
     };
     auto retire = [&]() { retired = ir.CreateAdd(retired, ir.getInt64(1)); };
-    auto helper = [&](rxvm_jit_fused_step op, size_t pc, bool in_callee) {
-        poll(pc, in_callee);
+    auto step_after_poll = [&](rxvm_jit_fused_step op, size_t pc, bool in_callee) {
         auto *done = ir.CreateCall(step_type, step, {opaque, code.state, ir.getInt32(op), word(pc)});
         guard(ir.CreateIsNotNull(done), pc, in_callee);
+    };
+    auto helper = [&](rxvm_jit_fused_step op, size_t pc, bool in_callee) {
+        poll(pc, in_callee);
+        step_after_poll(op, pc, in_callee);
+        retire();
+    };
+    auto direct_or_helper = [&](rxvm_jit_fused_step op, size_t pc, bool in_callee,
+                                size_t hits, size_t misses, auto emit_direct) {
+        poll(pc, in_callee);
+        auto *fallback = code.add_block("direct.fallback");
+        auto *completed = code.add_block("direct.completed");
+        SweepDirectIR direct(code, fused.profile_fast_paths != 0, fallback);
+        emit_direct(direct);
+        direct.count(hits);
+        ir.CreateBr(completed);
+        ir.SetInsertPoint(fallback);
+        direct.count(misses);
+        step_after_poll(op, pc, in_callee);
+        ir.CreateBr(completed);
+        ir.SetInsertPoint(completed);
         retire();
     };
     auto local = [&](size_t index) { return ir.CreateLoad(code.pointer, slot(locals, index)); };
@@ -903,7 +927,18 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
     ir.CreateStore(selected, slot(locals, region.destination_reg));
     retire();
 
-    helper(RXVM_JIT_FUSED_MKREF, region.exit_pc, false);
+    if (fused.sweep_direct & RXVM_JIT_SWEEP_DIRECT_MKREF) {
+        direct_or_helper(RXVM_JIT_FUSED_MKREF, region.exit_pc, false,
+                offsetof(rxvm_jit_state, fused_direct_mkref),
+                offsetof(rxvm_jit_state, fused_direct_mkref_fallback), [&](SweepDirectIR &direct) {
+            auto *object_base = ir.CreateLoad(code.pointer, slot(base, region.object_reg));
+            auto *destination_base = ir.CreateLoad(code.pointer, slot(base, fused.mkref_reg));
+            direct.bind_reference(object, object_base, index, selected, local(fused.mkref_reg),
+                                  destination_base, region.destination_reg);
+        });
+    } else {
+        helper(RXVM_JIT_FUSED_MKREF, region.exit_pc, false);
+    }
     unlink(fused.unlink_selected_pc, region.destination_reg);
     unlink(fused.unlink_argument_pc, fused.argument_reg);
     helper(RXVM_JIT_FUSED_LINKREF, fused.linkref_pc, false);
@@ -940,7 +975,21 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
     ir.CreateCondBr(returned, ret, exit_block("callee.exit", outcome, pc, depth, body_retired));
     ir.SetInsertPoint(ret);
     retired = fused.sweep ? body_retired : ir.CreateAdd(retired, ir.getInt64(region.method->count));
-    helper(RXVM_JIT_FUSED_RET, fused.callee_ret_pc, true);
+    if (fused.sweep_direct & RXVM_JIT_SWEEP_DIRECT_RET) {
+        direct_or_helper(RXVM_JIT_FUSED_RET, fused.callee_ret_pc, true,
+                offsetof(rxvm_jit_state, fused_direct_ret),
+                offsetof(rxvm_jit_state, fused_direct_ret_fallback), [&](SweepDirectIR &direct) {
+            auto *callee_locals = load_pointer(offsetof(rxvm_jit_state, fused_locals));
+            auto *callee_base = load_pointer(offsetof(rxvm_jit_state, fused_base_locals));
+            auto *source = ir.CreateLoad(code.pointer, slot(callee_locals, fused.callee_return_reg));
+            auto *source_base = ir.CreateLoad(code.pointer, slot(callee_base, fused.callee_return_reg));
+            // CALL captured this result binding. The callee can write its
+            // value through an alias, but it cannot rebind the caller slot.
+            direct.move_scalar_return(source, source_base, local(caller.result_reg));
+        });
+    } else {
+        helper(RXVM_JIT_FUSED_RET, fused.callee_ret_pc, true);
+    }
     trips = ir.CreateAdd(trips, ir.getInt64(1));
 
     poll(fused.return_pc, false);

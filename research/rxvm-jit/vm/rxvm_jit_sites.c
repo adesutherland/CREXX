@@ -86,6 +86,8 @@ typedef struct site_record {
     uint64_t general_installations, general_strlen_direct, general_strlen_fallback;
     general_exit_bin *general_exits;
     uint64_t fused_fast_mkref, fused_fast_ret;
+    uint64_t fused_direct_mkref, fused_direct_ret;
+    uint64_t fused_direct_mkref_fallback, fused_direct_ret_fallback;
     uint64_t fused_sweep_completed, fused_sweep_abs_exits;
     uint64_t fused_collision_arms[RXVM_JIT_SWEEP_ARMS];
     uint64_t fused_collided_balls, fused_corner_balls;
@@ -144,6 +146,7 @@ struct rxvm_jit_sites {
     int caller_mode;
     int fused_mode, fused_header_poll, general_mode, general_direct, sweep_mode;
     int fused_fast_mkref, fused_fast_ret;
+    unsigned sweep_direct;
     site_record **patch_slots;
     size_t patch_count;
     method_lookup methods[16];
@@ -181,6 +184,7 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         const char *poll = getenv("CREXX_RXVM_JIT_POLL");
         const char *fast_mkref = getenv("CREXX_RXVM_JIT_FAST_MKREF");
         const char *fast_ret = getenv("CREXX_RXVM_JIT_FAST_RET");
+        const char *sweep_direct = getenv("CREXX_RXVM_JIT_SWEEP_DIRECT");
         const char *general_direct = getenv("CREXX_RXVM_JIT_GENERAL_DIRECT");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
@@ -197,6 +201,13 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         sites->fused_header_poll = !sites->sweep_mode && poll && strcmp(poll, "header") == 0;
         sites->fused_fast_mkref = sites->fused_mode && fast_mkref && strcmp(fast_mkref, "1") == 0;
         sites->fused_fast_ret = sites->fused_mode && fast_ret && strcmp(fast_ret, "1") == 0;
+        if (sites->sweep_mode && sweep_direct) {
+            const int both = strcmp(sweep_direct, "both") == 0;
+            if (both || strcmp(sweep_direct, "mkref") == 0)
+                sites->sweep_direct |= RXVM_JIT_SWEEP_DIRECT_MKREF;
+            if (both || strcmp(sweep_direct, "ret") == 0)
+                sites->sweep_direct |= RXVM_JIT_SWEEP_DIRECT_RET;
+        }
         if (path && *path) sites->profile_path = copy_string(path);
     }
     return sites;
@@ -677,6 +688,8 @@ static int compile_fused(rxvm_jit_sites *sites, const module *mod,
     fused->fast_mkref = sites->fused_fast_mkref;
     fused->fast_ret = sites->fused_fast_ret;
     fused->profile_fast_paths = record->fused_profile;
+    fused->sweep_direct = sites->sweep_direct;
+    fused->direct_value_size = sizeof(value);
     region->fused = fused;
     region->caller = caller;
     region->method = method;
@@ -1634,6 +1647,14 @@ void rxvm_jit_fused_record(const rxvm_jit_site *site, uint32_t outcome,
         record->fused_fast_mkref = add_count(record->fused_fast_mkref, state->fused_fast_mkref);
         record->fused_fast_ret = add_count(record->fused_fast_ret, state->fused_fast_ret);
         if (record->sweep) {
+            record->fused_direct_mkref = add_count(record->fused_direct_mkref,
+                                                  state->fused_direct_mkref);
+            record->fused_direct_ret = add_count(record->fused_direct_ret,
+                                                state->fused_direct_ret);
+            record->fused_direct_mkref_fallback = add_count(record->fused_direct_mkref_fallback,
+                                                           state->fused_direct_mkref_fallback);
+            record->fused_direct_ret_fallback = add_count(record->fused_direct_ret_fallback,
+                                                         state->fused_direct_ret_fallback);
             if (state->fused_in_callee == 2)
                 record->fused_sweep_abs_exits = add_count(record->fused_sweep_abs_exits, 1);
             if (outcome == RXVM_JIT_EXIT_RESUME && !state->fused_in_callee &&
@@ -1776,7 +1797,9 @@ static void write_profile(const rxvm_jit_sites *sites)
           "general_strlen_direct,general_strlen_fallback,"
           "fused_sweep_completed,fused_sweep_abs_exits,fused_collision_x_high,"
           "fused_collision_x_low,fused_collision_y_high,fused_collision_y_low,"
-          "fused_collided_balls,fused_corner_balls\n", out);
+          "fused_collided_balls,fused_corner_balls,"
+          "fused_direct_mkref,fused_direct_ret,"
+          "fused_direct_mkref_fallback,fused_direct_ret_fallback\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1861,6 +1884,9 @@ static void write_profile(const rxvm_jit_sites *sites)
                 fprintf(out, ",%" PRIu64, record->fused_collision_arms[i]);
             fprintf(out, ",%" PRIu64 ",%" PRIu64, record->fused_collided_balls,
                     record->fused_corner_balls);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64,
+                    record->fused_direct_mkref, record->fused_direct_ret,
+                    record->fused_direct_mkref_fallback, record->fused_direct_ret_fallback);
             fputc('\n', out);
         }
     }

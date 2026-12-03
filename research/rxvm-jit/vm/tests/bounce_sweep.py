@@ -16,14 +16,18 @@ from reference import expected_result
 RUN = "§awfy_bounce.bouncebenchmark.run"
 HEADER = 0x2C8
 COLLISION = 0x1E9  # First instruction of the x-low arm, before its clamp.
+BOUNCE_RET = 0x267
 ABS_SUBTRACT = 0xF  # The negative arm in the separate intabs module.
 FIELDS = (1, 3, 2, 4)  # Object layout is x, dx, y, dy. Output is x, y, dx, dy.
 WALLS = ("x_high", "x_low", "y_high", "y_low")
 
 
-def settings(env, profile):
-    return dict(env, CREXX_RXVM_JIT="sweep", CREXX_RXVM_JIT_POLL="strict",
-                CREXX_RXVM_JIT_HOT_THRESHOLD="1", CREXX_RXVM_JIT_PROFILE=str(profile))
+def settings(env, profile, direct="both"):
+    options = dict(env, CREXX_RXVM_JIT="sweep", CREXX_RXVM_JIT_POLL="strict",
+                   CREXX_RXVM_JIT_HOT_THRESHOLD="1", CREXX_RXVM_JIT_PROFILE=str(profile))
+    if direct:
+        options["CREXX_RXVM_JIT_SWEEP_DIRECT"] = direct
+    return options
 
 
 def sweep_site(profile, header=None):
@@ -62,6 +66,79 @@ def show_fields(receiver, cell, scratch):
     return "\n".join(lines)
 
 
+def show_parent_integer(reg):
+    return f"""    load r5,{reg}
+    metalinkpreg r3,r5
+    icopy r4,r3
+    itos r4
+    sayx " "
+    sayx r4"""
+
+
+def add_lifetime_probe(source):
+    # Sweep 2 rebinds a buffer-free destination through a live alias. Start
+    # with ball 1's payload so the first bind keeps the same outgoing cell.
+    # Sweep 3 exercises owned storage; sweep 4 replaces the only retain on
+    # an expired target, which needs the canonical reference recycler.
+    source = insert_before(source, 0x2C4, "getattrs r12,r0,0", """    bne setup_owned,r11,2
+    load r20,1
+    minlinkattr1 r18,r0,r20,0
+    mkref r6,r18
+    unlink r18
+    copy r23,r6
+    mkref r21,r6
+setup_owned:
+    bne setup_expired,r11,3
+    mkref r21,r6
+    load r20,"owned reference buffer"
+    scopy r6,r20
+    mkref r22,r16
+    load r20,"owned return buffer"
+    scopy r16,r20
+    setattrs r16,1
+    linkattr1 r18,r16,1
+    mkref r25,r18
+    unlink r18
+setup_expired:
+    bne setup_done,r11,4
+    mkref r6,r20
+    endlife r20
+setup_done:""")
+    source = insert_before(source, 0x2F1, "endlife r7", """    blt alias_observed,r11,2
+    bgt alias_observed,r11,3
+    refvalid r20,r21
+    brf alias_failed,r20
+    load r20,100
+    minlinkattr1 r18,r0,r20,0
+    mkref r24,r18
+    unlink r18
+    linkref r18,r21
+    refsame r20,r18,r24
+    unlink r18
+    brf alias_failed,r20
+    refvalid r20,r22
+    brt alias_failed,r20
+    refvalid r20,r25
+    brt alias_failed,r20
+alias_observed:""")
+    return insert_before(source, 0x2F5, "bctp lb_2ba,r11", """    blt alias_done,r11,2
+    bgt alias_done,r11,3
+    refvalid r20,r21
+    brt alias_failed,r20
+    load r20,1
+    minlinkattr1 r18,r0,r20,0
+    mkref r24,r18
+    unlink r18
+    refsame r20,r23,r24
+    brf alias_failed,r20
+    say "aliases checked"
+    br alias_done
+alias_failed:
+    signal "FAILURE","Bounce reference lifetime changed"
+    ret -1
+alias_done:""")
+
+
 def make_probe(assembler, canonical, root, env, variant="fields"):
     # rxdas puts global class declarations after the imported procedure.
     # Reorder these directives to match the compiler's accepted RXAS grammar.
@@ -73,13 +150,21 @@ def make_probe(assembler, canonical, root, env, variant="fields"):
 
     declaration = f"{RUN}() .locals=17"
     require(source.count(declaration) == 1, "Unexpected Bounce caller frame")
-    source = source.replace(declaration, f"{RUN}() .locals=21")
+    source = source.replace(declaration, f"{RUN}() .locals={26 if variant == 'lifetimes' else 21}")
 
     # Prime the actual library intabs before any hot entry. The fused path
     # borrows a recycled frame and leaves first allocation to the VM.
     setup = "    load r20,-1\n    call1 r19,rxfnsb.intabs(),r20"
     if variant == "signal":
-        setup += '\n    sigcall observe_bounce_signal(),"POSIX_USR1"'
+        # Give ball 2 its identity before the first native trip so there is
+        # a direct reference bind to observe at the following poll.
+        setup += '''
+    load r20,2
+    minlinkattr1 r18,r0,r20,0
+    mkref r19,r18
+    unlink r18
+    endlife r19
+    sigcall observe_bounce_signal(),"POSIX_USR1"'''
     elif variant == "overflow":
         # Ball 2 reaches INT64_MIN exactly at the x update. The clamp then
         # precedes the overflow in the unmodified library intabs. The VM
@@ -93,6 +178,8 @@ def make_probe(assembler, canonical, root, env, variant="fields"):
     isetattr1 r18,2,r20
     unlink r18"""
     source = insert_before(source, 0x2B1, "load r1,0", setup)
+    if variant == "lifetimes":
+        source = add_lifetime_probe(source)
     source = insert_before(source, 0x2EF, "unlink r7", """    icopy r20,r1
     itos r20
     sayx "sweep "
@@ -120,8 +207,20 @@ observe_bounce_signal() .locals=7
     itos r4
     sayx r4
     bne watch_abs,r0,1
+    beq watch_child,r1,{COLLISION}
+    bne watch_caller,r1,{BOUNCE_RET}
+{show_parent_integer(0)}
+watch_child:
     load r5,10
     metalinkpreg r6,r5
+    br watch_fields
+watch_caller:
+{show_parent_integer(16)}
+{show_parent_integer(1)}
+    load r5,6
+    metalinkpreg r3,r5
+    linkref r6,r3
+watch_fields:
 {show_fields('r6', 'r3', 'r4')}
     say ""
     ret 0
@@ -170,16 +269,29 @@ def check_native_motion(row):
     require(row["interrupts"] == "0", row)
 
 
+def check_direct(row):
+    iterations = int(row["native_iterations"])
+    require(int(row["fused_direct_mkref"]) >= iterations - 100, row)
+    require(int(row["fused_direct_ret"]) >= iterations - 1, row)
+
+
 def check_fixture(root, env, args, canonical):
-    assembler, stock, jit, image, library = args
+    assembler, _, stock, jit, image, library = args
     command = [image, library, "-a", "1"]
     reference = execute([stock, *command], env)
     require(reference.returncode == 0 and not reference.stderr and
             "repetitions=1 result=1331" in reference.stdout and
             "PASS: AWFY Bounce" in reference.stdout, reference)
     profile = root / "canonical.csv"
+    same_execution(reference, execute([jit, *command], settings(env, profile, direct=None)))
+    control = sweep_site(profile, HEADER)
+    check_native_motion(control)
+    require(control["fused_direct_mkref"] == control["fused_direct_ret"] == "0", control)
+    profile = root / "canonical-direct.csv"
     same_execution(reference, execute([jit, *command], settings(env, profile)))
-    check_native_motion(sweep_site(profile, HEADER))
+    row = sweep_site(profile, HEADER)
+    check_native_motion(row)
+    check_direct(row)
 
     probe = make_probe(assembler, canonical, root, env)
     command[0] = probe
@@ -188,7 +300,25 @@ def check_fixture(root, env, args, canonical):
     check_fields(reference.stdout)
     profile = root / "fields.csv"
     same_execution(reference, execute([jit, *command], settings(env, profile)))
-    check_native_motion(sweep_site(profile))
+    fields = sweep_site(profile)
+    check_native_motion(fields)
+    check_direct(fields)
+
+    command[0] = make_probe(assembler, canonical, root, env, "lifetimes")
+    reference = execute([stock, *command], env)
+    require(reference.returncode == 0 and not reference.stderr, reference)
+    check_fields(reference.stdout)
+    require(reference.stdout.splitlines().count("aliases checked") == 2, reference.stdout)
+    profile = root / "lifetimes.csv"
+    same_execution(reference, execute([jit, *command], settings(env, profile)))
+    lifetimes = sweep_site(profile)
+    check_native_motion(lifetimes)
+    check_direct(lifetimes)
+    for op, extra in (("mkref", 2), ("ret", 1)):
+        key = f"fused_direct_{op}_fallback"
+        require(int(lifetimes[key]) == int(fields[key]) + extra, (fields, lifetimes))
+    require(int(lifetimes["fused_frame_materializations"]) ==
+            int(fields["fused_frame_materializations"]) + 1, (fields, lifetimes))
 
     command[0] = make_probe(assembler, canonical, root, env, "overflow")
     reference = execute([stock, *command], env)
@@ -201,14 +331,27 @@ def check_fixture(root, env, args, canonical):
             int(row["fused_frame_materializations"]) >= 2, row)
 
 
+def opcode_pc(listing, instruction):
+    matches = re.findall(rf"^[ \t]+{instruction}[ \t]+\* 0x([0-9a-f]+):", listing, re.MULTILINE)
+    require(len(matches) == 1, (instruction, matches))
+    return int(matches[0], 16)
+
+
 def check_signal(root, env, args, canonical):
     from async_signal import with_signal
 
-    assembler, _, jit, _, library = args
+    assembler, disassembler, _, jit, _, library = args
     probe = make_probe(assembler, canonical, root, env, "signal")
+    listing = execute([disassembler, probe], env)
+    require(listing.returncode == 0, listing.stderr)
+    after_mkref = opcode_pc(listing.stdout, "unlink r14")
+    after_ret = opcode_pc(listing.stdout, "brf lb_[0-9a-f]+,r16")
     for name, pc, interpreted_visits, module, fields, depth in (
+        ("reference", after_mkref, 2, "bounce_signal", (0, 0, 40, 445, -104, 97), 0),
         ("collision", COLLISION, 1, "bounce_signal", (-64, 542, -104, 97), 1),
         ("nested", ABS_SUBTRACT, 2, "intabs", (-104,), 2),
+        ("before-return", BOUNCE_RET, 2, "bounce_signal", (1, 0, 500, 104, -97), 1),
+        ("after-return", after_ret, 2, "bounce_signal", (1, 0, 0, 500, 104, -97), 0),
     ):
         arguments = (library, "-a", "1")
         reference = with_signal(jit, probe, env, native=False, pc=pc,
@@ -230,8 +373,13 @@ def check_signal(root, env, args, canonical):
                                pc=pc, visits=1, args=arguments)
         require(observed == reference, (reference, observed))
         row = sweep_site(profile)
-        require(row["interrupts"] == "1" and int(row["fused_frame_materializations"]) >= depth and
+        materialized = int(row["fused_frame_materializations"])
+        require(row["interrupts"] == "1" and (materialized >= depth if depth else materialized == 0) and
                 int(row["fused_sweep_abs_exits"]) == int(name == "nested"), row)
+        if name == "reference":
+            require(int(row["fused_direct_mkref"]) > 0, row)
+        elif name == "after-return":
+            require(int(row["fused_direct_ret"]) > 0, row)
 
 
 def main():
@@ -239,7 +387,7 @@ def main():
     env = {key: value for key, value in os.environ.items() if not key.startswith("CREXX_RXVM_JIT")}
     canonical = execute([disassembler, image], env)
     require(canonical.returncode == 0, canonical.stderr)
-    args = assembler, stock, jit, image, library
+    args = assembler, disassembler, stock, jit, image, library
     with tempfile.TemporaryDirectory(prefix="rxvm bounce sweep ") as directory:
         check = {"fixture": check_fixture, "signal": check_signal}[kind]
         check(Path(directory), env, args, canonical.stdout)

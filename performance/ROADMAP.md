@@ -660,6 +660,17 @@ with Adrian.
    [phase probe and full-sweep guide](../research/rxvm-jit/vm/README.md#measuring-a-complete-bounce-sweep)
    describe the measurement. Broader workload and production selection remain open.
 
+   **Per-ball reference and return experiment.** The sweep can generate the
+   common existing-identity reference bind and scalar return independently.
+   Allocation, final releases and owned values use the VM. Strict polling
+   preserves the observable caller or callee at each instruction. The
+   fixtures exercise retained aliases, expired references, owned return
+   storage and interrupts on both sides of a return. Both ARM64 hosts
+   improved against the frozen full-sweep JIT on ordinary and tenfold
+   Bounce. The long whole-program run crossed 2× stock on Mac and fell
+   just short on Linux. This result applies to the original-object Bounce
+   sweep. [Options and controls](../research/rxvm-jit/vm/README.md#specializing-references-and-returns).
+
    **Other proposed experiments.** These are research proposals
    under STEP04. Keep the ordinary switch build, unchanged RXBIN and strict
    signal semantics as controls on both ARM64 hosts.

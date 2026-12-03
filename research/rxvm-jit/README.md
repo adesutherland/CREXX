@@ -26,8 +26,8 @@ the common path inside the method. It borrows storage for the callee and
 can call small C helpers inside the native function. With strict polling
 it still checks for pending events at each bytecode boundary. On a
 collision it can resume inside the method with the earlier writes visible.
-The general compiler handles a wider variety of loop bodies. Cross-method
-fusion is currently available only in fused mode.
+The general compiler handles a wider variety of loop bodies. The fused
+and sweep modes can both compile across method calls.
 
 **How to read the benchmark labels.** The previous fused executable is
 frozen at `735536db9`. The general compiler and the two fused helper
@@ -45,6 +45,11 @@ executable holds its interpreter layout fixed.
   of subsequent invocations. `GENERAL_DIRECT=1` adds the cached `STRLEN`
   fast path. Integer arithmetic and branches already compile directly
   with either setting.
+- For **sweep**, `SWEEP_DIRECT=mkref|ret|both` emits the selected per-ball
+  reference or return operation directly. Leave this option unset to run
+  the previous sweep in the same executable. The frozen executable for
+  this comparison is `3b8a8997d`. Both versions keep strict polling.
+  [Reference and return experiment](vm/README.md#specializing-references-and-returns).
 - These option names have the prefix `CREXX_RXVM_JIT_`. The
   `profile-20` and `profile-30` settings control interpreter code
   placement at build time. They are independent of JIT mode.
