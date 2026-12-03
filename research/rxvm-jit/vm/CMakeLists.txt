@@ -132,8 +132,36 @@ if(BUILD_TESTING)
     set_tests_properties(rxvm_jit_fused_bounce PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit"
         LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_general_loop COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" fixture
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_general_loop PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_general_strlen COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" fixture
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_general_strlen PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_general_rexxcps COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" cps
+            $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+            "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    set_tests_properties(rxvm_jit_general_rexxcps PROPERTIES
+        CREXX_PREP_TARGETS "benchmark_rexxcps_levelb_opt_artifact;rxbvm;rxbvm_jit"
+        LABELS "interpreter;jit" TIMEOUT 90)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
+        add_test(NAME rxvm_jit_general_signal COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" signal
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_general_signal PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 90)
+        add_test(NAME rxvm_jit_general_strlen_signal COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" signal
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_general_strlen_signal PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
         target_compile_definitions(rxbvm_jit_async PRIVATE CREXX_RXVM_JIT_ASYNC_TEST=1)
         add_test(NAME rxvm_jit_async_signal COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/async_signal.py"

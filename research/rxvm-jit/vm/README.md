@@ -116,9 +116,19 @@ reference identity, header mode exits at `MKREF` for allocation. This can
 increase its entry count and reduce the number of inlined returns compared
 with strict mode on the same input.
 
+`CREXX_RXVM_JIT_FAST_MKREF=1` and `CREXX_RXVM_JIT_FAST_RET=1` independently
+enable two shortcuts in the fused VM helpers. The first reuses a valid
+attribute identity and resets an unowned destination while preserving its
+storage identity and payload retains. The second transfers a local scalar
+return when neither cell has owned storage or a reference identity or payload.
+Owned buffers, identity creation, and general return transfers use the full
+operations. Both shortcuts use the existing opcode polls and exit rules.
+
 The fused fixture checks a retained caller reference after return, the old
 and new field values at an overflow, and distinct caller and child numeric
-formats. Real SIGUSR1 tests inject an event after the header and inside
+formats. A variant primes owned buffers, then checks fallback, fast-path
+retirement, and writes through a retained destination alias. Real SIGUSR1
+tests inject an event after the header and inside
 the method. A separate case follows a collision into bytecode while a
 signal is pending. Relinking on that cold path retires the installed header.
 The external-entry variant verifies the refusal reason and exact target PC.
@@ -141,20 +151,120 @@ bridges these operations accounted for more exclusive samples than the LLVM
 body. On macOS, matching sampled return addresses to the actual generated
 object identified `MKREF` and `RET` as the two largest helper call sites.
 
-First test a fast path for an existing valid reference or a proven scalar
-return, keeping identical entry and exit counts. Preserve retains, aliases,
-destination cleanup, and precise exits. Compare it against the existing
-strict mode. To measure the value of a longer region, handle a collision
+The reference and scalar-return switches expose each fast path separately,
+so their costs can be measured with the same entries and exits. The
+fixture exercises retains, aliases, destination cleanup and precise exits.
+To measure the value of a longer region, handle a collision
 path through its velocity update and return, then check for a reduction in
 materialized frames and native-to-VM transfers. The `intabs` call, checked
 arithmetic, and alias-visible field writes remain part of that path.
 
-Canonical RexxCPS illustrates the cost of discovery when no region qualifies.
+Canonical RexxCPS illustrates the cost of discovery in fused mode when no region qualifies.
 In the optimized image the frequently taken branch at word 650 jumps back
 to a decimal comparison at 549. The counted traversal from 1124 to 469
 lacks the supported receiver/call sequence. The refusal profile distinguishes
-these cases. A first improvement for this workload is to stop charging
-repeated discovery costs at known misses when profiling is off.
+these cases. Fused and general modes cache a rejected backedge in ordinary
+runs. Set `CREXX_RXVM_JIT_REJECT_CACHE=0` for the same-executable control.
+Requesting a site profile automatically keeps the exact count for refused edges.
+
+## Compiling a loop from its control-flow graph
+
+`CREXX_RXVM_JIT=general` discovers control flow in ordinary RXBIN. At a hot
+backedge the VM walks predecessor edges to find the loop, checks known entry
+roots and admits a native subgraph that can still reach the latch. An outside
+entry into its interior prevents compilation. Register numbers, immediate
+values and branch destinations come from the bytecode. A loop can contain a
+diamond, several exits, or a mixture of integer, string and decimal work.
+The discovery trigger is a taken direct backward branch. The size limit is
+256 admitted nodes. After compilation the default installs a private entry
+at the prepared header. Future invocations can start natively on their
+first trip. Set `CREXX_RXVM_JIT_GENERAL_HEADER=0` to enter on the backedge
+only. Relinking restores the original word before retiring the compiled code.
+
+Each admitted opcode has one of two implementations. LLVM emits simple
+integer and branch operations directly. For an admitted VM helper, the
+decoder resolves a C function address when it compiles the region. The
+function runs the original outlined `RXVM_HANDLER` against the live register
+frame and prepared operands. Success continues along the native edge.
+Unadmitted effects leave the region at the original opcode. An arithmetic
+guard exits before mutation. A helper that has already raised a Rexx
+condition hands the VM the faulting instruction and its successor, preserving
+the handler's skip semantics. External interrupts are polled at every
+canonical boundary in this mode.
+
+The interpreter's `profile-30` panel includes 180 opcode forms across
+five placement tiers. Selection reflects the interpreter workload mix.
+The general compiler directly handles 52 integer, comparison and branch
+forms, of which 36 are in that panel. For example, the `ISUB` and `BLE`
+in the RexxCPS decimal loop become native instructions within one function.
+LLVM can also inline an operation compiled from C if its IR is available
+and the optimizer can resolve the call. A runtime address by itself supplies
+no function body for inlining.
+[LLVM linkage semantics](https://llvm.org/docs/LangRef.html#linkage-types).
+
+One way to extend coverage is to extract a small operation into a C
+function taking explicit operands and returning a value or a precise
+exception outcome. The interpreter can call the same function. A JIT build
+could compile it to matching-target bitcode, import its definition into
+the loop module and optimize after fixing register numbers and literals.
+This is an implementation option for sharing semantics. The current
+general compiler uses explicit LLVM lowering and prebound C helpers.
+
+Set `CREXX_RXVM_JIT_GENERAL_DIRECT=1` to additionally specialize `STRLEN`.
+In a UTF-8 build, generated code can read a known character count and
+write the integer result directly. It tests the source before writing the
+destination, including when both names denote the same cell. A cold cache
+uses the original VM handler to validate the string and count characters
+or raise the Unicode condition. The site CSV counts direct hits and helper
+fallbacks independently. A specialized node still counts as helper-capable
+in the static graph. The dynamic totals attribute each retired instruction
+to the path it actually took.
+
+To inspect the generated machine code for a specific loop, set
+`CREXX_RXVM_JIT_GENERAL_OBJECT` to a fresh absolute path such as
+`/tmp/my-run/loop-{pc}.o`. The decimal header word replaces `{pc}`. Without
+the placeholder the first compiled general loop owns the file. Use the
+profiling-off executable for timing and sample addresses against a map from
+the same process.
+
+In the canonical RexxCPS decimal loop, the installed header can execute
+both body trips together. After the `STRLEN` specialization, decimal
+formatting, stem access and decimal comparison still call into the VM.
+Mac sampling mapped generated return addresses back to individual RXAS
+calls and identified decimal-to-string conversion as the largest remaining
+helper group in that region. A substantial part of the whole program also
+executes outside the region, including the enclosing loop and source calls.
+
+A next experiment is to share formatting work across `length(j as .string)`
+and the following string comparison. The selected bytecode first formats a
+decimal copy of `j`, then formats `j` itself. The stem update formats a
+different value. The decNumber formatter can normalize the input in place, so
+reuse needs proof of the same numeric context, unchanged input and equivalent
+decimal state on both destinations. Preserve string cache metadata, visible
+aliases and the exact state and PC at an intervening signal. Compare this
+with stock and measure the individual formatting call sites again.
+
+Keep two controls when evaluating this path. The same research executable
+with direct lowering switched off measures the cost of one specialization.
+The frozen stock executable measures what an RXVM user would gain. On
+both ARM64 hosts the default RexxCPS workload lost throughput against
+stock even with both inner trips compiled. Running the research executable
+with the JIT disabled also lost throughput. Its linked dispatch function
+grew and moved compared with the previous research binary. The symbol
+comparison shows where the layout changed, but cannot attribute the timing
+loss between changed instructions, register allocation and placement.
+Isolating general entry preparation from the shared dispatch owner, then
+repeating disabled and fused controls, would test that cost directly.
+
+To admit another straightforward operation, inspect the existing handler for
+operand types, cleanup, signals, frame changes and external callbacks. An
+operation whose effects fit the helper contract can reuse that handler.
+Operations worth lowering directly need an LLVM implementation and a check
+against the canonical semantics, including overflow and aliases. Adding an
+opcode in either category makes it available to other eligible graphs.
+Deegen and CPython also reuse instruction descriptions across execution
+tiers. [Deegen](https://compilers.stanford.edu/software/deegen/) and
+[CPython JIT internals](https://github.com/python/cpython/blob/main/InternalDocs/jit.md).
 
 ## Build and run the tests
 
@@ -203,6 +313,7 @@ directory the two workloads run as follows.
 export CREXX_PROVIDER_PATH="$PWD/providers"
 CREXX_RXVM_JIT=fused CREXX_RXVM_JIT_POLL=header ./rxbvm_jit ../tests/benchmarks/benchmark_awfy_bounce_opt.rxbin library.rxbin -a 3200
 CREXX_RXVM_JIT=fused CREXX_RXVM_JIT_POLL=header ./rxbvm_jit ../tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin library.rxbin
+CREXX_RXVM_JIT=general CREXX_RXVM_JIT_GENERAL_DIRECT=1 ./rxbvm_jit ../tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin library.rxbin
 ```
 
 Use `CREXX_RXVM_JIT_POLL=strict` in the same executable for the strict comparison,
@@ -285,6 +396,10 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `caller_visits`, `caller_operations` | Returns observed at a candidate caller site and bytecode operations actually retired by its native continuation. A caller entry covers part of one trip. `attribute_links` counts resumes at `MKREF` and `around_exits` counts branches out of the loop. |
 | `fused_installations`, `fused_frame_reservations`, `fused_frame_materializations` | Installed private headers, callee frames borrowed for native entries, and those made active on child exits. |
 | `fused_operations`, `native_iterations`, `fused_side_exits`, `fused_max_unpolled` | In a fused row these count all retired original caller and callee instructions, inlined returns completed, transfers to child cold paths, and the graph-proved maximum distance between polls or exits. |
+| `fused_fast_mkref`, `fused_fast_ret` | Canonical operations completed through the respective opt-in shortcut. Counts are collected only with site profiling enabled. |
+| `general_direct_nodes`, `general_helper_nodes`, `general_exit_edges` | Static graph counts, including helper-capable nodes with a specialized path. |
+| `general_direct_operations`, `general_helper_operations`, `general_strlen_direct`, `general_strlen_fallback` | Dynamic bytecodes retired directly and through a helper, and the paths taken at specialized string lengths. A helper that raises counts as a fallback attempt but does not retire the instruction. |
+| `general_installations`, `native_iterations`, `general_max_iterations`, `general_multi_iteration_entries`, `general_exits_by_pc` | Header installations, native backedges, longest run in one entry, number of entries taking multiple backedges, and exit counts by reason and canonical PC. |
 | `native_retired_by_exit`, `native_retired_unknown` | Method and caller transfer counts grouped by outcome, canonical resume word and retired bytecode length. Each bin has the form `outcome@pc:length=count`. Unknown transfers have no valid length sample. |
 
 Use `python3 profile_report.py "$build/sites.csv"` from this directory to

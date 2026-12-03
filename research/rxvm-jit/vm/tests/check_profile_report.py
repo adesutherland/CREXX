@@ -68,6 +68,23 @@ def check_profile_report(root, env):
     result = run(invalid)
     require(result.returncode == 1 and "inconsistent fused" in result.stderr, result)
 
+    general = dict(caller, region_kind="general-loop", entries=2, exits=2,
+                   general_direct_nodes=3, general_helper_nodes=2, general_exit_edges=1,
+                   general_direct_operations=14, general_helper_operations=6,
+                   native_iterations=3, general_max_iterations=2,
+                   general_multi_iteration_entries=1, general_exits_by_pc="normal@21=2",
+                   general_strlen_direct=4, general_strlen_fallback=1)
+    general_fields = tuple(dict.fromkeys((*native_fields, *general)))
+    result = run(write_csv(root / "general.csv", general_fields, [general]), stock)
+    require(result.returncode == 0 and "3 direct nodes, 2 helper nodes" in result.stdout
+            and "14 directly executed bytecodes, 6 helper bytecodes" in result.stdout
+            and "maximum 2 per entry" in result.stdout and "normal@21=2" in result.stdout
+            and "STRLEN ran directly 4 times and used its helper 1 times" in result.stdout
+            and "coverage: 50.00% (20 / 40" in result.stdout, result)
+    invalid = dict(general, general_multi_iteration_entries=3)
+    result = run(write_csv(root / "general-invalid.csv", general_fields, [invalid]))
+    require(result.returncode == 1 and "inconsistent general loop counts" in result.stderr, result)
+
     partial = write_csv(root / "report-partial.csv", native_fields, [
         dict(method, entries=4, exits=4, native_retired_unknown=1), caller,
         dict(caller, region_kind="attribute-prefix", native_retired_by_exit=""),

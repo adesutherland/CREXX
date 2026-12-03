@@ -21,7 +21,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=()):
+def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=(), both=False):
     ready_read, ready_write = os.pipe()
     try:
         # Match the third interpreter BNE or the first native BNE. With
@@ -29,6 +29,8 @@ def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=()):
         if visits is None:
             visits = 1 if native else 3
         gate = f"{ready_write}:{pc}:{visits}:{int(native)}"
+        if both:
+            gate += ":both"
         settings = dict(env, CREXX_RXVM_JIT_ASYNC_GATE=gate)
         with subprocess.Popen([vm, image, *args], env=settings, pass_fds=(ready_write,),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -40,6 +42,8 @@ def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=()):
                 if not readable or os.read(ready_read, 1) != b"R":
                     raise AssertionError(f"VM did not rendezvous at bytecode word {pc}")
                 os.kill(child.pid, signal.SIGUSR1)
+                if both:
+                    os.kill(child.pid, signal.SIGUSR2)
                 stdout, stderr = child.communicate(timeout=15)
                 return child.returncode, stdout, stderr
             except (AssertionError, OSError, subprocess.TimeoutExpired) as error:

@@ -1,0 +1,138 @@
+"""Check CFG-based native execution, using unchanged programs on the stock VM."""
+
+import csv
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+from hot_signals import execute, require, same_execution
+
+
+HEADER, CONVERT, INTEGER_HEADER = 39, 77, 132
+PASS = "PASS: mixed loop retired six decimal updates and integer sum is 28\n"
+EXPECTED = f"conversion origin={CONVERT}\n{PASS}"
+
+
+def settings(env, profile, cache="1"):
+    return dict(env, CREXX_RXVM_JIT="general", CREXX_RXVM_JIT_HOT_THRESHOLD="1",
+                CREXX_RXVM_JIT_REJECT_CACHE=cache, CREXX_RXVM_JIT_PROFILE=str(profile))
+
+
+def rows(path):
+    with path.open(newline="", encoding="utf-8") as stream:
+        return list(csv.DictReader(stream))
+
+
+def site(profile, header, procedure):
+    matches = [r for r in rows(profile) if r["region_kind"] == "general-loop"
+               and r["header_pc"] == str(header) and r["procedure"] == procedure]
+    require(len(matches) == 1, matches)
+    return matches[0]
+
+
+def assemble(assembler, source, image, env):
+    result = execute([assembler, "-n", "-o", image, source], env)
+    require(result.returncode == 0, result)
+
+
+def check_fixture(root, env, args, asynchronous):
+    assembler, stock, jit = args
+    source = Path(__file__).with_suffix(".rxas")
+    image = root / "original.rxbin"
+    assemble(assembler, source, image, env)
+    if asynchronous:
+        from async_signal import with_signal
+        # The first interpreted trip supplies the hot backedge. SIGUSR1 is
+        # delivered before the second STOD, after the second DADD and IADD.
+        path = root / "signal.csv"
+        expected = (0, f"external origin={CONVERT} iteration=2\n" + EXPECTED, "")
+        reference = with_signal(jit, image, env, native=False, pc=CONVERT, visits=2)
+        require(reference == expected, reference)
+        result = with_signal(jit, image, settings(env, path), native=True, pc=CONVERT, visits=1)
+        require(result == expected, result)
+        row = site(path, HEADER, "main")
+        require(row["interrupts"] == row["signals"] == "1", row)
+
+        # SIGBR selects the loop header. The ordinary VM executes that IADD
+        # before attending the other pending signal at its successor.
+        altered = root / "queued-signals.rxas"
+        altered.write_text(source.read_text().replace(
+            '    sigcall on_interrupt(),"POSIX_USR1"',
+            '    sigbr head,"POSIX_USR1"\n    sigcall on_interrupt(),"POSIX_USR2"'))
+        image = root / "queued-signals.rxbin"
+        assemble(assembler, altered, image, env)
+        header, convert = HEADER + 3, CONVERT + 3
+        expected = (0, f"external origin={header + 4} iteration=3\n"
+                       f"conversion origin={convert}\n{PASS}", "")
+        reference = with_signal(jit, image, env, native=False, pc=convert, visits=2, both=True)
+        require(reference == expected, reference)
+        path = root / "queued-signals.csv"
+        result = with_signal(jit, image, settings(env, path), native=True, pc=convert,
+                             visits=1, both=True)
+        require(result == expected, result)
+        row = site(path, header, "main")
+        require(row["interrupts"] == "1" and int(row["general_installations"]) > 1, row)
+        return
+
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) == (0, EXPECTED, ""), reference)
+    path = root / "native.csv"
+    same_execution(reference, execute([jit, image], settings(env, path)))
+    row = site(path, HEADER, "main")
+    require(row["compiled"] == row["signals"] == "1" and row["entries"] == row["exits"], row)
+    require(int(row["general_helper_operations"]) > 0 and int(row["general_direct_operations"]) > 0
+            and int(row["general_multi_iteration_entries"]) >= 1, row)
+    row = site(path, INTEGER_HEADER, "triangular")
+    require(row["compiled"] == "1" and int(row["general_max_iterations"]) >= 5
+            and row["general_helper_operations"] == "0", row)
+
+    # An untaken edge into the middle must still invalidate the single-entry proof.
+    altered = root / "external.rxas"
+    altered.write_text(source.read_text().replace("\nhead:\n", "\n    brt convert,r1\nhead:\n"))
+    image = root / "external.rxbin"
+    assemble(assembler, altered, image, env)
+    reference = execute([stock, image], env)
+    require(reference.returncode == 0 and reference.stdout.endswith(PASS), reference)
+    for cache in ("0", "1"):
+        path = root / f"rejected-{cache}.csv"
+        same_execution(reference, execute([jit, image], settings(env, path, cache)))
+        row = site(path, HEADER + 3, "main")
+        require(row["decision"] == "refused" and row["entries"] == "0"
+                and int(row["taken_backedges"]) == 5, row)
+        # Also exercise the actual fast unprofiled rejection path.
+        options = settings(env, path, cache)
+        del options["CREXX_RXVM_JIT_PROFILE"]
+        same_execution(reference, execute([jit, image], options))
+
+
+def check_rexxcps(root, env, args):
+    stock, jit, image, library = args
+    path = root / "cps.csv"
+    for vm, options in [(stock, env), (jit, dict(env, CREXX_RXVM_JIT="general",
+                                                 CREXX_RXVM_JIT_PROFILE=str(path)))]:
+        result = execute([vm, image, library], options)
+        require(result.returncode == 0 and "PASS: RexxCPS" in result.stdout
+                and "contract=canonical-default" in result.stdout and "Failed" not in result.stdout,
+                result)
+    row = site(path, 549, "main")
+    require(row["compiled"] == "1" and int(row["entries"]) > 0 and row["entries"] == row["exits"]
+            and int(row["general_direct_operations"]) > 0 and int(row["general_helper_operations"]) > 0,
+            row)
+    # Both body trips of each subsequent invocation use the prepared header.
+    require(int(row["general_installations"]) == 1 and row["general_max_iterations"] == "2"
+            and int(row["general_multi_iteration_entries"]) > 0, row)
+
+
+def main():
+    kind, *args = sys.argv[1:]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CREXX_RXVM_JIT")}
+    with tempfile.TemporaryDirectory(prefix="rxvm general ") as folder:
+        if kind == "cps":
+            check_rexxcps(Path(folder), env, args)
+        else:
+            check_fixture(Path(folder), env, args, kind == "signal")
+
+
+if __name__ == "__main__":
+    main()

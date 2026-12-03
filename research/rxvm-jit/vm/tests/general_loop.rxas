@@ -1,0 +1,98 @@
+/* The fourth trip takes a conversion fault after both the integer and decimal
+ * writes. The handler observes the original parent and skips that STOD once. */
+.globals=2
+main() .locals=13
+    sigcalla on_error(),"CONVERSION_ERROR"
+    sigcall on_interrupt(),"POSIX_USR1"
+    load g0,0
+    load g1,0
+    load r1,0
+    load r2,0
+    load r3,0d
+    load r4,1.25d
+    load r5,"2"
+    load r6,"invalid"
+    load r9,3
+    load r10,6
+    load r11,4
+head:
+    iadd r1,r1,1
+    dadd r3,r3,r4
+    igt r8,r1,r9
+    brf low,r8
+    iadd r2,r2,2
+    br joined
+low:
+    iadd r2,r2,1
+joined:
+    scopy r7,r5
+    ieq r8,r1,r11
+    brf convert,r8
+    scopy r7,r6
+convert:
+    stod r7
+    igt r8,r10,r1
+    brt head,r8
+    bne fail,r1,6
+    bne fail,r2,9
+    bne fail,g0,1
+    load r12,7.50d
+    deq r8,r3,r12
+    brf fail,r8
+    call r8,triangular()
+    bne fail,r8,28
+    say "PASS: mixed loop retired six decimal updates and integer sum is 28"
+    ret 0
+fail:
+    say "FAIL: loop state"
+    ret 1
+
+triangular() .locals=4
+    load r0,7
+    load r1,0
+    load r2,0
+next:
+    igt r3,r0,r1
+    brf done,r3
+    iadd r1,r1,1
+    iadd r2,r2,r1
+    br next
+done:
+    ret r2
+
+on_error() .locals=6
+    inc g0
+    load r1,1
+    metalinkpreg r0,r1
+    bne bad,r0,4
+    load r1,2
+    metalinkpreg r0,r1
+    bne bad,r0,5
+    load r1,3
+    metalinkpreg r0,r1
+    load r3,5.00d
+    deq r4,r0,r3
+    brf bad,r4
+    linkattr1 r5,a1,3
+    icopy r1,r5
+    itos r1
+    sayx "conversion origin="
+    say r1
+    ret "__rxsignal_skip"
+bad:
+    ret "__rxsignal_fail"
+
+on_interrupt() .locals=4
+    inc g1
+    linkattr1 r0,a1,3
+    icopy r2,r0
+    itos r2
+    sayx "external origin="
+    sayx r2
+    load r1,1
+    metalinkpreg r0,r1
+    icopy r2,r0
+    itos r2
+    sayx " iteration="
+    say r2
+    ret 0

@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -21,6 +22,7 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
     static size_t target_pc;
     static unsigned int visits;
     static int target_native;
+    static int both_signals;
 
     if (!initialized) {
         const char *config = getenv("CREXX_RXVM_JIT_ASYNC_GATE");
@@ -29,10 +31,12 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
             int consumed = 0;
             if (sscanf(config, "%d:%zu:%u:%d%n", &ready_fd, &target_pc,
                        &visits, &target_native, &consumed) != 4 ||
-                config[consumed] || ready_fd < 3 || visits == 0 ||
+                (config[consumed] && strcmp(config + consumed, ":both") != 0) ||
+                ready_fd < 3 || visits == 0 ||
                 (target_native != 0 && target_native != 1)) {
                 fail_gate("invalid rendezvous configuration");
             }
+            both_signals = config[consumed] != 0;
         }
     }
 
@@ -40,9 +44,10 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
         return;
     }
 
-    const sig_atomic_t usr1 = rxsignal_mask(RXSIGNAL_POSIX_USR1);
-    if (__atomic_load_n(pending, __ATOMIC_ACQUIRE) & usr1) {
-        fail_gate("SIGUSR1 was already pending before sender notification");
+    sig_atomic_t expected = rxsignal_mask(RXSIGNAL_POSIX_USR1);
+    if (both_signals) expected |= rxsignal_mask(RXSIGNAL_POSIX_USR2);
+    if (__atomic_load_n(pending, __ATOMIC_ACQUIRE) & expected) {
+        fail_gate("signal was already pending before sender notification");
     }
 
     /* The external parent may send as soon as it reads this byte. Wait for
@@ -58,12 +63,12 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
     struct timespec start;
     if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) fail_gate("cannot read clock");
     const struct timespec pause = {0, 1000000};
-    while (!(__atomic_load_n(pending, __ATOMIC_ACQUIRE) & usr1)) {
+    while ((__atomic_load_n(pending, __ATOMIC_ACQUIRE) & expected) != expected) {
         struct timespec now;
         if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
             fail_gate("cannot read clock");
         if (now.tv_sec - start.tv_sec >= 10)
-            fail_gate("external SIGUSR1 did not become pending");
+            fail_gate("external signals did not become pending");
         if (nanosleep(&pause, NULL) < 0 && errno != EINTR)
             fail_gate("cannot wait for sender");
     }

@@ -1,6 +1,7 @@
 #include "rxvmintp.h"
 #include "rxvm_jit_sites.h"
 #include "rxjtable.h"
+#include "rxflags.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -44,6 +45,13 @@ typedef struct retired_exit_bin {
     uint64_t count;
 } retired_exit_bin;
 
+typedef struct general_exit_bin {
+    struct general_exit_bin *next;
+    uint32_t reason;
+    size_t pc;
+    uint64_t count;
+} general_exit_bin;
+
 typedef struct site_record {
     rxvm_jit_site site;
     struct site_record *next;
@@ -74,6 +82,10 @@ typedef struct site_record {
     uint64_t caller_visits, caller_operations;
     uint64_t fused_installations, fused_frame_reservations, fused_frame_materializations;
     uint64_t fused_side_exits, fused_operations;
+    uint64_t general_direct, general_helpers, general_max_iterations, general_multi_entries;
+    uint64_t general_installations, general_strlen_direct, general_strlen_fallback;
+    general_exit_bin *general_exits;
+    uint64_t fused_fast_mkref, fused_fast_ret;
     uint64_t fused_runtime_guards[RXVM_JIT_FUSED_GUARD_REASON_COUNT];
     bin_code *patch_word;
     bin_code original_word;
@@ -127,7 +139,8 @@ struct rxvm_jit_sites {
     int cache_method_calls;
     int method_side_path;
     int caller_mode;
-    int fused_mode, fused_header_poll;
+    int fused_mode, fused_header_poll, general_mode, general_direct;
+    int fused_fast_mkref, fused_fast_ret;
     site_record **patch_slots;
     size_t patch_count;
     method_lookup methods[16];
@@ -163,6 +176,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         const char *side_path = getenv("CREXX_RXVM_JIT_SIDE_PATH");
         const char *caller_loop = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
         const char *poll = getenv("CREXX_RXVM_JIT_POLL");
+        const char *fast_mkref = getenv("CREXX_RXVM_JIT_FAST_MKREF");
+        const char *fast_ret = getenv("CREXX_RXVM_JIT_FAST_RET");
+        const char *general_direct = getenv("CREXX_RXVM_JIT_GENERAL_DIRECT");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
         sites->method_mode = sites->cache_method_calls ||
@@ -171,7 +187,12 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
                                   side_path && strcmp(side_path, "1") == 0;
         sites->caller_mode = caller_loop && strcmp(caller_loop, "1") == 0;
         sites->fused_mode = mode && strcmp(mode, "fused") == 0;
+        sites->general_mode = mode && strcmp(mode, "general") == 0;
+        sites->general_direct = sites->general_mode && general_direct &&
+                                strcmp(general_direct, "1") == 0;
         sites->fused_header_poll = poll && strcmp(poll, "header") == 0;
+        sites->fused_fast_mkref = sites->fused_mode && fast_mkref && strcmp(fast_mkref, "1") == 0;
+        sites->fused_fast_ret = sites->fused_mode && fast_ret && strcmp(fast_ret, "1") == 0;
         if (path && *path) sites->profile_path = copy_string(path);
     }
     return sites;
@@ -584,6 +605,8 @@ static const char *prepare_module_targets(module_sites *image)
     return image->refusal;
 }
 
+#include "rxvm_jit_general_decode.inc"
+
 static const char *validate_site(module_sites *image, site_record *record)
 {
     const char *refusal = prepare_module_targets(image);
@@ -646,6 +669,9 @@ static int compile_fused(rxvm_jit_sites *sites, const module *mod,
         return 0;
     }
     *region = decoded;
+    fused->fast_mkref = sites->fused_fast_mkref;
+    fused->fast_ret = sites->fused_fast_ret;
+    fused->profile_fast_paths = record->fused_profile;
     region->fused = fused;
     region->caller = caller;
     region->method = method;
@@ -659,8 +685,9 @@ static int compile_fused(rxvm_jit_sites *sites, const module *mod,
 
 const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         const module *mod, const proc_runtime *procedure, size_t from_pc,
-        size_t pc)
+        size_t pc, int *refused)
 {
+    if (refused) *refused = 0;
     if (!sites || sites->method_mode || !mod || !procedure || !mod->segment.binary ||
         procedure->binarySpace != &mod->segment || pc < procedure->start ||
         !is_direct_backedge(&mod->segment, from_pc, pc))
@@ -684,6 +711,7 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
             record->site.region.kind = RXVM_JIT_FUSED_LOOP;
             record->fused_profile = sites->profile_path != NULL;
         }
+        if (sites->general_mode) record->site.region.kind = RXVM_JIT_GENERAL_LOOP;
         record->procedure = procedure;
         record->procedure_pc = procedure->start;
         record->procedure_end = end;
@@ -694,10 +722,19 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
     }
 
     if (record->taken_backedges < UINT64_MAX) ++record->taken_backedges;
-    if (record->taken_backedges < sites->threshold || record->refusal) return NULL;
+    if (record->taken_backedges < sites->threshold) return NULL;
+    if (record->refusal) {
+        if (refused) *refused = 1;
+        return NULL;
+    }
     if (!record->site.program.entry) {
-        if (sites->fused_mode)
-            return compile_fused(sites, mod, procedure, record) ? &record->site : NULL;
+        if (sites->fused_mode || sites->general_mode) {
+            const int compiled = sites->fused_mode
+                    ? compile_fused(sites, mod, procedure, record)
+                    : compile_general(sites, mod, procedure, record);
+            if (refused) *refused = !compiled && record->refusal != NULL;
+            return compiled ? &record->site : NULL;
+        }
         if (!match_shape(&mod->segment, record)) {
             record->refusal = "unsupported-loop-shape";
             return NULL;
@@ -713,14 +750,20 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
     return &record->site;
 }
 
-int rxvm_jit_fused_install(rxvm_jit_sites *sites, const rxvm_jit_site *site,
+int rxvm_jit_loop_install(rxvm_jit_sites *sites, const rxvm_jit_site *site,
         bin_code *word, int private_opcode) {
     site_record *record = (site_record *)site;
     if (record->patch_word && record->patch_word != word) return 0;
     if (record->patch_word && word->instruction.opcode == private_opcode &&
         word->instruction.no_ops == record->patch_index) return 1;
-    if (word->instruction.opcode != OP_IGT_REG_REG_REG || word->instruction.no_ops != 3)
+    if (site->region.kind == RXVM_JIT_GENERAL_LOOP) {
+        /* A prepared R1/R2 rewrite must keep owning its original span. */
+        const bin_code *canonical = record->procedure->binarySpace->binary + site->region.header_pc;
+        if (word->instruction.opcode != canonical->instruction.opcode ||
+            word->instruction.no_ops != canonical->instruction.no_ops) return 0;
+    } else if (word->instruction.opcode != OP_IGT_REG_REG_REG || word->instruction.no_ops != 3) {
         return 0;
+    }
 
     if (!record->patch_index) {
         if (sites->patch_count >= INT_MAX ||
@@ -739,10 +782,13 @@ int rxvm_jit_fused_install(rxvm_jit_sites *sites, const rxvm_jit_site *site,
     word->instruction.no_ops = record->patch_index;
     if (record->fused_profile && record->fused_installations < UINT64_MAX)
         ++record->fused_installations;
+    if (site->region.kind == RXVM_JIT_GENERAL_LOOP && sites->profile_path &&
+        record->general_installations < UINT64_MAX)
+        ++record->general_installations;
     return 1;
 }
 
-const rxvm_jit_site *rxvm_jit_fused_installed(const rxvm_jit_sites *sites,
+const rxvm_jit_site *rxvm_jit_loop_installed(const rxvm_jit_sites *sites,
         const proc_runtime *procedure, const bin_code *word) {
     const int index = word->instruction.no_ops;
     if (!sites || index <= 0 || (size_t)index > sites->patch_count) return NULL;
@@ -750,7 +796,7 @@ const rxvm_jit_site *rxvm_jit_fused_installed(const rxvm_jit_sites *sites,
     return record->procedure == procedure && record->patch_word == word ? &record->site : NULL;
 }
 
-void rxvm_jit_fused_restore(const rxvm_jit_site *site) {
+void rxvm_jit_loop_restore(const rxvm_jit_site *site) {
     site_record *record = (site_record *)site;
     bin_code *word = record->patch_word;
     if (word && word->instruction.opcode == record->patch_opcode &&
@@ -1481,6 +1527,35 @@ static void record_retired_exit(site_record *record, uint32_t outcome,
     record->retired_exits = bin;
 }
 
+static void record_general_exit(site_record *record, const rxvm_jit_state *state)
+{
+    record->native_iterations = add_count(record->native_iterations, state->iterations);
+    record->general_direct = add_count(record->general_direct, state->general_direct);
+    record->general_helpers = add_count(record->general_helpers, state->general_helpers);
+    record->general_strlen_direct = add_count(record->general_strlen_direct,
+                                               state->general_strlen_direct);
+    record->general_strlen_fallback = add_count(record->general_strlen_fallback,
+                                                 state->general_strlen_fallback);
+    if (state->iterations > record->general_max_iterations)
+        record->general_max_iterations = state->iterations;
+    if (state->iterations > 1)
+        record->general_multi_entries = add_count(record->general_multi_entries, 1);
+
+    general_exit_bin *bin = record->general_exits;
+    while (bin && (bin->reason != state->general_exit_reason || bin->pc != state->exit_pc))
+        bin = bin->next;
+    if (bin) {
+        bin->count = add_count(bin->count, 1);
+    } else {
+        bin = malloc(sizeof(*bin));
+        if (bin) {
+            *bin = (general_exit_bin){record->general_exits, state->general_exit_reason,
+                                     state->exit_pc, 1};
+            record->general_exits = bin;
+        }
+    }
+}
+
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
                           const rxvm_jit_state *state)
 {
@@ -1488,7 +1563,9 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
     site_record *record = (site_record *)site;
     const int method = site->region.kind == RXVM_JIT_METHOD_TRACE;
     const int caller = site->region.kind == RXVM_JIT_CALLER_LOOP;
-    if ((method && !record->method_profile) || (caller && !record->caller_profile)) return;
+    const int general = site->region.kind == RXVM_JIT_GENERAL_LOOP;
+    if ((method && !record->method_profile) || (caller && !record->caller_profile) ||
+        (general && !site->region.general->profile)) return;
     record->entries = add_count(record->entries, 1);
     size_t retired = state ? state->completed : 0;
     /* For a side path the VM's completion discriminator starts at main
@@ -1500,6 +1577,7 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
         record->native_iterations = add_count(record->native_iterations, state->iterations);
     if (caller && state)
         record->caller_operations = add_count(record->caller_operations, state->completed);
+    if (general && state) record_general_exit(record, state);
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
         if (method && state && state->exit_pc != site->region.exit_pc) {
@@ -1546,6 +1624,8 @@ void rxvm_jit_fused_record(const rxvm_jit_site *site, uint32_t outcome,
     if (state) {
         record->native_iterations = add_count(record->native_iterations, state->iterations);
         record->fused_operations = add_count(record->fused_operations, state->fused_retired);
+        record->fused_fast_mkref = add_count(record->fused_fast_mkref, state->fused_fast_mkref);
+        record->fused_fast_ret = add_count(record->fused_fast_ret, state->fused_fast_ret);
     }
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
@@ -1624,6 +1704,31 @@ static void write_retired_exits(FILE *out, const site_record *record)
     }
 }
 
+static void write_general_profile(FILE *out, const site_record *record)
+{
+    const rxvm_jit_general *general = record->site.region.general;
+    fprintf(out, ",%zu,%zu,%zu,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
+            general ? general->direct_nodes : 0, general ? general->helper_nodes : 0,
+            general ? general->exit_edges : 0, record->general_direct, record->general_helpers,
+            record->general_max_iterations, record->general_multi_entries);
+    static const char *const reasons[] = {
+        [RXVM_JIT_G_EDGE] = "edge",
+        [RXVM_JIT_G_UNSUPPORTED] = "unsupported",
+        [RXVM_JIT_G_POLL] = "poll",
+        [RXVM_JIT_G_LAYOUT] = "layout",
+        [RXVM_JIT_G_OVERFLOW] = "overflow",
+        [RXVM_JIT_G_HELPER_GUARD] = "helper-guard",
+        [RXVM_JIT_G_HELPER_SIGNAL] = "helper-signal"
+    };
+    const char *separator = "";
+    for (const general_exit_bin *bin = record->general_exits; bin; bin = bin->next) {
+        fprintf(out, "%s%s@%zu=%" PRIu64, separator, reasons[bin->reason], bin->pc, bin->count);
+        separator = "|";
+    }
+    fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64, record->general_installations,
+            record->general_strlen_direct, record->general_strlen_fallback);
+}
+
 static void write_profile(const rxvm_jit_sites *sites)
 {
     if (!sites->profile_path) return;
@@ -1642,7 +1747,12 @@ static void write_profile(const rxvm_jit_sites *sites)
           "method_side_exits_by_pc,method_side_entries,method_side_completions,"
           "caller_visits,caller_operations,native_retired_by_exit,native_retired_unknown,"
           "fused_installations,fused_frame_reservations,fused_frame_materializations,"
-          "fused_side_exits,fused_operations,fused_max_unpolled,fused_runtime_guards_by_reason\n", out);
+          "fused_side_exits,fused_operations,fused_max_unpolled,fused_runtime_guards_by_reason,"
+          "fused_fast_mkref,fused_fast_ret,"
+          "general_direct_nodes,general_helper_nodes,general_exit_edges,"
+          "general_direct_operations,general_helper_operations,general_max_iterations,"
+          "general_multi_iteration_entries,general_exits_by_pc,general_installations,"
+          "general_strlen_direct,general_strlen_fallback\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1650,6 +1760,7 @@ static void write_profile(const rxvm_jit_sites *sites)
             const int method = region->kind == RXVM_JIT_METHOD_TRACE;
             const int caller = region->kind == RXVM_JIT_CALLER_LOOP;
             const int fused = region->kind == RXVM_JIT_FUSED_LOOP;
+            const int general = region->kind == RXVM_JIT_GENERAL_LOOP;
             const int compiled = record->site.program.entry != NULL;
             const char *decision = compiled ? "compiled" :
                 (record->refusal ? "refused" : "cold");
@@ -1666,7 +1777,7 @@ static void write_profile(const rxvm_jit_sites *sites)
                 fprintf(out, ",%zu,%zu,,", region->exit_pc, region->iv_reg);
             else if (method && record->region_valid)
                 fprintf(out, ",%zu,,,", region->exit_pc);
-            else if (record->region_valid)
+            else if (record->region_valid && !general)
                 fprintf(out, "%zu,%zu,%zu,%" PRId64 ",",
                         region->signal_pc, region->exit_pc, region->iv_reg, region->limit);
             else
@@ -1681,7 +1792,8 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
-            const char *kind = fused ? "fused-loop" : (caller ? "caller-loop" : (method ? "method-trace" :
+            const char *kind = general ? "general-loop" : fused ? "fused-loop" :
+                (caller ? "caller-loop" : (method ? "method-trace" :
                 (prefix ? "attribute-prefix" : (record->region_valid ? "signal-loop" : ""))));
             fprintf(out, ",%s,%" PRIu64 ",%" PRIu64 ",",
                     kind, record->attribute_links, record->around_exits);
@@ -1716,6 +1828,8 @@ static void write_profile(const rxvm_jit_sites *sites)
                 fprintf(out, "%s%s=%" PRIu64, separator, guard_names[i], record->fused_runtime_guards[i]);
                 separator = "|";
             }
+            fprintf(out, ",%" PRIu64 ",%" PRIu64, record->fused_fast_mkref, record->fused_fast_ret);
+            write_general_profile(out, record);
             fputc('\n', out);
         }
     }
@@ -1727,7 +1841,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
 {
     if (!sites) return;
     for (size_t i = 0; i < sites->patch_count; ++i)
-        rxvm_jit_fused_restore(&sites->patch_slots[i]->site);
+        rxvm_jit_loop_restore(&sites->patch_slots[i]->site);
     free(sites->patch_slots);
     write_profile(sites);
     module_sites *image = sites->modules;
@@ -1740,6 +1854,15 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
             free((rxvm_jit_method *)record->site.region.method);
             free((rxvm_jit_caller *)record->site.region.caller);
             free((rxvm_jit_fused *)record->site.region.fused);
+            const rxvm_jit_general *general = record->site.region.general;
+            if (general) free((rxvm_jit_general_node *)general->nodes);
+            free((rxvm_jit_general *)general);
+            general_exit_bin *general_bin = record->general_exits;
+            while (general_bin) {
+                general_exit_bin *next_bin = general_bin->next;
+                free(general_bin);
+                general_bin = next_bin;
+            }
             free(record->method_side_exit_counts);
             retired_exit_bin *bin = record->retired_exits;
             while (bin) {

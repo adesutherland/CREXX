@@ -15,7 +15,8 @@ typedef enum rxvm_jit_kind {
     RXVM_JIT_ATTRIBUTE_PREFIX,
     RXVM_JIT_METHOD_TRACE,
     RXVM_JIT_CALLER_LOOP,
-    RXVM_JIT_FUSED_LOOP
+    RXVM_JIT_FUSED_LOOP,
+    RXVM_JIT_GENERAL_LOOP
 } rxvm_jit_kind;
 
 typedef enum rxvm_jit_method_opcode {
@@ -71,20 +72,77 @@ typedef struct rxvm_jit_fused {
     uint32_t type_flags, type_preserve;
     int test_poll, header_poll;
     size_t max_unpolled;
+    int fast_mkref, fast_ret, profile_fast_paths;
 } rxvm_jit_fused;
 
+/* Operation-specific VM library helper, bound during canonical decode.
+ * Return RETIRED, GUARD before any effects, or SIGNAL with VM-owned fault
+ * state and the interpreter's effects (including any partial writes). */
+enum {
+    RXVM_JIT_GENERAL_HELPER_SIGNAL = -1,
+    RXVM_JIT_GENERAL_HELPER_GUARD = 0,
+    RXVM_JIT_GENERAL_HELPER_RETIRED = 1
+};
+typedef int (*rxvm_jit_general_helper)(void *opaque, size_t canonical_pc);
+
+typedef enum rxvm_jit_general_op {
+    RXVM_JIT_G_UNSUPPORTED_OP, RXVM_JIT_G_JUMP, RXVM_JIT_G_BRANCH,
+    RXVM_JIT_G_LOAD, RXVM_JIT_G_COPY,
+    RXVM_JIT_G_ADD, RXVM_JIT_G_SUB, RXVM_JIT_G_MUL, RXVM_JIT_G_COMPARE,
+    RXVM_JIT_G_INC, RXVM_JIT_G_DEC, RXVM_JIT_G_COUNT_UP,
+    RXVM_JIT_G_COUNT_POSITIVE, RXVM_JIT_G_COUNT_NONNEGATIVE,
+    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN
+} rxvm_jit_general_op;
+
+typedef enum rxvm_jit_general_predicate {
+    RXVM_JIT_G_EQ, RXVM_JIT_G_NE, RXVM_JIT_G_LT,
+    RXVM_JIT_G_LE, RXVM_JIT_G_GT, RXVM_JIT_G_GE
+} rxvm_jit_general_predicate;
+
+typedef enum rxvm_jit_general_exit_reason {
+    RXVM_JIT_G_EDGE, RXVM_JIT_G_UNSUPPORTED, RXVM_JIT_G_POLL, RXVM_JIT_G_LAYOUT,
+    RXVM_JIT_G_OVERFLOW, RXVM_JIT_G_HELPER_GUARD, RXVM_JIT_G_HELPER_SIGNAL,
+    RXVM_JIT_G_EXIT_REASON_COUNT
+} rxvm_jit_general_exit_reason;
+
+typedef struct rxvm_jit_general_operand {
+    char kind; /* The canonical operand code, excluding branch labels. */
+    union { size_t reg; int64_t literal; } value;
+} rxvm_jit_general_operand;
+
+typedef struct rxvm_jit_general_edge {
+    size_t pc;
+    size_t node; /* SIZE_MAX for a canonical exit. */
+    rxvm_jit_general_exit_reason reason;
+} rxvm_jit_general_edge;
+
+typedef struct rxvm_jit_general_node {
+    size_t pc;
+    rxvm_jit_general_op op;
+    rxvm_jit_general_predicate predicate;
+    size_t operand_count, edge_count;
+    rxvm_jit_general_operand operands[3];
+    rxvm_jit_general_edge edges[2]; /* taken/sole edge, then false edge */
+    rxvm_jit_general_helper helper;
+} rxvm_jit_general_node;
+
+enum { RXVM_JIT_GENERAL_MAX_NODES = 256 };
+
+typedef struct rxvm_jit_general {
+    const rxvm_jit_general_node *nodes; /* Header at index zero. */
+    size_t count, direct_nodes, helper_nodes, exit_edges;
+    size_t locals_count;
+    size_t int_offset, reference_payload_offset, native_ops_offset;
+    size_t strlen_nodes, string_length_offset, string_chars_offset, status_offset;
+    uint32_t utf8_valid_count_mask;
+    int profile, test_poll;
+} rxvm_jit_general;
+
 /*
- * The VM validates this canonical sequence and its external entries.
- *
- * header: iadd IV,IV,step
- * branch: bne latch,IV,signal_at
- * signal: signal literal_name,IV
- * latch:  blt header,IV,limit
- * exit:   next canonical instruction
- *
- * Coordinates are canonical instruction word indices. Signal name and full
- * payload stay in the VM. A SIGNAL exit identifies the original signal PC;
- * the VM commits IV and delivers that signal with continuation at latch.
+ * Coordinates are canonical instruction word indices. The original signal
+ * loop is IADD at header, conditional branch, SIGNAL, and BLT backedge.
+ * Signal name and payload stay in the VM. A SIGNAL exit identifies the
+ * original signal PC; the VM commits IV and continues at latch.
  */
 typedef struct rxvm_jit_region {
     size_t header_pc;
@@ -111,6 +169,7 @@ typedef struct rxvm_jit_region {
     const rxvm_jit_method *method;
     const rxvm_jit_caller *caller;
     const rxvm_jit_fused *fused;
+    const rxvm_jit_general *general;
 } rxvm_jit_region;
 
 typedef enum rxvm_jit_exit {
@@ -163,6 +222,12 @@ typedef struct rxvm_jit_state {
     rxvm_jit_fused_step_fn fused_step;
     uint64_t fused_retired;
     unsigned fused_in_callee;
+    uint64_t fused_fast_mkref, fused_fast_ret;
+
+    void *general_opaque;
+    uint64_t general_direct, general_helpers;
+    uint64_t general_strlen_direct, general_strlen_fallback;
+    uint32_t general_exit_reason, general_exit_node;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

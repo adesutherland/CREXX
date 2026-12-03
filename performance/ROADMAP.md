@@ -615,6 +615,38 @@ with Adrian.
    controls, profile counters and sampling method. Cross-call trace formation
    and frame reconstruction have published precedent.
    [Gal et al., sections 3.1 and 3.3](https://doi.org/10.1145/1542476.1542528).
+
+   **General hot loops and helper costs — approved research increment.**
+   Build the control-flow graph from canonical RXBIN on a hot backedge.
+   Admit single-entry cycles independent of instruction sequence. Generate
+   native control flow and directly lower supported register operations. Call
+   existing VM operations for admitted effects such as RexxCPS decimal
+   arithmetic and stem access, and resume in the VM at explicit unsupported
+   edges. Verify multi-trip native execution on the unchanged canonical
+   RexxCPS workload and on differently shaped fixtures. Check strict polls,
+   observable writes, helper errors, canonical fault and continuation PCs,
+   and refusals. Count direct operations, helper operations and exits.
+   Compare backedge-only entry with a prepared native header, including
+   two-trip loops such as the canonical RexxCPS decimal loop. Select a hot
+   helper from the compiled loop and lower its common case in LLVM. Count
+   successful direct executions and slow paths, inspect its native code
+   and measure it with the same executable and strict polling.
+   Independently measure a cache for rejected backedges and guarded fast
+   paths for existing references and scalar returns in fused Bounce. Use
+   frozen stock and previous JIT and hold the executable fixed for option
+   comparisons on both ARM64 hosts. Production selection remains open.
+
+   The switch research VM now admits natural loops across mixed integer,
+   string, decimal and stem operations. It can enter at the prepared
+   header, use the existing VM operation inside the loop and specialize a
+   cached string length directly. The general fixture checks observable
+   writes, helper- and OS-raised conditions, two queued signals at a
+   patched header and rejection of a second entry. The maintained RexxCPS
+   check requires both inner-loop trips to execute natively. The stock
+   timing gap, the cost of formatting a decimal twice, and the unsupported
+   enclosing cycles remain open. Before adding more lowerings, compare an
+   isolated general entry with the current shared research dispatch and
+   validate both JIT-disabled and fused-mode costs.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

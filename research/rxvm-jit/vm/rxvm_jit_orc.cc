@@ -968,6 +968,8 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
            graph_acyclic_between_polls(*code.entry, header);
 }
 
+#include "rxvm_jit_general_orc.inc"
+
 void optimize_module(llvm::Module &module, llvm::TargetMachine *target) {
     llvm::LoopAnalysisManager loops;
     llvm::FunctionAnalysisManager functions;
@@ -1005,6 +1007,8 @@ bool valid_region(const rxvm_jit_region &region) {
             return valid_caller(region);
         case RXVM_JIT_FUSED_LOOP:
             return valid_fused(region);
+        case RXVM_JIT_GENERAL_LOOP:
+            return valid_general(region);
     }
     return false;
 }
@@ -1030,7 +1034,7 @@ void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
         out.clear_error();
     }
     if (error && error != std::errc::file_exists)
-        llvm::errs() << "RXVM JIT method object " << path << ": " << error.message() << '\n';
+        llvm::errs() << "RXVM JIT object " << path << ": " << error.message() << '\n';
 }
 
 uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry) {
@@ -1073,6 +1077,12 @@ void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &regi
     if (region.kind == RXVM_JIT_METHOD_TRACE || region.kind == RXVM_JIT_CALLER_LOOP ||
         region.kind == RXVM_JIT_FUSED_LOOP)
         dump_path = scratch_path("CREXX_RXVM_JIT_METHOD_OBJECT");
+    else if (region.kind == RXVM_JIT_GENERAL_LOOP) {
+        dump_path = scratch_path("CREXX_RXVM_JIT_GENERAL_OBJECT");
+        const auto placeholder = dump_path.find("{pc}");
+        if (placeholder != std::string::npos)
+            dump_path.replace(placeholder, 4, std::to_string(region.header_pc));
+    }
     if (dump_path.empty() && !size) return;
 
     const char prefix = jit.getDataLayout().getGlobalPrefix();
@@ -1102,6 +1112,7 @@ void write_code_map(llvm::StringRef path, const rxvm_jit_region &region,
         case RXVM_JIT_METHOD_TRACE: kind = "method"; break;
         case RXVM_JIT_CALLER_LOOP: kind = "caller"; break;
         case RXVM_JIT_FUSED_LOOP: kind = "fused"; break;
+        case RXVM_JIT_GENERAL_LOOP: kind = "general"; break;
     }
     std::error_code error;
     llvm::raw_fd_ostream out(path, error, llvm::sys::fs::OF_Append);
@@ -1167,6 +1178,9 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
             break;
         case RXVM_JIT_FUSED_LOOP:
             if (!lower_fused_loop(*module, *region)) return 0;
+            break;
+        case RXVM_JIT_GENERAL_LOOP:
+            lower_general(*module, *region);
             break;
     }
     if (llvm::verifyModule(*module)) {

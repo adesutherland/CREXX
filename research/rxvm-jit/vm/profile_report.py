@@ -8,7 +8,7 @@ import re
 
 
 BIN = re.compile(r"(normal|side|interrupt|guard)@(\d+):(\d+)=(\d+)")
-KINDS = {"method-trace", "caller-loop", "fused-loop"}
+KINDS = {"method-trace", "caller-loop", "fused-loop", "general-loop"}
 
 
 def parse_bins(field):
@@ -79,6 +79,30 @@ def report(path, stock_total=None):
             raise ValueError(f"{label}: native entry and transfer counts differ")
         print(f'  {label}, entry word {row["header_pc"]}')
         print(f"    {entries:,} native entries, {transfers:,} native-to-VM transfers")
+        if row["region_kind"] == "general-loop":
+            direct = int(row["general_direct_operations"])
+            helpers = int(row["general_helper_operations"])
+            trips = int(row["native_iterations"])
+            multi = int(row["general_multi_iteration_entries"])
+            longest = int(row["general_max_iterations"])
+            if entries != transfers or min(direct, helpers, trips, multi, longest) < 0 or multi > entries:
+                raise ValueError(f"{label}: inconsistent general loop counts")
+            print(f'    Graph has {row["general_direct_nodes"]} direct nodes, '
+                  f'{row["general_helper_nodes"]} helper nodes and {row["general_exit_edges"]} exit edges')
+            print(f"    {direct:,} directly executed bytecodes, {helpers:,} helper bytecodes")
+            if row.get("general_strlen_direct") or row.get("general_strlen_fallback"):
+                hits = int(row["general_strlen_direct"])
+                fallbacks = int(row["general_strlen_fallback"])
+                if not 0 <= hits <= direct or fallbacks < 0:
+                    raise ValueError(f"{label}: inconsistent STRLEN counts")
+                if hits or fallbacks:
+                    print(f"    STRLEN ran directly {hits:,} times and used its helper {fallbacks:,} times")
+            print(f"    {trips:,} native backedges, maximum {longest:,} per entry; "
+                  f"{multi:,} entries took multiple backedges")
+            print(f'    Exits by reason and PC: {row["general_exits_by_pc"]}')
+            native_total += direct + helpers
+            known_total += transfers
+            continue
         if row["region_kind"] == "fused-loop":
             if entries != transfers:
                 raise ValueError(f"{label}: native entry and transfer counts differ")
@@ -116,7 +140,7 @@ def report(path, stock_total=None):
         if unknown:
             print(f"    {unknown:,} transfers have no retired-length sample")
     if not rows:
-        print("  No method or caller regions entered native code.")
+        print("  No profiled method, caller, fused or general region entered native code.")
     guarded = [row for row in sites if row["region_kind"] == "fused-loop"
                and int(row.get("runtime_guards") or 0)]
     for row in sorted(guarded, key=lambda row: -int(row["runtime_guards"])):
@@ -171,7 +195,7 @@ def main():
             report(path, stock_total)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"{path}: {error}\n")
-    print("Counts cover generated method and caller regions. Elapsed-time attribution needs timing data.")
+    print("Counts cover generated regions. Elapsed-time attribution needs timing data.")
     if stock_total is None:
         print("Whole-program coverage needs a matched stock bytecode profile.")
     else:

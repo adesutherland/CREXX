@@ -42,6 +42,11 @@ def check_profile(row, **expected):
     require(all(row[key] == str(value) for key, value in expected.items()), row)
 
 
+def with_fast_paths(settings, mkref, ret):
+    return dict(settings, CREXX_RXVM_JIT_FAST_MKREF=str(mkref),
+                CREXX_RXVM_JIT_FAST_RET=str(ret))
+
+
 def assemble(assembler, env, source, image):
     assembled = execute([assembler, "-n", "-o", image, source], env)
     require(assembled.returncode == 0, assembled.stdout + assembled.stderr)
@@ -72,9 +77,60 @@ def check_fixture(root, env, args, asynchronous):
                           entries=1 if mode == 0 else 2,
                           fused_frame_materializations=int(mode != 0),
                           fused_side_exits=int(mode == 1), guards=int(mode == 2),
-                          runtime_guards=0, interrupts=0)
+                          runtime_guards=0, interrupts=0, fused_fast_mkref=0, fused_fast_ret=0)
+    check_fast_paths(root, env, args, source)
     check_external_entry(root, env, args, source)
     check_relink(root, env, args, image)
+
+
+def check_fast_paths(root, env, args, source):
+    assembler, stock, jit = args
+    variant = root / "fused_owned_payloads.rxas"
+    image = variant.with_suffix(".rxbin")
+    original = source.read_text()
+    replacements = (
+        (".globals=5", ".globals=6"),
+        ("initialized:\n", "initialized:\n    mkref g5,r5\n"),
+        ("    bne set_x,r1,2", "    beq warm_x,r1,1\n    bne set_x,r1,2"),
+        ("    load r3,499", "warm_x:\n    load r3,499"),
+        ("    ieq r3,g0,1\n    bne fail,r6,r3", "    bne fail,r6,1"),
+        ("    bne check_x,r1,2", "    beq warm_wall,r1,1\n    bne check_x,r1,2"),
+        ("    load r3,500\ncheck_x:", "warm_wall:\n    load r3,500\ncheck_x:"),
+        ("    load r0,1\n    brf finished,g4", """    linkref r3,g5
+    load r3,"owned reference destination"
+    unlink r3
+    load r0,"owned returned buffer"
+    load r0,1
+    brf finished,g4"""),
+        ("    linkref r7,r5\n    load r3,99", """    linkref r9,g5
+    linkref r7,r9
+    unlink r9
+    load r3,99"""),
+    )
+    for before, after in replacements:
+        require(original.count(before) == 1, before)
+        original = original.replace(before, after)
+    variant.write_text(original)
+    assemble(assembler, env, variant, image)
+
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) == (0, PASS, ""),
+            reference)
+    for poll in ("strict", "header"):
+        for mkref, ret in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            path = root / f"fast-paths-{poll}-{mkref}-{ret}.csv"
+            settings = with_fast_paths(fused_settings(env, path, poll), mkref, ret)
+            same_execution(reference, execute([jit, image], settings))
+            # The variant inserts MKREF (three words) and BEQ (four words)
+            # before the header. Ball 1's interpreted collision leaves stale
+            # buffers in both destinations. Ball 2 cleans them with the full
+            # operations. Ball 3 can use both fast paths and must preserve the
+            # alias to r5 that the final array write follows through g5.
+            row = fused_row(path, "main", HEADER + 7, poll, header_bound=33)
+            check_profile(row, entries=1, native_iterations=2, normal_exits=1,
+                          fused_frame_materializations=0, fused_side_exits=0,
+                          fused_operations=66, guards=0, runtime_guards=0, interrupts=0,
+                          fused_fast_mkref=mkref, fused_fast_ret=ret)
 
 
 def check_external_entry(root, env, args, source):
@@ -136,7 +192,8 @@ def check_signal(root, env, vm, image):
         expected = (0, f"interrupt at {resume_pc}{state}\n{PASS}", "")
         require(reference == expected, reference)
         path = root / f"signal-{mode}-{poll}.csv"
-        observed = with_signal(vm, image, fused_settings(env, path, poll), native=True,
+        settings = with_fast_paths(fused_settings(env, path, poll), 1, 1)
+        observed = with_signal(vm, image, settings, native=True,
                                pc=native_pc, visits=1, args=arguments)
         require(observed == expected, observed)
         row = fused_row(path, "main", HEADER, poll, header_bound=33)

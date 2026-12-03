@@ -20,10 +20,11 @@ rxvm_jit_sites *rxvm_jit_sites_create(void);
 void rxvm_jit_sites_destroy(rxvm_jit_sites *sites);
 
 /* from_pc must be the preceding instruction in this same interpreted frame.
- * Only a taken edge from this site's canonical latch increments its heat. */
+ * Only a taken edge from this site's canonical latch increments its heat.
+ * When requested, report a permanent refusal for this execution image. */
 const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         const struct module *mod, const struct proc_runtime *procedure,
-        size_t from_pc, size_t pc);
+        size_t from_pc, size_t pc, int *refused);
 
 /* Visit a method at the canonical instruction after its executed prologue. */
 const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,
@@ -55,11 +56,15 @@ const char *rxvm_jit_decode_fused(rxvm_jit_sites *, const struct module *,
         size_t *blocked_target_pc);
 int rxvm_jit_valid_fused_exit(const rxvm_jit_region *, uint32_t outcome,
         const rxvm_jit_state *);
-int rxvm_jit_fused_install(rxvm_jit_sites *, const rxvm_jit_site *,
+int rxvm_jit_valid_general_exit(const rxvm_jit_region *, uint32_t outcome,
+        const rxvm_jit_state *);
+/* Defined by the research switch VM. A null result marks an effect boundary. */
+rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode);
+int rxvm_jit_loop_install(rxvm_jit_sites *, const rxvm_jit_site *,
         union bin_code *word, int private_opcode);
-const rxvm_jit_site *rxvm_jit_fused_installed(const rxvm_jit_sites *,
+const rxvm_jit_site *rxvm_jit_loop_installed(const rxvm_jit_sites *,
         const struct proc_runtime *, const union bin_code *word);
-void rxvm_jit_fused_restore(const rxvm_jit_site *);
+void rxvm_jit_loop_restore(const rxvm_jit_site *);
 typedef enum rxvm_jit_fused_guard_reason {
     RXVM_JIT_FUSED_ARGUMENT_LIFETIME,
     RXVM_JIT_FUSED_CALLEE_CHANGED,
