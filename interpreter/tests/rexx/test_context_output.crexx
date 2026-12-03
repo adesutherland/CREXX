@@ -62,23 +62,35 @@ capture: procedure = .int
   if lines[0] <> 2 then return 3
   if lines[1] <> "first" | lines[2] <> "second" then return 4
   if error_text <> "prefix:stderr" then return 5
+  output_text = "prefix:"
+  error_text = "prefix:"
+  address CONSOLE "chunks" output output_text error error_text
+  expected = "prefix:first" || ('0d0a'x as .string) || "second"
+  if output_text <> expected then return 7
+  if error_text <> "prefix:stderr" then return 8
   counts = .int[]; counts[1] = 0; counts[2] = 0
-  stream = .addressredirect.output_stream(.flushcounter(reference counts))
+  stream_text = "prefix:"
+  stream = .addressredirect.output_stream(.flushcounter(reference counts,reference stream_text))
   status = _address("CONSOLE","chunks",.addressredirect.none(),stream,_redir2string(reference error_text))
-  if status <> 0 | counts[1] <> 13 | counts[2] <> 2 then return 6
+  if status <> 0 | counts[1] <> 13 | counts[2] <> 13 then return 6
+  if stream_text <> expected then return 9
   return 0
 
 crexxwrite: procedure = .int
   address crexx "echo CREXX_PRIVATE"
   return rc
 
-/** Count delivered bytes and calls on the underlying stream across copied
- * request endpoints and a new write after the provider's explicit flush. */
+/** Buffer stream output until each flush; observe delivered bytes and order
+ * without requiring a particular number of redundant empty flush calls. */
 flushcounter: class implements .addressbytestream
   _counts = reference .int[]
+  _target = reference .string
+  _pending = .string
   *: factory
-    arg counts = reference .int[]
+    arg counts = reference .int[], target = reference .string
     _counts = counts
+    _target = target
+    _pending = ""
     return
   input_snapshot: method = .binary
     return ''x as .binary
@@ -86,8 +98,12 @@ flushcounter: class implements .addressbytestream
     arg bytes = .binary
     counts = dereference _counts
     counts[1] = counts[1] + <blen>(bytes)
+    _pending = _pending || (bytes as .string)
     return
   finish: method = .void
+    target = dereference _target
+    target = target || _pending
+    _pending = ""
     counts = dereference _counts
-    counts[2] = counts[2] + 1
+    counts[2] = counts[1]
     return
