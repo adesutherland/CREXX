@@ -21,7 +21,7 @@ replaces the former interpreted performance programme.
 Keep schema meaning, exact constants and public checked handles independent of
 private storage layout. The [IR guide](../langtools/doc/ir-design.md#saved-forms-and-numeric-storage)
 owns numeric storage and lossless forms; the
-[RXAS guide](../langtools/doc/rxas-design.md#compose-target-optimization) owns
+[RXAS guide](../research/level-l/toolchain/langtools/doc/rxas-design.md#compose-target-optimization) owns
 retained service selection, validation, resource and ownership contracts.
 Those implemented controls remain useful. The comparative experiments require
 their own matched duties and do not restart the stopped campaign.

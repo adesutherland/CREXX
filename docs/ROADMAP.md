@@ -1069,7 +1069,7 @@ those implementations are excluded from normal builds. Any future copy
 elision must preserve the selected passing mode, evaluation order, selected
 storage, flags/cursors, reference lifetimes, native payloads and mutation
 through aliases or handlers.
-The [typed assignment API](../langtools/doc/rxas-design.md#typed-assignment-api)
+The [typed assignment API](../research/level-l/toolchain/langtools/doc/rxas-design.md#typed-assignment-api)
 owns the corresponding shared transport duties. These language proposals do
 not create another interpreted optimiser programme or approve new borrow syntax.
 

@@ -639,7 +639,7 @@ it must not replace the measured execution work with an expanding proof project.
      explicit finite cap and keep all writable diagnostic outputs outside the
      frozen input directory. Verify both rich RXAS checkpoints and the public
      rich result records against the ordinary worker before using the counts.
-     Before proposing a repair, use the [impact reporting tools](../../../performance/README.md#optimizer-impact-estimates)
+     Before proposing a repair, use the [impact reporting tools](performance/README.md#optimizer-impact-estimates)
      to rank the opportunities together. Record the ordinary unchanged-run
      spread, attributable time, eligible occurrences or bytes, and any overlap.
      Price removable work with matched, output-checked replay pairs, including
@@ -718,7 +718,7 @@ it must not replace the measured execution work with an expanding proof project.
   Keep raw byte comparison for generation convergence. Use the same input
   representation and a promptly reaped process for short route timings.
 
-  The [paired generated-code test](../../../langtools/rxas/tests/generated-quality/README.md)
+  The [paired generated-code test](langtools/rxas/tests/generated-quality/README.md)
   checks the BR-to-conditional shape from `llir.table.offset` and the INC/BR
   backedge from `llrecords.plan.prepare`. Both source and handwritten variants
   go through rich `all` and physical level 0. Check the final linked code and

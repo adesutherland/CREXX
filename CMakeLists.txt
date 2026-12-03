@@ -423,7 +423,7 @@ set(CREXX_RESEARCH_LANGUAGES "C;G" CACHE STRING "Experimental compiler languages
 add_subdirectory(langtools)
 if(CREXX_BUILD_TARGET_IO)
   message(FATAL_ERROR
-    "CREXX_BUILD_TARGET_IO selects frozen research that is no longer integrated with the production packages. See research/level-l/toolchain/README.md for its retained source and independent smoke boundary.")
+    "CREXX_BUILD_TARGET_IO selects frozen research that is no longer integrated with the production packages. See research/level-l/toolchain/PLAN.md for its retained source and independent smoke boundary.")
 endif()
 if(CREXX_BUILD_RESEARCH_COMPILERS)
   add_subdirectory(research/level-l/compilers)

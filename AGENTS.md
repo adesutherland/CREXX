@@ -127,7 +127,7 @@ weakening stable program semantics or changing the ISA.
     stale values in reused registers. Executable TRACE expressions/settings,
     actual SIGNAL/control effects and semantic source operations retain their
     ordinary duties. The owning contract is
-    [Diagnostic TRACE and optimization](langtools/doc/rxas-design.md#diagnostic-trace-and-optimization).
+    [Diagnostic TRACE and optimization](research/level-l/toolchain/langtools/doc/rxas-design.md#diagnostic-trace-and-optimization).
 
 11. **Optimisation need not hide itself.** Physical instruction addresses,
     opcode sequences, instruction counts and descriptive call-stack/image
@@ -455,7 +455,7 @@ cost without automatically launching a benchmark campaign. This exception does
 not waive actual SAN findings or agreed production-replacement gates.
 
 Shared Level L graph/proof performance work uses the qualified permanent passive
-observer specified by its [owning IR guide](langtools/doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract).
+observer specified by its [owning IR guide](research/level-l/toolchain/langtools/doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract).
 Use its bounded causal evidence to select the repair. The observer itself must preserve
 ordinary allowances and proof decisions: it must not ask extra proofs or alter
 solver work. This observer-only noninterference does not prohibit an approved
