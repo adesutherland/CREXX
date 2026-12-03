@@ -22,10 +22,8 @@ VM toolchain. The Level L specification language remains `options levell`.
 |---|---|
 | `langtools/` | `rxlang`, callable generation, bootstrap, tool helpers, general examples, documentation and independent tests. |
 | `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, semantic records, tree, AST, flow, IR and transformation implementation. |
-| `lib/rxfnsl/analysis/` | Optional graph observation/indexing, liveness, generic and persistent SSA, typed-IR adapters and structured effect proofs. |
+| `lib/rxfnsl/analysis/` | Graph indexing, liveness and structured effect proofs. |
 | `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records and register assignment. |
-| `lib/rxfnsl/target/` | Optional typed RXAS records, transfer/CFG/point/SSA facts, ownership, normalization and cleanup. |
-| `lib/rxfnsl/target/io/` | Optional Level L RXAS grammar, physical records, typed text adapters and separate assembler composition. |
 | `lib/rxfnsl/execute/` | Optional neutral IR execution with trusted host handlers. |
 | `lib/rxfnsl/unicode/` | Pinned Unicode property data and its build inputs. |
 | `research/level-l/compilers/` | Source-language grammars, semantic families, frontends, selectors, compiler services and language runtime adapters. |
@@ -45,26 +43,22 @@ make it a runtime dependency of every Level L program.
 | Image | Build target | Purpose and image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` | `rxfnsl` | Core SDK; depends on `library.rxbin`. |
-| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llgraphobserve`, `llirgraph`, `llirssa`, `llirssair`, `llireffects` and `llirinline`; depends on core and `library.rxbin`. |
-| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas` and `llrxasinline`; depends on `library.rxbin`. |
+| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llirgraph` and `llireffects`; depends on core and `library.rxbin`. |
+| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog` and `llrxas`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
-| `rxfnsl-target.rxbin` | `rxfnsl_target` | Typed RXAS target records, analyses and cleanup; depends on core, analysis, RXAS and `library.rxbin`. |
-| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasrecords`, `llrxasprojection`, `llrxasinput`, `llrxasoutput` and `llrxasopt`; depends on target, analysis, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
-| `rxfnsl-rxas-assemble.rxbin` | `rxfnsl_rxas_assemble` | `llrxasassemble`; depends on target I/O and its existing closure, plus the private `rxllbincodec` provider for the common RXBIN graph/codec. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
 
 `stage-l-libraries` prepares the four SDK images. `stage-l-tools` prepares the
 generator and tool libraries. Both are in normal `stage-product`.
-`CREXX_BUILD_TARGET_IO=ON` additionally includes both target images, the separate
-assembler image, `llrxas`/`llrxasopt` commands and their helper/provider closure
-in normal build/stage/install preparation; the default remains
-the four SDK images and tools above. Research
-compiler products require their opt-in stage and install component. The
+Experimental target tooling is retained separately in the
+[frozen research reference](../../research/level-l/toolchain/langtools/doc/README.md);
+its historical target-IO integration is unavailable. Research compiler products
+require their own opt-in stage and install component. The
 [bootstrap guide](bootstrap.md) describes the build prerequisites and standalone
 seed route.
 
-Every `rxfnsl` package, including the optional target adapters, links into its
+Each production `rxfnsl` package links into its
 own private `linked` directory. Its single publication owner copies the complete
 image to a non-importable private stage, then atomically renames it into `bin`.
 Concurrent discovery retains a whole old or new image; a failed producer leaves
@@ -273,22 +267,13 @@ make the frontends interchangeable or register runtime execution automatically.
 C source parsing, INTERPRET and source calls remain C-owned; native B builds
 the implementation rather than serving as a new research B frontend.
 
-`llirservices` supplies the core analysis/transformation service. Optional
-`llirinline` reconstructs compiler-resolved procedural calls from exact
-formal/presence/result maps, without language names or a semantic solver.
-Language adapters retain invocation-state and target preparation duties; the
-generic transform owns cloning, control mapping, budgets and atomic publication.
-Optional
-`llirgraph` adds indexed control, reachability, dominators, SCCs, natural loops
-and liveness. `llirssa.graph` adds a reducer-driven sparse version overlay;
-`llirssa.persistent` supplies native-shaped lazy state/location and
-state/storage/domain caches. `llirssair` supplies their distinct typed-IR
-consumers. Neither changes the saved core IR or makes target semantics generic.
-`llgraphobserve` records already available bounded counters and events without
-requesting proof facts. `llireffects` separates state domains, ownership, conditional
-result availability and failure/transfer/resume behavior. Its proof requests
-derive checked conclusions from declared premises. A caller-supplied fact is
-not interchangeable with a proved conclusion.
+`llirservices` supplies the core analysis/transformation service. `llirgraph`
+adds indexed control, reachability, dominators, SCCs, natural loops and liveness.
+`llireffects` separates state domains, ownership, conditional result availability
+and failure/transfer/resume behavior. Its proof requests derive checked
+conclusions from declared premises. A caller-supplied fact is not interchangeable
+with a proved conclusion. Experimental SSA, passive observation and generic
+inlining remain in the [frozen IR research reference](../../research/level-l/toolchain/langtools/doc/ir-design.md).
 
 Analysis objects and proofs belong to one exact live owner/revision; equal
 serialized bytes from another owner do not substitute. Protection, indirect
@@ -316,64 +301,13 @@ assembler. The emitted static application needs only its emitted runtime
 dependencies, not the producer's allocator. See the
 [RXAS reference](rxas-design.md).
 
-### Typed RXAS analysis and cleanup
+### Research target tooling
 
-The separate target package stores checked RXAS records over core IR.
-`lltargettransfer` interprets the catalogue's ordered effects and explicit
-adapter premises; `lltargetcfg` preserves actual control edges and phases.
-The retained `lltargetflow` producer and demand-driven `llrxasssa` producer serve
-target consumers with different internal algorithms. Cleanup's existing
-`engine` argument selects `current` or `ssa`; `current` remains the preferred
-default. An unavailable or refused fact keeps an optional edit unchanged.
-The shared SSA kernels and typed-IR adapters are reusable qualified capabilities;
-the forced-SSA cleanup integration still has an unmet elapsed replacement gate.
-No automatic strategy or full-budget fallback is implemented. See the
-[target strategy recipe](user-guide.md#rxas-cleanup-and-analysis-strategies) and
-[target contract](rxas-design.md).
-
-Text parsing/emission belongs to `llrxasinput`/`llrxasoutput` in the separately
-selected target-I/O image. These producer libraries are not runtime dependencies
-of the static application they emit. `llrxasinput` exposes distinct physical
-records and strict typed-target adapters over one prepared grammar.
-The separate `llrxasassemble` image binds physical records directly, preserving
-same-start procedures and fallthrough without optional analysis. It selects
-symbols/constants/metadata/layout/fixups in Level L and passes only resolved
-cells and existing RXC7/RXD7 records through the private `rxllbincodec` binding
-to common `rxbin`. The `llrxas` command packs this closure, including its native
-providers; ordinary invocation needs no native assembler. Optimization defaults to OFF:
-no cleanup, point flow, assignment or register renaming runs. The existing typed
-and text consumers do not acquire the codec provider. See the
-[physical assembler contract](rxas-design.md#assemble-physical-rxas-with-optimization-off).
-OFF remains the default. Explicit level 1 uses the separate assembler image's
-`llrxasmachine`/`llrxaslegacy`/`llrxaslegacyproof` composition: one symbolic
-resolved queue, bounded native-family edits and demand-driven existing shared
-graph/persistent facts precede the binder's final layout. Its optimizer allowance
-is separate from physical assembly; the typed-reader/text-optimizer image and
-native codec contract remain independent.
-Selected local macOS ARM64 family, physical, runtime, resource/lifecycle and
-installed-consumer checks qualify this explicit level. The maintained generated
-G input and Sieve refuse at the 1M optimizer cap; an explicit larger request
-does not guarantee completion. Construction cost remains
-distinct from emitted-program runtime; no general native-gap, platform or
-release qualification follows.
-The target-I/O image's `llrxasopt` service composes those owners with existing target
-cleanup and assignment. The optional `llrxasopt` command adds file input and
-atomic publication, with no optimizer of its own. Input preparation has a separate
-5M-work profile. Cleanup and rendering each default to 1M work; the command can
-select explicit work caps without retrying. Each owner retains a 64MiB logical-byte
-cap, and usage reports their sum. Grammar/lexer/parser policies remain separate.
-`engine=none` uses only validated input, admission and rendering; cleanup,
-assignment and point solving are not constructed. Native legacy RXAS optimization
-remains an external baseline control, distinct from the Level L higher engines.
-Native `rxas -n` is still the encoding bridge after this text transformation.
-This optional composition is locally qualified on macOS ARM64 normal Debug with
-one application VM, independent compiler/hand values, metadata/failure controls
-and an installed command consumer. Disabled cleanup/native legacy correctness
-and explicitly budgeted higher cleanup are separate qualified routes. Full
-optimization beyond the OFF assembler, optimization tiers and broader qualification remain
-future work. Large compiler cleanup cost remains an open shared-owner algorithmic
-defect, and residual loop staging/branch work is an optimization limit rather
-than an extra semantic duty.
+Typed RXAS analysis, target cleanup, text adapters and the Level L assembler
+are retained in the [frozen target reference](../../research/level-l/toolchain/langtools/doc/rxas-design.md).
+They are outside the production packages and ordinary build/test/install graph.
+The supported `llrxas` module constructs selected instructions; the production
+`rxas` command assembles them.
 
 ### Neutral IR execution
 

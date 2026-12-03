@@ -176,8 +176,8 @@ Adapters must convert their additional registered VM events to owned failure
 outcomes before leaving dispatch. Lifecycle callbacks must stay within the
 captured fault set; type services remain pure. A host abort supplies an already
 owned outcome rather than raising a language-specific event through the runner.
-The C adapter catches its Classic events in dispatch; its current frame hooks
-only manage storage and perform no Classic semantic or host-callback work.
+Research language adapters own any additional language-specific capture; their
+integration does not add a dependency to generic IR execution.
 
 ## Bounds and integration limits
 

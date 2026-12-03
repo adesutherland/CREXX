@@ -158,8 +158,8 @@ shared Level L. The later GAV trial generated static B/RXAS actions from one
 shared LR-kernel emitter, but its marginal inclusive parser benefit did not
 justify the added generation/build cost. The user withdrew that experiment and
 the slower bind-inclusive AST text-view trial; the
-[enduring decision](../../performance/DECISIONS.md#level-l-gav-01--withdraw-generated-actions-and-text-views)
-owns the bounded findings and reopening conditions. Generic parsing and AST
+[generic Level L plan](../../research/level-l/PLAN.md) owns the remaining scope
+and any decision to reopen that trial. Generic parsing and AST
 manipulation remain the baseline.
 
 ## Generated compact RECORD profile
@@ -435,9 +435,9 @@ direct CLI writes have no atomic publication guarantee; the wrapper owns publica
 ## CMake persistence and atomic publication
 
 Use boolean `REUSE_LEXER=ON` for `generate.cmake`. Derive one private cache
-location from `OUTPUT`; do not accept a freely shared cache path. The research
-C grammar and optional target RXAS grammar opt in. Global, user and bootstrap
-caches stay disabled by default. The persistent ignored-build artifact is owned
+location from `OUTPUT`; do not accept a freely shared cache path. Each
+generation owner opts in explicitly. Global, user and bootstrap caches stay
+disabled by default. The persistent ignored-build artifact is owned
 and cleaned by its generation target; it is not a log, receipt or retained
 diagnostic bundle.
 
@@ -450,16 +450,12 @@ shared cache state or a persistent cache lock.
 
 The private manifest records SHA256 of the actual `rxlang` executable, or the
 ordered VM plus linked-image pair, the wrapper identity and capsule checksum.
-The prepared RXAS grammar build may instead pass its checked
-`generator.identity` as the wrapper's generator fingerprint. That identity
-hashes the maintained Level L source closure, library/SDK images, seed compiler,
-assembler, VM and C packer, the native C compiler and flags, RXPA shim, the
-compiled `rxlinkmain` object and `rxdaslib`. It deliberately omits the separate
-inline-service object: generation invokes ordinary `rxlink -s` without an
-inline-service selection, and that path returns before entering the service.
-An inline-service-only relink therefore may reuse a capsule; changing the
-linker main object or any listed dependency invalidates it. Callers without a
-prepared identity retain the exact executable fingerprint contract.
+A caller may instead pass a checked `generator.identity` as the wrapper
+fingerprint. The pre-L0 identity hashes the maintained Level L source closure,
+library/SDK images, seed compiler, assembler, VM and C packer, the native C
+compiler and flags, RXPA shim, compiled `rxlinkmain` object and `rxdaslib`.
+Changing a listed input invalidates that identity. Callers without a prepared
+identity retain the exact executable fingerprint contract.
 The `.rxl` source is not the persistence key: parser-only edits must be able to
 reuse matching lexical construction after fresh full admission.
 Reuse assumes unchanged generator/stamp artifacts. A normal post-commit version
@@ -472,9 +468,9 @@ changes neither prior output nor cache. Replace staged cache data and manifest
 atomically per file, with the manifest last as commit marker; an interrupted or
 inconsistent pair is a miss on the next invocation. Do not rewrite an equal
 capsule or equal generated output. Publish changed output atomically as the real
-product. The prepared RXAS grammar, bootstrap L1/L2 syntax and Unicode lexer
-each own a successful-generation stamp and the generated RXAS as its byproduct,
-then assemble that RXAS in a separate rule.
+product. Bootstrap L1/L2 syntax and the Unicode lexer each own a successful
+generation stamp and the generated RXAS as its byproduct, then assemble that
+RXAS in a separate rule.
 An equal RXAS therefore does not force reassembly, while the success stamp
 prevents repeated no-op generation after a relink. Non-Ninja generators run a
 cheap missing-byproduct guard because Make does not rebuild an absent RXAS from
@@ -587,11 +583,9 @@ same grammar; retain serial execution when worker setup, copying or memory
 cost dominates. The adapter source is part of the generator stamp and linked
 Level L library used by each bootstrap stage.
 
-The approved narrow build policy defaults only the single maintained RXAS
-grammar owner to four workers, through
-`CREXX_RXAS_GRAMMAR_LEXER_WORKERS=4`; set this option to zero for serial
-construction. This selected owner has same-source serial/worker RXAS and
-capsule parity; it does not qualify a parallel default for other grammars.
+The archived target RXAS grammar had a separate worker-default policy; that
+owner is outside the production build. Its retained configuration is described
+in the [research generation reference](../../research/level-l/toolchain/langtools/doc/generation-design.md).
 The snapshot cap admits at most
 61,662–61,665 NFA states, depending on class count,
 while the ordinary NFA allowance is 65,536; a general worker default would
