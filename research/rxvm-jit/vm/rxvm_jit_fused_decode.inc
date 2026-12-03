@@ -1,6 +1,7 @@
 /* This decoder shares the canonical boundary map and the component shape
  * proofs with the caller and method decoders above. */
 #include "rxflags.h"
+#include "rxvm_jit_sweep_decode.inc"
 
 enum {
     FUSED_BOUND_BRANCH = 1,
@@ -164,6 +165,13 @@ const char *rxvm_jit_decode_fused(rxvm_jit_sites *sites, const module *mod,
         return "unsupported-fused-callee";
     const size_t bound = fused_poll_bound(method);
     if (bound == SIZE_MAX) return "unbounded-fused-poll-path";
+    rxvm_jit_fused_sweep *sweep = NULL;
+    if (sites->sweep_mode) {
+        refusal = decode_fused_sweep(sites, image, callee, method, body, ret, &sweep,
+                                     blocked_target_pc);
+        if (refusal) return refusal;
+        header_poll = 0;
+    }
 
     const uint32_t requested = (uint32_t)code[settype + 2].iconst;
     const uint32_t force = RXFLAGS_PUBLIC_WRITE(0, requested);
@@ -187,7 +195,8 @@ const char *rxvm_jit_decode_fused(rxvm_jit_sites *sites, const module *mod,
         .type_preserve = RXFLAGS_PUBLIC_WRITE(UINT32_MAX, requested) & ~force,
         .test_poll = caller->test_poll,
         .header_poll = header_poll,
-        .max_unpolled = header_poll ? bound : 1
+        .max_unpolled = header_poll ? bound : 1,
+        .sweep = sweep
     };
     region->header_pc = header_pc;
     region->kind = RXVM_JIT_FUSED_LOOP;
@@ -202,7 +211,7 @@ int rxvm_jit_valid_fused_exit(const rxvm_jit_region *region, uint32_t outcome,
     if (!region || !region->fused || !region->caller || !region->method)
         return 0;
     const rxvm_jit_fused *fused = region->fused;
-    if (!state || state->fused_in_callee > 1 ||
+    if (!state || state->fused_in_callee > (fused->sweep ? 2u : 1u) ||
         state->iterations > state->fused_retired ||
         (outcome != RXVM_JIT_EXIT_RESUME && outcome != RXVM_JIT_EXIT_GUARD &&
          outcome != RXVM_JIT_EXIT_INTERRUPT))
@@ -210,6 +219,14 @@ int rxvm_jit_valid_fused_exit(const rxvm_jit_region *region, uint32_t outcome,
     const size_t pc = state->exit_pc;
     if (outcome == RXVM_JIT_EXIT_INTERRUPT && fused->header_poll)
         return !state->fused_in_callee && pc == region->header_pc;
+    if (fused->sweep && state->fused_in_callee) {
+        const rxvm_jit_fused_sweep *sweep = fused->sweep;
+        if (outcome == RXVM_JIT_EXIT_RESUME) return 0;
+        if (state->fused_in_callee == 2)
+            return sweep_node_index(sweep->abs, sweep->abs_count, pc) != SIZE_MAX;
+        return pc == fused->callee_entry_pc || pc == fused->callee_numeric_pc ||
+               sweep_node_index(sweep->method, sweep->method_count, pc) != SIZE_MAX;
+    }
     if (state->fused_in_callee) {
         const rxvm_jit_method *method = region->method;
         if (outcome != RXVM_JIT_EXIT_RESUME &&

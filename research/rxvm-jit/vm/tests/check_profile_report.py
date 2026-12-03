@@ -68,6 +68,14 @@ def check_profile_report(root, env):
     result = run(invalid)
     require(result.returncode == 1 and "inconsistent fused" in result.stderr, result)
 
+    sweep = dict(fused, region_kind="fused-sweep", fused_sweep_completed=0,
+                 fused_sweep_abs_exits=1, fused_frame_materializations=2,
+                 fused_collided_balls=2, fused_corner_balls=1)
+    sweep_fields = tuple(dict.fromkeys((*fused_fields, *sweep)))
+    result = run(write_csv(root / "report-sweep.csv", sweep_fields, [sweep]), stock)
+    require(result.returncode == 0 and "2 collided balls, 1 corners" in result.stdout
+            and "coverage: 40.00%" in result.stdout, result)
+
     general = dict(caller, region_kind="general-loop", entries=2, exits=2,
                    general_direct_nodes=3, general_helper_nodes=2, general_exit_edges=1,
                    general_direct_operations=14, general_helper_operations=6,

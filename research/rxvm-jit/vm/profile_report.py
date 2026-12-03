@@ -8,7 +8,8 @@ import re
 
 
 BIN = re.compile(r"(normal|side|interrupt|guard)@(\d+):(\d+)=(\d+)")
-KINDS = {"method-trace", "caller-loop", "fused-loop", "general-loop"}
+FUSED_KINDS = {"fused-loop", "fused-sweep"}
+KINDS = {"method-trace", "caller-loop", "general-loop"} | FUSED_KINDS
 
 
 def parse_bins(field):
@@ -103,15 +104,24 @@ def report(path, stock_total=None):
             native_total += direct + helpers
             known_total += transfers
             continue
-        if row["region_kind"] == "fused-loop":
+        if row["region_kind"] in FUSED_KINDS:
             if entries != transfers:
                 raise ValueError(f"{label}: native entry and transfer counts differ")
             total = int(row["fused_operations"])
             completed = int(row["native_iterations"])
             frames = int(row["fused_frame_materializations"])
             reserved = int(row["fused_frame_reservations"])
-            if not (0 <= completed <= total and 0 <= frames <= reserved == entries):
+            nested_exits = int(row.get("fused_sweep_abs_exits") or 0)
+            if not (0 <= completed <= total and reserved == entries
+                    and 0 <= nested_exits <= entries and 0 <= frames <= reserved + nested_exits):
                 raise ValueError(f"{label}: inconsistent fused instruction or frame counts")
+            if row["region_kind"] == "fused-sweep":
+                sweeps = int(row["fused_sweep_completed"])
+                balls = int(row["fused_collided_balls"])
+                corners = int(row["fused_corner_balls"])
+                if not (0 <= sweeps <= entries and 0 <= corners <= balls <= completed):
+                    raise ValueError(f"{label}: inconsistent sweep counts")
+                print(f"    {sweeps:,} sweep-end exits, {balls:,} collided balls, {corners:,} corners")
             print(f"    {completed:,} inlined returns, {completed / entries:.2f} per native entry")
             print(f"    {total:,} retired RXVM bytecodes, {total / entries:.2f} per native entry")
             print(f"    {reserved:,} frame reservations, {frames:,} materialized callee frames")
@@ -141,7 +151,7 @@ def report(path, stock_total=None):
             print(f"    {unknown:,} transfers have no retired-length sample")
     if not rows:
         print("  No profiled method, caller, fused or general region entered native code.")
-    guarded = [row for row in sites if row["region_kind"] == "fused-loop"
+    guarded = [row for row in sites if row["region_kind"] in FUSED_KINDS
                and int(row.get("runtime_guards") or 0)]
     for row in sorted(guarded, key=lambda row: -int(row["runtime_guards"])):
         print(f'  {row["module"]} / {row["procedure"]} word {row["header_pc"]}: '

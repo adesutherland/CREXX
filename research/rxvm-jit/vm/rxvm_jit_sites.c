@@ -86,13 +86,16 @@ typedef struct site_record {
     uint64_t general_installations, general_strlen_direct, general_strlen_fallback;
     general_exit_bin *general_exits;
     uint64_t fused_fast_mkref, fused_fast_ret;
+    uint64_t fused_sweep_completed, fused_sweep_abs_exits;
+    uint64_t fused_collision_arms[RXVM_JIT_SWEEP_ARMS];
+    uint64_t fused_collided_balls, fused_corner_balls;
     uint64_t fused_runtime_guards[RXVM_JIT_FUSED_GUARD_REASON_COUNT];
     bin_code *patch_word;
     bin_code original_word;
     int patch_index, patch_opcode;
     retired_exit_bin *retired_exits;
     uint64_t retired_unknown;
-    int method_profile, caller_profile, fused_profile;
+    int method_profile, caller_profile, fused_profile, sweep;
     const char *refusal;
 } site_record;
 
@@ -139,7 +142,7 @@ struct rxvm_jit_sites {
     int cache_method_calls;
     int method_side_path;
     int caller_mode;
-    int fused_mode, fused_header_poll, general_mode, general_direct;
+    int fused_mode, fused_header_poll, general_mode, general_direct, sweep_mode;
     int fused_fast_mkref, fused_fast_ret;
     site_record **patch_slots;
     size_t patch_count;
@@ -186,11 +189,12 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         sites->method_side_path = sites->method_mode &&
                                   side_path && strcmp(side_path, "1") == 0;
         sites->caller_mode = caller_loop && strcmp(caller_loop, "1") == 0;
-        sites->fused_mode = mode && strcmp(mode, "fused") == 0;
+        sites->sweep_mode = mode && strcmp(mode, "sweep") == 0;
+        sites->fused_mode = sites->sweep_mode || (mode && strcmp(mode, "fused") == 0);
         sites->general_mode = mode && strcmp(mode, "general") == 0;
         sites->general_direct = sites->general_mode && general_direct &&
                                 strcmp(general_direct, "1") == 0;
-        sites->fused_header_poll = poll && strcmp(poll, "header") == 0;
+        sites->fused_header_poll = !sites->sweep_mode && poll && strcmp(poll, "header") == 0;
         sites->fused_fast_mkref = sites->fused_mode && fast_mkref && strcmp(fast_mkref, "1") == 0;
         sites->fused_fast_ret = sites->fused_mode && fast_ret && strcmp(fast_ret, "1") == 0;
         if (path && *path) sites->profile_path = copy_string(path);
@@ -663,6 +667,7 @@ static int compile_fused(rxvm_jit_sites *sites, const module *mod,
                 &record->blocked_target_pc);
     }
     if (record->refusal) {
+        if (fused) free((rxvm_jit_fused_sweep *)fused->sweep);
         free(fused);
         free(caller);
         free(method);
@@ -710,6 +715,7 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         if (sites->fused_mode) {
             record->site.region.kind = RXVM_JIT_FUSED_LOOP;
             record->fused_profile = sites->profile_path != NULL;
+            record->sweep = sites->sweep_mode;
         }
         if (sites->general_mode) record->site.region.kind = RXVM_JIT_GENERAL_LOOP;
         record->procedure = procedure;
@@ -1620,12 +1626,27 @@ void rxvm_jit_fused_record(const rxvm_jit_site *site, uint32_t outcome,
     record->entries = add_count(record->entries, 1);
     record->fused_frame_reservations = add_count(record->fused_frame_reservations, 1);
     if (materialized)
-        record->fused_frame_materializations = add_count(record->fused_frame_materializations, 1);
+        record->fused_frame_materializations = add_count(record->fused_frame_materializations,
+                                                         (uint64_t)materialized);
     if (state) {
         record->native_iterations = add_count(record->native_iterations, state->iterations);
         record->fused_operations = add_count(record->fused_operations, state->fused_retired);
         record->fused_fast_mkref = add_count(record->fused_fast_mkref, state->fused_fast_mkref);
         record->fused_fast_ret = add_count(record->fused_fast_ret, state->fused_fast_ret);
+        if (record->sweep) {
+            if (state->fused_in_callee == 2)
+                record->fused_sweep_abs_exits = add_count(record->fused_sweep_abs_exits, 1);
+            if (outcome == RXVM_JIT_EXIT_RESUME && !state->fused_in_callee &&
+                state->exit_pc == site->region.taken_pc)
+                record->fused_sweep_completed = add_count(record->fused_sweep_completed, 1);
+            for (size_t i = 0; i < RXVM_JIT_SWEEP_ARMS; ++i)
+                record->fused_collision_arms[i] = add_count(record->fused_collision_arms[i],
+                                                            state->fused_sweep_collisions[i]);
+            record->fused_collided_balls = add_count(record->fused_collided_balls,
+                                                     state->fused_sweep_collided_balls);
+            record->fused_corner_balls = add_count(record->fused_corner_balls,
+                                                   state->fused_sweep_corner_balls);
+        }
     }
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
@@ -1752,7 +1773,10 @@ static void write_profile(const rxvm_jit_sites *sites)
           "general_direct_nodes,general_helper_nodes,general_exit_edges,"
           "general_direct_operations,general_helper_operations,general_max_iterations,"
           "general_multi_iteration_entries,general_exits_by_pc,general_installations,"
-          "general_strlen_direct,general_strlen_fallback\n", out);
+          "general_strlen_direct,general_strlen_fallback,"
+          "fused_sweep_completed,fused_sweep_abs_exits,fused_collision_x_high,"
+          "fused_collision_x_low,fused_collision_y_high,fused_collision_y_low,"
+          "fused_collided_balls,fused_corner_balls\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1792,7 +1816,8 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
-            const char *kind = general ? "general-loop" : fused ? "fused-loop" :
+            const char *kind = general ? "general-loop" : record->sweep ? "fused-sweep" :
+                fused ? "fused-loop" :
                 (caller ? "caller-loop" : (method ? "method-trace" :
                 (prefix ? "attribute-prefix" : (record->region_valid ? "signal-loop" : ""))));
             fprintf(out, ",%s,%" PRIu64 ",%" PRIu64 ",",
@@ -1830,6 +1855,12 @@ static void write_profile(const rxvm_jit_sites *sites)
             }
             fprintf(out, ",%" PRIu64 ",%" PRIu64, record->fused_fast_mkref, record->fused_fast_ret);
             write_general_profile(out, record);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64, record->fused_sweep_completed,
+                    record->fused_sweep_abs_exits);
+            for (size_t i = 0; i < RXVM_JIT_SWEEP_ARMS; ++i)
+                fprintf(out, ",%" PRIu64, record->fused_collision_arms[i]);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64, record->fused_collided_balls,
+                    record->fused_corner_balls);
             fputc('\n', out);
         }
     }
@@ -1853,6 +1884,8 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
             rxvm_jit_dispose(&record->site.program);
             free((rxvm_jit_method *)record->site.region.method);
             free((rxvm_jit_caller *)record->site.region.caller);
+            if (record->site.region.fused)
+                free((rxvm_jit_fused_sweep *)record->site.region.fused->sweep);
             free((rxvm_jit_fused *)record->site.region.fused);
             const rxvm_jit_general *general = record->site.region.general;
             if (general) free((rxvm_jit_general_node *)general->nodes);

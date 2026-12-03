@@ -648,7 +648,19 @@ with Adrian.
    isolated general entry with the current shared research dispatch and
    validate both JIT-disabled and fused-mode costs.
 
-   **Recommended next experiments, in order.** These are research proposals
+   **Full-sweep Bounce experiment.** The research switch VM compiles the
+   per-ball traversal, all four collision arms and the resolved bytecode
+   `intabs` on the original objects. The fixtures check object fields,
+   per-sweep counts, overflow and precise signal delivery inside both
+   methods. Warm sweeps complete in one native entry. The remaining costs
+   include reference creation and scalar return transfer inside the native
+   loop. Phase CPU time and whole-program elapsed time improved on Mac and
+   Linux against the frozen stock and fused controls. The standard whole
+   workload fell short of the 2× hypothesis on both hosts. The separate
+   [phase probe and full-sweep guide](../research/rxvm-jit/vm/README.md#measuring-a-complete-bounce-sweep)
+   describe the measurement. Broader workload and production selection remain open.
+
+   **Other proposed experiments.** These are research proposals
    under STEP04. Keep the ordinary switch build, unchanged RXBIN and strict
    signal semantics as controls on both ARM64 hosts.
 

@@ -1,4 +1,4 @@
-"""Sample a Linux program launched by GDB with an RXVM code map."""
+"""Sample a Linux program launched by GDB, optionally resolving RXVM code."""
 
 from collections import Counter
 import math
@@ -18,6 +18,9 @@ from sample_report import read_code_map
 
 
 def warmup(map_path, region_count, wait_seconds, cancelled):
+    if map_path is None:
+        cancelled.wait(0.5)
+        return
     deadline = time.monotonic() + wait_seconds
     while not cancelled.is_set():
         try:
@@ -102,7 +105,8 @@ def sample_program(map_path, region_count, wait_seconds, sample_count):
             driver.start()
         try:
             if resume() and not worker_errors:
-                read_code_map(map_path.read_text(encoding="utf-8"), pid)
+                if map_path:
+                    read_code_map(map_path.read_text(encoding="utf-8"), pid)
                 for _ in range(sample_count):
                     armed.set()
                     if not resume():
@@ -124,7 +128,7 @@ def sample_program(map_path, region_count, wait_seconds, sample_count):
         raise ValueError(str(worker_errors[0]))
     if exit_codes != [0] or len(samples) != sample_count:
         raise ValueError(f"exit codes {exit_codes}, collected {len(samples)}/{sample_count} samples")
-    ranges = read_code_map(map_path.read_text(encoding="utf-8"), pid)
+    ranges = read_code_map(map_path.read_text(encoding="utf-8"), pid) if map_path else []
     native = Counter({name: 0 for _, _, name in ranges})
     remaining = Counter()
     for address, symbol in samples:
@@ -143,8 +147,8 @@ def sample_program(map_path, region_count, wait_seconds, sample_count):
 
 def main():
     raw_path = os.environ.get("CREXX_RXVM_JIT_CODE_MAP", "")
-    map_path = Path(raw_path)
-    if not map_path.is_absolute() or os.path.lexists(map_path) or not map_path.parent.is_dir():
+    map_path = Path(raw_path) if raw_path else None
+    if map_path and (not map_path.is_absolute() or os.path.lexists(map_path) or not map_path.parent.is_dir()):
         raise ValueError("CREXX_RXVM_JIT_CODE_MAP needs a fresh absolute path in an existing directory")
     sample_count = int(os.environ.get("CREXX_RXVM_GDB_SAMPLES", "1600"))
     region_count = int(os.environ.get("CREXX_RXVM_GDB_MAP_REGIONS", "2"))

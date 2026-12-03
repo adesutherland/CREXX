@@ -718,6 +718,8 @@ bool graph_acyclic_between_polls(const llvm::Function &function,
     return true;
 }
 
+#include "rxvm_jit_sweep_orc.inc"
+
 rxvm_jit_region fused_method_region(const rxvm_jit_region &region) {
     rxvm_jit_region method{};
     method.kind = RXVM_JIT_METHOD_TRACE;
@@ -748,13 +750,14 @@ bool valid_fused(const rxvm_jit_region &region) {
         fused.test_poll != region.method->test_poll ||
         !fused.max_unpolled || region.method->side_count)
         return false;
-    return valid_method(fused_method_region(region));
+    return valid_method(fused_method_region(region)) && (!fused.sweep || valid_sweep(region));
 }
 
 bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
     const auto &fused = *region.fused;
     const auto &caller = *region.caller;
-    auto *body = lower_method_trace(module, fused_method_region(region), !fused.header_poll, true);
+    auto *body = fused.sweep ? SweepIR(module, region).lower()
+        : lower_method_trace(module, fused_method_region(region), !fused.header_poll, true);
     body->addFnAttr(llvm::Attribute::AlwaysInline);
 
     RegionIR code(module);
@@ -773,8 +776,12 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
     };
 
     ir.SetInsertPoint(code.add_block("entry"));
-    auto *child = ir.CreateAlloca(ir.getInt8Ty(), word(sizeof(rxvm_jit_state)), "method.state");
-    child->setAlignment(llvm::Align(alignof(rxvm_jit_state)));
+    llvm::Value *child = code.state;
+    if (!fused.sweep) {
+        auto *storage = ir.CreateAlloca(ir.getInt8Ty(), word(sizeof(rxvm_jit_state)), "method.state");
+        storage->setAlignment(llvm::Align(alignof(rxvm_jit_state)));
+        child = storage;
+    }
     auto *locals = load_pointer(offsetof(rxvm_jit_state, locals));
     auto *base = load_pointer(offsetof(rxvm_jit_state, base_locals));
     auto *pending = load_pointer(offsetof(rxvm_jit_state, pending));
@@ -787,7 +794,7 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
 
     llvm::Value *retired = ir.getInt64(0);
     llvm::Value *trips = ir.getInt64(0);
-    auto exit_block = [&](const char *name, llvm::Value *reason, llvm::Value *pc, bool in_callee,
+    auto exit_block = [&](const char *name, llvm::Value *reason, llvm::Value *pc, llvm::Value *depth,
                           llvm::Value *total) {
         llvm::IRBuilderBase::InsertPointGuard restore(ir);
         auto *block = code.add_block(name);
@@ -795,13 +802,12 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
         ir.CreateStore(pc, code.state_field(offsetof(rxvm_jit_state, exit_pc)));
         ir.CreateStore(trips, code.state_field(offsetof(rxvm_jit_state, iterations)));
         ir.CreateStore(total, code.state_field(offsetof(rxvm_jit_state, fused_retired)));
-        ir.CreateStore(ir.getInt32(in_callee),
-                       code.state_field(offsetof(rxvm_jit_state, fused_in_callee)));
+        ir.CreateStore(depth, code.state_field(offsetof(rxvm_jit_state, fused_in_callee)));
         ir.CreateRet(reason);
         return block;
     };
     auto stop = [&](const char *name, rxvm_jit_exit reason, size_t pc, bool in_callee) {
-        return exit_block(name, ir.getInt32(reason), word(pc), in_callee, retired);
+        return exit_block(name, ir.getInt32(reason), word(pc), ir.getInt32(in_callee), retired);
     };
     auto *ready = ir.CreateAnd(ir.CreateAnd(ir.CreateIsNotNull(locals), ir.CreateIsNotNull(base)),
         ir.CreateAnd(ir.CreateIsNotNull(fused.test_poll ? code.poll : pending),
@@ -829,7 +835,8 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
         } else {
             auto *waiting = ir.CreateLoad(pending_type, pending, "waiting");
             waiting->setAlignment(llvm::Align(alignof(sig_atomic_t)));
-            waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
+            waiting->setAtomic(fused.sweep ? llvm::AtomicOrdering::Acquire
+                                          : llvm::AtomicOrdering::Monotonic);
             waiting->setVolatile(true);
             auto *execute = code.add_block("execute");
             ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute);
@@ -911,13 +918,15 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
     helper(RXVM_JIT_FUSED_ASSERT, fused.callee_entry_pc, true);
     helper(RXVM_JIT_FUSED_NUMSCI, fused.callee_numeric_pc, true);
     auto child_field = [&](size_t offset) { return field(child, offset); };
-    ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_locals)),
-                   child_field(offsetof(rxvm_jit_state, locals)));
-    ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_base_locals)),
-                   child_field(offsetof(rxvm_jit_state, base_locals)));
-    ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_attributes)),
-                   child_field(offsetof(rxvm_jit_state, attributes)));
-    ir.CreateStore(pending, child_field(offsetof(rxvm_jit_state, pending)));
+    if (!fused.sweep) {
+        ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_locals)),
+                       child_field(offsetof(rxvm_jit_state, locals)));
+        ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_base_locals)),
+                       child_field(offsetof(rxvm_jit_state, base_locals)));
+        ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_attributes)),
+                       child_field(offsetof(rxvm_jit_state, attributes)));
+        ir.CreateStore(pending, child_field(offsetof(rxvm_jit_state, pending)));
+    }
     auto *outcome = ir.CreateCall(body, {child, code.poll, code.opaque});
     auto *pc = ir.CreateLoad(code.word, child_field(offsetof(rxvm_jit_state, exit_pc)));
     auto *completed = ir.CreateLoad(ir.getInt32Ty(), child_field(offsetof(rxvm_jit_state, completed)));
@@ -925,9 +934,12 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
     auto *returned = ir.CreateAnd(ir.CreateICmpEQ(pc, word(fused.callee_ret_pc)),
                                   ir.CreateICmpEQ(outcome, ir.getInt32(RXVM_JIT_EXIT_RESUME)));
     auto *ret = code.add_block("callee.ret");
-    ir.CreateCondBr(returned, ret, exit_block("callee.exit", outcome, pc, true, body_retired));
+    llvm::Value *depth = ir.getInt32(1);
+    if (fused.sweep)
+        depth = ir.CreateLoad(ir.getInt32Ty(), child_field(offsetof(rxvm_jit_state, fused_in_callee)));
+    ir.CreateCondBr(returned, ret, exit_block("callee.exit", outcome, pc, depth, body_retired));
     ir.SetInsertPoint(ret);
-    retired = ir.CreateAdd(retired, ir.getInt64(region.method->count));
+    retired = fused.sweep ? body_retired : ir.CreateAdd(retired, ir.getInt64(region.method->count));
     helper(RXVM_JIT_FUSED_RET, fused.callee_ret_pc, true);
     trips = ir.CreateAdd(trips, ir.getInt64(1));
 

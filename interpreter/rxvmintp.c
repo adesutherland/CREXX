@@ -5661,6 +5661,23 @@ typedef int instructions;
     rxvm_prepare_execution_image((module_), address_map,                       \
                                  private_r2_handler, private_r1_handler)
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+RX_INLINE void rxvm_jit_swap_frame_slots(stack_frame *frame, size_t first, size_t second) {
+    value *saved_value = frame->locals[first];
+    uint32_t saved_identity = frame->local_identity[first];
+    frame->locals[first] = frame->locals[second];
+    frame->locals[second] = saved_value;
+    frame->local_identity[first] = frame->local_identity[second];
+    frame->local_identity[second] = saved_identity;
+}
+
+#define RXVM_SWAP_PAIR(first_, second_)                                        \
+    do {                                                                       \
+        rxvm_jit_swap_frame_slots(current_frame, REG_IDX(first_), REG_IDX(second_)); \
+        RXVM_INSTRUMENTATION_SWAP(current_frame, REG_IDX(first_),               \
+                                  REG_IDX(second_));                            \
+    } while (0)
+#else
 #define RXVM_SWAP_PAIR(first_, second_)                                        \
     do {                                                                       \
         value *swap_value__ = REG_OP(first_);                                  \
@@ -5674,6 +5691,7 @@ typedef int instructions;
         RXVM_INSTRUMENTATION_SWAP(current_frame, REG_IDX(first_),               \
                                   REG_IDX(second_));                            \
     } while (0)
+#endif
 
 typedef enum rxvm_handler_result {
     RXVM_HANDLER_RESULT_DISPATCH = 0,
@@ -6723,7 +6741,9 @@ typedef struct {
     rxvm_context *vm;
     stack_frame *caller;
     stack_frame *callee;
+    stack_frame *abs;
     const rxvm_jit_region *region;
+    uint64_t finished_collision_arms;
     int in_callee;
     int reference_oom;
 } rxvm_jit_fused_run;
@@ -6813,6 +6833,84 @@ static int rxvm_jit_fused_move_scalar(value *destination, value *source) {
     return 1;
 }
 
+RX_INLINE stack_frame *rxvm_jit_fused_borrow_frame(proc_runtime *procedure, stack_frame *parent,
+        size_t argument_reg, bin_code *return_pc, rxvm_jit_fused_guard_reason *reason) {
+    stack_frame *spare = *procedure->frame_free_list;
+    *reason = RXVM_JIT_FUSED_NO_RECYCLED_FRAME;
+    if (!spare || spare->nominal_number_locals <= argument_reg) return NULL;
+    value *arg_count = spare->baselocals[argument_reg - 1];
+    *reason = RXVM_JIT_FUSED_ARGUMENT_LIFETIME;
+    if (!rxvm_jit_fused_can_discard(arg_count) || arg_count->reference_payload ||
+        arg_count->reference_identity) return NULL;
+
+    /* The canonical CALL owns allocation and its failure if the recycler has
+     * no available frame. A borrowed frame can stay inactive across trips. */
+    *reason = RXVM_JIT_FUSED_FRAME_LAYOUT;
+    return frame_f_prepare(procedure, 1, parent, return_pc, NULL, 0);
+}
+
+static int rxvm_jit_sweep_call_abs(rxvm_jit_fused_run *run, rxvm_jit_state *state, size_t pc) {
+    const rxvm_jit_fused_sweep *sweep = run->region->fused->sweep;
+    stack_frame *bounce = run->callee;
+    if (!sweep || run->in_callee != 1) return 0;
+
+    bin_code *call = bounce->procedure->binarySpace->module->execution_image + pc;
+    size_t count = call[3].index, source = call[4].index, window = call[5].index;
+    if (!bounce->locals[count] || bounce->locals[count]->int_value != 1 ||
+        !bounce->locals[source]) return 0;
+    if (!run->abs) {
+        rxvm_jit_fused_guard_reason reason;
+        run->abs = rxvm_jit_fused_borrow_frame((proc_runtime *)sweep->abs_procedure,
+                bounce, sweep->abs_argument_reg, call + 6, &reason);
+        if (!run->abs) return 0;
+        state->fused_abs_locals = run->abs->locals;
+        state->fused_abs_base_locals = run->abs->baselocals;
+    }
+
+    /* SWAPCALL takes both the result and borrowed argument after the swap.
+     * Preserve the identity permutation for handler-requested call unwinds. */
+    stack_frame *abs = run->abs;
+    rxvm_jit_swap_frame_slots(bounce, source, window);
+    abs->return_pc = call + 6;
+    abs->return_reg = bounce->locals[call[1].index];
+    abs->caller_arg_base = (uint32_t)window;
+    abs->num_context = bounce->num_context;
+    abs->locals[sweep->abs_argument_reg] = abs->baselocals[sweep->abs_argument_reg] =
+            bounce->locals[window];
+    run->in_callee = 2;
+    return 1;
+}
+
+static int rxvm_jit_sweep_return_abs(rxvm_jit_fused_run *run, size_t pc) {
+    stack_frame *abs = run->abs;
+    if (run->in_callee != 2) return 0;
+    size_t reg = abs->procedure->binarySpace->binary[pc + 1].index;
+    value *source = abs->locals[reg];
+    value *destination = abs->return_reg;
+    if (!source || !rxvm_jit_fused_can_discard(destination)) return 0;
+
+    if (reg < (size_t)abs->procedure->locals && source == abs->baselocals[reg]) {
+        if (!run->region->fused->fast_ret || !rxvm_jit_fused_move_scalar(destination, source))
+            move_value(destination, source);
+    } else {
+        /* The positive return reads the borrowed velocity cell. Copying a
+         * provider object or an owned attribute tree stays in the VM. */
+        if (!rxvm_jit_fused_can_discard(source)) return 0;
+        copy_value(destination, source);
+    }
+    run->in_callee = 1;
+    return 1;
+}
+
+static void rxvm_jit_sweep_record_ball(rxvm_jit_fused_run *run, rxvm_jit_state *state,
+                                       rxinteger result) {
+    uint64_t arms = 0;
+    for (size_t i = 0; i < RXVM_JIT_SWEEP_ARMS; ++i) arms += state->fused_sweep_collisions[i];
+    if (result) ++state->fused_sweep_collided_balls;
+    if (arms - run->finished_collision_arms > 1) ++state->fused_sweep_corner_balls;
+    run->finished_collision_arms = arms;
+}
+
 static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
                                  uint32_t step, size_t pc) {
     rxvm_jit_fused_run *run = opaque;
@@ -6842,7 +6940,7 @@ static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
         run->in_callee = 1;
         return 1;
     case RXVM_JIT_FUSED_ASSERT: {
-        if (!run->in_callee || pc != fused->callee_entry_pc) return 0;
+        if (run->in_callee != 1 || pc != fused->callee_entry_pc) return 0;
         value *receiver = callee->locals[recv_reg];
         if (!receiver || value_is_uninitialized_object(receiver) || !receiver->attributes ||
             receiver->num_attributes < region->method->max_attr) return 0;
@@ -6850,22 +6948,28 @@ static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
         return 1;
     }
     case RXVM_JIT_FUSED_NUMSCI: {
-        if (!run->in_callee || pc != fused->callee_numeric_pc) return 0;
-        const bin_code *numeric = callee->procedure->binarySpace->binary + pc;
+        if (!run->in_callee) return 0;
+        stack_frame *active = run->in_callee == 2 ? run->abs : callee;
+        size_t numeric_pc = run->in_callee == 2 ? fused->sweep->abs_entry_pc :
+                                                fused->callee_numeric_pc;
+        if (pc != numeric_pc) return 0;
+        const bin_code *numeric = active->procedure->binarySpace->binary + pc;
         rxinteger digits = numeric[1].iconst;
         rxinteger casetype = numeric[2].iconst;
         rxinteger standard = numeric[3].iconst;
         if (digits < 5 || casetype < 1 || casetype > 2 || standard < 1 || standard > 2)
             return 0;
-        RXVM_SET_SCIENTIFIC_CONTEXT(callee, digits, casetype, standard)
+        RXVM_SET_SCIENTIFIC_CONTEXT(active, digits, casetype, standard)
         return 1;
     }
     case RXVM_JIT_FUSED_RET: {
-        if (!run->in_callee || pc != fused->callee_ret_pc) return 0;
+        if (run->in_callee != 1 || pc != fused->callee_ret_pc) return 0;
         value *source = callee->locals[fused->callee_return_reg];
         value *destination = callee->return_reg;
         if (source != callee->baselocals[fused->callee_return_reg] ||
             !rxvm_jit_fused_can_discard(destination)) return 0;
+        if (fused->sweep && fused->profile_fast_paths)
+            rxvm_jit_sweep_record_ball(run, state, source->int_value);
         if (fused->fast_ret && rxvm_jit_fused_move_scalar(destination, source)) {
             if (fused->profile_fast_paths) ++state->fused_fast_ret;
         } else {
@@ -6874,6 +6978,16 @@ static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
         run->in_callee = 0;
         return 1;
     }
+    case RXVM_JIT_FUSED_SWEEP_CALL:
+        return rxvm_jit_sweep_call_abs(run, state, pc);
+    case RXVM_JIT_FUSED_SWEEP_SWAP: {
+        if (!fused->sweep || run->in_callee != 1) return 0;
+        const bin_code *swap = callee->procedure->binarySpace->binary + pc;
+        rxvm_jit_swap_frame_slots(callee, swap[1].index, swap[2].index);
+        return 1;
+    }
+    case RXVM_JIT_FUSED_SWEEP_RET:
+        return rxvm_jit_sweep_return_abs(run, pc);
     default:
         return 0;
     }
@@ -6905,18 +7019,19 @@ static stack_frame *rxvm_jit_fused_reserve(rxvm_context *vm, stack_frame *caller
     *reason = RXVM_JIT_FUSED_FRAME_LAYOUT;
     if (!procedure->binarySpace || procedure->binarySpace->module->state < RXVM_MOD_THREADED ||
         !procedure->frame_free_list || !recv_reg) return NULL;
-    stack_frame *spare = *procedure->frame_free_list;
-    *reason = RXVM_JIT_FUSED_NO_RECYCLED_FRAME;
-    if (!spare || spare->nominal_number_locals <= recv_reg) return NULL;
-    value *arg_count = spare->baselocals[recv_reg - 1];
-    *reason = RXVM_JIT_FUSED_ARGUMENT_LIFETIME;
-    if (!rxvm_jit_fused_can_discard(arg_count) || arg_count->reference_payload ||
-        arg_count->reference_identity) return NULL;
-
-    /* Borrow the real recycled value slots without activating their frame.
-     * The canonical CALL owns allocation when no spare is available. */
-    *reason = RXVM_JIT_FUSED_FRAME_LAYOUT;
-    return frame_f_prepare(procedure, 1, caller, image + fused->return_pc, NULL, 0);
+    if (fused->sweep) {
+        const rxvm_jit_fused_sweep *sweep = fused->sweep;
+        const proc_runtime *abs = sweep->abs_procedure;
+        if (!abs || !abs->binarySpace || abs->binarySpace->module->state < RXVM_MOD_THREADED ||
+            !abs->frame_free_list || abs->start != sweep->abs_entry_pc || !sweep->abs_argument_reg)
+            return NULL;
+        *reason = RXVM_JIT_FUSED_CALLEE_CHANGED;
+        const bin_code *method_image = procedure->binarySpace->module->execution_image;
+        for (size_t arm = 0; arm < RXVM_JIT_SWEEP_ARMS; ++arm)
+            if (method_image[sweep->arm_call_pcs[arm] + 2].handler != abs) return NULL;
+    }
+    return rxvm_jit_fused_borrow_frame(procedure, caller, recv_reg,
+                                      image + fused->return_pc, reason);
 }
 #endif
 
@@ -7331,7 +7446,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         const char *caller = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
         int caller_loop = caller && strcmp(caller, "1") == 0;
         int loops = enabled && strcmp(enabled, "1") == 0;
-        if (enabled && strcmp(enabled, "fused") == 0) {
+        if (enabled && (strcmp(enabled, "fused") == 0 || strcmp(enabled, "sweep") == 0)) {
             jit_fused = !previous_pending_interrupts;
             caller_loop = 0;
         } else if (enabled && strcmp(enabled, "general") == 0) {
@@ -8116,11 +8231,14 @@ rxvm_jit_interpret:
             .fused_step = rxvm_jit_fused_step_vm,
         };
         uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, &jit_poll);
-        if (state.fused_in_callee != (unsigned)run.in_callee ||
-            state.exit_pc >= current_binary_space->inst_size ||
+        stack_frame *resume_frame = run.in_callee == 2 ? run.abs :
+                run.in_callee == 1 ? callee : current_frame;
+        if (!resume_frame || state.fused_in_callee != (unsigned)run.in_callee ||
+            state.exit_pc >= resume_frame->procedure->binarySpace->inst_size ||
             !rxvm_jit_valid_fused_exit(region, outcome, &state) ||
             (run.reference_oom && (run.in_callee || outcome != RXVM_JIT_EXIT_GUARD ||
                                    state.exit_pc != region->exit_pc))) {
+            if (run.abs) free_frame(run.abs);
             free_frame(callee);
             rxvm_jit_fused_record(site, RXVM_JIT_EXIT_GUARD, NULL, 0);
             fprintf(stderr, "PANIC - Invalid native RXVM fused continuation\n");
@@ -8130,10 +8248,11 @@ rxvm_jit_interpret:
         if (jit_call_boundary.profile_enabled)
             rxvm_jit_fused_record(site, run.reference_oom ? RXVM_JIT_EXIT_SIGNAL : outcome,
                                   &state, run.in_callee);
+        if (run.abs && run.in_callee < 2) free_frame(run.abs);
         if (run.in_callee) {
-            VM_ACTIVATE_FRAME(callee, RXVM_TRANSITION_CALL);
-            callee->decimal->num_context = &callee->num_context;
-            callee->decimal->syncNumericContext(callee->decimal);
+            VM_ACTIVATE_FRAME(resume_frame, RXVM_TRANSITION_CALL);
+            resume_frame->decimal->num_context = &resume_frame->num_context;
+            resume_frame->decimal->syncNumericContext(resume_frame->decimal);
         } else {
             free_frame(callee);
             /* A pending event leaves via the owner before this header can run

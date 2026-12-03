@@ -100,6 +100,75 @@ aliases so the usual instruction raises the synchronous Rexx condition.
 The experiment targets one resolved call. Collision handlers that call
 `intabs` still run through the interpreter.
 
+### Measuring a complete Bounce sweep
+
+Set `CREXX_RXVM_JIT=sweep` on the research executable. The existing fused
+caller still owns the per-ball backedge. LLVM additionally compiles the
+four collision arms, their resolved `intabs` bytecode, and the remainder
+of the update method. The caller's step loop invokes this region once per
+warm sweep. It reads and writes the original objects, uses strict polls
+at each reached bytecode in all three frames, and restores the correct
+frame and instruction on exit. The explicit overflow signal in `intabs`
+returns to its original instruction for normal VM delivery. A cold frame
+or unsupported shape can take the ordinary interpreter path.
+
+For the full-sweep timing comparison use the existing reference and return
+shortcuts in both fused modes. From the Release build's `bin` directory:
+
+```sh
+export CREXX_PROVIDER_PATH="$PWD/providers"
+export CREXX_RXVM_JIT_FAST_MKREF=1 CREXX_RXVM_JIT_FAST_RET=1
+image=../tests/benchmarks/benchmark_awfy_bounce_opt.rxbin
+./rxbvm "$image" library.rxbin -a 3200
+CREXX_RXVM_JIT=fused CREXX_RXVM_JIT_POLL=strict ./rxbvm_jit "$image" library.rxbin -a 3200
+CREXX_RXVM_JIT=sweep ./rxbvm_jit "$image" library.rxbin -a 3200
+```
+
+The site CSV uses `region_kind=fused-sweep`. `native_iterations` counts
+ball updates completed, `fused_sweep_completed` counts sweep-end exits,
+and `fused_collision_x_high`, `fused_collision_x_low`,
+`fused_collision_y_high` and `fused_collision_y_low` count completed wall
+arms. A ball hitting two walls counts once in `fused_collided_balls`
+and once in `fused_corner_balls`. `fused_sweep_abs_exits` counts exits
+inside the library frame. The native address map uses the fused symbol
+prefix for both fused modes. Use the map and object from the same run.
+Separate tests check all final fields, per-sweep
+collision counts, overflow, and actual OS signal delivery at both frame depths.
+
+The canonical run creates 100 ordinary ball objects and executes 50 sweeps
+per repetition. For whole-program timings, run its unchanged optimized
+RXBIN in a fresh process and verify the benchmark result of 1331.
+For a separate phase measurement, instrument the compiler-emitted RXAS,
+assemble it with the same assembler options, and use the same runtime
+library, stock executable and JIT executable as the canonical comparison.
+
+```sh
+python3 -B "$repo/research/rxvm-jit/vm/bounce_phase.py" \
+    "$build/tests/benchmarks/benchmark_awfy_bounce_opt.rxas" "$scratch/phase.rxas"
+"$build/bin/rxas" -o "$scratch/phase" "$scratch/phase"
+(cd "$build/bin" && ./rxbvm "$scratch/phase.rxbin" library.rxbin -a 3200)
+```
+
+Each `BOUNCE_PHASE` line gives process CPU ticks spent in setup and then
+in all 50 sweeps for that repetition. Divide each sum by the reported
+`BOUNCE_CLOCK` ticks per second. Three new local slots in the caller hold
+the timestamps. There are no new instructions in the per-ball loop or
+in either callee. The clock and output after the final sweep precede the
+method return. Use elapsed process time from the unchanged image for
+whole-program speedup. To sample the stock executable on Linux, launch it
+with the GDB sampler below and leave `CREXX_RXVM_JIT_CODE_MAP` unset.
+
+In the two-host comparison the sweeps dominated stock execution. Covering
+the collisions improved both sweep time and whole-program time beyond
+the earlier fused implementation. The standard workload fell short of
+the 2× whole-program hypothesis on both hosts. Native sampling identified
+the per-instruction VM adapter, reference construction and scalar-return
+transfer as major remaining costs. The ordinary profiled workload
+completed its sweeps without restoring an interpreted callee frame.
+A follow-up can measure a generated common path for reference binding
+and return transfer, retaining each poll and preserving observable state
+and ownership on the slow path.
+
 The default `CREXX_RXVM_JIT_POLL=strict` checks for an external interrupt at
 each reached canonical instruction boundary. Set `CREXX_RXVM_JIT_POLL=header`
 to check before the per-ball bound test and when execution returns to the VM.

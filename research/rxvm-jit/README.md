@@ -16,6 +16,7 @@ hooks into that executable.
 | Method trace | `CREXX_RXVM_JIT=methods` | Part of one hot method. For Bounce this is one ball's motion and wall tests. The VM normally handles the call and return. `methods-uncached` disables call-site entry caching for comparison. |
 | Method plus caller continuation | `methods` with `CREXX_RXVM_JIT_CALLER_LOOP=1` | Two native functions. The first updates the ball. After the VM returns from the method, the second handles a few instructions in the caller. Each ball still crosses the VM boundary. |
 | Fused loop | `CREXX_RXVM_JIT=fused` | One native function spans the loop in the caller and the common path of the called bytecode method. It can advance through consecutive balls. A collision transfers to the original bytecode with the method frame active. |
+| Full Bounce sweep | `CREXX_RXVM_JIT=sweep` | Extends the fused loop through all four wall tests and the resolved bytecode `intabs` call. The original ball objects carry the state. Each sweep ends at the caller's loop exit. Strict polling includes the instructions in the nested call. |
 | General loop | `CREXX_RXVM_JIT=general` | A loop discovered from branches in one procedure. LLVM emits its control flow and simple operations and calls VM helpers for other admitted instructions. This mode compiles the RexxCPS decimal loop without a decoder written for that sequence. |
 
 **What “fused” means in Bounce.** The caller selects a ball, calls its

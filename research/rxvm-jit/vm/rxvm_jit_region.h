@@ -60,8 +60,42 @@ typedef struct rxvm_jit_caller {
 
 typedef enum rxvm_jit_fused_step {
     RXVM_JIT_FUSED_MKREF, RXVM_JIT_FUSED_LINKREF, RXVM_JIT_FUSED_CALL,
-    RXVM_JIT_FUSED_ASSERT, RXVM_JIT_FUSED_NUMSCI, RXVM_JIT_FUSED_RET
+    RXVM_JIT_FUSED_ASSERT, RXVM_JIT_FUSED_NUMSCI, RXVM_JIT_FUSED_RET,
+    RXVM_JIT_FUSED_SWEEP_CALL, RXVM_JIT_FUSED_SWEEP_SWAP, RXVM_JIT_FUSED_SWEEP_RET
 } rxvm_jit_fused_step;
+
+typedef enum rxvm_jit_sweep_op {
+    RXVM_JIT_SWEEP_LOAD, RXVM_JIT_SWEEP_LINKATTR, RXVM_JIT_SWEEP_IADD,
+    RXVM_JIT_SWEEP_UNLINK, RXVM_JIT_SWEEP_UNLINK2, RXVM_JIT_SWEEP_ISETATTR,
+    RXVM_JIT_SWEEP_IGT, RXVM_JIT_SWEEP_ILT, RXVM_JIT_SWEEP_IEQ,
+    RXVM_JIT_SWEEP_BRF, RXVM_JIT_SWEEP_BGE, RXVM_JIT_SWEEP_BNE, RXVM_JIT_SWEEP_BR,
+    RXVM_JIT_SWEEP_ISUB, RXVM_JIT_SWEEP_ICOPY, RXVM_JIT_SWEEP_IGETUNLINK,
+    RXVM_JIT_SWEEP_SWAPCALL, RXVM_JIT_SWEEP_SWAP, RXVM_JIT_SWEEP_NUMSCI,
+    RXVM_JIT_SWEEP_SIGNAL, RXVM_JIT_SWEEP_RET
+} rxvm_jit_sweep_op;
+
+typedef struct rxvm_jit_sweep_node {
+    rxvm_jit_sweep_op op;
+    size_t pc;
+    size_t operands[4];
+    int64_t literal;
+    size_t edges[2]; /* Decoded indices: branch taken, then fallthrough. */
+    size_t arm;
+} rxvm_jit_sweep_node;
+
+enum {
+    RXVM_JIT_SWEEP_ARMS = 4, RXVM_JIT_SWEEP_MAX_METHOD = 128,
+    RXVM_JIT_SWEEP_MAX_ABS = 24
+};
+
+typedef struct rxvm_jit_fused_sweep {
+    const void *abs_procedure;
+    size_t abs_entry_pc, abs_locals_count, abs_argument_reg;
+    size_t method_count, abs_count;
+    size_t arm_call_pcs[RXVM_JIT_SWEEP_ARMS];
+    rxvm_jit_sweep_node method[RXVM_JIT_SWEEP_MAX_METHOD];
+    rxvm_jit_sweep_node abs[RXVM_JIT_SWEEP_MAX_ABS];
+} rxvm_jit_fused_sweep;
 
 typedef struct rxvm_jit_fused {
     const void *callee;
@@ -73,6 +107,7 @@ typedef struct rxvm_jit_fused {
     int test_poll, header_poll;
     size_t max_unpolled;
     int fast_mkref, fast_ret, profile_fast_paths;
+    const rxvm_jit_fused_sweep *sweep;
 } rxvm_jit_fused;
 
 /* Operation-specific VM library helper, bound during canonical decode.
@@ -213,8 +248,8 @@ typedef struct rxvm_jit_state {
     const volatile sig_atomic_t *pending;
 
     /* Borrowed inactive callee storage refreshed by CALL. On exit the VM
-     * materializes that frame if fused_in_callee is set. iterations counts
-     * successful logical returns; fused_retired includes both procedures. */
+     * materializes the active depth in fused_in_callee. iterations counts
+     * successful logical returns; fused_retired includes the callees. */
     void *fused_locals;
     const void *fused_base_locals;
     const void *fused_attributes;
@@ -223,6 +258,10 @@ typedef struct rxvm_jit_state {
     uint64_t fused_retired;
     unsigned fused_in_callee;
     uint64_t fused_fast_mkref, fused_fast_ret;
+    void *fused_abs_locals;
+    const void *fused_abs_base_locals;
+    uint64_t fused_sweep_collisions[RXVM_JIT_SWEEP_ARMS];
+    uint64_t fused_sweep_collided_balls, fused_sweep_corner_balls;
 
     void *general_opaque;
     uint64_t general_direct, general_helpers;
