@@ -20,8 +20,11 @@
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 #include "rxvm_jit_backend.h"
 #include "llvm/ExecutionEngine/Orc/ObjectTransformLayer.h"
+#include "llvm/Object/SymbolSize.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 #include <string>
 #include <system_error>
@@ -728,32 +731,108 @@ bool valid_region(const rxvm_jit_region &region) {
 }
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-void configure_method_dump(llvm::orc::LLJIT &jit) {
-    const char *path = std::getenv("CREXX_RXVM_JIT_METHOD_OBJECT");
-    if (!path || !*path) return;
+std::string scratch_path(const char *variable) {
+    const char *path = std::getenv(variable);
+    if (!path || !*path) return {};
     if (*path != '/') {
-        llvm::errs() << "RXVM JIT method object requires an absolute scratch path\n";
+        llvm::errs() << variable << " requires an absolute scratch path\n";
+        return {};
+    }
+    return path;
+}
+
+void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
+    std::error_code error;
+    llvm::raw_fd_ostream out(path, error, llvm::sys::fs::CD_CreateNew);
+    if (!error) {
+        out << bytes;
+        out.close();
+        error = out.error();
+        out.clear_error();
+    }
+    if (error && error != std::errc::file_exists)
+        llvm::errs() << "RXVM JIT method object " << path << ": " << error.message() << '\n';
+}
+
+uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry) {
+    auto object = llvm::object::ObjectFile::createObjectFile(bytes);
+    if (!object) {
+        llvm::consumeError(object.takeError());
+        return 0;
+    }
+
+    for (const auto &[symbol, size] : llvm::object::computeSymbolSizes(**object)) {
+        auto name = symbol.getName();
+        if (!name) {
+            llvm::consumeError(name.takeError());
+            continue;
+        }
+        if (*name != entry) continue;
+
+        auto section = symbol.getSection();
+        if (!section) {
+            llvm::consumeError(section.takeError());
+            return 0;
+        }
+        if (*section == (*object)->section_end() || !(**section).isText()) return 0;
+        auto start = symbol.getAddress();
+        if (!start) {
+            llvm::consumeError(start.takeError());
+            return 0;
+        }
+        const uint64_t base = (**section).getAddress();
+        const uint64_t extent = (**section).getSize();
+        if (*start >= base && *start - base < extent && size <= extent - (*start - base))
+            return size;
+    }
+    return 0;
+}
+
+void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &region,
+                              const std::shared_ptr<uint64_t> &size) {
+    std::string dump_path;
+    if (region.kind == RXVM_JIT_METHOD_TRACE || region.kind == RXVM_JIT_CALLER_LOOP)
+        dump_path = scratch_path("CREXX_RXVM_JIT_METHOD_OBJECT");
+    if (dump_path.empty() && !size) return;
+
+    const char prefix = jit.getDataLayout().getGlobalPrefix();
+    std::string symbol = prefix ? std::string(1, prefix) + entry_symbol : entry_symbol;
+    jit.getObjTransformLayer().setTransform(
+        [dump_path = std::move(dump_path), symbol = std::move(symbol), size]
+        (std::unique_ptr<llvm::MemoryBuffer> object)
+            -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
+            if (size) *size = native_symbol_extent(object->getMemBufferRef(), symbol);
+            if (!dump_path.empty()) dump_object(dump_path, object->getBuffer());
+            return object;
+        });
+}
+
+void write_code_map(llvm::StringRef path, const rxvm_jit_region &region,
+                    uint64_t start, uint64_t size) {
+    if (!size || size > UINT64_MAX - start) {
+        llvm::errs() << "RXVM JIT code map: no code extent at canonical PC "
+                     << region.header_pc << '\n';
         return;
     }
 
-    jit.getObjTransformLayer().setTransform(
-        [path = std::string(path)](std::unique_ptr<llvm::MemoryBuffer> object)
-            -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
-            std::error_code error;
-            llvm::raw_fd_ostream out(path, error, llvm::sys::fs::CD_CreateNew);
-            if (!error) {
-                out << object->getBuffer();
-                out.close();
-                if (out.has_error()) {
-                    error = out.error();
-                    out.clear_error();
-                }
-            }
-            if (error && error != std::errc::file_exists) {
-                llvm::errs() << "RXVM JIT method object " << path << ": " << error.message() << '\n';
-            }
-            return object;
-        });
+    const char *kind = "signal_loop";
+    switch (region.kind) {
+        case RXVM_JIT_SIGNAL_LOOP: break;
+        case RXVM_JIT_ATTRIBUTE_PREFIX: kind = "attribute_prefix"; break;
+        case RXVM_JIT_METHOD_TRACE: kind = "method"; break;
+        case RXVM_JIT_CALLER_LOOP: kind = "caller"; break;
+    }
+    std::error_code error;
+    llvm::raw_fd_ostream out(path, error, llvm::sys::fs::OF_Append);
+    if (!error) {
+        out << llvm::format_hex_no_prefix(start, 1) << ' '
+            << llvm::format_hex_no_prefix(size, 1) << " rxvm_" << kind
+            << "_pc_" << region.header_pc << "_pid_" << llvm::sys::Process::getProcessId() << '\n';
+        out.close();
+        error = out.error();
+        out.clear_error();
+    }
+    if (error) llvm::errs() << "RXVM JIT code map " << path << ": " << error.message() << '\n';
 }
 #endif
 
@@ -783,8 +862,9 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
     (*jit)->getExecutionSession().setErrorReporter(
         [](llvm::Error error) { llvm::consumeError(std::move(error)); });
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-    if (region->kind == RXVM_JIT_METHOD_TRACE || region->kind == RXVM_JIT_CALLER_LOOP)
-        configure_method_dump(**jit);
+    std::string map_path = scratch_path("CREXX_RXVM_JIT_CODE_MAP");
+    auto code_size = map_path.empty() ? nullptr : std::make_shared<uint64_t>(0);
+    configure_object_capture(**jit, *region, code_size);
 #endif
 
     auto context = std::make_unique<llvm::LLVMContext>();
@@ -825,6 +905,9 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
     }
     program->entry = address->toPtr<rxvm_jit_entry_fn>();
     program->owner = jit->release();
+#ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+    if (code_size) write_code_map(map_path, *region, address->getValue(), *code_size);
+#endif
     return 1;
 }
 

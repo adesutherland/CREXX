@@ -61,6 +61,8 @@ after_clamp:
     bne bad_alias,r2,7
     load r0,11
 done:
+    /* Retire one more opcode on the main trace than at the side branch. */
+    load r9,0
     ret r0
 bad_alias:
     ret -1

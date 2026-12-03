@@ -35,6 +35,20 @@ def check_method_side_exits(row, expected):
             and sum(counts.values()) == int(row["method_side_exits"]), row)
 
 
+def check_retired_exits(row, expected):
+    field = row["native_retired_by_exit"]
+    entries = field.split("|") if field else []
+    counts = {}
+    for entry in entries:
+        outcome, pc_and_count = entry.split("@")
+        pc, retired_and_count = pc_and_count.split(":")
+        retired, count = retired_and_count.split("=")
+        counts[(outcome, int(pc), int(retired))] = int(count)
+    require(len(counts) == len(entries) and counts == expected
+            and row["native_retired_unknown"] == "0"
+            and sum(counts.values()) == int(row["exits"]), row)
+
+
 def check_fixture(root, env, args, asynchronous):
     assembler, stock, jit = args
     image = root / "method.rxbin"
@@ -62,7 +76,13 @@ def check_fixture(root, env, args, asynchronous):
             row["method_side_exits"] == "1" and row["interrupts"] == str(int(asynchronous))
             and row["guards"] == row["runtime_guards"] == "0", row)
     # The BRF fallthrough after the fixture's method prefix.
-    check_method_side_exits(row, {int(row["header_pc"]) + 35: 1})
+    fallthrough = int(row["header_pc"]) + 35
+    check_method_side_exits(row, {fallthrough: 1})
+    retired = {("normal", int(row["exit_pc"]), 10): 1 if asynchronous else 2,
+               ("side", fallthrough, 10): 1}
+    if asynchronous:
+        retired[("interrupt", after_store, 6)] = 1
+    check_retired_exits(row, retired)
 
 
 def check_bounce(root, env, args):
@@ -88,6 +108,13 @@ def check_bounce(root, env, args):
         header + 148: 312,
         header + 197: 307,
     })
+    check_retired_exits(row, {
+        ("normal", int(row["exit_pc"]), 27): 3669,
+        ("side", header + 54, 15): 358,
+        ("side", header + 103, 19): 354,
+        ("side", header + 148, 23): 312,
+        ("side", header + 197, 27): 307,
+    })
     path = root / "bounce-side-path.csv"
     side = dict(env, CREXX_RXVM_JIT_SIDE_PATH="1")
     same_execution(reference, execute([jit, *workload], method_settings(side, path)))
@@ -100,6 +127,13 @@ def check_bounce(root, env, args):
         header + 103: 354,
         header + 148: 312,
         header + 197: 307,
+    })
+    check_retired_exits(row, {
+        ("normal", int(row["exit_pc"]), 27): 3669,
+        ("side", header + 68, 19): 358,
+        ("side", header + 103, 19): 354,
+        ("side", header + 148, 23): 312,
+        ("side", header + 197, 27): 307,
     })
     check_bounce_caller_loop(root, env, jit, workload, reference)
 
@@ -127,21 +161,78 @@ def check_caller_profile(row, visits, links, around, operations, interrupts=0):
 
 
 def check_bounce_caller_loop(root, env, jit, workload, reference):
+    import re
+    import subprocess
+
     for combined in (False, True):
         path = root / ("bounce-caller-and-handoff.csv" if combined else "bounce-caller.csv")
         settings = caller_settings(env, path)
+        code_map = None
         if combined:
             settings.update(CREXX_RXVM_JIT="methods", CREXX_RXVM_JIT_CALL_HANDOFF="1")
-        same_execution(reference, execute([jit, *workload], settings))
+            if sys.platform in ("darwin", "linux"):
+                code_map = root / "bounce-regions.map"
+        command = [jit, *workload]
+        if code_map is None:
+            result = execute(command, settings)
+        else:
+            settings["CREXX_RXVM_JIT_CODE_MAP"] = str(code_map)
+            with subprocess.Popen(command, env=settings, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as process:
+                pid = process.pid
+                try:
+                    stdout, stderr = process.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                    raise
+                result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        same_execution(reference, result)
         row = site_row(path, "§awfy_bounce.bouncebenchmark.run", "caller-loop")
         # Each of 5,000 returns executes BRF, BCTP, IGT and BRT. The 1,331
         # true results also count, and 4,950 nonfinal trips link the next ball.
         check_caller_profile(row, visits=5000, links=4950, around=50,
                              operations=4 * 5000 + 1331 + 4950)
+        # The independent seeded workload counts eleven true returns on
+        # the last ball of a step. The other 1,320 true returns link again.
+        mkref, done = int(row["exit_pc"]), int(row["taken_pc"])
+        check_retired_exits(row, {
+            ("normal", mkref, 5): 3630, ("normal", mkref, 6): 1320,
+            ("normal", done, 4): 39, ("normal", done, 5): 11,
+        })
         if combined:
             method = method_row(path, "§awfy_bounce.bounceball.bounce")
             require(method["entries"] == "5000" and method["method_call_handoffs"] == "4999",
                     method)
+        if code_map is not None:
+            expected_labels = {f"rxvm_method_pc_{method['header_pc']}_pid_{pid}",
+                               f"rxvm_caller_pc_{row['header_pc']}_pid_{pid}"}
+            records = code_map.read_text(encoding="utf-8").splitlines()
+            require(len(records) == 2, records)
+            ranges = []
+            for record in records:
+                match = re.fullmatch(r"([0-9a-f]+) ([0-9a-f]+) (\S+)", record)
+                require(match is not None and match[3] in expected_labels, record)
+                expected_labels.remove(match[3])
+                start, size = int(match[1], 16), int(match[2], 16)
+                require(0 < start < start + size < (1 << 64), record)
+                ranges.append((start, start + size))
+            ranges.sort()
+            require(ranges[0][1] <= ranges[1][0], ranges)
+
+            failed_path = root / "missing-map-directory" / "regions.map"
+            failed_profile = root / "bounce-code-map-failure.csv"
+            failed = execute(command, dict(settings, CREXX_RXVM_JIT_CODE_MAP=str(failed_path),
+                                           CREXX_RXVM_JIT_PROFILE=str(failed_profile)))
+            diagnostics = failed.stderr.splitlines()
+            require(failed.returncode == reference.returncode and failed.stdout == reference.stdout
+                    and len(diagnostics) == 2
+                    and all(line.startswith(f"RXVM JIT code map {failed_path}:")
+                            for line in diagnostics), failed)
+            for region in (row, method):
+                observed = site_row(failed_profile, region["procedure"], region["region_kind"])
+                require(observed["compiled"] == "1" and observed["entries"] == "5000",
+                        observed)
 
 
 def check_caller_loop_signal(root, env, args):
@@ -161,6 +252,10 @@ def check_caller_loop_signal(root, env, args):
     same_execution(reference, execute([jit, image], caller_settings(env, path)))
     row = site_row(path, "main", "caller-loop")
     check_caller_profile(row, visits=3, links=2, around=1, operations=16)
+    mkref, done = int(row["exit_pc"]), int(row["taken_pc"])
+    check_retired_exits(row, {
+        ("normal", mkref, 5): 1, ("normal", mkref, 6): 1, ("normal", done, 5): 1,
+    })
     # The prefix before MINLINKATTR1 is IGT (four words), then BRT (three).
     pc = int(row["attribute_pc"]) - 7
     expected = (0, f"caller interrupt at {pc} count=1 index=2 calls=1\n" + plain, "")
@@ -173,6 +268,9 @@ def check_caller_loop_signal(root, env, args):
     # Before the first IGT the native BRF, IADD and BCTP have retired.
     check_caller_profile(row, visits=3, links=1, around=1, operations=3 + 5 + 5,
                          interrupts=1)
+    check_retired_exits(row, {
+        ("interrupt", pc, 3): 1, ("normal", mkref, 5): 1, ("normal", done, 5): 1,
+    })
 
 
 def check_caller_loop_retirement(root, env, args, late_image):
@@ -330,6 +428,7 @@ def check_overflow(root, env, args):
     require(row["entries"] == row["guards"] == "1" and
             row["runtime_guards"] == row["normal_exits"] == row["signals"] == "0", row)
     check_method_side_exits(row, {})
+    check_retired_exits(row, {("guard", 78, 7): 1})
 
 
 def check_side_path(root, env, args, asynchronous):
@@ -366,6 +465,15 @@ def check_side_path(root, env, args, asynchronous):
     # The resumed PC is SWAPCALL even though the original cold exit is LOAD.
     check_method_side_exits(
         selected, {} if asynchronous else {int(selected["header_pc"]) + 47: 1})
+    # The branch retires at nine. Only the main path executes the LOAD
+    # after it. Count two side operations before the interrupt or four
+    # before the side resume, rather than adding them to main trace length.
+    retired = {("normal", int(selected["exit_pc"]), 10): 1}
+    if asynchronous:
+        retired[("interrupt", after_clamp, 11)] = 1
+    else:
+        retired[("side", int(selected["header_pc"]) + 47, 13)] = 1
+    check_retired_exits(selected, retired)
     unsupported = method_row(profile, "unfused_call")
     require(unsupported["compiled"] == unsupported["entries"] == "1"
             and unsupported["method_side_entries"] == "0"
@@ -385,6 +493,9 @@ if __name__ == "__main__":
             private_temp = dict(env, CREXX_RXVM_JIT_PRIVATE_TEMP="1")
             check_fixture(Path(directory), private_temp, args, mode == "signal")
             if mode == "fixture":
+                from check_profile_report import check_profile_report
+
+                check_profile_report(Path(directory), env)
                 check_overflow(Path(directory), env, args)
                 check_overflow(Path(directory), cold_interrupts, args)
                 check_overflow(Path(directory), private_temp, args)

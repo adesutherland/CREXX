@@ -55,6 +55,10 @@ crexx_add_jit_research_vm(rxbvm_jit)
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME rxvm_jit_sample_report COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sample_report.py")
+    set_tests_properties(rxvm_jit_sample_report PROPERTIES
+        LABELS "interpreter;jit" TIMEOUT 60)
     add_test(NAME rxvm_jit_call_cost COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_cost.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>)

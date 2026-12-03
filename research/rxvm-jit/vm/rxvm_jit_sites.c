@@ -28,6 +28,21 @@ static const opcode_layout layouts[OP_MAX_INSTRUCTIONS] = {
 #undef X
 };
 
+typedef enum retired_exit_kind {
+    RETIRED_NORMAL,
+    RETIRED_SIDE,
+    RETIRED_INTERRUPT,
+    RETIRED_GUARD
+} retired_exit_kind;
+
+typedef struct retired_exit_bin {
+    struct retired_exit_bin *next;
+    retired_exit_kind kind;
+    size_t pc;
+    size_t retired;
+    uint64_t count;
+} retired_exit_bin;
+
 typedef struct site_record {
     rxvm_jit_site site;
     struct site_record *next;
@@ -56,6 +71,8 @@ typedef struct site_record {
     uint64_t method_call_cache_hits;
     uint64_t method_call_handoffs;
     uint64_t caller_visits, caller_operations;
+    retired_exit_bin *retired_exits;
+    uint64_t retired_unknown;
     int method_profile, caller_profile;
     const char *refusal;
 } site_record;
@@ -1312,7 +1329,7 @@ static void record_method_side_exit(site_record *record, const rxvm_jit_state *s
 }
 
 static int record_method_side_path(site_record *record, uint32_t outcome,
-                                   const rxvm_jit_state *state)
+                                   const rxvm_jit_state *state, size_t *retired)
 {
     const rxvm_jit_method *method = record->site.region.method;
     if (!method->side_count || state->completed < method->count) return 0;
@@ -1320,6 +1337,7 @@ static int record_method_side_path(site_record *record, uint32_t outcome,
     const size_t side_retired = state->completed - method->count;
     if (outcome == RXVM_JIT_EXIT_RESUME && side_retired == method->side_count &&
         state->exit_pc == method->side_resume_pc) {
+        *retired = method->side_branch + 1 + side_retired;
         record->method_side_entries = add_count(record->method_side_entries, 1);
         record->method_side_completions = add_count(record->method_side_completions, 1);
         return 1;
@@ -1327,9 +1345,44 @@ static int record_method_side_path(site_record *record, uint32_t outcome,
     if ((outcome == RXVM_JIT_EXIT_GUARD || outcome == RXVM_JIT_EXIT_INTERRUPT) &&
         side_retired < method->side_count &&
         side_retired < sizeof(method->side_ops) / sizeof(method->side_ops[0]) &&
-        state->exit_pc == method->side_ops[side_retired].pc)
+        state->exit_pc == method->side_ops[side_retired].pc) {
+        *retired = method->side_branch + 1 + side_retired;
         record->method_side_entries = add_count(record->method_side_entries, 1);
+    }
     return 0;
+}
+
+static void record_retired_exit(site_record *record, uint32_t outcome,
+                                 const rxvm_jit_state *state, size_t retired,
+                                 int method)
+{
+    if (!state || (outcome != RXVM_JIT_EXIT_RESUME &&
+                   outcome != RXVM_JIT_EXIT_INTERRUPT && outcome != RXVM_JIT_EXIT_GUARD)) {
+        record->retired_unknown = add_count(record->retired_unknown, 1);
+        return;
+    }
+
+    retired_exit_kind kind = RETIRED_NORMAL;
+    if (outcome == RXVM_JIT_EXIT_INTERRUPT) kind = RETIRED_INTERRUPT;
+    else if (outcome == RXVM_JIT_EXIT_GUARD) kind = RETIRED_GUARD;
+    else if (method && state->exit_pc != record->site.region.exit_pc) kind = RETIRED_SIDE;
+
+    for (retired_exit_bin *bin = record->retired_exits; bin; bin = bin->next) {
+        if (bin->kind == kind && bin->pc == state->exit_pc && bin->retired == retired) {
+            bin->count = add_count(bin->count, 1);
+            return;
+        }
+    }
+    retired_exit_bin *bin = malloc(sizeof(*bin));
+    if (!bin) {
+        record->retired_unknown = add_count(record->retired_unknown, 1);
+        return;
+    }
+    *bin = (retired_exit_bin){
+        .next = record->retired_exits, .kind = kind, .pc = state->exit_pc,
+        .retired = retired, .count = 1
+    };
+    record->retired_exits = bin;
 }
 
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
@@ -1341,8 +1394,12 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
     const int caller = site->region.kind == RXVM_JIT_CALLER_LOOP;
     if ((method && !record->method_profile) || (caller && !record->caller_profile)) return;
     record->entries = add_count(record->entries, 1);
+    size_t retired = state ? state->completed : 0;
+    /* For a side path the VM's completion discriminator starts at main
+     * count. The actual method work stopped at the branch into the side. */
     const int side_completed = method && state &&
-        record_method_side_path(record, outcome, state);
+        record_method_side_path(record, outcome, state, &retired);
+    if (method || caller) record_retired_exit(record, outcome, state, retired, method);
     if (state && site->region.kind == RXVM_JIT_SIGNAL_LOOP)
         record->native_iterations = add_count(record->native_iterations, state->iterations);
     if (caller && state)
@@ -1419,6 +1476,20 @@ static void write_method_side_exit_counts(FILE *out, const site_record *record)
     }
 }
 
+static void write_retired_exits(FILE *out, const site_record *record)
+{
+    static const char *const names[] = {
+        [RETIRED_NORMAL] = "normal", [RETIRED_SIDE] = "side",
+        [RETIRED_INTERRUPT] = "interrupt", [RETIRED_GUARD] = "guard"
+    };
+    const char *separator = "";
+    for (const retired_exit_bin *bin = record->retired_exits; bin; bin = bin->next) {
+        fprintf(out, "%s%s@%zu:%zu=%" PRIu64, separator, names[bin->kind],
+                bin->pc, bin->retired, bin->count);
+        separator = "|";
+    }
+}
+
 static void write_profile(const rxvm_jit_sites *sites)
 {
     if (!sites->profile_path) return;
@@ -1435,7 +1506,7 @@ static void write_profile(const rxvm_jit_sites *sites)
           "attribute_pc,taken_pc,method_visits,method_side_exits,method_call_cache_hits,"
           "method_call_handoffs,"
           "method_side_exits_by_pc,method_side_entries,method_side_completions,"
-          "caller_visits,caller_operations\n", out);
+          "caller_visits,caller_operations,native_retired_by_exit,native_retired_unknown\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1485,9 +1556,11 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->method_visits, record->method_side_exits,
                     record->method_call_cache_hits, record->method_call_handoffs);
             write_method_side_exit_counts(out, record);
-            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
                     record->method_side_entries, record->method_side_completions,
                     record->caller_visits, record->caller_operations);
+            write_retired_exits(out, record);
+            fprintf(out, ",%" PRIu64 "\n", record->retired_unknown);
         }
     }
     if (fclose(out) != 0)
@@ -1508,6 +1581,12 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
             free((rxvm_jit_method *)record->site.region.method);
             free((rxvm_jit_caller *)record->site.region.caller);
             free(record->method_side_exit_counts);
+            retired_exit_bin *bin = record->retired_exits;
+            while (bin) {
+                retired_exit_bin *next_bin = bin->next;
+                free(bin);
+                bin = next_bin;
+            }
             free(record->procedure_name);
             free(record->signal_name);
             free(record);

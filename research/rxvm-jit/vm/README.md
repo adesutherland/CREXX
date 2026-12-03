@@ -38,6 +38,56 @@ Two options test the boundaries of a direct method call independently.
   cleanup resume at the responsible instruction. The next reference, call
   and return still execute in the VM.
 
+## Why the current Bounce regions save little time
+
+The common trip starts in the interpreter. It constructs a reference to
+the next ball, binds the receiver, sets its status, and activates a real
+`CALL1` frame. The numeric context has to be ready before the method can
+observe it. LLVM handles the coordinate arithmetic and wall tests. The
+longest path retires 27 RXVM instructions and resumes at the original
+`RET`. A wall hit can leave the method after 15, 19, 23 or 27 instructions.
+The interpreter then handles the collision, calls the bytecode `intabs`
+helper, and finishes the method. There is no native re-entry later in
+that invocation.
+
+Once `RET` has restored the caller, a second LLVM function retires four
+to six bytecodes. It processes the result and reaches either the next
+`MKREF` or the end of the sweep. Each warm ball update therefore enters
+generated code twice. Neither entry can advance through a second ball.
+The caller cache reduces lookup cost. Both entries still prepare native
+state and validate an exit, and the VM still owns reference lifetime,
+frame activation and return cleanup.
+
+The matched instruction census and sampled native addresses answer
+different questions. The former credits many cheap arithmetic, binding
+and branch operations to the JIT. Sampling still places most execution
+in the VM. In particular, the caller wrapper can cost more sampled time
+than the short block it invokes. A guard that never fails still executes
+its check. Signal-free experiments that omit polls or payload checks can
+measure the resulting headroom, including changes in LLVM's instruction
+selection. Those experiments lose precise interrupt delivery or cleanup
+semantics. Keep both in the regular VM.
+
+The existing packed Bounce kernel provides a comparison for LLVM itself.
+It executes every sweep through one native entry, works on contiguous
+integers, and can be run through either ORC or ahead-of-time compilation.
+Both variants verify the same final fields and per-sweep collision counts.
+This demonstrates what a wide native loop can achieve under a simpler
+representation and interrupt contract. Its speedup cannot be assigned
+to widening the region alone. [Packed kernel experiment](../bridge/README.md).
+
+The next experiment should install a private native-block opcode in the
+prepared execution image at a hot caller header. Give that entry explicit
+exits and let its common path cross the resolved method call, its return,
+and the backedge. Multiple ball updates can then share one native entry.
+On a collision, guard or interrupt, restore the canonical PC, logical
+frames, numeric contexts, return destination and all observable bindings
+and writes. Invalidate the installed entry before a relink retires its
+code. Measure updates per native entry, interpreter frame activations,
+exit reasons, and whole-program time on unchanged RXBIN. Cross-call
+tracing with reconstructible frames has published precedent.
+[Gal et al., PLDI 2009, sections 3.1–3.3](https://doi.org/10.1145/1542476.1542528).
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.
@@ -143,6 +193,30 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `method_call_cache_hits` | Visits that found an already compiled entry in the caller-site cache. The live receiver and frame guards still run. |
 | `method_call_handoffs` | Warm direct calls that entered the native method through the callee-entry shortcut. |
 | `caller_visits`, `caller_operations` | Returns observed at a candidate caller site and bytecode operations actually retired by its native continuation. A caller entry covers part of one trip. `attribute_links` counts resumes at `MKREF` and `around_exits` counts branches out of the loop. |
+| `native_retired_by_exit`, `native_retired_unknown` | Method and caller transfer counts grouped by outcome, canonical resume word and retired bytecode length. Each bin has the form `outcome@pc:length=count`. Unknown transfers have no valid length sample. |
+
+Use `python3 profile_report.py "$build/sites.csv"` from this directory to
+rank the paths and read entries, native-to-VM transfers and mean retired RXVM
+bytecodes per transfer. Each sample covers only the generated instructions
+that retired before that transfer. A method's side prefix counts the operations
+before its branch and the side operations it executed. Use native timings or
+sampling for elapsed-time attribution.
+
+For bytecode coverage, collect a matched counts CSV with a stock switch VM
+built with `CREXX_VM_PROFILING=ON`. Use the exact same RXBIN, loaded modules,
+arguments and canonical dispatch as the JIT run. Verify successful completion
+and matching results in both runs.
+
+```sh
+"$stock_vm" --profile=counts --profile-output "$build/stock.csv" "$image"
+python3 profile_report.py --stock-profile "$build/stock.csv" "$build/sites.csv"
+```
+
+Pass the program's usual modules and arguments to the stock command too.
+The report divides recorded native retired bytecodes by the stock instruction
+count. Unmeasured transfers or active region kinds without a census make the
+percentage a lower bound. A legacy JIT CSV with no recorded lengths for its
+active sites shows coverage as unavailable.
 
 To inspect what actually ran, set `CREXX_RXVM_JIT_METHOD_OBJECT` to an
 absolute path for a new scratch file on macOS or Linux. ORC writes the
@@ -151,6 +225,58 @@ that same buffer for execution. Enable only the caller option to capture its
 object specifically. Run `llvm-objdump -d --no-show-raw-insn` on the file and match
 exit coordinates against the site profile and the same RXBIN disassembly.
 Leave the variable unset for timings.
+
+For CPU sampling on macOS or Linux, set `CREXX_RXVM_JIT_CODE_MAP` to a new
+absolute scratch path. After linking each native region, the backend appends
+its actual start and object symbol extent in hexadecimal, followed by a label
+with the region kind, decimal canonical entry PC and process ID. For example,
+Bounce's method has label `rxvm_method_pc_386_pid_<pid>` and the caller
+continuation has `rxvm_caller_pc_741_pid_<pid>`. On macOS, start sampling
+once the map contains the desired regions, then run the report from this
+directory.
+
+```sh
+sample "$vm_pid" 3 1 -file "$scratch/sampled.txt"
+python3 sample_report.py "$scratch/sampled.txt" "$scratch/code.map"
+```
+
+The report subtracts immediate child counts from each node in the main-thread
+call graph. It maps single unknown addresses and reports sample shares.
+On Linux, use `perf record -- …` followed by `perf script -F pid,ip,sym` and
+match the instruction addresses for that PID against the map's half-open ranges.
+
+If `perf` is unavailable, a Python-enabled GDB with Linux pidfd support can
+sample a benchmark it launches. From the prepared build's `bin` directory,
+use an absolute repository path in `repo` and a fresh scratch directory.
+
+```sh
+(
+  if CREXX_PROVIDER_PATH="$PWD/providers" CREXX_RXVM_JIT=methods \
+     CREXX_RXVM_JIT_CALLER_LOOP=1 CREXX_RXVM_JIT_CODE_MAP="$scratch/gdb-code.map" \
+     gdb -q -nx -batch -x "$repo/research/rxvm-jit/vm/gdb_sample.py" --args \
+     ./rxbvm_jit ../tests/benchmarks/benchmark_awfy_bounce_opt.rxbin library.rxbin -a 26000 \
+     >"$scratch/gdb-sample.txt" 2>&1; then
+    sed -n -e 's/^.*\(benchmark=awfy_bounce .*\)$/\1/p' -e '/^PASS: AWFY Bounce$/p' \
+      -e '/^PID [0-9][0-9]*: /,$p' "$scratch/gdb-sample.txt"
+  else
+    gdb_sample_status=$?
+    tail -n 24 "$scratch/gdb-sample.txt" >&2
+    exit "$gdb_sample_status"
+  fi
+)
+```
+
+The sampler waits up to 10 seconds for two mapped regions, then takes 1,600
+randomly spaced PC samples and lets the program finish. Override these defaults
+with `CREXX_RXVM_GDB_WARMUP_SECONDS`, `CREXX_RXVM_GDB_MAP_REGIONS`, and
+`CREXX_RXVM_GDB_SAMPLES`. It verifies the sample count and process exit status.
+The scratch transcript retains the debugger's stop notices and diagnostic output.
+Debugger stops perturb execution, so use these shares for attribution and a
+separate uninstrumented run for timing.
+
+Use a fresh map for each sampled execution. A retired region's address can
+be reused, so these records describe a run without changes to the code's
+lifetime. A map write failure leaves the compiled region usable.
 
 For a same-executable comparison of native block layout, set
 `CREXX_RXVM_JIT_COLD_INTERRUPTS=1` to tell LLVM that the pending-event

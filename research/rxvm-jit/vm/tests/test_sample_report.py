@@ -1,0 +1,54 @@
+"""Check exclusive sample attribution using a small macOS call graph."""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from sample_report import summarize
+
+
+SAMPLE = """Process:         rxbvm_jit [42]
+Call graph:
+    12 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+      12 vm  (in rxbvm_jit) + 4  [0x5004]
+        6 ???  (in <unknown binary>)  [0x1000]
+        + 2 helper  (in rxbvm_jit) + 8  [0x5108]
+        2 ???  (in <unknown binary>)  [0x201f]
+        1 ???  (in <unknown binary>)  [0x1001,0x2001]
+        1 ???  (in <unknown binary>)  [0x2020]
+    4 Thread_2
+      4 ???  (in <unknown binary>)  [0x1000]
+
+Sort by top of stack, same collapsed (when >= 5):
+        99 ???  (in <unknown binary>)  [0x1000]
+"""
+CODE_MAP = """1000 30 rxvm_method_pc_386_pid_42
+2000 20 rxvm_caller_pc_741_pid_42
+"""
+
+
+class SampleReportTest(unittest.TestCase):
+    def test_exclusive_counts_and_invalid_pairs(self):
+        pid, total, native, remaining = summarize(SAMPLE, CODE_MAP)
+        self.assertEqual((pid, total), (42, 12))
+        self.assertEqual(native, {
+            "rxvm_method_pc_386_pid_42": 4,
+            "rxvm_caller_pc_741_pid_42": 2,
+        })
+        self.assertEqual(remaining, {
+            "vm (in rxbvm_jit)": 2,
+            "helper (in rxbvm_jit)": 2,
+            "??? (in <unknown binary>)": 2,
+        })
+        for sample, code_map, reason in (
+            (SAMPLE, CODE_MAP.replace("pid_42", "pid_43"), "differs from sample PID"),
+            (SAMPLE, CODE_MAP.replace("2000 20", "1010 20"), "overlapping code ranges"),
+            (SAMPLE.replace("+ 2 helper", "+ 7 helper"), CODE_MAP, "child counts exceed"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                summarize(sample, code_map)
+
+
+if __name__ == "__main__":
+    unittest.main()

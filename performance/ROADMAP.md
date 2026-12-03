@@ -567,9 +567,19 @@ with Adrian.
    handoff enabled. Canonical RexxCPS entered neither region. Retain the
    frozen stock and previous JIT executables for comparisons across edits.
 
-   The next candidate for a larger gain is to inline one resolved bytecode
-   call into the native caller loop so the common path can reach the next
-   iteration without an interpreter call and return. Start with a leaf
+   The matched bytecode census and paired native address map now distinguish
+   retired method and caller instructions, their canonical exits, and sampled
+   execution in the native bodies or VM. Use both to judge candidate scope.
+   The current caller retires only part of one trip and the regular method
+   still activates an interpreter frame for every ball.
+
+   The next candidate for a larger gain is Adrian's private native-block
+   opcode in the prepared image. Give it explicit exit descriptors and inline
+   one resolved bytecode call into the native caller loop so the common path
+   can reach another iteration without an interpreter call and return. Restore
+   the original instruction on invalidation and permit an interpreter retry
+   at a guarded entry. Measure actual ball updates and frame activations per
+   native entry alongside the end-to-end comparison. Start with a leaf
    fixture. Guard the callee identity and image generation. Prove that a
    signal or arithmetic guard can reconstruct the caller and callee, their
    numeric contexts, live aliases, return destination and exact instruction
