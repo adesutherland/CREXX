@@ -921,6 +921,10 @@ static void check_callback_execution_contracts(void) {
     };
     static const int exits[] = { OP_EXIT, OP_EXIT_REG, OP_EXIT_INT };
     static const int byte_appends[] = { OP_APPEND_REG_REG, OP_SAPPEND_REG_REG };
+    static const int intrinsic_only[] = {
+        OP_MINLINKATTR1_REG_REG_INT, OP_STOI_REG_REG, OP_STOI_REG,
+        OP_STOF_REG, OP_BSETI64_REG_REG_REG, OP_BSETF32_REG_REG_REG
+    };
     size_t member;
     check(rxop_ignored_successor_operand(OP_BCTP_ID_REG) == 0 &&
               rxop_ignored_successor_operand(OP_INC_REG) == -1,
@@ -985,6 +989,26 @@ static void check_callback_execution_contracts(void) {
                   execution.continuations == intrinsic.continuations &&
                   execution.policy_effect == intrinsic.policy_effect,
               "byte append callback completeness preserves unknown intrinsic signals", &op_table[opcode]);
+    }
+    /* These native bodies only grow/bind attribute storage, parse scalars or
+     * write checked packed bytes. Allocation/cleanup is not Rexx execution;
+     * their separately declared intrinsic failure contracts remain independent. */
+    for (member = 0; member < sizeof(intrinsic_only) / sizeof(intrinsic_only[0]); ++member) {
+        opcode = intrinsic_only[member];
+        intrinsic = rxop_signal_contract(opcode);
+        execution = rxop_execution_signal_contract(opcode);
+        check(rxop_effects(opcode).callback_inventory_complete &&
+                  rxop_callback_obligations(opcode) == RXOP_CALLBACK_NONE,
+              "attribute binding, scalar parse and packed stores have no callback route",
+              &op_table[opcode]);
+        check(execution.state == intrinsic.state && execution.phase == intrinsic.phase &&
+                  execution.source == intrinsic.source &&
+                  execution.failure_writes == intrinsic.failure_writes &&
+                  execution.failure_component_writes == intrinsic.failure_component_writes &&
+                  execution.dependencies == intrinsic.dependencies &&
+                  execution.continuations == intrinsic.continuations,
+              "no-callback inventory preserves intrinsic failure and mutation obligations",
+              &op_table[opcode]);
     }
     for (member = 0; member < sizeof(calls) / sizeof(calls[0]); ++member) {
         opcode = calls[member];

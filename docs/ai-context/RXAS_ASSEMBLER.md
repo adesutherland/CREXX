@@ -903,8 +903,12 @@ fusion or reproduce the former fall-through defect.
   barriers. `RXOP_EFFECT_KNOWN` rows certify a complete route inventory;
   ordinary rows retain an unknown route. `rxop_callback_obligations()` combines
   that completeness with selector, host, invocation and other executable
-  callback routes. Transparent native COPY hooks only clone/retain payload
-  value and ownership: private allocation/refcounts and destination installation
+  callback routes. The reviewed `MINLINKATTR1 RRI`, `STOI RR/R`, `STOF R`
+  and packed `BSETI64 RRR`/`BSETF32 RRR` bodies have no Rexx callback route;
+  their intrinsic failure, attribute binding and binary mutation obligations
+  remain independent and may still be unknown. Transparent native COPY hooks
+  only clone/retain payload value and ownership: private allocation/refcounts
+  and destination installation
   are allowed; source/other program-visible mutation, copy-count dependence,
   Rexx reentry and queued/catchable signals are forbidden. COPY/BCOPY source
   hooks, RETURN result/root copyback and retained-capacity cleanup therefore add
