@@ -456,6 +456,17 @@ sampled time in addition to backedge counts. The assembler can complete
 millions of iterations in compiled word scans while most of a compiler
 pass still runs in interpreted code.
 
+For the next assembler experiment, look at the callers of
+`llirssa.persistent.reserve` in an ordinary VM callable profile. This
+method charges work and byte allowances. Its usual path has no backward
+branch to make it independently hot under loop detection. Compiling its
+caller could cover several cheap checks in one native entry while keeping
+the failure and resource-warning paths in the VM. Another repeated refusal
+occurs at the two-argument `SWAPCALL` in `llrxaslegacy.runner.local`.
+Qualify the count, swap, aliases and interrupted frame before admitting
+that call family. Modules with an unenumerated ACPH jump table still need a
+complete target set before the decoder can prove single-entry loops.
+
 A next experiment is to share formatting work across `length(j as .string)`
 and the following string comparison. The selected bytecode first formats a
 decimal copy of `j`, then formats `j` itself. The stem update formats a
