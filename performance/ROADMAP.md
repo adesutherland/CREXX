@@ -326,9 +326,13 @@ fallback, startup and memory cost. The decimal control retains the owning
 decNumber operations. Check the native pipelines as well as the source:
 Clang and LLVM's library O3 pipeline can make different SLP vectorization
 choices. Link order and handler tier are separate experimental variables.
-Retain `profile-20` as the common control. Qualify GCC threaded
-`profile-30` on held-out workloads before selecting a product change, and
-isolate the CALL1 family before crediting it with a panel-level effect.
+**Priority and scope, 2026-12-03.** The primary research objective is a
+working JIT for unchanged RXBIN. Layout work is bounded to detecting and
+reducing sensitivity to minor edits. Freeze the interpreter panel within each
+JIT on/off pair. Use `profile-30` as the Linux GCC threaded research baseline
+and `profile-20` as its qualification control. Keep the established Mac
+baseline until a direct comparison is available. Production selection remains
+with Adrian.
 
 ### Acceptance criteria
 
@@ -339,15 +343,18 @@ isolate the CALL1 family before crediting it with a panel-level effect.
    result oracles, VM profiles and native evidence from the exact linked executable.
    Identify which costs a dispatch, code-layout, emitted-code or runtime change
    could remove. Bound uncertainty where attribution remains incomplete.
-3. **PERF-JIT-01-AC03 — todo.** Compare the most plausible isolated interpreter
-   changes against unchanged product inputs and remeasure residual costs after
-   each selected repair. Establish the best measured interpreter control for a
-   possible JIT. Keep throughput, lifecycle, peak RSS and artifact size visible.
-4. **PERF-JIT-01-AC04 — todo.** Decide whether LLVM research should advance
-   from measured residual cost, semantic feasibility and total payoff. If a
-   prototype runs, verify interpreter-equivalent outcomes and exits, break-even
-   including compilation and entry/exit cost, and behavior when native execution
-   is unavailable. Record a reason if evidence supports deferral.
+3. **PERF-JIT-01-AC03 — todo.** Distinguish a moved hot function from a
+   change in its instructions or internal block placement. Demonstrate
+   repeatable layout comparisons and test a placement control on minor edits
+   to cold code. Qualify the interpreter panel on unchanged product inputs,
+   including held-out workloads, with throughput, lifecycle, peak RSS and
+   artifact size visible.
+4. **PERF-JIT-01-AC04 — todo.** Demonstrate runtime compilation from ordinary
+   RXBIN, with traced evidence that the program entered generated code and
+   resumed at the correct bytecode instruction. Match interpreter-visible
+   results and exits, establish automatic fallback and measure break-even
+   including detection, compilation and state transfers. Establish how much
+   time this can save in a whole program before expanding opcode coverage.
 5. **PERF-JIT-01-AC05 — todo, conditional on production selection.** After
    Adrian selects a design, complete the minimum focused correctness checks and
    first ordinary profiling-off Release verdict. Pause for his verdict before
@@ -381,42 +388,39 @@ isolate the CALL1 family before crediting it with a panel-level effect.
    loop with a shorter chain.
    [Ertl and Paysan, instruction-pointer updates](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2024.14),
    [Measurement governance](PERFORMANCE-GOVERNANCE.md).
-3. **PERF-JIT-01-STEP03 — todo, AC03.** Start with matched current `profile-20`
-   and `all-inline` binaries. For the duplicated normal/worker body, scope the
-   string handlers’ five local C labels to the worker expansion. Verify the
-   affected handlers and the selected engine’s optimized all-inline build before
-   timing it. A syntax-only pass does not establish that GCC can optimize the
-   full threaded core within a memory-limited guest. Use a named intermediate
-   panel there and keep the full comparison open.
-   Inspect the final linked `rxvm` target for each
-   contender and distinguish handler placement from block and function layout.
-   Screen profile-guided optimization, link-time optimization, linker function
-   ordering or post-link layout only when the profile and supported toolchain
-   warrant the change. Use ExtTSP as a reference for weighting block edges,
-   favoring hot fall-throughs and keeping frequently connected blocks close.
-   Vary one mechanism at a time. Use a matched layout-only control and verify
-   transfer to held-out inputs. BOLT is an ELF experiment and needs checks that it
-   reconstructs computed-goto control flow correctly. Compare the smallest
-   relevant controls for RXAS fusion, quickening, handler/helper work or load
-   cost as attribution warrants (`VM-FUSION-OWNERSHIP-01`,
-   `VM-QUICKEN-REVIEW-01`, `PERF-RUNTIME-01`, `PERF-LINK-01`).
-   [Mytkowicz et al., measurement bias](https://sape.inf.usi.ch/publications/asplos09.html),
-   [ExtTSP block placement](https://arxiv.org/abs/1809.04676),
-   [Clang PGO](https://clang.llvm.org/docs/UsersManual.html#profile-guided-optimization),
-   [ThinLTO](https://clang.llvm.org/docs/ThinLTO.html),
-   [BOLT input requirements](https://github.com/llvm/llvm-project/blob/main/bolt/README.md#input-binary-requirements).
-4. **PERF-JIT-01-STEP04 — todo, AC04.** If a material compilable cost remains,
-   time-box one hot loop or block proof of concept in an isolated build.
-   Compare the best interpreter, a native ceiling for the same work, and the
-   LLVM path with warmup, compilation, guards and exits charged to it. Reuse
-   existing value, signal and frame semantics. Check exact canonical resume
-   and fault addresses, live-state materialization, interrupt polling,
-   TRACE/breakpoints, late linking, worker lifetime and teardown. Check LLVM
-   dependency and executable-memory requirements for the named host and verify
-   interpreter fallback on unsupported inputs, hosts or compilation failure.
-   Compare compile cost against a cheap region execution control before adding
-   tiers or speculative optimizations. [LLVM ORC](https://llvm.org/docs/ORCv2.html),
-   [CPython hot-region and copy-and-patch precedent](https://peps.python.org/pep-0744/).
+3. **PERF-JIT-01-STEP03 — todo, AC03.** Compare two linked Release
+   executables using image-relative addresses, core size and alignment, hot
+   handler order, and symbol-relative disassembly of the dispatch blocks.
+   Account for relocation operands when comparing instruction bodies. Check
+   that an identical rebuild is quiet and that the known object-order
+   perturbation is detected. Then replay a small cold-code edit with and
+   without a fixed order/alignment for the hot code. Accept a placement rule
+   only if it reduces movement and paired performance variability across the
+   edits without a material cost. Source changes that alter code inside the
+   core must remain visible. Report comparisons on demand from the two
+   supplied binaries. [Measurement bias](https://sape.inf.usi.ch/publications/asplos09.html).
+   For panel qualification, compare `profile-20` and `profile-30` directly on
+   Linux GCC/threaded and Mac Clang/switch using Bounce, canonical RexxCPS and
+   a held-out workload such as Richards. Apply the existing per-workload and
+   lifecycle guards. The Mac all-inline result does not qualify `profile-30`.
+4. **PERF-JIT-01-STEP04 — todo, AC04; primary experiment.** Start with the
+   existing scalar integer fixture's unmodified RXBIN. Detect a hot backward
+   branch, decode one supported loop, lower its bytecode operations to LLVM IR
+   and enter the ORC-compiled function from RXVM. Select by instruction shape
+   and runtime guards so a different program with the same loop shape can use
+   the path. Keep program counters in canonical coordinates. Test an ordinary
+   loop exit and a forced exit after some iterations with exact live registers
+   and resume PC. Exercise unsupported inputs, observation, interrupt/cancel
+   and failed compilation through the interpreter path. Scope compiled-code
+   ownership and invalidation to its execution image and test teardown.
+   Compare off/on using the same executable, panel and RXBIN, first on one
+   engine and then on the second. Count compilations, entries, native
+   iterations and exits. Measure cold, warm and full-process times, RSS and
+   break-even against the interpreter and the existing native ceiling.
+   Next use unchanged stock Bounce to establish the cost and coverage of
+   guarded object accesses and calls, including alias visibility and precise
+   state on exit. Keep canonical RexxCPS as the mixed-workload guard.
+   [LLVM ORC](https://llvm.org/docs/ORCv2.html).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.
