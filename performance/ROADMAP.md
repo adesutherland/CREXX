@@ -647,6 +647,33 @@ with Adrian.
    enclosing cycles remain open. Before adding more lowerings, compare an
    isolated general entry with the current shared research dispatch and
    validate both JIT-disabled and fused-mode costs.
+
+   **Recommended next experiments, in order.** These are research proposals
+   under STEP04. Keep the ordinary switch build, unchanged RXBIN and strict
+   signal semantics as controls on both ARM64 hosts.
+
+   1. Isolate the cost of including the JIT in the interpreter. Move general
+      entry preparation out of the dispatch function and keep the rejected-edge
+      table in per-execution JIT storage. Measure the changes separately.
+      Compare stock and research-with-JIT-off on RexxCPS, and the previous
+      and candidate fused executables on Bounce. Inspect linked dispatch
+      addresses, instructions and stack frames. If the timing gap persists,
+      use a build that compiles out only the general entry as the next control.
+   2. Teach the general compiler the capability that made fused Bounce fast.
+      Select one observed direct bytecode call in a natural loop, guard its
+      callee and compile its common path and return into the caller's loop.
+      Reuse the fused frame and exit machinery. Test unchanged Bounce and a
+      second loop with a different instruction order. Require native execution
+      across successive calls, correct state on a collision or signal, and
+      an end-to-end comparison with the frozen fused executable and stock.
+   3. Choose the next RexxCPS region by whole-program CPU time. Attribute
+      samples to the enclosing 14-trip loop, its two-trip decimal loop, and
+      the source subroutine, accounting for nested time once. Match costly
+      interpreted paths to refused edges and their reasons. Extend the
+      highest-cost viable path and compare canonical clauses per second with
+      stock. Decimal-format reuse is a bounded alternative if the duplicate
+      call sites account for enough time. Check numeric context, both
+      decimal values and signal-visible state at the intervening instruction.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.
