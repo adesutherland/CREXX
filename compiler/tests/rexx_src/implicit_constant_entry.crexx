@@ -19,6 +19,16 @@ main: procedure = .int
   say emptythen(1)
   say emptythen(0)
   say entryliteral()
+  say lateafterwork()
+  say localregion()
+  say lateexit(1)
+  say lateexit(0)
+  say captured()
+  say fallthrough()
+  say rawreturn()
+  say rawcaptured()
+  say unrelatedalias()
+  say rawlinked()
   return 0
 
 declared: procedure = .int expose NO_INLINE
@@ -74,4 +84,83 @@ emptythen: procedure = .int expose NO_INLINE
 entryliteral: procedure = .int expose NO_INLINE
   flag = .int
   flag = 37
+  return flag
+
+/* Earlier effects do not bypass the later private initializer when read. */
+lateafterwork: procedure = .int expose NO_INLINE
+  flag = .int
+  say 'before late'
+  flag = 41
+  return flag
+
+/* An exit before the initializer still observes the declared default. */
+lateexit: procedure = .int expose NO_INLINE
+  arg early = .int
+  flag = .int
+  if early then return flag
+  say 'after guard'
+  flag = 41
+  return flag
+
+/* A retained reference makes the local storage observable through mutation. */
+captured: procedure = .int expose NO_INLINE
+  flag = .int
+  handle = reference flag
+  flag = 41
+  call replacecaptured(handle)
+  return flag
+
+replacecaptured: procedure = .void expose NO_INLINE
+  arg handle = reference .int
+  slot = dereference handle
+  slot = 9
+  return
+
+/* The lexical expression owns this symbol; reaching its read passes its init. */
+localregion: procedure = .int expose NO_INLINE
+  return do
+    local = .int
+    say 'inside local'
+    local = 43
+    leave with local
+  end
+
+/* A known fallthrough instruction cannot bypass an unrelated initializer. */
+fallthrough: procedure = .int expose NO_INLINE
+  flag = .int; scratch = .int
+  assembler load scratch,0
+  flag = 53
+  return flag
+
+/* A real raw transfer still observes the default before the later write. */
+rawreturn: procedure = .int expose NO_INLINE
+  flag = .int
+  assembler ret flag
+  flag = 47
+  return flag
+
+/* Raw reference creation is a catalogue barrier, with actual alias mutation. */
+rawcaptured: procedure = .int expose NO_INLINE
+  flag = .int
+  handle = reference .int
+  flag = 47
+  assembler mkref handle,flag
+  call replacecaptured(handle)
+  return flag
+
+/* Exact pointer work on other locals does not expose this private scalar. */
+unrelatedalias: procedure = .int expose NO_INLINE
+  owner = .int; alias = .int; flag = .int
+  assembler link alias,owner
+  assembler unlink alias
+  flag = 59
+  return flag
+
+/* A pointer alias naming the candidate must preserve its storage identity. */
+rawlinked: procedure = .int expose NO_INLINE
+  flag = .int; alias = .int
+  flag = 47
+  assembler link alias,flag
+  alias = 9
+  assembler unlink alias
   return flag

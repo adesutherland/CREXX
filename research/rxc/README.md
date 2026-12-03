@@ -56,8 +56,9 @@ Rebuilding the callers does not establish binary compatibility.
 Production independently retains the following correctness repairs on the
 unchanged develop compiler architecture:
 
-- Implicit constants require an unconditional entry initializer before uses;
-  branch/loop defaults remain runtime values (`9a5d9262e`).
+- Implicit scalar constants require an initializer that dominates every value
+  read in its verified instruction region; branch/loop defaults and escaped
+  storage remain runtime values (`9a5d9262e`, refined in production).
 - Each ordinary or inlined factory starts with a fresh receiver before
   attribute allocation (`7936bebbe`).
 - Binary spans validate before replacement and use overlap-safe owned slicing
