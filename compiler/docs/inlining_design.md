@@ -1817,3 +1817,8 @@ reads/writes and legal immediate forms remain binding. Captured reference
 mutation remains observable and prevents constant
 promotion. `implicit_constant_entry` keeps these positive/default/escape
 controls together.
+
+One known cost of the lexical scope check appears in
+`inline_test_object_return_assign`. A literal crosses two nested inline
+factory scopes and retains an extra scalar `SCOPY` at each of the two call
+sites. Eliminating these copies would require proving the binding across scopes.

@@ -16,21 +16,19 @@ main() .locals=6
    say "Main"
    .srcstep 8 8 17 "18_array_class_main.crexx" 6 1 21 "it1 = .Item(\"Hello\")"
    .srcstep 4 4 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   null r4
+   null r3
    .srcstep 5 5 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   setattrs r4,2
+   setattrs r3,2
    .srcstep 6 6 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   setobjtype r4,"array_class_lib.item"
-   load r3,"Hello"
-   .traceevent "L" 4 "R" "S" "r" 3 0 0 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 3 0 0 0 "v" ""
+   setobjtype r3,"array_class_lib.item"
    .srcstep 7 7 25 "array_class_lib.crexx" 8 9 16 "        val = v"
-   .traceevent "V" 6 "R" "S" "r" 3 7 7 0 "v" ""
-   linkattr1 r0,r4,1
-   scopy r0,r3
+   load r4,"Hello"
+   .traceevent "L" 4 "R" "S" "r" 4 7 7 0 "" ""
+   linkattr1 r0,r3,1
+   scopy r0,r4
    unlink r0
-   .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "§factory" ""
-   copy r2,r4
+   .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§factory" ""
+   copy r2,r3
    .traceevent "A" 6 "R" "O" "r" 2 0 0 0 "it1" ""
    .srcstep 9 9 17 "18_array_class_main.crexx" 7 1 18 "say \"Created it1\""
    .meta "18_array_class_main.main.it1"="b" ".item" r2
