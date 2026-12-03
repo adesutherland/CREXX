@@ -80,9 +80,6 @@ crexx_add_build_stage(stage-l-libraries
 crexx_add_build_stage(stage-l-tools
         DESCRIPTION "Level L generator and callable tooling"
         REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta)
-if(CREXX_BUILD_TARGET_IO)
-    add_dependencies(stage-l-tools llrxasopt llrxas)
-endif()
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers
         DESCRIPTION "Explicitly selected experimental compilers"

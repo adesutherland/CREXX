@@ -139,18 +139,10 @@ def main():
         # optional package, and executable-directory imports are disabled.
         for module, constructor in (
                 ('llirgraph', '.llirgraph..index(reference graph)'),
-                ('llirinline', '.llirinline..request(reference graph)'),
                 ('llrxas', '.llrxas..program(1,1)'),
-                ('llrxasinline', ".llrxasinline..preparation('probe',0,0,1,1,0,0,settings)"),
                 ('llirexecute', '.llirexecute..registry(contract)')):
             directory = work / ('missing-' + module); directory.mkdir()
             source = CORE.replace('import llir\n', 'import llir\nimport ' + module + '\n')
-            if module == 'llrxasinline':
-                source = source.replace('  return 0\n',
-                                        '  settings = .int[]\n'
-                                        '  settings[1] = 18; settings[2] = 0\n'
-                                        '  settings[3] = 1; settings[4] = 1; settings[5] = 1\n'
-                                        '  return 0\n')
             source = source.replace('  return 0\n', '  probe = ' + constructor + '\n  return 0\n')
             path = directory / 'missing.crexx'; path.write_text(source, encoding='utf-8')
             result = run([tools / ('rxc' + suffix), '-x', '--no-exe-import',

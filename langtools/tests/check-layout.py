@@ -29,10 +29,11 @@ if args.research_compilers:
             imports=re.findall(r'^import\s+(\w+)',p.read_text(),re.M)
             assert not any(re.fullmatch(forbidden,x) for x in imports),(str(p),imports)
             assert 'options levelb' in p.read_text(),str(p)
-for owner in ['research/level-l','langtools','lib/rxfnsl']:
+owners = ['langtools', 'lib/rxfnsl']
+if args.research_compilers:
+    owners.append('research/level-l')
+for owner in owners:
     for directory,subdirectories,files in os.walk(root/owner):
-        if not args.research_compilers and Path(directory)==compiler.parent:
-            subdirectories[:]=[name for name in subdirectories if name!='compilers']
         for name in files:
             p=Path(directory)/name
             if not p.is_file() or '__pycache__' in p.parts:continue

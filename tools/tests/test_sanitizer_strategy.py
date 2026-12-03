@@ -224,6 +224,8 @@ endif()
 
     @unittest.skipUnless(shutil.which('ninja'), 'Target preparation graph requires Ninja')
     def test_level_l_target_tests_join_comprehensive_preparation(self):
+        if os.environ.get('CREXX_QA_TARGET_IO', 'OFF').upper() not in ('1', 'ON', 'TRUE', 'YES'):
+            self.skipTest('Research target ownership requires CREXX_BUILD_TARGET_IO=ON')
         # Configure the owning declarations without running any native producer.
         # The optional IO child uses a source-root-relative add_subdirectory.
         source=self.root/'target-source'; source.mkdir()
@@ -252,7 +254,7 @@ function(crexx_install_bytecode)
 endfunction()
 add_test(NAME sanitizer_fixture_integrity COMMAND "${CMAKE_COMMAND}" -E true)
 set_tests_properties(sanitizer_fixture_integrity PROPERTIES FIXTURES_SETUP qa-fixture-integrity)
-add_subdirectory("@ROOT@/lib/rxfnsl/target" target EXCLUDE_FROM_ALL)
+add_subdirectory("@ROOT@/research/level-l/toolchain/lib/rxfnsl/target" target EXCLUDE_FROM_ALL)
 crexx_finalize_qa_prep_targets()
 get_target_property(dependencies qa-prep-comprehensive MANUALLY_ADDED_DEPENDENCIES)
 file(WRITE "${CMAKE_BINARY_DIR}/prep-dependencies.txt" "${dependencies}")

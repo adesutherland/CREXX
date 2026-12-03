@@ -611,11 +611,6 @@ crexx_register_test_prep_targets(TESTS levell_product_inventory
 
 # Inspect the products configured for this build, including their exact private imports.
 set(_closure_args)
-set(_closure_io_targets)
-if(CREXX_BUILD_TARGET_IO)
-  list(APPEND _closure_args --target-io)
-  list(APPEND _closure_io_targets rxfnsl_target rxfnsl_target_io rxfnsl_rxas_assemble)
-endif()
 add_test(NAME levell_package_closures COMMAND ${Python3_EXECUTABLE}
   "${CMAKE_CURRENT_SOURCE_DIR}/check-package-closures.py"
   --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" ${_closure_args})
@@ -623,7 +618,7 @@ set_tests_properties(levell_package_closures PROPERTIES
   PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
   LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_package_closures
-  TARGETS ${_closure_io_targets} rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute
+  TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute
     rxlang llrxastext llfileoutput llbinmeta)
 
 if(TARGET rxbvm)

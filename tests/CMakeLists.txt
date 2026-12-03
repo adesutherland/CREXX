@@ -122,12 +122,11 @@ crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas sema
 crexx_add_rxas_optimizer_check(joined_key_private_local joined_key_private_local.rxas joined_key_private_local RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local_noopt joined_key_private_local.rxas joined_key_private_local_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(joined_key_fixed_point_private_local joined_key_fixed_point_private_local.rxas joined_key_fixed_point_private_local RXAS_FLAGS -d)
-# Shared handwritten oracle also qualifies the Level L fast adapter. Native
-# regression registration is independent of the optional Level L build profile.
+# Native alias-frame regression has its own maintained handwritten input.
 add_test(NAME rxas_optimizer_alias_frame
     COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
       "-DVM=${CREXX_RXVM_EXECUTABLE}"
-      "-DSOURCE=${CMAKE_SOURCE_DIR}/langtools/rxas/tests/fast-alias-frame.rxas"
+      "-DSOURCE=${RXAS_OPTIMIZER_DIR}/fast_alias_frame.rxas"
       "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
       -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
 set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
@@ -468,12 +467,6 @@ add_test(NAME repository_cleanup_contracts
 set(_product_install_inventory_bytecode_args)
 if(TARGET rxunicode_core)
     list(APPEND _product_install_inventory_bytecode_args --expect-bytecode rxunicode-core)
-endif()
-if(CREXX_BUILD_TARGET_IO)
-    list(APPEND _product_install_inventory_bytecode_args
-        --expect-bytecode rxfnsl-target --expect-bytecode rxfnsl-target-io
-        --target-client "${CMAKE_SOURCE_DIR}/research/level-l/toolchain/tests/target-installed.crexx"
-        --target-expected "${CMAKE_SOURCE_DIR}/research/level-l/toolchain/tests/optimization-confidence/easy.expected.rxas")
 endif()
 add_test(NAME product_install_inventory
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.py

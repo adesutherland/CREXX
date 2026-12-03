@@ -14,8 +14,8 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 # Independent package contract: do not derive expected membership from the
 # producer being checked, or an accidental selector change would bless itself.
-ANALYSIS = {'llgraphobserve', 'llirgraph', 'llirssa', 'llirssair', 'llireffects', 'llirinline'}
-OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llrxasinline', 'llirexecute'}
+ANALYSIS = {'llirgraph', 'llireffects'}
+OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llirexecute'}
 
 
 def digest(path):
@@ -90,7 +90,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
     parser.add_argument('--config', required=True)
-    parser.add_argument('--target-io', action='store_true', help='verify the configured optional target I/O products')
     parser.add_argument('--language', choices=('c', 'g'), action='append', default=[])
     args = parser.parse_args()
     build = args.build.resolve()
@@ -123,8 +122,8 @@ def main():
     packages = (
         ('analysis', 'analysis.ctl', 'rxfnsl-analysis', ANALYSIS,
          core | ANALYSIS | {'rxfnsb'}, [base, core_image]),
-        ('rxas', 'rxas.ctl', 'rxfnsl-rxas', {'llrxascatalog', 'llrxas', 'llrxasinline'},
-         {'llrxascatalog', 'llrxas', 'llrxasinline', 'lllimits', 'rxfnsb'},
+        ('rxas', 'rxas.ctl', 'rxfnsl-rxas', {'llrxascatalog', 'llrxas'},
+         {'llrxascatalog', 'llrxas', 'lllimits', 'rxfnsb'},
          [base, sdk / 'rexx/lllimits.rxbin']),
         ('execute', 'execute.ctl', 'rxfnsl-execute', {'llirexecute'},
          core | {'llirgraph', 'llireffects', 'llirexecute', 'rxfnsb'},
@@ -143,57 +142,6 @@ def main():
             sources.append(sdk / 'rxas/llrxascatalog.crexx')
         source_imports(sources, allowed)
         imports(sdk / directory / 'imports', dependencies)
-
-    # Optional target packages retain their independent preparation boundary.
-    # A completed private image must match its publication; an unselected
-    # optional producer does not become a core-package prerequisite.
-    for directory, filename, image in (
-            ('target', 'target.ctl', 'rxfnsl-target'),
-            ('target/io', 'target-io.ctl', 'rxfnsl-target-io')):
-        public_image = build / 'bin' / (image + '.rxbin')
-        private_image = sdk / directory / 'linked' / (image + '.rxbin')
-        if not args.target_io and (directory == 'target/io' or not private_image.is_file()):
-            continue
-        inputs, selectors, output = control(sdk / directory / filename)
-        assert output == sdk / directory / 'linked' / image
-        assert digest(output.with_suffix('.rxbin')) == digest(public_image), \
-            (image, 'stale published optional image')
-        if directory == 'target/io':
-            members = {'llrxasgrammar', 'llrxasrecords', 'llrxasprojection', 'llrxasinput', 'llrxasoutput', 'llrxasopt', 'llrxaspost'}
-            assert selectors == members == {path.stem for path in inputs}, (image, selectors)
-            assert all(path.parent == sdk / directory for path in inputs), image
-            allowed = core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxastext', 'lltarget',
-                              'lltargetcleanup', 'lltargettransfer', 'llrxasinput', 'llrxasopt', 'llrxasoutput', 'llrxasgrammar',
-                              'llrxasrecords', 'llrxasprojection'}
-            source_imports([ROOT / 'lib/rxfnsl/target/io' / (name + '.crexx')
-                            for name in members - {'llrxasgrammar'}], allowed)
-            io_dependencies = [base, core_image, analysis_image, build / 'bin/rxfnsl-rxas.rxbin',
-                               build / 'bin/rxfnsl-target.rxbin', build / 'langtools/common/llrxastext.rxbin']
-            imports(sdk / directory / 'imports', io_dependencies)
-            imports(sdk / directory / 'postlink-imports',
-                    io_dependencies + [build / 'bin/rxcexits.rxbin']
-                    + [sdk / directory / (name + '.rxbin') for name in members - {'llrxaspost'}])
-
-    assembler_image = build / 'bin/rxfnsl-rxas-assemble.rxbin'
-    assembler_private = sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble.rxbin'
-    if args.target_io:
-        inputs, selectors, output = control(sdk / 'target/io/assembler.ctl')
-        assembler_members = {'llrxasmachine', 'llrxaslegacyproof', 'llrxaslegacy',
-                             'llrxasassemble'}
-        assert selectors == assembler_members == {path.stem for path in inputs}
-        assert all(path.parent == sdk / 'target/io' for path in inputs)
-        assert output == sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble'
-        assert digest(assembler_private) == digest(assembler_image), 'stale published assembler image'
-        source_imports([ROOT / 'lib/rxfnsl/target/io' / (name + '.crexx')
-                        for name in assembler_members],
-                       core | ANALYSIS | assembler_members |
-                       {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxasinput',
-                        'llrxasrecords', 'llbincodec'})
-        imports(sdk / 'target/io/assembler-imports', [base, core_image, analysis_image,
-                build / 'bin/rxfnsl-rxas.rxbin', build / 'bin/rxfnsl-target.rxbin',
-                build / 'bin/rxfnsl-target-io.rxbin',
-                build / 'langtools/common/llrxastext.rxbin',
-                build / 'bin/providers/rxllbincodec.rxplugin'])
 
     # Hash the current source files in the canonical owner's declared order,
     # independently of the prepared view and its compiled-in fingerprint.
