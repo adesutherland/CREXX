@@ -88,6 +88,15 @@ exit reasons, and whole-program time on unchanged RXBIN. Cross-call
 tracing with reconstructible frames has published precedent.
 [Gal et al., PLDI 2009, sections 3.1–3.3](https://doi.org/10.1145/1542476.1542528).
 
+For the fused loop, compare precise per-instruction polling with a poll
+at the per-ball header. The current image's backedge at word 748 targets
+the bound test at word 712. A no-collision trip back to that header
+executes 41 canonical instructions across caller and callee. Header
+polling would let an external handler see the next ball boundary or an
+earlier return to the VM. A graph check can verify that every cycle crosses
+a poll and bound the number of instructions between polls. Synchronous
+signals and overflow still identify the instruction that raised them.
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.

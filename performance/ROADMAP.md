@@ -532,6 +532,19 @@ with Adrian.
    [LuaJIT snapshot implementation](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_snap.c).
    Wider external-event polling intervals require a separate decision on
    bounded delivery latency and which bytecode PC the handler may observe.
+   For a fused Bounce loop, test an external-event poll at the per-ball
+   header reached on entry and on each backedge. On the current no-collision
+   path the decoded header-to-header distance is 41 RXVM instructions,
+   11 in the caller and 30 in the callee. The first collision side exit
+   hands control back to the VM sooner. Prove the proposed poll placement
+   by cutting its poll points in the actual native control-flow graph and
+   checking that no reachable cycle remains. Count the longest instruction path
+   to another poll or a VM exit. Add polls for internal cycles, long paths
+   or callouts where needed. A bytecode bound cannot guarantee the duration
+   of a blocking helper. Test an event immediately after the header and
+   verify the delivery PC and committed state on the next trip or side exit.
+   Keep synchronous Rexx signals and arithmetic faults at their original
+   instructions in every policy.
    The private-temporary experiment now defers writes to frame-local binding
    slots. A debugger trace of the no-collision path through the emitted
    AArch64 code found fewer executed stores on both targets. The extra code
