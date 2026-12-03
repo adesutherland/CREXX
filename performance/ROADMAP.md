@@ -404,22 +404,40 @@ with Adrian.
    a held-out workload such as Richards. Apply the existing per-workload and
    lifecycle guards. The Mac all-inline result does not qualify `profile-30`.
 4. **PERF-JIT-01-STEP04 — todo, AC04; primary experiment.** Start with the
-   existing scalar integer fixture's unmodified RXBIN. Detect a hot backward
-   branch, decode one supported loop, lower its bytecode operations to LLVM IR
-   and enter the ORC-compiled function from RXVM. Select by instruction shape
-   and runtime guards so a different program with the same loop shape can use
-   the path. The proposed entry is one private handler at an eligible loop
-   header in the prepared execution image. Preserve original instruction
-   coordinates and interior branch targets. Let the handler execute the
-   original header while the site is cold, ineligible or compilation fails.
-   Keep the hotness counter, compiled entry and exit map in image-owned side
-   data. Start with a normal native function call returning an exit ID. Each
-   exit identifies the live values to write back and the canonical instruction
-   to run next, or the faulting instruction for a signal. Exercise a guard
-   failure after several successful iterations and prove that an observable
-   update executes exactly once. Poll for pending events on the loop backedge. Exercise unsupported inputs, observation, interrupt/cancel
-   and failed compilation through the interpreter path. Scope compiled-code
-   ownership and invalidation to its execution image and test teardown.
+   existing scalar integer fixture's unmodified RXBIN. During JIT-enabled
+   image preparation, identify targets of direct same-procedure branches to
+   the same or an earlier canonical instruction. Count taken returns to each
+   candidate during interpretation. Once hot, validate the containing
+   procedure's control-flow graph: the proposed header must dominate the
+   latch, with every external entry to the region through that header. Include
+   handler entry targets as roots and decline regions with unresolved entries
+   or unsupported transfers. RXAS already has demand-driven dominance and loop
+   analysis; use its rules and fixtures as the reference for linked bytecode.
+   Keep the initial proof independent of new RXBIN metadata.
+   [RXAS structural analysis](../docs/ai-context/RXAS_ASSEMBLER.md).
+   Lower the supported instructions to LLVM IR and enter the native function
+   through a private handler in the prepared image. Preserve canonical
+   coordinates, interior branch targets and the original header fallback.
+   Verify entry on a second program with the same supported loop shape.
+   The native function returns an exit ID. Keep the counter, native entry
+   and exit map in image-owned side data.
+   Use a VM-private call for generated code. Keep real provider calls on
+   their existing RXPA contract; measure any proposed provider fast path
+   separately, with equivalent signal, callback and value ownership behavior.
+
+   Treat a native raise as a first-class exit. A guard failure can resume at
+   an unexecuted instruction. A raised Rexx signal must deliver the original
+   code, full payload, canonical module/address, live frame state and the
+   correct post-instruction continuation to the existing VM signal dispatcher.
+   Preserve effects committed up to the raise, including an opcode's own
+   specified effects. Exercise a genuine native raise partway through a loop:
+   a caller-installed handler observes an earlier update exactly once, and
+   skip, transfer/unwind and unhandled outcomes match interpretation.
+   Compare native and interpreter behavior with an asynchronous event pending
+   at a required dispatch boundary. Preserve ordinary pending-signal checks,
+   sparse-worker cancellation boundaries and TRACE/breakpoint visibility.
+   Also prove a forced guard exit, unsupported inputs, compile failure,
+   execution-image invalidation and teardown.
    Compare off/on using the same executable, panel and RXBIN, first on one
    engine and then on the second. Count compilations, entries, native
    iterations and exits. Measure cold, warm and full-process times, RSS and
