@@ -1795,7 +1795,11 @@ A live conditional or loop does not supply that certificate. This includes
 fresh inline bindings without giving a conditional/loop write to parent storage
 an entry certificate. Every value use must remain inside that region
 and after the initializer; scope membership and instruction order establish
-this proof, not the number of writers alone.
+this proof, not the number of writers alone. The existing factory construction
+contract clears its owned receiver before its synthetic fixed attribute resize.
+That distinct, unaliased receiver in the same inline scope cannot expose a
+private scalar formal. The resize retains its complete construction/lifetime
+work without becoming an incoming-edge veto for that scalar initializer.
 
 A direct initializer may follow earlier work only for private local storage
 without argument, exposure, global, reference-target or shared inline-alias

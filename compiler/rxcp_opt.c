@@ -2313,7 +2313,8 @@ static void explicit_constant_in_scope(Symbol *symbol, Payload *payload) {
  * the proof here rather than infer dominance from symbol-use order. */
 static int implicit_constant_has_alternate_entry(ASTNode *node,
                                                   ASTNode *callable,
-                                                  Symbol *symbol) {
+                                                  Symbol *symbol,
+                                                  int private_local) {
     ASTNode *child;
     if (!node) return 0;
     if (node != callable &&
@@ -2336,11 +2337,25 @@ static int implicit_constant_has_alternate_entry(ASTNode *node,
                 (instruction->flags & FLG_IMPLICIT_REG_USE)) return 1;
             effects = rxop_effects(instruction->opcode);
             signal = rxop_signal_contract(instruction->opcode);
+            if (effects.semantics & (RXOP_SEM_LIFETIME_END | RXOP_SEM_INDIRECT_WRITE)) {
+                Symbol *receiver = node->child && node->child->symbolNode
+                        ? node->child->symbolNode->symbol : NULL;
+                /* The factory owner already guarantees NULL before this
+                 * synthetic resize. It is distinct owned object storage,
+                 * not an alias/escape of the fresh private scalar formal. */
+                if (!private_local || node->source_provenance != AST_SOURCE_SYNTHETIC ||
+                    effects.semantics != (RXOP_SEM_LIFETIME_END | RXOP_SEM_INDIRECT_WRITE) ||
+                    rxop_component_writes(instruction->opcode, 0) != RXOP_COMPONENT_ATTRIBUTE_COUNT ||
+                    rxop_format_operand_type(instruction->format, 1) != OP_INT ||
+                    !receiver || receiver == symbol || !receiver->is_factory ||
+                    receiver->type != TP_OBJECT || receiver->scope != symbol->scope ||
+                    receiver->inline_value_alias || receiver->has_reference_target ||
+                    receiver->is_ref_arg) return 1;
+            }
             if (effects.state != RXOP_EFFECT_CLASSIFIED ||
                 effects.implicit != RXOP_IMPLICIT_NONE ||
                 (effects.semantics & (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL |
-                    RXOP_SEM_RETURN | RXOP_SEM_LIFETIME_END |
-                    RXOP_SEM_INDIRECT_WRITE | RXOP_SEM_INDIRECT_BRANCH | RXOP_SEM_OPAQUE)) ||
+                    RXOP_SEM_RETURN | RXOP_SEM_INDIRECT_BRANCH | RXOP_SEM_OPAQUE)) ||
                 rxop_callback_obligations(instruction->opcode) ||
                 signal.state == RXOP_SIGNAL_STATE_UNKNOWN ||
                 (signal.properties & (RXOP_SIGNAL_PROP_POLICY_WRITE |
@@ -2359,7 +2374,7 @@ static int implicit_constant_has_alternate_entry(ASTNode *node,
             break;
     }
     for (child = node->child; child; child = child->sibling) {
-        if (implicit_constant_has_alternate_entry(child, callable, symbol)) return 1;
+        if (implicit_constant_has_alternate_entry(child, callable, symbol, private_local)) return 1;
     }
     return 0;
 }
@@ -2409,7 +2424,7 @@ static int implicit_constant_entry_initializer(Symbol *symbol,
         if (!body || body->scope != symbol->scope ||
             initializer->parent != body) return 0;
     }
-    if (implicit_constant_has_alternate_entry(body, callable, symbol)) return 0;
+    if (implicit_constant_has_alternate_entry(body, callable, symbol, private_local)) return 0;
     for (statement = body->child; statement && statement != initializer;
          statement = statement->sibling) {
         switch (statement->node_type) {
