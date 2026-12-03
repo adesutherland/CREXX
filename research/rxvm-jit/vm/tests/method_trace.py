@@ -17,8 +17,8 @@ def method_row(path, procedure):
     return rows[0]
 
 
-def method_settings(env, path):
-    return dict(env, CREXX_RXVM_JIT="methods", CREXX_RXVM_JIT_HOT_THRESHOLD="1",
+def method_settings(env, path, mode="methods", threshold=1):
+    return dict(env, CREXX_RXVM_JIT=mode, CREXX_RXVM_JIT_HOT_THRESHOLD=str(threshold),
                 CREXX_RXVM_JIT_PROFILE=str(path))
 
 
@@ -61,8 +61,66 @@ def check_bounce(root, env, args):
     row = method_row(path, "§awfy_bounce.bounceball.bounce")
     require(row["compiled"] == "1" and row["entries"] == row["method_visits"] == "5000"
             and row["normal_exits"] == "3669" and row["method_side_exits"] == "1331"
+            and row["method_call_cache_hits"] == "4999"
             and row["taken_backedges"] == "0"
             and row["guards"] == row["runtime_guards"] == "0", row)
+
+
+def check_call_cache(root, env, args):
+    assembler, stock, jit = args
+    image = root / "call-cache.rxbin"
+    source = Path(__file__).with_name("method_call_cache.rxas")
+    result = execute([assembler, "-n", "-o", image, source], env)
+    require(result.returncode == 0, result)
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) ==
+            (0, "PASS: alternating method call sites\n", ""), reference)
+
+    for mode, hits in (("methods", "3"), ("methods-uncached", "0")):
+        path = root / f"{mode}.csv"
+        same_execution(reference, execute([jit, image], method_settings(env, path, mode, 2)))
+        row = method_row(path, "advance")
+        # A is cold, B reaches the shared threshold, and A still needs to
+        # populate its cache entry. The next three calls hit only in methods.
+        require(row["compiled"] == row["normal_exits"] == "1"
+                and row["method_visits"] == "6"
+                and row["entries"] == row["exits"] == "5"
+                and row["method_side_exits"] == "4"
+                and row["guards"] == row["runtime_guards"] == "0"
+                and row["method_call_cache_hits"] == hits, row)
+
+    cold_path = root / "call-cache-cold.csv"
+    same_execution(reference, execute([jit, image], method_settings(env, cold_path, threshold=7)))
+    cold = method_row(cold_path, "advance")
+    require(cold["decision"] == "cold" and cold["method_visits"] == "6"
+            and cold["compiled"] == cold["entries"] == cold["method_call_cache_hits"] == "0",
+            cold)
+
+
+def check_call_cache_retirement(root, env, args):
+    assembler, stock, jit = args
+    image = root / "cache-retirement.rxbin"
+    source = Path(__file__).with_name("method_cache_retirement.rxas")
+    late_source = root / "cache-retirement-late.rxas"
+    late_image = late_source.with_suffix(".rxbin")
+    late_source.write_text(".globals=0\n\ncache_retirement_marker() .locals=0\n    ret 0\n")
+    for source_path, image_path in ((source, image), (late_source, late_image)):
+        result = execute([assembler, "-n", "-o", image_path, source_path], env)
+        require(result.returncode == 0, result)
+
+    invocation = [image, "-a", late_image]
+    reference = execute([stock, *invocation], env)
+    require((reference.returncode, reference.stdout, reference.stderr) ==
+            (0, "PASS: retired method cache after loading a module\n", ""), reference)
+
+    profile = root / "cache-retirement.csv"
+    same_execution(reference, execute([jit, *invocation], method_settings(env, profile)))
+    row = method_row(profile, "advance")
+    # The first call compiles and the second hits. Three more calls from the
+    # same CALL1 execute after the module load has retired the method sites.
+    require(row["compiled"] == row["method_call_cache_hits"] == "1"
+            and row["method_visits"] == row["entries"] == row["exits"] == row["normal_exits"] == "2"
+            and row["method_side_exits"] == row["guards"] == row["runtime_guards"] == "0", row)
 
 
 def check_overflow(root, env, args):
@@ -91,5 +149,11 @@ if __name__ == "__main__":
             check_bounce(Path(directory), env, args)
         else:
             check_fixture(Path(directory), env, args, mode == "signal")
+            cold_interrupts = dict(env, CREXX_RXVM_JIT_COLD_INTERRUPTS="1")
             if mode == "fixture":
                 check_overflow(Path(directory), env, args)
+                check_overflow(Path(directory), cold_interrupts, args)
+                check_call_cache(Path(directory), env, args)
+                check_call_cache_retirement(Path(directory), env, args)
+            elif mode == "signal":
+                check_fixture(Path(directory), cold_interrupts, args, True)

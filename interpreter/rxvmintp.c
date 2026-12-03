@@ -6593,6 +6593,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     rxvm_jit_entry_request jit_request = {0};
     rxvm_jit_entry_request *jit_backedge = NULL;
     rxvm_jit_entry_request *jit_method_entry = NULL;
+    int jit_method_cache = 0;
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
     rxvm_jit_poll_state jit_poll = { &pending_interrupts };
@@ -6766,7 +6767,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
         !context->debug_mode && !context->ext_proc) {
         const char *enabled = getenv("CREXX_RXVM_JIT");
-        int methods = enabled && strcmp(enabled, "methods") == 0;
+        jit_method_cache = enabled && strcmp(enabled, "methods") == 0;
+        int methods = jit_method_cache ||
+                      (enabled && strcmp(enabled, "methods-uncached") == 0);
         if (methods || (enabled && strcmp(enabled, "1") == 0)) {
             jit_sites = rxvm_jit_sites_create();
             jit_generation = context->semantic_generation;
@@ -7360,8 +7363,15 @@ CASE_START:
                    !current_frame->is_interrupt && !context->debug_mode) {
             if (pending_interrupts) goto INTERRUPT;
             if (jit_method_entry) {
-                jit_site = rxvm_jit_method_visit(jit_sites, current_module,
-                        current_frame->procedure, VM_CANONICAL_INDEX(pc));
+                if (jit_method_cache && current_frame->parent) {
+                    jit_site = rxvm_jit_method_visit_at_call(jit_sites,
+                            current_frame->parent->procedure, current_frame->return_pc,
+                            current_module, current_frame->procedure,
+                            VM_CANONICAL_INDEX(pc));
+                } else {
+                    jit_site = rxvm_jit_method_visit(jit_sites, current_module,
+                            current_frame->procedure, VM_CANONICAL_INDEX(pc));
+                }
             } else {
                 jit_site = rxvm_jit_site_visit(jit_sites, current_module,
                         current_frame->procedure, jit_request.source_pc,

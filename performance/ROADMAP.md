@@ -495,12 +495,43 @@ with Adrian.
    startup cost on programs with no eligible trace. A decimal lowering is a
    separate candidate. Mac native sampling still finds the
    `CALL1` handler, method lookup and numeric-context setup on the Bounce
-   path. Compare a cached entry at the interpreted call site while keeping
-   the real frame and signal contract. For RexxCPS the sample instead finds
+   path. For RexxCPS the sample instead finds
    decimal/string conversions and memory movement alongside dispatch.
    The current profile counts collision exits together. Count them by
    canonical exit PC to select a path for extension, as in the side-exit
    profiling approach of [Gal et al., PLDI 2009](https://doi.org/10.1145/1542476.1542528).
+
+   **Method entry and loading.** The research VM caches the compiled entry
+   by the direct caller's return address, resolved callee and bytecode entry
+   PC. It consults that cache after frame and numeric setup. A relink retires
+   the whole execution's JIT state. The same-executable uncached mode isolates
+   lookup cost from changes in the linked interpreter. On macOS and Linux
+   the first eligible compilation loads the adjacent LLVM backend. The loader
+   stays idle for canonical RexxCPS and cold sites. A missing backend falls
+   back to interpretation. Keep short-process startup and resident memory
+   separate from the steady-state cost of dispatch and frame setup.
+   On both measured hosts, on-demand loading brought the short JIT-disabled
+   process close to stock and recovered most of the excess RexxCPS peak RSS.
+   A short Bounce that actually compiled still paid the first-use cost.
+   Increasing Bounce repetitions by a factor of ten sustained the Mac gain.
+   The prior JIT already captured most of it. The smaller Linux gain and the
+   RexxCPS throughput deficit keep the cross-workload criterion open.
+
+   **Native method efficiency.** An opt-in LLVM branch weight puts the
+   no-event path through all 27 Bounce polls on fallthrough on both AArch64
+   targets. The ORC object capture exposes the exact machine instructions
+   used for execution. The branch weight stays optional pending a repeatable
+   whole-program gain. The object also shows repeated local binding writes and
+   ownership checks. Try keeping a proven frame-private temporary or binding
+   in LLVM SSA form and reconstructing it on a guard, interrupt or normal
+   exit. Preserve immediate alias-visible field writes, overflow at the
+   original add, and each external event's resume PC. Verify reconstruction
+   at each affected boundary and compare both generated objects and long
+   whole-process Bounce runs. LuaJIT's modified-slot snapshots provide a
+   reference for this technique.
+   [LuaJIT snapshot implementation](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_snap.c).
+   Wider external-event polling intervals require a separate decision on
+   bounded delivery latency and which bytecode PC the handler may observe.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

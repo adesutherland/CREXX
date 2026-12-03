@@ -10,9 +10,24 @@ The counted-loop lowering handles `IGT`, `BRT` and the in-bounds form of `MINLIN
 
 All three lowerings poll before each native bytecode operation. Method code loads the VM's pending word directly. If an external event is pending, it exits before the selected instruction, leaving earlier field writes and register bindings visible. A synchronous raise in the integer loop supplies the original raising PC, full Rexx payload and post-signal continuation. On integer overflow the method resumes at the failing add and the VM raises the condition. The same fallback preserves value ownership when a destination requires payload cleanup.
 
+The method probe runs after the numeric prologue succeeds. The first visit
+from a direct call validates the caller's saved return address against the
+linked call instruction and its resolved callee. Later visits can reuse the
+compiled entry keyed by that call site, callee and entry PC. Calls at different
+sites share the callee's warmup count. Relinking retires the cache with its
+code and the execution continues in the interpreter. Set
+`CREXX_RXVM_JIT=methods-uncached` for a comparison that uses the same
+binary and prologue but looks up each method by callee.
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.
+
+On macOS and Linux the research VM loads the adjacent ORC backend only when a
+site passes selection and requests compilation. Keep the backend beside the
+executable when copying it. If the backend is absent or incompatible, the VM
+continues interpreting. The process retains the loaded module and each
+execution disposes its generated code. Other build hosts use the direct link.
 
 On a memory-constrained AArch64 guest, check the C compiler as well as the LLVM package. A guest with 9.2 GiB RAM and 4 GiB swap killed GCC 15 under memory pressure while it compiled the research dispatch translation unit at Release `-O3`, even with a single build job. Clang 21 built both the stock and research VMs on that guest.
 
@@ -36,6 +51,26 @@ On POSIX hosts, `rxvm_jit_async_signal` sends a real `SIGUSR1` from a parent pro
 
 `rxvm_jit_method_bounce` checks both returns and collision exits for every ball in an unmodified workload repetition. `rxvm_jit_method_fields` checks writes to an externally bound field against stock interpretation. It also forces an overflow after a write. The caller's Rexx handler sees the original add's PC and the committed field. Skipping the add preserves its destination. The POSIX `rxvm_jit_method_signal` test interrupts just after a field store, checks that the Rexx handler sees the new value and exact continuation, then verifies the remaining calls.
 
+The method tests also alternate two direct call sites with a shared warmup
+threshold and load another RXBIN after a positive cache hit. They check both
+the visible values and the number of entries before retirement. On macOS and
+Linux, `rxvm_jit_missing_backend` checks interpreter fallback with a detached
+executable, even when the working directory contains the backend.
+
+For timing, use a profiling-off Release build and the same optimized RXBIN
+and libraries for each executable. From the prepared build's `bin`
+directory the two workloads run as follows.
+
+```sh
+export CREXX_PROVIDER_PATH="$PWD/providers"
+CREXX_RXVM_JIT=methods ./rxbvm_jit ../tests/benchmarks/benchmark_awfy_bounce_opt.rxbin library.rxbin -a 3200
+CREXX_RXVM_JIT=methods ./rxbvm_jit ../tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin library.rxbin
+```
+
+Use `./rxbvm` for the stock switch control. Use one and 32,000 repetitions
+for the short and extended Bounce comparisons. Canonical RexxCPS takes no
+arguments and reports its own clause rate.
+
 ## Read a site profile
 
 ```sh
@@ -56,5 +91,20 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `region_kind`, `attribute_links`, `around_exits` | The recognized lowering and its completed native attribute selections and loop-exit branches. `native_iterations` stays zero when only a prefix of the loop ran natively. |
 | `attribute_pc`, `exit_pc`, `taken_pc` | For an attribute prefix these identify the guarded lookup, the original `MKREF` that consumes a successful lookup, and the continuation beyond the loop. |
 | `method_visits`, `method_side_exits` | In `methods` mode the threshold counts calls reaching the checked prologue. A side exit resumes at a forward branch's fallthrough. A normal exit resumes at the original `RET`. |
+| `method_call_cache_hits` | Visits that found an already compiled entry in the caller-site cache. The live receiver and frame guards still run. |
+
+To inspect what actually ran, set `CREXX_RXVM_JIT_METHOD_OBJECT` to an
+absolute path for a new scratch file on macOS or Linux. ORC writes the
+first compiled method's relocatable object and uses that same buffer for
+execution. Run `llvm-objdump -d --no-show-raw-insn` on the file and match
+exit coordinates against the site profile and the same RXBIN disassembly.
+Leave the variable unset for timings.
+
+For a same-executable comparison of native block layout, set
+`CREXX_RXVM_JIT_COLD_INTERRUPTS=1` to tell LLVM that the pending-event
+branch in a method is unlikely. The default omits the branch weight.
+On the AArch64 Bounce method, the hint lets the no-event path fall through
+all 27 checks. Both layouts read the pending word before each operation
+and return the exact bytecode PC on interruption.
 
 The loop census covers executed direct backwards branches. The method census covers eligible prologues. Both measure frequency. A cycle profile is needed to estimate the cost of a site and its callees. Module relinking retires the execution's JIT state. Debug execution, interrupt handlers and sparse workers run in the interpreter. Threaded dispatch and compile-failure injection remain open in the [roadmap](../../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01).

@@ -29,6 +29,13 @@ const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,
         const struct module *mod, const struct proc_runtime *procedure,
         size_t start_pc);
 
+/* Use the observed caller frame's saved return address and resolved callee.
+ * Cold, refused and unsupported call sites still use the callee lookup. */
+const rxvm_jit_site *rxvm_jit_method_visit_at_call(rxvm_jit_sites *sites,
+        const struct proc_runtime *caller, const void *return_pc,
+        const struct module *callee_mod, const struct proc_runtime *procedure,
+        size_t start_pc);
+
 /* Call once after each actual native entry. A rejected native result has a
  * guard outcome and no state. */
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,

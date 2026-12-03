@@ -50,6 +50,7 @@ typedef struct site_record {
     uint64_t around_exits;
     uint64_t method_visits;
     uint64_t method_side_exits;
+    uint64_t method_call_cache_hits;
     int method_profile;
     const char *refusal;
 } site_record;
@@ -76,12 +77,27 @@ typedef struct method_lookup {
     site_record *record;
 } method_lookup;
 
+typedef struct method_call_entry {
+    const void *return_pc;
+    const proc_runtime *procedure;
+    size_t start_pc;
+    site_record *record;
+    int cacheable;
+} method_call_entry;
+
+typedef struct method_call_bucket {
+    method_call_entry ways[2];
+    unsigned int replace;
+} method_call_bucket;
+
 struct rxvm_jit_sites {
     module_sites *modules;
     char *profile_path;
     uint64_t threshold;
     int method_mode;
+    int cache_method_calls;
     method_lookup methods[16];
+    method_call_bucket calls[16];
 };
 
 static char *copy_string(const char *text)
@@ -110,7 +126,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         const char *path = getenv("CREXX_RXVM_JIT_PROFILE");
         const char *mode = getenv("CREXX_RXVM_JIT");
         sites->threshold = hot_threshold();
-        sites->method_mode = mode && strcmp(mode, "methods") == 0;
+        sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
+        sites->method_mode = sites->cache_method_calls ||
+                             (mode && strcmp(mode, "methods-uncached") == 0);
         if (path && *path) sites->profile_path = copy_string(path);
     }
     return sites;
@@ -880,6 +898,92 @@ static uint64_t add_count(uint64_t value, uint64_t add)
     return add > UINT64_MAX - value ? UINT64_MAX : value + add;
 }
 
+static int resolved_direct_call(const proc_runtime *caller, const void *return_pc,
+                                const proc_runtime *callee)
+{
+    const bin_space *image = caller->binarySpace;
+    if (!image || !image->module || !image->binary || !image->module->execution_image)
+        return 0;
+
+    const module *mod = image->module;
+    const uintptr_t base = (uintptr_t)mod->execution_image;
+    const uintptr_t address = (uintptr_t)return_pc;
+    if (address < base || (address - base) % sizeof(bin_code)) return 0;
+    const size_t return_word = (address - base) / sizeof(bin_code);
+    if (return_word <= caller->start || return_word >= image->inst_size ||
+        return_word >= procedure_end(mod, caller))
+        return 0;
+
+    /* Start at a known instruction boundary. A reverse match could mistake a
+     * canonical operand word for the opcode preceding the return address. */
+    for (size_t pc = caller->start; pc < return_word;) {
+        if (!instruction_layout(image, pc)) return 0;
+        const bin_code *code = image->binary + pc;
+        const size_t next = pc + (size_t)code->instruction.no_ops + 1;
+        if (next == return_word) {
+            switch (code->instruction.opcode) {
+            case OP_CALL_REG_FUNC_REG:
+            case OP_CALL1_REG_FUNC_REG:
+            case OP_CALL2_REG_FUNC_REG_REG:
+            case OP_CALL3_REG_FUNC_REG_REG_REG:
+            case OP_CALL4_REG_FUNC_REG_REG_REG_REG:
+                return mod->execution_image[pc + 2].handler == callee;
+            default:
+                return 0;
+            }
+        }
+        pc = next;
+    }
+    return 0;
+}
+
+const rxvm_jit_site *rxvm_jit_method_visit_at_call(rxvm_jit_sites *sites,
+        const proc_runtime *caller, const void *return_pc, const module *callee_mod,
+        const proc_runtime *procedure, size_t start_pc)
+{
+    if (!sites || !sites->cache_method_calls || !caller || !return_pc || !procedure)
+        return rxvm_jit_method_visit(sites, callee_mod, procedure, start_pc);
+
+    /* The return address and resolved procedure are generation-local.
+     * The entry PC distinguishes the actual post-prologue dispatch. */
+    const size_t slot = ((uintptr_t)return_pc / sizeof(bin_code)) %
+                        (sizeof(sites->calls) / sizeof(sites->calls[0]));
+    method_call_bucket *bucket = &sites->calls[slot];
+    method_call_entry *entry = NULL;
+    for (size_t way = 0; way < sizeof(bucket->ways) / sizeof(bucket->ways[0]); ++way) {
+        method_call_entry *candidate = &bucket->ways[way];
+        if (candidate->return_pc == return_pc && candidate->procedure == procedure &&
+            candidate->start_pc == start_pc) {
+            entry = candidate;
+            break;
+        }
+    }
+    if (entry && entry->record) {
+        site_record *record = entry->record;
+        if (record->method_profile) {
+            record->method_visits = add_count(record->method_visits, 1);
+            record->method_call_cache_hits = add_count(record->method_call_cache_hits, 1);
+        }
+        return &record->site;
+    }
+
+    if (!entry) {
+        /* Remember the call shape before the callee is hot, and remember
+         * unsupported shapes so they can fall back without another scan. */
+        entry = &bucket->ways[bucket->replace];
+        *entry = (method_call_entry) {
+            .return_pc = return_pc,
+            .procedure = procedure,
+            .start_pc = start_pc,
+            .cacheable = resolved_direct_call(caller, return_pc, procedure)
+        };
+        bucket->replace ^= 1;
+    }
+    const rxvm_jit_site *site = rxvm_jit_method_visit(sites, callee_mod, procedure, start_pc);
+    if (site && entry->cacheable) entry->record = (site_record *)site;
+    return site;
+}
+
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
                           const rxvm_jit_state *state)
 {
@@ -948,7 +1052,7 @@ static void write_profile(const rxvm_jit_sites *sites)
           "iv_reg,limit,signal_name,taken_backedges,hot_threshold,decision,reason,compiled,"
           "entries,native_iterations,exits,normal_exits,signals,interrupts,guards,"
           "runtime_guards,blocked_target_pc,region_kind,attribute_links,around_exits,"
-          "attribute_pc,taken_pc,method_visits,method_side_exits\n", out);
+          "attribute_pc,taken_pc,method_visits,method_side_exits,method_call_cache_hits\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -993,8 +1097,9 @@ static void write_profile(const rxvm_jit_sites *sites)
                 fprintf(out, "%zu,%zu", region->attribute_pc, region->taken_pc);
             else
                 fputc(',', out);
-            fprintf(out, ",%" PRIu64 ",%" PRIu64 "\n",
-                    record->method_visits, record->method_side_exits);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+                    record->method_visits, record->method_side_exits,
+                    record->method_call_cache_hits);
         }
     }
     if (fclose(out) != 0)

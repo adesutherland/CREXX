@@ -3,6 +3,7 @@
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/TargetSelect.h"
@@ -10,8 +11,20 @@
 
 #include <climits>
 #include <csignal>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <utility>
+
+#ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+#include "rxvm_jit_backend.h"
+#include "llvm/ExecutionEngine/Orc/ObjectTransformLayer.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/raw_ostream.h"
+#include <string>
+#include <system_error>
+#endif
 
 namespace {
 
@@ -46,11 +59,11 @@ struct RegionIR {
 
     // A pending result stops before the corresponding original opcode.
     // The callback does not execute bytecode or modify the shadow state.
-    void poll_before(size_t pc, llvm::BasicBlock *interrupted) {
+    void poll_before(size_t pc, llvm::BasicBlock *interrupted, llvm::MDNode *weights = nullptr) {
         auto *waiting = ir.CreateCall(
             poll_type, poll, {opaque, llvm::ConstantInt::get(word, pc)});
         auto *execute = add_block("execute");
-        ir.CreateCondBr(ir.CreateICmpNE(waiting, ir.getInt32(0)), interrupted, execute);
+        ir.CreateCondBr(ir.CreateICmpNE(waiting, ir.getInt32(0)), interrupted, execute, weights);
         ir.SetInsertPoint(execute);
     }
 };
@@ -218,6 +231,9 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
     auto &ir = code.ir;
     auto *integer = ir.getInt64Ty();
     auto *pending_type = ir.getIntNTy(sizeof(sig_atomic_t) * CHAR_BIT);
+    const char *cold_interrupts = std::getenv("CREXX_RXVM_JIT_COLD_INTERRUPTS");
+    auto *interrupt_weights = cold_interrupts && std::strcmp(cold_interrupts, "1") == 0
+        ? llvm::MDBuilder(module.getContext()).createBranchWeights(1, 2000) : nullptr;
 
     ir.SetInsertPoint(code.add_block("entry"));
     auto load_state_pointer = [&](size_t offset, const char *name) {
@@ -269,7 +285,7 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
         const auto &op = method.ops[i];
         auto *interrupted = exit_block("interrupt", RXVM_JIT_EXIT_INTERRUPT, op.pc, i);
         if (method.test_poll) {
-            code.poll_before(op.pc, interrupted);
+            code.poll_before(op.pc, interrupted, interrupt_weights);
         } else {
             // This is the real VM pending word. Its asynchronous writer only
             // publishes a bit; the ordinary dispatcher owns delivery.
@@ -278,7 +294,7 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
             waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
             waiting->setVolatile(true);
             auto *execute = code.add_block("execute");
-            ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute);
+            ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute, interrupt_weights);
             ir.SetInsertPoint(execute);
         }
 
@@ -454,9 +470,37 @@ bool valid_region(const rxvm_jit_region &region) {
     return false;
 }
 
-} // namespace
+#ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+void configure_method_dump(llvm::orc::LLJIT &jit) {
+    const char *path = std::getenv("CREXX_RXVM_JIT_METHOD_OBJECT");
+    if (!path || !*path) return;
+    if (*path != '/') {
+        llvm::errs() << "RXVM JIT method object requires an absolute scratch path\n";
+        return;
+    }
 
-extern "C" int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program *program) {
+    jit.getObjTransformLayer().setTransform(
+        [path = std::string(path)](std::unique_ptr<llvm::MemoryBuffer> object)
+            -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
+            std::error_code error;
+            llvm::raw_fd_ostream out(path, error, llvm::sys::fs::CD_CreateNew);
+            if (!error) {
+                out << object->getBuffer();
+                out.close();
+                if (out.has_error()) {
+                    error = out.error();
+                    out.clear_error();
+                }
+            }
+            if (error && error != std::errc::file_exists) {
+                llvm::errs() << "RXVM JIT method object " << path << ": " << error.message() << '\n';
+            }
+            return object;
+        });
+}
+#endif
+
+int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
     if (!region || !program || program->owner || program->entry ||
         !valid_region(*region) || !native_target_ready()) {
         return 0;
@@ -481,6 +525,9 @@ extern "C" int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program 
     }
     (*jit)->getExecutionSession().setErrorReporter(
         [](llvm::Error error) { llvm::consumeError(std::move(error)); });
+#ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+    if (region->kind == RXVM_JIT_METHOD_TRACE) configure_method_dump(**jit);
+#endif
 
     auto context = std::make_unique<llvm::LLVMContext>();
     auto module = std::make_unique<llvm::Module>("rxvm.hot_region", *context);
@@ -520,10 +567,31 @@ extern "C" int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program 
     return 1;
 }
 
-extern "C" void rxvm_jit_dispose(rxvm_jit_program *program) {
+void dispose_backend(rxvm_jit_program *program) {
     if (program) {
         auto *jit = static_cast<llvm::orc::LLJIT *>(program->owner);
         *program = {};
         delete jit;
     }
 }
+
+} // namespace
+
+#ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+extern "C" __attribute__((visibility("default")))
+const rxvm_jit_backend_v1 *rxvm_jit_get_backend_v1() {
+    static const rxvm_jit_backend_v1 api = {
+        sizeof(rxvm_jit_region), sizeof(rxvm_jit_method), sizeof(rxvm_jit_state),
+        sizeof(rxvm_jit_program), compile_backend, dispose_backend
+    };
+    return &api;
+}
+#else
+extern "C" int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program *program) {
+    return compile_backend(region, program);
+}
+
+extern "C" void rxvm_jit_dispose(rxvm_jit_program *program) {
+    dispose_backend(program);
+}
+#endif

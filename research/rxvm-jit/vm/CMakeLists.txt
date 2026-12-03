@@ -1,7 +1,6 @@
 if(CREXX_VM_PROFILING)
     message(FATAL_ERROR "Configure the JIT research VM with CREXX_VM_PROFILING=OFF. It supplies its own site profile.")
 endif()
-
 # The global generated directory contains a text file named "version", which
 # shadows the C++ standard header <version>. Only the VM's C sources need it.
 get_directory_property(_rxvm_jit_includes INCLUDE_DIRECTORIES)
@@ -9,7 +8,27 @@ list(REMOVE_ITEM _rxvm_jit_includes "${CMAKE_BINARY_DIR}/generated")
 set_directory_properties(PROPERTIES INCLUDE_DIRECTORIES "${_rxvm_jit_includes}")
 
 find_package(LLVM REQUIRED CONFIG)
-add_library(rxvm_jit_orc STATIC rxvm_jit_orc.cc)
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+    set(_rxvm_jit_lazy ON)
+    add_library(rxvm_jit_orc MODULE rxvm_jit_orc.cc)
+    set_target_properties(rxvm_jit_orc PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    target_compile_definitions(rxvm_jit_orc PRIVATE CREXX_RXVM_JIT_ADJACENT_BACKEND=1)
+
+    add_library(rxvm_jit_loader STATIC rxvm_jit_loader.c)
+    target_include_directories(rxvm_jit_loader PRIVATE "${CMAKE_SOURCE_DIR}/platform")
+    target_compile_definitions(rxvm_jit_loader PRIVATE
+        CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_orc>")
+    target_link_libraries(rxvm_jit_loader PRIVATE platform Threads::Threads ${CMAKE_DL_LIBS})
+    add_dependencies(rxvm_jit_loader rxvm_jit_orc)
+    set(_rxvm_jit_frontend rxvm_jit_loader)
+else()
+    set(_rxvm_jit_lazy OFF)
+    add_library(rxvm_jit_orc STATIC rxvm_jit_orc.cc)
+    set(_rxvm_jit_frontend rxvm_jit_orc)
+endif()
 target_compile_features(rxvm_jit_orc PRIVATE cxx_std_17)
 target_include_directories(rxvm_jit_orc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 if(TARGET LLVM)
@@ -30,7 +49,7 @@ function(crexx_add_jit_research_vm target)
             $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>)
     target_include_directories(${target} PRIVATE
             $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
-    target_link_libraries(${target} PRIVATE rxbvml rxpashim rxvm_jit_orc)
+    target_link_libraries(${target} PRIVATE rxbvml rxpashim ${_rxvm_jit_frontend})
 endfunction()
 crexx_add_jit_research_vm(rxbvm_jit)
 
@@ -39,11 +58,20 @@ if(BUILD_TESTING)
     add_executable(test_rxvm_jit_native_exits tests/native_exits.cc)
     target_compile_features(test_rxvm_jit_native_exits PRIVATE cxx_std_17)
     target_include_directories(test_rxvm_jit_native_exits PRIVATE .)
-    target_link_libraries(test_rxvm_jit_native_exits PRIVATE rxvm_jit_orc)
+    target_link_libraries(test_rxvm_jit_native_exits PRIVATE ${_rxvm_jit_frontend})
     add_test(NAME rxvm_jit_native_exits COMMAND test_rxvm_jit_native_exits)
     add_test(NAME rxvm_jit_hot_signals COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hot_signals.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    if(_rxvm_jit_lazy)
+        add_test(NAME rxvm_jit_missing_backend COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_backend.py"
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+                $<TARGET_FILE:rxvm_jit_orc>)
+        set_tests_properties(rxvm_jit_missing_backend PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit"
+            LABELS "interpreter;jit" TIMEOUT 60)
+    endif()
     set_tests_properties(rxvm_jit_hot_signals PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit")
     set_tests_properties(rxvm_jit_native_exits PROPERTIES
