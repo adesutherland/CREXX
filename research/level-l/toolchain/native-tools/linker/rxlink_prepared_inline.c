@@ -18,9 +18,9 @@
 #include "rxinline_recipe.h"
 #include "rxsignature.h"
 #include "rxjtable.h"
-#include "../binutils/rxbin_inline_private.h"
+#include "../../../../../binutils/rxbin_inline_private.h"
 #ifndef NUTF8
-#include "../third_party/utf8/utf.h"
+#include "../../../../../third_party/utf8/utf.h"
 #endif
 
 #define PI_WORK_LIMIT ((size_t)1000000)

@@ -196,7 +196,6 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     int saved_argc;
     value **saved_args;
     value *saved_ret;
-    value *saved_borrowed_receiver;
     value *ret;
     proc_runtime *saved_fault_entry;
     proc_runtime *saved_initializer_entry;
@@ -209,7 +208,6 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     saved_argc = ctx->ext_argc;
     saved_args = ctx->ext_args;
     saved_ret = ctx->ext_ret;
-    saved_borrowed_receiver = ctx->ext_borrowed_receiver;
     ret = value_f_in(ctx->worker.memory_worker);
     if (!ret) {
         fprintf(stderr,
@@ -222,7 +220,6 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     ctx->ext_argc = 0;
     ctx->ext_args = 0;
     ctx->ext_ret = ret;
-    ctx->ext_borrowed_receiver = NULL;
     saved_fault_entry = ctx->active.invocation_fault_entry;
     fault_sink = ctx->active.invocation_fault_sink;
     sink_was_empty = fault_sink && !fault_sink->num_attributes;
@@ -253,7 +250,6 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     ctx->ext_argc = saved_argc;
     ctx->ext_args = saved_args;
     ctx->ext_ret = saved_ret;
-    ctx->ext_borrowed_receiver = saved_borrowed_receiver;
     value_free(ret);
 
     if (rc != 0) {
@@ -400,7 +396,7 @@ int rxvm_ensure_callee_initialized(struct rxvm_context *ctx,
     return rxvm_initialize_module(ctx, target);
 }
 
-static int rxvm_call_copied(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) {
+int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) {
     int initialization_rc;
     int rc;
     if (!ctx) return -1;
@@ -549,18 +545,6 @@ static int rxvm_call_copied(struct rxvm_context* ctx, char* proc_name, int argc,
     ctx->ext_ret = NULL;
 
     rxvm_memory_leave(previous);
-    return rc;
-}
-
-/* Public entries never inherit a private owned-method receiver borrow. */
-int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) {
-    value *saved_borrowed_receiver;
-    int rc;
-    if (!ctx) return -1;
-    saved_borrowed_receiver = ctx->ext_borrowed_receiver;
-    ctx->ext_borrowed_receiver = NULL;
-    rc = rxvm_call_copied(ctx, proc_name, argc, argv);
-    ctx->ext_borrowed_receiver = saved_borrowed_receiver;
     return rc;
 }
 

@@ -335,7 +335,6 @@ struct stack_frame {
     size_t number_locals;
     size_t nominal_number_locals;
     size_t number_args;
-    unsigned char external_receiver_borrowed; /* Private owned-method a1 belongs to its host. */
     unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks for this activation. */
     unsigned char is_interrupt;  /* Set to the interrupt number that the frame is handling (or zero) */
     unsigned char is_interrupt_action; /* Set when an interrupt handler return value is action-aware */
@@ -701,7 +700,6 @@ typedef struct rxvm_context {
     int ext_argc;
     value **ext_args;
     value *ext_ret;
-    value *ext_borrowed_receiver; /* Private synchronous owned-method entry only. */
     int prepare_only;
 
     rxvm_interface_factory_entry *interface_factories;

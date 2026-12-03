@@ -32,8 +32,6 @@
 #include "rxbin.h"
 #include "rxsignature.h"
 #include "rxinline_recipe.h"
-#include "rxlink_inline_service.h"
-#include "rxlink_prepared_inline.h"
 #include "../binutils/rxcore_bindings.h"
 
 typedef struct string_list {
@@ -44,9 +42,6 @@ typedef struct string_list {
 
 typedef struct link_module_info {
     module_file *module;
-    /* Keep the input image/member authority alive when a service replaces
-     * this member. Old sealed references never belong to the new graph. */
-    module_file *original_module;
     uint32_t output_ordinal;
     char *input_path;
     size_t input_index;
@@ -62,7 +57,6 @@ typedef struct link_module_info {
     string_list unresolved_imports;
     int has_main;
     int selected;
-    int final_inline_seals; /* Native-validated service candidate, already in final image ordinals. */
     int queued;
     int omitted;
 } link_module_info;
@@ -82,10 +76,6 @@ typedef struct link_config {
     char *map_path;
     char *provider_requirements_path;
     char *location;
-    const char *inline_service;
-    const char *inline_policy;
-    int inline_prepared;
-    string_list inline_runtime;
     int strip_source_metadata;
     int strip_inline_metadata;
     int debug_mode;
@@ -115,9 +105,6 @@ typedef struct const_map_entry {
 typedef struct rxlink_output_module {
     module_file *module;
     module_file *source_module;
-    uint32_t image_module;
-    uint32_t image_module_count;
-    int final_inline_seals;
     const_map_entry *maps;
     size_t map_count;
     size_t map_capacity;
@@ -803,8 +790,6 @@ static void module_list_free(module_list *list) {
 
     if (!list) return;
     for (i = 0; i < list->count; i++) {
-        if (list->items[i].original_module != list->items[i].module)
-            free_module(list->items[i].original_module);
         free_module(list->items[i].module);
         free(list->items[i].input_path);
         free(list->items[i].selector_name);
@@ -925,10 +910,6 @@ static void init_link_config(link_config *config) {
     config->map_path = 0;
     config->provider_requirements_path = 0;
     config->location = 0;
-    config->inline_service = 0;
-    config->inline_policy = "default";
-    config->inline_prepared = 0;
-    string_list_init(&config->inline_runtime);
     config->strip_source_metadata = 0;
     config->strip_inline_metadata = 1;
     config->debug_mode = 0;
@@ -939,7 +920,6 @@ static void free_link_config(link_config *config) {
     string_list_free(&config->roots);
     string_list_free(&config->includes);
     string_list_free(&config->omits);
-    string_list_free(&config->inline_runtime);
     free(config->output_path);
     free(config->map_path);
     free(config->provider_requirements_path);
@@ -1277,7 +1257,6 @@ static int load_input_modules(module_list *modules, const link_config *config) {
                 string_list_init(&info.referenced_methods);
                 string_list_init(&info.unresolved_imports);
                 info.module = module;
-                info.original_module = module;
                 info.output_ordinal = UINT32_MAX;
                 info.input_path = strdup(input_path);
                 if (!info.input_path) {
@@ -1372,7 +1351,7 @@ static int sealed_member(const module_list *modules, const module_file *source,
     int found = 0;
     if (!source || !source->semantic_graph) return 0;
     for (i = 0u; i < modules->count; ++i) {
-        const module_file *original = modules->items[i].original_module;
+        const module_file *original = modules->items[i].module;
         if (original->semantic_graph != source->semantic_graph ||
             original->semantic_module_index != member) continue;
         if (found || modules->items[i].omitted) return 0;
@@ -1399,16 +1378,6 @@ static const proc_constant *sealed_procedure(const module_file *module,
     return NULL;
 }
 
-static const expose_proc_constant *sealed_exposure(const module_file *module,
-                                                   const proc_constant *proc) {
-    const chameleon_constant *entry;
-    if (!proc->exposed) return NULL;
-    entry = sealed_constant(module, proc->exposed);
-    return entry && entry->type == EXPOSE_PROC_CONST &&
-           entry->size_in_pool >= sizeof(expose_proc_constant)
-        ? (const expose_proc_constant *)entry : NULL;
-}
-
 static int sealed_qprocedure(const module_list *modules, const module_file *source,
                               const string_constant *binary, size_t *provider,
                               uint32_t *ordinal) {
@@ -1416,9 +1385,9 @@ static int sealed_qprocedure(const module_list *modules, const module_file *sour
     const proc_constant *proc;
     if (!binary || !rxinl_qualified_proc_decode(binary->string, binary->string_len, &view) ||
         !view.sealed || !sealed_member(modules, source, view.image_module, provider)) return 0;
-    proc = sealed_procedure(modules->items[*provider].original_module,
+    proc = sealed_procedure(modules->items[*provider].module,
                             view.provider_procedure, NULL);
-    if (!proc || proc->start >= modules->items[*provider].original_module->header.instruction_size) return 0;
+    if (!proc || proc->start >= modules->items[*provider].module->header.instruction_size) return 0;
     *ordinal = view.provider_procedure;
     return 1;
 }
@@ -1444,7 +1413,7 @@ static int inlined_private_provider(const module_list *modules, const module_fil
     if (view.sealed || view.self_relative) return sealed_module(modules,source,binary,provider);
     if (view.selector[0] == '@') return 0;
     for (i = 0u; i < modules->count; i++) {
-        const char *name = modules->items[i].original_module->name;
+        const char *name = modules->items[i].module->name;
         if (!modules->items[i].omitted && name && strlen(name) == view.selector_length &&
             !memcmp(name,view.selector,view.selector_length)) { *provider = i; ++found; }
     }
@@ -1453,7 +1422,7 @@ static int inlined_private_provider(const module_list *modules, const module_fil
 
 static int select_sealed_dependencies(module_list *modules, link_module_info *info,
         size_t **queue, size_t *count, size_t *capacity) {
-    const module_file *source = info->original_module;
+    const module_file *source = info->module;
     const bin_code *code = (const bin_code *)source->instructions;
     size_t at = 0u;
     int meta = source->header.meta_head;
@@ -1463,7 +1432,7 @@ static int select_sealed_dependencies(module_list *modules, link_module_info *in
             const meta_inlined_private_constant *binding = (const meta_inlined_private_constant *)entry;
             size_t provider;
             if (!inlined_private_provider(modules,source,sealed_binary(source,binding->provider),&provider) ||
-                binding->global_index >= (uint32_t)modules->items[provider].original_module->header.globals ||
+                binding->global_index >= (uint32_t)modules->items[provider].module->header.globals ||
                 !select_module_by_index(modules,queue,count,capacity,provider)) goto invalid;
         }
         meta = entry->next;
@@ -1511,17 +1480,6 @@ static const expose_proc_constant *program_entry_exposure(const module_file *mod
     entry = sealed_constant(module,procedure->exposed);
     return entry && entry->type == EXPOSE_PROC_CONST && entry->size_in_pool >= sizeof(expose_proc_constant)
             ? (const expose_proc_constant *)entry : NULL;
-}
-
-/* Final service seals use the ordered selected set before output ordinals are
- * assigned. Ordinary input seals remain tied to their original image graph. */
-static size_t program_entry_final_member(const module_list *modules, uint32_t ordinal) {
-    size_t i, rank = 0u;
-    for (i = 0u; i < modules->count; i++) {
-        if (!rxlink_module_is_active(&modules->items[i])) continue;
-        if (rank++ == ordinal) return i;
-    }
-    return SIZE_MAX;
 }
 
 static int validate_program_entries(const module_list *modules) {
@@ -1575,13 +1533,8 @@ static int validate_program_entries(const module_list *modules) {
                     uint32_t ordinal;
                     const proc_constant *procedure;
                     if (!binary || !rxinl_qualified_proc_decode(binary->string,binary->string_len,&ref) || !ref.sealed) continue;
-                    if (modules->items[i].final_inline_seals) {
-                        provider = program_entry_final_member(modules,ref.image_module);
-                        procedure = provider == SIZE_MAX ? NULL : sealed_procedure(modules->items[provider].module,ref.provider_procedure,NULL);
-                    } else {
-                        if (!sealed_qprocedure(modules,module,binary,&provider,&ordinal)) continue;
-                        procedure = sealed_procedure(modules->items[provider].original_module,ordinal,NULL);
-                    }
+                    if (!sealed_qprocedure(modules,module,binary,&provider,&ordinal)) continue;
+                    procedure = sealed_procedure(modules->items[provider].module,ordinal,NULL);
                     forbidden = provider == owner && procedure && !strcmp(procedure->name,"main");
                 }
                 if (forbidden) {
@@ -2110,54 +2063,6 @@ static size_t dedupe_leaf_constant(rxlink_build_context *context, const chameleo
     return offset;
 }
 
-/* Qualified procedure references are executable constants.
- * Rebase their checked original image identities before leaf deduplication; raw
- * binary constants with the same bytes must retain their original payload.
- * Service-produced candidates carry final image ordinals and are separately
- * validated before this ordinary relocation pass. */
-static int relocated_procedure(const link_module_info *provider, uint32_t old,
-                                uint32_t *ordinal) {
-    const proc_constant *original = sealed_procedure(provider->original_module, old, NULL);
-    size_t remaining;
-    uint32_t n = 0u;
-    int found = 0, current;
-    if (!original || original->start == SIZE_MAX) return 0;
-    if (provider->module == provider->original_module) { *ordinal = old; return 1; }
-    /* Service replacement has already passed complete procedure/exposure and
-     * semantic metadata equality. Resolve only inside this exact old member;
-     * an ambiguous same-name declaration still cannot replace an ordinal. */
-    remaining = provider->original_module->header.constant_size / sizeof(chameleon_constant);
-    current = provider->original_module->header.proc_head;
-    while (current >= 0 && remaining--) {
-        const chameleon_constant *entry = sealed_constant(provider->original_module, (size_t)current);
-        const proc_constant *candidate = (const proc_constant *)entry;
-        if (!entry || entry->type != PROC_CONST || entry->size_in_pool < sizeof(*candidate)) return 0;
-        if (keyword_equals(original->name, candidate->name) && ++found != 1) return 0;
-        current = candidate->next;
-    }
-    if (current >= 0 || found != 1) return 0;
-    found = 0;
-    remaining = provider->module->header.constant_size / sizeof(chameleon_constant);
-    current = provider->module->header.proc_head;
-    while (current >= 0 && remaining-- && n < UINT32_MAX) {
-        const chameleon_constant *entry = sealed_constant(provider->module, (size_t)current);
-        const proc_constant *candidate = (const proc_constant *)entry;
-        if (!entry || entry->type != PROC_CONST || entry->size_in_pool < sizeof(*candidate)) return 0;
-        if (keyword_equals(original->name, candidate->name)) {
-            const expose_proc_constant *before = sealed_exposure(provider->original_module, original);
-            const expose_proc_constant *after = sealed_exposure(provider->module, candidate);
-            if (found || candidate->start >= provider->module->header.instruction_size ||
-                (!!before != !!after) || (before &&
-                (before->imported != after->imported || strcmp(before->index, after->index)))) return 0;
-            *ordinal = n;
-            found = 1;
-        }
-        current = candidate->next;
-        ++n;
-    }
-    return current < 0 && found;
-}
-
 static string_constant *relocated_binary(const void *bytes, size_t length) {
     string_constant *result;
     size_t size;
@@ -2173,7 +2078,6 @@ static string_constant *relocated_binary(const void *bytes, size_t length) {
 }
 
 static size_t link_qualified_procedure_operand(rxlink_build_context *context,
-                                  rxlink_output_module *output_module,
                                   module_file *input_module,
                                   size_t old_offset, int *ok) {
     const chameleon_constant *entry;
@@ -2202,25 +2106,20 @@ static size_t link_qualified_procedure_operand(rxlink_build_context *context,
     memcpy(copy, entry, entry->size_in_pool);
     {
         rxinl_qualified_proc_view view;
+        unsigned char *bytes = NULL;
+        size_t length = 0u;
+        char spelling[64];
         if (!rxinl_qualified_proc_decode(copy->string, copy->string_len, &view) || !view.sealed)
             goto invalid_copy;
-        if (output_module->final_inline_seals) {
-            if (view.image_module >= output_module->image_module_count) goto invalid_copy;
-        } else {
-            unsigned char *bytes = NULL;
-            size_t length = 0u;
-            char spelling[64];
-            if (!sealed_qprocedure(context->modules, input_module, source, &provider, &procedure) ||
-                !context->modules->items[provider].selected ||
-                !relocated_procedure(&context->modules->items[provider], procedure, &procedure)) goto invalid_copy;
-            snprintf(spelling, sizeof(spelling), "@%u::%u",
-                     (unsigned)context->modules->items[provider].output_ordinal, (unsigned)procedure);
-            if (!rxinl_qualified_proc_from_text(spelling, &bytes, &length) ||
-                length != copy->string_len || !rxinl_qualified_proc_seal(bytes, length)) {
-                free(bytes); goto invalid_copy;
-            }
-            memcpy(copy->string, bytes, length); free(bytes);
+        if (!sealed_qprocedure(context->modules, input_module, source, &provider, &procedure) ||
+            !context->modules->items[provider].selected) goto invalid_copy;
+        snprintf(spelling, sizeof(spelling), "@%u::%u",
+                 (unsigned)context->modules->items[provider].output_ordinal, (unsigned)procedure);
+        if (!rxinl_qualified_proc_from_text(spelling, &bytes, &length) ||
+            length != copy->string_len || !rxinl_qualified_proc_seal(bytes, length)) {
+            free(bytes); goto invalid_copy;
         }
+        memcpy(copy->string, bytes, length); free(bytes);
     }
     output_offset = dedupe_leaf_constant(context, &copy->base, ok);
     free(copy);
@@ -2309,15 +2208,7 @@ static int rewrite_meta_constant(rxlink_build_context *context, rxlink_output_mo
             size_t provider = SIZE_MAX, procedure, binding;
             uint32_t image_module;
             if (!selector || !rxinl_module_ref_decode(selector->string,selector->string_len,&view)) { *ok = 0; return 0; }
-            if (output_module->final_inline_seals) {
-                size_t i;
-                if (!view.sealed || view.image_module >= output_module->image_module_count) { *ok = 0; return 0; }
-                for (i = 0u; i < context->modules->count; i++)
-                    if (context->modules->items[i].selected && context->modules->items[i].output_ordinal == view.image_module) {
-                        if (provider != SIZE_MAX) { *ok = 0; return 0; }
-                        provider = i;
-                    }
-            } else if (!inlined_private_provider(context->modules,input_module,selector,&provider)) { *ok = 0; return 0; }
+            if (!inlined_private_provider(context->modules,input_module,selector,&provider)) { *ok = 0; return 0; }
             if (provider == SIZE_MAX || !context->modules->items[provider].selected ||
                 source->global_index >= (uint32_t)context->modules->items[provider].module->header.globals) { *ok = 0; return 0; }
             image_module = context->modules->items[provider].output_ordinal;
@@ -2863,7 +2754,7 @@ static int rewrite_module_code(rxlink_build_context *context, rxlink_output_modu
                     if (old_offset < input->header.constant_size &&
                         input->header.constant_size - old_offset >= sizeof(chameleon_constant) &&
                         ((chameleon_constant *)((unsigned char *)input->constant + old_offset))->type == BINARY_CONST) {
-                        operand->index = link_qualified_procedure_operand(context, output_module, input,
+                        operand->index = link_qualified_procedure_operand(context, input,
                                                                           old_offset, &ok);
                         break;
                     }
@@ -2902,9 +2793,6 @@ static int build_linked_modules(rxlink_build_context *context, module_list *modu
         rxlink_output_module output_module;
         memset(&output_module, 0, sizeof(output_module));
         if (!modules->items[i].selected || modules->items[i].omitted) continue;
-        output_module.image_module = modules->items[i].output_ordinal;
-        output_module.image_module_count = (uint32_t)selected_count;
-        output_module.final_inline_seals = modules->items[i].final_inline_seals;
         if (!rewrite_module_code(context, &output_module, &modules->items[i]) ||
             !output_list_append(outputs, &output_module)) {
             if (output_module.module) free_module(output_module.module);
@@ -3113,48 +3001,7 @@ static RxGraph *prepare_linked_graph(rxlink_build_context *context,
     return graph;
 }
 
-/* Splicing can add a native/imported child dependency to its caller's
- * declaration/exposure chains. Rebuild the common graph once for the complete
- * transformed image, then remap every graph operand from the same old owner.
- * This is structural graph ownership, not language or point-flow analysis. */
-static RxGraph *rebuild_prepared_graph(module_file *const *modules,
-                                      size_t count, RxGraph *old) {
-    RxGraph *graph; char *error = NULL; size_t i;
-    graph = rx_graph_build_crexx(modules,count,&error);
-    if (!graph) {
-        fprintf(stderr,"ERROR: rebuilding prepared-inline graph: %s\n",error ? error : "unknown graph error");
-        free(error); return NULL;
-    }
-    free(error);
-    for (i = 0; i < count; ++i) {
-        bin_code *code = (bin_code *)modules[i]->instructions; size_t at = 0;
-        while (at < modules[i]->header.instruction_size) {
-            int opcode = code[at].instruction.opcode;
-            size_t width = rxop_format_operand_count(rxbin_opcode_format(opcode)), j;
-            for (j = 0; j < width; ++j) {
-                uint32_t id; char *text;
-                if (rx_graph_operand_kind(opcode,(unsigned)j) == RX_GRAPH_OPERAND_NONE) continue;
-                text = rx_graph_operand_text(old,opcode,(unsigned)j,(uint32_t)code[at + j + 1u].index);
-                error = NULL;
-                if (!text || !rx_graph_resolve_operand(graph,opcode,(unsigned)j,text,&id,&error)) {
-                    fprintf(stderr,"ERROR: relocating prepared-inline graph operand: %s\n",error ? error : "invalid old graph owner");
-                    free(text); free(error); rx_graph_release(&graph); return NULL;
-                }
-                code[at + j + 1u].index = id; free(text); free(error);
-            }
-            at += width + 1u;
-        }
-    }
-    for (i = 0; i < count; ++i) {
-        rx_graph_release(&modules[i]->semantic_graph);
-        modules[i]->semantic_graph = graph; rx_graph_retain(graph);
-        modules[i]->semantic_module_index = (uint32_t)i;
-    }
-    return graph;
-}
-
-static int write_linked_image(const link_config *config, rxlink_build_context *context, rxlink_output_list *outputs,
-                               rxlink_prepared_report **prepared_report) {
+static int write_linked_image(const link_config *config, rxlink_build_context *context, rxlink_output_list *outputs) {
     FILE *fp;
     module_file **modules;
     RxGraph *graph;
@@ -3173,25 +3020,6 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
         return 0;
     }
     for (i = 0; i < outputs->count; i++) modules[i] = outputs->items[i].module;
-    if (config->inline_prepared) {
-        const module_file **sources = (const module_file **)calloc(outputs->count,sizeof(*sources));
-        int transformed;
-        if (!sources) { free(modules); rx_graph_release(&graph); detach_linked_pool(outputs); return 0; }
-        for (i = 0; i < outputs->count; ++i) {
-            sources[i] = outputs->items[i].source_module;
-            rx_graph_release(&modules[i]->semantic_graph);
-            modules[i]->semantic_graph = graph; rx_graph_retain(graph);
-            modules[i]->semantic_module_index = (uint32_t)i;
-        }
-        transformed = rxlink_prepared_inline(modules,sources,outputs->count,&context->shared_pool,config->inline_policy,prepared_report);
-        free(sources);
-        if (!transformed) { free(modules); rx_graph_release(&graph); detach_linked_pool(outputs); return 0; }
-        if (rxlink_prepared_report_changed(*prepared_report)) {
-            RxGraph *replacement = rebuild_prepared_graph(modules,outputs->count,graph);
-            if (!replacement) { free(modules); rx_graph_release(&graph); detach_linked_pool(outputs); return 0; }
-            rx_graph_release(&graph); graph = replacement;
-        }
-    }
     fp = openfile(config->output_path, "rxbin", config->location, "wb");
     if (!fp) {
         fprintf(stderr, "ERROR: opening output %s\n", config->output_path);
@@ -3215,77 +3043,6 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
     return ok;
 }
 
-static void inline_metadata_init(link_module_info *info) {
-    string_list_init(&info->exports); string_list_init(&info->imports);
-    string_list_init(&info->defined_interfaces); string_list_init(&info->implemented_interfaces);
-    string_list_init(&info->referenced_interfaces); string_list_init(&info->provided_methods);
-    string_list_init(&info->referenced_methods); string_list_init(&info->unresolved_imports);
-    info->has_main = 0;
-}
-
-static void inline_metadata_free(link_module_info *info) {
-    string_list_free(&info->exports); string_list_free(&info->imports);
-    string_list_free(&info->defined_interfaces); string_list_free(&info->implemented_interfaces);
-    string_list_free(&info->referenced_interfaces); string_list_free(&info->provided_methods);
-    string_list_free(&info->referenced_methods); string_list_free(&info->unresolved_imports);
-}
-
-/* Validate all candidate contracts against a trial view. No live selected
- * module, metadata ownership or publication path changes until it is green. */
-static int apply_inline_service(module_list *modules, const link_config *config,
-        rxlink_inline_messages **messages_out) {
-    module_file **selected = NULL, **candidates = NULL;
-    const char **selectors = NULL;
-    size_t *indices = NULL, count = 0u, i, n;
-    unsigned char *staged = NULL;
-    module_list trial;
-    rxlink_inline_options options;
-    rxlink_inline_messages *messages = NULL;
-    int ok = 0;
-    if (!config->inline_service || !strcmp(config->inline_policy, "never")) return 1;
-    memset(&trial, 0, sizeof(trial)); memset(&options, 0, sizeof(options));
-    for (i = 0u; i < modules->count; ++i)
-        if (rxlink_module_is_active(&modules->items[i])) ++count;
-    if (!count || count > SIZE_MAX / sizeof(*selected)) return 0;
-    selected = calloc(count, sizeof(*selected)); selectors = calloc(count, sizeof(*selectors));
-    indices = calloc(count, sizeof(*indices));
-    staged = calloc(count, 1u);
-    if (!selected || !selectors || !indices || !staged) goto done;
-    for (i = 0u, n = 0u; i < modules->count; ++i) if (rxlink_module_is_active(&modules->items[i])) {
-        selected[n] = modules->items[i].module; selectors[n] = modules->items[i].selector_name; indices[n++] = i;
-    }
-    options.service = config->inline_service; options.policy = config->inline_policy;
-    options.location = config->location; options.runtime = config->inline_runtime.items;
-    options.runtime_count = config->inline_runtime.count; options.selectors = selectors;
-    if (rxlink_inline_service(selected, count, &options, &candidates, &messages) != 0) goto done;
-    trial.items = calloc(modules->count, sizeof(*trial.items));
-    if (!trial.items) goto done;
-    trial.count = modules->count;
-    memcpy(trial.items, modules->items, modules->count * sizeof(*trial.items));
-    for (n = 0u; n < count; ++n) if (candidates[n]) {
-        link_module_info *info = &trial.items[indices[n]];
-        inline_metadata_init(info); staged[n] = 1u; info->module = candidates[n]; info->final_inline_seals = 1;
-        if (!load_module_metadata(info)) goto done;
-        for (i = 0u; i < modules->items[indices[n]].unresolved_imports.count; ++i)
-            if (!string_list_append(&info->unresolved_imports, modules->items[indices[n]].unresolved_imports.items[i])) goto done;
-    }
-    if (!rxlink_validate_contracts(&trial)) goto done;
-    for (n = 0u; n < count; ++n) if (candidates[n]) {
-        link_module_info *info = &modules->items[indices[n]];
-        inline_metadata_free(info);
-        if (info->module != info->original_module) free_module(info->module);
-        *info = trial.items[indices[n]]; candidates[n] = NULL;
-    }
-    *messages_out = messages; messages = NULL; ok = 1;
-done:
-    if (!ok && trial.items && candidates)
-        for (n = 0u; n < count; ++n) if (staged[n]) inline_metadata_free(&trial.items[indices[n]]);
-    if (candidates) for (n = 0u; n < count; ++n) free_module(candidates[n]);
-    free(trial.items); free(candidates); free(selected); free(selectors); free(indices); free(staged);
-    rxlink_inline_messages_free(messages);
-    return ok;
-}
-
 static void print_help(void) {
     printf("cREXX Linker\n");
     printf("Usage: rxlink [options] input_file [input_file ...]\n");
@@ -3299,11 +3056,6 @@ static void print_help(void) {
     printf("  -E encoding     Control/map/report text file encoding (RXBIN stays binary)\n");
     printf("  -s              Strip source/TRACE debug metadata from linked output\n");
     printf("  -i              Preserve inline-body metadata in linked output\n");
-    printf("  --inline-service PATH  Run the shared B/L service after exact selection\n");
-    printf("  --inline-runtime PATH  Load an explicit service dependency (repeatable)\n");
-    printf("  --inline-prepared  Splice compiler LP1 forms with native relocation\n");
-    printf("  --inline-policy POLICY Select default, all-legal or never\n");
-    printf("    prepared default uses CREXX_L_INLINER_HOT=0/procedure/call-ordinal[;...]\n");
     printf("  -d              Debug mode\n");
     printf("  -h              Help\n");
 }
@@ -3314,8 +3066,6 @@ int main(int argc, char *argv[]) {
     rxlink_build_context build_context;
     rxlink_output_list outputs;
     provider_requirement_list provider_requirements;
-    rxlink_inline_messages *inline_messages = NULL;
-    rxlink_prepared_report *prepared_report = NULL;
     char *control_path = 0;
     int argi;
 
@@ -3326,21 +3076,6 @@ int main(int argc, char *argv[]) {
     memset(&provider_requirements, 0, sizeof(provider_requirements));
 
     for (argi = 1; argi < argc && argv[argi][0] == '-'; argi++) {
-        if (!strcmp(argv[argi], "--inline-prepared")) {
-            config.inline_prepared = 1; continue;
-        }
-        if (!strcmp(argv[argi], "--inline-service")) {
-            if (++argi >= argc) goto fail;
-            config.inline_service = argv[argi]; continue;
-        }
-        if (!strcmp(argv[argi], "--inline-runtime")) {
-            if (++argi >= argc || !string_list_append(&config.inline_runtime, argv[argi])) goto fail;
-            continue;
-        }
-        if (!strcmp(argv[argi], "--inline-policy")) {
-            if (++argi >= argc || (strcmp(argv[argi], "default") && strcmp(argv[argi], "all-legal") && strcmp(argv[argi], "never"))) goto fail;
-            config.inline_policy = argv[argi]; continue;
-        }
         if (strlen(argv[argi]) != 2) {
             fprintf(stderr, "ERROR: invalid argument %s\n", argv[argi]);
             goto fail;
@@ -3412,16 +3147,9 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "ERROR: no output file specified\n");
         goto fail;
     }
-    if (config.inline_prepared && config.inline_service) {
-        fprintf(stderr,"ERROR: --inline-prepared cannot be combined with --inline-service\n");
-        goto fail;
-    }
-
     if (!load_input_modules(&modules, &config)) goto fail;
     if (!select_modules(&modules, &config)) goto fail;
     if (!rxlink_validate_contracts(&modules)) goto fail;
-    if (!validate_program_entries(&modules)) goto fail;
-    if (!apply_inline_service(&modules, &config, &inline_messages)) goto fail;
     if (!validate_program_entries(&modules)) goto fail;
     if (!collect_provider_requirements(&modules, &provider_requirements)) goto fail;
     if (!build_linked_modules(&build_context, &modules, &outputs)) goto fail;
@@ -3429,16 +3157,9 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "ERROR: no modules selected for output\n");
         goto fail;
     }
-    if (!write_linked_image(&config, &build_context, &outputs, &prepared_report)) goto fail;
+    if (!write_linked_image(&config, &build_context, &outputs)) goto fail;
     if (!write_map_file(&modules, &provider_requirements, &config)) goto fail;
     if (!write_provider_requirements_file(&provider_requirements, &config)) goto fail;
-
-    rxlink_inline_messages_emit(inline_messages);
-    rxlink_inline_messages_free(inline_messages);
-    inline_messages = NULL;
-    rxlink_prepared_report_emit(prepared_report);
-    rxlink_prepared_report_free(prepared_report);
-    prepared_report = NULL;
 
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);
@@ -3448,8 +3169,6 @@ int main(int argc, char *argv[]) {
     return 0;
 
 fail:
-    rxlink_prepared_report_free(prepared_report);
-    rxlink_inline_messages_free(inline_messages);
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);
     build_context_free(&build_context);

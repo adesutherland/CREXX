@@ -8,20 +8,8 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
 add_library(rxlink_main_object OBJECT rxlinkmain.c)
 add_executable(rxlink $<TARGET_OBJECTS:rxlink_main_object>
-        rxlink_inline_service.c rxlink_inline_service.h
-        rxlink_prepared_inline.c rxlink_prepared_inline.h
         ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
-target_link_libraries(rxlink rxdaslib rxvml)
-# Narrow research adapter; the shared Level L owners perform all analysis.
-add_executable(llrxaspost-image EXCLUDE_FROM_ALL rxlink_post_image.c)
-target_link_libraries(llrxaspost-image PRIVATE rxdaslib)
-set_target_properties(llrxaspost-image PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-include("${CMAKE_SOURCE_DIR}/cmake/CrexxRxasCatalog.cmake")
-get_property(_rxlink_catalog_fingerprint GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
-target_compile_definitions(rxlink PRIVATE LL_RXAS_CATALOG_FINGERPRINT="${_rxlink_catalog_fingerprint}")
-get_property(_rxlink_catalog_inputs GLOBAL PROPERTY CREXX_RXAS_CATALOG_INPUTS)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_rxlink_catalog_inputs})
+target_link_libraries(rxlink rxdaslib)
 target_include_directories(rxlink PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ../assembler ../disassembler ../interpreter
@@ -32,37 +20,6 @@ target_include_directories(rxlink_main_object PRIVATE
         ../assembler ../disassembler ../interpreter
         ../platform
         ../binutils/include)
-
-if(BUILD_TESTING)
-    add_test(NAME rxlink_prepared_inline COMMAND ${CMAKE_COMMAND}
-        -DVM=$<TARGET_FILE:rxbvm> -DASSEMBLER=$<TARGET_FILE:rxas>
-        -DLINKER=$<TARGET_FILE:rxlink> -DDISASSEMBLER=$<TARGET_FILE:rxdas>
-        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests
-        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/prepared-inline-work
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/prepared_inline.cmake)
-    set_tests_properties(rxlink_prepared_inline PROPERTIES
-        LABELS "unit;rxlink;inline;regression" TIMEOUT 90
-        CREXX_PREP_TARGETS "rxbvm;rxas;rxlink;rxdas")
-    add_executable(mutate_inline_rxbin EXCLUDE_FROM_ALL tests/mutate_inline_rxbin.c)
-    target_link_libraries(mutate_inline_rxbin PRIVATE rxbin platform)
-    target_include_directories(mutate_inline_rxbin PRIVATE ../binutils/include ../platform)
-    set_target_properties(mutate_inline_rxbin PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-    add_executable(test_rxlink_inline_metadata EXCLUDE_FROM_ALL
-        tests/test_inline_metadata.c rxlink_inline_service.c)
-    target_include_directories(test_rxlink_inline_metadata PRIVATE
-        . ../assembler ../disassembler ../interpreter ../binutils/include ../platform)
-    target_link_libraries(test_rxlink_inline_metadata PRIVATE rxdaslib rxvml)
-    target_compile_definitions(test_rxlink_inline_metadata PRIVATE
-        LL_RXAS_CATALOG_FINGERPRINT="${_rxlink_catalog_fingerprint}")
-    set_target_properties(test_rxlink_inline_metadata PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-    add_test(NAME rxlink_inline_metadata COMMAND test_rxlink_inline_metadata)
-    set_tests_properties(rxlink_inline_metadata PROPERTIES
-        PASS_REGULAR_EXPRESSION "RXLINK_INLINE_METADATA[|]failures=0"
-        TIMEOUT 30 LABELS "unit;rxlink;inline;regression"
-        CREXX_PREP_TARGETS test_rxlink_inline_metadata)
-endif()
 
 add_custom_target(rxlink_test_prereqs ALL
         DEPENDS rxlink rxas rxvm rxdas mc_decimal_dynamic)
@@ -382,6 +339,11 @@ set_tests_properties(rxlink_inline_foreign_seal_rejected PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxlink")
 
 if(BUILD_TESTING)
+  add_executable(mutate_inline_rxbin EXCLUDE_FROM_ALL tests/mutate_inline_rxbin.c)
+  target_link_libraries(mutate_inline_rxbin PRIVATE rxbin platform)
+  target_include_directories(mutate_inline_rxbin PRIVATE ../binutils/include ../platform)
+  set_target_properties(mutate_inline_rxbin PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   add_test(NAME rxlink_inline_relink
         COMMAND ${CMAKE_COMMAND}
             -DVM=$<TARGET_FILE:rxbvm> -DASSEMBLER=$<TARGET_FILE:rxas>

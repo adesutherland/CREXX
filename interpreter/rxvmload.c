@@ -448,7 +448,6 @@ static int rxinimod_common(rxvm_context *context,
     context->ext_argc = 0;
     context->ext_args = 0;
     context->ext_ret = 0;
-    context->ext_borrowed_receiver = 0;
     context->prepare_only = 0;
     context->interface_factories = 0;
     context->num_interface_factories = 0;

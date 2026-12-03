@@ -2439,31 +2439,6 @@ set_tests_properties(return_retirement PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "RETURN_RETIREMENT[|]failures=0"
         CREXX_PREP_TARGETS test_return_retirement)
 
-crexx_add_rxas_vm_binary(tests_inline_authority_hook "private inline authority hook aliasing")
-add_executable(test_inline_authority_hook tests/test_inline_authority_hook.c)
-target_link_libraries(test_inline_authority_hook PRIVATE rxbvml rxpashim)
-target_include_directories(test_inline_authority_hook PRIVATE
-        . ./rxvmplugin ../assembler ../binutils/include
-        ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
-add_dependencies(test_inline_authority_hook run_tests_inline_authority_hook)
-add_test(NAME inline_authority_hook_alias COMMAND test_inline_authority_hook
-        ${CMAKE_CURRENT_BINARY_DIR}/tests_inline_authority_hook.rxbin)
-set_tests_properties(inline_authority_hook_alias PROPERTIES TIMEOUT 30
-        LABELS "interpreter;embedding;regression;smoke" CREXX_PREP_TARGETS test_inline_authority_hook)
-
-add_executable(test_inline_owned_entry tests/test_inline_owned_entry.c)
-target_link_libraries(test_inline_owned_entry PRIVATE rxbvml rxpashim)
-target_include_directories(test_inline_owned_entry PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-add_test(NAME inline_owned_entry COMMAND ${CMAKE_COMMAND}
-        -DPROBE=$<TARGET_FILE:test_inline_owned_entry>
-        -DVM=$<TARGET_FILE:rxbvm>
-        -DASSEMBLER=$<TARGET_FILE:rxas> -DLINKER=$<TARGET_FILE:rxlink>
-        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline-owned-entry
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/inline_owned_entry.cmake)
-set_tests_properties(inline_owned_entry PROPERTIES TIMEOUT 120
-        LABELS "interpreter;embedding;regression;smoke"
-        CREXX_PREP_TARGETS "test_inline_owned_entry;rxbvm;rxas;rxlink")
-
 add_custom_command(
         OUTPUT test_rxvml_spans.rxbin
         COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin

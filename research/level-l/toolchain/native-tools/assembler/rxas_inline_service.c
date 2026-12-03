@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <process.h>
 #include <direct.h>
-#include "../compiler/rxcp_windows_argv.h"
+#include "../../../../../compiler/rxcp_windows_argv.h"
 #else
 #include <unistd.h>
 #include <sys/wait.h>

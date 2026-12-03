@@ -158,10 +158,10 @@ still has entry policy or that an initializer succeeded. VM inventory,
 signal-code and numeric-default owners are part of the shared catalog
 fingerprint and generation dependencies.
 
-The native `--inline-service` adapters have no delivered replacement service.
-Their experimental staging/proof handshake is not a qualified expansion
-capability. Exact provider-selection and codec/rebase primitives retain their
-independent contracts.
+The experimental `--inline-service` adapter is retained only as
+[research source](../../research/level-l/toolchain/native-tools/README.md), outside
+normal assembler builds. It is not a supported `rxas` option. Exact
+provider-selection and codec/rebase primitives retain their independent contracts.
 
 The experimental `inlenter`, `linkargv` and `qglobbind` instructions are
 retired. Their opcode numbers are reserved so later RXBIN opcode identities

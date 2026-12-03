@@ -6,8 +6,8 @@
 #include "rxvml.h"
 #include "rxvml_inline_private.h"
 #include "rxvmref.h"
-#include "../binutils/include/rxflags.h"
-#include "../binutils/rxbin_inline_private.h"
+#include "../../../../../binutils/include/rxflags.h"
+#include "../../../../../binutils/rxbin_inline_private.h"
 #include "platform.h"
 
 #include <errno.h>

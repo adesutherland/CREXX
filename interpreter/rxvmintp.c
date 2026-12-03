@@ -2996,7 +2996,6 @@ static int invoke_runtime_factory_match(rxvm_context *context,
     int saved_ext_argc;
     value **saved_ext_args;
     value *saved_ext_ret;
-    value *saved_borrowed_receiver;
     value *match_ret;
     int native_failure = 0;
     char *dummy_argv[] = {"rxvm_factory_match"};
@@ -3009,20 +3008,17 @@ static int invoke_runtime_factory_match(rxvm_context *context,
     saved_ext_argc = context->ext_argc;
     saved_ext_args = context->ext_args;
     saved_ext_ret = context->ext_ret;
-    saved_borrowed_receiver = context->ext_borrowed_receiver;
 
     context->ext_proc = match_proc;
     context->ext_argc = (int) argc;
     context->ext_args = args;
     context->ext_ret = value_f_in(context->worker.memory_worker);
-    context->ext_borrowed_receiver = NULL;
     match_ret = context->ext_ret;
     if (!match_ret) {
         context->ext_proc = saved_ext_proc;
         context->ext_argc = saved_ext_argc;
         context->ext_args = saved_ext_args;
         context->ext_ret = saved_ext_ret;
-        context->ext_borrowed_receiver = saved_borrowed_receiver;
         return 0;
     }
 
@@ -3040,7 +3036,6 @@ static int invoke_runtime_factory_match(rxvm_context *context,
     context->ext_argc = saved_ext_argc;
     context->ext_args = saved_ext_args;
     context->ext_ret = saved_ext_ret;
-    context->ext_borrowed_receiver = saved_borrowed_receiver;
 
     return !native_failure;
 }
@@ -3372,7 +3367,6 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
     int saved_ext_argc;
     value **saved_ext_args;
     value *saved_ext_ret;
-    value *saved_borrowed_receiver;
     value **method_args;
     value *method_result;
     char *dummy_argv[] = {"rxpa_callmethod"};
@@ -3430,13 +3424,11 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
     saved_ext_argc = context->ext_argc;
     saved_ext_args = context->ext_args;
     saved_ext_ret = context->ext_ret;
-    saved_borrowed_receiver = context->ext_borrowed_receiver;
 
     context->ext_proc = method;
     context->ext_argc = (int)argc + 1;
     context->ext_args = method_args;
     context->ext_ret = method_result;
-    context->ext_borrowed_receiver = NULL;
 
     initialization_rc = context->initializer_depth != 0u
             ? 0 : rxvm_initialize(context);
@@ -3446,7 +3438,6 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
         context->ext_argc = saved_ext_argc;
         context->ext_args = saved_ext_args;
         context->ext_ret = saved_ext_ret;
-        context->ext_borrowed_receiver = saved_borrowed_receiver;
         value_free(method_result);
         (void)rxvm_memory_release(method_args);
         return SIGNAL_FAILURE;
@@ -3464,7 +3455,6 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
         context->ext_argc = saved_ext_argc;
         context->ext_args = saved_ext_args;
         context->ext_ret = saved_ext_ret;
-        context->ext_borrowed_receiver = saved_borrowed_receiver;
         value_free(method_result);
         (void)rxvm_memory_release(method_args);
         if (run_status > RXSIGNAL_NONE && run_status < RXSIGNAL_MAX) {
@@ -3478,7 +3468,6 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
     context->ext_argc = saved_ext_argc;
     context->ext_args = saved_ext_args;
     context->ext_ret = saved_ext_ret;
-    context->ext_borrowed_receiver = saved_borrowed_receiver;
     value_free(method_result);
     (void)rxvm_memory_release(method_args);
     return SIGNAL_NONE;
@@ -5084,7 +5073,6 @@ RX_INLINE stack_frame *frame_f(
     this->return_pc = return_pc;
     this->number_locals = num_locals;
     this->number_args = no_args;
-    this->external_receiver_borrowed = 0;
     this->return_reg = return_reg;
     this->procedure = procedure;
     this->reference_lifetime_flags = 0;
@@ -5178,15 +5166,14 @@ static void free_external_entry_arguments(stack_frame *frame) {
     for (i = 0; i < frame->number_args; i++, j++) {
         value *arg = frame->baselocals[j];
         if (!arg) continue;
-        if (i != 0u || !frame->external_receiver_borrowed) value_free(arg);
+        value_free(arg);
         frame->baselocals[j] = 0;
         frame->locals[j] = 0;
     }
 }
 
-/* Normal root returns preserve explicit external argument copyback, while a
- * private owned-method receiver stays at its host identity even if a1 was
- * temporarily rebound. Cleanup uses captured extent, never mutable a0. */
+/* Normal root returns preserve explicit external argument copyback.
+ * Cleanup uses captured extent, never mutable a0. */
 static void complete_root_arguments(rxvm_context *context, stack_frame *frame) {
     if (context->ext_proc && context->ext_args) {
         size_t first = (size_t)frame->procedure->binarySpace->globals +
@@ -5194,7 +5181,6 @@ static void complete_root_arguments(rxvm_context *context, stack_frame *frame) {
         int nargs = (int)frame->baselocals[first - 1u]->int_value;
         int i;
         for (i = 0; i < nargs && i < context->ext_argc; ++i) {
-            if (i == 0 && frame->external_receiver_borrowed) continue;
             copy_value(context->ext_args[i], frame->locals[first + (size_t)i]);
         }
     }
@@ -7043,15 +7029,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         {
             int i;
             int a1 = procedure->binarySpace->globals + procedure->locals + 1;
-            current_frame->external_receiver_borrowed = context->ext_borrowed_receiver &&
-                    context->ext_argc > 0 && context->ext_args &&
-                    context->ext_args[0] == context->ext_borrowed_receiver;
             for (i = 0; i < context->ext_argc; i++) {
-                if (i == 0 && current_frame->external_receiver_borrowed) {
-                    current_frame->baselocals[a1] = context->ext_borrowed_receiver;
-                    current_locals[a1] = current_frame->baselocals[a1];
-                    continue;
-                }
                 current_frame->baselocals[a1 + i] = value_f();
 #ifdef CREXX_VM_PROFILING
                 rxvm_profile_mark_value_origin(
