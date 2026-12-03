@@ -153,6 +153,15 @@ int main(int argc, char *argv[]) {
 #if defined(CREXX_MAINFRAME_ELF)
     mainframe_set_text_conversion(0);
 #endif
+#if defined(CREXX_RXVM_JIT_NO_REQUEST) || defined(CREXX_RXVM_JIT_NO_BACKEDGE)
+    const char *jit_mode = getenv("CREXX_RXVM_JIT");
+    const char *caller_loop = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
+    if ((jit_mode && *jit_mode && strcmp(jit_mode, "0") != 0) ||
+        (caller_loop && strcmp(caller_loop, "1") == 0)) {
+        fprintf(stderr, "ERROR: this RXVM research control requires JIT disabled\n");
+        return 2;
+    }
+#endif
     char *file_name;
     char *combined_location = 0;
     char *exe_path = 0;

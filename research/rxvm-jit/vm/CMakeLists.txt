@@ -38,12 +38,9 @@ else()
     target_link_libraries(rxvm_jit_orc PRIVATE ${_rxvm_jit_llvm_libs})
 endif()
 
-# Only the dispatch translation unit differs from the ordinary switch core.
-# The stock archive supplies the other objects, including platform support.
-function(crexx_add_jit_research_vm target)
+function(crexx_link_jit_research_vm target)
     set(_rxvm_src "${CMAKE_SOURCE_DIR}/interpreter")
-    add_executable(${target} "${_rxvm_src}/rxvmmain.c" "${_rxvm_src}/rxvmintp.c"
-                   rxvm_jit_sites.c ${ARGN})
+    add_executable(${target} "${_rxvm_src}/rxvmmain.c" ${ARGN})
     crexx_apply_vm_compile_resource_pool(${target})
     target_compile_definitions(${target} PRIVATE CREXX_RXVM_JIT_TEST=1
             $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>)
@@ -51,7 +48,37 @@ function(crexx_add_jit_research_vm target)
             $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
     target_link_libraries(${target} PRIVATE rxbvml rxpashim ${_rxvm_jit_frontend})
 endfunction()
+
+# Only the dispatch translation unit differs from the ordinary switch core.
+# The stock archive supplies the other objects, including platform support.
+function(crexx_add_jit_research_vm target)
+    crexx_link_jit_research_vm(${target} "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
+                               rxvm_jit_sites.c ${ARGN})
+endfunction()
 crexx_add_jit_research_vm(rxbvm_jit)
+
+option(CREXX_RXVM_JIT_DISPATCH_CONTROLS "Build RXVM JIT dispatch comparison executables" OFF)
+if(CREXX_RXVM_JIT_DISPATCH_CONTROLS)
+    # Resolve the interpreter from rxbvml, the archive containing the very
+    # switch objects used by rxbvm. The CLI and JIT front end link normally.
+    crexx_link_jit_research_vm(rxbvm_jit_stock_dispatch
+                               rxvm_jit_stock_control.c rxvm_jit_sites.c)
+    crexx_add_jit_research_vm(rxbvm_jit_no_general)
+    target_compile_definitions(rxbvm_jit_no_general PRIVATE CREXX_RXVM_JIT_NO_GENERAL_ENTRY=1)
+    crexx_add_jit_research_vm(rxbvm_jit_no_probes)
+    target_compile_definitions(rxbvm_jit_no_probes PRIVATE
+                               CREXX_RXVM_JIT_NO_REQUEST=1 CREXX_RXVM_JIT_NO_BACKEDGE=1)
+    crexx_add_jit_research_vm(rxbvm_jit_no_request)
+    target_compile_definitions(rxbvm_jit_no_request PRIVATE CREXX_RXVM_JIT_NO_REQUEST=1)
+    crexx_add_jit_research_vm(rxbvm_jit_no_backedge)
+    target_compile_definitions(rxbvm_jit_no_backedge PRIVATE CREXX_RXVM_JIT_NO_BACKEDGE=1)
+    crexx_add_jit_research_vm(rxbvm_jit_rejected_storage)
+    target_compile_definitions(rxbvm_jit_rejected_storage PRIVATE CREXX_RXVM_JIT_REJECT_STORAGE=1)
+    set_target_properties(rxbvm_jit_stock_dispatch rxbvm_jit_no_general
+                          rxbvm_jit_no_probes rxbvm_jit_no_request
+                          rxbvm_jit_no_backedge rxbvm_jit_rejected_storage
+                          PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -153,6 +180,11 @@ if(BUILD_TESTING)
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_loop PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_general_nulln COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" nulln
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_general_nulln PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
     add_test(NAME rxvm_jit_general_strlen COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -173,6 +205,11 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_general_signal PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 90)
+        add_test(NAME rxvm_jit_general_nulln_signal COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" nulln-signal
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_general_nulln_signal PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 90)
         add_test(NAME rxvm_jit_general_strlen_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)

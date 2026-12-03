@@ -1,0 +1,101 @@
+/* The four-register instruction sees distinct slots for the same cell. The
+ * three-register instruction repeats a slot and drops a reference payload. */
+.globals=0
+
+main() .locals=2
+    sigcall on_async(),"POSIX_USR1"
+    load r0,0
+    call1 r1,measure(),r0
+    brt fail_main,r1
+    load r0,1
+    call1 r1,measure(),r0
+    brt fail_main,r1
+    load r0,0
+    call1 r1,measure(),r0
+    brt fail_main,r1
+    say "PASS: NULLN cleared aliased values and preserved storage identity"
+    ret 0
+fail_main:
+    say "FAIL: NULLN changed a binding or left live contents"
+    ret 1
+
+measure() .locals=10
+    mkref r6,r0
+    linkref r1,r6
+    mkref r8,r0
+    load r4,4
+    load r7,0
+    load r2,"reusable string"
+    brf head,a1
+    /* The second call makes the four-register helper decline before writes.
+     * Its interpreted reset clears the child also linked through r7. */
+    setattrs r3,1
+    linkattr1 r7,r3,1
+    load r7,73
+head:
+    load r0,17
+    load r2,29
+    load r3,41
+    load r5,53
+four:
+    nulln r1,r0,r2,r3
+three:
+    nulln r5,r5,r8
+    brt fail_measure,r0
+    brt fail_measure,r1
+    brt fail_measure,r2
+    brt fail_measure,r3
+    brt fail_measure,r5
+    brt fail_measure,r7
+    dec r4
+    brt head,r4
+    strlen r9,r2
+    brt fail_measure,r9
+    refvalid r9,r8
+    brt fail_measure,r9
+    load r0,89
+    bne fail_measure,r1,89
+    deref r9,r6
+    bne fail_measure,r9,89
+    ret 0
+fail_measure:
+    ret 1
+
+on_async() .locals=6
+    load r2,4
+    metalinkpreg r0,r2
+    bne fail_async,r0,3
+    load r2,5
+    metalinkpreg r1,r2
+    bne fail_async,r1,53
+    load r2,0
+    metalinkpreg r0,r2
+    load r2,1
+    metalinkpreg r3,r2
+    bne fail_async,r0,r3
+    load r2,2
+    metalinkpreg r4,r2
+    load r2,3
+    metalinkpreg r5,r2
+    brt before_reset,r0
+    brt fail_async,r4
+    brt fail_async,r5
+    br report_async
+before_reset:
+    bne fail_async,r0,17
+    bne fail_async,r4,29
+    bne fail_async,r5,41
+report_async:
+    linkattr1 r1,a1,3
+    icopy r2,r1
+    itos r2
+    sayx "external origin="
+    sayx r2
+    sayx " first="
+    icopy r2,r0
+    itos r2
+    say r2
+    ret 0
+fail_async:
+    signal "FAILURE","Unexpected parent at NULLN interrupt"
+    ret 1

@@ -93,6 +93,7 @@ typedef struct site_record {
     uint64_t general_direct, general_helpers, general_max_iterations, general_multi_entries;
     uint64_t general_installations, general_strlen_direct, general_strlen_fallback;
     uint64_t general_calls, general_returns, general_nested_calls, general_nested_returns;
+    uint64_t general_warm_calls;
     uint64_t general_call_guards, general_return_guards, general_call_refusals;
     size_t general_budget_retry_pc;
     uint64_t jit_compile_ns;
@@ -158,6 +159,8 @@ struct rxvm_jit_sites {
     int method_side_path;
     int caller_mode;
     int fused_mode, fused_header_poll, general_mode, general_direct, general_calls, sweep_mode;
+    int general_reactivate, general_warm_call1;
+    int general_nulln;
     int fused_fast_mkref, fused_fast_ret;
     unsigned sweep_direct;
     site_record **patch_slots;
@@ -165,7 +168,17 @@ struct rxvm_jit_sites {
     method_lookup methods[16];
     method_lookup callers[16];
     method_call_bucket calls[16];
+#ifdef CREXX_RXVM_JIT_REJECT_STORAGE
+    rxvm_jit_rejected_edge rejected[RXVM_JIT_REJECTED_SLOTS];
+#endif
 };
+
+#ifdef CREXX_RXVM_JIT_REJECT_STORAGE
+rxvm_jit_rejected_edge *rxvm_jit_sites_rejected_edges(rxvm_jit_sites *sites)
+{
+    return sites->rejected;
+}
+#endif
 
 static char *copy_string(const char *text)
 {
@@ -210,6 +223,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         const char *sweep_direct = getenv("CREXX_RXVM_JIT_SWEEP_DIRECT");
         const char *general_direct = getenv("CREXX_RXVM_JIT_GENERAL_DIRECT");
         const char *general_calls = getenv("CREXX_RXVM_JIT_GENERAL_CALLS");
+        const char *general_reactivate = getenv("CREXX_RXVM_JIT_GENERAL_REACTIVATE");
+        const char *general_warm_call1 = getenv("CREXX_RXVM_JIT_GENERAL_WARM_CALL1");
+        const char *general_nulln = getenv("CREXX_RXVM_JIT_GENERAL_NULLN");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
         sites->method_mode = sites->cache_method_calls ||
@@ -224,6 +240,12 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
                                 strcmp(general_direct, "1") == 0;
         sites->general_calls = sites->general_mode &&
                                (!general_calls || strcmp(general_calls, "0") != 0);
+        sites->general_reactivate = sites->general_calls &&
+                                    (!general_reactivate || strcmp(general_reactivate, "0") != 0);
+        sites->general_warm_call1 = sites->general_reactivate &&
+                                    (!general_warm_call1 || strcmp(general_warm_call1, "0") != 0);
+        sites->general_nulln = sites->general_mode &&
+                               (!general_nulln || strcmp(general_nulln, "0") != 0);
         sites->fused_header_poll = !sites->sweep_mode && poll && strcmp(poll, "header") == 0;
         sites->fused_fast_mkref = sites->fused_mode && fast_mkref && strcmp(fast_mkref, "1") == 0;
         sites->fused_fast_ret = sites->fused_mode && fast_ret && strcmp(fast_ret, "1") == 0;
@@ -1590,6 +1612,7 @@ static void record_general_exit(site_record *record, const rxvm_jit_state *state
     record->general_calls = add_count(record->general_calls, state->general_calls);
     record->general_returns = add_count(record->general_returns, state->general_returns);
     record->general_nested_calls = add_count(record->general_nested_calls, state->general_nested_calls);
+    record->general_warm_calls = add_count(record->general_warm_calls, state->general_warm_calls);
     record->general_nested_returns = add_count(record->general_nested_returns, state->general_nested_returns);
     if (state->general_exit_reason == RXVM_JIT_G_CALL_GUARD)
         record->general_call_guards = add_count(record->general_call_guards, 1);
@@ -1841,6 +1864,15 @@ static void write_general_call_profile(FILE *out, const site_record *record)
     fprintf(out, ",%" PRIu64 ",", record->jit_compile_ns);
     if (record->site.region.kind == RXVM_JIT_GENERAL_LOOP && record->general_budget_retry_pc != SIZE_MAX)
         fprintf(out, "%zu", record->general_budget_retry_pc);
+    const rxvm_jit_general *general = record->site.region.general;
+    size_t clean = 0, partial = 0, full = 0;
+    for (size_t i = 1; general && i < general->frame_count; ++i) {
+        const rxvm_jit_general_frame_reset *reset = &general->frames[i].reset;
+        if (reset->full) ++full;
+        else if (reset->rebound_count || reset->permuted_count) ++partial;
+        else ++clean;
+    }
+    fprintf(out, ",%zu,%zu,%zu,%" PRIu64, clean, partial, full, record->general_warm_calls);
 }
 
 static void write_profile(const rxvm_jit_sites *sites)
@@ -1874,7 +1906,9 @@ static void write_profile(const rxvm_jit_sites *sites)
           "fused_direct_mkref_fallback,fused_direct_ret_fallback,"
           "general_calls,general_returns,general_nested_calls,general_nested_returns,"
           "general_call_guards,general_return_guards,general_call_refusals,"
-          "general_call_refusals_by_pc,jit_compile_ns,general_budget_retry_pc\n", out);
+          "general_call_refusals_by_pc,jit_compile_ns,general_budget_retry_pc,"
+          "general_reactivation_clean_frames,general_reactivation_partial_frames,"
+          "general_reactivation_full_frames,general_warm_call1_hits\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;

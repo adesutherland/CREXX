@@ -32,6 +32,9 @@ typedef struct general_lowering {
     rxvm_jit_general_predicate predicate;
 } general_lowering;
 
+/* These same-frame lowerings change values and control flow only. Lowerings
+ * that change register bindings belong in general_cross_ops and need a
+ * mapping effect in general_frame_effect. */
 static const general_lowering general_lowerings[OP_MAX_INSTRUCTIONS] = {
 #define LOWER(name, op) [OP_##name] = {RXVM_JIT_G_##op, RXVM_JIT_G_EQ}
 #define CMP(name, op, cond) [OP_##name] = {RXVM_JIT_G_##op, RXVM_JIT_G_##cond}
@@ -268,17 +271,19 @@ static const char *general_members(general_graph *graph, size_t header, size_t l
 }
 
 static int general_decode_node(const bin_space *image, const general_graph_node *source,
-        size_t locals, int direct, int calls, rxvm_jit_general_node *node,
+        size_t locals, const general_builder *builder, rxvm_jit_general_node *node,
         size_t *max_locals)
 {
     const bin_code *words = image->binary + source->pc;
     const int opcode = words->instruction.opcode;
+    if (!builder->sites->general_nulln &&
+        (opcode == OP_NULLN_REG_REG_REG || opcode == OP_NULLN_REG_REG_REG_REG)) return 0;
     const opcode_layout *layout = &layouts[opcode];
     general_lowering lower = general_lowerings[opcode];
     const rxvm_jit_general_op cross = general_cross_ops[opcode];
     if (cross != RXVM_JIT_G_UNSUPPORTED_OP) {
-        if (!calls || (!node->frame && (cross == RXVM_JIT_G_RETURN ||
-                                        opcode == OP_SIGNAL_STRING_STRING))) return 0;
+        if (!builder->calls || (!node->frame && (cross == RXVM_JIT_G_RETURN ||
+                                                 opcode == OP_SIGNAL_STRING_STRING))) return 0;
         lower.op = cross;
     }
     rxvm_jit_general_helper helper = NULL;
@@ -290,7 +295,8 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
 
     node->pc = source->pc;
     node->op = helper ? RXVM_JIT_G_HELPER : lower.op;
-    if (helper && direct && opcode == OP_STRLEN_REG_REG) node->op = RXVM_JIT_G_STRLEN;
+    if (helper && builder->sites->general_direct && opcode == OP_STRLEN_REG_REG)
+        node->op = RXVM_JIT_G_STRLEN;
     node->predicate = lower.predicate;
     node->edge_count = source->target_count;
     node->helper = helper;
@@ -446,8 +452,8 @@ static const char *general_select_native(general_builder *builder, const module_
         general_graph_node *source = &graph->nodes[graph->work[cursor]];
         rxvm_jit_general_node decoded = {.frame = frame_index};
         size_t locals_count = frame->locals_count;
-        if (!general_decode_node(&image->owner->segment, source, locals, builder->sites->general_direct,
-                                 builder->calls, &decoded, &locals_count)) {
+        if (!general_decode_node(&image->owner->segment, source, locals, builder,
+                                 &decoded, &locals_count)) {
             const rxvm_jit_general_op op = general_cross_ops[image->canonical[source->pc].instruction.opcode];
             if (builder->calls && op == RXVM_JIT_G_CALL)
                 general_record_call_refusal(builder, frame_index, source->pc,
@@ -541,6 +547,259 @@ static void general_reset_selection(general_builder *builder, general_graph *gra
     builder->calls = 0;
 }
 
+static int general_add_reset_slot(uint32_t *slots, size_t *count, size_t reg)
+{
+    for (size_t i = 0; i < *count; ++i)
+        if (slots[i] == reg) return 1;
+    if (*count == RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS || reg > INT_MAX) return 0;
+    slots[(*count)++] = (uint32_t)reg;
+    return 1;
+}
+
+typedef enum general_binding_change {
+    GENERAL_BIND_UNCHANGED, GENERAL_BIND_LINK, GENERAL_BIND_UNLINK,
+    GENERAL_BIND_UNLINK_PAIR, GENERAL_BIND_SWAP, GENERAL_BIND_UNVERIFIED
+} general_binding_change;
+
+typedef struct general_binding_effect {
+    general_binding_change change;
+    size_t first, second;
+} general_binding_effect;
+
+static general_binding_effect general_frame_effect(const rxvm_jit_general_node *node, int opcode)
+{
+    switch (opcode) {
+        case OP_LINKATTR1_REG_REG_INT:
+        case OP_MINLINKATTR1_REG_REG_REG_INT:
+        case OP_LINKREF_REG_REG:
+            return (general_binding_effect){GENERAL_BIND_LINK, node->operands[0].value.reg, 0};
+        case OP_UNLINK_REG:
+            return (general_binding_effect){GENERAL_BIND_UNLINK, node->operands[0].value.reg, 0};
+        case OP_IGETUNLINK_REG_REG:
+            return (general_binding_effect){GENERAL_BIND_UNLINK, node->operands[1].value.reg, 0};
+        case OP_UNLINKN_REG_REG:
+            return (general_binding_effect){GENERAL_BIND_UNLINK_PAIR, node->operands[0].value.reg,
+                                            node->operands[1].value.reg};
+        case OP_SWAP_REG_REG:
+            return (general_binding_effect){GENERAL_BIND_SWAP, node->operands[0].value.reg,
+                                            node->operands[1].value.reg};
+        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
+            return (general_binding_effect){GENERAL_BIND_SWAP, node->operands[2].value.reg,
+                                            node->operands[3].value.reg};
+        case OP_CALL1_REG_FUNC_REG:
+        case OP_RET_REG:
+        case OP_ASSERTINITIALIZED_REG:
+        case OP_NUMSCI_INT_INT_INT:
+        case OP_ISETATTR1_REG_INT_REG:
+        case OP_SETTP_REG_INT:
+        case OP_MKREF_REG_REG:
+        case OP_DGT_REG_REG_REG:
+        case OP_DLT_REG_REG_REG:
+        case OP_DEQ_REG_REG_REG:
+        case OP_DADD_REG_REG_REG:
+        case OP_DCOPY_REG_REG:
+        case OP_DTOS_REG:
+        case OP_STOD_REG:
+        case OP_SCOPY_REG_REG:
+        case OP_STRLEN_REG_REG:
+        case OP_REQ_REG_REG_STRING:
+        case OP_STEMGET_REG_REG_REG:
+        case OP_STEMSET_REG_REG_REG:
+        case OP_NULLN_REG_REG_REG:
+        case OP_NULLN_REG_REG_REG_REG:
+        case OP_SIGNAL_STRING_STRING:
+            return (general_binding_effect){GENERAL_BIND_UNCHANGED, 0, 0};
+        default:
+            /* A new cross-frame or outlined operation needs a mapping audit. */
+            return (general_binding_effect){general_lowerings[opcode].op == RXVM_JIT_G_UNSUPPORTED_OP
+                                            ? GENERAL_BIND_UNVERIFIED : GENERAL_BIND_UNCHANGED, 0, 0};
+    }
+}
+
+enum { GENERAL_BIND_UNKNOWN = UINT8_MAX };
+
+typedef struct general_frame_bindings {
+    uint8_t slot[RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS];
+    uint8_t identity[RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS];
+    int reached;
+} general_frame_bindings;
+
+static size_t general_binding_index(const rxvm_jit_general_frame_reset *reset, size_t reg)
+{
+    for (size_t i = 0; i < reset->rebound_count; ++i)
+        if (reset->rebound[i] == reg) return i;
+    return SIZE_MAX;
+}
+
+static void general_apply_binding_effect(general_frame_bindings *bindings,
+        const rxvm_jit_general_frame_reset *reset, general_binding_effect effect)
+{
+    if (effect.change == GENERAL_BIND_UNCHANGED) return;
+    const size_t first = general_binding_index(reset, effect.first);
+    if (effect.change == GENERAL_BIND_LINK) {
+        bindings->slot[first] = GENERAL_BIND_UNKNOWN;
+    } else if (effect.change == GENERAL_BIND_SWAP) {
+        const size_t second = general_binding_index(reset, effect.second);
+        const uint8_t slot = bindings->slot[first], identity = bindings->identity[first];
+        bindings->slot[first] = bindings->slot[second];
+        bindings->identity[first] = bindings->identity[second];
+        bindings->slot[second] = slot;
+        bindings->identity[second] = identity;
+    } else {
+        if (first != SIZE_MAX) bindings->slot[first] = (uint8_t)first;
+        if (effect.change == GENERAL_BIND_UNLINK_PAIR) {
+            const size_t second = general_binding_index(reset, effect.second);
+            if (second != SIZE_MAX) bindings->slot[second] = (uint8_t)second;
+        }
+    }
+}
+
+static int general_merge_bindings(general_frame_bindings *to,
+        const general_frame_bindings *from, size_t count)
+{
+    if (!to->reached) {
+        *to = *from;
+        return 1;
+    }
+    int changed = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (to->slot[i] != GENERAL_BIND_UNKNOWN && to->slot[i] != from->slot[i]) {
+            to->slot[i] = GENERAL_BIND_UNKNOWN;
+            changed = 1;
+        }
+        if (to->identity[i] != GENERAL_BIND_UNKNOWN && to->identity[i] != from->identity[i]) {
+            to->identity[i] = GENERAL_BIND_UNKNOWN;
+            changed = 1;
+        }
+    }
+    return changed;
+}
+
+static void general_dirty_return_slots(const general_builder *builder, size_t frame,
+        const general_binding_effect *effects, const rxvm_jit_general_frame_reset *reset,
+        uint32_t *dirty_slots, uint32_t *dirty_identities)
+{
+    general_frame_bindings at[RXVM_JIT_GENERAL_MAX_NODES] = {0};
+    const size_t call = builder->frames[frame].call_node;
+    const size_t entry = builder->nodes[call].edges[0].node;
+    at[entry].reached = 1;
+    for (size_t i = 0; i < reset->rebound_count; ++i)
+        at[entry].slot[i] = at[entry].identity[i] = (uint8_t)i;
+
+    /* Each reachable binding starts at its base. At joins, preserve an
+     * origin only if all incoming paths agree. An UNLINK restores the
+     * binding even on a path whose incoming origin is unknown. */
+    int changed;
+    do {
+        changed = 0;
+        for (size_t i = entry; i < builder->region.count; ++i) {
+            const rxvm_jit_general_node *node = &builder->nodes[i];
+            if (!at[i].reached || node->op == RXVM_JIT_G_RETURN) continue;
+            general_frame_bindings next = at[i];
+            general_apply_binding_effect(&next, reset, effects[i]);
+            if (node->op == RXVM_JIT_G_CALL) {
+                /* A child touches only its own slot table. Only a compiled
+                 * return can reach the parent's continuation within this run. */
+                const size_t child = builder->nodes[node->edges[0].node].frame;
+                const size_t continuation = builder->frames[child].continuation_node;
+                if (continuation != SIZE_MAX)
+                    changed |= general_merge_bindings(&at[continuation], &next, reset->rebound_count);
+            } else {
+                for (size_t e = 0; e < node->edge_count; ++e) {
+                    const size_t successor = node->edges[e].node;
+                    if (successor != SIZE_MAX)
+                        changed |= general_merge_bindings(&at[successor], &next, reset->rebound_count);
+                }
+            }
+        }
+    } while (changed);
+
+    for (size_t i = entry; i < builder->region.count; ++i) {
+        if (!at[i].reached || builder->nodes[i].op != RXVM_JIT_G_RETURN) continue;
+        for (size_t j = 0; j < reset->rebound_count; ++j) {
+            if (at[i].slot[j] != j) *dirty_slots |= UINT32_C(1) << j;
+            if (at[i].identity[j] != j) *dirty_identities |= UINT32_C(1) << j;
+        }
+    }
+}
+
+static void general_plan_frame_resets(general_builder *builder)
+{
+    general_binding_effect effects[RXVM_JIT_GENERAL_MAX_NODES];
+    if (builder->sites->general_reactivate) {
+        for (size_t i = 0; i < builder->region.count; ++i) {
+            const rxvm_jit_general_node *node = &builder->nodes[i];
+            const bin_code *canonical = builder->frames[node->frame].canonical;
+            effects[i] = general_frame_effect(node, canonical[node->pc].instruction.opcode);
+        }
+    }
+    for (size_t f = 1; f < builder->region.frame_count; ++f) {
+        rxvm_jit_general_frame *frame = &builder->frames[f];
+        rxvm_jit_general_frame_reset *reset = &frame->reset;
+        if (!builder->sites->general_reactivate) {
+            reset->full = 1;
+            continue;
+        }
+        size_t previous = 1;
+        while (previous < f && builder->frames[previous].procedure != frame->procedure) ++previous;
+        if (previous < f) {
+            *reset = builder->frames[previous].reset;
+            continue;
+        }
+
+        /* Static call contexts can share one reserved frame. Include the
+         * effects of every compiled context that can have used its storage.
+         * Unsupported or abnormal exits end this native entry, so only
+         * completed native returns can be followed by reactivation. */
+        for (size_t i = 0; i < builder->region.count && !reset->full; ++i) {
+            const rxvm_jit_general_node *node = &builder->nodes[i];
+            if (builder->frames[node->frame].procedure != frame->procedure) continue;
+            const general_binding_effect effect = effects[i];
+            if (effect.change == GENERAL_BIND_UNVERIFIED ||
+                ((effect.change == GENERAL_BIND_LINK || effect.change == GENERAL_BIND_SWAP) &&
+                 !general_add_reset_slot(reset->rebound, &reset->rebound_count, effect.first)) ||
+                (effect.change == GENERAL_BIND_SWAP &&
+                 !general_add_reset_slot(reset->rebound, &reset->rebound_count, effect.second)))
+                reset->full = 1;
+        }
+        if (reset->full || !reset->rebound_count) continue;
+
+        uint32_t dirty_slots = 0, dirty_identities = 0;
+        for (size_t context = f; context < builder->region.frame_count; ++context) {
+            if (builder->frames[context].procedure == frame->procedure)
+                general_dirty_return_slots(builder, context, effects, reset, &dirty_slots,
+                                           &dirty_identities);
+        }
+        size_t retained = 0;
+        for (size_t i = 0; i < reset->rebound_count; ++i) {
+            const uint32_t reg = reset->rebound[i];
+            if (dirty_slots & (UINT32_C(1) << i)) reset->rebound[retained++] = reg;
+            if (dirty_identities & (UINT32_C(1) << i))
+                reset->permuted[reset->permuted_count++] = reg;
+        }
+        reset->rebound_count = retained;
+    }
+}
+
+static void general_bind_warm_call1(general_builder *builder)
+{
+    if (!builder->sites->general_warm_call1) return;
+    for (size_t i = 1; i < builder->region.frame_count; ++i) {
+        rxvm_jit_general_frame *frame = &builder->frames[i];
+        const rxvm_jit_general_frame_reset *reset = &frame->reset;
+        const rxvm_jit_general_node *call = &builder->nodes[frame->call_node];
+        const rxvm_jit_general_frame *caller = &builder->frames[frame->parent];
+        const bin_code *canonical = caller->canonical;
+        if (reset->full || reset->rebound_count || reset->permuted_count ||
+            canonical[call->pc].instruction.opcode != OP_CALL1_REG_FUNC_REG) continue;
+        const bin_code *execution = caller->execution;
+        frame->warm_call1_pc = execution + call->pc;
+        frame->warm_result = call->operands[0].value.reg;
+        frame->warm_argument = call->operands[1].value.reg;
+        builder->region.warm_call1 = 1;
+    }
+}
+
 static int compile_general(rxvm_jit_sites *sites, const module *mod,
                            const proc_runtime *procedure, site_record *record)
 {
@@ -587,6 +846,8 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
     general_free_graph(&graph);
     if (record->refusal) return 0;
 
+    general_plan_frame_resets(&builder);
+    general_bind_warm_call1(&builder);
     rxvm_jit_general decoded = builder.region;
     int needs_frames = decoded.frame_count > 1;
     for (size_t i = 0; i < decoded.count; ++i) {

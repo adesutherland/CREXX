@@ -9,6 +9,15 @@ struct proc_runtime;
 union bin_code;
 typedef struct rxvm_jit_sites rxvm_jit_sites;
 
+enum { RXVM_JIT_REJECTED_SLOTS = 64 };
+
+typedef struct {
+    const struct proc_runtime *procedure;
+    const union bin_code *image;
+    const union bin_code *latch;
+    const union bin_code *target;
+} rxvm_jit_rejected_edge;
+
 typedef struct rxvm_jit_site {
     rxvm_jit_region region;
     rxvm_jit_program program;
@@ -18,6 +27,10 @@ typedef struct rxvm_jit_site {
  * permitting an entry from a different execution-image generation. */
 rxvm_jit_sites *rxvm_jit_sites_create(void);
 void rxvm_jit_sites_destroy(rxvm_jit_sites *sites);
+#ifdef CREXX_RXVM_JIT_REJECT_STORAGE
+/* Use the zero-initialized table owned by this execution's site allocation. */
+rxvm_jit_rejected_edge *rxvm_jit_sites_rejected_edges(rxvm_jit_sites *sites);
+#endif
 
 /* from_pc must be the preceding instruction in this same interpreted frame.
  * Only a taken edge from this site's canonical latch increments its heat.

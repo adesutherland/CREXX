@@ -292,6 +292,14 @@ condition hands the VM the faulting instruction and its successor, preserving
 the handler's skip semantics. External interrupts are polled at every
 canonical boundary in this mode.
 
+The three- and four-register `NULLN` helpers check all live operands before
+the interpreter handler resets them in bytecode operand order. Aliases may
+share a cell. The reset releases reference retains, preserves storage
+identities and keeps ordinary backing buffers for reuse. Missing bindings,
+active attributes or native payloads return to the original instruction in
+the interpreter. Set `CREXX_RXVM_JIT_GENERAL_NULLN=0` to compare the same
+general compiler with both forms disabled.
+
 ### Calls in a general loop
 
 The general compiler can follow a resolved one-argument bytecode `CALL1`
@@ -311,6 +319,21 @@ effects and recursive calls can resume in the interpreter with the child
 active. A root loop that exhausts its node budget through call expansion
 gets a second attempt with the same-frame decoder.
 
+Within one native entry, a reserved child frame can be reactivated after
+return. The decoder follows binding and permutation changes to all compiled
+returns in every admitted call context using that procedure. The VM restores
+slots that may differ from the entry mapping, resets `a0` and inherits the
+caller's current numeric settings. It checks the call target on each
+activation. Set
+`CREXX_RXVM_JIT_GENERAL_REACTIVATE=0` to restore the whole register table and
+refresh inherited fields on each activation for comparison.
+
+An eligible `CALL1` to an already-bound child with clean slot mappings can
+use prebound call metadata. It checks the live target, parent and return
+address before updating the argument, result and numeric context. Cold calls
+and calls that change the binding use the regular call helper. Set
+`CREXX_RXVM_JIT_GENERAL_WARM_CALL1=0` to isolate this call path.
+
 To reproduce the comparison, use the same optimized RXBIN, runtime
 libraries and providers across three fresh-process cells per host. For
 Bounce run stock, the frozen sweep at `3e335bfdd` with both direct
@@ -319,6 +342,13 @@ canonical RexxCPS 2.2d, use no program arguments and compare stock,
 the research executable with the JIT unset, and the enabled general
 configuration. Use the workload's clauses/second for RexxCPS since it
 calibrates its own iteration count.
+
+For the frame-reactivation comparison, use the original general compiler
+at `123601ff2` as the previous executable. In the candidate, compare full
+refresh (`CREXX_RXVM_JIT_GENERAL_REACTIVATE=0`), selective refresh
+(`CREXX_RXVM_JIT_GENERAL_WARM_CALL1=0`) and the default warm call. Use
+3,200 and 32,000 Bounce repetitions with the same stock switch VM. Keep site
+profiling in a separate process when checking warmed calls and guard exits.
 
 The interpreter's `profile-30` panel includes 180 opcode forms across
 five placement tiers. Selection reflects the interpreter workload mix.
@@ -449,6 +479,56 @@ and `./rxbvm` for the stock switch control. Use one and 32,000 repetitions
 for the short and extended Bounce comparisons. Canonical RexxCPS takes no
 arguments and reports its own clause rate.
 
+### Isolating the cost with JIT disabled
+
+Configure the same profiling-off Release build with
+`-DCREXX_RXVM_JIT_DISPATCH_CONTROLS=ON`. Build the controls explicitly.
+
+```sh
+cmake --build "$build" --target rxbvm rxbvm_jit rxbvm_jit_stock_dispatch \
+    rxbvm_jit_no_probes rxbvm_jit_no_request rxbvm_jit_no_backedge \
+    rxbvm_jit_no_general rxbvm_jit_rejected_storage
+```
+
+From the prepared build's `bin` directory, use this command for each executable.
+Set `vm` to the executable name and run the comparisons serially, rotating
+the order across rounds. Check the reported benchmark result on each run.
+The pending JIT request selects a compiled entry. The dispatch controls
+retain the VM's interrupt checks.
+
+```sh
+env -u CREXX_RXVM_JIT -u CREXX_RXVM_JIT_CALLER_LOOP -u CREXX_RXVM_JIT_PROFILE \
+    "./$vm" ../tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin library.rxbin
+```
+
+Use the same environment for Bounce with its optimized image and selected
+repetition count. A fresh process keeps the setup costs comparable. Report
+RexxCPS's clause rate and Bounce's elapsed time in their own units.
+
+- `rxbvm_jit_stock_dispatch` resolves the exact stock dispatch object from
+  the switch archive, with the research CLI and dormant site front end linked
+  into the executable. Compare with `rxbvm` to observe the link and placement
+  change, then with `rxbvm_jit` to observe the research dispatch change in
+  that link configuration.
+- `rxbvm_jit_no_request` bypasses the pending JIT entry check on normal
+  opcode dispatch while retaining the entry and interrupt routes.
+- `rxbvm_jit_no_backedge` omits JIT branch selection in inline and outlined
+  handlers while retaining the pending JIT entry check.
+- `rxbvm_jit_no_probes` applies both changes. All three probe controls retain
+  method and call boundaries and private opcode handling. Run them with JIT
+  disabled.
+- `rxbvm_jit_no_general` omits the general native entry and continuation in
+  the VM while retaining site code and the other experimental modes. The
+  fused mode can also be compared with `rxbvm_jit` using the same settings.
+- `rxbvm_jit_rejected_storage` moves the rejected-edge table from the switch
+  owner's stack into the existing per-execution site allocation. The same
+  cache policy and rejected-edge lookups apply in enabled runs.
+
+Inspect linked `rxvm_run_owned_core` addresses, stack frames and hot dispatch
+instructions beside timing. Each switch variant can change compiler register
+allocation and linked placement. The measured difference includes both the
+source change and the resulting layout and code generation.
+
 Keep the previous research executable and its adjacent ORC module when
 comparing revisions. First time both options disabled and each option
 enabled in the **same** new executable. Then compare against the previous
@@ -530,6 +610,8 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `general_installations`, `native_iterations`, `general_max_iterations`, `general_multi_iteration_entries`, `general_exits_by_pc` | Header installations, native backedges, longest run in one entry, number of entries taking multiple backedges, and exit counts by reason and canonical PC. |
 | `general_calls`, `general_returns`, `general_nested_calls`, `general_nested_returns` | Dynamic compiled call and return counts. The totals include the nested operations. A call returning through the interpreter records no compiled return. |
 | `general_call_guards`, `general_return_guards`, `general_call_refusals_by_pc`, `general_budget_retry_pc` | Dynamic guard exits, static rejected targets with their coordinates and reasons, and the root PC where expanded code exceeded its budget. Child exits include module and procedure coordinates. |
+| `general_reactivation_clean_frames`, `general_reactivation_partial_frames`, `general_reactivation_full_frames` | Static child call contexts needing no slot resets, selected slot resets or a full register-table reset on reactivation. |
+| `general_warm_call1_hits` | Dynamic `CALL1` activations using an already-bound child with a clean slot mapping. |
 | `jit_compile_ns` | Monotonic elapsed time for a profiled general or fused site compilation attempt. Site profiling also instruments the generated code, so use separate profiling-off runs for timings. |
 | `native_retired_by_exit`, `native_retired_unknown` | Method and caller transfer counts grouped by outcome, canonical resume word and retired bytecode length. Each bin has the form `outcome@pc:length=count`. Unknown transfers have no valid length sample. |
 

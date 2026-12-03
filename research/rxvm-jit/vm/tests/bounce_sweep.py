@@ -362,11 +362,52 @@ def check_general(root, env, args, canonical):
     reference = execute([stock, countdown], env)
     require((reference.returncode, reference.stdout, reference.stderr) ==
             (0, "PASS: six calls, sum 33, original field 6, alias 77\n", ""), reference)
-    profile = root / "countdown.csv"
-    same_execution(reference, execute([jit, countdown], general_options(env, profile)))
+    for warm in ("0", "1"):
+        profile = root / f"countdown-{warm}.csv"
+        options = dict(general_options(env, profile), CREXX_RXVM_JIT_GENERAL_WARM_CALL1=warm)
+        same_execution(reference, execute([jit, countdown], options))
+        row = general_call_site(profile, "main")
+        require(int(row["general_calls"]) == int(row["general_returns"]) == 5 and
+                int(row["general_max_iterations"]) >= 4 and
+                row["general_reactivation_clean_frames"] == "1" and
+                row["general_warm_call1_hits"] == ("4" if warm == "1" else "0"), row)
+
+    # The shared reserved child leaves an aliased slot and a modified a0
+    # on return. The next activation must restore both before its first read.
+    reset_fixture = fixture.with_name("general_frame_reset.rxas")
+    program = root / "frame-reset.rxbin"
+    assembled = execute([assembler, "-n", "-o", program, reset_fixture], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    baseline = execute([stock, program], env)
+    require((baseline.returncode, baseline.stdout, baseline.stderr) ==
+            (0, "PASS: twelve argument counts, receiver field 40\n", ""), baseline)
+    for reactivation in ("0", "1"):
+        profile = root / f"frame-reset-{reactivation}.csv"
+        options = dict(general_options(env, profile), CREXX_RXVM_JIT_GENERAL_REACTIVATE=reactivation)
+        same_execution(baseline, execute([jit, program], options))
+        row = general_call_site(profile, "main")
+        require(int(row["general_calls"]) == int(row["general_returns"]) == 10, row)
+        require(row["general_reactivation_clean_frames"] == "0" and
+                row["general_reactivation_partial_frames"] == ("2" if reactivation == "1" else "0") and
+                row["general_reactivation_full_frames"] == ("0" if reactivation == "1" else "2") and
+                row["general_warm_call1_hits"] == "0", row)
+
+    # Clean return mappings make both call sites eligible. Alternating them
+    # still changes the return PC of their one shared reserved frame.
+    alternating = root / "alternating.rxas"
+    alternating.write_text(reset_fixture.read_text().replace("    ret r1\n", """    swap r0,r1
+    unlink r1
+    ret r0
+"""))
+    program = alternating.with_suffix(".rxbin")
+    assembled = execute([assembler, "-n", "-o", program, alternating], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    same_execution(baseline, execute([stock, program], env))
+    profile = root / "alternating.csv"
+    same_execution(baseline, execute([jit, program], general_options(env, profile)))
     row = general_call_site(profile, "main")
-    require(int(row["general_calls"]) == int(row["general_returns"]) == 5 and
-            int(row["general_max_iterations"]) >= 4, row)
+    require(int(row["general_calls"]) == int(row["general_returns"]) == 10 and
+            row["general_reactivation_clean_frames"] == "2" and row["general_warm_call1_hits"] == "0", row)
 
     # On the third trip the child delegates the same update to itself once.
     # The compiler must leave at that CALL with the real receiver and frame.
@@ -444,13 +485,18 @@ def check_signal(root, env, args, canonical, general=False):
     require(listing.returncode == 0, listing.stderr)
     after_mkref = opcode_pc(listing.stdout, "unlink r14")
     after_ret = opcode_pc(listing.stdout, "brf lb_[0-9a-f]+,r16")
-    for name, pc, interpreted_visits, module, fields, depth in (
+    cases = (
         ("reference", after_mkref, 2, "bounce_signal", (0, 0, 40, 445, -104, 97), 0),
         ("collision", COLLISION, 1, "bounce_signal", (-64, 542, -104, 97), 1),
         ("nested", ABS_SUBTRACT, 2, "intabs", (-104,), 2),
         ("before-return", BOUNCE_RET, 2, "bounce_signal", (1, 0, 500, 104, -97), 1),
         ("after-return", after_ret, 2, "bounce_signal", (1, 0, 0, 500, 104, -97), 0),
-    ):
+    )
+    if general:
+        # Ball 1 runs in the interpreter, ball 2 binds the CALL1 frame and
+        # ball 3 reactivates it. Its initial (224,193) advances by (-16,-11).
+        cases += (("warm-return", BOUNCE_RET, 3, "bounce_signal", (0, 208, 182, -16, -11), 1),)
+    for name, pc, interpreted_visits, module, fields, depth in cases:
         arguments = (library, "-a", "1")
         reference = with_signal(jit, probe, env, native=False, pc=pc,
                                 visits=interpreted_visits, args=arguments)
@@ -468,11 +514,13 @@ def check_signal(root, env, args, canonical, general=False):
             # An inherited fused-mode polling option must not relax this tier.
             options["CREXX_RXVM_JIT_POLL"] = "header"
         observed = with_signal(jit, probe, options, native=True,
-                               pc=pc, visits=1, args=arguments)
+                               pc=pc, visits=2 if name == "warm-return" else 1, args=arguments)
         require(observed == reference, (reference, observed))
         if general:
             row = general_call_site(profile, RUN)
             require(row["interrupts"] == "1", row)
+            if name == "warm-return":
+                require(int(row["general_warm_call1_hits"]) > 0, row)
             continue
         row = sweep_site(profile)
         materialized = int(row["fused_frame_materializations"])

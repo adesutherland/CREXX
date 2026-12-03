@@ -29,6 +29,12 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                     if (!target.frame || child.parent != node.frame || child.entry_pc != target.pc ||
                         child.call_node != static_cast<size_t>(&node - general.nodes))
                         return false;
+                    if (child.warm_call1_pc &&
+                        (!general.warm_call1 || node.operand_count != 2 || child.reset.full ||
+                         child.reset.rebound_count || child.reset.permuted_count ||
+                         child.warm_result != node.operands[0].value.reg ||
+                         child.warm_argument != node.operands[1].value.reg))
+                        return false;
                 } else {
                     const auto &frame = general.frames[node.frame];
                     if (!node.frame || frame.parent != target.frame ||
@@ -178,6 +184,7 @@ struct GeneralIR : RegionIR {
     llvm::Value *pending = nullptr;
     llvm::Value *helper_context = nullptr;
     llvm::Value *step = nullptr;
+    llvm::Value *warm_call1 = nullptr;
     llvm::Value *direct = nullptr;
     llvm::Value *helpers = nullptr;
     llvm::Value *iterations = nullptr;
@@ -187,6 +194,7 @@ struct GeneralIR : RegionIR {
     llvm::Value *returns = nullptr;
     llvm::Value *nested_calls = nullptr;
     llvm::Value *nested_returns = nullptr;
+    llvm::Value *warm_calls = nullptr;
     uint32_t node_index = 0;
 
     GeneralIR(llvm::Module &module, const rxvm_jit_general &general)
@@ -241,6 +249,8 @@ struct GeneralIR : RegionIR {
             helper_context = load_state_pointer(offsetof(rxvm_jit_state, general_opaque));
         if (general.vm_step_nodes)
             step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
+        if (general.warm_call1)
+            warm_call1 = load_state_pointer(offsetof(rxvm_jit_state, general_warm_call1));
         if (general.frames) {
             frame_table = load_state_pointer(offsetof(rxvm_jit_state, general_frames));
             for (size_t frame = 0; frame < general.frame_count; ++frame) {
@@ -264,6 +274,7 @@ struct GeneralIR : RegionIR {
                 nested_calls = counter("nested.calls");
                 nested_returns = counter("nested.returns");
             }
+            if (warm_call1) warm_calls = counter("calls.warm");
         }
         for (size_t i = 0; i < general.count; ++i)
             blocks[i] = add_block("canonical.op");
@@ -274,6 +285,7 @@ struct GeneralIR : RegionIR {
         if (helper_context)
             ready = ir.CreateAnd(ready, ir.CreateIsNotNull(helper_context));
         if (step) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(step));
+        if (warm_call1) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(warm_call1));
         if (frame_table) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(frame_table));
         auto *start = frame_table ? add_block("caller.frame") : blocks[0];
         ir.CreateCondBr(ready, start, stop("entry.guard", region.header_pc,
@@ -316,6 +328,7 @@ struct GeneralIR : RegionIR {
         store_counter(returns, offsetof(rxvm_jit_state, general_returns));
         store_counter(nested_calls, offsetof(rxvm_jit_state, general_nested_calls));
         store_counter(nested_returns, offsetof(rxvm_jit_state, general_nested_returns));
+        store_counter(warm_calls, offsetof(rxvm_jit_state, general_warm_calls));
         ir.CreateRet(ir.getInt32(outcome));
         return block;
     }
@@ -358,10 +371,20 @@ struct GeneralIR : RegionIR {
         ir.CreateBr(edge_target(node.edges[0]));
     }
 
-    void step_at(const rxvm_jit_general_node &node, rxvm_jit_general_exit_reason reason) {
-        auto *type = llvm::FunctionType::get(ir.getInt32Ty(), {pointer, pointer, ir.getInt32Ty()},
-                                            false);
-        auto *result = ir.CreateCall(type, step, {helper_context, state, ir.getInt32(node_index)});
+    void step_at(const rxvm_jit_general_node &node, rxvm_jit_general_exit_reason reason,
+                 size_t child = 0) {
+        const bool warm = child && general.frames[child].warm_call1_pc;
+        llvm::Value *result;
+        auto *integer32 = ir.getInt32Ty();
+        if (warm) {
+            auto *descriptor = ir.CreateIntToPtr(
+                index(reinterpret_cast<uintptr_t>(&general.frames[child])), pointer);
+            auto *type = llvm::FunctionType::get(integer32, {pointer, pointer, pointer, integer32}, false);
+            result = ir.CreateCall(type, warm_call1, {helper_context, state, descriptor, ir.getInt32(child)});
+        } else {
+            auto *type = llvm::FunctionType::get(integer32, {pointer, pointer, integer32}, false);
+            result = ir.CreateCall(type, step, {helper_context, state, ir.getInt32(node_index)});
+        }
         auto *retired = add_block("step.retired");
         auto *declined = stop("step.guard", node.pc, RXVM_JIT_EXIT_GUARD, reason);
         if (node.op == RXVM_JIT_G_MKREF) {
@@ -371,16 +394,22 @@ struct GeneralIR : RegionIR {
             outcome->addCase(ir.getInt32(RXVM_JIT_GENERAL_HELPER_RETIRED), retired);
             outcome->addCase(ir.getInt32(RXVM_JIT_GENERAL_HELPER_SIGNAL), signalled);
         } else {
-            ir.CreateCondBr(ir.CreateICmpEQ(result, ir.getInt32(RXVM_JIT_GENERAL_HELPER_RETIRED)),
-                            retired, declined);
+            auto *success = warm ? ir.CreateIsNotNull(result) :
+                ir.CreateICmpEQ(result, ir.getInt32(RXVM_JIT_GENERAL_HELPER_RETIRED));
+            ir.CreateCondBr(success, retired, declined);
         }
         ir.SetInsertPoint(retired);
         increment(helpers);
+        if (warm && warm_calls) {
+            auto *hit = ir.CreateICmpEQ(result, ir.getInt32(RXVM_JIT_GENERAL_WARM_CALL1_RETIRED));
+            ir.CreateStore(ir.CreateAdd(ir.CreateLoad(integer, warm_calls), ir.CreateZExt(hit, integer)),
+                           warm_calls);
+        }
     }
 
     void emit_call(const rxvm_jit_general_node &node) {
-        step_at(node, RXVM_JIT_G_CALL_GUARD);
         const size_t frame = general.nodes[node.edges[0].node].frame;
+        step_at(node, RXVM_JIT_G_CALL_GUARD, frame);
         enter_frame(frame);
         increment(calls);
         if (node.frame) increment(nested_calls);

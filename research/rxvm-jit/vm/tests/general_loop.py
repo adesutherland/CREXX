@@ -124,12 +124,63 @@ def check_rexxcps(root, env, args):
             and int(row["general_multi_iteration_entries"]) > 0, row)
 
 
+def check_nulln(root, env, args, asynchronous):
+    assembler, stock, jit = args
+    # Canonical word addresses in the unoptimized general_nulln.rxas fixture.
+    header, four, three = 72, 84, 89
+    passed = "PASS: NULLN cleared aliased values and preserved storage identity\n"
+    image = root / "nulln.rxbin"
+    assemble(assembler, Path(__file__).with_name("general_nulln.rxas"), image, env)
+
+    def check_profile(path, helpers, interrupted=None):
+        row = site(path, header, "measure")
+        exits = set(row["general_exits_by_pc"].split("|"))
+        require(row["compiled"] == row["general_installations"] == row["guards"] == "1"
+                and row["entries"] == row["exits"] and row["signals"] == "0"
+                and f"helper-guard@{four}=1" in exits, row)
+        require(row["general_helper_nodes"] == "2"
+                and row["general_helper_operations"] == str(helpers), row)
+        require(row["interrupts"] == str(int(interrupted is not None)), row)
+        if interrupted is not None:
+            require(f"poll@{interrupted}=1" in exits, row)
+
+    if asynchronous:
+        from async_signal import with_signal
+
+        # Stop immediately before or after the four-register operation on the
+        # second trip. The handler checks the whole group in the live frame.
+        for pc, first, helpers in ((four, 17, 18), (three, 0, 19)):
+            path = root / f"nulln-signal-{pc}.csv"
+            expected = (0, f"external origin={pc} first={first}\n" + passed, "")
+            reference = with_signal(jit, image, env, native=False, pc=pc, visits=2)
+            observed = with_signal(jit, image, settings(env, path), native=True, pc=pc, visits=1)
+            require(reference == expected, reference)
+            require(observed == expected, observed)
+            check_profile(path, helpers, pc)
+        return
+
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) == (0, passed, ""), reference)
+    path = root / "nulln-native.csv"
+    same_execution(reference, execute([jit, image], settings(env, path)))
+    check_profile(path, 20)
+
+    path = root / "nulln-disabled.csv"
+    control = dict(settings(env, path), CREXX_RXVM_JIT_GENERAL_NULLN="0")
+    same_execution(reference, execute([jit, image], control))
+    row = site(path, header, "measure")
+    require(row["decision"] == "refused" and row["reason"] == "unsupported-cycle"
+            and row["blocked_target_pc"] == str(four) and row["entries"] == "0", row)
+
+
 def main():
     kind, *args = sys.argv[1:]
     env = {k: v for k, v in os.environ.items() if not k.startswith("CREXX_RXVM_JIT")}
     with tempfile.TemporaryDirectory(prefix="rxvm general ") as folder:
         if kind == "cps":
             check_rexxcps(Path(folder), env, args)
+        elif kind in ("nulln", "nulln-signal"):
+            check_nulln(Path(folder), env, args, kind == "nulln-signal")
         else:
             check_fixture(Path(folder), env, args, kind == "signal")
 

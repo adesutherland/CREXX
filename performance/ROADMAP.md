@@ -675,13 +675,18 @@ with Adrian.
    STEP04. Keep the ordinary switch build, unchanged RXBIN and strict
    signal semantics as controls on both ARM64 hosts.
 
-   1. Isolate the cost of including the JIT in the interpreter. Move general
-      entry preparation out of the dispatch function and keep the rejected-edge
-      table in per-execution JIT storage. Measure the changes separately.
-      Compare stock and research-with-JIT-off on RexxCPS, and the previous
-      and candidate fused executables on Bounce. Inspect linked dispatch
-      addresses, instructions and stack frames. If the timing gap persists,
-      use a build that compiles out only the general entry as the next control.
+   1. **JIT-off dispatch controls implemented.** Compare the same stock
+      dispatch object in the research link, the full research dispatch with
+      compilation disabled, and builds omitting the pending-entry check,
+      backedge selection, or both. Separate controls remove the general-entry
+      path and move the rejected-edge table out of the dispatch stack frame.
+      Bypassing the pending JIT request on ordinary opcode dispatch recovered
+      stock-level RexxCPS throughput on both ARM64 hosts. Removing only
+      backedge selection left a deficit. The next implementation should
+      deliver an entry request from the transition that creates it while
+      retaining the existing signal polls. Check linked code alongside
+      throughput because each control changes the compiler's dispatch body.
+      [Control definitions and commands](../research/rxvm-jit/vm/README.md#isolating-the-cost-with-jit-disabled).
    2. **Cross-call compilation implemented in the research VM.** The general
       loop compiler follows guarded, resolved bytecode calls up to two levels
       deep and routes each return to its caller. Strict polling preserves the
@@ -691,19 +696,32 @@ with Adrian.
       completed across successive calls. The general compiler preserved most
       of the specialized sweep's elapsed-time saving. Mac stack samples
       identified caller-to-method frame setup as the largest remaining helper
-      cost. Target that call site when investigating the gap. See
+      cost. The compiler now follows register bindings and identities to
+      each completed return and restores only those that can differ. At a
+      resolved one-argument call, a bound frame with a proven clean mapping
+      can take a shorter entry. It rechecks the live target, parent and
+      return PC, binds the current argument and result, and preserves numeric
+      and signal state. Both changes improved ordinary Bounce in same-binary
+      comparisons on both ARM64 hosts. On extended runs the general compiler
+      exceeded twice stock throughput on Mac and reached the vicinity of
+      twice stock throughput on Linux. Individual Linux pairs fell on both
+      sides of that threshold. See
       [calls in a general loop](../research/rxvm-jit/vm/README.md#calls-in-a-general-loop).
    3. Extend the highest-cost viable RexxCPS region and compare canonical
       clauses per second with stock. The research VM trails stock with the
       JIT both disabled and enabled. Separate stock VM sampling on Linux
       placed more samples in the enclosing 14-trip loop outside the decimal
       loop than in the decimal loop itself. The first refusal in the outer
-      loop is the four-register `NULLN`. Implement or reuse its checked
-      cleanup semantics and inspect the next refusal before attributing a
-      speedup to broader coverage. Decimal-format reuse is a bounded
-      alternative if the duplicate call sites account for enough time.
-      Check numeric context, both
-      decimal values and signal-visible state at the intervening instruction.
+      loop was the four-register `NULLN`. The general JIT now admits the
+      three- and four-register forms through the VM's checked cleanup path.
+      All nine consecutive clears in the outer loop pass graph selection.
+      The next refusal is `ITOS`, followed immediately by `CONCAT`. The
+      source subroutine's first refusal moves from `NULLN` to `CONCAT`.
+      Neither loop reaches a compiled latch yet. Evaluate the adjacent
+      conversion and concatenation together, preserving string ownership,
+      numeric state and the intervening signal boundary. Decimal-format
+      reuse is a bounded alternative if the duplicate call sites account
+      for enough time.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

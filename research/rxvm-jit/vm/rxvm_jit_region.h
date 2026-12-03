@@ -123,7 +123,8 @@ typedef struct rxvm_jit_fused {
 enum {
     RXVM_JIT_GENERAL_HELPER_SIGNAL = -1,
     RXVM_JIT_GENERAL_HELPER_GUARD = 0,
-    RXVM_JIT_GENERAL_HELPER_RETIRED = 1
+    RXVM_JIT_GENERAL_HELPER_RETIRED = 1,
+    RXVM_JIT_GENERAL_WARM_CALL1_RETIRED = 2
 };
 typedef int (*rxvm_jit_general_helper)(void *opaque, size_t canonical_pc);
 
@@ -180,8 +181,16 @@ typedef struct rxvm_jit_general_node {
 enum {
     RXVM_JIT_GENERAL_MAX_NODES = 256,
     RXVM_JIT_GENERAL_MAX_FRAMES = 16,
-    RXVM_JIT_GENERAL_MAX_DEPTH = 2
+    RXVM_JIT_GENERAL_MAX_DEPTH = 2,
+    RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS = 16
 };
+
+typedef struct rxvm_jit_general_frame_reset {
+    size_t rebound_count, permuted_count;
+    uint32_t rebound[RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS];
+    uint32_t permuted[RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS];
+    int full;
+} rxvm_jit_general_frame_reset;
 
 /* Each frame is a separate static call context. Procedure/image identity
  * remains valid only within the execution-image lifetime of the site. */
@@ -189,7 +198,14 @@ typedef struct rxvm_jit_general_frame {
     const void *procedure, *canonical, *execution;
     size_t entry_pc, locals_count, owned_locals;
     size_t parent, call_node, continuation_node, continuation_pc, argument_reg;
+    rxvm_jit_general_frame_reset reset;
+    const void *warm_call1_pc; /* Prepared instruction of an eligible caller. */
+    size_t warm_argument, warm_result;
 } rxvm_jit_general_frame;
+
+struct rxvm_jit_state;
+typedef int (*rxvm_jit_general_call1_fn)(void *opaque, struct rxvm_jit_state *,
+        const rxvm_jit_general_frame *, uint32_t child);
 
 typedef struct rxvm_jit_general_live_frame {
     void *locals;
@@ -208,7 +224,7 @@ typedef struct rxvm_jit_general {
     size_t int_offset, reference_payload_offset, native_ops_offset;
     size_t strlen_nodes, string_length_offset, string_chars_offset, status_offset;
     uint32_t utf8_valid_count_mask;
-    int profile, test_poll;
+    int profile, test_poll, warm_call1;
 } rxvm_jit_general;
 
 /*
@@ -319,6 +335,8 @@ typedef struct rxvm_jit_state {
     uint32_t general_frame;
     uint64_t general_calls, general_returns;
     uint64_t general_nested_calls, general_nested_returns;
+    rxvm_jit_general_call1_fn general_warm_call1;
+    uint64_t general_warm_calls;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

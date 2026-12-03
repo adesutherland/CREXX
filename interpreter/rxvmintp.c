@@ -5721,19 +5721,10 @@ typedef enum rxvm_handler_result {
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
-enum { RXVM_JIT_REJECTED_SLOTS = 64 };
-
 typedef struct {
     unsigned char code;
     value payload;
 } rxvm_jit_general_fault;
-
-typedef struct {
-    const proc_runtime *procedure;
-    const bin_code *image;
-    const bin_code *latch;
-    const bin_code *target;
-} rxvm_jit_rejected_edge;
 
 typedef struct {
     const bin_code *target;
@@ -6299,9 +6290,11 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
     RXVM_HANDLER(name_, __VA_ARGS__)
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifndef CREXX_RXVM_JIT_NO_BACKEDGE
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
     RXVM_JIT_SELECT_BACKEDGE(rxvm_state->jit_backedge, target_, reason_)
+#endif
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT()                                        \
     RXVM_JIT_SELECT_METHOD_ENTRY(rxvm_state->jit_method_entry)
@@ -7185,6 +7178,16 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
 #define RXVM_JIT_KEEP_SELECTED_INSTRUCTION()
 #endif
 
+#if defined(RXVM_RESEARCH_JIT_SWITCH) && defined(CREXX_RXVM_JIT_NO_REQUEST)
+/* Keep the entry/interrupt routes and private opcode handling in this control.
+ * Hot interpreted dispatch goes straight to the existing switch. */
+#undef VM_DISPATCH_TARGET
+#define VM_DISPATCH_TARGET() goto rxvm_jit_interpret
+#define RXVM_SELECTED_DISPATCH_TARGET() goto CASE_START
+#else
+#define RXVM_SELECTED_DISPATCH_TARGET() VM_DISPATCH_TARGET()
+#endif
+
 /* This selector is used only at execution entry and after taking the existing
  * cold interrupt route. Ordinary/native handler dispatch still expands
  * RXVM_OWNER_DISPATCH() directly and has no owner-mode branch. */
@@ -7198,7 +7201,7 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
             RXVM_SPARSE_DISPATCH_TARGET();                                     \
         }                                                                      \
         RXVM_JIT_KEEP_SELECTED_INSTRUCTION()                                    \
-        VM_DISPATCH_TARGET();                                                  \
+        RXVM_SELECTED_DISPATCH_TARGET();                                        \
     } while (0)
 #define RXVM_SELECTED_TARGET()                                                 \
     do {                                                                       \
@@ -7209,7 +7212,7 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
             RXVM_SPARSE_DISPATCH_TARGET();                                     \
         }                                                                      \
         RXVM_JIT_KEEP_SELECTED_INSTRUCTION()                                    \
-        VM_DISPATCH_TARGET();                                                  \
+        RXVM_SELECTED_DISPATCH_TARGET();                                        \
     } while (0)
 
 /* Interpreter */
@@ -7268,7 +7271,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     rxvm_jit_sites *jit_sites = NULL;
     const rxvm_jit_site *jit_site;
     rxvm_jit_entry_request jit_request = {0};
+#ifndef CREXX_RXVM_JIT_REJECT_STORAGE
     rxvm_jit_rejected_edge jit_rejected[RXVM_JIT_REJECTED_SLOTS];
+#endif
     rxvm_jit_entry_request *jit_backedge = NULL;
     rxvm_jit_entry_request *jit_method_entry = NULL;
     rxvm_jit_call_boundary jit_call_boundary = {0};
@@ -7278,7 +7283,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     int jit_method_cache = 0;
     int jit_fused = 0;
     int jit_general = 0;
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
     int jit_general_header = 0;
+#endif
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
     rxvm_jit_poll_state jit_poll = { &pending_interrupts };
@@ -7459,9 +7466,11 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             jit_fused = !previous_pending_interrupts;
             caller_loop = 0;
         } else if (enabled && strcmp(enabled, "general") == 0) {
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
             jit_general = !previous_pending_interrupts;
             const char *header = getenv("CREXX_RXVM_JIT_GENERAL_HEADER");
             jit_general_header = !header || strcmp(header, "0") != 0;
+#endif
             caller_loop = 0;
         }
         jit_method_cache = enabled && strcmp(enabled, "methods") == 0;
@@ -7480,8 +7489,12 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                 const char *reject_cache = getenv("CREXX_RXVM_JIT_REJECT_CACHE");
                 if ((jit_fused || jit_general) && (!profile || !*profile) &&
                     (!reject_cache || strcmp(reject_cache, "0") != 0)) {
+#ifdef CREXX_RXVM_JIT_REJECT_STORAGE
+                    jit_request.rejected = rxvm_jit_sites_rejected_edges(jit_sites);
+#else
                     memset(jit_rejected, 0, sizeof(jit_rejected));
                     jit_request.rejected = jit_rejected;
+#endif
                     jit_request.reject_generation = jit_generation;
                     jit_request.reject_module_count = jit_module_count;
                 }
@@ -7984,6 +7997,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     RXVM_SELECTED_TARGET();
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 rxvm_jit_enter_general:
     {
         rxvm_jit_general_result resume;
@@ -8018,6 +8032,7 @@ rxvm_jit_enter_general:
         }
         RXVM_OWNER_DISPATCH();
     }
+#endif
 
 rxvm_jit_enter_method:
     {
@@ -8171,12 +8186,14 @@ CASE_START:
             if (pending_interrupts) goto INTERRUPT;
             if (jit_site) {
                 if (jit_method_entry) goto rxvm_jit_enter_method;
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
                 if (jit_general) {
                     if (jit_general_header &&
                         rxvm_jit_loop_install(jit_sites, jit_site, pc, RXVM_PRIVATE_JIT_LOOP))
                         goto rxvm_jit_interpret;
                     goto rxvm_jit_enter_general;
                 }
+#endif
                 if (jit_fused) {
                     rxvm_jit_loop_install(jit_sites, jit_site, pc, RXVM_PRIVATE_JIT_LOOP);
                     goto rxvm_jit_interpret;
@@ -8204,10 +8221,12 @@ rxvm_jit_interpret:
         if (pending_interrupts) goto INTERRUPT;
 
         const rxvm_jit_region *region = &site->region;
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
         if (region->kind == RXVM_JIT_GENERAL_LOOP) {
             jit_site = site;
             goto rxvm_jit_enter_general;
         }
+#endif
         rxvm_jit_fused_guard_reason guard_reason;
         stack_frame *callee = rxvm_jit_fused_reserve(context, current_frame, region,
                                                    current_execution_base, &guard_reason);
@@ -8339,9 +8358,11 @@ START_OF_INSTRUCTIONS
 #endif
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifndef CREXX_RXVM_JIT_NO_BACKEDGE
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
     RXVM_JIT_SELECT_BACKEDGE(jit_backedge, target_, reason_)
+#endif
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT() RXVM_JIT_SELECT_METHOD_ENTRY(jit_method_entry)
 #undef RXVM_CALL1_HANDOFF_SAFEPOINT
