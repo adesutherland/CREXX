@@ -1061,31 +1061,36 @@ language/contract approval before implementation.
 | **LB-COPY-02** | Design checked read-only borrow parameters and receivers with explicit mutation, lifetime and escape restrictions. Select syntax and ownership guarantees before implementation; retain ordinary value parameters and explicit snapshots. | todo; language/contract approval required |
 | **LB-COPY-03** | Provide optional aggregate-copy diagnostics that connect source parameter, receiver and result boundaries to emitted RXAS copies, distinguishing necessary owned copies from avoidable receiver materialization. | todo |
 
-The [receiver and VALUE contract](../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
-requires live METHOD receivers and independent ordinary-value captures. A
-read-only callee alone does not permit borrowing caller storage. Any future
-copy elision must preserve evaluation order, selected storage, flags/cursors,
-reference lifetimes, native payloads and mutation through aliases or handlers.
+The production compiler retains its documented
+[receiver materialization and copyback rules](../compiler/docs/inlining_design.md).
+The [parked native compiler experiment](../research/rxc/README.md) retains
+live METHOD receiver lowering and eager ordinary-VALUE capture for research;
+those implementations are excluded from normal builds. Any future copy
+elision must preserve the selected passing mode, evaluation order, selected
+storage, flags/cursors, reference lifetimes, native payloads and mutation
+through aliases or handlers.
 The [typed assignment API](../langtools/doc/rxas-design.md#typed-assignment-api)
 owns the corresponding shared transport duties. These language proposals do
 not create another interpreted optimiser programme or approve new borrow syntax.
 
 #### Native Level B imported-result inference
 
-**LB-INFER-01 — owner: native Level B compiler; todo.** The maintained
-[`optimizer-service.crexx`](../langtools/rxas/tests/optimizer-service.crexx)
-retains four explicit `.lltargetremap..recordchange` result declarations in
-`tableremapchecks`. Removing those declarations while retaining the call from
-`tablechecks` reproduces `INTERNAL_CONVERGENCE_ERROR` with validation flags
-`0x00A2` at the first result `status()` access. Bounded statement-prefix controls
-compile the same rewrite assignments without that access, or the same access
-with an explicit result type. A standalone implicit-result probe compiles, so
-the established defect is context-specific rather than a general rewrite API
-failure. Repair the native inference/diagnostic boundary; the explicit types
-are the current source workaround. Closure requires the complete maintained
-fixture to compile with those four results inferred, both ordinarily and with
-`rxc -n`, then pass its existing assertions. No native compiler repair is
-included in the shared table-adapter increment.
+**LB-INFER-01 — owner: native Level B compiler; todo; production reproduction pending.**
+The retained
+[`optimizer-service.crexx`](../research/level-l/toolchain/langtools/rxas/tests/optimizer-service.crexx)
+fixture has four explicit `.lltargetremap..recordchange` result declarations in
+`tableremapchecks`. Under the experimental native compiler snapshot, removing
+those declarations while retaining the call from `tablechecks` reproduced
+`INTERNAL_CONVERGENCE_ERROR` with validation flags `0x00A2` at the first result
+`status()` access. Bounded statement-prefix controls compiled the same rewrite
+assignments without that access, or the same access with an explicit result
+type; a standalone implicit-result probe also compiled.
+
+The experimental compiler and this fixture are outside the normal build.
+Reproduce the inference failure with production `rxc` before selecting a product
+repair. Closure still requires the complete retained fixture to compile with
+those four results inferred, both ordinarily and with `rxc -n`, then pass its
+existing assertions. The explicit types remain a research source workaround.
 
 ### Evidence-gated performance follow-ons
 

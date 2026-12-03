@@ -133,7 +133,7 @@ Jobs start in the background by default. Use `SYNC` when you want the scheduler 
 
 The example is intended for Linux, Windows and macOS. The information supplied with the original project reports that the cREXX self-test passed on Linux; its Windows version was not yet tested there. Verify the current project build and tests on each platform before relying on them.
 
-`ADDRESS SYSTEM` uses the platform command processor (`sh -c` on POSIX and `cmd.exe` on Windows). CRON writes each job to a small script alongside the crontab (`.job.sh` or `.job.cmd`) to carry its environment and background-job commands. **Crontab and script file names must not contain spaces** because this example splits its command arguments on whitespace. Set `CRON_OS` to `WIN` or `UNIX` to override operating-system detection if needed.
+`ADDRESS SYSTEM` uses the platform command processor (`sh -c` on POSIX and `cmd.exe` on Windows). CRON writes each job to a small script alongside the crontab (`.job.sh` or `.job.cmd`) to carry its environment and background-job commands. **Crontab paths must not contain whitespace.** This example reads the crontab path as one word and invokes its generated script path without quoting it; that script inherits the same path restriction. Set `CRON_OS` to `WIN` or `UNIX` to override operating-system detection if needed.
 
 A previous version of the source also documented a `lineout` workaround for bare variables. Consult the source for the current implementation and its compatibility notes.
 
