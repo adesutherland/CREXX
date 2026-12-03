@@ -1,0 +1,241 @@
+/* cREXX License (MIT). Independent explicit procedure analysis scopes. */
+options levelb
+import llir
+import llgraphobserve
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetsummary
+import lltargetnormalize
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+one: procedure = .int
+  arg body = .lltarget..bodydraft, opcode = .string, value = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = value as .object
+  return body.emit(opcode,fields,at)
+two: procedure = .int
+  arg body = .lltarget..bodydraft, opcode = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(opcode,fields,at)
+rejectedreach: procedure = .int
+  arg flow = reference .lltargetflow..analysis, operation = .int
+  do
+    proof = dereference flow; ignored = proof.reached(operation)
+    return 0
+  on signal
+    return 1
+  end
+  return 0
+rejectedsummary: procedure = .int
+  arg summaries = reference .lltargetsummary..analysis, functionid = .int, inventory = 0
+  do
+    proof = dereference summaries
+    if inventory then ignored = proof.returns(functionid)
+    else view = proof.procedure(functionid)
+    return 0
+  on signal
+    return 1
+  end
+  return 0
+
+/** Without an authored handler, signal possibility alone cannot havoc the
+ * caller's scalar values. Shared globals still have one canonical backing;
+ * unknown borrowed input stays unknown independently of normal literals. */
+resumesupport: procedure = .int
+  failures = 0; integer = 0; i = .int; ignored = .int
+  draft = .lltarget..draft('resume.support','fixture:resume.support',1)
+  at = draft.synthetic('shared global, borrowed and explicit or rebound foreign-owned storage')
+  body = draft.procedure('producer',2,at)
+  globalwrite = two(body,'load',body.reg('g',0),.lltarget..operand.integer(17),at)
+  privatewrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(23),at)
+  ignored = two(body,'icopy',body.reg('r',1),body.reg('a',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('main',2,at)
+  currentwrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(31),at)
+  ignored = two(body,'load',body.reg('g',0),.lltarget..operand.integer(41),at)
+  ignored = two(body,'icopy',body.reg('r',1),body.reg('a',1),at)
+  ignored = one(body,'null',body.reg('r',1),at)
+  called = two(body,'call',body.reg('r',1),.lltarget..operand.procedure('child'),at)
+  observed = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('child',0,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('unopened',1,at)
+  unopenedwrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(41),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); profile = .lltargettransfer..profile(reference source,10000000)
+  cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
+  failures = failures + check(flow.status() = 'ok','resumed support owner builds')
+  if flow.status() <> 'ok' then do; say flow.message(); return failures; end
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = 1 then integer = i
+  end
+  if integer = 0 then return failures + check(0,'resumed support integer domain exists')
+  globalcell = flow.storageat(globalwrite,'g',0,1)
+  currentglobal = flow.storageat(currentwrite,'g',0,1)
+  currentowned = flow.storageat(currentwrite,'r',0,1)
+  currentborrow = flow.storageat(currentwrite,'a',1,1)
+  failures = failures + check(globalcell.base() = currentglobal.base(),'global first materialized elsewhere has the same canonical backing')
+  resuming = 0
+  do i = 1 to cfg.outedges(called)
+    edge = cfg.outedge(called,i)
+    if edge.targetblock() > 0 & wordpos(edge.exposure(),'inherited inherited-async') > 0 then resuming = resuming + 1
+  end
+  failures = failures + check(resuming = 0,'ordinary CALL does not enumerate unauthored inherited handler routes')
+  currentvalue = flow.componentat(observed,'r',0,integer)
+  globalvalue = flow.componentat(observed,'g',0,integer)
+  borrowedvalue = flow.componentat(observed,'a',1,integer)
+  currentliteral = currentvalue.literal(); globalliteral = globalvalue.literal()
+  beforecurrentvalue = flow.componentat(called,'r',0,integer); beforeglobalvalue = flow.componentat(called,'g',0,integer)
+  beforecurrentliteral = beforecurrentvalue.literal(); beforegloballiteral = beforeglobalvalue.literal()
+  beforeownedstorage = flow.storageat(called,'r',0); beforeglobalstorage = flow.storageat(called,'g',0)
+  failures = failures + check(currentvalue.known() & currentliteral.kind() = 'I' & currentliteral.index() = 31 & globalvalue.known() & globalliteral.kind() = 'I' & globalliteral.index() = 41 & borrowedvalue.known() = 0,'handler-free normal continuation preserves local31/global41 and leaves unknown borrowed input unknown |local=' || currentvalue.kind() || '/' || currentvalue.availability() || '/' || currentvalue.known() || '/' || currentliteral.index() || '|global=' || globalvalue.kind() || '/' || globalvalue.availability() || '/' || globalvalue.known() || '/' || globalliteral.index() || '|borrowed.known=' || borrowedvalue.known() || '|before.local=' || beforecurrentvalue.known() || '/' || beforecurrentliteral.index() || '/' || beforeownedstorage.active() || '/' || beforeownedstorage.base() || '|before.global=' || beforeglobalvalue.known() || '/' || beforegloballiteral.index() || '/' || beforeglobalstorage.active() || '/' || beforeglobalstorage.base() || '|exact=' || profile.callexacttarget(called) || '|deferred=' || profile.callframedeferred(called))
+  afterowned = flow.storageat(observed,'r',0)
+  afterborrow = flow.storageat(observed,'a',1)
+  failures = failures + check(afterowned.base() = currentowned.base() & afterowned.active() = currentowned.active() & afterborrow.base() = currentborrow.base() & afterborrow.active() = currentborrow.active(),'resuming value havoc does not invent a different pointer binding')
+  return failures
+
+main: procedure = .int
+  failures = resumesupport(); integer = 0; i = .int; j = .int; ignored = .int
+  roots = .int[]
+  draft = .lltarget..draft('scope.dependencies','fixture:scope.dependencies',0)
+  at = draft.synthetic('caller ancestor, leaf and handler closure with unrelated dirty observer')
+  body = draft.procedure('main',1,at,'',1)
+  ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OTHER' as .binary),at)
+  rootcall = two(body,'call',body.reg('r',0),.lltarget..operand.procedure('worker'),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('worker',2,at)
+  ignored = one(body,'null',body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(3),at)
+  ignored = two(body,'link',body.reg('r',1),body.reg('r',0),at)
+  restored = one(body,'unlink',body.reg('r',1),at)
+  childcall = two(body,'call',body.reg('r',1),.lltarget..operand.procedure('leaf'),at)
+  ignored = one(body,'ret',body.reg('r',0),at)
+  body = draft.procedure('leaf',1,at)
+  leafvalue = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  ignored = one(body,'setnumdgts',.lltarget..operand.integer(7),at)
+  ignored = one(body,'ret',body.reg('r',0),at)
+  body = draft.procedure('handler',1,at)
+  handlerpoint = two(body,'load',body.reg('r',0),.lltarget..operand.integer(11),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('unrelated',1,at)
+  observer = one(body,'say',body.reg('r',0),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'constructed dependency owner validates')
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source,10000000)
+  cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
+  eager = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
+  scoped = .lltargetflow..analysis.scoped(reference source,reference profile,reference cfg,source.procedureid('worker'),10000000)
+  geometryfocus = .llgraphobserve..focus('target.flow','scope.geometry','state.geometry',leafvalue)
+  eagerrecorder = .llgraphobserve..session(geometryfocus,512,1048576,65536,8,1024)
+  scopedrecorder = .llgraphobserve..session(geometryfocus,512,1048576,65536,8,1024)
+  ignored = eager.observe(reference eagerrecorder,'scope.geometry.eager')
+  ignored = scoped.observe(reference scopedrecorder,'scope.geometry.scoped')
+  failures = failures + check(eager.status() = 'ok' & scoped.status() = 'ok','eager and scoped shared solvers build')
+  if eager.status() <> 'ok' | scoped.status() <> 'ok' then do; say eager.message(); say scoped.message(); return failures; end
+  failures = failures + check(profile.localdependency(rootcall) = source.procedureid('worker') & profile.localdependency(childcall) = source.procedureid('leaf'),'static dependency inventory names exact local bodies without point evaluation')
+  failures = failures + check(scoped.includes(source.procedureid('main')) & scoped.includes(source.procedureid('worker')) & scoped.includes(source.procedureid('leaf')) & scoped.includes(source.procedureid('handler')),'scope closes caller ancestors, returns and procedure handlers')
+  failures = failures + check(scoped.includes(source.procedureid('unrelated')) = 0 & eager.includes(source.procedureid('unrelated')),'unrelated retained body is omitted only by explicit scope')
+  /* Compare actual control rows, independently of scalar value projection.
+   * The larger eager namespace must not widen this same small leaf payload.
+   * Passive geometry borrows a retained checkpoint without detaching it. */
+  eagergeometry = eager.observestate(leafvalue); scopedgeometry = scoped.observestate(leafvalue)
+  eagerpoint = eagerrecorder.event(eagergeometry); scopedpoint = scopedrecorder.event(scopedgeometry)
+  widthproved = 0
+  if eagerpoint.status() = 'ok' & scopedpoint.status() = 'ok' then do
+    if eagerpoint.field('namespace.registers') <> '' & scopedpoint.field('namespace.registers') <> '' & eagerpoint.field('control.registers') <> '' & scopedpoint.field('control.registers') <> '' & eagerpoint.field('control.stores') <> '' & scopedpoint.field('control.stores') <> '' then do
+      eagernamespace = eagerpoint.field('namespace.registers') as .int
+      scopednamespace = scopedpoint.field('namespace.registers') as .int
+      widthproved = eagernamespace > scopednamespace & eagerpoint.field('control.registers') = scopedpoint.field('control.registers') & eagerpoint.field('control.stores') = scopedpoint.field('control.stores')
+    end
+  end
+  failures = failures + check(widthproved,'unrelated coordinates do not widen the retained leaf control payload |eager=' || eagerpoint.field('namespace.registers') || '/' || eagerpoint.field('control.registers') || '/' || eagerpoint.field('control.stores') || '|scoped=' || scopedpoint.field('namespace.registers') || '/' || scopedpoint.field('control.registers') || '/' || scopedpoint.field('control.stores'))
+  /* The disconnected observer becomes demanded only when explicitly selected.
+   * Reuse the same owner and its existing caller/handler dependency oracle. */
+  assembler setattrs roots,0
+  roots[1] = source.procedureid('worker'); roots[2] = source.procedureid('unrelated')
+  selectedscope = .lltargetflow..analysis.scopedroots(reference source,reference profile,reference cfg,roots,10000000)
+  failures = failures + check(selectedscope.status() = 'ok','selected-root union builds with the same solver')
+  if selectedscope.status() = 'ok' then do
+    failures = failures + check(selectedscope.includes(source.procedureid('unrelated')) & selectedscope.includes(source.procedureid('worker')) & selectedscope.includes(source.procedureid('main')) & selectedscope.includes(source.procedureid('leaf')) & selectedscope.includes(source.procedureid('handler')),'disconnected roots retain both demands and existing ancestor-forward closure')
+  end
+  assembler setattrs roots,0
+  emptyscope = .lltargetflow..analysis.scopedroots(reference source,reference profile,reference cfg,roots,10000000)
+  failures = failures + check(emptyscope.status() = 'invalid' & emptyscope.message() = 'target.flow.scope.empty','empty roots cannot silently request whole-owner proof')
+  roots[1] = 0
+  invalidscope = .lltargetflow..analysis.scopedroots(reference source,reference profile,reference cfg,roots,10000000)
+  failures = failures + check(invalidscope.status() = 'invalid' & invalidscope.message() = 'target.flow.scope.procedure','invalid selected root cannot index an implicit owner')
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = 1 then integer = i
+  end
+  failures = failures + check(integer > 0,'integer component domain exists')
+  if integer > 0 then do
+    first = scoped.componentat(leafvalue,'r',0,integer,1); second = eager.componentat(leafvalue,'r',0,integer,1)
+    failures = failures + check(first.known() & second.known(),'leaf values remain independently known')
+    if first.known() & second.known() then do
+      leftvalue = first.literal(); rightvalue = second.literal()
+      failures = failures + check(leftvalue.index() = 7 & rightvalue.index() = 7,'scoped and eager leaf integer is the authored seven')
+    end
+    omitted = scoped.componentat(observer,'r',0,integer)
+    failures = failures + check(omitted.status() = 'unknown' & omitted.reason() = 'target.flow.procedure.outside.scope','omitted dirty observer is an explicit unknown value')
+  end
+  binding = scoped.storageat(restored,'r',1,1)
+  otherbase = scoped.storageat(restored,'r',0,1); controlbinding = eager.storageat(restored,'r',1,1)
+  failures = failures + check(binding.status() = 'ok' & binding.base() > 0 & binding.active() = binding.base() & binding.base() <> otherbase.base(),'scoped UNLINK restores its distinct independently owned base')
+  failures = failures + check(controlbinding.status() = 'ok' & controlbinding.base() > 0 & controlbinding.active() = controlbinding.base(),'eager UNLINK agrees with the independent owned-base oracle')
+  failures = failures + check(scoped.reached(handlerpoint) & eager.reached(handlerpoint),'procedure handler body remains analysed')
+  failures = failures + check(scoped.reachability(observer) = 'unknown' & rejectedreach(reference scoped,observer),'omitted observer cannot be reported unreachable')
+  failures = failures + check(scoped.complete(source.procedureid('unrelated'),'effects') = 0 & scoped.unknownreason(source.procedureid('unrelated'),'effects') = 'target.flow.procedure.outside.scope','omitted procedure has no vacuous completeness proof')
+  callback = scoped.abicallbackat(observer)
+  life = scoped.lifetimeat(observer,'r',0)
+  tree = scoped.ownedtreeat(observer,'r',0)
+  whole = scoped.ownedtreeabsence(source.procedureid('unrelated'))
+  failures = failures + check(callback.status() = 'unknown' & callback.reason() = 'target.flow.procedure.outside.scope' & callback.intrinsicpossible(),'omitted ABI source retains possible effects')
+  failures = failures + check(life.status() = 'unknown' & life.reason() = 'target.flow.procedure.outside.scope' & tree.status() = 'unknown' & tree.absent() = 0,'omitted lifetime and owned tree cannot become clean')
+  failures = failures + check(whole.status() = 'unknown' & whole.reason() = 'target.flow.procedure.outside.scope' & whole.absent() = 0,'whole-procedure absence cannot escape the exact analysis scope')
+  instruction = profile.instruction(observer)
+  do j = 1 to instruction.actions()
+    action = instruction.action(j)
+    if action.kind() <> 'callback' then iterate
+    observerfact = scoped.callbackat(observer,j)
+    failures = failures + check(observerfact.status() = 'unknown' & observerfact.reason() = 'target.flow.procedure.outside.scope' & observerfact.possible() & scoped.callbackpossibleat(observer,j),'omitted callback remains possible')
+  end
+  normalized = lltargetnormalize..normalize(reference source,reference scoped,10000000)
+  failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0,'scoped normalization cannot clear an omitted dirty observer')
+  sites = .lltargetsummary..analysis.sites(reference scoped,10000000)
+  plan = sites.contextrestoration(childcall)
+  full = .lltargetsummary..analysis(reference eager,10000000)
+  control = full.contextrestoration(childcall)
+  failures = failures + check(plan.status() = control.status() & plan.allowed() = control.allowed(),'site restoration agrees without eager transitive summary work')
+  if plan.allowed() & control.allowed() then failures = failures + check(plan.fields() = control.fields() & plan.saves() = control.saves(),'site restoration retains exact fields and saves')
+  failures = failures + check(sites.calls(source.procedureid('worker')) = 1 & sites.returns(source.procedureid('leaf')) = 1,'site owner upgrades before procedure inventories are queried')
+  failures = failures + check(rejectedsummary(reference sites,source.procedureid('unrelated')) & rejectedsummary(reference sites,source.procedureid('unrelated'),1),'omitted procedure and return inventory cannot report exact emptiness')
+  bounded = .lltargetsummary..analysis.sites(reference scoped,10000000)
+  prepared = bounded.calllayout(childcall); priorwork = bounded.usedwork()
+  failures = failures + check(bounded.limitremaining(0,10000000),'site owner query work allowance can tighten')
+  ignored = bounded.calls(source.procedureid('worker'))
+  failures = failures + check(bounded.status() = 'limit' & bounded.usedwork() <= priorwork,'procedure upgrade cannot spend already consumed site work twice')
+  boundedbytes = .lltargetsummary..analysis.sites(reference scoped,10000000)
+  prepared = boundedbytes.calllayout(childcall); priorbytes = boundedbytes.usedbytes()
+  failures = failures + check(boundedbytes.limitremaining(10000000,0),'site owner query byte allowance can tighten')
+  ignored = boundedbytes.returns(source.procedureid('leaf'))
+  failures = failures + check(boundedbytes.status() = 'limit' & boundedbytes.usedbytes() <= priorbytes,'procedure upgrade cannot spend already consumed site bytes twice')
+  limited = .lltargetflow..analysis.scoped(reference source,reference profile,reference cfg,source.procedureid('worker'),1)
+  failures = failures + check(limited.status() = 'limit','scoped preparation retains explicit work refusal')
+  retained = scoped.componentat(leafvalue,'r',0,integer,1)
+  replacement = .lltarget..draft('replacement','fixture:replacement',0)
+  at = replacement.synthetic('replace the exact input owner')
+  body = replacement.procedure('main',0,at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = replacement.finish()
+  failures = failures + check(scoped.valid() = 0 & retained.valid() = 0,'replacing a module invalidates scoped facts without rebinding')
+  say 'TARGET_SCOPED_ANALYSIS|failures=' || failures
+  return failures

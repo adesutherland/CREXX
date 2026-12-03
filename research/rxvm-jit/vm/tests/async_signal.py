@@ -21,7 +21,8 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=(), both=False):
+def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=(), both=False,
+                pending_only=False):
     ready_read, ready_write = os.pipe()
     try:
         # Match the third interpreter BNE or the first native BNE. With
@@ -29,7 +30,9 @@ def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=(), both
         if visits is None:
             visits = 1 if native else 3
         gate = f"{ready_write}:{pc}:{visits}:{int(native)}"
-        if both:
+        if pending_only:
+            gate += ":pending"
+        elif both:
             gate += ":both"
         settings = dict(env, CREXX_RXVM_JIT_ASYNC_GATE=gate)
         with subprocess.Popen([vm, image, *args], env=settings, pass_fds=(ready_write,),
@@ -41,9 +44,10 @@ def with_signal(vm, image, env, native, pc=BRANCH_PC, visits=None, args=(), both
                 readable, _, _ = select.select([ready_read], [], [], 20)
                 if not readable or os.read(ready_read, 1) != b"R":
                     raise AssertionError(f"VM did not rendezvous at bytecode word {pc}")
-                os.kill(child.pid, signal.SIGUSR1)
-                if both:
-                    os.kill(child.pid, signal.SIGUSR2)
+                if not pending_only:
+                    os.kill(child.pid, signal.SIGUSR1)
+                    if both:
+                        os.kill(child.pid, signal.SIGUSR2)
                 stdout, stderr = child.communicate(timeout=15)
                 return child.returncode, stdout, stderr
             except (AssertionError, OSError, subprocess.TimeoutExpired) as error:

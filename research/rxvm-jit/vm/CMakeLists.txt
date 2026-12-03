@@ -200,11 +200,11 @@ if(BUILD_TESTING)
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
     add_test(NAME rxvm_jit_general_rexxcps COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" cps
-            $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+            $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit> $<TARGET_FILE:rxdas>
             "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin"
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(rxvm_jit_general_rexxcps PROPERTIES
-        CREXX_PREP_TARGETS "benchmark_rexxcps_levelb_opt_artifact;rxbvm;rxbvm_jit"
+        CREXX_PREP_TARGETS "benchmark_rexxcps_levelb_opt_artifact;rxbvm;rxbvm_jit;rxdas"
         LABELS "interpreter;jit" TIMEOUT 90)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)

@@ -30,12 +30,23 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                     if (!target.frame || child.parent != node.frame || child.entry_pc != target.pc ||
                         child.call_node != static_cast<size_t>(&node - general.nodes))
                         return false;
-                    if (child.argument_count < 1 || child.argument_count > 4 ||
-                        (child.argument_count + 1 != node.operand_count &&
-                         (child.argument_count != 1 || node.operand_count != 4)))
-                        return false;
+                    if (child.argument_count < 1 || child.argument_count > 4) return false;
+                    switch (child.call_form) {
+                        case RXVM_JIT_FIXED_CALL:
+                            if (node.operand_count != child.argument_count + 1) return false;
+                            break;
+                        case RXVM_JIT_COUNTED_CALL:
+                            if (node.operand_count != 2) return false;
+                            break;
+                        case RXVM_JIT_SWAPPED_CALL:
+                            if (node.operand_count != 4 || child.argument_count != 1) return false;
+                            break;
+                        default:
+                            return false;
+                    }
                     if (child.warm_call1_pc &&
-                        (!general.warm_call1 || node.operand_count != 2 || child.reset.full ||
+                        (!general.warm_call1 || child.call_form != RXVM_JIT_FIXED_CALL ||
+                         node.operand_count != 2 || child.reset.full ||
                          child.reset.rebound_count || child.reset.permuted_count ||
                          child.warm_result != node.operands[0].value.reg ||
                          child.warm_argument != node.operands[1].value.reg))
@@ -434,7 +445,7 @@ struct GeneralIR : RegionIR {
             if (node.operand_count) {
                 auto *destination = live_frame_pointer(node.frame,
                     offsetof(rxvm_jit_general_live_frame, return_reg));
-                value.move_scalar_return(register_cell(reg), base_cell(reg), destination);
+                value.copy_scalar_return(register_cell(reg), base_cell(reg), destination);
             }
             ir.CreateStore(ir.getInt32(frame.parent), state_field(offsetof(rxvm_jit_state, general_frame)));
             ir.CreateStore(locals_table(frame.parent), state_field(offsetof(rxvm_jit_state, locals)));

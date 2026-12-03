@@ -1,0 +1,763 @@
+/* cREXX License (MIT). Independent diagnosed-entry normalization controls. */
+options levelb
+import rxfnsb
+import llir
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetbodyview
+import lltargetnormalize
+import llrxasinput
+import llrxasoutput
+import llrxascatalog
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+/** These are independently declared fixture premises, never production opcode
+ * descriptions. Arithmetic adds zero, so its no-failure premise is exact for
+ * every signed integer; no constant result is asserted for incoming state. */
+premises: procedure = .lltargettransfer..profile
+  arg owner = reference .lltarget..module, unknown = 0
+  source = dereference owner; builder = .lltargettransfer..profiledraft(owner,'independent.normalization.v1')
+  integer = builder.domain('component','integer'); string = builder.domain('component','string')
+  item = .lltarget..record; value = .lltarget..operand
+  dest = .int; input = .int; ignored = .int; first = .int
+  do i = 1 to source.records()
+    item = source.record(i); ignored = builder.operation(item.id())
+    if item.kind() <> 'instruction' then iterate
+    ignored = builder.relocation(item.id(),'none')
+    if first = 0 then first = item.id()
+    select
+      when item.mnemonic() = 'null' then do
+        dest = builder.ref(item.id(),1)
+        ignored = builder.event(item.id(),'clear',dest,0)
+      end
+      when item.mnemonic() = 'load' then do
+        dest = builder.ref(item.id(),1); value = item.operand(2)
+        ignored = builder.event(item.id(),'write',dest,string,'literal',0,value)
+      end
+      when item.mnemonic() = 'copy' then do
+        dest = builder.ref(item.id(),1); input = builder.ref(item.id(),2)
+        ignored = builder.event(item.id(),'transport',dest,0,'reference',input)
+      end
+      when item.mnemonic() = 'iadd' then do
+        dest = builder.ref(item.id(),1); input = builder.ref(item.id(),2)
+        ignored = builder.event(item.id(),'observe',input,integer)
+        ignored = builder.event(item.id(),'write',dest,integer)
+      end
+      when item.mnemonic() = 'say' then do
+        input = builder.ref(item.id(),1)
+        ignored = builder.event(item.id(),'observe',input,string)
+      end
+      when item.mnemonic() = 'ret' then do
+        value = item.operand(1)
+        if value.kind() = 'R' then do
+          input = builder.ref(item.id(),1)
+          ignored = builder.event(item.id(),'observe',input,integer)
+        end
+      end
+      otherwise call builder.unknown(item.id(),'effects','fixture.unspecified')
+    end
+  end
+  if unknown then call builder.unknown(first,'signals','fixture.unknown.signal')
+  return builder.finish()
+
+/** Physical LINKARG and call/selection windows retain their authored owner,
+ * with and without a packed register rewrite. Retired logical-scope selectors
+ * have no normalization contract. */
+explicitforms: procedure = .int
+  failures = 0; mode = .int; ignored = .int; packed = .int
+  item = .lltarget..record; value = .lltarget..operand
+  do mode = 0 to 1
+    draft = .lltarget..draft('explicit.normalization.' || mode,'fixture:explicit.normalization',1)
+    at = draft.synthetic('independent implicit reference ownership')
+    root = draft.procedure('main',8,at); fields = .object[]; empty = .object[]
+    if mode = 1 then do
+      ignored = root.emit('inc0',empty,at)
+      fields[1] = .lltarget..operand.integer(8) as .object; fields[2] = .lltarget..operand.integer(10) as .object
+      packed = root.emit('load',fields,at)
+    end
+    fields[1] = root.reg('r',2) as .object; fields[2] = .lltarget..operand.integer(1) as .object
+    ignored = root.emit('linkarg',fields,at)
+    fields[2] = root.reg('r',3) as .object; fields[3] = .lltarget..operand.integer(-1) as .object
+    ignored = root.emit('linkarg',fields,at)
+    fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
+    fields[3] = root.reg('r',6) as .object; ignored = root.emit('call',fields,at)
+    fields[2] = .lltarget..operand.string('fixture.new()' as .binary) as .object
+    ignored = root.emit('srcfprocsel',fields,at)
+    ignored = root.emit('ret',empty,at)
+    leaf = draft.procedure('leaf',0,at); ignored = leaf.emit('ret',empty,at)
+    source = draft.finish()
+    failures = failures + check(source.valid(),'implicit normalization source validates ' || mode)
+    if source.valid() = 0 then do; say source.error(); iterate; end
+    graph = dereference source.ir(); saved = graph.binary()
+    if mode = 1 then do
+      limited = lltargetnormalize..explicit(reference source,1)
+      failures = failures + check(limited.status() = 'limit' & limited.result().identity() = source.identity(),'work limit publishes no partial explicit normalization')
+      limited = lltargetnormalize..explicit(reference source,1000000,1)
+      failures = failures + check(limited.status() = 'limit' & limited.result().identity() = source.identity(),'byte limit publishes no partial explicit normalization')
+    end
+    normalized = lltargetnormalize..explicit(reference source)
+    expected = 'keep'; if mode = 1 then expected = 'changed'
+    failures = failures + check(normalized.status() = expected,'typed implicit selectors normalize completely ' || mode)
+    if normalized.status() <> expected then do; say normalized.message(); iterate; end
+    result = normalized.result()
+    if mode = 1 then do
+      item = result.at(normalized.operation(packed)); value = item.operand(1)
+      failures = failures + check(item.mnemonic() = 'link' & value.bank() = 'g' & value.index() = 0,'packed destination uses the original global layout ' || mode)
+      value = item.operand(2)
+      failures = failures + check(value.bank() = 'a' & value.index() = 1,'packed source uses the original argument layout ' || mode)
+    end
+    repeated = lltargetnormalize..explicit(reference result)
+    failures = failures + check(repeated.status() = 'keep' & repeated.result().identity() = result.identity(),'explicit normalization is idempotent ' || mode)
+    graph = dereference source.ir()
+    failures = failures + check(graph.binary() = saved,'implicit normalization preserves immutable input ' || mode)
+  end
+  return failures
+
+/** Non-scratch formal/global compounds keep their authored copy/set/unlink
+ * order. The caller's string survives integer transport; the setter through
+ * a2 releases its descriptor. No frame layout or entry-policy proof changes.
+ * Independent original/normalized execution output is 9, 9, 4, 0, 11. */
+bindingfixture: procedure = .lltarget..module
+  nl = '0a'x
+  text = '.globals=1' || nl || 'main() .locals=5 .entry=program-default' || nl
+  text = text || 'null r0' || nl || 'load r0,"kept"' || nl || 'load r4,1' || nl || 'icopy r0,r4' || nl
+  text = text || 'null r1' || nl || 'load r1,"kept too"' || nl || 'mkref r1,r4' || nl || 'call2 r2,mutate(),r0,r1' || nl
+  text = text || 'icopy r3,r2' || nl || 'itos r3' || nl || 'say r3' || nl || 'icopy r3,r0' || nl || 'itos r3' || nl || 'say r3' || nl
+  text = text || 'strlen r3,r0' || nl || 'itos r3' || nl || 'say r3' || nl || 'refvalid r3,r1' || nl || 'itos r3' || nl || 'say r3' || nl
+  text = text || 'icopy r3,r1' || nl || 'itos r3' || nl || 'say r3' || nl || 'ret 0' || nl
+  text = text || 'mutate() .locals=2' || nl || 'null r0' || nl || 'load r0,8' || nl || 'inc0' || nl || 'link a1,r0' || nl
+  text = text || '.srcstep 1 1 0 "binding-normalization.rxas" 1 0 16 "isetunlink a1,a1"' || nl
+  text = text || 'isetunlink a1,a1' || nl || 'iloadsetunlink a2,11' || nl || 'isetunlinkn a1,r0,g0' || nl
+  text = text || 'unlinkbr a1,finish' || nl || 'load r1,99' || nl || 'finish:' || nl || 'ret a1' || nl
+  text = text || 'unrelated() .locals=2' || nl || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'binding-normalization.rxas','fixture:binding.normalization')
+  if parsed.status() <> 0 then do
+    diagnostic = parsed.diagnostic()
+    assembler signal "ERROR",diagnostic
+  end
+  return parsed.result()
+
+bindingforms: procedure = .int
+  arg source = .lltarget..module
+  retained = .lltargetnormalize..change
+  failures = 0; i = .int; captured = .int; setter = .int; compound = .int; branched = .int; incremented = .int
+  item = .lltarget..record; next = .lltarget..record; last = .lltarget..record; value = .lltarget..operand; other = .lltarget..operand
+  original = source.body(source.procedureid('mutate')); graph = dereference source.ir(); saved = graph.binary()
+  do i = 1 to original.records()
+    item = original.record(i)
+    select item.mnemonic()
+      when 'isetunlink' then captured = item.id()
+      when 'iloadsetunlink' then setter = item.id()
+      when 'isetunlinkn' then compound = item.id()
+      when 'unlinkbr' then branched = item.id()
+      when 'inc0' then incremented = item.id()
+      otherwise nop
+    end
+  end
+  normalized = lltargetnormalize..bindings(reference source)
+  failures = failures + check(normalized.status() = 'changed','entry-bound scalar compounds normalize together: ' || normalized.message())
+  if normalized.status() <> 'changed' then return failures
+  result = normalized.result(); body = result.body(result.procedureid('mutate'))
+  failures = failures + check(body.locals() = original.locals() & result.body(result.procedureid('main')).locals() = 5,'non-scratch formal normalization preserves the entire physical layout')
+  do i = 1 to body.records()
+    item = body.record(i)
+    if item.id() = normalized.operation(captured) then do
+      next = body.record(i + 1)
+      failures = failures + check(item.mnemonic() = 'icopy' & next.mnemonic() = 'unlink','authored integer transport precedes formal rebinding')
+      value = item.operand(1); other = item.operand(2)
+      failures = failures + check(value.bank() = 'a' & value.index() = 1 & other.bank() = 'a' & other.index() = 1,'same-slot source/destination keep entry-relative spelling')
+      at = source.at(captured).origin(); emittedat = next.origin()
+      failures = failures + check(emittedat.filename() = at.filename() & emittedat.first() = at.first() & emittedat.last() = at.last(),'all split operations retain their original source span')
+    end
+    if item.id() = normalized.operation(setter) then do
+      next = body.record(i + 1); value = item.operand(1); other = item.operand(2)
+      failures = failures + check(item.mnemonic() = 'load' & next.mnemonic() = 'unlink' & value.bank() = 'a' & value.index() = 2 & other.index() = 11,'setint uses the published resource setter before UNLINK')
+    end
+    if item.id() = normalized.operation(compound) then do
+      next = body.record(i + 1); last = body.record(i + 2); value = last.operand(1)
+      failures = failures + check(item.mnemonic() = 'icopy' & next.mnemonic() = 'unlink' & last.mnemonic() = 'unlink' & value.bank() = 'g','ordered multiple UNLINK preserves its global entry-base duty')
+    end
+    if item.id() = normalized.operation(branched) then do
+      next = body.record(i + 1); value = next.operand(1)
+      failures = failures + check(item.mnemonic() = 'unlink' & next.mnemonic() = 'br' & value.text() = 'finish','compound UNLINK retains its original branch continuation')
+    end
+  end
+  item = result.at(normalized.operation(incremented))
+  failures = failures + check(item.mnemonic() = 'inc0','unchanged layout preserves ordinary implicit body operations')
+  failures = failures + check(normalized.reservedwork() > 0 & normalized.reservedbytes() > 0 & normalized.warnings() = 0,'shared scalar normalization reports composed cost without dirty-read warnings')
+  repeated = lltargetnormalize..bindings(reference result)
+  failures = failures + check(repeated.status() = 'keep' & repeated.result().identity() = result.identity(),'ordinary split bindings are idempotent')
+  limited = lltargetnormalize..bindings(reference source,1)
+  failures = failures + check(limited.status() = 'limit' & limited.result().identity() = source.identity() & limited.warnings() = 0,'binding work failure retains exact original and no warnings')
+  limited = lltargetnormalize..bindings(reference source,1000000,1)
+  failures = failures + check(limited.status() = 'limit' & limited.result().identity() = source.identity(),'binding byte failure retains exact original')
+  graph = dereference source.ir(); failures = failures + check(graph.binary() = saved,'compound normalization never mutates input')
+  /* No entry-bound UNLINK means no activation-relative normalization need.
+   * In particular, do not change a catchable fused attribute continuation. */
+  nl = '0a'x
+  text = '.globals=0' || nl || 'main() .locals=4' || nl || 'setlinkiload r0,r1,1,r2,r3,7' || nl || 'igetunlink r0,a0' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'unchanged-binding.rxas','fixture:binding.unchanged')
+  failures = failures + check(parsed.status() = 0,'unrelated compound control parses')
+  if parsed.status() = 0 then do
+    unchanged = parsed.result(); retained = lltargetnormalize..bindings(reference unchanged)
+    failures = failures + check(retained.status() = 'keep' & retained.result().identity() = unchanged.identity(),'catchable compounds and private-count bindings stay intact')
+  end
+  text = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl || 'load r0,1' || nl || 'call1 r0,mutate(),r0' || nl || 'ret 0' || nl
+  text = text || 'mutate() .locals=1' || nl || 'load r0,73' || nl || 'igetunlink a1,a1' || nl || 'call reflect()' || nl || 'ret' || nl
+  text = text || 'reflect() .locals=2' || nl || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl || 'ret' || nl
+  parsed = reader.parse(text as .binary,'observed-binding.rxas','fixture:binding.observed')
+  failures = failures + check(parsed.status() = 0,'retained-child physical observer control parses')
+  if parsed.status() = 0 then do
+    observed = parsed.result(); retained = lltargetnormalize..bindings(reference observed)
+    failures = failures + check(retained.status() = 'unknown' & pos('procedure=reflect',retained.message()) > 0 & retained.result().identity() = observed.identity(),'scratch growth checks shared reachable-child observations and retains exact original')
+  end
+  return failures
+
+/** Capturing a linked g0 before UNLINK must update its original backing and
+ * preserve that backing's string. The checked root's actual mixed VM defaults
+ * establish its entry policy independently of any private-call projection.
+ * Independent original/normalized execution output is 5, 4. */
+scratchfixture: procedure = .lltarget..module
+  nl = '0a'x
+  text = '.globals=1' || nl || 'main() .locals=2 .entry=program-default' || nl
+  text = text || 'null g0' || nl || 'load g0,"kept"' || nl || 'load r0,17' || nl || 'icopy g0,r0' || nl
+  text = text || 'load r0,4' || nl || 'inc0' || nl || 'link g0,r0' || nl
+  text = text || '.srcstep 1 1 0 "scratch-normalization.rxas" 1 0 16 "igetunlink g0,g0"' || nl || 'igetunlink g0,g0' || nl
+  text = text || 'icopy r1,g0' || nl || 'itos r1' || nl || 'say r1' || nl || 'strlen r1,g0' || nl || 'itos r1' || nl || 'say r1' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'scratch-normalization.rxas','fixture:binding.scratch')
+  if parsed.status() <> 0 then do
+    diagnostic = parsed.diagnostic()
+    assembler signal "ERROR",diagnostic
+  end
+  return parsed.result()
+
+scratchforms: procedure = .int
+  arg source = .lltarget..module
+  failures = 0; i = .int; captured = .int; incremented = .int
+  item = .lltarget..record; next = .lltarget..record; last = .lltarget..record
+  value = .lltarget..operand; other = .lltarget..operand
+  original = source.body(source.procedureid('main')); graph = dereference source.ir(); saved = graph.binary()
+  do i = 1 to original.records()
+    item = original.record(i)
+    if item.mnemonic() = 'igetunlink' then captured = item.id()
+    else if item.mnemonic() = 'inc0' then incremented = item.id()
+  end
+  normalized = lltargetnormalize..bindings(reference source)
+  failures = failures + check(normalized.status() = 'changed','checked-root integer capture lowers: ' || normalized.message())
+  if normalized.status() <> 'changed' then return failures
+  result = normalized.result(); body = result.body(result.procedureid('main'))
+  failures = failures + check(body.locals() = original.locals() + 1,'one private capture precedes the original root vector')
+  do i = 1 to body.records()
+    item = body.record(i)
+    if item.id() <> normalized.operation(captured) then iterate
+    next = body.record(i + 1); last = body.record(i + 2)
+    failures = failures + check(item.mnemonic() = 'icopy' & next.mnemonic() = 'unlink' & last.mnemonic() = 'icopy','capture precedes UNLINK and later integer assignment')
+    value = item.operand(1); other = last.operand(2)
+    failures = failures + check(value.bank() = 'r' & other.bank() = 'r' & value.index() = other.index(),'integer assignment consumes its exact earlier capture')
+    value = item.operand(2); other = last.operand(1)
+    failures = failures + check(value.bank() = 'g' & value.index() = 0 & other.bank() = 'g' & other.index() = 0,'source/destination alias keeps global entry-base semantics')
+    at = source.at(captured).origin(); emittedat = last.origin()
+    failures = failures + check(emittedat.filename() = at.filename() & emittedat.first() = at.first() & emittedat.last() = at.last(),'split capture preserves original source span')
+  end
+  item = result.at(normalized.operation(incremented)); value = item.operand(1)
+  failures = failures + check(item.mnemonic() = 'inc' & value.bank() = 'r' & value.index() = 1,'implicit local is decoded before scratch-prefix affine relocation')
+  repeated = lltargetnormalize..bindings(reference result)
+  failures = failures + check(repeated.status() = 'keep' & repeated.result().identity() = result.identity(),'successful scratch capture is idempotent')
+  graph = dereference source.ir(); failures = failures + check(graph.binary() = saved,'scratch normalization preserves immutable input')
+  return failures
+
+/** An interrupted signal handler receives the interrupted physical parent.
+ * Before rewriting, the authored parent r0 is 73; a scratch prefix would make
+ * that physical slot the captured integer 5. Handler procedure reachability
+ * comes from the policy installation, not an ordinary call action. */
+placementforms: procedure = .int
+  failures = 0; nl = '0a'x; affected = .int[]; mode = .int
+  text = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl || 'null r0' || nl || 'load r0,5' || nl || 'call1 r0,mutate(),r0' || nl || 'ret 0' || nl
+  text = text || 'mutate() .locals=1' || nl || 'null r0' || nl || 'load r0,73' || nl || 'igetunlink a1,a1' || nl
+  text = text || 'sigcall observe(),"OTHER"' || nl || 'signal "OTHER","x"' || nl || 'ret a1' || nl
+  text = text || 'observe() .locals=2' || nl || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret' || nl
+  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'policy-placement.rxas','fixture:placement.policy')
+  failures = failures + check(parsed.status() = 0,'policy handler parent-observation witness parses')
+  if parsed.status() <> 0 then return failures
+  observed = parsed.result(); refused = lltargetnormalize..bindings(reference observed)
+  failures = failures + check(refused.status() = 'unknown' & pos('procedure=observe',refused.message()) > 0 & refused.result().identity() = observed.identity(),'handler physical parent read retains the exact source before scratch placement')
+  /* Checked default entry has no symbolic inherited handler. Reuse its exact
+   * prepared flow; a value-copy owner must not borrow that context. */
+  text = '.globals=1' || nl || 'main() .locals=0 .entry=program-default' || nl || 'null g0' || nl || 'load g0,5' || nl || 'igetunlink g0,g0' || nl || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'safe-placement.rxas','fixture:placement.safe')
+  failures = failures + check(parsed.status() = 0,'checked-root no-observer control parses')
+  if parsed.status() <> 0 then return failures
+  safe = parsed.result(); affected[1] = safe.procedureid('main')
+  profile = .lltargettransfer..profile(reference safe); cfg = .lltargetcfg..graph(reference safe,reference profile)
+  flow = .lltargetflow..analysis(reference safe,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','exact placement flow prepares')
+  if flow.status() <> 'ok' then return failures
+  checked = lltargetnormalize..placement(reference safe,affected,10000000,67108864,reference flow)
+  failures = failures + check(checked.status() = 'keep' & checked.result().identity() = safe.identity(),'checked layout without physical observers is accepted')
+  failures = failures + check(checked.reservedwork() > 0 & checked.reservedwork() < flow.usedwork(),'placement reuses prepared flow rather than charging its existing analysis again')
+  /* Repeated peer iteration must rebind its aliases without clearing the
+   * previous borrowed flow/module. A second owner exposes that lifetime. */
+  peerowner = safe; peerprofile = .lltargettransfer..profile(reference peerowner)
+  peercfg = .lltargetcfg..graph(reference peerowner,reference peerprofile)
+  peerflow = .lltargetflow..analysis(reference peerowner,reference peerprofile,reference peercfg)
+  failures = failures + check(peerflow.status() = 'ok','independent peer placement flow prepares')
+  if peerflow.status() <> 'ok' then return failures
+  peers = .lltargetbodyview..providers()
+  accepted = peers.add(reference peerflow)
+  failures = failures + check(accepted,'placement registry accepts a distinct peer owner')
+  accepted = peers.add(reference flow)
+  failures = failures + check(accepted & peers.count() = 2,'placement registry retains both exact flow owners')
+  safeid = safe.identity(); peerid = peerowner.identity(); flowid = flow.identity(); peerflowid = peerflow.identity()
+  savedwork = flow.usedwork(); peerwork = peerflow.usedwork()
+  do round = 1 to 2
+    checked = lltargetnormalize..placement(reference safe,affected,10000000,67108864,reference flow,peers)
+    failures = failures + check(checked.status() = 'keep','repeated multi-owner placement remains observer-free ' || round)
+    if checked.status() <> 'keep' then do; say checked.message(); return failures; end
+    failures = failures + check(safe.valid() & peerowner.valid() & safe.identity() = safeid & peerowner.identity() = peerid,'peer iteration preserves both borrowed modules ' || round)
+    failures = failures + check(flow.matches(reference safe) & peerflow.matches(reference peerowner) & flow.identity() = flowid & peerflow.identity() = peerflowid,'peer iteration preserves both exact flow owners ' || round)
+    failures = failures + check(flow.usedwork() >= savedwork & peerflow.usedwork() >= peerwork,'both flow counters remain usable after placement ' || round)
+  end
+  foreign = safe; checked = lltargetnormalize..placement(reference foreign,affected,10000000,67108864,reference flow)
+  failures = failures + check(checked.status() = 'invalid' & checked.result().identity() = foreign.identity(),'placement rejects flow belonging to a distinct module owner')
+  /* An unmarked root does not assert program defaults. Absence of an
+   * authored physical observer still permits this ordinary layout edit. */
+  text = '.globals=0' || nl || 'main() .locals=1' || nl || 'load r0,5' || nl || 'call1 r0,mutate(),r0' || nl || 'ret 0' || nl
+  text = text || 'mutate() .locals=0' || nl || 'igetunlink a1,a1' || nl || 'ret a1' || nl
+  parsed = reader.parse(text as .binary,'inherited-placement.rxas','fixture:placement.inherited')
+  failures = failures + check(parsed.status() = 0,'symbolic inherited-policy control parses')
+  if parsed.status() <> 0 then return failures
+  inherited = parsed.result(); checked = lltargetnormalize..bindings(reference inherited)
+  failures = failures + check(checked.status() = 'changed' & checked.result().valid(),'ordinary layout need not solve an unauthored inherited-policy census')
+  /* The same reached handler inventory is safe for ordinary event access,
+   * but a physical-parent read must still veto changing checked main. */
+  do mode = 0 to 2
+    text = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl || 'null r0' || nl
+    text = text || 'sigcall frame_handler(),"OTHER"' || nl || 'call relay()' || nl || 'ret 0' || nl
+    text = text || 'relay() .locals=0'
+    if mode = 2 then text = text || ' .expose=published.relay'
+    text = text || nl || 'signal "OTHER","event"' || nl || 'ret' || nl
+    text = text || 'frame_handler() .locals=2' || nl || 'null r0' || nl || 'null r1' || nl
+    if mode <> 1 then text = text || 'linkattr1 r0,a1,5' || nl || 'unlink r0' || nl
+    else text = text || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl
+    text = text || 'ret' || nl
+    parsed = reader.parse(text as .binary,'rooted-placement.rxas','fixture:placement.rooted.' || mode)
+    failures = failures + check(parsed.status() = 0,'rooted child/handler observer control parses ' || mode)
+    if parsed.status() <> 0 then return failures
+    bounded = parsed.result(); affected[1] = bounded.procedureid('main')
+    profile = .lltargettransfer..profile(reference bounded)
+    failures = failures + check(profile.executionreason() = 'target.context.call.policy.unproved','authored policy does not become an unchanged inherited-default proof ' || mode)
+    checked = lltargetnormalize..placement(reference bounded,affected)
+    if mode <> 1 then failures = failures + check(checked.status() = 'keep' & checked.result().identity() = bounded.identity(),'ordinary event-field access needs no inherited destination solver')
+    else failures = failures + check(checked.status() = 'unknown' & pos('physical.observation',checked.message()) > 0 & pos('procedure=frame_handler',checked.message()) > 0,'a reached physical parent observer remains a placement veto')
+    affected[1] = bounded.procedureid('relay')
+    checked = lltargetnormalize..placement(reference bounded,affected)
+    select mode
+      when 0 then failures = failures + check(checked.status() = 'keep','private helper inherits the checked root observer inventory')
+      when 1 then failures = failures + check(checked.status() = 'unknown' & checked.result().identity() = bounded.identity(),'ancestor-installed physical handler retains private-helper placement even with an earlier open callback inventory')
+      otherwise failures = failures + check(checked.status() = 'unknown' & pos('ingress.external.entry',checked.message()) > 0,'an exposed helper cannot borrow checked main ingress')
+    end
+  end
+  return failures
+
+/** REFVALID snapshots its descriptor before destination cleanup. Complete
+ * no-hook inventory does not remove the clear or its ownership effects. */
+refvalidcontract: procedure = .int
+  failures = 0; catalog = .llrxascatalog..catalog(); code = catalog.find('refvalid','RR')
+  failures = failures + check(code >= 0,'canonical descriptor validity instruction exists')
+  if code < 0 then return failures
+  failures = failures + check(catalog.callbackobligations(code) = 0 & catalog.signalstate(code) = 0,'descriptor validity plus conforming cleanup cannot reenter Rexx or synchronously signal')
+  failures = failures + check(catalog.valuewriter(code,1) = 'setter' & catalog.clearcomponents(code,1) = catalog.componentmask('all'),'descriptor test retains full destination cleanup and setter ownership')
+  failures = failures + check(catalog.writecomponents(code,1) = catalog.componentmask('I') & catalog.readcomponents(code,2) = catalog.componentmask('reference'),'descriptor test reads reference state and defines its integer result')
+  nl = '0a'x
+  text = '.globals=0' || nl || 'main() .locals=2 .entry=program-default' || nl || 'null r0' || nl || 'null r1' || nl || 'refvalid r0,r1' || nl || 'call leaf()' || nl || 'ret 0' || nl || 'leaf() .locals=0' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'reference-policy.rxas','fixture:reference.policy')
+  failures = failures + check(parsed.status() = 0,'reference validity default-entry control parses')
+  if parsed.status() <> 0 then return failures
+  source = parsed.result(); profile = .lltargettransfer..profile(reference source)
+  failures = failures + check(profile.status() = 'ok','reference validity profile seals')
+  if profile.status() <> 'ok' then return failures
+  failures = failures + check(profile.programdefaultresponse(source.procedureid('leaf'),'OTHER') = 'HALT' & profile.executionreason() = '','exact no-policy call cone retains mixed program-default entry through REFVALID')
+  return failures
+
+/** Even a no-scratch split changes the physical opcode at an absolute cell.
+ * The original instruction at cell 5 is ISETUNLINK (284); replacing it with
+ * ICOPY (9) would be a material executable-image observation. */
+codeviewforms: procedure = .int
+  failures = 0; nl = '0a'x; catalog = .llrxascatalog..catalog(); overlap = .int; observations = .int
+  i = .int; j = .int; installed = .int; probe = .int; pendingwrites = .int; policywrites = .int; actualhandler = .int
+  instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; item = .lltarget..record; edge = .lltargetcfg..edge
+  code = catalog.find('metaloadcalleraddr','R'); observations = catalog.observations(code)
+  mask = catalog.observationmask('frame'); assembler iand overlap,observations,mask
+  failures = failures + check(overlap = 0,'descriptive caller address does not read physical parent storage')
+  mask = catalog.observationmask('code'); assembler iand overlap,observations,mask
+  failures = failures + check(overlap <> 0,'caller return-PC offset also observes executable stream layout')
+  text = '.globals=1' || nl || 'main() .locals=3 .entry=program-default' || nl || 'null g0' || nl || 'load g0,5' || nl || 'isetunlink g0,g0' || nl
+  text = text || 'load r0,1' || nl || 'load r1,5' || nl || 'metaloadinst r2,r0,r1' || nl || 'itos r2' || nl || 'say r2' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'code-observer.rxas','fixture:binding.code.observer')
+  failures = failures + check(parsed.status() = 0,'absolute executable-cell observer witness parses')
+  if parsed.status() <> 0 then return failures
+  observed = parsed.result(); graph = dereference observed.ir(); saved = graph.binary()
+  reflectedprofile = .lltargettransfer..profile(reference observed)
+  do i = 1 to observed.records()
+    item = observed.record(i)
+    if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() <> 'metaloadinst' then iterate
+    instruction = reflectedprofile.instruction(item.id())
+    failures = failures + check(instruction.complete('relocation'),'pure image reader retains ordinary typed relocation authority')
+  end
+  admitted = lltargetnormalize..codeview(reference observed,1,1,1)
+  failures = failures + check(admitted.status() = 'keep' & admitted.reservedwork() = 1 & admitted.reservedbytes() = 0,'image reflection admission reads one raw-control marker without a record census')
+  limited = lltargetnormalize..codeview(reference observed,0,1,1)
+  failures = failures + check(limited.status() = 'effort.work','image reflection keeps typed effort exhaustion before its marker query')
+  limited = lltargetnormalize..codeview(reference observed,1,0,1)
+  failures = failures + check(limited.status() = 'effort.bytes','image reflection keeps typed byte admission')
+  absent = reference .lltarget..module; invalid = lltargetnormalize..codeview(absent)
+  failures = failures + check(invalid.status() = 'invalid','image reflection rejects an unavailable source owner')
+  rewritten = lltargetnormalize..bindings(reference observed)
+  failures = failures + check(rewritten.status() = 'changed','no-scratch compound can change the image inspected by a code reader')
+  graph = dereference observed.ir(); failures = failures + check(graph.binary() = saved,'image reflection rewrite preserves its input owner')
+  text = '.globals=0' || nl || 'main() .locals=3 .entry=program-default' || nl || 'load r0,0' || nl || 'inc0' || nl || 'load r1,1' || nl || 'load r2,2' || nl || 'metaloadinst r0,r1,r2' || nl || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'explicit-code-observer.rxas','fixture:explicit.code.observer')
+  failures = failures + check(parsed.status() = 0,'implicit rewrite executable-observer control parses')
+  if parsed.status() <> 0 then return failures
+  explicitinput = parsed.result(); explicitrewrite = lltargetnormalize..explicit(reference explicitinput)
+  failures = failures + check(explicitrewrite.status() = 'changed','implicit normalization may change inspected instruction cells')
+  /* Runtime publication retains its real execution effects, while a possible
+   * newly loaded image reader does not freeze the pre-transform image. */
+  text = '.globals=1' || nl || 'main() .locals=2 .entry=program-default' || nl || 'null g0' || nl || 'load g0,5' || nl || 'isetunlink g0,g0' || nl || 'load r1,"unselected-runtime-body"' || nl || 'metaloadmodule r0,r1' || nl || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'runtime-observer.rxas','fixture:binding.runtime.observer')
+  failures = failures + check(parsed.status() = 0,'runtime observer publication control parses')
+  if parsed.status() <> 0 then return failures
+  published = parsed.result(); runtime = lltargetnormalize..bindings(reference published)
+  failures = failures + check(runtime.status() = 'changed','runtime module publication does not veto a no-scratch image rewrite')
+  /* Static opcode descriptions do not inspect a module's executable cells.
+   * Isolate the decoder from main's independent callback/context proof. */
+  code = catalog.find('metadecodeinst','RR'); observations = catalog.observations(code)
+  mask = catalog.observationmask('code'); assembler iand overlap,observations,mask
+  failures = failures + check(overlap = 0 & catalog.reads(code,2) & catalog.writes(code,1),'static opcode decoding keeps its index/destination effects without a code-image observation')
+  text = '.globals=0' || nl || 'main() .locals=0 .entry=program-default' || nl || 'ret 0' || nl
+  text = text || 'decoder() .locals=2' || nl || 'load r1,9' || nl || 'metadecodeinst r0,r1' || nl || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'opcode-description.rxas','fixture:static.opcode.description')
+  failures = failures + check(parsed.status() = 0,'isolated static opcode description control parses')
+  if parsed.status() <> 0 then return failures
+  decoded = parsed.result(); affected = .int[]; affected[1] = decoded.procedureid('main')
+  decodedcode = lltargetnormalize..codeview(reference decoded)
+  decodedplacement = lltargetnormalize..placement(reference decoded,affected)
+  failures = failures + check(decodedcode.status() = 'keep' & decodedplacement.status() = 'keep','unrelated static decoder blocks neither code rewriting nor checked main placement')
+  code = catalog.find('bpoff',''); observations = catalog.observations(code); properties = catalog.signalproperties(code)
+  mask = catalog.observationmask('debug'); assembler iand overlap,observations,mask
+  failures = failures + check(overlap = 0 & (properties <idiv> 32) % 2 & (properties <idiv> 8) % 2 = 0,'BPOFF retains its pending-bit effect without observing a physical debugger/frame')
+  text = '.globals=0' || nl || 'main() .locals=0 .entry=program-default' || nl || 'bpoff' || nl || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'pending-breakpoint.rxas','fixture:pending.breakpoint')
+  failures = failures + check(parsed.status() = 0,'pending breakpoint clear control parses')
+  if parsed.status() <> 0 then return failures
+  pending = parsed.result(); affected[1] = pending.procedureid('main')
+  pendingcode = lltargetnormalize..codeview(reference pending)
+  pendingplacement = lltargetnormalize..placement(reference pending,affected)
+  failures = failures + check(pendingcode.status() = 'keep' & pendingplacement.status() = 'keep','pending-only breakpoint clear blocks neither code rewriting nor checked placement')
+  code = catalog.find('bpon',''); properties = catalog.signalproperties(code)
+  failures = failures + check(catalog.signalstate(code) = 0 & catalog.observations(code) = 0 & (properties <idiv> 32) % 2 & (properties <idiv> 8) % 2 = 0,'bare BPON is intrinsic NONE with only a pending-bit write and no physical observation')
+  text = '.globals=0' || nl || 'main() .locals=0 .entry=program-default' || nl || 'bpon' || nl || 'bpoff' || nl || 'ret 7' || nl
+  parsed = reader.parse(text as .binary,'pending-breakpoint-set.rxas','fixture:pending.breakpoint.set')
+  failures = failures + check(parsed.status() = 0,'bare pending breakpoint set control parses')
+  if parsed.status() <> 0 then return failures
+  pending = parsed.result(); affected[1] = pending.procedureid('main')
+  pendingcode = lltargetnormalize..codeview(reference pending)
+  pendingplacement = lltargetnormalize..placement(reference pending,affected)
+  failures = failures + check(pendingcode.status() = 'keep' & pendingplacement.status() = 'keep','bare pending breakpoint set blocks neither code rewriting nor checked root placement')
+  text = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl || 'load r0,73' || nl || 'sigcall observe(),"BREAKPOINT"' || nl || 'bpon' || nl || 'bpoff' || nl || 'ret 7' || nl
+  text = text || 'observe() .locals=2' || nl || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret' || nl
+  parsed = reader.parse(text as .binary,'pending-breakpoint-handler.rxas','fixture:pending.breakpoint.handler')
+  failures = failures + check(parsed.status() = 0,'bare BPON with a previously installed physical observer parses')
+  if parsed.status() <> 0 then return failures
+  pending = parsed.result(); profile = .lltargettransfer..profile(reference pending)
+  cfg = .lltargetcfg..graph(reference pending,reference profile)
+  failures = failures + check(cfg.status() = 'ok','bare BPON prior-handler CFG builds')
+  if cfg.status() <> 'ok' then return failures
+  do i = 1 to pending.records()
+    item = pending.record(i)
+    if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() = 'sigcall' then installed = item.id()
+    if item.mnemonic() = 'bpoff' then probe = item.id()
+    if item.mnemonic() <> 'bpon' then iterate
+    instruction = profile.instruction(item.id())
+    do j = 1 to instruction.actions()
+      action = instruction.action(j)
+      if action.kind() = 'policy' then policywrites = policywrites + 1
+      if action.kind() = 'external' & left(action.detail(),23) = 'catalog.signal.pending.' then pendingwrites = pendingwrites + 1
+    end
+    do j = 1 to cfg.outedges(item.id())
+      edge = cfg.outedge(item.id(),j)
+      if edge.policyinstallation() = installed & edge.exposure() = 'handler-call-async' & cfg.edgefeasible(edge.id()) then actualhandler = 1
+    end
+  end
+  effects = profile.handlereffects(pending.procedureid('main'))
+  failures = failures + check(pendingwrites = 1 & policywrites = 0 & installed > 0 & effects.valid() & effects.unknownreads('r'),'bare BPON remains a pending write while the authored handler retains its actual parent-register observation')
+  affected[1] = pending.procedureid('main'); pendingplacement = lltargetnormalize..placement(reference pending,affected)
+  failures = failures + check(pendingplacement.status() = 'unknown' & pos('physical.observation',pendingplacement.message()) > 0 & pos('procedure=observe',pendingplacement.message()) > 0,'pending delivery retains the actual parent-register observer')
+  text = '.globals=0' || nl || 'main() .locals=0 .entry=program-default' || nl || 'bpon handler()' || nl || 'ret 0' || nl || 'handler() .locals=0' || nl || 'ret' || nl
+  parsed = reader.parse(text as .binary,'debugger-observer.rxas','fixture:debugger.observer')
+  failures = failures + check(parsed.status() = 0,'actual debugger observer control parses')
+  if parsed.status() <> 0 then return failures
+  debugger = parsed.result(); affected[1] = debugger.procedureid('main')
+  debuggerplacement = lltargetnormalize..placement(reference debugger,affected)
+  failures = failures + check(debuggerplacement.status() = 'unknown' & pos('physical.observation',debuggerplacement.message()) > 0,'handler-installing BPON retains its debugger observation and blocks unadapted placement')
+  return failures
+
+/** Borrowed-suffix declarations retain structural relocation. Diagnostic
+ * TRACE values create no entry observation for either owned or borrowed cells. */
+privateforms: procedure = .int
+  arg mode = .int
+  failures = 0; i = .int; declared = 0; traced = 0
+  item = .lltarget..record; instruction = .lltargettransfer..instruction
+  nl = '0a'x; reader = .llrxasinput..reader()
+  text = '.globals=1' || nl || 'main() .locals=2 .entry=program-default' || nl || '.inlinedprivate r1,"self",g0' || nl
+  if mode = 1 then text = text || '.traceevent "V" 4 "R" "I" "r" 1 0 0 0 "borrowed" ""' || nl
+  if mode = 2 then text = text || '.traceevent "V" 4 "R" "I" "r" 0 0 0 0 "owned" ""' || nl
+  text = text || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'private-declaration.rxas','fixture:private.declaration.' || mode)
+  failures = failures + check(parsed.status() = 0,'private declaration and TRACE control parses ' || mode)
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
+  source = parsed.result(); profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','private declaration point facts build ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() = '.inlinedprivate' then declared = item.id()
+    if item.kind() = '.traceevent' then traced = item.id()
+  end
+  instruction = profile.instruction(declared)
+  failures = failures + check(instruction.references() = 1 & instruction.actions() = 0 & instruction.complete('references') & instruction.complete('relocation'),'borrowed declaration keeps its typed relocation without a value observation')
+  if traced > 0 then do
+    instruction = profile.instruction(traced)
+    failures = failures + check(instruction.references() = 0 & instruction.actions() = 0 & instruction.complete('relocation'),'TRACE declares no component or lifetime observation ' || mode)
+  end
+  normalized = lltargetnormalize..normalize(reference source,reference flow)
+  failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0 & flow.entryobservations() = 0,'declaration/diagnostic TRACE cannot create an owned dirty witness or NULL ' || mode || ': ' || normalized.message())
+  return failures
+
+/** Real callback/conditional-write duties remain separate from excluded
+ * implicit route enumeration. Unknown native invocation remains unknown. */
+callbackforms: procedure = .int
+  arg mode = .int
+  failures = 0; i = .int; produced = 0; own = 0; dead = 0; live = 0; intrinsic = 0; ambient = 0; propagated = 0; dirty = 0; callbackpossible = 0; dynamic = 0
+  item = .lltarget..record; edge = .lltargetcfg..edge
+  instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
+  nl = '0a'x; reader = .llrxasinput..reader()
+  text = '.globals=0' || nl || 'main() .locals=3 .entry=program-default' || nl
+  if mode = 3 then text = text || 'dcall r2,a1,a0' || nl
+  text = text || 'null r0' || nl || 'load r0,5' || nl
+  if mode = 0 then text = text || 'copy r1,r0' || nl
+  else if mode = 1 then text = text || 'copy r1,a1' || nl
+  else do
+    if mode = 2 then text = text || 'sigignore "DIVISION_BY_ZERO"' || nl
+    text = text || 'idiv r1,r0,0' || nl
+  end
+  text = text || 'itos r1' || nl || 'say r1' || nl || 'ret 0' || nl
+  parsed = reader.parse(text as .binary,'callback-normalization.rxas','fixture:callback.normalization.' || mode)
+  failures = failures + check(parsed.status() = 0,'callback producer normalization source parses ' || mode)
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
+  source = parsed.result(); profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','callback producer point flow builds ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() = 'dcall' then dynamic = item.id()
+    if (mode < 2 & item.mnemonic() = 'copy') | (mode >= 2 & item.mnemonic() = 'idiv') then produced = item.id()
+  end
+  do i = 1 to cfg.outedges(produced)
+    edge = cfg.outedge(produced,i)
+    if cfg.edgefeasible(edge.id()) = 0 then iterate
+    if edge.callbackorigin() then do
+      own = own + 1
+      if flow.edgefeasible(edge.id()) then live = live + 1
+      else dead = dead + 1
+      iterate
+    end
+    if flow.edgefeasible(edge.id()) = 0 then iterate
+    if edge.asynchronous() then ambient = ambient + 1
+    if edge.phase() = 'before' & wordpos('DIVISION_BY_ZERO',translate(edge.signalname(),' ','|')) > 0 then intrinsic = intrinsic + 1
+    if edge.boundarykind() = 'callback-policy' & pos('.reachable-callback.intrinsic',edge.boundaryid()) > 0 then propagated = propagated + 1
+  end
+  instruction = profile.instruction(produced)
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.kind() = 'callback' then callbackpossible = callbackpossible | flow.callbackpossibleat(produced,i)
+  end
+  normalized = lltargetnormalize..normalize(reference source,reference flow)
+  if mode = 0 then do
+    failures = failures + check(callbackpossible = 0 & own = 0 & ambient = 0,'clean COPY has no executable callback and needs no ambient-route enumeration')
+    failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0,'whole-value COPY defines dirty destination before ITOS/SAY without entry NULL')
+  end
+  else if mode = 1 then failures = failures + check(callbackpossible = 0 & normalized.complete(source.procedureid('main')) & normalized.status() = 'keep' & normalized.warnings() = 0,'transparent borrowed COPY retains borrowed value provenance without a Rexx callback or owned dirty clear')
+  else if mode = 2 then do
+    do i = 1 to normalized.warnings()
+      warning = normalized.warning(i)
+      if warning.local() = 1 then dirty = 1
+    end
+    failures = failures + check(intrinsic = 0 & normalized.status() = 'changed' & dirty,'real before-write IDIV retains and clears dirty r1 without a failure-edge census')
+  end
+  else failures = failures + check(dynamic > 0 & profile.callbackpolicyunknown(dynamic) & normalized.complete(source.procedureid('main')) = 0,'actual unknown dynamic invocation retains its callback/entry-coverage uncertainty')
+  return failures
+
+/** A clone supplies mapped values and stable entry anchors to the shared
+ * emitter; recipe capture order remains owned by the normalizer. */
+emitterforms: procedure = .int
+  arg source = .lltarget..module
+  failures = 0; i = .int; j = .int; ignored = .int; resetordinal = 0
+  item = .lltarget..record; selected = .lltarget..record; first = .lltarget..record; second = .lltarget..record; third = .lltarget..record
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() = 'instruction' then do
+      if item.mnemonic() = 'igetunlink' then do; selected = item; leave; end
+    end
+  end
+  failures = failures + check(selected.valid(),'capture emitter has its exact source instruction')
+  if selected.valid() = 0 then return failures
+  catalog = .llrxascatalog..catalog(); text = catalog.bindingrecipe(selected.opcode())
+  program = .lltargettransfer..bindingprogram(selected,text,length(text) + 1,1)
+  do i = 1 to program.steps()
+    if program.kind(i) = 'unlink' then resetordinal = program.operand(i,1)
+  end
+  draft = .lltarget..draft('binding.emission','fixture:binding.emission',0)
+  at = draft.synthetic('mapped scalar binding preserves capture and captured-entry reset')
+  target = draft.procedure('main',3,at)
+  mapped = target.reg('r',0); capture = target.reg('r',1); anchor = target.reg('r',2)
+  values = .object[]; resets = .object[]; fields = .object[]
+  do i = 1 to selected.operands()
+    values[i] = mapped as .object; resets[i] = .lltarget..operand() as .object
+  end
+  resets[resetordinal] = anchor as .object
+  empty = .lltarget..operand(); storage = target.storage(); store = dereference storage; before = store.count(3)
+  limited = lltargetnormalize..emitbinding(target,selected,program,values,capture,empty,resets,at,1)
+  failures = failures + check(limited.status() = 'limit' & limited.firstoperation() = 0 & store.count(3) = before,'tiny emitter allowance appends no partial recipe')
+  aliased = lltargetnormalize..emitbinding(target,selected,program,values,mapped,empty,resets,at)
+  failures = failures + check(aliased.status() = 'invalid' & aliased.firstoperation() = 0 & store.count(3) = before,'capture scratch cannot overwrite a mapped source before reset')
+  values[1] = selected.operand(1) as .object
+  foreign = lltargetnormalize..emitbinding(target,selected,program,values,capture,empty,resets,at)
+  failures = failures + check(foreign.status() = 'invalid' & store.count(3) = before,'source-owned register is rejected before destination emission')
+  values[1] = mapped as .object
+  emitted = lltargetnormalize..emitbinding(target,selected,program,values,capture,empty,resets,at)
+  failures = failures + check(emitted.status() = 'emitted' & emitted.firstoperation() > 0 & emitted.usedwork() > 0 & emitted.usedbytes() > 0,'checked mapped recipe reports its first operation and validation cost: ' || emitted.message())
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = target.emit('ret',fields,at)
+  result = draft.finish()
+  failures = failures + check(result.valid(),'mapped binding emission finishes a checked target')
+  if result.valid() then do
+    body = result.body(result.procedureid('main'))
+    first = body.record(1); second = body.record(2); third = body.record(3)
+    destination = first.operand(1); sourcevalue = first.operand(2)
+    failures = failures + check(first.id() = emitted.firstoperation() & first.mnemonic() = 'icopy' & destination.index() = 1 & sourcevalue.index() = 0,'capture precedes resetting the mapped active slot')
+    destination = second.operand(1); sourcevalue = second.operand(2)
+    failures = failures + check(second.mnemonic() = 'link' & destination.index() = 0 & sourcevalue.index() = 2,'formal UNLINK uses its supplied captured-entry anchor')
+    destination = third.operand(1); sourcevalue = third.operand(2)
+    failures = failures + check(third.mnemonic() = 'icopy' & destination.index() = 0 & sourcevalue.index() = 1,'captured integer is committed after reset without a payload clear')
+    firstorigin = first.origin(); secondorigin = second.origin(); thirdorigin = third.origin()
+    failures = failures + check(firstorigin.id() = at.id() & secondorigin.id() = at.id() & thirdorigin.id() = at.id(),'all split steps retain the destination provenance anchor')
+  end
+  failures = failures + check(lltargetnormalize..scalarbinding('captureint') & lltargetnormalize..scalarbinding('attribute') = 0,'clients inspect the same scalar continuation vocabulary')
+  return failures
+
+main: procedure = .int
+  arg arguments = .string[]
+  callbackmode = .int
+  source = .lltarget..module; normalized = .lltarget..module; foreign = .lltarget..module
+  profile = .lltargettransfer..profile; repeatedprofile = .lltargettransfer..profile; uncertainprofile = .lltargettransfer..profile
+  cfg = .lltargetcfg..graph; repeatedcfg = .lltargetcfg..graph; uncertaincfg = .lltargetcfg..graph
+  facts = .lltargetflow..analysis; repeatedfacts = .lltargetflow..analysis; uncertainfacts = .lltargetflow..analysis
+  changed = .lltargetnormalize..change; repeated = .lltargetnormalize..change; refused = .lltargetnormalize..change
+  item = .lltarget..record; original = .lltarget..record; value = .lltarget..operand; warning = .lltargetnormalize..warning
+  failures = explicitforms() + refvalidcontract() + codeviewforms(); bindinginput = bindingfixture(); scratchinput = scratchfixture()
+  failures = failures + bindingforms(bindinginput) + scratchforms(scratchinput) + placementforms() + emitterforms(scratchinput); nl = '0a'x
+  do callbackmode = 0 to 3; failures = failures + callbackforms(callbackmode); end
+  do callbackmode = 0 to 2; failures = failures + privateforms(callbackmode); end
+  if arguments[0] > 0 then if arguments[1] = '--emit-scratch-bindings' | arguments[1] = '--emit-scratch-bindings-original' then do
+    if failures > 0 then return failures
+    scratchoutput = scratchinput
+    if arguments[1] = '--emit-scratch-bindings' then do
+      scratchchange = lltargetnormalize..bindings(reference scratchinput); scratchoutput = scratchchange.result()
+    end
+    scratchrender = llrxasoutput..render(reference scratchoutput); scratchtextoutput = scratchrender.output()
+    if scratchrender.error() <> '' then do; say scratchrender.error(); return 1; end
+    say scratchtextoutput.text(); return 0
+  end
+  if arguments[0] > 0 then if arguments[1] = '--emit-bindings' | arguments[1] = '--emit-bindings-original' then do
+    if failures > 0 then return failures
+    bindingoutput = bindinginput
+    if arguments[1] = '--emit-bindings' then do
+      bindingchange = lltargetnormalize..bindings(reference bindinginput); bindingoutput = bindingchange.result()
+    end
+    bindingrender = llrxasoutput..render(reference bindingoutput); bindingtextoutput = bindingrender.output()
+    if bindingrender.error() <> '' then do; say bindingrender.error(); return 1; end
+    say bindingtextoutput.text(); return 0
+  end
+  /* The copied but unobserved integer is diagnosed only at the later IADD.
+   * Its original owner r0 is cleared; r1's value transport remains intact. */
+  text = '.globals=1' || nl || 'main() .locals=3' || nl || 'again:' || nl || 'load r0,"kept"' || nl || 'copy r1,r0' || nl || 'iadd r2,r1,0' || nl || 'iadd r2,r1,0' || nl || 'say r0' || nl || 'ret r2' || nl || 'borrowed() .locals=1' || nl || 'iadd r0,a1,0' || nl || 'iadd r0,g0,0' || nl || 'ret r0' || nl || 'transportonly() .locals=2' || nl || 'copy r1,r0' || nl || 'ret 0' || nl
+  frontend = .llrxasinput..reader(); parsed = frontend.parse(text as .binary,'foundation-normalize.rxas','fixture:normalization')
+  failures = failures + check(parsed.status() = 0,'handwritten ordinary RXAS parses')
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
+  source = parsed.result(); graphref = source.ir(); graph = dereference graphref; saved = graph.binary()
+  profile = premises(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  facts = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(facts.status() = 'ok','independent entry facts constructed')
+  if facts.status() <> 'ok' then do; say facts.message(); return failures; end
+  changed = lltargetnormalize..normalize(reference source,reference facts)
+  failures = failures + check(changed.status() = 'changed','owned entry-dependent observation is normalized')
+  if changed.status() <> 'changed' then do; say changed.message(); return failures; end
+  normalized = changed.result(); body = normalized.body(normalized.procedureid('main'))
+  item = body.record(1); value = item.operand(1)
+  failures = failures + check(item.kind() = 'instruction' & item.mnemonic() = 'null' & value.bank() = 'r' & value.index() = 0,'only original owned r0 receives entry NULL')
+  item = body.record(2)
+  failures = failures + check(item.kind() = 'label','authored loop label remains after prelude')
+  item = body.record(3); value = item.operand(2)
+  failures = failures + check(item.mnemonic() = 'load' & value.text() = 'kept','entry clear precedes and preserves authored string definition')
+  failures = failures + check(changed.warnings() = 1,'repeated reads deduplicate one component warning')
+  if changed.warnings() = 1 then do
+    warning = changed.warning(1)
+    failures = failures + check(warning.code() = 'LL_RXAS_ENTRY_READ' & warning.local() = 0 & warning.component() = 'integer' & warning.procedure() = 'main','warning identifies entry owner rather than copied active spelling')
+    failures = failures + check(warning.first() = pos('iadd r2',text) - 1 & warning.line() = 6,'warning locates first observation rather than COPY')
+  end
+  item = body.record(1); at = item.origin()
+  failures = failures + check(at.kind() = 'synthetic' & at.parents() >= 2,'clear has synthetic procedure/observation provenance')
+  borrowed = normalized.body(normalized.procedureid('borrowed')); item = borrowed.record(1)
+  failures = failures + check(item.mnemonic() = 'iadd','borrowed argument/global cells receive no NULL')
+  transported = normalized.body(normalized.procedureid('transportonly')); item = transported.record(1)
+  failures = failures + check(item.mnemonic() = 'copy','unobserved whole-cell transport creates no warning or clear')
+  failures = failures + check(bin2x(graph.binary()) == bin2x(saved),'normalization preserves immutable source')
+  repeatedprofile = premises(reference normalized); repeatedcfg = .lltargetcfg..graph(reference normalized,reference repeatedprofile)
+  repeatedfacts = .lltargetflow..analysis(reference normalized,reference repeatedprofile,reference repeatedcfg)
+  repeated = lltargetnormalize..normalize(reference normalized,reference repeatedfacts)
+  failures = failures + check(repeated.status() = 'keep' & repeated.warnings() = 0 & repeated.message() = 'normalization.no.entry.read','normalization is idempotent')
+  refused = lltargetnormalize..normalize(reference source,reference facts,1)
+  failures = failures + check(refused.status() = 'limit' & refused.warnings() = 0 & refused.result().identity() = source.identity(),'tiny budget publishes no partial clears or warnings')
+  foreign = source; refused = lltargetnormalize..normalize(reference foreign,reference facts)
+  failures = failures + check(refused.status() = 'invalid' & refused.warnings() = 0,'foreign owner cannot reuse entry proof')
+  uncertainprofile = premises(reference source,1); uncertaincfg = .lltargetcfg..graph(reference source,reference uncertainprofile)
+  uncertainfacts = .lltargetflow..analysis(reference source,reference uncertainprofile,reference uncertaincfg)
+  refused = lltargetnormalize..normalize(reference source,reference uncertainfacts)
+  /* Unknown local signal destinations invalidate main's certificate. The
+   * independent per-procedure result carries that reason; no eligible clear
+   * remains, so the module itself reports the ordinary no-change outcome. */
+  failures = failures + check(refused.status() = 'keep' & refused.message() = 'normalization.no.entry.read' & refused.warnings() = 0 & refused.result().identity() = source.identity(),'unknown signal/entry obligations retain original')
+  failures = failures + check(refused.complete(source.procedureid('main')) = 0 & refused.unknownreason(source.procedureid('main')) = 'signal.local.destinations.unproved','unknown signal preserves the exact incomplete main entry certificate')
+  failures = failures + check(refused.complete(source.procedureid('borrowed')) & refused.complete(source.procedureid('transportonly')),'unrelated procedures retain their complete entry certificates')
+  if arguments[0] > 0 then if arguments[1] = '--emit-rxas' then do
+    if failures > 0 then return failures
+    emitted = llrxasoutput..render(reference normalized); output = emitted.output()
+    if emitted.error() <> '' then do; say emitted.error(); return 1; end
+    say output.text(); return 0
+  end
+  say 'FOUNDATION_NORMALIZE|failures=' || failures
+  return failures

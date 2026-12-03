@@ -99,6 +99,23 @@ policy and runtime algorithms stay in their existing owners; see the public
 optional refers to import/link/runtime selection. The individual `rxfnsl`
 target and grammar bootstrap retain their core/library closure.
 
+Level L is comparing Rexx implementations, native kernels and optional LLVM/RXIR
+under the [comparative research plan](../../research/level-l/toolchain/PLAN.md#active-strategy).
+A statically bundled LLVM RXPA provider remains an approved delivery outcome.
+Keep C++/LLVM interfaces private behind versioned C/RXPA capabilities and opaque
+bulk owners. Provider packaging and adapter widening remain open; the existing
+native PoC is a separate opt-in executable. The retained B services and fixtures
+remain implemented controls, with no silent interpreted optimisation fallback
+when a requested native capability is unavailable. Language, VM and codec
+contracts retain their existing owners.
+
+The shared `llast` result owns its original bytes and field records. Original
+text fields retain checked source spans and materialize owned strings on read;
+changed or synthetic fields own their `settext` values. Captured UTF-8 is still
+validated during construction with a span-sized temporary conversion. Unchanged
+reconstruction carries spans into its own source copy. Semantic field values
+remain distinct from the original ranges used for provenance and diagnostics.
+
 The new compilers live in `research/level-l/compilers/`. Classic owns an
 independent frontend, semantic family, RXAS selector, service and main. G uses
 `typed/`, the intended common B/G core; proper B is not yet implemented. Shared

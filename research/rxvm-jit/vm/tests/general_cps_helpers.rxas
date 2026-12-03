@@ -9,6 +9,8 @@ main() .locals=23
     load r18,2d
     load r20,"missing"
 head:
+    igt r22,r8,r0
+    brf done,r22
     iadd r0,r0,1
     itos r0
     load r1,"7"
@@ -35,9 +37,9 @@ head:
     stemreset r19,r20
     stemset r19,r0,r3
     stemset r19,r0,r7
-    igt r22,r8,r0
-    brt head,r22
+    br head
 
+done:
     bne fail,r0,3
     bne fail,r13,1
     bne fail,r14,1

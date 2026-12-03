@@ -1,0 +1,27 @@
+* A real outward child restores displaced argument-slot identities.
+.globals=0
+main() .locals=4 .entry=program-default
+sigbr outward_window.caught,"OTHER"
+null r0
+load r0,1
+null r1
+load r1,5
+null r2
+load r2,9
+swap r1,r2
+call r3,outward_window_child(),r0
+swap r1,r2
+load r3,"UNREACHABLE"
+say r3
+outward_window.caught:
+icopy r3,r1
+itos r3
+say r3
+icopy r3,r2
+itos r3
+say r3
+ret 0
+
+outward_window_child() .locals=0
+signal "OTHER","leave child"
+ret

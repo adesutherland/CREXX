@@ -1,0 +1,39 @@
+/* BCTP is INC followed by BR. Ignored overflow retains the old integer and
+ * still selects BR; an installed signal handler overrides that continuation.
+ * These outcomes are handwritten, independent of assembler optimization. */
+.globals=0
+
+main() .locals=4
+    sigignore "OVERFLOW_UNDERFLOW"
+    load r3,0
+    call r0,inherited_ignore(),r3
+    brf bctp_test_failed,r0
+    call r0,directed_handler(),r3
+    brf bctp_test_failed,r0
+    say "PASS: BCTP signal continuation"
+    ret 0
+bctp_test_failed:
+    say "FAIL: BCTP signal continuation"
+    ret 1
+
+inherited_ignore() .locals=2
+    load r0,9223372036854775807
+    bctp bctp_ignored_target,r0
+    say "FAIL: ignored BCTP overflow fell through"
+    ret 0
+bctp_ignored_target:
+    ieq r1,r0,9223372036854775807
+    ret r1
+
+directed_handler() .locals=2
+    sigbr bctp_overflow_handler,"OVERFLOW_UNDERFLOW"
+    load r0,9223372036854775807
+    bctp bctp_wrong_successor,r0
+    say "FAIL: handled BCTP overflow fell through"
+    ret 0
+bctp_wrong_successor:
+    say "FAIL: BCTP successor overrode SIGBR"
+    ret 0
+bctp_overflow_handler:
+    ieq r1,r0,9223372036854775807
+    ret r1

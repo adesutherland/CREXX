@@ -2,6 +2,7 @@
 options levelb
 namespace llir expose schema contract family typeid operation typecodec bytescodec intcodec boolcodec evaluation evaluator verification lowering request fragment lowerrequest schema_data table arena builder module function block valuehandle slot origin sourcefile opview opdraft writer output sink reader textreader loadbinary loadtext
 import rxfnsb
+import lllimits
 
 identities: initialiser expose serial
   serial = 0
@@ -17,6 +18,103 @@ bad: procedure = .void
   arg message = .string
   assembler signal "ERROR",message
   return
+
+/* Extent-only validation keeps the owned byte API and its exact pool guard. */
+poollength: procedure = .int
+  arg pool_ref = reference .binary[], id = .int
+  pool = dereference pool_ref
+  if id < 1 | id > pool[0] then call bad('LL_IR_POOL: invalid byte-pool reference')
+  return <blen>(pool[id])
+
+/* The standalone runtime keeps the C numeric locale. These symbolic prefixes
+ * cannot enter its loose numeric converter; everything uncertain retains the
+ * original comparisons below. Do not substitute DATATYPE's decimal grammar. */
+nameordinary: procedure = .int
+  arg name = .string
+  if length(name) = 0 then return 0
+  return pos(substr(name,1,1),'ABCDEFGHJKLMOPQRSTUVWXYZabcdefghjklmopqrstuvwxyz_$') > 0
+
+/* Sort only row identities, keeping exact names and owners cached once.
+ * Flags are consumed at the original validation sites, never in sorted order.
+ * Bad pool IDs remain for the original checked read/diagnostic. */
+nameduplicates: procedure = .int[]
+  arg owner = reference .llir..arena, table = .int, column = .int, ownercolumn = 0, strict = 0
+  store = dereference owner
+  flags = .int[]; owners = .int[]; present = .int[]; exceptional = .int[]
+  rows = .int[]; scratch = .int[]; exceptions = .int[]; names = .string[]; keys = .string[]
+  i = .int; j = .int; k = .int; id = .int; width = .int; first = .int; middle = .int; last = .int
+  a = .int; b = .int; out = .int; leftrow = .int; rightrow = .int; comparison = .int; duplicate = .int
+  count = store.count(table)
+  bounds = store.namebounds(table,column,strict)
+  if store.error() <> '' then return flags
+  if bounds[4] > (9223372036854775807 - count * 112) <idiv> 2 then do
+    call store.fail('LL_RESOURCE_LIMIT: ir.name verification scratch'); return flags
+  end
+  /* An immutable owner already passed this same bound at freeze. Public
+   * verify remains a read-only check rather than mutation admission. */
+  if store.sealed() = 0 then do
+    if store.canreserve(0,count * 112 + bounds[4] * 2) = 0 then return flags
+  end
+  do i = 1 to count
+    flags[i] = 0; owners[i] = 0; present[i] = 0; exceptional[i] = 0
+    id = store.get(table,i,column)
+    if id < 1 | id > store.poolsize() then iterate
+    name = store.text(id)
+    if name = '' then iterate
+    present[i] = 1; names[i] = name
+    if ownercolumn > 0 then owners[i] = store.get(table,i,ownercolumn)
+    if strict then keys[i] = name
+    else keys[i] = strip(name,'T',' ')
+    if strict = 0 & nameordinary(name) = 0 then do
+      exceptional[i] = 1; exceptions[exceptions[0] + 1] = i
+    end
+    else rows[rows[0] + 1] = i
+  end
+  /* Stable bottom-up merge: only integer row IDs move between passes. */
+  width = 1
+  do while width < rows[0]
+    do first = 1 to rows[0] by width * 2
+      middle = min(first + width,rows[0] + 1); last = min(first + width * 2,rows[0] + 1)
+      a = first; b = middle
+      do out = first to last - 1
+        comparison = 0
+        if a < middle then do
+          if b >= last then comparison = 1
+          else do
+            leftrow = rows[a]; rightrow = rows[b]
+            if owners[leftrow] < owners[rightrow] then comparison = 1
+            else if owners[leftrow] = owners[rightrow] then assembler slte comparison,keys[leftrow],keys[rightrow]
+          end
+        end
+        if comparison then do; scratch[out] = rows[a]; a = a + 1; end
+        else do; scratch[out] = rows[b]; b = b + 1; end
+      end
+    end
+    rows = scratch; width = width * 2
+  end
+  do i = 2 to rows[0]
+    leftrow = rows[i - 1]; rightrow = rows[i]
+    if owners[leftrow] <> owners[rightrow] then iterate
+    if strict then duplicate = names[leftrow] == names[rightrow]
+    else duplicate = names[leftrow] = names[rightrow]
+    if duplicate then flags[rightrow] = 1
+  end
+  /* A loose numeric comparison need not be an equivalence relation. Keep its
+   * original direction and all cross-bucket pairs, at most E*N comparisons. */
+  if exceptions[0] = 0 then return flags
+  do i = 1 to count
+    if present[i] = 0 then iterate
+    if exceptional[i] then do j = 1 to i - 1
+      if present[j] = 0 | owners[j] <> owners[i] then iterate
+      if names[j] = names[i] then flags[i] = 1
+    end
+    else do k = 1 to exceptions[0]
+      j = exceptions[k]; if j >= i then leave
+      if owners[j] <> owners[i] then iterate
+      if names[j] = names[i] then flags[i] = 1
+    end
+  end
+  return flags
 
 /** A compact checked table. Rows and columns are one based; fields are u32.
  * Capacity grows geometrically. Layout 1 is row-major; layout 2 is column-major.
@@ -58,6 +156,24 @@ table: class
     at = offset(row,col)
     <at..u32>(at) _data = number
     return
+  /** Replace a complete four-cell row after checking all values and extents.
+   * Return 0 without writing if the caller must retain individual writes. */
+  replacefour: method = .int
+    arg row = .int, first = .int, second = .int, third = .int, fourth = .int
+    if _width <> 4 | row < 1 | row > _count then return 0
+    if first < 0 | second < 0 | third < 0 | fourth < 0 then return 0
+    if first > 4294967295 | second > 4294967295 | third > 4294967295 | fourth > 4294967295 then return 0
+    stride = 4; at = (row - 1) * 16
+    if _layout = 2 then do
+      stride = _capacity * 4; at = (row - 1) * 4
+    end
+    extent = <blen>(_data); required = at + 3 * stride + 4
+    if required > extent then return 0
+    <at..u32>(at) _data = first
+    <at..u32>(at + stride) _data = second
+    <at..u32>(at + 2 * stride) _data = third
+    <at..u32>(at + 3 * stride) _data = fourth
+    return 1
   add: method = .int
     c = .int
     if _count = 4294967295 then do
@@ -258,6 +374,9 @@ schema_data: class
   _states = .string[]
   _failures = .string[]
   _termination = .string[]
+  _flow = .string[]
+  _minsuccessors = .int[]
+  _maxsuccessors = .int[]
   _evaluators = .object[]
   _verifiers = .object[]
   _lowerers = .object[]
@@ -349,6 +468,7 @@ schema_data: class
     end
     i = _ops[0] + 1; _ops[i] = name
     _states[i] = 'unknown'; _failures[i] = 'unknown'; _termination[i] = 'unknown'
+    _flow[i] = 'next'; _minsuccessors[i] = 0; _maxsuccessors[i] = 0
     /* Mutable rows hold per-mode heads; freeze replaces them with ranges. */
     extent = i * 24
     call binresize _fieldindex,extent
@@ -416,6 +536,30 @@ schema_data: class
       end
     end
     return 0
+  /** Resolve a name in the owner's existing ordered field inventory.
+   * Frozen buckets avoid constructing one field-ID query per candidate. */
+  fieldordinal: method = .int
+    arg op = .int, mode = .int, name = .string
+    ordinal = .int; id = .int
+    if _indexready then do
+      if op < 1 | op > _ops[0] | mode < 1 | mode > 3 then return 0
+      at = ((op - 1) * 3 + mode - 1) * 8
+      count = <at..u32>(at + 4) _fieldindex
+      first = <at..u32>(at) _fieldindex
+      do ordinal = 1 to count
+        id = <at..u32>((first + ordinal - 1) * 4) _fieldids
+        if _names[id] = name then return ordinal
+      end
+      return 0
+    end
+    ordinal = 0
+    do id = 1 to _fields.size()
+      if _fields.get(id,1) = op & _fields.get(id,2) = mode then do
+        ordinal = ordinal + 1
+        if _names[id] = name then return ordinal
+      end
+    end
+    return 0
   fieldtype: method = .int
     arg op = .int, mode = .int, ordinal = .int
     i = fieldid(op,mode,ordinal)
@@ -436,7 +580,7 @@ schema_data: class
     if which = 1 then _states[op] = text
     else if which = 2 then _failures[op] = text
     else if which = 3 then do
-      if wordpos(text,'unknown returns diverges transfer') = 0 then call fail('LL_IR_SCHEMA: invalid termination declaration')
+      if (text \== 'unknown' & text \== 'returns' & text \== 'diverges' & text \== 'transfer') then call fail('LL_IR_SCHEMA: invalid termination declaration')
       else _termination[op] = text
     end
     return
@@ -445,6 +589,27 @@ schema_data: class
     if which = 1 then return _states[op]
     if which = 2 then return _failures[op]
     return _termination[op]
+  control: method = .void
+    arg op = .int, flow = .string, minimum = 0, maximum = 0
+    owner_ref = reference self; owner = dereference owner_ref
+    if owner.mutable() = 0 then return
+    if op < 1 | op > _ops[0] | (flow <> 'next' & flow <> 'terminal') | minimum < 0 | maximum < minimum | maximum > 4294967295 then do
+      call fail('LL_IR_SCHEMA: invalid structural control declaration'); return
+    end
+    if flow = 'next' & (minimum <> 0 | maximum <> 0) then do
+      call fail('LL_IR_SCHEMA: next control cannot declare successors'); return
+    end
+    _flow[op] = flow; _minsuccessors[op] = minimum; _maxsuccessors[op] = maximum
+    return
+  flow: method = .string
+    arg op = .int
+    return _flow[op]
+  minsuccessors: method = .int
+    arg op = .int
+    return _minsuccessors[op]
+  maxsuccessors: method = .int
+    arg op = .int
+    return _maxsuccessors[op]
   service: method = .void
     arg op = .int, which = .int, service = .object
     owner_ref = reference self; owner = dereference owner_ref
@@ -500,6 +665,7 @@ schema_data: class
     return _error = ''
   manifest: method = .string
     if _manifestready then return _manifest
+    owner_ref = reference self; owner = dereference owner_ref
     i = .int; mode = .int; j = .int; field = .int; count = .int; first = .int
     field_name = .string; type_name = .string
     text = 'LLIR-SCHEMA-1' || '0a'x
@@ -511,19 +677,20 @@ schema_data: class
     end
     do i = 1 to _ops[0]
       text = text || 'operation ' || _ops[i] || ' ' || _states[i] || ' ' || _failures[i] || ' ' || _termination[i] || '0a'x
+      if _flow[i] <> 'next' then text = text || 'control ' || _flow[i] || ' ' || _minsuccessors[i] || ' ' || _maxsuccessors[i] || '0a'x
       do mode = 1 to 3
         if _indexready then do
           at = ((i - 1) * 3 + mode - 1) * 8
           first = <at..u32>(at) _fieldindex; count = <at..u32>(at + 4) _fieldindex
         end
-        else count = arity(i,mode)
+        else count = owner.arity(i,mode)
         do j = 1 to count
           if _indexready then do
             field = <at..u32>((first + j - 1) * 4) _fieldids
             field_name = _names[field]; type = _fields.get(field,3); type_name = _types[type]
           end
           else do
-            field_name = fieldname(i,mode,j); type_name = typename(fieldtype(i,mode,j))
+            field_name = owner.fieldname(i,mode,j); type_name = owner.typename(owner.fieldtype(i,mode,j))
           end
           text = text || mode || ' ' || field_name || ' ' || type_name || '0a'x
         end
@@ -567,17 +734,21 @@ schema: class
   /** Look up an already registered type while defining extension signatures. */
   type: method = .llir..typeid
     arg name = .string
-    return .llir..typeid(_data.identity(),_data.typeindex(name))
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),data.typeindex(name))
   /** Core type handles are available while registering extension signatures. */
   boolean: method = .llir..typeid
-    return .llir..typeid(_data.identity(),2)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),2)
   voidtype: method = .llir..typeid
-    return .llir..typeid(_data.identity(),1)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),1)
   finish: method = .llir..contract
     ok = _data.freeze()
     return .llir..contract(_data)
   error: method = .string
-    return _data.error()
+    data_ref = reference _data; data = dereference data_ref
+    return data.error()
 
 family: class
   _data = reference .llir..schema_data
@@ -650,6 +821,25 @@ operation: class
     if valid() = 0 then call bad('LL_IR_OWNER: operation descriptor expired')
     store = dereference _data; call store.effect(_id,3,text)
     return
+  /** Declare structural block flow independently of semantic termination.
+   * @param flow next (no successors) or terminal (ends the block).
+   * @param minimum Minimum ordered successor count.
+   * @param maximum Maximum ordered successor count; request budgets still apply.
+   * Omitted/default control preserves the existing next/0/0 contract. */
+  control: method = .void
+    arg flow = .string, minimum = 0, maximum = 0
+    if valid() = 0 then call bad('LL_IR_OWNER: operation descriptor expired')
+    store = dereference _data; call store.control(_id,flow,minimum,maximum)
+    return
+  flow: method = .string
+    if valid() = 0 then call bad('LL_IR_OWNER: operation descriptor expired')
+    store = dereference _data; return store.flow(_id)
+  minsuccessors: method = .int
+    if valid() = 0 then call bad('LL_IR_OWNER: operation descriptor expired')
+    store = dereference _data; return store.minsuccessors(_id)
+  maxsuccessors: method = .int
+    if valid() = 0 then call bad('LL_IR_OWNER: operation descriptor expired')
+    store = dereference _data; return store.maxsuccessors(_id)
   evaluator: method = .void
     arg service = .object
     if valid() = 0 then call bad('LL_IR_OWNER: operation descriptor expired')
@@ -673,22 +863,28 @@ contract: class
     _data = data
     return
   error: method = .string
-    if _data.sealed() = 0 then return 'LL_IR_SCHEMA: contract is not frozen'
-    return _data.error()
+    data_ref = reference _data; data = dereference data_ref
+    if data.sealed() = 0 then return 'LL_IR_SCHEMA: contract is not frozen'
+    return data.error()
   identity: method = .int
-    return _data.identity()
+    data_ref = reference _data; data = dereference data_ref
+    return data.identity()
   data: method = reference .llir..schema_data
     return reference _data
   type: method = .llir..typeid
     arg name = .string
-    return .llir..typeid(_data.identity(),_data.typeindex(name))
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),data.typeindex(name))
   operation: method = .llir..operation
     arg name = .string
-    return .llir..operation(reference _data,_data.opindex(name))
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..operation(data_ref,data.opindex(name))
   voidtype: method = .llir..typeid
-    return .llir..typeid(_data.identity(),1)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),1)
   boolean: method = .llir..typeid
-    return .llir..typeid(_data.identity(),2)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),2)
   manifest: method = .string
     return _data.manifest()
 
@@ -719,11 +915,14 @@ arena: class
   _t11 = .llir..table
   _t12 = .llir..table
   _t13 = .llir..table
+  _deferrednames = .int
   *: factory
-    arg contract = .llir..contract, entries = 1000000, bytes = 67108864
+    arg contract = .llir..contract, entries = 1000000, bytes = 67108864, deferrednames = 0
     _identity = nextidentity(); _contract = contract; _sealed = 0; _error = contract.error()
     _entries = 0; _bytes = 0; _entrylimit = entries; _bytelimit = bytes
-    if entries < 1 | bytes < 1 then _error = 'LL_IR_BUDGET: entries and bytes must be positive'
+    _deferrednames = deferrednames
+    if lllimits..allowance(entries) = 0 | lllimits..allowance(bytes) = 0 then _error = 'LL_IR_BUDGET: entries and bytes must be positive'
+    if _error = '' & deferrednames <> 0 & deferrednames <> 1 then _error = 'LL_IR_NAME: deferred admission flag must be 0 or 1'
     _t1 = .llir..table(6)
     _t2 = .llir..table(4)
     _t3 = .llir..table(12)
@@ -742,6 +941,9 @@ arena: class
     return _identity
   sealed: method = .int
     return _sealed
+  /** Bulk drafts defer only cross-row name admission. Freeze remains mandatory. */
+  deferrednames: method = .int
+    return _deferrednames
   error: method = .string
     return _error
   contract: method = reference .llir..contract
@@ -760,8 +962,10 @@ arena: class
       end
     end
     return
-  reserve: method = .int
+  /** Check a prospective reservation without charging or allocating rows. */
+  canreserve: method = .int
     arg entries = .int, bytes = .int
+    policy_guard1 = .int
     if _sealed then do
       call bad('LL_IR_LIFECYCLE: module is frozen'); return 0
     end
@@ -769,12 +973,28 @@ arena: class
     if entries < 0 | bytes < 0 then do
       call fail('LL_IR_BUDGET: negative reservation'); return 0
     end
-    if entries > _entrylimit - _entries then do
-      call fail('LL_RESOURCE_LIMIT: ir.entries budget ' || _entrylimit || '; increase the host budget'); return 0
+    policy_guard1 = 0
+    if (_entries) >= 0 & (entries) >= 0 & (1) >= 1 then do
+      if (entries) <= (9223372036854775807 - (_entries)) <idiv> (1) then policy_guard1 = (_entries) + (entries) * (1) <= (_entrylimit)
     end
-    if bytes > _bytelimit - _bytes then do
-      call fail('LL_RESOURCE_LIMIT: ir.bytes budget ' || _bytelimit || '; increase the host budget'); return 0
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.entries',_entrylimit,_entries,entries) = 0 then do
+        call fail('LL_RESOURCE_LIMIT: ir.entries budget ' || _entrylimit || '; increase the host budget'); return 0
+      end
     end
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call fail('LL_RESOURCE_LIMIT: ir.bytes budget ' || _bytelimit || '; increase the host budget'); return 0
+      end
+    end
+    return 1
+  reserve: method = .int
+    arg entries = .int, bytes = .int
+    if canreserve(entries,bytes) = 0 then return 0
     _entries = _entries + entries; _bytes = _bytes + bytes
     return 1
   entries: method = .int
@@ -783,22 +1003,55 @@ arena: class
     return _bytes
   capacity: method = .int
     total = _bytes
-    total = total + _t1.bytes() - _t1.usedbytes()
-    total = total + _t2.bytes() - _t2.usedbytes()
-    total = total + _t3.bytes() - _t3.usedbytes()
-    total = total + _t4.bytes() - _t4.usedbytes()
-    total = total + _t5.bytes() - _t5.usedbytes()
-    total = total + _t6.bytes() - _t6.usedbytes()
-    total = total + _t7.bytes() - _t7.usedbytes()
-    total = total + _t8.bytes() - _t8.usedbytes()
-    total = total + _t9.bytes() - _t9.usedbytes()
-    total = total + _t10.bytes() - _t10.usedbytes()
-    total = total + _t11.bytes() - _t11.usedbytes()
-    total = total + _t12.bytes() - _t12.usedbytes()
-    total = total + _t13.bytes() - _t13.usedbytes()
+    slack = _t1.bytes() - _t1.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t2.bytes() - _t2.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t3.bytes() - _t3.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t4.bytes() - _t4.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t5.bytes() - _t5.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t6.bytes() - _t6.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t7.bytes() - _t7.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t8.bytes() - _t8.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t9.bytes() - _t9.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t10.bytes() - _t10.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t11.bytes() - _t11.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t12.bytes() - _t12.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t13.bytes() - _t13.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
     return total
   poolsize: method = .int
     return _pool[0]
+  /** Read a checked pool byte extent without returning an owned payload copy.
+   * @param id Existing pool-local byte identity.
+   * @return Exact byte extent; invalid IDs retain LL_IR_POOL rejection.
+   */
+  poolextent: method = .int
+    arg id = .int
+    return poollength(reference _pool,id)
   pool: method = .int
     arg bits = .binary
     if reserve(1,<blen>(bits)) = 0 then return 0
@@ -811,6 +1064,31 @@ arena: class
   text: method = .string
     arg id = .int
     return bits(id) as .string
+  /** Name-verifier preflight dimensions: populated rows, maximum byte width,
+   * loose exceptional rows and total byte width. This is an upper bound even
+   * for malformed rows; invalid pool IDs are left to checked row reads.
+   * @param table Function, block or slot table.
+   * @param column The name's pool-ID column.
+   * @param strict One for the separate strict export namespace.
+   * @return Count, maximum bytes, exceptional count and summed bytes. */
+  namebounds: method = .int[]
+    arg table = .int, column = .int, strict = 0
+    result = .int[]; result[1] = 0; result[2] = 1; result[3] = 0; result[4] = 0
+    i = .int; id = .int; size = .int
+    do i = 1 to count(table)
+      id = get(table,i,column)
+      if id < 1 | id > poolsize() then iterate
+      data = bits(id); size = <blen>(data)
+      if size > 9223372036854775807 - result[4] then do
+        call fail('LL_RESOURCE_LIMIT: ir.name verification extent'); return result
+      end
+      result[1] = result[1] + 1; result[2] = max(result[2],size); result[4] = result[4] + size
+      if strict = 0 then do
+        name = data as .string
+        if nameordinary(name) = 0 then result[3] = result[3] + 1
+      end
+    end
+    return result
   count: method = .int
     arg table = .int
     select table
@@ -875,6 +1153,16 @@ arena: class
       otherwise call bad('LL_IR_TABLE: unknown table')
     end
     return
+  /** Fill an admitted attribute row in field order. Scalar fallback retains
+   * the public arena checks and the effects of resumed write failures. */
+  putattributerow: method = .void
+    arg row = .int, op = .int, ordinal = .int, type = .int, constantid = .int
+    if _sealed = 0 & _error == '' then do
+      if _t11.replacefour(row,op,ordinal,type,constantid) then return
+    end
+    call put(11,row,1,op); call put(11,row,2,ordinal)
+    call put(11,row,3,type); call put(11,row,4,constantid)
+    return
   add: method = .int
     arg table = .int
     if reserve(1,width(table) * 4) = 0 then return 0
@@ -905,7 +1193,7 @@ arena: class
   function: method = .int
     arg name = .string, type = .llir..typeid
     if validtype(type,1) = 0 then return 0
-    do i = 1 to count(1)
+    if _deferrednames = 0 then do i = 1 to count(1)
       if text(get(1,i,1)) = name then do
         call fail('LL_IR_FUNCTION: duplicate function ' || name); return 0
       end
@@ -922,7 +1210,7 @@ arena: class
     if fn < 1 | fn > count(1) then do
       call fail('LL_IR_OWNER: block requires an owning function'); return 0
     end
-    do i = 1 to count(2)
+    if _deferrednames = 0 then do i = 1 to count(2)
       if get(2,i,1) = fn & text(get(2,i,4)) = name then do
         call fail('LL_IR_BLOCK: duplicate block name ' || name); return 0
       end
@@ -938,7 +1226,7 @@ arena: class
     if fn < 1 | fn > count(1) then do
       call fail('LL_IR_OWNER: slot requires an owning function'); return 0
     end
-    do i = 1 to count(5)
+    if _deferrednames = 0 then do i = 1 to count(5)
       if get(5,i,1) = fn & text(get(5,i,3)) = name then do
         call fail('LL_IR_SLOT: duplicate slot name ' || name); return 0
       end
@@ -976,20 +1264,51 @@ arena: class
     return id
   origin: method = .int
     arg source = .int, first = .int, last = .int, kind = 1, parent = 0
+    parents = .int[]
+    if parent <> 0 then parents[1] = parent
+    return contributingorigin(source,first,last,kind,parents)
+  /** Construct one origin with ordered prior contributors. Validate and reserve
+   * the complete existing wire shape before adding any origin or parent row.
+   * @param source Existing source ID.
+   * @param first First byte, inclusive.
+   * @param last Last byte, exclusive.
+   * @param kind Existing numeric provenance kind (1..5).
+   * @param parents Ordered positive prior-origin IDs; repeats remain repeats.
+   * @return New origin ID, or zero with the owning arena diagnostic.
+   */
+  contributingorigin: method = .int
+    arg source = .int, first = .int, last = .int, kind = .int, parents = .int[]
+    extent = .int; prior = .int; total = .int; i = .int; id = .int; link = .int; start = .int
+    if canreserve(0,0) = 0 then return 0
     if source < 1 | source > count(10) | first < 0 | last < first | kind < 1 | kind > 5 then do
       call fail('LL_IR_ORIGIN: invalid source range or provenance'); return 0
     end
-    sourcebytes = bits(get(10,source,2)); extent = <blen>(sourcebytes)
-    if last > extent | parent < 0 | parent > count(9) then do
+    extent = poollength(reference _pool,get(10,source,2))
+    if last > extent | last > 4294967295 then do
       call fail('LL_IR_ORIGIN: range or parent is outside its source'); return 0
     end
+    prior = count(9); total = parents[0]
+    do i = 1 to total
+      if parents[i] < 1 | parents[i] > prior then do
+        call fail('LL_IR_ORIGIN: range or parent is outside its source'); return 0
+      end
+    end
+    if prior = 4294967295 | total > 4294967295 - count(13) then do
+      call fail('LL_RESOURCE_LIMIT: ir.origin table or contributors exhausted'); return 0
+    end
+    /* The u32 row bound above also makes both prospective sums safe in .int. */
+    if canreserve(1 + total,24 + total * 4) = 0 then return 0
     id = add(9)
     if id = 0 then return 0
     call put(9,id,1,source); call put(9,id,2,first); call put(9,id,3,last); call put(9,id,4,kind)
-    if parent > 0 then do
+    start = count(13) + 1
+    do i = 1 to total
       link = add(13)
       if link = 0 then return 0
-      call put(13,link,1,parent); call put(9,id,5,link); call put(9,id,6,1)
+      call put(13,link,1,parents[i])
+    end
+    if total > 0 then do
+      call put(9,id,5,start); call put(9,id,6,total)
     end
     return id
   constant: method = .int
@@ -1015,7 +1334,7 @@ arena: class
     last = get(2,blockid,3)
     if last > 0 then do
       previous = get(3,last,1)
-      if (previous >= 5 & previous <= 7) | previous = 10 then do
+      if terminal(previous) then do
         call fail('LL_IR_TERMINATOR: operation follows a terminator',last); return 0
       end
     end
@@ -1045,6 +1364,13 @@ arena: class
       call put(7,item,1,edges[i])
     end
     return id
+  /** Structural termination is shared by construction and decoded verification. */
+  terminal: method = .int
+    arg opcode = .int
+    if (opcode >= 5 & opcode <= 7) | opcode = 10 then return 1
+    schema = dereference _contract.data()
+    if opcode > 16 & opcode <= schema.ops() + 16 then return schema.flow(opcode - 16) = 'terminal'
+    return 0
   operand: method = .int
     arg op = .int, index = .int
     if index < 1 | index > get(3,op,5) then call bad('LL_IR_OPERAND: ordinal is outside operation')
@@ -1064,18 +1390,32 @@ arena: class
     schema = dereference _contract.data()
     if opcode > 16 & opcode <= schema.ops() + 16 then return schema.opname(opcode - 16)
     return '<unknown>'
+  /** Decode one extension attribute in this arena. Borrowing view owners
+   * retain their own live-owner checks; this raw read grants no cached
+   * validity and preserves diagnostic reads from a held operation view. */
+  attribute: method = .binary
+    arg op = .int, name = .string
+    schema = dereference _contract.data()
+    descriptor = get(3,op,1) - 16
+    ordinal = schema.fieldordinal(descriptor,3,name)
+    if ordinal > 0 then do
+      recordid = get(3,op,10) + ordinal - 1
+      return bits(get(8,get(11,recordid,4),2))
+    end
+    call bad('LL_IR_ATTRIBUTE: unknown attribute ' || name)
+    return ''x as .binary
   /** Verifies every record, including unreachable blocks. Raw decoding does not
    * bypass this gate. No successful owner is published on failure. */
   verify: method = .int
     if _error <> '' then return 0
     schema = dereference _contract.data()
     i = .int; j = .int; k = .int; fn = .int; blockid = .int; op = .int; type = .int
-    name = .string; total = .int; start = .int; last = .int; v = .int; recordid = .int
+    name = .string; total = .int; start = .int; last = .int; v = .int; recordid = .int; extent = .int
     usedinputs = .int[]; usededges = .int[]; usedparents = .int[]
     totalparents = 0; totalargs = 0
     if count(1) = 0 then call fail('LL_IR_MODULE: module has no functions')
     do i = 1 to count(10) while _error = ''
-      name = text(get(10,i,1)); bytes = bits(get(10,i,2))
+      name = text(get(10,i,1)); extent = poollength(reference _pool,get(10,i,2))
       if name = '' then call fail('LL_IR_SOURCE: source identity is empty')
     end
     do i = 1 to count(9) while _error = ''
@@ -1083,7 +1423,7 @@ arena: class
       if source < 1 | source > count(10) | last < first | kind < 1 | kind > 5 then do
         call fail('LL_IR_ORIGIN: invalid source range or provenance'); leave
       end
-      sourcebytes = bits(get(10,source,2)); extent = <blen>(sourcebytes)
+      extent = poollength(reference _pool,get(10,source,2))
       if last > extent then call fail('LL_IR_ORIGIN: source range exceeds input')
       if kind = 5 then call fail('LL_IR_RECOVERED: recovered input cannot produce an executable module')
       start = get(9,i,5); total = get(9,i,6)
@@ -1109,14 +1449,16 @@ arena: class
       message = codec.check(bits(get(8,i,2)))
       if message <> '' then call fail('LL_IR_CONSTANT: ' || message)
     end
+    if _error <> '' then return 0
+    functionnames = nameduplicates(reference self,1,1)
+    exportnames = nameduplicates(reference self,1,6,0,1)
+    if _error <> '' then return 0
     do fn = 1 to count(1) while _error = ''
       name = text(get(1,fn,1)); type = get(1,fn,2); blockid = get(1,fn,3)
       if name = '' | type < 1 | type > schema.types() | blockid < 1 | blockid > count(2) then do
         call fail('LL_IR_FUNCTION: invalid name, signature or entry block'); leave
       end
-      do i = 1 to fn - 1
-        if text(get(1,i,1)) = name then call fail('LL_IR_FUNCTION: duplicate function ' || name)
-      end
+      if functionnames[fn] then call fail('LL_IR_FUNCTION: duplicate function ' || name)
       if get(2,blockid,1) <> fn then call fail('LL_IR_OWNER: entry block belongs to another function')
       exportid = get(1,fn,6)
       if exportid > 0 then do
@@ -1124,12 +1466,7 @@ arena: class
           call fail('LL_IR_EXPORT: invalid export name'); leave
         end
         if text(exportid) = '' then call fail('LL_IR_EXPORT: empty export name')
-        do i = 1 to fn - 1
-          otherexport = get(1,i,6)
-          if otherexport > 0 then do
-            if text(otherexport) == text(exportid) then call fail('LL_IR_EXPORT: duplicate export name')
-          end
-        end
+        if exportnames[fn] then call fail('LL_IR_EXPORT: duplicate export name')
       end
       total = get(1,fn,5); start = get(1,fn,4); totalargs = totalargs + total
       if total = 0 & start <> 0 then call fail('LL_IR_SIGNATURE: empty argument range must have zero start')
@@ -1143,23 +1480,24 @@ arena: class
         end
       end
     end
+    if _error <> '' then return 0
+    slotnames = nameduplicates(reference self,5,3,1)
+    if _error <> '' then return 0
     do i = 1 to count(5) while _error = ''
       fn = get(5,i,1); type = get(5,i,2); name = text(get(5,i,3))
       if get(5,i,4) <> 0 then call fail('LL_IR_RESERVED: nonzero slot reserved field')
       if fn < 1 | fn > count(1) | type < 2 | type > schema.types() | name = '' then call fail('LL_IR_SLOT: invalid slot')
-      do j = 1 to i - 1
-        if get(5,j,1) = fn & text(get(5,j,3)) = name then call fail('LL_IR_SLOT: duplicate slot ' || name)
-      end
+      if slotnames[i] then call fail('LL_IR_SLOT: duplicate slot ' || name)
     end
     seen = .int[]; totalops = 0; operands = 0; results = 0; edges = 0; attributes = 0
+    blocknames = nameduplicates(reference self,2,4,1)
+    if _error <> '' then return 0
     do blockid = 1 to count(2) while _error = ''
       fn = get(2,blockid,1); op = get(2,blockid,2); last = get(2,blockid,3); name = text(get(2,blockid,4))
       if fn < 1 | fn > count(1) | op < 1 | op > count(3) | last < 1 | last > count(3) | name = '' then do
         call fail('LL_IR_BLOCK: invalid or unterminated block'); leave
       end
-      do j = 1 to blockid - 1
-        if get(2,j,1) = fn & text(get(2,j,4)) = name then call fail('LL_IR_BLOCK: duplicate block ' || name)
-      end
+      if blocknames[blockid] then call fail('LL_IR_BLOCK: duplicate block ' || name)
       do while op > 0 & _error = ''
         if op > count(3) then do
           call fail('LL_IR_ORDER: operation link is outside table'); leave
@@ -1264,7 +1602,8 @@ arena: class
           end
           otherwise do
             descriptor = opcode - 16
-            if nin <> schema.arity(descriptor,1) | nout <> schema.arity(descriptor,2) | nedge <> 0 then call fail('LL_IR_ARITY: extension signature mismatch',op)
+            if nin <> schema.arity(descriptor,1) | nout <> schema.arity(descriptor,2) | (schema.flow(descriptor) = 'next' & nedge <> 0) then call fail('LL_IR_ARITY: extension signature mismatch',op)
+            if nedge < schema.minsuccessors(descriptor) | nedge > schema.maxsuccessors(descriptor) then call fail('LL_IR_EDGE: extension successor count outside declared range',op)
             do i = 1 to nin while _error = ''
               if get(4,operand(op,i),3) <> schema.fieldtype(descriptor,1,i) then call fail('LL_IR_TYPE: extension input ' || schema.fieldname(descriptor,1,i) || ' has the wrong type',op)
             end
@@ -1284,7 +1623,7 @@ arena: class
             attributes = attributes + nattr
           end
         end
-        if (opcode >= 5 & opcode <= 7) | opcode = 10 then do
+        if terminal(opcode) then do
           if get(3,op,3) <> 0 | op <> last then call fail('LL_IR_TERMINATOR: terminator must end its block',op)
         end
         else if op = last | get(3,op,3) = 0 then call fail('LL_IR_TERMINATOR: block requires a terminator',op)
@@ -1349,7 +1688,7 @@ function: class
     if store.reserve(0,0) = 0 then return
     if name = '' then call store.fail('LL_IR_EXPORT: empty export name')
     if store.get(1,_id,6) <> 0 then call store.fail('LL_IR_EXPORT: function already exported')
-    do i = 1 to store.count(1)
+    if store.deferrednames() = 0 then do i = 1 to store.count(1)
       other = store.get(1,i,6)
       if other > 0 then do
         if store.text(other) == name then call store.fail('LL_IR_EXPORT: duplicate export name')
@@ -1441,6 +1780,7 @@ block: class
     if left.belongs(_owner) = 0 | right.belongs(_owner) = 0 | at.belongs(_owner) = 0 then call store.fail('LL_IR_OWNER: binary input or origin belongs to another module')
     if store.error() = '' then do
       if schema.arity(opcode.id(),1) <> 2 | schema.arity(opcode.id(),2) <> 1 | schema.arity(opcode.id(),3) <> 0 then call store.fail('LL_IR_ARITY: binary shorthand requires two inputs, one result and no attributes')
+      else if schema.flow(opcode.id()) <> 'next' then call store.fail('LL_IR_CONTROL: binary shorthand requires next control')
       else do
         inputs = .int[]; types = .int[]; edges = .int[]
         inputs[1] = left.id(); inputs[2] = right.id(); types[1] = schema.fieldtype(opcode.id(),2,1)
@@ -1633,7 +1973,16 @@ origin: class
   derive: method = .llir..origin
     arg kind = 'derived'
     call require(); store = dereference _owner
-    id = store.origin(store.get(9,_id,1),store.get(9,_id,2),store.get(9,_id,3),wordpos(kind,'exact composite derived synthetic recovered'),_id)
+    kindcode = .int
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.origin(store.get(9,_id,1),store.get(9,_id,2),store.get(9,_id,3),kindcode,_id)
     return .llir..origin(_owner,id)
   first: method = .int
     call require(); store = dereference _owner
@@ -1685,8 +2034,49 @@ sourcefile: class
   origin: method = .llir..origin
     arg first = .int, last = .int, kind = 'exact'
     call require(); store = dereference _owner
-    id = store.origin(_id,first,last,wordpos(kind,'exact composite derived synthetic recovered'))
+    kindcode = .int
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.origin(_id,first,last,kindcode)
     return .llir..origin(_owner,id)
+  /** Construct provenance with every contributor owned by this exact arena.
+   * @param first First byte, inclusive.
+   * @param last Last byte, exclusive.
+   * @param kind exact, composite, derived, synthetic or recovered.
+   * @param parents Ordered origin handles; order and multiplicity survive.
+   * @return New origin handle, or an invalid handle with the arena diagnostic.
+   */
+  contributingorigin: method = .llir..origin
+    arg first = .int, last = .int, kind = .string, parents = .object[]
+    store = .llir..arena; parent = .llir..origin; ids = .int[]; i = .int; id = .int
+    call require(); owner = _owner; store = dereference owner
+    do i = 1 to parents[0]
+      if parents[i] is .llir..origin then parent = parents[i] as .llir..origin
+      else do
+        call store.fail('LL_IR_OWNER: contributing parent must be an origin handle'); return .llir..origin(owner,0)
+      end
+      if parent.belongs(owner) = 0 then do
+        call store.fail('LL_IR_OWNER: contributing origin belongs to another or expired arena'); return .llir..origin(owner,0)
+      end
+      ids[i] = parent.id()
+    end
+    kindcode = .int
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.contributingorigin(_id,first,last,kindcode,ids)
+    return .llir..origin(owner,id)
 
 /** Borrowed opview handle. A reference plus owner serial prevents stale reuse. */
 opview: class
@@ -1750,16 +2140,7 @@ opview: class
   attribute: method = .binary
     arg name = .string
     call require(); store = dereference _owner
-    contract = dereference store.contract(); schema = dereference contract.data()
-    descriptor = store.get(3,_id,1) - 16
-    do i = 1 to schema.arity(descriptor,3)
-      if schema.fieldname(descriptor,3,i) = name then do
-        recordid = store.get(3,_id,10) + i - 1
-        return store.bits(store.get(8,store.get(11,recordid,4),2))
-      end
-    end
-    call bad('LL_IR_ATTRIBUTE: unknown attribute ' || name)
-    return ''x as .binary
+    return store.attribute(_id,name)
   namedresult: method = .llir..valuehandle
     arg name = .string
     call require(); store = dereference _owner
@@ -1779,9 +2160,11 @@ opdraft: class
   _op = .int
   _origin = .int
   _inputs = .int[]
+  _edges = .int[]
   _attributes = .binary[]
   _present = .int[]
   _done = .int
+  _attributeconstants = .int[]
   *: factory
     arg owner = reference .llir..arena, blockid = .int, opcode = .llir..operation, at = .llir..origin
     _owner = owner; store = dereference owner; _identity = store.identity()
@@ -1819,28 +2202,111 @@ opdraft: class
     end
     call store.fail('LL_IR_ATTRIBUTE: unknown attribute ' || name)
     return
+  /** Explicitly reuse one constant already constructed in this exact arena.
+   * Ordinary attribute(bits) still constructs and checks its own constant.
+   * @param name Declared attribute field, supplied exactly once.
+   * @param source Live exact draft arena, not an equal copied owner.
+   * @param constantid Existing constant row with the field's declared type.
+   */
+  attributeconstant: method = .void
+    arg name = .string, source = reference .llir..arena, constantid = .int
+    call require(); store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if <refvalid>(source) = 0 then do
+      call store.fail('LL_IR_OWNER: attribute constant owner expired'); return
+    end
+    if (_owner <refsame> source) = 0 then do
+      call store.fail('LL_IR_OWNER: attribute constant belongs to another arena'); return
+    end
+    do i = 1 to schema.arity(_op,3)
+      if schema.fieldname(_op,3,i) = name then do
+        if _present[i] then do; call store.fail('LL_IR_ATTRIBUTE: duplicate attribute ' || name); return; end
+        if constantid < 1 | constantid > store.count(8) then do
+          call store.fail('LL_IR_CONSTANT: invalid attribute constant reference'); return
+        end
+        if store.get(8,constantid,1) <> schema.fieldtype(_op,3,i) then do
+          call store.fail('LL_IR_TYPE: attribute constant type mismatch'); return
+        end
+        _attributeconstants[i] = constantid; _present[i] = 1; return
+      end
+    end
+    call store.fail('LL_IR_ATTRIBUTE: unknown attribute ' || name)
+    return
+  /** Admit an empty ordered four-field draft, with three existing constants
+   * and a final byte value the caller will construct afterward. Return 4
+   * for that final field, or 0 with no attachments for the named path.
+   * The normal finish still checks every attached constant. */
+  stageattributeconstants: method = .int
+    arg source = reference .llir..arena, first = .string, one = .int, second = .string, two = .int, third = .string, three = .int, last = .string
+    call require()
+    if <refvalid>(source) = 0 | (_owner <refsame> source) = 0 | _present[0] <> 0 then return 0
+    store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if schema.arity(_op,3) <> 4 then return 0
+    if schema.fieldname(_op,3,1) \== first | schema.fieldname(_op,3,2) \== second | schema.fieldname(_op,3,3) \== third | schema.fieldname(_op,3,4) \== last then return 0
+    count = store.count(8)
+    if one < 1 | one > count | two < 1 | two > count | three < 1 | three > count then return 0
+    if store.get(8,one,1) <> schema.fieldtype(_op,3,1) | store.get(8,two,1) <> schema.fieldtype(_op,3,2) | store.get(8,three,1) <> schema.fieldtype(_op,3,3) then return 0
+    _attributeconstants[1] = one; _present[1] = 1
+    _attributeconstants[2] = two; _present[2] = 1
+    _attributeconstants[3] = three; _present[3] = 1
+    return 4
+  /** Attach bytes to a matching vacant field at a known ordinal. */
+  attributeat: method = .int
+    arg ordinal = .int, name = .string, bits = .binary
+    call require(); store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if ordinal < 1 | ordinal > schema.arity(_op,3) then return 0
+    if _present[ordinal] | schema.fieldname(_op,3,ordinal) \== name then return 0
+    _attributes[ordinal] = bits; _present[ordinal] = 1
+    return 1
+  /** Append one actual ordered successor; duplicate target blocks are legal.
+   * @param target Live block in the draft operation's own function.
+   * No graph rows or reservation counters change before finish. */
+  successor: method = .void
+    arg target = .llir..block
+    call require(); store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if target.belongs(_owner) = 0 then do
+      call store.fail('LL_IR_OWNER: extension successor belongs to another module'); return
+    end
+    if store.get(2,target.id(),1) <> store.get(2,_block,1) then do
+      call store.fail('LL_IR_OWNER: successor crosses a function boundary'); return
+    end
+    count = _edges[0] + 1
+    if count > schema.maxsuccessors(_op) then do
+      call store.fail('LL_IR_EDGE: extension successor count outside declared range'); return
+    end
+    inputs = schema.arity(_op,1); results = schema.arity(_op,2)
+    if store.canreserve(1 + inputs + results + count,48 + inputs * 4 + results * 16 + count * 4) = 0 then return
+    _edges[count] = target.id()
+    return
   finish: method = .llir..opview
     call require(); _done = 1; store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
-    id = 0; i = .int
+    id = 0; i = .int; c = .int
     do i = 1 to schema.arity(_op,1)
       if _inputs[i] = 0 then call store.fail('LL_IR_INPUT: missing input ' || schema.fieldname(_op,1,i))
     end
     do i = 1 to schema.arity(_op,3)
       if _present[i] = 0 then call store.fail('LL_IR_ATTRIBUTE: missing attribute ' || schema.fieldname(_op,3,i))
+      c = _attributeconstants[i]
+      if c > 0 then do
+        if c > store.count(8) then call store.fail('LL_IR_CONSTANT: invalid attribute constant reference')
+        else if store.get(8,c,1) <> schema.fieldtype(_op,3,i) then call store.fail('LL_IR_TYPE: attribute constant type mismatch')
+      end
     end
+    if _edges[0] < schema.minsuccessors(_op) | _edges[0] > schema.maxsuccessors(_op) then call store.fail('LL_IR_EDGE: extension successor count outside declared range')
     if store.error() = '' then do
-      types = .int[]; edges = .int[]
+      types = .int[]
       do i = 1 to schema.arity(_op,2)
         types[i] = schema.fieldtype(_op,2,i)
       end
-      id = store.append(_block,16 + _op,_inputs,types,edges,_origin)
+      id = store.append(_block,16 + _op,_inputs,types,_edges,_origin)
       if id > 0 & schema.arity(_op,3) > 0 then do
         call store.put(3,id,10,store.count(11) + 1)
         do i = 1 to schema.arity(_op,3)
           type = .llir..typeid(contract.identity(),schema.fieldtype(_op,3,i))
-          c = store.constant(type,_attributes[i]); a = store.add(11)
+          c = _attributeconstants[i]
+          if c = 0 then c = store.constant(type,_attributes[i])
+          a = store.add(11)
           if a = 0 then leave
-          call store.put(11,a,1,id); call store.put(11,a,2,i); call store.put(11,a,3,type.id()); call store.put(11,a,4,c)
+          call store.putattributerow(a,id,i,type.id(),c)
         end
       end
     end
@@ -1851,6 +2317,16 @@ builder: class
   *: factory
     arg contract = .llir..contract, entries = 1000000, bytes = 67108864
     _store = .llir..arena(contract,entries,bytes)
+    return
+  /** Defer only cross-row name admission to mandatory finish validation.
+   * @param contract Frozen schema and semantic services.
+   * @param entries Logical record and pool-entry allowance.
+   * @param bytes Logical record/payload and validation-scratch allowance.
+   * @return A draft with immutable deferred name admission.
+   */
+  deferrednames: factory
+    arg contract = .llir..contract, entries = 1000000, bytes = 67108864
+    _store = .llir..arena(contract,entries,bytes,1)
     return
   function: method = .llir..function
     arg name = .string, type = .llir..typeid
@@ -1869,7 +2345,13 @@ builder: class
     ok = _store.freeze()
     return .llir..module(_store)
   error: method = .string
-    return _store.error()
+    store_ref = reference _store; store = dereference store_ref
+    return store.error()
+  /** Current cumulative logical arena reservation, for a caller's bounded
+   * construction/publication handoff; not capacity or process memory. */
+  bytes: method = .int
+    store_ref = reference _store; store = dereference store_ref
+    return store.bytes()
 
 /** Immutable published graph; returning handles does not copy record buffers. */
 module: class
@@ -1877,8 +2359,9 @@ module: class
   *: factory
     arg store = .llir..arena
     _store = store
-    if _store.sealed() = 0 then call _store.fail('LL_IR_LIFECYCLE: only verified frozen modules may be published')
-    if _store.error() = '' then call verifyservices(reference _store)
+    arena_ref = reference _store; arena = dereference arena_ref
+    if arena.sealed() = 0 then call _store.fail('LL_IR_LIFECYCLE: only verified frozen modules may be published')
+    if arena.error() = '' then call verifyservices(reference _store)
     return
   error: method = .string
     store_ref = reference _store; store = dereference store_ref
@@ -1913,7 +2396,8 @@ module: class
     if error() <> '' then call bad(error())
     return .llir..block(reference _store,id)
   bytes: method = .int
-    return _store.bytes()
+    store_ref = reference _store; store = dereference store_ref
+    return store.bytes()
   capacity: method = .int
     return _store.capacity()
   binary: method = .binary
@@ -1999,14 +2483,21 @@ writer: class
   *: factory
     arg bytes = 67108864, indent = '  '
     _bytes = 0; _limit = bytes; _depth = 0; _indent = indent; _error = ''
-    if bytes < 1 then _error = 'LL_IR_BUDGET: output.bytes must be positive'
+    if lllimits..allowance(bytes) = 0 then _error = 'LL_IR_BUDGET: output.bytes must be positive'
     return
   write: method = .void
     arg text = .string, originid = 0
+    policy_guard1 = .int
     if _error <> '' then return
     data = text as .binary; size = <blen>(data)
-    if size > _limit - _bytes then do
-      _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (size) >= 0 & (1) >= 1 then do
+      if (size) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (size) * (1) <= (_limit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('output.bytes',_limit,_bytes,size) = 0 then do
+        _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+      end
     end
     if size = 0 then return
     i = _chunks[0] + 1; _chunks[i] = data; _origins[i] = originid; _bytes = _bytes + size
@@ -2018,7 +2509,8 @@ writer: class
   indent: method = .void
     if _error <> '' then return
     data = _indent as .binary
-    if _depth >= _limit <idiv> max(1,<blen>(data)) then _error = 'LL_RESOURCE_LIMIT: output indentation exceeds output.bytes budget'
+    if _depth = 9223372036854775807 then do; _error = 'LL_REPRESENTATION_LIMIT: output indentation'; return; end
+    if lllimits..admit('output.indent.bytes',_limit,0,_depth + 1,max(1,<blen>(data))) = 0 then _error = 'LL_RESOURCE_LIMIT: output indentation exceeds output.bytes budget'
     else _depth = _depth + 1
     return
   dedent: method = .void
@@ -2029,13 +2521,20 @@ writer: class
     return .llir..writer(_limit,_indent)
   append: method = .void
     arg section = reference .llir..output
+    policy_guard1 = .int
     if _error <> '' then return
     part = dereference section
     if part.error() <> '' then do
       _error = part.error(); return
     end
-    if part.bytes() > _limit - _bytes then do
-      _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (part.bytes()) >= 0 & (1) >= 1 then do
+      if (part.bytes()) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (part.bytes()) * (1) <= (_limit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('output.bytes',_limit,_bytes,part.bytes()) = 0 then do
+        _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+      end
     end
     do i = 1 to part.chunks()
       at = _chunks[0] + 1; _chunks[at] = part.chunk(i); _origins[at] = part.origin(i)

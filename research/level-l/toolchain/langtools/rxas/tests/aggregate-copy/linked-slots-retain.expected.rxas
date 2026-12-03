@@ -1,0 +1,29 @@
+/* cREXX License (MIT). Independent retained target. COPY separates the two
+ * snapshot children; same-parent writeback still targets both linked slots. */
+.globals=0
+main() .locals=6 .entry=program-default
+  null r0
+  setattrs r0,2
+  null r5
+  load r5,7
+  linktoattr1 1,r0,r5
+  linktoattr1 2,r0,r5
+  copy r1,r0
+  linkattr1 r2,r1,1
+  load r2,3
+  unlink r2
+  copy r0,r1
+  linkattr1 r2,r0,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  linkattr1 r2,r0,2
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  icopy r3,r5
+  itos r3
+  say r3
+  ret 0

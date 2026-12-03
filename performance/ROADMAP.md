@@ -16,6 +16,41 @@ ledgers and superseded runs are available in Git history.
 
 ## Current Position
 
+**Level L optimisation authority.** The [comparative strategy](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns focused Rexx/native/LLVM algorithm research and optional RXPA delivery. The [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
+is the sole account of the former interpreted performance programme.
+Compiler language scope, implemented shared APIs and runtime contracts remain
+owned by their existing guides; this roadmap adds no Level L continuation queue.
+The primary next phase is E4's systematic **llrxas building llrxas**, through a
+complete usable generated worker and matched execution comparison. Remaining
+opcode work supports concrete self-build blockers/costs; it must not replace
+that outcome with an exhaustive inventory or isolated tuning programme.
+
+**RPERF-ISA01 — approved, in progress.** The existing
+[Level L plan](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
+owns the measured hot-opcode simplification: integer component writes and ICOPY
+identities first, then existing-child reads, BGETU8 and a bounded hot-instruction review. Compiler/user
+admission replaces incidental VM validation where semantics permit; uncatchable
+panics are not optimiser handler effects. The integer/ICOPY increment has
+focused correctness and independent emitted-code checks; its first ordinary
+Release VM-only comparison establishes no material elapsed gain. Trusted integer
+attribute reads also pass their focused controls; shorter native handlers do not
+establish a material solver gain, and the four-read hand candidate is not promoted.
+Trusted unsigned-byte loads pass native component/lifecycle and current byte-copy
+controls. Separate old/new VM binaries show a small repeated slowdown on the
+frozen solver, although isolated read loops and a same-executable controlled
+solver comparison favor the direct read. Collateral native code context remains
+the lead; its exact CPU mechanism is unproved. No product speed claim follows.
+Remaining hot accesses and generation benefit stay open. No portfolio verdict is claimed.
+
+**VM-PROC-EXTENT01 — focused checks and first Release comparison complete.** The
+[owning Level L comparison](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
+owns the bounded native repair for repeated procedure-extent scans during signal
+handler setup. Signal/alias and generation controls pass; the unchanged prepared
+solver benefits on ordinary Release. Alternatives, immutable-boundary duties and
+remaining startup/platform qualification stay in that plan. This is not a
+portfolio or general VM-overhead verdict.
+
 **QA-PERF-SMOKE-01 — bounded routine scope qualified; no performance verdict.** Ordinary
 correctness precedes timing. Explicit qualification keeps the 27 deterministic
 code-generation, runner self-test and stem-semantic cells in ordinary QA,
@@ -83,161 +118,11 @@ imports must not substitute for these preparation dependencies.
 4. **QA-PERF-STEP04 — done:** execute only the selected Release smoke after
    ordinary green, report its cost/limits and delete temporary output; serves AC03.
 
-**LEVELC-TARGET-01 — approved C-only infrastructure direction (19 October).** The
-[compiler architecture](../research/level-l/compilers/doc/levelc-architecture.md#optimisation-ownership)
-and [delivery plan](../research/level-l/compilers/PLAN.md#c-first-delivery-milestone)
-own C-OPT-01–06: remove proven-unused activation setup, allocate by liveness,
-use direct context-aware library calls and improve pool/call selection before
-considering machine primitives. Hypothesis: removing repeated configuration,
-copies and dispatch lowers Classic workload cost without weakening observations.
-Risks include EXPOSE/VALUE aliasing, numeric context, LOSTDIGITS, handler/TRACE
-behavior, call-window ownership and hidden helper costs. Compare the best
-existing instruction sequence and library/selector repair before proposing any
-RXAS/VM operation. Shared Unicode extraction must preserve table ownership and
-algorithm/code-shape properties; it is not a new Unicode speed claim.
-
-Required evidence is independent correctness and actual RXAS/helper inspection;
-production candidates additionally need representative ordinary Release time,
-storage and cross-engine results under the first-verdict gate. No measured
-performance win or native primitive is selected by this proposal. Generic L/C
-research retains its formal-performance exception. Exact public ISA/storage
-contracts and production performance edits require their existing approval;
-INTERPRET image-ownership work occurs only in the final implementation stage.
-
-**RCOST-01/02 — implemented and qualified by focused C research checks.** The
-[compiler plan](../research/level-l/compilers/PLAN.md#selected-interpreter-cost-follow-up)
-owns first-use grammar preparation, checked CFG layout with full facts on demand,
-and proved-dead location-state removal. Source/grammar equivalence, loaded-table
-validation, numeric/signal behavior, payload ownership and actual RXAS retain
-their focused checks. **RCOST-03/04 remain future only. RCOST-05 is implemented
-and locally qualified for the selected generic SDK/generator and C integration
-profile.** The [generic LDP plan](../research/level-l/PLAN.md#current-action-prepared-definitions)
-owns the prepared-definition contract and local-commit readiness, related to
-`PERF-COMPILER-01`/`PERF-RUNTIME-01`. The Level L formal-performance exception
-applies; this bounded Debug research qualification establishes no general
-startup-speed, peak-memory, Release, platform, SAN or production-performance
-verdict and selects no new VM mechanism or broad campaign. The plan's future-only
-LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
-not additional implementation or qualification.
-
-**LIR-SCHEMA-READ-01 — implemented and locally qualified: bounded startup repairs.** The
-[generic Level L plan](../research/level-l/PLAN.md#current-action-ir-schema-reads)
-owns the sealed field-ID index/canonical manifest cache, bucketed mutable field
-admission, scoped receiver/arena reads and local C/AST lookup reuse. Original
-lookup/admission authorities, mutable reads, IDs/order, errors and equal-schema
-compatibility across owners remain unchanged. Selected correctness, emitted-code,
-integration and matched first-result checks and owning docs are complete;
-delivery is local only. Broader Level L acceptance and
-formal Release/platform/SAN or general performance qualification stay open.
-Remaining checked-table/schema-registration work and correct owned copies retain
-their contracts. Native RXBIN loading is outside the VM procedure profile and
-remains separate, as do cold-launch/load variability and the existing future
-RCOST-03/04 opportunities. No new
-native/wire/ISA mechanism or broader performance campaign is selected.
-
-**LFP1 — implemented and locally qualified: trusted frozen generated definitions.** The
-[generic Level L plan](../research/level-l/PLAN.md#current-action-frozen-definitions)
-owns the explicit prevalidated path: packed reads and bounded wrapper creation,
-without hydration or full runtime validation; the checked external loader stays
-separate. Preserve source/read/ownership semantics, build-time validation and
-explicit frozen mutation refusals. Internal scalar count/bounds reads avoid
-whole-definition receiver copies, and AST projection uses the encoded
-per-mapping field lists without rebuilding indexes or hydrating arrays.
-The selected SDK, both generator formats, C integration and complete first-result
-checks are qualified. Name lookup retains candidate scans/decoding to preserve
-exact loose equality; further lookup-throughput acceleration remains future only.
-This establishes no general speed, Release, platform, SAN or production-performance
-claim, selects no new VM/ISA, and does not extend RCOST-03/04.
-
-**LEVEL-L-EMISSION-01 — approved STEP05 cleanup (15 October).** The
-[compiler plan F5-STEP01](../research/level-l/compilers/PLAN.md)
-owns this bounded Level B change. Hypothesis: shared indexed source-position
-lookup avoids repeated prefix scans; lazy defaults and selection-derived call
-windows remove unnecessary compiler work and emitted state without changing
-execution. Risks are CRLF/Unicode boundary changes, undersized hidden/cold call
-windows, lost control-entry anchors and changed default semantics. The initial
-experiment froze after focused independent source-index and C/G checks, then
-compared ordinary profiling-off Release products with retained `afcde7f6`
-products. A Level B consumer measured paired C/G compiler lifecycles, with
-source/binary identities and serial samples. Compile latency, RXAS/frame shape
-and memory were recorded separately; static counts are not speed claims. This
-cell has no corresponding RexxCPS workload. That first verdict preceded broader
-QA and shared-pass implementation under the policy then in force. It establishes
-neither production replacement nor a portfolio-wide performance claim.
-The accepted first verdict used 36 paired samples per language: C paired median -2.78%, G timing
-inconclusive, smaller RXAS/frames in both and no peak-RSS regression. Adrian accepted this cleanup verdict on 15 October and authorised continuation.
-The shared-pass increment is now locally qualified under F5-STEP02–04, with
-fewer runtime computations/branches and helper calls on the paired examples;
-[current compiler plan](../research/level-l/compilers/PLAN.md). This does not
-establish a compiler-latency or memory improvement. Adrian subsequently clarified on 15 October that
-formal performance testing is not required for this research project. The root
-`AGENTS.md` now scopes the exception; no second formal Release verdict, AC-power
-or prescribed-sampling gate applies. The Release product and focused checks
-passed. Battery-powered pilots supported no formal performance claim;
-functional/resource/code-quality and later production-replacement criteria remain.
-
-**LEVEL-L-IR-01 — numeric IR storage screen (15 October).** The approved
-[compiler foundation plan](../research/level-l/compilers/PLAN.md)
-compares fixed-width record and column storage before retaining its first
-layout. Hypothesis: row records favour append and whole-operation handling;
-columns may favour field scans. Risks are incorrect growth copies, changed IDs,
-width/extent overflow and misleading omission of side-table/pool costs.
-The Level B [harness](../tests/performance/levell_ir_storage.crexx) checks identical
-values before measuring construction, scans and field rewrites. This is a
-non-representative storage mechanism screen, not a compiler speed or memory
-qualification. RexxCPS has no corresponding IR arena workload and is inapplicable.
-The [storage decision](DECISIONS.md#level-l-ir-01--initial-foundation-storage) records
-the serial Release observations: all fields/checksums agree, rows favour construction
-and columns slightly favour the single-field scan/update. The initial foundation
-retains row records. Warmup trends and excluded VM overhead are explicit. This
-bounded screen is complete; representative compiler measurements remain open.
-No production compiler/VM optimisation is selected.
-
-
-**LEVEL-L-PARSER-01 — experimental language-tooling research (10 October).**
-The [local research plan](../research/level-l/PLAN.md) owns the wide source audit,
-native Thompson-NFA/DFA and grammar-generator PoCs, re2c wrapping, actual Pika
-reference probes, diagnostics and lex-first equivalence/cost analysis. Hypothesis:
-token-boundary seeding and byte-alphabet compression reduce structural parser
-work for long identifiers and opaque strings/comments. Risks: PEG priority,
-contextual keywords, lost trivia/locations, left-recursive semantics, unbounded
-lexer rollback and quadratic fixed-point updates. Required evidence: identical
-recognition/token spans on declared fixtures, adversarial counterexamples,
-operation counts, retained serial raw samples including lexing cost, and source
-and binary provenance. This is a non-representative, single-mechanism research
-screen; RexxCPS cannot measure this parser mechanism and is intentionally absent.
-No production compiler/VM change or performance verdict is selected.
-The research proof is now executed: the established Rexx-like `.levell` AST
-feeds native DFA and retained direct third_party/re2c/cREXX backends, with four opt/no-opt/VM
-surface comparisons passing. Native token-first counts and raw paired screens
-are retained, alongside actual Pika mixed-recursion and quadratic live-object
-counterexamples and a quadratic maximal-munch rollback witness. Production
-backend selection, full parser-maker syntax, AST projection, Unicode breadth
-and owned parse-context lifecycle remain separate acceptance work.
-The expanded native portfolio and representative owned source-tree/composite
-consumers now execute. The [lifecycle review](../research/level-l/COST.md)
-retains passing opt/no-opt checks on both VMs, but the first timing block is
-inconclusive: its outer timer charged previous-context release and the host had
-concurrent compiler activity. The corrected boundary is qualified; uncontended
-measurements and final interpretation remain open. No speed ranking, per-engine
-live-memory result or production selection follows from that block.
-
-**LEVEL-L-PARSER-01 continuation, 12 October.** Pinned XID classes expose
-expensive string-mask copying and repeated whole-NFA scans in the provisional
-regular constructor. Hypothesis: binary membership masks plus a work-queue
-for epsilon closure preserve the exact subset construction while making large
-property classes usable. Semantic risks: missing epsilon edges, changed
-alphabet equivalence, lexical priority and nullable-token admission. Required
-checks: generated DFA recognition/spans against raw Unicode membership, byte/
-scalar controls, both VMs and opt/no-opt, plus unchanged simple-language
-artifacts where representation permits. This remains an experimental,
-non-representative Level L mechanism repair, with no production compiler/VM
-edit or formal speed verdict. The first full-XID attempt was stopped during
-concurrent functional build work; it is not a timing comparison. The binary-mask,
-queue and sparse-key implementation now passes independent XID membership/span
-checks over 12,523 inputs in eight cells, legacy Unicode workload parity and
-32 byte-identical artifact regenerations after warning cleanup. No speed ratio
-or representative performance verdict is selected.
+The [Classic C compiler plan](../research/level-l/compilers/PLAN.md) owns its
+language and functional-delivery boundaries. Existing shared
+[IR](../langtools/doc/ir-design.md), [RXAS](../langtools/doc/rxas-design.md)
+and [VM](../docs/ai-context/RXVM_INTERPRETER.md) contracts remain available to
+the selected native pipeline and its independent controls.
 
 **RXJSON-ACCESS-01 — published and normal hosted checks green
 (18 September).** Five read-only JSON helpers borrow existing immutable binary
@@ -679,8 +564,12 @@ with Adrian.
    map the complete common path of the RexxCPS 14-trip loop, and qualify its
    native iterations, precise exits and helper cost against canonical stock
    throughput. Include the research Level L assembler (`llrxas`) as a real
-   toolchain workload. Use a maintained input and check the emitted artifact
+   toolchain workload using the retained sources from current `develop`. Use
+   a maintained input and check the emitted artifact
    as well as stock/off/on end-to-end time and region coverage on both hosts.
+   If the full region remains helper-bound, use its warm stack profile to
+   select one guarded string operation. Compare it with the same binary’s
+   canonical-helper control and retain exact alias, UTF and signal behavior.
 
    1. **JIT-off dispatch controls implemented.** Compare the same stock
       dispatch object in the research link, the full research dispatch with
@@ -689,9 +578,9 @@ with Adrian.
       path and move the rejected-edge table out of the dispatch stack frame.
       Bypassing the pending JIT request on ordinary opcode dispatch recovered
       stock-level RexxCPS throughput on both ARM64 hosts. Removing only
-      backedge selection left a deficit. The next implementation should
-      deliver an entry request from the transition that creates it while
-      retaining the existing signal polls. Check linked code alongside
+      backedge selection left a deficit. The research switch now delivers requests from the originating
+      transition after checking for signals. Its legacy control retains the
+      former request test on ordinary dispatch. Check linked code alongside
       throughput because each control changes the compiler's dispatch body.
       [Control definitions and commands](../research/rxvm-jit/vm/README.md#isolating-the-cost-with-jit-disabled).
    2. **Cross-call compilation implemented in the research VM.** The general
@@ -714,21 +603,20 @@ with Adrian.
       twice stock throughput on Linux. Individual Linux pairs fell on both
       sides of that threshold. See
       [calls in a general loop](../research/rxvm-jit/vm/README.md#calls-in-a-general-loop).
-   3. Extend the highest-cost viable RexxCPS region and compare canonical
-      clauses per second with stock. The research VM trails stock with the
-      JIT both disabled and enabled. Separate stock VM sampling on Linux
-      placed more samples in the enclosing 14-trip loop outside the decimal
-      loop than in the decimal loop itself. The first refusal in the outer
-      loop was the four-register `NULLN`. The general JIT now admits the
-      three- and four-register forms through the VM's checked cleanup path.
-      All nine consecutive clears in the outer loop pass graph selection.
-      The next refusal is `ITOS`, followed immediately by `CONCAT`. The
-      source subroutine's first refusal moves from `NULLN` to `CONCAT`.
-      Neither loop reaches a compiled latch yet. Evaluate the adjacent
-      conversion and concatenation together, preserving string ownership,
-      numeric state and the intervening signal boundary. Decimal-format
-      reuse is a bounded alternative if the duplicate call sites account
-      for enough time.
+   3. **Complete RexxCPS outer loop implemented.** The general compiler
+      follows the 14-trip loop, its nested decimal loop, both calls to
+      `word()` and the four-argument source call. Check the canonical
+      clause rate separately from elapsed time because the benchmark
+      calibrates its workload. Keep distinct counts for each native
+      region and attribute VM helpers using a warm process sample.
+   4. **Research assembler workload added to the investigation.** Use the
+      retained develop assembler at optimization level 1 on Sieve and on
+      its own records module. Preserve the emitted RXBIN and executable
+      result as independent comparisons during each run. Root loops may
+      use borrowed arguments when the active register window covers them.
+      Two-argument `SWAPCALL` and unenumerated jump-table targets remain
+      precise, observable limits. Measure cold compilation separately from
+      steady-state work before selecting more sites to compile.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.
@@ -746,15 +634,19 @@ immediate work; January/February is not a reason to postpone their repair.
 | VM-MEMO-01 | Can adaptive memoization avoid expensive repeated pure procedure calls with recurring runtime arguments? | Procedure/callee effect proof; meaningful input repetition and residual cost; bounded cache keys/results/ownership and miss/disable policy; direct versus cached Release comparison including state/memory cost. Purity is proved, profitability is learned. |
 | VM-FUSION-OWNERSHIP-01 | Do the current R1/R2 static fusions still justify their maintenance, and should each be retained, removed or selected explicitly by RXAS? | Matched R1-off/R2-off/both-off controls, both-engine semantics and intermediate-entry/debug/signal preservation; explicit ISA decision for migration. |
 | VM-QUICKEN-REVIEW-01 | Is another runtime-dependent site worth adaptive handler specialization beyond existing caches/direct fast paths? | Current expensive client and observed behavior; incremental win over the best existing/direct/cache/static form; worker, invalidation, re-entry and observation contracts. Historical Q7 rejection remains client-specific evidence. |
-| PERF-COMPILER-01 / RXAS-MAINT-01 | Which source/inlining or machine transformations remain useful on the complete C/G/L product? | Current emitted-shape/cost evidence; coherent AST rewriting; common RXAS facts, typed proof plans and edit contracts; no transported compiler-only assertion. |
+| PERF-COMPILER-01 / RXAS-MAINT-01 | Which separately selected compiler or RXAS maintenance changes are justified? | Preserve compiler/ISA contracts and independent code expectations. Level L optimisation follows its selected native LLVM/RXIR plan. |
 | PERF-COMPILE-LATENCY-01 | Can a no-optimizer assembler build and in-memory RXC-to-RXAS handoff materially shorten compile/load/first-result without losing diagnostics or correctness? | Compare current `rxc -n`/`rxas -n` and file-based `crexx` against in-memory text and, only if justified, typed handoff; report cold/repeated latency, RSS, artifact/package size and later execution cost separately. The [compiler-profile roadmap](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01) owns language and architecture decisions. |
 | PERF-RUNTIME-01 / PERF-REVIEW-01 / PERF-NEXT-02 | Which numeric/conversion, string-copy, signal or object/graph costs remain material? | Current profiles and representative workloads, including C/G/L and real consumers; equivalent semantics, ownership and exact negative controls. |
+| VM-PROFILER-COST-01 | Can exact census lookup, catalogue refresh and temporary trace storage avoid disproportionate profiling overhead on call-heavy or initializer-heavy programs? | Preserve counts, identities, status/overflow and unwind/restoration accounting; compare instrumentation perturbation against ordinary execution before trusting CPU attribution. Deferred; no implementation selected. |
+| VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan before a thread has admitted native payload operations? | **Bounded local qualification complete; first Release verdict accepted:** retain the never-reset TLS admission latch gating only the payload scan, with conservative fallback across host entry, copies, nested attributes and worker isolation. The selected call-heavy improvement is accepted; no general throughput, sanitizer, platform or release claim follows. |
+| VM-REF-RETIRE-01 | Can RXVM skip repeated ancestor marking and visits to clean physical backing while preserving aliased reference lifetimes? | Ancestor marking qualified on the selected Release generated-worker workload. Skipping physical backing during retirement remains an independent research question in the [Level L toolchain plan](../research/level-l/toolchain/PLAN.md#vm-ref-retire-01). |
 | PERF-LINK-01 | Can loading, binding, dead-code or artifact work improve real application lifecycle? | Separate startup/steady-state/memory/artifact verdicts with late-load, plugin and installed-application correctness. |
 
 The candidate descriptions below remain the detailed idea ledger. Inclusion
 means evaluate and decide, not promise every mechanism or a predetermined
-speedup. Keep JIT/backend research and broad host-opcode migration outside the
-selected phase unless Adrian explicitly changes their existing dispositions.
+speedup. Generic JIT/VM-backend replacement and broad host-opcode migration
+retain their separate dispositions. The approved LLVM/RXIR and static RXPA
+track is governed by its own native plan, not that generic deferral.
 
 Any new public purity annotation, effect assertion, ISA or serialized handoff
 contract must be settled before January's platform freeze or receive an
@@ -809,17 +701,11 @@ The Beta 6 evaluation queue above references these stable IDs. The phase is
 selected; individual implementations are not active merely because their ideas
 are recorded here or appeared in the completed programme ledger:
 
-- `PERF-COMPILER-01`: later Level L inline slices, bounded register
-  finalisation, hoisting, and late-inlining consumers. Start from a current
-  profile and reuse the graph/proof service; do not broaden an unsupported
-  inline shape as a shortcut.
-- `LIR-SCHEMA-READ-01` (under `PERF-COMPILER-01`): the sealed index/cache
-  repairs are implemented and locally qualified as described above. The existing
-  generic plan closes the diagnosed bounded startup pass; a new optimization
-  requires new concrete evidence and selection, preserving mutable behavior and
-  exact schema compatibility. Source/bytecode profiler counts are diagnostic; recursive
-  logical copied bytes are not physical memory traffic. Build-time standard-C
-  schema preparation remains a separate, unselected larger alternative.
+- Level L optimisation follows the selected
+  [LLVM/RXIR and static RXPA strategy](../research/level-l/toolchain/PLAN.md#active-strategy).
+  That plan owns native packaging and adapter order; the retained compiler,
+  grammar, codec and handwritten inputs are correctness controls, not a
+  separate interpreted optimisation campaign.
 - `PERF-COMPILE-LATENCY-01`: Adrian proposed a lean no-optimizer assembler and
   compiler-to-assembler handoff on 2026-10-07 as foundations for a compiled
   execution mode and possible later INTERPRET design. The first hypothesis is
@@ -836,6 +722,26 @@ are recorded here or appeared in the completed programme ledger:
 - `PERF-RUNTIME-01`: numeric value caching, string-copy fast paths, signal
   specialization, and related runtime ideas. Each needs an attributable current
   workload, semantic guards, and a regression budget before selection.
+- `VM-PROFILER-COST-01` (under `PERF-RUNTIME-01`; deferred, unselected;
+  recorded 6 November 2026): the [timing/count census](../docs/ai-context/RXVM_INTERPRETER.md#timingcount-profiling)
+  performs linear branch/call-row lookup and allocates activation trace and
+  call-window scratch storage. This bookkeeping can dominate instrumented
+  timings and is included in procedure self time. The selected llrxas diagnostic
+  also repeatedly refreshes the catalogue at initializer boundaries; native
+  sampling attributes substantial instrumented startup to that refresh. This
+  perturbs the diagnostic and does not attribute ordinary assembler cost.
+  Consider indexed exact-row
+  lookup and bounded trace-storage reuse, preserving site/target identities,
+  counts, schema, overflow/degraded status, signal unwind and restoration.
+  Require unchanged accounting and a bounded ordinary-versus-instrumented
+  comparison before claiming better attribution. No profiler, VM, API or mode
+  change is selected; current counts remain diagnostic, not CPU percentages.
+- `VM-FINALIZER-SCAN-01` (retained native mechanism): a never-reset TLS
+  native-descriptor admission latch gates only owned-local and `a0` payload
+  scans. Admission permanently restores the conservative scan; signal,
+  reference, invocation and other frame cleanup remain unconditional.
+  [The owning decision](DECISIONS.md#vm-finalizer-scan-01--selected-tls-admission-gate)
+  records its ingress, cleanup and qualification limits.
 - `VM-MEMO-01`: user-proposed procedure-result memoization, captured
   18 September. Hypothesis: repeated runtime argument values at expensive pure
   procedures justify a bounded result cache even when RXAS cannot fold the
@@ -869,12 +775,20 @@ are recorded here or appeared in the completed programme ledger:
   steady-state cost comparisons under the existing first-verdict gate, covering
   both concrete VMs and installed consumers. No gain is claimed; this entry
   approves no implementation, format or architecture change.
-- `PERF-ISA-01`: file-I/O call migration and measured RXAS instruction-family
-  review. These remain post-Release-1 design studies; no opcode or RXBIN change
-  follows from the old ledger alone.
-- `PERF-JIT-01`: [local RXVM investigation](#rxvm-performance-investigation--perf-jit-01)
-  with an evidence gate for an isolated LLVM hot-region prototype. Production
-  JIT, MIR and other backends remain unselected.
+- `PERF-ISA-01`: file-I/O call migration remains a design study. The user selected the
+  [typed attribute-access direction](NR-09-MAPPING-REGISTER.md#perf-isa-01--typed-attribute-access-direction)
+  after the actual-tool performance repair, with exact contract review before
+  product edits. The shared typed family, compiler emission and selected
+  integration/QA are qualified for local delivery after the accepted revised
+  focused Release gate. Full-family L1/L2 optimization remains outside that
+  bounded qualification. The existing
+  [receiver and VALUE contract](../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
+  owns the required semantics. This bounded verdict establishes no general throughput
+  or memory readiness, and general argument-copy elision remains deferred.
+- `PERF-JIT-01`: the [local hot-region JIT investigation](#rxvm-performance-investigation--perf-jit-01)
+  uses a separate opt-in executable. Production JIT/MIR and broad VM/ISA
+  replacement remain open decisions alongside the separately selected
+  [LLVM/RXIR and statically bundled RXPA provider](../research/level-l/toolchain/PLAN.md#active-strategy).
 - `RXAS-MAINT-01`: proposed incremental proof/typed-plan/application
   consolidation, preserving the cheap local engine and RXC AST framework.
   Existing shared APIs are the foundation; duplicated semantic scans and

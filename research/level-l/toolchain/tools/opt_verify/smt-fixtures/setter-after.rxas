@@ -1,0 +1,4 @@
+load r1,0
+icopy r0,r1
+call ambient_worker()
+ret

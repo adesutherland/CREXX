@@ -12,7 +12,6 @@ typedef struct native_payload_test {
     int id;
 } native_payload_test;
 
-static int native_payload_copy_count = 0;
 static int native_payload_finalize_count = 0;
 
 static void native_payload_copy(void *dest_value, void *source_value);
@@ -32,7 +31,6 @@ static void native_payload_copy(void *dest_value, void *source_value) {
     if (!source_payload) return;
 
     copied_payload = *source_payload;
-    native_payload_copy_count++;
     SETNATIVEPAYLOAD(dest_value, &copied_payload, sizeof(copied_payload), &native_payload_test_ops, 0);
 }
 
@@ -45,7 +43,6 @@ static void native_payload_finalize(void *value) {
 
 PROCEDURE(native_payload_reset)
 {
-    native_payload_copy_count = 0;
     native_payload_finalize_count = 0;
     RESETSIGNAL
 }
@@ -77,12 +74,6 @@ PROCEDURE(native_payload_clear)
     if( NUM_ARGS != 1) RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS, "1 argument expected")
 
     SETNATIVEPAYLOAD(ARG(0), NULL, 0, NULL, 0);
-    RESETSIGNAL
-}
-
-PROCEDURE(native_payload_copies)
-{
-    SETINT(RETURN, native_payload_copy_count);
     RESETSIGNAL
 }
 
@@ -296,6 +287,5 @@ ADDPROC(native_payload_reset,      "rxpatests.native_payload_reset",      "b",  
 ADDPROC(native_payload_make,       "rxpatests.native_payload_make",       "b",     ".binary", "id = .int");
 ADDPROC(native_payload_id,         "rxpatests.native_payload_id",         "b",     ".int",    "payload = .binary");
 ADDPROC(native_payload_clear,      "rxpatests.native_payload_clear",      "b",     ".void",   "expose payload = .binary");
-ADDPROC(native_payload_copies,     "rxpatests.native_payload_copies",     "b",     ".int",    "");
 ADDPROC(native_payload_finalizers, "rxpatests.native_payload_finalizers", "b",     ".int",    "");
 ENDLOADFUNCS

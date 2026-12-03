@@ -987,7 +987,7 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
             auto *source_base = ir.CreateLoad(code.pointer, slot(callee_base, fused.callee_return_reg));
             // CALL captured this result binding. The callee can write its
             // value through an alias, but it cannot rebind the caller slot.
-            auto *result = direct.move_scalar_return(source, source_base, local(caller.result_reg));
+            auto *result = direct.copy_scalar_return(source, source_base, local(caller.result_reg));
             direct.record_ball(result);
             auto *depth = load_pointer(offsetof(rxvm_jit_state, fused_active_depth));
             ir.CreateStore(ir.getInt32(0), depth);
@@ -1287,8 +1287,8 @@ void dispose_backend(rxvm_jit_program *program) {
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 extern "C" __attribute__((visibility("default")))
-const rxvm_jit_backend_v2 *rxvm_jit_get_backend_v2() {
-    static const rxvm_jit_backend_v2 api = {
+const rxvm_jit_backend_v3 *rxvm_jit_get_backend_v3() {
+    static const rxvm_jit_backend_v3 api = {
         sizeof(rxvm_jit_region), sizeof(rxvm_jit_method), sizeof(rxvm_jit_state),
         sizeof(rxvm_jit_program), sizeof(rxvm_jit_general_node), sizeof(rxvm_jit_general_frame),
         compile_backend, dispose_backend

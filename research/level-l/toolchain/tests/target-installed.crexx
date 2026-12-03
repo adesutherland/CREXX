@@ -1,0 +1,30 @@
+/* cREXX License (MIT). Installed-only public target-services client.
+ * Independent hand target: say "42"; ret 0, with no local cells. */
+options levelb
+import rxfnsb
+import lltargetcleanup
+import llrxasinput
+import llrxasoutput
+
+main: procedure = .int
+  arg arguments = .string[]
+  engine = 'current'
+  if arguments[0] > 0 then engine = arguments[1]
+  if wordpos(engine,'current ssa') = 0 then do; say 'FAIL: unknown requested engine'; return 1; end
+  nl = '0a'x
+  source = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl
+  source = source || 'null r0' || nl || 'load r0,42' || nl || 'settp r0,256' || nl
+  source = source || 'brtpandt FLAG.YES,r0,256' || nl || 'say "BADFLAG"' || nl || 'ret 1' || nl
+  source = source || 'Flag.Yes:' || nl || 'beq CoNsTaNt.YeS,r0,42' || nl || 'say "BADCONST"' || nl || 'ret 2' || nl
+  source = source || 'constant.yes:' || nl || 'say "42"' || nl || 'ret 0' || nl
+  frontend = .llrxasinput..reader()
+  parsed = frontend.parse(source as .binary,'installed-client.rxas','fixture:installed-client')
+  if parsed.status() <> 0 then do; say 'FAIL:' parsed.diagnostic(); return 1; end
+  module = parsed.result(); affected = .string[]; affected[1] = 'main'
+  cleaned = lltargetcleanup..cleanup(reference module,affected,1000000,67108864,1000000,,0,engine)
+  if wordpos(cleaned.status(),'changed keep') = 0 then do; say 'FAIL:' cleaned.status() cleaned.message(); return 1; end
+  result = cleaned.result(); emitted = llrxasoutput..render(reference result)
+  if emitted.error() <> '' then do; say 'FAIL:' emitted.error(); return 1; end
+  output = emitted.output()
+  say output.text()
+  return 0

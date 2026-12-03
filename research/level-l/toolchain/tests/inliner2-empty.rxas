@@ -1,0 +1,12 @@
+* CALL result clearing occurs even when the void callee contributes no instructions.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,91
+call r0,empty()
+icopy r1,r0
+itos r1
+say r1
+ret 0
+empty() .locals=0
+ret

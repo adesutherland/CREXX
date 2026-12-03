@@ -5,6 +5,12 @@ forms below are implemented; the [active plan](../PLAN.md) now tracks complete C
 The [acceptance checks](#acceptance-and-next-implementation-checks) below define
 this slice, not wider B/G or complete Classic coverage.
 
+This page records the scalar-call increment's scope. Later C implementation,
+including conditions, TRACE, INTERPRET and Rexx source calls, is described by the
+[current C architecture](levelc-architecture.md) and
+[conformance profile](levelc-conformance.md). A later-gate statement below
+describes this slice's boundary, not a current refusal by C.
+
 ## Intended result and ownership
 
 An optional argument has two independent facts: its original presence and the
@@ -20,7 +26,11 @@ No new RXBIN metadata record, native primitive or G host dependency is needed.
 
 Level L owns structural argument absence, checked typed values, exports and
 their saved numeric records. The compiler owns default expressions, conversions,
-C argument packets, metadata syntax, symbol resolution and the RXAS ABI.
+C argument packets, symbol resolution and the RXAS ABI. The shared `llbinmeta`
+reader owns RXBIN records; binutils `rxcontract` owns the C provider signature
+grammar and projection. The common compiler adapter retains the selected
+fields; its text parser serves bootstrap/G imports and established C runtime
+ABI checks.
 
 ## Inventory and admitted scope
 

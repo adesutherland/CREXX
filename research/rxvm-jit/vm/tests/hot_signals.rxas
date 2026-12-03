@@ -126,7 +126,7 @@ unsupported_header:
 
 /* Even a handler that never fires makes its target another entry. */
 handlerroot() .locals=2
-    sigbr handler_latch,"HALT"
+    sigbr handler_latch,"FAILURE"
     load r1,0
 handler_header:
     iadd r1,r1,1

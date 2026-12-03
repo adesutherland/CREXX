@@ -222,6 +222,72 @@ endif()
         self.assertEqual(actual,expected)
         self.assertNotRegex('arg_semantics_scalar_opt_future',pattern)
 
+    @unittest.skipUnless(shutil.which('ninja'), 'Target preparation graph requires Ninja')
+    def test_level_l_target_tests_join_comprehensive_preparation(self):
+        if os.environ.get('CREXX_QA_TARGET_IO', 'OFF').upper() not in ('1', 'ON', 'TRUE', 'YES'):
+            self.skipTest('Research target ownership requires CREXX_BUILD_TARGET_IO=ON')
+        # Configure the owning declarations without running any native producer.
+        # The optional IO child uses a source-root-relative add_subdirectory.
+        source=self.root/'target-source'; source.mkdir()
+        child=source/'research/level-l/toolchain/tests'; child.mkdir(parents=True)
+        shutil.copyfile(ROOT/'research/level-l/toolchain/tests/CMakeLists.txt',
+                        child/'CMakeLists.txt')
+        (source/'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
+project(TargetPreparationContract NONE)
+enable_testing()
+set(BUILD_TESTING ON)
+include("@ROOT@/cmake/CrexxQaTiers.cmake")
+include("@ROOT@/cmake/CrexxQaFixtures.cmake")
+include("@ROOT@/cmake/CrexxImportRoots.cmake")
+set(CREXX_QA_AUDIT_NATIVE_SOURCES TRUE)
+foreach(tier IN ITEMS essential smoke comprehensive qualification stress measurement optimizer-parity)
+  add_custom_target(qa-prep-${tier})
+endforeach()
+foreach(tool IN ITEMS rxc rxas rxlink rxbvm rxlang)
+  add_executable(${tool} IMPORTED)
+  set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "${CMAKE_COMMAND}")
+endforeach()
+foreach(owner IN ITEMS library rxfnsl rxfnsl_analysis rxfnsl_rxas rxlanglib llrxastext)
+  add_custom_target(${owner})
+endforeach()
+function(crexx_install_bytecode)
+endfunction()
+add_test(NAME sanitizer_fixture_integrity COMMAND "${CMAKE_COMMAND}" -E true)
+set_tests_properties(sanitizer_fixture_integrity PROPERTIES FIXTURES_SETUP qa-fixture-integrity)
+add_subdirectory("@ROOT@/research/level-l/toolchain/lib/rxfnsl/target" target EXCLUDE_FROM_ALL)
+crexx_finalize_qa_prep_targets()
+get_target_property(dependencies qa-prep-comprehensive MANUALLY_ADDED_DEPENDENCIES)
+file(WRITE "${CMAKE_BINARY_DIR}/prep-dependencies.txt" "${dependencies}")
+'''.replace('@ROOT@',ROOT.as_posix()))
+        tiers={'essential','smoke','comprehensive','qualification','stress','performance-measurement'}
+        for io in ('OFF','ON'):
+            with self.subTest(target_io=io):
+                build=self.root/('target-build-'+io)
+                command('cmake','-S',source,'-B',build,'-G','Ninja',
+                        '-DCREXX_BUILD_TARGET_IO='+io)
+                inventory=json.loads(command('ctest','--test-dir',build,'--show-only=json-v1').stdout)
+                tests={test['name']:{prop['name']:prop['value'] for prop in test['properties']}
+                       for test in inventory['tests'] if test['name']!='sanitizer_fixture_integrity'}
+                self.assertEqual(len(tests),23 if io=='OFF' else 27)
+                for name,properties in tests.items():
+                    labels=set(properties['LABELS'])
+                    self.assertTrue({'level-l','research','target-foundation'} <= labels,name)
+                    self.assertEqual(labels & tiers,{'comprehensive'},name)
+                    self.assertIn('qa-fixture-integrity',properties['FIXTURES_REQUIRED'],name)
+                    self.assertIn('ERROR: (AddressSanitizer|LeakSanitizer):',
+                                  properties['FAIL_REGULAR_EXPRESSION'],name)
+                cfg=tests['levell_target_cfg_rxbvm']
+                self.assertEqual(cfg['PASS_REGULAR_EXPRESSION'],['TARGET_CFG[|]failures=0'])
+                self.assertIn('FAIL:|PANIC:',cfg['FAIL_REGULAR_EXPRESSION'])
+                expected={name.removesuffix('_rxbvm') for name in tests if name.endswith('_rxbvm')}
+                expected.add('rxbvm')
+                if io=='ON':
+                    self.assertIn('levell_foundation_normalize_native',tests)
+                    self.assertIn('levell_rxas_io_service',tests)
+                    expected.update({'rxas','rxlink','levell_rxas_io_test_prep'})
+                actual=set((build/'prep-dependencies.txt').read_text().split(';'))
+                self.assertEqual(actual,expected)
+
     @unittest.skipUnless(os.name != 'nt' and shutil.which('ninja'), 'Cold producer fixture requires executable scripts and Ninja')
     def test_split_runtime_cold_build_prepares_certified_exits(self):
         source = self.root / 'split source'
@@ -376,8 +442,11 @@ add_custom_target(worker_image DEPENDS "${CMAKE_BINARY_DIR}/test_persistent_work
         sdk_declarations=(ROOT/'lib/rxfnsl/rexx/CMakeLists.txt').read_text()
         (sdk/'CMakeLists.txt').write_text(sdk_declarations)
         modules=re.search(r'set\(RXFNSL_REXX_MODULES\s+([^)]*)\)',sdk_declarations).group(1).split()
+        assembly_modules={name for name in modules
+                          if (ROOT/'lib/rxfnsl/rexx'/(name+'.rxas')).is_file()}
         for name in modules:
-            (sdk/(name+'.crexx')).write_text('fixture source\n')
+            suffix='.rxas' if name in assembly_modules else '.crexx'
+            (sdk/(name+suffix)).write_text('complete\n' if name in assembly_modules else 'fixture source\n')
         (source/'unicode').mkdir()
         (source/'unicode/Properties.cmake').write_text(
             'set(_ll_data_source "${CMAKE_CURRENT_SOURCE_DIR}/lludata.crexx")\n')
@@ -400,12 +469,17 @@ elif tool=='rxas':
     assert Path(str(stem)+'.rxas').read_text()=='complete\n', stem
     output=Path(str(stem)+'.rxbin').resolve()
 else:
-    control=Path(args[args.index('-c')+1]).read_text().splitlines()
-    for line in control:
-        if line.startswith('INPUT '):
-            imported=Path(line[6:])
-            assert imported.read_text()=='complete\n', imported
-    output=Path(next(line[7:] for line in control if line.startswith('OUTPUT '))+'.rxbin').resolve()
+    if '-c' in args:
+        control=Path(args[args.index('-c')+1]).read_text().splitlines()
+        inputs=[Path(line[6:]) for line in control if line.startswith('INPUT ')]
+        output=Path(next(line[7:] for line in control if line.startswith('OUTPUT '))+'.rxbin').resolve()
+    else:
+        output_index=args.index('-o')+1
+        output=Path(args[output_index]+'.rxbin').resolve()
+        inputs=[Path(value) if value.endswith('.rxbin') else Path(value+'.rxbin')
+                for value in args[output_index+1:]]
+    for imported in inputs:
+        assert imported.read_text()=='complete\n', imported
 lock=Path(str(output)+'.active')
 descriptor=os.open(lock,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
 os.close(descriptor)
@@ -438,6 +512,8 @@ endforeach()
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin" "${CMAKE_BINARY_DIR}/langtools/common")
 file(WRITE "${CMAKE_BINARY_DIR}/bin/library.rxbin" "complete\\n")
 add_custom_target(library)
+file(WRITE "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin" "complete\\n")
+add_custom_target(fs)
 foreach(module IN ITEMS llrxastext llbinmeta)
   file(WRITE "${CMAKE_BINARY_DIR}/langtools/common/${module}.rxbin" "complete\\n")
   add_custom_target(${module})
@@ -451,28 +527,40 @@ add_subdirectory(sdk)
             command('cmake','--build',build,'--parallel','8')
         def events():
             return Counter(tuple(line.split('\t')) for line in calls.read_text().splitlines())
-        expected={('rxlink',str(build/'bin/rxfnsl.rxbin'))}
+        expected={('rxlink',str(build/'sdk/linked/rxfnsl.rxbin'))}
         if include_research:
             expected.update({('rxlang',str(research/'levelc/levelc.rxl')),
                              ('rxas',str(build/'research/frontends/llcgrammar.rxbin'))})
         for name in modules:
-            expected.update({('rxc',str(build/'sdk'/(name+'.rxas'))),
-                             ('rxas',str(build/'sdk'/(name+'.rxbin')))})
+            expected.add(('rxas',str(build/'sdk'/(name+'.rxbin'))))
+            if name not in assembly_modules:
+                expected.add(('rxc',str(build/'sdk'/(name+'.rxas'))))
         if include_research:
             for mode in ('opt','noopt'):
                 for directory,name in ((f'common/{mode}','llscalar'),
                                        (f'common/{mode}','llcompilercontracts'),
-                                       (f'clients/{mode}','client')):
+                                       (f'clients/{mode}/first','client'),
+                                       (f'clients/{mode}/second','client'),
+                                       (f'clients/{mode}/command','llrxc-c')):
                     expected.update({('rxc',str(build/'research'/directory/(name+'.rxas'))),
                                      ('rxas',str(build/'research'/directory/(name+'.rxbin')))})
+                expected.add(('rxlink',str(build/'research/clients'/mode/'command/llrxc-c-linked.rxbin')))
         prepare()
         self.assertEqual(events(),Counter({event:1 for event in expected}))
+        public_image=build/'bin/rxfnsl.rxbin'
+        self.assertEqual(public_image.read_text(),'complete\n')
+        self.assertEqual(public_image.read_bytes(),(build/'sdk/linked/rxfnsl.rxbin').read_bytes())
+        self.assertFalse((build/'sdk/publish/rxfnsl.rxbin.tmp').exists())
+        public_mtime=public_image.stat().st_mtime_ns
         prepare()
         self.assertEqual(events(),Counter({event:1 for event in expected}))
+        self.assertEqual(public_image.stat().st_mtime_ns,public_mtime)
         calls.write_text('')
         (build/'sdk/llcheck.rxbin').unlink()
         if include_research:
             (build/'research/frontends/llcgrammar.rxbin').unlink()
+            for mode in ('opt','noopt'):
+                (build/'research/common'/mode/'llscalar.rxbin').unlink()
         prepare()
         recovered=events()
         self.assertTrue(recovered)
@@ -482,9 +570,14 @@ add_subdirectory(sdk)
         if include_research:
             required.extend([('rxlang',str(research/'levelc/levelc.rxl')),
                              ('rxas',str(build/'research/frontends/llcgrammar.rxbin'))])
+            for mode in ('opt','noopt'):
+                required.extend([('rxc',str(build/'research/common'/mode/'llscalar.rxas')),
+                                 ('rxas',str(build/'research/common'/mode/'llscalar.rxbin'))])
         for event in required:
             self.assertEqual(recovered[event],1)
         self.assertNotIn(('rxc',str(build/'sdk/llir.rxas')),recovered)
+        prepare()
+        self.assertEqual(events(),recovered,'Recovered preparation must be a warm no-op')
 
     def _level_l_make_research_fixture(self, source):
         compiler=(ROOT/'research/level-l/compilers/CMakeLists.txt').read_text()
@@ -507,15 +600,25 @@ add_subdirectory(sdk)
         research=source/'research'; research.mkdir()
         (research/'levelc').mkdir()
         (research/'levelc/levelc.rxl').write_text('fixture grammar\n')
+        (research/'levelc/llrxc-c.crexx').write_text('fixture command\n')
         (research/'common').mkdir()
         for name in ('llscalar','llcompilercontracts'):
             (research/'common'/(name+'.crexx')).write_text('fixture source\n')
         (research/'client.crexx').write_text('fixture consumer\n')
         (research/'CMakeLists.txt').write_text('set(_languages c)\n'+frontend+'\n'+common+'''
-  set(_dir "${CMAKE_CURRENT_BINARY_DIR}/clients/${_mode}")
-  ll_compile(client "${CMAKE_CURRENT_SOURCE_DIR}/client.crexx" "${_dir}"
+  foreach(_branch first second)
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/clients/${_mode}/${_branch}")
+    ll_compile(client "${CMAKE_CURRENT_SOURCE_DIR}/client.crexx" "${_dir}"
+      ${_base} ${_shared} "${_front}/llcgrammar.rxbin")
+    add_custom_target(client_${_mode}_${_branch} ALL DEPENDS "${_dir}/client.rxbin")
+    # Reverting the owner repair must reach the production oracle rather than
+    # fail only because an old ll_compile does not return a target name.
+    if(_ll_compiled_target)
+      add_dependencies(client_${_mode}_${_branch} ${_ll_compiled_target})
+    endif()
+  endforeach()
+  ll_command(c ${_mode} "${CMAKE_CURRENT_BINARY_DIR}/clients/${_mode}/command"
     ${_base} ${_shared} "${_front}/llcgrammar.rxbin")
-  add_custom_target(client_${_mode} ALL DEPENDS "${_dir}/client.rxbin")
 endforeach()
 ''')
         generator=source/'langtools/cmake'; generator.mkdir(parents=True)

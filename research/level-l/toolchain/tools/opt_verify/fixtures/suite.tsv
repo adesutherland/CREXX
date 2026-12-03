@@ -1,0 +1,8 @@
+# name|kind|repository-relative source|expected stdout escaped newline|expected rc
+scalar|rexx|tools/opt_verify/fixtures/scalar.rexx|45\n-7\n|0
+operand|rxas|tools/opt_verify/fixtures/operand.rxas|41\n|0
+exit|rxas|tools/opt_verify/fixtures/exit.rxas|exit-check\n|7
+# trace: real command TRACE C, independently checked command output, nonempty stderr
+trace|rexx|tools/opt_verify/fixtures/trace.rexx|trace-check\n|0
+identities|rxas|langtools/rxas/tests/postlink/integer-identities.rxas|@langtools/rxas/tests/postlink/integer-identities.output|0
+coalescing|rxas|langtools/rxas/tests/postlink/coalescing.rxas|9\n7\n|0

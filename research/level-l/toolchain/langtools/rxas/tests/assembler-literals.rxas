@@ -1,0 +1,33 @@
+/* Independent literal-constructor witness, assembled but never executed.
+ * Every value is consumed as an operand; OFF retains exact integer/IEEE bits,
+ * decimal spelling/value, empty and embedded-NUL binary and quoted text. */
+.globals=0
+.const bytes binary 0x00017fff
+.const empty binary 0x
+.const text string "quoted \"text\""
+main() .locals=1
+  ret 0
+literals() .locals=3
+  load r0,-9223372036854775808
+  load r0,9223372036854775807
+  load r0,0.0
+  load r0,-0.0
+  load r0,+inf
+  load r0,-inf
+  load r0,nan(7ff8000000000042)
+  load r0,1.25e-12
+  load r0,5e-324
+  load r0,12.50d
+  load r0,-1e-20d
+  say 'A'
+  say '\n'
+  load r0,"quoted \"text\""
+  load r0,""
+  load r0,0x
+  load r0,0X00017fFF
+  blen r1,bytes
+  blen r1,empty
+  load r2,text
+  /* This qualified procedure identity is encoded, not executed or linked. */
+  call @1::0()
+  ret

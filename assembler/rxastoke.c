@@ -31,6 +31,7 @@
 #include <ctype.h>
 #include "rxasgrmr.h"
 #include "rxas.h"
+#include "rxasassm.h"
 #include "rxfloatformat.h"
 
 
@@ -140,8 +141,9 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
             for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
             break;
         case CHAR:
-            /* TODO escape chars */
-            token->token_value.character = token->token_source[1];
+            token->token_value.character = 0;
+            (void)rxas_decode_char_literal(context, token,
+                                           &token->token_value.character);
             break;
         case STRING:
             /* Remove the "s */

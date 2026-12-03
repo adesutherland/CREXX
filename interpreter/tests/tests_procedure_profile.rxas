@@ -1,14 +1,34 @@
 /* Procedure timing profiler fixture. */
 
-.globals=0
+.globals=2
 
    .meta "procedure_profile.main"="b" ".int" main() ""
    .meta "procedure_profile.worker"="b" ".void" worker() ""
 
 main() .locals=0
+    load g0, 0
+    load g1, 0
     call worker()
     call worker()
     ret 0
 
-worker() .locals=0
+worker() .locals=5
+    bne clean, g1, 0
+    load g1, 1
+    /* The nested integer values use five logical slots in sixteen owned slots. */
+    setattrs r0, 3
+    linkattr1 r4, r0, 1
+    setattrs r4, 2
+    linkattr1 r2, r4, 1
+    load r2, 17
+    unlink r2
+    linkattr1 r2, r4, 2
+    load r2, 99
+    unlink r2
+    unlink r4
+    mkref r1, r0
+    /* Global references mark both frames, then stop at the covered worker. */
+    mkref r2, g0
+    mkref r3, g0
+clean:
     ret

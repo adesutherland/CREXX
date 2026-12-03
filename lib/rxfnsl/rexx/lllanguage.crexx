@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Reusable generated-language definition and parse request. */
 options levelb
-namespace lllanguage expose definition request prepared compiled
+namespace lllanguage expose definition request prepared compiled compiledrecords
 import rxfnsb
 import llcore
 import lllr
@@ -17,6 +17,18 @@ import llproject
 import llast
 import lllimits
 import llprepared
+import llrecords
+import llcfg
+
+/* Snapshot tokens qualify immutable grammar/mapping contents across ordinary
+ * value copies. This is identity bookkeeping, never a cache or wire field. */
+recordsnapshots: initialiser expose record_snapshot_serial
+  record_snapshot_serial = 0
+  return
+nextrecordsnapshot: procedure = .int expose record_snapshot_serial
+  if record_snapshot_serial = 9223372036854775807 then assembler signal "ERROR","LL_RECORD_OWNER: snapshot identities exhausted"
+  record_snapshot_serial = record_snapshot_serial + 1
+  return record_snapshot_serial
 
 /* Fixed envelope directory access; only the compiled header admits it. */
 frozenfirst: procedure = .int
@@ -91,8 +103,12 @@ definition: class
   _diagnosticrule = .string[]
   _diagnostictext = .string[]
   _diagnosticmask = .binary[]
+  _recordsnapshot = .int
+  _recordparser = .lllr..tables
+  _compactid = .int
   *: factory
     arg dfa = .llmunch..automaton, parser = .lllr..tables, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _parser = parser; _encoding = encoding; _open = opening; _close = closing
     _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1
     _backend = 'lr1'; _root = 0; _sync = -1
@@ -102,6 +118,7 @@ definition: class
     return
   interpreted: factory
     arg dfa = .llmunch..automaton, graph = .llcore..grammar, root = .int, backend = .string, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _graph = graph; _root = root; _backend = backend
     _encoding = encoding; _open = opening; _close = closing
     _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1
@@ -112,6 +129,7 @@ definition: class
     return
   scanner: factory
     arg dfa = .llmunch..automaton, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _encoding = encoding; _open = opening; _close = closing
     _hasparser = 0; _malformed = ''; _unmatched = ''; _eof = -1
     _backend = 'none'; _root = 0; _sync = -1
@@ -121,6 +139,7 @@ definition: class
     return
   operatorform: factory
     arg dfa = .llmunch..automaton, operators = .llpratt..operators, name = .string, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _operators = operators; _expressionname = name; _backend = 'pratt'
     _encoding = encoding; _open = opening; _close = closing; _sync = -1
     _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1; _root = 0
@@ -130,6 +149,7 @@ definition: class
     return
   regional: factory
     arg dfa = .llmunch..automaton, parser = .lllr..tables, operators = .llpratt..operators, virtual = .int, open = .int, close = .int, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _parser = parser; _operators = operators; _backend = 'regional'
     _regional = .llregional..plan.loaded(parser,operators,virtual,open,close)
     _encoding = encoding; _open = opening; _close = closing; _sync = -1
@@ -141,6 +161,7 @@ definition: class
   /** Trusted generated data. All retained references are owning values. */
   compiled: factory
     arg source_ref = reference .binary, profile = .int
+    _recordsnapshot = nextrecordsnapshot()
     source = dereference source_ref
     _frozen = 1; _hasparser = profile; _root = 0; _backend = 'none'
     if profile then _backend = 'lr1'
@@ -221,11 +242,12 @@ definition: class
   /** Explicit compatibility export may rebuild v1; creation never calls it. */
   frozenexport: method = .binary
     arg bytes = .int
+    owner_ref = reference self; owner = dereference owner_ref
     result = .definition
-    if _hasparser then result = .definition(_dfa,_parser,encoding(),opening(),closing())
-    else result = .definition.scanner(_dfa,encoding(),opening(),closing())
-    call result.usecomments(_comments); call result.unicode(unicodeversion())
-    call result.lexical(malformed(),unmatched(),eof()); call result.recovery(sync())
+    if _hasparser then result = .definition(_dfa,_parser,owner.encoding(),owner.opening(),owner.closing())
+    else result = .definition.scanner(_dfa,owner.encoding(),owner.opening(),owner.closing())
+    call result.usecomments(_comments); call result.unicode(owner.unicodeversion())
+    call result.lexical(owner.malformed(),owner.unmatched(),owner.eof()); call result.recovery(owner.sync())
     i = .int; ok = .int
     do i = 1 to _schema.size()
       ok = result.keep(_schema.name(i),_schema.kind(i),_schema.arity(i))
@@ -236,14 +258,14 @@ definition: class
     do i = 1 to _ast.fields()
       ok = result.astfield(_ast.rule(_ast.owner(i)),_ast.name(i),_ast.source(i),_ast.mode(i),_ast.card(i))
     end
-    do i = 1 to stagecount()
-      call result.addstage(stageat(i))
+    do i = 1 to owner.stagecount()
+      call result.addstage(owner.stageat(i))
     end
-    do i = 0 to tokencount() - 1
-      call result.token(i,tokenname(i))
+    do i = 0 to owner.tokencount() - 1
+      call result.token(i,owner.tokenname(i))
     end
-    do i = 1 to messagecount()
-      call result.diagnostic(messagetext(i,1),messagetext(i,2),messagetext(i,3),messagemask(i))
+    do i = 1 to owner.messagecount()
+      call result.diagnostic(owner.messagetext(i,1),owner.messagetext(i,2),owner.messagetext(i,3),owner.messagemask(i))
     end
     return result.image(bytes)
 
@@ -259,16 +281,17 @@ definition: class
   /** Encoder-only row/pool construction. Never called by compiled(). */
   packfrozen: method = .binary
     arg bytes = .int
+    owner_ref = reference self; owner = dereference owner_ref
     budget = .llprepared..budget(bytes); sections = .binary[]; absent = .binary; raw = .binary
     profile = _hasparser; i = .int; size = .int; cursor = .int; total = .int
     config = .llprepared..writer(reference budget)
     rows = .llprepared..writer(reference budget); pool = .llprepared..writer(reference budget)
     settings = .string[]
-    settings[1] = backend(); settings[2] = encoding(); settings[3] = unicodeversion()
-    settings[4] = opening(); settings[5] = closing(); settings[6] = malformed()
-    settings[7] = unmatched(); settings[8] = expressionname()
+    settings[1] = owner.backend(); settings[2] = owner.encoding(); settings[3] = owner.unicodeversion()
+    settings[4] = owner.opening(); settings[5] = owner.closing(); settings[6] = owner.malformed()
+    settings[7] = owner.unmatched(); settings[8] = owner.expressionname()
     call frozenheader(reference config,'46444546'x as .binary,8,5,72,32,0,136)
-    call config.i64(eof()); call config.i64(sync()); call config.i64(_hasparser)
+    call config.i64(owner.eof()); call config.i64(owner.sync()); call config.i64(_hasparser)
     call config.i64(0); call config.i64(0)
     cursor = 136
     do i = 1 to 8
@@ -285,17 +308,18 @@ definition: class
       sections[2] = graph.frozenimage(reference budget); sections[3] = layout.frozenimage(reference budget)
       if budget.take(_parser.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
       sections[4] = _parser.image()
-      if budget.take(_parser.states(),16) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+      tables_ref = reference _parser; tables = dereference tables_ref
+      if budget.take(tables.states(),16) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
       sections[5] = _parser.directory()
     end
     if budget.take(_dfa.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
     sections[6] = _dfa.image(); sections[7] = _comments.frozenimage(reference budget)
     passes = .llprepared..writer(reference budget)
     pass_rows = .llprepared..writer(reference budget); pass_pool = .llprepared..writer(reference budget)
-    count = stagecount(); cursor = 32 + count * 8
+    count = owner.stagecount(); cursor = 32 + count * 8
     call frozenheader(reference passes,'46535453'x as .binary,count,0,32,0,0,cursor)
     do i = 1 to count
-      stage = stageat(i); data = stage.frozenimage(reference budget); size = <blen>(data)
+      stage = owner.stageat(i); data = stage.frozenimage(reference budget); size = <blen>(data)
       call pass_rows.u32(cursor); call pass_rows.u32(size); call pass_pool.raw(data); cursor = cursor + size
     end
     call passes.raw(pass_rows.finish()); call passes.raw(pass_pool.finish())
@@ -303,20 +327,20 @@ definition: class
     if pass_pool.status() <> 0 then do; call llprepared..reject(pass_pool.status(),pass_pool.error()); return absent; end
     if passes.status() <> 0 then do; call llprepared..reject(passes.status(),passes.error()); return absent; end
     sections[8] = passes.finish(); names = .string[]
-    do i = 0 to tokencount() - 1
-      names[i + 1] = tokenname(i)
+    do i = 0 to owner.tokencount() - 1
+      names[i + 1] = owner.tokenname(i)
     end
     sections[9] = frozenstrings(reference names,reference budget,'46544f4b'x as .binary)
     sections[10] = _schema.frozenimage(reference budget); sections[11] = _ast.frozenimage(reference budget)
     diagnostics = .llprepared..writer(reference budget)
     diagnostic_rows = .llprepared..writer(reference budget); diagnostic_pool = .llprepared..writer(reference budget)
-    count = messagecount(); cursor = 32 + count * 32
+    count = owner.messagecount(); cursor = 32 + count * 32
     call frozenheader(reference diagnostics,'46444941'x as .binary,count,0,32,0,0,cursor)
     field = .int
     do i = 1 to count
       do field = 1 to 4
-        if field = 4 then raw = messagemask(i)
-        else raw = messagetext(i,field) as .binary
+        if field = 4 then raw = owner.messagemask(i)
+        else raw = owner.messagetext(i,field) as .binary
         size = <blen>(raw)
         call diagnostic_rows.u32(cursor); call diagnostic_rows.u32(size)
         call diagnostic_pool.raw(raw); cursor = cursor + size
@@ -372,7 +396,10 @@ definition: class
     end
     if initialized(_dfa) = 0 then do; call llprepared..reject(3,'missing definition DFA'); return absent; end
     if _dfa.packed() = 0 then do; call llprepared..reject(2,'mutable DFA is outside prepared profile'); return absent; end
-    if _dfa.verify() = 0 then do; call llprepared..reject(3,_dfa.error()); return absent; end
+    if _dfa.verify() = 0 then do
+      dfa_ref = reference _dfa; dfa = dereference dfa_ref
+      call llprepared..reject(3,dfa.error()); return absent
+    end
     if profile then do
       if initialized(_parser) = 0 then do; call llprepared..reject(3,'missing definition LR tables'); return absent; end
       if _parser.status() <> 0 then do; call llprepared..reject(_parser.status(),_parser.error()); return absent; end
@@ -395,16 +422,16 @@ definition: class
       layout = _parser.grammar(); graph = layout.source()
       sections[2] = graph.image(reference budget); sections[3] = layout.image(reference budget)
       sections[4] = _parser.image()
-      if budget.take(_parser.states(),16) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+      tables_ref = reference _parser; tables = dereference tables_ref
+      if budget.take(tables.states(),16) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
       sections[5] = _parser.directory()
     end
     if budget.take(_dfa.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
     sections[6] = _dfa.image(); sections[7] = _comments.image(reference budget)
     passes = .llprepared..writer(reference budget)
     call passes.raw('4c535453'x as .binary); call passes.u32(1); call passes.u32(_stages[0])
-    stage = .llstage..rules
     do i = 1 to _stages[0]
-      stage = _stages[i]
+      stage_ref = reference _stages[i]; stage = dereference stage_ref
       if stage.error() <> '' then do; call llprepared..reject(3,stage.error()); return absent; end
       call passes.binary(stage.image(reference budget))
     end
@@ -468,6 +495,7 @@ definition: class
     _eof = config_numbers[1]; _sync = config_numbers[2]
     _comments = policies; _stages = passes; _tokens = token_names; _schema = projection; _ast = ast_schema
     _diagnosticname = diag_names; _diagnosticrule = diag_rules; _diagnostictext = diag_texts; _diagnosticmask = diag_masks
+    _recordsnapshot = nextrecordsnapshot()
     return 1
 
   usecomments: method = .void
@@ -492,11 +520,115 @@ definition: class
   astmap: method = .int
     arg rule = .string, kind = .string
     if _frozen then return llprepared..frozenmutation('language definition')
-    return _ast.mapping(rule,kind)
+    _compactid = 0
+    accepted = _ast.mapping(rule,kind)
+    _recordsnapshot = nextrecordsnapshot()
+    return accepted
   astfield: method = .int
     arg rule = .string, name = .string, source = .string, mode = .string, card = .string
     if _frozen then return llprepared..frozenmutation('language definition')
-    return _ast.field(rule,name,source,mode,card)
+    _compactid = 0
+    accepted = _ast.field(rule,name,source,mode,card)
+    _recordsnapshot = nextrecordsnapshot()
+    return accepted
+  /** Prepare the tree-free LR output mode once. These explicit allowances
+   * belong to preparation, independently of per-input recognition limits. */
+  recordplan: method = .llrecords..plan
+    arg work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _backend <> 'lr1' | _hasparser = 0 then return .llrecords..plan.failed(1,'LL_RECORD_BACKEND: semantic records require LR1')
+    if ?limits then return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
+    return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes)
+  /** Explicit generated record profile; ordinary recordplan() stays canonical. */
+  compactrecordplan: method = .llrecords..plan
+    arg work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _compactid < 1 then return .llrecords..plan.failed(1,'LL_RECORD_COMPACT: no generated execution bundle')
+    if ?limits then return _recordparser.recordplan(reference _ast,_compactid,work,bytes,limits)
+    return _recordparser.recordplan(reference _ast,_compactid,work,bytes)
+  recordidentity: method = .int
+    arg compact = 0
+    if compact then return _compactid
+    return _recordsnapshot
+  /** Generation-only sibling construction. LR states are built here, never
+   * by compactrecordplan() or a source parsing request. */
+  recordimage: method = .binary
+    arg canonical_ref = reference .binary, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    absent = .binary
+    if _backend <> 'lr1' | _hasparser <> 1 | <refvalid>(canonical_ref) = 0 then do; call llprepared..reject(2,'compact records require a generated LR definition'); return absent; end
+    base = _parser.grammar()
+    if ?limits = 0 then limits = .lllimits..policy.artifact(base.nonterminals() - 1)
+    plan = _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
+    if plan.status() <> 0 then do
+      status = 3; if plan.status() = 2 then status = 4
+      call llprepared..reject(status,plan.error()); return absent
+    end
+    size = plan.programsize()
+    remainingwork = lllimits..remaining(work,plan.usedwork()); remainingbytes = lllimits..remaining(bytes,plan.usedbytes())
+    if lllimits..admit('record.compact.work',remainingwork,0,size) = 0 | lllimits..admit('record.compact.bytes',remainingbytes,0,size) = 0 then do; call llprepared..reject(4,'compact program transfer exceeds preparation allowance'); return absent; end
+    remainingwork = lllimits..remaining(remainingwork,size); remainingbytes = lllimits..remaining(remainingbytes,size)
+    program = plan.program(); layout = .llcfg..productions.recording()
+    call layout.specialize(reference base,reference program,remainingwork,remainingbytes,limits)
+    if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return absent; end
+    budget = .llprepared..budget(lllimits..remaining(remainingbytes,layout.recordbytes()))
+    tables = .lllr..tables.recording(layout,limits)
+    if tables.status() <> 0 then do; call llprepared..reject(tables.status(),tables.error()); return absent; end
+    if budget.take(4,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    sections = .binary[]
+    sections[1] = recordkey(canonical_ref,reference budget)
+    sections[2] = layout.recordimage(reference budget)
+    sections[3] = tables.image(reference budget)
+    if budget.take(tables.states(),48) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    loaded = .lllr..tables.recordloaded(layout,sections[3])
+    if loaded.status() <> 0 then do; call llprepared..reject(loaded.status(),loaded.error()); return absent; end
+    sections[4] = loaded.directory()
+    total = 68; i = .int; cursor = .int
+    do i = 1 to 4
+      size = <blen>(sections[i])
+      if size < 1 | size > 4294967295 - total then do; call llprepared..reject(4,'compact sibling extent'); return absent; end
+      total = total + size
+    end
+    output = .llprepared..writer(reference budget)
+    call output.raw('4c524331'x as .binary); call output.u32(1); call output.u32(total)
+    call output.u32(1); call output.u32(4); cursor = 68
+    do i = 1 to 4
+      size = <blen>(sections[i]); call output.u32(i); call output.u32(cursor); call output.u32(size); cursor = cursor + size
+    end
+    do i = 1 to 4; call output.raw(sections[i]); end
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+  /** Install a complete generated sibling only after this receiver is owned. */
+  installrecords: method = .void
+    arg canonical_ref = reference .binary, sibling = .binary, bytes = 67108864
+    if _compactid > 0 then do; assembler signal 'ERROR','LL_RECORD_COMPACT: sibling already installed'; return; end
+    if _frozen <> 1 | _hasparser <> 1 then do; call llprepared..reject(3,'compact sibling requires frozen canonical LR owner'); return; end
+    extent = <blen>(sibling)
+    if extent < 68 then do; call llprepared..reject(3,'truncated compact sibling'); return; end
+    if bytes < extent then do; call llprepared..reject(4,'compact sibling exceeds byte allowance'); return; end
+    if <at..u32>(0) sibling <> 826495564 | <at..u32>(4) sibling <> 1 | <at..u32>(8) sibling <> extent | <at..u32>(12) sibling <> 1 | <at..u32>(16) sibling <> 4 then do; call llprepared..reject(3,'invalid compact sibling header'); return; end
+    budget = .llprepared..budget(bytes)
+    if budget.take(8,8) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    offsets = .int[]; sizes = .int[]; cursor = 68; i = .int; at = .int; first = .int; size = .int
+    do i = 1 to 4
+      at = 20 + (i - 1) * 12; first = <at..u32>(at + 4) sibling; size = <at..u32>(at + 8) sibling
+      if <at..u32>(at) sibling <> i | first <> cursor | size < 1 | size > extent - cursor then do; call llprepared..reject(3,'invalid compact sibling directory'); return; end
+      offsets[i] = first; sizes[i] = size; cursor = cursor + size
+    end
+    if cursor <> extent then do; call llprepared..reject(3,'compact sibling trailing extent'); return; end
+    if budget.take(extent) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    expected = recordkey(canonical_ref,reference budget)
+    if budget.take(sizes[1],2) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    actual = binsubstr(sibling,offsets[1] + 1,sizes[1]); same = 0
+    assembler bineq same,expected,actual
+    if same = 0 then do; call llprepared..reject(3,'LL_RECORD_OWNER: sibling differs from canonical grammar/CFG/AST'); return; end
+    if budget.take(sizes[2] + sizes[3] + sizes[4]) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    layoutbytes = binsubstr(sibling,offsets[2] + 1,sizes[2])
+    image = binsubstr(sibling,offsets[3] + 1,sizes[3]); directory = binsubstr(sibling,offsets[4] + 1,sizes[4])
+    base = _parser.grammar(); layout = .llcfg..productions.recording()
+    call layout.loadrecord(reference base,layoutbytes,reference budget)
+    if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return; end
+    candidate = .lllr..tables.recordloaded(layout,image,directory)
+    if candidate.status() <> 0 then do; call llprepared..reject(candidate.status(),candidate.error()); return; end
+    _recordparser = candidate; _compactid = nextrecordsnapshot()
+    return
   astschema: method = .llast..schema
     return _ast
   schema: method = .llproject..schema
@@ -619,6 +751,12 @@ definition: class
   borrowedparser: method = .lllr..parser
     arg input = .llcore..stream, fuel = 1000000
     return .lllr..parser.borrowed(reference _parser,input,fuel)
+  borrowedrecordparser: method = .lllr..parser
+    arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
+    return .lllr..parser.recording(reference _parser,input,plan,_recordsnapshot,fuel,entries)
+  borrowedcompactrecordparser: method = .lllr..parser
+    arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
+    return .lllr..parser.recording(reference _recordparser,input,plan,_compactid,fuel,entries)
   backend: method = .string
     return _backend
   grammar: method = .llcore..grammar
@@ -642,10 +780,11 @@ definition: class
     if _frozen then return configtext(5)
     return _close
   stages: method = .llstage..rules[]
+    owner_ref = reference self; owner = dereference owner_ref
     if _frozen then do
       result = .llstage..rules[]
-      do item = 1 to stagecount()
-        result[item] = stageat(item)
+      do item = 1 to owner.stagecount()
+        result[item] = owner.stageat(item)
       end
       return result
     end
@@ -682,6 +821,36 @@ compiled: procedure = .definition
     return absent
   end
   return absent
+
+/** Explicit generated sibling entry. Both values are prevalidated generated
+ * artifacts; fixed envelopes/pairing/derived layout are admitted atomically. */
+compiledrecords: procedure = .definition
+  arg canonical = .binary, sibling = .binary, bytes = 67108864
+  absent = .definition
+  candidate = compiled(canonical)
+  call candidate.installrecords(reference canonical,sibling,bytes)
+  return candidate
+
+/** Exact grammar/CFG/AST pairing key. Lexer policy remains canonical authority. */
+recordkey: procedure = .binary
+  arg source_ref = reference .binary, budget_ref = reference .llprepared..budget
+  absent = .binary
+  if <refvalid>(source_ref) = 0 | <refvalid>(budget_ref) = 0 then do; call llprepared..reject(3,'expired record pairing owner'); return absent; end
+  data = dereference source_ref; budget = dereference budget_ref
+  extent = <blen>(data)
+  if extent < 164 | <at..u32>(12) data <> 1 then do; call llprepared..reject(3,'record pairing requires canonical frozen LR data'); return absent; end
+  output = .llprepared..writer(budget_ref)
+  if budget.take(3,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+  ids = .int[]; ids[1] = 2; ids[2] = 3; ids[3] = 11
+  do i = 1 to 3
+    first = frozenfirst(source_ref,ids[i],1); size = frozenfirst(source_ref,ids[i],1,1)
+    if first < 164 | size < 1 | size > extent - first then do; call llprepared..reject(3,'canonical pairing section extent'); return absent; end
+    if budget.take(size) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    part = (<at..binary>(first,size) data)
+    call output.binary(part)
+  end
+  if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+  return output.finish()
 
 /** Load one complete data-only definition. A handled failure returns absence,
  * never the local candidate. No new factory-return convention is required. */
@@ -864,12 +1033,16 @@ request: class
   _trivialimit = .int
   _triviasealed = .int
   _trivia = .llcomments..regions
+  _recordresult = .llrecords..result
+  _recordselected = .int
+  _recordready = .int
   *: factory
     arg language = .definition, source = .binary, ?limits = .lllimits..policy
     _borrowed = 0; _admitted = 1; _trivialimit = 0; _triviasealed = 0
+    _recordready = 0; _recordselected = 0
     empty_owner = reference .definition; _owner = empty_owner
     _language = language; _source = source; _root = 0; _status = 0; _offset = 0; _error = ''; _lexed = 0
-    _tokens = .llcore..stream.tokens(source); _tree = .llcore..tree.from_source(source)
+    _tokens = .llcore..stream.tokens(source)
     _forestroot = 0
     if ?limits = 0 then limits = .lllimits..policy()
     _limits = limits
@@ -884,8 +1057,9 @@ request: class
   borrowed: factory
     arg language = reference .definition, source = .binary, ?limits = .lllimits..policy, ?comments = .llcomments..rules
     _borrowed = 1; _admitted = 0; _owner = language; _trivialimit = 0; _triviasealed = 0
+    _recordready = 0; _recordselected = 0
     _source = source; _root = 0; _status = 0; _offset = 0; _error = ''; _lexed = 0
-    _tokens = .llcore..stream.tokens(source); _tree = .llcore..tree.from_source(source)
+    _tokens = .llcore..stream.tokens(source)
     _forestroot = 0
     if ?limits = 0 then limits = .lllimits..policy()
     _limits = limits
@@ -997,6 +1171,8 @@ request: class
     return parse_tokens(_tokens)
   parse_tokens: method = .int
     arg tokens = .llcore..stream
+    _recordready = 0; _recordselected = 0
+    assembler null _recordresult
     _triviasealed = 1
     at = .int; bytes = .binary; found = .string; fallback = .string
     ownerref = reference _language
@@ -1105,7 +1281,127 @@ request: class
     return _status
   tokens: method = .llcore..stream
     return _tokens
+  /** Recognize with the same prepared LR tables, producing compact semantic
+   * records directly. It constructs neither a derivation tree nor an AST. */
+  parse_records: method = .int
+    arg tokens = .llcore..stream, plan = reference .llrecords..plan
+    _triviasealed = 1; _root = 0; _recordselected = 1; _recordready = 0
+    assembler null _tree
+    assembler null _recordresult
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: live language definition required'; return _status; end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _limits.error() <> '' then do; _status = 3; _error = _limits.error(); return _status; end
+    if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
+    if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
+    _tokens = tokens
+    parser = language.borrowedrecordparser(tokens,plan,_limits.limit('parse.work'),_limits.limit('tree.entries'))
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
+    _recordready = 1
+    if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+      _recordresult = .llrecords..result(_status,_error,_offset,_recordresult.usedwork(),_recordresult.usedbytes())
+    end
+    return _status
+  /** Explicit generated record execution. Rejected input alone obtains its
+   * canonical diagnostic with the remaining SAME work and entry allowance. */
+  parse_compact_records: method = .int
+    arg tokens = .llcore..stream, plan = reference .llrecords..plan, canonicalplan = reference .llrecords..plan
+    _triviasealed = 1; _root = 0; _recordselected = 1; _recordready = 0
+    assembler null _tree
+    assembler null _recordresult
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: live language definition required'; return _status; end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _limits.error() <> '' then do; _status = 3; _error = _limits.error(); return _status; end
+    if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
+    if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
+    if <refvalid>(plan) = 0 | <refvalid>(canonicalplan) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: both prepared record plans required'; return _status; end
+    selected = dereference plan; original = dereference canonicalplan
+    if initialized(selected) = 0 | initialized(original) = 0 then do
+      _status = 3; _error = 'LL_RECORD_OWNER: constructed record plans required'; return _status
+    end
+    if (selected is .llrecords..plan) = 0 | (original is .llrecords..plan) = 0 then do
+      _status = 3; _error = 'LL_RECORD_OWNER: constructed record plans required'; return _status
+    end
+    if selected.status() <> 0 | original.status() <> 0 then do
+      _status = 3; if selected.status() = 2 | original.status() = 2 then _status = 2
+      _error = selected.error() || original.error(); return _status
+    end
+    if language.recordidentity(1) < 1 | selected.identity() <> language.recordidentity(1) | original.identity() <> language.recordidentity() then do
+      _status = 3; _error = 'LL_RECORD_OWNER: compact/canonical plan snapshot differs'; return _status
+    end
+    _tokens = tokens; workcap = _limits.limit('parse.work'); entrycap = _limits.limit('tree.entries')
+    parser = language.borrowedcompactrecordparser(tokens,plan,workcap,entrycap)
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
+    _recordready = 1
+    if _status = 0 | parser.recordrejected() = 0 then return _status
+    firstwork = max(0,_recordresult.usedwork()); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
+    if lllimits..advisory() = 0 then firstwork = min(workcap,firstwork)
+    remainingwork = lllimits..remaining(workcap,firstwork); remainingentries = lllimits..remaining(entrycap,firstentries)
+    /* The engine's failed local vectors have ended; release remaining owners
+     * before starting the existing canonical throwaway failure path. */
+    assembler null parser
+    _recordready = 0
+    assembler null _recordresult
+    if lllimits..allowance(remainingwork) = 0 | lllimits..allowance(remainingentries) = 0 then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic remainder'
+      _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes)
+      _recordready = 1
+      return _status
+    end
+    parser = language.borrowedrecordparser(tokens,canonicalplan,remainingwork,remainingentries)
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    replayed = parser.records()
+    if replayed.usedwork() < 0 | replayed.usedbytes() < 0 | replayed.usedwork() > 9223372036854775807 - firstwork | replayed.usedbytes() > 9223372036854775807 - firstbytes then do
+      _status = 3; _error = 'LL_REPRESENTATION_LIMIT: canonical record accounting'
+      _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes); _recordready = 1; return _status
+    end
+    usedwork = firstwork + replayed.usedwork(); usedbytes = firstbytes + replayed.usedbytes()
+    if _status = 0 then do
+      _status = 3; _error = 'LL_RECORD_COMPACT_INCONSISTENCY: canonical parser accepted rejected input'
+    end
+    else if lllimits..admit('lr.parse.work',workcap,usedwork) = 0 then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic work'
+      usedwork = workcap
+    end
+    else if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+    end
+    _recordresult = .llrecords..result(_status,_error,_offset,usedwork,usedbytes)
+    _recordready = 1
+    return _status
+  /** Transfer the successful result once into private destination storage.
+   * The destination must carry no live borrowed references. Refusal leaves
+   * the destination unchanged. An ordinary records() snapshot stays owned. */
+  take_records: method = .int
+    arg expose destination = .llrecords..result
+    if _recordready = 0 | _status <> 0 then return 0
+    assembler move destination,_recordresult
+    _recordready = 0
+    return 1
+  records: method = .llrecords..result
+    if _recordready then return _recordresult
+    if _status = 0 then return .llrecords..result(3,'LL_RECORD_RESULT: no completed semantic record result',_offset,0,0)
+    return .llrecords..result(_status,_error,_offset,0,0)
   tree: method = .llcore..tree
+    if _recordselected = 0 & (_tree is .llcore..tree) = 0 then _tree = .llcore..tree.from_source(_source)
     return _tree
   root: method = .int
     return _root
@@ -1116,19 +1412,24 @@ request: class
   /** Projection is explicit and refuses failed/forest requests. The original
    * derivation remains available even if an application arity check fails. */
   projection: method = .llproject..projection
+    /* Its factory reads source bytes before run() rejects root zero. Keep
+     * that complete failure contract even before an ordinary parse, or when
+     * projection is explicitly requested after selecting semantic records. */
+    source = tree()
+    if (source is .llcore..tree) = 0 then source = .llcore..tree.from_source(_source)
     ownerref = reference _language
     if _borrowed then do
       ownerref = _owner
       if languagealive(ownerref) = 0 then do
         _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
-        return .llproject..projection(_tree,0,.llproject..schema(),_limits.limit('tree.entries'))
+        return .llproject..projection(source,0,.llproject..schema(),_limits.limit('tree.entries'))
       end
     end
     language = dereference ownerref
-    if _borrowed & _admitted = 0 then return .llproject..projection(_tree,0,.llproject..schema(),_limits.limit('tree.entries'))
+    if _borrowed & _admitted = 0 then return .llproject..projection(source,0,.llproject..schema(),_limits.limit('tree.entries'))
     root = _root
     if _status <> 0 then root = 0
-    return .llproject..projection(_tree,root,language.schema(),_limits.limit('tree.entries'))
+    return .llproject..projection(source,root,language.schema(),_limits.limit('tree.entries'))
   /** Construct an owned AST only from a successful unique parse. */
   ast: method = .llast..tree
     ownerref = reference _language

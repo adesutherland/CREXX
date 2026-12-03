@@ -1,0 +1,190 @@
+/* cREXX License (MIT). Independent normal/cold graph and handler contracts.
+ * Hand targets are structural, not captured CFG output: normal control has
+ * authored successors, branch handlers are independent cold roots, and a
+ * returning handler's actual writes constrain the interrupted continuation.
+ * Implicit origin/routing and exact saved-policy histories are not requested. */
+options levelb
+import llir
+import llirgraph
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import llrxascatalog
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+one: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object
+  return body.emit(name,fields,at)
+two: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(name,fields,at)
+label: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, at = .llir..origin
+  fields = .object[]; fields[1] = .lltarget..operand.symbol(name) as .object
+  return body.record('label',fields,at)
+component: procedure = .int
+  arg profile = .lltargettransfer..profile, name = .string
+  catalog = .llrxascatalog..catalog()
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask(name) then return i
+  end
+  return 0
+
+/** A cold entry is an actual generic graph root. Unknown delivery state must
+ * not inherit a hot literal, while the normal path keeps its own literal. */
+coldroots: procedure = .int
+  failures = 0; ignored = .int
+  draft = .lltarget..draft('signal.roots','fixture:signal.roots',0)
+  at = draft.synthetic('independent hot return7 and cold handler read')
+  body = draft.procedure('main',1,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  installed = two(body,'sigbr',.lltarget..operand.symbol('caught'),.lltarget..operand.string('OTHER' as .binary),at)
+  hotreturn = one(body,'ret',body.reg('r',0),at)
+  caught = label(body,'caught',at)
+  coldreturn = one(body,'ret',body.reg('r',0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'cold-root source validates')
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  failures = failures + check(cfg.status() = 'ok','ordinary cold-root graph builds')
+  if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
+  index = dereference cfg.index(); hot = index.functionentry(source.procedureid('main')); cold = cfg.projectedblock(caught)
+  failures = failures + check(cfg.coldentries() = 1 & cfg.coldinstaller(1) = installed & cfg.projectedblock(cfg.coldentry(1)) = cold,'one authored branch installer retains its cold entry')
+  failures = failures + check(index.entryblock(hot) & index.entryblock(cold) & cfg.coldroot(cold) & index.reachable(cold),'generic reachability includes the cold root')
+  failures = failures + check(index.dominates(hot,cold) = 0 & index.idom(cold) = 0,'hot entry cannot dominate an independent cold entry')
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','normal/cold incoming state converges')
+  if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
+  integer = component(profile,'I')
+  hotvalue = flow.componentat(hotreturn,'r',0,integer); literal = hotvalue.literal()
+  coldvalue = flow.componentat(coldreturn,'r',0,integer)
+  failures = failures + check(hotvalue.known() & literal.kind() = 'I' & literal.index() = 7,'cold entry does not havoc an unrelated normal value')
+  failures = failures + check(coldvalue.known() = 0,'cold entry cannot borrow the successful hot literal')
+  effects = profile.handlereffects(source.procedureid('main'))
+  reads = 0
+  if effects.valid() then do i = 1 to effects.rows()
+    if effects.bank(i) = 'r' & effects.index(i) = 0 then reads = effects.readcomponents(i)
+  end
+  failures = failures + check(effects.valid() & reads <> 0,'cold handler read is an explicit scoped effect')
+  foreign = source
+  failures = failures + check(cfg.matches(reference foreign,reference profile) = 0,'copied target cannot borrow root facts')
+  tiny = .lltargetcfg..graph(reference source,reference profile,1,1)
+  failures = failures + check(tiny.status() = 'limit' & cfg.valid(),'refusal preserves the completed exact-owner graph')
+  return failures
+
+/** The installer stores a slot identity without changing its old value.
+ * Delivery at an unchanged binding defines the initialized typed shell. */
+bounddelivery: procedure = .int
+  failures = 0; ignored = .int; fields = .object[]; initialized = 0
+  draft = .lltarget..draft('signal.shell','fixture:signal.shell',0)
+  at = draft.synthetic('normal installation41 and delivered initialized shell')
+  body = draft.procedure('main',2,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(41),at)
+  fields[1] = .lltarget..operand.symbol('caught') as .object; fields[2] = body.reg('r',0) as .object
+  fields[3] = .lltarget..operand.string('OTHER' as .binary) as .object
+  installed = body.emit('sigbrv',fields,at)
+  hotreturn = one(body,'ret',body.reg('r',0),at)
+  caught = label(body,'caught',at)
+  delivered = two(body,'isinitialized',body.reg('r',1),body.reg('r',0),at)
+  ignored = one(body,'ret',body.reg('r',1),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'delivery shell source validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','delivery shell flow builds')
+  if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
+  integer = component(profile,'I'); objecttype = component(profile,'object-type'); attributes = component(profile,'attribute-count')
+  catalog = .llrxascatalog..catalog(); instruction = source.at(installed); initmask = catalog.deliveryinitializedflag(instruction.opcode())
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'flag' & domain.nativebit() = initmask then initialized = i
+  end
+  old = flow.componentat(hotreturn,'r',0,integer); literal = old.literal()
+  shell = flow.componentat(delivered,'r',0,objecttype); typename = shell.literal()
+  layout = flow.componentat(delivered,'r',0,attributes); count = layout.literal()
+  init = flow.flagat(delivered,'r',0,initialized); flag = init.literal()
+  failures = failures + check(old.known() & literal.kind() = 'I' & literal.index() = 41,'SIGBRV installation leaves old value41 unchanged')
+  failures = failures + check(shell.known() & typename.kind() = 'S' & typename.text() = 'rxfnsb.runtime_signal' & layout.known() & count.index() = 6 & init.known() & flag.index() = 0,'cold delivery defines the initialized typed runtime-signal shell')
+  return failures
+
+/** Returning handler writes invalidate their own continuation coordinates;
+ * they cannot turn an unrelated normal local into frame-wide havoc. */
+returningwrites: procedure = .int
+  failures = 0; ignored = .int
+  draft = .lltarget..draft('signal.resume','fixture:signal.resume',1)
+  at = draft.synthetic('handler write g0 reaches a polling backedge')
+  body = draft.procedure('main',1,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  ignored = two(body,'load',body.reg('g',0),.lltarget..operand.integer(0),at)
+  ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OTHER' as .binary),at)
+  ignored = label(body,'again',at)
+  fields = .object[]; fields[1] = .lltarget..operand.symbol('done') as .object
+  fields[2] = body.reg('g',0) as .object; fields[3] = .lltarget..operand.integer(1) as .object
+  polled = body.emit('beq',fields,at)
+  ignored = one(body,'signal',.lltarget..operand.string('OTHER' as .binary),at)
+  ignored = one(body,'br',.lltarget..operand.symbol('again'),at)
+  ignored = label(body,'done',at)
+  returned = one(body,'ret',body.reg('r',0),at)
+  handler = draft.procedure('handler',0,at)
+  ignored = two(handler,'load',handler.reg('g',0),.lltarget..operand.integer(1),at)
+  empty = .object[]; ignored = handler.emit('ret',empty,at)
+  source = draft.finish(); failures = failures + check(source.valid(),'returning-write source validates')
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','returning-write flow converges')
+  if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
+  integer = component(profile,'I'); changed = flow.componentat(polled,'g',0,integer)
+  unchanged = flow.componentat(returned,'r',0,integer); literal = unchanged.literal()
+  failures = failures + check(changed.known() = 0,'handler g0 write prevents forever-cached polling zero')
+  failures = failures + check(unchanged.known() & literal.kind() = 'I' & literal.index() = 7,'global handler write preserves unrelated local7 precision')
+  effects = profile.handlereffects(source.procedureid('main')); writes = 0
+  if effects.valid() then do i = 1 to effects.rows()
+    if effects.bank(i) = 'g' & effects.index(i) = 0 then writes = effects.writecomponents(i)
+  end
+  failures = failures + check(effects.valid() & writes <> 0,'returning handler publishes its actual global write')
+  return failures
+
+/** Ordinary graph construction must not enumerate runtime save stacks or
+ * multiply every implicit origin by every installer. This is structural,
+ * bounded default-construction proof, with no timing threshold. */
+boundedconstruction: procedure = .int
+  arg instructions = .int
+  failures = 0; ignored = .int; i = .int
+  draft = .lltarget..draft('signal.bounded.' || instructions,'fixture:signal.bounded',0)
+  at = draft.synthetic('finite normal graph with eight retained cold entries')
+  body = draft.procedure('main',1,at)
+  do i = 1 to 8
+    ignored = two(body,'sigbr',.lltarget..operand.symbol('caught.' || i),.lltarget..operand.string('OTHER' as .binary),at)
+  end
+  ignored = label(body,'again',at)
+  pushed = one(body,'sigpush',.lltarget..operand.string('OTHER' as .binary),at)
+  do i = 1 to instructions
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(i),at)
+  end
+  ignored = one(body,'br',.lltarget..operand.symbol('again'),at)
+  do i = 1 to 8
+    ignored = label(body,'caught.' || i,at)
+    ignored = one(body,'ret',.lltarget..operand.integer(i),at)
+  end
+  source = draft.finish(); failures = failures + check(source.valid(),'bounded construction source validates ' || instructions)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  failures = failures + check(cfg.status() = 'ok','growing runtime saves do not require exhaustive ordinary CFG histories ' || instructions)
+  if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
+  failures = failures + check(cfg.edges() <= source.records() * 2 & cfg.coldentries() = 8 & cfg.outedges(pushed) = 1,'normal control plus finite cold entries has no instruction-by-installer edge cross-product ' || instructions || ': edges=' || cfg.edges() || ',records=' || source.records() || ',coldentries=' || cfg.coldentries() || ',push.outedges=' || cfg.outedges(pushed))
+  return failures
+
+main: procedure = .int
+  failures = coldroots() + bounddelivery() + returningwrites() + boundedconstruction(32) + boundedconstruction(64)
+  say 'TARGET_SIGNAL_CFG|failures=' || failures
+  return failures

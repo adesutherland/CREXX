@@ -1,0 +1,15 @@
+/* Nonadjacent copied count2 selects exactly r4/r5, in that order.
+ * Unused r9 must not fix that group or the local-bank boundary. Output: 16. */
+.globals=0
+probe() .expose=postlink.sum
+  .meta "postlink.sum"="b" ".int" probe() "p1=.int,p2=.int"
+main() .locals=10 .entry=program-default
+  load r6,2
+  icopy r3,r6
+  load r4,7
+  load r5,9
+  load r9,123
+  call r0,probe(),r3
+  itos r0
+  say r0
+  ret 0

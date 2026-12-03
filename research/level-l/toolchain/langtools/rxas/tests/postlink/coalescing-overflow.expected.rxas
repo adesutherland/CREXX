@@ -1,0 +1,11 @@
+/* Independent retained target: the failed setter and its distinct old
+ * component remain; the typed commit copies the retained I7. */
+.globals=0
+main() .locals=2 .entry=program-default
+  load r0,7
+  load r1,5
+  iadd r0,r1,9223372036854775807
+  icopy r1,r0
+  itos r1
+  say r1
+  ret 0

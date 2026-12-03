@@ -2096,6 +2096,40 @@ static OperandType constant_substitution_assembler_operand_type(ASTNode *node,
     }
 }
 
+/* Resolve one validated source instruction through the canonical catalogue.
+ * The optional replacement is also used by immediate-form legality checks. */
+static const OpInfo *constant_assembler_form(ASTNode *assembler,
+                                            Symbol *symbol,
+                                            ValueType replacement_type) {
+    ASTNode *child;
+    OperandType *types;
+    size_t operand_count = 0, operand_index = 0;
+    char *name, *cursor;
+    const OpInfo *instruction;
+
+    if (!assembler || assembler->node_type != ASSEMBLER ||
+        !assembler->node_string) return NULL;
+    for (child = assembler->child; child; child = child->sibling) operand_count++;
+    types = operand_count ? malloc(operand_count * sizeof(*types)) : NULL;
+    if (operand_count && !types) return NULL;
+    for (child = assembler->child; child; child = child->sibling) {
+        types[operand_index++] = constant_substitution_assembler_operand_type(
+                child, symbol, replacement_type);
+    }
+    name = malloc(assembler->node_string_length + 1);
+    if (!name) {
+        free(types);
+        return NULL;
+    }
+    memcpy(name, assembler->node_string, assembler->node_string_length);
+    name[assembler->node_string_length] = 0;
+    for (cursor = name; *cursor; cursor++) *cursor = (char)tolower((unsigned char)*cursor);
+    instruction = src_instv(name, types, operand_count);
+    free(name);
+    free(types);
+    return instruction;
+}
+
 /* Inlining introduces ordinary assignments after the final assembler
  * validation pass. Constant propagation may remove one of those assignments,
  * but only when every affected assembler statement has a legal immediate
@@ -2107,44 +2141,9 @@ static int constant_substitution_preserves_assembler_forms(Symbol *symbol,
     if (!symbol) return 1;
     for (i = 0; i < sym_nond(symbol); i++) {
         ASTNode *use = sym_trnd(symbol, i)->node;
-        ASTNode *assembler;
-        ASTNode *child;
-        OperandType *types;
-        size_t operand_count;
-        size_t operand_index;
-        char *name;
-        char *cursor;
-        int legal;
-
         if (!use || !use->parent || use->parent->node_type != ASSEMBLER) continue;
-        assembler = use->parent;
-
-        operand_count = 0;
-        for (child = assembler->child; child; child = child->sibling) operand_count++;
-        types = operand_count ? malloc(operand_count * sizeof(*types)) : 0;
-        if (operand_count && !types) return 0;
-
-        operand_index = 0;
-        for (child = assembler->child; child; child = child->sibling) {
-            types[operand_index++] = constant_substitution_assembler_operand_type(
-                child, symbol, replacement_type);
-        }
-
-        name = malloc(assembler->node_string_length + 1);
-        if (!name) {
-            free(types);
-            return 0;
-        }
-        memcpy(name, assembler->node_string, assembler->node_string_length);
-        name[assembler->node_string_length] = 0;
-        for (cursor = name; *cursor; cursor++) *cursor = (char)tolower((unsigned char)*cursor);
-
-        legal = src_instv(name, types, operand_count) != 0;
-        free(name);
-        free(types);
-        if (!legal) return 0;
+        if (!constant_assembler_form(use->parent, symbol, replacement_type)) return 0;
     }
-
     return 1;
 }
 
@@ -2309,6 +2308,163 @@ static void explicit_constant_in_scope(Symbol *symbol, Payload *payload) {
     ast_prun(target_node->parent);
 }
 
+/* These entries can bypass an otherwise source-linear initializer. The native
+ * flow overlay is built after this pass, so implicit promotion must withhold
+ * the proof here rather than infer dominance from symbol-use order. */
+static int implicit_constant_has_alternate_entry(ASTNode *node,
+                                                  ASTNode *callable,
+                                                  Symbol *symbol,
+                                                  int private_local) {
+    ASTNode *child;
+    if (!node) return 0;
+    if (node != callable &&
+        (node->node_type == PROCEDURE || node->node_type == METHOD ||
+         node->node_type == FACTORY || node->node_type == MATCH)) return 0;
+    switch (node->node_type) {
+        case LABEL: case FRAME_LABEL: case FRAME_BRANCH:
+        case SIGNAL_BLOCK: case SIGNAL_HANDLER:
+        case FRAME_HANDLER_ON: case FRAME_HANDLER_OFF:
+        case LEVELC_SIGNAL:
+            return 1;
+        case ASSEMBLER: {
+            const OpInfo *instruction = constant_assembler_form(node, NULL, TP_UNKNOWN);
+            RxOpEffects effects;
+            RxOpSignalContract signal;
+            unsigned int bindings = RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE |
+                    RXOP_SEM_REFERENCE_CREATE | RXOP_SEM_REFERENCE_READ |
+                    RXOP_SEM_REFERENCE_WRITE | RXOP_SEM_REFERENCE_RELEASE;
+            if (!instruction || instruction->flow != FLOW_NEXT ||
+                (instruction->flags & FLG_IMPLICIT_REG_USE)) return 1;
+            effects = rxop_effects(instruction->opcode);
+            signal = rxop_signal_contract(instruction->opcode);
+            if (effects.semantics & (RXOP_SEM_LIFETIME_END | RXOP_SEM_INDIRECT_WRITE)) {
+                Symbol *receiver = node->child && node->child->symbolNode
+                        ? node->child->symbolNode->symbol : NULL;
+                /* The factory owner already guarantees NULL before this
+                 * synthetic resize. It is distinct owned object storage,
+                 * not an alias/escape of the fresh private scalar formal. */
+                if (!private_local || node->source_provenance != AST_SOURCE_SYNTHETIC ||
+                    effects.semantics != (RXOP_SEM_LIFETIME_END | RXOP_SEM_INDIRECT_WRITE) ||
+                    rxop_component_writes(instruction->opcode, 0) != RXOP_COMPONENT_ATTRIBUTE_COUNT ||
+                    rxop_format_operand_type(instruction->format, 1) != OP_INT ||
+                    !receiver || receiver == symbol || !receiver->is_factory ||
+                    receiver->type != TP_OBJECT || receiver->scope != symbol->scope ||
+                    receiver->inline_value_alias || receiver->has_reference_target ||
+                    receiver->is_ref_arg) return 1;
+            }
+            if (effects.state != RXOP_EFFECT_CLASSIFIED ||
+                effects.implicit != RXOP_IMPLICIT_NONE ||
+                (effects.semantics & (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL |
+                    RXOP_SEM_RETURN | RXOP_SEM_INDIRECT_BRANCH | RXOP_SEM_OPAQUE)) ||
+                rxop_callback_obligations(instruction->opcode) ||
+                signal.state == RXOP_SIGNAL_STATE_UNKNOWN ||
+                (signal.properties & (RXOP_SIGNAL_PROP_POLICY_WRITE |
+                    RXOP_SIGNAL_PROP_PENDING_WRITE))) return 1;
+            /* A failing guard is an outgoing edge, not an entry after init.
+             * Exact pointer operations on other storage do not expose this
+             * private scalar. A binding which names it still pins identity. */
+            if (effects.semantics & bindings) {
+                for (child = node->child; child; child = child->sibling) {
+                    if (child->symbolNode && child->symbolNode->symbol == symbol) return 1;
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    for (child = node->child; child; child = child->sibling) {
+        if (implicit_constant_has_alternate_entry(child, callable, symbol, private_local)) return 1;
+    }
+    return 0;
+}
+
+/* A bounded structural dominance proof for implicit constants only. Check
+ * each local in its actual owning instruction region, including fresh inline
+ * bindings. Private locals may be initialized after unrelated earlier work,
+ * but every substituted value use must still follow that direct initializer.
+ * A conditional first write is not the declaration's default value. */
+static int implicit_constant_entry_initializer(Symbol *symbol,
+                                                ASTNode *initializer) {
+    ASTNode *callable, *body, *region, *statement, *use, *top;
+    size_t i;
+    int found, private_local;
+
+    if (!symbol || !initializer) return 0;
+    callable = ast_proc(initializer);
+    if (!callable) return 0;
+    body = ast_chld(callable, INSTRUCTIONS, 0);
+    if (!body) return 0;
+    private_local = symbol->scope &&
+                    (symbol->scope->type == SCOPE_PROCEDURE ||
+                     symbol->scope->type == SCOPE_LOCAL) &&
+                    !symbol->is_arg && !symbol->is_ref_arg &&
+                    !symbol->exposed && !symbol->is_global_var &&
+                    !symbol->has_reference_target && !symbol->inline_value_alias;
+    if (initializer->parent != body) {
+        /* A nested region can prove entry only for its own private symbol.
+         * A conditional/loop first write to parent storage still fails here. */
+        region = symbol->scope ? symbol->scope->defining_node : NULL;
+        if (!region || !private_local) return 0;
+        if (region->node_type == BLOCK_EXPR || region->node_type == DO) {
+            body = ast_chld(region, INSTRUCTIONS, 0);
+        } else if (region->node_type == INSTRUCTIONS) {
+            body = region;
+        } else if (region == callable && initializer->parent &&
+                   initializer->parent->node_type == INSTRUCTIONS) {
+            /* Constant IF folding can retain an unconditional instruction
+             * carrier without moving its parent-owned symbols. Only plain
+             * instruction ancestors connect this region to callable entry. */
+            ASTNode *ancestor = initializer->parent;
+            while (ancestor && ancestor != body && ancestor->node_type == INSTRUCTIONS)
+                ancestor = ancestor->parent;
+            if (ancestor != body) return 0;
+            body = initializer->parent;
+        } else return 0;
+        if (!body || body->scope != symbol->scope ||
+            initializer->parent != body) return 0;
+    }
+    if (implicit_constant_has_alternate_entry(body, callable, symbol, private_local)) return 0;
+    for (statement = body->child; statement && statement != initializer;
+         statement = statement->sibling) {
+        switch (statement->node_type) {
+            case DEFINE: case CONSTANT_DEF: case ARGS: case NOP:
+                break;
+            case ASSIGN:
+                if ((!statement->child ||
+                     statement->child->node_type != VAR_TARGET ||
+                     !statement->child->sibling ||
+                     statement->child->sibling->node_type != CONSTANT ||
+                     statement->child->sibling->sibling) && !private_local) return 0;
+                break;
+            default:
+                if (!private_local) return 0;
+                break;
+        }
+    }
+    if (!statement) return 0;
+    for (i = 0; i < sym_nond(symbol); i++) {
+        use = sym_trnd(symbol, i)->node;
+        if (!use || !use->parent || ast_proc(use) != callable) return 0;
+        if (use->parent == initializer && use->node_type == VAR_TARGET) continue;
+        if (use->parent->node_type == DEFINE) {
+            if (use->parent->parent != body) return 0;
+            continue;
+        }
+        if (constant_symbol_use_keeps_identifier(use)) continue;
+        top = use;
+        while (top->parent && top->parent != body) top = top->parent;
+        if (top->parent != body) return 0;
+        found = 0;
+        for (statement = initializer->sibling; statement;
+             statement = statement->sibling) {
+            if (statement == top) { found = 1; break; }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
 /* Propagate constant symbols handler */
 static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
     /* TODO the logic here must be revisited once we have control flow analysis */
@@ -2348,6 +2504,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
 
     n = sym_trnd(symbol, 0)->node;
     if (n->parent->node_type == ASSIGN  && n->node_type == VAR_TARGET && n->sibling->node_type == CONSTANT) {
+        if (!implicit_constant_entry_initializer(symbol, n->parent)) return;
         /* OK this could be a constant symbol */
         value_node = n->sibling;
         /* Check to see if it is updated */
@@ -2370,6 +2527,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
 
     else if (n->parent->node_type == DEFINE) {
         /* OK - an explicit declaration, this could be a constant symbol */
+        if (!implicit_constant_entry_initializer(symbol, n->parent)) return;
 
         /* After the "define" usage could be an "assign" - this is the value of the constant */
         if (sym_nond(symbol) < 2) m = 0;
@@ -2383,6 +2541,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
             }
 
             if (m->node_type == VAR_TARGET && m->sibling->node_type == CONSTANT) {
+                if (!implicit_constant_entry_initializer(symbol, m->parent)) return;
                 value_node = m->sibling;
                 value_type = value_node->value_type;
                 int_value = value_node->int_value;

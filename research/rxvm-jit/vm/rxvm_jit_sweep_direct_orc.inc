@@ -120,10 +120,11 @@ struct DirectValueIR {
         store(null, cell, offsetof(rxvm_reference_cell, debug_name));
         clear_scalar(destination);
         store(cell, destination, offsetof(value, reference_payload));
-        ir.CreateStore(ir.getInt8(1), lifetimes);
+        auto *flags = ir.CreateLoad(ir.getInt8Ty(), lifetimes);
+        ir.CreateStore(ir.CreateOr(flags, ir.getInt8(RXVM_JIT_REFERENCE_DIRTY)), lifetimes);
     }
 
-    llvm::Value *move_scalar_return(llvm::Value *source, llvm::Value *source_base,
+    llvm::Value *copy_scalar_return(llvm::Value *source, llvm::Value *source_base,
                                    llvm::Value *destination) {
         require(ir.CreateAnd(ir.CreateIsNotNull(source), ir.CreateIsNotNull(destination)));
         require(ir.CreateAnd(ir.CreateICmpEQ(source, source_base),
@@ -136,13 +137,12 @@ struct DirectValueIR {
             require(ir.CreateAnd(ir.CreateIsNull(identity), ir.CreateIsNull(payload)));
         }
         require(ir.CreateIsNull(load(ir.getInt32Ty(), source, offsetof(value, string_length))));
+        require(ir.CreateIsNull(load(code.word, source, offsetof(value, binary_length))));
         for (size_t offset : {offsetof(value, num_attributes), offsetof(value, max_num_attributes),
                               offsetof(value, num_attribute_buffers)})
             require(ir.CreateIsNull(load(code.word, source, offset)));
 
-        // This is the scalar subset of move_value. Both cells have proved
-        // there is no storage or reference ownership to release or transfer.
-        clear_buffer_metadata(destination);
+        // COPY leaves the source and the destination's owned capacity intact.
         auto *result = load(ir.getInt64Ty(), source, offsetof(value, int_value));
         store(result, destination, offsetof(value, int_value));
         store(load(ir.getInt32Ty(), source, offsetof(value, status)), destination,
@@ -151,13 +151,15 @@ struct DirectValueIR {
               offsetof(value, float_value));
         store(load(pointer, source, offsetof(value, object_type)), destination,
               offsetof(value, object_type));
-        store(load(ir.getInt32Ty(), source, offsetof(value, native_payload_flags)), destination,
-              offsetof(value, native_payload_flags));
+        store(ir.getInt32(0), destination, offsetof(value, native_payload_flags));
+        store(ir.getInt32(0), destination, offsetof(value, string_length));
+        store(llvm::ConstantInt::get(code.word, 0), destination, offsetof(value, binary_length));
+        store(llvm::ConstantInt::get(code.word, 0), destination, offsetof(value, num_attributes));
 #ifndef NUTF8
-        store(load(ir.getInt32Ty(), source, offsetof(value, string_chars)), destination,
-              offsetof(value, string_chars));
+        store(ir.getInt32(0), destination, offsetof(value, string_chars));
+        store(ir.getInt32(0), destination, offsetof(value, string_cache_byte_pos));
+        store(ir.getInt32(0), destination, offsetof(value, string_cache_char_pos));
 #endif
-        clear_scalar(source);
         return result;
     }
 };

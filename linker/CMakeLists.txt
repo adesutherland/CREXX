@@ -6,10 +6,18 @@ set(CMAKE_C_STANDARD 99)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
-add_executable(rxlink rxlinkmain.c ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
-target_link_libraries(rxlink rxbin platform)
+add_library(rxlink_main_object OBJECT rxlinkmain.c)
+add_executable(rxlink $<TARGET_OBJECTS:rxlink_main_object>
+        ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
+target_link_libraries(rxlink rxdaslib)
 target_include_directories(rxlink PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ../assembler ../disassembler ../interpreter
+        ../platform
+        ../binutils/include)
+target_include_directories(rxlink_main_object PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ../assembler ../disassembler ../interpreter
         ../platform
         ../binutils/include)
 
@@ -319,6 +327,35 @@ add_test(NAME rxlink_core_provider_requirements
 set_tests_properties(rxlink_core_provider_requirements PROPERTIES
         LABELS "linker;metadata;native;regression" TIMEOUT 60
         CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas")
+
+add_test(NAME rxlink_inline_foreign_seal_rejected
+        COMMAND ${CMAKE_COMMAND}
+            -DRXAS=$<TARGET_FILE:rxas> -DRXLINK=$<TARGET_FILE:rxlink>
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_inline_foreign_seal.rxas
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/tests_link_inline_foreign_seal
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inline_foreign_seal.cmake)
+set_tests_properties(rxlink_inline_foreign_seal_rejected PROPERTIES
+        LABELS "linker;inline;negative;regression" TIMEOUT 30
+        CREXX_PREP_TARGETS "rxas;rxlink")
+
+if(BUILD_TESTING)
+  add_executable(mutate_inline_rxbin EXCLUDE_FROM_ALL tests/mutate_inline_rxbin.c)
+  target_link_libraries(mutate_inline_rxbin PRIVATE rxbin platform)
+  target_include_directories(mutate_inline_rxbin PRIVATE ../binutils/include ../platform)
+  set_target_properties(mutate_inline_rxbin PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  add_test(NAME rxlink_inline_relink
+        COMMAND ${CMAKE_COMMAND}
+            -DVM=$<TARGET_FILE:rxbvm> -DASSEMBLER=$<TARGET_FILE:rxas>
+            -DLINKER=$<TARGET_FILE:rxlink> -DDISASSEMBLER=$<TARGET_FILE:rxdas>
+            -DMUTATOR=$<TARGET_FILE:mutate_inline_rxbin>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline-relink-work
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/inline_relink.cmake)
+  set_tests_properties(rxlink_inline_relink PROPERTIES
+        PASS_REGULAR_EXPRESSION "RXLINK_INLINE_RELINK[|]failures=0"
+        LABELS "linker;inline;regression" TIMEOUT 120
+        CREXX_PREP_TARGETS "rxas;rxlink;rxdas;rxbvm;mutate_inline_rxbin")
+endif()
 
 crexx_finalize_directory_qa_tiers()
 

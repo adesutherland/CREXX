@@ -1,0 +1,642 @@
+/* cREXX License (MIT). Typed IR slots over the shared sparse SSA overlay. */
+options levelb
+namespace llirssair expose analysis persistentanalysis
+import rxfnsb
+import llir
+import llirgraph
+import llirssa
+
+boot: initialiser expose serial
+  serial = 0
+  return
+nextidentity: procedure = .int expose serial
+  if serial = 9223372036854775807 then assembler signal "ERROR","LL_IR_SSA_IR: identities exhausted"
+  serial = serial + 1
+  return serial
+bad: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+
+/** Only the facade is copied into the generic engine; its reference binds the
+ * surviving adapter receiver, never a helper-local arena or analysis value. */
+reduction: class implements .llirssa..reducer
+  _owner = reference .analysis
+  _identity = .int
+  *: factory
+    arg owner = reference .analysis
+    _owner = owner; original = dereference owner; _identity = original.identity()
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    original = dereference _owner
+    return original.inputvalid() & original.identity() = _identity
+  identity: method = .int
+    return _identity
+  truth: method = .int
+    arg token = .int
+    original = dereference _owner
+    return original.tokentruth(token)
+  reduce: method = .int
+    arg kind = .int, tag = .int, inputs = .int[], previous = .int
+    original = dereference _owner
+    return original.reduce(kind,tag,inputs,previous)
+
+/** Demand is the actual load/store footprint and an optional sealed access
+ * projection. A valid operation/slot pair outside it returns token zero,
+ * meaning omitted, never absence. Tokens 1/2 are defined-unknown/possibly-dirty;
+ * constants are interned by exact type and bytes. No arithmetic is interpreted.
+ * @param owner Original frozen index variable, kept alive for every query.
+ * @param work Enclosing adapter plus generic-engine work allowance.
+ * @param bytes Enclosing logical storage allowance, not VM heap/RSS.
+ * @param projection Optional exact-index declared slot access/effect premises.
+ */
+analysis: class
+  _owner = reference .llirgraph..index
+  _source = reference .llir..module
+  _projection = reference .llirgraph..access
+  _projected = .int
+  _projectionid = .int
+  _indexid = .int
+  _identity = .int
+  _status = .string
+  _message = .string
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _graph = .llirssa..graph
+  _graphready = .int
+  _slotkey = .int[]
+  _valuenode = .int[]
+  _current = .int[]
+  _touched = .int[]
+  _opaque = .int[]
+  _pendingnode = .int[]
+  _pendingkey = .int[]
+  _pendingblock = .int[]
+  _pointhead = .int[]
+  _pointslot = .int[]
+  _pointbefore = .int[]
+  _pointafter = .int[]
+  _pointnext = .int[]
+  _types = .int[]
+  _bits = .binary[]
+  _hashes = .int[]
+  _next = .int[]
+  _heads = .int[]
+  *: factory
+    arg owner = reference .llirgraph..index, work = 1000000, bytes = 67108864, ?projection = reference .llirgraph..access
+    _owner = owner; _identity = nextidentity(); _status = 'building'
+    _worklimit = work; _bytelimit = bytes
+    if ?projection then do; _projection = projection; _projected = 1; end
+    return
+  identity: method = .int
+    return _identity
+  inputvalid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    index = dereference _owner
+    if index.valid() = 0 then return 0
+    if _indexid > 0 & index.identity() <> _indexid then return 0
+    if _projected then do
+      if <refvalid>(_projection) = 0 then return 0
+      projection = dereference _projection
+      if projection.matches(_owner) = 0 then return 0
+      if _projectionid > 0 & projection.identity() <> _projectionid then return 0
+    end
+    return 1
+  fail: method = .int
+    arg status = .string, message = .string
+    if status <> 'limit' & status <> 'invalid' then status = 'invalid'
+    if _status = 'building' | _status = 'ok' then do; _status = status; _message = message; end
+    return 0
+  usedwork: method = .int
+    result = _work
+    if _graphready then do
+      graph_ref = reference _graph; graph = dereference graph_ref
+      result = result + graph.usedwork()
+    end
+    return result
+  usedbytes: method = .int
+    result = _bytes
+    if _graphready then do
+      graph_ref = reference _graph; graph = dereference graph_ref
+      result = result + graph.usedbytes()
+    end
+    return result
+  charge: method = .int
+    arg work = .int, bytes = 0
+    if _status <> 'building' & _status <> 'ok' then return 0
+    if work < 0 | bytes < 0 | work > _worklimit - usedwork() | bytes > _bytelimit - usedbytes() then return fail('limit','LL_RESOURCE_LIMIT: ir.ssa.ir work/bytes')
+    _work = _work + work; _bytes = _bytes + bytes
+    if _graphready then return _graph.tighten(_worklimit - usedwork(),_bytelimit - usedbytes())
+    return 1
+  intern: method = .int
+    arg typeid = .int, bits = .binary
+    i = .int; j = .int; hash = .int; bucket = .int; size = .int; equal = .int; held = .binary
+    if _status <> 'building' then return fail('invalid','LL_IR_SSA_IR: constants are sealed')
+    hash = typeid % 2147483647
+    do j = 0 to <blen>(bits) - 1
+      if charge(1) = 0 then return 0
+      hash = (hash * 33 + <at..u8>(j) bits) % 2147483647
+    end
+    bucket = hash % _heads[0] + 1; i = _heads[bucket]
+    do while i > 0
+      if charge(1) = 0 then return 0
+      if _types[i] = typeid & _hashes[i] = hash then do
+        held = _bits[i]; equal = <blen>(held) = <blen>(bits)
+        if equal then do j = 0 to <blen>(bits) - 1
+          if charge(1) = 0 then return 0
+          if <at..u8>(j) held <> <at..u8>(j) bits then do; equal = 0; leave; end
+        end
+        if equal then return i
+      end
+      i = _next[i]
+    end
+    if _types[0] - 2 >= _heads[0] * 2 then do
+      size = _heads[0] * 2 + 1
+      if charge(size + _types[0],size * 8) = 0 then return 0
+      heads = .int[]; do j = 1 to size; heads[j] = 0; end
+      do j = 3 to _types[0]
+        bucket = _hashes[j] % size + 1; _next[j] = heads[bucket]; heads[bucket] = j
+      end
+      _heads = heads
+    end
+    if charge(1,32 + <blen>(bits)) = 0 then return 0
+    bucket = hash % _heads[0] + 1
+    token = _types[0] + 1; _types[token] = typeid; _bits[token] = bits; _hashes[token] = hash
+    _next[token] = _heads[bucket]; _heads[bucket] = token
+    return token
+  join: method = .int
+    arg left = .int, right = .int
+    if left = 0 then return right
+    if right = 0 | left = right then return left
+    if left = 2 | right = 2 then return 2
+    return 1
+  reduce: method = .int
+    arg kind = .int, tag = .int, inputs = .int[], previous = .int
+    if _status <> 'building' then return 0
+    if charge(inputs[0] + 1) = 0 then return 0
+    if kind = 4 then return 2
+    answer = 0
+    if kind = 2 & tag = 1 then answer = inputs[1]
+    else if kind = 2 & tag = 2 then answer = join(inputs[1],2)
+    else do i = 1 to inputs[0]; answer = join(answer,inputs[i]); end
+    return join(previous,answer)
+  tokentruth: method = .int
+    arg token = .int
+    if token = 0 then return 0
+    if token < 3 | token > _types[0] then return 3
+    /* Core Boolean type ID is fixed by the IR contract, not by its byte size. */
+    if _types[token] <> 2 then return 3
+    bits = _bits[token]
+    if <blen>(bits) <> 1 then return 3
+    if <at..u8>(0) bits = 0 then return 1
+    if <at..u8>(0) bits = 1 then return 2
+    return 3
+  local: method = .int
+    arg block = .int, slot = .int
+    if _status <> 'building' then return fail('invalid','LL_IR_SSA_IR: definitions are sealed')
+    if _current[slot] > 0 then return _current[slot]
+    if charge(1,24) = 0 then return 0
+    node = _graph.node(block,1,1)
+    n = _pendingnode[0] + 1; _pendingnode[n] = node; _pendingkey[n] = _slotkey[slot]; _pendingblock[n] = block
+    _current[slot] = node
+    _touched[_touched[0] + 1] = slot
+    return node
+  point: method = .int
+    arg operation = .int, slot = .int, before = .int, after = .int
+    if _status <> 'building' then return fail('invalid','LL_IR_SSA_IR: points are sealed')
+    if charge(1,32) = 0 then return 0
+    n = _pointslot[0] + 1; _pointslot[n] = slot; _pointbefore[n] = before; _pointafter[n] = after
+    _pointnext[n] = _pointhead[operation]; _pointhead[operation] = n
+    return 1
+  accessmask: method = .int
+    arg operation = .int, slot = .int
+    if _projected = 0 then return 3
+    projection = dereference _projection
+    result = 0
+    if projection.reads(operation,slot) | projection.observes(operation,slot) then result = result + 1
+    if projection.writes(operation,slot) then result = result + 2
+    if projection.kills(operation,slot) then result = result + 4
+    return result
+  run: method = .void
+    if _status <> 'building' then return
+    do
+      slots = .int; operations = .int; values = .int; block = .int; op = .int; s = .int; f = .int; v = .int; i = .int; j = .int
+      opcode = .int; token = .int; node = .int; before = .int; after = .int; condition = .int; ignored = .int
+      mask = .int; read = .int; write = .int; kill = .int
+      statement = .llir..opview; result = .llir..valuehandle; input = .llir..valuehandle; type = .llir..typeid
+      if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','LL_RESOURCE_LIMIT: ir.ssa.ir budgets'); return; end
+      if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_SSA_IR: unavailable index/projection'); return; end
+      index = dereference _owner; _indexid = index.identity(); _source = index.owner()
+      source = dereference _source
+      if _projected then do; projection = dereference _projection; _projectionid = projection.identity(); end
+      slots = index.slots(); operations = index.operations(); values = index.values()
+      if charge(slots + operations + values + index.functions() + 127,slots * 24 + operations * 8 + values * 8 + index.functions() * 8 + 64 + 127 * 8) = 0 then return
+      do s = 1 to slots; _slotkey[s] = 0; _current[s] = 0; end
+      do op = 1 to operations; _pointhead[op] = 0; end
+      do v = 1 to values; _valuenode[v] = 0; end
+      do f = 1 to index.functions(); _opaque[f] = 0; end
+      _types[1] = 0; _types[2] = 0; _bits[1] = '' as .binary; _bits[2] = '' as .binary
+      _hashes[1] = 0; _hashes[2] = 0; _next[1] = 0; _next[2] = 0
+      do i = 1 to 127; _heads[i] = 0; end
+      /* Protect/incomplete typed continuations cannot establish slot facts
+       * from an ordinary CFG alone. Keep those function slots possibly dirty. */
+      do op = 1 to operations
+        if charge(1) = 0 then return
+        if index.opcode(op) = 10 then _opaque[index.blockfunction(index.opblock(op))] = 1
+      end
+      if index.typedmode() then do
+        do f = 1 to index.functions(); if index.pinnedfunction(f) then _opaque[f] = 1; end
+      end
+      _graph = .llirssa..graph(_owner,'ir.typed.slots.v1',_worklimit - _work,_bytelimit - _bytes); _graphready = 1
+      if wordpos(_graph.status(),'invalid limit') > 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      do s = 1 to slots
+        if charge(1) = 0 then return
+        _slotkey[s] = _graph.key(index.slotfunction(s),'core.slot.' || s)
+        ignored = _graph.entry(_slotkey[s],_graph.atom(0,2))
+      end
+      /* All immutable result nodes exist before any store refers to them. */
+      do op = 1 to operations
+        if charge(1) = 0 then return
+        statement = source.operation(op); block = index.opblock(op); opcode = index.opcode(op)
+        do i = 1 to statement.results()
+          if charge(1) = 0 then return
+          result = statement.result(i)
+          if opcode = 1 then do
+            type = result.type(); token = intern(type.id(),result.bytes())
+            node = _graph.atom(block,token)
+          end
+          else if opcode = 3 then node = _graph.node(block,1,1)
+          else if opcode = 2 | opcode = 8 then node = _graph.atom(block,1)
+          else node = _graph.atom(block,2)
+          _valuenode[result.id()] = node
+        end
+      end
+      do block = 1 to index.blocks()
+        if charge(1) = 0 then return
+        do j = 1 to _touched[0]
+          if charge(1) = 0 then return
+          _current[_touched[j]] = 0
+        end
+        assembler setattrs _touched,0
+        f = index.blockfunction(block); op = index.firstop(block)
+        do while op > 0
+          if charge(1) = 0 then return
+          opcode = index.opcode(op); statement = source.operation(op)
+          if opcode = 3 | opcode = 4 then do
+            s = index.opslot(op); before = local(block,s); after = before
+            if _opaque[f] then do
+              before = _graph.atom(block,2); after = before
+              if opcode = 4 then after = _graph.atom(block,2)
+            end
+            else if opcode = 4 then do; input = statement.input(1); after = _valuenode[input.id()]; end
+            if opcode = 3 then do
+              result = statement.result(); ignored = _graph.input(_valuenode[result.id()],1,before)
+            end
+            _current[s] = after
+            if point(op,s,before,after) = 0 then return
+          end
+          else if opcode > 16 then do
+            do j = 1 to index.functionslots(f)
+              if charge(1) = 0 then return
+              s = index.functionslot(f,j); mask = accessmask(op,s)
+              read = mask % 2; write = (mask <idiv> 2) % 2; kill = (mask <idiv> 4) % 2
+              if read = 0 & write = 0 then iterate
+              before = local(block,s); after = before
+              if _opaque[f] then do
+                before = _graph.atom(block,2); after = before
+                if write then after = _graph.atom(block,2)
+              end
+              else if write then do
+                /* Access kills do not themselves supply result availability.
+                 * Opaque writes can be dirty; a may-write retains its input. */
+                if kill then after = _graph.atom(block,2)
+                else do
+                  after = _graph.node(block,2,1); ignored = _graph.input(after,1,before)
+                end
+              end
+              _current[s] = after
+              if point(op,s,before,after) = 0 then return
+            end
+          end
+          if opcode = 6 then do
+            input = statement.input(1); condition = _valuenode[input.id()]
+            ignored = _graph.guard(index.edgeid(op,1),condition,2)
+            ignored = _graph.guard(index.edgeid(op,2),condition,1)
+          end
+          op = index.nextop(op)
+        end
+        do j = 1 to _touched[0]
+          if charge(1) = 0 then return
+          s = _touched[j]
+          if _current[s] > 0 then do; if _graph.define(block,_slotkey[s],_current[s]) = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end; end
+        end
+      end
+      if _graph.close() = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      do i = 1 to _pendingnode[0]
+        if charge(1) = 0 then return
+        node = _graph.readentry(_pendingblock[i],_pendingkey[i])
+        if node = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
+        ignored = _graph.input(_pendingnode[i],1,node)
+      end
+      if _graph.seal() = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      reducer = .reduction(reference self); ignored = _graph.solve(reducer)
+      if _graph.status() <> 'ok' then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_SSA_IR: owner changed'); return; end
+      _status = 'ok'
+      return
+      on signal as problem
+        ignored = fail('invalid','LL_IR_SSA_IR: ' || problem.name() || ':' || problem.message())
+    end
+    return
+  valid: method = .int
+    if _status <> 'ok' | inputvalid() = 0 then return 0
+    return _graph.status() = 'ok'
+  matches: method = .int
+    arg owner = reference .llirgraph..index
+    return valid() & (_owner <refsame> owner)
+  status: method = .string
+    call run()
+    if _status = 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if inputvalid() = 0 then return 'LL_IR_SSA_IR: expired or replaced owner'
+    return _message
+  require: method = .void
+    call run()
+    if valid() = 0 then call bad('LL_IR_SSA_IR: unavailable settled facts: ' || message())
+    return
+  value: method = .int
+    arg id = .int
+    call require()
+    if id < 1 | id > _valuenode[0] then do; call bad('LL_IR_SSA_IR: value ordinal'); return 0; end
+    if charge(1) = 0 then do; call bad(message()); return 0; end
+    index = dereference _owner
+    if _graph.reached(index.opblock(index.definition(id))) = 0 then return 0
+    return _graph.fact(_valuenode[id])
+  slotpoint: method = .int
+    arg operation = .int, slot = .int, after = .int
+    call require(); index = dereference _owner
+    if operation < 1 | operation > _pointhead[0] | slot < 1 | slot > _slotkey[0] then do; call bad('LL_IR_SSA_IR: point ordinal'); return 0; end
+    if index.slotfunction(slot) <> index.blockfunction(index.opblock(operation)) then do; call bad('LL_IR_SSA_IR: foreign slot'); return 0; end
+    if _graph.reached(index.opblock(operation)) = 0 then return 0
+    point = _pointhead[operation]
+    do while point > 0
+      if charge(1) = 0 then do; call bad(message()); return 0; end
+      if _pointslot[point] = slot then do
+        node = _pointbefore[point]; if after then node = _pointafter[point]
+        return _graph.fact(node)
+      end
+      point = _pointnext[point]
+    end
+    return 0
+  slotbefore: method = .int
+    arg operation = .int, slot = .int
+    return slotpoint(operation,slot,0)
+  slotafter: method = .int
+    arg operation = .int, slot = .int
+    return slotpoint(operation,slot,1)
+  known: method = .int
+    arg token = .int
+    call require()
+    if token < 0 | token > _types[0] then do; call bad('LL_IR_SSA_IR: fact token'); return 0; end
+    return token > 2
+  constant: method = .binary
+    arg token = .int
+    call require()
+    if token < 3 | token > _types[0] then do; call bad('LL_IR_SSA_IR: fact is not constant'); return '' as .binary; end
+    bits = _bits[token]
+    if charge(1 + <blen>(bits),<blen>(bits)) = 0 then do; call bad(message()); return '' as .binary; end
+    return _bits[token]
+  graph: method = reference .llirssa..graph
+    call require()
+    return reference _graph
+
+/** Typed core-IR consumer of the native persistent storage/component kernel.
+ * Slot locations are private BASEs; STORE is a delta and LOAD captures its
+ * before-state lazily. Ordinary reachable CFG edges retain their exact order
+ * and identity. Extended operations conservatively clobber slot values; this
+ * adapter does not infer target handler feasibility from the core CFG.
+ * The older access-projected/SCCP adapter remains a separately named service.
+ */
+persistentanalysis: class
+  _owner = reference .llirgraph..index
+  _indexid = .int
+  _revision = .int
+  _schema = .int
+  _status = .string
+  _message = .string
+  _kernel = .llirssa..persistent
+  _ready = .int
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _location = .int[]
+  _entry = .int[]
+  _coldentry = .int[]
+  _blockin = .int[]
+  _blockout = .int[]
+  _before = .int[]
+  _after = .int[]
+  _version = .int[]
+  _opaque = .int[]
+  _types = .int[]
+  _bits = .binary[]
+  *: factory
+    arg owner = reference .llirgraph..index, work = 1000000, bytes = 67108864
+    _owner = owner; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    return
+  inputvalid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    index = dereference _owner
+    if _indexid = 0 then return index.valid()
+    return index.matchesstamp(_indexid,_revision,_schema)
+  fail: method = .int
+    arg status = .string, message = .string
+    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    return 0
+  usedwork: method = .int
+    if _ready then return _work + _kernel.usedwork()
+    return _work
+  usedbytes: method = .int
+    if _ready then return _bytes + _kernel.usedbytes()
+    return _bytes
+  charge: method = .int
+    arg work = .int, bytes = 0
+    heldwork = usedwork(); heldbytes = usedbytes()
+    if wordpos(_status,'invalid limit') > 0 then return 0
+    if work < 0 | bytes < 0 | work > _worklimit - heldwork | bytes > _bytelimit - heldbytes then return fail('limit','LL_RESOURCE_LIMIT: persistent IR work/bytes')
+    _work = _work + work; _bytes = _bytes + bytes
+    if _ready then return _kernel.tighten(_worklimit - heldwork - work,_bytelimit - heldbytes - bytes)
+    return 1
+  intern: method = .int
+    arg type = .int, bits = .binary
+    i = .int; j = .int
+    do i = 1 to _types[0]
+      if charge(1) = 0 then return 0
+      if _types[i] <> type then iterate
+      held = _bits[i]; equal = <blen>(held) = <blen>(bits)
+      if equal then do j = 0 to <blen>(bits) - 1
+        if charge(1) = 0 then return 0
+        if <at..u8>(j) held <> <at..u8>(j) bits then do; equal = 0; leave; end
+      end
+      if equal then return i
+    end
+    if charge(1,16 + <blen>(bits)) = 0 then return 0
+    id = _types[0] + 1; _types[id] = type; _bits[id] = bits; return id
+  run: method = .void
+    if _status <> 'building' then return
+    do
+      f = .int; s = .int; b = .int; op = .int; i = .int; e = .int; n = .int; state = .int; code = .int
+      ignored = .int; origin = .int; token = .int; truth = .int; coldroot = .int
+      statement = .llir..opview; result = .llir..valuehandle; input = .llir..valuehandle; type = .llir..typeid
+      if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','LL_RESOURCE_LIMIT: persistent IR budgets'); return; end
+      if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_PERSISTENT_IR: index'); return; end
+      index = dereference _owner
+      _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
+      source = dereference index.owner()
+      if charge(index.slots() + index.functions() + index.blocks() + index.operations() + index.values(),index.slots() * 8 + index.functions() * 16 + index.blocks() * 24 + index.operations() * 16 + index.values() * 8 + 192) = 0 then return
+      _kernel = .llirssa..persistent(_owner,'ir.typed.persistent.v1',_worklimit - _work,_bytelimit - _bytes); _ready = 1
+      if wordpos(_kernel.status(),'invalid limit') > 0 then do; ignored = fail(_kernel.status(),_kernel.message()); return; end
+      do s = 1 to index.slots(); _location[s] = _kernel.location(index.slotfunction(s)); end
+      do f = 1 to index.functions(); _entry[f] = _kernel.entry(f); _opaque[f] = 0; end
+      do op = 1 to index.operations()
+        if charge(1) = 0 then return
+        _before[op] = 0; _after[op] = 0
+        if index.opcode(op) = 10 then _opaque[index.blockfunction(index.opblock(op))] = 1
+      end
+      if index.typedmode() then do f = 1 to index.functions(); if index.pinnedfunction(f) then _opaque[f] = 1; end
+      do i = 1 to index.values(); _version[i] = 0; end
+      do b = 1 to index.blocks()
+        if charge(1) = 0 then return
+        _blockin[b] = 0; _blockout[b] = 0
+        if index.reachable(b) = 0 then iterate
+        f = index.blockfunction(b); n = index.entryblock(b); _coldentry[b] = 0
+        coldroot = index.coldentryblock(b)
+        if coldroot then do
+          if b = index.functionentry(f) then n = n + 1
+          _coldentry[b] = _kernel.transfer(_entry[f],b)
+          ignored = _kernel.clobber(_coldentry[b],0,0,1)
+        end
+        e = index.firstincoming(b)
+        do while e > 0
+          if charge(1) = 0 then return
+          if index.reachable(index.opblock(index.edgeop(e))) then n = n + 1
+          e = index.nextincoming(e)
+        end
+        if n = 0 then do; ignored = fail('invalid','LL_IR_PERSISTENT_IR: reachable block has no input'); return; end
+        _blockin[b] = _kernel.join(b,n)
+      end
+      /* State inventory precedes value recipes, so a dominating load may be
+       * referenced by a store in any physical block order. No read-only delta. */
+      do b = 1 to index.blocks()
+        if charge(1) = 0 then return
+        if _blockin[b] = 0 then iterate
+        state = _blockin[b]; op = index.firstop(b)
+        do while op > 0
+          if charge(1) = 0 then return
+          _before[op] = state; code = index.opcode(op)
+          if code = 4 | code > 16 then state = _kernel.transfer(state,b,op)
+          _after[op] = state; op = index.nextop(op)
+        end
+        _blockout[b] = state
+      end
+      do b = 1 to index.blocks()
+        if charge(1) = 0 then return
+        if _blockin[b] = 0 then iterate
+        f = index.blockfunction(b); n = 0
+        if b = index.functionentry(f) then do; n = 1; ignored = _kernel.incoming(_blockin[b],n,_entry[f]); end
+        if _coldentry[b] > 0 then do; n = n + 1; ignored = _kernel.incoming(_blockin[b],n,_coldentry[b]); end
+        e = index.firstincoming(b)
+        do while e > 0
+          if charge(1) = 0 then return
+          origin = index.opblock(index.edgeop(e))
+          if _blockout[origin] > 0 then do; n = n + 1; ignored = _kernel.incoming(_blockin[b],n,_blockout[origin],e); end
+          e = index.nextincoming(e)
+        end
+      end
+      do op = 1 to index.operations()
+        if charge(1) = 0 then return
+        if _before[op] = 0 then iterate
+        statement = source.operation(op); code = index.opcode(op); f = index.blockfunction(index.opblock(op))
+        do i = 1 to statement.results()
+          if charge(1) = 0 then return
+          result = statement.result(i)
+          if code = 1 then do
+            type = result.type(); token = intern(type.id(),result.bytes()); truth = 2
+            if type.id() = 2 then do; bits = result.bytes(); if <blen>(bits) = 1 then truth = <at..u8>(0) bits; end
+            _version[result.id()] = _kernel.value('constant',1,token,0,0,0,op,1,truth)
+          end
+          else if code = 3 & _opaque[f] = 0 then _version[result.id()] = _kernel.value('copy',1,0,_before[op],_location[index.opslot(op)],1,op)
+          else if code = 2 | code = 8 then _version[result.id()] = _kernel.value('write',1,0,0,0,0,op)
+          else _version[result.id()] = _kernel.value('unknown',1,0,0,0,0,op)
+        end
+      end
+      do op = 1 to index.operations()
+        if charge(1) = 0 then return
+        if _before[op] = 0 then iterate
+        code = index.opcode(op); f = index.blockfunction(index.opblock(op))
+        if code = 4 then do
+          statement = source.operation(op); input = statement.input(1)
+          token = _version[input.id()]
+          if _opaque[f] then token = _kernel.value('unknown',1)
+          ignored = _kernel.write(_after[op],_before[op],_location[index.opslot(op)],1,token)
+        end
+        else if code > 16 then ignored = _kernel.clobber(_after[op],0,0,1)
+      end
+      if _kernel.freeze() = 0 then do; ignored = fail(_kernel.status(),_kernel.message()); return; end
+      if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_PERSISTENT_IR: changed owner'); return; end
+      _status = 'ok'; return
+      on signal as problem
+        ignored = fail('invalid','LL_IR_PERSISTENT_IR: ' || problem.name() || ':' || problem.message())
+    end
+    return
+  valid: method = .int
+    if inputvalid() = 0 | _status <> 'ok' then return 0
+    return _kernel.valid()
+  status: method = .string
+    call run()
+    if _ready then do; if wordpos(_kernel.status(),'invalid limit') > 0 then return _kernel.status(); end
+    if inputvalid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if inputvalid() = 0 then return 'LL_IR_PERSISTENT_IR: expired or replaced owner'
+    if _ready then do; if wordpos(_kernel.status(),'invalid limit') > 0 then return _kernel.message(); end
+    return _message
+  require: method = .void
+    call run()
+    if valid() = 0 then call bad('LL_IR_PERSISTENT_IR: unavailable result: ' || message())
+    return
+  value: method = .int
+    arg id = .int
+    call require()
+    if id < 1 | id > _version[0] then do; call bad('LL_IR_PERSISTENT_IR: value ID'); return 0; end
+    return _version[id]
+  slotpoint: method = .int
+    arg operation = .int, slot = .int, after = .int
+    call require(); index = dereference _owner
+    if operation < 1 | operation > _before[0] | slot < 1 | slot > _location[0] then do; call bad('LL_IR_PERSISTENT_IR: point ID'); return 0; end
+    if index.slotfunction(slot) <> index.blockfunction(index.opblock(operation)) then do; call bad('LL_IR_PERSISTENT_IR: foreign slot'); return 0; end
+    state = _before[operation]; if after then state = _after[operation]
+    if state = 0 then return 0
+    if charge(1) = 0 then return 0
+    storage = _kernel.storage(state,_location[slot]); return _kernel.component(state,storage,1)
+  slotbefore: method = .int
+    arg operation = .int, slot = .int
+    return slotpoint(operation,slot,0)
+  slotafter: method = .int
+    arg operation = .int, slot = .int
+    return slotpoint(operation,slot,1)
+  constant: method = .binary
+    arg value = .int
+    call require(); token = _kernel.constant(value)
+    if token < 1 | token > _bits[0] then do; call bad('LL_IR_PERSISTENT_IR: value is not constant'); return '' as .binary; end
+    bits = _bits[token]
+    if charge(1 + <blen>(bits),<blen>(bits)) = 0 then do; call bad(message()); return '' as .binary; end
+    return _bits[token]
+  graph: method = reference .llirssa..persistent
+    call require()
+    return reference _kernel

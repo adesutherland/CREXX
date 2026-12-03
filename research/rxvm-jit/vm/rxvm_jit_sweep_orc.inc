@@ -18,6 +18,10 @@ bool valid_sweep_graph(const rxvm_jit_sweep_node *nodes, size_t count, size_t ma
                 operands = 1;
                 edges = 2;
                 break;
+            case RXVM_JIT_SWEEP_BNE_REG:
+                operands = 2;
+                edges = 2;
+                break;
             case RXVM_JIT_SWEEP_LOAD:
             case RXVM_JIT_SWEEP_UNLINK:
                 operands = 1;
@@ -47,6 +51,7 @@ bool valid_sweep_graph(const rxvm_jit_sweep_node *nodes, size_t count, size_t ma
                 operands = 2;
                 break;
             case RXVM_JIT_SWEEP_IADD:
+            case RXVM_JIT_SWEEP_ISUB_REG:
                 operands = 3;
                 break;
             case RXVM_JIT_SWEEP_SWAPCALL:
@@ -242,10 +247,12 @@ struct SweepIR : RegionIR {
                 ir.CreateStore(attribute(frame, node), slot(frame.locals, r[0]));
                 break;
             case RXVM_JIT_SWEEP_IADD:
+            case RXVM_JIT_SWEEP_ISUB_REG:
             case RXVM_JIT_SWEEP_ISUB: {
                 const bool add = node.op == RXVM_JIT_SWEEP_IADD;
-                auto *lhs = add ? read_int(frame, r[1]) : literal;
-                auto *rhs = read_int(frame, add ? r[2] : r[1]);
+                const bool literal_left = node.op == RXVM_JIT_SWEEP_ISUB;
+                auto *lhs = literal_left ? literal : read_int(frame, r[1]);
+                auto *rhs = read_int(frame, literal_left ? r[1] : r[2]);
                 auto *result = ir.CreateBinaryIntrinsic(
                     add ? llvm::Intrinsic::sadd_with_overflow : llvm::Intrinsic::ssub_with_overflow,
                     lhs, rhs);
@@ -282,6 +289,9 @@ struct SweepIR : RegionIR {
                 break;
             case RXVM_JIT_SWEEP_BNE:
                 condition = ir.CreateICmpNE(read_int(frame, r[0]), literal);
+                break;
+            case RXVM_JIT_SWEEP_BNE_REG:
+                condition = ir.CreateICmpNE(read_int(frame, r[0]), read_int(frame, r[1]));
                 break;
             case RXVM_JIT_SWEEP_BR:
                 break;

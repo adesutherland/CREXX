@@ -1,0 +1,4 @@
+options levelg
+import inlineprovider
+say inlineprovider..bump(7)
+exit 0

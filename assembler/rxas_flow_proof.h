@@ -160,6 +160,9 @@ typedef struct RxasFlowProofMetrics {
     size_t successful_guard_queries;
     size_t successful_guard_proved;
     size_t successful_guard_rejected;
+    size_t guard_interval_queries;
+    size_t guard_interval_cache_hits;
+    size_t guard_interval_instructions;
     size_t success_edge_queries;
     size_t loop_queries;
 } RxasFlowProofMetrics;

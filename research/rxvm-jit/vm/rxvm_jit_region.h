@@ -76,7 +76,8 @@ typedef enum rxvm_jit_sweep_op {
     RXVM_JIT_SWEEP_BRF, RXVM_JIT_SWEEP_BGE, RXVM_JIT_SWEEP_BNE, RXVM_JIT_SWEEP_BR,
     RXVM_JIT_SWEEP_ISUB, RXVM_JIT_SWEEP_ICOPY, RXVM_JIT_SWEEP_IGETUNLINK,
     RXVM_JIT_SWEEP_SWAPCALL, RXVM_JIT_SWEEP_SWAP, RXVM_JIT_SWEEP_NUMSCI,
-    RXVM_JIT_SWEEP_SIGNAL, RXVM_JIT_SWEEP_RET
+    RXVM_JIT_SWEEP_SIGNAL, RXVM_JIT_SWEEP_RET,
+    RXVM_JIT_SWEEP_BNE_REG, RXVM_JIT_SWEEP_ISUB_REG
 } rxvm_jit_sweep_op;
 
 typedef struct rxvm_jit_sweep_node {
@@ -179,10 +180,12 @@ typedef struct rxvm_jit_general_node {
 } rxvm_jit_general_node;
 
 enum {
-    RXVM_JIT_GENERAL_MAX_NODES = 256,
+    RXVM_JIT_GENERAL_SAME_FRAME_NODES = 256,
+    RXVM_JIT_GENERAL_MAX_NODES = 320,
     RXVM_JIT_GENERAL_MAX_FRAMES = 16,
     RXVM_JIT_GENERAL_MAX_DEPTH = 2,
-    RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS = 16
+    RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS = 16,
+    RXVM_JIT_REFERENCE_DIRTY = 1u
 };
 
 typedef struct rxvm_jit_general_frame_reset {
@@ -192,6 +195,12 @@ typedef struct rxvm_jit_general_frame_reset {
     int full;
 } rxvm_jit_general_frame_reset;
 
+typedef enum rxvm_jit_general_call_form {
+    RXVM_JIT_FIXED_CALL,
+    RXVM_JIT_COUNTED_CALL,
+    RXVM_JIT_SWAPPED_CALL
+} rxvm_jit_general_call_form;
+
 /* Each frame is a separate static call context. Procedure/image identity
  * remains valid only within the execution-image lifetime of the site. */
 typedef struct rxvm_jit_general_frame {
@@ -199,6 +208,7 @@ typedef struct rxvm_jit_general_frame {
     size_t entry_pc, locals_count, owned_locals;
     size_t parent, call_node, continuation_node, continuation_pc, argument_reg;
     size_t argument_count;
+    rxvm_jit_general_call_form call_form;
     rxvm_jit_general_frame_reset reset;
     const void *warm_call1_pc; /* Prepared instruction of an eligible caller. */
     size_t warm_argument, warm_result;

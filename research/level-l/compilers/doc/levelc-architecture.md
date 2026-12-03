@@ -719,8 +719,11 @@ case-sensitive `llctarget.` exclusion reads only lazy procedure metadata before
 the full controller source/content filter; other procedures retain that filter.
 
 Scalar metadata names actual live values after their producers: assignment/read
-records in R/I, literal/operator/prefix/function records in I. Shared PARSE
-observations occur after each completed store or consumed dot and before the next
+records in R/I, literal/operator/prefix/function records in I. A compiled
+assignment event follows successful `poolwrite` and precedes the existing
+pool-reference cleanup on the same reached arm; it cannot observe an unexecuted
+predecessor's value at a shared join. This adds no executable checkpoint.
+Shared PARSE observations occur after each completed store or consumed dot and before the next
 operand; earlier records survive later failures. Disabled/unobserved drops avoid
 unnecessary text construction. Dynamic IR uses authored operation origins and
 actual values, suspending the implementation observer during IR execution.
@@ -740,6 +743,14 @@ complete list.
 <a id="retained-c-operation-views"></a>
 
 ## Analysis and RXAS selection
+
+Compiler `optimise=0/1` selects optional transformations in `llirservices`.
+The compiler does not select the target cleanup service's `current` or `ssa`
+producer. Its frontend/IR analyses and target register-assignment services keep
+their existing owners; delivering a reusable SSA service does not switch all
+compiler passes to SSA. See the shared
+[IR design](../../../../langtools/doc/ir-design.md) and
+[RXAS design](../../../../langtools/doc/rxas-design.md) for those separate APIs.
 
 The optional L analysis package indexes entities, predecessors, uses and slots
 once per frozen graph, then computes requested reachability, dominance,
@@ -951,6 +962,10 @@ The public result is detached after cleanup. Private `scope.closeoutcome` projec
 only the first owned cleanup event, including an active child's teardown, while
 existing `close` preserves its primary-aware suppression/relay behavior. The
 COMMAND result keeps an original primary condition plus its first cleanup event.
+The coordinator saves the enclosing shared TRACE mode and format before runtime
+entry and restores them after both owners close, on normal and abrupt paths.
+Restoration uses the existing controller APIs and follows the same primary/first
+cleanup-event rule; it does not replace the activation's TRACE algorithm.
 No new runtime algorithm, native ownership service, wire format or VM opcode is
 involved. Frontend diagnostics delegate to the original mapped frontend owner;
 unhandled IR events retain their native helper-PC traceback as a documented

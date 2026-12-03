@@ -4,6 +4,7 @@ import csv
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -14,10 +15,7 @@ from reference import expected_result
 
 
 RUN = "§awfy_bounce.bouncebenchmark.run"
-HEADER = 0x2C8
-COLLISION = 0x1E9  # First instruction of the x-low arm, before its clamp.
-BOUNCE_RET = 0x267
-ABS_SUBTRACT = 0xF  # The negative arm in the separate intabs module.
+BOUNCE = "§awfy_bounce.bounceball.bounce"
 FIELDS = (1, 3, 2, 4)  # Object layout is x, dx, y, dy. Output is x, y, dx, dy.
 WALLS = ("x_high", "x_low", "y_high", "y_low")
 
@@ -44,16 +42,29 @@ def sweep_site(profile, header=None):
     return row
 
 
-def insert_before(source, pc, instruction, extra):
-    """Insert outside the hot method and caller interval, keeping a target label."""
-    pattern = rf"^(?P<label>lb_[0-9a-f]+:)?[ \t]+{re.escape(instruction)}[ \t]+\* 0x{pc:06x}:[^\n]+$"
+def procedure_listing(listing, procedure):
+    match = re.search(rf"^{re.escape(procedure)}\(\)[ \t]+\.locals=[^\n]+\n",
+                      listing, re.MULTILINE)
+    require(match is not None, f"Missing procedure {procedure}")
+    body = listing[match.end():]
+    return re.split(r"^(?:[^\s]+\(\)[ \t]+\.locals=|\*{3})", body, maxsplit=1,
+                    flags=re.MULTILINE)[0]
 
+
+def opcode_pattern(instruction, labeled=False):
+    label = r"(?P<label>lb_[0-9a-f]+:)" + ("" if labeled else "?")
+    return rf"^{label}[ \t]+(?P<instruction>{instruction})[ \t]+\* 0x(?P<pc>[0-9a-f]+):[^\n]+$"
+
+
+def insert_before(source, instruction, extra, labeled=False):
+    """Insert outside the hot method and caller interval, keeping a target label."""
     def replace(match):
         label = match["label"]
-        return (label + "\n" if label else "") + extra + "\n    " + instruction
+        return (label + "\n" if label else "") + extra + "\n    " + match["instruction"]
 
+    pattern = opcode_pattern(instruction, labeled)
     changed, count = re.subn(pattern, replace, source, flags=re.MULTILINE)
-    require(count == 1, f"Expected canonical {instruction} at word {pc}")
+    require(count == 1, f"Expected exactly one Bounce caller instruction matching {instruction}")
     return changed
 
 
@@ -78,9 +89,9 @@ def show_parent_integer(reg):
 def add_lifetime_probe(source):
     # Sweep 2 rebinds a buffer-free destination through a live alias. Start
     # with ball 1's payload so the first bind keeps the same outgoing cell.
-    # Sweep 3 exercises owned storage; sweep 4 replaces the only retain on
-    # an expired target, which needs the canonical reference recycler.
-    source = insert_before(source, 0x2C4, "getattrs r12,r0,0", """    bne setup_owned,r11,2
+    # Sweep 3 exercises sticky return storage and its surviving alias. Sweep
+    # 4 replaces the only retain on an expired target.
+    source = insert_before(source, "getattrs r12,r0,0", """    bne setup_owned,r11,2
     load r20,1
     minlinkattr1 r18,r0,r20,0
     mkref r6,r18
@@ -104,7 +115,7 @@ setup_expired:
     mkref r6,r20
     endlife r20
 setup_done:""")
-    source = insert_before(source, 0x2F1, "endlife r7", """    blt alias_observed,r11,2
+    source = insert_before(source, "endlife r7", """    blt alias_observed,r11,2
     bgt alias_observed,r11,3
     refvalid r20,r21
     brf alias_failed,r20
@@ -116,12 +127,16 @@ setup_done:""")
     refsame r20,r18,r24
     unlink r18
     brf alias_failed,r20
+    bne alias_observed,r11,3
     refvalid r20,r22
-    brt alias_failed,r20
+    brf alias_failed,r20
+    mkref r24,r16
+    refsame r20,r22,r24
+    brf alias_failed,r20
     refvalid r20,r25
     brt alias_failed,r20
 alias_observed:""")
-    return insert_before(source, 0x2F5, "bctp lb_2ba,r11", """    blt alias_done,r11,2
+    return insert_before(source, "bctp lb_[0-9a-f]+,r11", """    blt alias_done,r11,2
     bgt alias_done,r11,3
     refvalid r20,r21
     brt alias_failed,r20
@@ -131,6 +146,9 @@ alias_observed:""")
     unlink r18
     refsame r20,r23,r24
     brf alias_failed,r20
+    bne alias_checked,r11,3
+    move r19,r16
+alias_checked:
     say "aliases checked"
     br alias_done
 alias_failed:
@@ -139,7 +157,7 @@ alias_failed:
 alias_done:""")
 
 
-def make_probe(assembler, canonical, root, env, variant="fields"):
+def make_probe(assembler, canonical, root, env, variant="fields", event_sites=None):
     # rxdas puts global class declarations after the imported procedure.
     # Reorder these directives to match the compiler's accepted RXAS grammar.
     intro, body = canonical.split(".globals=0\n", 1)
@@ -150,7 +168,8 @@ def make_probe(assembler, canonical, root, env, variant="fields"):
 
     declaration = f"{RUN}() .locals=17"
     require(source.count(declaration) == 1, "Unexpected Bounce caller frame")
-    source = source.replace(declaration, f"{RUN}() .locals={26 if variant == 'lifetimes' else 21}")
+    prefix, _, caller = source.partition(declaration + "\n")
+    locals_count = 26 if variant == "lifetimes" else 21
 
     # Prime the actual library intabs before any hot entry. The fused path
     # borrows a recycled frame and leaves first allocation to the VM.
@@ -177,14 +196,14 @@ def make_probe(assembler, canonical, root, env, variant="fields"):
     load r20,-9223372036854775808
     isetattr1 r18,2,r20
     unlink r18"""
-    source = insert_before(source, 0x2B1, "load r1,0", setup)
+    caller = insert_before(caller, "load r1,0", setup)
     if variant == "lifetimes":
-        source = add_lifetime_probe(source)
-    source = insert_before(source, 0x2EF, "unlink r7", """    icopy r20,r1
+        caller = add_lifetime_probe(caller)
+    caller = insert_before(caller, "unlink r7", """    icopy r20,r1
     itos r20
     sayx "sweep "
-    say r20""")
-    source = insert_before(source, 0x2F8, "ret r1", f"""    load r17,1
+    say r20""", labeled=True)
+    caller = insert_before(caller, "ret r1", f"""    load r17,1
 bounce_probe_fields:
     linkattr1 r18,r0,r17
     sayx "ball"
@@ -193,7 +212,9 @@ bounce_probe_fields:
     unlink r18
     inc r17
     ble bounce_probe_fields,r17,100""")
+    source = prefix + f"{RUN}() .locals={locals_count}\n" + caller
     if variant == "signal":
+        collision, bounce_ret, abs_argument = event_sites
         source += f"""
 observe_bounce_signal() .locals=7
     linkattr1 r0,a1,2
@@ -207,8 +228,8 @@ observe_bounce_signal() .locals=7
     itos r4
     sayx r4
     bne watch_abs,r0,1
-    beq watch_child,r1,{COLLISION}
-    bne watch_caller,r1,{BOUNCE_RET}
+    beq watch_child,r1,{collision}
+    bne watch_caller,r1,{bounce_ret}
 {show_parent_integer(0)}
 watch_child:
     load r5,10
@@ -225,7 +246,7 @@ watch_fields:
     say ""
     ret 0
 watch_abs:
-    load r5,4
+    load r5,{abs_argument}
     metalinkpreg r6,r5
     icopy r4,r6
     itos r4
@@ -277,6 +298,7 @@ def check_direct(row):
 
 def check_fixture(root, env, args, canonical):
     assembler, _, stock, jit, image, library = args
+    header = opcode_pc(procedure_listing(canonical, RUN), "igt r13,r8,r12")
     command = [image, library, "-a", "1"]
     reference = execute([stock, *command], env)
     require(reference.returncode == 0 and not reference.stderr and
@@ -284,12 +306,12 @@ def check_fixture(root, env, args, canonical):
             "PASS: AWFY Bounce" in reference.stdout, reference)
     profile = root / "canonical.csv"
     same_execution(reference, execute([jit, *command], settings(env, profile, direct=None)))
-    control = sweep_site(profile, HEADER)
+    control = sweep_site(profile, header)
     check_native_motion(control)
     require(control["fused_direct_mkref"] == control["fused_direct_ret"] == "0", control)
     profile = root / "canonical-direct.csv"
     same_execution(reference, execute([jit, *command], settings(env, profile)))
-    row = sweep_site(profile, HEADER)
+    row = sweep_site(profile, header)
     check_native_motion(row)
     check_direct(row)
 
@@ -312,13 +334,22 @@ def check_fixture(root, env, args, canonical):
     profile = root / "lifetimes.csv"
     same_execution(reference, execute([jit, *command], settings(env, profile)))
     lifetimes = sweep_site(profile)
-    check_native_motion(lifetimes)
     check_direct(lifetimes)
-    for op, extra in (("mkref", 2), ("ret", 1)):
+    # A logical RET clears active children but retains storage capacity and
+    # the caller's reference identity. All 100 returns in sweep 3 leave the
+    # native region until the observer moves the owned storage out of r16.
+    owned_returns = 100
+    third_sweep_collisions = expected_result()[-48]
+    require(lifetimes["fused_sweep_completed"] == fields["fused_sweep_completed"] and
+            lifetimes["interrupts"] == "0" and
+            int(lifetimes["native_iterations"]) == int(fields["native_iterations"]) - owned_returns and
+            int(lifetimes["fused_collided_balls"]) ==
+            int(fields["fused_collided_balls"]) - third_sweep_collisions, (fields, lifetimes))
+    for op, extra in (("mkref", 2), ("ret", owned_returns)):
         key = f"fused_direct_{op}_fallback"
         require(int(lifetimes[key]) == int(fields[key]) + extra, (fields, lifetimes))
-    require(int(lifetimes["fused_frame_materializations"]) ==
-            int(fields["fused_frame_materializations"]) + 1, (fields, lifetimes))
+    for key in ("guards", "fused_frame_materializations"):
+        require(int(lifetimes[key]) == int(fields[key]) + owned_returns, (fields, lifetimes))
 
     command[0] = make_probe(assembler, canonical, root, env, "overflow")
     reference = execute([stock, *command], env)
@@ -331,10 +362,14 @@ def check_fixture(root, env, args, canonical):
             int(row["fused_frame_materializations"]) >= 2, row)
 
 
-def opcode_pc(listing, instruction):
-    matches = re.findall(rf"^[ \t]+{instruction}[ \t]+\* 0x([0-9a-f]+):", listing, re.MULTILINE)
+def opcode(listing, instruction):
+    matches = list(re.finditer(opcode_pattern(instruction), listing, re.MULTILINE))
     require(len(matches) == 1, (instruction, matches))
-    return int(matches[0], 16)
+    return matches[0]
+
+
+def opcode_pc(listing, instruction):
+    return int(opcode(listing, instruction)["pc"], 16)
 
 
 def general_options(env, profile):
@@ -353,6 +388,7 @@ def general_call_site(profile, procedure, header=None):
 
 def check_general(root, env, args, canonical):
     assembler, _, stock, jit, image, library = args
+    header = opcode_pc(procedure_listing(canonical, RUN), "igt r13,r8,r12")
     # A countdown around a persistent receiver exercises two distinct RETs.
     # The independent oracle checks the returned sum and an alias write.
     fixture = Path(__file__).with_name("general_call.rxas")
@@ -410,20 +446,37 @@ def check_general(root, env, args, canonical):
             row["general_reactivation_clean_frames"] == "2" and row["general_warm_call1_hits"] == "0", row)
 
     # CALL4 and CALL1 share a frame with changing a0 and aliased arguments.
-    # Void RET must leave the two result registers untouched.
+    # Void RET leaves the result registers untouched. Value RET must retain
+    # the scalar source for the following activation of the same frame.
     fixed_fixture = fixture.with_name("general_fixed_call.rxas")
     program = root / "fixed-call.rxbin"
     assembled = execute([assembler, "-n", "-o", program, fixed_fixture], env)
     require(assembled.returncode == 0, assembled.stderr)
     expected = execute([stock, program], env)
     require((expected.returncode, expected.stdout, expected.stderr) ==
-            (0, "PASS: fixed call arguments, aliases and void returns\n", ""), expected)
+            (0, "PASS: fixed call arguments, aliases, void returns and preserved result source\n", ""),
+            expected)
     for reactivation in ("0", "1"):
         profile = root / f"fixed-call-{reactivation}.csv"
         options = dict(general_options(env, profile), CREXX_RXVM_JIT_GENERAL_REACTIVATE=reactivation)
         same_execution(expected, execute([jit, program], options))
         row = general_call_site(profile, "main")
-        require(int(row["general_calls"]) == int(row["general_returns"]) == 10, row)
+        require(int(row["general_calls"]) == int(row["general_returns"]) == 15, row)
+
+    # A competing predecessor sets a different count and swaps the window.
+    # The guarded CALL exits before binding a frame and resumes those slots.
+    counted_fixture = fixture.with_name("general_counted_call.rxas")
+    program = root / "counted-call.rxbin"
+    assembled = execute([assembler, "-n", "-o", program, counted_fixture], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    expected = execute([stock, program], env)
+    require((expected.returncode, expected.stdout, expected.stderr) ==
+            (0, "PASS: changing counted call and swapped argument window\n", ""), expected)
+    profile = root / "counted-call.csv"
+    same_execution(expected, execute([jit, program], general_options(env, profile)))
+    row = general_call_site(profile, "main")
+    require(row["general_call_guards"] == "1" and
+            row["general_calls"] == row["general_returns"] == "4", row)
 
     # On the third trip the child delegates the same update to itself once.
     # The compiler must leave at that CALL with the real receiver and frame.
@@ -456,7 +509,7 @@ advance:
                     "    call1 r3,wide(),r1\ncommon:\n" + "    inc r2\n" * 100 +
                     "    dec r0\n    bgt head,r0,0\n    bne failed,r2,300\n"
                     '    say "budget sum 300"\n    ret 0\nfailed:\n    ret 1\n'
-                    "wide() .locals=1\n    icopy r0,a1\n" + "    inc r0\n" * 170 +
+                    "wide() .locals=1\n    icopy r0,a1\n" + "    inc r0\n" * 220 +
                     "    ret r0\n")
     program = wide.with_suffix(".rxbin")
     assembled = execute([assembler, "-n", "-o", program, wide], env)
@@ -484,7 +537,7 @@ advance:
                 require(reference.stdout.splitlines().count("aliases checked") == 2, reference.stdout)
         profile = root / f"{variant}.csv"
         same_execution(reference, execute([jit, *command], general_options(env, profile)))
-        row = general_call_site(profile, RUN, HEADER if variant == "canonical" else None)
+        row = general_call_site(profile, RUN, header if variant == "canonical" else None)
         if variant != "overflow":
             # Surface calls that merely exit back to the interpreter on collision.
             require(int(row["general_nested_returns"]) > 1000 and
@@ -496,22 +549,35 @@ def check_signal(root, env, args, canonical, general=False):
     from async_signal import with_signal
 
     assembler, disassembler, _, jit, _, library = args
-    probe = make_probe(assembler, canonical, root, env, "signal")
+    method = procedure_listing(canonical, BOUNCE)
+    # The two zero clamps occur in x, then y, order.
+    clamps = list(re.finditer(opcode_pattern("load r5,0"), method, re.MULTILINE))
+    require(len(clamps) == 2, clamps)
+    collision = int(clamps[0]["pc"], 16)
+    bounce_ret = opcode_pc(method, "ret r0")
+    lib_listing = subprocess.run([disassembler, library], env=env, capture_output=True,
+                                 encoding="utf-8", errors="surrogateescape", timeout=30)
+    require(lib_listing.returncode == 0, lib_listing.stderr)
+    intabs = procedure_listing(lib_listing.stdout, "intabs")
+    subtract = opcode(intabs, r"isub r\d+,(?:r\d+|0),a1 /\* aka r(?P<argument>\d+) \*/")
+    abs_subtract = int(subtract["pc"], 16)
+    probe = make_probe(assembler, canonical, root, env, "signal",
+                       (collision, bounce_ret, int(subtract["argument"])))
     listing = execute([disassembler, probe], env)
     require(listing.returncode == 0, listing.stderr)
     after_mkref = opcode_pc(listing.stdout, "unlink r14")
     after_ret = opcode_pc(listing.stdout, "brf lb_[0-9a-f]+,r16")
     cases = (
         ("reference", after_mkref, 2, "bounce_signal", (0, 0, 40, 445, -104, 97), 0),
-        ("collision", COLLISION, 1, "bounce_signal", (-64, 542, -104, 97), 1),
-        ("nested", ABS_SUBTRACT, 2, "intabs", (-104,), 2),
-        ("before-return", BOUNCE_RET, 2, "bounce_signal", (1, 0, 500, 104, -97), 1),
+        ("collision", collision, 1, "bounce_signal", (-64, 542, -104, 97), 1),
+        ("nested", abs_subtract, 2, "intabs", (-104,), 2),
+        ("before-return", bounce_ret, 2, "bounce_signal", (1, 0, 500, 104, -97), 1),
         ("after-return", after_ret, 2, "bounce_signal", (1, 0, 0, 500, 104, -97), 0),
     )
     if general:
         # Ball 1 runs in the interpreter, ball 2 binds the CALL1 frame and
         # ball 3 reactivates it. Its initial (224,193) advances by (-16,-11).
-        cases += (("warm-return", BOUNCE_RET, 3, "bounce_signal", (0, 208, 182, -16, -11), 1),)
+        cases += (("warm-return", bounce_ret, 3, "bounce_signal", (0, 208, 182, -16, -11), 1),)
     for name, pc, interpreted_visits, module, fields, depth in cases:
         arguments = (library, "-a", "1")
         reference = with_signal(jit, probe, env, native=False, pc=pc,

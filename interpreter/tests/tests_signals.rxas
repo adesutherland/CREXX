@@ -5,6 +5,8 @@
 .globals=0
 
 main() .locals=6
+    /* Ordinary calls and signal-handler entries have distinct transitions. */
+    call ordinary_call()
     sigignore "OTHER"
     say "1. Should not signal"
     signal "OTHER"
@@ -23,11 +25,6 @@ main() .locals=6
     load r0, "Test 4 Payload Message"
     signal "OTHER", r0
     say " ... returned from function signal handler with payload"
-
-    say "5. Test the return on signal mode ..."
-    sigret "OTHER"
-    call return_test()
-    say " ... returned from test"
 
     say "6. Test the call and branch on signal mode ..."
     sigcallbr a_signal2,sighandler(),"OTHER"
@@ -48,10 +45,7 @@ main() .locals=6
     br continue2
 
 
-return_test()  .locals=0
-    say " ... in child function. About to signal"
-    signal "OTHER"
-    say " ... ERROR should not get here"
+ordinary_call() .locals=0
     ret
 
 sighandler() .locals=1

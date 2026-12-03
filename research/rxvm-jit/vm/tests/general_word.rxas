@@ -1,0 +1,43 @@
+/* Lexer-style word scan over the caller's string. The same loop also has a
+ * valid one-argument activation whose default path never reads a2. */
+.globals=0
+
+main() .locals=4
+    load r1,"one two iii fourth five"
+    load r2,4
+    call2 r3,measure(),r1,r2
+    bne fail,r3,12
+    load r1,"a bb ccc dddd eeeee"
+    call2 r3,measure(),r1,r2
+    bne fail,r3,9
+    call1 r3,measure(),r1
+    bne fail,r3,9
+    say "PASS: word scan with borrowed arguments and a short activation"
+    ret 0
+fail:
+    say "FAIL: word scan returned the wrong position"
+    ret 1
+
+measure() .locals=6
+    strlen r1,a1
+    load r2,0
+    load r3,0
+head:
+    bge missing,r2,r1
+    fndnblnk r4,a1,r2
+    blt missing,r4,0
+    iadd r3,r3,1
+    fndblnk r5,a1,r4
+    beq default,a0,1
+    beq selected,r3,a2
+    br advance
+default:
+    beq selected,r3,4
+advance:
+    blt missing,r5,0
+    icopy r2,r5
+    br head
+selected:
+    ret r4
+missing:
+    ret -1

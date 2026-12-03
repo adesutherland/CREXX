@@ -201,18 +201,24 @@ main() .locals=5
 
 ## `isetattr1`
 
-Copy an integer directly into a constant one-based attribute.
+Copy an integer directly into an existing one-based attribute.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
 | `0x0196` | `isetattr1 rObject,index,rSource` | Set the selected attribute integer payload from `rSource`. |
+| `0x029f` | `isetattr1 rObject,rIndex,rSource` | Register index and integer source. |
+| `0x02a0` | `isetattr1 rObject,index,integer` | Literal index and integer source. |
+| `0x02a1` | `isetattr1 rObject,rIndex,integer` | Register index, literal integer source. |
 
 ### Operands And Semantics
 
 The object must already have the selected attribute. Only that attribute's
 integer payload changes; no temporary alias register is created.
+The shared [typed component contract](08-arrays-attributes-references-and-objects.md#typed-scalar-components)
+defines capture order, strict bounds and preservation. Existing opcode
+`0x0196` retains its original execution.
 
 ### Signals
 

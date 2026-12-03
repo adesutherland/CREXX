@@ -1,0 +1,539 @@
+/* cREXX License (MIT). Independent target CFG representation, not inlining. */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import lltarget
+import llrxascatalog
+import lltargetcleanup
+import lltargettransfer
+import lltargetcfg
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+one: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object
+  return body.emit(name,fields,at)
+two: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(name,fields,at)
+three: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, third = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object; fields[3] = third as .object
+  return body.emit(name,fields,at)
+namedlabel: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, at = .llir..origin
+  fields = .object[]; fields[1] = .lltarget..operand.symbol(name) as .object
+  return body.record('label',fields,at)
+sourcepoint: procedure = .int
+  arg body = .lltarget..bodydraft, at = .llir..origin
+  fields = .object[]
+  fields[1] = .lltarget..operand.integer(1) as .object; fields[2] = .lltarget..operand.integer(1) as .object
+  fields[3] = .lltarget..operand.integer(0) as .object
+  fields[4] = .lltarget..operand.string('cfg.fixture' as .binary) as .object
+  fields[5] = .lltarget..operand.integer(1) as .object; fields[6] = .lltarget..operand.integer(0) as .object
+  fields[7] = .lltarget..operand.integer(1) as .object; fields[8] = .lltarget..operand.string('x' as .binary) as .object
+  return body.record('.srcstep',fields,at)
+tracepoint: procedure = .int
+  arg body = .lltarget..bodydraft, at = .llir..origin
+  fields = .object[]
+  fields[1] = .lltarget..operand.string('V' as .binary) as .object
+  fields[2] = .lltarget..operand.integer(4) as .object
+  fields[3] = .lltarget..operand.string('R' as .binary) as .object
+  fields[4] = .lltarget..operand.string('I' as .binary) as .object
+  fields[5] = .lltarget..operand.string('r' as .binary) as .object
+  do i = 6 to 9; fields[i] = .lltarget..operand.integer(0) as .object; end
+  fields[10] = .lltarget..operand.string('flag' as .binary) as .object
+  fields[11] = .lltarget..operand.string(''x as .binary) as .object
+  return body.record('.traceevent',fields,at)
+tailbinding: procedure = .int
+  arg body = .lltarget..bodydraft, at = .llir..origin, clear = 0
+  fields = .object[]; fields[1] = .lltarget..operand.string('tail' as .binary) as .object
+  if clear = 0 then do
+    fields[2] = .lltarget..operand.string('b' as .binary) as .object
+    fields[3] = .lltarget..operand.string('.int' as .binary) as .object
+    fields[4] = body.reg('r',0) as .object
+  end
+  return body.record('.meta',fields,at)
+
+/** Mutate exactly one numeric table field in the maintained LLIR v2 envelope.
+ * This is negative fixture input, not a target parser or graph implementation. */
+tablefield: procedure = .binary
+  arg image = .binary, wanted = .int, row = .int, column = .int, target = .int
+  cursor = 12 + (<at..u32>(8) image)
+  do table = 1 to wanted
+    count = <at..u32>(cursor) image; width = <at..u32>(cursor + 4) image
+    cursor = cursor + 8
+    if table = wanted then do
+      <at..u32>(cursor + ((row - 1) * width + column - 1) * 4) image = target
+      return image
+    end
+    cursor = cursor + count * width * 4
+  end
+  return image
+
+shapes: procedure = .int
+  failures = 0; i = .int; direct = .int; falseexit = .int; trueexit = .int; sourceid = .int; traceid = .int
+  aliasid = .int; labelid = .int; tailid = .int; clearid = .int; backward = .int; backexit = .int
+  falsebranch = .int; dualbranch = .int; samebranch = .int; exitid = .int; cleartail = .int; edge = .int
+  statusbranch = .int; statusfall = .int; attribute = .int; foreignconstant = .int
+  headid = .int; loadid = .int; addid = .int; endret = .int
+  original = .lltarget..module; restored = .lltarget..module; rejected = .lltarget..module; copied = .lltarget..module
+  draft = .lltarget..draft; root = .lltarget..bodydraft; leaf = .lltarget..bodydraft
+  file = .llir..sourcefile; at = .llir..origin
+  body = .lltarget..body; item = .lltarget..record; other = .lltarget..record
+  spelledlabel = .lltarget..operand; spelledtarget = .lltarget..operand
+  graph = .llir..module; decoded = .llir..module; contract = .llir..contract; op = .llir..opview
+  index = .llirgraph..index; cycles = .llirgraph..cycles; order = .int[]
+  draft = .lltarget..draft('target.cfg','fixture:target.cfg',0)
+  file = draft.source('cfg.fixture','x' as .binary); at = file.origin(0,1)
+  root = draft.procedure('main',1,at)
+  order[1] = two(root,'load',root.reg('r',0),.lltarget..operand.integer(2),at)
+  direct = two(root,'brt',.lltarget..operand.symbol('TaKeN_AlIaS'),root.reg('r',0),at); order[2] = direct
+  falseexit = one(root,'ret',.lltarget..operand.integer(0),at); order[3] = falseexit
+  sourceid = sourcepoint(root,at); order[4] = sourceid
+  traceid = tracepoint(root,at); order[5] = traceid
+  aliasid = namedlabel(root,'Taken_Alias',at); order[6] = aliasid
+  labelid = namedlabel(root,'taken',at); order[7] = labelid
+  trueexit = one(root,'ret',.lltarget..operand.integer(1),at); order[8] = trueexit
+  tailid = tailbinding(root,at); order[9] = tailid
+  clearid = tailbinding(root,at,1); order[10] = clearid
+  leaf = draft.procedure('backward',0,at)
+  ignored = one(leaf,'br',.lltarget..operand.symbol('back_later'),at)
+  ignored = namedlabel(leaf,'back_earlier',at)
+  backexit = one(leaf,'ret',.lltarget..operand.integer(11),at)
+  ignored = namedlabel(leaf,'back_later',at)
+  backward = one(leaf,'br',.lltarget..operand.symbol('BACK_EARLIER'),at)
+  leaf = draft.procedure('falsebranch',1,at)
+  ignored = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(0),at)
+  falsebranch = two(leaf,'brf',.lltarget..operand.symbol('false_target'),leaf.reg('r',0),at)
+  ignored = one(leaf,'ret',.lltarget..operand.integer(1),at)
+  ignored = namedlabel(leaf,'false_target',at)
+  ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('dual',1,at)
+  ignored = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(2),at)
+  dualbranch = three(leaf,'brtf',.lltarget..operand.symbol('dual_yes'),.lltarget..operand.symbol('dual_no'),leaf.reg('r',0),at)
+  ignored = namedlabel(leaf,'dual_no',at); ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  ignored = namedlabel(leaf,'dual_yes',at); ignored = one(leaf,'ret',.lltarget..operand.integer(1),at)
+  leaf = draft.procedure('sameedge',1,at)
+  samebranch = three(leaf,'brtf',.lltarget..operand.symbol('same_target'),.lltarget..operand.symbol('same_target'),leaf.reg('r',0),at)
+  ignored = namedlabel(leaf,'same_target',at); ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('statusbranch',1,at)
+  ignored = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(0),at)
+  ignored = two(leaf,'settp',leaf.reg('r',0),.lltarget..operand.integer(256),at)
+  statusbranch = three(leaf,'brtpandt',.lltarget..operand.symbol('status_present'),leaf.reg('r',0),.lltarget..operand.integer(256),at)
+  statusfall = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  ignored = namedlabel(leaf,'status_present',at)
+  ignored = one(leaf,'ret',.lltarget..operand.integer(1),at)
+  leaf = draft.procedure('exitonly',0,at)
+  exitid = one(leaf,'exit',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('cleartail',0,at)
+  ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  cleartail = tailbinding(leaf,at,1)
+  leaf = draft.procedure('ordered',1,at)
+  headid = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(1),at)
+  loadid = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(2),at)
+  addid = three(leaf,'iadd',leaf.reg('r',0),leaf.reg('r',0),.lltarget..operand.integer(3),at)
+  endret = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  original = draft.finish()
+  failures = failures + check(original.valid(),'direct CFG source verifies')
+  if original.valid() = 0 then do; say original.error(); return failures; end
+  graph_ref = original.ir(); graph = dereference graph_ref; image = graph.binary()
+  store_ref = graph.storage(); store = dereference store_ref; contract_ref = store.contract(); contract = dereference contract_ref
+  index = .llirgraph..index(graph_ref); failures = failures + check(index.status() = 'ok','shared graph index accepts target edges')
+  if index.status() <> 'ok' then do; say index.message(); return failures; end
+  body = original.body(original.procedureid('main'))
+  failures = failures + check(body.normalcfgcomplete() & original.normalcfgcomplete(body.functionid()),'normal CFG completeness is owner-derived')
+  failures = failures + check(body.records() = order[0],'all ordinary/control/metadata records stay visible')
+  do i = 1 to order[0]
+    item = body.record(i)
+    failures = failures + check(item.id() = order[i],'record enumeration preserves source order ' || i)
+  end
+  op = graph.operation(direct); item = original.at(falseexit)
+  failures = failures + check(op.successors() = 2 & op.successor(1) = body.labelblock('TAKEN_ALIAS') & op.successor(2) = item.blockid(),'mixed-case BRT target then lexical fallthrough')
+  item = original.at(aliasid); spelledlabel = item.operand(1); item = original.at(direct); spelledtarget = item.operand(1)
+  failures = failures + check(spelledlabel.text() == 'Taken_Alias' & spelledtarget.text() == 'TaKeN_AlIaS','typed labels and references retain authored spelling')
+  failures = failures + check(index.successors(body.labelblock('taken_alias')) = 1 & index.successor(body.labelblock('taken_alias'),1) = index.successor(body.labelblock('taken'),1),'alias names have one shared machine address group')
+  item = original.at(sourceid); other = original.at(traceid)
+  failures = failures + check(item.addressid() = trueexit & other.addressid() = trueexit,'source and TRACE preceding label belong to its next instruction')
+  item = original.at(aliasid); other = original.at(labelid)
+  failures = failures + check(item.addressid() = trueexit & other.addressid() = trueexit,'consecutive labels preserve their shared address')
+  op = graph.operation(falseexit); failures = failures + check(op.successors() = 0,'first RET has no CFG successor')
+  op = graph.operation(trueexit); failures = failures + check(op.successors() = 0,'second RET has no CFG successor')
+  item = original.at(tailid); other = original.at(clearid)
+  failures = failures + check(item.addressid() = 0 & other.addressid() = 0 & index.reachable(item.blockid()) = 0,'trailing META has an unreachable body-end address, not post-RET execution')
+  failures = failures + check(body.endobservations() & original.endobservations(body.functionid()),'typed tail observations are derived once by validation')
+  body = original.body(original.procedureid('backward')); op = graph.operation(backward)
+  failures = failures + check(op.successors() = 1 & op.successor(1) = body.labelblock('back_earlier'),'backward lexical BR retains its exact label edge')
+  item = original.at(backexit); failures = failures + check(index.reachable(item.blockid()),'backward lexical DAG return is reachable')
+  cycles = .llirgraph..cycles(reference index)
+  failures = failures + check(cycles.status() = 'ok','shared SCC analysis accepts target CFG')
+  if cycles.status() = 'ok' then do i = 1 to cycles.components()
+    failures = failures + check(cycles.cyclic(i) = 0,'backward lexical edges are not necessarily loops ' || i)
+  end
+  body = original.body(original.procedureid('falsebranch')); op = graph.operation(falsebranch)
+  failures = failures + check(op.successors() = 2 & op.successor(1) = body.labelblock('false_target'),'BRF retains target-first polarity contract')
+  body = original.body(original.procedureid('dual')); op = graph.operation(dualbranch)
+  failures = failures + check(op.successors() = 2 & op.successor(1) = body.labelblock('dual_yes') & op.successor(2) = body.labelblock('dual_no'),'BRTF edges follow its target operand order')
+  body = original.body(original.procedureid('sameedge')); op = graph.operation(samebranch)
+  failures = failures + check(op.successors() = 2 & op.successor(1) = op.successor(2),'same-name BRTF retains both ordered edges')
+  body = original.body(original.procedureid('statusbranch')); op = graph.operation(statusbranch); item = original.at(statusfall)
+  failures = failures + check(body.normalcfgcomplete() & op.successors() = 2 & op.successor(1) = body.labelblock('status_present') & op.successor(2) = item.blockid(),'BRTPANDT has its exact label edge followed by lexical fallthrough')
+  op = graph.operation(exitid); item = original.at(exitid)
+  failures = failures + check(op.successors() = 0 & item.mnemonic() = 'exit','EXIT is terminal without becoming a normal RET')
+  body = original.body(original.procedureid('cleartail')); item = original.at(cleartail)
+  failures = failures + check(body.endobservations() = 0 & item.addressid() = 0,'a harmless trailing metadata clear is not a register observation')
+  decoded = llir..loadbinary(contract,image); restored = .lltarget..module(decoded)
+  failures = failures + check(restored.valid(),'decoded direct CFG verifies independently')
+  mainid = original.procedureid('main'); backwardid = original.procedureid('backward')
+  aliasblock = original.labelblock(mainid,'TAKEN_ALIAS'); takenblock = original.labelblock(mainid,'TAKEN')
+  copied = original
+  failures = failures + check(aliasblock <> takenblock & copied.labelblock(mainid,'TAKEN_ALIAS') = aliasblock & copied.labelblock(mainid,'TaKeN') = takenblock,'copied target keeps distinct prefix-related label entries')
+  foreignblock = original.labelblock(backwardid,'back_earlier')
+  damaged = tablefield(image,2,aliasblock,4,store.get(2,foreignblock,4))
+  decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','a renamed entry block is well-formed generic IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & rejected.error() == 'LL_TARGET_CFG: label has no entry block','publication requires a procedure-local label block with the matching key')
+  /* The one-label vector is valid generic data, but main's real label cannot
+   * bind backward's branch. Loading bypasses the draft cursor's name checks. */
+  attribute = store.get(3,backward,10) + 3
+  foreignconstant = store.get(11,store.get(3,aliasid,10) + 3,4)
+  damaged = tablefield(image,11,attribute,4,foreignconstant); decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','a foreign-function branch symbol remains well-formed generic IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & rejected.error() == 'LL_TARGET_BINDING: unresolved branch label Taken_Alias','mandatory target validation rejects a real label owned by another function')
+  op = graph.operation(direct); edge = store.get(3,direct,8)
+  damaged = tablefield(image,7,edge,1,op.successor(2)); decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','wrong same-function edge remains structurally well-formed generic IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0,'target validation rejects well-formed edge that disagrees with branch label')
+  op = graph.operation(statusbranch); edge = store.get(3,statusbranch,8)
+  damaged = tablefield(image,7,edge,1,op.successor(2)); decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','wrong BRTPANDT target is well-formed generic same-function IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0 & pos('LL_TARGET_CFG',rejected.error()) > 0,'decoded target validates BRTPANDT target/fallthrough independently')
+  /* Keep the block's first/last rows and all ownership intact. Only its two
+   * interior source instructions exchange execution order: facts would see
+   * LOAD1,IADD3,LOAD2 while source-order rendering still emits LOAD1,LOAD2,IADD3. */
+  damaged = tablefield(image,3,headid,3,addid)
+  damaged = tablefield(damaged,3,addid,3,loadid)
+  damaged = tablefield(damaged,3,loadid,3,endret)
+  decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','interior reorder remains structurally well-formed generic IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0 & pos('LL_TARGET_CFG',rejected.error()) > 0,'target rejects interior instruction order that disagrees with source records')
+  failures = failures + check(bin2x(graph.binary()) = bin2x(image),'interior-order rejection preserves the original owner')
+  validation = original.validationwork()
+  restored = .lltarget..module(graph,validation)
+  failures = failures + check(restored.valid() & restored.validationwork() = validation,'completed target validation reconciles an exact replay cap')
+  rejected = .lltarget..module(graph,validation - 1)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & pos('LL_RESOURCE_LIMIT',rejected.error()) > 0,'one unit short of validation refuses before publication')
+  rejected = .lltarget..module(graph,1)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & pos('LL_RESOURCE_LIMIT',rejected.error()) > 0,'validation fuel refusal publishes no partial target')
+  decoded = llir..loadbinary(contract,image,1000000,1)
+  failures = failures + check(decoded.error() <> '' & decoded.operations() = 0,'image byte refusal publishes no partial graph')
+  /* A negative CFG request reports its exact refusal frontier without
+   * publishing a partial graph or inspecting policy histories. */
+  budgetprofile = .lltargettransfer..profile(reference original)
+  budgetcfg = .lltargetcfg..graph(reference original,reference budgetprofile,1,67108864)
+  failures = failures + check(budgetcfg.status() = 'limit' & budgetcfg.valid() = 0,'CFG work refusal publishes no partial analysis')
+  budgetreason = budgetcfg.message()
+  failures = failures + check(pos('LL_RESOURCE_LIMIT: target.cfg work/bytes|cfg.phase=projection-inventory',budgetreason) = 1 & pos('|requested.work=',budgetreason) > 0 & pos('|remaining.work=1',budgetreason) > 0 & pos('|requested.bytes=',budgetreason) > 0 & pos('|remaining.bytes=',budgetreason) > 0 & pos('|source.operation.extent=',budgetreason) > 0 & pos('|projected.operation.extent=',budgetreason) > 0 & pos('|staged.edges=0',budgetreason) > 0 & pos('|cold.entries=0',budgetreason) > 0,'CFG resource diagnostic identifies the coarse phase and retained normal/cold construction dimensions')
+  failures = failures + check(bin2x(graph.binary()) = bin2x(image),'decoded mutations and limits preserve the original owner')
+  return failures
+
+malformed: procedure = .int
+  failures = 0; variant = .int; ignored = .int; result = .lltarget..module; name = .string
+  do variant = 1 to 4
+    draft = .lltarget..draft('cfg.invalid.' || variant,'fixture:cfg.invalid',0)
+    at = draft.synthetic('malformed label is validation failure, not policy keep')
+    root = draft.procedure('main',0,at)
+    if variant = 1 | variant = 3 then ignored = namedlabel(root,'duplicate',at)
+    else if variant = 4 then ignored = two(root,'sigbr',.lltarget..operand.symbol('missing'),.lltarget..operand.string('OTHER' as .binary),at)
+    else ignored = one(root,'br',.lltarget..operand.symbol('missing'),at)
+    ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+    if variant = 1 | variant = 3 then do
+      leaf = draft.procedure('other',0,at)
+      name = 'duplicate'; if variant = 3 then name = 'DuPlIcAtE'
+      ignored = namedlabel(leaf,name,at)
+      ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+    end
+    result = draft.finish()
+    failures = failures + check(result.valid() = 0 & result.records() = 0 & pos('label',lower(result.error())) > 0,'duplicate/module-wide or missing label is invalid ' || variant)
+    if variant = 4 then failures = failures + check(result.error() == 'LL_TARGET_BINDING: unresolved branch label missing','a fallthrough handler installation requires its cold label without inline metadata')
+  end
+  return failures
+
+/** Exercise the complete direct-label inventory through the public target
+ * owner. Expected target order comes from operand positions, with lexical
+ * fallthrough last; no list of selected branch mnemonics lives in the test. */
+branchcatalog: procedure = .int
+  failures = 0; opcode = .int; operand = .int; ignored = .int; ordinal = .int
+  atindex = .int; signature = .string; kind = .string
+  opcodes = .int[]; branches = .int[]; falls = .int[]; procedures = .int[]
+  branchfields = .object[]; original = .lltarget..module; item = .lltarget..record
+  root = .lltarget..bodydraft; body = .lltarget..body; op = .llir..opview
+  catalog = .llrxascatalog..catalog()
+  failures = failures + check(lltarget..normalsuccessors(-1) = -2 & lltarget..normalsuccessors(catalog.count()) = -2,'invalid opcode bounds remain unknown control')
+  failures = failures + check(lltarget..normalfallthrough(-1) = 0,'invalid opcode cannot claim lexical fallthrough')
+  stringreturn = catalog.find('ret','S'); integerreturn = catalog.find('ret','I'); floatreturn = catalog.find('ret','F')
+  failures = failures + check(catalog.returninvalidcomponents(stringreturn) = catalog.componentmask('whole') & catalog.returninvalidflags(stringreturn) > 0,'generated string-return descriptor invalidates prior result component and flag facts')
+  failures = failures + check(catalog.returninvalidcomponents(integerreturn) = 0 & catalog.returninvalidflags(integerreturn) = 0 & catalog.returninvalidcomponents(floatreturn) = 0 & catalog.returninvalidflags(floatreturn) = 0,'generated direct integer and float return descriptors preserve unrelated result domains')
+  registration = catalog.find('sigbr','LS'); indirect = catalog.find('jumps','RB')
+  failures = failures + check(registration >= 0 & lltarget..normalsuccessors(registration) = -1 & lltarget..normalfallthrough(registration) = 0,'handler registration label does not execute a normal branch')
+  failures = failures + check(indirect >= 0 & lltarget..normalsuccessors(indirect) = -2 & lltarget..normalfallthrough(indirect) = 0,'unrepresented indirect target remains incomplete')
+  /* The whole source-visible branch inventory is larger than one ordinary
+   * request. Give this deliberate catalogue-wide control its own allowance. */
+  draft = .lltarget..draft('cfg.catalog','fixture:cfg.catalog',1,1000000,67108864,10000000)
+  at = draft.synthetic('canonical direct-label CFG inventory')
+  do opcode = 0 to catalog.count() - 1
+    if catalog.sourcevisible(opcode) = 0 then iterate
+    if catalog.flow(opcode) <> 1 & catalog.flow(opcode) <> 2 then iterate
+    if lltarget..normalsuccessors(opcode) < 0 then iterate
+    locals = 1
+    root = draft.procedure('cfg_' || opcode,locals,at)
+    ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(1),at)
+    call objectarraydrop branchfields
+    signature = catalog.signature(opcode)
+    do operand = 1 to length(signature)
+      kind = substr(signature,operand,1)
+      select
+        when kind = 'R' then branchfields[operand] = root.reg('r',0) as .object
+        when kind = 'I' then branchfields[operand] = .lltarget..operand.integer(1) as .object
+        when kind = 'L' & catalog.branch(opcode,operand) then branchfields[operand] = .lltarget..operand.symbol('cfg_target_' || opcode || '_' || operand) as .object
+        otherwise do
+          failures = failures + check(0,'direct branch has an unconstructed operand ' || opcode || ':' || operand)
+          return failures
+        end
+      end
+    end
+    atindex = opcodes[0] + 1; opcodes[atindex] = opcode
+    branches[atindex] = root.emit(catalog.mnemonic(opcode),branchfields,at)
+    procedures[atindex] = root.functionid()
+    falls[atindex] = 0
+    if lltarget..normalfallthrough(opcode) then do
+      falls[atindex] = one(root,'ret',.lltarget..operand.integer(0),at)
+    end
+    do operand = 1 to length(signature)
+      if catalog.branch(opcode,operand) = 0 then iterate
+      ignored = namedlabel(root,'cfg_target_' || opcode || '_' || operand,at)
+      ignored = one(root,'ret',.lltarget..operand.integer(1),at)
+    end
+  end
+  original = draft.finish()
+  failures = failures + check(original.valid(),'all canonical direct-label branch forms verify together')
+  if original.valid() = 0 then do; say original.error(); return failures; end
+  graph = dereference original.ir()
+  do atindex = 1 to opcodes[0]
+    opcode = opcodes[atindex]; body = original.body(procedures[atindex])
+    op = graph.operation(branches[atindex]); ordinal = 0
+    failures = failures + check(body.normalcfgcomplete() & op.successors() = lltarget..normalsuccessors(opcode),'canonical direct branch is complete ' || opcode)
+    do operand = 1 to length(catalog.signature(opcode))
+      if catalog.branch(opcode,operand) = 0 then iterate
+      ordinal = ordinal + 1
+      failures = failures + check(op.successor(ordinal) = body.labelblock('cfg_target_' || opcode || '_' || operand),'canonical target operand order ' || opcode || ':' || operand)
+    end
+    if lltarget..normalfallthrough(opcode) then do
+      item = original.at(falls[atindex])
+      failures = failures + check(op.successor(ordinal + 1) = item.blockid(),'canonical lexical fallthrough ' || opcode)
+    end
+  end
+  return failures
+
+/** Ordinary caller/callee branches have independent CFG controls. Graph cleanup
+ * can fold known control; typed tail observations retain their guard. */
+keeps: procedure = .int
+  failures = 0; variant = .int; ignored = .int; callid = .int; expected = .string
+  i = .int; branchfunction = .int; branches = .int; calls = .int
+  original = .lltarget..module; kept = .lltarget..module
+  do variant = 1 to 3
+    draft = .lltarget..draft('cfg.keep.' || variant,'fixture:cfg.keep',0); at = draft.synthetic('pending control proof')
+    root = draft.procedure('main',2,at)
+    ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(2),at)
+    if variant = 1 then ignored = two(root,'brt',.lltarget..operand.symbol('root_call'),root.reg('r',0),at)
+    if variant = 1 then do
+      ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+      ignored = namedlabel(root,'root_call',at)
+    end
+    callid = three(root,'call1',root.reg('r',1),.lltarget..operand.procedure('helper'),root.reg('r',0),at)
+    ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+    if variant = 3 then ignored = tailbinding(root,at)
+    leaf = draft.procedure('helper',0,at)
+    if variant = 2 then do
+      ignored = two(leaf,'brf',.lltarget..operand.symbol('helper_false'),leaf.reg('a',1),at)
+      ignored = one(leaf,'ret',leaf.reg('a',1),at)
+      ignored = namedlabel(leaf,'helper_false',at)
+    end
+    ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+    original = draft.finish(); graph = dereference original.ir(); image = graph.binary()
+    failures = failures + check(original.valid(),'pending proof control is valid RXAS ' || variant)
+    if original.valid() = 0 then do; say original.error(); iterate; end
+    branches = 0; calls = 0
+    do branchfunction = 1 to 2
+      name = 'main'; if branchfunction = 2 then name = 'helper'
+      caller = original.body(original.procedureid(name))
+      if variant < 3 then failures = failures + check(caller.normalcfgcomplete(),'ordinary caller/callee CFG remains complete ' || variant || ':' || name)
+      do i = 1 to caller.records()
+        branch = caller.record(i)
+        if branch.kind() <> 'instruction' then iterate
+        if branch.mnemonic() = 'call1' then calls = calls + 1
+        if branch.mnemonic() <> 'brt' & branch.mnemonic() <> 'brf' then iterate
+        branches = branches + 1; branchop = graph.operation(branch.id()); label = branch.operand(1)
+        failures = failures + check(branchop.successors() = 2 & branchop.successor(1) = caller.labelblock(label.text()),'ordinary branch retains its exact direct label edge ' || variant)
+      end
+    end
+    expectedbranches = 1; if variant = 3 then expectedbranches = 0
+    failures = failures + check(branches = expectedbranches & calls = 1,'ordinary branch controls preserve the explicit CALL1 ' || variant)
+  end
+  return failures
+
+incomplete: procedure = .int
+  failures = 0; original = .lltarget..module; kept = .lltarget..module
+  draft = .lltarget..draft('cfg.indirect','fixture:cfg.indirect',0); at = draft.synthetic('unrepresented indirect control is transportable')
+  root = draft.procedure('main',1,at)
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(0),at)
+  ignored = two(root,'jumps',root.reg('r',0),.lltarget..operand.literal('B','0x' as .binary),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  original = draft.finish()
+  failures = failures + check(original.valid(),'indirect control remains transportable without invented successors')
+  if original.valid() = 0 then do; say original.error(); return failures; end
+  failures = failures + check(original.normalcfgcomplete(original.procedureid('main')) = 0,'unknown indirect successors make normal proof incomplete')
+  graph = dereference original.ir(); image = graph.binary()
+  selected = .string[]; selected[1] = 'main'
+  result = lltargetcleanup..cleanup(reference original,selected,1000000,67108864,1000000,,0,'current','layout dead copies assign')
+  failures = failures + check(result.status() \== 'changed','raw packed dispatch never obtains relocation permission from opcode-level unknown control')
+  kept = result.result(); keptgraph = dereference kept.ir()
+  failures = failures + check(bin2x(keptgraph.binary()) = bin2x(image),'unknown packed-address control retains the exact authored executable layout')
+  return failures
+
+/** Literal admission retains the authored spelling, not decoded hex bytes. */
+binaryliteralcase: procedure = .int
+  arg spelling = .binary, accepted = .int
+  same = .int
+  value = .lltarget..operand.literal('B',spelling)
+  expected = ''; if accepted then expected = 'B'
+  failures = check(value.kind() = expected,'binary literal accepts exactly the handwritten spelling class')
+  if accepted then do
+    returned = value.bytes(); assembler bineq same,returned,spelling
+    extent = <blen>(spelling)
+    failures = failures + check(same & value.length() = extent,'valid binary literal retains its exact owned spelling')
+  end
+  return failures
+
+binaryliterals: procedure = .int
+  failures = 0; i = .int; caught = .int; same = .int; spelling = .binary
+  value = .lltarget..operand; actual = .lltarget..operand
+  failures = failures + binaryliteralcase('0x' as .binary,1)
+  failures = failures + binaryliteralcase('0X' as .binary,1)
+  failures = failures + binaryliteralcase('0xAbCd0129eF' as .binary,1)
+  failures = failures + binaryliteralcase('0x0' as .binary,0)
+  failures = failures + binaryliteralcase('1xab' as .binary,0)
+  failures = failures + binaryliteralcase('0xG0' as .binary,0)
+  failures = failures + binaryliteralcase('0x0G' as .binary,0)
+  failures = failures + binaryliteralcase('0xé0' as .binary,0)
+  failures = failures + binaryliteralcase('30783000'x as .binary,0)
+  /* Conversion must signal before either digit or bad-prefix rejection. */
+  do i = 1 to 2
+    spelling = '3078ff30'x as .binary
+    if i = 2 then spelling = 'ff'x as .binary
+    caught = 0
+    do
+      value = .lltarget..operand.literal('B',spelling)
+    on signal unicode_error
+      caught = 1
+    end
+    failures = failures + check(caught,'malformed binary spelling preserves eager UTF8 failure ' || i)
+  end
+  draft = .lltarget..draft('cfg.literal','fixture:cfg.literal',0)
+  at = draft.synthetic('fixture:cfg.literal'); root = draft.procedure('main',1,at)
+  spelling = '0X00aAFF' as .binary; value = .lltarget..operand.literal('B',spelling)
+  loadid = two(root,'load',root.reg('r',0),value,at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  original = draft.finish()
+  failures = failures + check(original.valid() & loadid > 0,'mixed-case binary spelling passes mandatory target publication')
+  if original.valid() = 0 | loadid < 1 then do; say original.error(); return failures; end
+  item = original.at(loadid); actual = item.operand(2)
+  returned = actual.bytes(); assembler bineq same,returned,spelling
+  failures = failures + check(actual.kind() = 'B' & same & actual.length() = 8,'published binary operand retains the independent mixed-case spelling')
+  return failures
+
+packedoperands: procedure = .int
+  row = .lltarget..record; actual = .lltarget..operand
+  payload = '4100C3A9'x as .binary
+  draft = .lltarget..draft('cfg.vector','fixture:cfg.vector',0)
+  at = draft.synthetic('mixed packed operand fields')
+  root = draft.procedure('main',1,at); reg = root.reg('r',0)
+  textid = two(root,'load',reg,.lltarget..operand.string(payload),at)
+  emptyid = two(root,'load',reg,.lltarget..operand.string(''x as .binary),at)
+  ignored = one(root,'ret',reg,at)
+  target = draft.finish()
+  failures = check(target.valid(),'mixed register and UTF-8 operands publish')
+  if target.valid() then do
+    row = target.at(textid); actual = row.operand(2)
+    value = actual.bytes(); <at..u8>(0) value = 66
+    row = target.at(emptyid); empty = row.operand(2)
+    failures = failures + check(bin2x(actual.bytes()) == '4100C3A9' & empty.kind() == 'S' & empty.length() = 0,'payload reads own exact bytes with interior NUL and preserve empty operands')
+  end
+
+  draft = .lltarget..draft('cfg.utf8','fixture:cfg.utf8',0)
+  at = draft.synthetic('malformed UTF-8 operand')
+  root = draft.procedure('main',1,at)
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.string('C3FF'x as .binary),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish()
+  failures = failures + check(target.valid() = 0 & target.records() = 0 & target.error() == 'LL_TARGET_STRING: LL_UTF8: malformed UTF-8 at byte 1','invalid UTF-8 keeps its operand-relative offset and refuses publication')
+
+  draft = .lltarget..draft('cfg.register','fixture:cfg.register',0)
+  at = draft.synthetic('mismatched packed register header')
+  root = draft.procedure('main',1,at); reg = root.reg('r',0)
+  other = .lltarget..operand.bound(reg.owner(),reg.procedureid(),reg.slotid(),'a',0)
+  ignored = two(root,'load',other,.lltarget..operand.integer(7),at)
+  ignored = one(root,'ret',reg,at)
+  target = draft.finish()
+  failures = failures + check(target.valid() = 0 & target.records() = 0 & target.error() == 'LL_TARGET_OWNER: register/descriptor mismatch','same-owner register header with the wrong bank cannot publish')
+
+  /* A generic bytes codec permits a malformed target record view. The
+   * public getter must retain its checked failure on the truncated payload. */
+  schema = .llir..schema(); family = schema.family('rxas.target',3)
+  bytes = family.type('bytes',.llir..bytescodec() as .object)
+  descriptor = family.operation('record'); call descriptor.attribute('operands',bytes)
+  contract = schema.finish(); builder = .llir..builder(contract)
+  fn = builder.function('raw',contract.voidtype()); block = fn.block('entry')
+  at = builder.synthetic('truncated packed record')
+  operation = block.operation(contract.operation('rxas.target.record'),at)
+  vector = .binary; call binresize vector,33
+  <at..u32>(0) vector = 1; <at..u32>(4) vector = 3; <at..u32>(28) vector = 2
+  call operation.attribute('operands',vector)
+  op = operation.finish()
+  operation = block.operation(contract.operation('rxas.target.record'),at)
+  <at..u32>(28) vector = 4294967295
+  call operation.attribute('operands',vector); oversized = operation.finish()
+  call block.returnvoid(at)
+  graph = builder.finish(); row = .lltarget..record(reference graph,op.id())
+  failures = failures + check(graph.error() == '' & row.valid() & row.operands() = 1,'unvalidated target view has a complete raw operand header')
+  caught = 0
+  do
+    actual = row.operand(1)
+  on signal out_of_range
+    caught = 1
+  end
+  failures = failures + check(caught,'truncated raw payload retains its out-of-range signal')
+  row = .lltarget..record(reference graph,oversized.id()); caught = 0
+  do
+    actual = row.operand(1)
+  on signal out_of_range
+    caught = 1
+  end
+  failures = failures + check(caught,'maximum wire length outside a one-byte payload raises OUT_OF_RANGE before allocation')
+  return failures
+
+main: procedure = .int
+  failures = shapes() + malformed() + branchcatalog() + keeps() + incomplete() + binaryliterals() + packedoperands()
+  say 'TARGET_CFG|failures=' || failures
+  return failures

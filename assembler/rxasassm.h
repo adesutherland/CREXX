@@ -49,10 +49,22 @@ void rxas_set_queue_operands(Assembler_Context *context,
                              Assembler_Token *const *operandTokens,
                              size_t operandCount);
 void rxasqlbl(Assembler_Context *context, Assembler_Token *labelToken);
+void rxasqmifr(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasqmimp(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasmeifr(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasmeimp(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasqmirg(Assembler_Context *, Assembler_Token *, Assembler_Token *);
+void rxasqmira(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasqmiext(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasmeirg(Assembler_Context *, Assembler_Token *, Assembler_Token *);
+void rxasmeira(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasmeiext(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
 /* Source Step */
 void rxasqmstp(Assembler_Context *context, Assembler_Token *step, Assembler_Token *clause, Assembler_Token *flags,
                Assembler_Token *file, Assembler_Token *line, Assembler_Token *start, Assembler_Token *end,
                Assembler_Token *source);
+int rxas_decode_char_literal(Assembler_Context *context, Assembler_Token *token, unsigned char *value);
+int rxas_trace_source_allowed(Assembler_Context *context, Assembler_Token *value_source);
 void rxasqmte(Assembler_Context *context, Assembler_Token *kind, Assembler_Token *mode_mask,
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,
@@ -159,5 +171,9 @@ void backptch(Assembler_Context *context);
 
 /* Free Resources */
 void freeasbl(Assembler_Context *context);
+
+void rxasqminp(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasmeinp(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assembler_Token *);
+void rxasentry(Assembler_Context *, Assembler_Token *);
 
 #endif //CREXX_RXASASSM_H

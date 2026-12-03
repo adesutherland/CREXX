@@ -101,6 +101,7 @@ static const rxvm_jit_general_op general_cross_ops[OP_MAX_INSTRUCTIONS] = {
     [OP_CALL2_REG_FUNC_REG_REG] = RXVM_JIT_G_CALL,
     [OP_CALL3_REG_FUNC_REG_REG_REG] = RXVM_JIT_G_CALL,
     [OP_CALL4_REG_FUNC_REG_REG_REG_REG] = RXVM_JIT_G_CALL,
+    [OP_CALL_REG_FUNC_REG] = RXVM_JIT_G_CALL,
     [OP_SWAPCALL_REG_FUNC_REG_REG_REG] = RXVM_JIT_G_CALL,
     [OP_RET] = RXVM_JIT_G_RETURN,
     [OP_RET_REG] = RXVM_JIT_G_RETURN,
@@ -116,6 +117,7 @@ static const rxvm_jit_general_op general_cross_ops[OP_MAX_INSTRUCTIONS] = {
     [OP_LINKREF_REG_REG] = RXVM_JIT_G_LINKREF,
     [OP_MKREF_REG_REG] = RXVM_JIT_G_MKREF,
     [OP_SWAP_REG_REG] = RXVM_JIT_G_HELPER,
+    [OP_LOADSETTPSWAP_REG_INT_REG_INT_REG] = RXVM_JIT_G_HELPER,
     [OP_SIGNAL_STRING_STRING] = RXVM_JIT_G_HELPER,
 };
 
@@ -367,7 +369,8 @@ static void general_record_call_refusal(general_builder *builder, size_t frame,
 
 static const char *general_inline_call(general_builder *builder, const module_sites *caller,
         size_t frame, size_t depth, size_t call_index, size_t continuation_pc,
-        size_t argument_count, const module **target_module, size_t *blocked_pc)
+        size_t argument_count, rxvm_jit_general_call_form call_form,
+        const module **target_module, size_t *blocked_pc)
 {
     rxvm_jit_general_node *call = &builder->nodes[call_index];
     const size_t frame_count = builder->region.frame_count;
@@ -377,6 +380,7 @@ static const char *general_inline_call(general_builder *builder, const module_si
     if (!target || !target->binarySpace || !target->binarySpace->module || target->locals < 0 ||
         target->binarySpace->globals < 0 || target->start >= target->binarySpace->inst_size)
         return "unsupported-call-target";
+    if (target->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) return "program-entry-call-target";
     const module *mod = target->binarySpace->module;
     *target_module = mod;
     *blocked_pc = target->start;
@@ -399,14 +403,14 @@ static const char *general_inline_call(general_builder *builder, const module_si
     general_graph graph = {0};
     const size_t entry_node = builder->region.count;
     refusal = general_build_graph(image, target->start, end,
-                                  4 * RXVM_JIT_GENERAL_MAX_NODES, &graph);
+                                  4 * RXVM_JIT_GENERAL_SAME_FRAME_NODES, &graph);
     if (!refusal) {
         builder->frames[frame_count] = (rxvm_jit_general_frame){
             .procedure = target, .canonical = image->canonical, .execution = image->execution,
-            .entry_pc = target->start, .owned_locals = (size_t)target->locals,
+            .entry_pc = target->start, .owned_locals = (size_t)rxvm_owned_local_count(target),
             .parent = frame, .call_node = call_index,
             .continuation_node = SIZE_MAX, .continuation_pc = continuation_pc,
-            .argument_reg = argument_reg, .argument_count = argument_count,
+            .argument_reg = argument_reg, .argument_count = argument_count, .call_form = call_form,
         };
         ++builder->region.frame_count;
         refusal = general_select_native(builder, image, &graph, frame_count, depth + 1, 0,
@@ -441,6 +445,34 @@ static void general_reference_source(const general_graph *graph, const general_g
         node->reference_source = index;
 }
 
+/* Find a candidate arity from the adjacent count producer. The live CALL
+ * still guards the full-width count, including alternate paths and aliases. */
+static size_t general_counted_arity(const general_graph *graph,
+        const general_graph_node *source, const bin_code *code, size_t count_reg)
+{
+    for (size_t incoming = source->first_predecessor; incoming != SIZE_MAX;
+         incoming = graph->predecessors[incoming].next) {
+        const bin_code *producer = code + graph->nodes[graph->predecessors[incoming].source].pc;
+        if (producer + producer->instruction.no_ops + 1 != code + source->pc) continue;
+        switch (producer->instruction.opcode) {
+            case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
+                if (count_reg == producer[3].index) count_reg = producer[5].index;
+                else if (count_reg == producer[5].index) count_reg = producer[3].index;
+                /* The integer is written before the slot permutation. */
+                /* fall through */
+            case OP_LOADSETTP2_REG_INT_REG_INT:
+            case OP_LOADSETTP_REG_INT_INT:
+            case OP_LOAD_REG_INT:
+                if (producer[1].index == count_reg && producer[2].iconst >= 1 &&
+                    producer[2].iconst <= 4) return (size_t)producer[2].iconst;
+                return 0;
+            default:
+                return 0;
+        }
+    }
+    return 0;
+}
+
 static const char *general_select_native(general_builder *builder, const module_sites *image,
         general_graph *graph, size_t frame_index, size_t depth, size_t header, size_t latch,
         size_t *blocked_pc)
@@ -448,8 +480,14 @@ static const char *general_select_native(general_builder *builder, const module_
     rxvm_jit_general *region = &builder->region;
     rxvm_jit_general_node *nodes = builder->nodes;
     rxvm_jit_general_frame *frame = &builder->frames[frame_index];
+    /* Child activations have a proved argument count. The root uses the
+     * interpreter's existing frame, which can also hold globals, a0 and
+     * incoming arguments. Entry checks its live extent against locals_count
+     * for every referenced operand. INT_MAX is the VM frame allocation cap. */
     const size_t locals = frame_index ? frame->argument_reg + frame->argument_count
-                                     : frame->owned_locals;
+                                     : INT_MAX;
+    const size_t node_budget = builder->calls ? RXVM_JIT_GENERAL_MAX_NODES
+                                              : RXVM_JIT_GENERAL_SAME_FRAME_NODES;
     size_t used = 0;
     size_t first_unsupported = SIZE_MAX;
     int has_return = 0;
@@ -467,26 +505,36 @@ static const char *general_select_native(general_builder *builder, const module_
             if (first_unsupported == SIZE_MAX) first_unsupported = source->pc;
             continue;
         }
-        if (region->count >= RXVM_JIT_GENERAL_MAX_NODES) {
+        if (region->count >= node_budget) {
             *blocked_pc = source->pc;
             return general_node_budget;
         }
         const size_t native_index = region->count++;
         nodes[native_index] = decoded;
         if (decoded.op == RXVM_JIT_G_CALL) {
-            const int mapped = image->canonical[source->pc].instruction.opcode ==
-                               OP_SWAPCALL_REG_FUNC_REG_REG_REG;
+            const int opcode = image->canonical[source->pc].instruction.opcode;
+            rxvm_jit_general_call_form call_form = RXVM_JIT_FIXED_CALL;
+            size_t argument_count = decoded.operand_count - 1;
             const size_t count_reg = decoded.operands[1].value.reg;
-            const size_t argument_count = mapped ? 1 : decoded.operand_count - 1;
+            if (opcode == OP_CALL_REG_FUNC_REG) {
+                call_form = RXVM_JIT_COUNTED_CALL;
+                argument_count = general_counted_arity(graph, source, image->canonical, count_reg);
+            } else if (opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG) {
+                call_form = RXVM_JIT_SWAPPED_CALL;
+                argument_count = 1;
+            }
+            const size_t extent = count_reg + 1 + argument_count;
             const module *target_module = NULL;
             size_t target_pc = SIZE_MAX;
             const char *refusal = NULL;
-            if (mapped && count_reg + 1 >= locals) {
+            if (!argument_count) {
+                refusal = "unknown-call-arity";
+            } else if (call_form != RXVM_JIT_FIXED_CALL && extent > locals) {
                 refusal = "unsupported-call-window";
             } else {
-                if (mapped && count_reg + 2 > locals_count) locals_count = count_reg + 2;
+                if (call_form != RXVM_JIT_FIXED_CALL && extent > locals_count) locals_count = extent;
                 refusal = general_inline_call(builder, image, frame_index, depth, native_index,
-                                              source->targets[0], argument_count,
+                                              source->targets[0], argument_count, call_form,
                                               &target_module, &target_pc);
             }
             if (refusal) {
@@ -593,8 +641,10 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
             return (general_binding_effect){GENERAL_BIND_SWAP, node->operands[0].value.reg,
                                             node->operands[1].value.reg};
         case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
+        case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
             return (general_binding_effect){GENERAL_BIND_SWAP, node->operands[2].value.reg,
-                                            node->operands[3].value.reg};
+                                            node->operands[node->operand_count - 1].value.reg};
+        case OP_CALL_REG_FUNC_REG:
         case OP_CALL1_REG_FUNC_REG:
         case OP_CALL2_REG_FUNC_REG_REG:
         case OP_CALL3_REG_FUNC_REG_REG_REG:
@@ -616,6 +666,8 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_STOD_REG:
         case OP_SCOPY_REG_REG:
         case OP_LOAD_REG_STRING:
+        case OP_LOADSETTP_REG_INT_INT:
+        case OP_LOADSETTP_REG_STRING_INT:
         case OP_ITOS_REG:
         case OP_CONCAT_REG_REG_REG:
         case OP_CONCAT_REG_REG_STRING:
@@ -624,6 +676,8 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_STRLEN_REG_REG:
         case OP_SUBSTRING_REG_REG_REG_REG:
         case OP_STRPOS_REG_REG_REG:
+        case OP_FNDBLNK_REG_REG_REG:
+        case OP_FNDNBLNK_REG_REG_REG:
         case OP_PARSEPOS2_REG_REG_REG_INT:
         case OP_PARSEWORDS3_REG_REG_REG_REG:
         case OP_PARSEWORDS3D_REG_REG_REG_REG:
@@ -856,7 +910,7 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
                 builder.frames[0] = (rxvm_jit_general_frame){
                     .procedure = procedure, .canonical = image->canonical,
                     .execution = image->execution, .entry_pc = region->header_pc,
-                    .owned_locals = (size_t)procedure->locals, .parent = SIZE_MAX,
+                    .owned_locals = (size_t)rxvm_owned_local_count(procedure), .parent = SIZE_MAX,
                     .call_node = SIZE_MAX, .continuation_node = SIZE_MAX,
                     .continuation_pc = SIZE_MAX, .argument_reg = SIZE_MAX,
                 };

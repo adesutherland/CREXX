@@ -1,0 +1,28 @@
+* A borrowed actual carries a descriptor to callee-owned local backing.
+* The outward ERROR handler must observe that the retired callee target is
+* invalid. Normal-path reference absence alone cannot discharge this duty.
+* The untaken clean path keeps the single register RET reachable in the CFG.
+.globals=0
+main() .locals=3 .entry=program-default
+null r0
+load r0,1
+null r1
+sigbr escaped,"ERROR"
+call1 r1,reference_exit(),r0
+load r2,99
+br show
+escaped:
+refvalid r2,r0
+show:
+itos r2
+say r2
+ret 0
+reference_exit() .locals=1
+null r0
+load r0,42
+beq reference_exit.clean,a1,0
+mkref a1,r0
+signal "ERROR"
+reference_exit.clean:
+null a1
+ret r0

@@ -12,6 +12,12 @@ frontend. RXAS encoding, instruction execution and runtime algorithms retain
 their existing owners. This package adds no opcode, load-file format, runtime
 interpreter, source-language feature or assembler replacement.
 
+The separate [frozen research reference](../../research/level-l/toolchain/langtools/doc/rxas-design.md)
+retains typed-target analysis, SSA cleanup, text assembly, prepared inlining and
+structural advisories. These are outside the production package; the historical
+`CREXX_BUILD_TARGET_IO=ON` selection reports that the integration is unavailable.
+Use ordinary `rxas`, `rxlink` and `rxvm` for the production assembly pipeline.
+
 ## Build, import and link
 
 Build the optional image explicitly:
@@ -32,8 +38,10 @@ selection does not introduce those other packages into an RXAS consumer.
 The build-time native extractor links the existing `opdata.c` and
 `rxopmeta.c`. Its generated B module is a checked view of `rxops.h`,
 `rxopeffects.h`, `rxopsignals.h` and `rxdefs.h`, including the native component
-and signal algorithms. The source fingerprint covers those headers and the
-two owning C files. Changing an owner regenerates the view. Compile requests
+and signal algorithms. The fingerprint input list in
+`cmake/CrexxRxasCatalog.cmake` also covers shared flag, local-rule and VM
+entry/signal/value contracts used by the view. Changing an owner regenerates
+the view. Compile requests
 read this prepared image; they do not invoke native source-compiler services.
 
 ## Construct one function
@@ -187,15 +195,40 @@ The named query surface is:
 | `readcomponents(op,i)`, `writecomponents(op,i)` | Native component masks; a scalar payload write is not a complete register-cell reset. |
 | `signalstate(op)`, `signalphase(op)`, `signalsource(op)`, `signalsourceoperand(op)`, `signalnames(op)` | Completeness, failure timing and signal identity source. Native source-operand indices are zero-based, with `-1` when absent. |
 | `failurewrites(op,i)`, `failurecomponents(op)`, `failurecontext(op)` | Writes potentially visible on a failure continuation. |
-| `signaldependencies(op)`, `continuations(op)`, `signalproperties(op)` | Numeric/plugin/policy dependencies and admitted failure outcomes/observations. |
-| `policyeffect(op)`, `policysource(op)`, `policysourceoperand(op)`, `policyname(op)` | Signal-policy transfer, distinct from an operation's own signal behavior. |
+| `signaldependencies(op)`, `continuations(op)`, `signalproperties(op)` | Intrinsic numeric/plugin/policy dependencies and admitted failure outcomes/observations. Properties distinguish structural `POLICY_WRITE` (8), `PENDING_WRITE` (32), and static signal-name validation failure `STATIC_NAMES_TERMINAL` (64); an explicitly requested valid signal remains catchable. |
+| `executioncontinuations(op)`, `continuationmask(name)` | Callback-inclusive execution continuation mask and native selectors `normal`, `skip`, `handler`, `unwind`, `terminal`, `all`. Invalid execution opcodes return conservative ALL; an unknown selector name returns zero, not a proof about an instruction. |
+| `policyeffect(op)`, `policysource(op)`, `policysourceoperand(op)`, `policyname(op)` | Typed structural-policy or pending-delivery transfer, selected by `signalproperties`. `BPOFF` clears a pending BREAKPOINT bit and retains its typed name/effect; it does not remove an installed handler or establish IGNORE. |
 | `unbounded(op)` | Native indirect-write/branch or asynchronous-entry flags require conservative frame handling. |
+
+Operand presence and component projections are separate contracts. The actual
+read/write bits are columns 9/10 (`reads`/`writes`); columns 13/14/31 describe
+component types and precise successful write/clear projections. A nonzero
+component mask alone does not establish an operand access: a string destination
+can have a STRING projection without being read. Gate explicit component reads
+with `reads`, and writes/clears with `writes`, before constructing value histories
+or uses. Binding recipes, failure continuations, callbacks and conservative
+may-effects retain their separate contracts.
 
 Numeric enums and masks are those in `binutils/include/rxdefs.h`; this package
 does not assign another numbering. A proven value kill, a component write and
 a failure-visible write answer different questions. Missing or UNKNOWN signal
 knowledge must not become a non-failing assumption. `field(op,column)` exposes
 the versioned low-level catalogue row for tooling; prefer the named methods.
+
+Signal producers keep separate contracts: intrinsic events use `continuations`,
+callbacks use `executioncontinuations`, and independent ambient events are not
+restricted by an intrinsic NONE contract. Physical return callbacks cannot
+resume after that RET or enter its departed procedure's handler; normal return,
+outward exits and ABI/COPY/lifetime effects remain. This is native execution
+contract integration, not a RET opcode permission list or scalar/flag coupling.
+
+Typed one-based scalar attribute access is projected from the native
+`RxOpAttributeContract`, not an opcode list in a consumer. Appended catalogue
+columns 134–139 expose `attributekind`, `attributeobject`, `attributeindex`,
+`attributevalue`, `attributecomponent` and `attributeflags`. Kind 1 is GET,
+kind 2 is SET, and zero is outside this strict, no-growth family. Operand
+selectors are one-based. Root attribute-count and register-index integer
+dependencies remain separate from the selected child's component/flag access.
 
 ## Maintained checks and current boundary
 

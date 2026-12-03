@@ -23,6 +23,7 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
     static unsigned int visits;
     static int target_native;
     static int both_signals;
+    static int inject_pending;
 
     if (!initialized) {
         const char *config = getenv("CREXX_RXVM_JIT_ASYNC_GATE");
@@ -31,12 +32,14 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
             int consumed = 0;
             if (sscanf(config, "%d:%zu:%u:%d%n", &ready_fd, &target_pc,
                        &visits, &target_native, &consumed) != 4 ||
-                (config[consumed] && strcmp(config + consumed, ":both") != 0) ||
+                (config[consumed] && strcmp(config + consumed, ":both") != 0 &&
+                 strcmp(config + consumed, ":pending") != 0) ||
                 ready_fd < 3 || visits == 0 ||
                 (target_native != 0 && target_native != 1)) {
                 fail_gate("invalid rendezvous configuration");
             }
-            both_signals = config[consumed] != 0;
+            both_signals = strcmp(config + consumed, ":both") == 0;
+            inject_pending = strcmp(config + consumed, ":pending") == 0;
         }
     }
 
@@ -50,8 +53,11 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
         fail_gate("signal was already pending before sender notification");
     }
 
-    /* The external parent may send as soon as it reads this byte. Wait for
-     * RXVM's real OS signal handler to publish the pending bit. */
+    /* SIGIGNORE also installs the host's SIG_IGN mode. For that case, place
+     * an already-arrived event at this boundary without going through the OS. */
+    if (inject_pending) __atomic_fetch_or(pending, expected, __ATOMIC_RELEASE);
+
+    /* In the ordinary case, the parent sends the real OS signal on receipt. */
     ssize_t written;
     do {
         written = write(ready_fd, "R", 1);
@@ -59,6 +65,7 @@ void rxvm_jit_async_test_gate(volatile sig_atomic_t *pending, size_t pc,
     if (written != 1) fail_gate("cannot notify sender");
     close(ready_fd);
     ready_fd = -1;
+    if (inject_pending) return;
 
     struct timespec start;
     if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) fail_gate("cannot read clock");

@@ -1,0 +1,18 @@
+/* Independent retained target: explicit HALT policy makes checked IADD's
+ * OVERFLOW_UNDERFLOW observable after safe work prints 42. The mathematical
+ * result is outside signed int64; replacing
+ * that instruction by a wrapped constant would lose the published failure.
+ * signal_contract_runtime.rxas independently covers action-aware skip and the
+ * before-write checked arithmetic contract shared with this test.
+ */
+.globals=0
+main() .locals=1 .entry=program-default
+    sighalt "OVERFLOW_UNDERFLOW"
+    .srcstep 1 0 17 "overflow-g.crexx" 4 7 12 "  say 6 * 7"
+    load r0,42
+    itos r0
+    say r0
+    .srcstep 2 0 17 "overflow-g.crexx" 5 7 30 "  say 9223372036854775807 + 1"
+    load r0,9223372036854775807
+    iadd r0,r0,1
+    ret 0

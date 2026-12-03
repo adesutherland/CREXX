@@ -13,6 +13,16 @@ acceptance; it commissions no release, platform, installation, sanitizer or
 performance campaign and no publication. New B/G work, self-hosting and default
 compiler replacement are outside scope; existing shared/G specifications remain.
 
+The [toolchain plan](../toolchain/PLAN.md#active-strategy) owns the separate
+LLVM/RXIR strategy and open optional RXPA provider outcome with statically linked
+LLVM/MLIR. Its llrxas comparative/self-build stream is paused; that status does
+not close this compiler plan's acceptance criteria.
+The [current prototype](../rxir/README.md) connects these frontends and selectors
+through a separate native MLIR executable; it does not implement that provider.
+Basic Level B capabilities remain available without LLVM. Native acceleration
+and additional native-only capabilities are optional, with no parity requirement.
+The compiler delivery criteria above remain separate.
+
 ## Start here
 
 - [Classic Rexx compiler user guide (Level C)](doc/levelc-user-guide.md):

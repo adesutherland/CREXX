@@ -1,0 +1,288 @@
+/* cREXX License (MIT). Composition of the existing shared target services. */
+options levelb
+namespace llrxasopt expose service result effortresult
+import rxfnsb
+import lllimits
+import llir
+import llrxas
+import lltarget
+import lltargetcleanup
+import llrxasinput
+import llrxasoutput
+
+/** A complete owned result. Failure has no publishable output or partial edit.
+ * Usage sums the separately bounded input, cleanup/assignment and output owners;
+ * it may exceed one owner's cap. The prepared grammar and lexer/parser retain
+ * their separate existing resource policies. */
+result: class
+  _status = .string
+  _message = .string
+  _name = .string
+  _engine = .string
+  _work = .int
+  _bytes = .int
+  _module = .lltarget..module
+  _output = .llir..output
+  *: factory
+    arg status = .string, message = .string, name = .string, engine = .string, work = .int, bytes = .int, ?module = .lltarget..module, ?output = .llir..output
+    _status = status; _message = message; _name = name; _engine = engine
+    _work = work; _bytes = bytes
+    if status <> 'changed' & status <> 'keep' then do; _work = max(0,work); _bytes = max(0,bytes); end
+    if ?module then _module = module
+    if ?output then _output = output
+    else do
+      chunks = .binary[]; origins = .int[]
+      _output = .llir..output(chunks,origins,0,message)
+    end
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  diagnostic: method = .string
+    return 'LL_RXAS_OPT: ' || _name || ': ' || _status || ': ' || _message || '|engine=' || _engine || '|work=' || _work || '|bytes=' || _bytes
+  requestedengine: method = .string
+    return _engine
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  result: method = .lltarget..module
+    if wordpos(_status,'changed keep') = 0 then assembler signal "ERROR","LL_RXAS_OPT_RESULT: failed request has no replacement"
+    return _module
+  output: method = .llir..output
+    return _output
+
+/** Scalar receipt for the mandatory text and optional rich-work owners. */
+effortresult: class
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _richwork = .int
+  _richbytes = .int
+  _shortage = .string
+  _committed = .int
+  *: factory
+    arg status = .string, message = .string, work = 0, bytes = 0, richwork = 0, richbytes = 0, shortage = '', committed = 0
+    _status = status; _message = message; _work = work; _bytes = bytes
+    _richwork = richwork; _richbytes = richbytes; _shortage = shortage; _committed = committed
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  mandatorywork: method = .int
+    return _work
+  mandatorybytes: method = .int
+    return _bytes
+  optionalwork: method = .int
+    return _richwork
+  optionalbytes: method = .int
+    return _richbytes
+  stopreason: method = .string
+    return _shortage
+  committedchanges: method = .int
+    return _committed
+
+admission: class
+  _status = .string
+  _message = .string
+  *: factory
+    arg status = .string, message = .string
+    _status = status; _message = message
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+
+/** Reuse one immutable prepared text grammar. Every call owns its input and
+ * target revision. Input preparation has a separate bounded profile; one
+ * complete cleanup request and output retain their existing allowance. A
+ * refusal never rearms an owner. This is an RXAS text optimizer, not an assembler
+ * or binary cleanup pass. */
+service: class
+  _reader = .llrxasinput..reader
+  *: factory
+    _reader = .llrxasinput..reader()
+    return
+  optimise: method = .llrxasopt..result
+    arg source = .binary, name = .string, artifact = .string, ?affected = .string[], engine = 'current', work = 1000000, bytes = 67108864, entries = 1000000, ?limits = .lllimits..policy, preparationwork = 5000000, capabilities = 'all'
+    usedwork = 0; usedbytes = 0; selected = .string[]; module = .lltarget..module
+    candidate = .lltarget..module
+    status = .string; state = .string; reason = .string
+    do
+      if engine <> 'none' & engine <> 'current' & engine <> 'ssa' then return .result('invalid','unknown cleanup engine',name,engine,0,0)
+      if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 | lllimits..allowance(entries) = 0 | lllimits..allowance(preparationwork) = 0 then return .result('limit','positive target allowances required',name,engine,0,0)
+      if ?affected then do
+        if affected[0] = 0 then return .result('invalid','empty procedure selection',name,engine,0,0)
+      end
+      admitted = admit(reference source,module,selected,reference affected,?affected,reference limits,?limits,name,artifact,engine,entries,bytes,preparationwork,usedwork,usedbytes)
+      if admitted.status() <> 'ok' then return .result(admitted.status(),admitted.message(),name,engine,usedwork,usedbytes)
+      status = 'keep'; reason = 'cleanup.disabled'
+      if engine = 'none' then candidate = module
+      else do
+        /* Admission and selection above debit only the input owner's remainder.
+         * One cleanup allowance covers every selected procedure and rebuild. */
+        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine,capabilities)
+        if cleaned.usedwork() < 0 | cleaned.usedbytes() < 0 then return .result('invalid','LL_REPRESENTATION_LIMIT: negative cleanup usage',name,engine,usedwork,usedbytes)
+        if cleaned.usedwork() > 9223372036854775807 - usedwork | cleaned.usedbytes() > 9223372036854775807 - usedbytes then return .result('invalid','LL_REPRESENTATION_LIMIT: optimizer result ledger overflow',name,engine,usedwork,usedbytes)
+        usedwork = usedwork + cleaned.usedwork(); usedbytes = usedbytes + cleaned.usedbytes()
+        status = cleaned.status(); reason = cleaned.message()
+        if wordpos(status,'changed keep') = 0 then return .result(status,reason,name,engine,usedwork,usedbytes)
+        candidate = cleaned.result()
+      end
+      emitted = llrxasoutput..render(reference candidate,bytes,work)
+      if emitted.usedwork() < 0 | emitted.usedbytes() < 0 then return .result('invalid','LL_REPRESENTATION_LIMIT: negative render usage',name,engine,usedwork,usedbytes)
+      if emitted.usedwork() > 9223372036854775807 - usedwork | emitted.usedbytes() > 9223372036854775807 - usedbytes then return .result('invalid','LL_REPRESENTATION_LIMIT: optimizer result ledger overflow',name,engine,usedwork,usedbytes)
+      usedwork = usedwork + emitted.usedwork(); usedbytes = usedbytes + emitted.usedbytes()
+      if emitted.error() <> '' then do
+        state = 'invalid'; if pos('LL_RESOURCE_LIMIT',emitted.error()) > 0 then state = 'limit'
+        return .result(state,emitted.error(),name,engine,usedwork,usedbytes)
+      end
+      return .result(status,reason,name,engine,usedwork,usedbytes,candidate,emitted.output())
+    on signal as problem
+      return .result('invalid',problem.name() || ': ' || problem.message(),name,engine,usedwork,usedbytes)
+    end
+    return .result('invalid','target pipeline did not return',name,engine,usedwork,usedbytes)
+
+  /** Research path for CURRENT cleanup with all groups. Parsing, selection,
+   * replacement delivery and serialization have explicit mandatory grants.
+   * The caller delivers the actual remaining allowance to physical assembly. */
+  optimisebounded: method = .llrxasopt..effortresult
+    arg source = reference .binary, name = .string, artifact = .string, expose destination = .binary, richwork = .int, richbytes = .int, work = .int, bytes = .int, entries = 1000000, ?limits = .lllimits..policy, preparationwork = 5000000
+    if <refvalid>(source) = 0 then return .effortresult('invalid','RXAS input owner expired')
+    receive = reference destination
+    if source <refsame> receive then return .effortresult('invalid','RXAS output aliases input')
+    if richwork < 0 | richbytes < 0 then return .effortresult('invalid','negative rich effort')
+    if work < 1 | bytes < 1 | entries < 1 | preparationwork < 1 then return .effortresult('limit','positive mandatory target allowances required')
+    token = lllimits..beginpolicy(0)
+    report = .llrxasopt..effortresult
+    do
+      report = runbounded(source,name,artifact,destination,richwork,richbytes,work,bytes,entries,reference limits,?limits,preparationwork)
+    on signal as problem
+      call lllimits..endpolicy(token)
+      call rxfnsb..signalrelay(problem)
+      return .effortresult('invalid','RXAS optimisation interrupted')
+    end
+    call lllimits..endpolicy(token)
+    return report
+
+  runbounded: method = .llrxasopt..effortresult
+    arg source_ref = reference .binary, name = .string, artifact = .string, expose destination = .binary, richwork = .int, richbytes = .int, work = .int, bytes = .int, entries = .int, limit_ref = reference .lllimits..policy, uselimits = .int, preparationwork = .int
+    module = .lltarget..module; candidate = .lltarget..module
+    selected = .string[]; requested = .string[]; usedwork = 0; usedbytes = 0
+    admitted = admit(source_ref,module,selected,reference requested,0,limit_ref,uselimits,name,artifact,'current',entries,bytes,preparationwork,usedwork,usedbytes)
+    if admitted.status() <> 'ok' then return .effortresult(admitted.status(),admitted.message(),usedwork,usedbytes)
+    remainingprep = preparationwork - usedwork
+    if remainingprep < 1 then return .effortresult('limit','mandatory cleanup selection allowance',usedwork,usedbytes)
+    deliverwork = min(work,9223372036854775807 - usedwork)
+    deliverbytes = min(bytes,9223372036854775807 - usedbytes)
+    cleaned = lltargetcleanup..boundedcleanup(reference module,reference selected,candidate,richwork,richbytes,deliverwork,deliverbytes,entries,'current',remainingprep)
+    optionalwork = cleaned.usedwork(); optionalbytes = cleaned.usedbytes()
+    status = cleaned.status()
+    if optionalwork < 0 | optionalwork > richwork | optionalbytes < 0 | optionalbytes > richbytes then return .effortresult('invalid','LL_REPRESENTATION_LIMIT: rich effort ledger',usedwork,usedbytes)
+    selectionwork = cleaned.selectionwork()
+    if selectionwork < 0 | selectionwork > remainingprep then return .effortresult('invalid','LL_REPRESENTATION_LIMIT: mandatory selection ledger',usedwork,usedbytes,optionalwork,optionalbytes)
+    usedwork = usedwork + selectionwork
+    if cleaned.deliverywork() > 9223372036854775807 - usedwork then return .effortresult('invalid','LL_REPRESENTATION_LIMIT: mandatory delivery ledger',usedwork,usedbytes,optionalwork,optionalbytes)
+    usedwork = usedwork + cleaned.deliverywork()
+    usedbytes = usedbytes + cleaned.deliverybytes()
+    if status \== 'changed' & status \== 'keep' & status \== 'partial' then return .effortresult(status,cleaned.message(),usedwork,usedbytes,optionalwork,optionalbytes)
+    renderwork = min(work - cleaned.deliverywork(),9223372036854775807 - usedwork)
+    renderbytes = min(bytes - cleaned.deliverybytes(),9223372036854775807 - usedbytes)
+    if cleaned.usesoriginal() then target = reference module
+    else target = reference candidate
+    emitted = llrxasoutput..renderbinary(target,destination,renderbytes,renderwork)
+    usedwork = usedwork + emitted.usedwork(); usedbytes = usedbytes + emitted.usedbytes()
+    if emitted.error() <> '' then do
+      state = 'invalid'; if pos('LL_RESOURCE_LIMIT',emitted.error()) > 0 then state = 'limit'
+      return .effortresult(state,emitted.error(),usedwork,usedbytes,optionalwork,optionalbytes)
+    end
+    return .effortresult(status,cleaned.message(),usedwork,usedbytes,optionalwork,optionalbytes,cleaned.stopreason(),cleaned.committedchanges())
+
+  admit: method = .admission
+    arg source_ref = reference .binary, expose module = .lltarget..module, expose selected = .string[], selection_ref = reference .string[], selectnames = .int, limit_ref = reference .lllimits..policy, uselimits = .int, name = .string, artifact = .string, engine = .string, entries = .int, bytes = .int, preparationwork = .int, expose usedwork = .int, expose usedbytes = .int
+    selectedids = .int[]
+    i = .int; j = .int; functionid = .int; previous = .int; opcode = .int
+    fee = .int; namesize = .int; status = .string; parsed = .llrxasinput..parsed
+    body = .lltarget..body; item = .lltarget..record; label = .string
+    reader_ref = reference _reader; frontend = dereference reader_ref
+    source = dereference source_ref
+    if uselimits then limits = dereference limit_ref
+    if engine = 'none' then do
+      if uselimits then parsed = frontend.parse(source,name,artifact,limits,entries,bytes,preparationwork)
+      else parsed = frontend.parse(source,name,artifact,,entries,bytes,preparationwork)
+    end
+    else do
+      if uselimits then parsed = frontend.parseforoptimisation(source,name,artifact,limits,entries,bytes,preparationwork)
+      else parsed = frontend.parseforoptimisation(source,name,artifact,,entries,bytes,preparationwork)
+    end
+    usedwork = parsed.usedwork(); usedbytes = parsed.usedbytes()
+    if parsed.status() <> 0 then do
+      status = 'invalid'; if parsed.status() = 2 then status = 'limit'
+      return .admission(status,parsed.diagnostic())
+    end
+    module = parsed.result(); module_ref = reference module; model = dereference module_ref
+    /* Native consecutive headers and physical fallthrough are one interval.
+     * The current typed model has distinct functions and implicit IR ends.
+     * Reject that precise unrepresented ingress before requesting any edit. */
+    previous = 0; opcode = -1
+    do i = 1 to model.records()
+      if (usedwork < 0 | 1 > (9223372036854775807 - usedwork) | usedwork + 1 > preparationwork) then do
+        if lllimits..admit('rxas.opt.ingress.work',preparationwork,usedwork,1) = 0 then return .admission('limit','target ingress inventory work')
+      end
+      usedwork = usedwork + 1; item = model.record(i)
+      if item.kind() = 'procedure' then do
+        if previous then do
+          if opcode < 0 then return .admission('invalid','LL_RXAS_PROFILE: shared-start procedure aliases are not represented')
+          if lltarget..normalsuccessors(opcode) = -1 | lltarget..normalfallthrough(opcode) then return .admission('invalid','LL_RXAS_PROFILE: physical procedure fallthrough is not represented')
+        end
+        previous = item.procedureid(); opcode = -1
+      end
+      if item.kind() = 'instruction' then opcode = item.opcode()
+    end
+    if previous then do
+      if opcode < 0 then return .admission('invalid','LL_RXAS_PROFILE: empty physical procedure is not represented')
+      if lltarget..normalsuccessors(opcode) = -1 | lltarget..normalfallthrough(opcode) then return .admission('invalid','LL_RXAS_PROFILE: physical procedure fallthrough is not represented')
+    end
+    if selectnames then do
+      affected = dereference selection_ref
+      do i = 1 to affected[0]
+        fee = <blen>(affected[i] as .binary) * 2 + 1
+        if (usedwork < 0 | fee < 0 | fee > (9223372036854775807 - usedwork) | usedwork + fee > preparationwork) then do
+          if lllimits..admit('rxas.opt.selection.work',preparationwork,usedwork,fee) = 0 then return .admission('limit','procedure selection work')
+        end
+        usedwork = usedwork + fee
+        label = llrxas..symbolkey(affected[i])
+        namesize = <blen>(label as .binary)
+        fee = model.procedures() * (namesize + 2) + i + 1
+        if (usedwork < 0 | fee < 0 | fee > (9223372036854775807 - usedwork) | usedwork + fee > preparationwork) then do
+          if lllimits..admit('rxas.opt.selection.work',preparationwork,usedwork,fee) = 0 then return .admission('limit','procedure selection work')
+        end
+        usedwork = usedwork + fee
+        functionid = model.procedureid(label)
+        if label = '' | functionid < 2 then return .admission('invalid','unknown local procedure: ' || label)
+        do j = 1 to selected[0]
+          if selectedids[j] = functionid then return .admission('invalid','duplicate procedure selection: ' || label)
+        end
+        if (usedbytes < 0 | (namesize + 16) < 0 | (namesize + 16) > (9223372036854775807 - usedbytes) | usedbytes + (namesize + 16) > bytes) then do
+          if lllimits..admit('rxas.opt.selection.bytes',bytes,usedbytes,namesize + 16) = 0 then return .admission('limit','procedure selection bytes')
+        end
+        usedbytes = usedbytes + namesize + 16
+        selected[selected[0] + 1] = label; selectedids[selectedids[0] + 1] = functionid
+      end
+    end
+    else do i = 1 to model.procedures()
+      body = model.procedure(i); label = body.name(); namesize = <blen>(label as .binary); fee = namesize + 1
+      if (usedwork < 0 | fee < 0 | fee > (9223372036854775807 - usedwork) | usedwork + fee > preparationwork) then do
+        if lllimits..admit('rxas.opt.selection.work',preparationwork,usedwork,fee) = 0 then return .admission('limit','procedure selection work')
+      end
+      usedwork = usedwork + fee
+      if (usedbytes < 0 | (namesize + 8) < 0 | (namesize + 8) > (9223372036854775807 - usedbytes) | usedbytes + (namesize + 8) > bytes) then do
+        if lllimits..admit('rxas.opt.selection.bytes',bytes,usedbytes,namesize + 8) = 0 then return .admission('limit','procedure selection bytes')
+      end
+      usedbytes = usedbytes + namesize + 8; selected[selected[0] + 1] = label
+    end
+    return .admission('ok','')

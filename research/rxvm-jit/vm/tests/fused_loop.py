@@ -24,8 +24,9 @@ def fused_settings(env, profile, poll):
 def fused_candidate(path, procedure, header):
     with path.open(newline="") as stream:
         candidates = [row for row in csv.DictReader(stream)
-                      if row["procedure"] == procedure and row["header_pc"] == str(header)
-                      and row["region_kind"] == "fused-loop"]
+                      if row["procedure"] == procedure and row["region_kind"] == "fused-loop"
+                      and (row["header_pc"] == str(header) if header is not None
+                           else row["compiled"] == "1")]
     require(len(candidates) == 1, candidates)
     return candidates[0]
 
@@ -69,7 +70,10 @@ def check_fixture(root, env, args, asynchronous):
                 (0, message, ""), reference)
         for poll in ("strict", "header"):
             path = root / f"fixture-{mode}-{poll}.csv"
-            same_execution(reference, execute([jit, *command], fused_settings(env, path, poll)))
+            # The ordinary ball case has bufferless source and destination
+            # cells, so both native returns can exercise the fast COPY.
+            settings = with_fast_paths(fused_settings(env, path, poll), 0, int(mode == 0))
+            same_execution(reference, execute([jit, *command], settings))
             # 12 caller nodes including the optional IADD, two child
             # prologue instructions, 18 child body instructions and RET.
             row = fused_row(path, "main", HEADER, poll, header_bound=33)
@@ -77,7 +81,8 @@ def check_fixture(root, env, args, asynchronous):
                           entries=1 if mode == 0 else 2,
                           fused_frame_materializations=int(mode != 0),
                           fused_side_exits=int(mode == 1), guards=int(mode == 2),
-                          runtime_guards=0, interrupts=0, fused_fast_mkref=0, fused_fast_ret=0)
+                          runtime_guards=0, interrupts=0, fused_fast_mkref=0,
+                          fused_fast_ret=2 if mode == 0 else 0)
     check_fast_paths(root, env, args, source)
     check_external_entry(root, env, args, source)
     check_relink(root, env, args, image)
@@ -96,6 +101,11 @@ def check_fast_paths(root, env, args, source):
         ("    ieq r3,g0,1\n    bne fail,r6,r3", "    bne fail,r6,1"),
         ("    bne check_x,r1,2", "    beq warm_wall,r1,1\n    bne check_x,r1,2"),
         ("    load r3,500\ncheck_x:", "warm_wall:\n    load r3,500\ncheck_x:"),
+        ("done:\n", """done:
+    bne fail,r8,0
+    seq r10,r8,"owned returned buffer"
+    brf fail,r10
+"""),
         ("    load r0,1\n    brf finished,g4", """    linkref r3,g5
     load r3,"owned reference destination"
     unlink r3
@@ -121,16 +131,16 @@ def check_fast_paths(root, env, args, source):
             path = root / f"fast-paths-{poll}-{mkref}-{ret}.csv"
             settings = with_fast_paths(fused_settings(env, path, poll), mkref, ret)
             same_execution(reference, execute([jit, image], settings))
-            # The variant inserts MKREF (three words) and BEQ (four words)
-            # before the header. Ball 1's interpreted collision leaves stale
-            # buffers in both destinations. Ball 2 cleans them with the full
-            # operations. Ball 3 can use both fast paths and must preserve the
-            # alias to r5 that the final array write follows through g5.
+            # Ball 1 leaves a string in the MKREF destination and in the
+            # recycled return register. Ball 2's full MKREF clears its value
+            # without invalidating g5's reference to that storage. Ball 3 can
+            # use fast MKREF. Both returns must COPY the live string along with
+            # the integer, leaving the return source intact for reactivation.
             row = fused_row(path, "main", HEADER + 7, poll, header_bound=33)
             check_profile(row, entries=1, native_iterations=2, normal_exits=1,
                           fused_frame_materializations=0, fused_side_exits=0,
                           fused_operations=66, guards=0, runtime_guards=0, interrupts=0,
-                          fused_fast_mkref=mkref, fused_fast_ret=ret)
+                          fused_fast_mkref=mkref, fused_fast_ret=0)
 
 
 def check_external_entry(root, env, args, source):
@@ -214,7 +224,7 @@ def check_bounce(root, env, args):
     for poll in ("strict", "header"):
         path = root / f"bounce-{poll}.csv"
         same_execution(reference, execute([jit, *command], fused_settings(env, path, poll)))
-        row = fused_row(path, "§awfy_bounce.bouncebenchmark.run", 712, poll, header_bound=42)
+        row = fused_row(path, "§awfy_bounce.bouncebenchmark.run", None, poll, header_bound=42)
         iterations, entries, collisions = (int(row[key]) for key in
                                            ("native_iterations", "entries", "fused_side_exits"))
         # Each repetition has 3669 no-collision trips. Require most to

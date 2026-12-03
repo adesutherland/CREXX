@@ -1,0 +1,5 @@
+/* Independent ordinary provider: no frame/code/module observation. */
+.globals=0
+probe() .locals=0 .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+  ret 0

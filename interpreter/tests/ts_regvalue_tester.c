@@ -10,17 +10,31 @@
 #include "rxvalue.h"
 
 static size_t test_value_alloc_fail_after = SIZE_MAX;
+static size_t test_value_malloc_calls;
+static size_t test_value_resize_calls;
 static void *test_value_malloc(size_t length);
+static void *test_value_resize(void *pointer, size_t copy_size, size_t length);
 #define RXVM_VALUE_MALLOC test_value_malloc
+#define RXVM_VALUE_RESIZE test_value_resize
 #include "rxvmvars.h" // Value functions to be tested
 #undef RXVM_VALUE_MALLOC
+#undef RXVM_VALUE_RESIZE
 #include "rxvmref.h"
 #include "utf.h"      // Your utf8 helper header
 
 static void *test_value_malloc(size_t length) {
+    ++test_value_malloc_calls;
     if (test_value_alloc_fail_after == 0) return 0;
     if (test_value_alloc_fail_after != SIZE_MAX) test_value_alloc_fail_after--;
     return malloc(length);
+}
+
+static void *test_value_resize(void *pointer, size_t copy_size, size_t length) {
+    (void)copy_size;
+    ++test_value_resize_calls;
+    if (test_value_alloc_fail_after == 0) return 0;
+    if (test_value_alloc_fail_after != SIZE_MAX) test_value_alloc_fail_after--;
+    return realloc(pointer, length);
 }
 
 /*
@@ -1220,6 +1234,287 @@ void test_value_layout_and_string_sidecar() {
     printf("--- Value Layout and String Sidecar Tests Finished ---\n");
 }
 
+static int typed_string_finalizations;
+
+static void typed_string_finalize(void *raw) {
+    (void)raw;
+    ++typed_string_finalizations;
+}
+
+/* The typed attribute family transfers a string component, not whole-value
+ * state. Exercise its shared helper with legal independently populated facets
+ * whose private cursor/native/reference state is not fully visible in RXAS. */
+static void test_typed_string_components(void) {
+    static const char text[] = { 'A', '\0', (char)0xc2, (char)0xa9 };
+    static const char literal_text[] = { 'B', '\0', (char)0xc3, (char)0xa9 };
+    static const unsigned char payload[] = { 0x12, 0x34 };
+    static const rxvm_native_payload_ops payload_ops = {
+            "typed-string-test", 0, typed_string_finalize
+    };
+    static const RxGraphTypeRef box_type = {
+            "typed-string.box", 16u, 0, 0, 0, RX_GRAPH_NONE, 0, 0
+    };
+    const uint32_t retained_flags =
+            REGTP_NOTSYM | UINT32_C(0x01014000) |
+            RXFLAG_VM_OBJECT_UNINITIALIZED;
+    const uint32_t string_flags = RXFLAG_VM_UTF8_VALID |
+            RXFLAG_VM_UTF8_COUNT_VALID | RXFLAG_LANG_NORMAL_FORM_MASK;
+    value source, dest, target;
+    value *child;
+    rxvm_reference_cell *identity, *payload_cell;
+    char *binary_storage;
+    string_constant *literal;
+
+    printf("\n--- Running Typed String Component Tests ---\n");
+    value_init(&source);
+    value_init(&dest);
+    value_init(&target);
+    set_string(&source, (char *)text, sizeof(text));
+    mark_string_normalization_certificates(&source, RXFLAG_LANG_NORMAL_NFC);
+    source.status.all_type_flags |= REGTP_VAL | UINT32_C(0x02020000);
+    set_null_string(&dest, "old text");
+    CHECK_RC_ZERO(set_native_payload(&dest, payload, sizeof(payload),
+                                     &payload_ops,
+                                     RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE));
+    binary_storage = dest.binary_value;
+    dest.int_value = 47;
+    dest.float_value = -6.25;
+    dest.object_type = &box_type;
+    set_num_attributes(&dest, 1u);
+    child = dest.attributes[0];
+    child->int_value = 73;
+    payload_cell = rxvm_reference_identity_for(
+            &target, RXVM_REF_LOCAL, 0, 1u, "typed-string-payload");
+    rxvm_reference_value_set_payload(&dest, payload_cell);
+    identity = rxvm_reference_identity_for(
+            &dest, RXVM_REF_LOCAL, 0, 1u, "typed-string-dest");
+    dest.status.all_type_flags = retained_flags | RXFLAG_LANG_NORMAL_FORM_MASK;
+#ifndef NUTF8
+    string_cache_seek_char(&dest, 4u);
+#endif
+    typed_string_finalizations = 0;
+
+    copy_string_component(&dest, &source);
+    CHECK_SIZE_EQUAL(dest.string_length, sizeof(text), "typed string byte length");
+    CHECK_INT_EQUAL(memcmp(dest.string_value, text, sizeof(text)), 0,
+                    "typed string exact embedded-NUL bytes");
+    CHECK_INT_EQUAL(dest.string_value != source.string_value, 1,
+                    "typed string owns its destination storage");
+    CHECK_STATUS(&dest, ~string_flags, retained_flags);
+    CHECK_STATUS(&dest, RXFLAG_LANG_NORMAL_FORM_MASK, RXFLAG_LANG_NORMAL_NFC);
+#ifndef NUTF8
+    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "typed string character length");
+    CHECK_SIZE_EQUAL(dest.string_cache_byte_pos, 0u, "typed string resets byte cursor");
+    CHECK_SIZE_EQUAL(dest.string_cache_char_pos, 0u, "typed string resets character cursor");
+    CHECK_STATUS(&dest, RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID, 3u);
+#endif
+    CHECK_INT_EQUAL(dest.int_value, 47, "typed string preserves integer");
+    CHECK_INT_EQUAL(dest.float_value == -6.25, 1, "typed string preserves float");
+    CHECK_POINTER_EQUAL(dest.object_type, &box_type, "typed string preserves type");
+    CHECK_POINTER_EQUAL(dest.attributes[0], child, "typed string preserves child storage");
+    CHECK_SIZE_EQUAL(dest.num_attributes, 1u, "typed string preserves child count");
+    CHECK_INT_EQUAL(child->int_value, 73, "typed string preserves child value");
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, &payload_ops, "typed string preserves native provider");
+    CHECK_POINTER_EQUAL(dest.binary_value, binary_storage, "typed string preserves native storage");
+    CHECK_SIZE_EQUAL(dest.native_payload_flags, RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE,
+                     "typed string preserves native flags");
+    CHECK_BINARY(&dest, payload, sizeof(payload));
+    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "typed string preserves reference payload");
+    CHECK_POINTER_EQUAL(dest.reference_identity, identity, "typed string preserves identity");
+    CHECK_SIZE_EQUAL(payload_cell->retain_count, 2u, "typed string does not retain or release references");
+    CHECK_INT_EQUAL(typed_string_finalizations, 0, "typed string does not finalize native payload");
+
+    /* Source object state must not be imported into an initialized destination. */
+    clear_value_uninitialized_object(&dest);
+    mark_value_uninitialized_object(&source);
+    copy_string_component(&dest, &source);
+    CHECK_INT_EQUAL(value_is_uninitialized_object(&dest), 0,
+                    "typed string does not import source initialization state");
+    copy_string_component(&dest, &dest);
+    CHECK_INT_EQUAL(memcmp(dest.string_value, text, sizeof(text)), 0,
+                    "typed string self-copy preserves bytes");
+
+    literal = malloc(offsetof(string_constant, string) + sizeof(literal_text) + 1u);
+    CHECK_POINTER_NOT_NULL(literal, "typed string literal allocation");
+    memset(literal, 0, offsetof(string_constant, string));
+    literal->base.type = STRING_CONST;
+    literal->string_len = sizeof(literal_text);
+#ifndef NUTF8
+    literal->string_chars = 3u;
+#endif
+    memcpy(literal->string, literal_text, sizeof(literal_text));
+    literal->string[sizeof(literal_text)] = 0;
+    mark_value_uninitialized_object(&dest);
+    copy_const_string_component(&dest, literal);
+    CHECK_INT_EQUAL(memcmp(dest.string_value, literal_text, sizeof(literal_text)), 0,
+                    "typed literal string exact bytes");
+    CHECK_STATUS(&dest, ~string_flags, retained_flags);
+    CHECK_STATUS(&dest, RXFLAG_LANG_NORMAL_FORM_MASK, 0u);
+#ifndef NUTF8
+    /* The older general CHECK_STATE oracle stops at NUL; this witness uses
+     * the independently authored complete byte span and character count. */
+    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "typed literal complete character span");
+    CHECK_SIZE_EQUAL(dest.string_cache_byte_pos, 0u, "typed literal resets byte cursor");
+    CHECK_SIZE_EQUAL(dest.string_cache_char_pos, 0u, "typed literal resets character cursor");
+#endif
+    free(literal);
+
+    value_zero(&source);
+    copy_string_component(&dest, &source);
+    CHECK_SIZE_EQUAL(dest.string_length, 0u, "typed empty string clears logical byte span");
+#ifndef NUTF8
+    CHECK_SIZE_EQUAL(dest.string_chars, 0u, "typed empty string clears character span");
+#endif
+    CHECK_STATUS(&dest, ~string_flags, retained_flags);
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, &payload_ops, "typed empty string preserves native provider");
+    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "typed empty string preserves reference payload");
+    CHECK_INT_EQUAL(typed_string_finalizations, 0, "typed literals and empty strings do not finalize");
+    clear_value(&dest);
+    CHECK_INT_EQUAL(typed_string_finalizations, 1, "normal destruction still finalizes native payload");
+    clear_value(&source);
+    clear_value(&target);
+    printf("--- Typed String Component Tests Finished ---\n");
+}
+
+static int binary_failure_finalizations;
+
+static void binary_failure_finalize(void *raw) {
+    (void)raw;
+    ++binary_failure_finalizations;
+}
+
+/* Exercise the actual shared allocation boundaries used by LOAD and BRESIZE.
+ * Their handlers signal after these helpers return failure; no VM OOM or
+ * program-visible finalizer timing is needed to establish the partial state. */
+static void test_binary_failure_states(void) {
+    static const unsigned char payload[] = { 0xde, 0xad };
+    static const unsigned char replacement[] = { 0x10, 0x20, 0x30, 0x40 };
+    static const rxvm_native_payload_ops payload_ops = {
+            "binary-failure-test", 0, binary_failure_finalize
+    };
+    const uint32_t flags = REGTP_NOTSYM | UINT32_C(0x01014000) |
+            RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
+    int mode;
+
+    printf("\n--- Running Binary Failure State Tests ---\n");
+    /* LOAD R-only; LOAD R/native; resize R/native; ordinary resize growth. */
+    for (mode = 0; mode < 4; ++mode) {
+        value dest, target;
+        rxvm_reference_cell *cell, *identity;
+        char *saved_binary;
+        size_t saved_capacity;
+        int result;
+
+        value_init(&dest);
+        value_init(&target);
+        set_null_string(&dest, "keep");
+        if (mode == 1 || mode == 2) {
+            CHECK_RC_ZERO(set_native_payload(&dest, payload, sizeof(payload),
+                                             &payload_ops,
+                                             RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE));
+        } else if (mode == 3) {
+            CHECK_RC_ZERO(set_binary(&dest, payload, sizeof(payload)));
+        }
+        cell = rxvm_reference_identity_for(
+                &target, RXVM_REF_LOCAL, 0, 1u, "binary-failure-target");
+        CHECK_POINTER_NOT_NULL(cell, "binary failure reference target");
+        rxvm_reference_value_set_payload(&dest, cell);
+        identity = rxvm_reference_identity_for(
+                &dest, RXVM_REF_LOCAL, 0, 1u, "binary-failure-destination");
+        CHECK_POINTER_NOT_NULL(identity, "binary failure destination identity");
+        dest.int_value = 91;
+        dest.status.all_type_flags = flags;
+        saved_binary = dest.binary_value;
+        saved_capacity = RXVM_VALUE_BINARY_CAPACITY(&dest);
+        binary_failure_finalizations = 0;
+        test_value_malloc_calls = 0;
+        test_value_resize_calls = 0;
+        test_value_alloc_fail_after = 0;
+        if (mode < 2) result = set_binary(&dest, replacement, sizeof(replacement));
+        else result = reserve_binary_buffer(&dest,
+                mode == 3 ? saved_capacity + 1u : sizeof(replacement));
+        test_value_alloc_fail_after = SIZE_MAX;
+
+        CHECK_INT_EQUAL(result, -1, "binary allocation failure is deterministic");
+        CHECK_SIZE_EQUAL(test_value_malloc_calls, mode == 3 ? 0u : 1u,
+                         "binary failure malloc boundary");
+        CHECK_SIZE_EQUAL(test_value_resize_calls, mode == 3 ? 1u : 0u,
+                         "binary failure resize boundary");
+        CHECK_POINTER_EQUAL(dest.reference_payload, mode < 2 ? 0 : cell,
+                            "LOAD releases reference; resize preserves it on failure");
+        CHECK_SIZE_EQUAL(cell->retain_count, mode < 2 ? 1u : 2u,
+                         "binary failure reference retain count");
+        CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 1,
+                        "binary failure leaves the referent live");
+        CHECK_POINTER_EQUAL(dest.reference_identity, identity,
+                            "binary failure preserves destination identity");
+        CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(identity), 1,
+                        "binary failure leaves destination aliases live");
+        CHECK_INT_EQUAL(dest.int_value == 91, 1, "binary failure preserves integer");
+        CHECK_INT_EQUAL(dest.string_length == 4u &&
+                        memcmp(dest.string_value, "keep", 4u) == 0, 1,
+                        "binary failure preserves string");
+        CHECK_STATUS(&dest, UINT32_MAX, flags);
+        CHECK_POINTER_EQUAL(dest.native_payload_ops, 0,
+                            "failed allocation leaves no native payload");
+        CHECK_SIZE_EQUAL(dest.native_payload_flags, 0u,
+                         "failed allocation clears native payload flags");
+        if (mode == 3) {
+            CHECK_POINTER_EQUAL(dest.binary_value, saved_binary,
+                                "ordinary failed growth preserves binary storage");
+            CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), saved_capacity,
+                             "ordinary failed growth preserves binary capacity");
+            CHECK_BINARY(&dest, payload, sizeof(payload));
+        } else {
+            CHECK_POINTER_EQUAL(dest.binary_value, 0,
+                                "failed LOAD/native resize has no binary storage");
+            CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), 0u,
+                             "failed LOAD/native resize has no binary capacity");
+            CHECK_SIZE_EQUAL(dest.binary_length, 0u,
+                             "failed LOAD/native resize has no binary length");
+        }
+        CHECK_INT_EQUAL(binary_failure_finalizations,
+                        mode == 1 || mode == 2 ? 1 : 0,
+                        "native payload retires before failed allocation");
+        clear_value(&dest);
+        CHECK_SIZE_EQUAL(cell->retain_count, 1u,
+                         "binary failure cleanup releases the remaining payload");
+        clear_value(&target);
+        CHECK_INT_EQUAL(binary_failure_finalizations,
+                        mode == 1 || mode == 2 ? 1 : 0,
+                        "binary failure cleanup does not finalize twice");
+    }
+
+    /* Positive lengths must not round to a zero allocation request. Fail the
+     * test allocator anyway, so the old helper is diagnosed without freeing
+     * live storage through realloc(pointer, 0) or attempting a huge allocation. */
+    {
+        value dest;
+        char *saved_binary;
+        size_t saved_capacity, calls;
+        int result;
+        value_init(&dest);
+        CHECK_RC_ZERO(set_binary(&dest, payload, sizeof(payload)));
+        saved_binary = dest.binary_value;
+        saved_capacity = RXVM_VALUE_BINARY_CAPACITY(&dest);
+        test_value_malloc_calls = 0;
+        test_value_resize_calls = 0;
+        test_value_alloc_fail_after = 0;
+        result = reserve_binary_buffer(&dest, SIZE_MAX);
+        test_value_alloc_fail_after = SIZE_MAX;
+        calls = test_value_malloc_calls + test_value_resize_calls;
+        CHECK_INT_EQUAL(result, -1, "unrepresentable binary capacity refuses");
+        CHECK_POINTER_EQUAL(dest.binary_value, saved_binary,
+                            "capacity overflow preserves binary storage");
+        CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), saved_capacity,
+                         "capacity overflow preserves binary capacity");
+        CHECK_BINARY(&dest, payload, sizeof(payload));
+        clear_value(&dest);
+        CHECK_SIZE_EQUAL(calls, 0u, "capacity overflow refuses before the allocator");
+    }
+    printf("--- Binary Failure State Tests Finished ---\n");
+}
+
 void test_integer_zero_string_storage() {
     numeric_context context = {
             9, DEFAULT_NUMERIC_FUZZ, DEFAULT_NUMERIC_FORM,
@@ -1267,6 +1562,8 @@ int main() {
     test_reference_lifetime_release_helper();
     test_oversized_reuse_policy();
     test_value_layout_and_string_sidecar();
+    test_typed_string_components();
+    test_binary_failure_states();
     test_integer_zero_string_storage();
     // Add more tests with other strings (empty, all-ASCII, all-multibyte, etc.)
 

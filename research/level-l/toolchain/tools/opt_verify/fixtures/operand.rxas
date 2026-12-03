@@ -1,0 +1,9 @@
+/* The calibration corrupts an optimized ITOS operand to out-of-range r999999. */
+.globals=0
+main() .locals=3 .entry=program-default
+  load r1,41
+  load r2,99
+  icopy r0,r1
+  itos r0
+  say r0
+  ret 0

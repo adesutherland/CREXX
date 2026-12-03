@@ -7,13 +7,15 @@ set(CMAKE_C_STANDARD 90)
 include(CMakeParseArguments)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 
-add_executable(rxdas rxdamain.c rxdadism.h rxdadism.c ../binutils/include/rxbin.h)
+add_library(rxdaslib STATIC rxdadism.h rxdadism.c ../binutils/include/rxbin.h)
+add_dependencies(rxdaslib avl_tree platform)
+target_link_libraries(rxdaslib PUBLIC rxaslib avl_tree rxbin platform)
+target_include_directories(rxdaslib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ../assembler ../platform ../binutils/include)
 
+add_executable(rxdas rxdamain.c)
 add_dependencies(rxdas avl_tree platform)
 
-target_link_libraries(rxdas avl_tree rxbin platform)
-
-target_include_directories(rxdas PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../assembler ../platform ../binutils/include)
+target_link_libraries(rxdas PRIVATE rxdaslib)
 
 add_custom_target(rxdas_test_prereqs ALL
         DEPENDS rxdas rxas rxvm rxbvm mc_decimal_dynamic)
@@ -99,6 +101,38 @@ crexx_add_rxdas_roundtrip(
         EXPECT_DISASSEMBLY_TEXT_1 "cnop r0,r1,r2,r3,r4,r5,r6,r7,r8"
 )
 
+add_test(NAME inline_diagnostic_roundtrip
+        COMMAND ${CMAKE_COMMAND}
+        -DRXAS=$<TARGET_FILE:rxas> -DRXDAS=$<TARGET_FILE:rxdas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_inline_diagnostics.rxas
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline-diagnostic-work
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inline_diagnostics.cmake)
+set_tests_properties(inline_diagnostic_roundtrip PROPERTIES
+        LABELS "binutils;assembler;linker;disassembler;inline;regression" TIMEOUT 120
+        CREXX_PREP_TARGETS "rxas;rxdas;rxlink")
+
+add_executable(test_inline_quote tests/test_inline_quote.c)
+target_link_libraries(test_inline_quote PRIVATE rxdaslib)
+set_target_properties(test_inline_quote PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME rxdas_inline_quote_boundary COMMAND test_inline_quote)
+set_tests_properties(rxdas_inline_quote_boundary PROPERTIES
+        LABELS "disassembler;inline;boundary" TIMEOUT 30)
+crexx_register_test_prep_targets(TESTS rxdas_inline_quote_boundary
+        TARGETS test_inline_quote)
+add_test(NAME rxdas_inline_quote_roundtrip
+        COMMAND ${CMAKE_COMMAND}
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXDAS=$<TARGET_FILE:rxdas>
+            -DRUNNER=$<TARGET_FILE:rxbvm>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline-quote-work
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inline_quote_roundtrip.cmake)
+set_tests_properties(rxdas_inline_quote_roundtrip PROPERTIES
+        LABELS "disassembler;inline;roundtrip" TIMEOUT 90)
+crexx_register_test_prep_targets(TESTS rxdas_inline_quote_roundtrip
+        TARGETS rxas rxdas rxbvm)
+
 add_executable(mutate_graph_rxbin tests/mutate_graph_rxbin.c)
 set_target_properties(mutate_graph_rxbin PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -136,6 +170,8 @@ crexx_add_rxdas_roundtrip(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_disassembler_imported.rxas
         EXPECT_DISASSEMBLY_TEXT_1 ".provider.optional"
         EXPECT_DISASSEMBLY_TEXT_2 "rx_test_words"
+        EXPECT_DISASSEMBLY_TEXT_3 [=[.meta "disassembler_imported.box"="b" ".unknown" .class]=]
+        EXPECT_DISASSEMBLY_TEXT_4 [=[.meta "disassembler_imported.box.value"="b" ".int" .attr 7]=]
 )
 
 crexx_add_rxdas_roundtrip(
@@ -194,9 +230,10 @@ crexx_add_rxdas_roundtrip(
         EXPECT_DISASSEMBLY_TEXT_3 ".jcase jtable_"
 )
 
-add_executable(test_disassembler_dump tests/test_disassembler_dump.c rxdadism.c)
+add_executable(test_disassembler_dump tests/test_disassembler_dump.c rxdadism.c
+        ../binutils/include/opdata.c)
 add_dependencies(test_disassembler_dump avl_tree platform rxdas_test_prereqs)
-target_link_libraries(test_disassembler_dump avl_tree rxbin platform)
+target_link_libraries(test_disassembler_dump rxaslib avl_tree rxbin platform)
 target_include_directories(test_disassembler_dump PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ../assembler
@@ -226,6 +263,19 @@ crexx_label_smoke_tests(
             rxdas_graph_error_artifact
             test_disassembler_dump
 )
+
+add_test(NAME rxdas_inline_exit_roundtrip
+        COMMAND ${CMAKE_COMMAND}
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXDAS=$<TARGET_FILE:rxdas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRUNNER=$<TARGET_FILE:rxbvm>
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_inline_exit_roundtrip.rxas
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline-exit-roundtrip
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inline_exit_roundtrip.cmake)
+set_tests_properties(rxdas_inline_exit_roundtrip PROPERTIES TIMEOUT 60
+        LABELS "disassembler;metadata;inline;regression"
+        CREXX_PREP_TARGETS "rxas;rxdas;rxlink;rxbvm")
 
 crexx_finalize_directory_qa_tiers()
 

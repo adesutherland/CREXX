@@ -1,0 +1,23 @@
+* Independent counted ingress and private a0: result 2+10+20, caller count stays 2.
+.globals=0
+main() .locals=5 .entry=program-default
+null r0
+load r0,2
+null r1
+load r1,10
+null r2
+load r2,20
+call r3,countsum(),r0
+itos r3
+say r3
+icopy r4,r0
+itos r4
+say r4
+ret 0
+countsum() .locals=1
+null r0
+icopy r0,a0
+iadd a0,a0,7
+iadd r0,r0,a1
+iadd r0,r0,a2
+ret r0

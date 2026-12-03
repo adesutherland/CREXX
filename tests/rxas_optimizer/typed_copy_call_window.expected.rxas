@@ -1,0 +1,103 @@
+/* Independent handwritten target, authored from the source before any
+ * optimizer build or run. Keep the hidden actual capture; redirect the two
+ * proved explicit integer uses. Alias, rebind and control witnesses retain
+ * their authored shapes rather than claiming extra optional rewrites.
+ * All callees and independent 14/107/106 results are present below.
+ */
+.globals=0
+
+main() .locals=2 .entry=program-default
+    call r0,captured_actual()
+    bne failed,r0,14
+    call r0,overwritten_actual()
+    bne failed,r0,107
+    call r0,earlier_actual()
+    bne failed,r0,107
+    call r0,alias_overwrite()
+    bne failed,r0,107
+    call r0,rebound_actual()
+    bne failed,r0,107
+    load r1,0
+    call1 r0,joined_actual(),r1
+    bne failed,r0,106
+    load r1,1
+    call1 r0,joined_actual(),r1
+    bne failed,r0,107
+    say "PASS: typed copy call window"
+    ret 0
+failed:
+    say "FAIL: typed copy call window"
+    ret 1
+
+/* The callee reads a1, not an explicit operand which M05 can rename. */
+captured_actual() .locals=6
+    load r0,7
+    icopy r3,r0
+    load r2,1
+    call r4,observe_actual(),r2
+    iadd r5,r4,r0
+    ret r5
+
+/* The copied 7 feeds IADD; the later hidden actual contains a new 99. */
+overwritten_actual() .locals=16
+    load r10,7
+    iadd r11,r10,1
+    load r13,99
+    load r12,1
+    call r14,observe_actual(),r12
+    iadd r15,r14,r11
+    ret r15
+
+/* An earlier use of r23's old 99 is unrelated to the later captured 7. */
+earlier_actual() .locals=26
+    load r20,7
+    load r23,99
+    load r22,1
+    call r24,observe_actual(),r22
+    iadd r21,r20,1
+    iadd r25,r24,r21
+    ret r25
+
+/* LINK mentions the captured coordinate as a source. The alias write kills
+ * its old integer although that coordinate's own pointer did not change. */
+alias_overwrite() .locals=36
+    load r30,7
+    icopy r33,r30
+    iadd r35,r33,1
+    link r31,r33
+    load r31,99
+    load r32,1
+    call r34,observe_actual(),r32
+    unlink r31
+    iadd r35,r35,r34
+    ret r35
+
+rebound_actual() .locals=46
+    load r40,7
+    load r41,99
+    icopy r43,r40
+    iadd r45,r43,1
+    link r43,r41
+    load r42,1
+    call r44,observe_actual(),r42
+    unlink r43
+    iadd r45,r45,r44
+    ret r45
+
+joined_actual() .locals=56
+    load r50,7
+    icopy r53,r50
+    iadd r55,r53,1
+    brt joined_right,a1
+    load r53,98
+    br joined_call
+joined_right:
+    load r53,99
+joined_call:
+    load r52,1
+    call r54,observe_actual(),r52
+    iadd r55,r55,r54
+    ret r55
+
+observe_actual() .locals=0
+    ret a1

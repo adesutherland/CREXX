@@ -1,0 +1,1869 @@
+/* cREXX License (MIT). Private resolved RXAS queue and exact rewrite epochs. */
+options levelb
+namespace llrxasmachine expose stream epoch edits result
+import rxfnsb
+import lllimits
+import llir
+import llirgraph
+import llrxascatalog
+import llrxasrecords
+import llgraphobserve
+
+boot: initialiser expose serial
+  serial = 0
+  return
+nextidentity: procedure = .int expose serial
+  if serial = 9223372036854775807 then assembler signal "ERROR","LL_RXAS_MACHINE: identity exhausted"
+  serial = serial + 1
+  return serial
+bad: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+
+/** Scalar completion report. The caller retains the one private queue; no
+ * whole instruction/source owner is returned merely to report a status. */
+result: class
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _changes = .int
+  *: factory
+    arg status = .string, message = .string, work = .int, bytes = .int, changes = 0
+    _status = status; _message = message; _work = work; _bytes = bytes; _changes = changes
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  changes: method = .int
+    return _changes
+
+/** One optimizer-owned numeric queue. Record IDs are stable and are not code
+ * addresses. The binding owner supplies the single resolved opcode/literal
+ * interpretation, then freezes its pool while optimization borrows it.
+ * @param source Exact stable physical source owner, retained by the caller.
+ * @param work One cumulative optimizer allowance, never reset per procedure.
+ * @param bytes Cumulative logical optimizer reservations, not process RSS.
+ */
+stream: class
+  _source = reference .llrxasrecords..module
+  _sourceid = .int
+  _identity = .int
+  _revision = .int
+  _status = .string
+  _message = .string
+  _ready = .int
+  _sealed = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _rows = .binary
+  _fields = .binary
+  _catalog = .llrxascatalog..catalog
+  _descriptors = .string[]
+  _descriptorknown = .binary
+  _corefacts = .binary
+  _coreknown = .binary
+  _rowcount = .int
+  _fieldcount = .int
+  _first = .int
+  _last = .int
+  _procedures = .int
+  _headers = .int[]
+  _locals = .int[]
+  _inputlocals = .int[]
+  _minlocals = .int[]
+  _maxlocals = .int[]
+  _minowned = .int[]
+  _growth = .int[]
+  _framefixed = .int[]
+  _owned = .int[]
+  _entry = .int[]
+  _entrycommon = .int[]
+  _leader = .int[]
+  _entries = .int[]
+  _procordinal = .int[]
+  _proctotal = .int[]
+  _labels = .int[]
+  _labelknown = .int[]
+  _labelobserved = .int[]
+  _anchorindex = .int[]
+  _anchorrow = .int[]
+  _anchorbegin = .int[]
+  _anchorend = .int[]
+  _tablefirst = .int[]
+  _tablecount = .int[]
+  _tablecomplete = .int[]
+  _tablelabels = .int[]
+  _poolkind = reference .int[]
+  _pooldata = reference .binary[]
+  _poolready = .int
+  _overhead = .int[]
+  _overnext = .int[]
+  _overordinal = .int[]
+  _overtype = .string[]
+  _overbank = .int[]
+  _overvalue = .int[]
+  _changes = .int
+  _committing = .int
+  _observer = reference .llgraphobserve..session
+  _observerid = .int
+  _observing = .int
+  _scope = .string
+  _parent = .int
+  _counters = .stem
+  _workpolicybounded = .int
+  _workpolicyactive = .int
+  _workpolicyworklimit = .int
+  _workpolicybytelimit = .int
+  _workpolicywork = .int
+  _workpolicybytes = .int
+  _workpolicycut = .string
+  *: factory
+    arg source = reference .llrxasrecords..module, work = 1000000, bytes = 67108864
+    _source = source; _identity = nextidentity(); _revision = 1
+    _status = 'building'; _worklimit = work; _bytelimit = bytes
+    _counters = .stem()
+    return
+  prepare: method = .int
+    if _ready then return fail('invalid','LL_RXAS_MACHINE: prepare is one-shot')
+    _ready = 1
+    if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowances')
+    if <refvalid>(_source) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source expired')
+    source = dereference _source
+    if initialized(source) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source uninitialized')
+    if (source is .llrxasrecords..module) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source is not a physical module')
+    if source.valid() = 0 then return fail('invalid',source.error())
+    _sourceid = source.identity(); _catalog = .llrxascatalog..catalog()
+    count = _catalog.count()
+    if spend(count * 66 + 1,256 + count * 74) = 0 then return 0
+    assembler bresize _descriptorknown,count
+    assembler bresize _coreknown,count
+    extent = count * 64; assembler bresize _corefacts,extent
+    _descriptors[count] = ''
+    count = source.records()
+    if spend(count * 3,count * 24) = 0 then return 0
+    do i = 1 to count; _labels[i] = 0; _labelknown[i] = 0; _labelobserved[i] = 0; end
+    return 1
+  live: method = .int
+    if _ready = 0 | <refvalid>(_source) = 0 then return 0
+    source = dereference _source
+    if initialized(source) = 0 then return 0
+    if (source is .llrxasrecords..module) = 0 then return 0
+    return source.valid() & source.identity() = _sourceid
+  valid: method = .int
+    return (_status == 'building' | _status == 'ok' | _status == 'effort') & live()
+  identity: method = .int
+    return _identity
+  revision: method = .int
+    return _revision
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  fail: method = .int
+    arg status = .string, message = .string
+    if (_status \== 'invalid' & _status \== 'limit') then do; _status = status; _message = message; end
+    return 0
+  spend: method = .int
+    arg work = .int, bytes = 0
+    if (_status \== 'building' & _status \== 'ok') then return 0
+    if _workpolicyactive then do
+      if checkeffort(work,bytes) = 0 then return 0
+      _workpolicywork = _workpolicywork + work; _workpolicybytes = _workpolicybytes + bytes
+      return 1
+    end
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
+        return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+      end
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  usedwork: method = .int
+    if _workpolicyactive then return _workpolicywork
+    return _work
+  usedbytes: method = .int
+    if _workpolicyactive then return _workpolicybytes
+    return _bytes
+  remainingwork: method = .int
+    if _workpolicyactive then return _workpolicyworklimit - _workpolicywork
+    return lllimits..remaining(_worklimit,_work)
+  remainingbytes: method = .int
+    if _workpolicyactive then return _workpolicybytelimit - _workpolicybytes
+    return lllimits..remaining(_bytelimit,_bytes)
+  source: method = reference .llrxasrecords..module
+    return _source
+  growrows: method = .int
+    arg count = .int
+    extent = <blen>(_rows); capacity = max(256,extent)
+    if count < 0 | count > 33554431 then return fail('limit','LL_RESOURCE_LIMIT: optimizer row extent')
+    needed = count * 64
+    if needed <= extent then return 1
+    do while capacity < needed
+      if capacity > 1073741823 then do; capacity = needed; leave; end
+      capacity = capacity * 2
+    end
+    if spend(capacity + extent,capacity) = 0 then return 0
+    assembler bresize _rows,capacity
+    return 1
+  growfields: method = .int
+    arg count = .int
+    extent = <blen>(_fields); capacity = max(256,extent)
+    if count < 0 | count > 89478485 then return fail('limit','LL_RESOURCE_LIMIT: optimizer field extent')
+    needed = count * 24
+    if needed <= extent then return 1
+    do while capacity < needed
+      if capacity > 1073741823 then do; capacity = needed; leave; end
+      capacity = capacity * 2
+    end
+    if spend(capacity + extent,capacity) = 0 then return 0
+    assembler bresize _fields,capacity
+    return 1
+  /** Append once during the binding owner's resolved-record pass. Banks and
+   * values are synchronous exposed scratch, never retained weak references. */
+  row: method = .int
+    arg original = .int, kind = .string, procedureid = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    fieldkind = .string
+    i = .int; code = .int; at = .int; slot = .int; field = .int; count = .int
+    if _sealed | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: append outside construction')
+    select
+      when kind == 'instruction' then code = 1
+      when kind == 'label' then code = 2
+      when kind == 'procedure' then code = 3
+      when kind == 'import' then code = 4
+      when kind == 'globalexpose' then code = 5
+      when kind == '.const' then code = 6
+      when kind == '.meta' then code = 7
+      when kind == '.srcstep' then code = 8
+      when kind == '.traceevent' then code = 9
+      when kind == '.inlineframe' then code = 10
+      when kind == '.inlinemap' then code = 11
+      when kind == '.inlineregion' then code = 12
+      when kind == '.inlinerange' then code = 13
+      when kind == '.inlineexit' then code = 14
+      when kind == '.inlinedprivate' then code = 15
+      when kind == '.jtable' then code = 16
+      when kind == '.jcase' then code = 17
+      when kind == 'globals' then code = 18
+      otherwise code = 0
+    end
+    if code = 0 then return fail('invalid','LL_RXAS_MACHINE: unknown physical record kind')
+    count = length(signature)
+    if count <> banks[0] | count <> values[0] then return fail('invalid','LL_RXAS_MACHINE: resolved field dimensions')
+    source = dereference _source
+    if original < 1 | original > source.records() | procedureid < 0 then return fail('invalid','LL_RXAS_MACHINE: source row coordinates')
+    if code = 1 then do
+      if opcode < 0 | opcode >= _catalog.count() then return fail('invalid','LL_RXAS_MACHINE: unresolved opcode')
+      if opsignature(opcode) <> signature then return fail('invalid','LL_RXAS_MACHINE: opcode signature mismatch')
+    end
+    if spend(count * 3 + 1,16) = 0 then return 0
+    do i = 1 to count
+      fieldkind = substr(signature,i,1)
+      select
+        when fieldkind == 'R' then field = 1
+        when fieldkind == 'I' then field = 2
+        when fieldkind == 'L' then field = 3
+        when fieldkind == 'P' then field = 4
+        when fieldkind == 'S' then field = 5
+        when fieldkind == 'F' then field = 6
+        when fieldkind == 'D' then field = 7
+        when fieldkind == 'B' then field = 8
+        when fieldkind == 'C' then field = 9
+        when fieldkind == 'K' then field = 10
+        otherwise field = 0
+      end
+      if field = 0 then return fail('invalid','LL_RXAS_MACHINE: unresolved field kind')
+      if field = 1 & (banks[i] < 0 | banks[i] > 2 | values[i] < 0) then return fail('invalid','LL_RXAS_MACHINE: register coordinates')
+    end
+    if growrows(_rowcount + 1) = 0 | growfields(_fieldcount + count) = 0 then return 0
+    _rowcount = _rowcount + 1; at = (_rowcount - 1) * 64
+    <at..u32>(at) _rows = code; <at..u32>(at + 4) _rows = count
+    <at..i64>(at + 8) _rows = original; <at..i64>(at + 16) _rows = procedureid
+    <at..i64>(at + 24) _rows = opcode; <at..i64>(at + 32) _rows = _fieldcount
+    <at..i64>(at + 48) _rows = _last
+    if _last > 0 then <at..i64>((_last - 1) * 64 + 40) _rows = _rowcount
+    else _first = _rowcount
+    _last = _rowcount; _overhead[_rowcount] = 0; _anchorindex[_rowcount] = 0
+    do i = 1 to count
+      slot = _fieldcount * 24; _fieldcount = _fieldcount + 1
+      fieldkind = substr(signature,i,1)
+      select
+        when fieldkind == 'R' then field = 1
+        when fieldkind == 'I' then field = 2
+        when fieldkind == 'L' then field = 3
+        when fieldkind == 'P' then field = 4
+        when fieldkind == 'S' then field = 5
+        when fieldkind == 'F' then field = 6
+        when fieldkind == 'D' then field = 7
+        when fieldkind == 'B' then field = 8
+        when fieldkind == 'C' then field = 9
+        when fieldkind == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(slot) _fields = field; <at..u32>(slot + 4) _fields = banks[i]
+      <at..i64>(slot + 8) _fields = values[i]
+    end
+    if code = 2 & count = 1 then do
+      slot = values[1]
+      if slot < 1 then return fail('invalid','LL_RXAS_MACHINE: label identity')
+      if spend(1,16) = 0 then return 0
+      _labels[slot] = _rowcount; _labelknown[slot] = 1; _labelobserved[slot] = 0
+    end
+    return _rowcount
+  procedure: method = .int
+    arg id = .int, header = .int, locals = .int, owned = .int, entry = .int
+    if _sealed | id < 1 | header < 1 | header > _rowcount | owned < 0 | owned > max(0,locals) then return fail('invalid','LL_RXAS_MACHINE: procedure declaration')
+    if spend(14,112) = 0 then return 0
+    _headers[id] = header; _locals[id] = locals; _owned[id] = owned; _entry[id] = entry; _leader[id] = id; _procordinal[id] = 0; _proctotal[id] = 0
+    _inputlocals[id] = locals; _minlocals[id] = locals; _maxlocals[id] = locals; _framefixed[id] = 0
+    _minowned[id] = owned
+    _growth[id] = 0
+    _entrycommon[id] = entry
+    _procedures = max(_procedures,id)
+    return 1
+  pool: method = .int
+    arg kinds = reference .int[], payloads = reference .binary[]
+    if _sealed | _poolready | <refvalid>(kinds) = 0 | <refvalid>(payloads) = 0 then return fail('invalid','LL_RXAS_MACHINE: literal pool owner')
+    k = dereference kinds; p = dereference payloads
+    if k[0] <> p[0] then return fail('invalid','LL_RXAS_MACHINE: literal pool dimensions')
+    _poolkind = kinds; _pooldata = payloads; _poolready = 1
+    return spend(1,16)
+  /** End the synchronous pool borrow before final table/metadata growth.
+   * Numeric queue rows remain available; literal getters no longer grant access. */
+  releasepool: method = .int
+    _poolready = 0
+    return 1
+  /** Table targets stay symbolic until the final binding address walk. */
+  table: method = .int
+    arg id = .int, expose labels = .int[], complete = 1
+    i = .int
+    if _sealed | id < 1 | (complete <> 0 & complete <> 1) then return fail('invalid','LL_RXAS_MACHINE: table coordinates')
+    if spend(labels[0] + 1,labels[0] * 8 + 24) = 0 then return 0
+    _tablefirst[id] = _tablelabels[0] + 1; _tablecount[id] = labels[0]; _tablecomplete[id] = complete
+    do i = 1 to labels[0]
+      if labels[i] < 1 then return fail('invalid','LL_RXAS_MACHINE: unresolved table label')
+      _tablelabels[_tablelabels[0] + 1] = labels[i]
+    end
+    return 1
+  anchor: method = .int
+    arg row = .int, begin = .int, finish = .int
+    if _sealed | row < 1 | row > _rowcount | begin < 1 | finish < 1 then return fail('invalid','LL_RXAS_MACHINE: metadata anchor coordinates')
+    if _anchorindex[row] <> 0 then return fail('invalid','LL_RXAS_MACHINE: duplicate metadata anchor')
+    if spend(1,24) = 0 then return 0
+    id = _anchorrow[0] + 1; _anchorrow[id] = row; _anchorbegin[id] = begin; _anchorend[id] = finish; _anchorindex[row] = id
+    return 1
+  seal: method = .int
+    row = .int; pc = 0; priorpc = -1; leader = 0; id = .int; group = .int; i = .int
+    if _sealed | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: seal outside construction')
+    if spend(_rowcount * 2 + _procedures,_procedures * 8) = 0 then return 0
+    row = _first
+    do while row > 0
+      if kind(row) = 'procedure' then do
+        id = procedureid(row)
+        if pc = priorpc then _leader[id] = leader
+        else do; leader = id; _leader[id] = id; _entries[_entries[0] + 1] = id; priorpc = pc; end
+      end
+      if kind(row) = 'instruction' then pc = pc + 1
+      id = procedureid(row)
+      if id > 0 then do
+        /* Native H01 never extends a declared provider-private frame, even
+         * when its current borrowed suffix happens to be empty. */
+        if kind(row) = '.inlinedprivate' then _framefixed[id] = 1
+        group = _leader[id]; _procordinal[group] = _procordinal[group] + 1; _proctotal[group] = _proctotal[group] + 1
+        <at..u32>((row - 1) * 64 + 60) _rows = _procordinal[group]
+      end
+      row = nextrow(row)
+    end
+    if spend(_anchorrow[0]) = 0 then return 0
+    owner_ref = reference self; owner = dereference owner_ref
+    do i = 1 to _anchorrow[0]
+      if owner.labelrow(_anchorbegin[i]) = 0 | owner.labelrow(_anchorend[i]) = 0 then return fail('invalid','LL_RXAS_MACHINE: unresolved metadata anchor')
+      _labelobserved[_anchorbegin[i]] = 1; _labelobserved[_anchorend[i]] = 1
+    end
+    do i = 1 to _procedures
+      group = _leader[i]
+      if _inputlocals[i] < 0 then iterate
+      _minlocals[group] = min(_minlocals[group],_inputlocals[i]); _maxlocals[group] = max(_maxlocals[group],_inputlocals[i])
+      _minowned[group] = min(_minowned[group],_owned[i])
+      if _entry[i] = 0 then _entrycommon[group] = 0
+    end
+    _sealed = 1; _status = 'ok'
+    return 1
+  rows: method = .int
+    return _rowcount
+  firstrow: method = .int
+    arg procedureid = 0
+    if procedureid = 0 then return _first
+    if procedureid < 1 | procedureid > _procedures then return 0
+    return _headers[_leader[procedureid]]
+  nextrow: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..i64>((row - 1) * 64 + 40) data
+  previousrow: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..i64>((row - 1) * 64 + 48) data
+  alive: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    flags = <at..u32>((row - 1) * 64 + 56) data
+    return (flags <and> 1) = 0
+  protected: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 1
+    data_ref = reference _rows; data = dereference data_ref
+    flags = <at..u32>((row - 1) * 64 + 56) data
+    return (flags <and> 2) <> 0
+  protect: method = .void
+    arg row = .int
+    flags = <at..u32>((row - 1) * 64 + 56) _rows
+    <at..u32>((row - 1) * 64 + 56) _rows = flags <or> 2
+    return
+  proctotal: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    return _proctotal[_leader[procedureid]]
+  ordinal: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..u32>((row - 1) * 64 + 60) data
+  kind: method = .string
+    arg row = .int
+    if row < 1 | row > _rowcount then return ''
+    data_ref = reference _rows; data = dereference data_ref
+    return word('instruction label procedure import globalexpose .const .meta .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate .jtable .jcase globals',<at..u32>((row - 1) * 64) data)
+  original: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..i64>((row - 1) * 64 + 8) data
+  procedureid: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..i64>((row - 1) * 64 + 16) data
+  opcode: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return -1
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..i64>((row - 1) * 64 + 24) data
+  /** One paid immutable descriptor per encountered opcode. The synchronous
+   * reference remains anchored by this stream; no accessor copies its owner. */
+  descriptor: method = reference .string
+    arg opcode = .int
+    absent = reference .string
+    if opcode < 0 | opcode >= _catalog.count() then do
+      ignored = fail('invalid','LL_RXAS_MACHINE: descriptor opcode'); return absent
+    end
+    if (<at..u8>(opcode) _descriptorknown) = 0 then do
+      extent = _catalog.rowextent(opcode)
+      if spend(extent * 3 + 1,extent * 3 + 32) = 0 then return absent
+      _descriptors[opcode + 1] = _catalog.row(opcode)
+      <at..u8>(opcode) _descriptorknown = 1
+    end
+    return reference _descriptors[opcode + 1]
+  opsignature: method = .string
+    arg opcode = .int
+    row_ref = descriptor(opcode)
+    if <refvalid>(row_ref) = 0 then return ''
+    row = dereference row_ref; signature = word(row,2)
+    if signature = '-' then return ''
+    return signature
+  signature: method = .string
+    arg opcode = .int
+    return opsignature(opcode)
+  /** Small native CFG fields are decoded once per encountered opcode, shared
+   * by every procedure epoch. Slots are private, not catalogue column IDs. */
+  corefact: method = .int
+    arg opcode = .int, slot = .int
+    i = .int; column = .int; mask = .int; bits = .string
+    if opcode < 0 | opcode >= _catalog.count() | slot < 0 | slot > 15 then return 0
+    if (<at..u8>(opcode) _coreknown) = 0 then do
+      row_ref = descriptor(opcode); if <refvalid>(row_ref) = 0 then return 0
+      row = dereference row_ref
+      if spend(16) = 0 then return 0
+      do i = 1 to 14
+        column = word('3 4 5 6 7 132 133 131 25 41 77 54 81 39',i) as .int
+        <at..i32>(opcode * 64 + (i - 1) * 4) _corefacts = word(row,column) as .int
+      end
+      bits = word(row,12); mask = 0
+      do i = 1 to length(bits)
+        if substr(bits,i,1) = '1' then mask = mask + 2 ** (i - 1)
+      end
+      <at..i32>(opcode * 64 + 56) _corefacts = mask
+      <at..i32>(opcode * 64 + 60) _corefacts = _catalog.ignoredsuccessor(opcode)
+      <at..u8>(opcode) _coreknown = 1
+    end
+    data_ref = reference _corefacts; data = dereference data_ref
+    return <at..i32>(opcode * 64 + slot * 4) data
+  arity: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    data_ref = reference _rows; data = dereference data_ref
+    return <at..u32>((row - 1) * 64 + 4) data
+  fieldoffset: method = .int
+    arg row = .int, ordinal = .int
+    if row < 1 | row > _rowcount | ordinal < 1 then return -1
+    data_ref = reference _rows; data = dereference data_ref
+    if ordinal > (<at..u32>((row - 1) * 64 + 4) data) then return -1
+    return ((<at..i64>((row - 1) * 64 + 32) data) + ordinal - 1) * 24
+  fieldtype: method = .string
+    arg row = .int, ordinal = .int
+    at = fieldoffset(row,ordinal); if at < 0 then return ''
+    data_ref = reference _fields; data = dereference data_ref
+    return word('R I L P S F D B C K',<at..u32>(at) data)
+  bank: method = .int
+    arg row = .int, ordinal = .int
+    at = fieldoffset(row,ordinal); if at < 0 then return -1
+    data_ref = reference _fields; data = dereference data_ref
+    return <at..u32>(at + 4) data
+  value: method = .int
+    arg row = .int, ordinal = .int
+    at = fieldoffset(row,ordinal); if at < 0 then return 0
+    data_ref = reference _fields; data = dereference data_ref
+    return <at..i64>(at + 8) data
+  procedures: method = .int
+    return _procedures
+  entries: method = .int
+    return _entries[0]
+  entryprocedure: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _entries[0] then return 0
+    return _entries[ordinal]
+  leader: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    return _leader[procedureid]
+  proclocals: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return -1
+    return _locals[procedureid]
+  globals: method = .int
+    source = dereference _source
+    return source.globals()
+  /** Decode against the ORIGINAL layout. A signed-negative raw coordinate
+   * remains opaque/error-observable; no speculative unsigned slot is invented. */
+  decodeindex: method = .int
+    arg procedureid = .int, raw = .int, expose bank = .int, expose index = .int
+    bank = -1; index = raw
+    if procedureid < 1 | procedureid > _procedures | raw < 0 then return 0
+    locals = _inputlocals[procedureid]; count = globals()
+    if locals < 0 then return 0
+    leader = _leader[procedureid]
+    if _minlocals[leader] <> _maxlocals[leader] then do
+      if raw < _minlocals[leader] then do; bank = 0; return 1; end
+      return 0
+    end
+    bank = 0
+    if raw >= locals + count then do; bank = 2; index = raw - locals - count; end
+    else if raw >= locals then do; bank = 1; index = raw - locals; end
+    return 1
+  sameentrylayout: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    leader = _leader[procedureid]
+    return _minlocals[leader] = _maxlocals[leader]
+  minlocals: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    return _minlocals[_leader[procedureid]]
+  minowned: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    leader = _leader[procedureid]
+    return _minowned[leader] + _growth[leader]
+  /** First fresh R owned by every alias after a common-delta extension.
+   * Original frame differences stay intact; A/G rebasing uses that delta. */
+  freshlocal: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return -1
+    leader = _leader[procedureid]
+    return _maxlocals[leader] + _growth[leader]
+  growextent: method = .int
+    arg procedureid = .int, count = .int
+    if procedureid < 1 | procedureid > _procedures | count < 1 then return -1
+    leader = _leader[procedureid]
+    delta = _maxlocals[leader] - _minlocals[leader] + count
+    if delta > 2147483647 - _locals[procedureid] then return -1
+    return _locals[procedureid] + delta
+  pinframe: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return fail('invalid','LL_RXAS_MACHINE: frame pin outside declarations')
+    _framefixed[procedureid] = 1
+    return 1
+  procowned: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    return _owned[procedureid]
+  entrykind: method = .int
+    arg procedureid = .int
+    if procedureid < 1 | procedureid > _procedures then return 0
+    return _entrycommon[_leader[procedureid]]
+  labelrow: method = .int
+    arg id = .int
+    if id < 1 | id > _labels[0] then return 0
+    return _labels[id]
+  /** Reserve an identity, never an address. Its label row is published by
+   * the same staged transaction as its first branch use. */
+  newlabel: method = .int
+    if _sealed = 0 | valid() = 0 then return 0
+    if spend(1,16) = 0 then return 0
+    id = _labels[0] + 1; _labels[id] = 0; _labelknown[id] = 1; _labelobserved[id] = 0
+    return id
+  knownlabel: method = .int
+    arg id = .int
+    if id < 1 | id > _labels[0] then return 0
+    return _labelknown[id]
+  labels: method = .int
+    return _labels[0]
+  redirectlabel: method = .int
+    arg label = .int, target = .int
+    if _sealed = 0 | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect owner')
+    owner_ref = reference self; owner = dereference owner_ref
+    if owner.knownlabel(label) = 0 | owner.knownlabel(target) = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect')
+    if owner.observedlabel(label) | _labels[label] = _labels[target] then return 0
+    if spend(1) = 0 then return 0
+    _labels[label] = _labels[target]; _changes = _changes + 1; _revision = _revision + 1
+    return 1
+  observedlabel: method = .int
+    arg id = .int
+    if id < 1 | id > _labelobserved[0] then return 1
+    return _labelobserved[id]
+  anchorbegin: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    id = _anchorindex[row]; if id = 0 then return 0
+    return _anchorbegin[id]
+  anchorend: method = .int
+    arg row = .int
+    if row < 1 | row > _rowcount then return 0
+    id = _anchorindex[row]; if id = 0 then return 0
+    return _anchorend[id]
+  tabletargets: method = .int
+    arg id = .int
+    if id < 1 | id > _tablecount[0] then return 0
+    return _tablecount[id]
+  tabletarget: method = .int
+    arg id = .int, ordinal = .int
+    if id < 1 | id > _tablecount[0] then return 0
+    if ordinal < 1 | ordinal > _tablecount[id] then return 0
+    return _tablelabels[_tablefirst[id] + ordinal - 1]
+  tablecomplete: method = .int
+    arg id = .int
+    if id < 1 | id > _tablecount[0] then return 0
+    return _tablecomplete[id]
+  literaltype: method = .string
+    arg id = .int
+    if _poolready = 0 | <refvalid>(_poolkind) = 0 then return ''
+    kinds = dereference _poolkind
+    if id < 0 | id >= kinds[0] then return ''
+    kind = kinds[id + 1]
+    if kind < 0 | kind > 3 then return ''
+    return word('S B D F',kind + 1)
+  literalbytes: method = reference .binary
+    arg id = .int
+    if _poolready = 0 | <refvalid>(_pooldata) = 0 then do; call bad('LL_RXAS_MACHINE_OWNER: literal pool expired'); end
+    payloads = dereference _pooldata
+    if id < 0 | id >= payloads[0] then do; call bad('LL_RXAS_MACHINE: literal outside pool'); end
+    return reference payloads[id + 1]
+  literalscalar: method = .int
+    arg id = .int
+    if literaltype(id) <> 'F' then return 0
+    bits_ref = literalbytes(id); bits = dereference bits_ref
+    return <at..i64>(0) bits
+  literallength: method = .int
+    arg id = .int
+    kind = literaltype(id)
+    bits_ref = literalbytes(id); bits = dereference bits_ref
+    if kind = 'S' | kind = 'B' then return <at..i64>(0) bits
+    return <blen>(bits)
+  literalbyte: method = .int
+    arg id = .int
+    if literaltype(id) <> 'S' | literallength(id) <> 1 then return -1
+    bits_ref = literalbytes(id); bits = dereference bits_ref
+    return <at..u8>(16) bits
+  sameconstant: method = .int
+    arg left = .int, right = .int
+    if literaltype(left) == '' | literaltype(left) \== literaltype(right) then return 0
+    first_ref = literalbytes(left); first = dereference first_ref
+    second_ref = literalbytes(right); second = dereference second_ref
+    equal = .int
+    assembler bineq equal,first,second
+    return equal
+  /** Metadata overrides are sparse; the original record remains the owner of
+   * all unedited fields. Current native consumers retarget TRACE indices. */
+  fieldchanged: method = .int
+    arg row = .int, ordinal = .int
+    if row < 1 | row > _rowcount then return 0
+    at = _overhead[row]
+    do while at > 0
+      if _overordinal[at] = ordinal then return at
+      at = _overnext[at]
+    end
+    return 0
+  overridetype: method = .string
+    arg row = .int, ordinal = .int
+    at = fieldchanged(row,ordinal); if at = 0 then return ''
+    return _overtype[at]
+  overridebank: method = .int
+    arg row = .int, ordinal = .int
+    at = fieldchanged(row,ordinal); if at = 0 then return -1
+    return _overbank[at]
+  overridevalue: method = .int
+    arg row = .int, ordinal = .int
+    at = fieldchanged(row,ordinal); if at = 0 then return 0
+    return _overvalue[at]
+  observe: method = .int
+    arg observer = reference .llgraphobserve..session, scope = 'rxas.legacy', parent = 0
+    if <refvalid>(observer) = 0 then return 0
+    recorder = dereference observer
+    _observer = observer; _observerid = recorder.identity(); _scope = scope; _parent = parent
+    _observing = recorder.enabled()
+    return 1
+  observing: method = .int
+    return _observing
+  observerref: method = reference .llgraphobserve..session
+    return _observer
+  observerscope: method = .string
+    return _scope
+  /** Passive bounded event, only after a real candidate/edit. No source or
+   * opcode text is built on the ordinary observer-off path. Optional details
+   * use the bounded witness payload rather than the short lifecycle outcome. */
+  recordevent: method = .void
+    arg family = .string, row = .int, outcome = 'changed', details = ''
+    if _observing = 0 | <refvalid>(_observer) = 0 then return
+    recorder = dereference _observer
+    if recorder.identity() <> _observerid then return
+    handle = recorder.reserve('phase',_parent,'rxas.legacy',_scope,family,_identity,_revision,0,row as .string,opcode(row))
+    call recorder.detail(handle,'record',original(row) as .string)
+    if details \== '' then call recorder.detail(handle,'witness',details)
+    call recorder.finish(handle,outcome,usedwork(),usedbytes())
+    return
+  counter: method = .void
+    arg name = .string, amount = 1
+    if _observing = 0 then return
+    prior = _counters.get(name); total = 0
+    if prior <> '' then total = prior as .int
+    call _counters.set(name,(total + amount) as .string)
+    if _observing then do
+      if <refvalid>(_observer) = 0 then do; _observing = 0; return; end
+      recorder = dereference _observer
+      if recorder.identity() <> _observerid then do; _observing = 0; return; end
+      ignored = recorder.counter('rxas.legacy:' || _scope || ':' || name,amount)
+    end
+    return
+  /** Reserve the complete commit before changing any logical queue row.
+   * Capacity growth on refusal changes no rows; the source remains immutable. */
+  begincommit: method = .int
+    arg selected = .int, rows = .int, fields = .int, metadata = .int, plans = .int
+    if _committing | _sealed = 0 | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: commit owner')
+    if rows < 0 | fields < 0 | metadata < 0 | plans < 0 then return fail('invalid','LL_RXAS_MACHINE: commit dimensions')
+    if selected < 1 | selected > _procedures then return fail('invalid','LL_RXAS_MACHINE: commit procedure')
+    if _workpolicyactive then do
+      if rows > 33554431 - _rowcount then return fail('limit','LL_RESOURCE_LIMIT: optimizer row extent')
+      if fields > 89478485 - _fieldcount then return fail('limit','LL_RESOURCE_LIMIT: optimizer field extent')
+    end
+    if spend(rows * 3 + fields * 3 + metadata * 2 + plans * (_procedures + 3) + _proctotal[_leader[selected]] * 3,rows * 16 + metadata * 48) = 0 then return 0
+    if growrows(_rowcount + rows) = 0 then return 0
+    if growfields(_fieldcount + fields) = 0 then return 0
+    _committing = 1
+    return 1
+  applyremove: method = .void
+    arg row = .int
+    if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return; end
+    if alive(row) = 0 then return
+    flags = <at..u32>((row - 1) * 64 + 56) _rows
+    <at..u32>((row - 1) * 64 + 56) _rows = flags <or> 1
+    _changes = _changes + 1
+    return
+  applyreplace: method = .void
+    arg row = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    field = .int; fieldkind = .string
+    i = .int; at = .int; slot = .int; count = .int
+    if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return; end
+    count = length(signature); at = (row - 1) * 64
+    <at..i64>(at + 24) _rows = opcode; <at..i64>(at + 32) _rows = _fieldcount
+    <at..u32>(at + 4) _rows = count
+    do i = 1 to count
+      slot = _fieldcount * 24; _fieldcount = _fieldcount + 1
+      fieldkind = substr(signature,i,1)
+      select
+        when fieldkind == 'R' then field = 1
+        when fieldkind == 'I' then field = 2
+        when fieldkind == 'L' then field = 3
+        when fieldkind == 'P' then field = 4
+        when fieldkind == 'S' then field = 5
+        when fieldkind == 'F' then field = 6
+        when fieldkind == 'D' then field = 7
+        when fieldkind == 'B' then field = 8
+        when fieldkind == 'C' then field = 9
+        when fieldkind == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(slot) _fields = field
+      <at..u32>(slot + 4) _fields = banks[i]; <at..i64>(slot + 8) _fields = values[i]
+    end
+    _changes = _changes + 1
+    return
+  applyinsert: method = .int
+    arg before = .int, origin = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    at = .int; prior = .int; id = .int
+    if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return 0; end
+    _rowcount = _rowcount + 1; id = _rowcount; at = (id - 1) * 64
+    prior = _last
+    if before > 0 then prior = previousrow(before)
+    <at..u32>(at) _rows = 1; <at..i64>(at + 8) _rows = original(origin)
+    <at..i64>(at + 16) _rows = procedureid(origin)
+    _proctotal[_leader[procedureid(origin)]] = _proctotal[_leader[procedureid(origin)]] + 1
+    <at..i64>(at + 40) _rows = before; <at..i64>(at + 48) _rows = prior
+    if before > 0 then <at..i64>((before - 1) * 64 + 48) _rows = id
+    else _last = id
+    if prior > 0 then <at..i64>((prior - 1) * 64 + 40) _rows = id
+    else _first = id
+    _overhead[id] = 0; _anchorindex[id] = 0
+    call applyreplace(id,opcode,signature,banks,values)
+    return id
+  applylabelinsert: method = .int
+    arg before = .int, origin = .int, label = .int
+    banks = .int[]; values = .int[]; banks[1] = 0; values[1] = label
+    id = applyinsert(before,origin,-1,'L',banks,values)
+    <at..u32>((id - 1) * 64) _rows = 2; _labels[label] = id
+    return id
+  applyfield: method = .void
+    arg row = .int, ordinal = .int, type = .string, bank = .int, value = .int
+    field = .int
+    at = .int; slot = .int
+    if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return; end
+    if kind(row) = 'instruction' then do
+      at = fieldoffset(row,ordinal)
+      select
+        when type == 'R' then field = 1
+        when type == 'I' then field = 2
+        when type == 'L' then field = 3
+        when type == 'P' then field = 4
+        when type == 'S' then field = 5
+        when type == 'F' then field = 6
+        when type == 'D' then field = 7
+        when type == 'B' then field = 8
+        when type == 'C' then field = 9
+        when type == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(at) _fields = field
+      <at..u32>(at + 4) _fields = bank; <at..i64>(at + 8) _fields = value
+    end
+    else do
+      /* Later epochs read the current numeric cell. The sparse side record
+       * separately tells the original metadata formatter what changed. */
+      at = fieldoffset(row,ordinal)
+      select
+        when type == 'R' then field = 1
+        when type == 'I' then field = 2
+        when type == 'L' then field = 3
+        when type == 'P' then field = 4
+        when type == 'S' then field = 5
+        when type == 'F' then field = 6
+        when type == 'D' then field = 7
+        when type == 'B' then field = 8
+        when type == 'C' then field = 9
+        when type == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(at) _fields = field
+      <at..u32>(at + 4) _fields = bank; <at..i64>(at + 8) _fields = value
+      slot = fieldchanged(row,ordinal)
+      if slot = 0 then do
+        slot = _overordinal[0] + 1; _overnext[slot] = _overhead[row]; _overhead[row] = slot
+        _overordinal[slot] = ordinal
+      end
+      _overtype[slot] = type; _overbank[slot] = bank; _overvalue[slot] = value
+    end
+    _changes = _changes + 1
+    return
+  cangrowlocals: method = .int
+    arg procedureid = .int, extent = .int
+    i = .int; leader = .int; original = .int; delta = .int
+    if procedureid < 1 | procedureid > _procedures | extent < 0 | extent > 2147483647 then return 0
+    leader = _leader[procedureid]; original = _locals[procedureid]
+    if extent < original then return 0
+    delta = extent - original
+    if delta > 0 & delta <= _maxlocals[leader] - _minlocals[leader] then return 0
+    do i = 1 to _procedures
+      if _leader[i] <> leader then iterate
+      if _owned[i] <> _locals[i] | _framefixed[i] then return 0
+      if delta > 2147483647 - _locals[i] then return 0
+    end
+    return 1
+  applygrowlocals: method = .void
+    arg procedureid = .int, extent = .int
+    i = .int; leader = .int; delta = .int
+    if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return; end
+    leader = _leader[procedureid]; delta = extent - _locals[procedureid]
+    do i = 1 to _procedures
+      if _leader[i] <> leader then iterate
+      _locals[i] = _locals[i] + delta; _owned[i] = _owned[i] + delta
+    end
+    _growth[leader] = _growth[leader] + delta
+    _changes = _changes + 1
+    return
+  endcommit: method = .int
+    arg selected = .int
+    row = .int; id = .int; count = 0; leader = .int
+    if _committing = 0 then return fail('invalid','LL_RXAS_MACHINE: commit not active')
+    leader = _leader[selected]; row = _headers[leader]
+    do while row > 0
+      id = procedureid(row)
+      if id > 0 then do
+        if _locals[id] >= 0 & _leader[id] <> leader then leave
+        if _leader[id] = leader then do
+          if alive(row) then do
+            count = count + 1; <at..u32>((row - 1) * 64 + 60) _rows = count
+          end
+          else <at..u32>((row - 1) * 64 + 60) _rows = 0
+        end
+      end
+      row = nextrow(row)
+    end
+    _procordinal[leader] = count; _proctotal[leader] = count
+    _committing = 0; _revision = _revision + 1
+    return 1
+  changes: method = .int
+    return _changes
+  completion: method = .llrxasmachine..result
+    status = _status; message = _message
+    if status = 'building' then do; status = 'invalid'; message = 'LL_RXAS_MACHINE: queue was not sealed'; end
+    if status = 'ok' then do
+      if live() = 0 then do; status = 'invalid'; message = 'LL_RXAS_MACHINE_OWNER: source expired or replaced'; end
+      if _workpolicyactive | _committing then do; status = 'invalid'; message = 'LL_RXAS_MACHINE: queue is still being optimized'; end
+    end
+    if status = 'ok' then do
+      status = 'keep'; if _changes then status = 'changed'
+    end
+    return .llrxasmachine..result(status,message,_work,_bytes,_changes)
+
+  /** Bounded requests use the existing mandatory queue allowance and spend
+   * the independent optional grant only within a checked optimization phase. */
+  configureeffort: method = .int
+    arg work = .int, bytes = .int
+    if _ready | _workpolicybounded | work < 0 | bytes < 0 then return fail('invalid','LL_RXAS_MACHINE: optional allowance configuration')
+    _workpolicybounded = 1; _workpolicyworklimit = work; _workpolicybytelimit = bytes
+    return 1
+  startoptional: method = .int
+    if _workpolicybounded = 0 | _workpolicyactive | _sealed = 0 | _committing | _workpolicycut \== '' then return fail('invalid','LL_RXAS_MACHINE: optional phase entry')
+    if valid() = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: optional phase owner')
+    _workpolicyactive = 1
+    return 1
+  endoptional: method = .int
+    if _workpolicyactive = 0 | _committing then return fail('invalid','LL_RXAS_MACHINE: optional phase exit')
+    _workpolicyactive = 0
+    if live() = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: optional phase owner')
+    if _status == 'effort' & _workpolicycut \== '' then do; _status = 'ok'; _message = ''; end
+    return _status == 'ok'
+  checkeffort: method = .int
+    arg work = .int, bytes = 0
+    if _workpolicyactive = 0 then return 1
+    if _status \== 'ok' then return 0
+    if work < 0 | bytes < 0 | work > 9223372036854775807 - _workpolicywork | bytes > 9223372036854775807 - _workpolicybytes then
+      return fail('invalid','LL_REPRESENTATION_LIMIT: optimizer optional reservation')
+    if work > _workpolicyworklimit - _workpolicywork then _workpolicycut = 'partial-work'
+    else if bytes > _workpolicybytelimit - _workpolicybytes then _workpolicycut = 'partial-bytes'
+    if _workpolicycut \== '' then return fail('effort','LL_RESOURCE_LIMIT: optional optimizer allowance')
+    return 1
+  /** An already incurred debit must be inside its exact grant. An overrun
+   * cannot be reclassified as a prospective optional shortage. */
+  settlechild: method = .int
+    arg work = .int, bytes = .int
+    if _workpolicyactive then do
+      if work < 0 | bytes < 0 | work > _workpolicyworklimit - _workpolicywork | bytes > _workpolicybytelimit - _workpolicybytes then
+        return fail('invalid','LL_RXAS_MACHINE: child exceeded optional grant')
+    end
+    return spend(work,bytes)
+  /** A child using this exact remaining grant may report a prospective
+   * refusal after settling its actual usage and discarding unfinished proof. */
+  acceptchildshortage: method = .int
+    arg metric = .int, message = .string
+    if _workpolicyactive = 0 | _committing | _status \== 'ok' then return 0
+    if metric = 1 then _workpolicycut = 'partial-work'
+    else if metric = 2 then _workpolicycut = 'partial-bytes'
+    else return 0
+    ignored = fail('effort',message)
+    return 1
+  bounded: method = .int
+    return _workpolicybounded
+  effort: method = .string
+    if _workpolicybounded = 0 then return ''
+    if _workpolicycut == '' then return 'complete'
+    return _workpolicycut
+  effortwork: method = .int
+    return _workpolicywork
+  effortbytes: method = .int
+    return _workpolicybytes
+
+/** Sparse plans retain exact epoch coordinates. Consumers can inspect only
+ * original rows until the scheduler validates and commits the complete batch. */
+edits: class
+  _epoch = reference .llrxasmachine..epoch
+  _stream = reference .llrxasmachine..stream
+  _revision = .int
+  _kind = .int[]
+  _row = .int[]
+  _origin = .int[]
+  _opcode = .int[]
+  _signature = .string[]
+  _start = .int[]
+  _count = .int[]
+  _ordinal = .int[]
+  _type = .string[]
+  _bank = .int[]
+  _fieldbank = .int[]
+  _value = .int[]
+  _heads = .int[]
+  _next = .int[]
+  _committed = .int
+  _ready = .int
+  *: factory
+    arg owner = reference .llrxasmachine..epoch
+    _epoch = owner
+    return
+  prepare: method = .int
+    i = .int
+    if _ready then return 0
+    _ready = 1
+    if <refvalid>(_epoch) = 0 then return 0
+    epoch = dereference _epoch
+    if initialized(epoch) = 0 then return 0
+    if (epoch is .llrxasmachine..epoch) = 0 then return 0
+    if epoch.valid() = 0 then return 0
+    _stream = epoch.streamref(); source = dereference _stream; _revision = source.revision()
+    if source.spend(epoch.rows(),epoch.rows() * 8 + 128) = 0 then return 0
+    do i = 1 to epoch.rows(); _heads[i] = 0; end
+    return 1
+  valid: method = .int
+    if _ready = 0 | _committed | <refvalid>(_epoch) = 0 | <refvalid>(_stream) = 0 then return 0
+    epoch = dereference _epoch; source = dereference _stream
+    if initialized(epoch) = 0 | initialized(source) = 0 then return 0
+    if (epoch is .llrxasmachine..epoch) = 0 | (source is .llrxasmachine..stream) = 0 then return 0
+    return epoch.valid() & source.valid() & source.revision() = _revision
+  status: method = .string
+    if <refvalid>(_stream) = 0 then return 'invalid'
+    source = dereference _stream
+    return source.status()
+  message: method = .string
+    if <refvalid>(_stream) = 0 then return 'LL_RXAS_MACHINE_OWNER: edit owner expired'
+    source = dereference _stream
+    return source.message()
+  changed: method = .int
+    return _kind[0]
+  matches: method = .int
+    arg row = .int
+    if valid() = 0 then return 0
+    epoch = dereference _epoch; ordinal = epoch.ordinal(row)
+    if ordinal = 0 then return 0
+    return _heads[ordinal] = 0
+  append: method = .int
+    arg kind = .int, row = .int, opcode = 0, signature = '', ordinal = 0, type = '', bank = 0, value = 0
+    if valid() = 0 then return 0
+    epoch = dereference _epoch; source = dereference _stream
+    local = epoch.ordinal(row)
+    if local = 0 then return source.fail('invalid','LL_RXAS_MACHINE: edit row outside epoch')
+    if source.spend(1,128 + length(signature) * 4) = 0 then return 0
+    at = _kind[0] + 1
+    _kind[at] = kind; _row[at] = row; _opcode[at] = opcode; _signature[at] = signature
+    _origin[at] = row; _start[at] = _value[0] + 1; _count[at] = 0
+    _ordinal[at] = ordinal; _type[at] = type; _bank[at] = bank
+    _next[at] = 0
+    if kind <> 3 & kind <> 6 then do; _next[at] = _heads[local]; _heads[local] = at; end
+    /* Scalar field/growth values occupy the same charged payload vector. */
+    if kind = 4 | kind = 5 then do; _value[_value[0] + 1] = value; _count[at] = 1; end
+    return at
+  remove: method = .int
+    arg row = .int
+    if matches(row) = 0 then return 0
+    return append(1,row)
+  checkfields: method = .int
+    arg opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    i = .int; code = .string
+    source = dereference _stream
+    expected = source.signature(opcode)
+    if source.status() \== 'ok' then return 0
+    if signature <> expected | length(signature) <> banks[0] | banks[0] <> values[0] then return source.fail('invalid','LL_RXAS_MACHINE: replacement signature')
+    do i = 1 to banks[0]
+      code = substr(signature,i,1)
+      if code = 'R' & (banks[i] < 0 | banks[i] > 2 | values[i] < 0) then return source.fail('invalid','LL_RXAS_MACHINE: replacement register')
+      if code = 'L' & source.knownlabel(values[i]) = 0 then return source.fail('invalid','LL_RXAS_MACHINE: replacement label')
+    end
+    return source.spend(banks[0] * 2,banks[0] * 24)
+  copyfields: method = .void
+    arg at = .int, expose banks = .int[], expose values = .int[]
+    i = .int; slot = .int
+    _start[at] = _value[0] + 1; _count[at] = banks[0]
+    do i = 1 to banks[0]
+      slot = _value[0] + 1; _value[slot] = values[i]; _fieldbank[slot] = banks[i]
+    end
+    return
+  replace: method = .int
+    arg row = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    i = .int; same = .int; at = .int
+    if matches(row) = 0 then return 0
+    source = dereference _stream
+    if source.kind(row) <> 'instruction' then return source.fail('invalid','LL_RXAS_MACHINE: opcode edit on metadata')
+    if checkfields(opcode,signature,banks,values) = 0 then return 0
+    same = source.opcode(row) = opcode & source.arity(row) = banks[0]
+    if same then do i = 1 to banks[0]
+      if source.bank(row,i) <> banks[i] | source.value(row,i) <> values[i] then same = 0
+    end
+    if same then return 0
+    at = append(2,row,opcode,signature); if at = 0 then return 0
+    call copyfields(at,banks,values)
+    return at
+  insert: method = .int
+    arg before = .int, origin = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    at = .int
+    if valid() = 0 then return 0
+    epoch = dereference _epoch; source = dereference _stream
+    if epoch.ordinal(before) = 0 | epoch.ordinal(origin) = 0 then return source.fail('invalid','LL_RXAS_MACHINE: insertion outside epoch')
+    if checkfields(opcode,signature,banks,values) = 0 then return 0
+    at = append(3,before,opcode,signature); if at = 0 then return 0
+    _origin[at] = origin
+    call copyfields(at,banks,values)
+    return at
+  field: method = .int
+    arg row = .int, ordinal = .int, type = .string, bank = .int, value = .int
+    prior = .int; at = .int; local = .int
+    if valid() = 0 then return 0
+    epoch = dereference _epoch; source = dereference _stream
+    local = epoch.ordinal(row); if local = 0 then return source.fail('invalid','LL_RXAS_MACHINE: field edit outside epoch')
+    if type = 'R' & (bank < 0 | bank > 2 | value < 0) then return source.fail('invalid','LL_RXAS_MACHINE: field register coordinate')
+    prior = _heads[local]
+    do while prior > 0
+      if _kind[prior] <> 5 | _ordinal[prior] = ordinal then return 0
+      prior = _next[prior]
+    end
+    if source.kind(row) = 'instruction' then do
+      if ordinal < 1 | ordinal > source.arity(row) | type <> source.fieldtype(row,ordinal) then return source.fail('invalid','LL_RXAS_MACHINE: field shape')
+      if source.bank(row,ordinal) = bank & source.value(row,ordinal) = value then return 0
+    end
+    else do
+      if ordinal < 1 | ordinal > source.arity(row) then return source.fail('invalid','LL_RXAS_MACHINE: metadata cell ordinal')
+      physical_ref = source.source(); physical = dereference physical_ref
+      item = physical.record(source.original(row))
+      if ordinal < 1 | ordinal > item.operands() then return source.fail('invalid','LL_RXAS_MACHINE: metadata field ordinal')
+      operand = item.operand(ordinal)
+      if operand.kind() <> type then return source.fail('invalid','LL_RXAS_MACHINE: metadata field kind')
+      if type = 'I' then do; if operand.index() = value then return 0; end
+    end
+    return append(5,row,0,'',ordinal,type,bank,value)
+  insertlabel: method = .int
+    arg before = .int, origin = .int, label = .int
+    if valid() = 0 then return 0
+    source = dereference _stream; epoch = dereference _epoch
+    if epoch.ordinal(origin) = 0 | source.knownlabel(label) = 0 | source.labelrow(label) <> 0 then return source.fail('invalid','LL_RXAS_MACHINE: inserted label coordinates')
+    if before > 0 then do
+      if source.alive(before) = 0 then return source.fail('invalid','LL_RXAS_MACHINE: inserted label boundary')
+    end
+    at = append(6,origin,label)
+    if at = 0 then return 0
+    _origin[at] = origin; _ordinal[at] = before
+    return 1
+  growlocals: method = .int
+    arg procedureid = .int, extent = .int
+    at = .int; row = .int
+    if valid() = 0 then return 0
+    epoch = dereference _epoch; source = dereference _stream
+    if source.leader(procedureid) <> source.leader(epoch.procedureid()) then return source.fail('invalid','LL_RXAS_MACHINE: foreign frame edit')
+    if source.cangrowlocals(procedureid,extent) = 0 then return 0
+    if extent = source.proclocals(procedureid) then return 0
+    row = source.firstrow(procedureid)
+    at = append(4,row,procedureid,'',0,'',0,extent)
+    return at
+  commit: method = .int
+    i = .int; j = .int; rows = 0; fields = 0; metadata = 0; changed = .int; ignored = .int
+    banks = .int[]; values = .int[]
+    if valid() = 0 then return 0
+    epoch = dereference _epoch; source = dereference _stream
+    if _kind[0] = 0 then do; _committed = 1; return 0; end
+    do i = 1 to _kind[0]
+      if _kind[i] = 3 | _kind[i] = 6 then rows = rows + 1
+      if _kind[i] = 6 then fields = fields + 1
+      if _kind[i] = 2 | _kind[i] = 3 then fields = fields + _count[i]
+      if _kind[i] = 5 & source.kind(_row[i]) <> 'instruction' then metadata = metadata + 1
+    end
+    if source.begincommit(epoch.procedureid(),rows,fields,metadata,_kind[0]) = 0 then return 0
+    changed = source.changes()
+    do i = 1 to _kind[0]
+      select
+        when _kind[i] = 1 then call source.applyremove(_row[i])
+        when _kind[i] = 2 | _kind[i] = 3 then do
+          assembler setattrs banks,0; assembler setattrs values,0
+          do j = 1 to _count[i]
+            banks[j] = _fieldbank[_start[i] + j - 1]; values[j] = _value[_start[i] + j - 1]
+          end
+          if _kind[i] = 2 then call source.applyreplace(_row[i],_opcode[i],_signature[i],banks,values)
+          else ignored = source.applyinsert(_row[i],_origin[i],_opcode[i],_signature[i],banks,values)
+        end
+        when _kind[i] = 4 then call source.applygrowlocals(_opcode[i],_value[_start[i]])
+        when _kind[i] = 5 then call source.applyfield(_row[i],_ordinal[i],_type[i],_bank[i],_value[_start[i]])
+        when _kind[i] = 6 then ignored = source.applylabelinsert(_ordinal[i],_origin[i],_opcode[i])
+      end
+    end
+    ignored = source.endcommit(epoch.procedureid()); _committed = 1
+    return source.changes() - changed
+
+/** One immutable procedure epoch. The control projection contains topology
+ * and provenance only; RXAS operands/effects stay in the single numeric queue.
+ * Generic graph and persistent-SSA owners never import RXAS syntax. */
+epoch: class
+  _stream = reference .llrxasmachine..stream
+  _streamid = .int
+  _identity = .int
+  _revision = .int
+  _procedure = .int
+  _ready = .int
+  _complete = .int
+  _rows = .int[]
+  _operation = .int[]
+  _record = .int[]
+  _block = .int[]
+  _leaders = .int[]
+  _parents = .int[]
+  _ir = .llir..module
+  _profile = .llirgraph..edgeprofile
+  _index = .llirgraph..index
+  _blocks = .llir..block[]
+  _codeblocks = .int
+  _firstrow = .int[]
+  _lastrow = .int[]
+  _firstinstruction = .int[]
+  _lastinstruction = .int[]
+  _efrom = .int[]
+  _eto = .int[]
+  _erow = .int[]
+  _ekind = .string[]
+  _ephase = .string[]
+  _ecomplete = .int[]
+  _eboundary = .string[]
+  _ehead = .int[]
+  _enext = .int[]
+  _handlerseen = .int[]
+  _handlers = .int[]
+  _registers = .int
+  _registerkeys = .stem
+  _indirect = .int
+  _fallthrough = .int
+  *: factory
+    arg owner = reference .llrxasmachine..stream, procedureid = .int
+    _stream = owner; _procedure = procedureid; _identity = nextidentity(); _complete = 1
+    _registerkeys = .stem()
+    return
+  prepare: method = .int
+    arg topology = 1
+    row = .int; id = .int; i = .int; n = .int; j = .int; op = .int; implicit = .int
+    bank = .int; number = .int
+    if <refvalid>(_stream) = 0 then return 0
+    source = dereference _stream
+    if initialized(source) = 0 then return 0
+    if (source is .llrxasmachine..stream) = 0 then return 0
+    if source.valid() = 0 then return source.fail('invalid','LL_RXAS_MACHINE_OWNER: epoch source expired or replaced')
+    if _ready then do
+      if valid() = 0 then return source.fail('invalid','LL_RXAS_MACHINE_OWNER: replaced epoch')
+      if topology & _ready = 1 then return buildgraph()
+      return 1
+    end
+    if _procedure < 1 | _procedure > source.procedures() | source.proclocals(_procedure) < 0 then return source.fail('invalid','LL_RXAS_MACHINE: epoch procedure')
+    _streamid = source.identity(); _revision = source.revision(); n = source.proctotal(_procedure)
+    _registers = source.freshlocal(_procedure) + source.globals()
+    if source.spend(n * 4 + 1,n * 48 + 256) = 0 then return 0
+    row = source.firstrow(_procedure)
+    do while row > 0
+      id = source.procedureid(row)
+      if id > 0 then do
+        if source.proclocals(id) >= 0 & source.leader(id) <> source.leader(_procedure) then leave
+      end
+      if source.alive(row) & id > 0 & source.leader(id) = source.leader(_procedure) then do
+        i = _rows[0] + 1; _rows[i] = row; _block[i] = 0; _operation[i] = 0; _leaders[i] = 0
+        if source.kind(row) <> '.inlinedprivate' then do j = 1 to source.arity(row)
+          if source.fieldtype(row,j) <> 'R' then iterate
+          if admitregister(source.bank(row,j),source.value(row,j)) = 0 then return 0
+        end
+        if source.kind(row) = 'instruction' then do
+          /* Native scale admission inventories declared R/G plus explicit
+           * and implicit coordinates. It does not allocate states for them. */
+          op = source.opcode(row); implicit = source.corefact(op,2)
+          if implicit = 1 | implicit = 2 then do
+            do j = 1 to 1 + (implicit = 1)
+              if source.fieldtype(row,j) <> 'I' then iterate
+              if source.decodeindex(_procedure,source.value(row,j),bank,number) then do
+                if admitregister(bank,number) = 0 then return 0
+              end
+            end
+          end
+          else if implicit = 6 then do
+            if source.fieldtype(row,2) = 'I' then do; if admitregister(2,source.value(row,2)) = 0 then return 0; end
+          end
+        end
+      end
+      row = source.nextrow(row)
+    end
+    _ready = 1
+    if protect() = 0 then return 0
+    if topology then return buildgraph()
+    return 1
+  valid: method = .int
+    if _ready = 0 | <refvalid>(_stream) = 0 then return 0
+    source = dereference _stream
+    if initialized(source) = 0 then return 0
+    if (source is .llrxasmachine..stream) = 0 then return 0
+    return source.valid() & source.identity() = _streamid & source.revision() = _revision
+  identity: method = .int
+    return _identity
+  revision: method = .int
+    return _revision
+  procedureid: method = .int
+    return _procedure
+  functionid: method = .int
+    return 1
+  streamref: method = reference .llrxasmachine..stream
+    return _stream
+  indexref: method = reference .llirgraph..index
+    absent = reference .llirgraph..index
+    if _ready <> 2 | valid() = 0 then return absent
+    return reference _index
+  rows: method = .int
+    return _rows[0]
+  row: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _rows[0] then return 0
+    return _rows[ordinal]
+  ordinal: method = .int
+    arg row = .int
+    if valid() = 0 then return 0
+    source = dereference _stream
+    if source.alive(row) = 0 then return 0
+    id = source.procedureid(row)
+    if id < 1 then return 0
+    if source.leader(id) <> source.leader(_procedure) then return 0
+    id = source.ordinal(row)
+    if id < 1 | id > _rows[0] then return 0
+    if _rows[id] <> row then return 0
+    return id
+  operation: method = .int
+    arg row = .int
+    id = ordinal(row); if id = 0 then return 0
+    return _operation[id]
+  record: method = .int
+    arg operation = .int
+    if operation < 1 | operation > _record[0] then return 0
+    return _record[operation]
+  block: method = .int
+    arg row = .int
+    id = ordinal(row); if id = 0 then return 0
+    return _block[id]
+  complete: method = .int
+    return valid() & _complete
+  codeblocks: method = .int
+    return _codeblocks
+  registers: method = .int
+    return _registers
+  indirect: method = .int
+    return _indirect
+  fallthrough: method = .int
+    return _fallthrough
+  firstinstruction: method = .int
+    arg block = .int
+    if block < 1 | block > _blocks[0] then return 0
+    return _firstinstruction[block]
+  lastinstruction: method = .int
+    arg block = .int
+    if block < 1 | block > _blocks[0] then return 0
+    return _lastinstruction[block]
+  protected: method = .int
+    arg row = .int
+    source = dereference _stream
+    return source.protected(row)
+  admitregister: method = .int
+    arg bank = .int, index = .int
+    source = dereference _stream
+    if bank < 0 | bank > 2 | index < 0 then return 1
+    if bank = 0 & index < source.freshlocal(_procedure) then return 1
+    if bank = 1 & index < source.globals() then return 1
+    key = bank || ':' || index
+    if _registerkeys.get(key) \== '' then return 1
+    if source.spend(length(key) + 1,length(key) + 32) = 0 then return 0
+    call _registerkeys.set(key,'1'); _registers = _registers + 1
+    return 1
+  root: method = .int
+    arg value = .int
+    source = dereference _stream; first = value; next = .int
+    do while _parents[value] <> value
+      if source.spend(1) = 0 then return 0
+      value = _parents[value]
+    end
+    do while _parents[first] <> first
+      next = _parents[first]; _parents[first] = value; first = next
+    end
+    return value
+  join: method = .int
+    arg first = .int, second = .int
+    first = root(first); second = root(second)
+    if first = 0 | second = 0 then return 0
+    _parents[first] = second
+    return 1
+  /** Native private-root transport and LP1 cold rows are structural barriers,
+   * not permission to invent a whole-frame point solve. */
+  protect: method = .int
+    rowkind = .string; fieldbank = .string; actualbank = .int; expectedbank = .int
+    i = .int; j = .int; k = .int; row = .int; op = .int; first = .int; last = .int; sourceid = .int
+    locals = .int; owned = .int; binding = .int; external = .int; selected = .int
+    source = dereference _stream; locals = source.proclocals(_procedure); owned = source.procowned(_procedure)
+    if owned < locals then do
+      if source.spend((locals + 1) * 2,(locals + 1) * 8) = 0 then return 0
+      do i = 1 to locals + 1; _parents[i] = i; end
+      do i = owned to locals - 1
+        if join(i + 1,locals + 1) = 0 then return 0
+      end
+      do i = 1 to _rows[0]
+        row = _rows[i]; if source.kind(row) <> 'instruction' then iterate
+        op = source.opcode(row); binding = source.corefact(op,9)
+        if source.corefact(op,10) > 0 then do
+          do j = 1 to locals; if join(j,locals + 1) = 0 then return 0; end
+        end
+        if binding = 0 | binding = 2 | binding = 6 then iterate
+        external = binding <> 1 & binding <> 3; selected = 0
+        if source.spend(source.arity(row)) = 0 then return 0
+        do j = 1 to source.arity(row)
+          if source.fieldtype(row,j) <> 'R' then iterate
+          if source.bank(row,j) <> 0 then do; external = 1; iterate; end
+          k = source.value(row,j) + 1
+          if k > locals then iterate
+          if selected = 0 then selected = k
+          else do; if join(selected,k) = 0 then return 0; end
+        end
+        if selected > 0 & external then do; if join(selected,locals + 1) = 0 then return 0; end
+        binding = source.corefact(op,2)
+        if binding = 1 | binding = 2 then do
+          do j = 1 to locals; if join(j,locals + 1) = 0 then return 0; end
+        end
+      end
+      external = root(locals + 1)
+      do i = 1 to _rows[0]
+        row = _rows[i]; if source.kind(row) <> 'instruction' then iterate
+        do j = 1 to source.arity(row)
+          if source.fieldtype(row,j) <> 'R' | source.bank(row,j) <> 0 then iterate
+          k = source.value(row,j) + 1
+          if k <= locals then do; if root(k) = external then call source.protect(row); end
+        end
+      end
+    end
+    physical_ref = source.source(); physical = dereference physical_ref
+    item = .llrxasrecords..record; field = .llrxasrecords..operand
+    do i = 1 to _rows[0]
+      row = _rows[i]
+      rowkind = source.kind(row)
+      if (rowkind \== '.inlinerange' & rowkind \== '.inlineexit') then iterate
+      first = ordinal(source.labelrow(source.anchorbegin(row))); last = ordinal(source.labelrow(source.anchorend(row)))
+      if first < 1 | last <= first then return source.fail('invalid','LL_RXAS_MACHINE: cold range outside procedure')
+      if source.spend(last - first) = 0 then return 0
+      do j = first to last - 1
+        if source.kind(_rows[j]) = 'instruction' then call source.protect(_rows[j])
+      end
+      if source.kind(row) <> '.inlineexit' then iterate
+      item = physical.record(source.original(row))
+      do j = 6 to item.operands()
+        field = item.operand(j); if field.kind() <> 'R' then iterate
+        if source.spend(_rows[0] * 11) = 0 then return 0
+        do k = 1 to _rows[0]
+          sourceid = _rows[k]; if source.kind(sourceid) <> 'instruction' then iterate
+          do selected = 1 to source.arity(sourceid)
+            if source.fieldtype(sourceid,selected) <> 'R' then iterate
+            actualbank = source.bank(sourceid,selected); fieldbank = field.bank()
+            select
+              when fieldbank == 'r' then expectedbank = 0
+              when fieldbank == 'g' then expectedbank = 1
+              when fieldbank == 'a' then expectedbank = 2
+              otherwise expectedbank = -1
+            end
+            if actualbank = expectedbank & source.value(sourceid,selected) = field.index() then call source.protect(sourceid)
+          end
+        end
+      end
+    end
+    return source.status() = 'ok'
+  targetordinal: method = .int
+    arg label = .int
+    source = dereference _stream
+    return ordinal(source.labelrow(label))
+  targetblock: method = .int
+    arg label = .int
+    id = targetordinal(label); if id = 0 then return 0
+    return _block[id]
+  addedge: method = .int
+    arg from = .int, destination = .int, row = .int, kind = .string, phase = 'none', complete = 1, boundary = ''
+    source = dereference _stream
+    if from < 1 | from > _codeblocks + 7 | destination < 1 | destination > _codeblocks + 7 then return source.fail('invalid','LL_RXAS_MACHINE: edge coordinates')
+    prior = _ehead[from]
+    do while prior > 0
+      if source.spend(1) = 0 then return 0
+      if _eto[prior] = destination & _ekind[prior] == kind then return 1
+      prior = _enext[prior]
+    end
+    if source.spend(1,112 + (length(kind) + length(phase) + length(boundary)) * 4) = 0 then return 0
+    id = _efrom[0] + 1; _efrom[id] = from; _eto[id] = destination; _erow[id] = row
+    _ekind[id] = kind; _ephase[id] = phase; _ecomplete[id] = complete; _eboundary[id] = boundary
+    _enext[id] = _ehead[from]; _ehead[from] = id
+    if complete = 0 then _complete = 0
+    return 1
+  labeledge: method = .int
+    arg from = .int, label = .int, row = .int, kind = .string, phase = 'none'
+    target = targetblock(label); source = dereference _stream
+    if target = 0 then return addedge(from,7,row,'unknown','none',0,'unknown')
+    if from = 2 then do
+      if _handlerseen[target] = 0 then do
+        if source.spend(1,8) = 0 then return 0
+        _handlerseen[target] = 1; _handlers[_handlers[0] + 1] = target
+      end
+    end
+    return addedge(from,target,row,kind,phase)
+  /** Native-like natural blocks. Signalling operations are exact block ends;
+   * source/TRACE rows preceding them belong to that same source point.
+   * Synchronous handler resumption is distinct from handler-free IGNORE. */
+  buildgraph: method = .int
+    rowkind = .string
+    i = .int; j = .int; n = .int; row = .int; op = .int; target = .int; back = .int
+    first = .int; current = .int; blockid = .int; following = .int; targets = .int
+    phase = .string; continuation = .int; state = .int; flow = .int; registration = .int
+    handlerkind = .string
+    mask = .int; table = .int; ordinal = .int; ignored = .int; count = .int; newblock = .int; extent = .int
+    failure = .string
+    point = .llir..opdraft; observed = .llir..opview; descriptor = .llir..operation
+    source = dereference _stream
+    if valid() = 0 | _ready <> 1 then return source.fail('invalid','LL_RXAS_MACHINE: topology owner')
+    n = _rows[0]; first = 0
+    if source.spend(n * 4 + 32,n * 64 + 4096) = 0 then return 0
+    do i = 1 to n
+      row = _rows[i]
+      rowkind = source.kind(row)
+      if (rowkind \== 'procedure' & rowkind \== 'import' & rowkind \== 'globals') then do; first = i; leave; end
+    end
+    if first > 0 then _leaders[first] = 1
+    do i = 1 to n
+      row = _rows[i]
+      rowkind = source.kind(row)
+      if (rowkind == 'label' | rowkind == '.inlineframe' | rowkind == '.inlinemap' | rowkind == '.inlineregion' | rowkind == '.inlinerange' | rowkind == '.inlineexit') then _leaders[i] = 1
+      target = source.anchorbegin(row)
+      if target > 0 then do
+        target = targetordinal(target)
+        if target = 0 then return source.fail('invalid','LL_RXAS_MACHINE: metadata begin outside epoch')
+        _leaders[target] = 1
+        target = targetordinal(source.anchorend(row))
+        if target = 0 then return source.fail('invalid','LL_RXAS_MACHINE: metadata end outside epoch')
+        _leaders[target] = 1
+      end
+      if source.kind(row) <> 'instruction' then iterate
+      op = source.opcode(row); mask = source.corefact(op,14)
+      do j = 1 to source.arity(row)
+        if (mask <and> (2 ** (j - 1))) = 0 then iterate
+        if source.fieldtype(row,j) <> 'L' then do; _complete = 0; iterate; end
+        target = targetordinal(source.value(row,j))
+        if target = 0 then _complete = 0
+        else _leaders[target] = 1
+      end
+      do j = 1 to source.arity(row)
+        if source.fieldtype(row,j) <> 'B' | source.bank(row,j) <> 1 then iterate
+        table = source.value(row,j); _indirect = _indirect + 1
+        if source.tablecomplete(table) = 0 then _complete = 0
+        if source.spend(source.tabletargets(table)) = 0 then return 0
+        do ordinal = 1 to source.tabletargets(table)
+          target = targetordinal(source.tabletarget(table,ordinal))
+          if target = 0 then _complete = 0
+          else _leaders[target] = 1
+        end
+      end
+      state = source.corefact(op,5)
+      if state <> 0 then do
+        back = i
+        do while back > first
+          rowkind = source.kind(_rows[back - 1])
+          if (rowkind == 'instruction' | rowkind == 'label' | rowkind == 'procedure' | rowkind == 'import') then leave
+          back = back - 1
+        end
+        _leaders[back] = 1
+      end
+      if source.corefact(op,0) <> 0 | state <> 0 | source.corefact(op,12) then do
+        if i < n then _leaders[i + 1] = 1
+      end
+    end
+    do i = 1 to 7
+      _ehead[i] = 0; _firstrow[i] = 0; _lastrow[i] = 0; _firstinstruction[i] = 0; _lastinstruction[i] = 0; _handlerseen[i] = 0
+    end
+    current = 0
+    do i = 1 to n
+      if _leaders[i] then do
+        newblock = current = 0
+        if current > 0 then newblock = _lastinstruction[current] > 0
+        if newblock then do
+          _codeblocks = _codeblocks + 1; current = _codeblocks + 7
+          if source.spend(1,160) = 0 then return 0
+          _ehead[current] = 0; _firstrow[current] = _rows[i]; _lastrow[current] = 0
+          _firstinstruction[current] = 0; _lastinstruction[current] = 0; _handlerseen[current] = 0
+        end
+      end
+      _block[i] = current
+      if current = 0 then iterate
+      _lastrow[current] = _rows[i]
+      if source.kind(_rows[i]) = 'instruction' then do
+        if _firstinstruction[current] = 0 then _firstinstruction[current] = _rows[i]
+        _lastinstruction[current] = _rows[i]
+      end
+    end
+    do i = 1 to n
+      if _block[i] = 0 & _codeblocks > 0 then _block[i] = 8
+    end
+    if _codeblocks then do; if addedge(1,8,0,'entry') = 0 then return 0; end
+    else do; if addedge(1,4,0,'entry') = 0 then return 0; end
+    /* The generic function root is the native virtual root joining ordinary,
+     * handler and asynchronous entry. No source instruction is synthesized. */
+    if addedge(1,2,0,'entry') = 0 | addedge(1,3,0,'entry') = 0 then return 0
+    do blockid = 8 to _codeblocks + 7
+      following = blockid + 1; if following > _codeblocks + 7 then following = 4
+      row = _lastinstruction[blockid]
+      if row = 0 then do
+        if following = 4 then do
+          _fallthrough = 1
+          if addedge(blockid,following,0,'normal','none',1,'fallthrough') = 0 then return 0
+        end
+        else do; if addedge(blockid,following,0,'normal') = 0 then return 0; end
+        iterate
+      end
+      op = source.opcode(row); flow = source.corefact(op,0); continuation = source.corefact(op,7)
+      state = source.corefact(op,5); phase = word('none before after partial unknown',source.corefact(op,6) + 1)
+      mask = source.corefact(op,14); registration = (source.corefact(op,8) <and> 8) <> 0
+      handlerkind = 'handler'
+      if registration & mask <> 0 then do
+        policy_ref = source.descriptor(op)
+        if <refvalid>(policy_ref) = 0 then return 0
+        policy = dereference policy_ref
+        if source.spend(26) = 0 then return 0
+        if (word(policy,26) as .int) = 9 then handlerkind = 'handler-call'
+      end
+      targets = 0; table = 0
+      do j = 1 to source.arity(row)
+        if source.fieldtype(row,j) = 'B' & source.bank(row,j) = 1 then table = source.value(row,j)
+        if (mask <and> (2 ** (j - 1))) = 0 then iterate
+        targets = targets + 1
+        if source.fieldtype(row,j) <> 'L' then do
+          if addedge(blockid,7,row,'unknown','none',0,'unknown') = 0 then return 0
+          iterate
+        end
+        if registration then do
+          if labeledge(2,source.value(row,j),0,handlerkind) = 0 then return 0
+        end
+        else if (flow = 1 | flow = 2) & (continuation <and> 1) then do
+          if labeledge(blockid,source.value(row,j),row,'branch') = 0 then return 0
+        end
+      end
+      if table > 0 & (continuation <and> 1) then do
+        if source.tablecomplete(table) = 0 then do
+          if addedge(blockid,7,row,'unknown','none',0,'unknown') = 0 then return 0
+        end
+        else do ordinal = 1 to source.tabletargets(table)
+          if source.spend(1) = 0 then return 0
+          if labeledge(blockid,source.tabletarget(table,ordinal),row,'branch') = 0 then return 0
+        end
+        if following = 4 then do
+          if addedge(blockid,7,row,'unknown','none',0,'unknown') = 0 then return 0
+        end
+        else do; if addedge(blockid,following,row,'normal') = 0 then return 0; end
+      end
+      else if (continuation <and> 1) & (flow = 0 | (flow = 2 & targets < 2)) then do
+        if following = 4 then do
+          _fallthrough = 1
+          if addedge(blockid,following,row,'normal','none',1,'fallthrough') = 0 then return 0
+        end
+        else do; if addedge(blockid,following,row,'normal') = 0 then return 0; end
+      end
+      else if flow = 1 & targets = 0 then do
+        if addedge(blockid,7,row,'unknown','none',0,'unknown') = 0 then return 0
+      end
+      if flow = 3 then do
+        if source.corefact(op,11) > 0 then do
+          if addedge(blockid,4,row,'normal','none',1,'return') = 0 then return 0
+        end
+        else do; if addedge(blockid,6,row,'terminal','none',1,'terminal') = 0 then return 0; end
+      end
+      if state <> 0 then do
+        if (continuation <and> 2) then do
+          ignored = source.corefact(op,15)
+          if ignored >= 0 then do
+            if labeledge(blockid,source.value(row,ignored + 1),row,'skip',phase) = 0 then return 0
+            if (continuation <and> 4) <> 0 then do
+              if labeledge(blockid,source.value(row,ignored + 1),row,'resumed',phase) = 0 then return 0
+            end
+          end
+          else do
+            if addedge(blockid,following,row,'skip',phase) = 0 then return 0
+            if (continuation <and> 4) <> 0 then do
+              if addedge(blockid,following,row,'resumed',phase) = 0 then return 0
+            end
+          end
+        end
+        if (continuation <and> 4) then do; if addedge(blockid,2,row,'handler',phase) = 0 then return 0; end
+        if (continuation <and> 8) then do; if addedge(blockid,5,row,'unwind',phase,1,'unwind') = 0 then return 0; end
+        if (continuation <and> 16) then do; if addedge(blockid,6,row,'terminal',phase,1,'terminal') = 0 then return 0; end
+      end
+    end
+    do i = 1 to _handlers[0]
+      if addedge(3,_handlers[i],0,'async','unknown') = 0 then return 0
+    end
+    if addedge(2,5,0,'unwind','unknown',1,'unwind') = 0 then return 0
+    /* All parent topology vectors have now been reserved. Give the child
+     * arena half the remaining byte allowance, retaining the other half for
+     * the explicit immutable publication; no concurrent parent growth can
+     * overtake an unsettled arena reservation. */
+    if source.checkeffort(n + _codeblocks + 7 + _efrom[0],2) = 0 then return 0
+    extent = source.remainingbytes() <idiv> 2
+    if lllimits..allowance(extent) = 0 then return source.fail('limit','LL_RESOURCE_LIMIT: optimizer topology publication')
+    schema = machinecontract()
+    builder = .llir..builder(schema,source.remainingwork(),extent)
+    at = builder.synthetic('resolved RXAS analysis topology')
+    fn = builder.function('rxas.epoch',schema.voidtype())
+    failure = builder.error()
+    if failure <> '' then do
+      if source.spend(1,builder.bytes()) = 0 then return 0
+      return topologyfailure(failure)
+    end
+    do i = 1 to _codeblocks + 7
+      if i <= 7 then _blocks[i] = fn.block('$' || word('entry handler async return unwind terminal unknown',i))
+      else _blocks[i] = fn.block('code.' || (i - 7))
+    end
+    failure = builder.error()
+    if failure <> '' then do
+      if source.spend(_codeblocks + 8,builder.bytes()) = 0 then return 0
+      return topologyfailure(failure)
+    end
+    /* Publish source points into natural blocks, and a small terminal marker
+     * only for a block that contains no executable source instruction. */
+    do blockid = 1 to _blocks[0]
+      if blockid <= 7 | _lastinstruction[blockid] = 0 then do
+        point = _blocks[blockid].operation(schema.operation('rxas.machine.topology.stop'),at)
+        i = _ehead[blockid]
+        do while i > 0
+          call point.successor(_blocks[_eto[i]]); i = _enext[i]
+        end
+        observed = point.finish(); _record[observed.id()] = 0
+        iterate
+      end
+      /* Natural blocks are contiguous: one source walk, not blocks x rows. */
+      first = source.ordinal(_firstrow[blockid]); count = source.ordinal(_lastrow[blockid])
+      do i = first to count
+        if source.kind(_rows[i]) <> 'instruction' then iterate
+        row = _rows[i]
+        descriptor = schema.operation('rxas.machine.topology.step')
+        if row = _lastinstruction[blockid] then descriptor = schema.operation('rxas.machine.topology.stop')
+        point = _blocks[blockid].operation(descriptor,at)
+        if row = _lastinstruction[blockid] then do
+          j = _ehead[blockid]
+          do while j > 0
+            call point.successor(_blocks[_eto[j]]); j = _enext[j]
+          end
+        end
+        observed = point.finish(); _operation[i] = observed.id(); _record[observed.id()] = row
+      end
+    end
+    extent = builder.bytes(); failure = builder.error()
+    if source.spend(n + _blocks[0] + _efrom[0],extent) = 0 then return 0
+    if failure <> '' then return topologyfailure(failure)
+    if source.spend(extent,extent) = 0 then return 0
+    _ir = builder.finish()
+    ir_ref = reference _ir; ir = dereference ir_ref
+    if ir.error() <> '' then return topologyfailure(ir.error())
+    _profile = .llirgraph..edgeprofile(ir_ref,source.remainingwork(),source.remainingbytes())
+    profile_ref = reference _profile; profile = dereference profile_ref
+    store_ref = ir.storage(); store = dereference store_ref
+    do blockid = 1 to _blocks[0]
+      op = store.get(2,blockid,3); ordinal = 0; i = _ehead[blockid]
+      do while i > 0
+        ordinal = ordinal + 1
+        call profile.put(op,ordinal,_ekind[i],_ephase[i])
+        i = _enext[i]
+      end
+      if ordinal = 0 then call profile.boundary(op,'terminal','none','machine-boundary',blockid as .string)
+    end
+    ignored = profile.seal()
+    if source.settlechild(profile.usedwork(),profile.usedbytes()) = 0 then return 0
+    if ignored = 0 then return source.fail(profile.status(),profile.message())
+    _index = .llirgraph..index.typed(reference _ir,reference _profile,source.remainingwork(),source.remainingbytes())
+    index_ref = reference _index; index = dereference index_ref; status = index.status()
+    if source.settlechild(index.usedwork(),index.usedbytes()) = 0 then return 0
+    if status <> 'ok' then return source.fail(status,index.message())
+    _ready = 2
+    call source.counter('epochs')
+    call source.counter('graph.blocks',_codeblocks)
+    call source.counter('graph.edges',_efrom[0])
+    return 1
+  topologyfailure: method = .int
+    arg message = .string
+    source = dereference _stream; status = 'invalid'
+    if left(message,18) = 'LL_RESOURCE_LIMIT:' then status = 'limit'
+    return source.fail(status,message)
+  edges: method = .int
+    return _efrom[0]
+  edgefrom: method = .int
+    arg id = .int
+    return _efrom[id]
+  edgeto: method = .int
+    arg id = .int
+    return _eto[id]
+  edgerow: method = .int
+    arg id = .int
+    return _erow[id]
+  edgeproducer: method = .int
+    arg id = .int
+    return _erow[id]
+  edgekind: method = .string
+    arg id = .int
+    return _ekind[id]
+  edgephase: method = .string
+    arg id = .int
+    return _ephase[id]
+  edgecheckpoint: method = .string
+    arg id = .int
+    return _ephase[id]
+  edgecause: method = .string
+    arg id = .int
+    if _ekind[id] = 'async' then return 'async'
+    if (_ekind[id] == 'skip' | _ekind[id] == 'resumed' | _ekind[id] == 'handler' | _ekind[id] == 'unwind' | _ekind[id] == 'terminal') & _erow[id] > 0 & _ephase[id] <> 'none' then return 'combined'
+    return 'normal'
+  edgeresponse: method = .string
+    arg id = .int
+    if _ekind[id] = 'skip' then return 'ignore'
+    if (_ekind[id] == 'resumed' | _ekind[id] == 'handler-call') then return 'handled'
+    if (_ekind[id] == 'unwind' | _ekind[id] == 'terminal') then return 'exit'
+    if (_ekind[id] == 'normal' | _ekind[id] == 'branch' | _ekind[id] == 'entry') then return 'none'
+    return 'unknown'
+  edgecomplete: method = .int
+    arg id = .int
+    return _ecomplete[id]
+  edgeboundary: method = .string
+    arg id = .int
+    return _eboundary[id]
+
+machinecontract: procedure = .llir..contract
+  schema = .llir..schema(); family = schema.family('rxas.machine.topology',1)
+  step = family.operation('step'); call step.state('none'); call step.failure('none'); call step.termination('returns')
+  stop = family.operation('stop'); call stop.state('none'); call stop.failure('none'); call stop.termination('returns')
+  call stop.control('terminal',0,65536)
+  return schema.finish()

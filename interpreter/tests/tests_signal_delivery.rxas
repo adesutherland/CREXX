@@ -1,0 +1,57 @@
+/* COPY only clones the payload. An explicit native callback follows its owned
+ * reference through a nested public call after the handler observes the shell. */
+.meta "signal_delivery.trigger"="b" ".int" trigger() "target=.object,payload=.object"
+.meta "signal_delivery.mutate"="b" ".int" mutate() "reference=.object"
+.globals=0
+
+callback() .expose=signal_delivery.callback
+    .meta "signal_delivery.callback"="b" ".int" callback() "payload=.object"
+
+trigger() .locals=6
+    link r0,a1
+    mkref r2,r0
+    linkattr1 r3,a2,1
+    copy r3,r2
+    unlink r3
+    sigbrv handled,r0,"ERROR"
+    signal "ERROR",a2
+    ret 90
+handled:
+    typeof r3,r0
+    seq r4,r3,".rxfnsb..runtime_signal"
+    brf wrong_type,r4
+    isinitialized r4,r0
+    brf uninitialized,r4
+    getattrs r3,r0
+    ieq r4,r3,6
+    brf wrong_layout,r4
+    linkattr1 r1,r0,1
+    icopy r2,r1
+    unlink r1
+    load r4,1
+    link r5,a2
+    call r3,callback(),r4
+    unlink r5
+    ieq r4,r3,1
+    brf callback_failed,r4
+    ret r2
+wrong_type:
+    ret 91
+uninitialized:
+    ret 92
+wrong_layout:
+    ret 93
+callback_failed:
+    ret 94
+
+mutate() .locals=4
+    linkref r0,a1
+    getattrs r1,r0
+    ieq r2,r1,6
+    brf nochange,r2
+    linkattr1 r1,r0,1
+    load r1,17
+    unlink r1
+    ret 1
+nochange:
+    ret 0

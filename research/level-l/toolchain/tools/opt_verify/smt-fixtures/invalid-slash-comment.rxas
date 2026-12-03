@@ -1,0 +1,2 @@
+load r0,42 // RXAS has no slash-line comments
+ret

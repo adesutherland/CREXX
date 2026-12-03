@@ -165,6 +165,11 @@ Add two signed integers with overflow checking.
 The destination integer receives the mathematical sum when representable.
 Sources are unchanged; only the destination integer payload is written.
 
+All `iadd`, `isub` and `imult` forms preserve the destination's other payloads,
+reference/native ownership, attributes, type metadata and flags, as `icopy`
+does. The destination may alias a source. Explicit value reset or retirement
+owns cleanup; these arithmetic component writes do not invoke it.
+
 ### Signals
 
 Raises `OVERFLOW_UNDERFLOW` when the signed result is outside `rxinteger`.
@@ -649,8 +654,10 @@ Multiply two signed integers with overflow checking.
 
 ### Operands And Semantics
 
-The destination integer receives the product when representable. Sources and
-value state remains unchanged.
+The destination integer receives the product when representable. Source
+integers and every other destination component remain unchanged. Multiplication
+by one has the same value effects as `icopy`, including for a destination that
+also holds a reference or native payload.
 
 ### Signals
 

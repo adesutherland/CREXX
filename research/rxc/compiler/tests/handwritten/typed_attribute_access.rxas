@@ -1,0 +1,134 @@
+/* Independent default target for typed_attribute_access.crexx.
+ * This layout is authored here: padding=1, integer=2, float=3, string=4,
+ * boolean=5. It need not match the compiler's automatic class-slot ordering.
+ * Real METHOD calls validate their live receiver. The ordinary loop increments
+ * 7 to 8,9,10; adds those values to 27; raises 1.5 to 3; retains owned café.
+ * Primitive fields use component GET/SET, while the array keeps its locator. */
+.meta "typed_attribute_access.hand_fields"="b" ".unknown" .class
+.meta "typed_attribute_access.hand_fields.padding"="b" ".int[*]" .attr 1
+.meta "typed_attribute_access.hand_fields.number"="b" ".int" .attr 2
+.meta "typed_attribute_access.hand_fields.ratio"="b" ".float" .attr 3
+.meta "typed_attribute_access.hand_fields.label"="b" ".string" .attr 4
+.meta "typed_attribute_access.hand_fields.ready"="b" ".boolean" .attr 5
+.globals=1
+
+main() .locals=7
+  load g0,0
+  load r6,8
+  call1 r0,fields(),r6
+  call1 r1,read_int(),r0
+  call1 r2,read_float(),r0
+  call1 r3,read_string(),r0
+  load r4,"initial "
+  call4 r5,show_fields(),r4,r1,r2,r3
+  load r6,3
+  call2 r1,hot_loop(),r0,r6
+  itos r1
+  concat r1,"checksum ",r1
+  say r1
+  call1 r1,read_int(),r0
+  call1 r2,read_float(),r0
+  call1 r3,read_string(),r0
+  load r4,"final "
+  call4 r5,show_fields(),r4,r1,r2,r3
+  icopy r1,g0
+  itos r1
+  concat r1,"ordinary ",r1
+  say r1
+  call1 r1,extent(),r0
+  itos r1
+  concat r1,"padding ",r1
+  say r1
+  call1 r1,enabled(),r0
+  itos r1
+  concat r1,"enabled ",r1
+  say r1
+  ret 0
+
+fields() .locals=3
+  setattrs r0,5
+  setobjtype r0,"typed_attribute_access.hand_fields"
+  linkattr1 r1,r0,1
+  setattrs r1,a1
+  linkattr1 r2,r1,a1
+  icopy r2,a1
+  unlink r2
+  unlink r1
+  isetattr1 r0,2,7
+  fsetattr1 r0,3,1.5
+  ssetattr1 r0,4,"café"
+  isetattr1 r0,5,1
+  ret r0
+
+read_int() .locals=1
+  assertinitialized a1
+  igetattr1 r0,2,a1
+  ret r0
+set_int() .locals=0
+  assertinitialized a1
+  isetattr1 a1,2,a2
+  ret
+read_float() .locals=1
+  assertinitialized a1
+  fgetattr1 r0,3,a1
+  ret r0
+set_float() .locals=0
+  assertinitialized a1
+  fsetattr1 a1,3,a2
+  ret
+read_string() .locals=1
+  assertinitialized a1
+  sgetattr1 r0,4,a1
+  ret r0
+set_string() .locals=0
+  assertinitialized a1
+  ssetattr1 a1,4,a2
+  ret
+enabled() .locals=1
+  assertinitialized a1
+  igetattr1 r0,5,a1
+  ret r0
+extent() .locals=2
+  assertinitialized a1
+  linkattr1 r0,a1,1
+  getattrs r1,r0
+  unlink r0
+  ret r1
+
+hot_loop() .locals=7
+  inc g0
+  load r0,0
+  load r1,1
+  load r5,0.5
+hot_next:
+  bgt hot_done,r1,a2
+  call1 r2,read_int(),a1
+  iadd r2,r2,1
+  call2 r6,set_int(),a1,r2
+  call1 r3,read_float(),a1
+  fadd r3,r3,r5
+  call2 r6,set_float(),a1,r3
+  call1 r4,read_string(),a1
+  call2 r6,set_string(),a1,r4
+  call1 r6,enabled(),a1
+  brf hot_skip,r6
+  call1 r2,read_int(),a1
+  iadd r0,r0,r2
+hot_skip:
+  inc r1
+  br hot_next
+hot_done:
+  ret r0
+
+show_fields() .locals=3
+  icopy r0,a2
+  itos r0
+  concat r0,a1,r0
+  concat r0,r0," "
+  fcopy r1,a3
+  ftos r1
+  concat r0,r0,r1
+  concat r0,r0," "
+  concat r0,r0,a4
+  say r0
+  ret

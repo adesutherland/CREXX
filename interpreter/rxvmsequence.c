@@ -39,6 +39,7 @@ void rxvm_sequence_begin(rxvm_sequence_state *state,
     for (i = 0; i < state->module_count; i++) {
         size_t size = context->modules[i]->segment.inst_size;
         state->modules[i].instruction_size = size;
+        state->modules[i].instructions = context->modules[i]->segment.binary;
         state->modules[i].counts = calloc(size, sizeof(uint64_t));
         if (!state->modules[i].counts && size) {
             fprintf(stderr, "ERROR: cannot allocate RXSEQ instruction counters\n");
@@ -75,7 +76,8 @@ void rxvm_sequence_instruction_begin(rxvm_sequence_state *state,
     }
     if (!state->have_previous ||
             state->previous_transition != RXVM_TRANSITION_SEQUENTIAL ||
-            state->window_module != module_number) {
+            state->window_module != module_number ||
+            state->next_instruction_index != instruction_index) {
         state->window_used = 0;
     }
     if (state->window_used == state->length) {
@@ -87,6 +89,10 @@ void rxvm_sequence_instruction_begin(rxvm_sequence_state *state,
     state->window_module = module_number;
     state->have_previous = 1;
     state->previous_transition = RXVM_TRANSITION_SEQUENTIAL;
+    /* Private handlers may skip canonical slots on a sequential transition.
+     * A recorded start must decode to the same adjacent instructions. */
+    state->next_instruction_index = instruction_index + 1u +
+            (size_t)module->instructions[instruction_index].instruction.no_ops;
     if (state->window_used != state->length) return;
     start = state->window[0];
     if (module->counts[start] == UINT64_MAX) {

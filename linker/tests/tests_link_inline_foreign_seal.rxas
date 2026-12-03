@@ -1,0 +1,6 @@
+/* A handwritten qualified CALL has no validated foreign-provider seal. */
+.globals=0
+
+main() .locals=1
+    call r0,@1::0()
+    ret 0

@@ -14,6 +14,14 @@ image with `rxfnsl-analysis.rxbin`, `rxfnsl.rxbin` and `library.rxbin`.
 non-cREXX operation families. Language-specific adapters live outside this
 package.
 
+The package owner links under `lib/rxfnsl/execute/linked/`, then copies the
+completed image to a private non-importable publication stage and atomically
+renames it to `bin/rxfnsl-execute.rxbin`. Open discovery readers can finish the
+previous image; failed production leaves that last published image intact.
+Actual execute consumers depend on `rxfnsl_execute` through their staged import
+roots. Unrelated tools scanning `bin/` need no execute dependency or global
+serialization.
+
 ## Trusted services and whole-module admission
 
 Construct `registry(contract)` from the trusted frozen schema. Register pure,
@@ -37,6 +45,13 @@ Core constants, arguments, optional arguments, presence, slots, jumps, branches,
 returns and explicitly admitted invocation protection are supported. Other core
 control, unregistered operations, opaque effects and escaping operands fail
 admission. A borrowed operand requires a registered binding-lease type.
+
+Structural extension control and semantic termination are separate contracts.
+The executor requires extension `flow='next'`; a structural `terminal` extension
+is refused even when its declared successor count is zero. Within the admitted
+`next` profile, semantic `transfer`/`diverges` termination requires the checked
+transfer port described below and cannot return normally. Declared structural
+successors are available to graph analyses, without implying runtime dispatch.
 
 ## Executable manifest
 
@@ -161,8 +176,8 @@ Adapters must convert their additional registered VM events to owned failure
 outcomes before leaving dispatch. Lifecycle callbacks must stay within the
 captured fault set; type services remain pure. A host abort supplies an already
 owned outcome rather than raising a language-specific event through the runner.
-The C adapter catches its Classic events in dispatch; its current frame hooks
-only manage storage and perform no Classic semantic or host-callback work.
+Research language adapters own any additional language-specific capture; their
+integration does not add a dependency to generic IR execution.
 
 ## Bounds and integration limits
 

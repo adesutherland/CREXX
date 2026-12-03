@@ -1,0 +1,6 @@
+/* A late foreign wrapper must retain its defining procedure's extent. */
+.globals=0
+extent_import() .expose=signaltest.extent.owner
+via_import() .locals=1 .expose=signaltest.extent.imported
+  call r0,extent_import()
+  ret r0

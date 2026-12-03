@@ -1,0 +1,18 @@
+* Bottom-up expansion reparents existing diagnostic frames into disjoint maps.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,5
+call1 r1,nested_outer(),r0
+itos r1
+say r1
+ret 0
+
+nested_outer() .locals=1
+call1 r0,nested_inner(),a1
+ret r0
+
+nested_inner() .locals=1
+null r0
+iadd r0,a1,2
+ret r0

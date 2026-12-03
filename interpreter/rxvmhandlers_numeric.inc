@@ -953,7 +953,7 @@ RXVM_HANDLER(ISUB_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - ISUB R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
             {
                 rxinteger result;
-                if (rxinteger_checked_sub(op2RI, op3I, &result)) REG_RETURN_INT(result)
+                if (rxinteger_checked_sub(op2RI, op3I, &result)) op1R->int_value = result;
                 else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
@@ -969,7 +969,7 @@ RXVM_HANDLER(ISUB_REG_INT_REG, VM_ADVANCE(3);
             DEBUG("TRACE - ISUB R%d,%d,R%d\n", (int)REG_IDX(1), (int)op2I, (int)REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_sub(op2I, op3RI, &result)) REG_RETURN_INT(result)
+                if (rxinteger_checked_sub(op2I, op3RI, &result)) op1R->int_value = result;
                 else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
@@ -1857,6 +1857,7 @@ RXVM_HANDLER(RLTE_REG_STRING_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(COPY_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - COPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            RXVM_PANEL_COPY_CANDIDATE(op1R, op2R);
             copy_value(op1R, op2R);
             DISPATCH;
 

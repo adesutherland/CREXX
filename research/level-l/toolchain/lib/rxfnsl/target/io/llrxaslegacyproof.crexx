@@ -1,0 +1,3693 @@
+/* cREXX License (MIT). Native-family consumers of shared persistent facts. */
+options levelb
+namespace llrxaslegacyproof expose session
+import rxfnsb
+import llrxasmachine
+import llrxascatalog
+import llirgraph
+import llirssa
+import llgraphobserve
+
+/** One immutable physical procedure epoch. The session borrows its received
+ * epoch and topology; it neither lays out code nor commits a mutation. Cheap
+ * candidate discovery precedes persistent histories and natural-loop facts.
+ * Sparse plans name the original row and epoch and are committed only by the
+ * scheduler. All child construction and query deltas settle to the same
+ * stream allowance, including failed construction and queries.
+ *
+ * @param epoch Stable receiving epoch, already prepared by its owner.
+ */
+session: class
+  _epoch = reference .llrxasmachine..epoch
+  _stream = reference .llrxasmachine..stream
+  _index = reference .llirgraph..index
+  _identity = .int
+  _revision = .int
+  _body = .int
+  _function = .int
+  _ready = .int
+  _status = .string
+  _message = .string
+  _catalog = .llrxascatalog..catalog
+  _versions = .llirssa..persistent
+  _versionsready = .int
+  _versionwork = .int
+  _versionbytes = .int
+  _loops = .llirgraph..cycles
+  _loopsready = .int
+  _reghead = .int[]
+  _regnext = .int[]
+  _regbank = .int[]
+  _regnumber = .int[]
+  _reglocation = .int[]
+  _opcodecache = .int[]
+  _descriptors = .int[]
+  _mnemonics = .string[]
+  _signatures = .string[]
+  _before = .int[]
+  _after = .int[]
+  _blockentry = .int[]
+  _blockexit = .int[]
+  _blockfill = .int[]
+  _edgeexit = .int[]
+  _rowstate = .int[]
+  _named = .int[]
+  _failure = .int[]
+  _bindingtext = .string[]
+  _signalnames = .string[]
+  _policynames = .string[]
+  _policywords = .string
+  _rowpolicy = .int[]
+  _failureguard = .int[]
+  _edgeguard = .int[]
+  _callactuals = .string[]
+  _callprefix = .string[]
+  _callunsafe = .int[]
+  _callcount = .int[]
+  _callbase = .int[]
+  _steps = .string[]
+  _literaltype = .string[]
+  _literalvalue = .int[]
+  _scanned = .int
+  _semanticadmitted = .int
+  _callerexposure = .int
+  _histories = .int
+  _effectlocation = .int
+  _wanted = .int[]
+  _candidate = .int[]
+  _queries = .int
+  _storagequeries = .int
+  _valuequeries = .int
+  _observer = reference .llgraphobserve..session
+  _observersession = .int
+  _observing = .int
+  _scope = .string
+  _reported = .int
+  /* Bits1..256 mark complete uses for domains1..9;512 marks the separate
+   * completed direct-reference escape census at the use-family frontier. */
+  _usesready = .int
+  _usevalue = .int[]
+  _userow = .int[]
+  _usereg = .int[]
+  _useordinal = .int[]
+  _usedomain = .int[]
+  _usekind = .int[]
+  _vhead = .int[]
+  _vdependent = .int[]
+  _vnext = .int[]
+  _vindexed = .int
+  _vmarks = .int[]
+  _vqueue = .int[]
+  _generation = .int
+  _escape = .int[]
+  _selecteduses = .int[]
+  _selectedcount = .int
+  _selectedcomplete = .int
+  _touched = .int[]
+  _reachfrom = .int
+  _reachmarks = .int[]
+  _reachqueue = .int[]
+  _reachcycle = .int
+  _keycache = .int[]
+  _keyfresh = .int[]
+  /* Level-2 structural use closure. Numeric queues belong to this immutable
+   * epoch; they are not a second value/path analysis or copied per candidate. */
+  _aghead = .int[]
+  _agnext = .int[]
+  _agrow = .int[]
+  _agoperand = .int[]
+  _agcapture = .int[]
+  _agbarrier = .int[]
+  _agview = .int[]
+  _agstamp = .int[]
+  _agredirectrow = .int[]
+  _agredirectordinal = .int[]
+  _agexposed = .int[]
+  _agouthead = .int[]
+  _agoutnext = .int[]
+  _aginhead = .int[]
+  _aginnext = .int[]
+  _agcoldmarks = .int[]
+  _agcoldqueue = .int[]
+  _agfamily = .int[]
+  _agexposurestorage = .int[]
+  _aggeneration = .int
+  _agframe = .int
+  _agcoldgeneration = .int
+  _agfamilycount = .int
+  _agreason = .string
+  /* A use domain may stop after a complete row that has already recorded
+   * an unknown use of the requested coordinate. The next selection keeps
+   * the original row order for that domain. */
+  _zerousesready = .int
+  _zerousepos = .int[]
+  _zerousemask = .int[]
+  /* A cold eligibility locator, never a substitute for component facts. */
+  _copycallsready = .int
+  _copycalls = .int[]
+  _footprintready = .int
+  _footprintmask = .int
+  _footprintbase = .int
+  _mentions = .int[]
+  *: factory
+    arg epoch = reference .llrxasmachine..epoch
+    _epoch = epoch; _status = 'building'; _message = ''
+    return
+  inputvalid: method = .int
+    if <refvalid>(_epoch) = 0 then return 0
+    heldref = _epoch; held = dereference heldref
+    if initialized(held) = 0 then return 0
+    if (held is .llrxasmachine..epoch) = 0 then return 0
+    if held.valid() = 0 then return 0
+    if _ready then return held.identity() = _identity & held.revision() = _revision
+    return 1
+  fail: method = .int
+    arg status = .string, message = .string
+    if (_status \== 'invalid' & _status \== 'limit') then do; _status = status; _message = message; end
+    if <refvalid>(_stream) then do
+      machine = dereference _stream
+      ignored = machine.fail(status,message)
+    end
+    return 0
+  charge: method = .int
+    arg work = .int, bytes = 0
+    if (_status == 'invalid' | _status == 'limit') then return 0
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired or replaced epoch')
+    /* A parent allocation cannot overtake an unsettled child reservation. */
+    if _versionsready then do; if settle() = 0 then return 0; end
+    machine = dereference _stream
+    if machine.spend(work,bytes) = 0 then return fail(machine.status(),machine.message())
+    if _versionsready then do
+      versionsref = reference _versions; versions = dereference versionsref
+      if versions.limitremaining(machine.remainingwork(),machine.remainingbytes()) = 0 then return fail(versions.status(),versions.message())
+    end
+    return 1
+  /** Establish all interior borrows only after this session is received. */
+  start: method = .int
+    if _ready then return inputvalid()
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: epoch')
+    heldref = _epoch; held = dereference heldref
+    _stream = held.streamref(); _index = held.indexref()
+    if <refvalid>(_stream) = 0 | <refvalid>(_index) = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: epoch inputs')
+    _identity = held.identity(); _revision = held.revision(); _body = held.procedureid(); _function = held.functionid()
+    _catalog = .llrxascatalog..catalog(); _ready = 1
+    machine = dereference _stream
+    if machine.status() <> 'ok' then return fail(machine.status(),machine.message())
+    _status = 'ok'
+    return 1
+  /** One paid canonical row per encountered opcode. Catalogue column numbers
+   * are the existing generated rxop metadata contract, not a second table of
+   * opcode permissions. A descriptor occupies64 scalar cells; columns25..51
+   * hold the nine read/write/clear component masks in operand order. */
+  descriptor: method = .int
+    arg opcode = .int
+    if opcode < 0 | opcode >= _catalog.count() then do; ignored = fail('invalid','LL_RXAS_LEGACY_PROOF: opcode'); return 0; end
+    i = .int; n = .int; at = .int
+    if _opcodecache[0] = 0 then do
+      count = _catalog.count()
+      if charge(count,count * 8) = 0 then return 0
+      do i = 1 to count; _opcodecache[i] = 0; end
+    end
+    at = _opcodecache[opcode + 1]
+    if at > 0 then return at
+    machine = dereference _stream
+    textref = machine.descriptor(opcode); text = dereference textref
+    extent = length(text)
+    /* The stream owns the one canonical row. This synchronous borrow keeps
+     * it shared; reserve extracted fragments and cells before their writes. */
+    if charge(3 * extent + 65,extent + 576) = 0 then return 0
+    n = _mnemonics[0] + 1; at = (n - 1) * 64 + 1
+    _mnemonics[n] = word(text,1); _signatures[n] = word(text,2)
+    if _signatures[n] = '-' then _signatures[n] = ''
+    do i = 0 to 63; _descriptors[at + i] = 0; end
+    _descriptors[at] = word(text,4) as .int
+    _descriptors[at + 1] = word(text,3) as .int
+    _descriptors[at + 2] = word(text,7) as .int
+    _descriptors[at + 3] = word(text,5) as .int
+    _descriptors[at + 4] = word(text,6) as .int
+    _descriptors[at + 5] = word(text,132) as .int
+    _descriptors[at + 6] = word(text,133) as .int
+    _descriptors[at + 7] = word(text,33) as .int
+    _descriptors[at + 8] = word(text,34) as .int
+    _descriptors[at + 9] = word(text,35) as .int
+    _descriptors[at + 10] = word(text,36) as .int
+    _descriptors[at + 11] = word(text,37) as .int
+    _descriptors[at + 12] = word(text,68) as .int
+    _descriptors[at + 13] = word(text,69) as .int
+    _descriptors[at + 14] = word(text,70) as .int
+    _descriptors[at + 15] = word(text,71) as .int
+    _descriptors[at + 16] = word(text,103) as .int
+    _descriptors[at + 17] = word(text,107) as .int
+    _descriptors[at + 18] = word(text,32) as .int
+    _descriptors[at + 19] = word(text,46) as .int
+    _descriptors[at + 20] = word(text,30) as .int
+    _descriptors[at + 21] = word(text,65) as .int
+    _descriptors[at + 22] = word(text,108) as .int
+    _descriptors[at + 23] = word(text,23) as .int
+    _descriptors[at + 51] = word(text,15) as .int
+    _descriptors[at + 52] = word(text,16) as .int
+    recipe = word(text,53); if recipe = '-' then recipe = ''
+    _bindingtext[n] = recipe
+    _callactuals[n] = translate(word(text,49),' ',',')
+    if _callactuals[n] = '-' then _callactuals[n] = ''
+    _callprefix[n] = word(text,50); if _callprefix[n] = '-' then _callprefix[n] = ''
+    _descriptors[at + 53] = word(text,47) as .int
+    _descriptors[at + 54] = word(text,48) as .int
+    _descriptors[at + 55] = word(text,81) as .int
+    _descriptors[at + 56] = word(text,118) = 'known'
+    _descriptors[at + 57] = word(text,26) as .int
+    _descriptors[at + 58] = word(text,27) as .int
+    _descriptors[at + 59] = word(text,28) as .int
+    _descriptors[at + 60] = word(text,109) as .int
+    _signalnames[n] = word(text,19); if _signalnames[n] = '-' then _signalnames[n] = ''
+    _policynames[n] = word(text,29); if _policynames[n] = '-' then _policynames[n] = ''
+    readbits = word(text,9); writebits = word(text,10); knownbits = word(text,42)
+    reads = translate(word(text,13),' ',','); writes = translate(word(text,14),' ',','); clears = translate(word(text,31),' ',',')
+    do i = 1 to length(_signatures[n])
+      /* Component projections describe a type, not whether this operand
+       * actually reads/writes it. The owning effect bits select the event. */
+      bit = 2 ** (i - 1)
+      if substr(readbits,i,1) = '1' then do
+        _descriptors[at + 61] = _descriptors[at + 61] + bit
+        _descriptors[at + 24 + (i - 1) * 3] = word(reads,i) as .int
+      end
+      if substr(writebits,i,1) = '1' then do
+        _descriptors[at + 62] = _descriptors[at + 62] + bit
+        _descriptors[at + 25 + (i - 1) * 3] = word(writes,i) as .int
+        _descriptors[at + 26 + (i - 1) * 3] = word(clears,i) as .int
+      end
+      if substr(knownbits,i,1) = '1' then _descriptors[at + 63] = _descriptors[at + 63] + bit
+    end
+    _opcodecache[opcode + 1] = at
+    return at
+  regbucket: method = .int
+    arg bank = .int, number = .int
+    return ((number % 1000003) * 1009 + bank * 17) % 1024 + 1
+  /** Coordinates remain distinct from storage identities. Sparse admission
+   * includes explicit and implicit operands without declaring frame holes. */
+  reg: method = .int
+    arg bank = .int, number = .int, admit = 0
+    i = .int
+    if number < 0 | bank < 0 | bank > 2 then return 0
+    if _reghead[0] = 0 then do
+      if admit = 0 then return 0
+      if charge(1024,8192) = 0 then return 0
+      do i = 1 to 1024; _reghead[i] = 0; end
+    end
+    bucket = regbucket(bank,number); id = _reghead[bucket]
+    do while id > 0
+      if charge(1) = 0 then return 0
+      if _regbank[id] = bank & _regnumber[id] = number then return id
+      id = _regnext[id]
+    end
+    if admit = 0 then return 0
+    if _versionsready then do; ignored = fail('invalid','LL_RXAS_LEGACY_PROOF: late coordinate'); return 0; end
+    if charge(1,48) = 0 then return 0
+    id = _regbank[0] + 1; _regbank[id] = bank; _regnumber[id] = number
+    _reglocation[id] = 0; _named[id] = 0; _escape[id] = 0; _regnext[id] = _reghead[bucket]; _reghead[bucket] = id
+    return id
+  rowreg: method = .int
+    arg rowid = .int, ordinal = .int, admit = 0
+    machine = dereference _stream
+    if machine.fieldtype(rowid,ordinal) <> 'R' then return 0
+    return reg(machine.bank(rowid,ordinal),machine.value(rowid,ordinal),admit)
+  mnemonic: method = .string
+    arg rowid = .int
+    machine = dereference _stream
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return ''
+    return _mnemonics[(at - 1) <idiv> 64 + 1]
+  maskdomain: method = .int
+    arg mask = .int
+    bit = 1
+    do i = 1 to 9
+      if mask = bit then return i
+      bit = bit * 2
+    end
+    return 0
+  want: method = .void
+    arg mask = .int
+    bit = 1
+    do i = 1 to 9
+      if (mask <and> bit) <> 0 then _wanted[i] = 1
+      bit = bit * 2
+    end
+    return
+  /** Literal identity uses the already resolved canonical payload owner.
+   * F compares all IEEE bits, and S/B/D compare their exact typed bytes. */
+  literal: method = .int
+    arg kind = .string, value = .int
+    machine = dereference _stream
+    do i = 1 to _literaltype[0]
+      if charge(1) = 0 then return 0
+      if _literaltype[i] <> kind then iterate
+      if kind = 'I' | kind = 'C' then do
+        if _literalvalue[i] = value then return i
+      end
+      else do
+        if _literalvalue[i] = value then return i
+        extent = literalextent(value) + literalextent(_literalvalue[i])
+        if charge(extent + 1) = 0 then return 0
+        if machine.sameconstant(value,_literalvalue[i]) then return i
+      end
+    end
+    if _histories then return 0
+    if charge(1,24 + length(kind) * 4) = 0 then return 0
+    id = _literaltype[0] + 1; _literaltype[id] = kind; _literalvalue[id] = value
+    return id
+  literalextent: method = .int
+    arg poolid = .int
+    machine = dereference _stream
+    payloadref = machine.literalbytes(poolid); payload = dereference payloadref
+    return <blen>(payload)
+  rowliteral: method = .int
+    arg rowid = .int, ordinal = .int
+    machine = dereference _stream
+    kind = machine.fieldtype(rowid,ordinal)
+    if (kind \== 'I' & kind \== 'C' & kind \== 'F' & kind \== 'S' & kind \== 'D' & kind \== 'B') then return 0
+    if kind = 'B' & machine.bank(rowid,ordinal) <> 0 then return 0
+    return literal(kind,machine.value(rowid,ordinal))
+  literaltext: method = .string
+    arg poolid = .int
+    machine = dereference _stream
+    if machine.literaltype(poolid) <> 'S' then return ''
+    count = machine.literallength(poolid)
+    if charge(count + 1,count * 5) = 0 then return ''
+    dataref = machine.literalbytes(poolid); data = dereference dataref
+    return binsubstr(data,17,count) as .string
+  /** Exact intrinsic names for a bounded synchronous recovery obligation.
+   * Dynamic/plugin/callback names retain unknown rather than a partial set. */
+  resumptionsignals: method = .string
+    arg rowid = .int
+    machine = dereference _stream
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    opcode = machine.opcode(rowid); at = descriptor(opcode)
+    if at = 0 then return ''
+    /* A real callback can propagate another name; a static intrinsic subset
+     * does not close that callback's possible recovery policy. */
+    if _descriptors[at + 16] <> 0 then return ''
+    if catalog.signalsource(opcode) = 1 then return _signalnames[(at - 1) <idiv> 64 + 1]
+    return ''
+  /** One structural inventory admits actual coordinates and family demand.
+   * Opcode families here select consumers; they never grant rewrite proof. */
+  scan: method = .int
+    fieldtag = .string
+    if _scanned then return _status = 'ok'
+    if start() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    i = .int; j = .int; rowid = .int; at = .int; admitted = .int; implicit = .int; n = .int; extent = .int
+    bank = .int; number = .int; mask = .int; opcode = .int; knowncall = .int; semantics = .int; wasexposed = .int; isprotected = .int
+    names = .string; selectedname = .string; exposuredetail = .string
+    if charge(held.rows() + graph.operations() + 44,held.rows() * 64 + graph.operations() * 16 + 360) = 0 then return 0
+    do i = 1 to 26; _candidate[i] = 0; end
+    _callerexposure = 0
+    do i = 1 to 17; _wanted[i] = 0; end
+    do i = 1 to graph.operations(); _before[i] = 0; _after[i] = 0; end
+    do i = 1 to held.rows()
+      _rowstate[i] = 0
+      _callunsafe[i] = 0; _callcount[i] = 0; _callbase[i] = -1
+      _rowpolicy[i] = 0
+      _failureguard[i] = 0
+      rowid = held.row(i)
+      if machine.kind(rowid) <> 'instruction' then do
+        if machine.kind(rowid) = '.traceevent' then iterate
+        /* This declaration names a foreign provider-global coordinate. It
+         * is not a read of this module's G frame. */
+        if machine.kind(rowid) = '.inlinedprivate' then iterate
+        do j = 1 to machine.arity(rowid)
+          if charge(1) = 0 then return 0
+          if machine.fieldtype(rowid,j) <> 'R' then iterate
+          admitted = rowreg(rowid,j,1); if admitted = 0 then return 0
+          _named[admitted] = 1
+        end
+        iterate
+      end
+      opcode = machine.opcode(rowid); at = descriptor(opcode); if at = 0 then return 0
+      name = _mnemonics[(at - 1) <idiv> 64 + 1]
+      /* This negative procedure contract is separate from ordinary effect
+       * clocks: indirect writes/retirement do not export private backing. */
+      wasexposed = _callerexposure
+      semantics = _descriptors[at + 4]; implicit = _descriptors[at + 3]
+      knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
+      isprotected = machine.protected(rowid)
+      if _descriptors[at] <> 0 | isprotected | (semantics <and> 464) <> 0 then _callerexposure = 1
+      if implicit = 1 | implicit = 2 | implicit >= 6 | (_descriptors[at + 20] <and> 4352) <> 0 then _callerexposure = 1
+      if _descriptors[at + 16] <> 0 & knowncall = 0 then _callerexposure = 1
+      if _descriptors[at + 55] <> 0 then do
+        if _descriptors[at + 19] > 0 | _descriptors[at + 54] > 0 | _callactuals[(at - 1) <idiv> 64 + 1] \== '' then _callerexposure = 1
+      end
+      if wasexposed = 0 & _callerexposure & machine.observing() then do
+        exposuredetail = 'proc=' || _body || ' opcode=' || opcode || ' mnemonic=' || name
+        exposuredetail = exposuredetail || ' class=' || _descriptors[at] || ' protected=' || isprotected || ' semantics=' || semantics || ' implicit=' || implicit
+        exposuredetail = exposuredetail || ' observations=' || _descriptors[at + 20] || ' callback=' || _descriptors[at + 16] || ' knowncall=' || knowncall
+        exposuredetail = exposuredetail || ' result=' || _descriptors[at + 19] || ' window=' || _descriptors[at + 54] || ' actuals=' || _callactuals[(at - 1) <idiv> 64 + 1]
+        call machine.recordevent('rxas.exposure',rowid,'possible',exposuredetail)
+      end
+      do j = 1 to machine.arity(rowid)
+        if charge(1) = 0 then return 0
+        if machine.fieldtype(rowid,j) = 'R' then do; admitted = rowreg(rowid,j,1); if admitted = 0 then return 0; end
+        fieldtag = machine.fieldtype(rowid,j)
+        if (fieldtag == 'I' | fieldtag == 'C' | fieldtag == 'F' | fieldtag == 'S' | fieldtag == 'D' | fieldtag == 'B') then do
+          admitted = rowliteral(rowid,j)
+          if admitted = 0 & (_status == 'invalid' | _status == 'limit') then return 0
+        end
+      end
+      implicit = _descriptors[at + 3]
+      if implicit >= 3 & implicit <= 5 then do; admitted = reg(0,implicit - 3,1); if admitted = 0 then return 0; end
+      if name = 'load' & machine.fieldtype(rowid,1) = 'I' then do
+        do j = 1 to machine.arity(rowid)
+          if machine.fieldtype(rowid,j) <> 'I' then iterate
+          if machine.decodeindex(_body,machine.value(rowid,j),bank,number) then do
+            admitted = reg(bank,number,1); if admitted = 0 then return 0
+          end
+          else call machine.pinframe(_body)
+        end
+      end
+      if name = 'linkarg' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'I' then do
+        admitted = reg(2,machine.value(rowid,2),1); if admitted = 0 then return 0
+      end
+      if name = 'swap' | name = 'swapn' then _candidate[20] = _candidate[20] + 1
+      if _descriptors[at + 7] > 0 then do
+        _candidate[11] = _candidate[11] + 1
+        call want(_descriptors[at + 9]); call want(_descriptors[at + 25])
+      end
+      if name = 'load' & machine.arity(rowid) = 2 then do
+        fieldtag = machine.fieldtype(rowid,2)
+        if (fieldtag == 'I' | fieldtag == 'F') then do
+          _candidate[12] = _candidate[12] + 1; call want(_descriptors[at + 25]); call want(192)
+        end
+      end
+      if name = 'null' then do; _candidate[13] = _candidate[13] + 1; call want(511); end
+      if (name == 'copy' | name == 'icopy' | name == 'fcopy' | name == 'scopy' | name == 'dcopy' | name == 'acopy' | name == 'bcopy') then _candidate[14] = _candidate[14] + 1
+      if (name == 'icopy' | name == 'fcopy' | name == 'scopy') then do
+        _candidate[15] = _candidate[15] + 1; call want(_descriptors[at + 25]); call want(192)
+      end
+      if (name == 'icopy' | name == 'fcopy') then do
+        _candidate[16] = _candidate[16] + 1; _candidate[17] = _candidate[17] + 1; call want(511)
+      end
+      if name = 'link' | name = 'linkattr1' then do; _candidate[21] = _candidate[21] + 1; call want(511); end
+      if (name == 'ieq' | name == 'ine' | name == 'igt' | name == 'igte' | name == 'ilt' | name == 'ilte') then do; _candidate[22] = _candidate[22] + 1; call want(511); end
+      if name = 'concat' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,2) = 'S' then do
+        _candidate[24] = _candidate[24] + 1; call want(511)
+      end
+      if name = 'load' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'S' then do
+        _candidate[25] = _candidate[25] + 1; call want(511)
+      end
+      if (name == 'assertinitialized' | name == 'asserttype' | name == 'ichkrng' | name == 'bcheckrange') then do
+        _candidate[26] = _candidate[26] + 1; call want(511)
+      end
+      if _descriptors[at + 5] <> 0 & (machine.corefact(opcode,7) <and> 6) = 6 then do
+        names = resumptionsignals(rowid)
+        if charge(length(names) + 1,length(names) * 4) = 0 then return 0
+        names = translate(names,' ','|')
+        do j = 1 to words(names)
+          selectedname = word(names,j)
+          if wordpos(selectedname,_policywords) > 0 then iterate
+          extent = length(_policywords) + length(selectedname) + 1
+          if charge(extent,extent * 4) = 0 then return 0
+          _policywords = strip(_policywords || ' ' || selectedname)
+        end
+      end
+    end
+    /* Only names demanded by synchronous resumed producers get clocks. */
+    if _policywords \== '' then do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i); if machine.kind(rowid) <> 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 57] = 0 then iterate
+      n = (at - 1) <idiv> 64 + 1; selectedname = _policynames[n]
+      if _descriptors[at + 58] = 2 then selectedname = literaltext(machine.value(rowid,_descriptors[at + 59] + 1))
+      if selectedname = '' then _rowpolicy[i] = -1
+      else _rowpolicy[i] = wordpos(translate(selectedname),_policywords)
+    end
+    /* Exact native semantic-size guard. It bounds retained join/register
+     * demand; failure retains these optional semantic edits, not CFG work. */
+    _semanticadmitted = 1
+    if held.registers() > 0 then do
+      if held.codeblocks() > 262144 <idiv> held.registers() then _semanticadmitted = 0
+      if held.indirect() & _semanticadmitted then do
+        /* The earlier codeblock product bounds registers before this
+         * seven-component native bitset extent is formed. */
+        words = (held.registers() * 7 + 63) <idiv> 64
+        if held.rows() > 1000000 <idiv> words then _semanticadmitted = 0
+      end
+    end
+    _scanned = 1
+    return 1
+  /** Query-time mapping havoc keeps an exact BASE while rejecting a dynamic
+   * SITE/path. Ordinary scalar uncertainty never changes pointer identity. */
+  havoc: method = .int
+    arg point = .int, previous = .int, bindings = 0, values = 1, dynamic = 0
+    versionsref = reference _versions; versions = dereference versionsref
+    i = .int
+    if bindings then do i = 1 to _reglocation[0]
+      kind = 'unknown'; if dynamic then kind = 'dynamic'
+      if versions.map(point,_reglocation[i],kind,previous,_reglocation[i]) = 0 then return 0
+    end
+    if values then do
+      mode = 'all'; if dynamic then mode = 'dynamic'
+      if versions.clobber(point,previous,0,0,0,mode) = 0 then return 0
+    end
+    return 1
+  /** The eight effect classes are the owning native signal/proof contract.
+   * They are ordinary scalar component domains of one synthetic location. */
+  effects: method = .int
+    arg rowid = .int, previous = .int, point = .int, at = .int
+    i = .int; value = .int; resuming = .int; effect = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    mask = 0; semantics = _descriptors[at + 4]
+    knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
+    if _descriptors[at] = 1 | (_descriptors[at + 16] <> 0 & knowncall = 0) then mask = 255
+    else do
+      if (_descriptors[at + 11] <and> 1) <> 0 then mask = 1
+      if (semantics <and> 6) <> 0 then mask = mask <or> 174
+      if (semantics <and> 752) <> 0 then mask = mask <or> 16
+      if (semantics <and> 3328) <> 0 then mask = mask <or> 32
+      if (semantics <and> 8192) <> 0 then mask = mask <or> 8
+    end
+    bit = 1
+    do i = 10 to 17
+      if (mask <and> bit) <> 0 then do
+        value = versions.value('write',i,0,0,0,0,rowid,1)
+        if value = 0 | versions.write(point,previous,_effectlocation,i,value) = 0 then return 0
+      end
+      bit = bit * 2
+    end
+    held = dereference _epoch
+    selected = _rowpolicy[held.ordinal(rowid)]
+    if selected <> 0 & _policywords \== '' then do
+      do i = 1 to words(_policywords)
+        if selected > 0 & i <> selected then iterate
+        kind = 'unknown'; resuming = 2; effect = _descriptors[at + 57]
+        if selected > 0 then do
+          if (effect >= 4 & effect <= 11) | effect = 14 then kind = 'constant'
+          if effect = 8 | effect = 11 then resuming = 1
+          else if effect = 4 | effect = 5 | effect = 6 | effect = 7 | effect = 9 | effect = 14 then resuming = 0
+        end
+        value = versions.value(kind,100 + i,effect,0,0,0,rowid,1,resuming)
+        if value = 0 | versions.write(point,previous,_effectlocation,100 + i,value) = 0 then return 0
+      end
+    end
+    return 1
+  newvalue: method = .int
+    arg kind = .string, domain = .int, previous = .int, sourcelocation = .int, sourcedomain = .int, rowid = .int, token = 0, derivation = 0
+    versionsref = reference _versions; versions = dereference versionsref
+    presence = 2; truth = 2
+    if kind = 'write' | kind = 'constant' | kind = 'derived' then presence = 1
+    if kind = 'absent' then do; presence = 0; truth = 0; end
+    if kind = 'constant' & token > 0 then do
+      if _literaltype[token] = 'I' | _literaltype[token] = 'C' then truth = _literalvalue[token] <> 0
+    end
+    if kind = 'derived' then token = derivation
+    return versions.value(kind,domain,token,previous,sourcelocation,sourcedomain,rowid,presence,truth)
+  writepayload: method = .int
+    arg rowid = .int, previous = .int, point = .int, destination = .int, writes = .int, clears = .int, source = 0, sourcedomain = 0, token = 0, derivation = 0, absent = 0, may = 0, tokencomponents = 511
+    versionsref = reference _versions; versions = dereference versionsref
+    bit = 1; value = .int; kind = .string; srcdomain = .int
+    do domain = 1 to 9
+      if _wanted[domain] then do
+        if (writes <and> bit) <> 0 then do
+          kind = 'write'; if source > 0 then kind = 'copy'
+          if derivation > 0 then do
+            kind = 'derived'
+            if source = 0 then kind = 'unknown'
+          end
+          if token > 0 & (tokencomponents <and> bit) <> 0 then kind = 'constant'
+          if absent then kind = 'absent'
+          srcdomain = sourcedomain; if srcdomain = 0 then srcdomain = domain
+          value = newvalue(kind,domain,previous,source,srcdomain,rowid,token,derivation)
+          if value = 0 | versions.write(point,previous,destination,domain,value,may) = 0 then return 0
+        end
+        /* A clear follows the payload write in the canonical setter. */
+        if (clears <and> bit) <> 0 then do
+          value = newvalue('absent',domain,0,0,0,rowid)
+          if value = 0 | versions.write(point,previous,destination,domain,value,may) = 0 then return 0
+        end
+      end
+      bit = bit * 2
+    end
+    return 1
+  /** Compose the canonical binding recipe against this instruction's input.
+   * Repeated/overlapping SWAPN pairs are sequential, never parallel copies. */
+  swapmapping: method = .int
+    arg rowid = .int, previous = .int, point = .int, at = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
+    slots = .int[]; sources = .int[]
+    i = .int; j = .int; left = .int; right = .int; one = .int; two = .int; first = .int; second = .int
+    if charge(length(recipe) + 18,144) = 0 then return 0
+    count = 0
+    do i = 1 to words(recipe)
+      step = translate(word(recipe,i),' ',':')
+      if word(step,1) <> 'swap' then iterate
+      left = rowreg(rowid,word(step,2) as .int); right = rowreg(rowid,word(step,3) as .int)
+      if left = 0 | right = 0 then return havoc(point,previous,1,0)
+      one = left; two = right; first = 0; second = 0
+      do j = 1 to count
+        if slots[j] = left then do; one = sources[j]; first = j; end
+        if slots[j] = right then do; two = sources[j]; second = j; end
+      end
+      if first = 0 then do; count = count + 1; first = count; slots[first] = left; end
+      if second = 0 then do
+        if left = right then second = first
+        else do; count = count + 1; second = count; slots[second] = right; end
+      end
+      sources[first] = two; sources[second] = one
+    end
+    do j = 1 to count
+      if versions.map(point,_reglocation[slots[j]],'copy',previous,_reglocation[sources[j]]) = 0 then return 0
+    end
+    return 1
+  /** The direct register mapping verbs are native state construction, not
+   * permissions for edits. Unknown dynamic addressing gets a SITE identity. */
+  mapping: method = .int
+    arg rowid = .int, previous = .int, point = .int, at = .int
+    versionsref = reference _versions; versions = dereference versionsref; machine = dereference _stream
+    name = _mnemonics[(at - 1) <idiv> 64 + 1]
+    first = rowreg(rowid,1); second = rowreg(rowid,2)
+    one = .int; two = .int; siteid = .int; effect = .int; slot = .int; bank = .int; number = .int; i = .int
+    select
+      when name = 'load' & machine.fieldtype(rowid,1) = 'I' then do
+        if machine.decodeindex(_body,machine.value(rowid,1),bank,number) = 0 then return havoc(point,previous,1,0)
+        first = reg(bank,number)
+        if first = 0 then return havoc(point,previous,1,0)
+        if machine.fieldtype(rowid,2) = 'I' then do
+          second = 0
+          if machine.decodeindex(_body,machine.value(rowid,2),bank,number) then second = reg(bank,number)
+        end
+        if second = 0 then return versions.map(point,_reglocation[first],'unknown')
+        return versions.map(point,_reglocation[first],'copy',previous,_reglocation[second])
+      end
+      when name = 'link' | (name = 'load' & machine.fieldtype(rowid,2) = 'R' & machine.fieldtype(rowid,1) = 'R') then do
+        if first = 0 | second = 0 then return havoc(point,previous,1)
+        return versions.map(point,_reglocation[first],'copy',previous,_reglocation[second])
+      end
+      when name = 'unlink' | name = 'unlinkbr' then do
+        if first = 0 then return havoc(point,previous,1)
+        return versions.map(point,_reglocation[first],'base')
+      end
+      when name = 'unlinkn' then do
+        if first = 0 | second = 0 then return havoc(point,previous,1)
+        if versions.map(point,_reglocation[first],'base') = 0 then return 0
+        return versions.map(point,_reglocation[second],'base')
+      end
+      when pos('swap:',_bindingtext[(at - 1) <idiv> 64 + 1]) > 0 then return swapmapping(rowid,previous,point,at)
+      when name = 'linkarg' & machine.arity(rowid) = 2 then do
+        second = 0
+        if machine.fieldtype(rowid,2) = 'I' then second = reg(2,machine.value(rowid,2))
+        if first = 0 then return havoc(point,previous,1)
+        if second > 0 then return versions.map(point,_reglocation[first],'set',0,0,_reglocation[second])
+        siteid = versions.site(_reglocation[first],rowid)
+        if siteid = 0 then return 0
+        return versions.map(point,_reglocation[first],'set',0,0,siteid)
+      end
+      when name = 'linkattr1' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,3) = 'I' then do
+        if first = 0 | second = 0 then return havoc(point,previous,1)
+        slot = machine.value(rowid,3)
+        if slot > 0 then do
+          effect = versions.value('copy',15,0,previous,_effectlocation,15,rowid)
+          if effect = 0 then return 0
+          return versions.mapattribute(point,_reglocation[first],previous,_reglocation[second],9,effect,slot)
+        end
+        siteid = versions.site(_reglocation[first],rowid)
+        if siteid = 0 then return 0
+        return versions.map(point,_reglocation[first],'set',0,0,siteid)
+      end
+      when (name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'linkarg') then do
+        if first = 0 then return havoc(point,previous,1)
+        siteid = versions.site(_reglocation[first],rowid)
+        if siteid = 0 then return 0
+        return versions.map(point,_reglocation[first],'set',0,0,siteid)
+      end
+      when (name == 'isetunlink' | name == 'iloadsetunlink' | name == 'isetunlinkn' | name == 'iloadsetunlinkn' | name == 'igetunlink') then do
+        recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
+        do i = 1 to words(recipe)
+          step = translate(word(recipe,i),' ',':')
+          if word(step,1) <> 'unlink' then iterate
+          one = rowreg(rowid,word(step,2) as .int)
+          if one = 0 then return havoc(point,previous,1,0)
+          if versions.map(point,_reglocation[one],'base') = 0 then return 0
+        end
+        return 1
+      end
+      when (name == 'setlinkattr1' | name == 'minlinkattr1' | name == 'linksetattrslinkadd' | name == 'setlinkiload') then do
+        if first = 0 then return havoc(point,previous,1,0)
+        siteid = versions.site(_reglocation[first],rowid)
+        if siteid = 0 then return 0
+        if versions.map(point,_reglocation[first],'set',0,0,siteid) = 0 then return 0
+        if name = 'linksetattrslinkadd' then do
+          one = rowreg(rowid,5)
+          if one = 0 then return havoc(point,previous,1,0)
+          siteid = versions.site(_reglocation[one],rowid)
+          if siteid = 0 then return 0
+          return versions.map(point,_reglocation[one],'set',0,0,siteid)
+        end
+        return 1
+      end
+      otherwise return 1
+    end
+    return 1
+  historytransfer: method = .int
+    arg rowid = .int, previous = .int
+    other = .int; mapsbefore = .int; mixed = .int
+    attribute = .int; selectedcomponent = .int; destination = .int
+    machine = dereference _stream; held = dereference _epoch
+    versionsref = reference _versions; versions = dereference versionsref
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+    point = versions.transfer(previous,held.block(rowid),rowid); if point = 0 then return 0
+    if machine.protected(rowid) then do
+      if havoc(point,previous,1) = 0 then return 0
+      return versions.finishtransfer(point)
+    end
+    if effects(rowid,previous,point,at) = 0 then return 0
+    /* A typed access preserves pointer mappings. Until this adapter resolves
+     * its child selector, stores invalidate only the affected value domain
+     * across possible aliases; string certificates use the status domain. */
+    attribute = _catalog.attributekind(machine.opcode(rowid))
+    if attribute = 2 then do
+      selectedcomponent = maskdomain(_catalog.attributecomponent(machine.opcode(rowid)))
+      if versions.clobber(point,previous,0,selectedcomponent,0,'all') = 0 then return 0
+      if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then do
+        if versions.clobber(point,previous,0,6,0,'all') = 0 then return 0
+      end
+    end
+    else if attribute = 1 & _catalog.attributeflags(machine.opcode(rowid)) <> 0 then do
+      destination = rowreg(rowid,_catalog.attributevalue(machine.opcode(rowid)))
+      if destination > 0 then do
+        if versions.clobber(point,previous,_reglocation[destination],6,0,'target') = 0 then return 0
+      end
+    end
+    /* This mapping's only intrinsic failure is an out-of-range literal slot.
+     * Its existing captured-count predicate can therefore guard failure-edge
+     * inputs, without resolving any point during construction. */
+    if _bindingtext[(at - 1) <idiv> 64 + 1] == 'attribute1:1:2:3' & machine.fieldtype(rowid,3) = 'I' & _descriptors[at + 16] = 0 then do
+      owner = rowreg(rowid,2); slot = machine.value(rowid,3)
+      if owner > 0 & slot > 0 then do
+        countvalue = versions.value('copy',9,0,previous,_reglocation[owner],9,rowid)
+        if countvalue = 0 then return 0
+        success = versions.nonnegativeatleast(countvalue,slot); if success = 0 then return 0
+        _failureguard[held.ordinal(rowid)] = versions.predicate('not',success)
+        if _failureguard[held.ordinal(rowid)] = 0 then return 0
+      end
+    end
+    if _descriptors[at] <> 0 then do
+      if havoc(point,previous,1) = 0 then return 0
+      return versions.finishtransfer(point)
+    end
+    /* Supported callback normal return preserves the pointer table, while
+     * its pointees/effects remain unknown. An arbitrary invocation has no
+     * such frame grant. Intrinsic signal possibility alone is not havoc. */
+    knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
+    if _descriptors[at + 16] <> 0 & knowncall = 0 then do
+      bindings = _descriptors[at + 17] = 0 | _bindingtext[(at - 1) <idiv> 64 + 1] <> '' | _descriptors[at + 3] <> 0
+      if havoc(point,previous,bindings) = 0 then return 0
+      return versions.finishtransfer(point)
+    end
+    name = _mnemonics[(at - 1) <idiv> 64 + 1]
+    semantics = _descriptors[at + 4]
+    if knowncall = 0 & ((name == 'copy' | name == 'acopy' | name == 'null' | name == 'nulln') | (semantics <and> 11776) <> 0) then do
+      if havoc(point,previous,1,1,1) = 0 then return 0
+    end
+    if (name == 'setlinkattr1' | name == 'minlinkattr1' | name == 'linksetattrslinkadd' | name == 'setlinkiload') then do
+      if havoc(point,previous,1,1,1) = 0 then return 0
+    end
+    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & (name \== 'link' & name \== 'unlink' & name \== 'unlinkn' & name \== 'unlinkbr' & name \== 'linkarg' & name \== 'linkattr' & name \== 'linkattr1' & name \== 'linkref' & name \== 'metalinkpreg' & name \== 'swap' & name \== 'swapn' & name \== 'load')
+    mapsbefore = 0
+    if mixed then do
+      if charge(1) = 0 then return 0
+      mapsbefore = versions.metrics('map.updates')
+    end
+    if mapping(rowid,previous,point,at) = 0 then return 0
+    if mixed then mixed = versions.metrics('map.updates') > mapsbefore
+    if knowncall then do; if calltransfer(rowid,previous,point,at) = 0 then return 0; end
+    /* Native normal construction does not invent an intra-instruction
+     * write attachment for mixed mapping/value instructions. IGETUNLINK's
+     * distinct destination is the one ordered capture exception. */
+    if mixed then do
+      if name <> 'igetunlink' | rowreg(rowid,1) = rowreg(rowid,2) then do
+        dynamic = name = 'igetunlink'
+        if havoc(point,previous,0,1,dynamic) = 0 then return 0
+        return versions.finishtransfer(point)
+      end
+    end
+    source = .int; sourcecomponent = .int; token = .int; writes = .int; clears = .int
+    do i = 1 to machine.arity(rowid)
+      destination = rowreg(rowid,i); if destination = 0 then iterate
+      if name = 'igetunlink' & i = 2 then iterate
+      writes = _descriptors[at + 25 + (i - 1) * 3]; clears = _descriptors[at + 26 + (i - 1) * 3]
+      /* Mapping verbs change a pointer table, never its pointee. */
+      if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'swap' | name == 'swapn') then iterate
+      if name = 'load' & machine.fieldtype(rowid,1) = 'R' & machine.fieldtype(rowid,2) = 'R' then iterate
+      bit = 2 ** (i - 1)
+      /* A missing projection on a genuine unknown writer is not an empty
+       * write. Known status-only and pointer-only operations keep their
+       * published empty component set. */
+      if writes = 0 & (_descriptors[at + 62] <and> bit) <> 0 & (_descriptors[at + 63] <and> bit) = 0 then do
+        if versions.clobber(point,previous,_reglocation[destination],0,0,'target') = 0 then return 0
+      end
+      if writes = 0 & clears = 0 then iterate
+      source = 0; sourcecomponent = 0; token = 0
+      if _descriptors[at + 12] > 0 then do
+        other = rowreg(rowid,_descriptors[at + 12]); if other > 0 then source = _reglocation[other]
+      end
+      if _descriptors[at + 7] > 0 then do
+        other = rowreg(rowid,_descriptors[at + 8] + 1); if other > 0 then source = _reglocation[other]
+        sourcecomponent = maskdomain(_descriptors[at + 9])
+      end
+      if i = 1 & _descriptors[at + 14] > 0 then token = rowliteral(rowid,_descriptors[at + 14])
+      absent = (name == 'null' | name == 'nulln')
+      if absent then do; writes = 511; clears = 0; end
+      if writepayload(rowid,previous,point,_reglocation[destination],writes,clears,source,sourcecomponent,token,_descriptors[at + 7],absent,(_descriptors[at + 4] <and> 6) <> 0,_descriptors[at + 15]) = 0 then return 0
+    end
+    implicit = _descriptors[at + 3]
+    if implicit >= 3 & implicit <= 5 then do
+      destination = reg(0,implicit - 3)
+      if destination = 0 then do; if havoc(point,previous,0) = 0 then return 0; end
+      else do
+        if writepayload(rowid,previous,point,_reglocation[destination],1,0) = 0 then return 0
+      end
+    end
+    return versions.finishtransfer(point)
+  /** The count and escape predicates capture their pre-call state. A guard
+   * stays unknown unless the exact local BASE, unescaped context and a known
+   * nonnegative count justify the smaller argument window. */
+  calltransfer: method = .int
+    arg rowid = .int, previous = .int, point = .int, at = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    machine = dereference _stream; held = dereference _epoch
+    i = .int; r = .int; ordinal = .int; target = .int; unsafe = .int; countvalue = .int; bound = .int; guard = .int
+    inputs = .int[]; selected = .int[]
+    if charge(5,40) = 0 then return 0
+    /* Callee-visible dynamic/externally backed values have genuine writes;
+     * independent unpassed owned locals keep their component histories. */
+    if versions.clobber(point,previous,0,0,0,'dynamic') = 0 then return 0
+    if versions.clobber(point,previous,0,0,0,'external') = 0 then return 0
+    n = (at - 1) <idiv> 64 + 1
+    do i = 1 to words(_callactuals[n])
+      ordinal = word(_callactuals[n],i) as .int; target = rowreg(rowid,ordinal)
+      if target = 0 then return havoc(point,previous,0)
+      if versions.clobber(point,point,_reglocation[target],0,0,'target') = 0 then return 0
+    end
+    ordinal = held.ordinal(rowid); _callunsafe[ordinal] = 0; _callcount[ordinal] = 0; _callbase[ordinal] = -1
+    if _descriptors[at + 54] < 1 then return 1
+    r = rowreg(rowid,_descriptors[at + 54])
+    if r = 0 then return havoc(point,previous,0)
+    if _regbank[r] <> 0 then return havoc(point,previous,0)
+    countvalue = versions.value('copy',1,0,previous,_reglocation[r],1,rowid)
+    if countvalue = 0 then return 0
+    inputs[1] = versions.nonlocalbase(previous,_reglocation[r])
+    aliasvalue = versions.value('copy',14,0,previous,_effectlocation,14,rowid)
+    referencevalue = versions.value('copy',15,0,previous,_effectlocation,15,rowid)
+    if aliasvalue = 0 | referencevalue = 0 then return 0
+    inputs[2] = versions.predicate('presence',aliasvalue); inputs[3] = versions.predicate('presence',referencevalue)
+    if inputs[1] = 0 | inputs[2] = 0 | inputs[3] = 0 then return 0
+    unsafe = versions.predicate('any',0,inputs)
+    if unsafe = 0 then return 0
+    name = _mnemonics[n]
+    if name = 'swapcall' then do
+      if rowreg(rowid,4) = r | rowreg(rowid,5) = r then unsafe = versions.value('write',1,0,0,0,0,rowid,1,1)
+    end
+    else if name = 'settpswapcall' then do
+      if rowreg(rowid,4) = r | rowreg(rowid,6) = r then unsafe = versions.value('write',1,0,0,0,0,rowid,1,1)
+    end
+    if unsafe = 0 then return 0
+    _callunsafe[ordinal] = unsafe; _callcount[ordinal] = countvalue; _callbase[ordinal] = _regnumber[r]
+    selected[1] = unsafe
+    do target = 1 to _regbank[0]
+      if _regbank[target] <> 0 | _regnumber[target] <= _regnumber[r] then iterate
+      bound = versions.nonnegativeatleast(countvalue,_regnumber[target] - _regnumber[r])
+      if bound = 0 then return 0
+      selected[2] = bound; guard = versions.predicate('any',0,selected)
+      if guard = 0 then return 0
+      if versions.clobber(point,point,_reglocation[target],0,guard,'target') = 0 then return 0
+    end
+    return 1
+  /** Named policy tokens keep their enum identity. Their truth facet means
+   * may resume through a handler call, not the token's integer value. */
+  resumeguard: method = .int
+    arg rowid = .int, previous = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    names = resumptionsignals(rowid)
+    if names == '' then return versions.value('unknown',1)
+    if charge(length(names) + 1,length(names) * 4 + words(translate(names,' ','|')) * 8) = 0 then return 0
+    names = translate(names,' ','|'); inputs = .int[]
+    i = .int; ordinal = .int; value = .int
+    do i = 1 to words(names)
+      ordinal = wordpos(word(names,i),_policywords)
+      if ordinal = 0 then value = versions.value('unknown',1)
+      else value = versions.value('copy',100 + ordinal,0,previous,_effectlocation,100 + ordinal,rowid)
+      if value = 0 then return 0
+      inputs[i] = value
+    end
+    if inputs[0] = 1 then return inputs[1]
+    return versions.predicate('any',0,inputs)
+  /** A supported handler return restores the caller's pointer table and
+   * structural context. Its reachable pointees and real effects may change.
+   * A no-export procedure cannot expose private caller backing. Other
+   * procedures retain the conservative pre-edge alias/reference guard. */
+  resumehavoc: method = .int
+    arg rowid = .int, previous = .int, point = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    inputs = .int[]; i = .int; value = .int; guard = .int
+    guard = 0
+    if _callerexposure then do
+      if charge(2,16) = 0 then return 0
+      do i = 1 to 2
+        value = versions.value('copy',13 + i,0,previous,_effectlocation,13 + i,rowid)
+        if value = 0 then return 0
+        inputs[i] = versions.predicate('presence',value)
+        if inputs[i] = 0 then return 0
+      end
+      guard = versions.predicate('any',0,inputs); if guard = 0 then return 0
+    end
+    do i = 1 to 9
+      if _wanted[i] = 0 then iterate
+      if versions.clobber(point,previous,0,i,0,'dynamic') = 0 then return 0
+      if versions.clobber(point,previous,0,i,0,'external') = 0 then return 0
+      if _callerexposure then do
+        if versions.clobber(point,previous,0,i,guard) = 0 then return 0
+      end
+    end
+    /* Numeric restoration and named structural policy are separate from
+     * the handler's possible order, external, alias and reference effects. */
+    do i = 11 to 17
+      if (i = 14 | i = 15) & _callerexposure = 0 then iterate
+      value = versions.value('write',i,0,0,0,0,rowid,1)
+      if value = 0 then return 0
+      if i = 14 | i = 15 then do
+        /* External reference work cannot first expose private caller cells. */
+        if versions.write(point,previous,_effectlocation,i,value,0,guard) = 0 then return 0
+      end
+      else if versions.write(point,previous,_effectlocation,i,value) = 0 then return 0
+    end
+    return 1
+  /** The selected producer's failure checkpoint is separate from a delivered
+   * action. Ignore alone cannot havoc unrelated values or pointer mappings. */
+  edgepoint: method = .int
+    arg edgeid = .int
+    previous = .int; knowncall = .int; prefixindex = .int; prefixoperand = .int; prefixregister = .int
+    prefix = .string; prefixstep = .string
+    held = dereference _epoch; machine = dereference _stream
+    versionsref = reference _versions; versions = dereference versionsref
+    sourceblock = held.edgefrom(edgeid); point = _blockexit[sourceblock]
+    kind = held.edgekind(edgeid); rowid = held.edgeproducer(edgeid)
+    operationid = 0; if rowid > 0 then operationid = held.operation(rowid)
+    if (kind == 'normal' | kind == 'branch') then return point
+    if operationid > 0 then do
+      if held.edgecause(edgeid) = 'async' then point = _before[operationid]
+      else do
+        phase = held.edgecheckpoint(edgeid)
+        if phase = 'before' then point = _before[operationid]
+        else if phase = 'after' then point = _after[operationid]
+        else do
+          if _failure[operationid] > 0 then point = _failure[operationid]
+          else do
+            at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+            previous = _before[operationid]
+            point = versions.transfer(previous,sourceblock,rowid); if point = 0 then return 0
+            /* A known call restores the caller's pointer table even on a
+             * propagated failure. Its dynamic, external and actual argument
+             * surface is the same captured call contract as normal return. */
+            knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
+            if _descriptors[at + 16] <> 0 & knowncall = 0 then do
+              if havoc(point,previous,_descriptors[at + 17] = 0) = 0 then return 0
+            end
+            else do
+              if knowncall then do
+                if effects(rowid,previous,point,at) = 0 then return 0
+                if calltransfer(rowid,previous,point,at) = 0 then return 0
+                /* Combined failure may precede or follow a fused pointer
+                 * prefix. Only the authored swapped coordinates lose their
+                 * mapping; unrelated owned BASEs remain unchanged. */
+                prefixindex = (at - 1) <idiv> 64 + 1
+                if charge(length(_callprefix[prefixindex]) + 1,length(_callprefix[prefixindex]) * 8) = 0 then return 0
+                prefix = translate(_callprefix[prefixindex],' ',';')
+                do prefixindex = 1 to words(prefix)
+                  prefixstep = translate(word(prefix,prefixindex),' ',':')
+                  if word(prefixstep,1) <> 'swap' then iterate
+                  do prefixoperand = 2 to 3
+                    prefixregister = rowreg(rowid,word(prefixstep,prefixoperand) as .int)
+                    if prefixregister = 0 then do
+                      if havoc(point,previous,1,0) = 0 then return 0
+                    end
+                    else do
+                      /* A post-prefix actual may expose either old pointee,
+                       * including its unswapped aliases. Retain both MAY
+                       * surfaces before discarding the pointer identities. */
+                      if versions.clobber(point,previous,_reglocation[prefixregister],0,0,'target') = 0 then return 0
+                      if versions.map(point,_reglocation[prefixregister],'unknown') = 0 then return 0
+                    end
+                  end
+                end
+              end
+              do i = 1 to machine.arity(rowid)
+                target = rowreg(rowid,i); if target = 0 then iterate
+                writes = _descriptors[at + 25 + (i - 1) * 3]
+                if writes = 0 & (_descriptors[at + 62] <and> (2 ** (i - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (i - 1))) = 0 then writes = 511
+                if writes = 0 then iterate
+                bit = 1
+                do domain = 1 to 9
+                  if _wanted[domain] & (writes <and> bit) <> 0 then do
+                    unknown = versions.value('unknown',domain,0,0,0,0,rowid)
+                    if unknown = 0 | versions.write(point,previous,_reglocation[target],domain,unknown,1) = 0 then return 0
+                  end
+                  bit = bit * 2
+                end
+              end
+            end
+            point = versions.finishtransfer(point); _failure[operationid] = point
+          end
+        end
+      end
+    end
+    if held.edgeresponse(edgeid) = 'handled' then do
+      previous = point; point = versions.transfer(previous,sourceblock,rowid)
+      if point = 0 | resumehavoc(rowid,previous,point) = 0 then return 0
+      point = versions.finishtransfer(point)
+    end
+    return point
+  /** Topology is prepared by the epoch owner. Only demanded component
+   * histories are declared here; storage/component queries remain lazy. */
+  histories: method = .int
+    edgekind = .string
+    if _histories then return _status = 'ok'
+    if scan() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    if held.complete() = 0 then return 0
+    i = .int; b = .int; ordinal = .int; rowid = .int; point = .int; operationid = .int; edgeid = .int; target = .int; arity = .int; value = .int; ignored = .int
+    recovery = .int; resuming = .int; inputs = .int[]
+    if machine.checkeffort(1,1) = 0 then return fail(machine.status(),machine.message())
+    _versions = .llirssa..persistent(_index,'rxas.legacy.physical.v1',machine.remainingwork(),machine.remainingbytes())
+    _versionsready = 1
+    if settle() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    if charge(_regbank[0] + graph.blocks() + held.edges() + graph.operations(),_regbank[0] * 8 + graph.blocks() * 24 + held.edges() * 16 + graph.operations() * 8) = 0 then return 0
+    do i = 1 to _regbank[0]
+      if versions.limitremaining(machine.remainingwork(),machine.remainingbytes()) = 0 then do; ignored = settle(); return 0; end
+      external = _regbank[i] <> 0
+      if _regbank[i] = 0 & _regnumber[i] >= machine.minowned(_body) then external = 1
+      _reglocation[i] = versions.location(_function,external)
+      if _reglocation[i] = 0 then do; ignored = settle(); return 0; end
+      if settle() = 0 then return 0
+    end
+    _effectlocation = versions.location(_function)
+    if _effectlocation = 0 then do; ignored = settle(); return 0; end
+    if settle() = 0 then return 0
+    do i = 1 to _literaltype[0]
+      if _literaltype[i] = 'I' | _literaltype[i] = 'C' then do
+        if versions.integerconstant(i,_literalvalue[i]) = 0 then do; ignored = settle(); return 0; end
+      end
+    end
+    if settle() = 0 then return 0
+    initial = versions.entry(_function); entryblock = graph.functionentry(_function)
+    seeded = versions.transfer(initial,entryblock)
+    if initial = 0 | seeded = 0 then do; ignored = settle(); return 0; end
+    do i = 10 to 17
+      value = versions.value('entry',i,0,0,0,0,0,0,0)
+      if value = 0 then do; ignored = settle(); return 0; end
+      if versions.write(seeded,initial,_effectlocation,i,value) = 0 then do; ignored = settle(); return 0; end
+    end
+    do i = 1 to words(_policywords)
+      if _policywords == '' then leave
+      kind = 'unknown'; token = 0
+      if machine.entrykind(_body) = 1 then do
+        response = _catalog.programdefaultresponse(word(_policywords,i))
+        if response = 'HALT' then do; kind = 'constant'; token = 5; end
+        else if response = 'SILENT_HALT' then do; kind = 'constant'; token = 6; end
+        else if response = 'IGNORE' then do; kind = 'constant'; token = 4; end
+      end
+      resuming = 2; if kind == 'constant' then resuming = 0
+      value = versions.value(kind,100 + i,token,0,0,0,0,2,resuming)
+      if value = 0 | versions.write(seeded,initial,_effectlocation,100 + i,value) = 0 then do; ignored = settle(); return 0; end
+    end
+    initial = seeded
+    if settle() = 0 then return 0
+    do b = 1 to graph.blocks()
+      arity = graph.predecessors(b)
+      if b = entryblock then arity = arity + 1
+      _blockentry[b] = initial; _blockexit[b] = initial
+      _blockfill[b] = 0
+      if arity > 0 then do
+        _blockentry[b] = versions.join(b,arity)
+        if _blockentry[b] = 0 then do; ignored = settle(); return 0; end
+        if b = entryblock then do
+          if versions.incoming(_blockentry[b],1,initial) = 0 then do; ignored = settle(); return 0; end
+          _blockfill[b] = 1
+        end
+      end
+      /* Synthetic blocks have no physical instruction walk to publish an
+       * exit. Forward their actual joined entry, including handler inputs. */
+      _blockexit[b] = _blockentry[b]
+      if settle() = 0 then return 0
+    end
+    do i = 1 to graph.operations(); _failure[i] = 0; end
+    currentblock = 0; point = initial
+    do ordinal = 1 to held.rows()
+      rowid = held.row(ordinal); b = held.block(rowid)
+      if b < 1 then do; _rowstate[ordinal] = initial; iterate; end
+      if b <> currentblock then do; currentblock = b; point = _blockentry[b]; end
+      _rowstate[ordinal] = point
+      operationid = held.operation(rowid)
+      if operationid > 0 then do
+        _before[operationid] = point
+        if versions.limitremaining(machine.remainingwork(),machine.remainingbytes()) = 0 then do; ignored = settle(); return 0; end
+        point = historytransfer(rowid,point)
+        if point = 0 then do; ignored = settle(); return 0; end
+        if settle() = 0 then return 0
+        _after[operationid] = point
+      end
+      _blockexit[b] = point
+    end
+    do edgeid = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      _edgeexit[edgeid] = 0
+      _edgeguard[edgeid] = 0
+      if held.edgeto(edgeid) < 1 then iterate
+      rowid = held.edgeproducer(edgeid)
+      if rowid > 0 & held.edgecause(edgeid) <> 'async' then do
+        edgekind = held.edgekind(edgeid)
+        if (edgekind == 'skip' | edgekind == 'resumed' | edgekind == 'handler' | edgekind == 'unwind' | edgekind == 'terminal') then _edgeguard[edgeid] = _failureguard[held.ordinal(rowid)]
+        if edgekind == 'resumed' then do
+          recovery = resumeguard(rowid,_before[held.operation(rowid)])
+          if recovery = 0 then do; ignored = settle(); return 0; end
+          if _edgeguard[edgeid] > 0 then do
+            if inputs[0] < 2 then do; if charge(2,16) = 0 then return 0; end
+            else if charge(2) = 0 then return 0
+            inputs[1] = versions.predicate('not',_edgeguard[edgeid]); inputs[2] = versions.predicate('not',recovery)
+            if inputs[1] = 0 | inputs[2] = 0 then do; ignored = settle(); return 0; end
+            recovery = versions.predicate('any',0,inputs)
+            if recovery > 0 then recovery = versions.predicate('not',recovery)
+            if recovery = 0 then do; ignored = settle(); return 0; end
+          end
+          _edgeguard[edgeid] = recovery
+        end
+      end
+      if versions.limitremaining(machine.remainingwork(),machine.remainingbytes()) = 0 then do; ignored = settle(); return 0; end
+      _edgeexit[edgeid] = edgepoint(edgeid)
+      if _edgeexit[edgeid] = 0 then do; ignored = settle(); return 0; end
+      if settle() = 0 then return 0
+    end
+    do edgeid = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      target = held.edgeto(edgeid); if target < 1 then iterate
+      _blockfill[target] = _blockfill[target] + 1
+      if versions.incoming(_blockentry[target],_blockfill[target],_edgeexit[edgeid],edgeid,_edgeguard[edgeid]) = 0 then do; ignored = settle(); return 0; end
+      if settle() = 0 then return 0
+    end
+    if versions.freeze() = 0 then do; ignored = settle(); return 0; end
+    if settle() = 0 then return 0
+    _histories = 1
+    return 1
+  point: method = .int
+    arg rowid = .int, after = 0
+    held = dereference _epoch
+    operationid = held.operation(rowid)
+    if operationid > 0 then do
+      if after then return _after[operationid]
+      return _before[operationid]
+    end
+    ordinal = held.ordinal(rowid)
+    if ordinal < 1 then return 0
+    return _rowstate[ordinal]
+  /** Optional existing passive observer. Attaching constructs no facts. */
+  observe: method = .int
+    arg observer = reference .llgraphobserve..session, scope = ''
+    if _ready | _versionsready | <refvalid>(observer) = 0 then return 0
+    recorder = dereference observer
+    _observer = observer; _observersession = recorder.identity(); _scope = scope
+    _observing = recorder.interested('rxas.legacy',scope)
+    return 1
+  settle: method = .int
+    childstatus = .string
+    if _versionsready = 0 then return 1
+    versionsref = reference _versions; versions = dereference versionsref
+    work = versions.usedwork(); bytes = versions.usedbytes()
+    if work < _versionwork | bytes < _versionbytes then return fail('invalid','LL_RXAS_LEGACY_PROOF: child ledger')
+    machine = dereference _stream
+    accepted = machine.settlechild(work - _versionwork,bytes - _versionbytes)
+    _versionwork = work; _versionbytes = bytes
+    if accepted = 0 then return fail(machine.status(),machine.message())
+    childstatus = versions.status()
+    if childstatus == 'limit' then do
+      if machine.bounded() then do
+        if machine.acceptchildshortage(versions.effortshortage(),versions.message()) then return fail(machine.status(),machine.message())
+      end
+      return fail(childstatus,versions.message())
+    end
+    if childstatus == 'invalid' then return fail(childstatus,versions.message())
+    return 1
+  tighten: method = .int
+    if _versionsready = 0 then return 0
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired query owner')
+    machine = dereference _stream; versionsref = reference _versions; versions = dereference versionsref
+    if versions.limitremaining(machine.remainingwork(),machine.remainingbytes()) = 0 then return fail(versions.status(),versions.message())
+    return 1
+  storage: method = .int
+    arg point = .int, location = .int
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1; _storagequeries = _storagequeries + 1
+    result = versions.storage(point,location)
+    if settle() = 0 then return 0
+    return result
+  component: method = .int
+    arg point = .int, storageid = .int, domain = .int
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1; _valuequeries = _valuequeries + 1
+    result = versions.component(point,storageid,domain)
+    if settle() = 0 then return 0
+    return result
+  equivalent: method = .int
+    arg left = .int, right = .int
+    if left < 1 | right < 1 then return 0
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1
+    result = versions.equivalent(left,right)
+    if settle() = 0 then return 0
+    return result
+  present: method = .int
+    arg value = .int
+    if value < 1 then return 2
+    if tighten() = 0 then return 2
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1
+    result = versions.presence(value)
+    if settle() = 0 then return 2
+    return result
+  constanttoken: method = .int
+    arg value = .int
+    if value < 1 then return 0
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1
+    result = versions.constant(value)
+    if settle() = 0 then return 0
+    return result
+  /** Cheap discovery is the only mandatory preparation for a session. */
+  prepare: method = .int
+    i = .int
+    if start() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream
+    graph = dereference _index
+    if charge(machine.rows() + graph.blocks() + held.rows(),machine.rows() * 8 + graph.blocks() * 16 + held.rows() * 16 + 2048 + 192) = 0 then return 0
+    do i = 1 to machine.rows(); _touched[i] = 0; end
+    do i = 1 to graph.blocks(); _reachmarks[i] = 0; _reachqueue[i] = 0; end
+    do i = 1 to held.rows(); _keycache[i] = 0; _keyfresh[i] = 0; end
+    return scan()
+  /** One complete executable/ordinary-metadata index precedes point demand.
+   * Unknown implicit/call observations remain region barriers, never assumed
+   * absent. Lists are backwards in source order and reused by every candidate. */
+  aggregateindex: method = .int
+    if scan() = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    i = .int; j = .int; rowid = .int; selected = .int; at = .int; entry = .int
+    bank = .int; number = .int; prior = .int; next = .int; kind = .string
+    opcode = .int; observations = .int; visible = .int; guard = .int; count = .int
+    state = .int; root = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    if charge(held.rows() + _regbank[0] + held.edges(),held.rows() * 16 + (_regbank[0] + 1) * 32 + graph.blocks() * 32 + held.edges() * 16) = 0 then return 0
+    do i = 1 to _regbank[0]; _aghead[i] = 0; _agview[i] = 0; _agstamp[i] = 0; _agexposed[i] = 0; end
+    _agexposed[_regbank[0] + 1] = 0; _agframe = 0
+    do i = 1 to graph.blocks()
+      _agouthead[i] = 0; _aginhead[i] = 0; _agcoldmarks[i] = 0; _agcoldqueue[i] = 0
+    end
+    do i = 1 to held.edges()
+      bank = held.edgefrom(i); number = held.edgeto(i)
+      _agoutnext[i] = _agouthead[bank]; _agouthead[bank] = i
+      _aginnext[i] = _aginhead[number]; _aginhead[number] = i
+    end
+    /* Freeze the complete coarse exposure census before refining any call.
+     * Row scratch temporarily holds barrier+2*guard and the count token. */
+    do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i); _agbarrier[i] = 0; _agcapture[i] = 0
+      if machine.kind(rowid) \== 'instruction' then iterate
+      opcode = machine.opcode(rowid); at = descriptor(opcode); if at = 0 then return 0
+      if _descriptors[at + 3] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 55] <> 0 then _agbarrier[i] = 1
+      if catalog.attributekind(opcode) <> 0 then _agbarrier[i] = 1
+      observations = catalog.observations(opcode)
+      if (observations <and> 4352) <> 0 then do; if _agframe = 0 then _agframe = i; end
+      guard = 0; count = 0
+      if _descriptors[at + 55] & _callbase[i] >= 0 then do
+        if tighten() = 0 then return 0
+        _queries = _queries + 1; guard = versions.truth(_callunsafe[i])
+        if settle() = 0 then return 0
+        count = constanttoken(_callcount[i]); if _status \== 'ok' then return 0
+      end
+      _agbarrier[i] = _agbarrier[i] + guard * 2; _agcapture[i] = count
+      if aggregateexposures(i,rowid,at,guard,count) = 0 then return 0
+    end
+    do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i)
+      if machine.kind(rowid) \== 'instruction' then iterate
+      if (_agbarrier[i] <idiv> 2) = 0 then iterate
+      count = _agcapture[i]; if count = 0 then iterate
+      if _literalvalue[count] < 0 | _callbase[i] < 0 then iterate
+      selected = reg(0,_callbase[i]); if selected = 0 then iterate
+      state = point(rowid); root = storage(state,_reglocation[selected])
+      if _status \== 'ok' then return 0
+      if root = 0 then iterate
+      if aggregateprivate(i,selected,root) then do
+        if aggregateprefixcount(rowid,selected) then do
+          _agbarrier[i] = _agbarrier[i] % 2
+          call machine.counter('agcopy.count.private-window')
+        end
+      end
+      if _status \== 'ok' then return 0
+    end
+    /* Reuse retained exposure capacity. This reserved final location stores
+     * the used unresolved-record count, never a real root exposure. */
+    if charge(_regbank[0] + 1) = 0 then return 0
+    do i = 1 to _regbank[0] + 1; _agexposed[i] = 0; end
+    do i = 1 to held.rows()
+      rowid = held.row(i); kind = machine.kind(rowid)
+      guard = _agbarrier[i] <idiv> 2; count = _agcapture[i]
+      _agbarrier[i] = _agbarrier[i] % 2; _agcapture[i] = 0
+      if kind == 'instruction' then do
+        at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+        if aggregateexposures(i,rowid,at,guard,count) = 0 then return 0
+        if _descriptors[at + 55] then do
+          do selected = 1 to _regbank[0]
+            visible = aggregatecallvisible(i,selected,guard,count)
+            if visible = 0 then iterate
+            if charge(1,24) = 0 then return 0
+            entry = _agrow[0] + 1; _agrow[entry] = i; _agoperand[entry] = 0
+            _agnext[entry] = _aghead[selected]; _aghead[selected] = entry
+          end
+        end
+        do j = 1 to machine.arity(rowid)
+          selected = rowreg(rowid,j); if selected = 0 then iterate
+          if charge(1,24) = 0 then return 0
+          entry = _agrow[0] + 1; _agrow[entry] = i; _agoperand[entry] = j
+          _agnext[entry] = _aghead[selected]; _aghead[selected] = entry
+          if j = 1 then _agcapture[i] = entry
+        end
+      end
+      else if kind \== 'label' & kind \== '.srcstep' & kind \== '.traceevent' then _agbarrier[i] = 1
+    end
+    do i = 1 to _regbank[0]
+      entry = _aghead[i]; prior = 0
+      do while entry > 0
+        if charge(1) = 0 then return 0
+        next = _agnext[entry]; _agnext[entry] = prior; prior = entry; entry = next
+      end
+      _aghead[i] = prior
+    end
+    call machine.counter('agcopy.index.rows',held.rows())
+    call machine.counter('agcopy.index.coordinates',_agrow[0])
+    return 1
+  /** Complete real actual/root exposure, separate from the scalar-use index.
+   * Successful postpoints include the canonical fused prefix mapping. */
+  aggregateexposures: method = .int
+    arg position = .int, rowid = .int, at = .int, guard = .int, count = .int
+    machine = dereference _stream
+    i = .int; selected = .int; ordinal = .int
+    n = (at - 1) <idiv> 64 + 1
+    if _descriptors[at + 55] then do
+      /* The canonical result operand is catalogue field46, cached at+19.
+       * A native invocation can expose its result value handle as well. */
+      ordinal = _descriptors[at + 19]
+      if ordinal > 0 then do
+        selected = rowreg(rowid,ordinal)
+        if selected > 0 then do; if aggregateexpose(position,selected,1) = 0 then return 0; end
+      end
+      do selected = 1 to _regbank[0]
+        if charge(1) = 0 then return 0
+        if aggregatecallvisible(position,selected,guard,count) = 0 then iterate
+        if aggregateexpose(position,selected,1) = 0 then return 0
+      end
+      do i = 1 to words(_callactuals[n])
+        if charge(1) = 0 then return 0
+        ordinal = word(_callactuals[n],i) as .int; selected = rowreg(rowid,ordinal)
+        if selected > 0 then do; if aggregateexpose(position,selected,1) = 0 then return 0; end
+      end
+    end
+    do i = 1 to machine.arity(rowid)
+      if charge(1) = 0 then return 0
+      selected = rowreg(rowid,i); if selected = 0 then iterate
+      if (_descriptors[at + 4] <and> 64) <> 0 then do
+        if (_descriptors[at + 61] <and> (2 ** (i - 1))) <> 0 then do
+          if aggregateexpose(position,selected) = 0 then return 0
+        end
+      end
+      if pos('linktoattribute',_bindingtext[n]) > 0 then do
+        if aggregateexpose(position,selected) = 0 then return 0
+      end
+    end
+    return 1
+  /** Prefix status writes do not change the integer count. Any mapping/value
+   * touch of its coordinate, or an unknown action, retains the coarse window. */
+  aggregateprefixcount: method = .int
+    arg rowid = .int, selected = .int
+    machine = dereference _stream
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+    recipe = translate(_callprefix[(at - 1) <idiv> 64 + 1],' ',';')
+    i = .int; left = .int; right = .int; step = .string; action = .string
+    do i = 1 to words(recipe)
+      if charge(1) = 0 then return 0
+      step = translate(word(recipe,i),' ',':'); action = word(step,1)
+      if action == 'flags' then iterate
+      if action \== 'swap' then return 0
+      left = rowreg(rowid,word(step,2) as .int); right = rowreg(rowid,word(step,3) as .int)
+      if left = selected | right = selected then return 0
+    end
+    return 1
+  /** Record actual current-execution reference/attribute-pointer exposure of
+   * this captured root. Unknown incoming heaps do not become whole-frame escape. */
+  aggregateexpose: method = .int
+    arg ordinal = .int, selected = .int, after = 0
+    root = .int; parent = .int; location = .int
+    held = dereference _epoch; rowid = held.row(ordinal); state = point(rowid,after)
+    root = storage(state,_reglocation[selected])
+    if _status \== 'ok' then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    do while root > 0
+      _queries = _queries + 1; parent = versions.pathowner(root)
+      if settle() = 0 then return 0
+      if parent = 0 then leave
+      root = parent
+    end
+    location = versions.storagelocation(root)
+    if settle() = 0 then return 0
+    if location > 0 & location <= _regbank[0] then do
+      if _agexposed[location] = 0 then _agexposed[location] = ordinal
+    end
+    else do
+      entry = _agexposed[_regbank[0] + 1] + 1
+      if entry > _agexposurestorage[0] then do; if charge(1,8) = 0 then return 0; end
+      else if charge(1) = 0 then return 0
+      _agexposurestorage[entry] = root
+      _agexposed[_regbank[0] + 1] = entry
+    end
+    return 1
+  /** Reuse the existing counted-call visibility premises; unknown actual
+   * windows remain observations, without solving a second call-range model. */
+  aggregatecallvisible: method = .int
+    arg ordinal = .int, selected = .int, guard = .int, count = .int
+    machine = dereference _stream
+    if _regbank[selected] <> 0 | _regnumber[selected] >= machine.minowned(_body) then return 1
+    if _callbase[ordinal] < 0 | _regnumber[selected] <= _callbase[ordinal] then return 0
+    if guard <> 0 | count = 0 then return 1
+    if _literalvalue[count] < 0 then return 1
+    return _literalvalue[count] >= _regnumber[selected] - _callbase[ordinal]
+  /** Canonical ordered binding recipe, not an opcode permission list.
+   * before=1 requires reset before any action that can read/write the borrowed
+   * coordinate; ordinary closure may finish after a captured read then reset. */
+  aggregatereset: method = .int
+    arg rowid = .int, selected = .int, before = 0
+    at = .int; i = .int; j = .int; operand = .int; affected = .int
+    recipe = .string; step = .string; action = .string
+    machine = dereference _stream
+    if machine.kind(rowid) \== 'instruction' then return 0
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+    recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
+    do i = 1 to words(recipe)
+      step = translate(word(recipe,i),' ',':'); action = word(step,1)
+      if action == 'unlink' then do
+        operand = word(step,2) as .int; affected = rowreg(rowid,operand)
+        if affected = selected then return 1
+      end
+      if before then do j = 2 to words(step)
+        operand = word(step,j) as .int; affected = rowreg(rowid,operand)
+        if affected = selected then return 0
+      end
+    end
+    return 0
+  /** First complete value definition ends the old snapshot's value uses.
+   * ENDLIFE/UNLINK are deliberately not value definitions. */
+  aggregateextent: method = .int
+    arg capture = .int, selected = .int, expose last = .int
+    held = dereference _epoch; machine = dereference _stream
+    entry = .int; rowid = .int; ordinal = .int; at = .int; mask = .int; position = .int
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    all = catalog.componentmask('all')
+    last = capture; entry = _agcapture[capture]
+    if entry = 0 then return 0
+    entry = _agnext[entry]
+    do while entry > 0
+      if charge(1) = 0 then return 0
+      position = _agrow[entry]; rowid = held.row(position); ordinal = _agoperand[entry]
+      if ordinal = 0 then last = position
+      else do
+        at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+        mask = _descriptors[at + 25 + (ordinal - 1) * 3] <or> _descriptors[at + 26 + (ordinal - 1) * 3]
+        if mask = all & (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) = 0 then do
+          if _bindingtext[(at - 1) <idiv> 64 + 1] == '' then return position
+        end
+        if (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) <> 0 then last = position
+      end
+      entry = _agnext[entry]
+    end
+    return held.rows() + 1
+  /** Strict backing privacy uses the complete procedure, including loops.
+   * A private pointer-only target may rebind without writing its old backing;
+   * slotonly still requires the same owned BASE and frame-table safety. */
+  aggregateprivate: method = .int
+    arg capture = .int, selected = .int, root = .int, slotonly = 0
+    machine = dereference _stream
+    if selected < 1 | root = 0 | _regbank[selected] <> 0 then return 0
+    if _regnumber[selected] >= machine.minowned(_body) then return 0
+    if _agframe > 0 then return 0
+    own = base(root); if own = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    location = versions.storagelocation(own); if settle() = 0 then return 0
+    if location <> _reglocation[selected] then return 0
+    if slotonly then return 1
+    i = .int; overlap = .int
+    do i = 1 to _agexposed[_regbank[0] + 1]
+      if charge(1) = 0 | tighten() = 0 then return 0
+      _queries = _queries + 1; overlap = versions.storagepathoverlap(root,_agexposurestorage[i])
+      if settle() = 0 then return 0
+      if overlap <> 0 then return 0
+    end
+    return _agexposed[location] = 0
+  /** Capture a mechanical pointer view, not a new abstract value. */
+  aggregateview: method = .int
+    arg selected = .int, depth = .int
+    if _agstamp[selected] <> _aggeneration then do
+      if _agfamilycount >= _agfamily[0] then do; if charge(1,8) = 0 then return 0; end
+      _agfamilycount = _agfamilycount + 1; _agfamily[_agfamilycount] = selected
+      _agstamp[selected] = _aggeneration
+    end
+    _agview[selected] = depth
+    return 1
+  /** Check recovery before replaying this instruction's normal binding.
+   * A before-bind failure creates no new child view. Every already captured
+   * view must be dead or definitely reset before another observation. */
+  aggregaterecovery: method = .int
+    arg rowid = .int, position = .int, finish = .int, update = .int
+    held = dereference _epoch; machine = dereference _stream
+    versionsref = reference _versions; versions = dereference versionsref
+    block = held.block(rowid)
+    if held.lastinstruction(block) <> rowid then return 1
+    edge = _agouthead[block]; guard = .int; possible = .int; at = .int
+    i = .int; selected = .int; entry = .int; ordinal = .int; later = .int
+    recipe = .string; action = .string
+    do while edge > 0
+      if charge(1) = 0 then return 0
+      if held.edgekind(edge) \== 'resumed' then do; edge = _agoutnext[edge]; iterate; end
+      guard = _edgeguard[edge]; possible = 2
+      if guard > 0 then do
+        if tighten() = 0 then return 0
+        _queries = _queries + 1; possible = versions.truth(guard)
+        if settle() = 0 then return 0
+      end
+      if possible = 0 then do; edge = _agoutnext[edge]; iterate; end
+      _agreason = 'resuming-handler'
+      if update | held.edgecheckpoint(edge) \== 'before' then return 0
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
+      if words(recipe) <> 1 then return 0
+      action = word(translate(recipe,' ',':'),1)
+      if action \== 'link' & action \== 'attribute' & action \== 'attribute1' & action \== 'attribute1add' & action \== 'attribute1captured' then return 0
+      do i = 1 to _agfamilycount
+        selected = _agfamily[i]
+        if _agview[selected] = 0 then iterate
+        entry = _aghead[selected]
+        do while entry > 0
+          if charge(1) = 0 then return 0
+          ordinal = _agrow[entry]
+          if ordinal > finish then leave
+          if ordinal > position then do
+            later = held.row(ordinal)
+            if aggregatereset(later,selected,1) then leave
+            return 0
+          end
+          entry = _agnext[entry]
+        end
+      end
+      edge = _agoutnext[edge]
+    end
+    return 1
+  /** Passive first cold-path rejection; held coordinates only, with no
+   * formatting or additional point demand on the observer-off route. */
+  aggregatecoldreject: method = .int
+    arg block = .int, selected = .int, rowid = .int, reason = .string, edge = 0, ordinal = 0
+    machine = dereference _stream
+    if machine.observing() then do
+      outcome = 'cold=' || reason || ' proc=' || _body || ' block=' || block || ' edge=' || edge
+      outcome = outcome || ' selected=' || _regbank[selected] || ':' || _regnumber[selected] || ' operand=' || ordinal
+      call machine.recordevent('agcopy.exit',rowid,'retained',outcome)
+    end
+    return 0
+  /** Cold/local CFG paths may not observe/write a borrowed coordinate before
+   * a definite authored pointer reset. Frame-retiring sinks need no reset.
+   * A precommit update also preserves the old parent: local code retains it. */
+  aggregatecold: method = .int
+    arg block = .int, selected = .int, update = 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    head = .int; tail = .int; first = .int; last = .int; i = .int; j = .int
+    rowid = .int; edge = .int; target = .int; cut = .int; at = .int; opcode = .int
+    if _agcoldgeneration = 9223372036854775806 then do
+      if charge(graph.blocks()) = 0 then return 0
+      do i = 1 to graph.blocks(); _agcoldmarks[i] = 0; end
+      _agcoldgeneration = 1
+    end
+    else _agcoldgeneration = _agcoldgeneration + 1
+    head = 1; tail = 1; _agcoldqueue[1] = block; _agcoldmarks[block] = _agcoldgeneration
+    do while head <= tail
+      if charge(1) = 0 then return 0
+      block = _agcoldqueue[head]; head = head + 1
+      if block = 4 | block = 5 | block = 6 then iterate
+      if block = 7 then return aggregatecoldreject(block,selected,0,'unknown-block')
+      if update & block >= 8 then do
+        rowid = held.firstinstruction(block)
+        return aggregatecoldreject(block,selected,rowid,'update-local-code')
+      end
+      cut = 0; first = held.firstinstruction(block); last = held.lastinstruction(block)
+      if first > 0 then do
+        first = held.ordinal(first); last = held.ordinal(last)
+        do i = first to last
+          if charge(1) = 0 then return 0
+          rowid = held.row(i)
+          if machine.kind(rowid) == '.traceevent' then iterate
+          if machine.kind(rowid) \== 'instruction' then iterate
+          if aggregatereset(rowid,selected,1) then do; cut = 1; leave; end
+          do j = 1 to machine.arity(rowid)
+            if rowreg(rowid,j) = selected then return aggregatecoldreject(block,selected,rowid,'operand',0,j)
+          end
+          opcode = machine.opcode(rowid); at = descriptor(opcode)
+          if at = 0 then return aggregatecoldreject(block,selected,rowid,'descriptor')
+          if _descriptors[at + 3] <> 0 then return aggregatecoldreject(block,selected,rowid,'implicit')
+          if _descriptors[at + 16] <> 0 then do
+            if catalog.callbacknormalpreservesframe(opcode) = 0 then return aggregatecoldreject(block,selected,rowid,'callback')
+          end
+          if (catalog.observations(opcode) <and> 4352) <> 0 then return aggregatecoldreject(block,selected,rowid,'frame-observation')
+        end
+      end
+      if cut then iterate
+      edge = _agouthead[block]
+      do while edge > 0
+        if charge(1) = 0 then return 0
+        if held.edgecomplete(edge) = 0 then return aggregatecoldreject(block,selected,0,'incomplete-edge',edge)
+        target = held.edgeto(edge)
+        if target = 7 then return aggregatecoldreject(block,selected,0,'unknown-target',edge)
+        if _agcoldmarks[target] <> _agcoldgeneration then do
+          _agcoldmarks[target] = _agcoldgeneration; tail = tail + 1; _agcoldqueue[tail] = target
+        end
+        edge = _agoutnext[edge]
+      end
+    end
+    return 1
+  /** Check only represented outgoing local continuations while views live.
+   * A normal successor remains in the ordered region; cold paths need cuts. */
+  aggregateexits: method = .int
+    arg rowid = .int, position = .int, finish = .int, update = 0
+    held = dereference _epoch
+    machine = dereference _stream
+    block = held.block(rowid)
+    if held.lastinstruction(block) <> rowid then return 1
+    edge = _agouthead[block]; target = .int; first = .int; i = .int; selected = .int
+    kind = .string; outcome = .string
+    do while edge > 0
+      if charge(1) = 0 then return 0
+      if held.edgecomplete(edge) = 0 then do; _agreason = 'unknown-control'; return 0; end
+      target = held.edgeto(edge); kind = held.edgekind(edge)
+      /* Its failure checkpoint and pre-instruction family were checked
+       * before normal-success binding actions created any child view. */
+      if kind == 'resumed' then do; edge = _agoutnext[edge]; iterate; end
+      if target = 4 | target = 5 | target = 6 then do; edge = _agoutnext[edge]; iterate; end
+      first = held.firstinstruction(target); if first > 0 then first = held.ordinal(first)
+      if kind == 'branch' then do; _agreason = 'ordinary-branch'; return 0; end
+      if first > position & first <= finish & (kind == 'normal' | kind == 'skip') then do; edge = _agoutnext[edge]; iterate; end
+      /* Physical fallthrough crosses the restore before row(finish + 1),
+       * including any labels/metadata before the next instruction. */
+      if kind == 'normal' & first > finish then do; edge = _agoutnext[edge]; iterate; end
+      do i = 1 to _agfamilycount
+        selected = _agfamily[i]
+        if _agview[selected] = 0 then iterate
+        if aggregatecold(target,selected,update) = 0 then do
+          if machine.observing() then do
+            outcome = 'outer proc=' || _body || ' edge=' || edge || ' kind=' || kind || ' target=' || target
+            outcome = outcome || ' first=' || first || ' position=' || position || ' finish=' || finish
+            outcome = outcome || ' selected=' || _regbank[selected] || ':' || _regnumber[selected]
+            call machine.recordevent('agcopy.exit',rowid,'retained',outcome)
+          end
+          _agreason = 'local-exit-reset'; return 0
+        end
+      end
+      edge = _agoutnext[edge]
+    end
+    return 1
+  /** Candidate actions are scalar rows, published only after the complete
+   * immutable-epoch proof. Negative rows mean restore that borrowed register. */
+  aggregateaction: method = .int
+    arg rowid = .int, ordinal = .int, expose count = .int
+    if count >= _agredirectrow[0] then do; if charge(1,16) = 0 then return 0; end
+    count = count + 1; _agredirectrow[count] = rowid; _agredirectordinal[count] = ordinal
+    return 1
+  /** Last captured-child use precedes its first definite pointer reset.
+   * A fused capture/read followed by UNLINK remains inside the interval. */
+  aggregatechildlast: method = .int
+    arg selected = .int, start = .int
+    held = dereference _epoch; machine = dereference _stream
+    entry = _aghead[selected]; last = start; position = .int; rowid = .int
+    do while entry > 0
+      if charge(1) = 0 then return 0
+      position = _agrow[entry]
+      if position > start then do
+        rowid = held.row(position); last = position
+        if aggregatereset(rowid,selected) then return last
+      end
+      entry = _agnext[entry]
+    end
+    return last
+  /** Full COPY preserves logical components and complete source status.
+   * The demanded observation projection must still be known; preservation
+   * needs no native-payload absence prerequisite. */
+  aggregatecompatible: method = .int
+    arg rowid = .int, ordinal = .int, selected = .int
+    machine = dereference _stream
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    opcode = machine.opcode(rowid)
+    if catalog.observationcomplete(opcode,ordinal) = 0 then do; _agreason = 'unknown-observation'; return 0; end
+    return 1
+  /** Deep value copying preserves an already-owned attribute topology.
+   * A transport that also consumes source attributes may move linked slots;
+   * retain that ingress without a second owned-source proof. */
+  aggregateownedtransport: method = .int
+    arg opcode = .int
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    mask = catalog.transportcomponents(opcode)
+    if (mask <and> 32) = 0 then return 1
+    source = catalog.transportsource(opcode)
+    if source < 1 then return 0
+    if catalog.writecomplete(opcode,source) = 0 then return 0
+    writes = catalog.writecomponents(opcode,source) <or> catalog.clearcomponents(opcode,source)
+    return (writes <and> 32) = 0
+  /** A missing component-write projection is not an empty pointee write.
+   * Only these already-handled canonical pointer targets can defer to the
+   * ordered binding proof; a value/status action on that target cannot. */
+  aggregatepointerwrite: method = .int
+    arg rowid = .int, ordinal = .int
+    machine = dereference _stream
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+    recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
+    i = .int; left = .int; right = .int; found = 0
+    step = .string; action = .string
+    do i = 1 to words(recipe)
+      step = translate(word(recipe,i),' ',':'); action = word(step,1)
+      left = 0; right = 0
+      if words(step) > 1 then left = word(step,2) as .int
+      if words(step) > 2 then right = word(step,3) as .int
+      if action == 'swap' then do
+        if left = ordinal | right = ordinal then found = 1
+        iterate
+      end
+      if left <> ordinal then iterate
+      if action == 'captureint' | action == 'branch' then iterate
+      if action == 'link' | action == 'unlink' | action == 'attribute' | action == 'attribute1' | action == 'attribute1add' | action == 'attribute1captured' then found = 1
+      else return 0
+    end
+    return found
+  /** A different captured root alone is no heap-disjointness theorem.
+   * A direct, currently private owned BASE supplies the extra writer premise. */
+  aggregatewriter: method = .int
+    arg rowid = .int, selected = .int, captured = .int, position = .int
+    state = point(rowid); root = storage(state,_reglocation[selected])
+    if root = 0 | captured = 0 then return 0
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1; overlap = versions.storagepathoverlap(root,captured)
+    if settle() = 0 then return 0
+    if overlap = 1 then return 0
+    kind = versions.storagekind(root); if settle() = 0 then return 0
+    if kind \== 'base' then return 0
+    return aggregateprivate(position,selected,root)
+  /** A dominating complete reset establishes owned attribute topology.
+   * The immutable coordinate index scopes the construction to this root;
+   * pointer ingress/exposure, unknown callbacks and alternate control retain
+   * the update. No runtime attribute tree is enumerated. */
+  aggregateowned: method = .int
+    arg selected = .int, capture = .int, root = .int
+    held = dereference _epoch; machine = dereference _stream
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    versionsref = reference _versions; versions = dereference versionsref
+    entry = .int; position = .int; ordinal = .int; rowid = .int; at = .int
+    reset = 0; all = catalog.componentmask('all'); i = .int; j = .int
+    state = .int; other = .int; under = .int; block = .int; edge = .int; first = .int
+    writes = .int; unknownwrite = .int; kind = .string
+    if aggregateprivate(capture,selected,root) = 0 then return 0
+    if aggregateunaliased(capture,selected,root) = 0 then return 0
+    entry = _aghead[selected]
+    do while entry > 0
+      if charge(1) = 0 then return 0
+      position = _agrow[entry]; if position >= capture then leave
+      ordinal = _agoperand[entry]
+      if ordinal > 0 then do
+        rowid = held.row(position); at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+        if _descriptors[at + 26 + (ordinal - 1) * 3] = all then do
+          if (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) = 0 then reset = position
+        end
+      end
+      entry = _agnext[entry]
+    end
+    if reset = 0 then return 0
+    rowid = held.row(reset); state = point(rowid)
+    other = storage(state,_reglocation[selected])
+    if samestorage(other,root) = 0 then return 0
+    do i = reset + 1 to capture - 1
+      if charge(1) = 0 then return 0
+      rowid = held.row(i); kind = machine.kind(rowid)
+      if _agbarrier[i] then return 0
+      block = held.block(rowid)
+      if held.firstinstruction(block) = rowid then do
+        edge = _aginhead[block]
+        do while edge > 0
+          first = held.edgefrom(edge); first = held.lastinstruction(first)
+          if first = 0 then return 0
+          first = held.ordinal(first)
+          if first < reset | first >= i then return 0
+          edge = _aginnext[edge]
+        end
+      end
+      if kind \== 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      do j = 1 to machine.arity(rowid)
+        ordinal = rowreg(rowid,j); if ordinal = 0 then iterate
+        writes = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
+        unknownwrite = writes = 0 & (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0
+        if writes = 0 & unknownwrite = 0 then iterate
+        state = point(rowid); other = storage(state,_reglocation[ordinal])
+        if other = 0 | tighten() = 0 then return 0
+        _queries = _queries + 1; under = versions.storagepathunder(other,root)
+        if settle() = 0 then return 0
+        if under = 0 then iterate
+        if under <> 1 then return 0
+        if unknownwrite then do
+          if aggregatepointerwrite(rowid,j) = 0 then return 0
+          iterate
+        end
+        if j = 1 then do
+          if aggregateownedtransport(machine.opcode(rowid)) = 0 then return 0
+        end
+      end
+    end
+    return _status == 'ok'
+  /** Only component/value observations count here. ENDLIFE is a lifetime
+   * effect and cannot be used as a definition of an empty snapshot value. */
+  aggregatelastread: method = .int
+    arg selected = .int, capture = .int, limit = .int
+    held = dereference _epoch; machine = dereference _stream
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    entry = _aghead[selected]; last = capture; position = .int; rowid = .int; ordinal = .int; at = .int
+    do while entry > 0
+      if charge(1) = 0 then return 0
+      position = _agrow[entry]
+      if position >= limit then leave
+      if position > capture then do
+        ordinal = _agoperand[entry]; rowid = held.row(position)
+        if ordinal = 0 then last = position
+        else do
+          at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+          recipe = _bindingtext[(at - 1) <idiv> 64 + 1]
+          if pos('endlife:',recipe) <> 1 then do
+            if (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) <> 0 then last = position
+          end
+        end
+      end
+      entry = _agnext[entry]
+    end
+    return last
+  /** Mechanical binding actions update the captured pointer family in their
+   * canonical order. This records no scalar or heap fixed point. */
+  aggregatebindings: method = .int
+    arg rowid = .int, position = .int, destination = .int, source = .int, captured = .int, sourceplace = .int, last = .int, expose direct = .int, expose finish = .int
+    machine = dereference _stream
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+    recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
+    i = .int; j = .int; left = .int; right = .int; affected = .int; depth = .int; enduse = .int
+    step = .string; action = .string
+    do i = 1 to words(recipe)
+      step = translate(word(recipe,i),' ',':'); action = word(step,1)
+      if action \== 'captureint' & action \== 'putint' & action \== 'icopy' & action \== 'setint' & action \== 'flags' & action \== 'branch' then do j = 2 to words(step)
+        affected = rowreg(rowid,word(step,j) as .int)
+        if affected = source then direct = 0
+      end
+      left = 0; right = 0
+      if words(step) > 1 then left = rowreg(rowid,word(step,2) as .int)
+      if words(step) > 2 then right = rowreg(rowid,word(step,3) as .int)
+      if action == 'linktoattribute' | action == 'linktoattribute1' | action == 'unlinkattribute' | action == 'unlinkattribute1' then do
+        if right = 0 then do; _agreason = 'unknown-topology-writer'; return 0; end
+        if aggregatewriter(rowid,right,sourceplace,position) = 0 then do; _agreason = 'source-topology-write'; return 0; end
+      end
+      if left = source then do
+        if action == 'unlink' | action == 'link' | action == 'attribute' | action == 'attribute1' | action == 'attribute1add' then direct = 0
+      end
+      if action == 'unlink' then do
+        if left > 0 then do
+          if _agstamp[left] = _aggeneration then do
+            if left = destination & position < last then do; _agreason = 'snapshot-after-reset'; return 0; end
+            _agview[left] = 0
+          end
+        end
+        iterate
+      end
+      if action == 'link' | action == 'attribute' | action == 'attribute1' | action == 'attribute1add' | action == 'attribute1captured' then do
+        if right > 0 then do
+          if _agstamp[right] = _aggeneration & _agview[right] > 0 then do
+            if left = 0 then do; _agreason = 'unknown-view-binding'; return 0; end
+            state = point(rowid); root = storage(state,_reglocation[left])
+            if aggregateprivate(position,left,root,1) = 0 then do; _agreason = 'child-not-private-base'; return 0; end
+            if aggregateunaliased(position,left,root) = 0 then return 0
+            depth = _agview[right]
+            if action \== 'link' then depth = depth + 1
+            if aggregateview(left,depth) = 0 then return 0
+            /* The canonical action establishes this captured view on normal
+             * success. Exact count/effect identity and in-range proof are
+             * separate duties; authored checks and exits remain unchanged. */
+            enduse = aggregatechildlast(left,position)
+            if enduse > finish then finish = enduse
+          end
+          else if left > 0 then do
+            if _agstamp[left] = _aggeneration & _agview[left] > 0 then do; _agreason = 'view-rebound'; return 0; end
+          end
+        end
+        iterate
+      end
+      if action == 'captureint' | action == 'putint' | action == 'icopy' | action == 'setint' | action == 'flags' | action == 'branch' then iterate
+      do j = 2 to words(step)
+        affected = rowreg(rowid,word(step,j) as .int)
+        if affected = 0 then iterate
+        if _agstamp[affected] = _aggeneration & _agview[affected] > 0 then do; _agreason = 'view-lifetime-or-topology'; return 0; end
+      end
+    end
+    return 1
+  /** Current registers that already name this scratch tree are observations
+   * of its old contents/lifetime, not permission to silently delay its COPY. */
+  aggregateunaliased: method = .int
+    arg capture = .int, selected = .int, root = .int
+    held = dereference _epoch; rowid = held.row(capture); state = point(rowid)
+    versionsref = reference _versions; versions = dereference versionsref
+    i = .int; other = .int; under = .int; parent = .int; kind = .string
+    do i = 1 to _regbank[0]
+      if i = selected then iterate
+      other = storage(state,_reglocation[i]); if _status \== 'ok' then return 0
+      if other = 0 then do; _agreason = 'unknown-current-binding'; return 0; end
+      _queries = _queries + 1; under = versions.storagepathunder(other,root)
+      if settle() = 0 then return 0
+      if under = 1 then do; _agreason = 'current-tree-alias'; return 0; end
+      if under = 2 then do
+        /* Incoming borrowed BASE values cannot name this unexposed local
+         * backing. Dynamic SITE and mixed PHI provenance remain uncertain. */
+        do forever
+          kind = versions.storagekind(other); if settle() = 0 then return 0
+          if kind \== 'attribute' then leave
+          other = versions.pathowner(other); if settle() = 0 then return 0
+          if other = 0 then leave
+        end
+        if kind == 'phi' | kind == 'site' then do; _agreason = 'uncertain-tree-alias'; return 0; end
+      end
+    end
+    return 1
+  /** One snapshot proof, with direct redirection or a scoped pointer borrow
+   * as two renderings. The immutable session and use index are shared by every
+   * candidate; compatible non-overlapping windows commit together. */
+  aggregatecandidate: method = .int
+    arg capture = .int, edits_ref = reference .llrxasmachine..edits
+    session_ref = reference self; session = dereference session_ref
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    versionsref = reference _versions; versions = dereference versionsref
+    i = .int; j = .int; at = .int; rowid = .int; selected = .int; root = .int
+    destination = .int; source = .int; captured = .int; sourceplace = .int
+    limit = .int; last = .int; finish = .int; direct = 1; count = 0
+    update = 0; writeback = 0; opcode = .int; writes = .int; reads = .int; flagwriter = .int; unknownwrite = .int
+    accepted = .int; oldblock = .int; block = .int; state = .int
+    edge = .int; from = .int; first = .int; before = .int; selecteddepth = .int
+    kind = .string; recipe = .string; flagrule = .string; banks = .int[]; values = .int[]
+    _agreason = 'incomplete-snapshot'
+    rowid = held.row(capture); destination = session.rowreg(rowid,1); source = session.rowreg(rowid,2)
+    if destination = 0 | source = 0 | destination = source then return 0
+    state = session.point(rowid); root = session.storage(state,_reglocation[destination])
+    if session.aggregateprivate(capture,destination,root) = 0 then do; _agreason = 'observed-scratch'; return 0; end
+    if session.aggregateunaliased(capture,destination,root) = 0 then return 0
+    captured = root; sourceplace = session.storage(state,_reglocation[source])
+    if sourceplace = 0 then do; _agreason = 'unknown-source'; return 0; end
+    limit = session.aggregateextent(capture,destination,last)
+    if limit = 0 then return 0
+    last = session.aggregatelastread(destination,capture,limit)
+    if last <= capture then do; _agreason = 'no-aggregate-use'; return 0; end
+    rowid = held.row(last)
+    if machine.kind(rowid) == 'instruction' then do
+      opcode = machine.opcode(rowid)
+      if opcode = catalog.find('copy','RR') then do
+        if session.rowreg(rowid,1) = source & session.rowreg(rowid,2) = destination then do
+          state = session.point(rowid); root = session.storage(state,_reglocation[source])
+          if session.samestorage(root,sourceplace) = 0 then do; _agreason = 'different-writeback-parent'; return 0; end
+          if session.aggregateowned(source,capture,sourceplace) then do
+            update = 1; writeback = last
+          end
+          else do; _agreason = 'unknown-update-topology'; return 0; end
+        end
+      end
+    end
+    finish = last; if update then finish = writeback - 1
+    if finish >= limit | finish >= held.rows() then do; _agreason = 'unclosed-value-use'; return 0; end
+    if _aggeneration = 9223372036854775806 then do
+      if charge(_regbank[0]) = 0 then return 0
+      do i = 1 to _regbank[0]; _agstamp[i] = 0; end
+      _aggeneration = 1
+    end
+    else _aggeneration = _aggeneration + 1
+    _agfamilycount = 0
+    if session.aggregateview(destination,1) = 0 then return 0
+    before = held.row(capture); oldblock = held.block(before); i = capture + 1
+    do while i <= finish
+      if charge(1) = 0 then return 0
+      if i >= limit | (writeback > 0 & i >= writeback) then do; _agreason = 'child-outlives-snapshot'; return 0; end
+      rowid = held.row(i); kind = machine.kind(rowid)
+      if _touched[rowid] then do; _agreason = 'overlapping-window'; return 0; end
+      block = held.block(rowid)
+      if block > 0 & block <> oldblock then do
+        edge = _aginhead[block]
+        do while edge > 0
+          from = held.edgefrom(edge); first = held.lastinstruction(from)
+          if first = 0 then do; _agreason = 'alternate-entry'; return 0; end
+          first = held.ordinal(first)
+          if first < capture | first >= i then do; _agreason = 'ordinary-join'; return 0; end
+          edge = _aginnext[edge]
+        end
+        oldblock = block
+      end
+      if kind == '.traceevent' then do; i = i + 1; iterate; end
+      if kind == 'label' | kind == '.srcstep' then do; i = i + 1; iterate; end
+      if kind \== 'instruction' | _agbarrier[i] <> 0 then do; _agreason = 'opaque-region'; return 0; end
+      opcode = machine.opcode(rowid); at = session.descriptor(opcode); if at = 0 then return 0
+      recipe = _bindingtext[(at - 1) <idiv> 64 + 1]
+      flagrule = catalog.flagrule(opcode)
+      do j = 1 to machine.arity(rowid)
+        selected = session.rowreg(rowid,j); if selected = 0 then iterate
+        reads = (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0
+        writes = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
+        flagwriter = catalog.flagtarget(opcode) = j & (flagrule == 'band-replace' | flagrule == 'or')
+        unknownwrite = writes = 0 & (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0
+        selecteddepth = 0
+        if _agstamp[selected] = _aggeneration then selecteddepth = _agview[selected]
+        if selecteddepth > 0 then do
+          if session.aggregatereset(rowid,selected,1) then iterate
+          if (pos('endlife:',recipe) = 1) then do
+            accepted = session.aggregatechildlast(selected,i)
+            if accepted > i then do; _agreason = 'lifetime-before-last-use'; return 0; end
+            if selected = destination & i < last then do; _agreason = 'root-lifetime'; return 0; end
+            if session.aggregateaction(-rowid,selected,count) = 0 then return 0
+            _agview[selected] = 0; iterate
+          end
+          if unknownwrite then do
+            if session.aggregatepointerwrite(rowid,j) = 0 then do; _agreason = 'unknown-pointee-write'; return 0; end
+          end
+          if (_descriptors[at + 4] <and> 64) <> 0 & reads then do; _agreason = 'identity-exposure'; return 0; end
+          if session.aggregatecompatible(rowid,j,selected) = 0 then return 0
+          if writes <> 0 | flagwriter then do
+            if update = 0 then do; _agreason = 'snapshot-write'; return 0; end
+            if j = 1 then do
+              if session.aggregateownedtransport(opcode) = 0 then do; _agreason = 'moved-update-topology'; return 0; end
+            end
+          end
+          if selecteddepth = 1 & (reads | (update & (writes <> 0 | flagwriter))) then do
+            if session.aggregateaction(rowid,j,count) = 0 then return 0
+          end
+        end
+        else do
+          if unknownwrite then do
+            if session.aggregatepointerwrite(rowid,j) = 0 then do; _agreason = 'unknown-pointee-write'; return 0; end
+          end
+          if update & reads then do
+            state = session.point(rowid); root = session.storage(state,_reglocation[selected])
+            if root = 0 | session.tighten() = 0 then do; _agreason = 'old-parent-observation'; return 0; end
+            _queries = _queries + 1; accepted = versions.storagepathoverlap(root,sourceplace)
+            if session.settle() = 0 then return 0
+            if accepted <> 0 & session.aggregateprivate(i,selected,root) = 0 then do; _agreason = 'old-parent-observation'; return 0; end
+            if accepted = 1 then do; _agreason = 'old-parent-observation'; return 0; end
+          end
+          if writes <> 0 | flagwriter then do
+            if session.aggregatewriter(rowid,selected,sourceplace,i) = 0 then do; _agreason = 'source-write-or-alias'; return 0; end
+          end
+        end
+      end
+      if session.aggregaterecovery(rowid,i,finish,update) = 0 then return 0
+      if session.aggregatebindings(rowid,i,destination,source,captured,sourceplace,last,direct,finish) = 0 then return 0
+      if session.aggregateexits(rowid,i,finish,update) = 0 then return 0
+      i = i + 1
+    end
+    if _agfamilycount < 2 then do; _agreason = 'no-attribute-view'; return 0; end
+    if update then finish = writeback - 1
+    if finish >= limit | finish >= held.rows() then do; _agreason = 'unclosed-value-use'; return 0; end
+    rowid = held.row(finish + 1)
+    do i = 1 to _agfamilycount
+      selected = _agfamily[i]
+      if _agview[selected] = 0 then iterate
+      if selected = destination & direct then iterate
+      if session.aggregateaction(-rowid,selected,count) = 0 then return 0
+    end
+    if session.settle() = 0 then return 0
+    if direct then do
+      if plans.remove(held.row(capture)) = 0 then return 0
+    end
+    else do
+      if charge(2,32) = 0 then return 0
+      banks[1] = _regbank[destination]; banks[2] = _regbank[source]
+      values[1] = _regnumber[destination]; values[2] = _regnumber[source]
+      opcode = catalog.find('link','RR')
+      if plans.replace(held.row(capture),opcode,'RR',banks,values) = 0 then return 0
+    end
+    do i = 1 to count
+      rowid = _agredirectrow[i]; j = _agredirectordinal[i]
+      if rowid > 0 then do
+        if direct then do
+          if plans.field(rowid,j,'R',_regbank[source],_regnumber[source]) = 0 then return 0
+        end
+      end
+      else do
+        if charge(1,16) = 0 then return 0
+        banks[1] = _regbank[j]; values[1] = _regnumber[j]
+        assembler setattrs banks,1; assembler setattrs values,1
+        opcode = catalog.find('unlink','R')
+        if plans.insert(-rowid,held.row(capture),opcode,'R',banks,values) = 0 then return 0
+      end
+    end
+    if update then do; if plans.remove(held.row(writeback)) = 0 then return 0; end
+    do i = capture to finish; rowid = held.row(i); _touched[rowid] = 1; end
+    if update then do; rowid = held.row(writeback); _touched[rowid] = 1; end
+    call machine.counter('agcopy.admitted')
+    if update then call machine.counter('agcopy.admitted.update')
+    else call machine.counter('agcopy.admitted.getter')
+    if direct then call machine.counter('agcopy.render.direct')
+    else call machine.counter('agcopy.render.borrow')
+    call session.witness(held.row(capture),'aggregate',1,'complete captured snapshot view')
+    return 1
+  /** One optional aggregate family over an immutable epoch. Discovery and
+   * complete coordinate indexing precede candidate point demands; disjoint
+   * windows stage one transaction and are never re-solved after each edit.
+   * @param edits_ref Atomic sparse edit owner for this exact epoch.
+   * @return Number of admitted snapshot windows; refusal publishes no edit. */
+  aggregate: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    session_ref = reference self; session = dereference session_ref
+    held = dereference _epoch; machine = dereference _stream
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    i = .int; rowid = .int; accepted = .int; changed = 0
+    copyopcode = catalog.find('copy','RR'); work = machine.usedwork(); queries = .int
+    if session.aggregateindex() = 0 then return session.completion(0)
+    call machine.counter('agcopy.prepare.work',machine.usedwork() - work)
+    work = machine.usedwork(); queries = _queries
+    do i = 1 to held.rows()
+      if session.charge(1) = 0 then return session.completion(0)
+      rowid = held.row(i)
+      if _touched[rowid] | machine.kind(rowid) \== 'instruction' then iterate
+      if machine.opcode(rowid) <> copyopcode then iterate
+      call machine.counter('agcopy.candidates')
+      accepted = session.aggregatecandidate(i,edits_ref)
+      if _status \== 'ok' then return session.completion(0)
+      if machine.status() \== 'ok' then return session.completion(0)
+      if accepted then changed = changed + 1
+      else do
+        call machine.counter('agcopy.retained.' || _agreason)
+        call session.witness(rowid,'aggregate',0,_agreason)
+      end
+    end
+    call machine.counter('agcopy.query.count',_queries - queries)
+    call machine.counter('agcopy.query-and-plan.work',machine.usedwork() - work)
+    return session.completion(changed)
+  sameplace: method = .int
+    arg left = .int, right = .int
+    if left < 1 | right < 1 then return 0
+    return _regbank[left] = _regbank[right] & _regnumber[left] = _regnumber[right]
+  rowvalue: method = .int
+    arg rowid = .int, ordinal = .int, domain = .int, after = 0
+    selected = rowreg(rowid,ordinal); if selected = 0 then return 0
+    state = point(rowid,after); if state = 0 then return 0
+    root = storage(state,_reglocation[selected]); if root = 0 then return 0
+    return component(state,root,domain)
+  samestorage: method = .int
+    arg left = .int, right = .int
+    if left = 0 | right = 0 then return 0
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1; result = versions.storageequivalent(left,right)
+    if settle() = 0 then return 0
+    return result
+  base: method = .int
+    arg root = .int
+    if root = 0 | tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    _queries = _queries + 1; result = versions.uniquebase(root)
+    if settle() = 0 then return 0
+    return result
+  /** A base is private only with one current pointer and no observed escape.
+   * Pointer aliasing itself does not create an external reference. */
+  isolated: method = .int
+    arg state = .int, selected = .int, root = .int, named = 0
+    if selected < 1 | root = 0 then return 0
+    if _regbank[selected] <> 0 | (_named[selected] & named = 0) | _escape[selected] then return 0
+    machine = dereference _stream
+    if _regnumber[selected] >= machine.minowned(_body) then return 0
+    own = base(root); if own = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    location = versions.storagelocation(own)
+    if settle() = 0 then return 0
+    if location <> _reglocation[selected] then return 0
+    do i = 1 to _regbank[0]
+      if i = selected then iterate
+      other = storage(state,_reglocation[i])
+      if other = 0 then return 0
+      if samestorage(root,other) then return 0
+    end
+    return _status = 'ok'
+  allabsent: method = .int
+    arg state = .int, root = .int, mask = 511
+    bit = 1
+    do domain = 1 to 9
+      if (mask <and> bit) <> 0 then do
+        value = component(state,root,domain)
+        if value = 0 | present(value) <> 0 then return 0
+      end
+      bit = bit * 2
+    end
+    return 1
+  /** The shared value owner remains the only value authority. Reverse use
+   * links cross PHIs only: a COPY source is already read by that instruction,
+   * and its new destination value has a separate physical-use lifetime. */
+  indexvalues: method = .int
+    versionsref = reference _versions; versions = dereference versionsref
+    i = .int; n = .int; child = .int; link = .int; count = .int
+    do forever
+      n = versions.metrics('values')
+      if n <= _vindexed then leave
+      if valuespace(n) = 0 then return 0
+      i = _vindexed + 1
+      do while i <= n
+        kind = versions.valuekind(i); if settle() = 0 then return 0
+        if kind = 'phi' then do
+          count = versions.inputs(i); if settle() = 0 then return 0
+          do ordinal = 1 to count
+            child = versions.input(i,ordinal); if settle() = 0 then return 0
+            if child = 0 then iterate
+            if valuespace(versions.metrics('values')) = 0 then return 0
+            if charge(1,16) = 0 then return 0
+            link = _vdependent[0] + 1; _vdependent[link] = i; _vnext[link] = _vhead[child]; _vhead[child] = link
+          end
+        end
+        i = i + 1
+      end
+      _vindexed = n
+    end
+    return 1
+  valuespace: method = .int
+    arg count = .int
+    first = _vhead[0] + 1
+    if count < first then return 1
+    if charge(count - first + 1,(count - first + 1) * 24) = 0 then return 0
+    do i = first to count; _vhead[i] = 0; _vmarks[i] = 0; _vqueue[i] = 0; end
+    return 1
+  read: method = .int
+    arg state = .int, selected = .int, mask = .int, rowid = .int, domain = .int, ordinal = 0, kind = 0
+    if selected < 1 then return 1
+    bit = 2 ** (domain - 1)
+    if _wanted[domain] = 0 | (mask <and> bit) = 0 then return 1
+    root = storage(state,_reglocation[selected])
+    value = 0; if root > 0 then value = component(state,root,domain)
+    if (_status == 'invalid' | _status == 'limit') then return 0
+    if charge(1,48) = 0 then return 0
+    id = _usevalue[0] + 1; _usevalue[id] = value; _userow[id] = rowid; _usereg[id] = selected
+    _useordinal[id] = ordinal; _usedomain[id] = domain; _usekind[id] = kind
+    if value = 0 & _zerousesready then _zerousemask[selected] = _zerousemask[selected] <or> bit
+    return 1
+  /** Complete the old reachable direct-reference escape census before any
+   * use-consuming family tests isolation. Earlier permutation/guard decisions
+   * retain their original escape frontier. No point fact is requested here. */
+  prepareuses: method = .int
+    if (_usesready <and> 512) <> 0 then return _status = 'ok'
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    i = .int; j = .int; rowid = .int; state = .int; at = .int; selected = .int; mask = .int; semantics = .int
+    do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i)
+      if machine.kind(rowid) = '.traceevent' then iterate
+      state = point(rowid); if state = 0 then iterate
+      if graph.reachable(held.block(rowid)) = 0 then iterate
+      if machine.kind(rowid) <> 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      semantics = _descriptors[at + 4]
+      do j = 1 to machine.arity(rowid)
+        selected = rowreg(rowid,j); if selected = 0 then iterate
+        mask = _descriptors[at + 24 + (j - 1) * 3]
+        if mask = 0 & (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0 then mask = 511
+        if (semantics <and> 64) <> 0 & mask <> 0 then _escape[selected] = 1
+      end
+    end
+    if _status <> 'ok' then return 0
+    _usesready = _usesready <or> 512
+    return 1
+  /** Actual reads include implicit count windows and metadata observations.
+   * A fallthrough boundary consumes its live frame; a real return does not
+   * manufacture an observation of unrelated owned locals. Each requested
+   * domain retains the original observation order and appends stable use IDs. */
+  uses: method = .int
+    arg domain = .int, required = 0
+    bit = 2 ** (domain - 1)
+    i = .int
+    if _zerousesready = 0 then do
+      if prepareuses() = 0 then return 0
+      if charge(_regbank[0] + 9,(_regbank[0] + 9) * 8) = 0 then return 0
+      do i = 1 to _regbank[0]; _zerousemask[i] = 0; end
+      do i = 1 to 9; _zerousepos[i] = 1; end
+      _zerousesready = 1
+    end
+    if required > 0 & (_zerousemask[required] <and> bit) <> 0 then return 0
+    if (_usesready <and> bit) <> 0 then return _status = 'ok'
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    j = .int; rowid = .int; at = .int; selected = .int; state = .int; ordinal = .int; mask = .int
+    guard = .int; count = .int; visible = .int
+    do i = _zerousepos[domain] to held.rows()
+      /* Publish the resume coordinate only between complete rows. */
+      if required > 0 & (_zerousemask[required] <and> bit) <> 0 then do
+        _zerousepos[domain] = i
+        return 0
+      end
+      if charge(1) = 0 then return 0
+      rowid = held.row(i)
+      if machine.kind(rowid) = '.traceevent' then iterate
+      state = point(rowid); if state = 0 then iterate
+      if graph.reachable(held.block(rowid)) = 0 then iterate
+      if machine.kind(rowid) <> 'instruction' then do
+        do j = 1 to machine.arity(rowid)
+          selected = rowreg(rowid,j)
+          if selected > 0 & machine.kind(rowid) <> '.inlinedprivate' then do
+            if read(state,selected,511,rowid,domain,0,1) = 0 then return 0
+          end
+        end
+        iterate
+      end
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      semantics = _descriptors[at + 4]
+      /* An unresolved selected child may be any currently tracked pointee.
+       * Preserve its typed read with the existing opaque-use kind, without
+       * manufacturing a root component read or demanding a path solver. */
+      if _catalog.attributekind(machine.opcode(rowid)) = 1 then do
+        mask = _catalog.attributecomponent(machine.opcode(rowid))
+        if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
+        do selected = 1 to _regbank[0]
+          if read(state,selected,mask,rowid,domain,0,2) = 0 then return 0
+        end
+      end
+      do j = 1 to machine.arity(rowid)
+        selected = rowreg(rowid,j); if selected = 0 then iterate
+        mask = _descriptors[at + 24 + (j - 1) * 3]
+        readkind = 0
+        if mask = 0 & (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0 then do; mask = 511; readkind = 2; end
+        if (semantics <and> 64) <> 0 & mask <> 0 then mask = 511
+        if mask > 0 then do; if read(state,selected,mask,rowid,domain,j,readkind) = 0 then return 0; end
+      end
+      implicit = _descriptors[at + 3]
+      if implicit >= 3 & implicit <= 5 then do
+        selected = reg(0,implicit - 3)
+        if selected > 0 then do; if read(state,selected,1,rowid,domain,0) = 0 then return 0; end
+      end
+      if _descriptors[at + 55] then do
+        ordinal = held.ordinal(rowid)
+        do selected = 1 to _regbank[0]
+          if _regbank[selected] <> 0 | _regnumber[selected] >= machine.minowned(_body) then do
+            if read(state,selected,511,rowid,domain,0,2) = 0 then return 0
+          end
+          else if _callbase[ordinal] >= 0 & _regnumber[selected] > _callbase[ordinal] then do
+            versionsref = reference _versions; versions = dereference versionsref
+            guard = versions.truth(_callunsafe[ordinal]); if settle() = 0 then return 0
+            count = constanttoken(_callcount[ordinal])
+            if aggregatecallvisible(ordinal,selected,guard,count) then do; if read(state,selected,511,rowid,domain,0,2) = 0 then return 0; end
+          end
+        end
+      end
+    end
+    _zerousepos[domain] = held.rows() + 1
+    if required > 0 & (_zerousemask[required] <and> bit) <> 0 then return 0
+    do i = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      boundary = held.edgeboundary(i)
+      if boundary = '' then iterate
+      state = _edgeexit[i]; if state = 0 then iterate
+      do selected = 1 to _regbank[0]
+        visible = boundary = 'fallthrough' | boundary = 'unknown' | _regbank[selected] <> 0 | _escape[selected]
+        if _regbank[selected] = 0 & _regnumber[selected] >= machine.minowned(_body) then visible = 1
+        if visible then do; if read(state,selected,511,held.edgerow(i),domain,0,3) = 0 then return 0; end
+      end
+    end
+    if indexvalues() = 0 then return 0
+    if _status <> 'ok' then return 0
+    _usesready = _usesready <or> bit
+    return 1
+  /** Return every read reached through a PHI dependence. Unknown point
+   * storage on the same physical coordinate is an explicit incomplete use. */
+  selectuses: method = .int
+    arg value = .int, selected = .int, domain = .int
+    _selectedcount = 0; _selectedcomplete = 1
+    if value < 1 then return 0
+    if uses(domain,selected) = 0 then return 0
+    if indexvalues() = 0 then return 0
+    _generation = _generation + 1; _vmarks[value] = _generation
+    head = 1; tail = 1; _vqueue[1] = value
+    do while head <= tail
+      node = _vqueue[head]; head = head + 1
+      link = _vhead[node]
+      do while link > 0
+        if charge(1) = 0 then return 0
+        child = _vdependent[link]; link = _vnext[link]
+        if _vmarks[child] = _generation then iterate
+        _vmarks[child] = _generation; tail = tail + 1; _vqueue[tail] = child
+      end
+    end
+    do i = 1 to _usevalue[0]
+      if charge(1) = 0 then return 0
+      if _usedomain[i] <> domain then iterate
+      if _usevalue[i] = 0 then do
+        if _usereg[i] = selected then _selectedcomplete = 0
+        iterate
+      end
+      if _vmarks[_usevalue[i]] <> _generation then iterate
+      if charge(0,8) = 0 then return 0
+      _selectedcount = _selectedcount + 1; _selecteduses[_selectedcount] = i
+    end
+    return _selectedcomplete
+  editable: method = .int
+    arg rowid = .int
+    machine = dereference _stream; held = dereference _epoch; graph = dereference _index
+    if rowid < 1 | _touched[rowid] then return 0
+    if machine.kind(rowid) <> 'instruction' | machine.protected(rowid) then return 0
+    block = held.block(rowid); if block < 1 then return 0
+    return graph.reachable(block)
+  remove: method = .int
+    arg edits_ref = reference .llrxasmachine..edits, rowid = .int, family = .string
+    plans = dereference edits_ref; machine = dereference _stream
+    if _touched[rowid] then return 0
+    accepted = plans.remove(rowid)
+    if accepted then do
+      _touched[rowid] = 1; call machine.counter('proved.' || family)
+      call witness(rowid,family,1,'proved')
+    end
+    return accepted > 0
+  /** K01 is a sparse mapping proof. The interval must neither observe either
+   * pointer coordinate nor change its mapping; unrelated scalar writes stay. */
+  permutations: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if scan() = 0 | _semanticadmitted = 0 | _candidate[20] = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream
+    i = .int; j = .int; k = .int; first = .int; last = .int; left = .int; right = .int; at = .int; observed = .int
+    changed = 0
+    do i = 1 to held.rows()
+      first = held.row(i); if editable(first) = 0 then iterate
+      name = mnemonic(first)
+      if name = 'swapn' & machine.arity(first) = 4 then do
+        if rowreg(first,1) = rowreg(first,3) & rowreg(first,2) = rowreg(first,4) then do
+          changed = changed + remove(edits_ref,first,'K01'); iterate
+        end
+      end
+      if name <> 'swap' then iterate
+      left = rowreg(first,1); right = rowreg(first,2)
+      if left = 0 | right = 0 then iterate
+      beforeleft = storage(point(first),_reglocation[left]); beforeright = storage(point(first),_reglocation[right])
+      if beforeleft = 0 | beforeright = 0 then iterate
+      if samestorage(beforeleft,beforeright) then do
+        changed = changed + remove(edits_ref,first,'K01'); iterate
+      end
+      do j = i + 1 to held.rows()
+        last = held.row(j); if _touched[last] then iterate
+        if machine.kind(last) <> 'instruction' then do
+          iterate
+        end
+        if editable(last) = 0 then iterate
+        at = descriptor(machine.opcode(last)); if at = 0 then return 0
+        if mnemonic(last) = 'swap' then do
+          if (rowreg(last,1) = left & rowreg(last,2) = right) | (rowreg(last,1) = right & rowreg(last,2) = left) then do
+            if dominates(first,last) = 0 then iterate
+            afterleft = storage(point(last,1),_reglocation[left]); afterright = storage(point(last,1),_reglocation[right])
+            if samestorage(beforeleft,afterleft) & samestorage(beforeright,afterright) & permutationclear(first,last,left,right) then do
+              changed = changed + remove(edits_ref,first,'K01'); changed = changed + remove(edits_ref,last,'K01')
+            end
+            leave
+          end
+        end
+      end
+    end
+    if changed | _status <> 'ok' then call report()
+    return changed
+  /** Reachable observation slice before the restoring swap. Nonlocal sinks
+   * do not read a private frame; real fallthrough and local/async handlers do.
+   * An unrelated permutation changes no coordinate in this pair. */
+  permutationclear: method = .int
+    arg first = .int, last = .int, left = .int, right = .int
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    i = .int; j = .int; child = .int; block = .int; rowid = .int; at = .int; selected = .int; implicit = .int
+    if _named[left] | _named[right] | _escape[left] | _escape[right] then return 0
+    if charge(graph.blocks() + held.rows(),0) = 0 then return 0
+    do i = 1 to graph.blocks(); _reachmarks[i] = 0; end
+    _reachfrom = 0; startblock = held.block(first); stopblock = held.block(last)
+    _reachmarks[startblock] = 1; _reachqueue[1] = startblock; head = 1; tail = 1
+    if graph.blocks() >= 3 then do
+      if _reachmarks[3] = 0 then do; tail = tail + 1; _reachqueue[tail] = 3; _reachmarks[3] = 1; end
+    end
+    do while head <= tail
+      block = _reachqueue[head]; head = head + 1
+      if block = stopblock then iterate
+      do i = 1 to graph.successors(block)
+        if charge(1) = 0 then return 0
+        child = graph.successor(block,i)
+        if _reachmarks[child] then iterate
+        _reachmarks[child] = 1; tail = tail + 1; _reachqueue[tail] = child
+      end
+    end
+    do i = 1 to held.rows()
+      rowid = held.row(i); block = held.block(rowid)
+      if block < 1 then iterate
+      if _reachmarks[block] = 0 | rowid = first | rowid = last then iterate
+      if block = startblock & i <= held.ordinal(first) then iterate
+      if block = stopblock & i >= held.ordinal(last) then iterate
+      if machine.kind(rowid) <> 'instruction' then do
+        do j = 1 to machine.arity(rowid)
+          if rowreg(rowid,j) = left | rowreg(rowid,j) = right then return 0
+        end
+        iterate
+      end
+      if machine.protected(rowid) then return 0
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _catalog.attributekind(machine.opcode(rowid)) <> 0 then return 0
+      if _descriptors[at + 1] <> 0 | _descriptors[at + 2] <> 0 | machine.corefact(machine.opcode(rowid),14) <> 0 then return 0
+      do j = 1 to machine.arity(rowid)
+        if rowreg(rowid,j) = left | rowreg(rowid,j) = right then return 0
+      end
+      implicit = _descriptors[at + 3]
+      if implicit >= 3 & implicit <= 5 then do
+        selected = reg(0,implicit - 3)
+        if selected = left | selected = right then return 0
+      end
+      else if implicit <> 0 & implicit <> 6 then return 0
+      if _descriptors[at] <> 0 | (_descriptors[at + 4] <and> 8192) <> 0 then return 0
+    end
+    do i = 1 to held.edges()
+      if _reachmarks[held.edgefrom(i)] = 0 then iterate
+      if held.edgefrom(i) = stopblock then iterate
+      if held.edgeboundary(i) = 'fallthrough' | held.edgeboundary(i) = 'unknown' then return 0
+    end
+    return 1
+  /** Native write-once local-copy floor remains available even when the
+   * procedure exceeds the optional component-state product bound. */
+  localcopies: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    opname = .string
+    if _candidate[15] = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    occurrences = .int[]; observed = .int[]
+    i = .int; j = .int; rowid = .int; at = .int; selected = .int; nextrow = .int; ordinal = .int
+    if charge(_regbank[0],_regbank[0] * 16) = 0 then return 0
+    do i = 1 to _regbank[0]; occurrences[i] = 0; observed[i] = _named[i]; end
+    all = 0; range = -1
+    do i = 1 to held.rows()
+      rowid = held.row(i); if machine.kind(rowid) <> 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      do j = 1 to machine.arity(rowid)
+        if charge(1) = 0 then return 0
+        selected = rowreg(rowid,j); if selected > 0 then occurrences[selected] = occurrences[selected] + 1
+      end
+      implicit = _descriptors[at + 3]
+      if _descriptors[at] <> 0 then all = 1
+      if implicit >= 3 & implicit <= 5 then do
+        selected = reg(0,implicit - 3); if selected > 0 then observed[selected] = 1
+      end
+      else if implicit = 1 then do
+        do j = 1 to 2
+          bank = .int; number = .int
+          if machine.decodeindex(_body,machine.value(rowid,j),bank,number) = 0 then all = 1
+          else do; selected = reg(bank,number); if selected > 0 then observed[selected] = 1; end
+        end
+      end
+      else if implicit = 7 then do
+        selected = rowreg(rowid,3)
+        if selected = 0 then all = 1
+        else if _regbank[selected] <> 0 then all = 1
+        else if range < 0 | range > _regnumber[selected] then range = _regnumber[selected]
+      end
+      else if implicit <> 0 & implicit <> 6 then all = 1
+      if (_descriptors[at + 4] <and> 6) <> 0 & implicit <> 7 then all = 1
+    end
+    if all then return 0
+    changed = 0
+    do i = 1 to held.rows() - 1
+      rowid = held.row(i); nextrow = held.row(i + 1)
+      if editable(rowid) = 0 | editable(nextrow) = 0 then iterate
+      opname = mnemonic(rowid)
+      if (opname \== 'icopy' & opname \== 'fcopy' & opname \== 'scopy') then iterate
+      destination = rowreg(rowid,1); source = rowreg(rowid,2)
+      if destination = 0 | source = 0 | destination = source then iterate
+      if _regbank[destination] <> 0 | occurrences[destination] <> 2 | observed[destination] then iterate
+      if range >= 0 & _regnumber[destination] > range then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 2] <> 0 | _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 then iterate
+      bit = _descriptors[at + 25]
+      at = descriptor(machine.opcode(nextrow)); if at = 0 then return 0
+      if _descriptors[at] <> 0 | _descriptors[at + 2] <> 0 | _descriptors[at + 5] <> 0 | _descriptors[at + 11] <> 0 then iterate
+      ordinal = 0; valid = 1
+      do j = 1 to machine.arity(nextrow)
+        if rowreg(nextrow,j) <> destination then iterate
+        if ordinal > 0 | _descriptors[at + 24 + (j - 1) * 3] <> bit | _descriptors[at + 25 + (j - 1) * 3] <> 0 then valid = 0
+        ordinal = j
+      end
+      if valid = 0 | ordinal = 0 then iterate
+      if plans.field(nextrow,ordinal,'R',_regbank[source],_regnumber[source]) = 0 then return 0
+      _touched[nextrow] = 1
+      changed = changed + remove(edits_ref,rowid,'local-single-use')
+    end
+    return changed
+  selfcopies: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[14] = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; changed = 0
+    do i = 1 to held.rows()
+      rowid = held.row(i); if editable(rowid) = 0 then iterate
+      name = mnemonic(rowid)
+      if (name \== 'copy' & name \== 'icopy' & name \== 'fcopy' & name \== 'scopy' & name \== 'dcopy' & name \== 'acopy' & name \== 'bcopy') | machine.arity(rowid) <> 2 then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 18] = 0 then iterate
+      left = rowreg(rowid,1); right = rowreg(rowid,2); if left = 0 | right = 0 then iterate
+      state = point(rowid); one = storage(state,_reglocation[left]); two = storage(state,_reglocation[right])
+      if samestorage(one,two) then changed = changed + remove(edits_ref,rowid,'M04')
+    end
+    return changed
+  constants: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    fieldtag = .string
+    if _candidate[12] = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; changed = 0
+    do i = 1 to held.rows()
+      rowid = held.row(i); if editable(rowid) = 0 then iterate
+      if mnemonic(rowid) <> 'load' | machine.arity(rowid) <> 2 then iterate
+      fieldtag = machine.fieldtype(rowid,2)
+      if (fieldtag \== 'I' & fieldtag \== 'F') then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 then iterate
+      selected = rowreg(rowid,1); if selected = 0 then iterate
+      state = point(rowid); root = storage(state,_reglocation[selected]); if root = 0 then iterate
+      domain = maskdomain(_descriptors[at + 15]); if domain = 0 then iterate
+      value = component(state,root,domain); token = constanttoken(value)
+      if token = 0 | token <> rowliteral(rowid,2) then iterate
+      if allabsent(state,root,192) = 0 then iterate
+      changed = changed + remove(edits_ref,rowid,'M02')
+    end
+    return changed
+  nulls: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[13] = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; changed = 0
+    do i = 1 to held.rows()
+      rowid = held.row(i); if editable(rowid) = 0 then iterate
+      if mnemonic(rowid) <> 'null' | machine.arity(rowid) <> 1 then iterate
+      selected = rowreg(rowid,1); if selected = 0 then iterate
+      state = point(rowid); root = storage(state,_reglocation[selected]); if root = 0 then iterate
+      if allabsent(state,root) then changed = changed + remove(edits_ref,rowid,'M03')
+    end
+    return changed
+  /** Every non-cyclic derived leaf must carry the same derivation, input
+   * value and relevant numeric/effect clock. This is a use of the shared
+   * COPY/PHI graph, not a second fixed-point analysis. */
+  derivationcovered: method = .int
+    arg value = .int, rowid = .int, sourcevalue = .int, derivation = .int
+    if value < 1 | sourcevalue < 1 then return 0
+    if indexvalues() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    child = .int; j = .int; one = .int; two = .int
+    head = 1; tail = 1; leaves = 0; _generation = _generation + 1
+    _vqueue[1] = value; _vmarks[value] = _generation
+    machine = dereference _stream
+    do while head <= tail
+      value = _vqueue[head]; head = head + 1
+      if charge(1) = 0 then return 0
+      kind = versions.valuekind(value); if settle() = 0 then return 0
+      if kind = 'phi' | kind = 'copy' then do
+        count = 1; if kind = 'phi' then count = versions.inputs(value)
+        if settle() = 0 then return 0
+        do j = 1 to count
+          if kind = 'copy' then child = versions.source(value)
+          else child = versions.input(value,j)
+          if settle() = 0 | child = 0 then return 0
+          if valuespace(versions.metrics('values')) = 0 then return 0
+          if _vmarks[child] = _generation then iterate
+          tail = tail + 1; _vqueue[tail] = child; _vmarks[child] = _generation
+        end
+        iterate
+      end
+      if kind <> 'derived' then return 0
+      token = versions.valuetoken(value); producer = versions.valueorigin(value); child = versions.source(value)
+      if settle() = 0 then return 0
+      if token <> derivation | equivalent(child,sourcevalue) = 0 then return 0
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 10] <> 0 then do
+        one = component(point(producer),_effectlocation,10); two = component(point(rowid),_effectlocation,10)
+        if equivalent(one,two) = 0 then return 0
+      end
+      /* An indirect write can reach a value through an alias even though
+       * its owned BASE identity survives. Only unchanged alias topology and
+       * one private pointer at both points allow the unescaped exception. */
+      one = component(point(producer,1),_effectlocation,15); two = component(point(rowid),_effectlocation,15)
+      if equivalent(one,two) = 0 then do
+        one = component(point(producer,1),_effectlocation,14); two = component(point(rowid),_effectlocation,14)
+        if equivalent(one,two) = 0 then return 0
+        generatorreg = rowreg(producer,1); candidatereg = rowreg(rowid,1)
+        if generatorreg = 0 | candidatereg = 0 then return 0
+        generatorstate = point(producer,1); candidatestate = point(rowid)
+        generatorroot = storage(generatorstate,_reglocation[generatorreg]); candidateroot = storage(candidatestate,_reglocation[candidatereg])
+        if samestorage(generatorroot,candidateroot) = 0 then return 0
+        if isolated(generatorstate,generatorreg,generatorroot) = 0 | isolated(candidatestate,candidatereg,candidateroot) = 0 then return 0
+      end
+      leaves = leaves + 1
+    end
+    return leaves > 0
+  derivations: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[11] = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; changed = 0
+    do i = 1 to held.rows()
+      rowid = held.row(i); if editable(rowid) = 0 then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      derivation = _descriptors[at + 7]; if derivation = 0 then iterate
+      if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 11] <> 0 then iterate
+      domain = maskdomain(_descriptors[at + 25]); sourcedomain = maskdomain(_descriptors[at + 9])
+      if domain = 0 | sourcedomain = 0 | domain = sourcedomain then iterate
+      selected = rowreg(rowid,1); if selected = 0 then iterate
+      state = point(rowid); root = storage(state,_reglocation[selected]); if root = 0 then iterate
+      if allabsent(state,root,_descriptors[at + 26]) = 0 then iterate
+      value = component(state,root,domain); sourcevalue = rowvalue(rowid,_descriptors[at + 8] + 1,sourcedomain)
+      if derivationcovered(value,rowid,sourcevalue,derivation) then changed = changed + remove(edits_ref,rowid,'M01')
+    end
+    return changed
+  /** Validate a complete, single-component explicit-use substitution before
+   * staging any operand. Metadata, call windows, phis with mixed values and
+   * source rebinding keep this particular copy. */
+  redirectable: method = .int
+    arg value = .int, destination = .int, source = .int, domain = .int, sourcevalue = .int, sourceplace = .int
+    if selectuses(value,destination,domain) = 0 | _selectedcount = 0 then return 0
+    machine = dereference _stream; held = dereference _epoch
+    bit = 2 ** (domain - 1)
+    do j = 1 to _selectedcount
+      use = _selecteduses[j]; rowid = _userow[use]
+      if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then return 0
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      ordinal = _useordinal[use]
+      if _descriptors[at + 24 + (ordinal - 1) * 3] <> bit | _descriptors[at + 25 + (ordinal - 1) * 3] <> 0 then return 0
+      state = point(rowid); current = storage(state,_reglocation[source])
+      if samestorage(current,sourceplace) = 0 then return 0
+      currentvalue = component(state,current,domain)
+      if equivalent(currentvalue,sourcevalue) = 0 | equivalent(_usevalue[use],sourcevalue) = 0 then return 0
+    end
+    return 1
+  redirect: method = .int
+    arg edits_ref = reference .llrxasmachine..edits, source = .int
+    plans = dereference edits_ref; machine = dereference _stream
+    do j = 1 to _selectedcount
+      use = _selecteduses[j]; rowid = _userow[use]
+      if plans.field(rowid,_useordinal[use],'R',_regbank[source],_regnumber[source]) = 0 then return 0
+      _touched[rowid] = 1
+    end
+    return 1
+  /** Discover a strict local suffix reaching a counted invocation.
+   * Existing isolation supplies the unique initial BASE. Any binding or
+   * reference acquisition mentioning that coordinate (including a source)
+   * ends this cheap continuity claim. Other scalar setters cannot reach it.
+   * Unknown effects retain the original proof route, not the copy itself.
+   * Scratch is sparse admitted coordinates, never declared frame holes. */
+  copycallwindows: method = .int
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired copy window owner')
+    if scan() = 0 then return 0
+    if _copycallsready then return _status = 'ok'
+    held = dereference _epoch; machine = dereference _stream
+    rows = held.rows(); coordinates = _regbank[0]; blocks = held.codeblocks() + 7
+    i = .int; j = .int; d = .int; rowid = .int; block = .int; at = .int; n = .int
+    selected = .int; destination = .int; domain = .int; mask = .int; bit = .int; slot = .int
+    currentblock = -1; called = 0; barrier = 0; entrylabel = 0
+    writes = .int[]; bindings = .int[]
+    incoming = .int[]; predecessor = .int[]; outgoing = .int[]
+    if rows > 9223372036854775807 - 6 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window rows')
+    if blocks > (9223372036854775807 - rows - 6) <idiv> 3 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window blocks')
+    cells = rows + blocks * 3 + 6
+    if coordinates > (9223372036854775807 - cells) <idiv> 10 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window extent')
+    cells = cells + coordinates * 10
+    if cells > 9223372036854775807 <idiv> 8 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window bytes')
+    if charge(cells,cells * 8) = 0 then return 0
+    do i = 1 to coordinates * 9; writes[i] = 0; end
+    do i = 1 to coordinates; bindings[i] = 0; end
+    do i = 1 to blocks; incoming[i] = 0; predecessor[i] = 0; outgoing[i] = 0; end
+    do i = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      from = held.edgefrom(i); target = held.edgeto(i)
+      incoming[target] = incoming[target] + 1; outgoing[from] = outgoing[from] + 1
+      if held.edgecomplete(i) & held.edgekind(i) == 'normal' & held.edgephase(i) == 'none' & held.edgeboundary(i) == '' then predecessor[target] = from
+    end
+    do i = rows to 1 by -1
+      if charge(1) = 0 then return 0
+      _copycalls[i] = 0; rowid = held.row(i); block = held.block(rowid)
+      if block <> currentblock then do
+        /* CALL's own failure point starts a block before reading its actuals.
+         * Bridge only its unique ordinary setup edge, never a join or another
+         * signal/control boundary. The CALL's outgoing routes stay unchanged. */
+        bridge = 0
+        if called > 0 & block >= 8 & currentblock = block + 1 & entrylabel = 0 then do
+          if incoming[currentblock] = 1 & predecessor[currentblock] = block & outgoing[block] = 1 & (barrier = 0 | barrier >= called) then do
+            if held.firstinstruction(currentblock) = held.row(called) then do
+              at = descriptor(machine.opcode(held.row(called))); if at = 0 then return 0
+              bridge = _descriptors[at + 5] <> 0
+            end
+          end
+        end
+        currentblock = block; entrylabel = 0
+        if bridge = 0 then do; called = 0; barrier = 0; end
+      end
+      /* Earlier family plans are not reflected in this immutable epoch. */
+      if _touched[rowid] then do; barrier = i; iterate; end
+      kind = machine.kind(rowid)
+      if kind <> 'instruction' then do
+        if kind == 'label' then entrylabel = 1
+        if kind <> 'label' & kind <> '.srcstep' & kind <> '.traceevent' & kind <> '.meta' then barrier = i
+        iterate
+      end
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      n = (at - 1) <idiv> 64 + 1; name = _mnemonics[n]
+      if called > i & block > 0 & (barrier = 0 | barrier >= called) then do
+        if (name == 'icopy' | name == 'fcopy' | name == 'scopy') then do
+          destination = rowreg(rowid,1); domain = maskdomain(_descriptors[at + 25])
+          if destination > 0 & domain > 0 then do
+            slot = (destination - 1) * 9 + domain
+            if (writes[slot] = 0 | writes[slot] >= called) & (bindings[destination] = 0 | bindings[destination] >= called) then _copycalls[i] = called
+          end
+        end
+      end
+      /* Update after discovery: the candidate's own write is excluded. */
+      if _descriptors[at + 55] then called = i
+      /* 12160 groups reference access/retirement, lifetime, indirect writes
+       * and opaque effects. These preserve the old route when unsupported. */
+      if _descriptors[at] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 3] <> 0 | _catalog.attributekind(machine.opcode(rowid)) <> 0 | (_descriptors[at + 4] <and> 12160) <> 0 then barrier = i
+      do j = 1 to machine.arity(rowid)
+        if charge(10) = 0 then return 0
+        selected = rowreg(rowid,j); if selected = 0 then iterate
+        mask = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
+        if (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0 then mask = 511
+        bit = 1
+        do d = 1 to 9
+          if (mask <and> bit) <> 0 then writes[(selected - 1) * 9 + d] = i
+          bit = bit * 2
+        end
+        /* 16/64 are canonical alias/reference creation semantic bits. */
+        if _bindingtext[n] <> '' | (_descriptors[at + 4] <and> 80) <> 0 then bindings[selected] = i
+      end
+    end
+    _copycallsready = 1
+    return 1
+  /** Reuse the existing implicit-use refusal, including uncertain windows.
+   * This discovers no narrower call range: a possible unchanged observation
+   * is already nonrewritable by the explicit-operand M05 transaction. */
+  copycallobserved: method = .int
+    arg ordinal = .int, destination = .int
+    if ordinal < 1 | ordinal > _copycalls[0] then return 0
+    called = _copycalls[ordinal]; if called = 0 then return 0
+    if _regbank[destination] <> 0 | _callbase[called] < 0 then return 0
+    distance = _regnumber[destination] - _callbase[called]
+    if distance < 1 | _callcount[called] = 0 then return 0
+    held = dereference _epoch; rowid = held.row(called)
+    selected = reg(0,_callbase[called]); if selected = 0 then return 0
+    if aggregateprefixcount(rowid,selected) = 0 | aggregateprefixcount(rowid,destination) = 0 then return 0
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    guard = versions.truth(_callunsafe[called]); if settle() = 0 then return 0
+    count = 0
+    if guard = 0 then count = constanttoken(_callcount[called])
+    if _status <> 'ok' then return 0
+    return aggregatecallvisible(called,destination,guard,count)
+  typedcopies: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    /* Public consumers may revisit one session with more staged rows. */
+    _copycallsready = 0
+    if _candidate[15] = 0 then return 0
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; changed = 0
+    do i = 1 to held.rows()
+      rowid = held.row(i); if editable(rowid) = 0 then iterate
+      name = mnemonic(rowid); if (name \== 'icopy' & name \== 'fcopy' & name \== 'scopy') then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 then iterate
+      domain = maskdomain(_descriptors[at + 25]); if domain = 0 then iterate
+      destination = rowreg(rowid,1); source = rowreg(rowid,2); if destination = 0 | source = 0 then iterate
+      state = point(rowid); root = storage(state,_reglocation[destination])
+      if isolated(state,destination,root) = 0 then iterate
+      /* A positive redirect changes later touched rows. Once that happens,
+       * use the original proof for the rest of this immutable transaction. */
+      if changed = 0 then do
+        if copycallwindows() = 0 then return 0
+        if copycallobserved(i,destination) then do
+          call machine.counter('retained.M05.fixed-actual')
+          iterate
+        end
+        if _status <> 'ok' then return 0
+      end
+      sourceplace = storage(state,_reglocation[source]); if sourceplace = 0 then iterate
+      sourcevalue = component(state,sourceplace,domain); value = rowvalue(rowid,1,domain,1)
+      if sourcevalue = 0 | value = 0 then iterate
+      if redirectable(value,destination,source,domain,sourcevalue,sourceplace) = 0 then iterate
+      if redirect(edits_ref,source) = 0 then return 0
+      changed = changed + remove(edits_ref,rowid,'M05')
+    end
+    return changed
+  /** M06 keeps physical adjacency. A total producer may write the copy's
+   * destination directly only when its temporary has no other observation. */
+  producers: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[16] = 0 then return 0
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    changed = 0
+    do i = 1 to held.rows() - 1
+      producer = held.row(i); copied = held.row(i + 1)
+      if editable(producer) = 0 | editable(copied) = 0 then iterate
+      name = mnemonic(copied); if name <> 'icopy' & name <> 'fcopy' then iterate
+      at = descriptor(machine.opcode(producer)); if at = 0 then return 0
+      if _descriptors[at + 1] <> 0 | _descriptors[at + 2] <> 0 | _descriptors[at + 3] <> 0 | _descriptors[at + 4] <> 0 | _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 11] <> 0 then iterate
+      temporary = rowreg(producer,1); destination = rowreg(copied,1)
+      if temporary = 0 | destination = 0 | temporary = destination | rowreg(copied,2) <> temporary then iterate
+      if _regbank[temporary] <> 0 | _regbank[destination] <> 0 then iterate
+      domain = 1; if name = 'fcopy' then domain = 2
+      bit = 2 ** (domain - 1); if _descriptors[at + 25] <> bit then iterate
+      before = point(producer); one = storage(before,_reglocation[temporary]); two = storage(before,_reglocation[destination])
+      /* The destination coordinate is preserved, including named metadata;
+       * only the unobserved temporary is retired by producer forwarding. */
+      if isolated(before,temporary,one) = 0 | isolated(before,destination,two,1) = 0 then iterate
+      if allabsent(before,one,511 - bit) = 0 | allabsent(before,two,_descriptors[at + 26]) = 0 then iterate
+      sourcevalue = rowvalue(producer,1,domain,1)
+      if selectuses(sourcevalue,temporary,domain) = 0 | _selectedcount <> 1 then iterate
+      use = _selecteduses[1]
+      if _userow[use] <> copied | _useordinal[use] <> 2 | _usekind[use] <> 0 then iterate
+      observed = 0
+      do j = 2 to machine.arity(producer)
+        if rowreg(producer,j) = destination then observed = 1
+      end
+      if observed then iterate
+      if plans.field(producer,1,'R',_regbank[destination],_regnumber[destination]) = 0 then return 0
+      _touched[producer] = 1
+      changed = changed + remove(edits_ref,copied,'M06')
+    end
+    return changed
+  /** A structural footprint can prove absence of other observations without
+   * resolving unrelated values. Exactly two mentions identify the producer
+   * and its adjacent consumer only after the existing BASE isolation check.
+   * Any mapping/reference touch adds a mention; unknown hidden scopes retain
+   * the exact use proof. Opaque writes alone do not observe the whole frame. */
+  coordinatefootprint: method = .int
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired coordinate footprint')
+    if scan() = 0 then return 0
+    if _footprintready then return _status = 'ok'
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream
+    coordinates = _regbank[0]
+    i = .int; j = .int; rowid = .int; at = .int; selected = .int
+    implicit = .int; knowncall = .int; mask = .int; boundary = .string
+    if coordinates > 9223372036854775807 <idiv> 8 - 1 then return fail('invalid','LL_RXAS_LEGACY_PROOF: coordinate footprint extent')
+    if charge(coordinates + 1,(coordinates + 1) * 8) = 0 then return 0
+    do i = 1 to coordinates; _mentions[i] = 0; end
+    _footprintmask = 0; _footprintbase = 9223372036854775807
+    do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i)
+      /* Earlier plans may introduce operands absent from this epoch. */
+      if _touched[rowid] then _footprintmask = 511
+      if machine.kind(rowid) == '.traceevent' | machine.kind(rowid) == '.inlinedprivate' then iterate
+      do j = 1 to machine.arity(rowid)
+        if charge(1) = 0 then return 0
+        selected = rowreg(rowid,j)
+        if selected > 0 then _mentions[selected] = _mentions[selected] + 1
+      end
+      if machine.kind(rowid) <> 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
+      if _descriptors[at] <> 0 | (_descriptors[at + 16] <> 0 & knowncall = 0) then _footprintmask = 511
+      /* FRAME256/UNKNOWN4096 are actual activation observations, separately
+       * from scoped numeric/reference effects or diagnostic mappings. */
+      if (_descriptors[at + 20] <and> 4352) <> 0 then _footprintmask = 511
+      implicit = _descriptors[at + 3]
+      if implicit = 1 | implicit = 2 | (implicit >= 6 & knowncall = 0) then _footprintmask = 511
+      if implicit >= 3 & implicit <= 5 then do
+        selected = reg(0,implicit - 3)
+        if selected = 0 then _footprintmask = 511
+        else _mentions[selected] = _mentions[selected] + 1
+      end
+      if _catalog.attributekind(machine.opcode(rowid)) = 1 then do
+        mask = _catalog.attributecomponent(machine.opcode(rowid))
+        if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
+        _footprintmask = _footprintmask <or> mask
+      end
+      if knowncall & _descriptors[at + 54] > 0 then do
+        if _callbase[i] < 0 then _footprintmask = 511
+        else _footprintbase = min(_footprintbase,_callbase[i])
+      end
+    end
+    do i = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      boundary = held.edgeboundary(i)
+      if _edgeexit[i] > 0 & (boundary == 'fallthrough' | boundary == 'unknown') then _footprintmask = 511
+    end
+    _footprintready = 1
+    return 1
+  singlecoordinateuse: method = .int
+    arg selected = .int
+    if coordinatefootprint() = 0 then return 0
+    if selected < 1 | selected > _mentions[0] then return 0
+    if (_footprintmask <and> 1) <> 0 | _regbank[selected] <> 0 then return 0
+    return _mentions[selected] = 2 & _regnumber[selected] <= _footprintbase
+  comparebranches: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    _footprintready = 0
+    if _candidate[22] = 0 then return 0
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    i = .int; j = .int; k = .int; compare = .int; branch = .int; fused = .int; left = .int; right = .int; count = .int; use = .int; ordinal = .int; at = .int
+    banks = .int[]; values = .int[]; changed = 0; simple = .int
+    if charge(3,48) = 0 then return 0
+    do i = 1 to held.rows()
+      compare = held.row(i); if editable(compare) = 0 then iterate
+      j = i + 1
+      do while j <= held.rows()
+        branch = held.row(j)
+        if machine.kind(branch) = 'instruction' then leave
+        if machine.kind(branch) <> '.traceevent' then leave
+        j = j + 1
+      end
+      if j > held.rows() then iterate
+      branch = held.row(j); if editable(branch) = 0 then iterate
+      fused = _catalog.comparebranch(machine.opcode(compare),machine.opcode(branch),0)
+      if fused < 0 then iterate
+      left = _catalog.comparebranch(machine.opcode(compare),machine.opcode(branch),1)
+      right = _catalog.comparebranch(machine.opcode(compare),machine.opcode(branch),2)
+      destination = rowreg(compare,1)
+      if destination = 0 | rowreg(branch,2) <> destination then iterate
+      at = descriptor(machine.opcode(compare)); if at = 0 then return 0
+      /* An unobserved private bool may retain its old reference/native
+       * payload until physical frame retirement. No absence of dirty entry
+       * contents is asserted; other component cleanup is not movable. */
+      if (_descriptors[at + 26] <and> 192) <> _descriptors[at + 26] then iterate
+      state = point(compare); root = storage(state,_reglocation[destination])
+      if isolated(state,destination,root) = 0 then iterate
+      /* K04 moves its input mentions to the adjacent branch and removes
+       * only the private Boolean's two mentions. This original footprint
+       * remains an upper bound through the family's own transaction. */
+      simple = singlecoordinateuse(destination)
+      if _status <> 'ok' then return 0
+      if simple = 0 then do
+        value = rowvalue(compare,1,1,1)
+        if selectuses(value,destination,1) = 0 then iterate
+        count = 0; valid = 1
+        do k = 1 to _selectedcount
+          use = _selecteduses[k]
+          if _userow[use] = branch & _useordinal[use] = 2 & _usekind[use] = 0 then count = count + 1
+          else valid = 0
+        end
+        if valid = 0 | count <> 1 then iterate
+      end
+      banks[1] = 0; values[1] = machine.value(branch,1)
+      banks[2] = machine.bank(compare,left); values[2] = machine.value(compare,left)
+      banks[3] = machine.bank(compare,right); values[3] = machine.value(compare,right)
+      /* Keep the original branch's control-entry address. */
+      if plans.replace(branch,fused,machine.signature(fused),banks,values) = 0 then return 0
+      _touched[branch] = 1
+      if simple then call machine.counter('proved.K04.structural-use')
+      changed = changed + remove(edits_ref,compare,'K04')
+    end
+    return changed
+  dominates: method = .int
+    arg first = .int, last = .int
+    held = dereference _epoch; graph = dereference _index
+    left = held.block(first); right = held.block(last)
+    if left < 1 | right < 1 then return 0
+    if left = right then return held.ordinal(first) < held.ordinal(last)
+    return graph.dominates(left,right)
+  guardtoken: method = .int
+    arg rowid = .int, ordinal = .int, domain = 1
+    machine = dereference _stream
+    if machine.fieldtype(rowid,ordinal) <> 'R' then return rowliteral(rowid,ordinal)
+    return constanttoken(rowvalue(rowid,ordinal,domain))
+  guardmatch: method = .int
+    arg first = .int, last = .int, ordinal = .int, domain = .int
+    machine = dereference _stream
+    if machine.fieldtype(first,ordinal) = 'R' & machine.fieldtype(last,ordinal) = 'R' then return equivalent(rowvalue(first,ordinal,domain),rowvalue(last,ordinal,domain))
+    one = guardtoken(first,ordinal,domain); two = guardtoken(last,ordinal,domain)
+    return one > 0 & one = two
+  /** A terminal exact policy is the native successful-guard premise. Its
+   * named version is read from the same persistent state as the operands. */
+  terminalpolicy: method = .int
+    arg rowid = .int
+    machine = dereference _stream
+    at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+    name = _signalnames[(at - 1) <idiv> 64 + 1]
+    if pos('|',name) > 0 | name = '' then return 0
+    ordinal = wordpos(name,_policywords); if ordinal = 0 then return 0
+    token = constanttoken(component(point(rowid),_effectlocation,100 + ordinal))
+    return token = 5 | token = 6
+  typecovered: method = .int
+    arg value = .int, rowid = .int, exact = 0
+    if value < 1 then return 0
+    if indexvalues() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref; machine = dereference _stream
+    child = .int; j = .int
+    _generation = _generation + 1; head = 1; tail = 1; leaves = 0
+    _vmarks[value] = _generation; _vqueue[1] = value
+    do while head <= tail
+      value = _vqueue[head]; head = head + 1
+      if charge(1) = 0 then return 0
+      kind = versions.valuekind(value); if settle() = 0 then return 0
+      if kind = 'copy' | kind = 'phi' then do
+        count = 1; if kind = 'phi' then count = versions.inputs(value)
+        if settle() = 0 then return 0
+        do j = 1 to count
+          if kind = 'copy' then child = versions.source(value)
+          else child = versions.input(value,j)
+          if settle() = 0 | child = 0 then return 0
+          if valuespace(versions.metrics('values')) = 0 then return 0
+          if _vmarks[child] = _generation then iterate
+          _vmarks[child] = _generation; tail = tail + 1; _vqueue[tail] = child
+        end
+        iterate
+      end
+      producer = versions.valueorigin(value); if settle() = 0 then return 0
+      if producer < 1 then return 0
+      if mnemonic(producer) <> 'setobjtype' then return 0
+      if exact then do
+        if rowliteral(producer,2) <> rowliteral(rowid,2) then return 0
+      end
+      leaves = leaves + 1
+    end
+    return leaves > 0
+  guards: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[26] = 0 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; changed = 0
+    i = .int; j = .int; k = .int; rowid = .int; generator = .int; domain = .int; one = .int; two = .int; three = .int; covered = .int
+    do i = 1 to held.rows()
+      rowid = held.row(i); if editable(rowid) = 0 then iterate
+      name = mnemonic(rowid)
+      if (name \== 'assertinitialized' & name \== 'asserttype' & name \== 'ichkrng' & name \== 'bcheckrange') then iterate
+      covered = 0; domain = 6
+      if name = 'assertinitialized' | name = 'asserttype' then covered = typecovered(rowvalue(rowid,1,6),rowid,name = 'asserttype')
+      else if name = 'ichkrng' then do
+        domain = 1; one = guardtoken(rowid,1); two = guardtoken(rowid,2); three = guardtoken(rowid,3)
+        if one > 0 & two > 0 & three > 0 then do
+          if _literaltype[one] = 'I' & _literaltype[two] = 'I' & _literaltype[three] = 'I' then covered = _literalvalue[one] >= _literalvalue[two] & _literalvalue[one] <= _literalvalue[three]
+        end
+      end
+      else do
+        domain = 5; one = guardtoken(rowid,2); two = guardtoken(rowid,3)
+        if one > 0 & two > 0 then do
+          if _literaltype[one] = 'I' & _literaltype[two] = 'I' then do
+            if _literalvalue[one] = 0 & _literalvalue[two] = 0 then covered = 1
+            else if _literalvalue[one] >= 0 & _literalvalue[two] >= 0 then do
+              three = guardtoken(rowid,1,5)
+              if three > 0 then do
+                if _literaltype[three] = 'B' then do
+                  extent = machine.literallength(_literalvalue[three])
+                  if _literalvalue[one] <= extent then covered = _literalvalue[two] <= extent - _literalvalue[one]
+                end
+              end
+            end
+          end
+        end
+      end
+      if covered = 0 then do j = i - 1 to 1 by -1
+        generator = held.row(j)
+        if machine.kind(generator) <> 'instruction' then iterate
+        if mnemonic(generator) <> name | dominates(generator,rowid) = 0 then iterate
+        if terminalpolicy(generator) = 0 then iterate
+        if name = 'asserttype' then do
+          if rowliteral(generator,2) <> rowliteral(rowid,2) then iterate
+        end
+        if guardmatch(generator,rowid,1,domain) = 0 then iterate
+        covered = 1
+        if name = 'ichkrng' then do k = 2 to 3
+          one = guardtoken(generator,k); two = guardtoken(rowid,k)
+          if one > 0 & two > 0 then do
+            if _literaltype[one] = 'I' & _literaltype[two] = 'I' then do
+              if k = 2 & _literalvalue[one] < _literalvalue[two] then covered = 0
+              if k = 3 & _literalvalue[one] > _literalvalue[two] then covered = 0
+            end
+            else if one <> two then covered = 0
+          end
+          else if guardmatch(generator,rowid,k,1) = 0 then covered = 0
+        end
+        else if name = 'bcheckrange' then do k = 2 to 3
+          if guardmatch(generator,rowid,k,1) = 0 then covered = 0
+        end
+        if covered then leave
+      end
+      if covered then changed = changed + remove(edits_ref,rowid,'M08')
+    end
+    return changed
+  /** K02/K03 match only complete authored link/copy/unlink triples. Exact
+   * attribute paths already contain owner/count/reference/slot identities. */
+  linkedreads: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[21] < 2 then return 0
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    i = .int; j = .int; k = .int; first = .int; second = .int; copied = .int; unlinked = .int; firstcopy = .int
+    banks = .int[]; values = .int[]; changed = 0
+    if charge(2,32) = 0 then return 0
+    do i = 1 to held.rows() - 2
+      second = held.row(i); copied = held.row(i + 1); unlinked = held.row(i + 2)
+      if editable(second) = 0 | editable(copied) = 0 | editable(unlinked) = 0 then iterate
+      name = mnemonic(second); if name <> 'link' & name <> 'linkattr1' then iterate
+      copyname = mnemonic(copied)
+      if (copyname \== 'copy' & copyname \== 'icopy' & copyname \== 'fcopy' & copyname \== 'scopy' & copyname \== 'dcopy' & copyname \== 'acopy' & copyname \== 'bcopy') | mnemonic(unlinked) <> 'unlink' then iterate
+      temporary = rowreg(second,1); destination = rowreg(copied,1)
+      if temporary = 0 | destination = 0 | _regbank[temporary] <> 0 | _regbank[destination] <> 0 then iterate
+      if rowreg(copied,2) <> temporary | rowreg(unlinked,1) <> temporary then iterate
+      root = storage(point(second,1),_reglocation[temporary]); if root = 0 then iterate
+      if name = 'linkattr1' then do
+        if attributeinrange(second) = 0 then iterate
+      end
+      at = descriptor(machine.opcode(copied)); if at = 0 then return 0
+      mask = _descriptors[at + 27]
+      do j = i - 3 to 1 by -1
+        first = held.row(j); firstcopy = held.row(j + 1)
+        if editable(first) = 0 | editable(firstcopy) = 0 | editable(held.row(j + 2)) = 0 then iterate
+        if mnemonic(first) <> name | mnemonic(firstcopy) <> copyname | mnemonic(held.row(j + 2)) <> 'unlink' then iterate
+        firsttemp = rowreg(first,1); detached = rowreg(firstcopy,1)
+        if firsttemp = 0 | detached = 0 | rowreg(firstcopy,2) <> firsttemp | rowreg(held.row(j + 2),1) <> firsttemp then iterate
+        if _regbank[firsttemp] <> 0 | _regbank[detached] <> 0 | dominates(first,second) = 0 then iterate
+        if name = 'linkattr1' then do; if attributeinrange(first) = 0 then iterate; end
+        firstroot = storage(point(first,1),_reglocation[firsttemp])
+        if firstroot = 0 | root <> firstroot then iterate
+        detachedroot = storage(point(firstcopy,1),_reglocation[detached]); laterroot = storage(point(copied),_reglocation[detached])
+        if samestorage(detachedroot,laterroot) = 0 then iterate
+        valid = 1; bit = 1
+        do domain = 1 to 9
+          if (mask <and> bit) <> 0 then do
+            one = component(point(first,1),firstroot,domain); two = component(point(second,1),root,domain)
+            if equivalent(one,two) = 0 then valid = 0
+            one = component(point(firstcopy,1),detachedroot,domain); two = component(point(copied),laterroot,domain)
+            if equivalent(one,two) = 0 then valid = 0
+            if equivalent(one,component(point(second,1),root,domain)) = 0 then valid = 0
+          end
+          bit = bit * 2
+        end
+        if valid = 0 then iterate
+        banks[1] = _regbank[destination]; values[1] = _regnumber[destination]
+        banks[2] = _regbank[detached]; values[2] = _regnumber[detached]
+        if plans.replace(second,machine.opcode(copied),machine.signature(machine.opcode(copied)),banks,values) = 0 then return 0
+        _touched[second] = 1
+        changed = changed + remove(edits_ref,copied,'K02.K03'); ignored = remove(edits_ref,unlinked,'K02.K03')
+        leave
+      end
+    end
+    return changed
+  attributeinrange: method = .int
+    arg rowid = .int
+    machine = dereference _stream
+    if machine.fieldtype(rowid,3) <> 'I' then return 0
+    slot = machine.value(rowid,3); if slot < 1 then return 0
+    token = guardtoken(rowid,2,9)
+    if token < 1 then return 0
+    if _literaltype[token] <> 'I' then return 0
+    return _literalvalue[token] >= slot
+  after: method = .int
+    arg first = .int, last = .int
+    held = dereference _epoch; graph = dereference _index
+    i = .int
+    startblock = held.block(first); targetblock = held.block(last)
+    if startblock < 1 | targetblock < 1 then return 0
+    if _reachfrom <> startblock then do
+      if charge(graph.blocks()) = 0 then return 0
+      do i = 1 to graph.blocks(); _reachmarks[i] = 0; end
+      _reachfrom = startblock; _reachcycle = 0; _reachmarks[startblock] = 1
+      head = 1; tail = 1; _reachqueue[1] = startblock
+      do while head <= tail
+        current = _reachqueue[head]; head = head + 1
+        do i = 1 to graph.successors(current)
+          if charge(1) = 0 then return 0
+          child = graph.successor(current,i)
+          if child = startblock then _reachcycle = 1
+          if _reachmarks[child] then iterate
+          _reachmarks[child] = 1; tail = tail + 1; _reachqueue[tail] = child
+        end
+      end
+    end
+    if startblock = targetblock then return held.ordinal(last) > held.ordinal(first) | _reachcycle
+    return _reachmarks[targetblock]
+  /** X01 changes only an adjacent total distinct-component derivation. Its
+   * source's previous result component must have no later consumer, and every
+   * redirected result must still select that untouched source storage. */
+  placements: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[17] = 0 then return 0
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    i = .int; j = .int; copied = .int; derived = .int; source = .int; destination = .int; at = .int; copyat = .int; use = .int; valid = .int; stop = .int; ordinal = .int
+    changed = 0
+    do i = 1 to held.rows() - 1
+      copied = held.row(i); derived = held.row(i + 1)
+      if editable(copied) = 0 | editable(derived) = 0 then iterate
+      name = mnemonic(copied); if name <> 'icopy' & name <> 'fcopy' then iterate
+      inputdomain = 1; if name = 'fcopy' then inputdomain = 2
+      at = descriptor(machine.opcode(derived)); if at = 0 then return 0
+      outputdomain = maskdomain(_descriptors[at + 25])
+      if _descriptors[at + 7] = 0 | outputdomain = 0 | outputdomain = inputdomain | _descriptors[at + 9] <> 2 ** (inputdomain - 1) then iterate
+      if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 11] <> 0 then iterate
+      if _descriptors[at + 26] <> 0 then iterate
+      copyat = descriptor(machine.opcode(copied)); if copyat = 0 then return 0
+      if _descriptors[copyat + 26] <> 0 then iterate
+      source = rowreg(copied,2); destination = rowreg(copied,1)
+      if source = 0 | destination = 0 | source = destination | rowreg(derived,1) <> destination then iterate
+      before = point(copied); sourceroot = storage(before,_reglocation[source]); destinationroot = storage(before,_reglocation[destination])
+      if isolated(before,source,sourceroot) = 0 | isolated(before,destination,destinationroot) = 0 then iterate
+      /* Neither typed operation clears another payload component. Existing
+       * reference/alias observations remain gated by private isolation. */
+      inputvalue = rowvalue(copied,1,inputdomain,1)
+      if selectuses(inputvalue,destination,inputdomain) = 0 then iterate
+      valid = _selectedcount = 1
+      if valid then do
+        use = _selecteduses[1]
+        valid = _userow[use] = derived & _usekind[use] = 0
+      end
+      if valid = 0 then iterate
+      oldvalue = component(point(derived),sourceroot,outputdomain)
+      if selectuses(oldvalue,source,outputdomain) = 0 then iterate
+      do j = 1 to _selectedcount
+        if after(derived,_userow[_selecteduses[j]]) then valid = 0
+      end
+      if valid = 0 then iterate
+      resultvalue = rowvalue(derived,1,outputdomain,1)
+      if selectuses(resultvalue,destination,outputdomain) = 0 | _selectedcount = 0 then iterate
+      stop = i + 2
+      do while stop <= held.rows()
+        if machine.kind(held.row(stop)) = 'instruction' then leave
+        stop = stop + 1
+      end
+      bit = 2 ** (outputdomain - 1)
+      do j = 1 to _selectedcount
+        use = _selecteduses[j]; rowid = _userow[use]
+        if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then do; valid = 0; iterate; end
+        at = descriptor(machine.opcode(rowid)); ordinal = _useordinal[use]
+        if at = 0 then return 0
+        if _descriptors[at + 24 + (ordinal - 1) * 3] <> bit | _descriptors[at + 25 + (ordinal - 1) * 3] <> 0 then valid = 0
+        current = storage(point(rowid),_reglocation[source])
+        if samestorage(current,sourceroot) = 0 then do; valid = 0; iterate; end
+        if equivalent(component(point(rowid),current,outputdomain),oldvalue) = 0 | equivalent(_usevalue[use],resultvalue) = 0 then valid = 0
+      end
+      if valid = 0 then iterate
+      if redirect(edits_ref,source) = 0 then return 0
+      if plans.field(derived,1,'R',_regbank[source],_regnumber[source]) = 0 then return 0
+      _touched[derived] = 1
+      changed = changed + remove(edits_ref,copied,'X01')
+    end
+    return changed
+  naturalloops: method = .int
+    if _loopsready then return 1
+    if charge(1) = 0 then return 0
+    machine = dereference _stream
+    _loops = .llirgraph..cycles(_index,machine.remainingwork(),machine.remainingbytes())
+    loops_ref = reference _loops; loops = dereference loops_ref
+    call loops.run()
+    accepted = machine.settlechild(loops.usedwork(),loops.usedbytes())
+    if accepted = 0 then return fail(machine.status(),machine.message())
+    if loops.status() <> 'ok' then return fail(loops.status(),loops.message())
+    _loopsready = 1
+    return 1
+  commonloop: method = .int
+    arg first = .int, last = .int
+    if naturalloops() = 0 then return 0
+    held = dereference _epoch; loops_ref = reference _loops; loops = dereference loops_ref
+    left = held.block(first); right = held.block(last)
+    do i = 1 to loops.loopheaders()
+      header = loops.loopheader(i)
+      if loops.loopcontains(header,left) & loops.loopcontains(header,right) then return header
+    end
+    return 0
+  /** String-only executable-use projection; diagnostic events are not uses. */
+  stringuses: method = .int
+    arg value = .int, destination = .int, source = 0, sourceplace = 0, sourcevalue = 0
+    if selectuses(value,destination,3) = 0 | _selectedcount = 0 then return 0
+    machine = dereference _stream; held = dereference _epoch
+    do j = 1 to _selectedcount
+      use = _selecteduses[j]; rowid = _userow[use]
+      if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then return 0
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      ordinal = _useordinal[use]
+      if _descriptors[at + 24 + (ordinal - 1) * 3] <> 4 | _descriptors[at + 25 + (ordinal - 1) * 3] <> 0 then return 0
+      if equivalent(_usevalue[use],value) = 0 then return 0
+      if source > 0 then do
+        current = storage(point(rowid),_reglocation[source])
+        if samestorage(current,sourceplace) = 0 then return 0
+        if equivalent(component(point(rowid),current,3),sourcevalue) = 0 then return 0
+      end
+    end
+    return 1
+  stringredirect: method = .int
+    arg edits_ref = reference .llrxasmachine..edits, index = .int
+    plans = dereference edits_ref; machine = dereference _stream
+    do j = 1 to _selectedcount
+      use = _selecteduses[j]; rowid = _userow[use]
+      if plans.field(rowid,_useordinal[use],'R',0,index) = 0 then return 0
+      _touched[rowid] = 1
+    end
+    return 1
+  /** H01 is lazy seed reuse inside an existing natural loop; no expression
+   * is hoisted. A fresh cache is provisioned only when the compiler temporary
+   * was reused, and aliases grow through the model's one common delta. */
+  joinedkeys: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    useop = .string
+    if _candidate[24] < 2 then return 0
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    i = .int; j = .int; k = .int; candidate = .int; seed = .int; destination = .int; source = .int; fresh = .int
+    cached = .int; extent = .int
+    seeduses = .int[]; seedcount = .int; selecteduses = .int[]; selectedcount = .int
+    changed = 0; freshcount = 0
+    do i = 1 to held.rows()
+      candidate = held.row(i); if editable(candidate) = 0 then iterate
+      if mnemonic(candidate) <> 'concat' | machine.arity(candidate) <> 3 | machine.fieldtype(candidate,2) <> 'S' then iterate
+      at = descriptor(machine.opcode(candidate)); if at = 0 then return 0
+      if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 then iterate
+      destination = rowreg(candidate,1); if destination = 0 then iterate
+      if _regbank[destination] <> 0 then iterate
+      root = storage(point(candidate),_reglocation[destination])
+      if isolated(point(candidate),destination,root) = 0 then iterate
+      candidatevalue = rowvalue(candidate,1,3,1); suffix = rowvalue(candidate,3,3)
+      if candidatevalue = 0 | suffix = 0 then iterate
+      do j = i - 1 to 1 by -1
+        seed = held.row(j)
+        cached = _keycache[j]
+        if cached = 0 then do; if editable(seed) = 0 then iterate; end
+        if machine.opcode(seed) <> machine.opcode(candidate) | rowliteral(seed,2) <> rowliteral(candidate,2) then iterate
+        source = rowreg(seed,1)
+        if source = 0 then iterate
+        if cached = 0 & (source = destination | source = rowreg(seed,3) | source = rowreg(candidate,3)) then iterate
+        if _regbank[source] <> 0 | dominates(seed,candidate) = 0 then iterate
+        if commonloop(seed,candidate) = 0 then iterate
+        if equivalent(rowvalue(seed,3,3),suffix) = 0 then iterate
+        seedroot = storage(point(seed,1),_reglocation[source])
+        if isolated(point(seed,1),source,seedroot) = 0 then iterate
+        seedvalue = rowvalue(seed,1,3,1); if seedvalue = 0 then iterate
+        /* Require an actual stem key use, not an arbitrary CONCAT CSE. */
+        if stringuses(candidatevalue,destination) = 0 then iterate
+        stem = 0
+        do k = 1 to _selectedcount
+          use = _selecteduses[k]
+          if _usekind[use] = 0 then do
+            useop = mnemonic(_userow[use])
+            if (useop == 'stemget' | useop == 'stemset') then stem = 1
+          end
+        end
+        if stem = 0 then iterate
+        selectedcount = _selectedcount
+        if charge(selectedcount,selectedcount * 8) = 0 then return 0
+        do k = 1 to selectedcount; selecteduses[k] = _selecteduses[k]; end
+        stable = 0; fresh = _regnumber[source]; seedcount = 0
+        if cached > 0 then do
+          fresh = cached - 1; stable = 1
+          if _keyfresh[j] = 0 then stable = stringuses(candidatevalue,destination,source,seedroot,seedvalue)
+        end
+        else do
+          laterroot = storage(point(candidate),_reglocation[source])
+          stable = samestorage(seedroot,laterroot)
+          if stable then stable = equivalent(component(point(candidate),laterroot,3),seedvalue)
+          if stable then stable = stringuses(candidatevalue,destination,source,seedroot,seedvalue)
+        end
+        if stable = 0 then do
+          if cached > 0 then iterate
+          if stringuses(seedvalue,source) = 0 then iterate
+          seedcount = _selectedcount
+          if charge(seedcount,seedcount * 8) = 0 then return 0
+          do k = 1 to seedcount; seeduses[k] = _selecteduses[k]; end
+          extent = machine.growextent(_body,freshcount + 1)
+          if machine.cangrowlocals(_body,extent) = 0 then iterate
+          fresh = machine.freshlocal(_body) + freshcount; freshcount = freshcount + 1
+          if plans.field(seed,1,'R',0,fresh) = 0 then return 0
+          _touched[seed] = 1
+          _keyfresh[j] = 1
+          _selectedcount = seedcount
+          do k = 1 to seedcount; _selecteduses[k] = seeduses[k]; end
+          if stringredirect(edits_ref,fresh) = 0 then return 0
+        end
+        _keycache[j] = fresh + 1
+        _selectedcount = selectedcount
+        do k = 1 to selectedcount; _selecteduses[k] = selecteduses[k]; end
+        if stringredirect(edits_ref,fresh) = 0 then return 0
+        changed = changed + remove(edits_ref,candidate,'H01')
+        leave
+      end
+    end
+    if freshcount > 0 then do
+      if plans.growlocals(_body,machine.growextent(_body,freshcount)) = 0 then return 0
+    end
+    return changed
+  /** The metadata-preserving H02 alternative is a LINK only when neither
+   * alias may be independently changed for the rest of their live loop. */
+  aliaslifetime: method = .int
+    arg candidate = .int, first = .int, second = .int
+    held = dereference _epoch; machine = dereference _stream
+    do i = 1 to held.rows()
+      rowid = held.row(i); if machine.kind(rowid) <> 'instruction' then iterate
+      if rowid = candidate | after(candidate,rowid) = 0 then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _descriptors[at + 1] = 3 then iterate
+      if mnemonic(rowid) = 'load' & machine.fieldtype(rowid,2) = 'S' & rowreg(rowid,1) = first then do
+        if rowliteral(rowid,2) = rowliteral(candidate,2) then iterate
+      end
+      if _descriptors[at + 16] <> 0 | (_descriptors[at + 4] <and> 3904) <> 0 then return 0
+      do j = 1 to machine.arity(rowid)
+        selected = rowreg(rowid,j)
+        if selected <> first & selected <> second then iterate
+        if _descriptors[at + 25 + (j - 1) * 3] <> 0 | _bindingtext[(at - 1) <idiv> 64 + 1] <> '' then return 0
+      end
+    end
+    return 1
+  stringliterals: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if _candidate[25] < 2 then return 0
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
+    banks = .int[]; values = .int[]
+    i = .int; j = .int; candidate = .int; seed = .int; source = .int; destination = .int
+    if charge(2,32) = 0 then return 0
+    changed = 0
+    do i = 1 to held.rows()
+      candidate = held.row(i); if editable(candidate) = 0 then iterate
+      if mnemonic(candidate) <> 'load' | machine.fieldtype(candidate,2) <> 'S' then iterate
+      destination = rowreg(candidate,1); if destination = 0 then iterate
+      if _regbank[destination] <> 0 | _escape[destination] then iterate
+      root = storage(point(candidate),_reglocation[destination])
+      if base(root) = 0 | allabsent(point(candidate),root,192) = 0 then iterate
+      candidatevalue = rowvalue(candidate,1,3,1)
+      do j = i - 1 to 1 by -1
+        seed = held.row(j); if editable(seed) = 0 then iterate
+        if machine.opcode(seed) <> machine.opcode(candidate) | rowliteral(seed,2) <> rowliteral(candidate,2) then iterate
+        source = rowreg(seed,1)
+        if source = 0 | source = destination | _regbank[source] <> 0 | _escape[source] then iterate
+        if dominates(seed,candidate) = 0 | commonloop(seed,candidate) = 0 then iterate
+        seedroot = storage(point(seed,1),_reglocation[source]); laterroot = storage(point(candidate),_reglocation[source])
+        if samestorage(seedroot,laterroot) = 0 then iterate
+        seedvalue = rowvalue(seed,1,3,1)
+        if equivalent(component(point(candidate),laterroot,3),seedvalue) = 0 then iterate
+        if _named[destination] then do
+          if isolated(point(candidate),destination,root,1) = 0 | isolated(point(candidate),source,seedroot,1) = 0 then iterate
+          if allabsent(point(candidate),seedroot,507) = 0 | allabsent(point(candidate),root,507) = 0 then iterate
+          if aliaslifetime(candidate,source,destination) = 0 then iterate
+          opcode = _catalog.find('link','RR'); banks[1] = 0; banks[2] = 0
+          values[1] = _regnumber[destination]; values[2] = _regnumber[source]
+          if plans.replace(candidate,opcode,'RR',banks,values) = 0 then return 0
+          _touched[candidate] = 1; call machine.counter('proved.H02.link')
+          changed = changed + 1
+          leave
+        end
+        if isolated(point(candidate),destination,root) = 0 then iterate
+        if stringuses(candidatevalue,destination,source,seedroot,seedvalue) = 0 then iterate
+        if stringredirect(edits_ref,_regnumber[source]) = 0 then return 0
+        changed = changed + remove(edits_ref,candidate,'H02')
+        leave
+      end
+    end
+    return changed
+  /** Native consumer order over one immutable epoch. The scheduler, and
+   * only the scheduler, commits the resulting complete sparse transaction. */
+  semantic: method = .int
+    arg edits_ref = reference .llrxasmachine..edits
+    if scan() = 0 then return 0
+    changed = localcopies(edits_ref); if _status <> 'ok' then return completion(changed)
+    if _semanticadmitted = 0 then return completion(changed)
+    changed = changed + selfcopies(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + guards(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + linkedreads(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + typedcopies(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + producers(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + placements(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + comparebranches(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + joinedkeys(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + stringliterals(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + constants(edits_ref); if _status <> 'ok' then return completion(changed)
+    changed = changed + nulls(edits_ref); if _status <> 'ok' then return completion(changed)
+    return completion(changed + derivations(edits_ref))
+  completion: method = .int
+    arg changed = .int
+    call report()
+    return changed
+  /** Passive aggregate publication uses the existing bounded observer. It
+   * never asks a new point fact and never formats on the observer-off route. */
+  report: method = .void
+    if _observing = 0 | _reported | <refvalid>(_observer) = 0 then return
+    recorder = dereference _observer
+    if recorder.identity() <> _observersession then return
+    _reported = 1; machine = dereference _stream
+    handle = recorder.reserve('phase',0,'rxas.legacy',_scope,'proof-summary',_identity,_revision,0,'llrxaslegacyproof.session')
+    if handle < 1 then return
+    call recorder.detail(handle,'query.count',_queries as .string)
+    call recorder.detail(handle,'storage.queries',_storagequeries as .string)
+    call recorder.detail(handle,'value.queries',_valuequeries as .string)
+    call recorder.detail(handle,'coordinates',_regbank[0] as .string)
+    call recorder.detail(handle,'reads',_usevalue[0] as .string)
+    if _versionsready & _versionbytes > 0 then do
+      versionsref = reference _versions; versions = dereference versionsref
+      call recorder.detail(handle,'cells',versions.metrics('values') as .string)
+      call recorder.detail(handle,'states',versions.metrics('states') as .string)
+      call recorder.detail(handle,'value.cache.hits',versions.metrics('value.cache.hits') as .string)
+      call recorder.detail(handle,'storage.cache.hits',versions.metrics('storage.cache.hits') as .string)
+    end
+    call recorder.finish(handle,_status,machine.usedwork(),machine.usedbytes())
+    return
+  /** Existing passive proof observer, never enabled by normal optimization. */
+  witness: method = .void
+    arg rowid = .int, family = .string, accepted = 0, reason = ''
+    if _observing = 0 | <refvalid>(_observer) = 0 then return
+    recorder = dereference _observer
+    if recorder.identity() <> _observersession then return
+    machine = dereference _stream
+    handle = recorder.reserve('proof',0,'rxas.legacy',_scope,family,_identity,_revision,rowid,rowid as .string,machine.opcode(rowid),0,0,0,0,accepted,reason)
+    if handle > 0 then do
+      call recorder.detail(handle,'queries',_queries as .string)
+      call recorder.detail(handle,'source.record',machine.original(rowid) as .string)
+      outcome = 'keep'; if accepted then outcome = 'changed'
+      call recorder.finish(handle,outcome,machine.usedwork(),machine.usedbytes())
+    end
+    return
+  status: method = .string
+    if (_status == 'invalid' | _status == 'limit') then return _status
+    if inputvalid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if (_status == 'invalid' | _status == 'limit') then return _message
+    if inputvalid() = 0 then return 'LL_RXAS_LEGACY_PROOF: expired or replaced epoch'
+    return _message
+  valid: method = .int
+    return inputvalid() & _status = 'ok'

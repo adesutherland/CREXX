@@ -64,14 +64,25 @@ typedef enum {
 } rxvm_initializer_state;
 
 typedef struct module module;
+typedef struct rxvm_inlined_private_binding {
+    value *storage;
+    module *provider;
+} rxvm_inlined_private_binding;
+
 typedef struct proc_runtime {
     proc_constant *definition;
     int locals;
+    int owned_locals;
+    size_t inlined_private_count;
+    rxvm_inlined_private_binding *inlined_private;
+    struct proc_runtime *inlined_private_owner;
     uint32_t native_capabilities; /* Uses the 64-bit pointer-alignment slot. */
+    uint32_t entry_state_kind; /* Zero or RXBIN_ENTRY_PROGRAM_DEFAULT. */
     bin_space *binarySpace;
     stack_frame **frame_free_list;
     stack_frame *frame_free_list_head;
     size_t start;
+    size_t end; /* Exclusive strict-next-start bound; zero for native/unresolved. */
     char *name;
 #ifdef CREXX_VM_PROFILING
     size_t profile_id;
@@ -79,6 +90,16 @@ typedef struct proc_runtime {
     /* Load-selected call policy; ordinary native calls do not test flags. */
     rxvm_native_invoker native_invoker;
 } proc_runtime;
+
+/* The alias definition owns storage metadata; imported procedure wrappers
+ * share it exactly as they share the canonical frame recycler. */
+static inline const proc_runtime *rxvm_private_binding_owner(const proc_runtime *procedure) {
+    return procedure && procedure->inlined_private_owner ? procedure->inlined_private_owner : procedure;
+}
+static inline int rxvm_owned_local_count(const proc_runtime *procedure) {
+    const proc_runtime *owner = rxvm_private_binding_owner(procedure);
+    return owner && owner->inlined_private_count ? owner->owned_locals : (procedure ? procedure->locals : 0);
+}
 
 typedef struct rxvm_graph_provider_binding {
     const char *class_name;
@@ -138,6 +159,42 @@ typedef struct proc_runtime_lookup_entry {
     proc_runtime *runtime;
 } proc_runtime_lookup_entry;
 
+/* Immutable diagnostic indexes, prepared once per loaded module. These names
+ * describe logical clones; they never resolve or authorize an executable. */
+typedef struct rxvm_inline_diagnostic_frame {
+    const meta_inline_frame_constant *definition;
+    const struct rxvm_inline_diagnostic_frame *parent;
+    const meta_source_step_constant *callsite;
+    const string_constant *module_name;
+    const string_constant *procedure_name;
+} rxvm_inline_diagnostic_frame;
+
+typedef struct rxvm_inline_diagnostic_map {
+    const meta_inline_map_constant *definition;
+    const rxvm_inline_diagnostic_frame *frame;
+} rxvm_inline_diagnostic_map;
+
+/* Load-time executable indexes. They are read only on a cold signal departure;
+ * entering or executing an inline region needs no runtime scope or polling. */
+typedef struct rxvm_inline_region {
+    const meta_inline_region_constant *definition;
+    const struct rxvm_inline_region *parent;
+    const proc_runtime *procedure;
+    size_t depth;
+    size_t first_action;
+    size_t action_count;
+} rxvm_inline_region;
+
+typedef struct rxvm_inline_range {
+    const meta_inline_range_constant *definition;
+    const rxvm_inline_region *region;
+} rxvm_inline_range;
+
+typedef struct rxvm_inline_exit {
+    const meta_inline_exit_constant *definition;
+    const rxvm_inline_region *region;
+} rxvm_inline_exit;
+
 /* Module Structure */
 struct module {
     rxvm_memory_worker *memory_worker; /* Owning heap; immutable after load. */
@@ -165,6 +222,17 @@ struct module {
     uint32_t *dynamic_site_cache_slots; /* Instruction-word index -> cache slot, or UINT32_MAX */
     rxvm_dynamic_site_cache *dynamic_site_caches;
     size_t dynamic_site_cache_count;
+    rxvm_inline_diagnostic_frame *inline_diagnostic_frames;
+    size_t inline_diagnostic_frame_count;
+    rxvm_inline_diagnostic_map *inline_diagnostic_maps;
+    size_t inline_diagnostic_map_count;
+    rxvm_inline_region *inline_regions;
+    size_t inline_region_count;
+    rxvm_inline_range *inline_ranges;
+    size_t inline_range_count;
+    rxvm_inline_exit *inline_exits;
+    size_t inline_exit_count;
+    struct rxvm_meta_index *metadata_index; /* Optional canonical address -> first row. */
 };
 
 static inline proc_runtime *rxvm_bound_graph_callable(
@@ -217,7 +285,6 @@ static inline proc_runtime *rxvm_get_module_runtime_procedure(module *mod, size_
 /* Interrupt Response Codes */
 typedef enum interrupt_response {
     RXSIGNAL_RESPONSE_IGNORE = 0,   /* Ignore the interrupt */
-    RXSIGNAL_RESPONSE_RETURN,       /* Return to the stack frame - the stack is unwound to the frame */
     RXSIGNAL_RESPONSE_BRANCH,       /* Branch to an address in a stack frame - the stack is unwound to the frame */
     RXSIGNAL_RESPONSE_BRANCH_VALUE, /* Branch to an address and bind a .signal object in the handler frame */
     RXSIGNAL_RESPONSE_CALL,         /* Call a function - will return to the current instruction */
@@ -271,11 +338,12 @@ struct stack_frame {
     stack_frame *parent;
     proc_runtime *procedure;
     bin_code *return_pc;
+    size_t signal_parent_address; /* Actual suspended PC for a real signal handler; SIZE_MAX otherwise. */
     value *return_reg;
     size_t number_locals;
     size_t nominal_number_locals;
     size_t number_args;
-    unsigned char has_reference_lifetimes; /* Frame-owned storage has reference cells to release on exit */
+    unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks for this activation. */
     unsigned char is_interrupt;  /* Set to the interrupt number that the frame is handling (or zero) */
     unsigned char is_interrupt_action; /* Set when an interrupt handler return value is action-aware */
     uint32_t caller_arg_base; /* First caller call-window argument, or UINT32_MAX */
@@ -669,10 +737,20 @@ typedef struct rxvm_context {
     rxpa_session_call_binding *rxpa_session_bindings;
     rxpa_compatibility_context rxpa_compatibility;
     struct rxvm_channel_context *channel_context;
+    /* Exact active initializer run; a context-global module alone cannot
+     * authorize calls while that module is INITIALIZING. */
+    proc_runtime *initializer_entry_procedure;
+    size_t initializer_entry_depth;
+    /* One-shot authorization for a checked program root, consumed before
+     * the marked main body starts. */
+    unsigned char program_entry_pending;
+    size_t program_entry_depth;
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
     const char *profile_output;
+    const char *profile_select;
+    int profile_panel_error;
     unsigned int sequence_count;
     const char *sequence_output;
 #endif
@@ -713,6 +791,7 @@ void completely_free_frame(stack_frame *frame);
 
 /* Link a loaded module */
 void rxvm_link_module(rxvm_context *context, size_t module_number_to_link);
+int rxvm_resolve_inlined_privates(rxvm_context *context);
 void rxvm_rebuild_interface_factory_registry(rxvm_context *context);
 void rxvm_rebuild_interface_method_registry(rxvm_context *context);
 void rxvm_rebuild_graph_bindings(rxvm_context *context);
@@ -767,6 +846,10 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
 /* Private signal-container ownership; never copies visible payload fields. */
 void rxvm_signal_diagnostic_copy(value *destination, const value *source);
 #ifdef CREXX_VM_INSTRUMENTATION_TEST
+void rxvm_signal_instruction_test_fail_after(size_t allocations);
+void rxvm_signal_instruction_test_reset(void);
+void rxvm_signal_instruction_test_observe(
+        void (*observer)(const stack_frame *, void *), void *userdata);
 void rxvm_signal_diagnostic_test_fail_after(size_t operations);
 void rxvm_signal_diagnostic_test_reset(void);
 int rxvm_signal_diagnostic_test_state(const value *container);

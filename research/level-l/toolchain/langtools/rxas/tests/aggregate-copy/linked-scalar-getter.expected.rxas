@@ -1,0 +1,25 @@
+/* cREXX License (MIT). A plain LINK extends the snapshot first. Its exact
+ * child coordinate is r3; r259 collides in the bounded discovery table. */
+.globals=0
+main() .locals=3 .entry=program-default
+  null r0
+  setattrs r0,1
+  setobjtype r0,"aggregate.parent"
+  linkattr1 r1,r0,1
+  load r1,7
+  unlink r1
+  call1 r2,linked_getter(),r0
+  itos r2
+  say r2
+  ret 0
+
+linked_getter() .locals=260 .expose=aggregate.scalar.linked
+  .meta "aggregate.scalar.linked"="b" ".int" linked_getter() "parent=.object"
+  assertinitialized a1
+  link r3,a1
+  load r259,42
+  linkattr1 r1,a1,1
+  icopy r2,r1
+  unlink r1
+  unlink r3
+  ret r2

@@ -42,7 +42,7 @@ embedding Level L or building a compiler.
 - [Tool libraries and callable generation](#level-l-tool-ownership-and-callable-generation)
 - [Callable metadata classification](#selected-callable-classification)
 - [Research C and G compilers](#research-c-and-g-compilers)
-- [Optional arguments and separate G modules](#optional-arguments-and-separate-g-modules)
+- [IR argument presence and defaults](#ir-argument-presence-and-defaults)
 - [RexxScript: a larger example](#rexxscript-a-larger-example)
 - [Troubleshooting](#troubleshooting)
 - [Glossary](#glossary)
@@ -252,7 +252,7 @@ scan: lexer
   letter: charset = 'a' to 'z' | 'A' to 'Z' | '_'
   digit: charset = '0' to '9'
   space: charset = ' ' | U+0009
-  body: charset = scalar except '"' | U+000A | U+000D
+  body: charset = scalar except ('"' | U+000A | U+000D)
   name.lex: rule = letter (letter | digit)* then emit identifier
   number.lex: rule = digit+ then emit number
   string.lex: rule = '"' (body | '""')* '"' then emit string
@@ -562,9 +562,13 @@ the default LR(1) parser for a structured language. Use Pratt for a language
 made entirely of operator expressions, or for expressions inside a declared
 region. Choose another backend when its behavior suits the rules you want.
 
-The lexer uses a **deterministic finite automaton (DFA)**: a table of states
-that recognizes character patterns. All parser choices below can use this
-lexer. Comment processing is shared too.
+The lexer uses a **deterministic finite automaton (DFA)** that advances over
+source bytes. For UTF-8 input, preparation validates the multibyte encoding
+first. Unicode scalar rules are compiled to byte transitions, so matching
+`é` in the default profile consumes its two UTF-8 bytes. A token span uses
+byte offsets in the original source. At a token
+boundary the scanner can inspect the same byte again to start the next
+token. All parser choices below can use this lexer and share comment processing.
 
 | Parser | Choose it for | How it handles choices |
 |---|---|---|
@@ -1158,6 +1162,16 @@ You can also skip a line comment with an ordinary lexical rule, such as
 `comments` declarations so they all agree which text is already inside a string
 or comment.
 
+Comment coordination prepares private execution data once for each processor
+from its admitted policy snapshot. Default quote protection is shared;
+custom shields share work only when their existing DFA images are byte-for-byte
+identical. Different shields keep independent protected spans. Candidate
+filtering and protected-span advancement preserve longest-opening selection,
+nested/unclosed behavior, original byte positions and optional trivia capture.
+This is request-local work, not a cache across documents or mutable policy
+overrides. Preparation and scanning use the existing work allowance; exhaustion
+remains a resource refusal without an automatic larger retry.
+
 ## Parser rules and operators
 
 ### Parser headers
@@ -1506,6 +1520,12 @@ queries during reductions and expected-token trials instead of value-returning
 they add no public mutable-table reference getters. Scanner/parser owning and
 borrowed factories feed the same recognition loops.
 
+The LR engine calls one internal owning table lookup directly for packed,
+mutable and merged profiles. Public `action` and `target` queries retain their
+existing behavior. Scalar lookahead is retained until a shift; during reductions
+the input start anchor is read only for epsilon, while nonempty rules use child spans.
+These are shared execution details, not a new parsing mode or query cache.
+
 Definition wrappers require an anchored, live definition receiver: child weak
 references point to its retained DFA/LR fields, never method locals, temporary
 definition values or self-references into a subsequently copied wrapper.
@@ -1535,6 +1555,12 @@ comment rules and already materialized trees/ASTs retain their own data after
 readers end. Later parsing/projection/AST construction still needs a live
 definition for its metadata; expiry does not retroactively invalidate results.
 
+Shared scalar readers use call-scoped aliases to their existing owners. Packed
+payload readers and named-tree scalar reads already follow that rule. Owned
+definition, source, schema and export results retain their value-copy behavior.
+A private ready flag may skip a completed cold build call, but owner-dependent
+operations still perform their required liveness and snapshot checks.
+
 ### Definition methods
 
 | Method | Result |
@@ -1547,6 +1573,7 @@ definition for its metadata; expiry does not retroactively invalidate results.
 | `unicodeversion()` | Unicode property-data version recorded in the definition. |
 | `image(bytes=67108864)` | Explicit owned checked LDP1 export from a supported definition, including a trusted frozen one. |
 | `frozenimage(bytes=67108864)` | Validate and encode trusted read-ready LFP1 data at build time. |
+| `recordplan(work=1000000,bytes=67108864,?limits)` | Prepare an owned immutable `.llrecords..plan` for direct LR semantic records under explicit preparation allowances. |
 
 Metadata retains the spelling of declared names. Use that spelling, including
 case, for string lookups such as `tokenid()` and comparisons with tree labels.
@@ -1561,9 +1588,11 @@ Capture-field lookup is case-insensitive.
 | `lex(0)` | Prepare and lex, leaving declared token stages unapplied. Returns a status. |
 | `classify_tokens(tokens)` | Apply the declared stages to a supplied token stream from the same source. Returns a status. |
 | `parse_tokens(tokens)` | Parse supplied tokens from the same source. The caller handles source validation, lexing and classification. Returns a status. |
+| `parse_records(tokens,reference plan)` | Run the same LR engine with a prepared record plan, producing flat semantic records without a derivation tree or AST. |
+| `records()` | Return an independent owned `.llrecords..result` snapshot from the direct record route. |
 | `capturetrivia(limit)` | Before lexing or parsing, select a maximum number of outer comment observations; 0 disables capture. Returns 1 when selected, 0 on refusal. |
 | `trivia()` | Return an owned `.llcomments..regions` table from the same comment-preparation scan. It owns no additional source bytes. |
-| `tokens()` | Token stream held by the request. |
+| `tokens()` | Return an owned snapshot of the request's token stream over the original bytes. |
 | `tree()`, `root()` | Raw tree and root of a successful single-tree result. |
 | `forest()`, `forestroot()` | Earley forest and its root. |
 | `ast()` | Construct an owned application AST from `then tree` mappings. Requires a successful unique parse. |
@@ -1574,6 +1603,98 @@ Use a fresh request for each document. Lexing is cached: calling `lex()` after
 `lex(0)` does not classify the cached stream. To insert a custom token pass,
 call `lex(0)`, perform that pass, call `classify_tokens(...)` if needed, then
 call `parse_tokens(...)`. Check the status after every operation.
+
+### Direct semantic records from LR parsing
+
+Import `llrecords` when an application needs mapped values and ordered records
+without tree navigation. Prepare `plan = language.recordplan()` once from an
+anchored definition. For each source, create a fresh request, lex/classify it,
+then call `request.parse_records(request.tokens(),reference plan)`. Check both
+the returned status and `request.records().status()` before using the result.
+The prepared plan and request must belong to the exact unchanged definition.
+A foreign plan is refused before parsing. On a mutable definition, every later
+`astmap`/`astfield` attempt invalidates earlier plans, including a refused setter
+that may poison the schema; frozen-definition mutation refusal remains unchanged.
+
+This path uses the existing LR recognition loop and `then tree` declarations
+as numeric reduction/capture recipes. It constructs no derivation tree,
+projected tree or application AST. Existing `parse_tokens`, `tree`, `projection`
+and `ast` behavior remains on the ordinary tree path; direct records do not
+silently select another backend or reconstruct a tree.
+
+A semantic recipe describes useful output: the record kind, fields selected
+from captures, child order, source spans and cardinalities. Preparation translates
+those declarations to numeric descriptors. At a reduction, the shared LR engine
+reads the descriptors and constructs those records. It does not execute the
+submitted program or interpret its RXAS instructions, and it builds no control-flow
+graph or optimizer analysis. Physical literal decoding and instruction binding
+belong to the consumer after parsing.
+
+An internal prepared identity flag permits slot reuse only for a one-RHS
+reduction with no mapping, named/capture barrier or group-span rewrite. It does
+not apply to every unary reduction or remove LR state transitions, captures or
+ordinary tree construction. No user annotation, META record or new image format
+is involved. The final classification pass uses the existing preparation
+allowance, so reported preparation work can increase while default caps and
+runtime logical entry/work bounds remain unchanged.
+
+Cache `plan.kindid(name)` and `plan.fieldid(kind,name)` once before traversal.
+IDs/field ordinals are local to that plan. The owned result exposes:
+
+| Method | Result |
+|---|---|
+| `status()`, `error()`, `offset()` | Outcome, diagnostic and original byte offset. A refusal exposes no root or rows. |
+| `root()`, `rows()` | Root row and number of flat semantic rows. |
+| `kind(row)`, `start(row)`, `finish(row)` | Numeric semantic kind and half-open source byte span. |
+| `count(row,field)` | Number of values in that field. |
+| `text(row,field,occurrence=1)` | Exact source spelling for a text field. |
+| `child(row,field,occurrence=1)` | Child row for an optional, single or repeated child field. |
+| `usedwork()`, `usedbytes()` | Charged logical construction usage, not elapsed CPU or process RSS. |
+
+Token mappings, exact quoted/original spelling, optional and repeated captures
+retain their declared semantics. Mappings of the same kind still require the
+same ordered public field names, text-versus-child shape and cardinalities;
+their source capture selectors may differ. Result storage owns its source and flat values, so it
+remains readable after the request ends. Keep the definition and plan live and
+unchanged during recognition; record results do not extend a weak owner's life.
+Preparation uses its own explicit work/byte allowance; recognition retains the
+existing `parse.work` and `tree.entries` policy. Exhaustion is an atomic refusal,
+with no automatic larger retry. The optional research RXAS assembler uses this
+generic route for physical records; no RXAS policy is embedded in `llrecords`.
+
+Implementation callers can transfer the successful result with
+`take_records(destination)` on the LR parser or request. The transfer requires
+private destination storage with no live borrowed references and replaces its
+previous contents. On success it returns 1 and consumes the available result.
+The successful parse status and earlier `records()` snapshots remain valid.
+A `records()` lookup after consumption reports that no completed result is
+available. A refused or repeated take returns 0 and preserves the destination.
+A subsequent successful request parse publishes a new result.
+
+An explicitly compact generated definition also offers
+`compactrecordplan(work=1000000,bytes=67108864,?limits)`. Prepare its canonical
+and compact plans once, cumulatively within the selected preparation allowance,
+then call `request.parse_compact_records(tokens,reference compact,reference canonical)`.
+The private generated sibling and profile epochs must match that exact owner;
+ordinary `recordplan`, parsing, raw-tree and AST routes remain canonical.
+Generation performs the table work, never a source request.
+
+The generated grammar module supplies frozen data and loader code; the shared
+compiled LR runtime supplies the hot parsing loop. Numeric semantic-recipe
+execution is an additional record-construction layer, separate from LR table
+lookup. Grammar-specific generated B actions could replace that layer for static
+grammars while preserving the generic route for dynamic grammars; that alternative
+is not implemented by the compact profile.
+
+On syntax or record-semantic rejection, the request discards failed compact
+scratch and obtains the canonical diagnostic from the same tokens with the
+remaining `parse.work`/`tree.entries`. Low-level LR `usedentries()` reports the
+charged entry count; reported bytes do not introduce a parser byte cap. Limits,
+owner/configuration failures and successful input never replay. Replay cannot
+reset allowances or publish fallback success; canonical acceptance reports a
+compact inconsistency. Check request/result status before reading records.
+
+### Comment capture
 
 Comment capture is optional and disabled by default. It records outer comments
 only, using the existing delimiter/shielding policy: nested comments form one
@@ -1661,6 +1782,15 @@ refer to exactly the same source bytes as the request. If it needs the generated
 classification stage, call `classify_tokens(tokens)` first and parse the
 resulting `request.tokens()`.
 
+Streams own their original source and remain VALUE snapshots: copying a stream
+or taking `request.tokens()`/`scanner.tokens()` produces an independent value.
+Mutating a copied stream or a returned `source()` cannot change its original.
+Token rows use private packed i64 storage rather than boxed integer arrays;
+this changes neither source positions nor the public token/EOF conventions.
+`synthetic(kind,offset)` adds an explicit zero-width token, including repeated
+virtual tokens at one boundary. `boundary(finish)` selects a fragment EOF within
+the original source without truncating that source or hiding an existing token.
+
 ### Parse forests
 
 A forest node may have several **families**. Each family is one way of deriving
@@ -1708,8 +1838,11 @@ a nested rule's field does not satisfy a lookup on its parent. Repeated fields
 are returned in source order. Check for 0 before using an optional field.
 
 Node identifiers belong to that tree or view. Do not reuse an identifier with
-a different parse. For binary input, slice `source()` with `binsubstr` rather
-than calling `text()`.
+a different parse. For binary input, retain the raw `llcore.tree` and use
+`span(first,last)` rather than calling `text()`. It returns owned bytes from a
+zero-based half-open range without first copying the complete source. Unchecked
+ranges retain the existing `binsubstr` clipping and error behavior; `source()`
+still returns the complete owned binary value.
 
 ### Source ownership
 
@@ -1717,6 +1850,17 @@ Tokens and trees retain the original source. Whitespace and comments may be
 absent from the token stream, but remain available through source ranges and
 `source()`. A root's range can exclude leading or trailing skipped text; use
 `source()` when reproducing the whole file.
+
+Raw trees retain every constructed node, including grammar helpers and
+speculative rows. Their private storage uses fixed-width numeric/label-span rows
+and an owned append-only label-byte buffer. Duplicate labels are retained;
+empty, Unicode and NUL-containing labels keep their exact spelling. Label reads
+return owned strings, decoding only the selected label span. This is in-memory
+storage, not a new public format, interning policy or validation shortcut.
+`add` still returns one-based node identifiers, `relocate` changes spans and
+invalidates certification, and `validate` checks the entire arena. Raw getters
+retain their lower-bound `OUT_OF_RANGE` and positive past-size default values
+without allocating absent nodes.
 
 Definitions, requests and returned trees use cREXX value semantics. Passing a
 whole view by value can copy it. The example readers use iterative walks and
@@ -1813,6 +1957,30 @@ The AST owns its source and nodes, so the request can be released after
 construction. `request.ast()` rejects failed parses and ambiguous forests. A
 recovery reader handles its damaged records separately; an AST request does not
 silently turn damaged input into a clean program.
+
+Original text fields retain their own checked byte spans in that owned source;
+they need not cover the entire node range. Construction still validates captured
+UTF-8 through a temporary span-sized conversion, so malformed captured text fails
+at the same stage. It does not validate previously uncaptured bytes. `text(name)`
+materializes only the requested span as an independent string, without a required
+cache. A used field can therefore be decoded once for validation and again when
+read. `settext` supplies an owned value instead, including empty or synthetic
+text, without changing the source or provenance. Unchanged rewrite and lowering
+fields carry their spans into the result's owned copy of the same original
+source. Node, field and child-link entry accounting is unchanged.
+
+AST construction uses the shared `llast.project` schema-driven projector:
+mapping, capture and cardinality declarations determine its output. Each explicit
+`request.ast()` call constructs a new owned tree; the request does not cache that
+AST. Retain the returned tree for subsequent passes. Walking, rewriting and
+lowering then use ordinary compiled B algorithms over that tree, rather than
+the LR record-recipe loop. Node reads still perform their ownership and named
+field checks. Generated typed annotation facades are real generated B code that
+delegates storage and algorithms to shared owners. These distinctions identify
+possible costs; no AST consumer profile or performance conclusion follows here.
+The shared AST representation and manipulation APIs remain the architecture;
+grammar-specific construction actions could feed those same APIs without
+redesigning them or generating code for every generic operation.
 
 | Tree method | Result |
 |---|---|
@@ -3052,6 +3220,14 @@ the modules your application uses when importing and linking. The
 [architecture package table](architecture.md#delivered-packages) also covers
 the generator and separately installed tool helpers.
 
+Experimental SSA, passive observation, generic inlining, typed-target cleanup
+and Level L assembly are retained in the
+[frozen toolchain reference](../../research/level-l/toolchain/langtools/doc/README.md).
+Their historical commands and package names are outside the production SDK;
+`CREXX_BUILD_TARGET_IO=ON` reports the unavailable integration. The supported
+`llrxas` module constructs and renders already selected instructions; assemble
+that output with the ordinary `rxas` command.
+
 ### Understand the pieces of an IR module
 
 | Term | Meaning |
@@ -3505,8 +3681,9 @@ Messages identify the original grammar file and source location.
 ### Use the generator directly
 
 ```text
-rxlang specification.crexx [--rxas|--graph] [--limit name=count]
-       [--lexer-in PATH] [--lexer-out NEWPATH]
+rxlang specification.crexx [--rxas|--graph] [--records canonical|compact]
+       [--limit name=count]
+       [--lexer-in PATH] [--lexer-out NEWPATH] [--lexer-workers 0|1|2|4|8]
 rxlang --limits
 ```
 
@@ -3530,6 +3707,24 @@ output. Check its exit code before treating output as a generated module:
 
 `--limit name=count` can be repeated to set several build allowances. These are
 settings for that invocation; they do not become rules of the generated language.
+
+`--records` selects generated record support and appears at most once. The
+default `canonical` keeps the ordinary artifact. `compact` adds a private
+versioned RECORD-only sibling after canonical LR admission; it does not change
+the canonical grammar, raw-tree or AST interfaces. Compact construction must
+succeed under the existing generation limits; input requests never rebuild LR
+tables or silently choose another profile. Missing or unknown selector values
+and repeated selectors are usage errors.
+
+`--lexer-workers` selects cold DFA construction: 0 is serial (the command's
+default), while 1, 2, 4 and 8 use that many local worker shards. An explicit
+nonzero cold build uses workers or fails; it does not silently fall back to
+serial. Graph inspection and a complete lexical-capsule hit start no workers.
+This option changes construction scheduling, not lexical priority or the
+generated module. Workers own separate NFA snapshots and scratch, so more
+workers can increase memory or setup cost. The private snapshot cap also admits
+fewer NFA states than the serial allowance; see the
+[worker construction contract](generation-design.md#dfa-frontier-mapreduce-construction).
 
 For `rxas` or source output, `--lexer-in` can supply an owned lexical capsule
 from an earlier successful generation, and `--lexer-out` writes the current
@@ -3566,7 +3761,11 @@ still run freshly; a failed generation preserves prior output/cache. The wrapper
 serializes that output's transaction and publishes the manifest last. An equal
 capsule is not rewritten, and removing the optional cache does not force an
 otherwise up-to-date build. Clean the three sidecars with the owning output.
-Only the research C grammar opts in by default; bootstrap generation stays cold.
+Bootstrap generation stays cold. The wrapper accepts
+`-DLEXER_WORKERS=0|1|2|4|8`; `CREXX_LEVEL_L_LEXER_WORKERS` defaults to zero.
+These explicit build choices do not change the direct command's serial default.
+The archived target grammar's separate worker policy belongs to its
+[research reference](../../research/level-l/toolchain/langtools/doc/generation-design.md).
 
 `FORMAT=crexx` selects source output. Compile it with `rxc`, assemble with `rxas`,
 and link as for an RXAS-generated module. Level L delegates bytecode production
@@ -3589,8 +3788,8 @@ Generator internals and development checks are described in the
 
 ## Resource limits
 
-Level L supplies default allowances for construction and parsing. A small grammar
-needs no resource settings. If an operation reaches an allowance, its message
+Level L library APIs supply default strict allowances for construction and parsing.
+A small grammar needs no resource settings. If a strict operation reaches an allowance, its message
 names the setting and the amount needed so far:
 
 ```text
@@ -3606,6 +3805,24 @@ rxlang my_language.levell --rxas --limit lr.states=12000
 A limit failure says the operation stopped before completing. Increase the
 relevant allowance or simplify the workload, then retry. More allowance cannot
 resolve a conflicting grammar or add an unsupported feature.
+
+### Resource warnings
+
+Ordinary RXAS assembly/optimization commands and the selfbuild worker treat
+estimated work, logical-byte and connected construction-count allowances as
+warning thresholds. A crossing
+prints `LL_RESOURCE_WARNING` on stderr, naming the phase/resource, its threshold
+and the estimated usage, then continues the complete operation. Each request
+prints one warning per phase/resource, so repeated work does not flood stderr.
+The byte estimate is not physical RAM usage; an inherited remaining threshold
+can be negative after earlier work has exceeded it.
+
+Warnings help identify expensive inputs and algorithms. They do not waive
+input validation, arithmetic/format limits or optimization correctness. Genuine
+errors still fail and preserve existing output. The direct library APIs and
+other explicitly bounded tools retain their strict contracts. The
+[resource-policy reference](../../research/level-l/toolchain/langtools/doc/rxas-design.md#tool-resource-policy) describes
+scopes, nested requests and the machine-readable warning fields.
 
 ### Configure a request
 
@@ -3701,6 +3918,14 @@ export within the same pool. Imported prototypes do not become definitions
 when pools are merged. Genuine duplicate definitions remain ambiguous; private
 callables and malformed procedure/export references are rejected.
 
+The RXBIN007 envelope accepts the published `rxbin.h` feature bits 0–12 and
+record kinds through `META_INLINE_EXIT` (29); unknown bits or kinds refuse.
+All records retain section, pool-local identity/order, reserved-flag, extent and
+padding checks. Execution and inline payloads remain opaque unless used by a
+requested metadata projection. Native binutils and the VM own executable-image
+validation; importing callable metadata does not validate provider instructions
+or execution metadata semantics.
+
 `catalog.field(12, attributeName, '', 4)` returns the META_ATTR register index
 as decimal text: `-1` is the unmapped sentinel and `0..2147483647` are mapped
 indices. This reads the existing full 64-bit wire field, not a string-pool ID.
@@ -3752,6 +3977,22 @@ The existing four-argument `callable` factory, `lookup` and `field` retain their
 contracts; their kind/owner values are empty. An additional
 `callable.classified(name,result,arguments,flags,kind,owner)` factory constructs
 owned fields, but arbitrary factory fields do not prove catalogue admission.
+
+Legacy `lookup` and `field` share a lazy source-ordered directory of callable
+and supported scalar-field record kinds. Its compact integer locators do not
+decode names or payloads and retain no entries for source/TRACE/inline records.
+`lookup` still checks every FUNC in source order, including unrelated malformed
+FUNC records after a match; `field` still returns at its first match without
+decoding later rows. Their ordinary case-folded, blank-padded comparisons remain
+distinct from classification's strict identity checks. The directory removes
+repeated traversal of unrelated record kinds, not repeated FUNC name projection.
+Query casing is reused only after reaching its original first comparison, so
+an earlier malformed row still precedes an unreadable query's casing failure.
+Its one scan, two fixed 23-cell integer vectors and two integer cells per locator
+are charged before publication; each query reserves its actual kind-row visits,
+text work and owned results. Unsupported field requests retain their legacy
+pre-validation reservation order. Mutating wrappers invalidate this directory
+alongside the classification index and cache; rebuilding consumes new allowance.
 
 Classification builds one immutable request-owned locator index. Every locator
 retains its pool and row identity. It associates headers and members only in the
@@ -3820,7 +4061,7 @@ end
 
 Here source is `.binary`. Formats are `rxas`, `crexx` and `graph`; optional
 arguments are `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, and a
-trailing optional `lexical=.binary`.
+trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8).
 Set `rxl=1` for a short-form specification whose OPTIONS header is optional;
 the command selects this automatically for `.rxl` filenames. `filename` supplies
 the logical source name for diagnostics and does not open a file.
@@ -3839,117 +4080,35 @@ current specification. The existing `bytes` cap bounds capsule/key work too;
 oversize/stale/malformed candidates miss without overriding ordinary limits.
 Persisted-byte integrity is the host's responsibility; the wrapper checks SHA256.
 
+`workersused()` reports the actual cold-build shard count. It is zero for
+serial generation, graph inspection and a complete capsule hit. To select
+workers without requesting a capsule, omit the seventh positional argument:
+
+```rexx
+request = .llgenerate..request(source,'rxas','lesson.levell',.lllimits..policy(),0,67108864,,4)
+```
+
+This requires importing `lllimits` as well as `llgenerate`. Worker count changes
+only scheduling; source/parser/policy/output checks and the existing limits
+still apply. Use the serial default when copying or worker setup dominates.
+
 <a id="compiling-cg-source-into-shared-ir"></a>
 <a id="compiling-cg-source-to-rxas"></a>
 
 ## Research C and G compilers
 
-The research compilers are applications of Level L. Their hosts are written in
-Level B and use Level L parsing, AST/IR, transformations and emission. Existing
-native tools remain the implementation seed and assemble/link their output.
-The explicitly selected commands are `llrxc-c` and `llrxc-g`; ordinary `rxc` and
-`rxc-c` retain their product roles.
+Source-language compiler documentation is separate from the production SDK.
+The [compiler guides](../../research/level-l/compilers/doc/levelc-user-guide.md) own
+their selected language profiles and build requirements. The
+[frozen compiler/toolchain account](../../research/level-l/toolchain/langtools/doc/compiler-guide.md)
+retains earlier G examples and prepared-inlining details. Experimental target
+and native inline-command integration is unavailable in the production tools;
+those archived commands are not current instructions.
 
-For Classic C, use the dedicated [compiler user guide](../../research/level-l/compilers/doc/levelc-user-guide.md)
-for building, options, complete examples, static providers, host integration,
-INTERPRET, Rexx source calls and the embedding API. The
-[C architecture overview](../../research/level-l/compilers/doc/levelc-architecture.md)
-explains the language/runtime boundary, while the
-[conformance and known limitations](../../research/level-l/compilers/doc/levelc-conformance.md)
-states the research profile and unqualified capabilities. The
-[C plan](../../research/level-l/compilers/PLAN.md) owns the bounded Classic panel,
-compact interactions and local closure. Select this compiler explicitly;
-it is not the default compiler.
+## IR argument presence and defaults
 
-Research products require `CREXX_BUILD_RESEARCH_COMPILERS=ON` and
-`stage-research-compilers`; normal `stage-product` supplies the SDK and tools.
-`CREXX_RESEARCH_LANGUAGES=C` or `G` selects one research language. Build-tree
-commands and packages live under
-`BUILD/research/level-l/compilers/products/`. The separate `ResearchCompilers`
-install component copies prepared products; installation does not build missing
-ones. The research stage also prepares the selected C dynamic-runtime image and
-the contract provider's native package required by that component.
-
-G retains its admitted scalar research profile. The [frontend reference](../../research/level-l/compilers/doc/frontends.md),
-[backend reference](../../research/level-l/compilers/doc/backend.md) and
-[paired walkthrough](../../research/level-l/compilers/doc/pipeline-walkthrough.md)
-describe its language and services. A G request uses `.lltfrontend..request` for
-checked IR and `.llgcompiler..request` for RXAS. Classic has its own frontend and
-compiler services; do not select C by passing a language flag to the G service.
-
-For a prepared G installation:
-
-```sh
-llrxc-g -i /path/to/bin -o demo.rxas demo-g.crexx
-rxas -n demo.rxas
-rxlink -o demo-linked demo.rxbin /path/to/bin/library.rxbin
-rxbvm demo-linked.rxbin
-```
-
-The compiler's `-n` disables its IR optimisation; `rxas -n` independently disables
-assembler optimisation. The native B seed's optimisation is a third stage.
-Preserve linker debug metadata when investigating source locations.
-
-A Level B host imports `llgcompiler` and uses its pure service:
-
-```rexx
-request = .llgcompiler..request(source,artifacts,'demo.crexx')
-if request.status() <> 0 then say request.diagnostic()
-else do
-  output = request.output()
-  say output.text()
-end
-```
-
-`source` is binary and `artifacts` is one explicit runtime/import directory.
-The optional trailing arguments are `budget=1000000`, `nesting=512`,
-`bytes=67108864`, `registers=65536` and `optimise=1`. The service neither prints
-nor publishes a file. `graph()` returns frontend IR; after successful compilation,
-`emissiongraph()` returns the graph selected for emission. Link the service
-package with core Level L and the B runtime. Exact closure and publication rules
-are in the [backend reference](../../research/level-l/compilers/doc/backend.md).
-
-## Optional arguments and separate G modules
-
-The G scalar profile supports literal defaults and presence queries:
-
-```rexx
-options levelg
-say scale(7)
-say scale(7,3)
-exit 0
-scale: procedure = .int
-  arg value = .int, factor = 2
-  return value * factor
-```
-
-The expected output is `14`, then `21`. A literal default determines the scalar
-type. `?name = .int` declares an optional integer with its primitive zero
-default. Text defaults are empty, Boolean/float defaults are zero and an optional
-primitive decimal retains its absent decimal value. `?name` in an expression
-tests original presence even after assignment. A supplied empty string is
-present and receives the ordinary conversion. Positional holes such as `f(,3)`
-are allowed only for optional formals; a required later formal still needs a
-value.
-
-For separate G compilation, put `namespace scalelib expose scale` after the
-provider's OPTIONS line and keep only routine declarations. The consumer writes
-`import scalelib` and calls `scalelib..scale(7)`. Compile and assemble the provider,
-make its image available through `-i`, compile the caller, then link both images
-with `library.rxbin`. The provider owns the default: changing it requires
-rebuilding the provider and relinking, without recompiling callers. The
-[maintained module example](../../research/level-l/compilers/examples/step07a/README.md)
-gives complete commands and expected results.
-
-Malformed imports, ambiguous/non-exported callables, missing required arguments,
-unsupported parameter types and invalid defaults produce located errors and
-preserve an existing output file. Arbitrary default expressions, references,
-classes, arrays, source imports and module initializers are outside this G
-profile. The [G call contract](../../research/level-l/compilers/doc/STEP07A-CONTRACTS.md)
-owns the precise profile; it does not limit the separately developed C compiler.
-
-Generic IR exposes the corresponding argument/presence operations independently
-of either compiler:
+Generic IR exposes argument/presence operations independently of a source
+language compiler:
 
 ```rexx
 fn = builder.function('choose',integer)

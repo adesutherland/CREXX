@@ -94,6 +94,11 @@ static const char *sweep_decode_node(const module_sites *image, size_t locals,
         node->edges[0] = code[1].index;
         node->edges[1] = next;
         break;
+    case OP_BNE_ID_REG_REG:
+        node->op = RXVM_JIT_SWEEP_BNE_REG;
+        node->edges[0] = code[1].index;
+        node->edges[1] = next;
+        break;
     case OP_BNE_ID_REG_INT:
         node->op = RXVM_JIT_SWEEP_BNE;
         node->literal = code[3].iconst;
@@ -103,6 +108,9 @@ static const char *sweep_decode_node(const module_sites *image, size_t locals,
     case OP_BR_ID:
         node->op = RXVM_JIT_SWEEP_BR;
         node->edges[0] = code[1].index;
+        break;
+    case OP_ISUB_REG_REG_REG:
+        node->op = RXVM_JIT_SWEEP_ISUB_REG;
         break;
     case OP_ISUB_REG_INT_REG:
         node->op = RXVM_JIT_SWEEP_ISUB;

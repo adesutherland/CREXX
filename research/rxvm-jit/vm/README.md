@@ -179,8 +179,8 @@ The generated `MKREF` checks that the selected ball occupies the original
 attribute slot and has a valid reference identity. It preserves aliases to
 the caller's destination and adjusts the outgoing and incoming retains
 when the payload changes. Creating an identity or releasing the last
-retain goes through the VM. The generated method `RET` moves an unowned
-local scalar into the caller's result and resets the callee source.
+retain goes through the VM. The generated method `RET` copies a scalar to
+the caller’s result. The callee retains its value and both cells retain their storage identities.
 Cells with owned storage or references use the ordinary transfer. Both
 instructions poll before committing. The following poll sees the completed
 operation and the correct active frame.
@@ -275,8 +275,7 @@ roots and admits a native subgraph that can still reach the latch. An outside
 entry into its interior prevents compilation. Register numbers, immediate
 values and branch destinations come from the bytecode. A loop can contain a
 diamond, several exits, or a mixture of integer, string and decimal work.
-The discovery trigger is a taken direct backward branch. The size limit is
-256 admitted nodes. After compilation the default installs a private entry
+The discovery trigger is a taken direct backward branch. Same-frame graphs admit up to 256 nodes. Cross-call graphs admit up to 320. After compilation the default installs a private entry
 at the prepared header. Future invocations can start natively on their
 first trip. Set `CREXX_RXVM_JIT_GENERAL_HEADER=0` to enter on the backedge
 only. Relinking restores the original word before retiring the compiled code.
@@ -302,15 +301,18 @@ general compiler with both forms disabled.
 
 ### Calls in a general loop
 
-The general compiler can follow a resolved one-argument bytecode `CALL1`
-or `SWAPCALL` and a register `RET`. It discovers branches and return sites
+The general compiler follows resolved bytecode `CALL1` through `CALL4`,
+one-argument `SWAPCALL`, and counted `CALL` with a known count producer.
+It checks the live count and the caller’s argument window before changing
+any bindings. A void return leaves the caller’s result intact. A register
+return copies its value and preserves the callee source. It discovers branches and return sites
 in each callee and connects them to the continuation of the calling
 instruction. The same operation lowerings handle a caller that traverses
 attributes, one that keeps a persistent receiver, and multiple return
 instructions in the child. Set `CREXX_RXVM_JIT_GENERAL_CALLS=0` to run
 the same-frame control. `CREXX_RXVM_JIT=general` enables calls by default.
 
-The shared limit is 256 native nodes, 16 static frame contexts including
+The cross-call limits are 320 native nodes, 16 static frame contexts including
 the root, and two nested calls. The VM checks the resolved target at the
 call, reserves recycled frame storage, and preserves the active frame,
 argument bindings, numeric context and canonical PC at an exit. Every
@@ -393,6 +395,22 @@ calls and identified decimal-to-string conversion as the largest remaining
 helper group in that region. A substantial part of the whole program also
 executes outside the region, including the enclosing loop and source calls.
 
+On the develop toolchain, the enclosing 14-trip region also includes two
+counted calls to `word()` and one four-argument source call per trip. The
+fixture locates both loops from the current disassembly and checks native
+iterations, completed calls and exact exits. The short inner loop can run
+as its own region before the enclosing loop becomes hot. Its subsequent
+work is counted inside the outer region.
+
+For a real compiler workload, run the retained Level L `llrxas` command
+image with its filesystem and RXBIN codec providers. Use `--opt-level 1`
+to enable the legacy optimizer. Supply identical source bytes, input name,
+options and providers to stock, research-off and research-on. Check the
+emitted image against stock and execute the Sieve result (669 primes) as
+an independent oracle. Compilation latency is part of the end-to-end
+time for this command. The Level L [toolchain plan](../../level-l/toolchain/PLAN.md)
+describes the retained assembler and its build boundary.
+
 A next experiment is to share formatting work across `length(j as .string)`
 and the following string comparison. The selected bytecode first formats a
 decimal copy of `j`, then formats `j` itself. The stem update formats a
@@ -402,17 +420,10 @@ decimal state on both destinations. Preserve string cache metadata, visible
 aliases and the exact state and PC at an intervening signal. Compare this
 with stock and measure the individual formatting call sites again.
 
-Keep two controls when evaluating this path. The same research executable
-with direct lowering switched off measures the cost of one specialization.
-The frozen stock executable measures what an RXVM user would gain. On
-both ARM64 hosts the default RexxCPS workload lost throughput against
-stock even with both inner trips compiled. Running the research executable
-with the JIT disabled also lost throughput. Its linked dispatch function
-grew and moved compared with the previous research binary. The symbol
-comparison shows where the layout changed, but cannot attribute the timing
-loss between changed instructions, register allocation and placement.
-Isolating general entry preparation from the shared dispatch owner, then
-repeating disabled and fused controls, would test that cost directly.
+Use a same-executable control to measure one specialization. Compare the
+ordinary stock executable with the same RXBIN to measure what an RXVM user
+would gain. The transition-driven build also retains a legacy dispatch
+control for isolating the disabled-entry overhead.
 
 To admit another straightforward operation, inspect the existing handler for
 operand types, cleanup, signals, frame changes and external callbacks. An

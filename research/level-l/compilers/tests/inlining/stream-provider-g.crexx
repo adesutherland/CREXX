@@ -1,0 +1,12 @@
+/* Focused synthetic weighted byte-stream checksum, not a cryptographic hash.
+ * state is 0..65535 and sample is 0..255. The largest next value is 69893,
+ * so one subtraction is sufficient and every operation is int64-safe. */
+options levelg
+namespace streamprovider expose update
+
+update: procedure = .int
+  arg state = .int, sample = .int
+  next = .int
+  next = state + sample * 17 + 23
+  if next >= 65536 then next = next - 65536
+  return next

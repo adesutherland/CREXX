@@ -32,6 +32,7 @@
 #include "../binutils/include/rxjtable.h"
 #include "../binutils/include/rxnumparse.h"
 #include "../binutils/include/rxgraph.h"
+#include "../binutils/include/rxinline_recipe.h"
 #include "rxfloatformat.h"
 #include "../binutils/include/opdata.c"
 #include <ctype.h>
@@ -181,9 +182,18 @@ static void free_float_tree(struct avl_tree_node **root) {
 struct backpatching_references;
 struct backpatching {
     int defined;
+    int observation_anchor;
     size_t index;
 //    Assembler_Token *def_token;
     struct backpatching_references *refs;
+};
+
+struct rxas_inline_map_patch {
+    size_t offset;
+    enum const_pool_type type;
+    Assembler_Token *begin;
+    Assembler_Token *end;
+    struct rxas_inline_map_patch *next;
 };
 
 struct backpatching_references {
@@ -316,6 +326,9 @@ static void free_constant_alias_tree(struct avl_tree_node **root) {
 
 /* Frees Assembler Work Data */
 void freeasbl(Assembler_Context *context) {
+    struct rxas_inline_map_patch *map = context->inline_maps;
+    while (map) { struct rxas_inline_map_patch *next = map->next; free(map); map = next; }
+    context->inline_maps = NULL;
     if (context->string_constants_tree) free_tree(&context->string_constants_tree);
     if (context->decimal_constants_tree) free_tree(&context->decimal_constants_tree);
     if (context->float_constants_tree) free_float_tree(&context->float_constants_tree);
@@ -391,7 +404,7 @@ static void optimise_labels(Assembler_Context *context) {
                                        struct string_wrapper, index_node) {
             patch = (struct backpatching *) (i->value);
 
-            if (patch->defined != 0 &&
+            if (patch->defined != 0 && !patch->observation_anchor &&
                 patch->index + 1 < context->binary.inst_size) {
                 /* Unknown symbols are handled later. End labels do not
                    designate an instruction with a branch operand. */
@@ -452,13 +465,56 @@ static void backpatch_labels(Assembler_Context *context) {
 }
 
 static void backpatch_jump_tables(Assembler_Context *context);
+static void backpatch_inline_maps(Assembler_Context *context);
+
+static void validate_program_entry_calls(Assembler_Context *context) {
+    size_t entry_procedure = SIZE_MAX, at = 0u;
+    int metadata = context->meta_head;
+    const bin_code *code = (const bin_code *)context->binary.binary;
+    while (metadata != -1) {
+        const meta_entry *entry = (const meta_entry *)(context->binary.const_pool + metadata);
+        if (entry->base.type == META_ENTRY_STATE)
+            entry_procedure = ((const meta_entry_state_constant *)entry)->procedure;
+        metadata = entry->next;
+    }
+    if (entry_procedure == SIZE_MAX) return;
+    metadata = context->meta_head;
+    while (metadata != -1) {
+        const meta_entry *entry = (const meta_entry *)(context->binary.const_pool + metadata);
+        if (entry->base.type == META_INITIALIZER &&
+            ((const meta_initializer_constant *)entry)->function == entry_procedure) {
+            rxaserrf(context,0,0,1,"program-default main cannot also be a module initializer");
+            return;
+        }
+        metadata = entry->next;
+    }
+    while (at < context->binary.inst_size) {
+        int opcode = code[at].instruction.opcode;
+        OpFormat format = rxbin_opcode_format(opcode);
+        size_t width = rxop_format_operand_count(format), operand;
+        if (width >= context->binary.inst_size - at) return; /* Existing structural validation owns malformed code. */
+        /* P is the executable procedure-target role, including signal and
+         * breakpoint handlers. Metadata references are separate typed records;
+         * there is no program-root instruction. */
+        for (operand = 0u; operand < width; operand++) {
+            if (rxop_format_operand_type(format,operand) == OP_FUNC &&
+                code[at + operand + 1u].index == entry_procedure) {
+                rxaserrf(context,0,0,1,"program-default main cannot be an ordinary child-call target");
+                return;
+            }
+        }
+        at += width + 1u;
+    }
+}
 
 /* Backpatch, check references and free backpatch information */
 void backptch(Assembler_Context *context) {
     if (context->optimise) optimise_labels(context);
     backpatch_procedures(context);
     backpatch_jump_tables(context);
+    backpatch_inline_maps(context);
     backpatch_labels(context);
+    validate_program_entry_calls(context);
 }
 
 /* Convert one hex digit to an int (-1 = error)*/
@@ -536,6 +592,31 @@ static size_t unescape_string(char *to, char* from) {
     bad_escape_at_end_of_string:
     *d = 0;
     return d - to;
+}
+
+/* CHAR is one decoded byte, using the same escapes as STRING. The scanner
+ * supplies one scalar or escaped scalar, so this bounded wrapper needs no
+ * allocation and does not introduce another escape parser. */
+int rxas_decode_char_literal(Assembler_Context *context, Assembler_Token *token,
+                             unsigned char *value) {
+    char raw[6], decoded[6];
+    size_t size;
+    if (!token || !token->token_source || !value) return 0;
+    if (token->length < 3 || (size_t)token->length - 2u >= sizeof(raw) ||
+        token->token_source[0] != '\'' ||
+        token->token_source[token->length - 1] != '\'') {
+        rxaserat(context, token, "CHAR literal must decode to one byte");
+        return 0;
+    }
+    size = (size_t)token->length - 2u;
+    memcpy(raw, token->token_source + 1, size);
+    raw[size] = 0;
+    if (unescape_string(decoded, raw) != 1u) {
+        rxaserat(context, token, "CHAR literal must decode to one byte");
+        return 0;
+    }
+    *value = (unsigned char)decoded[0];
+    return 1;
 }
 
 /* Reserves space in the constant pool for an entry and returns its index;
@@ -796,6 +877,19 @@ static uint8_t trace_code_from_token(Assembler_Context *context, Assembler_Token
     return (uint8_t) value[0];
 }
 
+/* Source K used allocation-dependent native pool offsets. Persisted binary
+ * metadata remains readable; both source queue paths reject the retired form. */
+int rxas_trace_source_allowed(Assembler_Context *context, Assembler_Token *value_source) {
+    const char *value = value_source
+            ? (const char *)value_source->token_value.string : NULL;
+    if (value && value[0] == RXBIN_TRACE_VALUE_CONSTANT && !value[1]) {
+        rxaserat(context, value_source,
+                 "K source retired; materialize register/use R");
+        return 0;
+    }
+    return 1;
+}
+
 static size_t trace_ref_from_token(Assembler_Token *token) {
     if (!token || token->token_value.integer < 0) return RXBIN_TRACE_REF_NONE;
     return (size_t) token->token_value.integer;
@@ -892,6 +986,26 @@ static size_t add_raw_binary_to_pool(Assembler_Context *context, const unsigned 
     sentry->string_chars = length;
 #endif
     return entry_index;
+}
+
+static void append_inline_binary_operand(Assembler_Context *context,
+                                         const unsigned char *data,
+                                         size_t length) {
+    size_t new_size;
+    void *new_binary;
+    if (context->inst_buffer_size <= context->binary.inst_size + 1u) {
+        new_size = context->inst_buffer_size * 2u;
+        new_binary = realloc(context->binary.binary, new_size * sizeof(bin_code));
+        if (!new_binary)
+            RXAS_PANIC_OOM(context, "realloc rxas inline operand buffer",
+                           new_size * sizeof(bin_code), 0);
+        context->binary.binary = new_binary;
+        memset(context->binary.binary + context->inst_buffer_size, 0,
+               context->inst_buffer_size * sizeof(bin_code));
+        context->inst_buffer_size = new_size;
+    }
+    context->binary.binary[context->binary.inst_size++].index =
+        add_raw_binary_to_pool(context, data, length);
 }
 
 static void rxas_write_u16le(unsigned char *target, uint16_t value) {
@@ -2011,7 +2125,7 @@ static size_t add_func_to_pool(Assembler_Context *context, Assembler_Token* toke
     else {
         /* No - Create entry in the tree */
         proc_constant *centry;
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas procedure backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2125,7 +2239,7 @@ static void gen_operand(Assembler_Context *context, Assembler_Token *operandToke
             }
             else {
                 /* No - Create entry in the tree */
-                ref_header = malloc(sizeof(struct backpatching));
+                ref_header = calloc(1u, sizeof(struct backpatching));
                 if (!ref_header) {
                     RXAS_PANIC_OOM(context, "malloc rxas label backpatch header",
                                    sizeof(struct backpatching), 0);
@@ -2432,8 +2546,35 @@ void rxasgenv(Assembler_Context *context, Assembler_Token *instrToken,
             free(operandTypes);
             return;
         }
-        gen_instr(context, inst->opcode, (int)operandCount);
-        for (i = 0; i < operandCount; i++) gen_operand(context, operandTokens[i]);
+        {
+            unsigned char *qualified = NULL;
+            size_t qualified_length = 0u;
+            size_t qualified_index = SIZE_MAX;
+            for (i = 0; i < operandCount; i++) {
+                if (operandTypes[i] == OP_FUNC && operandTokens[i]->token_type == FUNC &&
+                    operandTokens[i]->token_value.string[0] == '@') {
+                    if (qualified_index != SIZE_MAX ||
+                        !rxinl_qualified_proc_from_text(
+                            (const char *)operandTokens[i]->token_value.string,
+                            &qualified, &qualified_length)) {
+                        rxaserat(context, operandTokens[i],
+                                 "invalid qualified procedure ordinal");
+                        free(qualified);
+                        free(operandTypes);
+                        return;
+                    }
+                    qualified_index = i;
+                }
+            }
+            gen_instr(context, inst->opcode, (int)operandCount);
+            for (i = 0; i < operandCount; i++) {
+                if (i == qualified_index)
+                    append_inline_binary_operand(context, qualified,
+                                                 qualified_length);
+                else gen_operand(context, operandTokens[i]);
+            }
+            free(qualified);
+        }
     }
     free(operandTypes);
 }
@@ -2458,7 +2599,7 @@ static size_t define_proc(Assembler_Context *context, Assembler_Token *funcToken
     }
     else {
         /* No - Create entry in the tree */
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas defined procedure backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2498,6 +2639,11 @@ void rxasproc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
     proc_constant *centry;
     size_t entry_index;
 
+    if (funcToken->token_value.string[0] == '@') {
+        rxaserat(context, funcToken,
+                 "qualified procedure syntax is operand-only");
+        return;
+    }
     /* Flush Keyhole Optimiser Queue */
     flushopt(context);
 
@@ -2522,6 +2668,10 @@ void rxasproc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
 
     /* Store the current number of locals */
     context->current_locals = (int)localsToken->token_value.integer;
+    context->current_owned_locals = context->current_locals;
+    context->current_has_private = 0;
+    context->current_has_inline_exits = 0;
+    context->current_proc_has_code = 0;
     context->current_proc_name = (char *)funcToken->token_value.string;
 }
 
@@ -2544,7 +2694,7 @@ void rxaslabl(Assembler_Context *context, Assembler_Token *labelToken) {
     }
     else {
         /* No - Create entry in the tree */
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas defined label backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2570,6 +2720,11 @@ void rxasexpc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
     size_t entry_size, entry_index, pentry_index;
     expose_proc_constant *centry;
 
+    if (funcToken->token_value.string[0] == '@') {
+        rxaserat(context, funcToken,
+                 "qualified procedure syntax is operand-only");
+        return;
+    }
     /* Flush Keyhole Optimiser Queue */
     flushopt(context);
 
@@ -2595,6 +2750,10 @@ void rxasexpc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
 
     /* Store the current number of locals */
     context->current_locals = (int)localsToken->token_value.integer;
+    context->current_owned_locals = context->current_locals;
+    context->current_has_private = 0;
+    context->current_has_inline_exits = 0;
+    context->current_proc_has_code = 0;
     context->current_proc_name = (char *)funcToken->token_value.string;
 
     /* Duplicate extern index check */
@@ -2631,6 +2790,11 @@ void rxasdecl(Assembler_Context *context, Assembler_Token *funcToken,
     size_t entry_size, entry_index, pentry_index;
     expose_proc_constant *centry;
 
+    if (funcToken->token_value.string[0] == '@') {
+        rxaserat(context, funcToken,
+                 "qualified procedure syntax is operand-only");
+        return;
+    }
     /* Flush Keyhole Optimiser Queue */
     flushopt(context);
     context->current_proc_name = 0;
@@ -2698,7 +2862,218 @@ static size_t add_meta_entry(Assembler_Context *context, size_t entry_size, enum
     return entry_index;
 }
 
+/* Program-default entry declaration from a procedure header. */
+void rxasentry(Assembler_Context *context, Assembler_Token *contract) {
+    size_t procedure_ref = 0u, offset;
+    meta_entry_state_constant *entry;
+    struct backpatching *procedure;
+    if (!context->current_proc_name || strcmp(context->current_proc_name,"main") ||
+        strcmp((const char *)contract->token_value.string,"program-default") ||
+        !src_node(context->proc_constants_tree,context->current_proc_name,&procedure_ref)) {
+        rxaserat(context,contract,".entry=program-default requires the local main procedure");
+        return;
+    }
+    procedure = (struct backpatching *)procedure_ref;
+    offset = add_meta_entry(context,sizeof(*entry),META_ENTRY_STATE);
+    entry = (meta_entry_state_constant *)(context->binary.const_pool + offset);
+    entry->procedure = procedure->index;
+    entry->version = RXBIN_ENTRY_STATE_VERSION;
+    entry->kind = RXBIN_ENTRY_PROGRAM_DEFAULT;
+}
+
 /* Source Step */
+static struct backpatching *inline_map_label(Assembler_Context *context, Assembler_Token *token) {
+    size_t value;
+    struct backpatching *patch;
+    if (src_node(context->label_constants_tree,(char *)token->token_value.string,&value)) patch = (struct backpatching *)value;
+    else {
+        patch = calloc(1u,sizeof(*patch));
+        if (!patch) RXAS_PANIC_OOM(context,"malloc inline map label",sizeof(*patch),0);
+        add_node(&context->label_constants_tree,(char *)token->token_value.string,(size_t)patch);
+    }
+    patch->observation_anchor = 1;
+    return patch;
+}
+
+static void backpatch_inline_maps(Assembler_Context *context) {
+    struct rxas_inline_map_patch *map;
+    for (map = context->inline_maps; map; map = map->next) {
+        struct backpatching *begin = inline_map_label(context,map->begin);
+        struct backpatching *end = inline_map_label(context,map->end);
+        if (!begin->defined) { rxaserat(context,map->begin,"unknown inline map begin label"); continue; }
+        if (!end->defined) { rxaserat(context,map->end,"unknown inline map end label"); continue; }
+        if (begin->index >= end->index) { rxaserat(context,map->begin,"inline map range must be nonempty"); continue; }
+        if (map->type == META_INLINE_EXIT) {
+            meta_inline_exit_constant *entry = (meta_inline_exit_constant *)(context->binary.const_pool + map->offset);
+            entry->start = begin->index; entry->end = end->index;
+        } else if (map->type == META_INLINE_RANGE) {
+            meta_inline_range_constant *entry = (meta_inline_range_constant *)(context->binary.const_pool + map->offset);
+            entry->start = begin->index; entry->end = end->index;
+        } else {
+            meta_inline_map_constant *entry = (meta_inline_map_constant *)(context->binary.const_pool + map->offset);
+            entry->start = begin->index; entry->end = end->index;
+        }
+    }
+}
+
+static int inline_meta_u32(Assembler_Context *context, Assembler_Token *token, int nonzero) {
+    if (token->token_value.integer < nonzero || (uint64_t)token->token_value.integer > UINT32_MAX) {
+        rxaserat(context,token,nonzero ? "inline frame id must be in 1..4294967295" : "inline metadata integer must be in 0..4294967295");
+        return 0;
+    }
+    return 1;
+}
+
+void rxasmeifr(Assembler_Context *context, Assembler_Token *id, Assembler_Token *parent,
+                Assembler_Token *module, Assembler_Token *procedure, Assembler_Token *step) {
+    size_t module_name, procedure_name, offset;
+    meta_inline_frame_constant *entry;
+    if (!inline_meta_u32(context,id,1) || !inline_meta_u32(context,parent,0) || !inline_meta_u32(context,step,0)) return;
+    module_name = add_string_to_pool(context,module,(char *)module->token_value.string);
+    procedure_name = add_string_to_pool(context,procedure,(char *)procedure->token_value.string);
+    offset = add_meta_entry(context,sizeof(*entry),META_INLINE_FRAME);
+    entry = (meta_inline_frame_constant *)(context->binary.const_pool + offset);
+    entry->frame_id = (uint32_t)id->token_value.integer;
+    entry->parent_id = (uint32_t)parent->token_value.integer;
+    entry->callsite_step_id = (uint32_t)step->token_value.integer;
+    entry->module_name = module_name; entry->procedure_name = procedure_name;
+}
+
+void rxasmeimp(Assembler_Context *context, Assembler_Token *begin, Assembler_Token *end, Assembler_Token *id) {
+    struct rxas_inline_map_patch *patch;
+    meta_inline_map_constant *entry;
+    size_t offset;
+    if (!inline_meta_u32(context,id,1)) return;
+    (void)inline_map_label(context,begin); (void)inline_map_label(context,end);
+    offset = add_meta_entry(context,sizeof(*entry),META_INLINE_MAP);
+    entry = (meta_inline_map_constant *)(context->binary.const_pool + offset);
+    entry->frame_id = (uint32_t)id->token_value.integer; entry->start = 0u; entry->end = 0u;
+    patch = malloc(sizeof(*patch));
+    if (!patch) RXAS_PANIC_OOM(context,"malloc inline map fixup",sizeof(*patch),0);
+    patch->offset = offset; patch->type = META_INLINE_MAP; patch->begin = begin; patch->end = end;
+    patch->next = context->inline_maps; context->inline_maps = patch;
+}
+
+static void inline_exit_patch(Assembler_Context *context, size_t offset, enum const_pool_type type,
+                              Assembler_Token *begin, Assembler_Token *end) {
+    struct rxas_inline_map_patch *patch = malloc(sizeof(*patch));
+    if (!patch) RXAS_PANIC_OOM(context,"malloc inline exit fixup",sizeof(*patch),0);
+    (void)inline_map_label(context,begin); (void)inline_map_label(context,end);
+    patch->offset = offset; patch->type = type; patch->begin = begin; patch->end = end;
+    patch->next = context->inline_maps; context->inline_maps = patch;
+}
+
+void rxasmeirg(Assembler_Context *context, Assembler_Token *id, Assembler_Token *parent) {
+    size_t reference, offset;
+    meta_inline_region_constant *entry;
+    if (!inline_meta_u32(context,id,1) || !inline_meta_u32(context,parent,0)) return;
+    if (!context->current_proc_name || !src_node(context->proc_constants_tree,context->current_proc_name,&reference)) {
+        rxaserat(context,id,"inline region requires a local owning procedure"); return;
+    }
+    reference = ((struct backpatching *)reference)->index;
+    offset = add_meta_entry(context,sizeof(*entry),META_INLINE_REGION);
+    entry = (meta_inline_region_constant *)(context->binary.const_pool + offset);
+    entry->procedure = reference; entry->version = RXBIN_INLINE_EXIT_VERSION;
+    entry->region_id = (uint32_t)id->token_value.integer; entry->parent_id = (uint32_t)parent->token_value.integer;
+}
+
+void rxasmeira(Assembler_Context *context, Assembler_Token *begin, Assembler_Token *end, Assembler_Token *id) {
+    size_t offset;
+    meta_inline_range_constant *entry;
+    if (!inline_meta_u32(context,id,1)) return;
+    offset = add_meta_entry(context,sizeof(*entry),META_INLINE_RANGE);
+    entry = (meta_inline_range_constant *)(context->binary.const_pool + offset);
+    entry->region_id = (uint32_t)id->token_value.integer; entry->start = entry->end = 0u;
+    inline_exit_patch(context,offset,META_INLINE_RANGE,begin,end);
+}
+
+static int inline_exit_register(Assembler_Context *context, Assembler_Token *token, uint32_t *bank, uint32_t *index) {
+    if (!token || (token->token_type != RREG && token->token_type != GREG && token->token_type != AREG) ||
+        !inline_meta_u32(context,token,0)) return 0;
+    *bank = token->token_type == RREG ? RXBIN_INLINE_BANK_R :
+            token->token_type == GREG ? RXBIN_INLINE_BANK_G : RXBIN_INLINE_BANK_A;
+    *index = (uint32_t)token->token_value.integer; return 1;
+}
+
+void rxasmeiext(Assembler_Context *context, Assembler_Token *id, Assembler_Token *begin,
+                 Assembler_Token *end, Assembler_Token *order, Assembler_Token *kind,
+                 Assembler_Token *first, Assembler_Token *second) {
+    meta_inline_exit_constant action, *entry;
+    const char *name = (const char *)kind->token_value.string;
+    size_t offset;
+    memset(&action,0,sizeof(action));
+    if (!inline_meta_u32(context,id,1) || !inline_meta_u32(context,order,0)) return;
+    action.region_id = (uint32_t)id->token_value.integer; action.order = (uint32_t)order->token_value.integer;
+    if (!strcmp(name,"digits")) action.field = RXOP_CONTEXT_DIGITS;
+    else if (!strcmp(name,"fuzz")) action.field = RXOP_CONTEXT_FUZZ;
+    else if (!strcmp(name,"form")) action.field = RXOP_CONTEXT_FORM;
+    else if (!strcmp(name,"case")) action.field = RXOP_CONTEXT_CASE;
+    else if (!strcmp(name,"standard")) action.field = RXOP_CONTEXT_STANDARD;
+    if (action.field) {
+        action.kind = RXBIN_INLINE_ACTION_NUMERIC;
+        if (second) goto invalid;
+        if (first->token_type == INT) {
+            action.source = RXBIN_INLINE_SOURCE_LITERAL; action.literal = first->token_value.integer;
+        } else {
+            action.source = RXBIN_INLINE_SOURCE_OWNED_BASE;
+            if (!inline_exit_register(context,first,&action.bank1,&action.index1) || action.bank1 != RXBIN_INLINE_BANK_R) goto invalid;
+        }
+    } else {
+        if (!strcmp(name,"endlife")) action.kind = RXBIN_INLINE_ACTION_ENDLIFE;
+        else if (!strcmp(name,"unlink")) action.kind = RXBIN_INLINE_ACTION_UNLINK;
+        else if (!strcmp(name,"swap")) action.kind = RXBIN_INLINE_ACTION_SWAP;
+        else if (!strcmp(name,"link")) action.kind = RXBIN_INLINE_ACTION_LINK;
+        else goto invalid;
+        if (!inline_exit_register(context,first,&action.bank1,&action.index1)) goto invalid;
+        if (action.kind == RXBIN_INLINE_ACTION_SWAP || action.kind == RXBIN_INLINE_ACTION_LINK) {
+            if (!inline_exit_register(context,second,&action.bank2,&action.index2)) goto invalid;
+        } else if (second || (action.kind == RXBIN_INLINE_ACTION_ENDLIFE && action.bank1 != RXBIN_INLINE_BANK_R)) goto invalid;
+    }
+    offset = add_meta_entry(context,sizeof(*entry),META_INLINE_EXIT);
+    entry = (meta_inline_exit_constant *)(context->binary.const_pool + offset);
+    memcpy((unsigned char *)entry + sizeof(meta_entry),(const unsigned char *)&action + sizeof(meta_entry),sizeof(action) - sizeof(meta_entry));
+    inline_exit_patch(context,offset,META_INLINE_EXIT,begin,end); return;
+invalid:
+    rxaserat(context,kind,"invalid executable inline-exit action or operands");
+}
+
+void rxasmeinp(Assembler_Context *context, Assembler_Token *local,
+                 Assembler_Token *provider, Assembler_Token *global) {
+    struct backpatching *procedure = NULL;
+    unsigned char *bytes = NULL;
+    size_t length = 0u, selector, offset, procedure_ref = 0u;
+    string_constant *constant;
+    meta_inlined_private_constant *entry;
+    int current;
+    if (!context->current_proc_name ||
+        !src_node(context->proc_constants_tree,context->current_proc_name,&procedure_ref) ||
+        local->token_value.integer < 0 || local->token_value.integer >= context->current_locals ||
+        global->token_value.integer < 0 || (uint64_t)global->token_value.integer > UINT32_MAX ||
+        !rxinl_module_ref_from_text((const char *)provider->token_value.string,&bytes,&length)) {
+        free(bytes); rxaserat(context,local,"invalid inlined private binding"); return;
+    }
+    procedure = (struct backpatching *)procedure_ref;
+    selector = reserve_in_const_pool(context,offsetof(string_constant,string) + length,BINARY_CONST);
+    constant = (string_constant *)(context->binary.const_pool + selector);
+    constant->string_len = length; memcpy(constant->string,bytes,length); free(bytes);
+    offset = add_meta_entry(context,sizeof(*entry),META_INLINED_PRIVATE);
+    entry = (meta_inlined_private_constant *)(context->binary.const_pool + offset);
+    entry->procedure = procedure->index; entry->provider = selector;
+    entry->local_index = (uint32_t)local->token_value.integer;
+    entry->global_index = (uint32_t)global->token_value.integer;
+    entry->owned_locals = (uint32_t)context->current_owned_locals;
+    /* The suffix contract is procedure-wide, independent of record order. */
+    current = context->meta_head;
+    while (current != -1) {
+        meta_entry *meta = (meta_entry *)(context->binary.const_pool + current);
+        if (meta->base.type == META_INLINED_PRIVATE) {
+            meta_inlined_private_constant *prior = (meta_inlined_private_constant *)meta;
+            if (prior->procedure == procedure->index) prior->owned_locals = (uint32_t)context->current_owned_locals;
+        }
+        current = meta->next;
+    }
+}
+
 void rxasmestp(Assembler_Context *context, Assembler_Token *step, Assembler_Token *clause, Assembler_Token *flags,
                Assembler_Token *file, Assembler_Token *line, Assembler_Token *start, Assembler_Token *end,
                Assembler_Token *source) {
@@ -2723,11 +3098,13 @@ void rxasmete(Assembler_Context *context, Assembler_Token *kind, Assembler_Token
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,
               Assembler_Token *flags, Assembler_Token *symbol, Assembler_Token *resolved_name) {
-    size_t entry = add_meta_entry(context, sizeof(meta_trace_event_constant), META_TRACE_EVENT);
-    size_t symbol_entry = add_optional_string_to_pool(context, symbol);
-    size_t resolved_name_entry = add_optional_string_to_pool(context, resolved_name);
+    size_t entry, symbol_entry, resolved_name_entry;
     meta_trace_event_constant *meta;
 
+    if (!rxas_trace_source_allowed(context, value_source)) return;
+    entry = add_meta_entry(context, sizeof(meta_trace_event_constant), META_TRACE_EVENT);
+    symbol_entry = add_optional_string_to_pool(context, symbol);
+    resolved_name_entry = add_optional_string_to_pool(context, resolved_name);
     meta = (meta_trace_event_constant*)(context->binary.const_pool + entry);
     meta->kind = trace_code_from_token(context, kind, 0);
     meta->mode_mask = trace_u32_from_token(mode_mask);

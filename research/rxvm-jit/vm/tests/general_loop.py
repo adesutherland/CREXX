@@ -3,6 +3,7 @@
 import csv
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -56,7 +57,8 @@ def check_fixture(root, env, args, asynchronous):
 
         # Deliver SIGUSR1 in the interpreter poll after the first taken
         # backedge. A handled event discards that request, so native work
-        # starts on trip three. An ignored event retains it for trip two.
+        # starts on trip three. An already-pending, ignored event retains
+        # it for trip two even though SIGIGNORE now also sets host SIG_IGN.
         path = root / "request-interrupted.csv"
         expected = (0, f"external origin={HEADER} iteration=1\n" + EXPECTED, "")
         reference = with_signal(jit, image, env, native=False, pc=HEADER, visits=2)
@@ -76,10 +78,11 @@ def check_fixture(root, env, args, asynchronous):
         header, convert = HEADER - 1, CONVERT - 1
         path = root / "request-ignored.csv"
         expected = (0, f"conversion origin={convert}\n{PASS}", "")
-        reference = with_signal(jit, image, env, native=False, pc=header, visits=2)
+        reference = with_signal(jit, image, env, native=False, pc=header, visits=2,
+                                pending_only=True)
         require(reference == expected, reference)
         result = with_signal(jit, image, settings(env, path), native=False,
-                             pc=header, visits=2)
+                             pc=header, visits=2, pending_only=True)
         require(result == expected, result)
         row = site(path, header, "main")
         require(row["signals"] == "1" and row["interrupts"] == "0" and
@@ -137,8 +140,64 @@ def check_fixture(root, env, args, asynchronous):
         same_execution(reference, execute([jit, image], options))
 
 
+def check_word(root, env, args):
+    assembler, stock, jit = args
+    source = Path(__file__).with_name("general_word.rxas")
+    image = root / "word.rxbin"
+    assemble(assembler, source, image, env)
+    header, latch = 52, 93
+    expected = (0, "PASS: word scan with borrowed arguments and a short activation\n", "")
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) == expected, reference)
+    profile = root / "word.csv"
+    same_execution(reference, execute([jit, image], settings(env, profile)))
+    row = site(profile, header, "measure")
+    require(row["latch_pc"] == str(latch) and row["compiled"] == "1"
+            and row["entries"] == row["exits"] == "2" and row["native_iterations"] == "5"
+            and row["general_helper_operations"] == "14" and int(row["runtime_guards"]) > 0,
+            row)
+
+    # A cold edge to the interior defeats dominance even on this same scan.
+    altered = root / "word-interior-entry.rxas"
+    altered.write_text(source.read_text().replace("\nhead:\n", "\n    beq advance,a0,99\nhead:\n"))
+    assemble(assembler, altered, image, env)
+    same_execution(reference, execute([stock, image], env))
+    profile = root / "word-refused.csv"
+    same_execution(reference, execute([jit, image], settings(env, profile)))
+    row = site(profile, header + 4, "measure")
+    require(row["reason"] == "external-interior-entry" and row["entries"] == "0"
+            and row["blocked_target_pc"] == str(latch + 4), row)
+
+
+def rexxcps_loop_pcs(listing, source_start, header_opcode, latch_opcode):
+    # Source metadata identifies the clause that owns the labeled header.
+    # Read both word PCs from the exact image used in the comparison.
+    source_line = ""
+    headers = []
+    for line in listing.splitlines():
+        if line.lstrip().startswith(".srcstep "):
+            source_line = line
+        if source_start not in source_line:
+            continue
+        match = re.match(rf"^(lb_[0-9a-f]+):\s+{header_opcode}\s+.*\* 0x([0-9a-f]+):", line)
+        if match:
+            headers.append(match.groups())
+    require(len(headers) == 1, (source_start, headers))
+    label, header = headers[0]
+    latches = re.findall(rf"^(?:lb_[0-9a-f]+:)?\s+{latch_opcode} {label}(?:,|\s).*\* 0x([0-9a-f]+):",
+                         listing, re.MULTILINE)
+    backward = [int(pc, 16) for pc in latches if int(pc, 16) > int(header, 16)]
+    require(len(backward) == 1, (label, backward))
+    return int(header, 16), backward[0]
+
+
 def check_rexxcps(root, env, args):
-    stock, jit, image, library = args
+    stock, jit, disassembler, image, library = args
+    listing = execute([disassembler, image], env)
+    require(listing.returncode == 0, listing)
+    outer = rexxcps_loop_pcs(listing.stdout, "do lvar = 1 to 14", "igt", "bctp")
+    decimal = rexxcps_loop_pcs(listing.stdout, "do j = classic_one_point_one to", "dgt", "br")
+    require(outer[0] < decimal[0] < decimal[1] < outer[1], (outer, decimal))
     path = root / "cps.csv"
     for vm, options in [(stock, env), (jit, dict(env, CREXX_RXVM_JIT="general",
                                                  CREXX_RXVM_JIT_PROFILE=str(path)))]:
@@ -146,8 +205,9 @@ def check_rexxcps(root, env, args):
         require(result.returncode == 0 and "PASS: RexxCPS" in result.stdout
                 and "contract=canonical-default" in result.stdout and "Failed" not in result.stdout,
                 result)
-    row = site(path, 549, "main")
-    require(row["compiled"] == "1" and int(row["entries"]) > 0 and row["entries"] == row["exits"]
+    row = site(path, decimal[0], "main")
+    require(row["latch_pc"] == str(decimal[1]) and row["compiled"] == "1"
+            and int(row["entries"]) > 0 and row["entries"] == row["exits"]
             and int(row["general_direct_operations"]) > 0 and int(row["general_helper_operations"]) > 0,
             row)
     # Both body trips of each subsequent invocation use the prepared header.
@@ -155,11 +215,13 @@ def check_rexxcps(root, env, args):
             and int(row["general_multi_iteration_entries"]) > 0, row)
     # The enclosing loop includes the decimal loop, a four-argument CALL
     # and its void return, and the caller's string parse through its own latch.
-    row = site(path, 469, "main")
-    require(row["latch_pc"] == "1124" and row["compiled"] == "1"
+    row = site(path, outer[0], "main")
+    trips = int(row["native_iterations"])
+    require(row["latch_pc"] == str(outer[1]) and row["compiled"] == "1"
             and row["entries"] == row["exits"] and row["general_max_iterations"] == "14"
+            and row["guards"] == row["signals"] == row["interrupts"] == "0"
             and int(row["general_multi_iteration_entries"]) > 0
-            and int(row["general_calls"]) == int(row["general_returns"]) > 0,
+            and int(row["general_calls"]) == int(row["general_returns"]) == 3 * trips,
             row)
 
 
@@ -222,6 +284,8 @@ def main():
             check_nulln(Path(folder), env, args, kind == "nulln-signal")
         else:
             check_fixture(Path(folder), env, args, kind == "signal")
+            if kind == "fixture":
+                check_word(Path(folder), env, args)
 
 
 if __name__ == "__main__":

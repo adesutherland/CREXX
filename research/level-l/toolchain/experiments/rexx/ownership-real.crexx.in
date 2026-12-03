@@ -1,0 +1,312 @@
+/* cREXX License (MIT). Actual ownership construction observation.
+ * One maintained fixture/oracle/query source generates both consumers.
+ * No closure equations or native target decoding live in this driver.
+ */
+options levelb
+namespace ownershiprealcontrol
+import rxfnsb
+import llir
+import lltarget
+import lltargettransfer
+/* DIAGNOSTIC BEGIN */
+import rperfownership
+/* DIAGNOSTIC END */
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+one: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, value = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = value as .object
+  return body.emit(name,fields,at)
+
+two: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(name,fields,at)
+
+graph: procedure = .lltarget..module
+  arg fixture = .int
+  draft = .lltarget..draft('ownership.real','fixture:ownership.real',0)
+  at = draft.synthetic('independent ownership construction bridge')
+  body = draft.procedure('main',2,at,'',1)
+  fields = .object[]; ignored = .int; i = .int
+  if fixture = 0 then do
+    fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('choose') as .object
+    ignored = body.emit('call',fields,at)
+    ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(0),at)
+    fields[3] = body.reg('r',1) as .object; ignored = body.emit('call1',fields,at)
+  end
+  else do
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+    fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
+    fields[3] = body.reg('r',0) as .object; ignored = body.emit('call1',fields,at)
+  end
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  if fixture = 0 then do
+    body = draft.procedure('choose',3,at)
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+    ignored = two(body,'icopy',body.reg('r',1),body.reg('r',0),at)
+    fields[1] = .lltarget..operand.symbol('joined') as .object; fields[2] = body.reg('a',0) as .object
+    fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('bne',fields,at)
+    ignored = two(body,'load',body.reg('r',2),.lltarget..operand.integer(9),at)
+    ignored = two(body,'icopy',body.reg('r',1),body.reg('r',2),at)
+    assembler setattrs fields,0
+    fields[1] = .lltarget..operand.symbol('joined') as .object; ignored = body.record('label',fields,at)
+    ignored = one(body,'itos',body.reg('r',1),at); ignored = one(body,'say',body.reg('r',1),at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  else if fixture = 3 then do
+    body = draft.procedure('leaf',4,at)
+    do i = 0 to 3; ignored = one(body,'null',body.reg('r',i),at); end
+    ignored = two(body,'mkref',body.reg('r',0),body.reg('r',3),at)
+    ignored = two(body,'link',body.reg('r',1),body.reg('r',0),at)
+    ignored = two(body,'copy',body.reg('r',2),body.reg('r',1),at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  else do
+    body = draft.procedure('leaf',3,at)
+    ignored = one(body,'null',body.reg('r',0),at)
+    do i = 1 to 32
+      ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+    end
+    if fixture = 2 then do
+      ignored = two(body,'mkref',body.reg('r',1),body.reg('r',0),at)
+      ignored = one(body,'ret',body.reg('r',1),at)
+    end
+    else ignored = one(body,'ret',body.reg('r',0),at)
+  end
+  return draft.finish()
+
+/* Independent projected tuples I,P,V,W,C. Dirty C2 means not proved clear. */
+expectedrow: procedure = .string
+  arg fixture = .int, root = .int, seed = 0
+  if root = 1 then return '00000'
+  if fixture = 0 then return '00002'
+  if fixture = 1 then do
+    if root = 2 then return '00000'
+    return '00002'
+  end
+  if fixture = 2 then do
+    /* Semantic target duty is identity-only. Current unknown failure-write
+     * projection additionally seeds P1/W2 on both MKREF operands. */
+    if root = 2 then do
+      if seed then return '11020'
+      return '11122'
+    end
+    if root = 3 then do
+      if seed then return '01022'
+      return '01122'
+    end
+    return '00002'
+  end
+  if root = 5 then do
+    if seed then return '11020'
+    return '11122'
+  end
+  if seed then do
+    if root = 2 then return '01020'
+    return '00000'
+  end
+  if root = 3 then return '00102'
+  return '01122'
+
+publicledger: procedure = .string
+  arg expose fact = .lltargettransfer..ownershipfact, fixture = .int, expose failures = .int
+  roots = 4 + (fixture = 3); r = .int; index = .int; bank = .string; row = .string
+  state = fact.status(); expectedstate = 'unknown'; if fixture = 1 then expectedstate = 'proved'
+  failures = failures + check(state == expectedstate & fact.valid(),'independent fact state')
+  ledger = '|state=' || state || '|reason=' || fact.reason() || '|work=' || fact.usedwork() || '|bytes=' || fact.usedbytes()
+  ledger = ledger || '|residuals=' || fact.operations()
+  do r = 1 to fact.operations(); ledger = ledger || ',' || fact.operation(r); end
+  ledger = ledger || '|identityfree=' || fact.directidentityfree() || '|ingressfree=' || fact.directingressfree() || '|bindings=' || fact.bindings()
+  ledger = ledger || '|layout=' || fact.layoutobserved() || '|observations=' || fact.observations() || '|outward=' || fact.outwardownership()
+  failures = failures + check(fact.layoutobserved() = 0 & fact.outwardownership() = 0,'no unrelated frame or outward exposure')
+  expectedreturn = (fixture = 2)
+  failures = failures + check(fact.returnpayload() = expectedreturn & fact.returncopyfree() = (1 - expectedreturn),'independent return duty')
+  ledger = ledger || '|return.payload=' || fact.returnpayload() || '|return.copyfree=' || fact.returncopyfree()
+  do r = 1 to roots
+    bank = 'r'; index = r - 2; if r = 1 then do; bank = 'a'; index = 0; end
+    row = expectedrow(fixture,r); identity = substr(row,1,1) as .int; payload = substr(row,2,1) as .int
+    retirement = (identity <> 0 | payload <> 0); isolated = 1 - retirement
+    if fixture = 3 & (r = 2 | r = 3) then isolated = 0
+    copyfree = (substr(row,4,2) == '00')
+    failures = failures + check(fact.rootidentity(bank,index) = identity & fact.rootpayload(bank,index) = payload,'independent identity/payload ' || bank || index)
+    failures = failures + check(fact.rootretirementneeded(bank,index) = retirement & fact.rootisolated(bank,index) = isolated & fact.rootcopyfree(bank,index) = copyfree,'independent root duties ' || bank || index)
+    ledger = ledger || '|root=' || r || ':' || bank || index || ':' || fact.rootidentity(bank,index) || ',' || fact.rootpayload(bank,index)
+    ledger = ledger || ',' || fact.rootretirementneeded(bank,index) || ',' || fact.rootisolated(bank,index) || ',' || fact.rootcopyfree(bank,index) || ':' || fact.rootreason(bank,index)
+  end
+  failures = failures + check(fact.rootidentity('r',roots - 1) = 2 & fact.rootpayload('r',roots - 1) = 2 & fact.rootretirementneeded('r',roots - 1) = 1 & fact.rootisolated('r',roots - 1) = 0 & fact.rootcopyfree('r',roots - 1) = 0,'unknown selector grants no absence')
+  return ledger
+
+clocktick: procedure = .int
+  arg enabled = .int
+  if enabled = 0 then return 0
+  return time('T') as .int
+
+/* DIAGNOSTIC BEGIN */
+projectioncheck: procedure = .int
+  arg expose fact = .lltargettransfer..ownershipfact, fixture = .int, native = .int, ticks = .int, expose nativeticks = .int, expose detail = .string
+  if fact.diagavailable() = 0 then return check(0,'diagnostic projection unavailable after ordinary construction')
+  packet = fact.diagpacket(); final = fact.diagfacets(); original = packet
+  failures = 0; roots = 4 + (fixture = 3); edges = 5 * (fixture = 3); words = 16 + 7 * roots + 2 * edges
+  if <blen>(packet) <> words * 8 | <blen>(final) <> 5 * roots * 8 then return check(0,'captured dimensions')
+  failures = failures + check(<at..i64>(0) packet = 3544386019770978386 & <at..i64>(8) packet = 1 & <at..i64>(16) packet = 16 & <at..i64>(24) packet = words,'captured header')
+  failures = failures + check(<at..i64>(32) packet > 0 & <at..i64>(40) packet = <at..i64>(32) packet & <at..i64>(48) packet = 1 & <at..i64>(56) packet > 0,'captured provenance')
+  failures = failures + check(<at..i64>(64) packet = roots & <at..i64>(72) packet = roots & <at..i64>(80) packet = (fixture = 3) & <at..i64>(88) packet = 2 * (fixture = 3) & <at..i64>(96) packet = 2 * (fixture = 3),'captured ordered edge families')
+  failures = failures + check(<at..i64>(104) packet = 0 & <at..i64>(112) packet = 1 & <at..i64>(120) packet = 1,'captured options')
+  r = .int; f = .int; pos = .int; expected = .string; value = .int; digest = 0
+  do r = 1 to roots
+    bank = 'r'; index = r - 2; if r = 1 then do; bank = 'a'; index = 0; end
+    failures = failures + check(fact.diagbank(r) == bank & fact.diagindex(r) = index,'original selector ordinal')
+    pos = (16 + (r - 1) * 7) * 8
+    failures = failures + check(<at..i64>(pos) packet = 1 & <at..i64>(pos + 8) packet = r - 1,'owned surrogate including a0')
+    expected = expectedrow(fixture,r,1)
+    do f = 0 to 4
+      failures = failures + check(<at..i64>(pos + (f + 2) * 8) packet = (substr(expected,f + 1,1) as .int),'independent seed cell')
+    end
+    expected = expectedrow(fixture,r)
+    do f = 0 to 4
+      value = <at..i64>(((r - 1) * 5 + f) * 8) final
+      failures = failures + check(value = (substr(expected,f + 1,1) as .int),'independent final cell')
+      digest = (digest * 131 + value + 1) % 1000000007
+    end
+  end
+  pos = (16 + 7 * roots) * 8
+  do r = 1 to edges
+    destination = 4; source = 3; if r = 1 then do; destination = 3; source = 2; end
+    failures = failures + check(<at..i64>(pos) packet = destination & <at..i64>(pos + 8) packet = source,'ordered edge including duplicates')
+    pos = pos + 16
+  end
+  sweeps = 1 + (fixture = 2) + 2 * (fixture = 3); changes = 3 * (fixture = 2) + 10 * (fixture = 3)
+  failures = failures + check(fact.diagmetric(7) = roots & fact.diagmetric(9) = (fixture = 3) & fact.diagmetric(10) = 2 * (fixture = 3) & fact.diagmetric(11) = 2 * (fixture = 3),'actual census and edge counts')
+  failures = failures + check(fact.diagmetric(12) = sweeps & fact.diagmetric(13) = roots * sweeps & fact.diagmetric(14) = (fixture = 3) * sweeps & fact.diagmetric(15) = 2 * (fixture = 3) * sweeps & fact.diagmetric(16) = 2 * (fixture = 3) * sweeps & fact.diagmetric(18) = changes,'independent sweep work')
+  failures = failures + check(fact.diagmetric(23) = words & fact.diagmetric(24) = roots * 5,'capture work dimensions')
+  detail = '|roots=' || roots || '|digest=' || digest
+  if native then do
+    candidate = .binary; call binclear candidate
+    callstarted = clocktick(ticks); candidate = solve(packet)
+    nativeticks = nativeticks + clocktick(ticks) - callstarted
+    if <blen>(candidate) <> (33 + 5 * roots) * 8 then return failures + check(0,'native reply dimensions')
+    failures = failures + check(<at..i64>(0) candidate = 3544386045507227730 & <at..i64>(8) candidate = 1 & <at..i64>(16) candidate = 16 & <at..i64>(24) candidate = 33 + 5 * roots,'native reply header')
+    do r = 4 to 7
+      failures = failures + check(<at..i64>(r * 8) candidate = <at..i64>(r * 8) packet,'native provenance echo')
+    end
+    failures = failures + check(<at..i64>(64) candidate = roots & <at..i64>(72) candidate = roots + edges & <at..i64>(80) candidate = 0 & <at..i64>(88) candidate = (fixture = 3) & <at..i64>(96) candidate = 2 * (fixture = 3) & <at..i64>(104) candidate = 2 * (fixture = 3) & <at..i64>(112) candidate = 17 & <at..i64>(120) candidate = 6,'native structural dimensions')
+    do r = 0 to roots * 5 - 1
+      failures = failures + check(<at..i64>((33 + r) * 8) candidate = <at..i64>(r * 8) final,'native full facet parity')
+    end
+    /* Same ordered sweep: compare work, not merely the resulting cells. */
+    metrics = '13 14 15 16 17 18 12'
+    do r = 1 to 7
+      failures = failures + check(<at..i64>((19 + r) * 8) candidate = fact.diagmetric(word(metrics,r) as .int),'native ordered sweep work parity')
+    end
+    do r = 11 to 14
+      failures = failures + check(<at..i64>((16 + r) * 8) candidate = 0,'sweep has no queue or dependency work')
+    end
+    failures = failures + check(<at..i64>(256) candidate = 0 & <at..i64>(248) candidate = 5 * roots,'native snapshot and dependency counts')
+    names = 'census.probes edge.probes lookups creates node.applications alias.applications payload.applications copy.applications exposed.probes facet.changes sweeps pushes pops dedups notifications snapshot.cells dependencies'
+    do r = 1 to 17
+      detail = detail || '|native.' || word(names,r) || '=' || <at..i64>((15 + r) * 8) candidate
+    end
+    failures = failures + check(bincompare(packet,original) = 0,'native request remains immutable')
+  end
+  /* Mutating exported VALUE snapshots cannot change the receiver's captures. */
+  <at..i64>(0) packet = 0; again = fact.diagpacket()
+  failures = failures + check(bincompare(again,original) = 0,'independent packet export')
+  <at..i64>(0) final = 2; again = fact.diagfacets()
+  failures = failures + check(<at..i64>(0) again = 0,'independent final export')
+  return failures
+/* DIAGNOSTIC END */
+
+runowner: procedure = .int
+  arg fixture = .int, ticks = .int, native = .int, expose phases = .int[], expose ledger = .string, expose detail = .string
+  failures = 0; started = clocktick(ticks); source = graph(fixture)
+  phases[1] = phases[1] + clocktick(ticks) - started
+  started = clocktick(ticks)
+  failures = failures + check(source.valid(),'authored graph validates')
+  profile = .lltargettransfer..profile(reference source); state = profile.status()
+  failures = failures + check(state == 'ok','canonical profile prepares')
+  if failures > 0 then return failures
+  phases[2] = phases[2] + clocktick(ticks) - started
+  name = 'leaf'; if fixture = 0 then name = 'choose'
+  functionid = source.procedureid(name)
+  started = clocktick(ticks); fact = profile.ownedtreeeffects(functionid)
+  failures = failures + check(fact.accountedwork() = 0 & fact.accountedbytes() = 0 & fact.matches(reference profile,functionid) = 0,'passive lazy receipt')
+/* DIAGNOSTIC BEGIN */
+  call fact.diagconfigure(ticks)
+/* DIAGNOSTIC END */
+  state = fact.status()
+  phases[3] = phases[3] + clocktick(ticks) - started
+  failures = failures + check(fact.valid() & fact.snapshotbytes() = 0,'cold original owner')
+  if failures > 0 then return failures
+  usedwork = fact.accountedwork(); usedbytes = fact.accountedbytes(); started = clocktick(ticks)
+  ledger = publicledger(fact,fixture,failures); repeated = publicledger(fact,fixture,failures)
+  phases[4] = phases[4] + clocktick(ticks) - started
+  failures = failures + check(ledger == repeated & fact.accountedwork() = usedwork & fact.accountedbytes() = usedbytes,'repeated public reads reuse one fact')
+  detail = ''; started = clocktick(ticks)
+/* DIAGNOSTIC BEGIN */
+  nativeticks = 0; failures = failures + projectioncheck(fact,fixture,native,ticks,nativeticks,detail)
+  phases[11] = phases[11] + nativeticks
+/* DIAGNOSTIC END */
+  phases[5] = phases[5] + clocktick(ticks) - started
+/* DIAGNOSTIC BEGIN */
+  i = .int
+  if fact.diagavailable() then do
+  do i = 1 to 5; phases[i + 5] = phases[i + 5] + fact.diagphase(i); end
+  names = 'residual.records inventory.records inventory.references inventory.actions root.lookups root.probes root.creates rootref.calls edges.alias edges.payload edges.copy sweeps node.applications alias.applications payload.applications copy.applications exposed.probes facet.changes return.reductions outward.reductions root.calls selector.probes packet.words snapshot.cells'
+  do i = 1 to 24; detail = detail || '|' || word(names,i) || '=' || fact.diagmetric(i); end
+  end
+/* DIAGNOSTIC END */
+  return failures
+
+main: procedure = .int
+  arg arguments = .string[]
+  fixturename = 'coalescing'; iterations = 1; ticks = 1; native = @NATIVE@
+  i = .int; j = .int; value = .string
+  do i = 1 to arguments[0] by 2
+    if i = arguments[0] then return usage()
+    value = arguments[i + 1]
+    select
+      when arguments[i] == '--case' then fixturename = value
+      when arguments[i] == '--iterations' | arguments[i] == '--ticks' | arguments[i] == '--native' then do
+        if datatype(value,'W') = 0 then return usage()
+        if arguments[i] == '--iterations' then iterations = value as .int
+        else if arguments[i] == '--ticks' then ticks = value as .int
+        else native = value as .int
+      end
+      otherwise return usage()
+    end
+  end
+  fixture = -1
+  if fixturename == 'coalescing' then fixture = 0
+  else if fixturename == 'scalar' then fixture = 1
+  else if fixturename == 'mkref' then fixture = 2
+  else if fixturename == 'linked-copy' then fixture = 3
+  if fixture < 0 | iterations < 1 | iterations > 4096 | ticks < 0 | ticks > 1 | native < 0 | native > 1 then return usage()
+  if '@MODE@' == 'plain' & native then return usage()
+  /* Frequency is sampled once, outside the ordinary inclusive batch clock. */
+  frequency = time('TS') as .int
+  phases = .int[]; do i = 1 to 11; phases[i] = 0; end
+  failures = 0; ledger = ''; detail = ''; firstledger = ''
+  started = time('US') as .int
+  do i = 1 to iterations
+    failures = failures + runowner(fixture,ticks,native,phases,ledger,detail)
+    if i = 1 then firstledger = ledger
+    else failures = failures + check(ledger == firstledger,'fresh owner public parity')
+    if failures > 0 then leave
+  end
+  elapsed = (time('US') as .int) - started; if elapsed < 0 then elapsed = elapsed + 86400000000
+  say 'OWNERSHIP_REAL_PUBLIC|case=' || fixturename || ledger
+  record = 'OWNERSHIP_REAL|mode=@MODE@|case=' || fixturename || '|iterations=' || iterations || '|ticks=' || ticks || '|native=' || native || '|ticks.per.second=' || frequency
+  names = 'draft profile lazy.first queries projection residual inventory closure reduction capture native.call'
+  do j = 1 to 11; record = record || '|' || word(names,j) || '.ticks=' || phases[j]; end
+  say record || '|batch.wall.us=' || elapsed || '|counter.scope=last.owner|tick.scope=batch' || detail || '|failures=' || failures
+  return failures
+
+usage: procedure = .int
+  say 'usage: ownership-real-@MODE@ [--case coalescing|scalar|mkref|linked-copy] [--iterations 1..4096] [--ticks 0|1] [--native 0|1]'
+  return 2

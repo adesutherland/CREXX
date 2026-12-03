@@ -36,11 +36,16 @@ Common operand names:
 - `bConst`: inline binary literal or binary constant alias.
 - `sConst`: inline string literal or string constant alias.
 
-Strict binary-memory instructions raise `OUT_OF_RANGE` for negative offsets,
+Checked binary-memory instructions raise `OUT_OF_RANGE` for negative offsets,
 negative lengths, ranges outside the logical binary length, or integer values
 that cannot be represented in the requested field width. Allocation failure
 raises `FAILURE`. UTF-8 text-field reads and conversions raise `UNICODE_ERROR`
 when the source bytes are not valid UTF-8.
+
+The two `bgetu8` forms are trusted reads, exempt from those range checks.
+Their caller must ensure the selected byte exists. `getbyte` returns
+`-1` outside the source; explicit `bcheckrange` admits a span before trusted
+reads, which must be skipped on failure.
 
 `bslice` takes an explicit start and length. Release 1 compiler lowering should
 prefer direct offset instructions such as `bcopy`, `bget*`, `bset*`, `bgets`,
@@ -779,11 +784,15 @@ Read an unsigned byte field.
 ### Operands And Semantics
 
 `rOffset.int` is zero-based. The byte replaces only `rOut.int`; sources remain
-unchanged.
+unchanged unless aliased with the destination's integer component. Both forms
+require `0 <= rOffset.int < source logical byte length` and perform no bounds
+check. The offset and unsigned byte are captured before the destination write.
+All other destination components, status and reference/native ownership are
+preserved; explicit cleanup owns retirement.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the byte offset is outside the source.
+No catchable condition. The caller/compiler owns the valid-byte precondition.
 
 ### Example
 
@@ -1457,8 +1466,8 @@ semantics.
 
 ### Operands And Semantics
 
-`getbyte` has no binary-constant form. Use `bgetu8` for strict register and
-constant byte reads.
+`getbyte` has no binary-constant form. `bgetu8` provides trusted register and
+constant byte reads; its caller must supply an in-range offset.
 
 ### Related
 
