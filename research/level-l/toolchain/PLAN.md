@@ -156,15 +156,15 @@ self-application are governed by E4.
    invalid three-line RXAS rewrite through Z3. Immediately remove temporary
    faults. Reuse unaffected prior checks; no broader test matrix.
 5. Run the fast differential panel and capped scale probe, save the unedited
-   scale table to root `BASELINE_SCALE.md`, then **STOP**. This artifact is the
+   scale table to [BASELINE_SCALE.md](BASELINE_SCALE.md), then **STOP**. This artifact is the
    explicitly requested exception to result-retention policy. A capped partial
    baseline is permitted; missing points must remain explicit. No bootstrap is
    a required check or acceptance gate for this increment.
 
 **Done for the consolidated lightweight-tool scope.** The three seeded-fault
 calibrations, fast six-case differential panel, ordinary/metered parity and capped
-per-pass probe are checked. The unedited partial table is in root
-`BASELINE_SCALE.md`; real-pass alpha is unresolved where no complete adjacent
+per-pass probe are checked. The unedited [baseline table](BASELINE_SCALE.md)
+contains partial results. Real-pass alpha is unresolved where no complete adjacent
 pair exists. Expected cap stops are reported, never inferred exponents.
 The tooling increment stopped after this delivery. Ordinary sources/images
 contain no meter code; generated instrumentation writes only diagnostic-owned
@@ -175,7 +175,7 @@ state.
 Portable preparation and commands remain in the
 [experiment guide](experiments/common/README.md),
 [optimizer verification guide](tools/opt_verify/README.md) and
-[self-build guide](../../../performance/README.md#maintained-tools).
+[self-build guide](performance/README.md#historical-self-build-preparation).
 The checked-in sources, schemas, authored fixtures and link recipes are the
 maintained inputs. Generated workers, packets, profiles and overlays belong in
 disposable build/scratch storage; old `/private/tmp` paths are not prerequisites

@@ -193,6 +193,6 @@ with `calibration-valid.rxas` (proved) and `calibration-invalid.rxas`
 fixtures describe broader admission controls; they are not a default campaign.
 Temporary concrete replay images are disposable.
 
-The user-requested root `BASELINE_SCALE.md` must be the unedited output of the
+The [scale baseline](../../BASELINE_SCALE.md) must be the unedited output of the
 actual final scale invocation. Never replace an incomplete table with the
 quadratic calibration or inferred counts, or label a timed-out run as acceptance.
