@@ -68,11 +68,10 @@ repeatCount() .locals=1
    .srcstep 17 17 17 "inline_test_loop_bound_expr.crexx" 17 1 30 "repeatCount: procedure = .int"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_loop_bound_expr.crexx" 18 7 19 "  arg value = .int"
-   .meta "inline_test_loop_bound_expr.repeatcount.value"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_loop_bound_expr.repeatcount.value"="b" ".int" a1
    .srcstep 16 16 17 "inline_test_loop_bound_expr.crexx" 19 3 15 "  return value"
-   .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "value" ""
-   ret r0
+   .traceevent "V" 6 "R" "I" "a" 1 16 16 0 "value" ""
+   ret a1
    .meta "inline_test_loop_bound_expr.repeatcount.value"
 
 startAt() .locals=0

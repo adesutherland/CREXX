@@ -2,11 +2,6 @@
 
 This document describes the architecture and internal logic of the modular code generator for the cREXX compiler (`rxc`), which is split into functional modules.
 
-The [receiver and value-argument contract](inlining_design.md#receiver-and-value-argument-contract)
-owns VALUE/LIVE lowering. Plain actuals capture independent values; METHOD
-receivers and explicit EXPOSE formals bind live selected storage. A read-only
-formal does not authorize ordinary ingress borrowing.
-
 ## 1. High-Level Execution Flow
 
 The emission process transforms the validated Abstract Syntax Tree (AST) into cREXX Assembly (`.rxas`). It is initiated by the `emit()` function (in `rxcp_emit_core.c`) and consists of two primary passes using the standard `ast_wlkr` mechanism.
@@ -61,16 +56,6 @@ metadata records the short alias name rather than duplicating the payload.
 RXAS resolves every alias operand directly to the assembler's deduplicated
 binary constant-pool entry; no runtime register, initialization instruction, or
 table copy is introduced.
-
-### Implicit constant initialization
-
-Implicit constant promotion in `implicit_constant_entry_initializer()` requires
-the defining store to be a proven callable-entry initializer. Later stores in
-lowered SELECT/block expressions and cloned by-value argument bindings remain
-runtime work when that bounded proof does not apply. Their values and authored
-control flow must be preserved; a source literal alone does not establish a
-procedure-wide constant. Further path-sensitive folding belongs to compiler
-dataflow optimization, independently of capture-register lifetime/recycling.
 
 ## 3. Logic Categorization (Modular Structure)
 
@@ -159,61 +144,19 @@ dataflow optimization, independently of capture-register lifetime/recycling.
 
 The register allocation logic is isolated in `rxcp_emit_reg.c`. It performs the first pass over the AST to ensure every node that requires a virtual register has one assigned before code emission begins.
 
-Cloned by-value formals own local capture storage even when the generated
-inline block shares its parent's register namespace. Scalar captures with no
-reference target, exposure, shared alias or use escaping that block through a
-surviving call/assembler operation use the ordinary recyclable pool. They are
-released at that block's allocation boundary; a live block-expression result
-remains reserved for its enclosing expression. Aggregate and unproved escape
-lifetimes retain their existing storage. This changes allocation only: constant
-promotion, runtime clearing, reference expiry and cleanup ordering are separate.
-
-`typed_attribute_access_prefix()` is shared by emission and register planning.
-Ordinary positive scalar class slots use typed component GET/SET operations;
-reads have detached result storage and need no linked-field scratch, and direct
-stores need no destination locator register. Root/flag views, explicit storage
-consumers, other payload types and indexed arrays retain their existing paths.
-An exact detached typed GET at a direct final inline return uses the existing
-scalar-producer donation hook to become its expression block's result. The
-hook preserves assignment-target precedence and refuses preassigned results,
-conversions, early/nested exits and crossed cleanup. It removes only the
-redundant component transfer, not an argument snapshot or return COPY.
-When the existing assignment winner is an owned generated VALUE capture, the
-GET writes that reserved capture directly; the subsequent formal binding and
-its existing transport remain unchanged. Other generic result-slot and formal
-copies are current emitted cost, not permission to weaken VALUE capture or a
-claim that every such instruction is semantically necessary. General argument
-copy elision remains deferred under RECV.
-An exact scalar literal SET can encode its source directly, without a literal
-register or its separate TRACE `L` event. Source spans and the surrounding
-value/assignment events remain; this is an accepted TRACE presentation
-difference from the former LOAD-plus-store sequence.
-The exact boundary is owned by
-[attribute access](attribute_access_keyhole_approach.md).
-
-Variable-size binary reads use `BCHECKRANGE source,offset,length` followed by
-`BSLICE result,source,offset,length`. The strict check precedes destination
-writes; the owned slice is safe when result and source share a register.
-Resizing the destination before a target-sized copy is invalid for self-slices
-and changes handler-visible prior state on a range fault. Constant span sources
-are materialized for these register-only instructions; fixed-width accesses
-retain their literal-source forms. Evaluation, conversions and cleanup remain
-in source order. Instruction-level signal resumption remains the VM's duty.
-
 ## 4.1 Argument Copy Semantics
 
 The VM calling convention is register-by-reference for all procedure calls. User-visible pass-by-value is therefore implemented by the compiler and emitter, not by the VM itself.
 
 Current rules:
 
-- Implicit METHOD receivers and `ARG expose ...` formals use live selected caller storage. Explicit references/native handles retain their declared sharing semantics.
-- Indexed METHOD receivers, including class-array elements, use the same captured-locator materializer as EXPOSE. Converted selectors execute once before user actuals; the captured storage reference binds the inline receiver through scoped LINKREF/UNLINK. Scoped value formals do not justify copying that selected receiver. Direct symbols and object slots retain their alias/link paths; evaluated owned receiver results and explicit dereferences retain their existing capture/binding semantics.
-- Plain VALUE actuals retain independent evaluated values before later actuals or callee effects can change the source. Fresh owned results may already supply that capture.
-- `mark_const_args()` in [`compiler/rxcp_opt.c`](../rxcp_opt.c) supplies the `is_const_arg` effect hint. It does not authorize borrowing caller storage or sharing ingress under the current lowering.
-- Plain VALUE formals use private local storage even when read-only. The `ARG` emitter in [`compiler/rxcpemit.c`](../rxcpemit.c) retains COPY/SWAP ingress; the existing scalar overwrite-before-first-read proof may omit an unused ingress copy.
+- `.ref` / `ARG expose ...` formals alias the incoming argument register and must be able to update the caller-visible value.
+- Plain by-value formals must preserve caller-visible state if the callee writes to the formal.
+- `mark_const_args()` in [`compiler/rxcp_opt.c`](../rxcp_opt.c) marks by-value formals as `is_const_arg` when the formal symbol is provably read-only inside the callee. Those formals may safely share the incoming register in both `-n` and optimised builds.
+- Writable by-value formals still require an isolated local register. The emitter materialises that copy in the `ARG` case in [`compiler/rxcpemit.c`](../rxcpemit.c).
 - Status partitions are centralized in [`binutils/include/rxflags.h`](../../binutils/include/rxflags.h). `REGTP_VAL` is `0x00000100`, and `REGTP_NOTSYM` is `0x00000200`; the low byte is VM-private, while the remainder of that former compiler byte is a separate protected language band. Compiler call setup must preserve it.
-- For large values (strings, arrays, objects, binaries), an owned caller capture carries `REGTP_NOTSYM`. The callee can swap that private value into its formal instead of cloning it again; other ingress is copied defensively.
-- Small VALUE formals use typed copies unless the existing overwrite-before-read proof discharges the ingress value. Read-only classification alone does not remove this work.
+- For large values (strings, arrays, objects, binaries), `REGTP_NOTSYM` means the actual argument is not backed by a caller-visible symbol. In that case the callee may reuse or swap the incoming register instead of copying, because there is no caller binding to preserve.
+- For small values (`.int`, `.float`, booleans), the emitter always copies writable by-value formals. That is an intentional cost tradeoff: copying is cheaper than propagating and checking a "non-symbol temporary" flag for those types.
 
 This is semantic copy elision, not a change in language semantics. Any optimisation is valid only if the caller still observes pass-by-value behaviour.
 
@@ -240,21 +183,13 @@ counted path and its snapshots. Fixed calls do not change NR-06 register
 affinity, frame allocation/recycling, pass-by-value isolation, `.ref`, optional
 argument, signal, or return semantics.
 
-VALUE argument slots are reserved before evaluating descendants and remain
-disjoint from caller-visible symbols. Each converted actual is captured before
-the next actual executes. LIVE actuals retain their once-selected storage,
-using existing balanced LINK/UNLINK where a physical call slot needs it.
-
-Call results must remain outside a counted window that carries LIVE actuals
-until its borrowed slots are unlinked: RETURN assigns before that cleanup.
-`call_result_needs_private_register()` shares the emitter's existing fixed-call
-and direct-operation decisions with register planning. After resolving deferred
-actual bindings, the allocator reserves the result before releasing the window,
-including when Boolean, assignment or default-result placement was deferred.
-Dynamic dispatch retains its private selection/result cell. Fixed calls and
-all-VALUE counted calls keep their existing safe late-placement opportunities.
-`deferred_live_call` checks both executing Boolean paths and retained receiver
-contents against an independently authored counted-call target.
+Counted calls inside a canonical `UNTIL` end-check allocate a contiguous
+argument window disjoint from caller-owned symbols. The ordinary NR-06
+affinity could place a loop-carried symbol in that frame; an optimized
+controlled-DO reproducer then lost its captured BY value after the first
+iteration. Other counted calls retain affinity. Widening this end-check rule
+needs a separate proof because removing affinity for every call made an
+existing optimized WHILE loop fail to terminate.
 
 The serialized forms require RXBIN 007 feature bit
 `RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted
@@ -325,3 +260,10 @@ The Emitter operates on a "clean" AST. Following the validation finalization pha
 *   All symbols resolved to their final definitions (no `UNRESOLVED` symbols remain).
 *   All diagnostic nodes (`WARNING`, `ERROR`) removed and stashed in the `Context`.
 *   All high-level system instructions (like `ADDRESS` or `EXIT`) rewritten to internal calls.
+
+### Owned binary-span extraction
+
+`<at..binary>(offset,length)` checks the complete source range before writing
+the result and extracts an owned `BSLICE`. Source and destination may be the
+same register; a failed range check preserves the previous result for its
+handler. Constant offsets used by span extraction remain materialized.

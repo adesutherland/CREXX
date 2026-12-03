@@ -11,7 +11,7 @@ main() .locals=3
    .srcstep 1 1 17 "inline_test_array_expr_arg.crexx" 4 3 25 "  say bumpFirst(makePair())"
    call r1,makePair()
    .traceevent "F" 4 "R" "I" "r" 1 1 1 0 "makepair" ""
-   settp r1,768
+   settp r1,256
    call1 r2,bumpFirst(),r1
    itos r2
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "bumpfirst" ""

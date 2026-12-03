@@ -4,9 +4,9 @@
 
 .globals=0
 
-main() .locals=6
+main() .locals=2
    .meta "repro_duplicate_call_argument.main"="b" ".int" main() ""
-   .srcstep 14 14 17 "repro_duplicate_call_argument.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 10 10 17 "repro_duplicate_call_argument.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 3 3 17 "repro_duplicate_call_argument.crexx" 7 3 38 "  say combine_numbers(number, number)"
    .meta "repro_duplicate_call_argument.main.number"="b" ".int" "7"
@@ -21,37 +21,17 @@ l62bexprend:
    say r1
    .srcstep 4 4 17 "repro_duplicate_call_argument.crexx" 8 3 13 "  say number"
    say "7"
-   .srcstep 11 11 17 "repro_duplicate_call_argument.crexx" 9 3 31 "  say combine_text(text, text)"
-   .srcstep 10 10 17 "repro_duplicate_call_argument.crexx" 9 7 19 "  say combine_text(text, text)"
-   .srcstep 5 5 33 "repro_duplicate_call_argument.crexx" 9 20 24 "  say combine_text(text, text)"
-   load r1,"same"
-   .traceevent "L" 4 "R" "S" "r" 1 5 5 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 1 5 5 0 "__inline_value_arg_18_0" ""
-   .srcstep 6 6 33 "repro_duplicate_call_argument.crexx" 9 26 30 "  say combine_text(text, text)"
-   load r0,"same"
-   .traceevent "L" 4 "R" "S" "r" 0 6 6 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 0 6 6 0 "__inline_value_arg_19_1" ""
-   .srcstep 7 7 33 "repro_duplicate_call_argument.crexx" 18 7 11 "  arg left = .string, right = .string"
-   .traceevent "V" 6 "R" "S" "r" 1 7 7 0 "__inline_value_arg_18_0" ""
-   scopy r2,r1
-   .traceevent "A" 6 "R" "S" "r" 2 7 7 0 "left" ""
-   .srcstep 8 8 33 "repro_duplicate_call_argument.crexx" 18 23 28 "  arg left = .string, right = .string"
-   .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "__inline_value_arg_19_1" ""
-   scopy r3,r0
-   .traceevent "A" 6 "R" "S" "r" 3 8 8 0 "right" ""
-   .srcstep 9 9 17 "repro_duplicate_call_argument.crexx" 19 3 30 "  return left || \":\" || right"
-   .traceevent "V" 6 "R" "S" "r" 2 11 11 0 "left" ""
-   concat r4,r2,":"
-   .traceevent "O" 4 "R" "S" "r" 4 11 11 0 "" ""
-   .traceevent "V" 6 "R" "S" "r" 3 11 11 0 "right" ""
-   concat r4,r4,r3
-   .traceevent "O" 4 "R" "S" "r" 4 11 11 0 "" ""
-   scopy r5,r4
+   .srcstep 7 7 17 "repro_duplicate_call_argument.crexx" 9 3 31 "  say combine_text(text, text)"
+   .srcstep 6 6 17 "repro_duplicate_call_argument.crexx" 9 7 19 "  say combine_text(text, text)"
+   .srcstep 5 5 17 "repro_duplicate_call_argument.crexx" 19 3 30 "  return left || \":\" || right"
+   load r1,"same:same"
+   .traceevent "L" 4 "R" "S" "r" 1 7 7 0 "" ""
+   scopy r0,r1
 l76bexprend:
-   say r5
-   .srcstep 12 12 17 "repro_duplicate_call_argument.crexx" 10 3 11 "  say text"
+   say r0
+   .srcstep 8 8 17 "repro_duplicate_call_argument.crexx" 10 3 11 "  say text"
    say "same"
-   .srcstep 13 13 17 "repro_duplicate_call_argument.crexx" 11 3 11 "  return 0"
+   .srcstep 9 9 17 "repro_duplicate_call_argument.crexx" 11 3 11 "  return 0"
    ret 0
    .meta "repro_duplicate_call_argument.main.number"
    .meta "repro_duplicate_call_argument.main.text"

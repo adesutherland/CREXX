@@ -43,34 +43,36 @@ main() .locals=10
    say r3
    .srcstep 7 7 17 "basic_strings.crexx" 11 1 14 "say length(c)"
    .traceevent "V" 6 "R" "S" "r" 2 7 7 0 "c" ""
-   scopy r5,r2
    load r4,1
-   settpcall r6,rxfnsb.length(),r4,r5,768
+   settpswapcall r6,rxfnsb.length(),r4,r2,256,r5
+   swap r2,r5
    itos r6
    .traceevent "F" 4 "R" "S" "r" 6 7 7 0 "length" ""
    say r6
    .srcstep 8 8 17 "basic_strings.crexx" 12 1 20 "say substr(c, 1, 5)"
    .traceevent "V" 6 "R" "S" "r" 2 8 8 0 "c" ""
-   scopy r5,r2
    load r6,1
    .traceevent "L" 4 "R" "I" "r" 6 8 8 0 "" ""
    load r7,5
    .traceevent "L" 4 "R" "I" "r" 7 8 8 0 "" ""
    load r4,4
-   settp r5,768
+   settp r2,256
+   swap r5,r2
    settp r7,256
    settpcall r9,rxfnsb.substr(),r4,r8,512
+   swap r2,r5
    .traceevent "F" 4 "R" "S" "r" 9 8 8 0 "substr" ""
    say r9
    .srcstep 9 9 17 "basic_strings.crexx" 13 1 20 "say pos(\"World\", c)"
    load r7,"World"
    .traceevent "L" 4 "R" "S" "r" 7 9 9 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 2 9 9 0 "c" ""
-   scopy r8,r2
    load r6,3
    settp r7,768
-   settp r8,768
+   settp r2,256
+   swap r8,r2
    settpcall r5,rxfnsb.pos(),r6,r9,0
+   swap r2,r8
    itos r5
    .traceevent "F" 4 "R" "S" "r" 5 9 9 0 "pos" ""
    say r5

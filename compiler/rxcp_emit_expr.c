@@ -187,6 +187,8 @@ static int semantic_context_is_internal_operand(ASTSemanticContextKind kind) {
 
 enum direct_call_prep_kind {
     DIRECT_CALL_PREP_NONE,
+    DIRECT_CALL_PREP_SWAP,
+    DIRECT_CALL_PREP_SETTP_SWAP,
     DIRECT_CALL_PREP_SETTP
 };
 
@@ -195,9 +197,19 @@ static char *format_direct_call_instruction(char ret_type,
                                             const char *call_name,
                                             int count_register,
                                             enum direct_call_prep_kind prep_kind,
+                                            char prep_type,
+                                            int prep_num,
                                             int prep_flags,
                                             int prep_window) {
     switch (prep_kind) {
+        case DIRECT_CALL_PREP_SWAP:
+            return mprintf("   swapcall %c%d,%s(),r%d,%c%d,r%d\n",
+                           ret_type, ret_num, call_name, count_register,
+                           prep_type, prep_num, prep_window);
+        case DIRECT_CALL_PREP_SETTP_SWAP:
+            return mprintf("   settpswapcall %c%d,%s(),r%d,%c%d,%d,r%d\n",
+                           ret_type, ret_num, call_name, count_register,
+                           prep_type, prep_num, prep_flags, prep_window);
         case DIRECT_CALL_PREP_SETTP:
             return mprintf("   settpcall %c%d,%s(),r%d,r%d,%d\n",
                            ret_type, ret_num, call_name, count_register,
@@ -233,22 +245,19 @@ static int fixed_call_local_bytecode(ASTNode *node) {
     return body && body->node_type != NOP;
 }
 
-static int call_argument_status(ASTNode *call, ASTNode *argument, int *flags) {
+static int fixed_call_argument_status(ASTNode *argument, int *flags) {
     int needs_status = 0;
     int status = 0;
 
     if (!argument) return 0;
     if (argument->node_type != NOVAL) status |= REGTP_VAL;
-    if (ast_argument_passing_mode(call, argument) == AST_ARGUMENT_VALUE &&
+    if (!argument->is_ref_arg &&
         (argument->value_dims || argument->target_type == TP_STRING ||
          argument->target_type == TP_OBJECT ||
          argument->target_type == TP_BINARY ||
          argument->target_type == TP_REFERENCE)) {
         needs_status = 1;
-        /* Factory selection invokes every matcher over this same snapshot.
-         * Keep it stable through selection and the selected DCALL; ordinary
-         * terminal calls may consume their private evaluation-time value. */
-        if (!is_interface_factory_call(call)) status |= REGTP_NOTSYM;
+        if (!argument->symbolNode) status |= REGTP_NOTSYM;
     }
     if (argument->is_opt_arg) needs_status = 1;
     if (flags) *flags = status;
@@ -267,8 +276,8 @@ static int fixed_call_eligible(ASTNode *node) {
         for (earlier = node->child; earlier != argument; earlier = earlier->sibling) {
             if (earlier->register_type == argument->register_type &&
                 earlier->register_num == argument->register_num &&
-                (call_argument_status(node, earlier, 0) ||
-                 call_argument_status(node, argument, 0))) {
+                (fixed_call_argument_status(earlier, 0) ||
+                 fixed_call_argument_status(argument, 0))) {
                 /* One physical value cannot simultaneously carry independent
                  * per-formal status. Keep the existing snapshot/window path. */
                 return 0;
@@ -492,66 +501,9 @@ static enum native_stem_call_kind native_stem_call_kind(ASTNode *node) {
     return kind;
 }
 
-/* Counted LIVE slots can remain linked until after RETURN assigns its result.
- * A deferred parent destination must not reuse that window. Reuse the actual
- * call-route decision: fixed calls and direct stem operations have no borrowed
- * window, while dynamic selection also needs a private cell before dispatch. */
-int call_result_needs_private_register(ASTNode *node) {
-    ASTNode *argument;
-
-    if (is_interface_member_call(node) || is_interface_factory_call(node)) return 1;
-    if (native_stem_call_kind(node) != NATIVE_STEM_CALL_NONE ||
-        fixed_call_eligible(node)) return 0;
-    for (argument = node->child; argument; argument = argument->sibling) {
-        if (ast_argument_passing_mode(node, argument) == AST_ARGUMENT_LIVE) return 1;
-    }
-    return 0;
-}
-
-/* All physical call routes use the same evaluation boundary. Ordinary actuals
- * own values before later actuals run; live receiver/EXPOSE selections keep
- * their existing linked storage and cleanup. */
-static void emit_live_call_slot(ASTNode *node, int slot, char source_type, int source) {
-    char *line = mprintf("   link r%d,%c%d\n", slot, source_type, source);
-    output_append_text(node->output, line);
-    free(line);
-    /* The normal call continuation closes this borrow below. A structured
-     * local signal exit reuses the established descendant cleanup channel. */
-    if (!node->branch_cleanup) node->branch_cleanup = output_f();
-    line = mprintf("   unlink r%d\n", slot);
-    output_append_text(node->branch_cleanup, line);
-    free(line);
-}
-
-static void emit_evaluated_call_arguments(ASTNode *node) {
-    ASTSemanticContextKind semantic_kind = ast_semantic_context_kind(node);
-    ASTNode *argument;
-    int slot = node->additional_registers + 1;
-
-    for (argument = node->child; argument; argument = argument->sibling, slot++) {
-        if (argument->output) output_concat(node->output, argument->output);
-        if (ast_argument_passing_mode(node, argument) == AST_ARGUMENT_VALUE) {
-            if (argument->node_type != NOVAL &&
-                (argument->register_type != 'r' || argument->register_num != slot)) {
-                const char *prefix = argument->target_dims ? "" : type_to_prefix(argument->target_type);
-                char *capture = mprintf("   %scopy r%d,%c%d\n", prefix, slot,
-                                        argument->register_type, argument->register_num);
-                output_append_text(node->output, capture);
-                free(capture);
-            }
-            argument->register_type = 'r';
-            argument->register_num = slot;
-        }
-        if (node->node_type == MEMBER_CALL && argument == node->child->sibling &&
-            argument->node_type != NOVAL && semantic_context_is_sugar_access(semantic_kind)) {
-            append_semantic_compound_trace_event(node->output, node->child, argument);
-        }
-    }
-}
-
 static int emit_native_stem_call(ASTNode *node) {
     enum native_stem_call_kind kind = native_stem_call_kind(node);
-    ASTSemanticContextKind semantic_kind = ast_semantic_context_kind(node);
+    ASTSemanticContextKind semantic_kind;
     ASTNode *receiver;
     ASTNode *arg1;
     ASTNode *arg2;
@@ -574,7 +526,13 @@ static int emit_native_stem_call(ASTNode *node) {
 
     if (!node->output) node->output = output_f();
     add_variable_metadata(node);
-    emit_evaluated_call_arguments(node);
+    semantic_kind = ast_semantic_context_kind(node);
+    for (operand = receiver; operand; operand = operand->sibling) {
+        if (operand->output) output_concat(node->output, operand->output);
+        if (operand == arg1 && arg1->node_type != NOVAL &&
+            semantic_context_is_sugar_access(semantic_kind))
+            append_semantic_compound_trace_event(node->output, receiver, arg1);
+    }
 
     switch (kind) {
         case NATIVE_STEM_CALL_GET:
@@ -861,7 +819,7 @@ static int call_arguments_share_register(ASTNode *left, ASTNode *right) {
 /* The exposed occurrence must carry shared caller storage through swap/restore.
  * Within the same passing mode, prefer an occurrence already in its call slot.
  * Other occurrences are snapshotted from that primary slot after marshalling. */
-static ASTNode *call_argument_group_primary(ASTNode *call, ASTNode *first,
+static ASTNode *call_argument_group_primary(ASTNode *first,
                                             ASTNode *argument,
                                             int first_destination) {
     ASTNode *current;
@@ -870,11 +828,9 @@ static ASTNode *call_argument_group_primary(ASTNode *call, ASTNode *first,
 
     for (current = first; current; current = current->sibling, destination++) {
         if (!call_arguments_share_register(current, argument)) continue;
-        if (!primary || (ast_argument_passing_mode(call, current) == AST_ARGUMENT_LIVE &&
-                         ast_argument_passing_mode(call, primary) == AST_ARGUMENT_VALUE)) {
+        if (!primary || (current->is_ref_arg && !primary->is_ref_arg)) {
             primary = current;
-        } else if (ast_argument_passing_mode(call, current) !=
-                   ast_argument_passing_mode(call, primary)) {
+        } else if (current->is_ref_arg != primary->is_ref_arg) {
             continue;
         }
         if (current->register_type == 'r' && current->register_num == destination) {
@@ -910,17 +866,14 @@ void emit_expression(ASTNode *node, void *payload) {
     unsigned int trace_mode_mask;
     int ret_num;
     enum direct_call_prep_kind direct_prep_kind = DIRECT_CALL_PREP_NONE;
+    char direct_prep_type = 'r';
+    int direct_prep_num = -1;
     int direct_prep_flags = 0;
     int direct_prep_window = -1;
     ASTNode *child1 = node->child;
     ASTNode *child2 = node->child ? node->child->sibling : 0;
     ASTNode *child3 = node->child && node->child->sibling ? node->child->sibling->sibling : 0;
     ASTSemanticContextKind semantic_kind = ast_semantic_context_kind(node);
-
-    if (integer_if_comparison(node)) {
-        emit_integer_if_comparison(node);
-        return;
-    }
 
     switch (node->node_type) {
 
@@ -951,8 +904,18 @@ void emit_expression(ASTNode *node, void *payload) {
             /* Add Variable Metadata */
             add_variable_metadata(node);
 
-            emit_evaluated_call_arguments(node);
-            use_fixed_call = fixed_call_eligible(node);
+            /* First Step through the arguments evaluating any expressions
+             * This must be done BEFORE argument marshalling using swaps   */
+            n = child1;
+            while (n) {
+                if (n->output) output_concat(node->output, n->output);
+                if (node->node_type == MEMBER_CALL &&
+                    semantic_context_is_sugar_access(semantic_kind) &&
+                    n == child2) {
+                    append_semantic_compound_trace_event(node->output, child1, child2);
+                }
+                n = n->sibling;
+            }
             /* The call may consume or replace an object argument register.
              * Capture the authored assignment value after RHS evaluation and
              * before call-window marshalling. */
@@ -964,7 +927,7 @@ void emit_expression(ASTNode *node, void *payload) {
              * contiguous-window marshalling. */
             if (use_fixed_call) {
                 for (n = child1; n; n = n->sibling) {
-                    if (call_argument_status(node, n, &j)) {
+                    if (fixed_call_argument_status(n, &j)) {
                         temp1 = mprintf("   settp %c%d,%d\n",
                                         n->register_type,
                                         n->register_num,
@@ -990,7 +953,7 @@ void emit_expression(ASTNode *node, void *payload) {
              * fused final swap would run too late for those snapshots. */
             n = child1;
             while (!use_fixed_call && n) {
-                ASTNode *primary = call_argument_group_primary(node, child1,
+                ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
                 if (primary && primary != n) has_repeated_arguments = 1;
@@ -1002,10 +965,10 @@ void emit_expression(ASTNode *node, void *payload) {
             n = child1;
             i = node->additional_registers + 1; /* The first one is the number of arguments */
             while (!use_fixed_call && n) {
-                ASTNode *primary = call_argument_group_primary(node, child1,
+                ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
-                int needs_link = n->register_type != 'r' || n->register_num != i;
+                int needs_swap = n->register_type != 'r' || n->register_num != i;
                 int can_fuse_this_prep = can_fuse_direct_call &&
                                          !has_repeated_arguments && !n->sibling;
                 if (primary && primary != n) {
@@ -1013,47 +976,91 @@ void emit_expression(ASTNode *node, void *payload) {
                     i++;
                     continue;
                 }
-                k = call_argument_status(node, n, &j);
-                /* Moving a caller's pointer table entry would hide its live
-                 * cell from aliases/returning handlers until restoration.
-                 * Borrow the selected cell in the call slot instead. */
-                if (needs_link) {
-                    emit_live_call_slot(node, i, n->register_type, n->register_num);
+                k = 0; /* 1 if we need to settp */
+                j = 0; /* The required value of settp */
+
+                /* Set value provided flag */
+                if (n->node_type != NOVAL) j |= REGTP_VAL;
+
+                /* Used for "pass be value" large (strings, objects) registers ONLY
+                 * set (2) means that it is not a symbol so its value does not need
+                 * preserving */
+                if (!n->is_ref_arg &&
+                    (n->value_dims || n->target_type == TP_STRING || n->target_type == TP_OBJECT ||
+                     n->target_type == TP_BINARY || n->target_type == TP_REFERENCE)) {
+                    k = 1; /* This means we will settp */
+                    if (!n->symbolNode) j |= REGTP_NOTSYM; /* Mark it as not a symbol */
                 }
-                if (can_fuse_this_prep && k) {
+
+                /* Optional arguments need to use the settp flag */
+                if (n->is_opt_arg) {
+                    k = 1; /* means we have to settp */
+                }
+                if (can_fuse_this_prep && (k || needs_swap)) {
+                    direct_prep_type = n->register_type;
+                    direct_prep_num = n->register_num;
                     direct_prep_flags = j;
                     direct_prep_window = i;
-                    direct_prep_kind = DIRECT_CALL_PREP_SETTP;
+                    if (k && needs_swap) {
+                        direct_prep_kind = DIRECT_CALL_PREP_SETTP_SWAP;
+                    } else if (needs_swap) {
+                        direct_prep_kind = DIRECT_CALL_PREP_SWAP;
+                    } else {
+                        direct_prep_kind = DIRECT_CALL_PREP_SETTP;
+                    }
                 }
 
                 if (k && direct_prep_kind == DIRECT_CALL_PREP_NONE) { /* We need to settp */
-                    temp1 = mprintf("   settp r%d,%d\n", i, j);
+                    temp1 = mprintf("   settp %c%d,%d\n",
+                                    n->register_type,
+                                    n->register_num,
+                                    j);
                     output_append_text(node->output, temp1);
                     free(temp1);
+                }
+
+                if (needs_swap) {
+                    /* We need to swap registers to get it right for the call */
+                    if (direct_prep_kind == DIRECT_CALL_PREP_NONE) {
+                        temp1 = mprintf("   swap r%d,%c%d\n",
+                                        i, n->register_type, n->register_num);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    }
+
+                    /* Map the call result through the restore-swap sequence so
+                     * it lands in the node's final register after marshalling
+                     * is unwound. */
+                    if (ret_type == 'r' && ret_num == i) {
+                        ret_type = n->register_type;
+                        ret_num = n->register_num;
+                    } else if (ret_type == n->register_type &&
+                               ret_num == n->register_num) {
+                        ret_type = 'r';
+                        ret_num = (int)i;
+                    }
                 }
 
                 n = n->sibling; i++;
             }
 
-            /* Repeated live actuals share the same selected cell. Ordinary
-             * values were already independently captured during evaluation. */
+            /* A by-value occurrence may itself have been the shared source's
+             * original slot. Copy only after the primary has moved to its
+             * call slot, otherwise a later swap would discard that snapshot.
+             * Apply per-formal status after COPY, which copies value flags. */
             n = child1;
             i = node->additional_registers + 1;
             while (!use_fixed_call && has_repeated_arguments && n) {
-                ASTNode *primary = call_argument_group_primary(node, child1,
+                ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
                 if (primary && primary != n) {
                     int source = call_argument_destination(child1, primary,
                                                            node->additional_registers + 1);
-                    if (ast_argument_passing_mode(node, n) == AST_ARGUMENT_LIVE) {
-                        emit_live_call_slot(node, i, 'r', source);
-                    } else {
-                        temp1 = mprintf("   copy r%d,r%d\n", i, source);
-                        output_append_text(node->output, temp1);
-                        free(temp1);
-                    }
-                    if (call_argument_status(node, n, &j)) {
+                    temp1 = mprintf("   copy r%d,r%d\n", i, source);
+                    output_append_text(node->output, temp1);
+                    free(temp1);
+                    if (fixed_call_argument_status(n, &j)) {
                         temp1 = mprintf("   settp r%d,%d\n", i, j);
                         output_append_text(node->output, temp1);
                         free(temp1);
@@ -1186,6 +1193,8 @@ void emit_expression(ASTNode *node, void *payload) {
                                                        call_name,
                                                        node->additional_registers,
                                                        direct_prep_kind,
+                                                       direct_prep_type,
+                                                       direct_prep_num,
                                                        direct_prep_flags,
                                                        direct_prep_window);
                 free(call_name);
@@ -1198,6 +1207,8 @@ void emit_expression(ASTNode *node, void *payload) {
                                                        call_name,
                                                        node->additional_registers,
                                                        direct_prep_kind,
+                                                       direct_prep_type,
+                                                       direct_prep_num,
                                                        direct_prep_flags,
                                                        direct_prep_window);
                 free(call_name);
@@ -1205,18 +1216,20 @@ void emit_expression(ASTNode *node, void *payload) {
             output_append_text(node->output, temp1);
             free(temp1);
 
-            /* Close call-slot borrows without changing caller bindings. */
+            /* Step through for swapping registers back */
             n = child1;
             i = node->additional_registers + 1; /* First one is the number of arguments */
             while (n) {
-                ASTNode *primary = call_argument_group_primary(node, child1,
+                ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
                 int staged_duplicate = primary && primary != n;
-                if (!use_fixed_call &&
-                    ast_argument_passing_mode(node, n) == AST_ARGUMENT_LIVE &&
-                    (staged_duplicate || n->register_type != 'r' || n->register_num != i)) {
-                    temp1 = mprintf("   unlink r%d\n", i);
+                if (!use_fixed_call && !staged_duplicate &&
+                    (n->register_type != 'r' || n->register_num != i)) {
+                    /* We need to swap registers */
+                    /* I have reversed arguments just for readability */
+                    temp1 = mprintf("   swap %c%d,r%d\n",
+                                    n->register_type, n->register_num, i);
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }
@@ -2486,13 +2499,22 @@ void emit_expression(ASTNode *node, void *payload) {
 
             if (child1 && child1->output) output_concat(node->output, child1->output);
 
-            if (integer_if_literal_block(node)) break;
-
             temp1 = mprintf("l%dbexprend:\n", node->node_number);
             output_append_text(node->output, temp1);
             free(temp1);
 
-            emit_block_expr_end_cleanup(node->output, node);
+            if (node->scope && node->scope->defining_node == node) {
+                size_t i;
+                for (i = scp_dereference_symbol_count(node->scope); i > 0; i--) {
+                    Symbol *symbol = scp_dereference_symbol_at(node->scope, i - 1);
+                    if (!symbol || symbol->register_num < 0 || symbol->register_type != 'r') continue;
+                    temp1 = mprintf("   unlink %c%d\n", symbol->register_type, symbol->register_num);
+                    output_append_text(node->output, temp1);
+                    free(temp1);
+                }
+                emit_scope_reference_lifetimes(node->output, node);
+                clear_scope_variable_metadata(node->output, node);
+            }
 
             type_promotion(node);
             break;

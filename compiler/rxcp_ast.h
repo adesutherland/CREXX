@@ -43,16 +43,6 @@ typedef enum ASTSourceProvenance {
 
 typedef struct SourceMap SourceMap;
 
-/* Passing mode is a language property, independent of callee read/write use.
- * A method's implicit receiver has the same live-storage mode as ARG EXPOSE. */
-typedef enum ASTArgumentPassingMode {
-    AST_ARGUMENT_VALUE = 0,
-    AST_ARGUMENT_LIVE = 1
-} ASTArgumentPassingMode;
-
-ASTArgumentPassingMode ast_argument_passing_mode(const ASTNode *call,
-                                                const ASTNode *argument);
-
 struct ASTNode {
     Context *context;
     int node_number;
@@ -111,6 +101,7 @@ struct ASTNode {
     char inline_receiver_effect_known;
     char inline_receiver_attribute_write;
     char flow_skip_arg_copy; /* NR-26: private formal is safely overwritten before its first read */
+    char flow_share_arg_input; /* NR-26: all physical writes are elided; incoming slot stays authoritative */
     char flow_skip_assignment_store; /* NR-26: RHS/TRACE stay live but the scalar destination is dead */
     Symbol *flow_substitute_symbol; /* NR-26: read is flow-proved equal to this live symbol */
     ASTNode *free_list;
@@ -148,7 +139,6 @@ struct ASTNode {
     OutputFragment *branch_cleanup;  /* Detached cleanup copy for non-local control transfers */
     size_t deferred_register_mark;   /* Register-pass boundary for nested statement temporaries */
     char is_duplicate_warning;
-    char from_inline_literal; /* Optional call-site value, used only by constant folding. */
 };
 
 /* AST Functions */

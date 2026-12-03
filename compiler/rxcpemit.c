@@ -454,42 +454,6 @@ static int class_attribute_is_reference_target(ASTNode *node) {
     return node && node->parent && node->parent->node_type == OP_REFERENCE;
 }
 
-const char *typed_attribute_access_prefix(ASTNode *node) {
-    Symbol *symbol;
-    ASTNode *parent;
-
-    if (!node || node->child || !node->symbolNode ||
-        !(symbol = node->symbolNode->symbol) ||
-        !class_owner_for_attribute_symbol(symbol) ||
-        symbol->value_dims || node->value_dims || node->target_dims ||
-        class_attribute_register_index(symbol) < 1 ||
-        class_attribute_is_flag_view(symbol)) return NULL;
-
-    parent = node->parent;
-    if (!parent) return NULL;
-    if (node->node_type == VAR_TARGET) {
-        if (parent->node_type != ASSIGN || parent->child != node ||
-            (parent->parent && parent->parent->node_type == REPEAT)) return NULL;
-    } else if (node->node_type == VAR_SYMBOL) {
-        /* These contexts select storage, even when the declared payload is a
-         * primitive. Keep their once-selected locator and scoped cleanup. */
-        if (parent->node_type == ASSEMBLER || parent->node_type == OP_REFERENCE ||
-            parent->node_type == DEFINE || node->is_ref_arg ||
-            ((parent->node_type == FUNCTION || parent->node_type == MEMBER_CALL ||
-              parent->node_type == FACTORY_CALL) &&
-             ast_argument_passing_mode(parent, node) == AST_ARGUMENT_LIVE)) return NULL;
-    } else {
-        return NULL;
-    }
-
-    switch (symbol->type) {
-        case TP_BOOLEAN: case TP_INTEGER: return "i";
-        case TP_FLOAT: return "f";
-        case TP_STRING: return "s";
-        default: return NULL;
-    }
-}
-
 static walker_result emit_walker(walker_direction direction,
                                   ASTNode* node,
                                   void *pl) {
@@ -616,8 +580,10 @@ static walker_result emit_walker(walker_direction direction,
                         free(temp1);
 
                         /* End of logic */
-                        if (ast_argument_passing_mode(NULL, node) == AST_ARGUMENT_LIVE) {
-                            /* EXPOSE already names the selected caller cell. */
+                        if (node->is_ref_arg || node->is_const_arg) {
+                            /* `.ref` and read-only by-value formals already
+                             * share the incoming argument register, so no
+                             * defensive copy is required here. */
                             temp1 = mprintf("l%da:\n", child1->node_number);
                             output_append_text(node->output, temp1);
                             free(temp1);
@@ -674,11 +640,11 @@ static walker_result emit_walker(walker_direction direction,
                                 free(temp1);
                             }
                         }
-                    } else if (ast_argument_passing_mode(NULL, node) == AST_ARGUMENT_VALUE &&
-                               !node->flow_skip_arg_copy) {
-                        /* The formal owns a value regardless of body writes.
-                         * An owned caller snapshot moves via the established
-                         * NOTSYM path; other ingress is copied defensively. */
+                    } else if (!(node->is_ref_arg || node->is_const_arg ||
+                                 node->flow_skip_arg_copy || node->flow_share_arg_input)) {
+                        /* Writable by-value formals may need a defensive copy;
+                         * read-only by-value formals were already marked
+                         * `is_const_arg` by semantic analysis. */
 
                         /* Only worry about it if it is a big register */
                         if (is_large_value(node)) {
@@ -1032,15 +998,7 @@ static walker_result emit_walker(walker_direction direction,
                     char this_type = 'a'; int this_num = 1; /* Default for METHOD */
                     attribute_owner_register(node, node, &this_type, &this_num);
 
-                    const char *typed_prefix = typed_attribute_access_prefix(node);
-                    if (typed_prefix) {
-                        temp1 = mprintf("   %sgetattr1 %c%d,%d,%c%d\n",
-                                        typed_prefix,
-                                        node->register_type, node->register_num,
-                                        index, this_type, this_num);
-                        output_append_text(node->output, temp1);
-                        free(temp1);
-                    } else if (class_attribute_is_flag_view(node->symbolNode->symbol)) {
+                    if (class_attribute_is_flag_view(node->symbolNode->symbol)) {
                         unsigned int mask = class_attribute_flag_mask(node->symbolNode->symbol);
 
                         if (index == 0) {
@@ -1507,24 +1465,6 @@ static walker_result emit_walker(walker_direction direction,
                 /* Finally, append it to the output */
                 output_append_text(node->output, temp1);
 
-                /* Canonical inline EXPOSE bindings use an existing LINK AST.
-                 * These flags survive template import/cloning, so rebuild the
-                 * scoped pointer cleanup here rather than serialize a list.
-                 * The formal borrows its cell; it never owns caller lifetime. */
-                if (node->is_compiler_added && node->node_string &&
-                    node->node_string_length == 4 &&
-                    strncasecmp(node->node_string, "link", 4) == 0 &&
-                    node->child && !node->child->child &&
-                    node->child->register_type == 'r' &&
-                    node->child->symbolNode && node->child->symbolNode->symbol) {
-                    Symbol *formal = node->child->symbolNode->symbol;
-                    if (formal->scope == node->scope && formal->is_arg &&
-                        formal->is_ref_arg && !formal->is_this &&
-                        !formal->inline_value_alias) {
-                        scp_add_dereference_symbol(node->scope, formal);
-                    }
-                }
-
                 /* The receiver-storage inliner emits explicit live links and
                  * a matching normal-path unlink.  Retain the same cleanup as
                  * a detached non-local branch action so a surrounding SIGNAL
@@ -1652,14 +1592,7 @@ static walker_result emit_walker(walker_direction direction,
 
                     char this_type = 'a'; int this_num = 1; /* Default for METHOD */
                     attribute_owner_register(child1, child1, &this_type, &this_num);
-                    const char *typed_prefix = typed_attribute_access_prefix(child1);
-                    if (typed_prefix) {
-                        char *source = register_operand(child2, child1->value_type);
-                        temp1 = mprintf("   %ssetattr1 %c%d,%d,%s\n",
-                                        typed_prefix, this_type, this_num,
-                                        index, source);
-                        free(source);
-                    } else if (class_attribute_is_flag_view(child1->symbolNode->symbol)) {
+                    if (class_attribute_is_flag_view(child1->symbolNode->symbol)) {
                         unsigned int mask = class_attribute_flag_mask(child1->symbolNode->symbol);
 
                         if (index == 0) {

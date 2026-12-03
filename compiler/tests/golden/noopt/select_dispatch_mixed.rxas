@@ -94,9 +94,8 @@ l50dostart:
    .traceevent "C" 4 "R" "I" "r" 1 16 16 0 "values" ""
    setlinkattr1 r8,r2,8,r1
    .traceevent "V" 6 "R" "I" "r" 8 16 16 0 "values" ""
-   icopy r6,r8
    .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "counter" ""
-   call2 r9,mixed_classify(),r6,r0
+   call2 r9,mixed_classify(),r8,r0
    unlink r8
    itos r9
    .traceevent "F" 4 "R" "S" "r" 9 16 16 0 "mixed_classify" ""
@@ -149,16 +148,15 @@ mixed_classify() .locals=17
    .srcstep 76 76 17 "select_dispatch_mixed.crexx" 27 1 33 "mixed_classify: procedure = .int"
    numsci 18,1,1
    .srcstep 25 25 17 "select_dispatch_mixed.crexx" 28 7 19 "  arg value = .int, expose counter = .int"
-   .meta "select_dispatch_mixed.mixed_classify.value"="b" ".int" r1
-   icopy r1,a1
+   .meta "select_dispatch_mixed.mixed_classify.value"="b" ".int" a1
    .srcstep 26 26 17 "select_dispatch_mixed.crexx" 28 21 42 "  arg value = .int, expose counter = .int"
    .meta "select_dispatch_mixed.mixed_classify.counter"="b" ".int" a2
    .meta "select_dispatch_mixed.mixed_classify.select_tmp"="b" ".int" r2
    .srcstep 27 27 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
    null r2
    .srcstep 28 28 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "r" 1 28 28 0 "value" ""
-   icopy r2,r1
+   .traceevent "V" 6 "R" "I" "a" 1 28 28 0 "value" ""
+   icopy r2,a1
    .traceevent "A" 6 "R" "I" "r" 2 28 28 0 "select_tmp" ""
    .srcstep 74 74 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
    .jtable jtable331 auto
@@ -353,17 +351,15 @@ otherwise_if() .locals=9
    .srcstep 96 96 17 "select_dispatch_mixed.crexx" 55 1 31 "otherwise_if: procedure = .int"
    numsci 18,1,1
    .srcstep 77 77 17 "select_dispatch_mixed.crexx" 56 7 19 "  arg value = .int, probe = .int"
-   .meta "select_dispatch_mixed.otherwise_if.value"="b" ".int" r1
-   icopy r1,a1
+   .meta "select_dispatch_mixed.otherwise_if.value"="b" ".int" a1
    .srcstep 78 78 17 "select_dispatch_mixed.crexx" 56 21 33 "  arg value = .int, probe = .int"
-   .meta "select_dispatch_mixed.otherwise_if.probe"="b" ".int" r0
-   icopy r0,a2
+   .meta "select_dispatch_mixed.otherwise_if.probe"="b" ".int" a2
    .meta "select_dispatch_mixed.otherwise_if.select_tmp"="b" ".int" r2
    .srcstep 79 79 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
    null r2
    .srcstep 80 80 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "r" 1 80 80 0 "value" ""
-   icopy r2,r1
+   .traceevent "V" 6 "R" "I" "a" 1 80 80 0 "value" ""
+   icopy r2,a1
    .traceevent "A" 6 "R" "I" "r" 2 80 80 0 "select_tmp" ""
    .srcstep 93 93 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
    ieq r3,r2,1
@@ -393,8 +389,8 @@ l325iffalse:
    .srcstep 90 90 17 "select_dispatch_mixed.crexx" 62 5 14 "    otherwise"
 l328iffalse:
    .srcstep 86 86 17 "select_dispatch_mixed.crexx" 63 7 20 "      if probe = 40 then return 540"
-   .traceevent "V" 6 "R" "I" "r" 0 86 86 0 "probe" ""
-   ieq r6,r0,40
+   .traceevent "V" 6 "R" "I" "a" 2 86 86 0 "probe" ""
+   ieq r6,a2,40
    .traceevent "O" 4 "R" "B" "r" 6 86 86 0 "" ""
    brf l219iffalse,r6
    .srcstep 87 87 17 "select_dispatch_mixed.crexx" 63 21 25 "      if probe = 40 then return 540"
@@ -429,15 +425,14 @@ dynamic_key() .locals=2
    .srcstep 97 97 17 "select_dispatch_mixed.crexx" 69 7 28 "  arg expose counter = .int, key = .int"
    .meta "select_dispatch_mixed.dynamic_key.counter"="b" ".int" a1
    .srcstep 98 98 17 "select_dispatch_mixed.crexx" 69 30 40 "  arg expose counter = .int, key = .int"
-   .meta "select_dispatch_mixed.dynamic_key.key"="b" ".int" r1
-   icopy r1,a2
+   .meta "select_dispatch_mixed.dynamic_key.key"="b" ".int" a2
    .srcstep 99 99 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
    .traceevent "V" 6 "R" "I" "a" 1 99 99 0 "counter" ""
    iadd a1,a1,1
    .traceevent "O" 4 "R" "I" "a" 1 99 99 0 "" ""
    .traceevent "A" 6 "R" "I" "a" 1 99 99 0 "counter" ""
    .srcstep 100 100 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
-   .traceevent "V" 6 "R" "I" "r" 1 100 100 0 "key" ""
-   ret r1
+   .traceevent "V" 6 "R" "I" "a" 2 100 100 0 "key" ""
+   ret a2
    .meta "select_dispatch_mixed.dynamic_key.counter"
    .meta "select_dispatch_mixed.dynamic_key.key"

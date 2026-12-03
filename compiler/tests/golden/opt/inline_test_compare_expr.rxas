@@ -6,11 +6,11 @@
 
 main() .locals=7
    .meta "inline_test_compare_expr.main"="b" ".int" main() ""
-   .srcstep 18 18 17 "inline_test_compare_expr.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 17 17 17 "inline_test_compare_expr.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_compare_expr.crexx" 4 3 45 "  say \"Starting compare inline expr test...\""
    say "Starting compare inline expr test..."
-   .srcstep 14 14 17 "inline_test_compare_expr.crexx" 5 3 5 "  do i = 1 to 4"
+   .srcstep 13 13 17 "inline_test_compare_expr.crexx" 5 3 5 "  do i = 1 to 4"
    .srcstep 2 2 17 "inline_test_compare_expr.crexx" 5 6 11 "  do i = 1 to 4"
    .meta "inline_test_compare_expr.main.i"="b" ".int" r0
    load r0,1
@@ -23,49 +23,45 @@ l8dostart:
    .srcstep 3 3 17 "inline_test_compare_expr.crexx" 5 12 16 "  do i = 1 to 4"
    igt r2,r0,r1
    brt l8doend,r2
-   .srcstep 11 11 17 "inline_test_compare_expr.crexx" 6 5 21 "    if addOne(i) = 3 then say \"matched\" i"
-   .srcstep 8 8 17 "inline_test_compare_expr.crexx" 6 8 14 "    if addOne(i) = 3 then say \"matched\" i"
-   .srcstep 5 5 33 "inline_test_compare_expr.crexx" 6 15 16 "    if addOne(i) = 3 then say \"matched\" i"
+   .srcstep 10 10 17 "inline_test_compare_expr.crexx" 6 5 21 "    if addOne(i) = 3 then say \"matched\" i"
+   .srcstep 7 7 17 "inline_test_compare_expr.crexx" 6 8 14 "    if addOne(i) = 3 then say \"matched\" i"
+   .srcstep 5 5 33 "inline_test_compare_expr.crexx" 13 7 10 "  arg val = .int"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r3,r0
-   .traceevent "A" 6 "R" "I" "r" 3 5 5 0 "__inline_value_arg_15_0" ""
-   .srcstep 6 6 33 "inline_test_compare_expr.crexx" 13 7 10 "  arg val = .int"
-   .traceevent "V" 6 "R" "I" "r" 3 6 6 0 "__inline_value_arg_15_0" ""
+   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "val" ""
+   .srcstep 6 6 17 "inline_test_compare_expr.crexx" 14 3 17 "  return val + 1"
+   .traceevent "V" 6 "R" "I" "r" 0 10 10 0 "val" ""
+   iadd r3,r0,1
+   .traceevent "O" 4 "R" "I" "r" 3 10 10 0 "" ""
    icopy r4,r3
-   .traceevent "A" 6 "R" "I" "r" 4 6 6 0 "val" ""
-   .srcstep 7 7 17 "inline_test_compare_expr.crexx" 14 3 17 "  return val + 1"
-   .traceevent "V" 6 "R" "I" "r" 4 11 11 0 "val" ""
-   iadd r5,r4,1
-   .traceevent "O" 4 "R" "I" "r" 5 11 11 0 "" ""
-   icopy r6,r5
 l49bexprend:
-   bne l27iffalse,r6,3
-l27iftrue:
-   .srcstep 12 12 17 "inline_test_compare_expr.crexx" 6 22 26 "    if addOne(i) = 3 then say \"matched\" i"
-   .srcstep 9 9 17 "inline_test_compare_expr.crexx" 6 27 42 "    if addOne(i) = 3 then say \"matched\" i"
+   ieq r4,r4,3
+   .traceevent "O" 4 "R" "B" "r" 4 10 10 0 "" ""
+   brf l27iffalse,r4
+   .srcstep 11 11 17 "inline_test_compare_expr.crexx" 6 22 26 "    if addOne(i) = 3 then say \"matched\" i"
+   .srcstep 8 8 17 "inline_test_compare_expr.crexx" 6 27 42 "    if addOne(i) = 3 then say \"matched\" i"
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "i" ""
+   sconcat r5,"matched",r0
+   .traceevent "O" 4 "R" "S" "r" 5 8 8 0 "" ""
+   say r5
+   br l27ifend
+   .srcstep 12 12 17 "inline_test_compare_expr.crexx" 7 5 9 "    else say \"missed\" i"
+l27iffalse:
+   .srcstep 9 9 17 "inline_test_compare_expr.crexx" 7 10 24 "    else say \"missed\" i"
    itos r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
-   sconcat r6,"matched",r0
+   sconcat r6,"missed",r0
    .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""
    say r6
-   br l27ifend
-   .srcstep 13 13 17 "inline_test_compare_expr.crexx" 7 5 9 "    else say \"missed\" i"
-l27iffalse:
-   .srcstep 10 10 17 "inline_test_compare_expr.crexx" 7 10 24 "    else say \"missed\" i"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 10 10 0 "i" ""
-   sconcat r4,"missed",r0
-   .traceevent "O" 4 "R" "S" "r" 4 10 10 0 "" ""
-   say r4
 l27ifend:
 l8doinc:
    .srcstep 4 4 17 "inline_test_compare_expr.crexx" 5 6 7 "  do i = 1 to 4"
    inc r0
-   .srcstep 15 15 17 "inline_test_compare_expr.crexx" 8 3 6 "  end"
+   .srcstep 14 14 17 "inline_test_compare_expr.crexx" 8 3 6 "  end"
    br l8dostart
 l8doend:
    .meta "inline_test_compare_expr.main.i"
-   .srcstep 16 16 17 "inline_test_compare_expr.crexx" 9 3 43 "  say \"Compare inline expr test finished.\""
+   .srcstep 15 15 17 "inline_test_compare_expr.crexx" 9 3 43 "  say \"Compare inline expr test finished.\""
    say "Compare inline expr test finished."
-   .srcstep 17 17 17 "inline_test_compare_expr.crexx" 10 3 11 "  return 0"
+   .srcstep 16 16 17 "inline_test_compare_expr.crexx" 10 3 11 "  return 0"
    ret 0

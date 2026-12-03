@@ -167,6 +167,12 @@ def flag_regions(body, field, skip_when_set=False):
                 if end is not None:
                     result.append(body[j + 1:end])
                 break
+            # A linked scalar field is released after comparison by the
+            # production compiler. The independent predicate value still
+            # controls the same cold arm; no other executable work is allowed.
+            if (compare_result and compare_result != flag and
+                    re.fullmatch(r"\s+unlink\s+" + re.escape(flag), body[j])):
+                continue
             if instructions([body[j]]):
                 break
     return result
@@ -191,6 +197,9 @@ def sealed_read_controls():
     for guard in (["   bne mutable,r2,0"], ["   ieq r3,r2,0", "   brf mutable,r3"]):
         require(flag_regions([direct[0], *guard, *direct[2:]], "7", True) == regions,
                 "cold demand is skipped when the ready flag is set")
+    require(flag_regions([body[0], "   ieq r3,r2,0", "   unlink r2",
+                          "   brf mutable,r3", *body[2:]], "7", True) == regions,
+            "released field alias retains its independent cold predicate")
     require(not flag_regions([direct[0], "   beq mutable,r2,0", *direct[2:]], "7", True),
             "cold demand must not be skipped for an unset ready flag")
     for op in ("   igetattr1 r2,7,a2", "   igetattr1 r2,8,a1", "   igetattr1 r3,7,a1"):

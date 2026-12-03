@@ -42,29 +42,28 @@ l69bexprend:
 
 buildPair() .locals=4
    .meta "inline_test_array_return_temp.buildpair"="b" ".int[2]" buildPair() "seed=.int"
-   .srcstep 23 23 17 "inline_test_array_return_temp.crexx" 14 1 31 "buildPair: procedure = .int[2]"
+   .srcstep 22 22 17 "inline_test_array_return_temp.crexx" 14 1 31 "buildPair: procedure = .int[2]"
    numsci 18,1,1
-   .srcstep 18 18 17 "inline_test_array_return_temp.crexx" 15 7 18 "  arg seed = .int"
-   .meta "inline_test_array_return_temp.buildpair.seed"="b" ".int" r1
-   icopy r1,a1
+   .srcstep 17 17 17 "inline_test_array_return_temp.crexx" 15 7 18 "  arg seed = .int"
+   .meta "inline_test_array_return_temp.buildpair.seed"="b" ".int" a1
    .meta "inline_test_array_return_temp.buildpair.pair"="b" ".int[2]" r0
-   .srcstep 19 19 17 "inline_test_array_return_temp.crexx" 16 3 16 "  pair = .int[2]"
+   .srcstep 18 18 17 "inline_test_array_return_temp.crexx" 16 3 16 "  pair = .int[2]"
    null r0
-   .srcstep 20 20 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
+   .srcstep 19 19 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
    setattrs r0,2
-   isetattr1 r0,1,r1
-   .traceevent "V" 6 "R" "I" "r" 1 20 20 0 "seed" ""
-   .traceevent "A" 6 "R" "I" "r" 1 20 20 0 "pair" ""
-   .srcstep 21 21 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
+   isetattr1 r0,1,a1
+   .traceevent "V" 6 "R" "I" "a" 1 19 19 0 "seed" ""
+   .traceevent "A" 6 "R" "I" "a" 1 19 19 0 "pair" ""
+   .srcstep 20 20 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
    setattrs r0,2
    linkattr1 r2,r0,2
-   .traceevent "V" 6 "R" "I" "r" 1 21 21 0 "seed" ""
-   iadd r3,r1,1
-   .traceevent "O" 4 "R" "I" "r" 3 21 21 0 "" ""
+   .traceevent "V" 6 "R" "I" "a" 1 20 20 0 "seed" ""
+   iadd r3,a1,1
+   .traceevent "O" 4 "R" "I" "r" 3 20 20 0 "" ""
    isetunlink r2,r3
-   .traceevent "A" 6 "R" "I" "r" 3 21 21 0 "pair" ""
-   .srcstep 22 22 17 "inline_test_array_return_temp.crexx" 19 3 14 "  return pair"
-   .traceevent "V" 6 "R" "I" "r" 0 22 22 0 "pair" ""
+   .traceevent "A" 6 "R" "I" "r" 3 20 20 0 "pair" ""
+   .srcstep 21 21 17 "inline_test_array_return_temp.crexx" 19 3 14 "  return pair"
+   .traceevent "V" 6 "R" "I" "r" 0 21 21 0 "pair" ""
    ret r0
    .meta "inline_test_array_return_temp.buildpair.pair"
    .meta "inline_test_array_return_temp.buildpair.seed"

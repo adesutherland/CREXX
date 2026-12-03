@@ -45,54 +45,42 @@ test_opt() .locals=4
    .srcstep 10 10 17 "repro_opt_args.crexx" 8 1 20 "test_opt: procedure"
    numsci 18,1,1
    .srcstep 5 5 17 "repro_opt_args.crexx" 9 7 11 "  arg a=10, b=20, c=30"
-   .meta "repro_opt_args.test_opt.a"="b" ".int" r0
+   .meta "repro_opt_args.test_opt.a"="b" ".int" a1
    brtpandt l22a,a1,256
-   load r0,10
-   .traceevent "L" 4 "R" "I" "r" 0 0 0 0 "" ""
-   settp r0,0
-   br l22b
+   load a1,10
+   .traceevent "L" 4 "R" "I" "a" 1 0 0 0 "" ""
+   settp a1,0
 l22a:
-   icopy r0,a1
-   settp r0,256
-l22b:
    .srcstep 6 6 17 "repro_opt_args.crexx" 9 13 17 "  arg a=10, b=20, c=30"
-   .meta "repro_opt_args.test_opt.b"="b" ".int" r1
+   .meta "repro_opt_args.test_opt.b"="b" ".int" a2
    brtpandt l26a,a2,256
-   load r1,20
-   .traceevent "L" 4 "R" "I" "r" 1 0 0 0 "" ""
-   settp r1,0
-   br l26b
+   load a2,20
+   .traceevent "L" 4 "R" "I" "a" 2 0 0 0 "" ""
+   settp a2,0
 l26a:
-   icopy r1,a2
-   settp r1,256
-l26b:
    .srcstep 7 7 17 "repro_opt_args.crexx" 9 19 23 "  arg a=10, b=20, c=30"
-   .meta "repro_opt_args.test_opt.c"="b" ".int" r2
+   .meta "repro_opt_args.test_opt.c"="b" ".int" a3
    brtpandt l29a,a3,256
-   load r2,30
-   .traceevent "L" 4 "R" "I" "r" 2 0 0 0 "" ""
-   settp r2,0
-   br l29b
+   load a3,30
+   .traceevent "L" 4 "R" "I" "a" 3 0 0 0 "" ""
+   settp a3,0
 l29a:
-   icopy r2,a3
-   settp r2,256
-l29b:
    .srcstep 8 8 17 "repro_opt_args.crexx" 10 3 27 "  say \"a=\" a \"b=\" b \"c=\" c"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "a" ""
-   sconcat r3,"a=",r0
+   itos a1
+   .traceevent "V" 6 "R" "S" "a" 1 8 8 0 "a" ""
+   sconcat r3,"a=",a1
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
    sconcat r3,r3,"b="
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
-   itos r1
-   .traceevent "V" 6 "R" "S" "r" 1 8 8 0 "b" ""
-   sconcat r3,r3,r1
+   itos a2
+   .traceevent "V" 6 "R" "S" "a" 2 8 8 0 "b" ""
+   sconcat r3,r3,a2
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
    sconcat r3,r3,"c="
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
-   itos r2
-   .traceevent "V" 6 "R" "S" "r" 2 8 8 0 "c" ""
-   sconcat r3,r3,r2
+   itos a3
+   .traceevent "V" 6 "R" "S" "a" 3 8 8 0 "c" ""
+   sconcat r3,r3,a3
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
    say r3
    .srcstep 9 9 17 "repro_opt_args.crexx" 11 3 9 "  return"

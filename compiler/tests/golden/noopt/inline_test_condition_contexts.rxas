@@ -49,8 +49,7 @@ l21ifend:
 l25dostart:
    .srcstep 13 13 17 "inline_test_condition_contexts.crexx" 13 6 23 "  do while belowTwo(i)"
    .traceevent "V" 6 "R" "I" "r" 0 0 0 0 "i" ""
-   icopy r4,r0
-   call1 r2,belowTwo(),r4
+   call1 r2,belowTwo(),r0
    .traceevent "F" 4 "R" "B" "r" 2 0 0 0 "belowtwo" ""
    brf l25doend,r2
    .srcstep 14 14 17 "inline_test_condition_contexts.crexx" 14 5 18 "    say \"while\" i"
@@ -89,8 +88,7 @@ l43dostart:
 l43doinc:
    .srcstep 19 19 17 "inline_test_condition_contexts.crexx" 19 6 25 "  do until atLeastTwo(j)"
    .traceevent "V" 6 "R" "I" "r" 1 0 0 0 "j" ""
-   icopy r4,r1
-   call1 r2,atLeastTwo(),r4
+   call1 r2,atLeastTwo(),r1
    .traceevent "F" 4 "R" "B" "r" 2 0 0 0 "atleasttwo" ""
    brt l43doend,r2
    .srcstep 23 23 17 "inline_test_condition_contexts.crexx" 22 3 6 "  end"
@@ -108,11 +106,10 @@ isOne() .locals=2
    .srcstep 29 29 17 "inline_test_condition_contexts.crexx" 27 1 24 "isOne: procedure = .int"
    numsci 18,1,1
    .srcstep 27 27 17 "inline_test_condition_contexts.crexx" 28 7 19 "  arg value = .int"
-   .meta "inline_test_condition_contexts.isone.value"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_condition_contexts.isone.value"="b" ".int" a1
    .srcstep 28 28 17 "inline_test_condition_contexts.crexx" 29 3 19 "  return value = 1"
-   .traceevent "V" 6 "R" "I" "r" 0 28 28 0 "value" ""
-   ieq r1,r0,1
+   .traceevent "V" 6 "R" "I" "a" 1 28 28 0 "value" ""
+   ieq r1,a1,1
    btoi r1
    .traceevent "O" 4 "R" "I" "r" 1 28 28 0 "" ""
    ret r1
@@ -123,11 +120,10 @@ belowTwo() .locals=2
    .srcstep 32 32 17 "inline_test_condition_contexts.crexx" 31 1 27 "belowTwo: procedure = .int"
    numsci 18,1,1
    .srcstep 30 30 17 "inline_test_condition_contexts.crexx" 32 7 19 "  arg value = .int"
-   .meta "inline_test_condition_contexts.belowtwo.value"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_condition_contexts.belowtwo.value"="b" ".int" a1
    .srcstep 31 31 17 "inline_test_condition_contexts.crexx" 33 3 19 "  return value < 2"
-   .traceevent "V" 6 "R" "I" "r" 0 31 31 0 "value" ""
-   ilt r1,r0,2
+   .traceevent "V" 6 "R" "I" "a" 1 31 31 0 "value" ""
+   ilt r1,a1,2
    btoi r1
    .traceevent "O" 4 "R" "I" "r" 1 31 31 0 "" ""
    ret r1
@@ -138,11 +134,10 @@ atLeastTwo() .locals=2
    .srcstep 35 35 17 "inline_test_condition_contexts.crexx" 35 1 29 "atLeastTwo: procedure = .int"
    numsci 18,1,1
    .srcstep 33 33 17 "inline_test_condition_contexts.crexx" 36 7 19 "  arg value = .int"
-   .meta "inline_test_condition_contexts.atleasttwo.value"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_condition_contexts.atleasttwo.value"="b" ".int" a1
    .srcstep 34 34 17 "inline_test_condition_contexts.crexx" 37 3 20 "  return value >= 2"
-   .traceevent "V" 6 "R" "I" "r" 0 34 34 0 "value" ""
-   igte r1,r0,2
+   .traceevent "V" 6 "R" "I" "a" 1 34 34 0 "value" ""
+   igte r1,a1,2
    btoi r1
    .traceevent "O" 4 "R" "I" "r" 1 34 34 0 "" ""
    ret r1

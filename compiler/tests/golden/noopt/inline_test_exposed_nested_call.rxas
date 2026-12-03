@@ -26,8 +26,7 @@ l8dostart:
    .srcstep 5 5 17 "inline_test_exposed_nested_call.crexx" 6 5 24 "    result = compute(i)"
    .meta "inline_test_exposed_nested_call.main.result"="b" ".int" r1
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r5,r0
-   call1 r1,compute(),r5
+   call1 r1,compute(),r0
    .traceevent "F" 4 "R" "I" "r" 1 5 5 0 "compute" ""
    .traceevent "A" 6 "R" "I" "r" 1 5 5 0 "result" ""
    .srcstep 6 6 17 "inline_test_exposed_nested_call.crexx" 7 5 26 "    say \"Computed\" result"
@@ -54,12 +53,10 @@ compute() .locals=4
    .srcstep 14 14 17 "inline_test_exposed_nested_call.crexx" 12 1 26 "compute: procedure = .int"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_exposed_nested_call.crexx" 13 7 17 "  arg val = .int"
-   .meta "inline_test_exposed_nested_call.compute.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_exposed_nested_call.compute.val"="b" ".int" a1
    .srcstep 13 13 17 "inline_test_exposed_nested_call.crexx" 14 3 26 "  return 10 + addOne(val)"
-   .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "val" ""
-   icopy r2,r0
-   call1 r3,addOne(),r2
+   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "val" ""
+   call1 r3,addOne(),a1
    .traceevent "F" 4 "R" "I" "r" 3 13 13 0 "addone" ""
    iadd r3,r3,10
    .traceevent "O" 4 "R" "I" "r" 3 13 13 0 "" ""
@@ -71,11 +68,10 @@ addOne() .locals=2
    .srcstep 17 17 17 "inline_test_exposed_nested_call.crexx" 16 1 25 "addOne: procedure = .int"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_exposed_nested_call.crexx" 17 7 17 "  arg val = .int"
-   .meta "inline_test_exposed_nested_call.addone.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_exposed_nested_call.addone.val"="b" ".int" a1
    .srcstep 16 16 17 "inline_test_exposed_nested_call.crexx" 18 3 17 "  return val + 1"
-   .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "val" ""
-   iadd r1,r0,1
+   .traceevent "V" 6 "R" "I" "a" 1 16 16 0 "val" ""
+   iadd r1,a1,1
    .traceevent "O" 4 "R" "I" "r" 1 16 16 0 "" ""
    ret r1
    .meta "inline_test_exposed_nested_call.addone.val"

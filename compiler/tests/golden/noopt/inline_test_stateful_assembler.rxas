@@ -15,21 +15,19 @@ main() .locals=8
    .srcstep 2 2 17 "inline_test_stateful_assembler.crexx" 4 1 18 "x = char_at(s, 4)"
    .meta "inline_test_stateful_assembler.main.x"="b" ".string" r2
    .traceevent "V" 6 "R" "S" "r" 0 2 2 0 "s" ""
-   scopy r6,r0
    load r7,4
    .traceevent "L" 4 "R" "I" "r" 7 2 2 0 "" ""
-   settp r6,768
-   call2 r2,char_at(),r6,r7
+   settp r0,256
+   call2 r2,char_at(),r0,r7
    .traceevent "F" 4 "R" "S" "r" 2 2 2 0 "char_at" ""
    .traceevent "A" 6 "R" "S" "r" 2 2 2 0 "x" ""
    .srcstep 3 3 17 "inline_test_stateful_assembler.crexx" 5 1 18 "y = char_at(s, 1)"
    .meta "inline_test_stateful_assembler.main.y"="b" ".string" r3
    .traceevent "V" 6 "R" "S" "r" 0 3 3 0 "s" ""
-   scopy r6,r0
    load r7,1
    .traceevent "L" 4 "R" "I" "r" 7 3 3 0 "" ""
-   settp r6,768
-   call2 r3,char_at(),r6,r7
+   settp r0,256
+   call2 r3,char_at(),r0,r7
    .traceevent "F" 4 "R" "S" "r" 3 3 3 0 "char_at" ""
    .traceevent "A" 6 "R" "S" "r" 3 3 3 0 "y" ""
    .srcstep 4 4 17 "inline_test_stateful_assembler.crexx" 6 1 14 "say x':'y':'s"
@@ -53,11 +51,10 @@ main() .locals=8
    .srcstep 6 6 17 "inline_test_stateful_assembler.crexx" 9 1 21 "z = left_copy(s2, 3)"
    .meta "inline_test_stateful_assembler.main.z"="b" ".string" r4
    .traceevent "V" 6 "R" "S" "r" 1 6 6 0 "s2" ""
-   scopy r6,r1
    load r7,3
    .traceevent "L" 4 "R" "I" "r" 7 6 6 0 "" ""
-   settp r6,768
-   call2 r4,left_copy(),r6,r7
+   settp r1,256
+   call2 r4,left_copy(),r1,r7
    .traceevent "F" 4 "R" "S" "r" 4 6 6 0 "left_copy" ""
    .traceevent "A" 6 "R" "S" "r" 4 6 6 0 "z" ""
    .srcstep 7 7 17 "inline_test_stateful_assembler.crexx" 10 1 11 "say z':'s2"
@@ -81,23 +78,16 @@ char_at() .locals=5
    .srcstep 16 16 17 "inline_test_stateful_assembler.crexx" 12 1 29 "char_at: procedure = .string"
    numsci 18,1,1
    .srcstep 9 9 17 "inline_test_stateful_assembler.crexx" 13 7 21 "  arg text = .string, posn = .int"
-   .meta "inline_test_stateful_assembler.char_at.text"="b" ".string" r4
-   brtpandt l43c,a1,512
-   scopy r4,a1
-   br l43d
-l43c:
-   swap r4,a1
-l43d:
+   .meta "inline_test_stateful_assembler.char_at.text"="b" ".string" a1
    .srcstep 10 10 17 "inline_test_stateful_assembler.crexx" 13 23 34 "  arg text = .string, posn = .int"
-   .meta "inline_test_stateful_assembler.char_at.posn"="b" ".int" r3
-   icopy r3,a2
+   .meta "inline_test_stateful_assembler.char_at.posn"="b" ".int" a2
    .meta "inline_test_stateful_assembler.char_at.out"="b" ".string" r2
    .srcstep 11 11 17 "inline_test_stateful_assembler.crexx" 16 3 16 "  out = .string"
    null r2
    .srcstep 12 12 17 "inline_test_stateful_assembler.crexx" 14 3 20 "  offset = posn - 1"
    .meta "inline_test_stateful_assembler.char_at.offset"="b" ".int" r0
-   .traceevent "V" 6 "R" "I" "r" 3 12 12 0 "posn" ""
-   isub r0,r3,1
+   .traceevent "V" 6 "R" "I" "a" 2 12 12 0 "posn" ""
+   isub r0,a2,1
    .traceevent "O" 4 "R" "I" "r" 0 12 12 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 0 12 12 0 "offset" ""
    .srcstep 13 13 17 "inline_test_stateful_assembler.crexx" 15 3 10 "  one = 1"
@@ -107,10 +97,10 @@ l43d:
    .traceevent "A" 6 "R" "I" "r" 1 13 13 0 "one" ""
    .srcstep 14 14 17 "inline_test_stateful_assembler.crexx" 17 13 45 "  assembler substring out, text, offset, one"
    .traceevent "V" 6 "R" "S" "r" 2 0 0 0 "out" ""
-   .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "text" ""
+   .traceevent "V" 6 "R" "S" "a" 1 0 0 0 "text" ""
    .traceevent "V" 6 "R" "I" "r" 0 0 0 0 "offset" ""
    .traceevent "V" 6 "R" "I" "r" 1 0 0 0 "one" ""
-   substring r2,r4,r0,r1
+   substring r2,a1,r0,r1
    .srcstep 15 15 17 "inline_test_stateful_assembler.crexx" 18 3 13 "  return out"
    .traceevent "V" 6 "R" "S" "r" 2 15 15 0 "out" ""
    ret r2
@@ -133,12 +123,11 @@ l70c:
    swap r1,a1
 l70d:
    .srcstep 18 18 17 "inline_test_stateful_assembler.crexx" 21 23 33 "  arg text = .string, len = .int"
-   .meta "inline_test_stateful_assembler.left_copy.len"="b" ".int" r0
-   icopy r0,a2
+   .meta "inline_test_stateful_assembler.left_copy.len"="b" ".int" a2
    .srcstep 19 19 17 "inline_test_stateful_assembler.crexx" 22 13 31 "  assembler substcut text, len"
    .traceevent "V" 6 "R" "S" "r" 1 0 0 0 "text" ""
-   .traceevent "V" 6 "R" "I" "r" 0 0 0 0 "len" ""
-   substcut r1,r0
+   .traceevent "V" 6 "R" "I" "a" 2 0 0 0 "len" ""
+   substcut r1,a2
    .srcstep 20 20 17 "inline_test_stateful_assembler.crexx" 23 3 14 "  return text"
    .traceevent "V" 6 "R" "S" "r" 1 20 20 0 "text" ""
    ret r1

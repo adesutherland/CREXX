@@ -25,8 +25,7 @@ l8dostart:
    brt l8doend,r2
    .srcstep 5 5 17 "inline_test_call.crexx" 6 5 22 "    call logDouble(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r4,r0
-   call1 r5,logDouble(),r4
+   call1 r5,logDouble(),r0
    .traceevent "F" 4 "R" "I" "r" 5 5 5 0 "logdouble" ""
 l8doinc:
    .srcstep 4 4 17 "inline_test_call.crexx" 5 6 7 "  do i = 1 to 3"
@@ -45,25 +44,24 @@ logDouble() .locals=3
    .srcstep 14 14 17 "inline_test_call.crexx" 11 1 28 "logDouble: procedure = .int"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_call.crexx" 12 7 17 "  arg val = .int"
-   .meta "inline_test_call.logdouble.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_call.logdouble.val"="b" ".int" a1
    .srcstep 12 12 17 "inline_test_call.crexx" 13 3 36 "  say \"Double for\" val \"is\" val * 2"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "val" ""
-   sconcat r1,"Double for",r0
+   itos a1
+   .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "val" ""
+   sconcat r1,"Double for",a1
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
    sconcat r1,r1,"is"
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
-   .traceevent "V" 6 "R" "I" "r" 0 12 12 0 "val" ""
-   imult r2,r0,2
+   .traceevent "V" 6 "R" "I" "a" 1 12 12 0 "val" ""
+   imult r2,a1,2
    itos r2
    .traceevent "O" 4 "R" "S" "r" 2 12 12 0 "" ""
    sconcat r2,r1,r2
    .traceevent "O" 4 "R" "S" "r" 2 12 12 0 "" ""
    say r2
    .srcstep 13 13 17 "inline_test_call.crexx" 14 3 17 "  return val * 2"
-   .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "val" ""
-   imult r2,r0,2
+   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "val" ""
+   imult r2,a1,2
    .traceevent "O" 4 "R" "I" "r" 2 13 13 0 "" ""
    ret r2
    .meta "inline_test_call.logdouble.val"

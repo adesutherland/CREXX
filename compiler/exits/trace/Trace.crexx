@@ -360,7 +360,7 @@ isCurrentTraceModeIdentity: procedure = .int
     return 1
 
 addTraceActivation: procedure = .void
-    arg expose result = .exitresult
+    arg result = .exitresult
     call result.add_replacement_line("__rxtrace_mode=.string")
     call result.add_replacement_line("__rxtrace_mode=_trace_current_mode()")
     call result.add_replacement_line("call __rxtrace_reset_display_state()")
@@ -373,7 +373,7 @@ addTraceActivation: procedure = .void
     return
 
 addTraceHelpers: procedure = .void
-    arg expose plan = .exitplan
+    arg plan = .exitplan
     call plan.add_helper(makeTraceHelper())
     call plan.add_helper(makeTraceResetHelper())
     return

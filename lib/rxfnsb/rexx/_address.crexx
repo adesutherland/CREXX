@@ -443,7 +443,6 @@ addressredirect: class
       end
       target = dereference _string_target
       target = target || (_captured as .string)
-      assembler bclear _captured
       return
     end
     if _kind <> 3 then return
@@ -480,33 +479,6 @@ addressredirect: class
       assembler bslice line,_captured,start,line_length
       target_array[target_array[0] + 1] = line as .string
     end
-    assembler bclear _captured
-    return
-
-/** ADDRESS providers receive request values. Their copied output adapters
- * forward writes and flushes to the one endpoint owned by this dispatch. */
-dispatchoutput: class implements .addressbytestream
-  _endpoint = reference .addressredirect
-  _finished = reference .int
-  *: factory
-    arg endpoint = reference .addressredirect, finished = reference .int
-    _endpoint = endpoint; _finished = finished
-    return
-  input_snapshot: method = .binary
-    return ''x as .binary
-  append_bytes: method = .void
-    arg bytes = .binary
-    endpoint = dereference _endpoint
-    finished = dereference _finished
-    call endpoint.append_bytes(bytes)
-    finished = 0
-    return
-  finish: method = .void
-    finished = dereference _finished
-    if finished then return
-    endpoint = dereference _endpoint
-    call endpoint.finish()
-    finished = 1
     return
 
 addressrequest: class
@@ -1315,7 +1287,7 @@ _address_apply_response_sandbox: procedure = .void
   return
 
 _address_apply_response_stem: procedure = .void
-  arg response = .addressresponse, internal_name = .string, expose stem = .addressstem
+  arg response = .addressresponse, internal_name = .string, stem = .addressstem
 
   update = .addressbinding
   update_kind = .string
@@ -1350,7 +1322,7 @@ _address_apply_response_stem: procedure = .void
   return
 
 _address_apply_response_request_stem: procedure = .void
-  arg response = .addressresponse, expose request = .addressrequest, binding_index = .int, internal_name = .string
+  arg response = .addressresponse, request = .addressrequest, binding_index = .int, internal_name = .string
   call _address_apply_response_request_stem_ref(reference response, reference request, binding_index, internal_name)
   return
 
@@ -1732,20 +1704,11 @@ dispatch_address_request: procedure = .addressresponse expose _address_runtime_r
 
   env_obj = _address_environment_objects[idx] as .addressenvironment
   call rxfnsb.._trace_command_before(env_name, request.get_command())
+  response = env_obj.execute(request)
   output_endpoint = request.get_stdout_endpoint()
   error_endpoint = request.get_stderr_endpoint()
-  output_finished = 0; error_finished = 0
-  if output_endpoint.captures_output() then do
-    shared_output = .dispatchoutput(reference output_endpoint,reference output_finished)
-    call request.set_stdout_endpoint(.addressredirect.output_stream(shared_output))
-  end
-  if error_endpoint.captures_output() then do
-    shared_error = .dispatchoutput(reference error_endpoint,reference error_finished)
-    call request.set_stderr_endpoint(.addressredirect.output_stream(shared_error))
-  end
-  response = env_obj.execute(request)
-  if output_finished = 0 then call output_endpoint.finish()
-  if error_finished = 0 then call error_endpoint.finish()
+  call output_endpoint.finish()
+  call error_endpoint.finish()
   call rxfnsb.._trace_command_after(env_name, request.get_command(), response.get_rc(), response.get_condition_name())
   _address_environment_objects[idx] = env_obj
   return response

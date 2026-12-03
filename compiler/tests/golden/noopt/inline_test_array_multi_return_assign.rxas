@@ -29,9 +29,8 @@ main() .locals=6
    .traceevent "A" 6 "R" "S" "r" 0 5 5 0 "left" ""
    .srcstep 6 6 17 "inline_test_array_multi_return_assign.crexx" 6 3 24 "  say renderArray(left)"
    .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "left" ""
-   copy r5,r0
-   settp r5,768
-   call1 r3,renderArray(),r5
+   settp r0,256
+   call1 r3,renderArray(),r0
    .traceevent "F" 4 "R" "S" "r" 3 6 6 0 "renderarray" ""
    say r3
    .srcstep 7 7 17 "inline_test_array_multi_return_assign.crexx" 7 3 23 "  mid = selectArray(0)"
@@ -42,9 +41,8 @@ main() .locals=6
    .traceevent "A" 6 "R" "S" "r" 1 7 7 0 "mid" ""
    .srcstep 8 8 17 "inline_test_array_multi_return_assign.crexx" 8 3 23 "  say renderArray(mid)"
    .traceevent "V" 6 "R" "S" "r" 1 8 8 0 "mid" ""
-   copy r5,r1
-   settp r5,768
-   call1 r3,renderArray(),r5
+   settp r1,256
+   call1 r3,renderArray(),r1
    .traceevent "F" 4 "R" "S" "r" 3 8 8 0 "renderarray" ""
    say r3
    .srcstep 9 9 17 "inline_test_array_multi_return_assign.crexx" 9 3 25 "  right = selectArray(1)"
@@ -55,9 +53,8 @@ main() .locals=6
    .traceevent "A" 6 "R" "S" "r" 2 9 9 0 "right" ""
    .srcstep 10 10 17 "inline_test_array_multi_return_assign.crexx" 10 3 25 "  say renderArray(right)"
    .traceevent "V" 6 "R" "S" "r" 2 10 10 0 "right" ""
-   copy r5,r2
-   settp r5,768
-   call1 r3,renderArray(),r5
+   settp r2,256
+   call1 r3,renderArray(),r2
    .traceevent "F" 4 "R" "S" "r" 3 10 10 0 "renderarray" ""
    say r3
    .srcstep 11 11 17 "inline_test_array_multi_return_assign.crexx" 11 3 56 "  say \"Array multi return assign inline test finished.\""
@@ -73,8 +70,7 @@ selectArray() .locals=6
    .srcstep 31 31 17 "inline_test_array_multi_return_assign.crexx" 14 1 35 "selectArray: procedure = .string[]"
    numsci 18,1,1
    .srcstep 14 14 17 "inline_test_array_multi_return_assign.crexx" 15 7 18 "  arg flag = .int"
-   .meta "inline_test_array_multi_return_assign.selectarray.flag"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_array_multi_return_assign.selectarray.flag"="b" ".int" a1
    .meta "inline_test_array_multi_return_assign.selectarray.neg"="b" ".string[*]" r1
    .srcstep 15 15 17 "inline_test_array_multi_return_assign.crexx" 16 3 16 "  neg = .string[]"
    null r1
@@ -127,8 +123,8 @@ selectArray() .locals=6
    .traceevent "A" 6 "R" "S" "r" 5 23 23 0 "pos" ""
    unlink r5
    .srcstep 25 25 17 "inline_test_array_multi_return_assign.crexx" 25 3 14 "  if flag < 0 then return neg"
-   .traceevent "V" 6 "R" "I" "r" 0 25 25 0 "flag" ""
-   ilt r5,r0,0
+   .traceevent "V" 6 "R" "I" "a" 1 25 25 0 "flag" ""
+   ilt r5,a1,0
    .traceevent "O" 4 "R" "B" "r" 5 25 25 0 "" ""
    brf l90iffalse,r5
    .srcstep 26 26 17 "inline_test_array_multi_return_assign.crexx" 25 15 19 "  if flag < 0 then return neg"
@@ -137,8 +133,8 @@ selectArray() .locals=6
    ret r1
 l90iffalse:
    .srcstep 28 28 17 "inline_test_array_multi_return_assign.crexx" 26 3 14 "  if flag > 0 then return pos"
-   .traceevent "V" 6 "R" "I" "r" 0 28 28 0 "flag" ""
-   igt r5,r0,0
+   .traceevent "V" 6 "R" "I" "a" 1 28 28 0 "flag" ""
+   igt r5,a1,0
    .traceevent "O" 4 "R" "B" "r" 5 28 28 0 "" ""
    brf l96iffalse,r5
    .srcstep 29 29 17 "inline_test_array_multi_return_assign.crexx" 26 15 19 "  if flag > 0 then return pos"
@@ -159,20 +155,14 @@ renderArray() .locals=4
    .srcstep 34 34 17 "inline_test_array_multi_return_assign.crexx" 29 1 33 "renderArray: procedure = .string"
    numsci 18,1,1
    .srcstep 32 32 17 "inline_test_array_multi_return_assign.crexx" 30 7 22 "  arg value = .string[]"
-   .meta "inline_test_array_multi_return_assign.renderarray.value"="b" ".string[*]" r0
-   brtpandt l101c,a1,512
-   copy r0,a1
-   br l101d
-l101c:
-   swap r0,a1
-l101d:
+   .meta "inline_test_array_multi_return_assign.renderarray.value"="b" ".string[*]" a1
    .srcstep 33 33 17 "inline_test_array_multi_return_assign.crexx" 31 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r1,r0,1
+   minlinkattr1 r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 33 33 0 "value" ""
    concat r2,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 33 33 0 "" ""
-   minlinkattr1 r3,r0,2
+   minlinkattr1 r3,a1,2
    .traceevent "V" 6 "R" "S" "r" 3 33 33 0 "value" ""
    concat r2,r2,r3
    unlink r3

@@ -162,18 +162,6 @@ An ordinary callable may still be used through its valid independent contract.
 Supported inline shapes must retain their optimization; dropping them is a
 regression requiring repair, not a way to make the split conform.
 
-The separate compiler-prepared convention `LP1;prepared=NAME;arity=N;result=0|1`
-also uses the existing opaque `META_INLINE` envelope. It binds the normal
-callable's exact selected provider to a local ordinary RXAS prepared procedure;
-it is neither an I4–I7 AST template nor a new RXBIN record. The native RXC
-recognizer ignores LP1 before attaching a template, so its valid ordinary
-signature/call remains usable. The opt-in native linker owns LP1 structural
-decoding and relocation; the producing language adapter owns equivalence,
-stable borrowed input/presence ingress, final result COPY and complete
-numeric/lifetime/signal cleanup. The exact calling convention, version/error
-rules, initializer boundary and native selector are documented in
-[`RXLINK_LINKER.md`](../../docs/ai-context/RXLINK_LINKER.md#compiler-prepared-native-splicing).
-
 Source dependencies are compiled by their owning frontend, then imported
 through this same metadata boundary. Source syntax, grammar recovery and
 source-extension policy remain the owning frontend's responsibilities.

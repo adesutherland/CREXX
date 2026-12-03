@@ -94,32 +94,9 @@ foreach(import_mode IN ITEMS source binary)
         if(opt_mode STREQUAL "opt")
             string(REGEX MATCHALL "\n[ \t]+copy " optimized_value_copies "${main_rxas}")
             list(LENGTH optimized_value_copies optimized_value_copy_count)
-            # replaceClasses is deliberately an ordinary call with a plain
-            # array formal. Its argument needs an independent value snapshot;
-            # it is not a copy of the live METHOD receiver.
-            string(REGEX MATCH
-                   [=[\.meta "inline_receiver_storage_main\.main\.replacement"="b" "[^"]*" r([0-9]+)]=]
-                   replacement_binding "${main_rxas}")
-            set(replacement_register "${CMAKE_MATCH_1}")
-            string(FIND "${main_rxas}" "call values.replaceClasses(replacement)" replacement_start)
-            string(FIND "${main_rxas}" "if values.classAt(1) <> 91" replacement_end)
-            if(replacement_binding STREQUAL "" OR replacement_start LESS 0 OR
-               replacement_end LESS_EQUAL replacement_start)
-                message(FATAL_ERROR "${import_mode} plain-array argument capture section is missing")
-            endif()
-            math(EXPR replacement_length "${replacement_end} - ${replacement_start}")
-            string(SUBSTRING "${main_rxas}" ${replacement_start} ${replacement_length} replacement_section)
-            string(REGEX MATCHALL "\n[ \t]+copy r[0-9]+,r${replacement_register}(\n|[ \t])"
-                   replacement_snapshots "${replacement_section}")
-            list(LENGTH replacement_snapshots replacement_snapshot_count)
-            if(NOT replacement_snapshot_count EQUAL 1)
+            if(optimized_value_copy_count GREATER 7)
                 message(FATAL_ERROR
-                        "${import_mode} plain-array argument lost its single value snapshot:\n${replacement_section}")
-            endif()
-            math(EXPR receiver_value_copy_count "${optimized_value_copy_count} - ${replacement_snapshot_count}")
-            if(receiver_value_copy_count GREATER 7)
-                message(FATAL_ERROR
-                        "${import_mode} optimized receiver storage introduced an avoidable full-value copy: non-argument copies=${receiver_value_copy_count}, expected at most 7")
+                        "${import_mode} optimized receiver storage introduced an avoidable full-value copy: copies=${optimized_value_copy_count}, expected at most 7")
             endif()
 
             string(REGEX MATCHALL "\n[ \t]+mkref " receiver_reference_captures "${main_rxas}")

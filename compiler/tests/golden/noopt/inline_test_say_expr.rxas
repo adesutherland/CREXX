@@ -25,8 +25,7 @@ l8dostart:
    brt l8doend,r2
    .srcstep 5 5 17 "inline_test_say_expr.crexx" 6 5 20 "    say asString(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r4,r0
-   call1 r5,asString(),r4
+   call1 r5,asString(),r0
    .traceevent "F" 4 "R" "S" "r" 5 5 5 0 "asstring" ""
    say r5
 l8doinc:
@@ -46,10 +45,9 @@ asString() .locals=1
    .srcstep 13 13 17 "inline_test_say_expr.crexx" 11 1 30 "asString: procedure = .string"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_say_expr.crexx" 12 7 17 "  arg val = .int"
-   .meta "inline_test_say_expr.asstring.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_say_expr.asstring.val"="b" ".int" a1
    .srcstep 12 12 17 "inline_test_say_expr.crexx" 13 3 13 "  return val"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "val" ""
-   ret r0
+   itos a1
+   .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "val" ""
+   ret a1
    .meta "inline_test_say_expr.asstring.val"

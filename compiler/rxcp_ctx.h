@@ -368,10 +368,6 @@ void rxcp_print_symbol_table(Scope *scope, int depth);
 /* Optimise AST Tree */
 void optimise(Context *context);
 void mark_const_args(Context *context);
-/* Reuse the ordinary constant owner's RXAS operand-form check when a rewrite
- * introduces a constant after final assembler validation. */
-int rxcp_constant_substitution_preserves_assembler_forms(Symbol *symbol,
-                                                         ValueType replacement_type);
 
 /* Prints errors and returns the number of errors in the AST Tree */
 int prnterrs(Context *context);

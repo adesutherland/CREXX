@@ -4,13 +4,13 @@
 
 .globals=0
 
-main() .locals=10
+main() .locals=6
    .meta "inline_test_exposed_nested_call.main"="b" ".int" main() ""
-   .srcstep 18 18 17 "inline_test_exposed_nested_call.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 16 16 17 "inline_test_exposed_nested_call.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_exposed_nested_call.crexx" 4 3 52 "  say \"Starting exposed nested call inline test...\""
    say "Starting exposed nested call inline test..."
-   .srcstep 14 14 17 "inline_test_exposed_nested_call.crexx" 5 3 5 "  do i = 1 to 4"
+   .srcstep 12 12 17 "inline_test_exposed_nested_call.crexx" 5 3 5 "  do i = 1 to 4"
    .srcstep 2 2 17 "inline_test_exposed_nested_call.crexx" 5 6 11 "  do i = 1 to 4"
    .meta "inline_test_exposed_nested_call.main.i"="b" ".int" r0
    load r0,1
@@ -23,49 +23,40 @@ l8dostart:
    .srcstep 3 3 17 "inline_test_exposed_nested_call.crexx" 5 12 16 "  do i = 1 to 4"
    igt r3,r0,r2
    brt l8doend,r3
-   .srcstep 12 12 17 "inline_test_exposed_nested_call.crexx" 6 5 24 "    result = compute(i)"
-   .srcstep 5 5 33 "inline_test_exposed_nested_call.crexx" 6 22 23 "    result = compute(i)"
+   .srcstep 10 10 17 "inline_test_exposed_nested_call.crexx" 6 5 24 "    result = compute(i)"
+   .srcstep 5 5 33 "inline_test_exposed_nested_call.crexx" 13 7 10 "  arg val = .int"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "__inline_value_arg_16_0" ""
-   .srcstep 6 6 33 "inline_test_exposed_nested_call.crexx" 13 7 10 "  arg val = .int"
-   .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "__inline_value_arg_16_0" ""
-   icopy r5,r0
-   .traceevent "A" 6 "R" "I" "r" 5 6 6 0 "val" ""
-   .srcstep 11 11 33 "inline_test_exposed_nested_call.crexx" 14 3 9 "  return 10 + addOne(val)"
-   .srcstep 10 10 17 "inline_test_exposed_nested_call.crexx" 14 15 21 "  return 10 + addOne(val)"
-   .srcstep 7 7 33 "inline_test_exposed_nested_call.crexx" 14 22 25 "  return 10 + addOne(val)"
-   .traceevent "V" 6 "R" "I" "r" 5 7 7 0 "val" ""
-   icopy r6,r5
-   .traceevent "A" 6 "R" "I" "r" 6 7 7 0 "__inline_value_arg_68_0" ""
-   .srcstep 8 8 33 "inline_test_exposed_nested_call.crexx" 17 7 10 "  arg val = .int"
-   .traceevent "V" 6 "R" "I" "r" 6 8 8 0 "__inline_value_arg_68_0" ""
-   icopy r7,r6
-   .traceevent "A" 6 "R" "I" "r" 7 8 8 0 "val" ""
-   .srcstep 9 9 17 "inline_test_exposed_nested_call.crexx" 18 3 17 "  return val + 1"
-   .traceevent "V" 6 "R" "I" "r" 7 11 11 0 "val" ""
-   iadd r8,r7,1
-   .traceevent "O" 4 "R" "I" "r" 8 11 11 0 "" ""
-   icopy r9,r8
-l81bexprend:
-   iadd r1,r9,10
-   .traceevent "O" 4 "R" "I" "r" 1 11 11 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 1 11 11 0 "result" ""
-   .srcstep 13 13 17 "inline_test_exposed_nested_call.crexx" 7 5 26 "    say \"Computed\" result"
+   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "val" ""
+   .srcstep 9 9 33 "inline_test_exposed_nested_call.crexx" 14 3 9 "  return 10 + addOne(val)"
+   .srcstep 8 8 17 "inline_test_exposed_nested_call.crexx" 14 15 21 "  return 10 + addOne(val)"
+   .srcstep 6 6 33 "inline_test_exposed_nested_call.crexx" 17 7 10 "  arg val = .int"
+   .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "val" ""
+   .traceevent "A" 6 "R" "I" "r" 0 6 6 0 "val" ""
+   .srcstep 7 7 17 "inline_test_exposed_nested_call.crexx" 18 3 17 "  return val + 1"
+   .traceevent "V" 6 "R" "I" "r" 0 9 9 0 "val" ""
+   iadd r4,r0,1
+   .traceevent "O" 4 "R" "I" "r" 4 9 9 0 "" ""
+   icopy r5,r4
+l75bexprend:
+   iadd r1,r5,10
+   .traceevent "O" 4 "R" "I" "r" 1 9 9 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 1 9 9 0 "result" ""
+   .srcstep 11 11 17 "inline_test_exposed_nested_call.crexx" 7 5 26 "    say \"Computed\" result"
    .meta "inline_test_exposed_nested_call.main.result"="b" ".int" r1
    itos r1
-   .traceevent "V" 6 "R" "S" "r" 1 13 13 0 "result" ""
-   sconcat r9,"Computed",r1
-   .traceevent "O" 4 "R" "S" "r" 9 13 13 0 "" ""
-   say r9
+   .traceevent "V" 6 "R" "S" "r" 1 11 11 0 "result" ""
+   sconcat r5,"Computed",r1
+   .traceevent "O" 4 "R" "S" "r" 5 11 11 0 "" ""
+   say r5
 l8doinc:
    .srcstep 4 4 17 "inline_test_exposed_nested_call.crexx" 5 6 7 "  do i = 1 to 4"
    inc r0
-   .srcstep 15 15 17 "inline_test_exposed_nested_call.crexx" 8 3 6 "  end"
+   .srcstep 13 13 17 "inline_test_exposed_nested_call.crexx" 8 3 6 "  end"
    br l8dostart
 l8doend:
    .meta "inline_test_exposed_nested_call.main.i"
    .meta "inline_test_exposed_nested_call.main.result"
-   .srcstep 16 16 17 "inline_test_exposed_nested_call.crexx" 9 3 50 "  say \"Exposed nested call inline test finished.\""
+   .srcstep 14 14 17 "inline_test_exposed_nested_call.crexx" 9 3 50 "  say \"Exposed nested call inline test finished.\""
    say "Exposed nested call inline test finished."
-   .srcstep 17 17 17 "inline_test_exposed_nested_call.crexx" 10 3 11 "  return 0"
+   .srcstep 15 15 17 "inline_test_exposed_nested_call.crexx" 10 3 11 "  return 0"
    ret 0

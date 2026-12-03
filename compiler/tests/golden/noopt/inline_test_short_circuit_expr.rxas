@@ -148,8 +148,7 @@ probe() .locals=2
    .srcstep 40 40 17 "inline_test_short_circuit_expr.crexx" 30 1 24 "probe: procedure = .int"
    numsci 18,1,1
    .srcstep 36 36 17 "inline_test_short_circuit_expr.crexx" 31 7 18 "  arg flag = .int, expose count = .int"
-   .meta "inline_test_short_circuit_expr.probe.flag"="b" ".int" r1
-   icopy r1,a1
+   .meta "inline_test_short_circuit_expr.probe.flag"="b" ".int" a1
    .srcstep 37 37 17 "inline_test_short_circuit_expr.crexx" 31 20 39 "  arg flag = .int, expose count = .int"
    .meta "inline_test_short_circuit_expr.probe.count"="b" ".int" a2
    .srcstep 38 38 17 "inline_test_short_circuit_expr.crexx" 32 3 20 "  count = count + 1"
@@ -158,7 +157,7 @@ probe() .locals=2
    .traceevent "O" 4 "R" "I" "a" 2 38 38 0 "" ""
    .traceevent "A" 6 "R" "I" "a" 2 38 38 0 "count" ""
    .srcstep 39 39 17 "inline_test_short_circuit_expr.crexx" 33 3 14 "  return flag"
-   .traceevent "V" 6 "R" "I" "r" 1 39 39 0 "flag" ""
-   ret r1
+   .traceevent "V" 6 "R" "I" "a" 1 39 39 0 "flag" ""
+   ret a1
    .meta "inline_test_short_circuit_expr.probe.count"
    .meta "inline_test_short_circuit_expr.probe.flag"

@@ -29,10 +29,10 @@ static const RxcpRemapRule inline_remap_return_rewrite_rule = RXCP_REMAP_RULE_SE
     120
 );
 
-static const RxcpRemapRule inline_remap_receiver_cleanup_rule = RXCP_REMAP_RULE_SERVICE(
-    "inline.receiver.cleanup",
+static const RxcpRemapRule inline_remap_receiver_copyback_rule = RXCP_REMAP_RULE_SERVICE(
+    "inline.receiver.copyback",
     "inline.expand",
-    "live-method-receiver",
+    "mutating-method-receiver",
     130
 );
 
@@ -59,8 +59,8 @@ const RxcpRemapRule *rxcp_inline_return_rewrite_rule(void) {
     return &inline_remap_return_rewrite_rule;
 }
 
-const RxcpRemapRule *rxcp_inline_receiver_cleanup_rule(void) {
-    return &inline_remap_receiver_cleanup_rule;
+const RxcpRemapRule *rxcp_inline_receiver_copyback_rule(void) {
+    return &inline_remap_receiver_copyback_rule;
 }
 
 static int inline_bind_rhs_eager_operator_proc_symbol(Context *context,
@@ -528,7 +528,7 @@ void rxcp_inline_print_rule_summary(FILE *out) {
     inline_summary_print_rule(out, &inline_remap_bind_actuals_rule);
     inline_summary_print_rule(out, &inline_remap_clone_body_rule);
     inline_summary_print_rule(out, &inline_remap_return_rewrite_rule);
-    inline_summary_print_rule(out, &inline_remap_receiver_cleanup_rule);
+    inline_summary_print_rule(out, &inline_remap_receiver_copyback_rule);
     fprintf(out, "  callsite-rules:\n");
     for (i = 0; i < sizeof(inline_remap_rules) / sizeof(inline_remap_rules[0]); i++) {
         inline_summary_print_rule(out, &inline_remap_rules[i]);

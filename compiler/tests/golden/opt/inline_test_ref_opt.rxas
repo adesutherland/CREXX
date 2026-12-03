@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=2
+main() .locals=3
    .meta "inline_test_ref_opt.main"="b" ".int" main() ""
    .srcstep 12 12 17 "inline_test_ref_opt.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -24,10 +24,10 @@ main() .locals=2
    .traceevent "A" 6 "R" "I" "r" 0 3 3 0 "x" ""
    .srcstep 4 4 17 "inline_test_ref_opt.crexx" 16 3 15 "  return value"
    .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "x" ""
-   icopy r1,r0
+   icopy r2,r0
 l60bexprend:
-   itos r1
-   say r1
+   itos r2
+   say r2
    .srcstep 7 7 17 "inline_test_ref_opt.crexx" 7 3 8 "  say x"
    itos r0
    .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "x" ""

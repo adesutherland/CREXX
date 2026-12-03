@@ -70,14 +70,13 @@ pick() .locals=2
    .srcstep 10 10 17 "inline_test_vararg_dynamic.crexx" 10 1 23 "pick: procedure = .int"
    numsci 18,1,1
    .srcstep 7 7 17 "inline_test_vararg_dynamic.crexx" 11 7 16 "  arg ix = .int, ... = .int"
-   .meta "inline_test_vararg_dynamic.pick.ix"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_vararg_dynamic.pick.ix"="b" ".int" a1
    .srcstep 8 8 17 "inline_test_vararg_dynamic.crexx" 11 18 28 "  arg ix = .int, ... = .int"
    .srcstep 9 9 17 "inline_test_vararg_dynamic.crexx" 12 3 16 "  return arg[ix]"
    icopy r1,a0
    isub r1,r1,1
-   ichkrng r0,1,r1
-   linkarg r1,r0,1
+   ichkrng a1,1,r1
+   linkarg r1,a1,1
    ret r1
    .meta "inline_test_vararg_dynamic.pick.ix"
 
@@ -86,15 +85,14 @@ hasArg() .locals=2
    .srcstep 14 14 17 "inline_test_vararg_dynamic.crexx" 14 1 25 "hasArg: procedure = .int"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_vararg_dynamic.crexx" 15 7 16 "  arg ix = .int, ... = .int"
-   .meta "inline_test_vararg_dynamic.hasarg.ix"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_vararg_dynamic.hasarg.ix"="b" ".int" a1
    .srcstep 12 12 17 "inline_test_vararg_dynamic.crexx" 15 18 28 "  arg ix = .int, ... = .int"
    .srcstep 13 13 17 "inline_test_vararg_dynamic.crexx" 16 3 25 "  return <argexists>(ix)"
-   ilt r1,r0,1
+   ilt r1,a1,1
    signalt "OUT_OF_RANGE",r1
    icopy r1,a0
    isub r1,r1,1
-   ilte r1,r0,r1
+   ilte r1,a1,r1
    btoi r1
    ret r1
    .meta "inline_test_vararg_dynamic.hasarg.ix"

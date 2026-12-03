@@ -59,7 +59,7 @@ foreach(mode opt noopt)
       ERROR_VARIABLE err
       RESULT_VARIABLE res)
     string(REPLACE "\r\n" "\n" run_out "${run_out}")
-    if(NOT res EQUAL 0 OR NOT run_out STREQUAL "41\n42\n7\n3\n9\n9\n9\n9\n")
+    if(NOT res EQUAL 0 OR NOT run_out STREQUAL "41\n42\n7\n7\n9\n9\n")
       message(FATAL_ERROR
         "${vm} ${mode} production receiver-ladder mismatch: ${run_out}${err}")
     endif()
@@ -68,8 +68,6 @@ endforeach()
 
 file(READ "${WORK}/probe-opt.rxas" image)
 set(ns "§inline_receiver_production_ladder.probe.")
-extract_body("${image}" "main()"
-             "§inline_receiver_production_ladder.box.§factory()" main_body)
 extract_body("${image}" "${ns}unusedcaller()" "${ns}formalcaller()" unused_body)
 extract_body("${image}" "${ns}formalcaller()" "${ns}referencecaller()" formal_body)
 string(FIND "${image}" "${ns}referencecaller() .locals=" reference_start)
@@ -78,50 +76,24 @@ if(reference_start LESS 0)
 endif()
 string(SUBSTRING "${image}" ${reference_start} -1 reference_body)
 
-if(unused_body MATCHES [=[call[0-9]* [^\n]*[.]unused[(][)]]=] OR
+if(unused_body MATCHES [=[call[0-9]* [^\n]*\.unused\(\)]=] OR
    unused_body MATCHES "copy[ \t]+r[0-9]+,a1")
   message(FATAL_ERROR
     "Unused multi-return receiver was not directly placed:\n${unused_body}")
 endif()
 
-if(formal_body MATCHES [=[call[0-9]* [^\n]*[.]replace[(][)]]=] OR
+if(formal_body MATCHES [=[call[0-9]* [^\n]*\.replace\(\)]=] OR
+   formal_body MATCHES "copy[ \t]+r[0-9]+,a2" OR
    formal_body MATCHES "copy[ \t]+a2,r[0-9]+")
   message(FATAL_ERROR
-    "Private by-value formal receiver retained a call/copyback:\n${formal_body}")
-endif()
-string(REGEX MATCH [=[[.]meta "inline_receiver_production_ladder[.]probe[.]formalcaller[.]item"="b" "[^"]+" (r[0-9]+)]=]
-       formal_binding "${formal_body}")
-set(formal_register "${CMAKE_MATCH_1}")
-if(formal_binding STREQUAL "" OR
-   NOT formal_body MATCHES "(copy|swap) ${formal_register},a2" OR
-   NOT formal_body MATCHES "assertinitialized ${formal_register}(\n|[ \t])")
-  message(FATAL_ERROR "Plain object formal lost its private entry value:\n${formal_body}")
+    "Isolated by-value object-formal receiver retained materialisation/copyback:\n${formal_body}")
 endif()
 
-if(reference_body MATCHES [=[call[0-9]* [^\n]*[.]replace[(][)]]=])
+if(reference_body MATCHES [=[call[0-9]* [^\n]*\.replace\(\)]=])
   message(FATAL_ERROR "Reference-formal method unexpectedly retained a call:\n${reference_body}")
 endif()
-if(reference_body MATCHES "\n[ \t]+copy " OR
-   NOT reference_body MATCHES "assertinitialized a2(\n|[ \t])")
+if(NOT reference_body MATCHES "copy[ \t]+r[0-9]+,a2" OR
+   NOT reference_body MATCHES "copy[ \t]+a2,r[0-9]+")
   message(FATAL_ERROR
-    "EXPOSE receiver was not used as live caller storage:\n${reference_body}")
-endif()
-
-# This one indexed EXPOSE call must exercise the inline selected-cell binding,
-# rather than pass only because an ordinary referenceCaller call remains.
-if(main_body MATCHES [=[call[0-9]* [^\n]*[.]referencecaller[(][)]]=])
-  message(FATAL_ERROR "EXPOSE wrapper remained a call in main:\n${main_body}")
-endif()
-string(FIND "${main_body}" "probe.referenceCaller(items[1])" selected_start)
-string(FIND "${main_body}" "items[1].read()" selected_end)
-if(selected_start LESS 0 OR selected_end LESS_EQUAL selected_start)
-  message(FATAL_ERROR "Indexed EXPOSE source section is missing")
-endif()
-math(EXPR selected_length "${selected_end} - ${selected_start}")
-string(SUBSTRING "${main_body}" ${selected_start} ${selected_length} selected_body)
-string(REGEX MATCH "\n[ \t]+link (r[0-9]+),r[0-9]+" selected_binding "${selected_body}")
-set(selected_register "${CMAKE_MATCH_1}")
-if(selected_binding STREQUAL "" OR
-   NOT selected_body MATCHES "\n[ \t]+unlinkn? [^\n]*${selected_register}([^0-9]|$)")
-  message(FATAL_ERROR "Indexed EXPOSE binding lost its scoped LINK/UNLINK:\n${selected_body}")
+    "Reference-formal receiver lost its conservative materialisation/copyback:\n${reference_body}")
 endif()

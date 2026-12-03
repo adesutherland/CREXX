@@ -6,214 +6,138 @@
 
 main() .locals=9
    .meta "arg_semantics_scalar.main"="b" ".int" main() ""
-   .srcstep 43 43 17 "arg_semantics_scalar.crexx" 4 1 23 "main: procedure = .int"
+   .srcstep 36 36 17 "arg_semantics_scalar.crexx" 4 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "arg_semantics_scalar.crexx" 5 3 8 "  i = 7"
-   .meta "arg_semantics_scalar.main.i"="b" ".int" r2
-   load r2,7
-   .traceevent "L" 4 "R" "I" "r" 2 1 1 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 2 1 1 0 "i" ""
-   .srcstep 6 6 17 "arg_semantics_scalar.crexx" 6 3 35 "  say \"int-read=\" || inspectInt(i)"
-   .srcstep 5 5 17 "arg_semantics_scalar.crexx" 6 22 32 "  say \"int-read=\" || inspectInt(i)"
-   .srcstep 2 2 33 "arg_semantics_scalar.crexx" 6 33 34 "  say \"int-read=\" || inspectInt(i)"
-   .traceevent "V" 6 "R" "I" "r" 2 2 2 0 "i" ""
-   icopy r0,r2
-   .traceevent "A" 6 "R" "I" "r" 0 2 2 0 "__inline_value_arg_12_0" ""
-   .srcstep 3 3 33 "arg_semantics_scalar.crexx" 26 7 12 "  arg value = .int"
-   .traceevent "V" 6 "R" "I" "r" 0 3 3 0 "__inline_value_arg_12_0" ""
-   icopy r4,r0
-   .traceevent "A" 6 "R" "I" "r" 4 3 3 0 "value" ""
-   .srcstep 4 4 17 "arg_semantics_scalar.crexx" 27 3 19 "  return value + 1"
-   .traceevent "V" 6 "R" "I" "r" 4 6 6 0 "value" ""
-   iadd r5,r4,1
-   .traceevent "O" 4 "R" "I" "r" 5 6 6 0 "" ""
-   icopy r6,r5
-l199bexprend:
-   itos r6
-   concat r6,"int-read=",r6
-   .traceevent "O" 4 "R" "S" "r" 6 6 6 0 "" ""
-   say r6
-   .srcstep 12 12 17 "arg_semantics_scalar.crexx" 7 3 30 "  say \"int-mut=\" || addTen(i)"
-   .srcstep 11 11 17 "arg_semantics_scalar.crexx" 7 21 27 "  say \"int-mut=\" || addTen(i)"
-   .srcstep 7 7 33 "arg_semantics_scalar.crexx" 7 28 29 "  say \"int-mut=\" || addTen(i)"
-   .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "i" ""
-   icopy r6,r2
-   .traceevent "A" 6 "R" "I" "r" 6 7 7 0 "__inline_value_arg_17_0" ""
-   .srcstep 8 8 33 "arg_semantics_scalar.crexx" 30 7 12 "  arg value = .int"
-   .traceevent "V" 6 "R" "I" "r" 6 8 8 0 "__inline_value_arg_17_0" ""
-   icopy r5,r6
-   .traceevent "A" 6 "R" "I" "r" 5 8 8 0 "value" ""
-   .srcstep 9 9 17 "arg_semantics_scalar.crexx" 31 3 21 "  value = value + 10"
-   .traceevent "V" 6 "R" "I" "r" 5 9 9 0 "value" ""
-   iadd r5,r5,10
-   .traceevent "O" 4 "R" "I" "r" 5 9 9 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 9 9 0 "value" ""
-   .srcstep 10 10 17 "arg_semantics_scalar.crexx" 32 3 15 "  return value"
-   .traceevent "V" 6 "R" "I" "r" 5 12 12 0 "value" ""
-l211bexprend:
-   itos r5
-   concat r6,"int-mut=",r5
-   .traceevent "O" 4 "R" "S" "r" 6 12 12 0 "" ""
-   say r6
-   .srcstep 13 13 17 "arg_semantics_scalar.crexx" 8 3 24 "  say \"int-after=\" || i"
+   .meta "arg_semantics_scalar.main.i"="b" ".int" r0
+   load r0,7
+   .traceevent "L" 4 "R" "I" "r" 0 1 1 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 0 1 1 0 "i" ""
+   .srcstep 5 5 17 "arg_semantics_scalar.crexx" 6 3 35 "  say \"int-read=\" || inspectInt(i)"
+   .srcstep 4 4 17 "arg_semantics_scalar.crexx" 6 22 32 "  say \"int-read=\" || inspectInt(i)"
+   .srcstep 2 2 33 "arg_semantics_scalar.crexx" 20 7 12 "  arg value = .int"
+   .traceevent "V" 6 "R" "I" "r" 0 2 2 0 "i" ""
+   .traceevent "A" 6 "R" "I" "r" 0 2 2 0 "value" ""
+   .srcstep 3 3 17 "arg_semantics_scalar.crexx" 21 3 19 "  return value + 1"
+   .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "value" ""
+   iadd r1,r0,1
+   .traceevent "O" 4 "R" "I" "r" 1 5 5 0 "" ""
+   icopy r2,r1
+l151bexprend:
    itos r2
-   .traceevent "V" 6 "R" "S" "r" 2 13 13 0 "i" ""
-   concat r6,"int-after=",r2
-   .traceevent "O" 4 "R" "S" "r" 6 13 13 0 "" ""
-   say r6
-   .srcstep 15 15 17 "arg_semantics_scalar.crexx" 9 3 20 "  call addOneRef(i)"
-   .srcstep 14 14 17 "arg_semantics_scalar.crexx" 36 3 20 "  value = value + 1"
-   .traceevent "V" 6 "R" "I" "r" 2 14 14 0 "i" ""
-   iadd r2,r2,1
-   .traceevent "O" 4 "R" "I" "r" 2 14 14 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 2 14 14 0 "i" ""
-   .srcstep 16 16 17 "arg_semantics_scalar.crexx" 10 3 22 "  say \"int-ref=\" || i"
+   concat r2,"int-read=",r2
+   .traceevent "O" 4 "R" "S" "r" 2 5 5 0 "" ""
+   say r2
+   .srcstep 10 10 17 "arg_semantics_scalar.crexx" 7 3 30 "  say \"int-mut=\" || addTen(i)"
+   .srcstep 9 9 17 "arg_semantics_scalar.crexx" 7 21 27 "  say \"int-mut=\" || addTen(i)"
+   .srcstep 6 6 33 "arg_semantics_scalar.crexx" 24 7 12 "  arg value = .int"
+   .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "i" ""
+   icopy r2,r0
+   .traceevent "A" 6 "R" "I" "r" 2 6 6 0 "value" ""
+   .srcstep 7 7 17 "arg_semantics_scalar.crexx" 25 3 21 "  value = value + 10"
+   .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "value" ""
+   iadd r2,r2,10
+   .traceevent "O" 4 "R" "I" "r" 2 7 7 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 2 7 7 0 "value" ""
+   .srcstep 8 8 17 "arg_semantics_scalar.crexx" 26 3 15 "  return value"
+   .traceevent "V" 6 "R" "I" "r" 2 10 10 0 "value" ""
+l160bexprend:
    itos r2
-   .traceevent "V" 6 "R" "S" "r" 2 16 16 0 "i" ""
-   concat r6,"int-ref=",r2
-   .traceevent "O" 4 "R" "S" "r" 6 16 16 0 "" ""
-   say r6
-   .srcstep 17 17 17 "arg_semantics_scalar.crexx" 12 3 15 "  text = \"mix\""
-   .meta "arg_semantics_scalar.main.text"="b" ".string" r1
-   load r1,"mix"
-   .traceevent "L" 4 "R" "S" "r" 1 17 17 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 1 17 17 0 "text" ""
-   .srcstep 22 22 17 "arg_semantics_scalar.crexx" 13 3 36 "  say \"str-read=\" || readText(text)"
-   .srcstep 21 21 17 "arg_semantics_scalar.crexx" 13 22 30 "  say \"str-read=\" || readText(text)"
-   .srcstep 18 18 33 "arg_semantics_scalar.crexx" 13 31 35 "  say \"str-read=\" || readText(text)"
-   .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "text" ""
+   concat r2,"int-mut=",r2
+   .traceevent "O" 4 "R" "S" "r" 2 10 10 0 "" ""
+   say r2
+   .srcstep 11 11 17 "arg_semantics_scalar.crexx" 8 3 24 "  say \"int-after=\" || i"
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 11 11 0 "i" ""
+   concat r2,"int-after=",r0
+   .traceevent "O" 4 "R" "S" "r" 2 11 11 0 "" ""
+   say r2
+   .srcstep 13 13 17 "arg_semantics_scalar.crexx" 9 3 20 "  call addOneRef(i)"
+   .srcstep 12 12 17 "arg_semantics_scalar.crexx" 30 3 20 "  value = value + 1"
+   .traceevent "V" 6 "R" "I" "r" 0 12 12 0 "i" ""
+   iadd r0,r0,1
+   .traceevent "O" 4 "R" "I" "r" 0 12 12 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 0 12 12 0 "i" ""
+   .srcstep 14 14 17 "arg_semantics_scalar.crexx" 10 3 22 "  say \"int-ref=\" || i"
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 14 14 0 "i" ""
+   concat r2,"int-ref=",r0
+   .traceevent "O" 4 "R" "S" "r" 2 14 14 0 "" ""
+   say r2
+   .srcstep 17 17 17 "arg_semantics_scalar.crexx" 13 3 36 "  say \"str-read=\" || readText(text)"
+   .meta "arg_semantics_scalar.main.text"="b" ".string" "mix"
+   .srcstep 16 16 17 "arg_semantics_scalar.crexx" 13 22 30 "  say \"str-read=\" || readText(text)"
+   .srcstep 15 15 17 "arg_semantics_scalar.crexx" 35 3 25 "  return text || \":read\""
+   load r2,"mix:read"
+   .traceevent "L" 4 "R" "S" "r" 2 17 17 0 "" ""
+   scopy r1,r2
+l191bexprend:
+   concat r1,"str-read=",r1
+   .traceevent "O" 4 "R" "S" "r" 1 17 17 0 "" ""
+   say r1
+   .srcstep 25 25 17 "arg_semantics_scalar.crexx" 14 3 36 "  say \"str-mut=\" || shoutText(text)"
+   .srcstep 24 24 17 "arg_semantics_scalar.crexx" 14 21 30 "  say \"str-mut=\" || shoutText(text)"
+   .srcstep 18 18 33 "arg_semantics_scalar.crexx" 38 7 11 "  arg text = .string"
+   load r2,"mix"
+   .traceevent "L" 4 "R" "S" "r" 2 18 18 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 2 18 18 0 "text" ""
+   .srcstep 22 22 17 "arg_semantics_scalar.crexx" 39 3 21 "  text = upper(text)"
+   .meta "arg_semantics_scalar.main.result"="b" ".string" r4
+   .srcstep 19 19 25 "upper.crexx" 42 3 19 "  result = .string"
+   null r4
+   .srcstep 20 20 33 "arg_semantics_scalar.crexx" 39 21 21 "  text = upper(text)"
+   .traceevent "V" 6 "R" "S" "r" 2 20 20 0 "text" ""
+   scopy r5,r2
+   .traceevent "A" 6 "R" "S" "r" 5 20 20 0 "string" ""
+   .srcstep 21 21 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 4 25 25 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 5 25 25 0 "string" ""
+   strupper r4,r5
+   .traceevent "V" 6 "R" "S" "r" 4 25 25 0 "result" ""
+   copy r2,r4
+   .traceevent "A" 6 "R" "S" "r" 2 25 25 0 "text" ""
+   .srcstep 23 23 17 "arg_semantics_scalar.crexx" 40 3 26 "  return text || \":local\""
+   .traceevent "V" 6 "R" "S" "r" 2 25 25 0 "text" ""
+   concat r1,r2,":local"
+   .traceevent "O" 4 "R" "S" "r" 1 25 25 0 "" ""
    scopy r6,r1
-   .traceevent "A" 6 "R" "S" "r" 6 18 18 0 "__inline_value_arg_36_0" ""
-   .srcstep 19 19 33 "arg_semantics_scalar.crexx" 40 7 11 "  arg text = .string"
-   .traceevent "V" 6 "R" "S" "r" 6 19 19 0 "__inline_value_arg_36_0" ""
-   scopy r5,r6
-   .traceevent "A" 6 "R" "S" "r" 5 19 19 0 "text" ""
-   .srcstep 20 20 17 "arg_semantics_scalar.crexx" 41 3 25 "  return text || \":read\""
-   .traceevent "V" 6 "R" "S" "r" 5 22 22 0 "text" ""
-   concat r4,r5,":read"
-   .traceevent "O" 4 "R" "S" "r" 4 22 22 0 "" ""
-   scopy r0,r4
-l248bexprend:
-   concat r6,"str-read=",r0
-   .traceevent "O" 4 "R" "S" "r" 6 22 22 0 "" ""
-   say r6
-   .srcstep 23 23 17 "arg_semantics_scalar.crexx" 14 3 36 "  say \"str-mut=\" || shoutText(text)"
-   .traceevent "V" 6 "R" "S" "r" 1 23 23 0 "text" ""
-   scopy r6,r1
-   settp r6,768
-   call1 r4,shoutText(),r6
-   .traceevent "F" 4 "R" "S" "r" 4 23 23 0 "shouttext" ""
-   concat r6,"str-mut=",r4
-   .traceevent "O" 4 "R" "S" "r" 6 23 23 0 "" ""
-   say r6
-   .srcstep 24 24 17 "arg_semantics_scalar.crexx" 15 3 27 "  say \"str-after=\" || text"
-   .traceevent "V" 6 "R" "S" "r" 1 24 24 0 "text" ""
-   concat r6,"str-after=",r1
-   .traceevent "O" 4 "R" "S" "r" 6 24 24 0 "" ""
-   say r6
-   .srcstep 25 25 17 "arg_semantics_scalar.crexx" 16 3 39 "  say \"str-temp=\" || shoutText(\"temp\")"
-   load r6,"temp"
-   .traceevent "L" 4 "R" "S" "r" 6 25 25 0 "" ""
-   settp r6,768
-   call1 r4,shoutText(),r6
-   .traceevent "F" 4 "R" "S" "r" 4 25 25 0 "shouttext" ""
-   concat r6,"str-temp=",r4
+l200bexprend:
+   concat r6,"str-mut=",r6
    .traceevent "O" 4 "R" "S" "r" 6 25 25 0 "" ""
    say r6
-   .srcstep 26 26 17 "arg_semantics_scalar.crexx" 20 3 18 "  order_value = 7"
-   .meta "arg_semantics_scalar.main.order_value"="b" ".int" r3
-   load r3,7
-   .traceevent "L" 4 "R" "I" "r" 3 26 26 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 3 26 26 0 "order_value" ""
-   .srcstep 37 37 17 "arg_semantics_scalar.crexx" 21 3 66 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   .srcstep 35 35 17 "arg_semantics_scalar.crexx" 21 6 18 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   .srcstep 27 27 33 "arg_semantics_scalar.crexx" 21 19 30 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   .traceevent "V" 6 "R" "I" "r" 3 27 27 0 "order_value" ""
-   icopy r5,r3
-   .traceevent "A" 6 "R" "I" "r" 5 27 27 0 "__inline_value_arg_57_0" ""
-   .srcstep 31 31 33 "arg_semantics_scalar.crexx" 21 32 46 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   .srcstep 30 30 17 "arg_semantics_scalar.crexx" 21 32 46 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   .srcstep 28 28 17 "arg_semantics_scalar.crexx" 50 3 22 "  target = target + 1"
-   .traceevent "V" 6 "R" "I" "r" 3 28 28 0 "order_value" ""
-   iadd r3,r3,1
-   .traceevent "O" 4 "R" "I" "r" 3 28 28 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 3 28 28 0 "order_value" ""
-   .srcstep 29 29 17 "arg_semantics_scalar.crexx" 51 3 16 "  return target"
-   .traceevent "V" 6 "R" "I" "r" 3 31 31 0 "order_value" ""
-   icopy r7,r3
-l332bexprend:
-   icopy r6,r7
-   .traceevent "A" 6 "R" "I" "r" 6 31 31 0 "__inline_value_arg_316_1" ""
-   .srcstep 32 32 33 "arg_semantics_scalar.crexx" 54 7 12 "  arg first = .int, second = .int"
-   .traceevent "V" 6 "R" "I" "r" 5 32 32 0 "__inline_value_arg_57_0" ""
-   icopy r4,r5
-   .traceevent "A" 6 "R" "I" "r" 4 32 32 0 "first" ""
-   .srcstep 33 33 33 "arg_semantics_scalar.crexx" 54 21 27 "  arg first = .int, second = .int"
-   .traceevent "V" 6 "R" "I" "r" 6 33 33 0 "__inline_value_arg_316_1" ""
-   icopy r0,r6
-   .traceevent "A" 6 "R" "I" "r" 0 33 33 0 "second" ""
-   .srcstep 34 34 17 "arg_semantics_scalar.crexx" 55 3 29 "  return first * 10 + second"
-   .traceevent "V" 6 "R" "I" "r" 4 37 37 0 "first" ""
-   imult r7,r4,10
-   .traceevent "O" 4 "R" "I" "r" 7 37 37 0 "" ""
-   .traceevent "V" 6 "R" "I" "r" 0 37 37 0 "second" ""
-   iadd r7,r7,r0
-   .traceevent "O" 4 "R" "I" "r" 7 37 37 0 "" ""
-   icopy r8,r7
-l325bexprend:
-   beq l65iffalse,r8,78
-l65iftrue:
-   .srcstep 38 38 17 "arg_semantics_scalar.crexx" 21 67 71 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   .srcstep 36 36 17 "arg_semantics_scalar.crexx" 21 72 80 "  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1"
-   ret 1
-l65iffalse:
-   .srcstep 40 40 17 "arg_semantics_scalar.crexx" 22 3 22 "  if order_value <> 8 then return 1"
-   .traceevent "V" 6 "R" "I" "r" 3 40 40 0 "order_value" ""
-   beq l71iffalse,r3,8
-l71iftrue:
-   .srcstep 41 41 17 "arg_semantics_scalar.crexx" 22 23 27 "  if order_value <> 8 then return 1"
-   .srcstep 39 39 17 "arg_semantics_scalar.crexx" 22 28 36 "  if order_value <> 8 then return 1"
-   ret 1
-l71iffalse:
-   .srcstep 42 42 17 "arg_semantics_scalar.crexx" 23 3 11 "  return 0"
+   .srcstep 26 26 17 "arg_semantics_scalar.crexx" 15 3 27 "  say \"str-after=\" || text"
+   say "str-after=mix"
+   .srcstep 34 34 17 "arg_semantics_scalar.crexx" 16 3 39 "  say \"str-temp=\" || shoutText(\"temp\")"
+   .srcstep 33 33 17 "arg_semantics_scalar.crexx" 16 22 31 "  say \"str-temp=\" || shoutText(\"temp\")"
+   .srcstep 27 27 33 "arg_semantics_scalar.crexx" 38 7 11 "  arg text = .string"
+   load r6,"temp"
+   .traceevent "L" 4 "R" "S" "r" 6 27 27 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 6 27 27 0 "text" ""
+   .srcstep 31 31 17 "arg_semantics_scalar.crexx" 39 3 21 "  text = upper(text)"
+   .meta "arg_semantics_scalar.main.result"="b" ".string" r7
+   .srcstep 28 28 25 "upper.crexx" 42 3 19 "  result = .string"
+   null r7
+   .srcstep 29 29 33 "arg_semantics_scalar.crexx" 39 21 21 "  text = upper(text)"
+   .traceevent "V" 6 "R" "S" "r" 6 29 29 0 "text" ""
+   scopy r8,r6
+   .traceevent "A" 6 "R" "S" "r" 8 29 29 0 "string" ""
+   .srcstep 30 30 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 7 34 34 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 8 34 34 0 "string" ""
+   strupper r7,r8
+   .traceevent "V" 6 "R" "S" "r" 7 34 34 0 "result" ""
+   copy r6,r7
+   .traceevent "A" 6 "R" "S" "r" 6 34 34 0 "text" ""
+   .srcstep 32 32 17 "arg_semantics_scalar.crexx" 40 3 26 "  return text || \":local\""
+   .traceevent "V" 6 "R" "S" "r" 6 34 34 0 "text" ""
+   concat r2,r6,":local"
+   .traceevent "O" 4 "R" "S" "r" 2 34 34 0 "" ""
+   scopy r1,r2
+l222bexprend:
+   concat r6,"str-temp=",r1
+   .traceevent "O" 4 "R" "S" "r" 6 34 34 0 "" ""
+   say r6
+   .srcstep 35 35 17 "arg_semantics_scalar.crexx" 17 3 11 "  return 0"
    ret 0
    .meta "arg_semantics_scalar.main.i"
-   .meta "arg_semantics_scalar.main.order_value"
    .meta "arg_semantics_scalar.main.text"
-
-shoutText() .locals=4
-   .meta "arg_semantics_scalar.shouttext"="b" ".string" shoutText() "text=.string"
-   .srcstep 61 61 17 "arg_semantics_scalar.crexx" 43 1 31 "shoutText: procedure = .string"
-   numsci 18,1,1
-   .srcstep 54 54 17 "arg_semantics_scalar.crexx" 44 7 21 "  arg text = .string"
-   .meta "arg_semantics_scalar.shouttext.text"="b" ".string" r0
-   brtpandt l121c,a1,512
-   scopy r0,a1
-   br l121d
-l121c:
-   swap r0,a1
-l121d:
-   .srcstep 59 59 17 "arg_semantics_scalar.crexx" 45 3 21 "  text = upper(text)"
-   .meta "arg_semantics_scalar.shouttext.result"="b" ".string" r2
-   .srcstep 55 55 25 "upper.crexx" 42 3 19 "  result = .string"
-   .srcstep 56 56 33 "arg_semantics_scalar.crexx" 45 16 20 "  text = upper(text)"
-   .traceevent "V" 6 "R" "S" "r" 0 56 56 0 "text" ""
-   scopy r1,r0
-   .traceevent "A" 6 "R" "S" "r" 1 56 56 0 "__inline_value_arg_126_0" ""
-   .srcstep 57 57 33 "arg_semantics_scalar.crexx" 45 20 20 "  text = upper(text)"
-   .traceevent "V" 6 "R" "S" "r" 1 57 57 0 "__inline_value_arg_126_0" ""
-   scopy r3,r1
-   .traceevent "A" 6 "R" "S" "r" 3 57 57 0 "string" ""
-   .srcstep 58 58 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
-   .traceevent "V" 6 "R" "S" "r" 2 0 0 0 "result" ""
-   .traceevent "V" 6 "R" "S" "r" 3 0 0 0 "string" ""
-   strupper r2,r3
-   .traceevent "V" 6 "R" "S" "r" 2 0 0 0 "result" ""
-   copy r0,r2
-   .traceevent "A" 6 "R" "S" "r" 0 0 0 0 "text" ""
-   .srcstep 60 60 17 "arg_semantics_scalar.crexx" 46 3 26 "  return text || \":local\""
-   .traceevent "V" 6 "R" "S" "r" 0 60 60 0 "text" ""
-   concat r1,r0,":local"
-   .traceevent "O" 4 "R" "S" "r" 1 60 60 0 "" ""
-   ret r1
-   .meta "arg_semantics_scalar.shouttext.text"

@@ -1236,10 +1236,7 @@ static int flow_copy_assignment_values(RxcpFlowProcedure *procedure,
     if (!target || target->child || !source || source->child ||
         source->node_type != VAR_SYMBOL) return 0;
     target_symbol = flow_variable_symbol(target);
-    /* Copy propagation changes the physical RHS read. Its authored symbol
-     * can have an omitted store, so equality must follow the emitted source. */
-    source_symbol = source->flow_substitute_symbol ?
-                    source->flow_substitute_symbol : flow_variable_symbol(source);
+    source_symbol = flow_variable_symbol(source);
     target_index = flow_value_index_for_symbol(procedure, target_symbol);
     source_index = flow_value_index_for_symbol(procedure, source_symbol);
     if (target_index < 0 || source_index < 0 || target_index == source_index ||
@@ -1699,7 +1696,40 @@ static int flow_apply_dead_assignment_stores(RxcpFlowProcedure *procedure) {
     return changed;
 }
 
+static size_t flow_count_symbol_writes(ASTNode *node, Symbol *symbol) {
+    ASTNode *child;
+    size_t count = 0;
+    if (!node) return 0;
+    if (flow_variable_symbol(node) == symbol && node->symbolNode->writeUsage) count++;
+    for (child = node->child; child; child = child->sibling) {
+        count += flow_count_symbol_writes(child, symbol);
+    }
+    return count;
+}
 
+static int flow_arg_can_share_input(RxcpFlowProcedure *procedure,
+                                    ASTNode *arg,
+                                    Symbol *symbol,
+                                    int value) {
+    size_t b;
+    int saw_write = 0;
+    if (!arg || !symbol || value < 0 || arg->is_ref_arg || arg->is_opt_arg ||
+        arg->is_const_arg || !flow_copy_value_candidate(&procedure->values[value])) return 0;
+    for (b = 0; b < procedure->block_count; b++) {
+        RxcpFlowBlock *block = &procedure->blocks[b];
+        int target = FLOW_COPY_NONE;
+        if (!block->reachable) continue;
+        if (bits_has(&block->opaque, (size_t)value)) return 0;
+        if (!bits_has(&block->defs, (size_t)value)) continue;
+        saw_write = 1;
+        if (!block->anchor || !block->anchor->flow_skip_assignment_store ||
+            !flow_copy_assignment_values(procedure, block->anchor, &target, 0) ||
+            target != value || flow_count_symbol_writes(block->anchor, symbol) != 1) {
+            return 0;
+        }
+    }
+    return saw_write;
+}
 
 static void flow_reset_node_marks(RxcpFlowProcedure *procedure, ASTNode *node) {
     ASTNode *child;
@@ -1726,6 +1756,7 @@ static void flow_prepare_values(RxcpFlowProcedure *procedure) {
     args = flow_direct_child(procedure->node, ARGS);
     for (arg = args ? args->child : 0; arg; arg = arg->sibling) {
         arg->flow_skip_arg_copy = 0;
+        arg->flow_share_arg_input = 0;
     }
     flow_reset_node_marks(procedure, procedure->node);
 }
@@ -1764,7 +1795,9 @@ static int flow_apply_transforms(RxcpFlowProcedure *procedure) {
         Symbol *symbol = flow_variable_symbol(target);
         int value = flow_value_index_for_symbol(procedure, symbol);
         if (value >= 0 && flow_arg_candidate(arg, &procedure->values[value])) {
-            if (flow_must_safe_write_before_read(procedure, (size_t)value)) {
+            if (flow_arg_can_share_input(procedure, arg, symbol, value)) {
+                arg->flow_share_arg_input = 1;
+            } else if (flow_must_safe_write_before_read(procedure, (size_t)value)) {
                 arg->flow_skip_arg_copy = 1;
             }
         }

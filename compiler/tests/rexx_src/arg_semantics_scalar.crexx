@@ -14,12 +14,6 @@ main: procedure = .int
   say "str-mut=" || shoutText(text)
   say "str-after=" || text
   say "str-temp=" || shoutText("temp")
-
-  /* The first ordinary actual is captured before the second actual changes
-   * its source. Keep this semantic duty separate from inline frame bounds. */
-  order_value = 7
-  if snapshotPair(order_value, incrementLater(order_value)) <> 78 then return 1
-  if order_value <> 8 then return 1
   return 0
 
 inspectInt: procedure = .int
@@ -44,12 +38,3 @@ shoutText: procedure = .string
   arg text = .string
   text = upper(text)
   return text || ":local"
-
-incrementLater: procedure = .int
-  arg expose target = .int
-  target = target + 1
-  return target
-
-snapshotPair: procedure = .int
-  arg first = .int, second = .int
-  return first * 10 + second

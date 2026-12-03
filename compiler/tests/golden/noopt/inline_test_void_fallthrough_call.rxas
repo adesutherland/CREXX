@@ -37,11 +37,10 @@ maybeLog() .locals=2
    .srcstep 14 14 17 "inline_test_void_fallthrough_call.crexx" 11 1 28 "maybeLog: procedure = .void"
    numsci 18,1,1
    .srcstep 8 8 17 "inline_test_void_fallthrough_call.crexx" 12 7 17 "  arg val = .int"
-   .meta "inline_test_void_fallthrough_call.maybelog.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_void_fallthrough_call.maybelog.val"="b" ".int" a1
    .srcstep 10 10 17 "inline_test_void_fallthrough_call.crexx" 13 3 13 "  if val = 0 then return"
-   .traceevent "V" 6 "R" "I" "r" 0 10 10 0 "val" ""
-   ieq r1,r0,0
+   .traceevent "V" 6 "R" "I" "a" 1 10 10 0 "val" ""
+   ieq r1,a1,0
    .traceevent "O" 4 "R" "B" "r" 1 10 10 0 "" ""
    brf l32iffalse,r1
    .srcstep 11 11 17 "inline_test_void_fallthrough_call.crexx" 13 14 18 "  if val = 0 then return"
@@ -49,9 +48,9 @@ maybeLog() .locals=2
    ret
 l32iffalse:
    .srcstep 12 12 17 "inline_test_void_fallthrough_call.crexx" 14 3 18 "  say \"value\" val"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "val" ""
-   sconcat r1,"value",r0
+   itos a1
+   .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "val" ""
+   sconcat r1,"value",a1
    .traceevent "O" 4 "R" "S" "r" 1 12 12 0 "" ""
    say r1
    .srcstep 13 13 33 "inline_test_void_fallthrough_call.crexx" 14 18 18 "  say \"value\" val"
@@ -63,15 +62,13 @@ tracePair() .locals=3
    .srcstep 22 22 17 "inline_test_void_fallthrough_call.crexx" 16 1 29 "tracePair: procedure = .void"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_void_fallthrough_call.crexx" 17 7 18 "  arg left = .int, right = .int"
-   .meta "inline_test_void_fallthrough_call.tracepair.left"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_void_fallthrough_call.tracepair.left"="b" ".int" a1
    .srcstep 16 16 17 "inline_test_void_fallthrough_call.crexx" 17 20 32 "  arg left = .int, right = .int"
-   .meta "inline_test_void_fallthrough_call.tracepair.right"="b" ".int" r1
-   icopy r1,a2
+   .meta "inline_test_void_fallthrough_call.tracepair.right"="b" ".int" a2
    .srcstep 18 18 17 "inline_test_void_fallthrough_call.crexx" 18 3 18 "  if left > right then return"
-   .traceevent "V" 6 "R" "I" "r" 0 18 18 0 "left" ""
-   .traceevent "V" 6 "R" "I" "r" 1 18 18 0 "right" ""
-   igt r2,r0,r1
+   .traceevent "V" 6 "R" "I" "a" 1 18 18 0 "left" ""
+   .traceevent "V" 6 "R" "I" "a" 2 18 18 0 "right" ""
+   igt r2,a1,a2
    .traceevent "O" 4 "R" "B" "r" 2 18 18 0 "" ""
    brf l50iffalse,r2
    .srcstep 19 19 17 "inline_test_void_fallthrough_call.crexx" 18 19 23 "  if left > right then return"
@@ -79,9 +76,9 @@ tracePair() .locals=3
    ret
 l50iffalse:
    .srcstep 20 20 17 "inline_test_void_fallthrough_call.crexx" 19 3 26 "  say \"pair\" left + right"
-   .traceevent "V" 6 "R" "I" "r" 0 20 20 0 "left" ""
-   .traceevent "V" 6 "R" "I" "r" 1 20 20 0 "right" ""
-   iadd r2,r0,r1
+   .traceevent "V" 6 "R" "I" "a" 1 20 20 0 "left" ""
+   .traceevent "V" 6 "R" "I" "a" 2 20 20 0 "right" ""
+   iadd r2,a1,a2
    itos r2
    .traceevent "O" 4 "R" "S" "r" 2 20 20 0 "" ""
    sconcat r2,"pair",r2

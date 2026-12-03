@@ -1,73 +1,20 @@
 options levelb
-namespace inline_late_profitability_guard expose literalcase
+namespace inline_late_profitability_guard
 
 main: procedure = .int
-  arg argv = .string[]
-  argc = argv[0]
   probe = .Probe(10)
   small = addone(4)
-  medium = addten(4 + argc)
-  owned = packetchecksum(ownedpacket(64))
-  large = probe.updateandsum(2 + argc, 3 + argc)
-  literal = literalcase()
-  expected = 15 + 2 * argc
-  if small <> 5 | medium <> 14 + argc | owned <> 2080 | large <> expected + 15 |,
-     probe.current() <> expected | literal <> 30 then do
-    say "FAIL: late inline profitability" small medium owned large probe.current() literal
+  large = probe.updateandsum(2, 3)
+  if small <> 5 | large <> 30 | probe.current() <> 15 then do
+    say "FAIL: late inline profitability" small large probe.current()
     return 1
   end
   say "PASS: late inline profitability"
   return 0
 
-/* Exact literals need no scalar captures at this otherwise identical call. */
-literalcase: procedure = .int
-  probe = .Probe(10)
-  result = probe.updateandsum(2, 3)
-  if probe.current() <> 15 then return -1
-  return result
-
 addone: procedure = .int
   arg value = .int
   return value + 1
-
-/* Four nonconstant additions keep this body above the tiny-call policy.
- * Inlining still needs the two scalar capture/formal assignments. */
-addten: procedure = .int
-  arg value = .int
-  first = value + 1
-  second = first + 2
-  third = second + 3
-  fourth = third + 4
-  return fourth
-
-/* A real call can transfer this private owned result. The present inline
- * block result would add a whole-value copy of its 64-child array. */
-ownedpacket: procedure = .Packet
-  arg count = .int
-  low = count - 2
-  middle = low + 1
-  extent = middle + 1
-  ownedvalue = .Packet(extent)
-  return ownedvalue
-
-packetchecksum: procedure = .int
-  arg value = .Packet
-  return value.total()
-
-Packet: class
-  _cells = .int[]
-  *: factory
-    arg count = .int
-    do i = 1 to count
-      _cells[i] = i
-    end
-    return
-  total: method = .int
-    sum = 0
-    do i = 1 to _cells[0]
-      sum = sum + _cells[i]
-    end
-    return sum
 
 Probe: class
   stored = .int

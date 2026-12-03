@@ -76,7 +76,6 @@ static int inline_duplicate_scope_symbols(Scope *old_scope,
          */
         if (old_symbol->is_arg && !old_symbol->is_ref_arg) {
             new_symbol->is_arg = 0;
-            new_symbol->inline_owned_formal = 1;
         }
 
         if (!inline_append_symbol_map_entry(state, old_symbol, new_symbol)) {
@@ -85,16 +84,17 @@ static int inline_duplicate_scope_symbols(Scope *old_scope,
         }
     }
 
-    /* Existing receiver and EXPOSE aliases still denote the same selected
-     * cell after their containing body is cloned. Remap targets owned by that
-     * body and retain actual caller symbols outside it. */
+    /* A receiver already coalesced by an earlier nested-inline pass denotes
+     * the same storage after its containing body is cloned again. Preserve
+     * that proved relation, remapping the target when it belongs to the body
+     * being cloned and retaining the caller symbol when it does not. */
     for (i = 0; symbols[i]; i++) {
         Symbol *old_symbol;
         Symbol *new_symbol;
         Symbol *new_alias;
 
         old_symbol = symbols[i];
-        if (!old_symbol || !old_symbol->inline_value_alias) continue;
+        if (!old_symbol || !old_symbol->is_this || !old_symbol->inline_value_alias) continue;
         new_symbol = inline_find_mapped_symbol(state, old_symbol);
         if (!new_symbol) {
             free(symbols);
@@ -426,7 +426,7 @@ static void inline_free_symbol_map(InlineCloneState *state) {
         }
         free(state->varg_ref_entries);
     }
-    rxcp_remap_free_captured_locator(&state->method_receiver_locator);
+    rxcp_remap_free_captured_locator(&state->method_receiver_copyback_locator);
     if (state->varg_symbols) free(state->varg_symbols);
     state->symbol_entries = NULL;
     state->symbol_count = 0;
@@ -441,12 +441,12 @@ static void inline_free_symbol_map(InlineCloneState *state) {
     state->varg_ref_entries = NULL;
     state->varg_symbols = NULL;
     state->varg_count = 0;
-    state->method_receiver_selected_symbol = NULL;
+    state->method_receiver_source_symbol = NULL;
     state->method_receiver_local_symbol = NULL;
     state->method_receiver_live_reference_symbol = NULL;
     state->method_receiver_detached_guard_expected = 0;
     state->method_receiver_detached_guard_materialized = 0;
-    state->method_receiver_needs_unlink = 0;
+    state->method_receiver_needs_copyback = 0;
     state->method_receiver_uses_live_attribute_link = 0;
     state->method_receiver_uses_live_locator_link = 0;
     state->method_receiver_detach_guards = 0;

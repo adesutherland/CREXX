@@ -27,18 +27,16 @@ main() .locals=4
    unlink r2
    .srcstep 4 4 17 "arg_semantics_array.crexx" 9 3 38 "  say \"array-read=\" || readArray(arr)"
    .traceevent "V" 6 "R" "S" "r" 0 4 4 0 "arr" ""
-   copy r2,r0
-   settp r2,768
-   call1 r3,readArray(),r2
+   settp r0,256
+   call1 r3,readArray(),r0
    .traceevent "F" 4 "R" "S" "r" 3 4 4 0 "readarray" ""
    concat r3,"array-read=",r3
    .traceevent "O" 4 "R" "S" "r" 3 4 4 0 "" ""
    say r3
    .srcstep 5 5 17 "arg_semantics_array.crexx" 10 3 44 "  say \"array-mut=\" || mutateArrayLocal(arr)"
    .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "arr" ""
-   copy r3,r0
-   settp r3,768
-   call1 r1,mutateArrayLocal(),r3
+   settp r0,256
+   call1 r1,mutateArrayLocal(),r0
    .traceevent "F" 4 "R" "S" "r" 1 5 5 0 "mutatearraylocal" ""
    concat r3,"array-mut=",r1
    .traceevent "O" 4 "R" "S" "r" 3 5 5 0 "" ""
@@ -60,7 +58,7 @@ main() .locals=4
    .srcstep 7 7 17 "arg_semantics_array.crexx" 12 3 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
    call r3,makeArray()
    .traceevent "F" 4 "R" "S" "r" 3 7 7 0 "makearray" ""
-   settp r3,768
+   settp r3,256
    call1 r1,mutateArrayLocal(),r3
    .traceevent "F" 4 "R" "S" "r" 1 7 7 0 "mutatearraylocal" ""
    concat r3,"array-temp=",r1
@@ -93,20 +91,14 @@ readArray() .locals=4
    .srcstep 14 14 17 "arg_semantics_array.crexx" 17 1 31 "readArray: procedure = .string"
    numsci 18,1,1
    .srcstep 12 12 17 "arg_semantics_array.crexx" 18 7 22 "  arg value = .string[]"
-   .meta "arg_semantics_array.readarray.value"="b" ".string[*]" r0
-   brtpandt l65c,a1,512
-   copy r0,a1
-   br l65d
-l65c:
-   swap r0,a1
-l65d:
+   .meta "arg_semantics_array.readarray.value"="b" ".string[*]" a1
    .srcstep 13 13 17 "arg_semantics_array.crexx" 19 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r1,r0,1
+   minlinkattr1 r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 13 13 0 "value" ""
    concat r2,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 13 13 0 "" ""
-   minlinkattr1 r3,r0,2
+   minlinkattr1 r3,a1,2
    .traceevent "V" 6 "R" "S" "r" 3 13 13 0 "value" ""
    concat r2,r2,r3
    unlink r3
@@ -130,9 +122,9 @@ l82d:
    minlinkattr1 r1,r0,1
    minlinkattr1 r4,r0,1
    .traceevent "V" 6 "R" "S" "r" 4 16 16 0 "value" ""
-   scopy r3,r4
    load r2,1
-   settpcall r5,rxfnsb.upper(),r2,r3,768
+   settpswapcall r5,rxfnsb.upper(),r2,r4,256,r3
+   swap r4,r3
    unlink r4
    .traceevent "F" 4 "R" "S" "r" 5 16 16 0 "upper" ""
    scopy r1,r5
@@ -176,9 +168,9 @@ mutateArrayRef() .locals=6
    minlinkattr1 r2,a1,2
    minlinkattr1 r1,a1,2
    .traceevent "V" 6 "R" "S" "r" 1 22 22 0 "value" ""
-   scopy r4,r1
    load r3,1
-   settpcall r5,rxfnsb.upper(),r3,r4,768
+   settpswapcall r5,rxfnsb.upper(),r3,r1,256,r4
+   swap r1,r4
    unlink r1
    .traceevent "F" 4 "R" "S" "r" 5 22 22 0 "upper" ""
    scopy r2,r5

@@ -4,13 +4,13 @@
 
 .globals=0
 
-main() .locals=9
+main() .locals=6
    .meta "inline_test_nested_call_expr.main"="b" ".int" main() ""
-   .srcstep 18 18 17 "inline_test_nested_call_expr.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 16 16 17 "inline_test_nested_call_expr.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_nested_call_expr.crexx" 4 3 49 "  say \"Starting nested call inline expr test...\""
    say "Starting nested call inline expr test..."
-   .srcstep 14 14 17 "inline_test_nested_call_expr.crexx" 5 3 5 "  do i = 1 to 3"
+   .srcstep 12 12 17 "inline_test_nested_call_expr.crexx" 5 3 5 "  do i = 1 to 3"
    .srcstep 2 2 17 "inline_test_nested_call_expr.crexx" 5 6 11 "  do i = 1 to 3"
    .meta "inline_test_nested_call_expr.main.i"="b" ".int" r0
    load r0,1
@@ -23,43 +23,34 @@ l8dostart:
    .srcstep 3 3 17 "inline_test_nested_call_expr.crexx" 5 12 16 "  do i = 1 to 3"
    igt r2,r0,r1
    brt l8doend,r2
-   .srcstep 13 13 17 "inline_test_nested_call_expr.crexx" 6 5 28 "    say identity(addOne(i))"
-   .srcstep 12 12 17 "inline_test_nested_call_expr.crexx" 6 9 17 "    say identity(addOne(i))"
-   .srcstep 9 9 33 "inline_test_nested_call_expr.crexx" 6 18 24 "    say identity(addOne(i))"
-   .srcstep 8 8 17 "inline_test_nested_call_expr.crexx" 6 18 24 "    say identity(addOne(i))"
-   .srcstep 5 5 33 "inline_test_nested_call_expr.crexx" 6 25 26 "    say identity(addOne(i))"
+   .srcstep 11 11 17 "inline_test_nested_call_expr.crexx" 6 5 28 "    say identity(addOne(i))"
+   .srcstep 10 10 17 "inline_test_nested_call_expr.crexx" 6 9 17 "    say identity(addOne(i))"
+   .srcstep 8 8 33 "inline_test_nested_call_expr.crexx" 12 7 10 "  arg val = .int"
+   .srcstep 7 7 17 "inline_test_nested_call_expr.crexx" 6 18 24 "    say identity(addOne(i))"
+   .srcstep 5 5 33 "inline_test_nested_call_expr.crexx" 16 7 10 "  arg val = .int"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r5,r0
-   .traceevent "A" 6 "R" "I" "r" 5 5 5 0 "__inline_value_arg_15_0" ""
-   .srcstep 6 6 33 "inline_test_nested_call_expr.crexx" 16 7 10 "  arg val = .int"
-   .traceevent "V" 6 "R" "I" "r" 5 6 6 0 "__inline_value_arg_15_0" ""
-   icopy r6,r5
-   .traceevent "A" 6 "R" "I" "r" 6 6 6 0 "val" ""
-   .srcstep 7 7 17 "inline_test_nested_call_expr.crexx" 17 3 17 "  return val + 1"
-   .traceevent "V" 6 "R" "I" "r" 6 9 9 0 "val" ""
-   iadd r7,r6,1
-   .traceevent "O" 4 "R" "I" "r" 7 9 9 0 "" ""
-   icopy r8,r7
-l65bexprend:
-   icopy r3,r8
-   .traceevent "A" 6 "R" "I" "r" 3 9 9 0 "__inline_value_arg_49_0" ""
-   .srcstep 10 10 33 "inline_test_nested_call_expr.crexx" 12 7 10 "  arg val = .int"
-   .traceevent "V" 6 "R" "I" "r" 3 10 10 0 "__inline_value_arg_49_0" ""
-   icopy r4,r3
-   .traceevent "A" 6 "R" "I" "r" 4 10 10 0 "val" ""
-   .srcstep 11 11 17 "inline_test_nested_call_expr.crexx" 13 3 13 "  return val"
-   .traceevent "V" 6 "R" "I" "r" 4 13 13 0 "val" ""
-l61bexprend:
-   itos r4
-   say r4
+   icopy r4,r0
+   .traceevent "A" 6 "R" "I" "r" 4 5 5 0 "val" ""
+   .srcstep 6 6 17 "inline_test_nested_call_expr.crexx" 17 3 17 "  return val + 1"
+   .traceevent "V" 6 "R" "I" "r" 4 8 8 0 "val" ""
+   iadd r5,r4,1
+   .traceevent "O" 4 "R" "I" "r" 5 8 8 0 "" ""
+   icopy r3,r5
+l62bexprend:
+   .traceevent "A" 6 "R" "I" "r" 3 8 8 0 "val" ""
+   .srcstep 9 9 17 "inline_test_nested_call_expr.crexx" 13 3 13 "  return val"
+   .traceevent "V" 6 "R" "I" "r" 3 11 11 0 "val" ""
+l58bexprend:
+   itos r3
+   say r3
 l8doinc:
    .srcstep 4 4 17 "inline_test_nested_call_expr.crexx" 5 6 7 "  do i = 1 to 3"
    inc r0
-   .srcstep 15 15 17 "inline_test_nested_call_expr.crexx" 7 3 6 "  end"
+   .srcstep 13 13 17 "inline_test_nested_call_expr.crexx" 7 3 6 "  end"
    br l8dostart
 l8doend:
    .meta "inline_test_nested_call_expr.main.i"
-   .srcstep 16 16 17 "inline_test_nested_call_expr.crexx" 8 3 47 "  say \"Nested call inline expr test finished.\""
+   .srcstep 14 14 17 "inline_test_nested_call_expr.crexx" 8 3 47 "  say \"Nested call inline expr test finished.\""
    say "Nested call inline expr test finished."
-   .srcstep 17 17 17 "inline_test_nested_call_expr.crexx" 9 3 11 "  return 0"
+   .srcstep 15 15 17 "inline_test_nested_call_expr.crexx" 9 3 11 "  return 0"
    ret 0

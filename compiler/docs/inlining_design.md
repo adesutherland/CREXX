@@ -13,70 +13,6 @@ The selector is now best understood in terms of capability buckets rather than o
 
 Contexts outside those buckets stay uninlined until their rewrite strategy exists.
 
-## Receiver and value-argument contract
-
-One canonical passing mode is selected before binding: ordinary plain arguments
-capture values at their own evaluation points, while implicit METHOD receivers
-and explicit `ARG expose` formals bind live selected storage. Evaluate receiver
-selection and actuals once in normal source order. A read-only formal is not
-permission to alias caller storage: later actuals, exposed aliases, nested
-methods and signal handlers can change that source. Owned nested arrays/objects
-in a plain value remain isolated; explicit references/native handles retain
-their declared sharing and lifetime semantics.
-
-A method uses the live receiver even when informally called a getter. Copying
-it and writing it back after the body can lose alias/signal changes or expose
-stale reads, so copyback is not the METHOD contract. The shared passing-mode
-decision replaces the former read-only argument shortcut and receiver-copyback
-branches. Maintained independent
-[receiver and argument targets](../tests/handwritten/README.md)
-cover the selected local correctness baseline.
-Normal calls and supported local/imported inline rewrites must obey the same
-contract; an unsupported rewrite keeps the correct ordinary call.
-
-A rewritten return assignment has two lexical contexts: its destination stays
-in the caller's receiver scope, while attribute reads in the returned expression
-stay in the callee's mapped receiver scope. Cloning a nested inline body must
-preserve each attribute node's mapped scope; a store selects its owner from the
-left-hand storage node rather than the surrounding assignment. Two receivers
-of the same class are still distinct storage. The `inline_receiver_return_target`
-fixture checks direct and computed reads, ordinary exposed scalar writeback and
-block-local shadowing against independently authored output.
-
-Removing receiver snapshots is not a general runtime or compiler-throughput
-guarantee. Required ordinary-value captures and their register lifetimes have
-separate costs. An adverse end-to-end result needs causal profiling before a
-performance claim. General ingress borrowing is not selected; current value
-capture and the qualified source repairs remain the baseline.
-
-## Final call-site cost policy
-
-Semantic eligibility and profitability are separate decisions. Existing
-candidate-local cleanup and Pareto improvements retain their original checks.
-For the final call-plus-body comparison only, removing a net call can fund
-fewer than ten added proxy units, counting positive increases in structural
-nodes, assignments, branches and temporary definitions. This is a conservative
-engineering heuristic, not a promise about VM dispatch counts or elapsed time.
-The new route retains the existing 300-node candidate ceiling.
-
-The call allowance is independent of scalar or object result type. Newly built
-transport with an unpriced variable-size copy or allocation cannot spend that
-scalar allowance. Required VALUE snapshots and live receivers retain their
-ordinary passing-mode duties; an owned MOVE is not counted as another clone.
-Borrowed value returns whose copy is already required remain eligible. An extra
-owned object-result copy remains a cost reason to keep the call until its
-transport is improved or priced. These local cost notes are never serialized
-as callable metadata and do not alter semantic binding or cleanup authority.
-
-**Open integration check for repeated SELECT calls.** The five
-`compiler/tests/rexx_src/select_dispatch_*.crexx` fixtures produce the
-expected answers. Inlining their dispatch sites can still increase the
-number of executable bytecode instructions and branches across the module.
-The native assembler retains this growth. Compare caller and retained
-callee bodies together when qualifying a change to the call-site cost rule.
-Use the existing scalar and owned-result controls to check that useful
-small inlines remain available. Runtime effects require a separate measurement.
-
 ## Current Strategy
 
 ### April 2026 review stance
@@ -90,17 +26,8 @@ that is intentional. The general part is the reusable inline expansion core:
 - clone the callee instruction tree
 - rewrite returns according to the call-site bucket
 
-Aggregate return capture owns exactly one clone of its source expression.
-A direct symbol return is cloned once; a computed aggregate is cloned by the
-capture-once materializer. Do not preclone it and then recapture the original
-through the same map: that reuses nested scope/exit associations and can bind
-an already-inlined getter to a stale receiver instead of the constructed local.
-The `inline_nested_receiver_clone` fixture keeps construction as an ordinary
-factory call and checks the getter through nested procedure expansion against
-independently authored binary length and byte values.
-
 The call-site buckets are deliberately specific. They are the points where
-control-flow, expression value delivery, live receiver binding, and register
+control-flow, expression value delivery, receiver copyback, and register
 liveness differ. Treating those as "just tree copying" is unsafe, because a
 syntactically valid copied tree can still change evaluation order, aliasing,
 register lifetime, or object receiver state.
@@ -154,7 +81,7 @@ More precisely:
 - For assignment inlining, the call must be the entire RHS of the enclosing `ASSIGN`.
 - For standalone call inlining, the enclosing statement must be `CALL func(...)`.
   Level B `CALL` accepts computed postfix member receivers; the statement
-  rewrite requires the same evaluate-once locator and live-receiver proof as
+  rewrite applies the same evaluate-once locator and receiver-copyback proof as
   a whole-RHS method assignment.
 - For expression inlining, the call is rewritten to a `BLOCK_EXPR` when the parent bucket is supported. Supported buckets now include direct single-value consumers such as `SAY`, `RETURN`, `IF`, `WHILE`, `UNTIL`, and loop bounds, plus eager operators, comparisons, concatenation, type casts/tests/`typeof`, short-circuit boolean operands, and function/factory/method argument positions. Dedicated statement rewrites still own standalone `CALL` statements and whole-RHS `ASSIGN` sites.
 - The callee body must be available either as a local AST body or as a
@@ -163,34 +90,18 @@ More precisely:
 - Arguments and return values must stay within the currently implemented safe slice: scalars, object values, binary values, optional/default formals, and array-shaped formals/returns are now supported across local procedure and local class-call inlining.
 - The callee must satisfy the existing safety checks: small body, no recursion cycle, and no unsupported vararg indexing. Value-producing procedures still require a final `RETURN`; void statement-call sites may inline through bare-return and fallthrough shapes.
 - Procedure-level `expose` clauses are not inlineable yet. This is separate from `arg expose` / by-reference formals: a procedure-level expose changes global binding semantics and must stay as a real call until the clone/bind core models that environment explicitly.
-- Callable bodies containing raw assembler aliasing statements such as `link`, `linkattr*`, `linktoattr*`, or `unlink` are not inlineable yet. Pure indexed string helpers such as `strchar` and `substring` read their private value formal directly and require no hidden-state isolation. Content-mutating helpers such as `substcut` and `dropchar` are inlineable when they operate through ordinary formal/local symbol bindings: assembler operands are marked read/write and ordinary actuals retain evaluation-time value isolation.
-- Method and factory inlining capture ordinary actual values at each actual's evaluation point in the caller scope before introducing the callee instance scope. The method's receiver selection is evaluated once and bound live to inline `§this`; a factory initializes `§factory` with `setattrs` and `setobjtype` after the actual captures. Later actuals must not retroactively change earlier captured values, even when a formal body only reads them.
-- A supplied, already-normalized integer or Boolean literal with exactly the
-  formal's type may bind as an explicit inline-scope constant. The existing
-  formal summary must prove read-only, exact shape and no escape, reference or
-  vararg duty; the shared constant owner must admit every affected assembler
-  operand form. This creates no capture or formal register. It preserves the
-  literal's full signed width and each supplied optional argument's presence.
-  Omitted/default arguments, conversions, writes, escaped storage and
-  register-only assembler operands retain ordinary binding. Receiver checks
-  and the evaluation order of all remaining actuals/defaults stay unchanged.
-  Local bodies and imported templates use the same binding rule. The shared
-  constant owner rechecks these optional compiler-added definitions in sequence
-  against the current assembler operands. If two literal bindings cannot both
-  be immediate operands, the conflicting binding stays an ordinary assignment
-  with its original initializer. Authored constant declarations retain their
-  mandatory folding and validation. Explicit folding at this invocation does
-  not relax implicit callable-entry promotion.
-- Method inlining must bind the selected receiver storage once to the callee's
-  internal `§this`, using the same EXPOSE mode as an explicit exposed formal.
-  Captured indexed/stem locator children retain once-only evaluation and caller
-  scope. Direct storage can be used directly; computed, attribute and reference
-  targets use once-selected live bindings with cleanup on their actual exits.
-  No post-body receiver writeback is required. Unsupported
-  parent/lifetime shapes keep an ordinary call until live binding is supported.
-  After supplied actual capture and receiver binding, the method-entry
-  `assertinitialized` precedes optional/default-formal evaluation. It is cloned
-  by default. Exact scalar
+- Callable bodies containing raw assembler aliasing statements such as `link`, `linkattr*`, `linktoattr*`, or `unlink` are not inlineable yet. Pure indexed string helpers such as `strchar` and `substring` read their source directly and require no hidden-state isolation. Content-mutating helpers such as `substcut` and `dropchar` are inlineable when they operate through ordinary formal/local symbol bindings: assembler operands are marked read/write and writable by-value formals are copied like a normal call prologue.
+- Method and factory inlining evaluate and capture by-value actual arguments that read caller attributes before introducing the callee instance scope. When a method needs such captures, the receiver is captured first in the caller scope and then bound to inline `§this`; a factory initializes `§factory` with `setattrs` and `setobjtype` after the actual captures. Formal binding reads from the captured actual values. This preserves ordinary call semantics when an actual expression reads the caller's receiver attributes and the callee has same-named attributes on its receiver or new object.
+- Method inlining binds the receiver once into the callee's internal `§this`
+  object. Statement-owned rewrites copy a direct, non-attribute receiver symbol
+  back after a mutating method body. Simple whole-RHS assignment rewrites can
+  also materialise a variable-like indexed/stem receiver by capturing its
+  locator children once, binding `§this` from that captured locator, and writing
+  the mutated object back through the same locator. Mutating method calls in
+  general expression position, receiver-producing expressions, and
+  class-attribute receivers stay as normal calls until receiver copyback is
+  modelled for those shapes.
+  A method-entry `assertinitialized` is still cloned by default. Exact scalar
   accessors alone may omit it when the receiver is a direct factory expression
   or a non-aliased object local with one dominating factory assignment. Any
   argument, exposed/reference storage, replacement write, label or dynamic
@@ -198,11 +109,13 @@ More precisely:
 - Named interface factory selector metadata must be preserved during cloning so `.iface.named(...)` still emits `srcfprocsel` with the named factory descriptor after inlining.
 - `expose`/by-reference formals are supported when the actual argument is an aliasable variable-like target, including indexed and stem-style forms.
 - For nontrivial by-reference actuals, the inline rewrite captures the locator expressions once into inline-scope temps so the callee still sees call-time binding semantics.
-- Computed selection and nontrivial by-reference binding reuse
-  `rxcp_remap_capture_locator_once()` so locator children are evaluated only
-  once. The inline layer owns binding and cleanup legality. Shared remap
-  materialisation/writeback helpers still serve value and assignment rewrites;
-  they do not define METHOD receiver semantics.
+- Computed receiver copyback and nontrivial by-reference rematerialisation both
+  use the shared remap-builder captured-locator pattern:
+  `rxcp_remap_capture_locator_once()`,
+  `rxcp_remap_materialise_selected_value()`, and
+  `rxcp_remap_writeback_through_captured_locator()`. The inline layer keeps the
+  guards and aliasing policy; the remap layer owns the reusable capture and
+  materialisation mechanics.
 - Inline-generated constants, assembler/copy instructions, assignment appends,
   `LEAVE_WITH` appends, semantic-shape copying, and ordinary replacement
   cleanup are now also shared remap-builder operations. The inline layer still
@@ -223,21 +136,6 @@ More precisely:
   local contains an invalid reference, while an explicit factory-time snapshot
   remains valid.
 
-An exact integer comparison used directly by an optimized `IF` lowers to an
-existing integer branch before register allocation. Operands retain left-to-right
-evaluation, and the branch consumes their selected values before real operand
-cleanup runs on either outcome. No comparison-result value is constructed.
-A compared integer `BLOCK_EXPR` whose early and final `LEAVE_WITH` results are
-all exact integer literals can likewise select the enclosing `IF` continuation
-directly. An exact integer literal returned through receiver cleanup remains a
-literal: cleanup cannot change it, so no return capture is constructed. Other
-return expressions retain their snapshot before receiver cleanup.
-Every such exit runs its existing crossed cleanup and signal unwind,
-then the block's own end cleanup exactly once. Conversions, other types and
-nonliteral block results retain ordinary value lowering. Loop conditions and
-Boolean combinators are outside this rule. This source lowering does not waive
-retirement facts required to remove an already-emitted RXAS destination.
-
 Expression rewriting is still bucketed, but the `BLOCK_EXPR` bucket now covers composed expression parents whose evaluation order is already modelled by the emitter. The register allocator must not return a child register when the parent expression has adopted that same register as its own result; otherwise a later sibling, especially a nested `BLOCK_EXPR`, can reuse and clobber the value before the parent expression emits.
 
 The same ownership rule has a deliberately narrower reverse form for an exact
@@ -245,16 +143,16 @@ packed getter: when a single direct final `LEAVE_WITH` returns the packed load
 itself, crosses no runtime cleanup, and has no assignment-destination
 coalescing opportunity, the load temporary becomes the `BLOCK_EXPR` result.
 The final leave then performs its normal cleanup and falls through to the
-immediately following block-end label. Outside predicate-only lowering, early,
-nested and cleanup-crossing exits retain a distinct result and branch.
+immediately following block-end label. Early, nested and cleanup-crossing exits
+retain a distinct result and branch.
 
 The discriminator therefore keeps these sites out of the `BLOCK_EXPR` path:
 
 - whole-RHS `ASSIGN` sites, which are rewritten as assignment statements rather than expression children
 - standalone `CALL func(...)` statements, which use the statement-position rewrite
-- receiver-position `MEMBER_CALL` expressions that require an unsupported
-  `BLOCK_EXPR` value/lifetime rewrite
-- method expression sites without a supported live-receiver/lifetime rewrite
+- receiver-position `MEMBER_CALL` expressions that require a general
+  `BLOCK_EXPR` value/copyback proof
+- mutating method expression sites that do not have a direct receiver copyback target
 
 The current local proof is concrete rather than global: composed inline tests cover arithmetic, unary operators, comparisons, concatenation, type operators, nested call arguments, aggregate/object expression arguments, short-circuit side effects, and class-method sibling liveness. New composed buckets should get the same no-opt/opt runtime comparison before being opened.
 
@@ -387,9 +285,9 @@ Important details:
   consumers and as supported composed expression children. This includes
   ordinary operators, comparisons, concatenation, type casts/tests/`typeof`,
   short-circuit boolean parents, and call/factory/method argument positions.
-  Receiver-position member expressions retain their separate selected-storage
-  and parent-expression lifetime requirements.
-- For call/factory/method argument positions, each converted VALUE actual is captured in disjoint owned call storage before the next actual is evaluated. Fixed calls pass selected pointers; counted LIVE slots use balanced `LINK`/`UNLINK` without replacing the caller's selected coordinate. Argument-count loading and final call preparation follow expression evaluation. Inline binding follows the same order, transporting captured owned values into private formals and retaining live selected locators for EXPOSE actuals.
+  Receiver-position member expressions remain excluded until receiver
+  materialisation and copyback are modelled for that shape.
+- For call/factory/method argument positions, argument expression output is emitted before the caller's argument-count register is loaded and before argument marshalling starts. This is required because an inlined argument `BLOCK_EXPR` may legitimately use temporary registers in the caller's call frame before the final `swap`/`call` sequence is assembled.
 - Whole-RHS `ASSIGN` and standalone `CALL` sites still use dedicated statement-position rewrites instead of the expression path.
 
 ## Procedure Eligibility
@@ -406,7 +304,7 @@ For the current local-call slice, a callable is structurally eligible only if al
 - no recursion cycle is introduced by the inline ancestry chain
 - no unsupported dynamic vararg access is required
 
-Call-site selection remains separate from structural eligibility: an eligible callable may still have uninlined call sites when its parent bucket cannot preserve live receiver binding, evaluation order or lifetime.
+Call-site selection remains separate from structural eligibility: an eligible callable may still have uninlined call sites if the parent rewrite bucket is not yet implemented or needs receiver copyback that the current expression rewrite cannot provide.
 
 ## Milestones
 
@@ -422,7 +320,7 @@ This milestone was delivered in two internal stages:
 Notes:
 
 - The current implementation now supports by-value varargs, nested-call local procedures, and nested callee scopes through a bounded fixed-point pass with explicit cycle blocking for self-recursive and mutually recursive expansions.
-- Milestone 1 deliberately excluded methods/factories and class-scope procedures. Object by-value formals require evaluation-time value capture just like scalar and array formals; the later canonical passing-mode repair removes the old read-only-alias/writable-copy split. Array-shaped formals and returns use the supported local plain-procedure rewrite machinery.
+- Milestone 1 deliberately excluded methods/factories and class-scope procedures. Object by-value formals now follow the same split as normal calls: read-only formals alias the incoming binding, while writable formals materialise an isolated local copy. Array-shaped formals and returns are now handled by the same inline rewrite machinery as other supported local plain-procedure calls.
 - Selection should remain opportunity-based throughout milestone 1: a structurally inlineable procedure may still have uninlined call sites if their rewrite bucket is not yet implemented.
 
 ### Milestone 1 review
@@ -450,19 +348,23 @@ Decision taken at milestone-1 closure:
 
 The current implementation admits local class methods and local class factories into the same fixed-point rewrite loop as local plain procedures.
 
-Current call-site mechanisms:
+Implemented behaviour:
 
 - `MEMBER_CALL` and `FACTORY_CALL` sites participate in call-site selection alongside `FUNCTION` sites.
 - Method bodies get an inline-scope `§this` binding and class attribute reads/writes resolve against that inlined receiver.
-- Statement, assignment and supported expression rewrites use the live selected receiver throughout the cloned method. Direct nested `§this` binding does not require a pure body or a single return. Introduced selected-pointer locals are unlinked on actual exits; a returned owned value is materialized before that cleanup when necessary.
-- An optional detached-guard reduction handles a bounded attribute-reading
-  nested-`§this` shape: one or more top-level `IF` statements whose
+- Direct-receiver mutating method calls in statement position and simple whole-RHS assignment position copy the receiver object back after the cloned method body.
+- Direct-receiver mutating method calls in supported single-consumer expression position copy the receiver object back before each generated `LEAVE_WITH`, so the returned value and receiver mutation are both preserved.
+- A nested-`§this`, multi-return method may share the direct receiver when its
+  body is call-free and never reads or writes a receiver attribute. This exact
+  unused-receiver proof creates no receiver-owned link and therefore has no
+  per-exit receiver cleanup to bypass.
+- A nested-`§this`, multi-return method may share a direct receiver only for
+  the bounded attribute-reading detached-guard shape: one or more top-level `IF` statements whose
   Boolean conditions each contain exactly one indexed scalar Boolean receiver
   attribute read and whose bodies immediately return a scalar Boolean,
   followed by a final scalar Boolean return. Each condition is first evaluated
   into compiler-owned scalar storage, so its receiver-derived alias cleanup is
-  complete before the following branch or `LEAVE_WITH`. This improves cleanup
-  shape; it does not decide whether the receiver is live.
+  complete before the following branch or `LEAVE_WITH`.
 - The detached-guard path rejects calls, writes, non-guard receiver reads,
   loops, references, nested-return blocks, assembler, callee-local signal
   constructs and same-caller-frame signal continuations. The cloned
@@ -470,15 +372,15 @@ Current call-site mechanisms:
   again before the rewrite commits. `I6` may transport only this exact
   otherwise-unportable indexed Boolean attribute shape, and the reader repeats
   the same structural proof; the summary schema and runtime ABI are unchanged.
-- A nested method on a plain object formal uses that formal's private captured
-  value as live receiver storage. A nested method on an EXPOSE formal uses its
-  selected caller storage. Binding follows the actual locator and lifetime,
-  independently of the method body's read/write summary.
-- Simple whole-RHS assignment of a value-returning mutating method can select
-  a computed variable-like receiver such as
+- An already-bound, non-reference scalar object formal may serve directly as a
+  nested method receiver. Generated/captured storage, inline value aliases,
+  array-shaped values, references and flow-substituted symbols remain excluded;
+  their existing materialisation/copyback paths are unchanged.
+- Simple whole-RHS assignment of a value-returning mutating method can copy
+  back through a computed variable-like receiver such as
   `saved = items[pickIndex()].setAndReport("changed")`. The receiver locator
-  children are captured once before argument binding. `§this` continues
-  to expose that selected storage, without a detached receiver/final writeback.
+  children are captured once before argument binding, then reused for both the
+  `§this` binding and final writeback.
 - Method and factory call actuals that read caller attributes are captured in the caller scope before the callee's `§this` or `§factory` scope is introduced. For methods, the receiver is captured first when this path is needed; factory bodies then get that `§factory` object initialized with the owning class's attribute count and concrete object type before the cloned factory body executes.
 - Cloned `BLOCK_EXPR` and compiler-generated block associations are preserved so nested inline scopes continue to resolve `§this`, `§factory`, and `LEAVE_WITH` targets correctly.
 - Whole-RHS calls assigned to aggregate or binary class attributes retain
@@ -496,11 +398,12 @@ Current call-site mechanisms:
 
 Remaining guardrail:
 
-- Local and imported methods need the same once-evaluated live receiver and
-  parent-expression lifetime proof, independently of read-only body flags.
-  Receiver-producing expressions own their temporary result; variable-like
-  receivers expose selected caller storage. Existing unproved buckets keep
-  ordinary calls, rather than selecting a detached-copy/copyback contract.
+- Mutating methods still stay uninlined when copyback would need a
+  receiver-producing expression, class attribute receiver, or a general
+  expression-position `BLOCK_EXPR` proof. Imported methods use the same
+  receiver gate as local methods: read-only receiver expressions are evaluated
+  once, while statement-owned mutating calls accept only direct receivers or
+  variable-like locators with the established capture/copyback proof.
 
 ### Milestone 3: imported procedures and methods
 
@@ -972,9 +875,10 @@ The implementation now covers:
   normal call's `stobin` promotion without abandoning the inline rewrite
 - preserved default-init requirements for duplicated inline locals and inline-created aggregate temporaries
 - explicit cycle blocking so self recursion and mutual recursion do not expand indefinitely
-- canonical live receiver bindings for statement, assignment and supported
-  expression rewrites, including once-evaluated computed locator children and
-  cleanup on each actual exit
+- receiver copyback for direct-receiver mutating method calls in statement, simple assignment, and supported single-consumer expression rewrites
+- captured-locator receiver copyback for local or imported mutating method
+  calls in simple whole-RHS assignment rewrites, including computed index
+  children that are evaluated once before argument binding
 - factory object initialization for inlined class factories
 - conservative emission-time pruning of private local plain procedures once no surviving local call node still targets them
 - source, RXAS, and binary imported plain procedures when the imported module
@@ -1009,10 +913,10 @@ The implementation still excludes:
 - dynamic-index vararg access (`arg[i]`, `<argexists>(i)`) until the
   lowering proves both register liveness and exact OUT_OF_RANGE semantics for
   every vararg tail length
-- method sites without a supported live-receiver/lifetime rewrite, including
-  still-unproved class-attribute or receiver-producing parent buckets
+- mutating methods whose receiver copyback needs an unsupported target shape,
+  such as a class-attribute receiver or receiver-producing expression
 - receiver-position and expression-position inlining that needs general
-  parent-expression liveness, live binding and cleanup proof beyond the
+  parent-expression liveness, materialisation, and copyback proof beyond the
   statement-owned whole-RHS assignment slice
 - remaining expression parent shapes whose `BLOCK_EXPR` cannot yet be proved as
   a direct single-value consumer with call-equivalent side-effect order
@@ -1032,7 +936,7 @@ The current production stance is:
 
 - keep the 300-node body cutoff for local inlineable callables
 - treat imported callees without compatible payloads, unsupported
-  method receiver/lifetime parent shapes, and dynamic-index `.ref` /
+  mutating-method receiver copyback shapes, and dynamic-index `.ref` /
   `expose` vararg access as milestone-boundary exclusions, not temporary
   hardening gaps
 - keep debug-visible inline rejection and rewrite diagnostics available for
@@ -1064,7 +968,7 @@ Stage 2: call-site capability selection
 - `inline_validate_call_site()` answers whether a particular call is safe for the current rewrite machinery
 - it applies recursion blocking, arity/varg checks, and the concrete binding rules for actual arguments
 - statement rewrites then decide whether the enclosing node shape is one of the implemented buckets
-- expression rewrites additionally pass through `inline_classify_expr_context()`, which admits the proven `BLOCK_EXPR` buckets: direct single-value consumers, eager operators with stable or captured left operands, comparisons, concatenation, type casts/tests/`typeof`, short-circuit boolean operands, and call-like argument positions. Unsupported receiver-position or parent/lifetime shapes retain ordinary calls.
+- expression rewrites additionally pass through `inline_classify_expr_context()`, which admits the proven `BLOCK_EXPR` buckets: direct single-value consumers, eager operators with stable or captured left operands, comparisons, concatenation, type casts/tests/`typeof`, short-circuit boolean operands, and call-like argument positions. Receiver-position expressions and unproved mutating-method copyback shapes still fail closed.
 
 This split is the right shape for later milestones:
 
@@ -1097,17 +1001,18 @@ They should be tracked separately so that future work fixes the right layer:
   same local call slice as other `BLOCK_EXPR` expression sites. They remain a
   useful regression focus because the original language semantics include both
   evaluation order and aliasing.
-- Receiver-position expressions that need a live produced receiver:
+- Receiver-position expressions that need copyback through a produced receiver:
   non-mutating receiver chains such as `buildBox("seed").getName()` and
   `.Box("direct").prefix("q")` are covered by the current local slice, but
   mutating variants still need the receiver-producing expression to be
   evaluated once, materialised, and then used as the method receiver without
-  clobbering siblings or losing the selected storage's lifetime.
+  clobbering siblings or losing copyback.
 - Mutating methods in unsupported expression shapes: direct single-consumer
   sites such as `say box.setAndReport("epsilon")` are supported for direct
-  receivers, and simple whole-RHS assignments select locators once. Where the
-  live receiver and its cleanup cannot be represented, keep the ordinary call;
-  detached copyback does not make an unsupported rewrite correct.
+  receivers, and simple whole-RHS assignments can use captured locator
+  copyback. Mutating methods still stay uninlined when the receiver cannot be
+  copied back through a supported target or when the call appears under an
+  unsupported parent expression.
 - Procedure-level `expose` clauses: these are deliberately distinct from
   `arg expose` reference formals. The latter is call-argument aliasing; the
   former changes the callee's global binding environment and remains a normal
@@ -1219,9 +1124,9 @@ Reason classes:
 | `W7` | Writer/export codec | Decimal/numeric-control AST nodes such as `DEC_STANDARD`, `DEC_FUZZ`, `DEC_FORM`, `DEC_DIGITS`, `DEC_CASE` are not transported | codec/transport | Low current signal. | Likely low-risk codec work, but only useful for the few numeric-control helpers. | Candidate for a small later slice if numeric BIF coverage matters. Add focused transport tests first. |
 | `W8` | Writer/export codec | Unsupported scope/symbol/node families outside the current whitelist | codec/transport | Low signal beyond the named gates. | Keep whitelist-based. Expanding the codec is cheap only when the downstream imported template can still be validated and emitted. | Add one node family at a time with source/RXAS/RXDAS/binary tests. |
 | `C1` | Caller/call-site | Composed-expression `BLOCK_EXPR` inlining | mixed: complete for proven parent shapes, semantic dependency for the remaining expression parents | Raw diagnostics still show dedicated-statement contexts and a smaller set of direct-consumer gaps. | Opened for the local proven slice: arithmetic, unary operators, comparisons, concatenation, type operators, short-circuit operands, and call-like argument positions. Raw residual counts must be reviewed by parent shape because fixed-point revisits inflate them and some contexts are intentionally handled by separate rewrites. Receiver-position expressions remain separate. | Keep covered through the composed-expression runtime tests; add one no-opt/opt runtime test for each new composed bucket. |
-| `C2` | Caller/call-site | Receiver-position inlining needs live binding and parent-expression lifetime | semantic dependency | Existing negative controls retain unproved parent buckets. | Produced receivers own their temporary value; variable-like receivers expose selected caller storage. Both retain once-only evaluation, with actual-exit cleanup rather than receiver copyback. | Keep unsupported rewrites as ordinary calls; do not add a detached-copy contract to admit them. |
-| `C3` | Caller/call-site | METHOD uses live EXPOSE storage independently of mutating/read-only body flags | semantic correctness | Direct and captured-locator bindings use the canonical passing-mode decision; selected local RECV correctness qualification is complete. | Local/imported rewrites retain the same selected locator; post-body copyback is not equivalent under aliases or signals. | Retain independent live-replacement/evaluation-order and cleanup controls. |
-| `C4` | Import/call-site | Source/binary imported scalar and exact packed-accessor methods plus the I7 receiver-storage slice are supported with local/imported receiver parity; imported factories and wider member layouts remain closed | complete for the named layout slice and selected local RECV correctness baseline | Maintained controls cover source import, RXAS/RXDAS round-trip, binary-only import, optimized/no-opt paths, produced/indexed receivers and once-only locator evaluation. Layout negatives retain whole-array replacement and escaping binary calls. | I7 reconstructs direct indexed arrays, exact concrete-object forwarding and bounded child binary access with residual-member ownership checks. Local/imported calls still require the same live receiver and evaluation-time value binding under RECV. Wider layouts, reference aggregates, dynamic dispatch and factory payload semantics retain their existing boundaries. | Keep those layout boundaries distinct from the RECV correctness repair. |
+| `C2` | Caller/call-site | Receiver-position inlining remains closed for general copyback cases | semantic dependency | Covered by existing negative tests; BIF impact appears through `MEMBER_CALL` export rejects | Non-mutating receiver chains and simple whole-RHS assignment copyback through captured variable-like locators are covered for both local and imported methods. Receiver-producing mutating chains still need a parent-expression liveness and materialised receiver/copyback proof. | Leave general receiver-producing copyback closed until receiver reference/move/materialisation semantics are agreed. Do not keep revisiting as a generic inliner gap. |
+| `C3` | Caller/call-site | Mutating method inline requires a supported receiver copyback target | semantic dependency | Still visible in Level G and some Level B raw diagnostics. | Direct non-attribute receivers are supported; simple whole-RHS assignment or statement calls can also capture indexed/stem-style locator children once and assign the mutated object back through that locator. Imported and local templates use the same call-site proof. Other non-direct receivers remain correctly conservative. | Open one receiver shape at a time with explicit capture/materialise/copyback tests. |
+| `C4` | Import/call-site | Source/binary imported scalar and exact packed-accessor methods plus the I7 receiver-storage slice are supported with local/imported receiver parity; imported factories and wider member layouts remain closed | mixed: complete for the proved scalar, packed-accessor and I7 shapes, semantic dependency for the rest | Cross-file tests prove source import, RXAS/RXDAS round-trip, binary-only import, optimized/no-opt controls, read-only factory-produced and indexed receivers, evaluate-once indexed receiver copyback and both concrete VMs. Negative controls retain whole-array replacement and escaping binary calls. | The I7 path resolves direct indexed arrays, exact concrete-object forwarding and bounded child binary operations through the reconstructed class contract, and repeats exact residual-member ownership proof after import. The call site then applies the same receiver gate as a local body. It does not claim general binary return/escape, reference aggregates, dynamic dispatch or factory payload semantics. | Keep the remaining member/factory cases tied to their explicit W2/C2/C3 dependency notes. |
 | `C5` | Caller/call-site | Dynamic vararg indexing is closed for both by-value and `.ref` / `expose` varargs | semantic dependency | Still appears as unsupported vararg access and argument-binding diagnostics in Level B. | Semantically important. Reference varargs need locator arrays or per-index alias capture. By-value dynamic access currently lowers through generated expression blocks and captured arrays; the April 2026 regex regression showed that float comparison parents can alias a generated result register and change `max(1, len)` into an unsafe advance. | Leave closed until dynamic vararg access is lowered without BLOCK_EXPR register-alias risk, or until the expression/register allocator has a proof that parent result registers cannot clobber child values. |
 | `C6` | Safety | Recursive inline cycles are blocked | safety | Still present in raw diagnostics where library helpers call through cycles. | Must remain closed as a safety gate. | Keep. Only consider bounded/manual inline hints much later. |
 | `C7` | Validity/safety | Value-producing callees need valid return shape; arity must match; vararg required indexes must be provided | safety | Covered by existing positive/negative inline tests and current argument-binding diagnostics. | These are language/semantic validity checks, not optimisation opportunities. | Keep. Improve diagnostics only if needed. |
@@ -1388,10 +1293,9 @@ therefore survive inlining without a defensive source copy. Helpers such as
 `substcut` / `dropchar` still mutate string contents. Real calls get a frame
 boundary and argument binding semantics, so inlining those writes must preserve
 the boundary by proving the affected register is callee-local or by
-materialising the ordinary by-value copy. `RET_REG` retains COPY-equivalent
-return ownership, including for a true local source; it does not move that
-source. Returned values carry logical contents but no hidden string cursor
-metadata.
+materialising the ordinary by-value copy. Return handling remains unchanged:
+the VM moves true local return values and copies potentially aliased return
+values, carrying logical contents but no hidden cursor metadata.
 
 Getter/setter-style methods that do not use these aliasing instructions should
 remain inlineable. Cross-file inlining should inherit the same rule: do not
@@ -1463,9 +1367,8 @@ That is another reason phase 1 should replace the enclosing assignment statement
 Inlining must preserve the same argument semantics as a normal call:
 
 - `.ref` / `expose` formals must continue to alias the caller target selected at the call site.
-- Plain formals capture values at their actual evaluation points and behave as isolated locals for owned state, even if the VM's native transport uses pointers.
-- Read-only body use alone permits no caller alias. Reuse an already-private captured value only when the full value semantics remain equivalent.
-- The implicit METHOD receiver uses the same live EXPOSE mode as an explicit exposed formal; aliases and legal signal handlers can replace or mutate its selected storage during the call.
+- By-value formals that are written in the callee must behave as isolated locals, even if the VM's native call mechanism is by reference.
+- Read-only by-value formals may reuse the incoming value when that is already allowed in the non-inlined path.
 - Non-symbol temporaries may reuse storage when no caller-visible binding exists to preserve, but that remains an implementation choice, not a semantic change.
 
 For validation purposes, any inline rewrite that changes whether a caller variable, array, or object binding can be observed after the call is wrong even if the emitted code is smaller or faster.
@@ -1476,8 +1379,8 @@ For validation purposes, any inline rewrite that changes whether a caller variab
 The next meaningful extensions are now milestone-driven rather than milestone-1 cleanup work:
 
 - broader cross-file coverage for remaining local-safe bodies
-- repair of admitted receiver/value paths under RECV, then any separately
-  selected extension of live receiver binding to remaining parent buckets
+- broader receiver copyback for mutating methods outside the direct-symbol and
+  simple captured-locator assignment slice
 - any later reconsideration of dynamic vararg indexing
 
 Recommended order from the April 2026 review:
@@ -1518,33 +1421,285 @@ The local inlining design should be considered established when:
 
 - arbitrary imported callees without compatible inline-body metadata
 - imported member bodies from binary-only class metadata
-- methods in unsupported expression positions until live receiver binding and
-  cleanup can be preserved through `LEAVE_WITH` for that parent bucket
+- mutating methods in unsupported expression positions until receiver copyback
+  can be emitted before `LEAVE_WITH` for each parent bucket
 - aggressive pruning of fully inlined procedures
 - claiming fully generic scope/symbol cloning before it is proven
 
-## Shared IR and native integration
+<a id="future-inlining-boundary-review"></a>
 
-The native AST inliner and its imported I4–I7 templates retain the contracts
-above. Shared [resolved procedural IR cloning](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir)
-is a separate implemented service. The research G adapter supplies exact
-signature, presence, result and semantic-setting maps; it retains normal
-callables and can emit ABI-normalized LP1 carriers. The
-[prepared-body contract](../../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
-owns the mechanical linker boundary. Neither API grants new source-language
-coverage or permits an unresolved call to acquire a guessed provider body.
+## Future inlining boundary review
 
-The [active RXIR strategy](../../research/level-l/toolchain/PLAN.md#active-strategy)
-owns the optional native optimisation pipeline and self-contained RXPA provider
-track. It does not replace the current native AST inliner or change its defaults.
-Any admitted expansion must preserve evaluation-time value capture, live
-receiver/EXPOSE bindings, exact module/global/initializer ownership, normal and
-abrupt result/cleanup behavior and required observations. The
-[five exit duties](../../research/level-l/toolchain/doc/inlining.md#five-exit-duties)
-and runtime contracts own those obligations. Unknown precision retains the
-ordinary call; general performance feasibility is not a semantic certificate.
+**Separate architecture proposal; implementation and migration are not yet
+approved.** The current AST inliner and all its supported shapes retain their
+contracts above. The [Level L compiler plan](../../research/level-l/compilers/PLAN.md#emission-simplifications-and-conformance-choices)
+retains future optimisation decisions outside the bounded C research closure. This review
+does not commission formal compiler QA or a production performance campaign.
 
-## Maintained native lowering repairs
+### Present implementation
+
+The native `rxc` and `rxc-c` entry points share the backend containing
+`rxcp_opt.c` and the `rxcp_inline_*` clone/bind/rewrite implementation. Classic
+source first lowers into that backend's typed AST; admitted calls then use the
+same optimizer. Local bodies and imported
+`META_INLINE` templates use that same route. The optional template is compiler
+transport, not an assembler proof that it matches executable bytecode.
+The earlier accepted RXC-owned template boundary remains the current contract;
+this user-requested review considers the future strategy without changing it.
+
+The compiler services written in B do not currently implement function-body
+inlining. `llccompiler` and the retained typed `llgcompiler` invoke
+`llirservices.optimise`, whose current transformations are private-slot
+propagation, registered constant evaluation, branch selection, reachability and
+unused pure-operation removal. Their selectors still emit calls. The typed
+research frontend is a limited profile, not the complete native B replacement.
+Native B may inline implementation methods while building these compiler
+services; that is distinct from those services inlining their target programs.
+The dynamic selector's explicitly written inline dispatcher is also distinct
+from an automatic function inliner.
+
+Native RXAS has procedure-local CFG, storage/component/value, signal and
+observation analyses, plus checked transformations. It has no general
+callee-body expansion pass. `flushopt` optimizes and emits one procedure, and
+`rxasproc` flushes the preceding procedure before beginning the next. General
+forward-call expansion therefore needs retained module-level bodies or another
+explicit body source. Cross-module calls additionally need imported executable
+bodies and dependency/global/provenance remapping. RXLINK presently selects and
+links modules; it is not an interprocedural optimizer. The optional B-written
+`llrxas` package likewise owns one function's records and conservative allocation,
+not a module body catalogue or a general register allocator for native RXAS.
+
+### Bound caller context is an input to the proof
+
+At a resolved call site the compiler knows the callee contract, receiver and
+actual bindings, argument presence and the relationships between caller and
+callee contexts. Inheritance is useful knowledge even when a context's concrete
+runtime value is not a constant. Expansion can bind the same context directly,
+specialize known settings and remove equivalent setup. The native inliner's
+`inline_numeric_setting_compatible` already treats inherited settings as
+compatible and compares explicitly selected settings with the caller.
+
+The initial expansion should be conservative and correct before cleanup.
+Fresh callee-local identities and argument/result transport are a useful
+starting point. Required call-boundary behavior must also be represented:
+
+- Evaluate the receiver, actuals and captured locators once in source order;
+  retain omission/default semantics and both return-conversion boundaries.
+- Preserve by-value isolation, exposed aliases, argument entry bindings,
+  `LINK`/`UNLINK` base identities, mutations and copyback on the required exits.
+- Retain numeric state changes and restoration, handler installation and
+  restoration, cleanup and reference invalidation on normal and abrupt exits.
+- Preserve module globals, initialization dependencies, provider identities,
+  logical source/inline origins, TRACE observations and declared stack/caller
+  introspection behavior. An operation that explicitly observes a physical
+  frame needs an admitted virtual-frame equivalent or must remain a call.
+
+These are proof obligations, not blanket reasons to reject inlining. Unknown
+or mutated state can retain explicit save/restore and cleanup. Proved inherited,
+unchanged or unobservable state can omit them. Existing instructions may suffice
+for a bounded profile; a new VM primitive is not assumed necessary. Profitability
+and resource growth are separate from semantic legality.
+
+The VM currently implements numeric inheritance/restoration and reference expiry
+through real child frames. Merely moving a numeric-setting instruction into the
+caller changes its later state. Merely relocating a callee local into the caller
+extends an escaping reference's lifetime. Explicit restoration and `ENDLIFE`
+can express the respective obligations for suitable expanded bodies. RXAS proof
+passes can simplify exposed copies, but current passes do not establish that
+all expansion scaffolding or excess frame cells will disappear.
+
+### Comparison and proposed ownership
+
+| Expansion layer | Strength | Remaining work / limit |
+|---|---|---|
+| Existing native AST | Already has typed binding, local/imported bodies, receiver/default/copyback rules and extensive maintained fixtures. | Tree cloning remains coupled to lexical scopes, symbol remapping and parent-expression/emitter lifetime rules. Repairing an admitted shape is still required. It is not the reusable boundary for the B/L compiler set. |
+| Semantic Level L IR | Explicit operands and identities can finish name/receiver binding before expansion. One transformation can serve compiled and interpreted consumers, with language-owned legality/context adapters. | No generic call interface or inliner exists yet. Current values are block-local; multi-block expansion needs explicit slot/continuation transport. Invocation-wide protection and cleanup cannot be copied into the caller without a scoped contract. Imported B helper bodies are not available in this representation today. |
+| RXAS / lowered target IR | Uses the executable body and already resolved register/attribute operations, supports independent producers, and exposes copies and machine constraints to existing RXAS proofs. | Needs call-frame expansion semantics, fresh labels/metadata, argument/base/global remapping, accessible bodies and growth/allocation control. Assembly-only placement does not benefit runtime semantic IR execution. Cross-module bodies can be imported during compilation or collected at link time. |
+
+RXAS is where the different producers and existing library bodies come together,
+including independently authored DSLs. The proposed common boundary is therefore
+**producer-independent inlining of RXAS instruction bodies through checked
+target IR**. Assembler-level
+and IR-based inlining are compatible choices: expand structured instruction/CFG
+records, not rendered text or a source-language AST. Bind the caller context,
+create fresh private identities and preserve the full call boundary, then use
+machine proofs to simplify the correct expansion. Semantic IR remains useful
+for earlier language-specific specialization and interpreted consumers, without
+becoming a second mandatory body format for ordinary libraries.
+
+A DSL producer should need correct instruction lowering, the ordinary callable
+contract and appropriate source metadata to participate. It should not need to
+export a cREXX AST, duplicate its implementation in another language or implement
+its own general inliner. Source evaluation order and language semantics remain
+with the producer; instruction expansion, storage/context legality and machine
+cleanup belong to the shared target layer. Existing public instruction and
+status-bit contracts remain authoritative for independent producers.
+
+The shared call/callable view must identify the exact executable callee body,
+ordered actuals/presence, incoming storage bindings, result and exit contracts,
+context requirements, module dependencies and provenance. The target service
+owns bounded CFG cloning, register/label/metadata mapping, return/continuation
+reconstruction and atomic publication. Default behavior for an unresolved or
+unproved boundary is the existing call. Receiver identity is already resolved
+into operands here, avoiding later rediscovery through an enclosing source AST.
+Legality, body availability, growth policy and profitability remain separate
+decisions. Precise interfaces, implementation language and packaging need their
+own approval; the present native queues and optional L target records do not
+yet implement this module-level service.
+
+For multi-block expansion, split the caller at the call, clone private storage
+and labels, preserve the argument entry map and optional presence, and join
+returns at an explicit continuation. Recompute owner-bound analyses after
+publication. Source-step and TRACE register references need the same checked
+remapping as executable operands. Preserve the call's source relation and the
+body's contributing origins; ordinary composite provenance alone must not be
+assumed to define an inline stack. Unsupported scope/protection boundaries
+remain calls until their precise expansion is implemented and qualified.
+
+MLIR's [generic inliner with explicit interfaces](https://mlir.llvm.org/docs/Tutorials/Toy/Ch-4/#inlining)
+is a useful precedent for separating the cloning engine from the legality of
+the represented call, not a reason to require high-level IR or adopt MLIR.
+
+### Bodies, modules and delivery
+
+Most existing shared B libraries are built by native B and deliver executable
+bytecode plus optional native AST inline templates. They do not deliver Level L
+semantic IR. Using the actual instruction body avoids making a new B/G-to-L
+exporter or full B self-hosting a prerequisite to optimizing their calls. It
+also avoids a second, independently supplied inline implementation of each BIF.
+`META_INLINE` remains opaque compiler transport rather than machine proof input.
+A hash can bind artifact identities; it does not prove semantic equivalence
+between independently supplied implementations.
+
+An assembler that selects and expands calls itself needs retained procedure
+bodies or another body source for forward calls. Compiler-driven expansion can
+instead supply an already expanded caller to the existing procedure-at-a-time
+assembler. Cross-module bodies can be imported during compilation or collected
+when the linker selects modules. A separate pre-link stage is not a prerequisite.
+Assembled bytecode can be admitted into the same instruction representation under
+the canonical ISA without reparsing RXAS text. Native RXPA bodies and unresolved
+or dynamic callees remain opaque; expanding a bytecode caller can still retain
+such inner calls when their boundaries are represented correctly.
+
+Cross-module expansion must retain original global bindings, initializer and
+provider dependencies, and source identity. A callee's `gN` is not the caller's
+`gN`; copying its integer operand is not a global-binding map. Existing loader
+and linker owners must supply or verify those relationships. Do not weaken
+Classic callers' source-level prohibition on accessing B/G globals.
+
+The future B-written assembler/linker and the current native tools should
+consume an explicit shared target contract. Select one long-term expansion
+owner and a deliberate migration, rather than maintaining separate general
+inliners for each source language. Broader semantic IR inlining can be added
+for an independent interpreted-consumer need; its missing call and scope
+interfaces are not prerequisites for this common target-level design.
+
+### Compiler-driven expansion and link-time optimization
+
+**Unresolved design work.** The proposals below do not commission an expansion
+service, optimizer refactor, phase/default switch or new metadata/API contract.
+The separately approved native seed repairs preserve the present AST framework.
+
+The representation and algorithm owner are separate from the phase that requests
+expansion. The proposed reusable pair consists of two independent services:
+
+- **Target expansion:** a bound caller/callee contract and instruction bodies
+  produce a correct conservative expanded target graph with fresh private
+  identities, glue, dependencies and observations.
+- **Target optimization:** a target graph, canonical effects and checked facts
+  produce a validated simplified graph. Post-inlining cleanup is a supported
+  profile, while ordinary generated code can use the service without expansion.
+
+Compiler, assembler and linker adapters can orchestrate the same pair together
+or independently. Shared instruction/analysis owners remain below these drivers;
+neither service depends on a source frontend. Exact package boundaries, adapters,
+analysis ownership and invocation policy remain to be designed and approved.
+Neither is the current native AST template mechanism: today's `META_INLINE`
+payload contains compiler IR, not a ready-to-splice RXAS instruction body.
+
+| Driver | Proposed operation | Main tradeoff |
+|---|---|---|
+| Compiler / target emitter | Acquire a local or imported executable body, bind the call, allocate fresh private identities, and insert the body with conservative call-boundary glue into the caller's target records. Emit ordinary RXAS and let the assembler optimize the expanded procedure. | Preserves the existing compile/assemble workflow and exposes caller constants before RXAS cleanup. Needs a canonical imported-body reader and dependency/source remapping. A compiler's signature projection alone does not supply an instruction body. |
+| Linker | Resolve the selected module set and stable targets, import chosen bodies into callers through the same service, then run the shared machine optimizer on changed procedures before writing the image. | Sees the actual selected bytecode providers and works for producers that emitted ordinary calls. Adds optimization cost and instruction/analysis adapters to a linker that currently only selects/remaps; module-state and source boundaries still require explicit treatment. |
+
+For the first proposed feasibility increment, prefer compiler-driven conservative
+expansion and existing RXAS cleanup, including one real imported helper. Correct
+expanded RXAS must execute with assembler optimization disabled; the optimizer
+must not be required to repair an invalid expansion. Expand instruction records
+through the shared target service rather than teaching each frontend how to
+concatenate assembly strings. This can preserve the current streaming assembler
+and avoid a new mandatory link-time optimization stage.
+
+An imported expansion requires a stable target/body binding and ordinary build
+freshness. It must not assume that an unresolved, overrideable or dynamically
+selected provider is the body imported earlier. Retain needed module/global,
+initializer and provider dependencies even after the original call disappears.
+Already optimized bodies can still be expanded, but prior lowering may have
+discarded opportunities; no general recovery of higher-level information is
+promised.
+
+A later linker driver should invoke the same expansion and machine-proof owners,
+not duplicate assembler optimization in linker-specific rewrites. Interleave
+expansion and cleanup under explicit recursion, code-growth and work limits;
+do not recursively inline everything or iterate without a bound. Final body
+placement, addresses, relocations, graph indexes and observation metadata must be
+rebuilt after transformation. Link-time invocation can be integrated into the
+ordinary link command without an extra user-visible pre-link operation.
+
+Other toolchains demonstrate both body-delivery strategies. GCC documents
+[header-visible definitions for compile-time inlining](https://gcc.gnu.org/onlinedocs/gcc/Inline.html).
+Rust libraries carry [optional encoded MIR alongside compiled code and metadata](https://rustc-dev-guide.rust-lang.org/backend/libs-and-metadata.html),
+and its [inline guidance](https://std-dev-guide.rust-lang.org/policy/inline.html)
+describes making annotated bodies available to referencing codegen units.
+These are precedents for exposing a dependency body before final linking,
+not recommendations to import source ASTs into this design.
+
+At link time, [LLVM LTO](https://llvm.org/docs/LinkTimeOptimization.html) lets the
+linker resolve symbols and invoke the optimizer/code generator over bitcode;
+[ThinLTO](https://clang.llvm.org/docs/ThinLTO.html) uses a combined summary index
+and imports selected bodies into backend optimization. Microsoft's
+[/LTCG](https://learn.microsoft.com/en-us/cpp/build/reference/ltcg-link-time-code-generation?view=msvc-170)
+likewise has the linker invoke compiler optimization, including cross-module
+inlining. The reusable optimizer need not be implemented as part of symbol
+resolution itself. cREXX's executable virtual instructions offer a candidate
+common representation; they do not make the missing expansion contracts automatic.
+
+### Re-optimization and post-inlining performance: unresolved
+
+An optimizer that reaches a fixed point on one unchanged input has no further
+rewrites under that same model, but a bounded practical pass pipeline need not
+be idempotent. More importantly, independently optimized caller and callee
+bodies do not imply that their expansion is optimized. Binding an actual value,
+joining control flow and adding call-boundary glue create new facts and uses.
+Constant/presence propagation can remove callee branches, and a constant return
+can simplify code outside the inserted region. Correctness remains independent
+of whether cleanup is enabled.
+
+Previously simplified bodies may reduce copied input size and repeated local
+rewrites across consumers. This is an expected algorithmic opportunity, not a
+bound on optimizer elapsed time or a guarantee of equivalent final code versus
+expanding before optimization. Graph construction and alias/value/lifetime
+analysis may still scan the enlarged caller. Inlining increases register/block
+demand and can encounter current RXAS semantic-analysis scale bounds. Earlier
+lowering, heuristic choices and phase ordering can also change later opportunities.
+
+The proposed post-inlining profile starts with argument/result/context glue
+cleanup, constant/presence propagation and branch simplification, then propagates
+changes through dependent uses and control. Rebuild or correctly update required
+analyses; do not reuse facts merely because their source fragment was previously
+optimized. The first correctness baseline may analyze the entire changed caller.
+Incremental worklists, preserved analyses and summary caches need their own
+invalidation/version/binding contracts. Reconsider storage reuse after cleanup;
+retain actual ownership, signal and observation obligations in every rewrite.
+
+Open decisions include pass ordering, affected-region versus whole-caller
+analysis, interleaving expansion/cleanup, termination and work/growth budgets,
+body/summary freshness and the cost of driver adapters. Compare optimizer cost,
+peak resources and generated-program execution separately on representative
+local/imported/DSL cases before selecting a default. No benchmark campaign or
+production performance verdict is commissioned by recording this proposal.
+
+### Tactical repairs and strategic follow-up
 
 `B-SEED-ALIAS` was a register-interference defect in native indexed-receiver
 emission, independent of AST inlining. Its repair reserves live receiver and
@@ -1554,34 +1709,76 @@ caller callable provenance through lexical scopes before using a generated
 callee receiver. `B-SEED-CLASSIC-CATCHALL` was an independent signal-tag emission
 omission; its repair includes both admitted Classic tags in the balanced
 catch-all list. Isolated value, effect, origin/cleanup and RXAS regressions
-retain the supported shapes. Their maintained compiler regressions qualify the selected repairs; wider
-compiler/platform acceptance remains separate, and the C/L consumers remain intact.
+retain the supported shapes. Their broader baseline qualification remains in
+the authoritative compiler plan; the maintained C/L consumers remain intact.
 
-`B-SEED-CALL-WINDOW` records the physical ordinary-call window repair, separate
-from RECV's argument-evaluation capture duty. A repeated actual used by value
-and once by EXPOSE must supply a captured value and a live selected caller cell.
-Argument-window binding and argument status consume that captured value;
-counted LIVE slots use balanced links without swapping out the caller cell.
-Neither mechanism can postpone capture until after later actual evaluation.
-Ordinary counted and fixed calls must preserve ABI preparation without delaying
-semantic value capture. Interface method/factory selection writes an owned result register
+`B-SEED-CALL-WINDOW` covers two ordinary caller contracts independently of
+inlining. A repeated actual used by value and once by EXPOSE carries caller
+storage through the exposed occurrence's swap/restore path. Marshal shared
+sources once, then snapshot value occurrences from their primary call slots
+and establish each snapshot's argument status. Copying before the primary
+swap is insufficient when a value occurrence already occupies its own slot.
+Only duplicate-bearing counted calls materialize the final preparation before
+those snapshots; ordinary counted and fixed calls retain their existing fused
+paths. Interface method/factory selection writes an owned result register
 outside the live argc/argument window, even when an enclosing inline argument
 would otherwise propagate its destination. The selector cell becomes the call
-result; no separate selector scratch cell or ABI change is needed. Maintained compiler fixtures own the affected qualification; wider
-compiler/platform acceptance remains separate.
+result; no separate selector scratch cell or ABI change is needed. The
+authoritative plan retains affected and broader baseline qualification.
 
 `B-SEED-OBJECT-ACTUAL` repairs the supported local-procedure binding for a
-read-only object formal receiving a computed object. **Implementation and
-selected local correctness qualification: done.** A factory or function result uses the typed assignment into
+read-only object formal receiving a computed object. **Implementation: done;
+qualification: todo.** The alias shortcut is valid only for an aliasable actual;
+a factory or function result instead uses the existing typed assignment into
 inline-owned formal storage. Evaluate the expression once before the cloned
 body, retain the value through its last use and release it with the inline
-scope. A direct variable still needs plain-value capture; the canonical binding
-no longer uses the former read-only alias shortcut. `ARG EXPOSE` retains its lvalue requirement
-and the same live mode used by a METHOD receiver.
+scope. Direct variable aliases and `ARG EXPOSE` lvalue requirements stay intact.
 The selector/result remains disjoint from its live argc/argument window.
 Closure requires the existing interface fixture's values, factory/method
 observation order, exactly-once count and short-circuit effects in opt/noopt,
 plus structural rejection of surviving bare or namespace-qualified consumer
 calls. Matcher controls must reject missing snapshots, wrong counted targets
-and both residual-call spellings. This selected qualification establishes no
-full ordinary baseline, wider memory/measurement proof or speed claim.
+and both residual-call spellings. Full ordinary baseline and the agreed bounded
+memory/measurement qualification remain open; this is no speed claim.
+
+The strategic repair is to expand already bound receiver, value/storage,
+call-context and exit identities at the common target boundary, reducing repeated
+reconstruction from source-tree position. That direction complements rather
+than replaces the immediate seed repairs. The AST choice was reasonable for a
+compiler whose available typed representation was the AST. The common RXAS
+representation and Level L target tooling now support a more reusable direction,
+once their missing call-scope, module-body and expansion contracts are supplied.
+
+Proposed sequence for approval:
+
+1. Specify the RXAS bound-call/context, lifetime, presence, result/exit, module
+   and provenance contracts and the compiler/imported-body acquisition path,
+   retaining a driver-neutral interface for later link-time use. Preserve
+   current APIs, metadata and supported native shapes while this is designed.
+2. Retain the separately approved native seed repairs and their isolated
+   regressions while evaluating the replacement design. Those tactical repairs
+   are implemented independently; their baseline qualification is not approval
+   to prototype or replace the inliner.
+3. Prototype compiler-driven checked single-block local instruction-body
+   expansion with an independent handwritten/DSL-style producer, then scalar
+   defaults, nested calls and multi-return control. Inspect initial and simplified
+   records, register demand and source observations before expanding the profile.
+4. Prove representative existing imported B helpers through compile-time body
+   acquisition, retaining their actual module/global identities and ordinary ABI.
+   Assess the incremental value and cost of invoking the same service at link
+   time. Do not require another semantic IR export or full B self-hosting first.
+5. Extend supported scope/ownership/condition/TRACE boundaries deliberately,
+   retain recursion and code-growth limits, then select migration and default
+   policy from correctness, resource and code-quality evidence. Research
+   feasibility is not a production speed or replacement verdict.
+
+### Receiver scopes in rewritten assignments
+
+A rewritten return assignment keeps its destination in the caller's receiver
+scope and its returned attribute reads in the callee's mapped receiver scope.
+Attribute-node scopes survive nested clones, and a store selects its owner
+from the left-hand storage node. A captured unqualified attribute locator also
+retains its authored caller receiver. Distinct objects of the same class do
+not share storage. The independent `inline_receiver_argument_owner` and
+`inline_receiver_return_target` fixtures cover selected/indexed arguments,
+direct/computed returns, exposed scalar writeback and block-local shadowing.

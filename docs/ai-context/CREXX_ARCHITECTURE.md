@@ -220,28 +220,6 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      on a loop back edge, so a captured control value must survive the call
      for the next iteration. Other calls retain the ordinary register-affinity
      selection and argument marshalling.
-   - **Canonical Passing Modes**: ordinary plain actuals capture values at their
-     evaluation points in source order; implicit METHOD receivers and explicit
-     `ARG expose` formals use the same live selected-storage mode. A read-only
-     formal cannot alias its source merely because the body does not assign
-     it: later actuals, aliases and handlers may change that source. Owned
-     nested plain-value state remains isolated; explicit reference/native-handle
-     types retain their declared sharing. Normal method entry uses `a1` for
-     the live receiver (`a0` is the argument count); this physical convention
-     does not redefine plain source arguments. Ordinary-call emission captures
-     each converted VALUE actual in disjoint owned storage before evaluating
-     the next actual. Counted LIVE slots use balanced links; fixed calls pass
-     selected pointers. Inline binding uses early value captures and live
-     locators, with no receiver value-copy/copyback branch. A read-only formal
-     may use the private caller-created snapshot, not the original actual.
-     The
-     [receiver and VALUE contract](../../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
-     owns these source-language duties.
-   - Captured class-attribute locators retain their authored caller receiver
-     scope when materialized in an inline callee. Captured index symbols do
-     not change that base owner, whether a value is captured or a live locator
-     is exposed. `inline_receiver_argument_owner` checks distinct same-class
-     receivers, once-only indexing and the emitted source-owner link.
    - Indexed class attributes reserve their receiver/property helpers before
      allocating index expressions, because emission links the receiver first.
      Multidimensional accesses also reserve the linked intermediate before later
@@ -249,17 +227,6 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      storage; ordinary one-dimensional local arrays keep their existing path.
      `array_index_live_receiver` checks values, once-only effects and structural
      lifetime separation without fixed register snapshots.
-   - **Research applicability**: research B remains unimplemented. The admitted
-     research G frontend supports scalar static procedures and already stores
-     each actual into a fresh IR slot before later actual evaluation; it does
-     not admit METHOD/class, aggregate/reference or `ARG expose` source paths,
-     including exposed imported formals. Classic C keeps its separately owned
-     immediate argument-packet/private-adapter semantics. The native generated
-     Classic body exposes its mutable activation so `setReturnValue` and the
-     caller's result publication share one activation; the public packet-provider
-     value/disposable ingress remains separate. Research C already uses checked
-     context references and returned result packets. Rebuilding these consumers
-     does not add research language features.
    - Short-circuit `AND`/`OR` result-register donation checks each operand's
      cleanup lifetime independently. A linked left attribute must remain live
      through cleanup without preventing a computed right operand from receiving
@@ -281,7 +248,7 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      uses a 300 AST-node body cutoff as a profitability and metadata-size
      policy, not as a semantic safety boundary. Unsupported semantic gates
      still fail closed, including procedure-level `expose`, assembler aliasing,
-     dynamic-index varargs, unsupported receiver/parent lifetime shapes, and
+     dynamic-index varargs, receiver/copyback shapes without proof, and
      interface/member dispatch that cannot be proved monomorphic. When a
      right-hand eager-operator call is inlineable but the left operand is
      already a computed value, the inliner rewrites the whole operator to a
@@ -304,19 +271,20 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      becomes the caller's target type. These assignments are built after final
      type validation, so the inliner sets their target types explicitly. When
      both conversions are needed, a temporary with the declared return type
-     preserves the intermediate result and any conversion error before inline
-     binding cleanup. Nested block expressions retain their caller conversion
-     as well.
-   - A real method call binds the live selected receiver as `a1`. Supported
-     inline direct, computed, attribute and reference-target receivers bind
-     that same selected storage once, independently of read-only summaries or
-     return count. Introduced pointer locals are unlinked on each actual exit;
-     returned owned values survive that cleanup. Unsupported locator/parent
-     lifetimes retain a correct ordinary call. Optional nested-`§this` guard
-     detachment improves cleanup shape without granting receiver liveness.
-     After supplied actual evaluation and live receiver binding, the method
-     initialization guard precedes optional/default-formal evaluation, matching
-     ordinary method entry. Exact scalar accessors add bounded optimizations. A
+     preserves the intermediate result and any conversion error before receiver
+     copyback. Nested block expressions retain their caller conversion as well.
+   - A real method call binds the receiver value directly as `a1`. The inliner
+     may therefore place a proved direct-object receiver in that same storage.
+     For a nested call on the enclosing method's direct `§this`, the current
+     summary proof admits arbitrary internal branches and calls, plus
+     fallthrough, when there is no more than one explicit return. Already-proved
+     receiver aliases are remapped or retained through later clone passes.
+     Multiple explicit returns keep the materialise/copyback path because the
+     summary does not yet prove receiver-owned attribute-link balance on every
+     rewritten exit. Computed receivers, class attributes, reference arguments
+     and flow-substituted receivers also retain their evaluate-once/copyback
+     paths. This is a per-site ownership proof, not a general `§this` shortcut.
+     Exact scalar accessors add two bounded optimizations to that rule. A
      single direct final packed load may donate its register to the surrounding
      `BLOCK_EXPR` and fall through to the next block-end label. The ordinary
      method-entry initialization check may be omitted only for a direct factory

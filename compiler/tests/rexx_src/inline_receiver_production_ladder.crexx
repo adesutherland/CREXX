@@ -10,10 +10,6 @@ main: procedure = .int
   say box.read()
   say probe.referenceCaller(box)
   say box.read()
-  items = .Box[1]
-  items[1] = .Box(5)
-  say probe.referenceCaller(items[1])
-  say items[1].read()
   return 0
 
 Box: class

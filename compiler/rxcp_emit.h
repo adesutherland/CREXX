@@ -110,18 +110,9 @@ void output_apply_trace_source_ids(OutputFragment *output,
                                    unsigned int clause_id);
 
 void type_promotion(ASTNode *node);
-/* A scalar class-slot value access that needs no storage locator. The prefix
- * describes the declared component, before any expression promotion. */
-const char *typed_attribute_access_prefix(ASTNode *node);
 void add_variable_metadata(ASTNode* node);
 void clear_variable_metadata(ASTNode* node);
 void emit_scope_reference_lifetimes(OutputFragment *output, ASTNode *node);
-/* Exact source predicate contexts; these do not create a value temporary. */
-int integer_if_comparison(ASTNode *node);
-int integer_if_literal_block(ASTNode *node);
-int integer_if_literal_leave(ASTNode *node);
-void emit_integer_if_comparison(ASTNode *node);
-void emit_block_expr_end_cleanup(OutputFragment *output, ASTNode *node);
 void clear_scope_variable_metadata(OutputFragment *output, ASTNode *node);
 void clear_global_variable_metadata(ASTNode *node);
 
@@ -146,7 +137,6 @@ void emit_flow(ASTNode *node, void *payload);
 void emit_expression(ASTNode *node, void *payload);
 int is_interface_member_call(ASTNode *node);
 int is_interface_factory_call(ASTNode *node);
-int call_result_needs_private_register(ASTNode *node);
 int is_constant(ASTNode* node);
 char* format_constant(ValueType type, ASTNode* node);
 char* type_to_prefix(ValueType value_type);

@@ -785,34 +785,7 @@ static void parse_numeric_literal(ASTNode *node, ValueType type) {
         payload->changed = 1;
     }
 
-/* A folded dynamic subscript must keep its runtime check if a call-site
- * literal would otherwise turn it into an invalid static subscript. */
-static int outside_index_range(ASTNode *node, rxinteger value) {
-    ASTNode *parent = node->parent;
-    Symbol *symbol;
-    int index;
-
-    if (!parent || node->target_type != TP_INTEGER) return 0;
-    if (parent->node_type == OP_ARG_VALUE || parent->node_type == OP_ARG_IX_EXISTS)
-        return value < 1;
-    if (parent->node_type != VAR_TARGET && parent->node_type != VAR_REFERENCE &&
-        parent->node_type != VAR_SYMBOL) return 0;
-    symbol = parent->symbolNode ? parent->symbolNode->symbol : NULL;
-    index = ast_chdi(node);
-    if (!symbol || index < 0 || (size_t)index >= symbol->value_dims ||
-        !symbol->dim_base || !symbol->dim_elements) return 0;
-    return value < symbol->dim_base[index] || (symbol->dim_elements[index] &&
-           value > (rxinteger)symbol->dim_base[index] + symbol->dim_elements[index] - 1);
-}
-
-/* A guarded operation specialized by the inliner still executes under its
- * original signal policy. Authored constant arithmetic keeps its diagnostic. */
-static void integer_fold_error(ASTNode *node, const char *message) {
-    if (!node->from_inline_literal) mknd_err(node, message);
-}
-
     static void rewrite_to_integer_constant(ASTNode* node, Payload* payload, rxinteger value) {
-        if (node->from_inline_literal && outside_index_range(node, value)) return;
         ast_prnc(node);
         node->value_type = TP_INTEGER;
         node->node_type = CONSTANT;
@@ -1179,6 +1152,7 @@ static walker_result opt1_walker(walker_direction direction,
     size_t buffer_length;
     int can_do_code_folding = 1;
     int compare;
+    int index;
 
     if (direction == in) {
         /* IN - TOP DOWN */
@@ -1191,12 +1165,6 @@ static walker_result opt1_walker(walker_direction direction,
         else child2 = NULL;
         if (child2) child3 = child2->sibling;
         else child3 = NULL;
-        /* Integer/boolean VALUE actuals can make a formerly dynamic callee
-         * expression constant. Keep that origin through successive folds. */
-        if ((child1 && child1->node_type == CONSTANT && child1->from_inline_literal) ||
-            (child2 && child2->node_type == CONSTANT && child2->from_inline_literal))
-            node->from_inline_literal = 1;
-
 
         if (node->node_type == IF) {
             if (child1 && child1->node_type == CONSTANT) {
@@ -1241,8 +1209,10 @@ static walker_result opt1_walker(walker_direction direction,
                     ast_rpl(node, child1);
                     payload->changed = 1;
                 }
-                /* With a nonconstant left operand, AND false still evaluates
-                 * that operand. Keep its effects and possible failure. */
+                else {
+                    /* The result must be false */
+                    rewrite_to_boolean_constant(node, payload,0);
+                }
             }
         }
 
@@ -1268,13 +1238,16 @@ static walker_result opt1_walker(walker_direction direction,
 
             /* If child2 is constant - either fold or prune */
             else if (child2->node_type == CONSTANT) {
-                if (!child2->int_value) {
+                if (child2->int_value) {
+                    /* The result must be true */
+                    rewrite_to_boolean_constant(node, payload,1);
+                }
+                else {
 
                     /* The result == child1 */
                     ast_rpl(node, child1);
                     payload->changed = 1;
                 }
-                /* OR true still evaluates a nonconstant left operand. */
             }
         }
 
@@ -1533,7 +1506,7 @@ static walker_result opt1_walker(walker_direction direction,
                             if (rxinteger_checked_add(child1->int_value, child2->int_value, &folded)) {
                                 rewrite_to_integer_constant(node, payload, folded);
                             }
-                            else integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                            else mknd_err(node, "OVERFLOW_UNDERFLOW");
                         }
                         break;
 
@@ -1571,7 +1544,7 @@ static walker_result opt1_walker(walker_direction direction,
                             if (rxinteger_checked_sub(child1->int_value, child2->int_value, &folded)) {
                                 rewrite_to_integer_constant(node, payload, folded);
                             }
-                            else integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                            else mknd_err(node, "OVERFLOW_UNDERFLOW");
                         }
                         break;
 
@@ -1609,7 +1582,7 @@ static walker_result opt1_walker(walker_direction direction,
                             if (rxinteger_checked_mul(child1->int_value, child2->int_value, &folded)) {
                                 rewrite_to_integer_constant(node, payload, folded);
                             }
-                            else integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                            else mknd_err(node, "OVERFLOW_UNDERFLOW");
                         }
                         break;
 
@@ -1647,7 +1620,7 @@ static walker_result opt1_walker(walker_direction direction,
                             if (rxinteger_checked_pow(child1->int_value, child2->int_value, &folded)) {
                                 rewrite_to_integer_constant(node, payload, folded);
                             }
-                            else integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                            else mknd_err(node, "OVERFLOW_UNDERFLOW");
                         }
                         break;
 
@@ -1682,9 +1655,9 @@ static walker_result opt1_walker(walker_direction direction,
                         }
                         else {
                             /* Never Happens */
-                            if (child2->int_value == 0) integer_fold_error(node, "DIVISION_BY_ZERO");
+                            if (child2->int_value == 0) mknd_err(node, "DIVISION_BY_ZERO");
                             else if (child1->int_value == RXINTEGER_MIN && child2->int_value == -1) {
-                                integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                                mknd_err(node, "OVERFLOW_UNDERFLOW");
                             }
                             else rewrite_to_integer_constant(node, payload,
                                                              child1->int_value / child2->int_value);
@@ -1724,9 +1697,9 @@ static walker_result opt1_walker(walker_direction direction,
                             free(result_string);
                         }
                         else { /* Must be integer */
-                            if (child2->int_value == 0) integer_fold_error(node, "DIVISION_BY_ZERO");
+                            if (child2->int_value == 0) mknd_err(node, "DIVISION_BY_ZERO");
                             else if (child1->int_value == RXINTEGER_MIN && child2->int_value == -1) {
-                                integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                                mknd_err(node, "OVERFLOW_UNDERFLOW");
                             }
                             else rewrite_to_integer_constant(node, payload,
                                                              child1->int_value / child2->int_value);
@@ -1770,9 +1743,9 @@ static walker_result opt1_walker(walker_direction direction,
                         }
                         else {
                             /* Must be integer */
-                            if (child2->int_value == 0) integer_fold_error(node, "DIVISION_BY_ZERO");
+                            if (child2->int_value == 0) mknd_err(node, "DIVISION_BY_ZERO");
                             else if (child1->int_value == RXINTEGER_MIN && child2->int_value == -1) {
-                                integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                                mknd_err(node, "OVERFLOW_UNDERFLOW");
                             }
                             else rewrite_to_integer_constant(node, payload,
                                                              child1->int_value % child2->int_value);
@@ -1872,7 +1845,7 @@ static walker_result opt1_walker(walker_direction direction,
                             else if (rxinteger_checked_neg(child1->int_value, &folded)) {
                                 rewrite_to_integer_constant(node, payload, folded);
                             }
-                            else integer_fold_error(node, "OVERFLOW_UNDERFLOW");
+                            else mknd_err(node, "OVERFLOW_UNDERFLOW");
                         }
                         break;
 
@@ -1935,8 +1908,38 @@ static walker_result opt1_walker(walker_direction direction,
                     }
 
                     case CONSTANT:
-                        if (outside_index_range(node, node->int_value))
-                            mknd_err(node, "OUT_OF_RANGE");
+                        // TODO - This logic validates that a constant is in range if it is a array subscript - is this this right place for it?
+                        /* Check for array out of range errors */
+                        if ( node->parent &&
+                             ( node->parent->node_type == VAR_REFERENCE ||
+                               node->parent->node_type == VAR_TARGET ||
+                               node->parent->node_type == VAR_SYMBOL ) ) {
+                            if (node->target_type == TP_INTEGER) {
+                                Symbol *array_symbol = node->parent->symbolNode
+                                        ? node->parent->symbolNode->symbol : 0;
+                                index = ast_chdi(node);
+                                /* This fold also runs before validation has finished.
+                                 * Missing import/type information must reach its
+                                 * diagnostic rather than indexing absent bounds. */
+                                if (array_symbol && index >= 0 &&
+                                    (size_t)index < array_symbol->value_dims &&
+                                    array_symbol->dim_base && array_symbol->dim_elements) {
+                                    if (node->int_value < array_symbol->dim_base[index]) {
+                                        mknd_err(node, "OUT_OF_RANGE");
+                                    } else if (array_symbol->dim_elements[index] &&
+                                               node->int_value > (rxinteger)array_symbol->dim_base[index] +
+                                                       array_symbol->dim_elements[index] - 1) {
+                                        mknd_err(node, "OUT_OF_RANGE");
+                                    }
+                                }
+                            }
+                        }
+                        else if (node->parent && (node->parent->node_type == OP_ARG_VALUE || node->parent->node_type == OP_ARG_IX_EXISTS)) {
+                            if (node->target_type == TP_INTEGER) { /* This 'must' be true */
+                                if (node->int_value < 1)
+                                    mknd_err(node, "OUT_OF_RANGE");
+                            }
+                        }
                         break;
 
                     default:;
@@ -2097,8 +2100,8 @@ static OperandType constant_substitution_assembler_operand_type(ASTNode *node,
  * validation pass. Constant propagation may remove one of those assignments,
  * but only when every affected assembler statement has a legal immediate
  * form. A read-only RXAS operand is not necessarily an immediate operand. */
-int rxcp_constant_substitution_preserves_assembler_forms(Symbol *symbol,
-                                                         ValueType replacement_type) {
+static int constant_substitution_preserves_assembler_forms(Symbol *symbol,
+                                                           ValueType replacement_type) {
     size_t i;
 
     if (!symbol) return 1;
@@ -2211,7 +2214,6 @@ static void copy_constant_value_to_symbol_nodes(Symbol *symbol, Payload *payload
         if (constant_symbol_use_keeps_identifier(n)) continue;
 
         n->node_type = CONSTANT;
-        n->from_inline_literal = value_node->from_inline_literal;
         n->value_type = value_type;
         if (n->target_type == TP_UNKNOWN) n->target_type = value_type;
         n->int_value = int_value;
@@ -2271,18 +2273,6 @@ static int symbol_has_non_declaration_write(Symbol *symbol, ASTNode *declaration
     return found;
 }
 
-/* A direct invalid subscript has no expression to leave for the VM.
- * Keep the formal in its ordinary register for that use. */
-static int inline_literal_indices_are_valid(Symbol *symbol, ASTNode *literal) {
-    size_t i;
-    if (literal->value_type != TP_INTEGER) return 1;
-    for (i = 0; i < sym_nond(symbol); i++) {
-        ASTNode *use = sym_trnd(symbol, i)->node;
-        if (use && outside_index_range(use, literal->int_value)) return 0;
-    }
-    return 1;
-}
-
 static void explicit_constant_in_scope(Symbol *symbol, Payload *payload) {
     ASTNode *target_node;
     ASTNode *value_node;
@@ -2314,22 +2304,7 @@ static void explicit_constant_in_scope(Symbol *symbol, Payload *payload) {
         return;
     }
 
-    /* Inline literal bindings are optional facts introduced after assembler
-     * validation. Admit them sequentially against the current operand forms:
-     * two individually legal immediate substitutions can conflict together.
-     * An ordinary assignment retains this exact initializer when storage is
-     * still needed. Authored constants keep their existing mandatory folding
-     * and subsequent validation; they are never silently made mutable. */
-    if (target_node->parent->is_compiler_added &&
-        (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_node->value_type) ||
-         !inline_literal_indices_are_valid(symbol, value_node))) {
-        target_node->parent->node_type = ASSIGN;
-        payload->changed = 1;
-        return;
-    }
-
     prepare_explicit_binary_constant_alias(symbol, value_node);
-    if (target_node->parent->is_compiler_added) value_node->from_inline_literal = 1;
     copy_constant_value_to_symbol_nodes(symbol, payload, value_node);
     ast_prun(target_node->parent);
 }
@@ -2425,17 +2400,12 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
     ValueType value_type;
     rxinteger int_value;
     int bool_value;
-    int from_inline_literal = 0;
     double float_value;
     char *decimal_value;
     char *node_string;
     size_t node_string_length;
 
-    /* An inline binding may introduce an explicit constant after validation.
-     * Its initializer belongs to that invocation, including inside a loop;
-     * it is not an implicit callable-entry constant. */
-    if (payload->explicit_constants_only ||
-        constant_definition_for_symbol(symbol, NULL, NULL)) {
+    if (payload->explicit_constants_only) {
         explicit_constant_in_scope(symbol, payload);
         return;
     }
@@ -2467,15 +2437,13 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
         }
         value_type = value_node->value_type;
         int_value = value_node->int_value;
-        from_inline_literal = value_node->from_inline_literal;
-        if (from_inline_literal && !inline_literal_indices_are_valid(symbol, value_node)) return;
         bool_value = value_node->bool_value;
         float_value = value_node->float_value;
         decimal_value = value_node->decimal_value; /* Memory management is owned by the node */
         node_string = value_node->node_string;
         node_string_length = value_node->node_string_length;
 
-        if (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+        if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
 
         /* Prune the original assignment from the tree */
         ast_prun(n->parent);
@@ -2501,15 +2469,13 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 value_node = m->sibling;
                 value_type = value_node->value_type;
                 int_value = value_node->int_value;
-                from_inline_literal = value_node->from_inline_literal;
-                if (from_inline_literal && !inline_literal_indices_are_valid(symbol, value_node)) return;
                 bool_value = value_node->bool_value;
                 float_value = value_node->float_value;
                 decimal_value = value_node->decimal_value; /* Memory management is owned by the node */
                 node_string = value_node->node_string;
                 node_string_length = value_node->node_string_length;
 
-                if (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+                if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
 
                 /* Remove the assign */
                 ast_prun(m->parent);
@@ -2546,7 +2512,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string_length = 1;
             }
 
-            if (!rxcp_constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+            if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
 
             /* Remove the define */
             m = sym_trnd(symbol,0)->node->parent;
@@ -2563,7 +2529,6 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
         n = sym_trnd(symbol, i)->node;
         if (constant_symbol_use_keeps_identifier(n)) continue;
         n->node_type = CONSTANT;
-        n->from_inline_literal = from_inline_literal;
         n->value_type = value_type;
         n->int_value = int_value;
         n->float_value = float_value;
@@ -2639,9 +2604,15 @@ void propagate_explicit_constants(Context *context) {
     }
 }
 
-/* Step 2: record read-only formal effects for summaries. This is not passing
- * mode or snapshot ownership: every ordinary actual still captures a value,
- * and only EXPOSE/implicit receivers retain caller storage. */
+/* Step 2
+ * - Mark pass-by-value formals that are provably read-only so the emitter can
+ *   reuse the incoming argument register instead of materialising a defensive
+ *   local copy.
+ *
+ * This is semantic copy elision, not a type-based shortcut and not a change to
+ * pass-by-reference semantics: writable by-value formals must still get an
+ * isolated local register.
+ */
 static walker_result opt2_walker(walker_direction direction,
                                  ASTNode* node,
                                  void *pload) {
@@ -2674,7 +2645,8 @@ static walker_result opt2_walker(walker_direction direction,
                             break;
                         }
                     }
-                    /* This effect hint does not authorize caller aliasing. */
+                    /* A read-only by-value formal can safely share the incoming
+                     * argument register in both no-opt and opt builds. */
                     if (is_constant) node->is_const_arg = 1;
                 }
             }

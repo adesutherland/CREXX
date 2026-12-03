@@ -25,8 +25,7 @@ l8dostart:
    brt l8doend,r2
    .srcstep 7 7 17 "inline_test_bool_expr_negative.crexx" 6 5 20 "    if isTwo(i) | 0 then say \"truthy\" i"
    .traceevent "V" 6 "R" "I" "r" 0 7 7 0 "i" ""
-   icopy r4,r0
-   call1 r4,isTwo(),r4
+   call1 r4,isTwo(),r0
    .traceevent "F" 4 "R" "B" "r" 4 7 7 0 "istwo" ""
    brt l18orend,r4
    load r4,0
@@ -68,11 +67,10 @@ isTwo() .locals=2
    .srcstep 17 17 17 "inline_test_bool_expr_negative.crexx" 12 1 24 "isTwo: procedure = .int"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_bool_expr_negative.crexx" 13 7 17 "  arg val = .int"
-   .meta "inline_test_bool_expr_negative.istwo.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_bool_expr_negative.istwo.val"="b" ".int" a1
    .srcstep 16 16 17 "inline_test_bool_expr_negative.crexx" 14 3 17 "  return val = 2"
-   .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "val" ""
-   ieq r1,r0,2
+   .traceevent "V" 6 "R" "I" "a" 1 16 16 0 "val" ""
+   ieq r1,a1,2
    btoi r1
    .traceevent "O" 4 "R" "I" "r" 1 16 16 0 "" ""
    ret r1

@@ -158,16 +158,15 @@ main() .locals=10
    load r1,7
    .traceevent "L" 4 "R" "I" "r" 1 12 12 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 1 12 12 0 "value" ""
-   .srcstep 13 13 17 "inline_test_byvalue_arg_reuse.crexx" 18 3 107 "  errors = errors + check(snapshotThenIncrement(value, value) = 78, \"value-snapshot-before-exposed-write\")"
+   .srcstep 13 13 17 "inline_test_byvalue_arg_reuse.crexx" 18 3 95 "  errors = errors + check(snapshotThenIncrement(value, value) = 88, \"ref-overlap-call-parity\")"
    .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "errors" ""
    .traceevent "V" 6 "R" "I" "r" 1 13 13 0 "value" ""
-   icopy r8,r1
    .traceevent "V" 6 "R" "I" "r" 1 13 13 0 "value" ""
-   call2 r3,snapshotThenIncrement(),r8,r1
+   call2 r3,snapshotThenIncrement(),r1,r1
    .traceevent "F" 4 "R" "I" "r" 3 13 13 0 "snapshotthenincrement" ""
-   ieq r5,r3,78
+   ieq r5,r3,88
    .traceevent "O" 4 "R" "B" "r" 5 13 13 0 "" ""
-   load r6,"value-snapshot-before-exposed-write"
+   load r6,"ref-overlap-call-parity"
    .traceevent "L" 4 "R" "S" "r" 6 13 13 0 "" ""
    settp r6,768
    call2 r9,check(),r5,r6
@@ -208,12 +207,11 @@ same() .locals=2
    .srcstep 22 22 17 "inline_test_byvalue_arg_reuse.crexx" 24 1 27 "same: procedure = .boolean"
    numsci 18,1,1
    .srcstep 20 20 17 "inline_test_byvalue_arg_reuse.crexx" 25 7 19 "  arg value = .int"
-   .meta "inline_test_byvalue_arg_reuse.same.value"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_byvalue_arg_reuse.same.value"="b" ".int" a1
    .srcstep 21 21 17 "inline_test_byvalue_arg_reuse.crexx" 26 3 23 "  return value = value"
-   .traceevent "V" 6 "R" "I" "r" 0 21 21 0 "value" ""
-   .traceevent "V" 6 "R" "I" "r" 0 21 21 0 "value" ""
-   ieq r1,r0,r0
+   .traceevent "V" 6 "R" "I" "a" 1 21 21 0 "value" ""
+   .traceevent "V" 6 "R" "I" "a" 1 21 21 0 "value" ""
+   ieq r1,a1,a1
    .traceevent "O" 4 "R" "B" "r" 1 21 21 0 "" ""
    ret r1
    .meta "inline_test_byvalue_arg_reuse.same.value"
@@ -223,8 +221,7 @@ snapshotThenIncrement() .locals=3
    .srcstep 27 27 17 "inline_test_byvalue_arg_reuse.crexx" 28 1 40 "snapshotThenIncrement: procedure = .int"
    numsci 18,1,1
    .srcstep 23 23 17 "inline_test_byvalue_arg_reuse.crexx" 29 7 28 "  arg original_value = .int, expose target = .int"
-   .meta "inline_test_byvalue_arg_reuse.snapshotthenincrement.original_value"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_byvalue_arg_reuse.snapshotthenincrement.original_value"="b" ".int" a1
    .srcstep 24 24 17 "inline_test_byvalue_arg_reuse.crexx" 29 30 50 "  arg original_value = .int, expose target = .int"
    .meta "inline_test_byvalue_arg_reuse.snapshotthenincrement.target"="b" ".int" a2
    .srcstep 25 25 17 "inline_test_byvalue_arg_reuse.crexx" 30 3 22 "  target = target + 1"
@@ -233,8 +230,8 @@ snapshotThenIncrement() .locals=3
    .traceevent "O" 4 "R" "I" "a" 2 25 25 0 "" ""
    .traceevent "A" 6 "R" "I" "a" 2 25 25 0 "target" ""
    .srcstep 26 26 17 "inline_test_byvalue_arg_reuse.crexx" 31 3 38 "  return original_value * 10 + target"
-   .traceevent "V" 6 "R" "I" "r" 0 26 26 0 "original_value" ""
-   imult r2,r0,10
+   .traceevent "V" 6 "R" "I" "a" 1 26 26 0 "original_value" ""
+   imult r2,a1,10
    .traceevent "O" 4 "R" "I" "r" 2 26 26 0 "" ""
    .traceevent "V" 6 "R" "I" "a" 2 26 26 0 "target" ""
    iadd r2,r2,a2
@@ -248,26 +245,19 @@ check() .locals=3
    .srcstep 35 35 17 "inline_test_byvalue_arg_reuse.crexx" 33 1 24 "check: procedure = .int"
    numsci 18,1,1
    .srcstep 28 28 17 "inline_test_byvalue_arg_reuse.crexx" 34 7 24 "  arg passed = .boolean, label = .string"
-   .meta "inline_test_byvalue_arg_reuse.check.passed"="b" ".boolean" r1
-   icopy r1,a1
+   .meta "inline_test_byvalue_arg_reuse.check.passed"="b" ".boolean" a1
    .srcstep 29 29 17 "inline_test_byvalue_arg_reuse.crexx" 34 26 41 "  arg passed = .boolean, label = .string"
-   .meta "inline_test_byvalue_arg_reuse.check.label"="b" ".string" r0
-   brtpandt l156c,a2,512
-   scopy r0,a2
-   br l156d
-l156c:
-   swap r0,a2
-l156d:
+   .meta "inline_test_byvalue_arg_reuse.check.label"="b" ".string" a2
    .srcstep 31 31 17 "inline_test_byvalue_arg_reuse.crexx" 35 3 12 "  if passed then return 0"
-   .traceevent "V" 6 "R" "B" "r" 1 31 31 0 "passed" ""
-   brf l162iffalse,r1
+   .traceevent "V" 6 "R" "B" "a" 1 31 31 0 "passed" ""
+   brf l162iffalse,a1
    .srcstep 32 32 17 "inline_test_byvalue_arg_reuse.crexx" 35 13 17 "  if passed then return 0"
    .srcstep 30 30 17 "inline_test_byvalue_arg_reuse.crexx" 35 18 26 "  if passed then return 0"
    ret 0
 l162iffalse:
    .srcstep 33 33 17 "inline_test_byvalue_arg_reuse.crexx" 36 3 19 "  say \"FAIL\" label"
-   .traceevent "V" 6 "R" "S" "r" 0 33 33 0 "label" ""
-   sconcat r2,"FAIL",r0
+   .traceevent "V" 6 "R" "S" "a" 2 33 33 0 "label" ""
+   sconcat r2,"FAIL",a2
    .traceevent "O" 4 "R" "S" "r" 2 33 33 0 "" ""
    say r2
    .srcstep 34 34 17 "inline_test_byvalue_arg_reuse.crexx" 37 3 11 "  return 1"

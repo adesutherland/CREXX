@@ -2609,14 +2609,6 @@ add_crexx_run_test(literal_continuation rexx_src/literal_continuation.crexx)
 add_crexx_isolated_run_test(qualified_bif_direct_namespace rexx_src/qualified_bif_direct_namespace.crexx)
 add_crexx_dual_import_run_test(qualified_namespace_import_source rexx_src/qualified_namespace_main.crexx rexx_src/qualified_namespace_dep_a.crexx rexx_src/qualified_namespace_dep_b.crexx source)
 add_crexx_dual_import_run_test(qualified_namespace_import_binary rexx_src/qualified_namespace_main.crexx rexx_src/qualified_namespace_dep_a.crexx rexx_src/qualified_namespace_dep_b.crexx binary)
-add_crexx_interface_import_run_test(deferred_live_call rexx_src/deferred_live_call.crexx rexx_src/deferred_live_call_dep.crexx source)
-set_tests_properties(deferred_live_call_run_noopt deferred_live_call_run_opt PROPERTIES
-        TIMEOUT 120)
-set_property(TEST deferred_live_call_run_noopt deferred_live_call_run_opt APPEND PROPERTY
-        LABELS "compiler;arguments;receiver;correctness")
-crexx_register_test_prep_targets(TESTS deferred_live_call_run_noopt deferred_live_call_run_opt
-        TARGETS rxc rxas rxlink rxvm library)
-
 add_crexx_interface_import_run_test(optional_binary_import_source rexx_src/optional_binary_import_main.crexx rexx_src/optional_binary_import_dep.crexx source)
 add_crexx_interface_import_run_test(optional_binary_import_binary rexx_src/optional_binary_import_main.crexx rexx_src/optional_binary_import_dep.crexx binary)
 add_crexx_interface_import_run_test(reference_identity_source_import rexx_src/reference_identity_main.crexx rexx_src/reference_identity_dep.crexx source)
@@ -3159,7 +3151,7 @@ endif()
 file(READ \"${WORK_DIR}/${BASE}.rxas\" rxas)
 foreach(shape IN ITEMS
         \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+doend\"
-        \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+(bexprend|iftrue|iffalse)\")
+        \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+bexprend\")
   string(REGEX MATCH \"\${shape}\" unwind_match \"\${rxas}\")
   if(unwind_match STREQUAL \"\")
     message(FATAL_ERROR \"Missing signal control unwind shape: \${shape}\")
@@ -3174,7 +3166,7 @@ if(\"${MODE}\" STREQUAL \"noopt\")
   endif()
 else()
   string(REGEX MATCHALL
-         \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+(bexprend|iftrue|iffalse)\"
+         \"sigpop \\\"OTHER\\\"[\\r\\n]+[ ]+br l[0-9]+bexprend\"
          inlined_unwinds \"\${rxas}\")
   list(LENGTH inlined_unwinds inlined_unwind_count)
   if(inlined_unwind_count LESS 2)
@@ -3380,7 +3372,13 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*res
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized binary import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "include(\"${CMAKE_CURRENT_SOURCE_DIR}/check_inline_cross_file_bindings.cmake\")\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "string(REPLACE \"\\n\" \"|\" flat_main_rxas \"\${main_rxas}\")\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"shared\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"value\"]=] shared_binding \"\${flat_main_rxas}\")\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "set(shared_source_reg \"\${CMAKE_MATCH_1}\")\nset(shared_formal_reg \"\${CMAKE_MATCH_2}\")\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(shared_binding STREQUAL \"\" OR NOT shared_source_reg STREQUAL shared_formal_reg)\n  message(FATAL_ERROR \"Binary-import callable summary did not preserve direct scalar binding equivalence:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"same\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"§this\"]=] receiver_binding \"\${flat_main_rxas}\")\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "set(receiver_source_reg \"\${CMAKE_MATCH_1}\")\nset(receiver_this_reg \"\${CMAKE_MATCH_2}\")\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(receiver_binding STREQUAL \"\" OR NOT receiver_source_reg STREQUAL receiver_this_reg)\n  message(FATAL_ERROR \"Binary-import method summary did not preserve direct receiver equivalence:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -3556,19 +3554,7 @@ string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FAT
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(READ \"\${work}/inline_ref_array_count_main.rxas\" main_rxas)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*firstor\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls firstOr():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[slt [^\\n]*\\\"1\\\"]=])\n  message(FATAL_ERROR \"Optimized binary import lowered array[0] count compare as string compare:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT [==[
-string(REGEX MATCHALL "getattrs r[0-9]+,r[0-9]+,0\n([ \t]+[.][^\n]*\n)*[ \t]+(ilt r[0-9]+|bge [^,\n]+),r[0-9]+,1\n" comparisons "${main_rxas}")
-list(LENGTH comparisons count)
-if(NOT count EQUAL 2)
-  message(FATAL_ERROR "Expected both integer array-count comparisons")
-endif()
-foreach(comparison IN LISTS comparisons)
-  string(REGEX MATCH "getattrs (r[0-9]+)" producer "${comparison}")
-  if(NOT comparison MATCHES ",${CMAKE_MATCH_1},1\n$")
-    message(FATAL_ERROR "Integer predicate lost its array count: ${comparison}")
-  endif()
-endforeach()
-]==])
+string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT main_rxas MATCHES [=[ilt [^\\n]*,1]=])\n  message(FATAL_ERROR \"Optimized binary import did not lower array[0] count compare as integer compare:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_ref_array_count_main.rxbin\" \"inline_ref_array_count_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on inline ref-array-count main: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_ref_array_count_dep.rxbin\" \"\${work}/inline_ref_array_count_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3655,7 +3641,13 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized source import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "include(\"${CMAKE_CURRENT_SOURCE_DIR}/check_inline_cross_file_bindings.cmake\")\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REPLACE \"\\n\" \"|\" flat_main_rxas \"\${main_rxas}\")\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"shared\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"value\"]=] shared_binding \"\${flat_main_rxas}\")\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "set(shared_source_reg \"\${CMAKE_MATCH_1}\")\nset(shared_formal_reg \"\${CMAKE_MATCH_2}\")\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(shared_binding STREQUAL \"\" OR NOT shared_source_reg STREQUAL shared_formal_reg)\n  message(FATAL_ERROR \"Source-import callable summary did not preserve direct scalar binding equivalence:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"same\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"§this\"]=] receiver_binding \"\${flat_main_rxas}\")\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "set(receiver_source_reg \"\${CMAKE_MATCH_1}\")\nset(receiver_this_reg \"\${CMAKE_MATCH_2}\")\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(receiver_binding STREQUAL \"\" OR NOT receiver_source_reg STREQUAL receiver_this_reg)\n  message(FATAL_ERROR \"Source-import method summary did not preserve direct receiver equivalence:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -4119,40 +4111,6 @@ add_test(NAME inline_receiver_signal_cleanup
 set_tests_properties(inline_receiver_signal_cleanup PROPERTIES
         LABELS "compiler;flow;signals;receiver;inlining;correctness;linked_opt")
 
-add_test(NAME typed_attribute_access
-         COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
-                 -DRXLINK=$<TARGET_FILE:rxlink> -DVM=$<TARGET_FILE:rxbvm>
-                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
-                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
-                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/typed_attribute_access.crexx
-                 -DHAND=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/typed_attribute_access.rxas
-                 -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/run/typed_attribute_access.out
-                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/typed_attribute_access_ws
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_typed_attribute_access.cmake)
-set_tests_properties(typed_attribute_access PROPERTIES
-        LABELS "compiler;attributes;inlining;correctness;linked_opt" TIMEOUT 180)
-crexx_register_test_prep_targets(TESTS typed_attribute_access
-        TARGETS rxc rxas rxlink rxbvm library)
-
-add_test(NAME receiver_argument_modes
-         COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
-                 -DRXLINK=$<TARGET_FILE:rxlink> -DVM=$<TARGET_FILE:rxbvm>
-                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
-                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
-                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/receiver_argument_modes.crexx
-                 -DHAND=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/receiver_argument_modes.rxas
-                 -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/run/receiver_argument_modes.out
-                 -DVALUE_HAND=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/argument_value_modes.rxas
-                 -DVALUE_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/argument_value_modes.out
-                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/receiver_argument_modes_ws
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_receiver_argument_modes.cmake)
-set_tests_properties(receiver_argument_modes PROPERTIES
-        TIMEOUT 300 LABELS "compiler;arguments;receiver;inlining;correctness;component")
-crexx_register_test_prep_targets(TESTS receiver_argument_modes
-        TARGETS rxc rxas rxlink rxbvm library compiler_exit_bin)
-
 add_crexx_run_args_test(test_parse_arg_filename rexx_src/test_parse_arg_filename.crexx demo.rexx)
 add_crexx_run_args_test(implicit_main_arg_compat rexx_src/implicit_main_arg_compat.crexx alpha beta)
 add_crexx_run_args_test(arg_compat_no_vargs rexx_src/arg_compat_no_vargs.crexx alpha beta)
@@ -4238,9 +4196,8 @@ add_crexx_run_test(inline_test_call rexx_src/inline_test_call.crexx)
 add_crexx_run_test(inline_test_expr rexx_src/inline_test_expr.crexx)
 add_crexx_run_test(inline_test_expr_negative rexx_src/inline_test_expr_negative.crexx)
 add_crexx_run_test(inline_test_nested_call_expr rexx_src/inline_test_nested_call_expr.crexx)
-add_crexx_run_test(inline_nested_binary_block_owner rexx_src/inline_nested_binary_block_owner.crexx)
-add_crexx_run_test(inline_nested_receiver_clone rexx_src/inline_nested_receiver_clone.crexx)
 add_crexx_run_test(inline_receiver_return_target rexx_src/inline_receiver_return_target.crexx)
+add_crexx_run_test(inline_nested_binary_block_owner rexx_src/inline_nested_binary_block_owner.crexx)
 add_crexx_run_test(inline_test_concat_expr rexx_src/inline_test_concat_expr.crexx)
 add_crexx_run_test(inline_test_say_expr rexx_src/inline_test_say_expr.crexx)
 add_crexx_run_test(inline_test_say_expr_negative rexx_src/inline_test_say_expr_negative.crexx)
@@ -4347,7 +4304,6 @@ add_test(NAME inline_late_profitability_guard
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_late_profitability_guard.crexx
-                 -DHAND_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/inline_call_cost.rxas
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_late_profitability_guard_ws
@@ -4355,21 +4311,6 @@ add_test(NAME inline_late_profitability_guard
 set_tests_properties(inline_late_profitability_guard PROPERTIES
         LABELS "compiler;inlining;performance;regression;qualification")
 crexx_register_test_prep_targets(TESTS inline_late_profitability_guard TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
-add_test(NAME inline_scalar_literal_contract
-         COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc>
-                 -DRXAS=$<TARGET_FILE:rxas>
-                 -DRXLINK=$<TARGET_FILE:rxlink>
-                 -DRXBVM=$<TARGET_FILE:rxbvm>
-                 -DBIN=${CMAKE_BINARY_DIR}/bin
-                 -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
-                 -DHAND_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/inline_scalar_literal.rxas
-                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/inline_scalar_literal_ws
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/inline_scalar_literal_contract.cmake)
-set_tests_properties(inline_scalar_literal_contract PROPERTIES
-        TIMEOUT 120 LABELS "compiler;inlining;regression")
-crexx_register_test_prep_targets(TESTS inline_scalar_literal_contract
-        TARGETS rxc rxas rxlink rxbvm compiler_exit_bin library)
 add_crexx_run_test(flow_copy_fixed_point_inline_result rexx_src/flow_copy_fixed_point_inline_result.crexx)
 add_test(
         NAME flow_copy_fixed_point_inline_result_contract

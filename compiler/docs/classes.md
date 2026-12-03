@@ -140,24 +140,6 @@ At execution time `srcfprocsel`:
 
 If no provider survives selection, the VM raises `FUNCTION_NOT_FOUND`.
 
-Ordinary value actuals are captured once at their evaluation point, then remain
-available to every `match` and the selected factory. `srcfprocsel` is not a
-terminal invocation: its shared argument slots must not carry `REGTP_NOTSYM`
-(the consumable-value bit). A match may change its private value formal without
-consuming the shared snapshot needed by the next candidate or final factory.
-EXPOSE/reference and stem modes, and present/omitted-argument flags, retain their
-ordinary contracts.
-
-The native emitter uses the same argument-status rule for default and named
-interface factories, retaining stable value flags across `srcfprocsel` and
-`dcall`. The selected factory uses ordinary value ingress; no second status
-sequence, caller-cell borrowing or delayed value capture is needed.
-
-The [interface matching fixture](../tests/rexx_src/interface_match_same_module.crexx)
-checks genuine default/named matchers, the selected factory's contents and the
-caller's unchanged source against independently authored
-[expected values](../tests/golden/run/interface_match_same_module.out).
-
 ## Type Operations
 
 Level B now supports:

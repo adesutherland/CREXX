@@ -15,17 +15,16 @@ main: procedure = .int
 
 EarlyReturnValues: class
   values_ = .int[]
-  /* An indexed bound keeps its locator live through the early return. */
-  count_ = .int[]
+  count_ = .int
 
   *: factory
-    count_[1] = 0
+    count_ = 0
     return
 
   append: method = .void
     arg value = .int
-    count_[1] = count_[1] + 1
-    values_[count_[1]] = value
+    count_ = count_ + 1
+    values_[count_] = value
     return
 
   contains: method = .int
@@ -39,10 +38,10 @@ EarlyReturnValues: class
 
   find: method = .int
     arg value = .int
-    do index = 1 to count_[1]
+    do index = 1 to count_
       if values_[index] = value then return index
     end
     return 0
 
   size: method = .int
-    return count_[1]
+    return count_

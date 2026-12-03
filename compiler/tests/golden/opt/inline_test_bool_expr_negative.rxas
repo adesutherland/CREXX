@@ -6,11 +6,11 @@
 
 main() .locals=7
    .meta "inline_test_bool_expr_negative.main"="b" ".int" main() ""
-   .srcstep 18 18 17 "inline_test_bool_expr_negative.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 17 17 17 "inline_test_bool_expr_negative.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_bool_expr_negative.crexx" 4 3 46 "  say \"Starting bool inline negative test...\""
    say "Starting bool inline negative test..."
-   .srcstep 14 14 17 "inline_test_bool_expr_negative.crexx" 5 3 5 "  do i = 1 to 3"
+   .srcstep 13 13 17 "inline_test_bool_expr_negative.crexx" 5 3 5 "  do i = 1 to 3"
    .srcstep 2 2 17 "inline_test_bool_expr_negative.crexx" 5 6 11 "  do i = 1 to 3"
    .meta "inline_test_bool_expr_negative.main.i"="b" ".int" r0
    load r0,1
@@ -23,49 +23,44 @@ l8dostart:
    .srcstep 3 3 17 "inline_test_bool_expr_negative.crexx" 5 12 16 "  do i = 1 to 3"
    igt r2,r0,r1
    brt l8doend,r2
-   .srcstep 11 11 17 "inline_test_bool_expr_negative.crexx" 6 5 16 "    if isTwo(i) | 0 then say \"truthy\" i"
-   .srcstep 8 8 17 "inline_test_bool_expr_negative.crexx" 6 8 13 "    if isTwo(i) | 0 then say \"truthy\" i"
-   .srcstep 5 5 33 "inline_test_bool_expr_negative.crexx" 6 14 15 "    if isTwo(i) | 0 then say \"truthy\" i"
+   .srcstep 10 10 17 "inline_test_bool_expr_negative.crexx" 6 5 16 "    if isTwo(i) | 0 then say \"truthy\" i"
+   .srcstep 7 7 17 "inline_test_bool_expr_negative.crexx" 6 8 13 "    if isTwo(i) | 0 then say \"truthy\" i"
+   .srcstep 5 5 33 "inline_test_bool_expr_negative.crexx" 13 7 10 "  arg val = .int"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r3,r0
-   .traceevent "A" 6 "R" "I" "r" 3 5 5 0 "__inline_value_arg_15_0" ""
-   .srcstep 6 6 33 "inline_test_bool_expr_negative.crexx" 13 7 10 "  arg val = .int"
-   .traceevent "V" 6 "R" "I" "r" 3 6 6 0 "__inline_value_arg_15_0" ""
+   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "val" ""
+   .srcstep 6 6 17 "inline_test_bool_expr_negative.crexx" 14 3 17 "  return val = 2"
+   .traceevent "V" 6 "R" "I" "r" 0 10 10 0 "val" ""
+   ieq r3,r0,2
+   btoi r3
+   .traceevent "O" 4 "R" "I" "r" 3 10 10 0 "" ""
    icopy r4,r3
-   .traceevent "A" 6 "R" "I" "r" 4 6 6 0 "val" ""
-   .srcstep 7 7 17 "inline_test_bool_expr_negative.crexx" 14 3 17 "  return val = 2"
-   .traceevent "V" 6 "R" "I" "r" 4 11 11 0 "val" ""
-   ieq r5,r4,2
-   btoi r5
-   .traceevent "O" 4 "R" "I" "r" 5 11 11 0 "" ""
-   icopy r6,r5
 l49bexprend:
-   brf l27iffalse,r6
-   .srcstep 12 12 17 "inline_test_bool_expr_negative.crexx" 6 17 18 "    if isTwo(i) | 0 then say \"truthy\" i"
-   .srcstep 9 9 17 "inline_test_bool_expr_negative.crexx" 6 26 40 "    if isTwo(i) | 0 then say \"truthy\" i"
+   brf l27iffalse,r4
+   .srcstep 11 11 17 "inline_test_bool_expr_negative.crexx" 6 17 18 "    if isTwo(i) | 0 then say \"truthy\" i"
+   .srcstep 8 8 17 "inline_test_bool_expr_negative.crexx" 6 26 40 "    if isTwo(i) | 0 then say \"truthy\" i"
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "i" ""
+   sconcat r5,"truthy",r0
+   .traceevent "O" 4 "R" "S" "r" 5 8 8 0 "" ""
+   say r5
+   br l27ifend
+   .srcstep 12 12 17 "inline_test_bool_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
+l27iffalse:
+   .srcstep 9 9 17 "inline_test_bool_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
    itos r0
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "i" ""
-   sconcat r4,"truthy",r0
-   .traceevent "O" 4 "R" "S" "r" 4 9 9 0 "" ""
-   say r4
-   br l27ifend
-   .srcstep 13 13 17 "inline_test_bool_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
-l27iffalse:
-   .srcstep 10 10 17 "inline_test_bool_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 10 10 0 "i" ""
-   sconcat r3,"falsey",r0
-   .traceevent "O" 4 "R" "S" "r" 3 10 10 0 "" ""
-   say r3
+   sconcat r6,"falsey",r0
+   .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""
+   say r6
 l27ifend:
 l8doinc:
    .srcstep 4 4 17 "inline_test_bool_expr_negative.crexx" 5 6 7 "  do i = 1 to 3"
    inc r0
-   .srcstep 15 15 17 "inline_test_bool_expr_negative.crexx" 8 3 6 "  end"
+   .srcstep 14 14 17 "inline_test_bool_expr_negative.crexx" 8 3 6 "  end"
    br l8dostart
 l8doend:
    .meta "inline_test_bool_expr_negative.main.i"
-   .srcstep 16 16 17 "inline_test_bool_expr_negative.crexx" 9 3 44 "  say \"Bool inline negative test finished.\""
+   .srcstep 15 15 17 "inline_test_bool_expr_negative.crexx" 9 3 44 "  say \"Bool inline negative test finished.\""
    say "Bool inline negative test finished."
-   .srcstep 17 17 17 "inline_test_bool_expr_negative.crexx" 10 3 11 "  return 0"
+   .srcstep 16 16 17 "inline_test_bool_expr_negative.crexx" 10 3 11 "  return 0"
    ret 0

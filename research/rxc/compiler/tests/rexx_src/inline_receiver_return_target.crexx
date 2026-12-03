@@ -1,0 +1,53 @@
+options levelb
+namespace inline_receiver_return_target
+
+main: procedure
+  source = .Box('source')
+  target = .Box('target')
+  call target.copyFrom(source)
+  say source.text() target.text()
+  call target.copyComputed(source)
+  say source.text() target.text()
+  call target.writePlain('writeback')
+  say source.text() target.text()
+  call target.shadowFrom(source)
+  say source.text() target.text()
+  return
+
+identity: procedure = .string
+  arg value = .string
+  return value
+
+writeOutput: procedure = .void
+  arg expose output = .string, input = .string
+  output = input
+  return
+
+Box: class
+  value_ = .string
+  *: factory
+    arg text = .string
+    value_ = text
+    return
+  text: method = .string
+    return value_
+  copyFrom: method = .void
+    arg parent = .Box
+    value_ = parent.text()
+    return
+  copyComputed: method = .void
+    arg parent = .Box
+    value_ = identity(parent.text()) || '-computed'
+    return
+  writePlain: method = .void
+    arg text = .string
+    call writeOutput(value_, text)
+    return
+  shadowFrom: method = .void
+    arg parent = .Box
+    do
+      value_ = .string
+      value_ = parent.text()
+      say value_
+    end
+    return

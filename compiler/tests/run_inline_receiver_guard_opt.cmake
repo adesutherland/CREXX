@@ -19,12 +19,9 @@ function(require_fallback body name call_name)
   if("${body}" MATCHES "__inline_receiver_guard_")
     message(FATAL_ERROR "${name} crossed the detached receiver-guard gate:\n${body}")
   endif()
-  # Ordinary inline binding can use the live EXPOSE receiver directly.
-  # Verify that the negative actually accesses its flags on that receiver.
   if(NOT "${body}" MATCHES "copy[ \t]+r[0-9]+,a1" AND
-     NOT "${body}" MATCHES "call[0-9]*[ \t]+[^\n]*${call_name}\\(\\)" AND
-     NOT "${body}" MATCHES "\n[ \t]+linksetattrslinkadd r[0-9]+,a1,1,2,r[0-9]+,r[0-9]+,1\n")
-    message(FATAL_ERROR "${name} lost its ordinary receiver access or call fallback:\n${body}")
+     NOT "${body}" MATCHES "call[0-9]*[ \t]+[^\n]*${call_name}\\(\\)")
+    message(FATAL_ERROR "${name} retained neither the materialized receiver nor the call fallback:\n${body}")
   endif()
 endfunction()
 

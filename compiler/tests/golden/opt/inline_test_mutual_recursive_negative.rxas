@@ -31,11 +31,10 @@ left() .locals=4
    .srcstep 10 10 17 "inline_test_mutual_recursive_negative.crexx" 9 1 23 "left: procedure = .int"
    numsci 18,1,1
    .srcstep 8 8 17 "inline_test_mutual_recursive_negative.crexx" 10 7 17 "  arg val = .int"
-   .meta "inline_test_mutual_recursive_negative.left.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_mutual_recursive_negative.left.val"="b" ".int" a1
    .srcstep 9 9 17 "inline_test_mutual_recursive_negative.crexx" 11 3 24 "  return right(val - 1)"
-   .traceevent "V" 6 "R" "I" "r" 0 9 9 0 "val" ""
-   isub r2,r0,1
+   .traceevent "V" 6 "R" "I" "a" 1 9 9 0 "val" ""
+   isub r2,a1,1
    .traceevent "O" 4 "R" "I" "r" 2 9 9 0 "" ""
    call1 r3,right(),r2
    .traceevent "F" 4 "R" "I" "r" 3 9 9 0 "right" ""
@@ -47,11 +46,10 @@ right() .locals=4
    .srcstep 13 13 17 "inline_test_mutual_recursive_negative.crexx" 13 1 24 "right: procedure = .int"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_mutual_recursive_negative.crexx" 14 7 17 "  arg val = .int"
-   .meta "inline_test_mutual_recursive_negative.right.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_mutual_recursive_negative.right.val"="b" ".int" a1
    .srcstep 12 12 17 "inline_test_mutual_recursive_negative.crexx" 15 3 23 "  return left(val - 1)"
-   .traceevent "V" 6 "R" "I" "r" 0 12 12 0 "val" ""
-   isub r2,r0,1
+   .traceevent "V" 6 "R" "I" "a" 1 12 12 0 "val" ""
+   isub r2,a1,1
    .traceevent "O" 4 "R" "I" "r" 2 12 12 0 "" ""
    call1 r3,left(),r2
    .traceevent "F" 4 "R" "I" "r" 3 12 12 0 "left" ""

@@ -25,8 +25,7 @@ l8dostart:
    brt l8doend,r2
    .srcstep 5 5 17 "inline_test_unary_expr.crexx" 6 5 19 "    say -addOne(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r4,r0
-   call1 r5,addOne(),r4
+   call1 r5,addOne(),r0
    .traceevent "F" 4 "R" "I" "r" 5 5 5 0 "addone" ""
    isub r4,0,r5
    itos r4
@@ -34,8 +33,7 @@ l8dostart:
    say r4
    .srcstep 6 6 17 "inline_test_unary_expr.crexx" 7 5 19 "    say +addOne(i)"
    .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "i" ""
-   icopy r5,r0
-   call1 r3,addOne(),r5
+   call1 r3,addOne(),r0
    .traceevent "F" 4 "R" "I" "r" 3 6 6 0 "addone" ""
    icopy r5,r3
    itos r5
@@ -58,11 +56,10 @@ addOne() .locals=2
    .srcstep 14 14 17 "inline_test_unary_expr.crexx" 12 1 25 "addOne: procedure = .int"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_unary_expr.crexx" 13 7 17 "  arg val = .int"
-   .meta "inline_test_unary_expr.addone.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_unary_expr.addone.val"="b" ".int" a1
    .srcstep 13 13 17 "inline_test_unary_expr.crexx" 14 3 17 "  return val + 1"
-   .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "val" ""
-   iadd r1,r0,1
+   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "val" ""
+   iadd r1,a1,1
    .traceevent "O" 4 "R" "I" "r" 1 13 13 0 "" ""
    ret r1
    .meta "inline_test_unary_expr.addone.val"

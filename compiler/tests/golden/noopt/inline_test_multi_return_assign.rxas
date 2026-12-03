@@ -28,8 +28,7 @@ l8dostart:
    .srcstep 5 5 17 "inline_test_multi_return_assign.crexx" 6 5 25 "    result = classify(i)"
    .meta "inline_test_multi_return_assign.main.result"="b" ".int" r1
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r6,r0
-   call1 r1,classify(),r6
+   call1 r1,classify(),r0
    .traceevent "F" 4 "R" "I" "r" 1 5 5 0 "classify" ""
    .traceevent "A" 6 "R" "I" "r" 1 5 5 0 "result" ""
    .srcstep 6 6 17 "inline_test_multi_return_assign.crexx" 7 5 15 "    say result"
@@ -54,11 +53,10 @@ classify() .locals=4
    .srcstep 20 20 17 "inline_test_multi_return_assign.crexx" 12 1 27 "classify: procedure = .int"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_multi_return_assign.crexx" 13 7 17 "  arg val = .int"
-   .meta "inline_test_multi_return_assign.classify.val"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_multi_return_assign.classify.val"="b" ".int" a1
    .srcstep 14 14 17 "inline_test_multi_return_assign.crexx" 14 3 13 "  if val < 0 then return -1"
-   .traceevent "V" 6 "R" "I" "r" 0 14 14 0 "val" ""
-   ilt r1,r0,0
+   .traceevent "V" 6 "R" "I" "a" 1 14 14 0 "val" ""
+   ilt r1,a1,0
    .traceevent "O" 4 "R" "B" "r" 1 14 14 0 "" ""
    brf l39iffalse,r1
    .srcstep 15 15 17 "inline_test_multi_return_assign.crexx" 14 14 18 "  if val < 0 then return -1"
@@ -70,8 +68,8 @@ classify() .locals=4
    ret r3
 l39iffalse:
    .srcstep 17 17 17 "inline_test_multi_return_assign.crexx" 15 3 13 "  if val > 0 then return 1"
-   .traceevent "V" 6 "R" "I" "r" 0 17 17 0 "val" ""
-   igt r3,r0,0
+   .traceevent "V" 6 "R" "I" "a" 1 17 17 0 "val" ""
+   igt r3,a1,0
    .traceevent "O" 4 "R" "B" "r" 3 17 17 0 "" ""
    brf l45iffalse,r3
    .srcstep 18 18 17 "inline_test_multi_return_assign.crexx" 15 14 18 "  if val > 0 then return 1"

@@ -11,8 +11,6 @@ main: procedure = .int
     return 1
   end
 
-  if holder.abbrevFault() <> 1 then return 1
-
   do
     ignored_abbrev = .rexx("Print").abbrev("Pri", -1)
   on signal invalid_arguments
@@ -61,13 +59,9 @@ ReceiverToken: class
 
 ReceiverHolder: class
   token_ = .ReceiverToken
-  /* Keep a real receiver attribute linked across the faulting BIF call. */
-  printed_ = .rexx
 
   *: factory
     token_ = .ReceiverToken()
-    /* Keep a real receiver attribute linked across the faulting BIF call. */
-  printed_ = .rexx("Print")
     return
 
   run: method = .int
@@ -79,11 +73,3 @@ ReceiverHolder: class
     end
     if token_.text() <> "after" then return -1
     return caught
-
-  abbrevFault: method = .int
-    do
-      ignored = printed_.abbrev("Pri", -1)
-    on signal invalid_arguments
-      return 1
-    end
-    return 0

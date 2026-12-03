@@ -148,7 +148,6 @@ static int node_is_detached_class_attribute_read(ASTNode *node) {
 
     symbol = node->symbolNode->symbol;
     if (!symbol_is_class_attribute(symbol)) return 0;
-    if (typed_attribute_access_prefix(node)) return 1;
     if (class_attribute_is_flag_view(symbol)) return 1;
     return class_attribute_is_complex(symbol);
 }
@@ -348,14 +347,6 @@ static int get_call_window(ASTNode *call) {
     ASTNode *ancestor;
     int position = 1;
     int previous_base = -1;
-
-    /* Value actuals are captured as they are evaluated, before later actuals
-     * can change their sources. Their slots must not overlap caller symbols.
-     * This is the existing disjoint window, not a second snapshot arena. */
-    for (argument = call ? call->child : NULL; argument; argument = argument->sibling) {
-        if (ast_argument_passing_mode(call, argument) == AST_ARGUMENT_VALUE)
-            return get_regs(call->scope, call->num_additional_registers);
-    }
 
     /* An UNTIL expression runs on each loop back edge. A call window that
      * aliases a captured caller symbol can destroy a value required on the
@@ -605,52 +596,29 @@ static int block_expr_has_crossed_cleanup_exit(ASTNode *node,
     return 0;
 }
 
-/* A final detached scalar producer already owns the exact BLOCK_EXPR value.
- * Preserve a selected owned capture target, or donate the producer temporary;
- * neither route needs a second component transfer at the block boundary. */
-static int final_scalar_producer_result_register(ASTNode *node, int *result_register) {
+/* An inlined packed getter ends in a single scalar load followed by a direct
+ * LEAVE_WITH.  The load temporary is already the exact value required by the
+ * surrounding expression, so let it become the BLOCK_EXPR result rather than
+ * copying it through a second scalar register.  Keep assignment-destination
+ * coalescing in preference when it is available, and reject every early,
+ * nested or cleanup-crossing exit. */
+static int final_packed_leave_can_donate_result(ASTNode *node) {
     ASTNode *instrs;
     ASTNode *block_expr;
     ASTNode *value;
-    Symbol *target;
-    int assignment_register;
-    char assignment_type;
-    int typed_attribute;
 
     if (!node || node->node_type != LEAVE_WITH || node->sibling ||
         !(instrs = node->parent) || instrs->node_type != INSTRUCTIONS ||
         !(block_expr = instrs->parent) || block_expr->node_type != BLOCK_EXPR ||
         node->association != block_expr || block_expr->register_num != UNSET_REGISTER ||
         block_expr->value_dims != 0 ||
-        !(value = node->child) || value->sibling ||
+        (block_expr->value_type != TP_INTEGER && block_expr->value_type != TP_FLOAT) ||
+        !(value = node->child) || value->sibling || value->node_type != OP_PACKED_AT ||
         value->value_dims != 0 || value->value_type != block_expr->value_type ||
         value->register_num < 0 || value->register_type != 'r' ||
+        inline_block_expr_assignment_target_register(block_expr, NULL, NULL) ||
         block_expr_has_crossed_cleanup_exit(block_expr, block_expr)) {
         return 0;
-    }
-    typed_attribute = typed_attribute_access_prefix(value) && !value->cleanup &&
-                      value->target_type == value->value_type;
-    if (value->node_type == OP_PACKED_AT) {
-        if (block_expr->value_type != TP_INTEGER && block_expr->value_type != TP_FLOAT)
-            return 0;
-    } else if (!typed_attribute) {
-        return 0;
-    }
-    if (inline_block_expr_assignment_target_register(block_expr,
-                                                     &assignment_register,
-                                                     &assignment_type)) {
-        /* Keep the existing assignment winner and its reservation. A fresh
-         * compiler-owned VALUE capture is already safe receiving storage;
-         * direct GET placement preserves that snapshot and its later binding. */
-        target = block_expr->parent->child->symbolNode->symbol;
-        if (!typed_attribute || assignment_type != 'r' || !target->inline_owned_formal ||
-            target->value_dims || target->type != value->value_type ||
-            target->is_arg || target->is_ref_arg || target->is_this || target->is_factory ||
-            target->exposed || target->is_global_var || target->has_reference_target ||
-            target->inline_value_alias) return 0;
-        *result_register = assignment_register;
-    } else {
-        *result_register = value->register_num;
     }
     return 1;
 }
@@ -728,45 +696,6 @@ static int symbol_uses_scoped_register(Symbol *symbol) {
     return symbol_has_recyclable_local_storage_type(symbol);
 }
 
-/* Inline captures live until their own local boundary, whether it is a normal
- * BLOCK_EXPR scope or an inherited generated block. Recycle only owned scalar
- * captures whose uses stay inside it and cannot expose their storage to
- * surviving calls or authored assembler. Reference/aggregate and result
- * lifetimes stay separate. */
-static int symbol_uses_inline_capture_register(Symbol *symbol) {
-    ASTNode *owner;
-    size_t i;
-
-    if (!symbol || !symbol->inline_owned_formal ||
-        symbol->symbol_type != VARIABLE_SYMBOL || !symbol->scope ||
-        symbol->scope->type != SCOPE_LOCAL || symbol->value_dims ||
-        symbol->inline_value_alias || symbol->exposed || symbol->is_global_var ||
-        symbol->is_arg || symbol->is_ref_arg || symbol->is_this ||
-        symbol->is_factory || symbol->has_reference_target) return 0;
-    /* Ordinary named locals already have their own allocation/release path. */
-    if (symbol_uses_scoped_register(symbol)) return 0;
-    owner = symbol->scope->defining_node;
-    if (!owner) return 0;
-    switch (symbol->type) {
-        case TP_BOOLEAN: case TP_INTEGER: case TP_FLOAT:
-        case TP_DECIMAL: case TP_STRING: case TP_BINARY:
-            break;
-        default:
-            return 0;
-    }
-    for (i = 0; i < sym_nond(symbol); ++i) {
-        ASTNode *use = sym_trnd(symbol, i)->node;
-        if (!use) return 0;
-        while (use && use != owner) {
-            if (is_call_node(use) || use->node_type == ASSEMBLER ||
-                use->node_type == OP_REFERENCE) return 0;
-            use = use->parent;
-        }
-        if (use != owner) return 0;
-    }
-    return 1;
-}
-
 /* RXAS has immediate SAY/RETURN forms only for integer, float and string
  * operands.  Other constants (notably binary and decimal values) must retain
  * their allocated register so the expression emitter materialises them with
@@ -802,7 +731,6 @@ static void assign_symbol_registers_worker(Symbol *symbol, void *payload) {
                          symbol->scope->defining_node &&
                          symbol->scope->defining_node->node_type == CLASS_DEF)) {
                 if (symbol_uses_scoped_register(symbol) ||
-                    symbol_uses_inline_capture_register(symbol) ||
                     symbol->inline_borrowed_receiver) {
                     symbol->register_num = get_reg(symbol->scope);
                 } else {
@@ -921,25 +849,6 @@ static void release_borrowed_receiver_registers_for_node(ASTNode *node) {
     free(symbols);
 }
 
-static void release_inline_capture_registers_for_node(ASTNode *node) {
-    Symbol **symbols;
-    size_t i;
-
-    if (!node || !node->scope || node->scope->defining_node != node) return;
-    symbols = scp_syms(node->scope);
-    if (!symbols) return;
-    for (i = 0; symbols[i]; ++i) {
-        Symbol *symbol = symbols[i];
-        if (!symbol_uses_inline_capture_register(symbol) ||
-            symbol->register_type != 'r' || symbol->register_num < 0) continue;
-        /* A BLOCK_EXPR result can still be consumed by its enclosing node. */
-        if (node->register_type == symbol->register_type &&
-            node->register_num == symbol->register_num) continue;
-        ret_reg(node->scope, symbol->register_num);
-    }
-    free(symbols);
-}
-
 /* Returns a child's register to the pool, potentially deferring it if linked */
 static void return_child_reg(ASTNode* child) {
     if (!child || child->register_num == DONT_ASSIGN_REGISTER || child->register_num == UNSET_REGISTER) return;
@@ -1033,7 +942,6 @@ static int defer_reg_return(ASTNode* node) {
     {
         case VAR_SYMBOL:
             if (node->child && node->child->node_type != NOVAL) return 1;
-            if (typed_attribute_access_prefix(node)) return 0;
             if (node->symbolNode && symbol_is_class_attribute(node->symbolNode->symbol)) return 1;
             break;
 
@@ -1155,10 +1063,6 @@ walker_result register_walker(walker_direction direction,
 
             case BLOCK_EXPR:
                 assign_scoped_registers_for_node(node, payload);
-                if (integer_if_literal_block(node)) {
-                    node->register_num = DONT_ASSIGN_REGISTER;
-                    break;
-                }
                 /* A block result written by an early exit must remain distinct
                  * from linked condition/repeat registers cleaned up on that
                  * path. Reserve it before allocating the crossed subtree;
@@ -1166,12 +1070,6 @@ walker_result register_walker(walker_direction direction,
                  * allocation and register reuse. */
                 if (block_expr_has_crossed_cleanup_exit(node, node)) {
                     assign_block_expr_result_register(node);
-                }
-                break;
-
-            case LEAVE_WITH:
-                if (integer_if_literal_leave(node)) {
-                    child1->register_num = DONT_ASSIGN_REGISTER;
                 }
                 break;
 
@@ -1187,10 +1085,11 @@ walker_result register_walker(walker_direction direction,
                     if (c->child->node_type == VAR_TARGET || c->child->node_type == VAR_REFERENCE) {
                         c->register_num = a;
                         c->register_type = 'a';
-                        if (ast_argument_passing_mode(NULL, c) == AST_ARGUMENT_LIVE) {
-                            /* EXPOSE retains the selected caller cell. Ordinary
-                             * formals have callee-local storage even when read
-                             * only; an owned snapshot can be consumed into it. */
+                        if (c->is_ref_arg || c->is_const_arg || c->flow_share_arg_input) {
+                            /* `.ref`, read-only by-value, and NR-26 formals whose
+                             * every physical write was elided keep the incoming
+                             * argument register. Other writable by-value formals
+                             * need an isolated local register. */
                             c->child->symbolNode->symbol->register_num = a;
                             c->child->symbolNode->symbol->register_type = 'a';
                         }
@@ -1211,14 +1110,6 @@ walker_result register_walker(walker_direction direction,
             case DEFINE:
             case ASSIGN:
                 if (node->node_type == ASSIGN && rxcp_binary_memory_is_access(child1)) {
-                    break;
-                }
-                if (node->node_type == ASSIGN && typed_attribute_access_prefix(child1)) {
-                    /* The setter consumes an exact typed literal directly.
-                     * Converted expressions still evaluate and promote first. */
-                    if (is_constant(child2) && child2->value_type == child1->value_type &&
-                        child2->target_type == child1->value_type)
-                        child2->register_num = DONT_ASSIGN_REGISTER;
                     break;
                 }
                 /*
@@ -1281,11 +1172,11 @@ walker_result register_walker(walker_direction direction,
                     /* DONT_ASSIGN_REGISTER if it makes sense to directly assign
                      * the register later from the call sequence of registers
                      * used in the call instruction
-                     * 1. A live symbol can occupy its own argument slot.
-                     *    VALUE slots must remain distinct from their sources.
+                     * 1. If it is a symbol with call by reference or constant it may be possible to
+                     *    assign the symbol to the right register
                      * In this case we try to set the symbol register */
                     if (c->symbolNode &&
-                        ast_argument_passing_mode(node, c) == AST_ARGUMENT_LIVE) {
+                        (c->is_ref_arg || c->is_const_arg || c->flow_share_arg_input)) {
                         /* If the register has not been assigned a register set it
                          * to the arguments register - later the node will therefore be giving
                          * this register too */
@@ -1298,8 +1189,7 @@ walker_result register_walker(walker_direction direction,
                     }
 
                      /* 2. If it is a non-symbol expression we set the register later */
-                    else if (c->node_type != BLOCK_EXPR && c->node_type != OP_DEREFERENCE &&
-                             (!use_symbol_reg(c) || is_constant(c)))
+                    else if (c->node_type != BLOCK_EXPR && (!use_symbol_reg(c) || is_constant(c)))
                         c->register_num = DONT_ASSIGN_REGISTER;
 
                     c = c->sibling;
@@ -1568,9 +1458,7 @@ walker_result register_walker(walker_direction direction,
                 /* Set result temporary register */
                 /* DONT_ASSIGN_REGISTER means that the register number will be set later  but this must be overrider
                  * if we have deferred register actions (unlink) */
-                if (integer_if_comparison(node)) {
-                    node->register_num = DONT_ASSIGN_REGISTER;
-                } else if (node->register_num != DONT_ASSIGN_REGISTER
+                if (node->register_num != DONT_ASSIGN_REGISTER
                     || defer_reg_return(child1)
                     || defer_reg_return(child2))
                         node->register_num = get_reg(node->scope);
@@ -1670,13 +1558,6 @@ walker_result register_walker(walker_direction direction,
                 else {
                     /* The node uses the symbol register number */
                     if (node->symbolNode && symbol_is_class_attribute(node->symbolNode->symbol)) {
-                        if (node->node_type == VAR_TARGET && typed_attribute_access_prefix(node)) {
-                            /* A direct store names the receiver and slot, not
-                             * a temporary linked to the destination field. */
-                            node->register_num = DONT_ASSIGN_REGISTER;
-                            node->register_type = 'r';
-                            break;
-                        }
                         /* Attribute - needs a temporary register */
                         if (node->register_num == UNSET_REGISTER ||
                             node->register_num == DONT_ASSIGN_REGISTER) {
@@ -1685,8 +1566,7 @@ walker_result register_walker(walker_direction direction,
                         } else if (!node->register_type) {
                             node->register_type = 'r';
                         }
-                        if (!typed_attribute_access_prefix(node) &&
-                            class_attribute_needs_read_link_register(node->symbolNode->symbol)) {
+                        if (class_attribute_needs_read_link_register(node->symbolNode->symbol)) {
                             node->num_additional_registers = 1;
                             node->additional_registers = get_reg(node->scope);
                             ret_reg(node->scope, node->additional_registers);
@@ -1823,6 +1703,14 @@ walker_result register_walker(walker_direction direction,
             case FACTORY_CALL:
             case MEMBER_CALL:
             case FUNCTION:
+                /* Set result temporary register */
+                if (node->register_num != DONT_ASSIGN_REGISTER ||
+                    is_interface_member_call(node) || is_interface_factory_call(node))
+                    /* Dynamic selection writes this cell before DCALL reads
+                     * argc. Keep it outside the live call window even when a
+                     * parent would otherwise supply a deferred destination. */
+                    node->register_num = allocate_call_result_reg(node);
+
                 /* Assign additional Registers for arguments if assignment was deferred  */
                 if (node->node_type == MEMBER_CALL) {
                     if (child1->register_num == DONT_ASSIGN_REGISTER) {
@@ -1843,14 +1731,6 @@ walker_result register_walker(walker_direction direction,
                     i++;
                     c = c->sibling;
                 }
-
-                /* Resolve actual bindings before sharing the emitter's call
-                 * route decision. Reserve hazardous results while the window
-                 * is still live: Boolean/assignment/default parents must not
-                 * later place RETURN into a borrowed slot before its UNLINK. */
-                if (node->register_num != DONT_ASSIGN_REGISTER ||
-                    call_result_needs_private_register(node))
-                    node->register_num = allocate_call_result_reg(node);
 
                 /* Free registers except where it has been given to a symbol */
                 ret_reg(node->scope, node->additional_registers); /* First one is the number of arguments */
@@ -1896,10 +1776,6 @@ walker_result register_walker(walker_direction direction,
                 if (node->node_type == ASSIGN && rxcp_binary_memory_is_access(child1)) {
                     return_child_reg(child2);
                     return_binary_memory_operand_regs(child1);
-                    break;
-                }
-                if (node->node_type == ASSIGN && typed_attribute_access_prefix(child1)) {
-                    return_child_reg(child2);
                     break;
                 }
                 if (child2->register_num == DONT_ASSIGN_REGISTER) {
@@ -1990,9 +1866,7 @@ walker_result register_walker(walker_direction direction,
                 }
                 break;
 
-            case LEAVE_WITH: {
-                int result_register;
-                if (integer_if_literal_leave(node)) break;
+            case LEAVE_WITH:
                 /*
                  * LEAVE_WITH is the statement form used by BLOCK_EXPR returns.
                  * The value child is copied/loaded into the block result by the
@@ -2000,21 +1874,16 @@ walker_result register_walker(walker_direction direction,
                  * Do not flush deferred block-scope locals: object/reference
                  * locals may still be needed by the copied block result.
                  */
-                if (child1 && final_scalar_producer_result_register(node, &result_register)) {
-                    if (child1->register_num != result_register) {
-                        ret_reg(child1->scope, child1->register_num);
-                        child1->register_num = result_register;
-                    }
-                    node->association->register_num = result_register;
+                if (child1 && final_packed_leave_can_donate_result(node)) {
+                    node->association->register_num = child1->register_num;
                     node->association->register_type = child1->register_type;
                 } else if (child1) {
                     return_child_reg(child1);
                 }
                 break;
-            }
 
             case BLOCK_EXPR:
-                if (!integer_if_literal_block(node)) assign_block_expr_result_register(node);
+                assign_block_expr_result_register(node);
                 break;
 
             case IF:
@@ -2110,7 +1979,6 @@ walker_result register_walker(walker_direction direction,
 
         release_scoped_registers_for_node(node);
         release_borrowed_receiver_registers_for_node(node);
-        release_inline_capture_registers_for_node(node);
     }
 
     return result_normal;

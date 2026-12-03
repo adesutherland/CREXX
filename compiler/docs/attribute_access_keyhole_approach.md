@@ -8,25 +8,16 @@ safe-access cleanup belongs in the RXAS keyhole optimiser.
 
 ## Principles
 
-- Ordinary scalar value reads and writes of positive class slots use
-  `igetattr1`/`fgetattr1`/`sgetattr1` and their SET counterparts. Boolean fields
-  use the integer component. These operations transfer only the declared
-  component, without a field `link`/`unlink` or a linked-field scratch register.
-  Existing receiver initialization, source evaluation, conversion and TRACE
-  duties remain compiler work; the instructions do not initialize an object,
-  convert a value or grow attributes.
-- Storage selections, including explicit references, EXPOSE actuals and raw
-  assembler operands, retain the existing short-lived locator model. Root
-  `register.0` views, flag views, aggregate/reference fields and the other
-  payload types keep their existing lowering. Indexed arrays also retain their
-  existing growth, base adjustment and selected-cell behavior. No
-  method-lifetime aliases are introduced.
+- Normal class attributes keep the existing short-lived `link`/`unlink` access
+  model. The compiler may keep improving register assignment so repeated uses
+  naturally reuse stable local register numbers, but it should not introduce
+  method-lifetime aliases until calls, returns, inlining, and every exit path
+  have a single proved protocol.
 - Complex typed register views are copied by payload view only. A
   `register.0.string`, `register.0.int`, or duplicate typed view over a
-  physical `register.N` slot reads the requested component. Positive scalar
-  slots use direct typed attribute access; retained root and other payload
-  views use their short-lived link, typed copy and unlink. The compiler must
-  not use `acopy` as hidden RexxValue cache-flag
+  physical `register.N` slot links the physical value, emits the requested
+  typed copy (`scopy`, `icopy`, `fcopy`, `dcopy`, `bcopy`, and so on), and then
+  unlinks. The compiler must not use `acopy` as hidden RexxValue cache-flag
   maintenance for these views. A future explicit compiler flag-copy semantic
   would have to lower to `acopy`, but there is no current compiler use case.
 - A binary-memory instruction is the deliberate narrow exception to that
@@ -45,45 +36,19 @@ safe-access cleanup belongs in the RXAS keyhole optimiser.
   lower to `settpmask`, and the VM masks the requested write to the
   source-writable flag bands. Compiler-generated call setup may still update
   compiler-reserved flags through its own internal instructions.
-- Calls retain the canonical VALUE/LIVE protocol. Owned snapshots may be
-  consumed through `swap`; live slots retain selected pointers or scoped
-  links. Attribute, array, argument-index and explicit assembler storage
-  selections keep their own locators and cleanup.
-- `RET_REG` assigns with COPY semantics for local and borrowed values, then
-  retires callee-owned lifetimes. Direct typed reads produce scalar expression
-  values before that boundary. They do not change return ownership or give
-  permission to relocate a caller's selected cell.
+- Calls use `swap` for call-frame marshalling. Compiler-created `link` remains
+  reserved for storage locators such as attributes, arrays, argument indexing,
+  and explicit low-level assembler.
+- Returns rely on VM `RET_REG` detachment. The VM copies when the returned
+  register is not a true local or is currently linked/swapped; otherwise it may
+  move the expiring local. The array-element return TODO in
+  `compiler/rxcp_emit_flow.c` should be kept covered by focused tests so this
+  remains a proved property.
 
 ## Current Optimisation Shape
 
 The compiler emits correct, direct sequences first. RXAS then removes local
 redundancy when the queue hazard model proves it safe:
-
-- A simple initialized method receiver can read or write positive scalar slots
-  directly, including positive duplicate typed views of one physical slot:
-
-  ```rxas
-  assertinitialized a1
-  igetattr1 r0,1,a1
-  fgetattr1 r1,2,a1
-  sgetattr1 r2,3,a1
-  isetattr1 a1,1,r0
-  fsetattr1 a1,2,r1
-  ssetattr1 a1,3,r2
-  ```
-
-  String transfer owns its bytes and preserves unrelated destination facets
-  and status. No hidden public flag maintenance accompanies these operations.
-  An exact detached typed GET at a direct final inline return donates its
-  scalar register to the containing expression block. It does not copy an
-  already-owned string or numeric component into a second result temporary.
-  Existing assignment-target placement takes precedence: a selected owned
-  VALUE capture can receive the GET directly and remains reserved for its
-  later formal binding. The snapshot and existing capture-to-formal transport
-  remain; this placement does not borrow the original actual. Conversions,
-  early exits and cleanup-crossing shapes retain their established result path.
-  `typed_attribute_access` retains an independent handwritten target, normal
-  method calls and an inlined loop over an array-owning receiver.
 
 - Packed and encoded binary-memory operations over `register.0.binary` need no
   keyhole cleanup: source emission already names the receiver directly (for
@@ -137,9 +102,8 @@ tests, not by making source emission depend on global callable analysis.
 - Add explicit register-assignment work so compiler-generated repeated
   attribute access tends to use stable locals that the keyhole optimiser can
   recognise.
-- Keep indexed-array growth and selected-cell return coverage independent of
-  the scalar class-slot path; a strict typed attribute instruction does not
-  replace those duties.
+- Keep the return-detachment array-element TODO under test, and remove or
+  reword it once the compiler-side coverage is explicit.
 - Revisit assembler-level hot paths in `RexxValue` methods after the first
   operator surface is stable. Hand-tuned methods may use direct views, but must
   leave library/user cache flags as explicit RexxValue operations.

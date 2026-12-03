@@ -16,16 +16,14 @@ main() .locals=4
    .srcstep 2 2 17 "class_import_main.crexx" 6 1 11 "call c.inc()"
    .traceevent "V" 6 "R" "O" "r" 0 2 2 0 "c" ""
    load r1,1
-   link r2,r0
-   call r3,§class_import_lib.counter.inc(),r1
-   unlink r2
+   settpswapcall r3,§class_import_lib.counter.inc(),r1,r0,256,r2
+   swap r0,r2
    .traceevent "F" 4 "R" "V" "r" 3 2 2 0 "inc" ""
    .srcstep 3 3 17 "class_import_main.crexx" 7 1 12 "say c.value()"
    .traceevent "V" 6 "R" "O" "r" 0 3 3 0 "c" ""
    load r2,1
-   link r3,r0
-   call r1,§class_import_lib.counter.value(),r2
-   unlink r3
+   settpswapcall r1,§class_import_lib.counter.value(),r2,r0,256,r3
+   swap r0,r3
    itos r1
    .traceevent "F" 4 "R" "S" "r" 1 3 3 0 "value" ""
    say r1

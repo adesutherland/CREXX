@@ -108,8 +108,25 @@ def service_shape(path):
         assert any(line == f'unlink {destination}' for line in lines[resize + 1:])
         assert any(re.match(r'^imult [^,]+,[^,]+,2$', line)
                    for line in lines[:resize])
-        capacity = next((index for index, line in enumerate(lines[resize + 1:], resize + 1)
-                         if re.match(rf'^isetattr1 a1,{capacity_attr},', line)), None)
+        # Capacity may be stored directly or through a short-lived linked
+        # field. Follow the exact owner/ordinal rather than requiring the
+        # experimental compiler's typed attribute instruction.
+        capacity = None
+        linked_capacity = None
+        for index in range(resize + 1, len(lines)):
+            line = lines[index]
+            if re.match(rf'^isetattr1 a1,{capacity_attr},', line):
+                capacity = index
+                break
+            binding = re.fullmatch(rf'linkattr1 (r[0-9]+),a1,{capacity_attr}', line)
+            if binding:
+                linked_capacity = binding[1]
+            elif linked_capacity:
+                if re.match(rf'^icopy {linked_capacity},', line):
+                    capacity = index
+                    break
+                if line.startswith(('unlink ', 'unlinkn ')) and linked_capacity in line.split(' ', 1)[1].split(','):
+                    linked_capacity = None
         assert capacity is not None
         exit_label = next((line[:-1] for line in lines[capacity + 1:]
                            if re.match(r'^\S+:$', line)), None)

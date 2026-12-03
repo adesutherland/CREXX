@@ -4,9 +4,9 @@
 
 .globals=0
 
-main() .locals=13
+main() .locals=19
    .meta "inline_test_vararg.main"="b" ".int" main() ""
-   .srcstep 50 50 17 "inline_test_vararg.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 38 38 17 "inline_test_vararg.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_vararg.crexx" 4 3 39 "  say \"Starting vararg inline test...\""
    say "Starting vararg inline test..."
@@ -22,180 +22,149 @@ l109bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_50"
    itos r3
    say r3
-   .srcstep 12 12 17 "inline_test_vararg.crexx" 6 3 28 "  say tailCount(10, 20, 30)"
-   .srcstep 11 11 17 "inline_test_vararg.crexx" 6 7 16 "  say tailCount(10, 20, 30)"
+   .srcstep 10 10 17 "inline_test_vararg.crexx" 6 3 28 "  say tailCount(10, 20, 30)"
+   .srcstep 9 9 17 "inline_test_vararg.crexx" 6 7 16 "  say tailCount(10, 20, 30)"
    .meta "inline_test_vararg.main.__inline_varg_array_50"="b" ".int[2]" r4
    .srcstep 5 5 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    null r4
-   .srcstep 6 6 33 "inline_test_vararg.crexx" 6 21 23 "  say tailCount(10, 20, 30)"
-   load r3,20
-   .traceevent "L" 4 "R" "I" "r" 3 6 6 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 3 6 6 0 "__inline_value_arg_12_1" ""
-   .srcstep 7 7 33 "inline_test_vararg.crexx" 6 25 27 "  say tailCount(10, 20, 30)"
-   load r2,30
-   .traceevent "L" 4 "R" "I" "r" 2 7 7 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 2 7 7 0 "__inline_value_arg_13_2" ""
-   .srcstep 8 8 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
+   .srcstep 6 6 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    setattrs r4,2
-   isetattr1 r4,1,r3
-   .traceevent "V" 6 "R" "I" "r" 3 8 8 0 "__inline_value_arg_12_1" ""
-   .traceevent "A" 6 "R" "I" "r" 3 8 8 0 "__inline_varg_array_50" ""
-   .srcstep 9 9 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
+   linkattr1 r3,r4,1
+   load r2,20
+   .traceevent "L" 4 "R" "I" "r" 2 6 6 0 "" ""
+   isetunlink r3,r2
+   .traceevent "A" 6 "R" "I" "r" 2 6 6 0 "__inline_varg_array_50" ""
+   .srcstep 7 7 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    setattrs r4,2
-   isetattr1 r4,2,r2
-   .traceevent "V" 6 "R" "I" "r" 2 9 9 0 "__inline_value_arg_13_2" ""
-   .traceevent "A" 6 "R" "I" "r" 2 9 9 0 "__inline_varg_array_50" ""
-   .srcstep 10 10 17 "inline_test_vararg.crexx" 17 3 20 "  return base + arg[]"
-   load r5,12
-   .traceevent "L" 4 "R" "I" "r" 5 12 12 0 "" ""
-   icopy r6,r5
+   linkattr1 r3,r4,2
+   load r5,30
+   .traceevent "L" 4 "R" "I" "r" 5 7 7 0 "" ""
+   isetunlink r3,r5
+   .traceevent "A" 6 "R" "I" "r" 5 7 7 0 "__inline_varg_array_50" ""
+   .srcstep 8 8 17 "inline_test_vararg.crexx" 17 3 20 "  return base + arg[]"
+   load r3,12
+   .traceevent "L" 4 "R" "I" "r" 3 10 10 0 "" ""
+   icopy r6,r3
 l118bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_50"
    itos r6
    say r6
-   .srcstep 20 20 17 "inline_test_vararg.crexx" 7 3 35 "  total = 1 + secondOnly(5, 7, 11)"
+   .srcstep 16 16 17 "inline_test_vararg.crexx" 7 3 35 "  total = 1 + secondOnly(5, 7, 11)"
    .meta "inline_test_vararg.main.total"="b" ".int" r0
-   .srcstep 19 19 17 "inline_test_vararg.crexx" 7 15 25 "  total = 1 + secondOnly(5, 7, 11)"
+   .srcstep 15 15 17 "inline_test_vararg.crexx" 7 15 25 "  total = 1 + secondOnly(5, 7, 11)"
    .meta "inline_test_vararg.main.__inline_varg_array_64"="b" ".int[2]" r7
-   .srcstep 13 13 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
+   .srcstep 11 11 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    null r7
-   .srcstep 14 14 33 "inline_test_vararg.crexx" 7 29 30 "  total = 1 + secondOnly(5, 7, 11)"
-   load r6,7
-   .traceevent "L" 4 "R" "I" "r" 6 14 14 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 6 14 14 0 "__inline_value_arg_19_1" ""
-   .srcstep 15 15 33 "inline_test_vararg.crexx" 7 32 34 "  total = 1 + secondOnly(5, 7, 11)"
-   load r5,11
-   .traceevent "L" 4 "R" "I" "r" 5 15 15 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 15 15 0 "__inline_value_arg_20_2" ""
-   .srcstep 16 16 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
+   .srcstep 12 12 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    setattrs r7,2
-   isetattr1 r7,1,r6
-   .traceevent "V" 6 "R" "I" "r" 6 16 16 0 "__inline_value_arg_19_1" ""
-   .traceevent "A" 6 "R" "I" "r" 6 16 16 0 "__inline_varg_array_64" ""
-   .srcstep 17 17 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
+   linkattr1 r6,r7,1
+   load r3,7
+   .traceevent "L" 4 "R" "I" "r" 3 12 12 0 "" ""
+   isetunlink r6,r3
+   .traceevent "A" 6 "R" "I" "r" 3 12 12 0 "__inline_varg_array_64" ""
+   .srcstep 13 13 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    setattrs r7,2
-   isetattr1 r7,2,r5
-   .traceevent "V" 6 "R" "I" "r" 5 17 17 0 "__inline_value_arg_20_2" ""
-   .traceevent "A" 6 "R" "I" "r" 5 17 17 0 "__inline_varg_array_64" ""
-   .srcstep 18 18 17 "inline_test_vararg.crexx" 21 3 22 "  return base + arg[2]"
-   .traceevent "V" 6 "R" "I" "r" 5 20 20 0 "__inline_value_arg_20_2" ""
-   iadd r3,r5,5
-   .traceevent "O" 4 "R" "I" "r" 3 20 20 0 "" ""
-   icopy r2,r3
+   linkattr1 r6,r7,2
+   load r8,11
+   .traceevent "L" 4 "R" "I" "r" 8 13 13 0 "" ""
+   isetunlink r6,r8
+   .traceevent "A" 6 "R" "I" "r" 8 13 13 0 "__inline_varg_array_64" ""
+   .srcstep 14 14 17 "inline_test_vararg.crexx" 21 3 22 "  return base + arg[2]"
+   load r6,16
+   .traceevent "L" 4 "R" "I" "r" 6 16 16 0 "" ""
+   icopy r9,r6
 l141bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_64"
-   iadd r0,r2,1
-   .traceevent "O" 4 "R" "I" "r" 0 20 20 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 0 20 20 0 "total" ""
-   .srcstep 21 21 17 "inline_test_vararg.crexx" 8 3 12 "  say total"
+   iadd r0,r9,1
+   .traceevent "O" 4 "R" "I" "r" 0 16 16 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 0 16 16 0 "total" ""
+   .srcstep 17 17 17 "inline_test_vararg.crexx" 8 3 12 "  say total"
    itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 21 21 0 "total" ""
+   .traceevent "V" 6 "R" "S" "r" 0 17 17 0 "total" ""
    say r0
-   .srcstep 29 29 17 "inline_test_vararg.crexx" 9 3 21 "  say hasThird(1, 2)"
-   .srcstep 28 28 17 "inline_test_vararg.crexx" 9 7 15 "  say hasThird(1, 2)"
-   .meta "inline_test_vararg.main.__inline_varg_array_74"="b" ".int[2]" r8
-   .srcstep 22 22 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   null r8
-   .srcstep 23 23 33 "inline_test_vararg.crexx" 9 16 17 "  say hasThird(1, 2)"
+   .srcstep 23 23 17 "inline_test_vararg.crexx" 9 3 21 "  say hasThird(1, 2)"
+   .srcstep 22 22 17 "inline_test_vararg.crexx" 9 7 15 "  say hasThird(1, 2)"
+   .meta "inline_test_vararg.main.__inline_varg_array_74"="b" ".int[2]" r10
+   .srcstep 18 18 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   null r10
+   .srcstep 19 19 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   setattrs r10,2
+   linkattr1 r9,r10,1
    load r6,1
-   .traceevent "L" 4 "R" "I" "r" 6 23 23 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 6 23 23 0 "__inline_value_arg_26_0" ""
-   .srcstep 24 24 33 "inline_test_vararg.crexx" 9 19 20 "  say hasThird(1, 2)"
-   load r5,2
-   .traceevent "L" 4 "R" "I" "r" 5 24 24 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 24 24 0 "__inline_value_arg_27_1" ""
-   .srcstep 25 25 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   setattrs r8,2
-   isetattr1 r8,1,r6
-   .traceevent "V" 6 "R" "I" "r" 6 25 25 0 "__inline_value_arg_26_0" ""
-   .traceevent "A" 6 "R" "I" "r" 6 25 25 0 "__inline_varg_array_74" ""
-   .srcstep 26 26 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   setattrs r8,2
-   isetattr1 r8,2,r5
-   .traceevent "V" 6 "R" "I" "r" 5 26 26 0 "__inline_value_arg_27_1" ""
-   .traceevent "A" 6 "R" "I" "r" 5 26 26 0 "__inline_varg_array_74" ""
-   .srcstep 27 27 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
-   load r3,0
-   .traceevent "L" 4 "R" "B" "r" 3 29 29 0 "" ""
-   icopy r2,r3
+   .traceevent "L" 4 "R" "I" "r" 6 19 19 0 "" ""
+   isetunlink r9,r6
+   .traceevent "A" 6 "R" "I" "r" 6 19 19 0 "__inline_varg_array_74" ""
+   .srcstep 20 20 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   setattrs r10,2
+   linkattr1 r9,r10,2
+   load r11,2
+   .traceevent "L" 4 "R" "I" "r" 11 20 20 0 "" ""
+   isetunlink r9,r11
+   .traceevent "A" 6 "R" "I" "r" 11 20 20 0 "__inline_varg_array_74" ""
+   .srcstep 21 21 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
+   load r9,0
+   .traceevent "L" 4 "R" "B" "r" 9 23 23 0 "" ""
+   icopy r12,r9
 l164bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_74"
-   itos r2
-   say r2
-   .srcstep 39 39 17 "inline_test_vararg.crexx" 10 3 24 "  say hasThird(1, 2, 3)"
-   .srcstep 38 38 17 "inline_test_vararg.crexx" 10 7 15 "  say hasThird(1, 2, 3)"
-   .meta "inline_test_vararg.main.__inline_varg_array_74"="b" ".int[3]" r9
-   .srcstep 30 30 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   null r9
-   .srcstep 31 31 33 "inline_test_vararg.crexx" 10 16 17 "  say hasThird(1, 2, 3)"
-   load r6,1
-   .traceevent "L" 4 "R" "I" "r" 6 31 31 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 6 31 31 0 "__inline_value_arg_30_0" ""
-   .srcstep 32 32 33 "inline_test_vararg.crexx" 10 19 20 "  say hasThird(1, 2, 3)"
-   load r5,2
-   .traceevent "L" 4 "R" "I" "r" 5 32 32 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 32 32 0 "__inline_value_arg_31_1" ""
-   .srcstep 33 33 33 "inline_test_vararg.crexx" 10 22 23 "  say hasThird(1, 2, 3)"
-   load r3,3
-   .traceevent "L" 4 "R" "I" "r" 3 33 33 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 3 33 33 0 "__inline_value_arg_32_2" ""
-   .srcstep 34 34 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   setattrs r9,3
-   isetattr1 r9,1,r6
-   .traceevent "V" 6 "R" "I" "r" 6 34 34 0 "__inline_value_arg_30_0" ""
-   .traceevent "A" 6 "R" "I" "r" 6 34 34 0 "__inline_varg_array_74" ""
-   .srcstep 35 35 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   setattrs r9,3
-   isetattr1 r9,2,r5
-   .traceevent "V" 6 "R" "I" "r" 5 35 35 0 "__inline_value_arg_31_1" ""
-   .traceevent "A" 6 "R" "I" "r" 5 35 35 0 "__inline_varg_array_74" ""
-   .srcstep 36 36 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
-   setattrs r9,3
-   isetattr1 r9,3,r3
-   .traceevent "V" 6 "R" "I" "r" 3 36 36 0 "__inline_value_arg_32_2" ""
-   .traceevent "A" 6 "R" "I" "r" 3 36 36 0 "__inline_varg_array_74" ""
-   .srcstep 37 37 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
-   load r2,1
-   .traceevent "L" 4 "R" "B" "r" 2 39 39 0 "" ""
-   icopy r10,r2
+   itos r12
+   say r12
+   .srcstep 30 30 17 "inline_test_vararg.crexx" 10 3 24 "  say hasThird(1, 2, 3)"
+   .srcstep 29 29 17 "inline_test_vararg.crexx" 10 7 15 "  say hasThird(1, 2, 3)"
+   .meta "inline_test_vararg.main.__inline_varg_array_74"="b" ".int[3]" r13
+   .srcstep 24 24 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   null r13
+   .srcstep 25 25 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   setattrs r13,3
+   linkattr1 r12,r13,1
+   load r9,1
+   .traceevent "L" 4 "R" "I" "r" 9 25 25 0 "" ""
+   isetunlink r12,r9
+   .traceevent "A" 6 "R" "I" "r" 9 25 25 0 "__inline_varg_array_74" ""
+   .srcstep 26 26 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   setattrs r13,3
+   linkattr1 r12,r13,2
+   load r14,2
+   .traceevent "L" 4 "R" "I" "r" 14 26 26 0 "" ""
+   isetunlink r12,r14
+   .traceevent "A" 6 "R" "I" "r" 14 26 26 0 "__inline_varg_array_74" ""
+   .srcstep 27 27 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
+   setattrs r13,3
+   linkattr1 r12,r13,3
+   load r15,3
+   .traceevent "L" 4 "R" "I" "r" 15 27 27 0 "" ""
+   isetunlink r12,r15
+   .traceevent "A" 6 "R" "I" "r" 15 27 27 0 "__inline_varg_array_74" ""
+   .srcstep 28 28 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
+   load r12,1
+   .traceevent "L" 4 "R" "B" "r" 12 30 30 0 "" ""
+   icopy r16,r12
 l182bexprend:
    .meta "inline_test_vararg.main.__inline_varg_array_74"
-   itos r10
-   say r10
-   .srcstep 47 47 17 "inline_test_vararg.crexx" 11 3 27 "  call logSecond(3, 9, 12)"
-   .meta "inline_test_vararg.main.__inline_varg_array_91"="b" ".int[2]" r12
-   .srcstep 40 40 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
-   null r12
-   .srcstep 41 41 33 "inline_test_vararg.crexx" 11 21 22 "  call logSecond(3, 9, 12)"
-   load r10,9
-   .traceevent "L" 4 "R" "I" "r" 10 41 41 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 10 41 41 0 "__inline_value_arg_36_1" ""
-   .srcstep 42 42 33 "inline_test_vararg.crexx" 11 24 26 "  call logSecond(3, 9, 12)"
-   load r6,12
-   .traceevent "L" 4 "R" "I" "r" 6 42 42 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 6 42 42 0 "__inline_value_arg_37_2" ""
-   .srcstep 43 43 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
-   setattrs r12,2
-   isetattr1 r12,1,r10
-   .traceevent "V" 6 "R" "I" "r" 10 43 43 0 "__inline_value_arg_36_1" ""
-   .traceevent "A" 6 "R" "I" "r" 10 43 43 0 "__inline_varg_array_91" ""
-   .srcstep 44 44 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
-   setattrs r12,2
-   isetattr1 r12,2,r6
-   .traceevent "V" 6 "R" "I" "r" 6 44 44 0 "__inline_value_arg_37_2" ""
-   .traceevent "A" 6 "R" "I" "r" 6 44 44 0 "__inline_varg_array_91" ""
-   .srcstep 45 45 17 "inline_test_vararg.crexx" 29 3 19 "  say base + arg[2]"
-   .traceevent "V" 6 "R" "I" "r" 6 45 45 0 "__inline_value_arg_37_2" ""
-   iadd r5,r6,3
-   itos r5
-   .traceevent "O" 4 "R" "S" "r" 5 45 45 0 "" ""
-   say r5
-   .srcstep 46 46 33 "inline_test_vararg.crexx" 30 3 9 "  return base"
-   load r11,3
-   .traceevent "L" 4 "R" "I" "r" 11 46 46 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 11 46 46 0 "__inline_unused_100" ""
-   .srcstep 48 48 17 "inline_test_vararg.crexx" 12 3 37 "  say \"Vararg inline test finished.\""
+   itos r16
+   say r16
+   .srcstep 35 35 17 "inline_test_vararg.crexx" 11 3 27 "  call logSecond(3, 9, 12)"
+   .meta "inline_test_vararg.main.__inline_varg_array_91"="b" ".int[2]" r17
+   .srcstep 31 31 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
+   null r17
+   .srcstep 32 32 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
+   setattrs r17,2
+   linkattr1 r16,r17,1
+   load r12,9
+   .traceevent "L" 4 "R" "I" "r" 12 32 32 0 "" ""
+   isetunlink r16,r12
+   .traceevent "A" 6 "R" "I" "r" 12 32 32 0 "__inline_varg_array_91" ""
+   .srcstep 33 33 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
+   setattrs r17,2
+   linkattr1 r16,r17,2
+   load r18,12
+   .traceevent "L" 4 "R" "I" "r" 18 33 33 0 "" ""
+   isetunlink r16,r18
+   .traceevent "A" 6 "R" "I" "r" 18 33 33 0 "__inline_varg_array_91" ""
+   .srcstep 34 34 17 "inline_test_vararg.crexx" 29 3 19 "  say base + arg[2]"
+   say "15"
+   .srcstep 36 36 17 "inline_test_vararg.crexx" 12 3 37 "  say \"Vararg inline test finished.\""
    say "Vararg inline test finished."
-   .srcstep 49 49 17 "inline_test_vararg.crexx" 13 3 11 "  return 0"
+   .srcstep 37 37 17 "inline_test_vararg.crexx" 13 3 11 "  return 0"
    ret 0
    .meta "inline_test_vararg.main.total"

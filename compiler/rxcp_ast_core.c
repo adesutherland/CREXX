@@ -38,15 +38,6 @@
 #include "utf.h"
 #endif
 
-ASTArgumentPassingMode ast_argument_passing_mode(const ASTNode *call,
-                                                const ASTNode *argument) {
-    if (argument && (argument->is_ref_arg ||
-        (call && call->node_type == MEMBER_CALL && call->child == argument))) {
-        return AST_ARGUMENT_LIVE;
-    }
-    return AST_ARGUMENT_VALUE;
-}
-
 static void ast_copy_reporting_anchors(ASTNode *dest, ASTNode *src) {
     size_t i;
 
@@ -318,7 +309,6 @@ ASTNode *ast_ft(Context* context, NodeType type) {
     node->is_opt_arg = 0;
     node->is_varg = 0;
     node->is_compiler_added = 0;
-    node->from_inline_literal = 0;
     node->is_levelc_external_call = 0;
     node->is_select_dispatch = 0;
     node->dispatch_kind = DISPATCH_NONE;
@@ -341,6 +331,7 @@ ASTNode *ast_ft(Context* context, NodeType type) {
     node->inline_receiver_effect_known = 0;
     node->inline_receiver_attribute_write = 0;
     node->flow_skip_arg_copy = 0;
+    node->flow_share_arg_input = 0;
     node->flow_skip_assignment_store = 0;
     node->flow_substitute_symbol = 0;
     node->free_list = context->free_list;
@@ -459,7 +450,6 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     new_node->is_const_arg = node->is_const_arg;
     new_node->is_varg = node->is_varg;
     new_node->is_compiler_added = node->is_compiler_added;
-    new_node->from_inline_literal = node->from_inline_literal;
     new_node->is_levelc_external_call = node->is_levelc_external_call;
     new_node->is_select_dispatch = node->is_select_dispatch;
     new_node->dispatch_kind = node->dispatch_kind;
@@ -480,6 +470,7 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     new_node->inline_receiver_effect_known = node->inline_receiver_effect_known;
     new_node->inline_receiver_attribute_write = node->inline_receiver_attribute_write;
     new_node->flow_skip_arg_copy = 0;
+    new_node->flow_share_arg_input = 0;
     new_node->flow_skip_assignment_store = 0;
     new_node->flow_substitute_symbol = 0;
     new_node->source_node = node->source_node;
@@ -657,7 +648,6 @@ walker_result add_dast_walker_handler1(walker_direction direction,
                 new_symbol->is_opt_arg = symbol->is_opt_arg;
                 new_symbol->has_reference_target = symbol->has_reference_target;
                 new_symbol->inline_borrowed_receiver = symbol->inline_borrowed_receiver;
-                new_symbol->inline_owned_formal = symbol->inline_owned_formal;
 
                 sym_adnd(new_symbol, new_node, node->symbolNode->readUsage, node->symbolNode->writeUsage);
             } else {

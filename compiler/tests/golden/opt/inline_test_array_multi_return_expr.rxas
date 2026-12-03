@@ -12,7 +12,7 @@ main() .locals=8
    say "Starting array multi return expr inline test..."
    .srcstep 7 7 17 "inline_test_array_multi_return_expr.crexx" 5 3 35 "  say renderArray(selectArray(-1))"
    .srcstep 6 6 17 "inline_test_array_multi_return_expr.crexx" 5 7 18 "  say renderArray(selectArray(-1))"
-   .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_10_0"="b" ".string[*]" r0
+   .meta "inline_test_array_multi_return_expr.main.__inline_bind_10_0"="b" ".string[*]" r0
    .srcstep 2 2 33 "inline_test_array_multi_return_expr.crexx" 5 19 30 "  say renderArray(selectArray(-1))"
    null r0
    .srcstep 3 3 33 "inline_test_array_multi_return_expr.crexx" 5 19 30 "  say renderArray(selectArray(-1))"
@@ -20,10 +20,10 @@ main() .locals=8
    .traceevent "L" 4 "R" "I" "r" 3 3 3 0 "" ""
    call1 r0,selectArray(),r3
    .traceevent "F" 4 "R" "S" "r" 0 3 3 0 "selectarray" ""
-   .traceevent "A" 6 "R" "S" "r" 0 3 3 0 "__inline_value_arg_10_0" ""
+   .traceevent "A" 6 "R" "S" "r" 0 3 3 0 "__inline_bind_10_0" ""
    .srcstep 4 4 6 "inline_test_array_multi_return_expr.crexx" 27 7 12 "  arg value = .string[]"
-   .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "__inline_value_arg_10_0" ""
-   move r1,r0
+   .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "__inline_bind_10_0" ""
+   copy r1,r0
    .srcstep 5 5 17 "inline_test_array_multi_return_expr.crexx" 28 3 36 "  return value[1] || \":\" || value[2]"
    minlinkattr1 r3,r1,1
    .traceevent "V" 6 "R" "S" "r" 3 7 7 0 "value" ""
@@ -38,11 +38,11 @@ main() .locals=8
    scopy r5,r2
 l174bexprend:
    endlife r1
-   .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_10_0"
+   .meta "inline_test_array_multi_return_expr.main.__inline_bind_10_0"
    say r5
    .srcstep 13 13 17 "inline_test_array_multi_return_expr.crexx" 6 3 34 "  say renderArray(selectArray(0))"
    .srcstep 12 12 17 "inline_test_array_multi_return_expr.crexx" 6 7 18 "  say renderArray(selectArray(0))"
-   .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_14_0"="b" ".string[*]" r6
+   .meta "inline_test_array_multi_return_expr.main.__inline_bind_14_0"="b" ".string[*]" r6
    .srcstep 8 8 33 "inline_test_array_multi_return_expr.crexx" 6 19 30 "  say renderArray(selectArray(0))"
    null r6
    .srcstep 9 9 33 "inline_test_array_multi_return_expr.crexx" 6 19 30 "  say renderArray(selectArray(0))"
@@ -50,10 +50,10 @@ l174bexprend:
    .traceevent "L" 4 "R" "I" "r" 4 9 9 0 "" ""
    call1 r6,selectArray(),r4
    .traceevent "F" 4 "R" "S" "r" 6 9 9 0 "selectarray" ""
-   .traceevent "A" 6 "R" "S" "r" 6 9 9 0 "__inline_value_arg_14_0" ""
+   .traceevent "A" 6 "R" "S" "r" 6 9 9 0 "__inline_bind_14_0" ""
    .srcstep 10 10 6 "inline_test_array_multi_return_expr.crexx" 27 7 12 "  arg value = .string[]"
-   .traceevent "V" 6 "R" "S" "r" 6 13 13 0 "__inline_value_arg_14_0" ""
-   move r5,r6
+   .traceevent "V" 6 "R" "S" "r" 6 13 13 0 "__inline_bind_14_0" ""
+   copy r5,r6
    .srcstep 11 11 17 "inline_test_array_multi_return_expr.crexx" 28 3 36 "  return value[1] || \":\" || value[2]"
    minlinkattr1 r4,r5,1
    .traceevent "V" 6 "R" "S" "r" 4 13 13 0 "value" ""
@@ -68,11 +68,11 @@ l174bexprend:
    scopy r1,r3
 l255bexprend:
    endlife r5
-   .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_14_0"
+   .meta "inline_test_array_multi_return_expr.main.__inline_bind_14_0"
    say r1
    .srcstep 19 19 17 "inline_test_array_multi_return_expr.crexx" 7 3 34 "  say renderArray(selectArray(1))"
    .srcstep 18 18 17 "inline_test_array_multi_return_expr.crexx" 7 7 18 "  say renderArray(selectArray(1))"
-   .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_18_0"="b" ".string[*]" r7
+   .meta "inline_test_array_multi_return_expr.main.__inline_bind_18_0"="b" ".string[*]" r7
    .srcstep 14 14 33 "inline_test_array_multi_return_expr.crexx" 7 19 30 "  say renderArray(selectArray(1))"
    null r7
    .srcstep 15 15 33 "inline_test_array_multi_return_expr.crexx" 7 19 30 "  say renderArray(selectArray(1))"
@@ -80,10 +80,10 @@ l255bexprend:
    .traceevent "L" 4 "R" "I" "r" 4 15 15 0 "" ""
    call1 r7,selectArray(),r4
    .traceevent "F" 4 "R" "S" "r" 7 15 15 0 "selectarray" ""
-   .traceevent "A" 6 "R" "S" "r" 7 15 15 0 "__inline_value_arg_18_0" ""
+   .traceevent "A" 6 "R" "S" "r" 7 15 15 0 "__inline_bind_18_0" ""
    .srcstep 16 16 6 "inline_test_array_multi_return_expr.crexx" 27 7 12 "  arg value = .string[]"
-   .traceevent "V" 6 "R" "S" "r" 7 19 19 0 "__inline_value_arg_18_0" ""
-   move r5,r7
+   .traceevent "V" 6 "R" "S" "r" 7 19 19 0 "__inline_bind_18_0" ""
+   copy r5,r7
    .srcstep 17 17 17 "inline_test_array_multi_return_expr.crexx" 28 3 36 "  return value[1] || \":\" || value[2]"
    minlinkattr1 r4,r5,1
    .traceevent "V" 6 "R" "S" "r" 4 19 19 0 "value" ""
@@ -98,7 +98,7 @@ l255bexprend:
    scopy r1,r3
 l336bexprend:
    endlife r5
-   .meta "inline_test_array_multi_return_expr.main.__inline_value_arg_18_0"
+   .meta "inline_test_array_multi_return_expr.main.__inline_bind_18_0"
    say r1
    .srcstep 20 20 17 "inline_test_array_multi_return_expr.crexx" 8 3 54 "  say \"Array multi return expr inline test finished.\""
    say "Array multi return expr inline test finished."
@@ -110,8 +110,7 @@ selectArray() .locals=6
    .srcstep 40 40 17 "inline_test_array_multi_return_expr.crexx" 11 1 35 "selectArray: procedure = .string[]"
    numsci 18,1,1
    .srcstep 23 23 17 "inline_test_array_multi_return_expr.crexx" 12 7 18 "  arg flag = .int"
-   .meta "inline_test_array_multi_return_expr.selectarray.flag"="b" ".int" r0
-   icopy r0,a1
+   .meta "inline_test_array_multi_return_expr.selectarray.flag"="b" ".int" a1
    .meta "inline_test_array_multi_return_expr.selectarray.neg"="b" ".string[*]" r1
    .srcstep 24 24 17 "inline_test_array_multi_return_expr.crexx" 13 3 16 "  neg = .string[]"
    null r1
@@ -164,18 +163,20 @@ selectArray() .locals=6
    .traceevent "A" 6 "R" "S" "r" 5 32 32 0 "pos" ""
    unlink r5
    .srcstep 34 34 17 "inline_test_array_multi_return_expr.crexx" 22 3 14 "  if flag < 0 then return neg"
-   .traceevent "V" 6 "R" "I" "r" 0 34 34 0 "flag" ""
-   bge l81iffalse,r0,0
-l81iftrue:
+   .traceevent "V" 6 "R" "I" "a" 1 34 34 0 "flag" ""
+   ilt r5,a1,0
+   .traceevent "O" 4 "R" "B" "r" 5 34 34 0 "" ""
+   brf l81iffalse,r5
    .srcstep 35 35 17 "inline_test_array_multi_return_expr.crexx" 22 15 19 "  if flag < 0 then return neg"
    .srcstep 33 33 17 "inline_test_array_multi_return_expr.crexx" 22 20 30 "  if flag < 0 then return neg"
    .traceevent "V" 6 "R" "S" "r" 1 33 33 0 "neg" ""
    ret r1
 l81iffalse:
    .srcstep 37 37 17 "inline_test_array_multi_return_expr.crexx" 23 3 14 "  if flag > 0 then return pos"
-   .traceevent "V" 6 "R" "I" "r" 0 37 37 0 "flag" ""
-   ble l87iffalse,r0,0
-l87iftrue:
+   .traceevent "V" 6 "R" "I" "a" 1 37 37 0 "flag" ""
+   igt r5,a1,0
+   .traceevent "O" 4 "R" "B" "r" 5 37 37 0 "" ""
+   brf l87iffalse,r5
    .srcstep 38 38 17 "inline_test_array_multi_return_expr.crexx" 23 15 19 "  if flag > 0 then return pos"
    .srcstep 36 36 17 "inline_test_array_multi_return_expr.crexx" 23 20 30 "  if flag > 0 then return pos"
    .traceevent "V" 6 "R" "S" "r" 2 36 36 0 "pos" ""
