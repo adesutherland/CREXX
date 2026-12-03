@@ -3,7 +3,7 @@
 Level L itself lives in [`langtools/`](../../langtools/README.md). Its reusable
 SDK lives in [`lib/rxfnsl/`](../../langtools/doc/user-guide.md). This directory
 owns experimental algorithms and the [new compiler programme](compilers/README.md),
-not a second copy of the production libraries.
+and retained variants of the graph and RXAS modules used by the experimental assembler. The default build, QA and install use only the supported SDK.
 
 The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
 Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. The llrxas comparative

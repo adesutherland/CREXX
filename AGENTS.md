@@ -4,7 +4,7 @@
 here; do not duplicate repository policy elsewhere.
 
 Optimizer scaling and llrxas self-build sessions MUST also obey the
-[Optimizer Scaling Constitution](OPTIMIZER_RULES.md). It owns the explicit
+[Optimizer Scaling Constitution](research/level-l/toolchain/OPTIMIZER_RULES.md). It owns the explicit
 asymptotic selection, structural invariants and two-attempt rollback rules;
 the existing Level L toolchain plan remains the scope and acceptance owner.
 
@@ -141,6 +141,14 @@ weakening stable program semantics or changing the ISA.
     retained call. Hard-coded physical-layout assumptions need no-opt execution
     or supported relocation. Before strengthening any blocker, name its real
     observable duty; an existing conservative test is not that duty.
+
+## Production and research boundaries
+
+The Level L generator, SDK and their public packages are production components.
+The default build, ordinary QA and install must work with `research/` absent.
+Independent fixes and their regressions belong with the main tool they repair.
+Keep experimental compiler changes under `research/rxc/`. Research may have
+its own explicitly selected smoke checks and may be retained as source only.
 
 ## Checkout, branches and release status
 

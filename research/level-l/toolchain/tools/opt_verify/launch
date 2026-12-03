@@ -16,7 +16,8 @@ if [ "$name" = diff_oracle ]; then
   done
 fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-cache=${OPT_VERIFY_CACHE:-"$root/cmake-build-release/tools/opt_verify"}
+repo=$(CDPATH= cd -- "$root/../../.." && pwd)
+cache=${OPT_VERIFY_CACHE:-"$repo/cmake-build-release/tools/opt_verify"}
 if [ ! -f "$cache/prepared" ] || [ ! -f "$cache/native.path" ]; then
   echo 'opt_verify: run tools/opt_verify/prepare.sh with a checked import/control cohort first' >&2
   exit 2

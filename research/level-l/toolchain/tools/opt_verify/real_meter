@@ -26,7 +26,8 @@ case "$output" in
   *) output="$PWD/$output" ;;
 esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-cache=${OPT_VERIFY_CACHE:-"$root/cmake-build-release/tools/opt_verify"}
+repo=$(CDPATH= cd -- "$root/../../.." && pwd)
+cache=${OPT_VERIFY_CACHE:-"$repo/cmake-build-release/tools/opt_verify"}
 if [ ! -f "$cache/prepared" ] || [ ! -f "$cache/native.path" ] || [ ! -f "$cache/$variant-linked.rxbin" ]; then
   echo 'real_meter: prepare a cache with OPT_VERIFY_TOOLS first' >&2
   exit 2

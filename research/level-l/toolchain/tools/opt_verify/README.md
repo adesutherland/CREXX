@@ -1,10 +1,15 @@
 # Optimizer verification tools
 
 Read [the constitution](../../OPTIMIZER_RULES.md) and
-[the toolchain plan](../../research/level-l/toolchain/PLAN.md#rperf-verify01--optimizer-oracle-tooling).
+[the toolchain plan](../../PLAN.md#rperf-verify01--optimizer-oracle-tooling).
 These are diagnostic clients, not optimizer implementations. Ordinary producer
 sources are never patched. Preparation generates separately linked copies for
 measurement and checks them against ordinary current-source owners.
+
+These tools live under `research/level-l/toolchain/`. The commands below use
+paths relative to that directory. Set the build and cache variables to absolute
+paths for a compatible prepared toolchain. Current production builds provide
+the native tools but do not build the archived target and optimizer images.
 
 ## Prepare once, then run
 
@@ -18,9 +23,9 @@ The E4-only `real_meter` requires an explicit finite cap for each real RXAS
 file. Preparation is separate from every invocation.
 
 ```sh
-export OPT_VERIFY_NATIVE="$PWD/cmake-build-release"
-export OPT_VERIFY_TOOLS="$PWD/cmake-build-debug"
-export OPT_VERIFY_CACHE="$PWD/cmake-build-release/tools/opt_verify"
+export OPT_VERIFY_NATIVE=/absolute/path/to/native-release-build
+export OPT_VERIFY_TOOLS=/absolute/path/to/prepared-research-build
+export OPT_VERIFY_CACHE="$OPT_VERIFY_NATIVE/tools/opt_verify"
 tools/opt_verify/prepare.sh
 
 tools/opt_verify/diff_oracle

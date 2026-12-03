@@ -26,8 +26,8 @@ No historical `/private/tmp` directory is a required input.
 | [CMake registration](../CMakeLists.txt), SSA/ownership drivers, common contracts and authored graph/facet oracles | Portable opt-in controls built from their declared owners. The ownership equations live in Rexx and the matched native core; the RXPA wrapper shares that core and remains private and uninstalled. |
 | [real-owner registration](ownership-real-targets.cmake), [driver template](../rexx/ownership-real.crexx.in), [generator](prepare-ownership-real.cmake) | Real construction bridge with exact reviewed transfer-source pins. Registration exists under the ownership switch; changed owners can deliberately refuse preparation. |
 | [postlink](prepare-postlink-cost.cmake) and [cleanup](prepare-cleanup-cost.cmake) generators and included liveness/observation overlays; [packet schema](../native/liveness-current-fields.def) and native liveness controls | Historical source-pinned comparison cohorts and packet schema. Names such as `current`, B0/C0 and B3/C3 identify their reviewed algorithm, not automatic compatibility with today's owners. The native dense solver is not a matched sparse production solver. |
-| [`tools/opt_verify`](../../../../../tools/opt_verify/README.md) | Current-owner diagnostic preparation, checked seams, separate ordinary/metered products and capped invocations. `real_meter` ends at rich RXAS; it does not qualify physical assembly or self-build convergence. |
-| [`run_llrxas_selfbuild.crexx`](../../../../../performance/tools/run_llrxas_selfbuild.crexx) and [self-build guide](../../../../../performance/README.md#maintained-tools) | Inventory comes from owning package/link recipes. A later cohort must be frozen and qualified independently; 66 is the historical qualified scope. Reader bootstrap and C compiler closure remain separate. |
+| [`tools/opt_verify`](../../tools/opt_verify/README.md) | Current-owner diagnostic preparation, checked seams, separate ordinary/metered products and capped invocations. `real_meter` ends at rich RXAS; it does not qualify physical assembly or self-build convergence. |
+| [`run_llrxas_selfbuild.crexx`](../../performance/tools/run_llrxas_selfbuild.crexx) and [self-build guide](../../performance/README.md) | Inventory comes from owning package/link recipes. A later cohort must be frozen and qualified independently; 66 is the historical qualified scope. Reader bootstrap and C compiler closure remain separate. |
 
 Generators must retain their refusal on source drift. Do not repin hashes,
 substitute current owners in old comparison arms or bless captured post-state
@@ -40,6 +40,15 @@ source seams, layout, accounting, dependencies and independent oracle first.
 | Native C | `../native/ssa-kernel.c` includes the existing native SSA owner; `../native/ownership-core.c` owns the projected ownership equations and scheduling shared by the CLI and bulk provider. |
 | Optional RXPA | `../native/ownership-rxpa.c` exposes a private one-shot fact packet; `../rexx/ownership-rxpa.crexx` and the direct C bulk control share the [packet and lifetime contract](ownership-rxpa-contract.md). No LLVM dependency or installed provider. |
 | Common | [SSA graph/query oracle](ssa-contract.md) and [ownership equations, cases and oracle](ownership-contract.md). These are experiment contracts, not additional plans. |
+
+## Standalone smoke
+
+Run `research/level-l/toolchain/experiments/smoke-ownership.sh /path/to/crexx/bin`
+from the repository root on a POSIX host with a C compiler. It builds the C and
+Level B ownership kernels in a temporary directory and checks the same feedback
+graph in both. The Rexx arm uses the installed `rxc`, `rxas`, `rxlink`,
+`rxbvm` and `library.rxbin`. It exercises one experiment independently of
+the product build and the parked self-build.
 
 ## Preparation and correctness
 

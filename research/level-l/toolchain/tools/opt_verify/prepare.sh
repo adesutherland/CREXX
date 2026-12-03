@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-build=${OPT_VERIFY_NATIVE:-"$root/cmake-build-release"}
+repo=$(CDPATH= cd -- "$root/../../.." && pwd)
+build=${OPT_VERIFY_NATIVE:-"$repo/cmake-build-release"}
 cache=${OPT_VERIFY_CACHE:-"$build/tools/opt_verify"}
 if [ -n "${OPT_VERIFY_TOOLS:-}" ]; then
   exec cmake "-DROOT=$root" "-DBUILD=$build" "-DCACHE=$cache" \

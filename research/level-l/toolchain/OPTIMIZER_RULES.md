@@ -13,7 +13,12 @@ records requirements, not a claim that current passes or bootstrap satisfy them.
 Level L is authored as `options levell`; its implementation below is Level B
 (`options levelb`) compiled by native `rxc`. llrxas self-assembly is distinct
 from replacing the Level B source compiler or bootstrapping the grammar reader.
-All paths below are repository-relative; generated artifacts live in the build.
+Production compiler, assembler, VM and linker paths below are repository-relative.
+Research-only paths beginning with `lib/rxfnsl/target`, `langtools/rxas`,
+`tools/opt_verify` or `performance/tools/run_llrxas_selfbuild` are relative
+to this directory, as are the experimental `lib/rxfnsl/analysis` modules.
+Historical build paths describe a prepared cohort. The full target build
+is parked; the standard SDK and native tools do not prepare it.
 
 | Pipeline owner | Exact source path and entry point |
 |---|---|

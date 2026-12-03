@@ -10,7 +10,19 @@ build, comparison or experimental promotion is scheduled by this plan. The
 open outcomes below remain open; pausing does not establish feasibility,
 generated-worker benefit or wider delivery acceptance.
 
-On explicit resumption, the [Optimizer Scaling Constitution](../../../OPTIMIZER_RULES.md)
+The shipped Level L generator and SDK remain production components. The
+ordinary build, tests and install must work when the entire `research/`
+directory is absent. The native Level B compiler keeps independently demonstrated
+fixes. Its experimental changes are retained for review in [research/rxc](../../rxc/README.md).
+
+This directory owns the separate assembler experiment. The [target sources](lib/rxfnsl/target),
+[assembler commands](langtools/rxas), [native adapters](native-tools) and
+[verification tools](tools/opt_verify/README.md) are research inputs. The full
+self-build and prepared native inlining service have no production entry point.
+The [standalone smoke](experiments/smoke-ownership.sh) checks one ownership
+fixture through both Rexx and C with an installed toolchain. It is optional.
+
+On explicit resumption, the [Optimizer Scaling Constitution](OPTIMIZER_RULES.md)
 remains binding: inspect per-pass scaling before selecting a repair and preserve
 its thresholds, two-attempt limit and rollback protocol. This plan remains the
 sole scope, acceptance and continuation owner. The sequences below retain
@@ -162,7 +174,7 @@ state.
 
 Portable preparation and commands remain in the
 [experiment guide](experiments/common/README.md),
-[optimizer verification guide](../../../tools/opt_verify/README.md) and
+[optimizer verification guide](tools/opt_verify/README.md) and
 [self-build guide](../../../performance/README.md#maintained-tools).
 The checked-in sources, schemas, authored fixtures and link recipes are the
 maintained inputs. Generated workers, packets, profiles and overlays belong in
@@ -622,7 +634,7 @@ it must not replace the measured execution work with an expanding proof project.
   2. Use the constitution's size ladder to test the suspected growth.
      `scale_probe` uses synthetic shapes and isolated groups. If those shapes
      miss the real demand, run the bounded
-     [`real_meter` procedure](../../../tools/opt_verify/README.md#real_meter)
+     [`real_meter` procedure](tools/opt_verify/README.md#real_meter)
      on the frozen RXAS in ordinary and metered modes. Give each invocation an
      explicit finite cap and keep all writable diagnostic outputs outside the
      frozen input directory. Verify both rich RXAS checkpoints and the public
