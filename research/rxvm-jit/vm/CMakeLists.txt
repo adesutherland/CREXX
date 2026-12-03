@@ -21,15 +21,18 @@ endif()
 
 # Only the dispatch translation unit differs from the ordinary switch core.
 # The stock archive supplies the other objects, including platform support.
-set(_rxvm_src "${CMAKE_SOURCE_DIR}/interpreter")
-add_executable(rxbvm_jit "${_rxvm_src}/rxvmmain.c" "${_rxvm_src}/rxvmintp.c"
-               rxvm_jit_sites.c)
-crexx_apply_vm_compile_resource_pool(rxbvm_jit)
-target_compile_definitions(rxbvm_jit PRIVATE CREXX_RXVM_JIT_TEST=1
-        $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>)
-target_include_directories(rxbvm_jit PRIVATE
-        $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
-target_link_libraries(rxbvm_jit PRIVATE rxbvml rxpashim rxvm_jit_orc)
+function(crexx_add_jit_research_vm target)
+    set(_rxvm_src "${CMAKE_SOURCE_DIR}/interpreter")
+    add_executable(${target} "${_rxvm_src}/rxvmmain.c" "${_rxvm_src}/rxvmintp.c"
+                   rxvm_jit_sites.c ${ARGN})
+    crexx_apply_vm_compile_resource_pool(${target})
+    target_compile_definitions(${target} PRIVATE CREXX_RXVM_JIT_TEST=1
+            $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>)
+    target_include_directories(${target} PRIVATE
+            $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
+    target_link_libraries(${target} PRIVATE rxbvml rxpashim rxvm_jit_orc)
+endfunction()
+crexx_add_jit_research_vm(rxbvm_jit)
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -47,4 +50,14 @@ if(BUILD_TESTING)
         CREXX_PREP_TARGETS test_rxvm_jit_native_exits)
     set_tests_properties(rxvm_jit_hot_signals rxvm_jit_native_exits PROPERTIES
         LABELS "interpreter;jit" TIMEOUT 60)
+    if(UNIX)
+        crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
+        target_compile_definitions(rxbvm_jit_async PRIVATE CREXX_RXVM_JIT_ASYNC_TEST=1)
+        add_test(NAME rxvm_jit_async_signal COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/async_signal.py"
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_async_signal PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async"
+            LABELS "interpreter;jit;signal" TIMEOUT 60)
+    endif()
 endif()

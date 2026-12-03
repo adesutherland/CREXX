@@ -6172,6 +6172,7 @@ typedef struct {
 static int rxvm_jit_poll_pending(void *opaque, size_t canonical_pc) {
     const rxvm_jit_poll_state *poll = opaque;
     (void)canonical_pc;
+    RXVM_JIT_ASYNC_OPCODE_POLL(poll->pending, canonical_pc, 1)
     return rxvm_compatibility_pending_load(poll->pending) != 0;
 }
 

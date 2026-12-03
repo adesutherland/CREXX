@@ -17,10 +17,14 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCREXX_RXVM_JIT_TEST=ON -DCREXX_VM_PROFILING=OFF \
     -DLLVM_DIR="$("${LLVM_CONFIG:-llvm-config}" --cmakedir)"
 cmake --build "$build" --target rxas rxbvm rxbvm_jit test_rxvm_jit_native_exits
+# On POSIX hosts, also build the external-signal test executable.
+cmake --build "$build" --target rxbvm_jit_async
 ctest --test-dir "$build" -R '^rxvm_jit_' --output-on-failure
 ```
 
 `rxvm_jit_hot_signals` assembles each test image once. It compares the stock switch VM with the research VM disabled, enabled, and enabled with a threshold above the workload's heat. It checks caller-handler skip and unwind, the signal payload's integer and nested attribute, canonical origin, and the source location and process status of an unhandled signal. It requires the expected graph refusals, an unsupported loop and a compiled site whose aliased register prevents native entry. `rxvm_jit_native_exits` independently exercises generated code with deterministic pending-event polls at each instruction and checks overflow after earlier writes.
+
+On POSIX hosts, `rxvm_jit_async_signal` sends a real `SIGUSR1` from a parent process. A test-only rendezvous places delivery after the third increment and before the following branch. The OS handler publishes the pending bit. The VM's ordinary dispatcher invokes the Rexx handler with the address of the branch to resume. That branch then leads to an explicit Rexx `SIGNAL`, which carries the committed counter and identifies its own instruction. The test checks both origins, one delivery of each event, the final counter and the native interrupt exit. The timed executable omits the rendezvous.
 
 ## Read a site profile
 
@@ -40,4 +44,4 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `exits`, `normal_exits`, `signals`, `interrupts`, `guards` | Total native returns and their outcomes. `signals` counts native raises. `interrupts` counts returns for pending events. `guards` counts native guard exits. |
 | `runtime_guards` | The VM declined entry to a compiled site because the live register binding or representation required interpreter handling. |
 
-The census covers executed direct backwards branches in eligible switch dispatch. It measures frequency. A cycle profile is needed to estimate the cost of a site and its callees. Module relinking retires the execution's JIT state. Debug execution, interrupt handlers and sparse workers run in the interpreter. Threaded dispatch, asynchronous delivery through the full VM, compile-failure injection, and performance break-even remain open in the [roadmap](../../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01).
+The census covers executed direct backwards branches in eligible switch dispatch. It measures frequency. A cycle profile is needed to estimate the cost of a site and its callees. Module relinking retires the execution's JIT state. Debug execution, interrupt handlers and sparse workers run in the interpreter. Threaded dispatch, compile-failure injection, and performance break-even remain open in the [roadmap](../../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01).

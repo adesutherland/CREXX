@@ -450,8 +450,9 @@ with Adrian.
    demonstrates native raises on ordinary RXBIN. The tests cover skip, caller
    unwind, unhandled source origin, alias fallback, interior branch and handler
    refusals, and generated-code exits for pending events and overflow. An
-   installed image opcode, full-VM asynchronous delivery, relink and failed
-   compilation tests, wider lowerings and break-even remain open.
+   installed image opcode, relink and failed compilation tests, wider lowerings
+   and break-even remain open. The POSIX test now verifies external signal
+   delivery through the full switch VM at an interrupted native branch.
    Compare off/on using the same executable, panel and RXBIN, first on one
    engine and then on the second. Count compilations, entries, native
    iterations and exits. Measure cold, warm and full-process times, RSS and
@@ -459,6 +460,16 @@ with Adrian.
    Next use unchanged stock Bounce to establish the cost and coverage of
    guarded object accesses and calls, including alias visibility and precise
    state on exit. Keep canonical RexxCPS as the mixed-workload guard.
+   First deliver a real process signal to an active native region and verify
+   single delivery, committed state and continuation against interpretation.
+   Retain polling at each canonical boundary for this correctness control.
+   Evaluate any wider external-event polling interval separately, with a
+   bounded response delay and exact exits for synchronous conditions.
+   Then exercise a native prefix of the stock Bounce counted loop. Lower its
+   comparison, branch and in-bounds attribute selection. Return to the VM for
+   growth, exceptional cases, reference construction and the method call.
+   Profile actual attribute selections separately from completed native loop
+   iterations. Compare an identical RXBIN and executable with JIT off/on.
    [LLVM ORC](https://llvm.org/docs/ORCv2.html).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production

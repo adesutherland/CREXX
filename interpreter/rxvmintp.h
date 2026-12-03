@@ -37,6 +37,14 @@
 #include "rxsignal.h"
 #include "rxsignature.h"
 #include "rxvminstrument.h"
+
+#ifdef CREXX_RXVM_JIT_ASYNC_TEST
+#include "../research/rxvm-jit/vm/tests/async_signal.h"
+#define RXVM_JIT_ASYNC_OPCODE_POLL(pending_, pc_, native_) \
+    rxvm_jit_async_test_gate((pending_), (pc_), (native_));
+#else
+#define RXVM_JIT_ASYNC_OPCODE_POLL(pending_, pc_, native_)
+#endif
 #include "rxvminvoke.h"
 #include "crexx_version.h"
 #include <assert.h>
@@ -430,6 +438,7 @@ struct stack_frame {
                 current_module->module_number, VM_CANONICAL_INDEX(next_pc),     \
                 RXVM_INSTRUMENTATION_CURRENT_TRANSITION());                     \
         pc = next_pc;                                                           \
+        RXVM_JIT_ASYNC_OPCODE_POLL(&pending_interrupts, VM_CANONICAL_INDEX(pc), 0) \
         RXVM_INSTRUMENTATION_INTERRUPT_POLL();                                  \
     } while (0)
 
