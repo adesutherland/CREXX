@@ -39,5 +39,7 @@ if(BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
                 sync_legacy_decimal sync_legacy_unicode sync_incompatible_decimal sync_dual_registration)
 endif()
 
+crexx_finalize_directory_qa_tiers()
+
 # Published products owned by this component.
 crexx_install_targets(rxvmplugin)
