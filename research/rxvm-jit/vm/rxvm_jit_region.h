@@ -36,6 +36,11 @@ typedef struct rxvm_jit_method {
     size_t int_offset, reference_payload_offset, native_ops_offset;
     int test_poll;
     rxvm_jit_method_op ops[64];
+
+    /* Optional continuation of one BRFALSE fallthrough. The branch is an
+     * index into ops. Side exits number their retired ops from count. */
+    size_t side_branch, side_count, side_resume_pc;
+    rxvm_jit_method_op side_ops[4];
 } rxvm_jit_method;
 
 /*

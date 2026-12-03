@@ -532,6 +532,22 @@ with Adrian.
    [LuaJIT snapshot implementation](https://github.com/LuaJIT/LuaJIT/blob/v2.1/src/lj_snap.c).
    Wider external-event polling intervals require a separate decision on
    bounded delivery latency and which bytecode PC the handler may observe.
+   The private-temporary experiment now defers writes to frame-local binding
+   slots. A debugger trace of the no-collision path through the emitted
+   AArch64 code found fewer executed stores on both targets. The extra code
+   that restores the bindings on exits also made the whole method larger.
+   The second experiment counts collision exits by canonical resume PC.
+   The four walls had similar counts. The upper X bound led and its tested
+   fallthrough compiles four more bytecodes, handing the live frame back to
+   the interpreter at the velocity call. This moves the exit without
+   eliminating a transfer. Same-executable Bounce comparisons favored binding
+   deferral by a small amount on both hosts at the standard run length. The
+   collision prefix alone gave no repeatable whole-process gain. Against the
+   previous research executable, the Mac retained a small benefit and the
+   Linux guest did not establish one. Keep the options independent and the
+   per-PC census available. For a larger speedup, measure and reduce the
+   caller-to-native entry, frame setup and return costs before extending
+   more wall handlers. Canonical RexxCPS still enters no compiled method.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

@@ -60,6 +60,11 @@ if(BUILD_TESTING)
     target_include_directories(test_rxvm_jit_native_exits PRIVATE .)
     target_link_libraries(test_rxvm_jit_native_exits PRIVATE ${_rxvm_jit_frontend})
     add_test(NAME rxvm_jit_native_exits COMMAND test_rxvm_jit_native_exits)
+    add_test(NAME rxvm_jit_native_private_temp COMMAND test_rxvm_jit_native_exits)
+    set_tests_properties(rxvm_jit_native_exits PROPERTIES
+        ENVIRONMENT_MODIFICATION "CREXX_RXVM_JIT_PRIVATE_TEMP=unset:")
+    set_tests_properties(rxvm_jit_native_private_temp PROPERTIES
+        ENVIRONMENT "CREXX_RXVM_JIT_PRIVATE_TEMP=1")
     add_test(NAME rxvm_jit_hot_signals COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hot_signals.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -74,9 +79,9 @@ if(BUILD_TESTING)
     endif()
     set_tests_properties(rxvm_jit_hot_signals PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit")
-    set_tests_properties(rxvm_jit_native_exits PROPERTIES
+    set_tests_properties(rxvm_jit_native_exits rxvm_jit_native_private_temp PROPERTIES
         CREXX_PREP_TARGETS test_rxvm_jit_native_exits)
-    set_tests_properties(rxvm_jit_hot_signals rxvm_jit_native_exits PROPERTIES
+    set_tests_properties(rxvm_jit_hot_signals rxvm_jit_native_exits rxvm_jit_native_private_temp PROPERTIES
         LABELS "interpreter;jit" TIMEOUT 60)
     add_test(NAME rxvm_jit_attribute_prefix COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/attribute_prefix.py" fixture

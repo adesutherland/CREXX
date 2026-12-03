@@ -6373,19 +6373,28 @@ static int rxvm_jit_valid_method_exit(const rxvm_jit_region *region,
         uint32_t outcome, const rxvm_jit_state *state) {
     const rxvm_jit_method *method = region->method;
     size_t completed = state->completed;
-    if (completed > method->count) return 0;
 
     switch (outcome) {
         case RXVM_JIT_EXIT_RESUME:
+            if (completed > method->count) {
+                return method->side_count == completed - method->count &&
+                       state->exit_pc == method->side_resume_pc;
+            }
             if (completed == method->count && state->exit_pc == region->exit_pc) {
                 return 1;
             }
             return completed && method->ops[completed - 1].opcode == RXVM_JIT_M_BRFALSE &&
                    state->exit_pc == method->ops[completed - 1].c;
         case RXVM_JIT_EXIT_GUARD:
-        case RXVM_JIT_EXIT_INTERRUPT:
-            return completed < method->count &&
-                   state->exit_pc == method->ops[completed].pc;
+        case RXVM_JIT_EXIT_INTERRUPT: {
+            if (completed < method->count) {
+                return state->exit_pc == method->ops[completed].pc;
+            }
+            size_t side_completed = completed - method->count;
+            return side_completed < method->side_count &&
+                   side_completed < sizeof(method->side_ops) / sizeof(method->side_ops[0]) &&
+                   state->exit_pc == method->side_ops[side_completed].pc;
+        }
         default:
             return 0;
     }

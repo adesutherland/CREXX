@@ -90,7 +90,9 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `runtime_guards` | The VM declined entry to a compiled site because the live register binding or representation required interpreter handling. |
 | `region_kind`, `attribute_links`, `around_exits` | The recognized lowering and its completed native attribute selections and loop-exit branches. `native_iterations` stays zero when only a prefix of the loop ran natively. |
 | `attribute_pc`, `exit_pc`, `taken_pc` | For an attribute prefix these identify the guarded lookup, the original `MKREF` that consumes a successful lookup, and the continuation beyond the loop. |
-| `method_visits`, `method_side_exits` | In `methods` mode the threshold counts calls reaching the checked prologue. A side exit resumes at a forward branch's fallthrough. A normal exit resumes at the original `RET`. |
+| `method_visits`, `method_side_exits` | In `methods` mode the threshold counts calls reaching the checked prologue. A side exit resumes at a forward branch's fallthrough or after its compiled prefix. A normal exit resumes at the original `RET`. |
+| `method_side_exits_by_pc` | Counts side exits at the actual canonical resume PC. A compiled side prefix moves the exit to the original call. |
+| `method_side_entries`, `method_side_completions` | Native entries to the selected fallthrough and completions of its four operations. A guard or pending signal can end an entry before completion. |
 | `method_call_cache_hits` | Visits that found an already compiled entry in the caller-site cache. The live receiver and frame guards still run. |
 
 To inspect what actually ran, set `CREXX_RXVM_JIT_METHOD_OBJECT` to an
@@ -106,5 +108,20 @@ branch in a method is unlikely. The default omits the branch weight.
 On the AArch64 Bounce method, the hint lets the no-event path fall through
 all 27 checks. Both layouts read the pending word before each operation
 and return the exact bytecode PC on interruption.
+
+Set `CREXX_RXVM_JIT_PRIVATE_TEMP=1` in either method mode to keep modified
+frame-local register bindings in LLVM SSA values. A link to an attribute
+still reads and writes the live attribute. The generated code materializes
+the current bindings on each guard, interrupt and normal exit, and before
+entering a compiled branch fallthrough. The native-exit tests check pointer
+identity and visible values at each affected bytecode boundary.
+
+Set `CREXX_RXVM_JIT_SIDE_PATH=1` in either method mode to try the first
+forward `BRF` fallthrough. The stock Bounce exit census selected this
+branch ordinal, whose fallthrough is word 440 in the experimental image.
+The decoder accepts a matching four-op field store and argument setup
+from ordinary RXBIN. Native execution resumes at the canonical
+`SWAPCALL`, which retains the normal call and callee behavior. The
+setting is independent of `CREXX_RXVM_JIT_PRIVATE_TEMP`.
 
 The loop census covers executed direct backwards branches. The method census covers eligible prologues. Both measure frequency. A cycle profile is needed to estimate the cost of a site and its callees. Module relinking retires the execution's JIT state. Debug execution, interrupt handlers and sparse workers run in the interpreter. Threaded dispatch and compile-failure injection remain open in the [roadmap](../../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01).

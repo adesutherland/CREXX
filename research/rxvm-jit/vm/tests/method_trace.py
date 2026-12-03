@@ -22,6 +22,15 @@ def method_settings(env, path, mode="methods", threshold=1):
                 CREXX_RXVM_JIT_PROFILE=str(path))
 
 
+def check_method_side_exits(row, expected):
+    field = row["method_side_exits_by_pc"]
+    entries = field.split("|") if field else []
+    pairs = [entry.split("=") for entry in entries]
+    counts = {int(pc): int(count) for pc, count in pairs}
+    require(len(counts) == len(entries) and counts == expected
+            and sum(counts.values()) == int(row["method_side_exits"]), row)
+
+
 def check_fixture(root, env, args, asynchronous):
     assembler, stock, jit = args
     image = root / "method.rxbin"
@@ -48,6 +57,8 @@ def check_fixture(root, env, args, asynchronous):
     require(row["compiled"] == "1" and row["entries"] == "3" and
             row["method_side_exits"] == "1" and row["interrupts"] == str(int(asynchronous))
             and row["guards"] == row["runtime_guards"] == "0", row)
+    # The BRF fallthrough after the fixture's method prefix.
+    check_method_side_exits(row, {int(row["header_pc"]) + 35: 1})
 
 
 def check_bounce(root, env, args):
@@ -64,6 +75,28 @@ def check_bounce(root, env, args):
             and row["method_call_cache_hits"] == "4999"
             and row["taken_backedges"] == "0"
             and row["guards"] == row["runtime_guards"] == "0", row)
+    header = int(row["header_pc"])
+    # Counts of the first collision in source order from the seeded 100-ball,
+    # 50-step workload. Offsets identify the corresponding BRF fallthroughs.
+    check_method_side_exits(row, {
+        header + 54: 358,
+        header + 103: 354,
+        header + 148: 312,
+        header + 197: 307,
+    })
+    path = root / "bounce-side-path.csv"
+    side = dict(env, CREXX_RXVM_JIT_SIDE_PATH="1")
+    same_execution(reference, execute([jit, *workload], method_settings(side, path)))
+    row = method_row(path, "§awfy_bounce.bounceball.bounce")
+    require(row["entries"] == "5000" and row["normal_exits"] == "3669"
+            and row["method_side_entries"] == row["method_side_completions"] == "358"
+            and row["guards"] == row["runtime_guards"] == "0", row)
+    check_method_side_exits(row, {
+        header + 68: 358,
+        header + 103: 354,
+        header + 148: 312,
+        header + 197: 307,
+    })
 
 
 def check_call_cache(root, env, args):
@@ -88,6 +121,7 @@ def check_call_cache(root, env, args):
                 and row["method_side_exits"] == "4"
                 and row["guards"] == row["runtime_guards"] == "0"
                 and row["method_call_cache_hits"] == hits, row)
+        check_method_side_exits(row, {int(row["header_pc"]) + 35: 4})
 
     cold_path = root / "call-cache-cold.csv"
     same_execution(reference, execute([jit, image], method_settings(env, cold_path, threshold=7)))
@@ -95,6 +129,7 @@ def check_call_cache(root, env, args):
     require(cold["decision"] == "cold" and cold["method_visits"] == "6"
             and cold["compiled"] == cold["entries"] == cold["method_call_cache_hits"] == "0",
             cold)
+    check_method_side_exits(cold, {})
 
 
 def check_call_cache_retirement(root, env, args):
@@ -139,6 +174,48 @@ def check_overflow(root, env, args):
     row = method_row(path, "update")
     require(row["entries"] == row["guards"] == "1" and
             row["runtime_guards"] == row["normal_exits"] == row["signals"] == "0", row)
+    check_method_side_exits(row, {})
+
+
+def check_side_path(root, env, args, asynchronous):
+    assembler, stock, jit = args
+    image = root / "method-side-path.rxbin"
+    source = Path(__file__).with_name("method_side_path.rxas")
+    result = execute([assembler, "-n", "-o", image, source], env)
+    require(result.returncode == 0, result)
+    expected = "PASS: side clamp, opposite branch, live alias and fallback\n"
+    profile = root / "side-path.csv"
+    settings = method_settings(dict(env, CREXX_RXVM_JIT_SIDE_PATH="1"), profile)
+    if asynchronous:
+        from async_signal import with_signal
+
+        # The first instruction after the side path's ISETATTR1.
+        after_clamp = 0x87
+        for native, mode in ((False, env), (True, settings)):
+            result = with_signal(jit, image, mode, native, pc=after_clamp, visits=1)
+            require(result == (0, f"side interrupt at {after_clamp} after clamp 10\n"
+                                  + expected, ""), result)
+    else:
+        reference = execute([stock, image], env)
+        require((reference.returncode, reference.stdout, reference.stderr) ==
+                (0, expected, ""), reference)
+        same_execution(reference, execute([jit, image], settings))
+
+    selected = method_row(profile, "clamp")
+    require(selected["compiled"] == "1" and selected["entries"] == "2"
+            and selected["normal_exits"] == "1"
+            and selected["method_side_entries"] == "1"
+            and selected["method_side_completions"] == str(int(not asynchronous))
+            and selected["interrupts"] == str(int(asynchronous))
+            and selected["guards"] == selected["runtime_guards"] == "0", selected)
+    # The resumed PC is SWAPCALL even though the original cold exit is LOAD.
+    check_method_side_exits(
+        selected, {} if asynchronous else {int(selected["header_pc"]) + 47: 1})
+    unsupported = method_row(profile, "unfused_call")
+    require(unsupported["compiled"] == unsupported["entries"] == "1"
+            and unsupported["method_side_entries"] == "0"
+            and unsupported["method_side_completions"] == "0", unsupported)
+    check_method_side_exits(unsupported, {int(unsupported["header_pc"]) + 29: 1})
 
 
 if __name__ == "__main__":
@@ -150,10 +227,16 @@ if __name__ == "__main__":
         else:
             check_fixture(Path(directory), env, args, mode == "signal")
             cold_interrupts = dict(env, CREXX_RXVM_JIT_COLD_INTERRUPTS="1")
+            private_temp = dict(env, CREXX_RXVM_JIT_PRIVATE_TEMP="1")
+            check_fixture(Path(directory), private_temp, args, mode == "signal")
             if mode == "fixture":
                 check_overflow(Path(directory), env, args)
                 check_overflow(Path(directory), cold_interrupts, args)
+                check_overflow(Path(directory), private_temp, args)
                 check_call_cache(Path(directory), env, args)
                 check_call_cache_retirement(Path(directory), env, args)
+                check_side_path(Path(directory), env, args, False)
+                check_side_path(Path(directory), private_temp, args, False)
             elif mode == "signal":
                 check_fixture(Path(directory), cold_interrupts, args, True)
+                check_side_path(Path(directory), private_temp, args, True)

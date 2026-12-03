@@ -50,6 +50,9 @@ typedef struct site_record {
     uint64_t around_exits;
     uint64_t method_visits;
     uint64_t method_side_exits;
+    uint64_t *method_side_exit_counts;
+    uint64_t method_side_entries;
+    uint64_t method_side_completions;
     uint64_t method_call_cache_hits;
     int method_profile;
     const char *refusal;
@@ -96,6 +99,7 @@ struct rxvm_jit_sites {
     uint64_t threshold;
     int method_mode;
     int cache_method_calls;
+    int method_side_path;
     method_lookup methods[16];
     method_call_bucket calls[16];
 };
@@ -125,10 +129,13 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
     if (sites) {
         const char *path = getenv("CREXX_RXVM_JIT_PROFILE");
         const char *mode = getenv("CREXX_RXVM_JIT");
+        const char *side_path = getenv("CREXX_RXVM_JIT_SIDE_PATH");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
         sites->method_mode = sites->cache_method_calls ||
                              (mode && strcmp(mode, "methods-uncached") == 0);
+        sites->method_side_path = sites->method_mode &&
+                                  side_path && strcmp(side_path, "1") == 0;
         if (path && *path) sites->profile_path = copy_string(path);
     }
     return sites;
@@ -841,6 +848,70 @@ static const char *decode_method(const module_sites *image, site_record *record,
     return "method-return-missing";
 }
 
+/* The stock Bounce census selected its first BRFALSE fallthrough. Apply the
+ * same branch ordinal to traces with this clamp-and-argument shape. The
+ * original SWAPCALL and its callee remain under the interpreter. */
+static void decode_method_side(const module_sites *image, size_t locals,
+                               rxvm_jit_method *method)
+{
+    size_t branch_index = 0;
+    while (branch_index < method->count &&
+           method->ops[branch_index].opcode != RXVM_JIT_M_BRFALSE) {
+        ++branch_index;
+    }
+    if (branch_index == method->count) return;
+
+    const bin_space *binary = &image->owner->segment;
+    const rxvm_jit_method_op *branch = &method->ops[branch_index];
+    const rxvm_jit_method_opcode expected[] = {
+        RXVM_JIT_M_LOAD, RXVM_JIT_M_SETATTR, RXVM_JIT_M_LINKATTR, RXVM_JIT_M_LOAD
+    };
+    const size_t side_count = sizeof(expected) / sizeof(expected[0]);
+    rxvm_jit_method path = *method;
+    path.count = branch_index + 1;
+    if (side_count > sizeof(path.ops) / sizeof(path.ops[0]) - path.count) return;
+
+    size_t pc = branch->c;
+    unsigned int work = 0;
+    for (size_t i = 0; i < side_count; ++i) {
+        if (pc >= branch->b || !instruction_layout(binary, pc) ||
+            !(image->words[pc] & WORD_INSTRUCTION) ||
+            (image->words[pc] & WORD_BRANCH) ||
+            interior_root_reason(image->words[pc])) {
+            return;
+        }
+        rxvm_jit_method_op *op = &path.ops[path.count];
+        *op = (rxvm_jit_method_op){ .pc = pc };
+        const bin_code *code = binary->binary + pc;
+        if (decode_method_op(&path, code, locals, op, &work) ||
+            op->opcode != expected[i]) {
+            return;
+        }
+        ++path.count;
+        pc += (size_t)code->instruction.no_ops + 1;
+    }
+
+    const rxvm_jit_method_op *side = path.ops + branch_index + 1;
+    if (path.max_attr != method->max_attr ||
+        side[1].b != side[0].a || side[3].literal != 1 ||
+        pc >= branch->b || !instruction_layout(binary, pc) ||
+        !(image->words[pc] & WORD_INSTRUCTION) ||
+        !has_opcode(binary->binary + pc, OP_SWAPCALL_REG_FUNC_REG_REG_REG, 5) ||
+        branch->b - pc < 6) {
+        return;
+    }
+    const bin_code *call = binary->binary + pc;
+    if (call[3].index != side[3].a || call[4].index != side[2].a ||
+        call[5].index != side[3].a + 1 || call[5].index >= locals) {
+        return;
+    }
+
+    method->side_branch = branch_index;
+    method->side_resume_pc = pc;
+    method->side_count = side_count;
+    memcpy(method->side_ops, side, side_count * sizeof(side[0]));
+}
+
 const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,
         const module *mod, const proc_runtime *procedure, size_t start_pc)
 {
@@ -883,6 +954,9 @@ const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,
     if (record->refusal) {
         free(method);
         return NULL;
+    }
+    if (sites->method_side_path) {
+        decode_method_side(image, (size_t)procedure->locals, method);
     }
     record->site.region.method = method;
     record->region_valid = 1;
@@ -984,6 +1058,53 @@ const rxvm_jit_site *rxvm_jit_method_visit_at_call(rxvm_jit_sites *sites,
     return site;
 }
 
+static void record_method_side_exit(site_record *record, const rxvm_jit_state *state,
+                                    int side_completed)
+{
+    const rxvm_jit_method *method = record->site.region.method;
+    const size_t completed = state->completed;
+    record->method_side_exits = add_count(record->method_side_exits, 1);
+
+    /* The VM validates the retired BRF and its exact interpreter continuation.
+     * Reserve one additional slot for the completed side path's later resume. */
+    if (!side_completed && (!completed || completed > method->count ||
+                           method->ops[completed - 1].opcode != RXVM_JIT_M_BRFALSE ||
+                           method->ops[completed - 1].c != state->exit_pc)) {
+        free(record->method_side_exit_counts);
+        record->method_side_exit_counts = NULL;
+        return;
+    }
+    if (record->method_side_exits == 1)
+        record->method_side_exit_counts = calloc(method->count + (method->side_count != 0),
+                                                  sizeof(*record->method_side_exit_counts));
+    if (record->method_side_exit_counts) {
+        const size_t slot = side_completed ? method->count : completed - 1;
+        uint64_t *count = &record->method_side_exit_counts[slot];
+        *count = add_count(*count, 1);
+    }
+}
+
+static int record_method_side_path(site_record *record, uint32_t outcome,
+                                   const rxvm_jit_state *state)
+{
+    const rxvm_jit_method *method = record->site.region.method;
+    if (!method->side_count || state->completed < method->count) return 0;
+
+    const size_t side_retired = state->completed - method->count;
+    if (outcome == RXVM_JIT_EXIT_RESUME && side_retired == method->side_count &&
+        state->exit_pc == method->side_resume_pc) {
+        record->method_side_entries = add_count(record->method_side_entries, 1);
+        record->method_side_completions = add_count(record->method_side_completions, 1);
+        return 1;
+    }
+    if ((outcome == RXVM_JIT_EXIT_GUARD || outcome == RXVM_JIT_EXIT_INTERRUPT) &&
+        side_retired < method->side_count &&
+        side_retired < sizeof(method->side_ops) / sizeof(method->side_ops[0]) &&
+        state->exit_pc == method->side_ops[side_retired].pc)
+        record->method_side_entries = add_count(record->method_side_entries, 1);
+    return 0;
+}
+
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
                           const rxvm_jit_state *state)
 {
@@ -992,12 +1113,14 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
     const int method = site->region.kind == RXVM_JIT_METHOD_TRACE;
     if (method && !record->method_profile) return;
     record->entries = add_count(record->entries, 1);
+    const int side_completed = method && state &&
+        record_method_side_path(record, outcome, state);
     if (state && site->region.kind == RXVM_JIT_SIGNAL_LOOP)
         record->native_iterations = add_count(record->native_iterations, state->iterations);
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
         if (method && state && state->exit_pc != site->region.exit_pc) {
-            record->method_side_exits = add_count(record->method_side_exits, 1);
+            record_method_side_exit(record, state, side_completed);
             break;
         }
         record->normal_exits = add_count(record->normal_exits, 1);
@@ -1039,6 +1162,32 @@ static void csv_text(FILE *out, const char *text)
     fputc('"', out);
 }
 
+static void write_method_side_exit_counts(FILE *out, const site_record *record)
+{
+    if (!record->method_side_exits) return;
+    if (!record->method_side_exit_counts) {
+        fputs("unavailable", out);
+        return;
+    }
+
+    const rxvm_jit_method *method = record->site.region.method;
+    const char *separator = "";
+    for (size_t i = 0; i < method->count; ++i) {
+        const uint64_t count = record->method_side_exit_counts[i];
+        if (count) {
+            fprintf(out, "%s%zu=%" PRIu64, separator, method->ops[i].c, count);
+            separator = "|";
+        }
+        if (method->side_count && i == method->side_branch) {
+            const uint64_t side_count = record->method_side_exit_counts[method->count];
+            if (side_count) {
+                fprintf(out, "%s%zu=%" PRIu64, separator, method->side_resume_pc, side_count);
+                separator = "|";
+            }
+        }
+    }
+}
+
 static void write_profile(const rxvm_jit_sites *sites)
 {
     if (!sites->profile_path) return;
@@ -1052,7 +1201,8 @@ static void write_profile(const rxvm_jit_sites *sites)
           "iv_reg,limit,signal_name,taken_backedges,hot_threshold,decision,reason,compiled,"
           "entries,native_iterations,exits,normal_exits,signals,interrupts,guards,"
           "runtime_guards,blocked_target_pc,region_kind,attribute_links,around_exits,"
-          "attribute_pc,taken_pc,method_visits,method_side_exits,method_call_cache_hits\n", out);
+          "attribute_pc,taken_pc,method_visits,method_side_exits,method_call_cache_hits,"
+          "method_side_exits_by_pc,method_side_entries,method_side_completions\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1097,9 +1247,12 @@ static void write_profile(const rxvm_jit_sites *sites)
                 fprintf(out, "%zu,%zu", region->attribute_pc, region->taken_pc);
             else
                 fputc(',', out);
-            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
                     record->method_visits, record->method_side_exits,
                     record->method_call_cache_hits);
+            write_method_side_exit_counts(out, record);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 "\n",
+                    record->method_side_entries, record->method_side_completions);
         }
     }
     if (fclose(out) != 0)
@@ -1118,6 +1271,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
             site_record *next_record = record->next;
             rxvm_jit_dispose(&record->site.program);
             free((rxvm_jit_method *)record->site.region.method);
+            free(record->method_side_exit_counts);
             free(record->procedure_name);
             free(record->signal_name);
             free(record);

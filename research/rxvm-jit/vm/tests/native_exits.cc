@@ -5,6 +5,8 @@
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -270,6 +272,290 @@ bool check_method_trace() {
     return true;
 }
 
+struct BindingSnapshot {
+    size_t pc;
+    void *first;
+    void *second;
+    int64_t attribute;
+    int64_t copied;
+    int64_t base;
+};
+
+struct BindingPoll {
+    const BindingSnapshot *snapshots;
+    size_t count;
+    void *const *locals;
+    const MethodCell &attribute;
+    const MethodCell &copied;
+    const MethodCell &base;
+    size_t stop_pc;
+    size_t deferred_polls;
+    size_t visits = 0;
+    bool exact = true;
+};
+
+int poll_bindings(void *opaque, size_t pc) {
+    auto &poll = *static_cast<BindingPoll *>(opaque);
+    if (poll.visits == poll.count) {
+        poll.exact = false;
+        return 1;
+    }
+    const auto &logical = poll.snapshots[poll.visits++];
+    // This observation is test-only. A real poll reads only the pending
+    // word and the interpreter sees the materialized frame after the exit.
+    const auto &physical = poll.visits <= poll.deferred_polls ? poll.snapshots[0] : logical;
+    poll.exact &= pc == logical.pc && poll.locals[1] == physical.first &&
+                  poll.locals[2] == physical.second && poll.attribute.integer == logical.attribute &&
+                  poll.copied.integer == logical.copied && poll.base.integer == logical.base;
+    return pc == poll.stop_pc;
+}
+
+struct BindingExit {
+    const char *name;
+    size_t stop_pc;
+    bool overflow, cold;
+    uint32_t outcome;
+    size_t pc;
+    uint32_t completed;
+};
+
+bool check_binding_exit(const rxvm_jit_program &program, bool deferred, const BindingExit &expected) {
+    const int64_t initial = expected.overflow ? INT64_MAX - 2 : 17;
+    constexpr int64_t copied_initial = -88;
+    constexpr int64_t base_initial = 45;
+    constexpr int64_t alias_initial = 71;
+    MethodCell receiver{0}, first_base{base_initial}, second_base{53}, step{5},
+        condition{expected.cold ? 1 : 0}, entry_alias{alias_initial},
+        attribute{initial}, copied{copied_initial};
+    const std::array<void *, 5> base{&receiver, &first_base, &second_base, &step, &condition};
+    auto locals = base;
+    locals[1] = &entry_alias;
+    void *attributes[] = {&attribute, &copied};
+
+    const int64_t advanced = expected.overflow ? initial : 22;
+    const BindingSnapshot snapshots[] = {
+        {200, &entry_alias, &second_base, initial, copied_initial, base_initial},
+        {204, &attribute, &second_base, initial, copied_initial, base_initial},
+        {208, &attribute, &attribute, initial, copied_initial, base_initial},
+        {212, &attribute, &attribute, advanced, copied_initial, base_initial},
+        {216, &attribute, &attribute, advanced, advanced, base_initial},
+        {222, &attribute, &attribute, advanced, advanced, base_initial},
+        {225, &first_base, &second_base, advanced, advanced, base_initial},
+        {228, &first_base, &second_base, advanced, advanced, 31},
+    };
+    BindingPoll poll{snapshots, 7, locals.data(), attribute, copied, first_base,
+                     expected.stop_pc, deferred ? 7u : 0u};
+    rxvm_jit_state state{};
+    state.locals = locals.data();
+    state.base_locals = base.data();
+    state.attributes = attributes;
+    state.completed = UINT32_MAX;
+    state.exit_pc = SIZE_MAX;
+    state.iterations = UINT64_MAX;
+
+    const auto outcome = program.entry(&state, poll_bindings, &poll);
+    const auto &snapshot = snapshots[expected.completed];
+    const size_t expected_visits = expected.completed + (expected.outcome != RXVM_JIT_EXIT_RESUME);
+    if (!poll.exact || poll.visits != expected_visits || outcome != expected.outcome ||
+        state.exit_pc != expected.pc || state.completed != expected.completed || state.iterations != 0 ||
+        locals[1] != snapshot.first || locals[2] != snapshot.second ||
+        attribute.integer != snapshot.attribute || copied.integer != snapshot.copied ||
+        first_base.integer != snapshot.base || second_base.integer != 53 ||
+        entry_alias.integer != alias_initial) {
+        std::fprintf(stderr, "FAIL: %s (deferred=%d snapshots=%d visits=%zu outcome=%" PRIu32
+                             " pc=%zu completed=%" PRIu32 ")\n",
+                     expected.name, deferred, poll.exact, poll.visits, outcome,
+                     state.exit_pc, state.completed);
+        return false;
+    }
+    return true;
+}
+
+bool check_method_bindings() {
+    rxvm_jit_method method{};
+    method.count = 7;
+    method.receiver_reg = 0;
+    method.max_attr = 2;
+    method.max_reg = 4;
+    method.int_offset = offsetof(MethodCell, integer);
+    method.reference_payload_offset = offsetof(MethodCell, reference_payload);
+    method.native_ops_offset = offsetof(MethodCell, native_ops);
+    method.test_poll = 1;
+    method.ops[0] = {RXVM_JIT_M_LINKATTR, 200, 1, 0, 0, 1};
+    method.ops[1] = {RXVM_JIT_M_LINKATTR, 204, 2, 0, 0, 1};
+    method.ops[2] = {RXVM_JIT_M_ADD, 208, 1, 2, 3, 0};
+    method.ops[3] = {RXVM_JIT_M_SETATTR, 212, 0, 2, 0, 2};
+    method.ops[4] = {RXVM_JIT_M_BRFALSE, 216, 4, 222, 219, 0};
+    method.ops[5] = {RXVM_JIT_M_UNLINK2, 222, 1, 2, 0, 0};
+    method.ops[6] = {RXVM_JIT_M_LOAD, 225, 1, 0, 0, 31};
+    rxvm_jit_region region{};
+    region.kind = RXVM_JIT_METHOD_TRACE;
+    region.method = &method;
+    region.header_pc = 200;
+    region.exit_pc = 228;
+    rxvm_jit_program program{};
+    if (!rxvm_jit_compile(&region, &program) || !program.entry) {
+        std::fprintf(stderr, "FAIL: could not compile method binding snapshots\n");
+        rxvm_jit_dispose(&program);
+        return false;
+    }
+
+    const char *setting = std::getenv("CREXX_RXVM_JIT_PRIVATE_TEMP");
+    const bool deferred = setting && std::strcmp(setting, "1") == 0;
+    bool passed = true;
+    for (uint32_t i = 0; i < method.count; ++i) {
+        const size_t pc = method.ops[i].pc;
+        passed = check_binding_exit(program, deferred,
+            {"interrupt at original boundary", pc, false, false, RXVM_JIT_EXIT_INTERRUPT, pc, i}) && passed;
+    }
+    constexpr BindingExit exits[] = {
+        {"normal return restores both base bindings", 0, false, false, RXVM_JIT_EXIT_RESUME, 228, 7},
+        {"cold BRF materializes both live aliases", 0, false, true, RXVM_JIT_EXIT_RESUME, 219, 5},
+        {"overflow materializes earlier aliases", 0, true, false, RXVM_JIT_EXIT_GUARD, 208, 2},
+    };
+    for (const auto &expected : exits) {
+        passed = check_binding_exit(program, deferred, expected) && passed;
+    }
+    rxvm_jit_dispose(&program);
+    return passed;
+}
+
+enum class SideFault { none, reference, missing_store, missing_link, native_payload };
+
+struct SideExit {
+    const char *name;
+    bool hot;
+    SideFault fault;
+    bool interrupt;
+    uint32_t outcome;
+    size_t pc;
+    uint32_t operations;
+};
+
+bool check_side_exit(const rxvm_jit_program &program, bool deferred, const SideExit &expected) {
+    MethodCell receiver{0}, first_base{45}, scratch{-2}, condition{expected.hot ? 0 : 1},
+        last{-9}, entry_alias{71}, attribute{17}, copied{-88}, linked{39};
+    const std::array<void *, 5> base{&receiver, &first_base, &scratch, &condition, &last};
+    auto locals = base;
+    locals[1] = &entry_alias;
+    void *attributes[] = {&attribute, &copied, &linked};
+    if (expected.fault == SideFault::reference) scratch.reference_payload = &receiver;
+    if (expected.fault == SideFault::missing_store) attributes[1] = nullptr;
+    if (expected.fault == SideFault::missing_link) attributes[2] = nullptr;
+    if (expected.fault == SideFault::native_payload) last.native_ops = &receiver;
+
+    const BindingSnapshot hot[] = {
+        {400, &entry_alias, &scratch, 17, -88, -2},
+        {404, &attribute, &scratch, 17, -88, -2},
+        {435, &attribute, &scratch, 17, -88, -2},
+        {437, &first_base, &scratch, 17, -88, -2},
+        {440, &first_base, &scratch, 17, -88, 79},
+    };
+    const BindingSnapshot side[] = {
+        {400, &entry_alias, &scratch, 17, -88, -2},
+        {404, &attribute, &scratch, 17, -88, -2},
+        {407, &attribute, &scratch, 17, -88, -2},
+        {410, &attribute, &scratch, 17, -88, 41},
+        {414, &attribute, &scratch, 17, 17, 41},
+        {418, &attribute, &linked, 17, 17, 41},
+        {421, &attribute, &linked, 17, 17, 41},
+    };
+    const auto *snapshots = expected.hot ? hot : side;
+    const size_t retired_callbacks = expected.hot ? 4 : 2 + expected.operations;
+    const size_t expected_polls = retired_callbacks + (expected.outcome != RXVM_JIT_EXIT_RESUME);
+    const uint32_t completed = expected.hot ? 4 : 4 + expected.operations;
+    BindingPoll poll{snapshots, expected.hot ? 4u : 6u, locals.data(), attribute, copied,
+                     scratch, expected.interrupt ? expected.pc : 0, deferred ? (expected.hot ? 4u : 2u) : 0u};
+    rxvm_jit_state state{};
+    state.locals = locals.data();
+    state.base_locals = base.data();
+    state.attributes = attributes;
+    state.completed = UINT32_MAX;
+    state.exit_pc = SIZE_MAX;
+    state.iterations = UINT64_MAX;
+
+    const auto outcome = program.entry(&state, poll_bindings, &poll);
+    const auto &snapshot = snapshots[retired_callbacks];
+    if (!poll.exact || poll.visits != expected_polls || outcome != expected.outcome ||
+        state.exit_pc != expected.pc || state.completed != completed || state.iterations != 0 ||
+        locals[1] != snapshot.first || locals[2] != snapshot.second ||
+        attribute.integer != snapshot.attribute || copied.integer != snapshot.copied ||
+        scratch.integer != snapshot.base || (last.integer != (expected.operations == 4 && !expected.hot ? 89 : -9)) ||
+        scratch.reference_payload != (expected.fault == SideFault::reference ? &receiver : nullptr) ||
+        last.native_ops != (expected.fault == SideFault::native_payload ? &receiver : nullptr) ||
+        entry_alias.integer != 71 || linked.integer != 39) {
+        std::fprintf(stderr, "FAIL: %s (deferred=%d snapshots=%d visits=%zu outcome=%" PRIu32
+                             " pc=%zu completed=%" PRIu32 ")\n",
+                     expected.name, deferred, poll.exact, poll.visits, outcome,
+                     state.exit_pc, state.completed);
+        return false;
+    }
+    return true;
+}
+
+bool check_method_side() {
+    rxvm_jit_method method{};
+    method.count = 4;
+    method.receiver_reg = 0;
+    method.max_attr = 3;
+    method.max_reg = 4;
+    method.int_offset = offsetof(MethodCell, integer);
+    method.reference_payload_offset = offsetof(MethodCell, reference_payload);
+    method.native_ops_offset = offsetof(MethodCell, native_ops);
+    method.test_poll = 1;
+    method.ops[0] = {RXVM_JIT_M_LINKATTR, 400, 1, 0, 0, 1};
+    method.ops[1] = {RXVM_JIT_M_BRFALSE, 404, 3, 435, 407, 0};
+    method.ops[2] = {RXVM_JIT_M_UNLINK, 435, 1, 0, 0, 0};
+    method.ops[3] = {RXVM_JIT_M_LOAD, 437, 2, 0, 0, 79};
+    method.side_branch = 1;
+    method.side_count = 4;
+    method.side_resume_pc = 421;
+    method.side_ops[0] = {RXVM_JIT_M_LOAD, 407, 2, 0, 0, 41};
+    method.side_ops[1] = {RXVM_JIT_M_SETATTR, 410, 0, 1, 0, 2};
+    method.side_ops[2] = {RXVM_JIT_M_LINKATTR, 414, 2, 0, 0, 3};
+    method.side_ops[3] = {RXVM_JIT_M_LOAD, 418, 4, 0, 0, 89};
+    rxvm_jit_region region{};
+    region.kind = RXVM_JIT_METHOD_TRACE;
+    region.method = &method;
+    region.header_pc = 400;
+    region.exit_pc = 440;
+    rxvm_jit_program program{};
+    if (!rxvm_jit_compile(&region, &program) || !program.entry) {
+        std::fprintf(stderr, "FAIL: could not compile the method side path\n");
+        rxvm_jit_dispose(&program);
+        return false;
+    }
+
+    const char *setting = std::getenv("CREXX_RXVM_JIT_PRIVATE_TEMP");
+    const bool deferred = setting && std::strcmp(setting, "1") == 0;
+    constexpr SideExit exits[] = {
+        {"opposite hot branch", true, SideFault::none, false, RXVM_JIT_EXIT_RESUME, 440, 4},
+        {"side continuation", false, SideFault::none, false, RXVM_JIT_EXIT_RESUME, 421, 4},
+        {"side LOAD owning reference", false, SideFault::reference, false, RXVM_JIT_EXIT_GUARD, 407, 0},
+        {"side SETATTR missing cell", false, SideFault::missing_store, false, RXVM_JIT_EXIT_GUARD, 410, 1},
+        {"side LINKATTR missing cell", false, SideFault::missing_link, false, RXVM_JIT_EXIT_GUARD, 414, 2},
+        {"side LOAD owning native payload", false, SideFault::native_payload, false, RXVM_JIT_EXIT_GUARD, 418, 3},
+    };
+    bool passed = true;
+    for (const auto &expected : exits) {
+        passed = check_side_exit(program, deferred, expected) && passed;
+    }
+    for (uint32_t i = 0; i < method.side_count; ++i) {
+        passed = check_side_exit(program, deferred,
+            {"interrupt before side opcode", false, SideFault::none, true,
+             RXVM_JIT_EXIT_INTERRUPT, method.side_ops[i].pc, i}) && passed;
+    }
+    rxvm_jit_dispose(&program);
+
+    method.side_ops[2].opcode = RXVM_JIT_M_LOAD;
+    if (rxvm_jit_compile(&region, &program) || program.entry || program.owner) {
+        std::fprintf(stderr, "FAIL: accepted an unsupported side descriptor\n");
+        rxvm_jit_dispose(&program);
+        return false;
+    }
+    return passed;
+}
+
 } // namespace
 
 int main() {
@@ -341,7 +627,7 @@ int main() {
     }
     const bool attribute_exits = check_attribute_prefix(program);
     rxvm_jit_dispose(&program);
-    if (!attribute_exits || !check_method_trace()) {
+    if (!attribute_exits || !check_method_trace() || !check_method_bindings() || !check_method_side()) {
         return 1;
     }
 

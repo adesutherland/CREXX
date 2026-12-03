@@ -1,0 +1,107 @@
+/* The first method's selected clamp is a native side prefix. Its call and
+ * the second method's structurally different fallthrough remain with RXVM. */
+.globals=2
+
+main() .locals=4
+    sigcall saw_signal(),"POSIX_USR1"
+    load r0,1
+    setattrs r1,2
+    linktoattr1 1,r1,g0
+    linktoattr1 2,r1,g1
+
+    load g0,8
+    load g1,4
+    call r3,clamp(),r0
+    bne fail,r3,11
+    bne fail,g0,10
+    bne fail,g1,7
+
+    load g0,1
+    load g1,4
+    call r3,clamp(),r0
+    bne fail,r3,7
+    bne fail,g0,5
+    bne fail,g1,4
+
+    load g0,9
+    load g1,4
+    call r3,unfused_call(),r0
+    bne fail,r3,11
+    bne fail,g0,10
+    bne fail,g1,7
+
+    say "PASS: side clamp, opposite branch, live alias and fallback"
+    ret 0
+fail:
+    ret 1
+
+clamp() .locals=10
+    assertinitialized a1
+    numsci 18,1,1
+    load r0,7
+    linkattr1 r2,a1,1
+    linkattr1 r3,a1,2
+    iadd r4,r2,r3
+    unlinkn r3,r2
+    isetattr1 a1,1,r4
+    igt r4,r4,10
+    /* Keep a live attribute binding across the split, including with
+     * deferred private temporaries. The stock call changes this cell. */
+    linkattr1 r2,a1,2
+    brf done,r4
+
+    load r5,10
+    isetattr1 a1,1,r5
+after_clamp:
+    linkattr1 r6,a1,2
+    load r7,1
+    swapcall r9,update_velocity(),r7,r6,r8
+    swap r6,r8
+    unlink r6
+    bne bad_alias,r2,7
+    load r0,11
+done:
+    ret r0
+bad_alias:
+    ret -1
+
+unfused_call() .locals=10
+    assertinitialized a1
+    numsci 18,1,1
+    load r0,7
+    linkattr1 r2,a1,1
+    linkattr1 r3,a1,2
+    iadd r4,r2,r3
+    unlinkn r3,r2
+    isetattr1 a1,1,r4
+    igt r4,r4,10
+    brf unfused_done,r4
+
+    load r5,10
+    isetattr1 a1,1,r5
+    linkattr1 r6,a1,2
+    load r7,1
+    swap r6,r8
+    call r9,update_velocity(),r7
+    swap r6,r8
+    unlink r6
+    load r0,11
+unfused_done:
+    ret r0
+
+update_velocity() .locals=1
+    iadd a1,a1,3
+    ret 0
+
+saw_signal() .locals=3
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    unlink r0
+    itos r1
+    sayx "side interrupt at "
+    sayx r1
+    sayx " after clamp "
+    icopy r2,g0
+    itos r2
+    say r2
+    ret 0

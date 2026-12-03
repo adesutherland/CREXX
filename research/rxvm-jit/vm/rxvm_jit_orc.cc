@@ -1,5 +1,6 @@
 #include "rxvm_jit_region.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Intrinsics.h"
@@ -234,6 +235,15 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
     const char *cold_interrupts = std::getenv("CREXX_RXVM_JIT_COLD_INTERRUPTS");
     auto *interrupt_weights = cold_interrupts && std::strcmp(cold_interrupts, "1") == 0
         ? llvm::MDBuilder(module.getContext()).createBranchWeights(1, 2000) : nullptr;
+    const char *private_temp = std::getenv("CREXX_RXVM_JIT_PRIVATE_TEMP");
+    const bool defer_bindings = private_temp && std::strcmp(private_temp, "1") == 0;
+
+    struct LocalBinding {
+        size_t index;
+        llvm::Value *slot;
+        llvm::Value *value;
+    };
+    llvm::SmallVector<LocalBinding, 8> deferred;
 
     ir.SetInsertPoint(code.add_block("entry"));
     auto load_state_pointer = [&](size_t offset, const char *name) {
@@ -248,10 +258,16 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
     auto *completed_slot = code.state_field(offsetof(rxvm_jit_state, completed));
     auto *iterations_slot = code.state_field(offsetof(rxvm_jit_state, iterations));
 
+    auto materialize_bindings = [&]() {
+        for (const auto &binding : deferred) {
+            ir.CreateStore(binding.value, binding.slot);
+        }
+    };
     auto exit_block = [&](const char *name, rxvm_jit_exit reason, size_t pc, uint32_t completed) {
         llvm::IRBuilderBase::InsertPointGuard restore(ir);
         auto *block = code.add_block(name);
         ir.SetInsertPoint(block);
+        materialize_bindings();
         ir.CreateStore(llvm::ConstantInt::get(code.word, pc), exit_pc_slot);
         ir.CreateStore(ir.getInt32(completed), completed_slot);
         ir.CreateStore(ir.getInt64(0), iterations_slot);
@@ -274,15 +290,34 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
     auto pointer_slot = [&](llvm::Value *table, size_t index) {
         return ir.CreateGEP(code.pointer, table, llvm::ConstantInt::get(code.word, index));
     };
-    auto local = [&](size_t index) {
+    // Only the current frame's pointer slots are private. Their pointees
+    // can alias object fields or other registers and still receive writes
+    // immediately. A poll cannot inspect the frame until native code exits.
+    auto find_binding = [&](size_t index) -> LocalBinding * {
+        for (auto &binding : deferred) {
+            if (binding.index == index) return &binding;
+        }
+        return nullptr;
+    };
+    auto local = [&](size_t index) -> llvm::Value * {
+        if (auto *binding = find_binding(index)) return binding->value;
         return ir.CreateLoad(code.pointer, pointer_slot(locals, index));
+    };
+    auto bind_local = [&](size_t index, llvm::Value *value, bool keep_private) {
+        if (!keep_private) {
+            ir.CreateStore(value, pointer_slot(locals, index));
+        } else if (auto *binding = find_binding(index)) {
+            binding->value = value;
+        } else {
+            deferred.push_back({index, pointer_slot(locals, index), value});
+        }
     };
     auto local_int = [&](size_t index) {
         return ir.CreateLoad(integer, value_field(local(index), method.int_offset));
     };
 
-    for (uint32_t i = 0; i < method.count; ++i) {
-        const auto &op = method.ops[i];
+    auto lower_op = [&](const rxvm_jit_method_op &op, uint32_t i, bool keep_private,
+                        llvm::BasicBlock *side) {
         auto *interrupted = exit_block("interrupt", RXVM_JIT_EXIT_INTERRUPT, op.pc, i);
         if (method.test_poll) {
             code.poll_before(op.pc, interrupted, interrupt_weights);
@@ -323,7 +358,7 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
         };
         auto unlink = [&](size_t index) {
             auto *original = ir.CreateLoad(code.pointer, pointer_slot(base, index));
-            ir.CreateStore(original, pointer_slot(locals, index));
+            bind_local(index, original, keep_private);
         };
 
         switch (op.opcode) {
@@ -332,7 +367,7 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
                 break;
             case RXVM_JIT_M_LINKATTR: {
                 auto *value = attribute();
-                ir.CreateStore(value, pointer_slot(locals, op.a));
+                bind_local(op.a, value, keep_private);
                 break;
             }
             case RXVM_JIT_M_ADD: {
@@ -370,16 +405,81 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
                 break;
             case RXVM_JIT_M_BRFALSE: {
                 auto *next = code.add_block("branch.hot");
-                auto *fallthrough = exit_block("branch.cold", RXVM_JIT_EXIT_RESUME, op.c, i + 1);
+                auto *fallthrough = side ? side : exit_block(
+                    "branch.cold", RXVM_JIT_EXIT_RESUME, op.c, i + 1);
                 ir.CreateCondBr(ir.CreateIsNull(local_int(op.a)), next, fallthrough);
                 ir.SetInsertPoint(next);
                 break;
             }
         }
-    }
+    };
 
-    ir.CreateBr(exit_block(
-        "return", RXVM_JIT_EXIT_RESUME, region.exit_pc, static_cast<uint32_t>(method.count)));
+    llvm::BasicBlock *side_entry = nullptr;
+    llvm::SmallVector<LocalBinding, 8> side_bindings;
+    for (uint32_t i = 0; i < method.count; ++i) {
+        llvm::BasicBlock *fallthrough = nullptr;
+        if (method.side_count && i == method.side_branch) {
+            side_entry = fallthrough = code.add_block("branch.side");
+            side_bindings = deferred;
+        }
+        lower_op(method.ops[i], i, defer_bindings, fallthrough);
+    }
+    const auto main_count = static_cast<uint32_t>(method.count);
+    ir.CreateBr(exit_block("return", RXVM_JIT_EXIT_RESUME, region.exit_pc, main_count));
+
+    if (side_entry) {
+        ir.SetInsertPoint(side_entry);
+        // Only the bindings live at the selected BRF reach this path. The
+        // side operations start with the actual frame materialized.
+        deferred = std::move(side_bindings);
+        materialize_bindings();
+        deferred.clear();
+        for (uint32_t i = 0; i < method.side_count; ++i) {
+            lower_op(method.side_ops[i], main_count + i, false, nullptr);
+        }
+        ir.CreateBr(exit_block("side.resume", RXVM_JIT_EXIT_RESUME, method.side_resume_pc,
+                               main_count + static_cast<uint32_t>(method.side_count)));
+    }
+}
+
+bool valid_method_op(const rxvm_jit_method &method, const rxvm_jit_method_op &op, size_t next) {
+    if (op.pc >= next || op.a > method.max_reg) return false;
+    auto valid_attribute = [&]() {
+        return op.literal > 0 && static_cast<uint64_t>(op.literal) <= method.max_attr;
+    };
+    switch (op.opcode) {
+        case RXVM_JIT_M_LOAD:
+            break;
+        case RXVM_JIT_M_LINKATTR:
+            if (op.a == method.receiver_reg || op.b != method.receiver_reg ||
+                !valid_attribute() || op.literal > INT_MAX) return false;
+            break;
+        case RXVM_JIT_M_ADD:
+            if (op.b > method.max_reg || op.c > method.max_reg) return false;
+            break;
+        case RXVM_JIT_M_UNLINK2:
+            if (op.b > method.max_reg || op.b == method.receiver_reg) return false;
+            [[fallthrough]];
+        case RXVM_JIT_M_UNLINK:
+            if (op.a == method.receiver_reg) return false;
+            break;
+        case RXVM_JIT_M_SETATTR:
+            if (op.a != method.receiver_reg || op.b > method.max_reg ||
+                !valid_attribute()) return false;
+            break;
+        case RXVM_JIT_M_GT:
+        case RXVM_JIT_M_LT:
+            if (op.b > method.max_reg) return false;
+            break;
+        case RXVM_JIT_M_BRFALSE:
+            // BRF uses an opcode word and two operand words. Its hot
+            // target must skip the original forward fallthrough.
+            if (op.b != next || next - op.pc <= 3 || op.c != op.pc + 3) return false;
+            break;
+        default:
+            return false;
+    }
+    return true;
 }
 
 bool valid_method(const rxvm_jit_region &region) {
@@ -391,43 +491,31 @@ bool valid_method(const rxvm_jit_region &region) {
     }
 
     for (size_t i = 0; i < method.count; ++i) {
-        const auto &op = method.ops[i];
-        size_t next = i + 1 < method.count ? method.ops[i + 1].pc : region.exit_pc;
-        if (op.pc >= next || op.a > method.max_reg) return false;
-        auto valid_attribute = [&]() {
-            return op.literal > 0 && static_cast<uint64_t>(op.literal) <= method.max_attr;
-        };
-        switch (op.opcode) {
-            case RXVM_JIT_M_LOAD:
-                break;
-            case RXVM_JIT_M_LINKATTR:
-                if (op.a == method.receiver_reg || op.b != method.receiver_reg ||
-                    !valid_attribute() || op.literal > INT_MAX) return false;
-                break;
-            case RXVM_JIT_M_ADD:
-                if (op.b > method.max_reg || op.c > method.max_reg) return false;
-                break;
-            case RXVM_JIT_M_UNLINK2:
-                if (op.b > method.max_reg || op.b == method.receiver_reg) return false;
-                [[fallthrough]];
-            case RXVM_JIT_M_UNLINK:
-                if (op.a == method.receiver_reg) return false;
-                break;
-            case RXVM_JIT_M_SETATTR:
-                if (op.a != method.receiver_reg || op.b > method.max_reg ||
-                    !valid_attribute()) return false;
-                break;
-            case RXVM_JIT_M_GT:
-            case RXVM_JIT_M_LT:
-                if (op.b > method.max_reg) return false;
-                break;
-            case RXVM_JIT_M_BRFALSE:
-                // BRF uses an opcode word and two operand words. Its hot
-                // target must skip the original forward fallthrough.
-                if (op.b != next || next - op.pc <= 3 || op.c != op.pc + 3) return false;
-                break;
-            default:
-                return false;
+        const size_t next = i + 1 < method.count ? method.ops[i + 1].pc : region.exit_pc;
+        if (!valid_method_op(method, method.ops[i], next)) return false;
+    }
+    if (!method.side_count) return true;
+    constexpr rxvm_jit_method_opcode side_shape[] = {
+        RXVM_JIT_M_LOAD, RXVM_JIT_M_SETATTR, RXVM_JIT_M_LINKATTR, RXVM_JIT_M_LOAD
+    };
+    constexpr size_t widths[] = {3, 4, 4, 3};
+    if (method.side_branch >= method.count ||
+        method.side_count != sizeof(side_shape) / sizeof(side_shape[0]) ||
+        method.side_count > sizeof(method.side_ops) / sizeof(method.side_ops[0])) {
+        return false;
+    }
+
+    const auto &branch = method.ops[method.side_branch];
+    if (branch.opcode != RXVM_JIT_M_BRFALSE || method.side_ops[0].pc != branch.c ||
+        method.side_resume_pc >= branch.b) {
+        return false;
+    }
+    for (size_t i = 0; i < method.side_count; ++i) {
+        const auto &op = method.side_ops[i];
+        const size_t next = i + 1 < method.side_count ? method.side_ops[i + 1].pc : method.side_resume_pc;
+        if (op.opcode != side_shape[i] || !valid_method_op(method, op, next) ||
+            next - op.pc != widths[i]) {
+            return false;
         }
     }
     return true;
