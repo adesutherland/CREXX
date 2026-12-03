@@ -5616,13 +5616,15 @@ typedef enum rxvm_handler_result {
     RXVM_HANDLER_RESULT_FINISHED
 } rxvm_handler_result;
 
+#define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
+
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 typedef struct {
     const bin_code *target;
     const bin_code *image;
     const stack_frame *frame;
     size_t source_pc;
-} rxvm_jit_backedge;
+} rxvm_jit_entry_request;
 
 /* Expanded only at interpreted branch selection. Use address arithmetic
  * before recording coordinates so unrelated code pointers are never ordered
@@ -5635,12 +5637,25 @@ typedef struct {
             uintptr_t target__ = (uintptr_t)selected__;                      \
             uintptr_t base__ = (uintptr_t)current_execution_base;            \
             if (target__ <= source__ && target__ >= base__) {                 \
-                rxvm_jit_backedge *edge__ = (edge_);                          \
+                rxvm_jit_entry_request *edge__ = (edge_);                     \
                 edge__->source_pc = (source__ - base__) / sizeof(bin_code);   \
                 edge__->image = current_execution_base;                      \
                 edge__->frame = current_frame;                               \
                 edge__->target = selected__;                                 \
             }                                                                 \
+        }                                                                     \
+    } while (0)
+
+/* Only the successful NUMSCI in the method prologue selects an entry. The
+ * decoder checks what precedes this instruction and the complete trace. */
+#define RXVM_JIT_SELECT_METHOD_ENTRY(request_)                               \
+    do {                                                                      \
+        if ((request_) && VM_CANONICAL_INDEX(pc) ==                           \
+                current_frame->procedure->start + 2u) {                       \
+            rxvm_jit_entry_request *request__ = (request_);                   \
+            request__->image = current_execution_base;                        \
+            request__->frame = current_frame;                                 \
+            request__->target = next_pc;                                      \
         }                                                                     \
     } while (0)
 #endif
@@ -5677,7 +5692,8 @@ typedef struct rxvm_handler_state {
     module **current_module;
     volatile sig_atomic_t *pending_interrupts;
 #ifdef RXVM_RESEARCH_JIT_SWITCH
-    rxvm_jit_backedge *jit_backedge;
+    rxvm_jit_entry_request *jit_backedge;
+    rxvm_jit_entry_request *jit_method_entry;
 #endif
     const void *const *address_map;
     void *private_r2_handler;
@@ -5725,7 +5741,8 @@ typedef struct rxvm_handler_state {
     module *current_module;
     volatile sig_atomic_t *pending_interrupts;
 #ifdef RXVM_RESEARCH_JIT_SWITCH
-    rxvm_jit_backedge *jit_backedge;
+    rxvm_jit_entry_request *jit_backedge;
+    rxvm_jit_entry_request *jit_method_entry;
 #endif
     const void *const *address_map;
     void *private_r2_handler;
@@ -6069,6 +6086,9 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
     RXVM_JIT_SELECT_BACKEDGE(rxvm_state->jit_backedge, target_, reason_)
+#undef RXVM_METHOD_ENTRY_SAFEPOINT
+#define RXVM_METHOD_ENTRY_SAFEPOINT()                                        \
+    RXVM_JIT_SELECT_METHOD_ENTRY(rxvm_state->jit_method_entry)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -6085,6 +6105,8 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
         (void)(target_);                                                       \
         (void)(reason_);                                                       \
     } while (0)
+#undef RXVM_METHOD_ENTRY_SAFEPOINT
+#define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER
@@ -6317,6 +6339,57 @@ static int rxvm_jit_valid_exit(const rxvm_jit_region *region, uint32_t outcome,
             return 0;
     }
 }
+
+/* The validated trace can change local bindings and write existing integer
+ * fields. It cannot replace the receiver or resize its attribute table. */
+static int rxvm_jit_prepare_method(const stack_frame *frame,
+        const rxvm_jit_method *method, rxvm_jit_state *state,
+        const volatile sig_atomic_t *pending) {
+    if (!method || !method->count ||
+        method->count > sizeof(method->ops) / sizeof(method->ops[0]) ||
+        method->max_reg >= frame->number_locals ||
+        method->receiver_reg >= frame->number_locals ||
+        !frame->locals || !frame->baselocals) {
+        return 0;
+    }
+
+    value *receiver = frame->locals[method->receiver_reg];
+    if (!receiver || value_is_uninitialized_object(receiver) ||
+        !receiver->attributes || method->max_attr > receiver->num_attributes) {
+        return 0;
+    }
+#if SIZE_MAX > INT64_MAX
+    if (receiver->num_attributes > (size_t)INT64_MAX) return 0;
+#endif
+    state->locals = frame->locals;
+    state->base_locals = frame->baselocals;
+    state->attributes = receiver->attributes;
+    state->attribute_count = (int64_t)receiver->num_attributes;
+    state->pending = pending;
+    return 1;
+}
+
+static int rxvm_jit_valid_method_exit(const rxvm_jit_region *region,
+        uint32_t outcome, const rxvm_jit_state *state) {
+    const rxvm_jit_method *method = region->method;
+    size_t completed = state->completed;
+    if (completed > method->count) return 0;
+
+    switch (outcome) {
+        case RXVM_JIT_EXIT_RESUME:
+            if (completed == method->count && state->exit_pc == region->exit_pc) {
+                return 1;
+            }
+            return completed && method->ops[completed - 1].opcode == RXVM_JIT_M_BRFALSE &&
+                   state->exit_pc == method->ops[completed - 1].c;
+        case RXVM_JIT_EXIT_GUARD:
+        case RXVM_JIT_EXIT_INTERRUPT:
+            return completed < method->count &&
+                   state->exit_pc == method->ops[completed].pc;
+        default:
+            return 0;
+    }
+}
 #endif
 
 typedef enum rxvm_sparse_safepoint_kind {
@@ -6517,8 +6590,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_sites *jit_sites = NULL;
     const rxvm_jit_site *jit_site;
-    rxvm_jit_backedge jit_edge = {0};
-    rxvm_jit_backedge *jit_backedge = NULL;
+    rxvm_jit_entry_request jit_request = {0};
+    rxvm_jit_entry_request *jit_backedge = NULL;
+    rxvm_jit_entry_request *jit_method_entry = NULL;
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
     rxvm_jit_poll_state jit_poll = { &pending_interrupts };
@@ -6692,14 +6766,19 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
         !context->debug_mode && !context->ext_proc) {
         const char *enabled = getenv("CREXX_RXVM_JIT");
-        if (enabled && strcmp(enabled, "1") == 0) {
+        int methods = enabled && strcmp(enabled, "methods") == 0;
+        if (methods || (enabled && strcmp(enabled, "1") == 0)) {
             jit_sites = rxvm_jit_sites_create();
             jit_generation = context->semantic_generation;
             jit_module_count = context->num_modules;
+            if (jit_sites) {
+                if (methods) jit_method_entry = &jit_request;
+                else jit_backedge = &jit_request;
+            }
         }
     }
-    if (jit_sites) jit_backedge = &jit_edge;
     handler_state.jit_backedge = jit_backedge;
+    handler_state.jit_method_entry = jit_method_entry;
 #endif
 
     /* Find the program's entry point */
@@ -6890,7 +6969,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     /* An ignored signal kept the selected target. A delivered signal can
      * redirect or unwind it, so discard the unconsumed interpreted edge. */
-    jit_edge.target = NULL;
+    jit_request.target = NULL;
 #endif
 
     // Clear the interrupt
@@ -7182,6 +7261,33 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     RXVM_SELECTED_TARGET();
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+rxvm_jit_enter_method:
+    {
+        const rxvm_jit_region *region = &jit_site->region;
+        rxvm_jit_state state = {0};
+        if (region->kind != RXVM_JIT_METHOD_TRACE ||
+            !rxvm_jit_prepare_method(current_frame, region->method, &state,
+                                     &pending_interrupts)) {
+            rxvm_jit_site_guard(jit_site);
+            goto rxvm_jit_interpret;
+        }
+
+        uint32_t outcome = jit_site->program.entry(
+                &state, rxvm_jit_poll_pending, &jit_poll);
+        if (state.exit_pc >= current_binary_space->inst_size ||
+            !rxvm_jit_valid_method_exit(region, outcome, &state)) {
+            /* The generated code wrote live frame storage. There is no
+             * rollback or replay after an invalid continuation. */
+            rxvm_jit_site_record(jit_site, RXVM_JIT_EXIT_GUARD, NULL);
+            fprintf(stderr, "PANIC - Invalid native RXVM method continuation\n");
+            rc = RXSIGNAL_FAILURE;
+            goto interprt_finished;
+        }
+        rxvm_jit_site_record(jit_site, outcome, &state);
+        VM_SELECT_INDEX(state.exit_pc, RXVM_TRANSITION_BRANCH);
+        RXVM_OWNER_DISPATCH();
+    }
+
 rxvm_jit_enter:
     {
         const rxvm_jit_region *region = &jit_site->region;
@@ -7236,9 +7342,9 @@ rxvm_jit_enter:
     }
 
 CASE_START:
-    if (jit_edge.target) {
-        const bin_code *selected = jit_edge.target;
-        jit_edge.target = NULL;
+    if (jit_request.target) {
+        const bin_code *selected = jit_request.target;
+        jit_request.target = NULL;
 
         if (jit_generation != context->semantic_generation ||
             jit_module_count != context->num_modules || context->link_dirty) {
@@ -7246,17 +7352,27 @@ CASE_START:
             rxvm_jit_sites_destroy(jit_sites);
             jit_sites = NULL;
             jit_backedge = NULL;
+            jit_method_entry = NULL;
             handler_state.jit_backedge = NULL;
-        } else if (selected == pc && jit_edge.frame == current_frame &&
-                   jit_edge.image == current_execution_base &&
+            handler_state.jit_method_entry = NULL;
+        } else if (selected == pc && jit_request.frame == current_frame &&
+                   jit_request.image == current_execution_base &&
                    !current_frame->is_interrupt && !context->debug_mode) {
             if (pending_interrupts) goto INTERRUPT;
-            jit_site = rxvm_jit_site_visit(jit_sites, current_module,
-                    current_frame->procedure, jit_edge.source_pc,
-                    VM_CANONICAL_INDEX(pc));
+            if (jit_method_entry) {
+                jit_site = rxvm_jit_method_visit(jit_sites, current_module,
+                        current_frame->procedure, VM_CANONICAL_INDEX(pc));
+            } else {
+                jit_site = rxvm_jit_site_visit(jit_sites, current_module,
+                        current_frame->procedure, jit_request.source_pc,
+                        VM_CANONICAL_INDEX(pc));
+            }
             /* A signal can arrive while compiling a newly hot site. */
             if (pending_interrupts) goto INTERRUPT;
-            if (jit_site) goto rxvm_jit_enter;
+            if (jit_site) {
+                if (jit_method_entry) goto rxvm_jit_enter_method;
+                goto rxvm_jit_enter;
+            }
         }
     }
 rxvm_jit_interpret:
@@ -7335,6 +7451,8 @@ START_OF_INSTRUCTIONS
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
     RXVM_JIT_SELECT_BACKEDGE(jit_backedge, target_, reason_)
+#undef RXVM_METHOD_ENTRY_SAFEPOINT
+#define RXVM_METHOD_ENTRY_SAFEPOINT() RXVM_JIT_SELECT_METHOD_ENTRY(jit_method_entry)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -7343,6 +7461,11 @@ START_OF_INSTRUCTIONS
 #include "rxvmhandlers_string.inc"
 #include "rxvmhandlers_system.inc"
 #include "rxvmhandlers_channel.inc"
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+#undef RXVM_METHOD_ENTRY_SAFEPOINT
+#define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
+#endif
 
 #undef RXVM_PRIVATE_HANDLER
 #undef RXVM_HANDLER
@@ -7619,7 +7742,7 @@ START_OF_INSTRUCTIONS
 
     interrupt_table_oom:
 #ifdef RXVM_RESEARCH_JIT_SWITCH
-        jit_edge.target = NULL;
+        jit_request.target = NULL;
 #endif
         rxsignal_raise_private_table_oom(&pending_interrupts, current_frame, &interrupted_pc, pc,
                                          interrupt_object, diagnostic_owners);

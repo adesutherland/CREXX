@@ -1,10 +1,10 @@
 # RXVM hot-region research
 
-These experiments support [PERF-JIT-01](../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01). The switch-VM experiment finds loops at runtime in ordinary RXBIN. The three standalone experiments select regions explicitly and pair LLVM ORC with an ahead-of-time control.
+These experiments support [PERF-JIT-01](../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01). The switch VM detects hot loops and, in a separate mode, hot methods in ordinary RXBIN. The three standalone experiments select regions explicitly and pair LLVM ORC with an ahead-of-time control.
 
 | Directory | Experiment |
 | --- | --- |
-| [`vm`](vm/README.md) | Automatic hot-loop discovery, per-site refusal profiles, signal delivery and guarded attribute selection in unchanged stock Bounce |
+| [`vm`](vm/README.md) | Runtime loop and method compilation, per-site refusal profiles, signal delivery and guarded integer field updates in unchanged stock Bounce |
 | [`bridge`](bridge/README.md) | Level B AWFY Bounce adaptation with one explicit RXPA call per repetition and the original Rexx RNG and object construction |
 | [`scalar`](scalar/README.md) | Standalone Bounce RNG and one-ball scalar loops, with equivalent Level B fixtures |
 | [`decimal`](decimal/README.md) | Standalone RexxCPS decimal string increment using shared decNumber helpers, with a Level B fixture |

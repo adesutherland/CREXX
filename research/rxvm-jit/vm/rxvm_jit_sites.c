@@ -48,6 +48,9 @@ typedef struct site_record {
     uint64_t runtime_guards;
     uint64_t attribute_links;
     uint64_t around_exits;
+    uint64_t method_visits;
+    uint64_t method_side_exits;
+    int method_profile;
     const char *refusal;
 } site_record;
 
@@ -64,10 +67,21 @@ typedef struct module_sites {
     site_record *sites;
 } module_sites;
 
+typedef struct method_lookup {
+    const module *mod;
+    const bin_code *canonical;
+    const bin_code *execution;
+    const proc_runtime *procedure;
+    size_t start_pc;
+    site_record *record;
+} method_lookup;
+
 struct rxvm_jit_sites {
     module_sites *modules;
     char *profile_path;
     uint64_t threshold;
+    int method_mode;
+    method_lookup methods[16];
 };
 
 static char *copy_string(const char *text)
@@ -94,7 +108,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
     rxvm_jit_sites *sites = calloc(1, sizeof(*sites));
     if (sites) {
         const char *path = getenv("CREXX_RXVM_JIT_PROFILE");
+        const char *mode = getenv("CREXX_RXVM_JIT");
         sites->threshold = hot_threshold();
+        sites->method_mode = mode && strcmp(mode, "methods") == 0;
         if (path && *path) sites->profile_path = copy_string(path);
     }
     return sites;
@@ -495,7 +511,7 @@ static const char *validate_attribute_prefix(const module_sites *image,
     return NULL;
 }
 
-static const char *validate_site(module_sites *image, site_record *record)
+static const char *prepare_module_targets(module_sites *image)
 {
     const module *mod = image->owner;
     if (!image->checked) {
@@ -504,8 +520,15 @@ static const char *validate_site(module_sites *image, site_record *record)
         image->refusal = image->words ? scan_module(mod, image->words) :
                                         "validation-unavailable";
     }
-    if (image->refusal) return image->refusal;
+    return image->refusal;
+}
 
+static const char *validate_site(module_sites *image, site_record *record)
+{
+    const char *refusal = prepare_module_targets(image);
+    if (refusal) return refusal;
+
+    const module *mod = image->owner;
     const rxvm_jit_region *region = &record->site.region;
     const unsigned char *words = image->words;
     if (!(words[region->header_pc] & WORD_INSTRUCTION) ||
@@ -545,7 +568,7 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         const module *mod, const proc_runtime *procedure, size_t from_pc,
         size_t pc)
 {
-    if (!sites || !mod || !procedure || !mod->segment.binary ||
+    if (!sites || sites->method_mode || !mod || !procedure || !mod->segment.binary ||
         procedure->binarySpace != &mod->segment || pc < procedure->start ||
         !is_direct_backedge(&mod->segment, from_pc, pc))
         return NULL;
@@ -591,6 +614,267 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
     return &record->site;
 }
 
+static int checked_method_receiver(const bin_space *image,
+        const proc_runtime *procedure, size_t start_pc, size_t *receiver)
+{
+    if (procedure->locals <= 0 || image->globals < 0 ||
+        start_pc >= image->inst_size || start_pc < procedure->start ||
+        start_pc - procedure->start != 6)
+        return 0;
+
+    const bin_code *prologue = image->binary + procedure->start;
+    if (!has_opcode(prologue, OP_ASSERTINITIALIZED_REG, 1) ||
+        !has_opcode(prologue + 2, OP_NUMSCI_INT_INT_INT, 3))
+        return 0;
+
+    /* Frame storage puts a0 (the argument count) after locals and globals. */
+    const size_t locals = (size_t)procedure->locals;
+    const size_t globals = (size_t)image->globals;
+    if (globals > SIZE_MAX - locals - 1) return 0;
+    *receiver = locals + globals + 1;
+    return prologue[1].index == *receiver;
+}
+
+static site_record *find_method_site(rxvm_jit_sites *sites, const module *mod,
+        const proc_runtime *procedure, size_t start_pc)
+{
+    size_t receiver;
+    if (!checked_method_receiver(&mod->segment, procedure, start_pc, &receiver))
+        return NULL;
+
+    module_sites *image = get_module_sites(sites, mod);
+    if (!image) return NULL;
+    for (site_record *record = image->sites; record; record = record->next) {
+        if (record->procedure == procedure && record->site.region.header_pc == start_pc)
+            return record;
+    }
+
+    const size_t end = procedure_end(mod, procedure);
+    if (start_pc >= end) return NULL;
+    site_record *record = calloc(1, sizeof(*record));
+    if (!record) return NULL;
+    record->procedure = procedure;
+    record->procedure_pc = procedure->start;
+    record->procedure_end = end;
+    record->blocked_target_pc = SIZE_MAX;
+    record->site.region.header_pc = start_pc;
+    record->site.region.kind = RXVM_JIT_METHOD_TRACE;
+    record->method_profile = sites->profile_path != NULL;
+    if (record->method_profile) record->procedure_name = copy_string(procedure->name);
+    record->next = image->sites;
+    image->sites = record;
+    return record;
+}
+
+static int method_slot_is_linked(const rxvm_jit_method *method, size_t slot)
+{
+    for (size_t i = method->count; i > 0; --i) {
+        const rxvm_jit_method_op *op = &method->ops[i - 1];
+        if (op->opcode == RXVM_JIT_M_LINKATTR && op->a == slot) return 1;
+        if (op->opcode == RXVM_JIT_M_UNLINK && op->a == slot) return 0;
+        if (op->opcode == RXVM_JIT_M_UNLINK2 && (op->a == slot || op->b == slot))
+            return 0;
+    }
+    return 0;
+}
+
+static int method_field(rxvm_jit_method *method, int64_t field)
+{
+    if (field < 1 || (uint64_t)field > SIZE_MAX / sizeof(value *)) return 0;
+    if ((size_t)field > method->max_attr) method->max_attr = (size_t)field;
+    return 1;
+}
+
+enum {
+    METHOD_READS_ATTRIBUTE = 1u,
+    METHOD_WRITES_ATTRIBUTE = 2u,
+    METHOD_ADDS_INTEGER = 4u
+};
+
+static const char *decode_method_op(rxvm_jit_method *method, const bin_code *code,
+        size_t locals, rxvm_jit_method_op *op, unsigned int *work)
+{
+    if (code->instruction.no_ops) op->a = code[1].index;
+    switch (code->instruction.opcode) {
+    case OP_LOAD_REG_INT:
+        op->opcode = RXVM_JIT_M_LOAD;
+        op->literal = code[2].iconst;
+        break;
+    case OP_LINKATTR1_REG_REG_INT:
+        op->opcode = RXVM_JIT_M_LINKATTR;
+        op->b = code[2].index;
+        op->literal = code[3].iconst;
+        if (op->b != method->receiver_reg) return "method-receiver-mismatch";
+        if (op->a >= locals) return "method-register-range";
+        /* The literal LINKATTR1 handler narrows its index to int. */
+        if (op->literal > INT_MAX || !method_field(method, op->literal))
+            return "method-attribute-range";
+        *work |= METHOD_READS_ATTRIBUTE;
+        return NULL;
+    case OP_IADD_REG_REG_REG:
+        op->opcode = RXVM_JIT_M_ADD;
+        op->b = code[2].index;
+        op->c = code[3].index;
+        if (op->b >= locals || op->c >= locals) return "method-register-range";
+        *work |= METHOD_ADDS_INTEGER;
+        break;
+    case OP_UNLINKN_REG_REG:
+        op->opcode = RXVM_JIT_M_UNLINK2;
+        op->b = code[2].index;
+        return op->a < locals && op->b < locals ? NULL : "method-register-range";
+    case OP_ISETATTR1_REG_INT_REG:
+        op->opcode = RXVM_JIT_M_SETATTR;
+        op->b = code[3].index;
+        op->literal = code[2].iconst;
+        if (op->a != method->receiver_reg) return "method-receiver-mismatch";
+        if (op->b >= locals) return "method-register-range";
+        if (!method_field(method, op->literal)) return "method-attribute-range";
+        *work |= METHOD_WRITES_ATTRIBUTE;
+        return NULL;
+    case OP_IGT_REG_REG_INT:
+    case OP_ILT_REG_REG_INT:
+        op->opcode = code->instruction.opcode == OP_IGT_REG_REG_INT ?
+                     RXVM_JIT_M_GT : RXVM_JIT_M_LT;
+        op->b = code[2].index;
+        op->literal = code[3].iconst;
+        if (op->b >= locals) return "method-register-range";
+        break;
+    case OP_UNLINK_REG:
+        op->opcode = RXVM_JIT_M_UNLINK;
+        return op->a < locals ? NULL : "method-register-range";
+    case OP_BRF_ID_REG:
+        op->opcode = RXVM_JIT_M_BRFALSE;
+        op->a = code[2].index;
+        op->b = code[1].index;
+        op->c = op->pc + 3;
+        return op->a < locals ? NULL : "method-register-range";
+    default:
+        return "unsupported-method-opcode";
+    }
+
+    if (op->a >= locals) return "method-register-range";
+    if (method_slot_is_linked(method, op->a)) return "method-linked-write";
+    return NULL;
+}
+
+static const char *decode_method(const module_sites *image, site_record *record,
+                                 rxvm_jit_method *method)
+{
+    const bin_space *binary = &image->owner->segment;
+    const size_t start = record->site.region.header_pc;
+    const size_t end = record->procedure_end;
+    const size_t locals = (size_t)record->procedure->locals;
+    size_t receiver;
+    if (!checked_method_receiver(binary, record->procedure, start, &receiver))
+        return "unsupported-method-prologue";
+    if (!(image->words[record->procedure_pc] & WORD_INSTRUCTION))
+        return "invalid-method-instruction";
+
+    method->receiver_reg = receiver;
+    method->max_reg = receiver;
+    method->int_offset = offsetof(value, int_value);
+    method->reference_payload_offset = offsetof(value, reference_payload);
+    method->native_ops_offset = offsetof(value, native_payload_ops);
+#ifdef CREXX_RXVM_JIT_ASYNC_TEST
+    method->test_poll = 1;
+#endif
+
+    unsigned int work = 0;
+    size_t pc = start;
+    while (pc < end) {
+        const bin_code *code = binary->binary + pc;
+        const unsigned char marks = image->words[pc];
+        if (!(marks & WORD_INSTRUCTION) ||
+            (size_t)code->instruction.no_ops >= end - pc)
+            return "invalid-method-instruction";
+        const char *root = interior_root_reason(marks);
+        if (root) {
+            record->blocked_target_pc = pc;
+            return root;
+        }
+        if (code->instruction.opcode == OP_RET_REG) {
+            if (code[1].index >= locals) return "method-register-range";
+            if (work != (METHOD_READS_ATTRIBUTE | METHOD_WRITES_ATTRIBUTE |
+                         METHOD_ADDS_INTEGER))
+                return "insufficient-method-work";
+            record->site.region.exit_pc = pc;
+            return NULL;
+        }
+        if (method->count == sizeof(method->ops) / sizeof(method->ops[0]))
+            return "method-trace-too-long";
+
+        rxvm_jit_method_op *op = &method->ops[method->count];
+        op->pc = pc;
+        const char *refusal = decode_method_op(method, code, locals, op, &work);
+        if (refusal) return refusal;
+        ++method->count;
+
+        if (op->opcode == RXVM_JIT_M_BRFALSE) {
+            /* Follow the taken branch. The original fallthrough stays in the VM. */
+            if (op->b <= op->c || op->b >= end ||
+                !(image->words[op->b] & WORD_INSTRUCTION) ||
+                !(image->words[op->c] & WORD_INSTRUCTION))
+                return "method-branch-target";
+            pc = op->b;
+        } else {
+            pc += (size_t)code->instruction.no_ops + 1;
+        }
+    }
+    return "method-return-missing";
+}
+
+const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,
+        const module *mod, const proc_runtime *procedure, size_t start_pc)
+{
+    if (!sites || !sites->method_mode || !mod || !procedure || !mod->segment.binary ||
+        procedure->binarySpace != &mod->segment)
+        return NULL;
+
+    const size_t slot = ((uintptr_t)procedure / sizeof(void *) + start_pc) %
+                        (sizeof(sites->methods) / sizeof(sites->methods[0]));
+    method_lookup *lookup = &sites->methods[slot];
+    if (lookup->procedure != procedure || lookup->mod != mod ||
+        lookup->start_pc != start_pc || lookup->canonical != mod->segment.binary ||
+        lookup->execution != mod->execution_image) {
+        *lookup = (method_lookup) {
+            .mod = mod,
+            .canonical = mod->segment.binary,
+            .execution = mod->execution_image,
+            .procedure = procedure,
+            .start_pc = start_pc,
+            .record = find_method_site(sites, mod, procedure, start_pc)
+        };
+    }
+    site_record *record = lookup->record;
+    if (!record) return NULL;
+    if ((record->method_profile || record->method_visits < sites->threshold) &&
+        record->method_visits < UINT64_MAX)
+        ++record->method_visits;
+    if (record->method_visits < sites->threshold || record->refusal) return NULL;
+    if (record->site.program.entry) return &record->site;
+
+    module_sites *image = get_module_sites(sites, mod);
+    record->refusal = image ? prepare_module_targets(image) : "validation-unavailable";
+    if (record->refusal) return NULL;
+    rxvm_jit_method *method = calloc(1, sizeof(*method));
+    if (!method) {
+        record->refusal = "validation-unavailable";
+        return NULL;
+    }
+    record->refusal = decode_method(image, record, method);
+    if (record->refusal) {
+        free(method);
+        return NULL;
+    }
+    record->site.region.method = method;
+    record->region_valid = 1;
+    if (!rxvm_jit_compile(&record->site.region, &record->site.program)) {
+        record->refusal = "compile-failed";
+        return NULL;
+    }
+    return &record->site;
+}
+
 static uint64_t add_count(uint64_t value, uint64_t add)
 {
     return add > UINT64_MAX - value ? UINT64_MAX : value + add;
@@ -601,11 +885,17 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
 {
     /* site is the leading member of its private, mutable record. */
     site_record *record = (site_record *)site;
+    const int method = site->region.kind == RXVM_JIT_METHOD_TRACE;
+    if (method && !record->method_profile) return;
     record->entries = add_count(record->entries, 1);
     if (state && site->region.kind == RXVM_JIT_SIGNAL_LOOP)
         record->native_iterations = add_count(record->native_iterations, state->iterations);
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
+        if (method && state && state->exit_pc != site->region.exit_pc) {
+            record->method_side_exits = add_count(record->method_side_exits, 1);
+            break;
+        }
         record->normal_exits = add_count(record->normal_exits, 1);
         if (state && site->region.kind == RXVM_JIT_ATTRIBUTE_PREFIX) {
             if (state->exit_pc == site->region.exit_pc && state->selected)
@@ -629,6 +919,7 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
 void rxvm_jit_site_guard(const rxvm_jit_site *site)
 {
     site_record *record = (site_record *)site;
+    if (site->region.kind == RXVM_JIT_METHOD_TRACE && !record->method_profile) return;
     record->runtime_guards = add_count(record->runtime_guards, 1);
 }
 
@@ -657,11 +948,12 @@ static void write_profile(const rxvm_jit_sites *sites)
           "iv_reg,limit,signal_name,taken_backedges,hot_threshold,decision,reason,compiled,"
           "entries,native_iterations,exits,normal_exits,signals,interrupts,guards,"
           "runtime_guards,blocked_target_pc,region_kind,attribute_links,around_exits,"
-          "attribute_pc,taken_pc\n", out);
+          "attribute_pc,taken_pc,method_visits,method_side_exits\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
             const int prefix = record->region_valid && region->kind == RXVM_JIT_ATTRIBUTE_PREFIX;
+            const int method = region->kind == RXVM_JIT_METHOD_TRACE;
             const int compiled = record->site.program.entry != NULL;
             const char *decision = compiled ? "compiled" :
                 (record->refusal ? "refused" : "cold");
@@ -671,10 +963,13 @@ static void write_profile(const rxvm_jit_sites *sites)
             csv_text(out, image->name);
             fputc(',', out);
             csv_text(out, record->procedure_name);
-            fprintf(out, ",%zu,%zu,%zu,",
-                    record->procedure_pc, region->header_pc, region->latch_pc);
+            fprintf(out, ",%zu,%zu,", record->procedure_pc, region->header_pc);
+            if (!method) fprintf(out, "%zu", region->latch_pc);
+            fputc(',', out);
             if (prefix)
                 fprintf(out, ",%zu,%zu,,", region->exit_pc, region->iv_reg);
+            else if (method && record->region_valid)
+                fprintf(out, ",%zu,,,", region->exit_pc);
             else if (record->region_valid)
                 fprintf(out, "%zu,%zu,%zu,%" PRId64 ",",
                         region->signal_pc, region->exit_pc, region->iv_reg, region->limit);
@@ -690,15 +985,16 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
-            const char *kind = prefix ? "attribute-prefix" :
-                               (record->region_valid ? "signal-loop" : "");
+            const char *kind = method ? "method-trace" : (prefix ? "attribute-prefix" :
+                               (record->region_valid ? "signal-loop" : ""));
             fprintf(out, ",%s,%" PRIu64 ",%" PRIu64 ",",
                     kind, record->attribute_links, record->around_exits);
             if (prefix)
                 fprintf(out, "%zu,%zu", region->attribute_pc, region->taken_pc);
             else
                 fputc(',', out);
-            fputc('\n', out);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 "\n",
+                    record->method_visits, record->method_side_exits);
         }
     }
     if (fclose(out) != 0)
@@ -716,6 +1012,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
         while (record) {
             site_record *next_record = record->next;
             rxvm_jit_dispose(&record->site.program);
+            free((rxvm_jit_method *)record->site.region.method);
             free(record->procedure_name);
             free(record->signal_name);
             free(record);

@@ -178,6 +178,98 @@ bool check_attribute_prefix(const rxvm_jit_program &program) {
     return check_prefix_exit(program, relinked);
 }
 
+struct MethodCell {
+    int64_t integer;
+    const void *reference_payload = nullptr;
+    const void *native_ops = nullptr;
+};
+
+bool check_method_trace() {
+    rxvm_jit_method method{};
+    method.count = 4;
+    method.receiver_reg = 0;
+    method.max_attr = 1;
+    method.max_reg = 6;
+    method.int_offset = offsetof(MethodCell, integer);
+    method.reference_payload_offset = offsetof(MethodCell, reference_payload);
+    method.native_ops_offset = offsetof(MethodCell, native_ops);
+    method.ops[0] = {RXVM_JIT_M_LOAD, 100, 1, 0, 0, 13};
+    method.ops[1] = {RXVM_JIT_M_ADD, 103, 2, 3, 4, 0};
+    method.ops[2] = {RXVM_JIT_M_BRFALSE, 107, 5, 113, 110, 0};
+    method.ops[3] = {RXVM_JIT_M_LOAD, 113, 6, 0, 0, 31};
+
+    rxvm_jit_region region{};
+    region.kind = RXVM_JIT_METHOD_TRACE;
+    region.method = &method;
+    region.header_pc = 100;
+    region.exit_pc = 116;
+    rxvm_jit_program program{};
+    if (!rxvm_jit_compile(&region, &program) || !program.entry) {
+        std::fprintf(stderr, "FAIL: could not compile the method trace\n");
+        rxvm_jit_dispose(&program);
+        return false;
+    }
+
+    struct Case {
+        const char *name;
+        int64_t left, right, condition;
+        bool reference_payload, native_ops;
+        sig_atomic_t pending;
+        uint32_t outcome;
+        size_t pc;
+        uint32_t completed;
+        int64_t first, sum, last;
+    };
+    constexpr Case cases[] = {
+        {"hot return", 20, -4, 0, false, false, 0, RXVM_JIT_EXIT_RESUME, 116, 4, 13, 16, 31},
+        {"cold fallthrough", 20, -4, -1, false, false, 0, RXVM_JIT_EXIT_RESUME, 110, 3, 13, 16, -9},
+        {"signed overflow", INT64_MAX, 1, 0, false, false, 0, RXVM_JIT_EXIT_GUARD, 103, 1, 13, -2, -9},
+        {"owning reference", 20, -4, 0, true, false, 0, RXVM_JIT_EXIT_GUARD, 103, 1, 13, -2, -9},
+        {"owning native payload", 20, -4, 0, false, true, 0, RXVM_JIT_EXIT_GUARD, 103, 1, 13, -2, -9},
+        {"direct pending word", 20, -4, 0, false, false, 1, RXVM_JIT_EXIT_INTERRUPT, 100, 0, -1, -2, -9},
+    };
+    for (const auto &test : cases) {
+        MethodCell cells[] = {{0}, {-1}, {-2}, {test.left}, {test.right}, {test.condition}, {-9}};
+        if (test.reference_payload) cells[2].reference_payload = &cells[0];
+        if (test.native_ops) cells[2].native_ops = &cells[0];
+        const std::array<void *, 7> base{
+            &cells[0], &cells[1], &cells[2], &cells[3], &cells[4], &cells[5], &cells[6]
+        };
+        auto locals = base;
+        void *attributes[] = {&cells[0]};
+        volatile sig_atomic_t pending = test.pending;
+        rxvm_jit_state state{};
+        state.locals = locals.data();
+        state.base_locals = base.data();
+        state.attributes = attributes;
+        state.pending = &pending;
+        state.completed = UINT32_MAX;
+        state.exit_pc = SIZE_MAX;
+        state.iterations = UINT64_MAX;
+
+        const auto outcome = program.entry(&state, nullptr, nullptr);
+        if (outcome != test.outcome || state.exit_pc != test.pc || state.completed != test.completed ||
+            state.iterations != 0 || cells[1].integer != test.first || cells[2].integer != test.sum ||
+            cells[6].integer != test.last || pending != test.pending ||
+            cells[2].reference_payload != (test.reference_payload ? &cells[0] : nullptr) ||
+            cells[2].native_ops != (test.native_ops ? &cells[0] : nullptr)) {
+            std::fprintf(stderr, "FAIL: method %s (outcome=%" PRIu32 " pc=%zu completed=%" PRIu32 ")\n",
+                         test.name, outcome, state.exit_pc, state.completed);
+            rxvm_jit_dispose(&program);
+            return false;
+        }
+    }
+    rxvm_jit_dispose(&program);
+
+    method.ops[2].c = 111;
+    if (rxvm_jit_compile(&region, &program) || program.entry || program.owner) {
+        std::fprintf(stderr, "FAIL: accepted a noncanonical BRF fallthrough\n");
+        rxvm_jit_dispose(&program);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -249,10 +341,10 @@ int main() {
     }
     const bool attribute_exits = check_attribute_prefix(program);
     rxvm_jit_dispose(&program);
-    if (!attribute_exits) {
+    if (!attribute_exits || !check_method_trace()) {
         return 1;
     }
 
-    std::puts("PASS: native exits, canonical polling, live attributes, guard state and disposal");
+    std::puts("PASS: native exits, canonical polling, live attributes, method state and disposal");
     return 0;
 }

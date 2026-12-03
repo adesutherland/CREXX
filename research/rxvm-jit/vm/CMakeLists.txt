@@ -64,6 +64,19 @@ if(BUILD_TESTING)
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit")
     set_tests_properties(rxvm_jit_attribute_prefix rxvm_jit_stock_bounce PROPERTIES
         LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_method_fields COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/method_trace.py" fixture
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    add_test(NAME rxvm_jit_method_bounce COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/method_trace.py" bounce
+            $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+            "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    set_tests_properties(rxvm_jit_method_fields PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    set_tests_properties(rxvm_jit_method_bounce PROPERTIES
+        CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit"
+        LABELS "interpreter;jit" TIMEOUT 60)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
         target_compile_definitions(rxbvm_jit_async PRIVATE CREXX_RXVM_JIT_ASYNC_TEST=1)
@@ -72,6 +85,12 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_async_signal PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm_jit_async"
+            LABELS "interpreter;jit;signal" TIMEOUT 60)
+        add_test(NAME rxvm_jit_method_signal COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/method_trace.py" signal
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_method_signal PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
             LABELS "interpreter;jit;signal" TIMEOUT 60)
     endif()
 endif()

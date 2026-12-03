@@ -24,6 +24,11 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         const struct module *mod, const struct proc_runtime *procedure,
         size_t from_pc, size_t pc);
 
+/* Visit a method at the canonical instruction after its executed prologue. */
+const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,
+        const struct module *mod, const struct proc_runtime *procedure,
+        size_t start_pc);
+
 /* Call once after each actual native entry. A rejected native result has a
  * guard outcome and no state. */
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,

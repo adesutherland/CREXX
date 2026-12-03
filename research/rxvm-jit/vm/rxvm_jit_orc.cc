@@ -9,6 +9,7 @@
 #include "llvm/Target/TargetMachine.h"
 
 #include <climits>
+#include <csignal>
 #include <memory>
 #include <utility>
 
@@ -211,6 +212,211 @@ void lower_attribute_prefix(llvm::Module &module, const rxvm_jit_region &region)
     ir.CreateCondBr(ir.CreateIsNotNull(selected), resume, guard);
 }
 
+void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
+    const auto &method = *region.method;
+    RegionIR code(module);
+    auto &ir = code.ir;
+    auto *integer = ir.getInt64Ty();
+    auto *pending_type = ir.getIntNTy(sizeof(sig_atomic_t) * CHAR_BIT);
+
+    ir.SetInsertPoint(code.add_block("entry"));
+    auto load_state_pointer = [&](size_t offset, const char *name) {
+        return ir.CreateLoad(code.pointer, code.state_field(offset), name);
+    };
+    auto *locals = load_state_pointer(offsetof(rxvm_jit_state, locals), "locals");
+    auto *base = load_state_pointer(offsetof(rxvm_jit_state, base_locals), "base.locals");
+    auto *attributes = load_state_pointer(offsetof(rxvm_jit_state, attributes), "attributes");
+    auto *pending = method.test_poll
+        ? code.poll : load_state_pointer(offsetof(rxvm_jit_state, pending), "pending");
+    auto *exit_pc_slot = code.state_field(offsetof(rxvm_jit_state, exit_pc));
+    auto *completed_slot = code.state_field(offsetof(rxvm_jit_state, completed));
+    auto *iterations_slot = code.state_field(offsetof(rxvm_jit_state, iterations));
+
+    auto exit_block = [&](const char *name, rxvm_jit_exit reason, size_t pc, uint32_t completed) {
+        llvm::IRBuilderBase::InsertPointGuard restore(ir);
+        auto *block = code.add_block(name);
+        ir.SetInsertPoint(block);
+        ir.CreateStore(llvm::ConstantInt::get(code.word, pc), exit_pc_slot);
+        ir.CreateStore(ir.getInt32(completed), completed_slot);
+        ir.CreateStore(ir.getInt64(0), iterations_slot);
+        ir.CreateRet(ir.getInt32(reason));
+        return block;
+    };
+
+    // All table extents are proved in the VM before entering this method.
+    auto *tables = ir.CreateAnd(ir.CreateIsNotNull(locals), ir.CreateIsNotNull(base));
+    auto *ready = ir.CreateAnd(
+        tables, ir.CreateAnd(ir.CreateIsNotNull(attributes), ir.CreateIsNotNull(pending)));
+    auto *start = code.add_block("trace");
+    ir.CreateCondBr(
+        ready, start, exit_block("entry.guard", RXVM_JIT_EXIT_GUARD, region.header_pc, 0));
+    ir.SetInsertPoint(start);
+
+    auto value_field = [&](llvm::Value *value, size_t offset) {
+        return ir.CreateConstInBoundsGEP1_64(ir.getInt8Ty(), value, offset);
+    };
+    auto pointer_slot = [&](llvm::Value *table, size_t index) {
+        return ir.CreateGEP(code.pointer, table, llvm::ConstantInt::get(code.word, index));
+    };
+    auto local = [&](size_t index) {
+        return ir.CreateLoad(code.pointer, pointer_slot(locals, index));
+    };
+    auto local_int = [&](size_t index) {
+        return ir.CreateLoad(integer, value_field(local(index), method.int_offset));
+    };
+
+    for (uint32_t i = 0; i < method.count; ++i) {
+        const auto &op = method.ops[i];
+        auto *interrupted = exit_block("interrupt", RXVM_JIT_EXIT_INTERRUPT, op.pc, i);
+        if (method.test_poll) {
+            code.poll_before(op.pc, interrupted);
+        } else {
+            // This is the real VM pending word. Its asynchronous writer only
+            // publishes a bit; the ordinary dispatcher owns delivery.
+            auto *waiting = ir.CreateLoad(pending_type, pending, "waiting");
+            waiting->setAlignment(llvm::Align(alignof(sig_atomic_t)));
+            waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
+            waiting->setVolatile(true);
+            auto *execute = code.add_block("execute");
+            ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute);
+            ir.SetInsertPoint(execute);
+        }
+
+        llvm::BasicBlock *guard = nullptr;
+        auto require = [&](llvm::Value *test) {
+            if (!guard) guard = exit_block("opcode.guard", RXVM_JIT_EXIT_GUARD, op.pc, i);
+            auto *success = code.add_block("guard.passed");
+            ir.CreateCondBr(test, success, guard);
+            ir.SetInsertPoint(success);
+        };
+        auto attribute = [&]() {
+            auto *slot = pointer_slot(attributes, static_cast<size_t>(op.literal - 1));
+            auto *value = ir.CreateLoad(code.pointer, slot, "attribute");
+            require(ir.CreateIsNotNull(value));
+            return value;
+        };
+        auto set_local_int = [&](llvm::Value *new_value) {
+            auto *dest = local(op.a);
+            // set_int only changes int_value when these owning fields are
+            // absent. Otherwise the interpreter performs their cleanup.
+            auto *reference = ir.CreateLoad(
+                code.pointer, value_field(dest, method.reference_payload_offset));
+            auto *native = ir.CreateLoad(code.pointer, value_field(dest, method.native_ops_offset));
+            require(ir.CreateAnd(ir.CreateIsNull(reference), ir.CreateIsNull(native)));
+            ir.CreateStore(new_value, value_field(dest, method.int_offset));
+        };
+        auto unlink = [&](size_t index) {
+            auto *original = ir.CreateLoad(code.pointer, pointer_slot(base, index));
+            ir.CreateStore(original, pointer_slot(locals, index));
+        };
+
+        switch (op.opcode) {
+            case RXVM_JIT_M_LOAD:
+                set_local_int(ir.getInt64(op.literal));
+                break;
+            case RXVM_JIT_M_LINKATTR: {
+                auto *value = attribute();
+                ir.CreateStore(value, pointer_slot(locals, op.a));
+                break;
+            }
+            case RXVM_JIT_M_ADD: {
+                auto *left = local_int(op.b);
+                auto *right = local_int(op.c);
+                auto *sum = ir.CreateBinaryIntrinsic(llvm::Intrinsic::sadd_with_overflow, left, right);
+                auto *overflow = ir.CreateExtractValue(sum, 1);
+                require(ir.CreateNot(overflow));
+                set_local_int(ir.CreateExtractValue(sum, 0));
+                break;
+            }
+            case RXVM_JIT_M_UNLINK2:
+                unlink(op.a);
+                unlink(op.b);
+                break;
+            case RXVM_JIT_M_SETATTR: {
+                auto *value = attribute();
+                auto *source = local_int(op.b);
+                // ISETATTR1 writes the live child's integer without changing
+                // its other payloads or its binding in the attribute table.
+                ir.CreateStore(source, value_field(value, method.int_offset));
+                break;
+            }
+            case RXVM_JIT_M_GT:
+            case RXVM_JIT_M_LT: {
+                auto *input = local_int(op.b);
+                auto *limit = ir.getInt64(op.literal);
+                auto *test = op.opcode == RXVM_JIT_M_GT
+                    ? ir.CreateICmpSGT(input, limit) : ir.CreateICmpSLT(input, limit);
+                set_local_int(ir.CreateZExt(test, integer));
+                break;
+            }
+            case RXVM_JIT_M_UNLINK:
+                unlink(op.a);
+                break;
+            case RXVM_JIT_M_BRFALSE: {
+                auto *next = code.add_block("branch.hot");
+                auto *fallthrough = exit_block("branch.cold", RXVM_JIT_EXIT_RESUME, op.c, i + 1);
+                ir.CreateCondBr(ir.CreateIsNull(local_int(op.a)), next, fallthrough);
+                ir.SetInsertPoint(next);
+                break;
+            }
+        }
+    }
+
+    ir.CreateBr(exit_block(
+        "return", RXVM_JIT_EXIT_RESUME, region.exit_pc, static_cast<uint32_t>(method.count)));
+}
+
+bool valid_method(const rxvm_jit_region &region) {
+    if (!region.method) return false;
+    const auto &method = *region.method;
+    if (!method.count || method.count > sizeof(method.ops) / sizeof(method.ops[0]) ||
+        method.receiver_reg > method.max_reg || method.ops[0].pc != region.header_pc) {
+        return false;
+    }
+
+    for (size_t i = 0; i < method.count; ++i) {
+        const auto &op = method.ops[i];
+        size_t next = i + 1 < method.count ? method.ops[i + 1].pc : region.exit_pc;
+        if (op.pc >= next || op.a > method.max_reg) return false;
+        auto valid_attribute = [&]() {
+            return op.literal > 0 && static_cast<uint64_t>(op.literal) <= method.max_attr;
+        };
+        switch (op.opcode) {
+            case RXVM_JIT_M_LOAD:
+                break;
+            case RXVM_JIT_M_LINKATTR:
+                if (op.a == method.receiver_reg || op.b != method.receiver_reg ||
+                    !valid_attribute() || op.literal > INT_MAX) return false;
+                break;
+            case RXVM_JIT_M_ADD:
+                if (op.b > method.max_reg || op.c > method.max_reg) return false;
+                break;
+            case RXVM_JIT_M_UNLINK2:
+                if (op.b > method.max_reg || op.b == method.receiver_reg) return false;
+                [[fallthrough]];
+            case RXVM_JIT_M_UNLINK:
+                if (op.a == method.receiver_reg) return false;
+                break;
+            case RXVM_JIT_M_SETATTR:
+                if (op.a != method.receiver_reg || op.b > method.max_reg ||
+                    !valid_attribute()) return false;
+                break;
+            case RXVM_JIT_M_GT:
+            case RXVM_JIT_M_LT:
+                if (op.b > method.max_reg) return false;
+                break;
+            case RXVM_JIT_M_BRFALSE:
+                // BRF uses an opcode word and two operand words. Its hot
+                // target must skip the original forward fallthrough.
+                if (op.b != next || next - op.pc <= 3 || op.c != op.pc + 3) return false;
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 void optimize_module(llvm::Module &module, llvm::TargetMachine *target) {
     llvm::LoopAnalysisManager loops;
     llvm::FunctionAnalysisManager functions;
@@ -242,6 +448,8 @@ bool valid_region(const rxvm_jit_region &region) {
             return region.header_pc < region.branch_pc && region.branch_pc < region.attribute_pc &&
                    region.attribute_pc < region.exit_pc && region.exit_pc < region.latch_pc &&
                    region.latch_pc < region.taken_pc;
+        case RXVM_JIT_METHOD_TRACE:
+            return valid_method(region);
     }
     return false;
 }
@@ -278,10 +486,16 @@ extern "C" int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program 
     auto module = std::make_unique<llvm::Module>("rxvm.hot_region", *context);
     module->setDataLayout((*jit)->getDataLayout());
     module->setTargetTriple((*jit)->getTargetTriple());
-    if (region->kind == RXVM_JIT_SIGNAL_LOOP) {
-        lower_signal_loop(*module, *region);
-    } else {
-        lower_attribute_prefix(*module, *region);
+    switch (region->kind) {
+        case RXVM_JIT_SIGNAL_LOOP:
+            lower_signal_loop(*module, *region);
+            break;
+        case RXVM_JIT_ATTRIBUTE_PREFIX:
+            lower_attribute_prefix(*module, *region);
+            break;
+        case RXVM_JIT_METHOD_TRACE:
+            lower_method_trace(*module, *region);
+            break;
     }
     if (llvm::verifyModule(*module)) {
         return 0;

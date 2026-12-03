@@ -1515,6 +1515,7 @@ RXVM_HANDLER(NUMSCI_INT_INT_INT, VM_ADVANCE(3);
     if (current_frame->decimal) {
         current_frame->decimal->syncNumericContext(current_frame->decimal);
     }
+    RXVM_METHOD_ENTRY_SAFEPOINT();
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------

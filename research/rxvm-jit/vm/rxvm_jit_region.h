@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <signal.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -11,8 +12,31 @@ extern "C" {
 
 typedef enum rxvm_jit_kind {
     RXVM_JIT_SIGNAL_LOOP,
-    RXVM_JIT_ATTRIBUTE_PREFIX
+    RXVM_JIT_ATTRIBUTE_PREFIX,
+    RXVM_JIT_METHOD_TRACE
 } rxvm_jit_kind;
+
+typedef enum rxvm_jit_method_opcode {
+    RXVM_JIT_M_LOAD, RXVM_JIT_M_LINKATTR, RXVM_JIT_M_ADD,
+    RXVM_JIT_M_UNLINK2, RXVM_JIT_M_SETATTR, RXVM_JIT_M_GT,
+    RXVM_JIT_M_LT, RXVM_JIT_M_UNLINK, RXVM_JIT_M_BRFALSE
+} rxvm_jit_method_opcode;
+
+/* Register operands follow the bytecode order. For BRFALSE, a is the
+ * condition register, b the predicted target, and c the original fallthrough.
+ * LINKATTR and SETATTR carry the one-based field index in literal. */
+typedef struct rxvm_jit_method_op {
+    rxvm_jit_method_opcode opcode;
+    size_t pc, a, b, c;
+    int64_t literal;
+} rxvm_jit_method_op;
+
+typedef struct rxvm_jit_method {
+    size_t count, receiver_reg, max_attr, max_reg;
+    size_t int_offset, reference_payload_offset, native_ops_offset;
+    int test_poll;
+    rxvm_jit_method_op ops[64];
+} rxvm_jit_method;
 
 /*
  * The VM validates this canonical sequence and its external entries.
@@ -49,6 +73,7 @@ typedef struct rxvm_jit_region {
     size_t object_reg;
     size_t destination_reg;
     int64_t offset;
+    const rxvm_jit_method *method;
 } rxvm_jit_region;
 
 typedef enum rxvm_jit_exit {
@@ -78,6 +103,12 @@ typedef struct rxvm_jit_state {
     void *selected;
     uint32_t completed;
     int64_t condition;
+
+    /* Method code updates live frame bindings and value cells in retirement
+     * order. The VM resumes at exit_pc with the preceding effects committed. */
+    void *locals;
+    const void *base_locals;
+    const volatile sig_atomic_t *pending;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

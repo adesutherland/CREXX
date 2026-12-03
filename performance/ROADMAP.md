@@ -473,12 +473,34 @@ with Adrian.
    predecessor. Stock Bounce and canonical RexxCPS retained identical site
    profiles across the change on macOS. The three-op prefix still took longer
    than JIT-off execution in the paired whole-process Bounce comparison.
-   Keep it as the reference and aliasing test. The next performance candidate
-   is a guarded region covering the ball method's coordinate reads, checked
-   adds and writes. Account for the method-call boundary and side exits on
-   wall collisions before selecting a larger lowering. Test a cheaper pending
-   flag load separately from any change to polling frequency.
-   [LLVM ORC](https://llvm.org/docs/ORCv2.html).
+   Keep the prefix as the reference and aliasing test. The separate method
+   mode now enters after the VM sets the numeric context in the real callee
+   frame. It compiles the coordinate reads, checked adds, field writes and
+   forward wall checks from ordinary Bounce RXBIN. On collision it returns
+   to the first bytecode of the corresponding wall handler. A pending event
+   returns at the next original instruction with the field and binding
+   changes already visible. A POSIX regression checks this after a store.
+   The timed binary loads the pending word directly at each instruction.
+   [Research VM and profile fields](../research/rxvm-jit/vm/README.md).
+
+   Long Bounce runs crossed break-even against both stock and the same
+   executable with JIT disabled on Apple silicon and the AArch64 Linux guest
+   with Clang. The net gain over stock was materially smaller on Linux.
+   There the research switch already ran slower with JIT disabled, and its
+   linked dispatch function was larger and moved. The timings do not isolate
+   placement from the extra dispatch instructions. Keep stock in every
+   comparison. Short Mac runs still lost to startup and compilation.
+   Canonical RexxCPS entered no generated method on either system and ran
+   slower than stock. Prioritize avoiding the research dispatch and LLVM
+   startup cost on programs with no eligible trace. A decimal lowering is a
+   separate candidate. Mac native sampling still finds the
+   `CALL1` handler, method lookup and numeric-context setup on the Bounce
+   path. Compare a cached entry at the interpreted call site while keeping
+   the real frame and signal contract. For RexxCPS the sample instead finds
+   decimal/string conversions and memory movement alongside dispatch.
+   The current profile counts collision exits together. Count them by
+   canonical exit PC to select a path for extension, as in the side-exit
+   profiling approach of [Gal et al., PLDI 2009](https://doi.org/10.1145/1542476.1542528).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.
