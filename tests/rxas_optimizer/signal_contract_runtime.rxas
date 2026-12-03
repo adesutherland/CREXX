@@ -185,6 +185,32 @@ main() .locals=10
     ieq r9,g0,1
     brf failed,r9
 
+    /* The range operand starts at 1, but the inherited handler writes 99.
+     * The register-derived constant must not erase the checked signal. */
+    sigcalla mutate_suspended_range(),"OVERFLOW_UNDERFLOW"
+    sigcalla count_resumed_range_failure(),"OUT_OF_RANGE"
+    load g0,0
+    call r2,inherited_range_operand()
+    ieq r9,r2,99
+    brf failed,r9
+    ieq r9,g0,1
+    brf failed,r9
+
+    /* A nominally empty binary interval still depends on its register
+     * offset: the same handler changes zero to 99 before the check. */
+    sigcalla mutate_suspended_range(),"OVERFLOW_UNDERFLOW"
+    load g0,0
+    call r2,inherited_binary_range()
+    ieq r9,r2,99
+    brf failed,r9
+    ieq r9,g0,1
+    brf failed,r9
+
+    call r2,ignored_range_operands()
+    brf failed,r2
+    ieq r9,g0,1
+    brf failed,r9
+
     say "PASS: PERF3-11 signal contract runtime"
     ret 0
 
@@ -278,3 +304,47 @@ invalidate_first_factory() .locals=2
     metalinkpreg r1,r0
     setobjuninit r1,"signal_contract_runtime.firstbox"
     ret "__rxsignal_skip"
+
+/* Independent target: return 99 and deliver exactly one OUT_OF_RANGE. */
+inherited_range_operand() .locals=3
+    load r0,1
+    load r1,9223372036854775807
+    load r2,1
+    iadd r1,r1,r2
+    ichkrng r0,0,2
+    ret r0
+
+mutate_suspended_range() .locals=3
+    load r0,0
+    metalinkpreg r1,r0
+    load r2,99
+    icopy r1,r2
+    ret "__rxsignal_skip"
+
+count_resumed_range_failure() .locals=0
+    inc g0
+    ret "__rxsignal_skip"
+
+/* Independent target: offset 99 and exactly one OUT_OF_RANGE. */
+inherited_binary_range() .locals=5
+    load r3,0x4142
+    load r0,0
+    load r4,0
+    load r1,9223372036854775807
+    load r2,1
+    iadd r1,r1,r2
+    bcheckrange r3,r0,r4
+    ret r0
+
+/* IGNORE resumes without invoking the mutating handler. */
+ignored_range_operands() .locals=6
+    sigignore "OVERFLOW_UNDERFLOW"
+    load r0,1
+    load r1,9223372036854775807
+    iadd r2,r1,1
+    ichkrng r0,0,2
+    load r3,0x4142
+    load r4,0
+    load r5,2
+    bcheckrange r3,r4,r5
+    ret 1

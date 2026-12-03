@@ -2465,6 +2465,111 @@ static void test_proof_service(Assembler_Context *context) {
     fixture_destroy(&fixture);
 }
 
+/* A handler before the first guard can invalidate equality between separate
+ * copied registers. A later successful check of r3 cannot certify r0. Query
+ * the guard owner directly so unrelated copy-forwarding policy is excluded. */
+static void test_range_resume_guard_proof(Assembler_Context *context) {
+    FlowFixture fixture;
+    RxasFlowProcedure *procedure;
+    const RxasFlowProofService *proof;
+    RxasFlowProofResult result;
+    Assembler_Token *operands[3];
+    size_t first, second, repeated, narrowed;
+    const unsigned long epoch = 73;
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_string(&fixture, "OUT_OF_RANGE");
+    fixture_op(&fixture, "sighalt", operands, 1);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 3);
+    operands[1] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "icopy", operands, 2);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 4);
+    operands[2] = fixture_register(&fixture, 5);
+    fixture_op(&fixture, "iadd", operands, 3);
+    operands[0] = fixture_register(&fixture, 3);
+    operands[1] = fixture_integer(&fixture, 0);
+    operands[2] = fixture_integer(&fixture, 2);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[0] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[2] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_op(&fixture, "ret", 0, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items,
+                                          fixture.item_count, epoch);
+    check(procedure != 0, "range resume proof fixture construction failed");
+    if (procedure) {
+        proof = rxas_flow_require_proof_service(procedure, epoch, 0);
+        first = rxas_flow_procedure_record(procedure, epoch, 4)->instruction_id;
+        second = rxas_flow_procedure_record(procedure, epoch, 5)->instruction_id;
+        repeated = rxas_flow_procedure_record(procedure, epoch, 6)->instruction_id;
+        narrowed = rxas_flow_procedure_record(procedure, epoch, 7)->instruction_id;
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, RXAS_FLOW_ID_NONE, first, &result) &&
+              !result.proved,
+              "a resumed handler before the first range guard was ignored");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, first, second, &result) && !result.proved,
+              "a range certificate for a separate register bypassed the handler");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, second, repeated, &result) && result.proved,
+              "adjacent checks of the same actual range did not reuse success");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, RXAS_FLOW_ID_NONE, narrowed, &result) &&
+              !result.proved,
+              "range inclusion was promoted to a stale SSA constant");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, repeated, narrowed, &result) && !result.proved,
+              "a narrower range was covered by the earlier wider check");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+
+    /* A backedge can revisit the statically adjacent second check without
+     * executing the first check again. The handler may mutate r0 meanwhile. */
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_string(&fixture, "OUT_OF_RANGE");
+    fixture_op(&fixture, "sighalt", operands, 1);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 0);
+    operands[2] = fixture_integer(&fixture, 2);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_label(&fixture, "range_backedge");
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 2);
+    operands[2] = fixture_register(&fixture, 3);
+    fixture_op(&fixture, "iadd", operands, 3);
+    operands[0] = fixture_label_ref(&fixture, "range_backedge");
+    fixture_op(&fixture, "br", operands, 1);
+    procedure = rxas_flow_procedure_build(context, fixture.items,
+                                          fixture.item_count, epoch + 1);
+    check(procedure != 0, "range backedge fixture construction failed");
+    if (procedure) {
+        proof = rxas_flow_require_proof_service(procedure, epoch + 1, 0);
+        first = rxas_flow_procedure_record(procedure, epoch + 1, 2)->instruction_id;
+        second = rxas_flow_procedure_record(procedure, epoch + 1, 4)->instruction_id;
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 1, RXAS_FLOW_ID_NONE, first, &result) &&
+              result.proved, "the initial safe range check was not proved");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 1, RXAS_FLOW_ID_NONE, second, &result) &&
+              !result.proved, "a direct range proof missed a resumed backedge");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 1, first, second, &result) && !result.proved,
+              "static adjacency bypassed a mutating handler backedge");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+}
+
 static void test_redundant_constant_proof(Assembler_Context *context) {
     FlowFixture fixture;
     RxasFlowProcedure *procedure;
@@ -4485,6 +4590,7 @@ int main(int argc, char **argv) {
     test_derivation_contexts(&context);
     test_fused_failure_mappings(&context);
     test_proof_service(&context);
+    test_range_resume_guard_proof(&context);
     test_redundant_constant_proof(&context);
     test_redundant_absent_proof(&context);
     test_redundant_self_copy_proof(&context);

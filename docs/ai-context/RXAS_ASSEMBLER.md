@@ -1200,18 +1200,28 @@ locals can be reached through `METALINKPREG`. Initialized-receiver guard proofs
 therefore require no intervening resumed-handler route. Explicit HALT,
 SILENT_HALT and IGNORE retain their separate no-handler continuation facts;
 a public procedure named `main` does not imply any of them.
-This qualification belongs to object initialization/type guard deletion, not
-all raw SSA clients. A single producer is a storage-qualified boundary;
-alternative producer IDs alone are not. The current multi-producer guard proof
-checks the relevant prefix rather than hiding mutations behind a later factory
-for another storage. Shared raw SSA identities do not certify arbitrary
-resumed-handler mutation for other edits. Register-derived integer/binary range
-guards still need that separate qualification. A concrete defect is `LOAD r0,1`,
-checked overflowing arithmetic, and `ICHKRNG r0,0,2`: a resumed handler may
-change the suspended `r0` to 99, invalidating its earlier constant fact while
-range elimination still uses it. This preexisting range defect needs a separate
-repair and qualification;
-literal-only range tautologies have no mutable operand obligation.
+This qualification belongs to mutable initialization/type and range-guard
+premises, not all raw SSA clients. A single object producer is a
+storage-qualified boundary; alternative producer IDs alone are not. The
+multi-producer object proof checks the relevant prefix rather than hiding a
+mutation behind a later factory for another storage. Shared raw SSA identities
+do not certify arbitrary resumed-handler mutation for other edits.
+
+Integer range values and both bounds, and binary range payloads, offsets and
+widths, independently retain their own producer-to-guard no-resume obligation.
+An empty binary interval needs no payload fact after its offset and width have
+been qualified; literal-only premises have no suspended-storage obligation.
+Range certificates distinguish operand roles and the exact component ValueId
+and nonzero storage identity. Reuse requires a dominating, fully proved guard
+and a safe interval; successful range inclusion does not certify an earlier
+SSA constant. Adjacent repeated checks may reuse actual range success only
+when their corresponding coordinates and storage match and every candidate
+visit passes through that generator. Other repeated-range dependencies retain
+the conservative prefix check, including handlers before the first guard and
+backedges that bypass it. Unknown policy, callbacks and unavailable proof keep
+the affected guard. Existing nonempty binary-literal payload precision remains
+separate: a partial-write `LOAD_REG_BINARY` failure may leave its length
+unproved even when an unrelated overflow is ignored.
 The existing M08 exact-type producer path also still uses status provenance;
 its separate `OBJECT_TYPE` descriptor projection is unverified. In particular,
 `ACOPY` transports status without changing the runtime descriptor, so no

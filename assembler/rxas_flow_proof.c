@@ -23,8 +23,9 @@ typedef struct FlowProofCacheEntry {
 } FlowProofCacheEntry;
 
 typedef struct FlowProofGuardCover {
-    size_t instruction_plus_one[2];
-    unsigned char proved[2];
+    size_t instruction_plus_one[5];
+    unsigned char proved[5];
+    size_t range_storage_id[3];
 } FlowProofGuardCover;
 
 struct RxasFlowProofService {
@@ -2297,6 +2298,103 @@ static int flow_proof_guard_no_resume_since(
     }
 }
 
+/* A register constant is a mutable runtime premise. Validate its own
+ * producer interval independently: a later bound/payload producer cannot hide
+ * a resumed handler which changed a different operand. Literal operands have
+ * no suspended-storage obligation. */
+static int flow_proof_guard_range_constant_token(
+        RxasFlowProofService *service, size_t instruction_id,
+        const Assembler_Token *operand, size_t operand_index, unsigned int component,
+        int expected_type, const Assembler_Token **constant,
+        size_t *defining_instruction) {
+    RxasFlowRegister reg;
+    RxasFlowComponentFact fact;
+    FlowProofGuardCover *cover;
+    const RxasFlowInstruction *candidate, *previous = NULL;
+    size_t producer, cut, role;
+    int safe;
+    if (operand_index >= 3) return 0;
+    role = operand_index + 2;
+    if (!flow_proof_guard_constant_token(service, instruction_id, operand,
+                component, expected_type, constant, &producer)) return 0;
+    if (defining_instruction) *defining_instruction = producer;
+    if (!flow_proof_register(operand, &reg)) return 1;
+    candidate = rxas_flow_procedure_instruction(
+            service->procedure, service->metrics.epoch, instruction_id);
+    if (producer == RXAS_FLOW_ID_NONE || !candidate ||
+        !rxas_flow_component_at_instruction(service->ssa, service->metrics.epoch,
+                instruction_id, 0, reg, component, &fact) ||
+        !flow_proof_prepare_guard_covers(service) ||
+        fact.value_id >= service->guard_cover_capacity) return 0;
+    cover = &service->guard_covers[fact.value_id];
+    cut = producer;
+    if (fact.storage_id && cover->instruction_plus_one[role] && cover->proved[role] &&
+        cover->range_storage_id[operand_index] == fact.storage_id) {
+        previous = rxas_flow_procedure_instruction(service->procedure,
+                service->metrics.epoch, cover->instruction_plus_one[role] - 1);
+        /* An operand certificate alone does not prove the prior guard cannot
+         * fail and invoke a handler. Cut only after a fully proved guard on
+         * this same component value and storage, never a separate copy. */
+        if (previous && previous->id < service->safe_guard_count &&
+            service->safe_guards[previous->id] &&
+            flow_proof_instruction_dominates(service, previous, candidate)) {
+            service->metrics.guard_interval_cache_hits++;
+            cut = previous->id;
+        }
+    }
+    safe = flow_proof_guard_no_resume_since(service, candidate, &cut, 1);
+    /* Separate roles preserve the previous committed point when one value
+     * supplies several operands of this not-yet-proved guard. */
+    cover->instruction_plus_one[role] = instruction_id + 1;
+    cover->proved[role] = (unsigned char)safe;
+    cover->range_storage_id[operand_index] = fact.storage_id;
+    return safe;
+}
+
+/* Adjacent checks of the exact same mutable coordinates need no prefix
+ * reconstruction: successful range inclusion at the first check still holds.
+ * Different copied/aliased coordinates retain the conservative prefix proof. */
+static int flow_proof_guard_adjacent_same_operands(
+        RxasFlowProofService *service, const RxasFlowInstruction *generator,
+        const instruction_queue *generator_item,
+        const RxasFlowInstruction *candidate,
+        const instruction_queue *candidate_item) {
+    size_t operand;
+    if (generator->id + 1 != candidate->id ||
+        generator_item->operandCount != candidate_item->operandCount) return 0;
+    /* Static adjacency is insufficient when a later backedge can enter the
+     * candidate directly. Every dynamic visit must pass this generator. */
+    if (!flow_proof_consume(service, 1)) return 0;
+    if (generator->block_id != candidate->block_id &&
+        (rxas_flow_structural_predecessor_count(service->structural,
+                service->metrics.epoch, candidate->block_id) != 1 ||
+         rxas_flow_structural_predecessor(service->structural,
+                service->metrics.epoch, candidate->block_id, 0) != generator->block_id)) return 0;
+    for (operand = 0; operand < candidate_item->operandCount; operand++) {
+        const Assembler_Token *left = flow_proof_operand(generator_item, operand);
+        const Assembler_Token *right = flow_proof_operand(candidate_item, operand);
+        RxasFlowRegister left_register, right_register;
+        RxasFlowStorageFact left_storage, right_storage;
+        int left_is_register = flow_proof_register(left, &left_register);
+        int right_is_register = flow_proof_register(right, &right_register);
+        if (!flow_proof_consume(service, 1)) return 0;
+        if (!left_is_register && !right_is_register) {
+            if (!flow_proof_same_constant(left, right)) return 0;
+            continue;
+        }
+        if (!left_is_register || !right_is_register ||
+            left_register.register_class != right_register.register_class ||
+            left_register.number != right_register.number ||
+            !rxas_flow_storage_at_instruction(service->ssa, service->metrics.epoch,
+                    generator->id, 0, left_register, &left_storage) ||
+            !rxas_flow_storage_at_instruction(service->ssa, service->metrics.epoch,
+                    candidate->id, 0, right_register, &right_storage) ||
+            !left_storage.storage_id ||
+            left_storage.storage_id != right_storage.storage_id) return 0;
+    }
+    return 1;
+}
+
 static FlowProofValueWalkResult flow_proof_guard_type_producer_leaves(
         RxasFlowProofService *service, size_t value_id,
         const instruction_queue *candidate_item,
@@ -2436,18 +2534,18 @@ static int flow_proof_guard_direct_producer(
     size_t offset;
     size_t width;
     if (candidate_kind == FLOW_PROOF_GUARD_INTEGER_RANGE) {
-        if (!flow_proof_guard_constant_token(
+        if (!flow_proof_guard_range_constant_token(
                     service, candidate->id,
-                    flow_proof_operand(candidate_item, 0),
+                    flow_proof_operand(candidate_item, 0), 0,
                     RXOP_COMPONENT_INTEGER, INT, &first,
                     &defining_instruction) ||
-            !flow_proof_guard_constant_token(
+            !flow_proof_guard_range_constant_token(
                     service, candidate->id,
-                    flow_proof_operand(candidate_item, 1),
+                    flow_proof_operand(candidate_item, 1), 1,
                     RXOP_COMPONENT_INTEGER, INT, &second, 0) ||
-            !flow_proof_guard_constant_token(
+            !flow_proof_guard_range_constant_token(
                     service, candidate->id,
-                    flow_proof_operand(candidate_item, 2),
+                    flow_proof_operand(candidate_item, 2), 2,
                     RXOP_COMPONENT_INTEGER, INT, &third, 0))
             return 0;
         value = first->token_value.integer;
@@ -2458,13 +2556,13 @@ static int flow_proof_guard_direct_producer(
         return 1;
     }
     if (candidate_kind == FLOW_PROOF_GUARD_BINARY_RANGE) {
-        if (!flow_proof_guard_constant_token(
+        if (!flow_proof_guard_range_constant_token(
                     service, candidate->id,
-                    flow_proof_operand(candidate_item, 1),
+                    flow_proof_operand(candidate_item, 1), 1,
                     RXOP_COMPONENT_INTEGER, INT, &second, 0) ||
-            !flow_proof_guard_constant_token(
+            !flow_proof_guard_range_constant_token(
                     service, candidate->id,
-                    flow_proof_operand(candidate_item, 2),
+                    flow_proof_operand(candidate_item, 2), 2,
                     RXOP_COMPONENT_INTEGER, INT, &third, 0))
             return 0;
         offset_value = second->token_value.integer;
@@ -2472,9 +2570,9 @@ static int flow_proof_guard_direct_producer(
         /* [0,0) is valid for every binary value, including empty values, so
          * it needs no payload producer fact. */
         if (offset_value == 0 && width_value == 0) return 1;
-        if (!flow_proof_guard_constant_token(
+        if (!flow_proof_guard_range_constant_token(
                     service, candidate->id,
-                    flow_proof_operand(candidate_item, 0),
+                    flow_proof_operand(candidate_item, 0), 0,
                     RXOP_COMPONENT_BINARY, HEX, &first,
                     &defining_instruction) ||
             first->length < 2 || offset_value < 0 || width_value < 0 ||
@@ -2750,12 +2848,26 @@ int rxas_flow_prove_redundant_successful_guard(
         result->reason = RXAS_FLOW_PROOF_GUARD_NOT_COVERED;
         goto complete;
     }
+    /* Register equivalence/bound coverage can already be stale before the
+     * earlier guard (for example two copied registers, only one then changed
+     * by a handler). A generator-only cut cannot certify those dependencies. */
+    if ((candidate_kind == FLOW_PROOF_GUARD_INTEGER_RANGE ||
+         candidate_kind == FLOW_PROOF_GUARD_BINARY_RANGE) &&
+        !flow_proof_guard_adjacent_same_operands(service, generator,
+                generator_item, candidate, candidate_item) &&
+        !flow_proof_guard_no_resume_since(service, candidate, NULL, 0)) {
+        result->reason = RXAS_FLOW_PROOF_GUARD_NOT_COVERED;
+        goto complete;
+    }
     result->proved = 1;
     result->reason = RXAS_FLOW_PROOF_PROVED;
 
 complete:
-    if (result->proved && candidate_instruction < service->safe_guard_count &&
-        (candidate_kind == FLOW_PROOF_GUARD_INITIALIZED || candidate_kind == FLOW_PROOF_GUARD_TYPE))
+    /* A proved range guard also has no failure continuation. Reuse that fact
+     * when a later interval crosses an already removed guard. Cache failure
+     * merely loses this optional precision; it does not authorize an edit. */
+    if (result->proved && flow_proof_prepare_guard_covers(service) &&
+        candidate_instruction < service->safe_guard_count)
         service->safe_guards[candidate_instruction] = 1;
     if (!result->proved &&
         service->metrics.status == RXAS_FLOW_ANALYSIS_BUDGET_EXHAUSTED)
