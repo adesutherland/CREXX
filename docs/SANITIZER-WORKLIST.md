@@ -8,8 +8,9 @@ sanitizer configurations.  Repository policy and closure requirements are in
 Current operating rule: the scheduled and default manual `daily` profile is the
 fixed component-memory panel in [`sanitizer-memory-tests.json`](../tools/sanitizer-memory-tests.json),
 with ordinary prepared bytecode for VM memory tests. It does not run every
-functional test under instrumentation. Explicit `full`/version-tag and actual
-SAN-closure gates retain their separate broad obligations. The historical
+functional test under instrumentation. Explicit `full`/version-tag gates retain
+their separate broad obligations; actual SAN closure follows each item's agreed
+focused repair and bounded component-memory scope below. The historical
 daily/weekly proposals and full-run findings below explain past decisions;
 they are not instructions to restore a weekly or Sunday full sweep.
 Recorded original triggers include broad preparation for SAN-001, SAN-003,
@@ -18,9 +19,100 @@ findings used focused or selected commands. This establishes value for explicit
 broad qualification, but does not establish that every functional permutation must
 run under ASan each night, or what a different targeted panel would have found.
 
+## Finding closure scope
+
+For each actual finding, retain a permanent regression for the original fault,
+matching focused normal Debug and maintained-sanitizer proof, and replay of the
+original workload or a focused equivalent preserving the native failure
+mechanism. Complete the appropriate bounded platform component-memory gates,
+with the regression in its owning instrumented panel and supported Linux leaks
+on. Instrument a native producer when it owns the finding. Missing coverage
+requires a focused panel addition, not the full functional matrix under ASan.
+
+A full original-producer sweep is required only when the concrete finding
+cannot be reproduced or qualified faithfully in focused form, or Adrian
+explicitly names a broad gate. Record the unresolved boundary and smallest
+necessary scope before expanding. This rule supersedes historical blanket
+full-sweep closure requirements; explicitly commissioned broad qualification
+and release gates retain their scope. Finding closure certifies the repair and
+selected panel, not full original-producer or release assurance.
+
+## Approved SAN-014/SAN-015 closeout scope
+
+The focused closure policy replaces these findings' former automatic full
+Apple/Linux original-producer gates with the normal hosted `daily` panel.
+Retain the focused normal Debug and matching maintained-sanitizer repair proof
+recorded below, including SAN-015's malformed linked-image trigger replay.
+The closeout gate was current-code hosted `daily` success on both Apple arm64
+ASan and Linux x64 ASan/LSan, with Linux leaks on during build and tests.
+The existing manifest already maps SAN-014 to
+`recv390_directory_max_userdata` and SAN-015 to `compact_format_check`; both
+executed in their owning instrumented panels. No panel expansion was needed.
+Both jobs passed on source `6ee2b8278`: 405/405 selected macOS tests and
+400/400 selected Linux tests completed, including both regressions on each
+platform. The result receipts report complete selected qualification; Linux
+used leak detection during build and tests. SAN-014 and SAN-015 are closed
+under this focused scope.
+
+This amendment supersedes broad-only SAN-014/SAN-015 statements elsewhere in
+this worklist. It qualifies these repaired native-memory boundaries and the
+selected component panel; it does not establish full original-producer,
+full functional sanitizer or release assurance. An incomplete or timed-out
+`full` run remains incomplete broad QA and is not converted into a broad pass.
+Unresolved broad build/test scheduling items retain their separate owners and
+checks; a timeout without a memory diagnostic is not a sanitizer finding.
+The superseded full Linux run on `6ee2b8278` passed native build and `qa-prep`
+but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
+ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
+unchanged replay and scheduling review if that broad QA gate is resumed.
+
+## SAN-015 — rejected linked RXBIN releases a shared pool twice
+
+Status: **closed — focused component-memory qualification, 3 November 2026**.
+Owner: Codex, native RXAS/core shared-pool reader and cleanup boundary.
+Affected revision:
+`26725a882` with the native-flow/core integration repairs. The reader detects a
+retired opcode in a later linked module after earlier modules have retained the
+shared constant pool. Partial-module cleanup releases those module references;
+the pool-read table then accesses/frees the same released pool again.
+
+Reproducer: normal `rxdas -g` on the prepared malformed linked
+`rxpa_invocation_inline_sigret-linked.rxbin` aborts; compiler import discovery
+hits the same path in `rxpa_signature_diagnostics`. The standalone malformed
+target reports `RXBIN 007 retired opcode 661` cleanly, whereas the linked image
+reaches an invalid `free(pools[i].shared->data)` in
+`rxbin007_free_pool_reads`. The normal debugger reports a pointer being freed
+that was not allocated. Focused maintained Apple ASan confirms
+`heap-use-after-free` there: allocation in `rxbin007_materialize_pool`, release
+through `free_module`/`rxbin_shared_pool_release` in partial-module cleanup,
+then the pool-read table dereference. Sol 6 owns focused execution and diagnosis;
+Apple LSan is unavailable and Linux retains leak detection.
+
+Repair contract: the pool-read table keeps its own counted pool reference until
+construction and validation finish. Modules retain separate references. Error
+and success cleanup release each owned reference exactly once, including
+partially built multi-module images and shared pools with several modules.
+Retired/malformed instructions remain rejected with no partial output.
+
+Repair implemented: the construction table retains one counted reference from
+materialization through success/error cleanup; completed modules retain their
+own references. The permanent `compact_format_check` creates valid shared- and
+separate-pool linked images, then repeatedly rejects a later module's malformed
+instruction range with no partial output. It also preserves valid mixed/plain
+section decoding independently of automatic compression selection.
+
+The focused normal Debug check and matching maintained Apple ASan check pass
+with original producers; the original linked retired-opcode trigger now rejects
+cleanly in ordinary and instrumented `rxdas`. `SAN-015` is registered against the
+existing component-memory regression. Both current-code hosted Apple/Linux
+`daily` gates passed with this regression executed; Linux leak detection was
+on. This closes the repaired finding under the focused scope above. Task logs
+and scratch were deleted. No suppression or leak-off exception was used.
+
 ## SAN-014 — recv390 maximum directory user data overflows display buffer
 
-Status: **open**. Owner: Codex, approved develop baseline qualification.
+Status: **closed — focused component-memory qualification, 3 November 2026**.
+Owner: Codex, approved develop baseline qualification.
 Affected revision: `62765ad7c5e1` with the reviewed baseline repairs and
 bounded-formatting warning cleanup. A legal 74-byte non-ISPF member entry
 contains 62 user-data bytes. Its complete display is 143 characters plus NUL,
@@ -45,39 +137,98 @@ Repair implemented: display capacity derives from the admitted eight-byte member
 TTR, indicator and maximum user data, including NUL. Full output and parser
 semantics are preserved; that capacity also covers the existing bounded ISPF
 date display. The same normal Debug command and its maintained Apple match pass.
-Complete the original full baseline and applicable full Apple/Linux sanitizer gates. Keep
-the item open until those platform obligations pass; delete temporary logs
-after extracting this diagnostic.
+Both current-code hosted Apple/Linux `daily` gates passed with this regression
+executed; Linux leak detection was on. This closes the repaired finding under
+the focused scope above. Temporary diagnostic copies were deleted.
+
+## SAN-QA-029 — target-foundation tests lack their QA preparation edge
+
+Status: **closed — QA preparation finding**.
+Owner: Codex, core QA preparation. The hosted
+Linux x64 full ASan/LSan run at source `369256ef1` built the instrumented
+product and completed `qa-prep`, then six `levell_target_*_rxbvm` tests failed
+immediately because their `target-*-linked.rxbin` files were absent. No memory
+diagnostic was reported in these failures. The affected target directory
+registered the tests and their `CREXX_PREP_TARGETS`, but did not finalize its QA
+tiers; those producer targets never entered `qa-prep-comprehensive`.
+
+Repair contract: finalize that directory after all its test declarations so
+the normal comprehensive preparation owns each target-foundation image and
+CTest applies its fixture and sanitizer guards. Preserve the tests and their
+oracles. Verified closure: the focused configured-graph regression, rebuilt
+representative image and all six normal target-foundation CTests pass. As with
+SAN-QA-026, the narrowed QA-only scope closes this preparation repair on focused
+graph and execution proof. The `daily` panel does not select these Level L
+target-foundation tests and supplies no closure proof for this item.
+
+Replay of the original full hosted gate remains an unverified future broad-QA
+check owned by Codex, separate from this closed repair. No full hosted pass is
+claimed or additional full ASan run required by this item. SAN-014/SAN-015
+closed after both hosted `daily` platform jobs passed under their approved
+bounded closeout scope above.
+
+## SAN-QA-028 — standalone decimal registration omits framework math linkage
+
+Status: **closed — link-closure QA finding**. Owner: Codex, hosted core
+build-preparation qualification.
+Affected source revision: `7e9034a16`. Linux x64 full ASan preparation fails
+linking `test_decimal_registration`: `librxvmplugin.a` references `floor`, and
+the linker reports `libm.so.6: DSO missing from command line`. The framework
+includes numeric inline helpers from `rxvmvars.h` but does not declare their
+math-library dependency. This is a link-closure defect, not a memory diagnostic.
+
+Repair contract: add the existing platform-selected `CREXX_MATH_LIBRARY` to
+`rxvmplugin`'s private link dependencies. Static consumers inherit the link-only
+requirement; MSVC retains the existing empty math-library selection. Do not add
+a test-only workaround or change numeric/runtime behavior.
+
+Verified closure: the standalone target and `decimal_plugin_registration_v3`
+passed in normal Mac Debug. Hosted Linux full instrumented core preparation
+then linked the same standalone target and ran that exact test successfully on
+source `6ee2b8278`; the native build and `qa-prep` were warning-free. The test
+links only the framework and retains its independent ABI, registration,
+synchronization and teardown checks. No broader CTest pass is inferred from
+the later unrelated timeout. SAN-014/SAN-015 closed under the separate focused
+scope above. Temporary diagnostic copies were deleted.
 
 ## SAN-QA-027 — full Apple preparation exposes warning closure
 
-Status: **open**. Owner: Codex, approved develop baseline qualification.
+Status: **closed — hosted core warning-preparation gate**.
+Owner: Codex, core toolchain regression qualification.
 Affected revision: `62765ad7c5e1` with the reviewed native seed/packaging repairs.
-The maintained full Apple build emits SDK `sprintf` deprecations in native
-tool, provider and test sources outside the daily panel, plus implicit-binding
-warnings in the ODBC fixture. No memory diagnostic has been established.
+The original maintained full Apple build emitted SDK `sprintf` deprecations in
+native tool, provider and test sources outside the daily panel, plus
+implicit-binding warnings in the ODBC fixture. No memory diagnostic has been
+established.
 
-Reproducer: the full original-producer Apple command under SAN-QA-026, with
-the current Apple SDK. Inspect all preparation diagnostics, including those
-before long grammar generation.
+Original trigger: the full original-producer Apple command under SAN-QA-026,
+with the current Apple SDK.
 
-Repair: replace the encountered deprecated calls at their owners using known
-allocated capacities and exact output, preserving allocation/error semantics;
-make the intended ODBC local bindings explicit. No diagnostic suppression,
-frontend behavior change, unrelated formatting sweep or provider algorithm
-change. Review coherent source, then qualify directly affected normal component
-checks before their maintained matches and warning-free full preparation.
-Complete the applicable full platform gates, retaining Linux leak detection.
-Delete temporary diagnostics after extracting lasting conclusions.
+Repair implemented in `69ccbe22a`: bounded formatting uses the owning allocation
+capacities and preserves complete output/error semantics; the ODBC fixture has
+explicit local declarations. Independent source review found no material issue.
+The actual ODBC fixture compiles without warnings. Partial maintained Apple
+preparation built native tool/provider/test targets without warnings or errors;
+it stopped during research grammar generation and is not full-build proof.
+No diagnostic suppression or provider algorithm change is used.
+
+Verified closure: hosted Apple arm64 full core build and `qa-prep` completed
+without compiler warnings on source `6ee2b8278`, with research compilers OFF.
+The job was canceled during the later broad CTest sweep; no broad CTest result
+is claimed. Broad research sanitizer qualification is outside this QA warning
+item. SAN-014/SAN-015 follow their approved bounded Apple/Linux `daily`
+closeout scope above, including supported Linux leak detection. Temporary
+diagnostic copies were deleted.
 
 ## SAN-QA-026 — parallel Make duplicates Level L producers
 
-Status: **open**. Owner: Codex, approved develop baseline qualification.
+Status: **closed — build-graph finding**. Owner: Codex, core toolchain regression
+qualification.
 Affected revision: `62765ad7c5e1` with the reviewed native seed/packaging repairs.
 This is a preparation-graph finding; no ASan/LSan memory diagnostic or corrupted
 final artifact has been established.
 
-Reproducer: maintained full preparation with Unix Makefiles,
+Original trigger: maintained full preparation with Unix Makefiles,
 `tools/asan-run.sh --build-dir cmake-build-debugasan --phase full --profile full
 --build-jobs 4 --test-jobs 8 --build-leaks off --leaks off`, on Apple where LSan
 is unsupported. Research C is explicitly enabled. The build executes
@@ -86,27 +237,35 @@ own the same recipe. The generator's output lock ends before assembly.
 Canonical SDK modules also have repeated recipes in independent import roots:
 28 outputs have 46 recipes, including `llcheck`, `llast` and `llcfg`.
 
-Repair: assign one target owner to each selected grammar/canonical SDK module;
-make staging and aggregate consumers wait for that owner while preserving file
-freshness dependencies. Reuse the existing generated-grammar ownership pattern.
-Keep native producer algorithms and supported instrumentation unchanged.
+Repair implemented: canonical targets own each selected grammar/SDK module and
+each research-local `ll_compile` RXBIN/RXAS pair. Import, link, aggregate, staged
+runtime and packed-launcher consumers wait for their owners while file
+dependencies preserve freshness. Independent module owners remain parallel;
+producer algorithms, compiler behavior and instrumentation are unchanged.
 
 The core strategy always checks the maintained SDK module owners, cold and
 warm preparation and missing-module recovery without reading research compiler
 declarations. The original grammar/client ownership extension runs only when
 `CREXX_BUILD_RESEARCH_COMPILERS` is enabled; that option belongs to the fixture
 and qualification configuration identity. Core-only proof does not close the
-research grammar trigger or this item's original full/platform obligations.
+research grammar trigger.
 Normal core/product, plugin, native parity and comprehensive CI explicitly
 select research compilers OFF; research-enabled qualification retains the
 original strict grammar/client ownership extension.
 
-Closure: a permanent miniature parallel Make regression using the maintained
-owner declarations must fail without the ownership repair and prove exactly one
-production, warm no-op and missing-output recovery. Run its normal Debug command
-before the matching maintained command, then complete the original full
-preparation and the applicable full Apple/Linux sanitizer gates. Linux keeps
-leak detection enabled. Extract diagnostics and delete temporary logs; no archive.
+Verified closure: the maintained miniature covers SDK/grammar owners, two
+research client branches per mode, the real command-link declaration, complete
+inputs, exactly-once production, warm no-op and missing-output recovery. Focused
+normal checks, including the research extension, and the matching maintained
+Apple strategy check pass. The unrepaired CMake overlay fails on simultaneous
+duplicate producers. A fresh research-enabled `C;G` Make graph gives each of
+287 research RXBIN outputs one owner; 41 had multiple owners before the repair.
+
+Adrian narrowed this QA-only item to focused build-graph proof. Level L remains
+WIP; broad research sanitizer preparation and platform qualification are outside
+this closure. No completed full research build or sanitizer qualification is
+claimed. SAN-014/SAN-015 closed under the focused platform scope above.
+Extract diagnostics and delete temporary logs; no archive.
 
 ## Sanitizer scope review and proposal — 20 October 2026
 

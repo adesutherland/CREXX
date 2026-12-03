@@ -1,0 +1,72 @@
+/* Component identity controls. Hand arithmetic uses only ICOPY; dirty string
+ * side-components, linked destinations and a real handler entry are observable.
+ * Nonidentity overflow must preserve the old integer and string destination. */
+.globals=1
+main() .locals=2 .entry=program-default
+  load g0,"retained"
+  load r1,-9223372036854775808
+  call1 r0,identity_product(),r1
+  say g0
+  itos r0
+  say r0
+  load r1,9223372036854775807
+  call1 r0,identity_sum(),r1
+  say g0
+  itos r0
+  say r0
+  load r1,-9223372036854775808
+  call1 r0,identity_difference(),r1
+  say g0
+  itos r0
+  say r0
+  call1 r0,identity_alias(),r1
+  say g0
+  itos r0
+  say r0
+  call1 r0,identity_self(),r1
+  itos r0
+  say r0
+  load r1,9223372036854775807
+  call1 r0,identity_cold(),r1
+  say g0
+  itos r0
+  say r0
+  call1 r0,retained_overflow(),r1
+  say g0
+  itos r0
+  say r0
+  ret 0
+identity_product() .locals=0
+  imult g0,a1,1
+  .traceevent "V" 6 "R" "I" "g" 0 0 0 0 "identity.product" ""
+  ret g0
+identity_sum() .locals=0
+  iadd g0,a1,0
+  ret g0
+identity_difference() .locals=0
+  isub g0,a1,0
+  ret g0
+identity_alias() .locals=1
+  link r0,g0
+  imult r0,a1,1
+  ret g0
+identity_self() .locals=0
+  imult a1,a1,1
+  iadd a1,a1,0
+  isub a1,a1,0
+  ret a1
+identity_cold() .locals=0
+  sigbr identity_enter,"OTHER"
+  signal "OTHER","enter retained handler"
+  ret 0
+identity_enter:
+  imult g0,a1,1
+  ret g0
+retained_overflow() .locals=0
+  load g0,41
+  load g0,"retained"
+  sigbr overflow_caught,"OVERFLOW_UNDERFLOW"
+  iadd g0,a1,1
+  ret 0
+overflow_caught:
+  ret g0

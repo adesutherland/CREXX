@@ -98,6 +98,34 @@ scope and exact-contract approval; this principle authorizes no unrelated work.
 
 ### Checked ordinary invocation
 
+The typed `main() .locals=N .entry=program-default` declaration is an executable
+root-entry contract (`META_ENTRY_STATE`, RXBIN007 bit 11, version/kind 1). The
+loader binds it to `proc_runtime.entry_state_kind`; imported wrappers retain the
+exact target's kind. `rxvm_run` and `rxvml_run` supply the checked program-entry
+handshake with a
+one-shot authorization at the exact worker entry depth. Ordinary `rxvm_call`
+(implicit NULL, named main or an exposed alias), rxvml, task/native invocation
+and bytecode child entry cannot silently treat marked main as an inheriting
+child. Rejection precedes initialization or argument/result preparation; a
+dynamic child violation raises `INVALID_ARGUMENTS` at the invoking instruction.
+
+Authorized entry presents the canonical logical root signal policy and numeric
+state DIGITS 18, FUZZ 0, SCIENTIFIC, LOWER and COMMON. The contract does not imply
+clean recycled local storage or hide later callbacks, debugger policy changes
+or pending delivery. Initializer bodies receive that same observable default
+entry view through their existing typed `META_INITIALIZER` owner, with separate
+once-only readiness, failure poison and checked initialization-lineage rules.
+
+The internal default-entry data owner is `interpreter/rxvmentry.h`: complete
+31-name signal-response and five-field numeric X-macro inventories consumed
+by root-frame setup and the generated Level L RXAS catalog. Existing numeric
+default constants remain owned by `rxvalue.h`. The response inventory preserves
+the VM's mixed IGNORE/HALT/SILENT_HALT policy, including ignored
+`INVALID_SIGNAL_CODE` and silent-halt `CANCEL`; `RXSIGNAL_MAX` is an invalid
+sentinel rather than a named default. This shared data introduces no new
+entry permission, metadata or readiness assertion. The catalog fingerprint
+includes these owners; unknown names/masks never become a known default.
+
 The built-in `rxinvoke` service supports a checked ordinary procedure call from
 an interpreter or another runtime adapter. A catalogue seals exact loaded
 callable names, complete result/argument metadata and native provider identities;
@@ -360,9 +388,18 @@ typedef struct proc_runtime {
     stack_frame **frame_free_list;  /* Shared frame recycler head */
     stack_frame *frame_free_list_head;
     size_t start;                   /* Resolved code address / native entry */
+    size_t end;                     /* Exclusive bytecode bound; 0 for native/unresolved */
     char *name;                     /* Cached pointer to definition->name */
 } proc_runtime;
 ```
+
+The loader prepares bytecode extents once: declarations at the same start share
+the next strictly greater owned start, capped at the segment instruction size.
+An extra start-order sort reuses the existing procedure lookup storage before
+its offset order is restored. Imported wrappers copy the defining owner's
+extent when linked; late binding adds aliases of existing owned entries rather
+than new code boundaries. Signal target validation retains its owner, lower and
+upper checks without scanning the procedure table at each installation.
 
 ### `stack_frame`
 To minimize heap allocation overhead, the VM uses a custom call stack model. `stack_frame` structs maintain scope, local variables, and return state. When a function returns, the `stack_frame` is not immediately freed; it is placed onto a `frame_free_list` associated with the procedure, allowing the VM to rapidly reuse stack blocks for repeated calls.
@@ -394,24 +431,60 @@ struct stack_frame {
 };
 ```
 
+Procedure-level `.inlinedprivate` declarations (RXBIN007 feature bit 10) split
+the encoded local extent into an owned prefix and a contiguous borrowed suffix.
+The loader resolves sealed provider globals after all module globals exist,
+without running initializers. Canonical runtime procedures own one binding
+table; imported wrappers share it. Frame entry/reuse installs its worker-local
+storage into both suffix pointer maps and resets slot identities, allocating
+value backing only for the owned prefix and `a0`. Full cleanup and reference
+expiry skip borrowed backing; references identify the original provider owner.
+RETURN copies its active value, including when its pointer has been swapped or
+linked; genuine MOVE retains storage-relocation semantics. Binding tables survive
+relink and are released once with their canonical procedure. A failed resolution
+keeps the context dirty and nonexecutable; partially prepared tables remain
+context-owned for retry or destruction.
+
 Frame recycling is a performance feature, not a semantic shortcut. When a
 frame is reused, the VM relinks local register pointers back to their base
-storage, relinks globals, and resets the argument-count register. Incoming
+storage, relinks globals, and resets the argument-count register. `a0` therefore
+contains the current argument count at entry even if the previous activation
+left another component on its private backing. Incoming
 arguments do not own value storage, but their entry pointers are recorded in
 both `baselocals` and the active `locals` map. This makes `UNLINK` well-defined
 for argument registers and preserves the frame-entry mapping needed when a
 nested call uses `a1...` as its call window. Ordinary
-return places the frame on the procedure recycler; full value teardown happens
-when recycled frames are drained. Because references are rare, frames carry a
-small flag that enables reference-lifetime cleanup. A helper may execute
-`MKREF` against caller-owned receiver storage. For a fallback reference, the
-VM marks the active frame and its ancestors; it does not search every physical
-attribute tree to identify one owner. Only flagged frames run the
-reference-lifetime cleanup on return, invalidating
+return finalizes native payloads that remain in owned local backing, `a0`, or
+owned attribute backing, then places the frame on the procedure recycler. A
+returned value is assigned before frame cleanup. Register RETURN has logically
+COPY-equivalent value semantics; internal buffer transfer is an optimization
+only where it preserves the surface contract or an explicitly accepted
+variance applies. The current register-return path uses `copy_value()`, retaining
+the destination's storage identity and copying source active attributes into
+destination backing. Source target identities remain at their original storage
+and expire with the callee. Returned descriptors still name their original
+target, so returning a descriptor cannot extend a callee-owned target lifetime.
+Native COPY hooks only clone/retain the payload's value and ownership; their
+call count, reentry or other program-visible side effects are not a program
+contract. Actual value/component and reference effects remain binding. General
+storage-relocation MOVE retains its own semantics. Other dirty contents and
+reusable storage remain until the recycler is drained. One bit in each
+frame requests reference-lifetime cleanup. Creating a reference to an owned
+local can set that bit on the current frame alone. A helper can also execute
+`MKREF` on borrowed storage. That path marks the active ancestor chain.
+A second bit records that the whole chain has already been marked, so
+subsequent walks can stop there. Both bits reset before the next activation.
+Only frames marked for cleanup run the reference-lifetime walk on return,
+invalidating
 frame-owned local and `a0` storage plus nested attribute storage without freeing
 reusable buffers. Incoming `a1+` pointers are borrowed and never released by
 the callee's frame cleanup; a linked global or external value retains its own
-lifetime. Lexical scopes that own local storage emit `endlife` for each
+lifetime. A register return that may carry reference state also marks surviving
+ancestors, so copied descriptor retains are released by their destination owner.
+The guard captures the callee reference flag or a returned root identity,
+descriptor, aggregate or native COPY hook before assignment; ordinary scalar
+returns require no ancestor walk or tree search.
+Lexical scopes that own local storage emit `endlife` for each
 storage-owning local before block metadata is closed and, when eligible, before
 the compiler returns those registers to the reuse pool. Register reuse is more
 conservative than lexical cleanup: arguments, `.ref` arguments,
@@ -430,7 +503,14 @@ The `SAFE_RECYCLED_STACKFRAMES` build-time debug guard can additionally zero
 locals on reuse.
 
 Counted argument-bearing bytecode calls record the first register in the
-caller's contiguous call window. Normal return still executes the
+caller's contiguous call window. `CALL R,P,R` and `DCALL R,R,R` capture the
+integer count once after initializer return and before frame allocation/reset.
+That checked snapshot drives allocation, frame-failure telemetry and argument
+binding. Ordinary retired frames have no finalizer-bearing `a0` payload; the
+snapshot also protects against private host injection into recycled backing. Invalid
+integer/window bounds use the existing call-frame failure path. Result-pointer
+capture stays before allocation; actual pointers are still bound afterward.
+Normal return still executes the
 compiler-emitted reverse swaps and pays no restoration scan. If a branch-style
 signal handler discards the callee before those instructions run, the unwind
 path uses that one index plus `number_args` to restore the caller's active
@@ -478,14 +558,25 @@ frame-local mutation, the child makes a private copy and marks it owned, so
 handlers installed by a caller are visible to later callees while child changes
 still cannot mutate the caller's policy. The LIFO call-frame lifetime keeps a
 shared parent table live until its children return. Returning restores the
-caller's signal state by returning to the caller frame, and a recycled child
-releases any private table before it is reused.
+caller's signal state by returning to the caller frame. Retiring a child with
+a private table reapplies the surviving parent's native interrupt modes after
+discarding the child's saved entries and private table. This includes unsaved
+SIGIGNORE changes on both normal return and owner-directed unwind. A recycled
+child releases any private table before it is reused.
+Native enable/ignore transitions retain the first captured host disposition;
+run cleanup restores its handler, mask and flags rather than an intermediate VM
+mode.
 
 Each frame also owns an `interrupt_stack` used by block-scoped handlers. The
 `sigpush` and `sigpop` instructions save and restore individual handler entries
 on that stack. Any instruction that must change the frame's handler policy
-first uses the common copy-on-write helper; allocation failure follows the
-normal signal/OOM path. Frame cleanup clears any remaining pushed entries and
+first uses the common copy-on-write helper. A signal instruction's own invalid
+tag/handler/target/origin, unmatched POP, allocation failure or native-mode
+installation failure terminates the current VM run with its error status and
+ordinary embedding cleanup; installed handlers cannot catch that self-error.
+Validate and allocate before publishing changed handler entries or saves. A
+valid SIGNAL's requested event remains catchable through the ordinary policy.
+Bare BPON/BPOFF only change pending bits. Frame cleanup clears pushed entries and
 discards their saved table values without forcing a private copy, which gives
 block-scoped handling a safety net for frame exit and frame recycling without
 allocating during cleanup.
@@ -496,11 +587,21 @@ all `sigpush` instructions before installing any `sigbr`/`sigbrv` handlers;
 each handler then retains the same complete saved stack. Pair normal exits
 with reverse-order `sigpop` instructions. Interleaving push and installation
 can restore later tags prematurely when an earlier handler is delivered.
+When a named `sigpop` removes a saved entry, or branch delivery unwinds one,
+the VM moves same-frame active and saved handler markers that named that entry
+to its next older boundary before releasing it. This also covers repeated
+delivery during a multi-tag pop sequence and removal below the stack head.
+Inherited parent-frame markers remain owned by the parent. Whole-frame teardown
+discards the stack without allocating or rebasing the table that dies with it.
+Rebasing does not make `sigpop` idempotent: popping a name without a remaining
+save still terminates the run with `INVALID_SIGNAL_CODE`.
 
 Signal codes are defined in `interpreter/rxsignal.h`. The handler responses are
-`IGNORE`, `HALT`, `SILENT_HALT`, `RETURN`, `BRANCH`, `BRANCH_VALUE`, `CALL`,
-and `CALL_BRANCH`, exposed in RXAS as `sigignore`, `sighalt`, `sigshalt`,
-`sigret`, `sigbr`, `sigbrv`, `sigcall`, and `sigcallbr`. `KILL` is always
+`IGNORE`, `HALT`, `SILENT_HALT`, `BRANCH`, `BRANCH_VALUE`, `CALL`,
+`CALL_ACTION` and `CALL_BRANCH`, exposed in RXAS as `sigignore`, `sighalt`,
+`sigshalt`, `sigbr`, `sigbrv`, `sigcall`, `sigcalla` and `sigcallbr`. SIGRET and
+the physical-frame RETURN response are retired; opcode 502 remains reserved
+and source/stale binary input is rejected. `KILL` is always
 halt-only. `BREAKPOINT` is the debugger/trace signal rather than an ordinary
 error condition.
 
@@ -548,6 +649,24 @@ numeric order, clears ignored signals during the scan, and clears the selected
 non-breakpoint signal before handling it. `BREAKPOINT` remains pending until
 `bpoff`, which lets the debugger/trace path keep stepping.
 
+IGNORE invokes no Rexx handler and adds no handler writes or pointer rebinding
+before continuation. This delivery property does not mean the source instruction
+succeeded: synchronous failures retain the before/partial/after write contract
+in `binutils/include/rxopsignals.h`. A continuation after such a failure can
+skip work or retain partial writes. Only asynchronous after delivery follows an
+already selected normal successor. Static clients must preserve the source
+instruction's own possible effects separately from handler-free delivery.
+
+An asynchronous signal handler must not depend on delivery occurring before
+or after a surrounding call's numeric settings, signal policy, register
+bindings or other program state are set or restored. Delivery can occur
+between ordinary instructions, so the handler may see work in progress. A
+handler that needs stable settings must establish them itself. This rule does
+not change the faulting instruction or source attribution of synchronous
+signals. The VM must still present internally valid state, preserve pending
+events, and perform required cleanup when a handler leaves a call or inline
+body without returning through its normal path.
+
 For `CALL` and `CALL_BRANCH` handlers the VM passes a raw object-like argument
 with five attributes:
 
@@ -570,20 +689,68 @@ handlers installed with `sigbrv` perform the same wrapping in the VM before
 branching to the handler label, so compiler-generated block handlers can bind an
 `as name` local directly as a user-facing `.signal` value.
 
+The VM completes the raw event's COPY, including native payload copy hooks,
+in private storage before publishing the wrapper. It then clears the active
+destination, sets the runtime-signal type, six-attribute layout and raw-valid
+marker, and moves the completed raw value into place. Native copy hooks only
+clone/retain payload value and ownership; they cannot reenter Rexx or mutate
+other program-visible state during this private construction.
+
 `signalorigin "NAME",rPayload,rSignal` raises a signal with the complete value
 in `rPayload` and the source module/address carried by a VM-bound runtime event.
 Payload copying is identical to register-payload `signal`: preserve type,
 attributes and explicit text/binary length, including embedded NUL, without
 message conversion or UTF8 validation. Validate the literal name first, then
 the bound-event representation before reading its raw slots. Unknown names
-raise `INVALID_SIGNAL_CODE`; invalid origins raise `INVALID_ARGUMENTS`, both at
-the current instruction. The requested name may deliberately differ from the
+terminate the run with `INVALID_SIGNAL_CODE`; invalid origins terminate with
+`INVALID_ARGUMENTS`, both at the current instruction. These self-errors bypass
+installed handlers. The requested name may deliberately differ from the
 origin event's name. Capture the source before copying the payload, so the two
 register operands may alias. The override is per raised condition and consumed
 once by dispatch; ordinary `signal` retains its current-instruction source.
 Opcode 660, operand encoding, flow and handler policy are unchanged. Level C
 uses this form for typed outward relay and a missing delivered handler's 16.1,
 retaining the causing event rather than the generated handler-entry location.
+
+#### Executable inline regions on signal departure
+
+RXBIN feature 12 supplies typed logical REGION, RANGE and EXIT records, separate
+from diagnostic inline frames. Their handwritable RXAS declarations and validation
+rules are documented in the [assembler guide](RXAS_ASSEMBLER.md). A region may
+have several disjoint code ranges, with checked parent ancestry and an exact
+owning procedure. Exit actions have source-PC phases and explicit order.
+
+The loader builds immutable region/range/action indexes once. Ordinary entry,
+execution and return do not push a scope, allocate a frame, interpret a return
+plan or add a dispatch condition. The producer emits ordinary normal-return
+restoration instructions where needed.
+
+When BRANCH, BRANCH_VALUE or CALL_BRANCH selects an outward destination, the VM
+copies the handler and identifies source ownership from the actual interrupted
+PC. For a real child it validates the suspended owner's canonical callsite;
+the child's return PC may equal a range endpoint. SIGNALORIGIN changes diagnostic
+provenance and never substitutes for this executable coordinate. A target must
+belong to the active region or an ancestor, not an inactive sibling/descendant.
+
+Before retiring anything, validate the selected action phases, owned numeric
+sources, effective numeric values and runtime argument-slot bounds. Then restore
+the real-child call windows and unwind real children, restore the selected
+handler's existing save marker, and retire crossed logical regions inside out.
+Cold actions expire owned reference bases and undo introduced LINK/UNLINK/SWAP
+deltas. SWAP restores pointer and unique slot identity; it does not copy values.
+Numeric restoration reattaches the decimal provider to the resulting live
+context before entering the handler. Malformed runtime state is an uncatchable
+VM-run error with ordinary embedding cleanup.
+Numeric bounds follow the ordinary RXAS setters independently, including an
+inherited FUZZ greater than or equal to DIGITS. Real signal-handler frames keep
+their actual suspended parent coordinate separately from diagnostic provenance;
+ordinary child calls recover the canonical instruction ending at return_pc.
+
+An internal catch or resuming CALL/CALL_ACTION keeps the region live. IGNORE
+resumes. HALT/SILENT_HALT and terminal self-errors finish the run and retire
+physical owners normally; no per-region finalizer scan is needed. Finalizer
+timing/context and external-interrupt placement retain their documented freedom,
+while reference expiry and ordinary ownership remain exact.
 
 #### Terminal caller-context transport
 
@@ -602,6 +769,29 @@ are not ordinary calls. The immutable detached snapshot owns its length-bearing
 names/source text and coordinates. It retains no live frame, module, worker,
 metadata or value pointer. Private diagnostic callout scopes are independent
 of checked-invocation authorization and restore on every exit.
+
+Direct clones use typed RXBIN 007 `INLINE_FRAME`/`INLINE_MAP` metadata and its
+required inline-diagnostics feature bit. The module loader prepares immutable
+frame, parent, source-step and disjoint address-range indexes once. The
+diagnostic walker combines those static frames with ordinary physical callers
+and suspended callouts, including retained child calls. `logical origin` and
+`logical caller` labels identify the source procedure/module separately from
+the executable module/address; source records always use the physical
+instruction owner. COPY and SIGNALORIGIN retain the detached context after
+unwind. Ordinary execution adds no logical-scope state, per-call allocation or
+diagnostic instructions. Static records provide names and source identity
+only; they never select an executable provider.
+
+The same walker selects the initial static frame from the actual fault/resume
+PC and each suspended physical caller's static frame from its retained child's
+return PC. A SIGNALORIGIN raw-coordinate override does not choose static frames.
+Static parents contribute to the ordered caller chain. Each frame record's
+physical clone-entry address is its removed-call
+coordinate; its referenced source step supplies exact file/line/span text,
+including repeated identical step IDs at restored source anchors. SOURCE
+stripping preserves logical names and maps but clears these source-step
+references; INLINE stripping also preserves diagnostic frames and maps.
+The raw signal value layout is unchanged.
 Both the snapshot and its value-side descriptor survive worker teardown;
 descriptor publication reuses the allocator's existing detached extent scope.
 
@@ -659,7 +849,12 @@ not infer that skipped, branched-over or signal-bypassed instructions ran.
 Consequently an executable `cnop` or conversion is not required merely to keep
 two metadata events at distinct addresses.
 
-This guarantee applies to the events retained in the optimised image; it does
+This guarantee applies to the events retained in the optimised image. Diagnostic
+value events do not require optimization proofs, value keepalive or an otherwise
+unnecessary instruction. An optimizer may omit register-backed value events
+instead of reconstructing their availability after transformation. Executable
+TRACE configuration and value-expression evaluation, source/control provenance
+and actual user-handler or I/O effects retain their separate duties. It does
 not require the optimiser to preserve an event for an operation or value that
 it removes or moves. Optimised TRACE may therefore differ from the no-opt
 event stream, while every retained event must remain safe and ordered. Use
@@ -699,6 +894,17 @@ are direct. Allocation capacities, allocation arithmetic, binary actual length,
 decimal sizes and attribute counts remain `size_t`. They are not encoded,
 shifted or decoded on access.
 
+The seven register/literal `IADD`, `ISUB` and `IMULT` forms write only the
+destination integer component, like `ICOPY`. They read both operands and check
+the result before storing it, so destination/source aliasing is supported and
+`OVERFLOW_UNDERFLOW` leaves the destination unchanged. String, decimal, binary,
+reference/native payloads, attributes, object type and status flags are
+preserved; arithmetic does not retire an unrelated component. In particular,
+integer multiply by one has the same value effects as `ICOPY`. Whole-value
+reset and retirement remain explicit lifetime operations. The generic
+`set_int` helper retains its reference/native retirement behavior for the
+instructions and native callers that use that value-overwrite contract.
+
 String, decimal, binary and attribute storage are side allocations owned by the
 same worker allocator as the containing register. String storage begins in the
 32-byte capacity class and grows through power-of-two classes. Decimal storage
@@ -729,7 +935,8 @@ or sent to another process or host.
 
 One `rxvm_memory_context` owns a synchronized central depot; each
 `rxvm_memory_worker` owns its local slabs, extents and statistics. The selected
-S0 geometry is fixed at 64 KiB aligned slabs with a 64-byte header:
+S0 geometry is fixed at 64 KiB aligned slabs with a private 80-byte, version-2
+header and 16-byte-aligned payload:
 
 - byte classes are powers of two from 16 bytes through 16 KiB;
 - typed value-array classes cover 1, 2, 4, 8, 16, 32 and 64 values without
@@ -745,6 +952,25 @@ one counter, not a search or system allocation. The central lock is used only
 when a worker acquires or returns a whole slab. One empty slab per worker/class
 is kept local; additional empty slabs return to the depot, which retains at
 most two per class and 32 overall before returning excess to the system.
+
+Worker-owned slabs and each class's available slabs have independent previous/
+next links. Head insertion repairs the old head's previous link; arbitrary
+removal updates the predecessor or head and the successor, then clears both
+links. Both unlink operations take constant time, including non-LIFO return
+and worker teardown. The available flag remains the membership authority.
+Unowned depot slabs reuse only `class_next` as a singly linked chain, with
+`class_prev` zero; preparation resets the complete private header before reuse.
+Worker teardown consumes the owned head through ordinary depot return without
+clearing its links first. Oversized extents retain their existing doubly linked
+ownership list.
+
+The private header contains seven pointers and 24 scalar bytes on 64-bit hosts;
+32-bit hosts add seven 32-bit padding words to retain the same 80 bytes. Its
+16-byte increase is about 0.0244% of each 64 KiB slab. Default 16/32/64-byte
+classes lose one slot per slab; larger byte classes retain their slot counts,
+including three slots at 16 KiB. Per-allocation capacities, `rxvalue` layout,
+owner/generation checks, poisoning, statistics, reserve and locking policies
+are unchanged. This private consistency version is not a value ABI version.
 
 `rxvm_memory_enter()` binds the active worker in thread-local storage so value
 helpers can use the correct arena without threading an allocator parameter
@@ -1257,6 +1483,29 @@ both arrays together, then clearing only the VM-owned backing values for
 inserted or removed slots. This preserves the `UNLINKATTR` invariant and avoids
 clearing an externally linked register when a logical attribute slot is deleted.
 
+`IGETATTR1`/`FGETATTR1`/`SGETATTR1` and their `*SETATTR1` counterparts
+access one existing one-based child directly, without a temporary pointer
+binding or count growth. The two `IGETATTR1` forms trust the caller/compiler
+to supply a positive index selecting an existing child. They perform no bounds
+check and raise no catchable condition. Checked callers can use `GETATTRS` and
+`ICHKRNG` at their admission boundary; a failing check must skip the read.
+The other typed forms check bounds before writes; `OUT_OF_RANGE` leaves the
+destination unchanged. Each instruction captures register indexes and sources
+before destination mutation, including self/linked aliases.
+Integer/float forms touch only that scalar field. String forms own exact bytes
+and byte/character metrics, reset the private lookup cache and replace only
+UTF-valid/count and normalization certificates. Object initialization, other
+status bands, native/reference payloads, other scalar facets and children stay
+unchanged; neither the native COPY hook nor whole-value setter cleanup runs.
+The literal installer uses existing constant metrics; NUTF8 builds infer no
+UTF/count or normalization certificates. See the [RXAS attribute contract](RXAS_ASSEMBLER.md#attribute-array-helpers).
+
+Initialized typed class-field emission already supplies existing slots and
+needs no additional per-read check. Growing array indexing still uses
+`MINLINKATTR1` when it must create a missing child; a trusted getter never
+performs that construction. Invalid trusted operands violate the instruction
+precondition; they do not introduce a resuming-handler edge in the catalogue.
+
 `status.all_type_flags` is a partitioned 32-bit status word stored as
 `uint32_t`. The masks live in `binutils/include/rxflags.h` so
 compiler-emitted RXAS and VM code agree:
@@ -1371,6 +1620,13 @@ and validity metadata. Checked `INC`/`DEC` forms and both `SETNUMFUZ` forms
 validate into temporary state and signal before mutating the observed integer
 or numeric context.
 
+`BCTP` preserves the fused `INC; BR` continuation: overflow leaves the prior
+integer unchanged, records the signal at the BCTP source and selects the branch
+target before delivery. IGNORE (including an inherited policy) continues at that
+target; a selected branch/call handler retains its ordinary control authority.
+This does not make the failed increment successful or change other counted-loop
+instructions' continuation contracts.
+
 The `xtos` family of scalar-to-string conversions is allowed to mutate the
 destination value to materialize its string representation. This is acceptable
 for linked values, including object attributes, as representation
@@ -1403,11 +1659,22 @@ The selected implementation and governed contract/performance evidence are in
 sidecar described above. The payload bytes contain the selected plugin's
 decimal representation; the plugin must obtain or grow that storage through
 the host `reserve_decimal` service and must not call `free(decimal_value)`.
-The VM loads the default decimal plugin before executing the first
-frame, attaches it to the frame numeric context, and syncs that plugin whenever
-a child frame inherits a copied numeric context. A frame that loads its own
-decimal plugin marks `decimal_loaded_here`, so cleanup can free it when that
-frame exits.
+The VM loads the default decimal plugin for the worker before executing the
+first frame. Ordinary child frames borrow the plugin instance and attach it to
+their numeric context; the published VM and plugin interfaces do not install a
+frame-owned decimal or Unicode plugin. Child entry attaches the borrowed decimal
+instance to the child's numeric context. Every return to a live parent,
+including a void return or returning signal handler, reattaches it to that
+parent before retiring the child. An owner-directed signal unwind does the same
+for each crossed real frame, so the destination handler uses its owner's
+settings. Reattachment is required even when the values match: later setters
+and decimal operations read the live context through that pointer. These
+transitions synchronize effective settings; the ABI also permits the host to
+omit a redundant synchronization when effective numeric settings are unchanged.
+The legacy `decimal_loaded_here` and `unicode_loaded_here` cleanup checks are defensive;
+their flags remain unset on published entry and instruction paths. This
+ownership fact does not imply that plugin values, context, callbacks or
+external observations are unchanged.
 
 The decimal plugin interface is the boundary between VM instructions and the
 concrete decimal engine. The current `decplugin` API covers numeric-context
@@ -1421,9 +1688,48 @@ backend maps conversion-syntax and invalid-operation status bits explicitly,
 while the long-double backend maps its invalid parsed value. Decimal conversion
 instructions then raise that through the ordinary catchable VM signal path.
 The decimal-plugin interface and `value` layout are one tightly coupled
-internal contract: bundled/static/dynamic plugins and their host must be
-rebuilt together for ABI version 2. This does not change RXBIN decimal
+internal contract: bundled/static/dynamic decimal plugins and their host must
+be rebuilt together for ABI version 3. The `decplugin` and `value` layouts do
+not change in this revision; its new registration gate establishes semantics
+that an old binary cannot silently acquire. It does not change RXBIN decimal
 semantics or create a stable third-party wire ABI.
+
+ABI 3 `syncNumericContext` has the mandatory
+`value-only-nonreentrant.v1` contract. It reads only numeric setting values (or
+the documented defaults when `num_context` is null) and updates only private
+cached effective settings. It is total for valid contexts, performs no
+allocation/resource operations or I/O, cannot signal or exit abnormally, and
+cannot change plugin diagnostics. It must not invoke VM/native/host callbacks,
+reenter execution, access register/value state, mutate the supplied context,
+retain or observe its pointer identity, or expose synchronization call count
+or order. Equal effective values at distinct context addresses are equivalent.
+Other decimal operations and frame/value cleanup keep their ordinary effects;
+this contract does not certify those operations as callback-free.
+Decimal operations must leave the synchronized effective configuration intact
+between sync calls, including when they temporarily adjust private precision.
+The bundled mc comparison path restores arithmetic precision before returning
+from its FUZZ-adjusted comparison; a subsequent operation needs no repair sync.
+
+A rebuilt decimal provider explicitly uses `REGISTER_DECIMAL_PLUGIN(factory)`.
+Dynamic providers export `_register_rxvm_decimal_plugin_v3`; static providers
+use `register_rxvm_decimal_plugin_v3`. The checked descriptor supplies exact
+structure size, ABI version 3, decimal type, the mandatory sync contract, factory
+name and factory. The loader checks this versioned registrar first and, when
+it succeeds, also accepts a legacy Unicode registrar in the same library and
+atomic transaction. It validates the complete transaction before publication;
+malformed declarations, wrong returned
+types and missing sync callbacks fail. Published catalogue descriptors retain
+the checked contract when creating private VM instances. The bundled db/mc
+factories both opt in and only update their existing private numeric caches.
+
+Legacy `_register_rxvm_plugin`/`register_rxvmplugin` continues to admit Unicode
+providers. A decimal factory through either legacy path is rejected before the
+host writes any decimal extension fields. Dynamic compatibility failures return
+`RXVMPLUGIN_LOAD_INCOMPATIBLE` (`-4`) with an explicit ABI diagnostic; they leave
+the catalogue and existing private instances intact and release all unpublished
+descriptors and the rejected dynamic-library handle. An invalid versioned
+declaration never falls back to legacy registration. Rebuild old decimal
+providers with the ABI 3 contract and registration macro.
 
 ### Copy, Move, and Native Payloads
 
@@ -1441,12 +1747,11 @@ The VM has two distinct value-transfer paths:
 - `move_value(dest, source)` transfers ownership of allocated buffers and
   attribute arrays into `dest`, then reinitializes `source`. Here "ownership"
   means owner-local value ownership; it does not retag worker slabs or authorize
-  a cross-worker move. This is used for
-  returning true local values from a Rexx procedure and is the efficient path
-  for unique ownership.
-- Rexx `RET_REG` moves only when returning a real local register. Returning an
-  argument, global, or linked attribute is copied so the caller-visible source
-  remains valid.
+  a cross-worker move. This is the explicit storage-relocation path; reference
+  identity follows the moved storage.
+- Rexx `RET_REG` assigns with COPY semantics for local and borrowed sources.
+  It preserves source/descriptor targets and destination storage identity,
+  invokes required native COPY hooks, then retires callee-owned lifetimes.
 - Rexx procedure calls initially link caller argument registers into callee
   locals. The compiler/emitter is responsible for adding defensive copies for
   by-value writable formals when required by the language contract.
@@ -1479,20 +1784,56 @@ cache flags on the destination. `BCHECKRANGE` validates a zero-based byte offset
 length without mutating either register; negative values and ranges that do not
 fit inside the current logical binary length raise `OUT_OF_RANGE`.
 
-Typed binary memory opcodes are strict fixed-width views over the same binary
+Typed binary memory opcodes are fixed-width views over the same binary
 slot. `BGETU8`, `BGETI8`, `BGETU16`, `BGETI16`, `BGETU32`, `BGETI32`,
 `BGETI64`, `BGETF32`, and `BGETF64` read from zero-based byte offsets, with
 register and binary-constant source forms where the source is read-only.
 `BSETU8`, `BSETI8`, `BSETU16`, `BSETI16`, `BSETU32`, `BSETI32`, `BSETI64`,
 `BSETF32`, and `BSETF64` write to zero-based byte offsets. These opcodes use
 canonical little-endian storage order and do not use host-native struct layout,
-alignment, or padding. Invalid ranges, negative offsets, and integer values
-outside the target storage type raise `OUT_OF_RANGE`. `BRESIZE` preserves
+alignment, or padding. `BGETU8` is a trusted read as specified below; other
+typed reads and all typed writes check their ranges. Invalid checked ranges,
+negative offsets, and integer values outside the target storage type raise
+`OUT_OF_RANGE`. `BRESIZE` preserves
 existing bytes, zero-fills growth, sets only the logical byte length, and may
 reuse/grow the private physical binary capacity in blocks. It raises
 `OUT_OF_RANGE` for negative lengths. `BCLEAR` sets the logical binary length
 to zero. `BFILL`
 fills the current logical byte range and requires a byte value in `0..255`.
+
+Both `BGETU8` forms trust the caller/compiler to supply
+`0 <= offset < source logical byte length`. They capture the unsigned byte
+before writing only the destination I component, including when the destination
+aliases the source or offset. No bounds check, catchable condition, allocation,
+conversion or payload retirement occurs. Other scalar components, status,
+binary storage, attributes and reference/native ownership remain unchanged.
+Explicit cleanup retains its retirement duty. A checked owner may admit a
+complete span with `BCHECKRANGE` and must skip its reads if that check fails.
+`GETBYTE` remains the sentinel-returning alternative; invalid offsets return
+`-1`. Invalid trusted operands violate the instruction precondition and do not
+introduce a resuming-handler edge in the catalogue.
+
+Level B `<at..u8>` reads and `<compare..u8>` use this trusted contract directly,
+without a compiler-added per-read check. Their owners validate a requested span
+or maintain valid loop bounds. Other binary-memory source forms retain their
+existing contracts.
+
+`LOAD_REG_BINARY` releases an old destination reference payload before reserving
+binary storage. Both binary LOAD and `BRESIZE` retire an old native carrier before
+allocation; a failed allocation can therefore leave its binary storage empty and
+its native payload absent. LOAD reports `FAILURE` with possible destination B/R/N
+changes. Resize preserves reference payloads and reports `OUT_OF_RANGE|FAILURE`
+with an aggregate partial B/N footprint: invalid lengths fail before any writes,
+while allocation failure may follow native retirement. Ordinary failed growth
+preserves its existing bytes, length and capacity. Neither failure path clears
+VM-private status flags; successful binary writes clear them. Other scalar,
+attribute, type and reference-identity state is preserved.
+
+Binary capacity rounding rejects an unrepresentable capacity before calling the
+allocator, using the same `FAILURE` route. Native retirement and LOAD's reference
+release still precede that refusal. The canonical failure footprint records
+possible writes, not clear-only resource facts, so it does not by itself establish
+resource isolation for optional copy removal.
 
 The packed numeric opcodes are a separate host-native view over ordinary binary
 storage. `PGETI`/`PSETI` access exact `rxinteger` items and `PGETF`/`PSETF`
@@ -1516,6 +1857,43 @@ source offset and overwrite it with `-1`, `0`, or `1`.
 `FREADB` reads bytes with `fread(ptr, 1, n, file)`, so `binary_length` is the
 actual byte count read, not a C item count.
 
+On frame retirement, the VM scans owned local backing, `a0`, and owned
+attribute backing when the execution thread has admitted a native payload ops
+descriptor, and finalizes any payloads still carrying a finalizer.
+It leaves other dirty components and reusable storage intact. Transferred
+return values have a new owner before this scan; incoming `a1+` arguments,
+globals and foreign private bindings remain borrowed and are not scanned as
+callee-owned storage. A payload is finalized once when its ownership ends.
+Programs and provider hooks must not use incidental cleanup timing to order
+program work: an optimizer can change when a value is last retained or moved.
+Explicit value operations retain their documented effects and ordering.
+
+One private thread-local admission bit skips only those payload-scan loops
+while no native ops descriptor has entered that thread. Setters, receiving
+COPY/BCOPY paths and custom copy hooks mark every non-null descriptor, including
+one without a finalizer. The bit never resets on payload release, frame reuse,
+context teardown or worker changes; the first admission permanently restores
+the existing scan on that thread. Owner-local MOVE retains that history, and
+ordinary external arguments are copied on entry. Supported contexts and worker
+arenas remain bound to their owning thread; any future raw cross-thread value
+ingress must invalidate the certificate. Signal, reference, invocation and
+other frame cleanup still execute on every retirement.
+
+Native payload finalizers are last-resort resource cleanup. Their execution
+point and Rexx execution context are unspecified: an optimization may retain
+an owned payload until its enclosing frame retires. A finalizer must not
+reenter Rexx, depend on the active frame, handler or numeric context, or raise
+a catchable/resumable Rexx signal. In particular, a signal named `FAILURE` or
+`CANCEL` is not necessarily terminal because a handler may intercept it.
+On cleanup failure, a finalizer may make a best-effort host diagnostic log and
+continue, or use an unconditional terminal host path. Neither path selects a
+Rexx handler; the timing and diagnostic frame are unspecified. A finalizer may
+release native resources and run nested native cleanup, but program code must
+use explicit close/dispose
+operations when it needs ordered release or a recoverable error. A provider
+that relies on program-visible finalizer timing or Rexx signal delivery is
+outside this contract.
+
 When `native_payload_ops` is set:
 
 - `clear_value()` calls the payload finalizer, if any, before freeing the
@@ -1527,6 +1905,17 @@ When `native_payload_ops` is set:
   `.binary` values and copies the ops pointer as-is. A copy hook is responsible
   for installing the destination payload, normally by calling
   `SETNATIVEPAYLOAD()` or the corresponding internal helper.
+- A copy hook is a transparent payload clone/retain operation. It may allocate
+  private storage and update private ownership refcounts, but must not mutate
+  the source or other program-visible state, expose copy-count behavior,
+  reenter Rexx, queue interrupts, or raise catchable/resumable signals. It must
+  not change ordinary scalar, flag or attribute components. Preserve the
+  payload type's defined value semantics: shared native handle/cursor identity
+  remains shared where that is already the type's contract. Required owned
+  results and value independence remain real duties. This rule applies to
+  every native payload copy, including RETURN, SIGNAL, value APIs and
+  compiler-introduced transfers; ordinary explicit native callbacks retain
+  their separate execution effects.
 - The VM must own every `binary_value` buffer through its allocator family.
   Copy hooks should never install
   externally allocated memory directly into `binary_value`; they should call
@@ -1534,9 +1923,29 @@ When `native_payload_ops` is set:
   The helper allocates receiver-owned destination storage, copies those bytes,
   and records
   the shared ops pointer.
+- Standalone installation of a nonempty payload clears
+  `RXFLAG_VM_PRIVATE_MASK` through `set_binary()`. Full `copy_value()` restores
+  the source VM-private flags after the copy hook, preserving the complete
+  source status word, including UTF8 certificates and object-initialization
+  status. This full-value COPY contract does not change standalone setters,
+  `BCOPY`, or native handle/cursor value semantics. The private UTF8 lookup
+  cache may still reset; it is not an observable cursor. Documented
+  resource-failure behavior is unchanged.
 - Scalar/string setters clear an attached native payload before replacing the
   visible value, so stale native resources are not accidentally copied after a
   register is reused as an integer, float, or string.
+
+Ordinary supported public callbacks expose value handles, not writable suspended
+caller `value **` slots. Unlike transparent COPY hooks and finalizers, an ordinary
+resource callback may reenter Rexx through a separate root activation and may
+mutate pointees, resources, lifetime state, context
+and pending signals. On normal return it preserves the suspended frame's
+`locals`, `baselocals` and `local_identity` pointer coordinates and structural
+signal-handler policy. Nested handler-table changes belong to the child/COW
+activation. This statement does not cover ordinary invocation/return/scope ABI
+mapping or a delivered handler/resumed exceptional path. It is not a nonreentry or no-signal promise:
+`rxvml_request_interrupt()` can queue an interrupt from the active native
+callback. Native analysis must retain those separate control obligations.
 
 That fallback is intentional but dangerous for unique native ownership. A
 provider that supplies a finalizer but no copy hook must ensure bit-copied
@@ -1927,6 +2336,16 @@ lets a runtime-library signal show the authored call site without copying
 source text into its payload. These lines diagnose an unhandled signal;
 handler delivery and signal identity are unchanged.
 
+Each frozen runtime module may retain a private sparse index over canonical
+metadata addresses. `METALOADDATA` uses its first-row offsets, then counts and
+projects every same-address record in the original order. Native diagnostics
+reuse the last SOURCE_STEP through an address, including clear anchors, while
+retaining the separate check that a source belongs to the physical procedure.
+This does not change Rexx `sourceinfo`'s first eligible record at an address.
+The index holds offsets rather than copied payloads and is released with its
+module. Ineligible chains or allocation refusal retain the canonical search;
+there is no new RXBIN format, external sidecar or signal behavior.
+
 VM signal codes 1 through 31 map to the non-sign `sig_atomic_t` mask bits 0
 through 30. `RXSIGNAL_MAX` is a sentinel and has no mask bit. All producers and
 consumers use the validated `rxsignal_mask()` helper, and the interrupt scan
@@ -2251,8 +2670,9 @@ The same profiling-only backend also records the NR-05 dynamic call census at
 authoritative VM boundaries. It distinguishes direct/dynamic bytecode and
 native calls, external/root entry, signal-handler entry, failed/unresolved
 attempts, exact actual arity, callable metadata kind, and fresh/reused/no-child
-frame disposition. `RET_REG` records its actual true-local move or
-non-local copy branch; void, ignored, immediate, terminal, and unwind domains
+frame disposition. `RET_REG` records its value copy in `ret_reg_copy`; the
+reserved legacy local-move counter remains zero. Void, ignored, immediate,
+terminal, and unwind domains
 remain distinct. `SRCMETHODSEL` and `SRCFPROCSEL` record
 attempt/success/failure separately from the later `DCALL`.
 
@@ -2270,6 +2690,13 @@ does not by itself imply lost profiling data. All remaining executed
 swaps/copies stay unclassified. The cold signal paths report discarded frames, restored
 bytecode/native call windows, actual inverse pointer swaps, and restoration
 failures without changing the existing restoration algorithm.
+Reference cleanup records work at the existing retirement boundary. A flagged
+frame accumulates its owned roots and recursive physical attribute visits
+locally, then publishes the counts once under the retiring frame's profile ID.
+Standalone lifetime ends also contribute to run totals. See the
+[profiling guide](../books/crexx_programming_guide/profiling.md#reading-the-table-report)
+for the distinction between logical extent, physical capacity and actual
+reference releases.
 
 Native plugin calls are listed with call count and total time around
 `rxvm_callfunc`. Body/self and entry/exit breakdowns are intentionally omitted
@@ -2348,19 +2775,167 @@ positive adjacent clock-read interval and zero-delta calibration count, but
 does not subtract them from short instructions. Compare instruction shares
 within equivalent profiled runs rather than treating the values as the
 uninstrumented VM's absolute cost. Instruction and transition counters use
-fixed per-run arrays; the common hot path performs no allocation, locking,
+fixed per-run arrays; those counter updates perform no allocation, locking,
 callbacks, sorting, or output formatting. Allocation accounting itself is
 fixed-state TLS-local addition at the existing allocation/frame boundaries.
 The procedure activation array is
 allocated once per run and grows only if call depth exceeds its current
 capacity. Bytecode procedure timing reuses the existing instruction
-timestamps; only native calls add a dedicated timer pair, and exceptional
-stack unwinds add a timestamp outside the ordinary path.
+timestamps; native-call and frame-entry phase timing add dedicated timer reads,
+and exceptional stack unwinds add a timestamp outside the ordinary path.
+
+Branch sites use a private hash index of stable row ordinals; reporting retains
+first-observation order, and allocation refusal marks the branch census partial.
+The complete census still has a separate scalability limit: call-row lookup
+scans accumulated rows linearly on each event. Activation traces and
+call-window attribution also allocate temporary storage, even when
+the VM reuses the underlying bytecode frame. This bookkeeping can strongly
+perturb call-heavy programs. It is included in instrumented procedure self and
+instruction/transition times; for example, branch-row lookup after the retire
+timestamp falls into the following transition. Counts mode removes clock reads,
+but retains this census work. Check domain completeness, invalid-event and
+overflow status before using counts; these do not establish uninstrumented CPU
+shares. Attribute ordinary execution
+with profiling-off native sampling or a controlled same-input comparison;
+neither a hot instruction count nor an instrumented self-time ranking alone
+establishes its ordinary CPU contribution.
 
 Do not use an inactive profiling build as the uninstrumented performance
 baseline: the enabled backend still contains inexpensive runtime guards. Only
 a build configured without `CREXX_VM_PROFILING` has the compile-time no-op
 shape.
+
+### Selected bytecode work panel
+
+Use `--profile=panel` with exact callable names from runtime `META_FUNC` and
+a CSV output path. A comma-separated filter accepts up to 32 names. Use
+the metadata symbol as written, for example `llrxasssa.analysis.reg`.
+The corresponding disassembly may put a section sign before the symbol.
+Selection is resolved in the loaded image. A missing name or non-bytecode
+match fails before the program root executes.
+
+```sh
+rxbvm --profile=panel --profile-select=llrxasssa.analysis.reg \
+  --profile-output=work.csv program.rxbin
+```
+
+The panel describes one program-root run and its bytecode frames. It
+suspends both instruction and VALUE accounting for initializer runs and
+nested VM entries. Native plugin implementation internals and other
+threads are outside the panel. The panel can observe instrumented VALUE
+helpers called by the active root on the same thread. Each selected frame
+uses the preassigned callable ID. The current activation supplies its
+exclusive work without an accumulated call-row search or per-frame
+call-window trace allocation. Call-site and edge rows use keyed lookup.
+The build without `CREXX_VM_PROFILING` preprocesses the panel hooks away.
+
+The schema-6 panel uses the existing 24 CSV columns. Normal timing and
+census output retain schema 5. The `selected` column holds a one-based
+callable ID. `panel_module` maps module IDs to loaded module names.
+`entries` and `resumes` hold source module ID and canonical RXBIN word
+index. `panel_procedure,entry_coordinate` identifies the selected callee
+entry. `panel_call` describes the observed incoming call site, where zero
+coordinates denote a root entry. `panel_edge` records actual transfers
+at branch sites, including executed switch edges. Its `terminals` and
+`high_water` fields hold target module and word index. Procedure/site
+work rows overlap by design. `panel_run` and `panel_unattributed`
+reconcile selected and remaining dispatches and frame activations.
+Compare complete rows and inspect partial or overflowed status before
+using counts.
+
+Entry depth starts at one. `panel_depth` and `panel_invocation` bucket
+depth and exclusive dispatches by `bit_length`. Bucket zero means zero
+and bucket `n` covers `2^(n-1)` through `2^n-1`. The invocation sample
+retains up to eight completed or unwound activations with the most
+exclusive instructions, retaining earlier observations on a tie. It
+reports eligible and retained totals. It is a tail of exclusive work,
+with per-invocation measured transfer bytes and depth, and has no per-call
+clock reads.
+
+A bytecode argument mapping binds pointers and transfers no VALUE
+payload. The panel observes actual copies made for external entry and
+return assignment at those VM boundaries. For ordinary staged arguments
+it can additionally prove that a recent whole-VALUE copy's destination
+is an actual argument at the same executed call site. The proof window
+covers up to eight instructions and 32 actual slots and follows only
+admitted copies, pointer swaps and direct call forms. Opaque operations,
+unsafe overlaps and other possible copy candidates remain unresolved.
+`staged_argument_copy_actual_bytes` is a subset of
+`body_copy_candidate_actual_bytes`, which is itself a subset of
+`body_copy_actual_bytes`. Use `other_body_copy_actual_bytes` and
+`unresolved_copy_candidate_actual_bytes` to see the remaining split.
+
+Logical copy and move sizes count flat string, binary, decimal and
+attribute-pointer extents for each observed VALUE helper invocation.
+They are estimates. Actual byte rows tally explicit scalar field
+assignments, payload transfers at the instrumented seams, successful
+binary move/zero-fill operations and relocation copies. A backing
+ownership move can have a logical extent with no payload bytes copied.
+Binary growth uses requested capacity added and reuse uses the requested
+nonzero length that fit existing backing. Binary release records owned
+capacity at its release boundary. Reference metrics count visited
+owned/active/inactive slots and actual descriptor or payload release
+events. Return placement and shape are recorded before retiring the
+callee frame. Final recycler teardown is observed in unattributed
+resource rows. Native payload copy and finalization hooks are counted as
+events, with plugin-private byte volume outside the measured seams. Logical
+VALUE estimates apply to the selected procedures. Resource rows usually
+appear when an event occurs. An absent row in a complete applicable scope
+means zero observed events at those instrumented seams.
+
+In a return row, the shape in the id column uses these values.
+
+| ID | Shape |
+|---|---|
+| 0 | Empty |
+| 1 | Scalar |
+| 2 | String |
+| 3 | Binary |
+| 4 | Decimal |
+| 5 | Reference |
+| 6 | Object |
+| 7 | Native |
+| 8 | Compound |
+
+Method lookup reports cache hits, misses, and bypass. Bypass includes a
+missing site cache or a graph mismatch that uses the legacy lookup.
+Factory lookup reports cached target hits and cached binding hits separately,
+along with misses, bypass, and the number of general resolution calls.
+A cached binding reuses the binding lookup result while general resolution
+can still evaluate providers. These counters describe the VM dispatch caches.
+Level L pass-specific caches have their own counters.
+
+#### Measuring a natural loop
+
+Set `CREXX_PROFILE_LOOP=first` or a header offset in RXBIN words relative to
+the selected procedure entry. An explicit offset accepts decimal or `0x` hex.
+For each selected callable the panel constructs the normal control-flow graph
+once from the loaded instructions and opcode metadata. It verifies that the
+header dominates each admitted latch, then includes their predecessor paths.
+`first` tries the lowest reachable backward target. An unsupported successor
+or a selection without a natural loop produces a status row. `loop` rows
+use the absolute module word index of the selected header in the `id` column.
+
+Entries, completed backedges, normal exits, returns, unwinds and side entries
+are separate counts. Exclusive instructions exclude called procedures. Divide
+`completed_cycle_instructions` by `completed_backedges` for mean work on a
+completed header-to-header traversal. The final partial iteration contributes
+only to the overall instruction count.
+
+`CREXX_PROFILE_LOOP_TIME=0` is the count-only default. Set a power of two
+to time roughly one in that many header visits using a reproducible selector.
+A sampled span includes callees. At most one loop clock is open per panel run.
+`nested_samples_suppressed` reports skipped nested samples. Completed cycles
+and exit segments have separate sample counts and elapsed nanoseconds.
+Compare duration with the reported clock-pair calibration before interpreting
+short intervals. Measure end-to-end elapsed savings in a profiling-off build.
+
+The Level L `target-flow` fixture accepts
+`--profile-state RETAINED CHANGED DESCENDING UNUSED_LOCALS PADDING`. It
+checks the resulting join values and reports explicit hits and misses from
+the flow owner's intern, join, alias-write and replay caches. Vary one axis
+at a time. Use a panel on `lltargetflow.state.putid` to measure physical
+suffix movement for the same inputs.
 
 ### Dynamic instruction-sequence profiles
 
@@ -2384,12 +2959,15 @@ The VM records dynamic execution counts against `(module, canonical starting
 instruction slot, window length)`. At run start it allocates one 64-bit counter
 per expanded instruction slot in every loaded module; the on-disk result is
 sparse. A window continues only across actual sequential fall-through
-transitions in the same module and frame. Taken branches, bytecode-frame calls
-and returns, interrupt entry/resume, external frame entry, and termination
-break it. A native call that returns normally remains within its CALL
-instruction and can participate in a sequential window. A branch may be the
-last instruction in a window, but a window never crosses the branch when it is
-taken. Loop iterations increase the recorded site count.
+transitions between adjacent canonical instructions in the same module and
+frame. A private handler that skips canonical instructions ends the current
+window at its first public opcode. Its fallback can extend the window when
+the next canonical instruction actually dispatches. Taken branches,
+bytecode-frame calls and returns, interrupt entry/resume, external frame
+entry, and termination break it. A native call that returns normally remains
+within its CALL instruction and can participate in a sequential window. A
+branch may be the last instruction in a window, but a window never crosses the
+branch when it is taken. Loop iterations increase the recorded site count.
 
 The extractor writes a versioned binary instruction-sequence execution profile.
 It starts with the eight-byte `RXSEQBIN` magic. Its fixed 48-byte header uses
@@ -2413,11 +2991,16 @@ rxseq run.rxseq program.rxbin library.rxbin
 rxseq run.rxseq program.rxbin library.rxbin --output candidates.csv
 ```
 
-Module argument order does not matter, but every profiled module must be
-present with the exact content used by the run, and no additional module may
-be supplied. `rxseq` fails on a missing module, content-hash mismatch, or
-instruction-size mismatch. The profile records all loaded modules, even those
-with no non-zero site. Consequently, a capture made with `rxvme` or `rxbvme`
+Module argument order does not matter. Every code-bearing profiled module and
+every supplied RXBIN module must match one-to-one by exact name, content hash
+and instruction size; no input may be reused and extra inputs are rejected.
+Repeated identical instances require matching multiplicities. The profile
+also records zero-instruction runtime provider entries. Unmatched zero-code
+entries need no RXBIN and cannot have sequence sites. Format version 1 has no
+native-kind field, so this exemption is based on zero code, not a filename or
+verified native identity. If an empty same-name RXBIN is supplied, its hash and
+size must still match. Modules with code but no nonzero site still require their
+exact RXBIN. Consequently, a capture made with `rxvme` or `rxbvme`
 also requires the exact RXBIN image corresponding to its embedded standard
 library. Prefer `rxvm`/`rxbvm` with explicit inputs or a single linked image
 when a self-contained sequence-analysis workflow is needed.

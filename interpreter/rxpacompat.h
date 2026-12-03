@@ -82,6 +82,10 @@ void rxpa_compatibility_callback_leave(void);
  * The caller must arrange for a transition to start; the owning CTest timeout
  * bounds a missing transition. */
 void rxpa_compatibility_test_wait_transition_started(void);
+/* Private negative certificate for frame-retirement payload scanning. Any
+ * native ops admission invalidates it permanently on this execution thread. */
+void rxvm_native_payload_note_ops(const rxvm_native_payload_ops *ops);
+int rxvm_native_payload_scan_required(void);
 void rxvm_native_payload_copy_call(const rxvm_native_payload_ops *ops,
                                    value *dest, value *source);
 void rxvm_native_payload_finalize_call(const rxvm_native_payload_ops *ops,

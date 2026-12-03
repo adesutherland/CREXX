@@ -1,0 +1,28 @@
+* A dynamic count within the finite source window needs no synthetic checks.
+.globals=0
+main() .locals=3 .entry=program-default
+null r0
+load r0,2
+null r1
+load r1,7
+call2 r2,valid_count_relay(),r0,r1
+itos r2
+say r2
+itos r0
+say r0
+itos r1
+say r1
+ret 0
+
+valid_count_relay() .locals=1
+null r0
+icopy a0,a1
+call r0,valid_count_child(),a0
+ret r0
+
+valid_count_child() .locals=1
+setnumdgts 7
+null r0
+iadd r0,a1,a2
+iadd r0,r0,a0
+ret r0

@@ -1,0 +1,23 @@
+* Ordered status then swap selects the actual; original caller bindings survive return.
+.globals=0
+main() .locals=5 .entry=program-default
+null r0
+load r0,1
+null r1
+load r1,0
+null r2
+load r2,42
+settpswapcall r3,integer(),r0,r2,256,r1
+getandtp r4,r1,256
+itos r3
+say r3
+itos r4
+say r4
+icopy r4,r2
+itos r4
+say r4
+ret 0
+integer() .locals=1
+null r0
+icopy r0,a1
+ret r0

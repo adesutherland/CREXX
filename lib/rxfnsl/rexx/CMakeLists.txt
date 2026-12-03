@@ -8,7 +8,7 @@ endif()
 set(RXFNSL_REXX_MODULES
   lllimits llprepared lludata llproperties llir llirservices
   llcore llcheck llcap llcfg lllr llmunch llproject llstage llcharset
-  llregular llcomments llsource llpeg llforest llearley llpratt llregional lllanguage llrecover lltree llast llannotation llflow
+  lllextransport llregular llcomments llsource llpeg llforest llearley llpratt llregional lllanguage llrecover lltree llast llrecords llannotation llflow
 )
 
 set(RXFNSL_REXX_BINS)
@@ -31,32 +31,50 @@ crexx_add_import_root(rxfnsl_imports
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../unicode/Properties.cmake")
 
+set(RXFNSL_DEPS_llprepared lllimits)
+set(RXFNSL_DEPS_llir lllimits)
 set(RXFNSL_DEPS_llirservices llir)
 set(RXFNSL_DEPS_llcore llprepared)
 set(RXFNSL_DEPS_llproperties lludata llcharset)
 set(RXFNSL_DEPS_llcheck llcore lllimits)
 set(RXFNSL_DEPS_llcap llcore llcheck)
 set(RXFNSL_DEPS_llcfg llcore llcheck lllimits llprepared)
-set(RXFNSL_DEPS_lllr lllimits llcore llcheck llcap llcfg llprepared)
+set(RXFNSL_DEPS_lllr lllimits llcore llcheck llcap llcfg llprepared llast llrecords)
 set(RXFNSL_DEPS_llmunch lllimits llcore llprepared)
 set(RXFNSL_DEPS_llproject lllimits llcore llprepared)
 set(RXFNSL_DEPS_llstage lllimits llcore llprepared)
 set(RXFNSL_DEPS_llcharset llcore)
-set(RXFNSL_DEPS_llregular llcore llmunch lllimits)
+set(RXFNSL_DEPS_llregular llcore llmunch lllimits lllextransport)
 set(RXFNSL_DEPS_llpeg lllimits llcore llcheck llcap)
 set(RXFNSL_DEPS_llearley lllimits llcore llcfg llcheck llcap llforest)
 set(RXFNSL_DEPS_llpratt lllimits llcore llcheck llcap)
 set(RXFNSL_DEPS_llregional lllimits llcore llcfg llpratt lllr)
-set(RXFNSL_DEPS_lllanguage lllimits llcore lllr llpeg llearley llforest llpratt llregional llproject llmunch llstage llsource llcomments llast llprepared)
+set(RXFNSL_DEPS_lllanguage lllimits llcore llcfg lllr llpeg llearley llforest llpratt llregional llproject llmunch llstage llsource llcomments llast llprepared llrecords)
 set(RXFNSL_DEPS_llrecover lllimits llcore lllanguage llmunch llsource llast)
 set(RXFNSL_DEPS_llcomments llmunch lllimits llprepared)
 set(RXFNSL_DEPS_llsource lllimits llcomments)
 set(RXFNSL_DEPS_lltree llcore lllimits)
 set(RXFNSL_DEPS_llast llcore lltree lllimits llprepared)
+set(RXFNSL_DEPS_llrecords llcfg llast llcore lllimits)
 set(RXFNSL_DEPS_llannotation llast)
 set(RXFNSL_DEPS_llflow llast llsource)
 foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
   get_filename_component(_basename "${_binfile}" NAME_WE)
+
+  # Existing public RXAS task metadata provides the bootstrap-safe sealing
+  # boundary. This module has no classlib or source-compiler dependency.
+  if(_basename STREQUAL "lllextransport")
+    crexx_add_fixture_command(
+      OUTPUT "${_binfile}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/lllextransport.rxas"
+        "${CMAKE_CURRENT_BINARY_DIR}/lllextransport.rxas"
+      COMMAND $<TARGET_FILE:rxas> ${_ll_flags}
+        "${CMAKE_CURRENT_BINARY_DIR}/lllextransport"
+      DEPENDS rxas "${CMAKE_CURRENT_SOURCE_DIR}/lllextransport.rxas"
+      VERBATIM)
+    continue()
+  endif()
 
   set(_module_source "${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx")
   if(_basename STREQUAL "lludata")
@@ -113,6 +131,10 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
   )
 endforeach()
 
+set(_rxfnsl_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
+set(_rxfnsl_link_image "${_rxfnsl_link_root}/rxfnsl.rxbin")
+set(_rxfnsl_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin")
+set(_rxfnsl_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl.rxbin.tmp")
 set(_rxfnsl_control_file "${CMAKE_CURRENT_BINARY_DIR}/rxfnsl_link_$<CONFIG>.ctl")
 string(CONCAT _rxfnsl_control_text
   "* Auto-generated control file for the consolidated cREXX Level L library\n")
@@ -125,12 +147,13 @@ endforeach()
 string(APPEND _rxfnsl_control_text
   "PRESERVE INLINE\n"
   "$<$<NOT:$<CONFIG:Debug>>:STRIP SOURCE\n>"
-  "OUTPUT ${CMAKE_BINARY_DIR}/bin/rxfnsl\n")
+  "OUTPUT ${_rxfnsl_link_root}/rxfnsl\n")
 
 file(GENERATE OUTPUT "${_rxfnsl_control_file}" CONTENT "${_rxfnsl_control_text}")
 
 crexx_add_fixture_command(
-  OUTPUT "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+  OUTPUT "${_rxfnsl_link_image}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_rxfnsl_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_rxfnsl_control_file}"
   DEPENDS rxlink ${RXFNSL_REXX_BINS} "${_rxfnsl_control_file}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
@@ -138,8 +161,13 @@ crexx_add_fixture_command(
   VERBATIM
 )
 
+add_custom_command(OUTPUT "${_rxfnsl_publish_image}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_rxfnsl_link_image}" "${_rxfnsl_publish_temp}"
+  COMMAND ${CMAKE_COMMAND} -E rename "${_rxfnsl_publish_temp}" "${_rxfnsl_publish_image}"
+  DEPENDS "${_rxfnsl_link_image}" VERBATIM)
 add_custom_target(rxfnsl ALL
-  DEPENDS "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+  DEPENDS "${_rxfnsl_publish_image}"
 )
 
 add_dependencies(rxfnsl library ${RXFNSL_REXX_TARGETS})

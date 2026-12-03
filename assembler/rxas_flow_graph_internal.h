@@ -10,6 +10,11 @@ typedef struct RxasFlowLabelSlot {
     size_t record_id;
 } RxasFlowLabelSlot;
 
+/* Ordinary invocation has its own captured actual/result and frame contract.
+ * Its callbacks must not bypass that transfer with a whole-frame clobber. */
+int rxas_flow_instruction_has_known_call_contract(
+        const RxasFlowInstruction *instruction);
+
 struct RxasFlowStructuralAnalysis;
 struct RxasFlowSignalAnalysis;
 struct RxasFlowSsaAnalysis;
@@ -32,6 +37,9 @@ struct RxasFlowAnalysisManager {
 
 struct RxasFlowProcedure {
     unsigned long epoch;
+    RxasFlowEntryPolicy entry_policy; /* Zero is the unprofiled raw graph. */
+    unsigned long profile_source_epoch;
+    size_t policy_view_work;
     char *name;
     const instruction_queue *items;
     size_t item_count;

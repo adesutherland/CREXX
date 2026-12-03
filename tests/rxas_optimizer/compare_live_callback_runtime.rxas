@@ -1,0 +1,18 @@
+* A possible callback mutation cannot kill a still-live comparison result.
+main() .locals=4
+    load r0,0
+    load r1,32
+    ieq r0,r1,32
+    brt joined,r0
+    load r0,0
+joined:
+    * SAY_REG observes the string component and remains a host callback point.
+    * Its explicit empty string emits one blank line before the PASS marker.
+    load r3,""
+    say r3
+    brt success,r0
+    say "FAIL: lost live bool"
+    ret 1
+success:
+    say "PASS: live bool"
+    ret 0

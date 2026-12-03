@@ -1,0 +1,98 @@
+/* cREXX License (MIT). Existing-ISA stable packed-buffer borrow witness.
+ * The independent target is ../common/ownership-link-witness.expected.rxas.
+ * All options remain ordinary compiler/assembler defaults. This is a source
+ * and emitted-shape gate, not the ownership kernel or a timing benchmark.
+ */
+options levelb
+namespace ownershiplinkwitness
+
+main: procedure = .int
+  owner = .packedholder(7)
+  failures = 0
+  normal = owner.readtimes(4)
+  early = owner.early(1)
+  continued = owner.early(0)
+  handled = owner.bounds()
+  first = owner.readtimes(1)
+  if normal <> 28 | early <> 7 | continued <> 14 | handled <> 7 | first <> 7 then failures = failures + 1
+
+  replacement = .binary; bytes = <sizeof..int>
+  assembler bresize replacement,bytes
+  <packed..int>(0) replacement = 9
+  /* readtimes has ended and explicitly unlinked before the attribute's
+   * binding changes. replacement is caller-owned and remains alive. */
+  call bind(owner,replacement)
+  second = owner.readtimes(1)
+  call restore(owner)
+  restored = owner.readtimes(1)
+  if second <> 9 | restored <> 7 | <packed..int>(0) replacement <> 9 then failures = failures + 1
+  status = 'ok'
+  if failures > 0 then status = 'failed'
+  say 'OWNERSHIP_LINK_WITNESS|status=' || status || '|normal=' || normal || '|early=' || early || '|continued=' || continued || '|handled=' || handled || '|before=' || first || '|after=' || second || '|restored=' || restored || '|failures=' || failures
+  return failures
+
+bind: procedure = .void
+  arg expose owner = .packedholder, expose replacement = .binary
+  /* packedholder has exactly one field. This replaces attribute binding,
+   * rather than assigning new binary bytes into its original storage. */
+  assembler linktoattr1 1,owner,replacement
+  return
+
+restore: procedure = .void
+  arg expose owner = .packedholder
+  assembler unlinkattr1 1,owner
+  return
+
+packedholder: class
+  _data = .binary
+
+  *: factory
+    arg seed = .int
+    bytes = <sizeof..int>
+    assembler bresize _data,bytes
+    <packed..int>(0) _data = seed
+    return
+
+  readtimes: method = .int
+    arg repetitions = .int
+    borrowed = .binary
+    assembler link borrowed,_data
+    total = 0; i = .int
+    do i = 1 to repetitions
+      total = total + <packed..int>(0) borrowed
+    end
+    assembler unlink borrowed
+    return total
+
+  early: method = .int
+    arg chooseearly = .int
+    borrowed = .binary
+    assembler link borrowed,_data
+    value = <packed..int>(0) borrowed
+    if chooseearly then do
+      assembler unlink borrowed
+      return value
+    end
+    value = value + <packed..int>(0) borrowed
+    assembler unlink borrowed
+    return value
+
+  bounds: method = .int
+    borrowed = .binary
+    assembler link borrowed,_data
+    observed = 91
+    do
+      observed = <packed..int>(1) borrowed
+      assembler unlink borrowed
+      return -1
+    on signal out_of_range
+      /* The raw LINK predates this handler scope. Explicitly release it
+       * before reusing the local backing; no authored-LINK cleanup is assumed. */
+      assembler unlink borrowed
+      bytes = <sizeof..int>
+      assembler bresize borrowed,bytes
+      <packed..int>(0) borrowed = 99
+      if observed <> 91 then return -2
+    end
+    /* Writing 99 after unlink must not have modified the owner's 7. */
+    return <packed..int>(0) _data

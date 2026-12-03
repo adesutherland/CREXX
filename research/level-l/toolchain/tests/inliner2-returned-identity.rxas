@@ -1,0 +1,25 @@
+* Clearing the target's payload does not end its storage identity.
+* The escaping descriptor must die at relay exit, including after a real child
+* captures the target through a borrowed actual. Child inlining is optional.
+.globals=0
+main() .locals=3 .entry=program-default
+null r0
+null r1
+null r2
+call1 r1,identity_relay(),r0
+refvalid r2,r0
+itos r2
+say r2
+ret 0
+
+identity_relay() .locals=2
+null r0
+load r0,42
+null r1
+call2 r1,identity_capture(),r0,a1
+null r0
+ret 0
+
+identity_capture() .locals=0
+mkref a2,a1
+ret 0

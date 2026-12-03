@@ -1771,3 +1771,54 @@ Proposed sequence for approval:
    retain recursion and code-growth limits, then select migration and default
    policy from correctness, resource and code-quality evidence. Research
    feasibility is not a production speed or replacement verdict.
+
+### Receiver scopes in rewritten assignments
+
+A rewritten return assignment keeps its destination in the caller's receiver
+scope and its returned attribute reads in the callee's mapped receiver scope.
+Attribute-node scopes survive nested clones, and a store selects its owner
+from the left-hand storage node. A captured unqualified attribute locator also
+retains its authored caller receiver. Distinct objects of the same class do
+not share storage. The independent `inline_receiver_argument_owner` and
+`inline_receiver_return_target` fixtures cover selected/indexed arguments,
+direct/computed returns, exposed scalar writeback and block-local shadowing.
+
+### Implicit scalar initialization dominance
+
+Implicit constant promotion requires the initializer to precede every
+substituted value read in one straight-line instruction region. The region
+must be the callable body or the instruction region owned by the symbol's
+actual lexical scope (`INSTRUCTIONS`, `BLOCK_EXPR` or `DO`). A folded conditional
+may retain a plain instruction carrier with parent-owned symbols; an unbroken
+chain of `INSTRUCTIONS` to the callable body proves that carrier unconditional.
+A live conditional or loop does not supply that certificate. This includes
+fresh inline bindings without giving a conditional/loop write to parent storage
+an entry certificate. Every value use must remain inside that region
+and after the initializer; scope membership and instruction order establish
+this proof, not the number of writers alone. The existing factory construction
+contract clears its owned receiver before its synthetic fixed attribute resize.
+That distinct, unaliased receiver in the same inline scope cannot expose a
+private scalar formal. The resize retains its complete construction/lifetime
+work without becoming an incoming-edge veto for that scalar initializer.
+
+A direct initializer may follow earlier work only for private local storage
+without argument, exposure, global, reference-target or shared inline-alias
+identity. This proves dominance when execution reaches a read; it does not
+hoist earlier work or move an observable initializer evaluation. Earlier reads
+or early returns that observe the default, conditional/zero-trip-loop first
+writes and alternate labels/branches/handlers retain runtime storage. Authored
+assembler uses the existing canonical exact-form catalogue: unknown forms,
+non-fallthrough control, opaque/callback/indirect effects, signal-policy changes
+and implicit-register effects cannot establish entry. Failure alone is an
+outgoing edge, so an exact receiver guard does not create a new entry after an
+initializer. Exact pointer bindings on other storage do not expose a private
+scalar; bindings naming the candidate still pin its identity. Explicit data
+reads/writes and legal immediate forms remain binding. Captured reference
+mutation remains observable and prevents constant
+promotion. `implicit_constant_entry` keeps these positive/default/escape
+controls together.
+
+One known cost of the lexical scope check appears in
+`inline_test_object_return_assign`. A literal crosses two nested inline
+factory scopes and retains an extra scalar `SCOPY` at each of the two call
+sites. Eliminating these copies would require proving the binding across scopes.

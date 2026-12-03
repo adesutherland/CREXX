@@ -23,7 +23,9 @@ validname: procedure = .int
 
 /** Bounded RXBIN007 metadata view. It reads the portable envelope, expands its
  * constant/metadata sections and resolves their pool-local IDs. Instructions
- * and optimiser templates are never executed or treated as declarations. */
+ * and optimiser templates are never executed or treated as declarations.
+ * Known execution/inline records retain checked envelopes but opaque payloads;
+ * this projection does not validate an executable image. */
 catalog: class
   _constants = .binary
   _metadata = .binary
@@ -58,6 +60,11 @@ catalog: class
   _peekerror = .string
   _selectionerror = .string
   _candidate = .int
+  _rowsready = .int
+  _rowheads = .int[]
+  _rowtails = .int[]
+  _sourcerows = .int[]
+  _rowlinks = .int[]
   *: factory
     arg image = .binary, budget = 16777216
     _error = ''; _constantcount = 0; _pools = 0; _budget = budget
@@ -122,7 +129,10 @@ catalog: class
     return reservework(amount * count)
   invalidate: method = .void
     _indexed = 0
+    _rowsready = 0
     emptyints = .int[]
+    _rowheads = emptyints; _rowtails = emptyints
+    _sourcerows = emptyints; _rowlinks = emptyints
     call arraydrop _indexkeys
     _indexrows = emptyints; _indexsizes = emptyints
     _order = emptyints; _scratch = emptyints; _cacheat = emptyints
@@ -155,13 +165,14 @@ catalog: class
     image = dereference image_ref
     size = <blen>(image)
     if reservework(304) = 0 then return
-    if size < 304 | size > _budget | binsubstr(image,1,8) <> 'cReXx007' as .binary then do
+    if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx007' as .binary then do
       call fail('expected bounded RXBIN007 image'); return
     end
-    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 255 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
+    /* rxbin.h RXBIN007_SUPPORTED_FEATURES contains exactly bits 0 through 12. */
+    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 8191 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
       call fail('invalid RXBIN007 header'); return
     end
-    if bin2x(binsubstr(image,41,24)) <> copies('00',24) then do
+    if bin2x(<at..binary>(40,24) image) <> copies('00',24) then do
       call fail('nonzero reserved header'); return
     end
     previous = 304; expandedtotal = 0
@@ -174,8 +185,10 @@ catalog: class
         call fail('invalid section range or expansion budget'); return
       end
       if workranges(offset - previous,3) = 0 then return
-      if bin2x(binsubstr(image,previous + 1,offset - previous)) <> copies('00',offset - previous) then do
-        call fail('nonzero section padding'); return
+      if offset > previous then do
+        if bin2x(<at..binary>(previous,offset - previous) image) <> copies('00',offset - previous) then do
+          call fail('nonzero section padding'); return
+        end
       end
       expandedtotal = expandedtotal + expanded; previous = offset + stored
       if flags = 0 & stored <> expanded then do
@@ -184,7 +197,8 @@ catalog: class
       if section = 3 | section = 4 then do
         if reservebytes(expanded) = 0 then return
         if reservework(stored) = 0 then return
-        bytes = binsubstr(image,offset + 1,stored)
+        bytes = .binary
+        if stored > 0 then bytes = <at..binary>(offset,stored) image
         if flags = 1 then bytes = expandref(reference bytes,expanded)
         if _error <> '' then return
         if reservework(expanded) = 0 then return
@@ -267,7 +281,7 @@ catalog: class
     extent = <blen>(data)
     magic = 'RXC7'
     if metadata then magic = 'RXD7'
-    if extent < 16 | binsubstr(data,1,4) <> magic as .binary then do
+    if extent < 16 | (<at..binary>(0,4) data) <> magic as .binary then do
       call fail('record section magic'); return
     end
     pools = <at..u32>(8) data; count = <at..u32>(12) data
@@ -289,14 +303,20 @@ catalog: class
       end
       pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
       size = <at..i64>(at + 16) data; key = pool * 1000001 + id
-      if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
+      /* rxbin.h const_pool_type ends at META_INLINE_EXIT (29). */
+      if pool >= pools | id > 1000000 | kind > 29 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
         call fail('invalid or unordered record'); return
       end
       n = _keys[0] + 1; _keys[n] = key; _kind[n] = kind; _start[n] = at + 24; _length[n] = size; _pool[n] = pool
       previous = key; at = at + 24 + size
       padding = (8 - at <mod> 8) <mod> 8
-      if at + padding > extent | bin2x(binsubstr(data,at + 1,padding)) <> copies('00',padding) then do
+      if at + padding > extent then do
         call fail('record padding'); return
+      end
+      if padding > 0 then do
+        if bin2x(<at..binary>(at,padding) data) <> copies('00',padding) then do
+          call fail('record padding'); return
+        end
       end
       at = at + padding
     end
@@ -346,7 +366,8 @@ catalog: class
       _peekerror = 'invalid string payload length'; return ''
     end
     if workranges(length,3) = 0 then return ''
-    result = binsubstr(_constants,start + 17,length) as .string
+    result = ''
+    if length > 0 then result = (<at..binary>(start + 16,length) _constants) as .string
     if pos('00'x as .string,result) > 0 then _peekerror = 'NUL in metadata text'
     return result
   selectedtext: method = .string
@@ -384,7 +405,8 @@ catalog: class
     if extent <> _length[exportindex] - 16 | imported > 1 then return .callable.failed('invalid callable export payload: ' || symbol)
     if <at..u32>(expstart + 4) _constants <> procedureid then return .callable.failed('callable export targets another procedure: ' || symbol)
     if workranges(extent,2) = 0 then return .callable.failed(_error)
-    exportname = binsubstr(_constants,expstart + 17,extent) as .string
+    exportname = ''
+    if extent > 0 then exportname = (<at..binary>(expstart + 16,extent) _constants) as .string
     if local then do
       if validname(exportname) = 0 then return .callable.failed('invalid callable export identity: ' || symbol)
       if fold(exportname) \== fold(symbol) then return .callable.failed('callable export identity mismatch: ' || symbol)
@@ -410,17 +432,25 @@ catalog: class
     call run()
     result = .llbinmeta..callable.failed('imported callable not found: ' || name)
     if _error <> '' then return .llbinmeta..callable.failed(_error)
-    if _bounded then do
-      if workranges(_keys[0] - _constantcount,1 + <blen>(name as .binary)) = 0 then return .callable.failed(_error)
-    end
+    call preparerows()
+    canonical = .string; extent = <blen>(name as .binary); queryready = 0
+    if _error <> '' then return .callable.failed(_error)
     matches = 0; named = 0
-    do i = _constantcount + 1 to _keys[0]
-      if _kind[i] <> 7 then iterate
+    position = _rowheads[8]
+    do while position > 0
+      if reservework(1) = 0 then return .callable.failed(_error)
+      if reservework(extent) = 0 then return .callable.failed(_error)
+      i = _sourcerows[position]; position = _rowlinks[position]
       at = _start[i]
       if _length[i] <> 36 then return .llbinmeta..callable.failed('invalid callable record size')
       symbol = text(_pool[i],<at..u32>(at + 16) _metadata)
       if _error <> '' then return .llbinmeta..callable.failed(_error)
-      if upper(symbol) <> upper(name) then iterate
+      folded = fold(symbol)
+      if _error <> '' then return .callable.failed(_error)
+      /* Preserve size/name/casing failures before the first query fold. */
+      if queryready = 0 then do; canonical = fold(name); queryready = 1; end
+      if _error <> '' then return .callable.failed(_error)
+      if folded <> canonical then iterate
       named = 1
       selected = selectrow(i,symbol)
       if _candidate < 0 then return selected
@@ -431,6 +461,34 @@ catalog: class
     end
     if matches = 0 & named then return .llbinmeta..callable.failed('callable is not exported: ' || name)
     return result
+  /** Structural rows only: keep legacy source order and defer payload errors
+   * to the original consumer. Compact links omit source/TRACE/inline rows.
+   * Legacy FUNC lookup and scalar-field reads share this lazy directory;
+   * the stricter classification/name index remains a separate contract. */
+  preparerows: method = .void
+    if _rowsready | _error <> '' then return
+    kind = .int
+    /* Two bounded 23-entry integer vectors, then two integers per locator. */
+    if reservebytes(368) = 0 then return
+    if reservework(46) = 0 then return
+    do kind = 1 to 23
+      _rowheads[kind] = 0; _rowtails[kind] = 0
+    end
+    if reservework(_keys[0] - _constantcount) = 0 then return
+    do row = _constantcount + 1 to _keys[0]
+      kind = _kind[row]
+      if kind <> 7 & kind <> 11 & kind <> 12 & kind <> 13 & kind <> 14 & kind <> 15 & kind <> 21 & kind <> 22 then iterate
+      if reservebytes(16) = 0 then return
+      if reservework(5) = 0 then return
+      slot = _sourcerows[0] + 1; bucket = kind + 1
+      _sourcerows[slot] = row; _rowlinks[slot] = 0
+      tail = _rowtails[bucket]
+      if tail > 0 then _rowlinks[tail] = slot
+      else _rowheads[bucket] = slot
+      _rowtails[bucket] = slot
+    end
+    _rowsready = 1
+    return
   /** Existing metadata identifier bytes; no language-specific name folding. */
   validname: method = .int
     arg name = .string
@@ -626,13 +684,13 @@ catalog: class
       if <at..u8>(at) names <> 46 then iterate
       if <blen>(marker) <= <blen>(names) - at then do
         if workranges(<blen>(marker),8) = 0 then return .callable.failed(_error)
-        if bin2x(binsubstr(names,at + 1,<blen>(marker))) == bin2x(marker) then do
+        if bin2x(<at..binary>(at,<blen>(marker)) names) == bin2x(marker) then do
           if at + <blen>(marker) = <blen>(names) then factory_kind = 1
           else if <at..u8>(at + <blen>(marker)) names = 46 then factory_kind = 1
         end
       end
       if reservework(at) = 0 then return .callable.failed(_error)
-      suffix = binsubstr(names,1,at) as .string
+      suffix = (<at..binary>(0,at) names) as .string
       if findkey('B:' || prefix || suffix) > 0 then return .callable.failed('malformed selected ownership: ' || raw.name())
       key = 'H:' || prefix || suffix; position = findkey(key)
       do while samekey(position,key)
@@ -778,7 +836,8 @@ catalog: class
         call fail('invalid export record'); return 0
       end
       if workranges(length,2) = 0 then return 0
-      name = binsubstr(_constants,at + 17,length) as .string
+      name = ''
+      if length > 0 then name = (<at..binary>(at + 16,length) _constants) as .string
       if upper(name) <> upper(symbol) then iterate
       if <at..u32>(at + 8) _constants then return 0
       procedureid = <at..u32>(at + 4) _constants
@@ -798,28 +857,49 @@ catalog: class
     arg kind = .int, owner = .string, member = '', ordinal = 1
     call run()
     if _error <> '' then return ''
-    if _bounded then do
-      if reservework(_keys[0] - _constantcount) = 0 then return ''
-      if workranges(_keys[0] - _constantcount,<blen>(owner as .binary)) = 0 then return ''
-      if workranges(_keys[0] - _constantcount,<blen>(member as .binary)) = 0 then return ''
-    end
     fields = 0; size = 0
     if kind = 11 | kind = 13 then do; fields = 3; size = 28; end
     if kind = 12 then do; fields = 4; size = 36; end
     if kind = 15 then do; fields = 5; size = 36; end
     if kind = 14 | kind = 21 | kind = 22 then do; fields = 2; size = 24; end
     if ordinal < 1 | ordinal > fields then do
+      /* Preserve the legacy refusal precedence for unsupported requests. */
+      if _bounded then do
+        if reservework(_keys[0] - _constantcount) = 0 then return ''
+        if workranges(_keys[0] - _constantcount,<blen>(owner as .binary)) = 0 then return ''
+        if workranges(_keys[0] - _constantcount,<blen>(member as .binary)) = 0 then return ''
+      end
       call fail('unsupported metadata field contract'); return ''
     end
-    do i = _constantcount + 1 to _keys[0]
-      if _kind[i] <> kind then iterate
+    call preparerows()
+    canonical = .string; extent = <blen>(owner as .binary); canonicalmember = .string
+    ownerready = 0; memberready = 0
+    memberextent = <blen>(member as .binary)
+    if _error <> '' then return ''
+    position = _rowheads[kind + 1]
+    do while position > 0
+      if reservework(1) = 0 then return ''
+      if reservework(extent) = 0 then return ''
+      i = _sourcerows[position]; position = _rowlinks[position]
       at = _start[i]
       if _length[i] <> size then do
         call fail('metadata record size'); return ''
       end
       name = text(_pool[i],<at..u32>(at + 16) _metadata)
-      if upper(name) <> upper(owner) then iterate
-      if kind = 15 & upper(text(_pool[i],<at..u32>(at + 24) _metadata)) <> upper(member) then iterate
+      folded = fold(name)
+      if _error <> '' then return ''
+      if ownerready = 0 then do; canonical = fold(owner); ownerready = 1; end
+      if _error <> '' then return ''
+      if folded <> canonical then iterate
+      if kind = 15 then do
+        if reservework(memberextent) = 0 then return ''
+        actualmember = text(_pool[i],<at..u32>(at + 24) _metadata)
+        folded = fold(actualmember)
+        if _error <> '' then return ''
+        if memberready = 0 then do; canonicalmember = fold(member); memberready = 1; end
+        if _error <> '' then return ''
+        if folded <> canonicalmember then iterate
+      end
       if kind = 12 & ordinal = 4 then do
         index = <at..i64>(at + 28) _metadata
         if index < -1 | index > 2147483647 then do

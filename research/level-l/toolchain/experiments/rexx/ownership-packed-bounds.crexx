@@ -1,0 +1,49 @@
+/* cREXX License (MIT). Bounds and owned-copy controls for the packed
+ * ownership representation. Separate from all benchmark clocks and images.
+ */
+options levelb
+import rxfnsb
+
+readrefusal: procedure = .int
+  arg expose data = .binary, index = .int
+  before = bin2x(data); observed = 91
+  do
+    observed = <packed..int>(index) data
+    return 1
+  on signal out_of_range
+    if observed <> 91 | bin2x(data) <> before then return 1
+    return 0
+  end
+  return 1
+
+writerefusal: procedure = .int
+  arg expose data = .binary, index = .int
+  before = bin2x(data)
+  do
+    <packed..int>(index) data = 999
+    return 1
+  on signal out_of_range
+    if bin2x(data) <> before then return 1
+    return 0
+  end
+  return 1
+
+main: procedure = .int
+  data = .binary; itemwidth = <sizeof..int>; bytes = itemwidth * 2
+  assembler bresize data,bytes
+  <packed..int>(0) data = 17
+  <packed..int>(1) data = -23
+  failures = 0
+  if <packed..int>(0) data <> 17 | <packed..int>(1) data <> -23 then failures = failures + 1
+  failures = failures + readrefusal(data,-1) + writerefusal(data,-1)
+  failures = failures + readrefusal(data,2) + writerefusal(data,2)
+  bytes = itemwidth * 2 - 1
+  assembler bresize data,bytes
+  failures = failures + readrefusal(data,1) + writerefusal(data,1)
+  source = reference data; independent = snapshot source
+  <packed..int>(0) data = 99
+  if <packed..int>(0) independent <> 17 | <packed..int>(0) data <> 99 then failures = failures + 1
+  status = 'ok'
+  if failures > 0 then status = 'failed'
+  say 'OWNERSHIP_PACKED_BOUNDS|status=' || status || '|refusals=6|item.bytes=' || itemwidth || '|failures=' || failures
+  return failures

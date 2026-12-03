@@ -28,7 +28,8 @@ import lllanguage
  * returned Level L output owns its bytes; failed requests expose no artifact.
  * format is crexx, rxas or graph. Limits are supplied explicitly by the host.
  * @param lexical Optional advisory owned capsule; omission avoids key/capsule work.
- * An empty supplied binary requests a cold capsule. Cache misses remain cold. */
+ * An empty supplied binary requests a cold capsule. Cache misses remain cold.
+ * @param workers 0 serial, or 1/2/4/8 actual lexer worker shards. */
 request: class
   _writer = .llir..writer
   _output = .llir..output
@@ -45,11 +46,17 @@ request: class
   _candidate = .binary
   _lexical = .binary
   _reused = .int
+  _workers = .int
+  _workersused = .int
   _lexcache = .lexicalcapsule
+  _recordmode = .string
+  _recordbundle = .binary
   *: factory
-    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary
+    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary, workers = 0, records = 'canonical'
     _source = source; _format = format; _filename = filename; _limits = limits; _rxl = rxl; _bytes = bytes; _ready = 0
     _lexicalenabled = ?lexical; _reused = 0
+    _workers = workers; _workersused = 0
+    _recordmode = records
     if ?lexical then _candidate = lexical
     return
   run: method = .void
@@ -59,6 +66,15 @@ request: class
     _writer = .llir..writer(bytes); _error = ''; _status = 0
     if format <> 'rxas' & format <> 'crexx' & format <> 'graph' then do
       call fail('LL_USAGE: unknown output format ' || format); _status = 2
+    end
+    else if (_recordmode == 'canonical' | _recordmode == 'compact') = 0 then do
+      call fail('LL_USAGE: record profile must be canonical or compact'); _status = 2
+    end
+    else if _recordmode == 'compact' & format == 'graph' then do
+      call fail('LL_USAGE: compact records require a generated language artifact'); _status = 2
+    end
+    else if wordpos(_workers as .string,'0 1 2 4 8') = 0 then do
+      call fail('LL_USAGE: lexer workers must be 0, 1, 2, 4 or 8'); _status = 2
     end
     else _status = generate(source,format,filename,limits,rxl)
     if _error = '' then _error = _writer.error()
@@ -77,17 +93,26 @@ request: class
     end
     return
   status: method = .int
-    call run(); return _status
+    if _ready = 0 then call run()
+    return _status
   error: method = .string
-    call run(); return _error
+    if _ready = 0 then call run()
+    return _error
   output: method = .llir..output
-    call run(); return _output
+    if _ready = 0 then call run()
+    return _output
   /** Owned lexical construction only after successful opted-in generation. */
   lexical: method = .binary
-    call run(); return _lexical
+    if _ready = 0 then call run()
+    return _lexical
   /** A tentative hit is not observable if current admission/output fails. */
   reused: method = .int
-    call run(); return _reused
+    if _ready = 0 then call run()
+    return _reused
+  /** Actual cold-build shard count. Capsule hits and graph inspection use zero. */
+  workersused: method = .int
+    if _ready = 0 then call run()
+    return _workersused
   fail: method = .void
     arg message = .string
     if _error = '' then _error = message
@@ -108,6 +133,9 @@ request: class
       if doc.run() = 4 then call fail(filename || ': ' || doc.error())
       else call fail(filename || ': LL_GRAMMAR: ' || doc.error())
       return 1
+    end
+    if _recordmode == 'compact' & (doc.root() = 0 | doc.backend() <> 'lr1' | doc.regiontoken() >= 0) then do
+      call fail('LL_RECORD_COMPACT: generated nonregional LR1 parser required'); return 1
     end
     if format = 'graph' then do
         inspected = doc.grammar()
@@ -149,10 +177,11 @@ request: class
       dfa = _lexcache.machine(1); nfastates = _lexcache.nfa(1)
     end
     else do
-      lex = .llregular..builder(doc.lexgrammar(),doc.lexroots(),doc.lexkinds(),limits)
+      lex = .llregular..builder(doc.lexgrammar(),doc.lexroots(),doc.lexkinds(),limits,_workers)
       if lex.error() <> '' then do
         call fail(lex.error()); return 1
       end
+      _workersused = lex.workersused()
       dfa = lex.automaton(); nfastates = lex.nfastates()
       if <blen>(key) > 0 then do
         dfa = .llmunch..automaton.loaded(dfa.image())
@@ -210,10 +239,11 @@ request: class
       if hit then shieldmachine = _lexcache.machine(machineindex)
       else do
         roots = .int[]; kinds = .int[]; roots[1] = doc.commentroot(entry); kinds[1] = 1
-        shield = .llregular..builder(doc.lexgrammar(),roots,kinds,limits)
+        shield = .llregular..builder(doc.lexgrammar(),roots,kinds,limits,_workers)
         if shield.error() <> '' then do
           call fail(filename || ': ' || doc.commentlocation(entry) || ': outside pattern: ' || shield.error()); return 1
         end
+        if shield.workersused() > _workersused then _workersused = shield.workersused()
         shieldmachine = shield.automaton()
         if <blen>(key) > 0 then do
           shieldmachine = .llmunch..automaton.loaded(shieldmachine.image())
@@ -238,9 +268,9 @@ request: class
       else if doc.backend() = 'lr1' then packedprofile = 1
     end
     if packedprofile then do
-      prepared_image = definitionimage(reference doc,reference table,reference dfa,reference shields,reference policies)
+      prepared_image = definitionimage(reference doc,reference table,reference dfa,reference shields,reference policies,limits)
       if _error <> '' then return 1
-      extent = <blen>(prepared_image)
+      extent = <blen>(prepared_image) + <blen>(_recordbundle)
       /* Native B token lengths and RXAS text offsets are signed int fields.
        * Bound the hexadecimal literal before allocating its textual form. */
       if extent > (2147483647 - 64) <idiv> 2 then do
@@ -249,6 +279,9 @@ request: class
       if extent > _bytes <idiv> 2 then do
         call fail('LL_RESOURCE_LIMIT: prepared literal exceeds output.bytes budget'); return 1
       end
+    end
+    else if _recordmode == 'compact' then do
+      call fail('LL_RECORD_COMPACT: generated nonregional LR1 profile required'); return 1
     end
     if format = 'rxas' then do
       if packedprofile then call compiledassembly(reference doc,reference prepared_image)
@@ -289,7 +322,11 @@ request: class
     call line('language: procedure = .lllanguage..definition')
     if packedprofile then do
       call line("  constant FROZEN_LANGUAGE = '" || bin2x(prepared_image) || "'x as .binary")
-      call line('  return lllanguage..compiled(FROZEN_LANGUAGE)')
+      if _recordmode == 'compact' then do
+        call line("  constant FROZEN_RECORDS = '" || bin2x(_recordbundle) || "'x as .binary")
+        call line('  return lllanguage..compiledrecords(FROZEN_LANGUAGE,FROZEN_RECORDS)')
+      end
+      else call line('  return lllanguage..compiled(FROZEN_LANGUAGE)')
       call servicesource(doc)
       return 0
     end
@@ -365,8 +402,9 @@ request: class
    * Existing loaded APIs supply immutable DFA/LR owners; generated modules
    * bind the trusted result without replaying these construction steps. */
   definitionimage: method = .binary
-    arg doc_ref = reference .llfront..document, table_ref = reference .lllr..tables, dfa_ref = reference .llmunch..automaton, shields_ref = reference .binary[], policies_ref = reference .llcomments..rules
+    arg doc_ref = reference .llfront..document, table_ref = reference .lllr..tables, dfa_ref = reference .llmunch..automaton, shields_ref = reference .binary[], policies_ref = reference .llcomments..rules, limits = .lllimits..policy
     empty = .binary; i = .int; ok = .int
+    canonical = .binary; recordsource = .lllanguage..definition
     do
       doc = dereference doc_ref; dfa = dereference dfa_ref
       shields = dereference shields_ref; policies = dereference policies_ref
@@ -417,7 +455,13 @@ request: class
         end
       end
       /* Output text and logical prepared storage have different budget owners. */
-      return definition.frozenimage()
+      canonical = definition.frozenimage()
+      if _recordmode == 'compact' then do
+        if doc.backend() <> 'lr1' | doc.root() = 0 then do; call fail('LL_RECORD_COMPACT: generated LR1 parser required'); return empty; end
+        recordsource = lllanguage..compiled(canonical)
+        _recordbundle = recordsource.recordimage(reference canonical,1000000,67108864,limits)
+      end
+      return canonical
     on signal as problem
       call fail(problem.message())
       return empty
@@ -441,12 +485,19 @@ request: class
     doc = dereference doc_ref; image = dereference image_ref
     call assemblyclasses(doc_ref)
     call line('.globals=0')
-    call line('language() .locals=8 .expose=' || doc.module() || '.language')
+    if _recordmode == 'compact' then call line('language() .locals=10 .expose=' || doc.module() || '.language')
+    else call line('language() .locals=8 .expose=' || doc.module() || '.language')
     call line('  .meta ' || asmquote(doc.module() || '.language') || '="b" ".lllanguage..definition" language() ""')
     call asmload(7,'0x' || bin2x(image),256)
-    call asmcall(4,'lllanguage.compiled',1)
+    if _recordmode == 'compact' then do
+      call asmload(8,'0x' || bin2x(_recordbundle),256)
+      call asmload(9,'67108864',256)
+      call asmcall(4,'lllanguage.compiledrecords',3)
+    end
+    else call asmcall(4,'lllanguage.compiled',1)
     call line('  ret r4')
-    call asmimport('lllanguage.compiled')
+    if _recordmode == 'compact' then call asmimport('lllanguage.compiledrecords')
+    else call asmimport('lllanguage.compiled')
     call serviceassembly(doc)
     return
   quoted: method = .string

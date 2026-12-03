@@ -17,6 +17,32 @@ first and then pass that linked image to `rxcpack`.
 
 `rxlink` is not a replacement for the VM loader. The output still contains multiple module records, and `rxvm` still performs the final runtime link/load work.
 
+Procedure-level `.inlinedprivate rK,"exact-provider",gN` declarations retain
+private provider storage through typed executable `META_INLINED_PRIVATE`
+records (RXBIN007 feature bit 10). Selection uses the exact input module name,
+never a basename or public export. The provider must exist uniquely and contain
+`gN`; omission, ambiguity and an invalid global index fail before publication.
+The linker seals the provider image identity and remaps both its selector and
+owning procedure reference into the output pool. Relinking resolves an existing
+seal within its original image before assigning new output ordinals. Source
+and compiler-inline stripping preserve this ownership metadata. This adds no
+initializer execution: readiness/poison/cycle remains a separate inliner proof.
+
+`main() .locals=N .entry=program-default` emits typed `META_ENTRY_STATE`
+(RXBIN007 feature bit 11, version 1, kind 1). The owning local PROC and entry
+address are validated by the codec. Linking preserves and relocates this
+runtime contract, including when stripping source/compiler inline metadata.
+More than one selected marked main is ambiguous. The native linker rejects
+an input in which that same PROC is also a module initializer through the
+shared typed RXBIN validator. Program and initializer roles remain distinct.
+The native linker also rejects
+executable procedure targets that resolve locally, through an import, or through
+an exact sealed image binding to marked main; the same check runs before and
+after its trusted inline service. Handler targets use the canonical P-operand
+rule. This metadata grants no permission to clone code.
+At runtime the existing `rxvm_run` and `rxvml_run` supply checked program entry; ordinary
+`rxvm_call` and child entry reject before initialization/preparation side effects.
+
 `-E encoding` selects the external page for control files, link maps and
 provider-requirements text before those files are opened. The shared platform
 codec supplies the seven beta 3 native selectors; desktop behavior remains
@@ -129,7 +155,8 @@ selection then happens in this order:
 3. apply explicit `ROOT`
 4. if no roots were chosen, select modules containing `main`
 5. if there is still no root, select modules from the first input file
-6. walk imports, `srcfprocsel` interface references, and interface relationships to pull in required providers
+6. walk imports, exact sealed inline/procedure/global references, `srcfprocsel`
+   interface references, and interface relationships to pull in required providers
 7. reject duplicate selected exports
 
 Selectors match by:
@@ -139,7 +166,23 @@ Selectors match by:
 - filename stem with trailing `.rxas` removed
 - `input_path::member`
 
+Existing feature-gated `INL1`, `QGR1` and `QPR1` operands retain the identity of
+their original RXBIN image graph and member. Those typed dependencies retain
+private providers without an export, and an omitted/missing original provider
+is an error. Relinking precomputes the complete selected-module map, validates
+each old recipe against its procedure operand, then rewrites module/procedure
+ordinals through that exact original owner. A new root or a same-name private
+procedure cannot rebind them; separate input images with old member zero stay
+distinct. Self-relative globals remain self-relative. Unsealed foreign operands,
+invalid ordinals and recipe/procedure disagreement are rejected before output
+publication rather than repaired by resealing.
+
 ## What The Linker Reads From Metadata
+
+The ordinary linker preserves executable inline metadata and exact sealed
+provider identities. Experimental B/L service invocation and compiler-prepared
+LP1 splicing are retained only as [research source](../../research/level-l/toolchain/native-tools/README.md).
+They are excluded from normal linker builds and are not supported `rxlink` options.
 
 `rxlink` does not need all metadata equally:
 
@@ -230,9 +273,18 @@ It intentionally does not remove runtime contract metadata such as:
 - `META_IMPLEMENTS`
 - `META_MEMBER`
 - `META_INITIALIZER`
+- `META_INLINE_REGION`, `META_INLINE_RANGE` and `META_INLINE_EXIT`
 - sealed `.task1`/`.task2`/`.task3` bindings
 
 That keeps interface/class dispatch and metadata-aware tooling behaviour stable while still removing source text/file path payloads and source-level TRACE value metadata.
+
+Executable inline exits require RXBIN 007 feature 12. They are independent of
+diagnostic inline frames/maps and survive both source and compiler-inline
+stripping. Shared-pool linking relocates the region's owning PROC reference;
+code coordinates and typed r/g/a indices remain module-local. Relinking retains
+fragmented ranges, phase/order and every numeric/lifetime/binding operand. The
+checked codec rejects invalid ancestry, cross-procedure/overlapping sibling
+ranges, action phases/orders and owned-base bounds before output publication.
 
 ## Control Files
 

@@ -6,6 +6,9 @@ Signal names are case-sensitive string constants or, for dynamic `signal`
 forms, string registers. Handler settings belong to the current frame and are
 copied into child frames on entry.
 
+`SIGRET` and its physical-frame RETURN response are retired. Opcode 502
+(`0x01f6`) remains reserved; RXAS source and stale binaries using it are rejected.
+
 ## `bpoff`
 
 Disable breakpoint delivery.
@@ -611,8 +614,10 @@ that saved node, and reapplies its native interrupt mode.
 
 ### Signals
 
-Raises `INVALID_SIGNAL_CODE` for an unknown name, `KILL`, or when no matching
-saved entry exists.
+An unknown name, `KILL`, or a missing matching save terminates the current VM
+run with `INVALID_SIGNAL_CODE`. Allocation or native-mode restoration failure
+terminates it with `FAILURE`. These instruction self-errors bypass installed
+handlers and retain ordinary embedding cleanup.
 
 ### Example
 
@@ -650,9 +655,11 @@ handler replacement; remaining saved entries are cleaned up at frame teardown.
 
 ### Signals
 
-Raises `INVALID_SIGNAL_CODE` for an unknown name or `KILL`. If allocation of the
-saved entry fails, the current implementation silently leaves the stack
-unchanged.
+An unknown name or `KILL` terminates the current VM run with
+`INVALID_SIGNAL_CODE`. Failure to allocate the saved entry terminates it with
+`FAILURE`. These instruction self-errors bypass installed handlers and retain
+ordinary embedding cleanup. Validation and allocation complete before the save
+is published.
 
 ### Example
 
@@ -670,47 +677,6 @@ main() .locals=0
 ### Related
 
 `sigpop`, `sigignore`.
-
-## `sigret`
-
-Configure a signal to return from the frame in which it is delivered.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x01f6` | `sigret "NAME"` | Install the return response. |
-
-### Operands And Semantics
-
-On delivery the current frame is destroyed and execution continues at its
-caller's return address, as though that procedure returned without a value.
-The handler entry belongs to the current frame and is inherited by later child
-frames.
-
-### Signals
-
-Raises `INVALID_SIGNAL_CODE` for an unknown name or `KILL`.
-
-### Example
-
-<!-- rxas-example name="runtime-sigret" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=0
-    sigret "OTHER"
-    call worker()
-    ret
-
-worker() .locals=0
-    signal "OTHER"
-    ret
-```
-
-### Related
-
-`sigbr`, `sigcall`, `signal`.
 
 ## `sigshalt`
 

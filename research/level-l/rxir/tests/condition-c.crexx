@@ -1,0 +1,13 @@
+/* A one-shot NOVALUE trap preserves the live pool and leaves its policy OFF. */
+options levelc
+saved = 7
+signal on novalue name CAUGHT
+say NEVER_SET
+say 'UNREACHED'
+exit 99
+CAUGHT:
+say condition('C')
+say condition('S')
+say saved
+say SECOND_UNSET
+exit 0

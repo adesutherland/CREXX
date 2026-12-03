@@ -10,10 +10,15 @@ import lllanguage
 import lllimits
 import llcomments
 import llast
+import llir
+import llprepared
 
 main: procedure = .int expose checks failures
   checks = 0; failures = 0
+  call streamchecks()
+  call treechecks()
   language = makelanguage()
+  call policychecks(reference language)
   dfa = language.automaton(); tables = language.tables()
   call check(dfa.verify() = 1 & tables.status() = 0,'prepared packed owners')
   call analysischecks(tables)
@@ -161,6 +166,186 @@ main: procedure = .int expose checks failures
   say 'BORROWED_READERS|checks=' || checks || '|failures=' || failures
   return failures
 
+/* Public stream observations are independent of the private representation. */
+streamchecks: procedure = .void
+  original = '4100ff'x as .binary; source = original
+  raw = .llcore..stream(source)
+  call check(raw.size() = 3 & raw.bytes() = 3 & raw.source() = source,'byte stream owns original bytes')
+  call check(raw.symbol(0) = 65 & raw.symbol(1) = 0 & raw.symbol(2) = 255,'byte stream includes NUL and full byte alphabet')
+  call check(raw.start(0) = 0 & raw.start(2) = 2 & raw.finish(1) = 1 & raw.finish(3) = 3,'byte stream half-open spans')
+  <at..u8>(0) source = 66
+  returned = raw.source(); <at..u8>(1) returned = 99
+  call check(raw.source() = original & raw.symbol(0) = 65 & raw.symbol(1) = 0,'source argument and returned VALUE are independent')
+  empty = .llcore..stream('' as .binary)
+  call check(empty.size() = 0 & empty.bytes() = 0 & empty.error() = '','empty byte stream')
+  call check(empty.symbol(-1) = -1 & empty.symbol(0) = -1 & empty.start(-1) = -1 & empty.start(0) = 0,'empty symbol/start bounds')
+  call check(empty.finish(-1) = 0 & empty.finish(0) = 0 & empty.finish(1) = 0,'empty finish bounds')
+
+  textsource = 'abcdefgh' as .binary
+  sparse = .llcore..stream.tokens(textsource)
+  call check(sparse.size() = 0 & sparse.bytes() = 8 & sparse.start(0) = 8 & sparse.finish(1) = 8,'empty token stream retains source EOF')
+  ok = sparse.boundary(6)
+  call check(ok = 1 & sparse.start(0) = 6 & sparse.finish(1) = 6 & sparse.bytes() = 8,'fragment boundary does not truncate owned source')
+  ok = sparse.append(0,1,3); call check(ok = 1,'first ordinary token may follow a gap')
+  ok = sparse.append(255,4,5); call check(ok = 1,'ordinary token gap and upper alphabet')
+  ok = sparse.synthetic(7,5); call check(ok = 1,'zero-width token after ordinary token')
+  ok = sparse.synthetic(8,5); call check(ok = 1,'repeated zero-width token at one boundary')
+  call check(sparse.size() = 4 & sparse.symbol(0) = 0 & sparse.symbol(1) = 255 & sparse.symbol(2) = 7 & sparse.symbol(3) = 8,'independent sparse token order')
+  call check(sparse.start(2) = 5 & sparse.finish(3) = 5 & sparse.start(3) = 5 & sparse.finish(4) = 5,'virtual rows retain zero-width spans')
+  call check(sparse.symbol(4) = -1 & sparse.start(-1) = -1 & sparse.start(4) = 6 & sparse.finish(0) = 0 & sparse.finish(5) = 6,'token indices and fragment EOF remain asymmetric')
+  call check(sparse.symbol(9223372036854775807) = -1 & sparse.start(9223372036854775807) = 6 & sparse.finish(9223372036854775807) = 6,'large out-of-range indices use EOF without offset arithmetic')
+  stream_snapshot = sparse
+  ok = sparse.boundary(8); call check(ok = 1,'fragment boundary can extend within source')
+  ok = sparse.append(9,6,7); call check(ok = 1,'original appends after snapshot')
+  ok = stream_snapshot.boundary(5); call check(ok = 1,'snapshot boundary can shrink to last finish')
+  call check(sparse.size() = 5 & sparse.start(5) = 8 & stream_snapshot.size() = 4 & stream_snapshot.start(4) = 5,'copied rows/count/boundary remain independent')
+  returned = stream_snapshot.source(); <at..u8>(0) returned = 90
+  call check(stream_snapshot.source() = textsource & sparse.source() = textsource,'copied source VALUE remains independent')
+
+  checked = .llcore..stream.tokens('abcdefgh' as .binary)
+  ok = checked.append(17,2,4)
+  call check(ok = 1,'refusal baseline token')
+  ok = checked.append(-1,4,5)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'symbol outside the admitted 0..255 alphabet','negative symbol refused without row')
+  ok = checked.append(256,4,5)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'symbol outside the admitted 0..255 alphabet','large symbol refused without row')
+  ok = checked.append(1,4,4)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'token span outside source or empty','empty ordinary token refused')
+  ok = checked.append(1,4,9)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'token span outside source or empty','outside-source ordinary token refused')
+  ok = checked.append(1,3,5)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'token overlaps its predecessor','ordinary overlap refused')
+  ok = checked.synthetic(1,3)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'synthetic token overlaps predecessor','virtual overlap refused')
+  ok = checked.synthetic(256,4)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'invalid synthetic token','invalid virtual symbol refused')
+  ok = checked.synthetic(1,9)
+  call check(ok = 0 & checked.size() = 1 & checked.error() = 'invalid synthetic token','outside-source virtual token refused')
+  ok = checked.boundary(3)
+  call check(ok = 0 & checked.error() = 'fragment boundary precedes a token' & checked.start(1) = 8,'boundary cannot hide last token')
+  ok = checked.boundary(-1)
+  call check(ok = 0 & checked.error() = 'fragment boundary outside source','negative fragment boundary refused')
+  call check(checked.size() = 1 & checked.symbol(0) = 17 & checked.start(0) = 2 & checked.finish(1) = 4,'failed admissions preserve existing row')
+  ok = checked.append(23,4,5)
+  call check(ok = 1 & checked.size() = 2 & checked.symbol(1) = 23 & checked.error() = 'fragment boundary outside source','successful append preserves sticky error')
+
+  growing = .llcore..stream.tokens(copies('x',97) as .binary)
+  admitted = 1
+  do i = 0 to 96
+    ok = growing.append(i,i,i + 1); admitted = admitted & ok
+  end
+  ok = growing.synthetic(254,97); admitted = admitted & ok
+  call check(admitted = 1 & growing.size() = 98,'growing ordinary and virtual sequence')
+  call check(growing.symbol(0) = 0 & growing.symbol(63) = 63 & growing.symbol(96) = 96 & growing.symbol(97) = 254,'growing sequence retains independent symbol targets')
+  call check(growing.start(63) = 63 & growing.finish(64) = 64 & growing.start(97) = 97 & growing.finish(98) = 97 & growing.finish(99) = 97,'growing sequence span/EOF targets')
+  return
+
+/* Raw node observations, not storage size or register snapshots, are the oracle. */
+treechecks: procedure = .void
+  empty = .llcore..tree(0)
+  call check(empty.size() = 0 & empty.revision() = 1 & empty.owns_source() = 0 & empty.certified() = 0,'empty raw tree initial state')
+  ok = empty.validate()
+  call check(ok = 1 & empty.certified() = 1 & empty.error() = '','empty raw tree certification')
+  negative = .llcore..tree(-1); ok = negative.validate()
+  call check(ok = 0 & negative.error() = 'negative source extent' & negative.certified() = 0,'negative raw source extent diagnostic')
+
+  expectedlabel = 'C3A900CEB2'x as .string; suppliedlabel = expectedlabel
+  expectedsource = '4100C3A9'x as .binary; suppliedsource = expectedsource
+  raw = .llcore..tree.from_source(suppliedsource)
+  a = raw.add(-7,suppliedlabel,0,2,0,0)
+  b = raw.add(42,'',2,4,0,0)
+  parent = raw.add(5,suppliedlabel,0,4,a,b)
+  call check(a = 1 & b = 2 & parent = 3 & raw.size() = 3 & raw.revision() = 4,'raw identifiers and revision follow complete additions')
+  call check(raw.kind(a) = -7 & raw.kind(b) = 42 & raw.kind(parent) = 5,'arbitrary signed kinds are retained')
+  call check(raw.label(a) == expectedlabel & raw.label(b) == '' & raw.label(parent) == expectedlabel,'Unicode NUL empty and repeated labels are exact')
+  call check(raw.start(a) = 0 & raw.finish(a) = 2 & raw.start(b) = 2 & raw.finish(b) = 4 & raw.left(parent) = a & raw.right(parent) = b,'handwritten child and half-open span targets')
+  suppliedlabel = 'replaced'; <at..u8>(0) suppliedsource = 90
+  returnedlabel = raw.label(a)
+  call check(returnedlabel == expectedlabel,'label return preserves exact owned spelling')
+  returnedlabel = 'released'
+  returnedsource = raw.source(); <at..u8>(1) returnedsource = 90
+  call check(raw.label(a) == expectedlabel & raw.label(parent) == expectedlabel & raw.source() = expectedsource & raw.owns_source() = 1,'label/source arguments and returned values stay owned')
+  fragment = raw.span(0,2); <at..u8>(0) fragment = 90
+  call check(raw.source() = expectedsource & bin2x(raw.span(0,2)) == '4100','source span is independently owned')
+  ok = raw.validate()
+  call check(ok = 1 & raw.certified() = 1 & raw.revision() = 4,'valid raw tree certifies current revision')
+
+  copied = raw; before = copied.revision()
+  ok = copied.relocate(0,0,0)
+  call check(ok = 0 & copied.revision() = before & copied.certified() = 1,'invalid relocation preserves revision and certificate')
+  ok = copied.relocate(copied.size() + 1,0,0)
+  call check(ok = 0 & copied.revision() = before & copied.certified() = 1,'past-size relocation is refused')
+  ok = copied.relocate(a,0,1)
+  call check(ok = 1 & copied.revision() = before + 1 & copied.certified() = 0 & raw.revision() = 4 & raw.certified() = 1,'relocation invalidates only copied certificate')
+  call check(copied.finish(a) = 1 & raw.finish(a) = 2 & copied.label(a) == expectedlabel,'copied row mutation does not change original or labels')
+  ok = copied.validate()
+  call check(ok = 1 & copied.certified() = 1,'copied tree recertifies after valid relocation')
+  extra = copied.add(1,expectedlabel,3,2,0,0)
+  call check(extra = 4 & copied.certified() = 0 & raw.size() = 3,'speculative malformed row is retained only in copied arena')
+  ok = copied.validate(); expectederror = 'source span invalid at ' || expectedlabel
+  call check(ok = 0 & copied.error() == expectederror & copied.certified() = 0,'malformed span diagnostic preserves exact Unicode NUL label')
+
+  before = raw.revision(); missing = raw.size() + 1
+  call check(raw.kind(missing) = 0 & raw.start(missing) = 0 & raw.finish(missing) = 0 & raw.left(missing) = 0 & raw.right(missing) = 0 & raw.label(missing) == '','past-size raw getter defaults')
+  call check(raw.size() = 3 & raw.revision() = before & raw.certified() = 1 & raw.error() = '','getter defaults do not mutate logical state')
+  value = .int; text = .string; index = .int
+  minimum = -9223372036854775807 - 1
+  do bound = 1 to 2
+    index = 0; if bound = 2 then index = minimum
+    do accessor = 1 to 6
+      signaled = 0
+      do
+        select accessor
+          when 1 then value = raw.kind(index)
+          when 2 then text = raw.label(index)
+          when 3 then value = raw.start(index)
+          when 4 then value = raw.finish(index)
+          when 5 then value = raw.left(index)
+          otherwise value = raw.right(index)
+        end
+      on signal out_of_range as problem
+        signaled = 1
+      end
+      call check(signaled = 1,'nonpositive raw getter raises OUT_OF_RANGE ' || bound || '.' || accessor)
+    end
+  end
+  call check(raw.size() = 3 & raw.revision() = before & raw.certified() = 1,'failed raw getters preserve logical state')
+
+  invalid = .llcore..tree(4); target = .int
+  do mode = 1 to 4
+    invalid = .llcore..tree(4)
+    leaf = invalid.add(1,'leaf',0,2,0,0)
+    select mode
+      when 1 then do
+        target = invalid.add(5,'forward',0,4,3,0); expectederror = 'child must precede parent at forward'
+      end
+      when 2 then do
+        target = invalid.add(5,'escape',1,4,leaf,0); expectederror = 'child span escapes parent at escape'
+      end
+      when 3 then do
+        other = invalid.add(1,'right',1,3,0,0)
+        target = invalid.add(5,'overlap',0,4,leaf,other); expectederror = 'ordered children overlap at overlap'
+      end
+      otherwise do
+        target = invalid.add(5,'selected',0,4,leaf,0)
+        dead = invalid.add(1,'dead',4,5,0,0); expectederror = 'source span invalid at dead'
+      end
+    end
+    ok = invalid.validate()
+    call check(target > 0 & ok = 0 & invalid.error() == expectederror & invalid.certified() = 0,'whole-arena child/dead-node diagnostic ' || mode)
+  end
+
+  growing = .llcore..tree(97); admitted = 1; spelling = .string
+  do i = 1 to 97
+    spelling = expectedlabel; if i <mod> 3 = 0 then spelling = ''
+    id = growing.add(i,spelling,i - 1,i,0,0); admitted = admitted & (id = i)
+  end
+  ok = growing.validate()
+  call check(admitted = 1 & growing.size() = 97 & growing.revision() = 98 & ok = 1 & growing.certified() = 1,'growing raw rows and label bytes retain independent targets')
+  call check(growing.kind(64) = 64 & growing.start(64) = 63 & growing.finish(64) = 64 & growing.left(64) = 0 & growing.right(64) = 0,'growing row field targets')
+  call check(growing.label(1) == expectedlabel & growing.label(3) == '' & growing.label(97) == expectedlabel,'growing labels keep Unicode NUL empty and repeated spelling')
+  return
+
 /* The loaded path requires structural admission, not an eager fact lattice. */
 analysischecks: procedure = .void
   arg tables = .lllr..tables
@@ -200,6 +385,72 @@ analysischecks: procedure = .void
   ordered = .llcore..grammar('ordered'); ordered_root = ordered.add(1,1,0,'alpha',1)
   incompatible = .llcfg..productions(ordered,ordered_root)
   call check(incompatible.status() = 1 & pos('LL_BACKEND_CAPABILITY:',incompatible.error()) = 1,'declared profile remains checked')
+  return
+
+/** The same eager frontend completes under advisory thresholds. Strict and
+ * representation checks remain independent of that policy selection. */
+policychecks: procedure = .void
+  arg language = reference .lllanguage..definition
+  ignored = .int
+  call check(lllimits..advisory() = 0 & lllimits..allowance(0) = 0,'direct policy starts strict')
+  call check(lllimits..admit('fixture.policy.work',2,2,1) = 0,'strict prospective threshold refuses')
+  outer = lllimits..beginpolicy()
+  call check(lllimits..advisory() = 1 & lllimits..allowance(-3) = 1,'explicit advisory accepts exhausted child balance')
+  call check(lllimits..admit('fixture.policy.work',2,2,1) = 1,'advisory crossing continues')
+  call check(lllimits..admit('fixture.policy.work',2,3,1) = 1,'repeated crossing does not repeat work')
+  nested = lllimits..beginpolicy(0)
+  call check(lllimits..advisory() = 0 & lllimits..admit('fixture.policy.work',2,2,1) = 0,'nested strict scope refuses')
+  call lllimits..endpolicy(nested)
+  call check(lllimits..advisory() = 1,'nested strict scope restores advisory')
+  nested = lllimits..beginpolicy()
+  call check(lllimits..admit('fixture.policy.work',2,4,1) = 1,'nested advisory shares request warning')
+  call lllimits..endpolicy(nested)
+  balance = lllimits..remaining(2,7)
+  call check(balance = -5 & lllimits..admit('fixture.policy.work',balance,4,3) = 1,'signed child balance is not replenished')
+  call check(lllimits..admit('fixture.invalid.bytes',1,0,-1) = 0 & lllimits..admit('fixture.invalid.bytes',1,-1,0) = 0,'negative reservation and usage stay hard')
+  call check(lllimits..admit('fixture.invalid.bytes',1,0,1,0) = 0 & lllimits..admit('fixture.invalid.bytes',1,0,9223372036854775807,2) = 0,'width and multiplication overflow stay hard')
+  call check(lllimits..admit('fixture.invalid.bytes',1,9223372036854775807,1) = 0,'cumulative addition overflow stays hard')
+  signaled = 0
+  do
+    ignored = lllimits..remaining(-9223372036854775807,2)
+  on signal as problem
+    signaled = pos('LL_REPRESENTATION_LIMIT:',problem.message()) = 1
+  end
+  call check(signaled,'signed child subtraction underflow stays hard')
+  signaled = 0
+  do
+    ignored = lllimits..remaining(1,-1)
+  on signal as problem
+    signaled = pos('LL_REPRESENTATION_LIMIT:',problem.message()) = 1
+  end
+  call check(signaled,'negative subtraction usage stays hard')
+  nested = lllimits..beginpolicy(0)
+  do
+    assembler signal 'ERROR','fixture policy cleanup'
+  on signal as problem
+    call lllimits..endpolicy(nested)
+    call check(problem.message() == 'fixture policy cleanup','scope cleanup retains signal')
+  end
+  call check(lllimits..advisory() = 1,'signal cleanup restores enclosing scope')
+
+  tiny = .lllimits..policy()
+  ok = tiny.set('source.bytes',1); ok = tiny.set('scan.work',1); ok = tiny.set('parse.work',1); ok = tiny.set('tree.entries',1)
+  reader = .lllanguage..request.borrowed(language,'ab' as .binary,tiny)
+  call check(reader.parse() = 0,'advisory frontend completes lexer and LR work')
+  result = reader.ast()
+  call check(result.status() = 0 & result.root().kind() == 'pair','advisory frontend publishes complete checked AST')
+  malformed = .lllanguage..request.borrowed(language,'ff'x as .binary,tiny)
+  call check(malformed.lex() = 1 & pos('LL_UTF8:',malformed.error()) = 1,'invalid UTF8 stays fatal in advisory scope')
+  budget = .llprepared..budget(balance)
+  call check(budget.take(4) = 1 & budget.remaining() = -9,'prepared child retains actual signed overage')
+  output = .llir..writer(1)
+  call output.write('ab')
+  complete = output.finish()
+  call check(complete.error() == '' & complete.bytes() = 2 & complete.text() == 'ab','advisory output writer completes exact bytes')
+  call lllimits..endpolicy(outer)
+  call check(lllimits..advisory() = 0 & lllimits..allowance(-1) = 0,'outer scope restores strict behavior')
+  output = .llir..writer(1); call output.write('ab')
+  call check(pos('LL_RESOURCE_LIMIT:',output.error()) = 1,'direct output writer still refuses')
   return
 
 makegrammar: procedure = .llcore..grammar

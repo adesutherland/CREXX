@@ -1,0 +1,37 @@
+* A borrowed reference observation before reset leaves one integer coordinate
+* incomplete. Later independent integer/string candidates still have uses.
+main() .locals=6
+    setattrs r0,1
+    load r1,41
+    isetattr1 r0,1,r1
+    load r5,99
+    mkref r4,r5
+    call2 r2,check(),r0,r4
+    ieq r3,r2,58
+    brf failed,r3
+    say "PASS: resumed physical uses"
+    ret 0
+failed:
+    say "FAIL: resumed physical uses"
+    ret 1
+
+check() .locals=16
+    load r14,1
+    linkref r1,a2
+    copy r13,r14
+    igetattr1 r10,1,a1
+    unlink r1
+    load r0,7
+    load r3,8
+    load r6,"rho"
+    icopy r1,r0
+    scopy r7,r6
+    icopy r4,r3
+    br has_uses
+has_uses:
+    seq r8,r7,"rho"
+    iadd r9,r1,r4
+    iadd r11,r9,r8
+    iadd r12,r10,r11
+    iadd r12,r12,r13
+    ret r12

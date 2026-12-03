@@ -1,0 +1,3 @@
+icopy r0,r1
+nop
+ret

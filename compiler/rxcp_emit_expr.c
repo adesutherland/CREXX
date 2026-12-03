@@ -2299,10 +2299,14 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!rxcp_binary_memory_is_lhs(node) &&
                 rxcp_binary_memory_at_parts(node, 0, &base, &offset) &&
                 base && offset && length) {
-                temp1 = mprintf("   bresize %c%d,%c%d\n"
-                                "   bcopy %c%d,%c%d,%c%d\n",
-                                node->register_type,
-                                node->register_num,
+                /* Check before writing: the result may share its source's
+                 * register, and a branch handler must see the prior result. */
+                temp1 = mprintf("   bcheckrange %c%d,%c%d,%c%d\n"
+                                "   bslice %c%d,%c%d,%c%d,%c%d\n",
+                                base->register_type,
+                                base->register_num,
+                                offset->register_type,
+                                offset->register_num,
                                 length->register_type,
                                 length->register_num,
                                 node->register_type,
@@ -2310,7 +2314,9 @@ void emit_expression(ASTNode *node, void *payload) {
                                 base->register_type,
                                 base->register_num,
                                 offset->register_type,
-                                offset->register_num);
+                                offset->register_num,
+                                length->register_type,
+                                length->register_num);
                 output_append_text(node->output, temp1);
                 free(temp1);
 

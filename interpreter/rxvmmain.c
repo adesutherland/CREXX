@@ -71,6 +71,8 @@ static void help() {
             "  --profile       Print VM instruction/transition timing profile\n"
             "  --profile=counts\n"
             "                  Print deterministic counts with timing fields zero\n"
+            "  --profile=panel --profile-select=name[,name...]\n"
+            "                  Count selected bytecode callables (CSV output)\n"
             "  --profile-output file\n"
             "                  Write profile to file (.csv selects CSV format)\n"
             "  --sequence-count N\n"
@@ -282,6 +284,14 @@ int main(int argc, char *argv[]) {
             context.profile_mode = 2;
             continue;
         }
+        if (strcmp(argv[i], "--profile=panel") == 0) {
+            context.profile_mode = 3;
+            continue;
+        }
+        if (strncmp(argv[i], "--profile-select=", 17) == 0) {
+            context.profile_select = argv[i] + 17;
+            continue;
+        }
         if (strcmp(argv[i], "--profile-output") == 0) {
             i++;
             if (i >= argc || !argv[i][0]) {
@@ -300,7 +310,7 @@ int main(int argc, char *argv[]) {
             continue;
         }
         if (strncmp(argv[i], "--profile=", 10) == 0) {
-            error_and_exit("Invalid profile mode (expected timing or counts)");
+            error_and_exit("Invalid profile mode (expected timing, counts or panel)");
         }
 #endif
         if (strlen(argv[i]) > 2) {
@@ -367,6 +377,11 @@ int main(int argc, char *argv[]) {
         error_and_exit("--sequence-count requires --sequence-output");
     if (context.sequence_output && !context.sequence_count)
         error_and_exit("--sequence-output requires --sequence-count");
+    if (context.profile_mode == 3 &&
+            (!context.profile_select || !context.profile_select[0] || !context.profile_output))
+        error_and_exit("--profile=panel requires --profile-select and --profile-output");
+    if (context.profile_mode != 3 && context.profile_select)
+        error_and_exit("--profile-select requires --profile=panel");
     if (context.profile_mode && context.sequence_count)
         error_and_exit("--profile and --sequence-count are separate run modes");
 #endif

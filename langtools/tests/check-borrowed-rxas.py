@@ -139,22 +139,40 @@ def anchored_store_controls():
             "released aliases and unrelated owner/field controls")
 
 
-def flag_regions(body, field):
+def flag_regions(body, field, skip_when_set=False):
     """Fall-through bodies guarded by a scalar receiver field."""
     result = []
     for i, line in enumerate(body):
         match = re.fullmatch(r"\s+linkattr1\s+(r[0-9]+),a1," + re.escape(field), line)
         if not match:
+            match = re.fullmatch(r"\s+igetattr1\s+(r[0-9]+)," + re.escape(field) + ",a1", line)
+        if not match:
             continue
         flag = match[1]
+        compare_result = None
         for j in range(i + 1, len(body)):
-            branch = re.fullmatch(r"\s+brf\s+(\S+)," + re.escape(flag), body[j])
+            if skip_when_set and compare_result is not None:
+                branch = re.fullmatch(r"\s+brf\s+(\S+)," + re.escape(compare_result), body[j])
+            elif skip_when_set:
+                compare = re.fullmatch(r"\s+ieq\s+(r[0-9]+)," + re.escape(flag) + ",0", body[j])
+                if compare:
+                    compare_result = compare[1]
+                    continue
+                branch = re.fullmatch(r"\s+bne\s+(\S+)," + re.escape(flag) + ",0", body[j])
+            else:
+                branch = re.fullmatch(r"\s+brf\s+(\S+)," + re.escape(flag), body[j])
             if branch:
                 end = next((k for k in range(j + 1, len(body))
                             if body[k] == branch[1] + ":"), None)
                 if end is not None:
                     result.append(body[j + 1:end])
                 break
+            # A linked scalar field is released after comparison by the
+            # production compiler. The independent predicate value still
+            # controls the same cold arm; no other executable work is allowed.
+            if (compare_result and compare_result != flag and
+                    re.fullmatch(r"\s+unlink\s+" + re.escape(flag), body[j])):
+                continue
             if instructions([body[j]]):
                 break
     return result
@@ -174,6 +192,18 @@ def sealed_read_controls():
     regions = flag_regions(body, "7")
     require(len(regions) == 1 and sealed_read_safe(regions[0]),
             "sealed scalar control permits mutable fallback")
+    direct = ["   igetattr1 r2,7,a1", *body[1:]]
+    require(flag_regions(direct, "7") == regions, "typed ready-flag read guards the same sealed path")
+    for guard in (["   bne mutable,r2,0"], ["   ieq r3,r2,0", "   brf mutable,r3"]):
+        require(flag_regions([direct[0], *guard, *direct[2:]], "7", True) == regions,
+                "cold demand is skipped when the ready flag is set")
+    require(flag_regions([body[0], "   ieq r3,r2,0", "   unlink r2",
+                          "   brf mutable,r3", *body[2:]], "7", True) == regions,
+            "released field alias retains its independent cold predicate")
+    require(not flag_regions([direct[0], "   beq mutable,r2,0", *direct[2:]], "7", True),
+            "cold demand must not be skipped for an unset ready flag")
+    for op in ("   igetattr1 r2,7,a2", "   igetattr1 r2,8,a1", "   igetattr1 r3,7,a1"):
+        require(not flag_regions([op, *body[1:]], "7"), "wrong typed guard owner, field or branch register")
     for inserted in ("   copy r6,a1", "   call2 r9,§llir.schema_data.fieldid(),a1,r6"):
         bad = [*regions[0][:-1], inserted, regions[0][-1]]
         require(not sealed_read_safe(bad), "sealed read snapshot/scan negative")
@@ -204,9 +234,23 @@ def bucket_field_controls():
 
 def linked_cfg_query(window, cfg, query):
     """Exact scalar call ABI after linking the retained tables._cfg field."""
-    if len(window) != 7:
+    if len(window) >= 5 and window[0][0] == "icopy":
+        arg, load, bind, call, cleanup = window[:5]
+        if load[0] != "load" or len(load[1]) != 2:
+            return False
+        base, count = load[1]
+        if count != "2" or not re.fullmatch(r"r[0-9]+", base):
+            return False
+        receiver = f"r{int(base[1:]) + 1}"
+        operand = f"r{int(base[1:]) + 2}"
+        return (len(arg[1]) == 2 and arg[1][0] == operand
+                and bind == ("link", (receiver, cfg))
+                and call[0] == "call" and len(call[1]) == 3
+                and call[1][1].lstrip("§") == f"llcfg.productions.{query}()"
+                and call[1][2] == base and cleanup == ("unlinkn", (receiver, cfg)))
+    if len(window) < 6:
         return False
-    (load, flags, bind, call, restore, unlink, argument) = window
+    (load, flags, bind, call, restore, unlink) = window[:6]
     if load[0] != "load" or len(load[1]) != 2 or load[1][1] != "2":
         return False
     count = load[1][0]
@@ -215,8 +259,18 @@ def linked_cfg_query(window, cfg, query):
     receiver = f"r{int(count[1:]) + 1}"
     if flags != ("settp", (cfg, "256")) or bind != ("swap", (receiver, cfg)):
         return False
-    if call[0] != "swapcall" or len(call[1]) != 5:
+    # A counted call needs no scalar swap when the actual already occupies
+    # count+2. Its receiver still moves into count+1 and is restored before
+    # unlinking the borrowed CFG field, exactly as for SWAPCALL below.
+    if call[0] == "call" and len(call[1]) == 3:
+        _, target, actual_count = call[1]
+        return (target.lstrip("§") == f"llcfg.productions.{query}()"
+                and actual_count == count
+                and restore == ("swap", (cfg, receiver))
+                and unlink == ("unlink", (cfg,)))
+    if len(window) != 7 or call[0] != "swapcall" or len(call[1]) != 5:
         return False
+    argument = window[6]
     _, target, actual_count, production, saved = call[1]
     return (target.lstrip("§") == f"llcfg.productions.{query}()"
             and actual_count == count
@@ -227,12 +281,42 @@ def linked_cfg_query(window, cfg, query):
 
 
 def query_window_controls():
+    direct = [("icopy", ("r6", "r8")), ("load", ("r4", "2")), ("link", ("r5", "r2")),
+              ("call", ("r0", "§llcfg.productions.length()", "r4")), ("unlinkn", ("r5", "r2"))]
+    require(linked_cfg_query(direct, "r2", "length"), "direct linked CFG scalar control")
+    for i, change in ((0, ("icopy", ("r5", "r8"))), (2, ("copy", ("r5", "r2"))),
+                      (3, ("call", ("r0", "§llcfg.productions.lhs()", "r4"))),
+                      (4, ("unlinkn", ("r5", "r7")))):
+        bad = direct.copy()
+        bad[i] = change
+        require(not linked_cfg_query(bad, "r2", "length"), f"direct linked CFG scalar negative {i}")
+
     window = [("load", ("r4", "2")), ("settp", ("r2", "256")),
               ("swap", ("r5", "r2")),
               ("swapcall", ("r0", "§llcfg.productions.length()", "r4", "r7", "r6")),
               ("swap", ("r2", "r5")), ("unlink", ("r2",)),
               ("swap", ("r7", "r6"))]
     require(linked_cfg_query(window, "r2", "length"), "linked CFG scalar control")
+    counted = [*window[:3], ("call", ("r0", "§llcfg.productions.length()", "r4")),
+               *window[4:6]]
+    require(linked_cfg_query(counted, "r2", "length")
+            and linked_cfg_query([*counted, ("icopy", ("r9", "r0"))], "r2", "length"),
+            "counted CFG query retains its linked receiver when the scalar is already in place")
+    for position, replacement in (
+        (0, ("load", ("r4", "1"))),
+        (1, ("settp", ("r2", "0"))),
+        (2, ("copy", ("r5", "r2"))),
+        (2, ("swap", ("r5", "r3"))),
+        (3, ("call", ("r0", "§foreign.length()", "r4"))),
+        (3, ("call", ("r0", "§llcfg.productions.length()", "r7"))),
+        (4, ("copy", ("r2", "r5"))),
+        (5, ("unlink", ("r3",))),
+    ):
+        bad = counted.copy(); bad[position] = replacement
+        require(not linked_cfg_query(bad, "r2", "length"),
+                f"counted CFG scalar negative {position}")
+    require(not linked_cfg_query(counted[:-1], "r2", "length"),
+            "counted CFG scalar must release its linked owner")
     for position, replacement in (
         (0, ("load", ("r4", "1"))),
         (1, ("settp", ("r2", "0"))),
@@ -381,13 +465,9 @@ def check(directory):
     ready_id = attribute("llcfg", "llcfg.productions", "_factsready")
     for query in ("nullable", "first"):
         name = "llcfg.productions." + query
-        lines = body(name); ops = instructions(lines)
-        demand = next((i for i, (_, args) in enumerate(ops)
-                       if any(arg.lstrip("§") == "llcfg.productions.preparefacts()" for arg in args)), None)
-        require(demand is not None, f"{query} must demand facts when cold")
-        require(any(op == "linkattr1" and len(args) == 3 and args[1:] == ("a1", ready_id)
-                    for op, args in ops[:demand])
-                and any(op == "brf" for op, _ in ops[:demand]),
+        lines = body(name)
+        cold_regions = flag_regions(lines, ready_id, skip_when_set=True)
+        require(any("llcfg.productions.preparefacts" in callnames(region) for region in cold_regions),
                 f"{query} must guard fact preparation with its retained readiness field")
         require("llcheck.analysis.run" not in callnames(lines),
                 f"{query} must not dispatch full analysis on every query")
@@ -412,7 +492,14 @@ def check(directory):
     for name in ("lllanguage.request.§factory.borrowed", "llmunch.scanner.§factory.borrowed",
                  "lllr.parser.§factory.borrowed"):
         text = "\n".join(body(name))
-        require(re.search(r'"reference \.[^"]+" a1\b', text), f"{name} needs an explicit reference argument")
+        signature = re.search(rf'^\s*\.meta "{re.escape(name)}"="b" "[^"]+" \S+ "([^"]+)"', text, re.M)
+        require(signature and re.match(r"\w+=reference \.", signature[1]),
+                f"{name} needs an explicit reference as its first formal")
+        first = signature[1].split("=", 1)[0]
+        binding = re.search(rf'\.meta "{re.escape(name)}\.{re.escape(first)}"="b" "reference \.[^"]+" ([ar]\d+)\b', text)
+        require(binding and (binding[1] == "a1" or any(
+                op in {"copy", "swap"} and args == (binding[1], "a1") for op, args in instructions(body(name)))),
+                f"{name} must bind the incoming reference handle")
         require("LL_BORROW_OWNER:" in text, f"{name} lacks checked-owner refusal")
         forbidden = {"lllanguage.definition.automaton", "lllanguage.definition.tables",
                      "lllr.tables.grammar", "llcfg.productions.source"}
@@ -420,14 +507,17 @@ def check(directory):
                 and not any(target.endswith(".§factory.loaded") for target in callnames(body(name))),
                 f"{name} reloads or snapshots prepared data")
 
-    for name in ("llmunch.scanner.run", "llmunch.scanner.prepare", "lllr.parser.run", "lllr.parser.accepts",
+    require("lllr.parser.runbody" in callnames(body("lllr.parser.run"))
+            and not copies_receiver(instructions(body("lllr.parser.run"))),
+            "parser.run must delegate with its live receiver")
+    for name in ("llmunch.scanner.run", "llmunch.scanner.prepare", "lllr.parser.runbody", "lllr.parser.accepts",
                  "lllanguage.request.lex", "lllanguage.request.classify_tokens", "lllanguage.request.parse_tokens",
                  "lllanguage.request.ast", "lllanguage.request.projection"):
         ops = instructions(body(name))
         require(any(op == "linkref" for op, _ in ops), f"{name} needs a scoped live alias")
         require("LL_BORROW_OWNER:" in "\n".join(body(name)), f"{name} lacks owner-expiry handling")
 
-    for name in ("lllr.parser.run", "lllr.parser.accepts"):
+    for name in ("lllr.parser.runbody", "lllr.parser.accepts"):
         calls = callnames(body(name))
         require("lllr.tables.grammar" not in calls and "llcfg.productions.source" not in calls,
                 f"{name} copies production/grammar metadata")

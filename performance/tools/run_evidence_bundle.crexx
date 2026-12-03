@@ -28,7 +28,7 @@ import rxjson
 /*
  * Exact-image performance evidence orchestration. Profiling and RXSEQ are
  * deliberately separate runs; only the ordinary Release VM supplies product
- * timing. Schema-4 profiles also feed the NR-05 call-census dashboard.
+ * timing. Schema-4 and schema-5 profiles feed the call-census dashboard.
  */
 main: procedure = .int
   arg args = .string[]
@@ -915,12 +915,16 @@ collect_profile_summary: procedure = .int
     else if section = "census" | section = "call" | section = "return" | ,
         section = "dynamic" | section = "mechanics" | section = "unwind" | ,
         section = "status" | section = "value_operation" | ,
-        section = "frame_entry" | section = "branch" then do
+        section = "frame_entry" | section = "branch" | ,
+        section = "reference_cleanup" | section = "reference_cleanup_procedure" then do
       census_row = csv_field(entry_id)
       do column = 1 to 24
         census_row = census_row || "," || csv_field(fields[column])
       end
       call_census[call_census[0] + 1] = census_row
+      /* Optional cleanup rows keep their reported status. Degraded callable
+       * attribution can coexist with complete run totals and call census. */
+      if section = "reference_cleanup" | section = "reference_cleanup_procedure" then iterate
       census_rows = census_rows + 1
       if fields[24] <> "complete" then census_ok = 0
       if section = "status" then domain_status_rows = domain_status_rows + 1
@@ -1142,15 +1146,42 @@ write_call_census_markdown: procedure = .int
   arg path = .string, entry_count = .int, census = .string[]
   keys = .string[]
   counts = .int[]
+  cleanup_totals = .string[]
+  cleanup_callables = .string[]
+  cleanup_entry = ""
+  cleanup_present = 0
   do i = 2 to census[0]
     fields = parse_csv_line(census[i])
     if fields[0] <> 25 then
       return execution_error("call-census summary row has the wrong width")
+    if fields[1] <> cleanup_entry then do
+      if cleanup_entry <> "" & cleanup_present = 0 then
+        cleanup_totals[cleanup_totals[0] + 1] = "| " || cleanup_entry || " | — | — | unavailable |"
+      cleanup_entry = fields[1]
+      cleanup_present = 0
+    end
     section = fields[2]
+    if section = "reference_cleanup" then do
+      cleanup_present = 1
+      cleanup_totals[cleanup_totals[0] + 1] = "| " || cleanup_entry || " | " || ,
+          fields[4] || " | " || fields[6] || " | " || fields[25] || " |"
+      iterate
+    end
+    if section = "reference_cleanup_procedure" then do
+      if fields[4] = "attribute_inactive_slots" then do
+        callable = changestr("|", fields[3], "\|")
+        owner_module = changestr("|", fields[16], "\|")
+        cleanup_callables[cleanup_callables[0] + 1] = "| " || cleanup_entry || " | " || ,
+            callable || " | " || owner_module || " | " || fields[6] || " | " || fields[25] || " |"
+      end
+      iterate
+    end
     if section = "call" then iterate
     key = section || "|" || fields[3] || "|" || fields[4]
     call add_aggregate key, fields[6] as .int, keys, counts
   end
+  if cleanup_entry <> "" & cleanup_present = 0 then
+    cleanup_totals[cleanup_totals[0] + 1] = "| " || cleanup_entry || " | — | — | unavailable |"
 
   direct_bytecode = aggregate_count("census|call_path|direct_bytecode", keys, counts)
   direct_native = aggregate_count("census|call_path|direct_native", keys, counts)
@@ -1163,7 +1194,7 @@ write_call_census_markdown: procedure = .int
   fresh_frames = aggregate_count("census|frame_disposition|fresh", keys, counts)
   reused_frames = aggregate_count("census|frame_disposition|reused", keys, counts)
   moved_returns = aggregate_count("return|placement|ret_reg_move_local", keys, counts)
-  copied_returns = aggregate_count("return|placement|ret_reg_copy_nonlocal", keys, counts)
+  copied_returns = aggregate_count("return|placement|ret_reg_copy", keys, counts)
   dynamic_selections = aggregate_count("dynamic|srcmethodsel|attempt", keys, counts) + ,
       aggregate_count("dynamic|srcfprocsel|attempt", keys, counts)
   unwind_events = aggregate_count("unwind|signal|events", keys, counts)
@@ -1171,7 +1202,7 @@ write_call_census_markdown: procedure = .int
   output = .string[]
   output[1] = "# NR-05 call-path census dashboard"
   output[2] = ""
-  output[3] = "Dynamic schema-4 observations aggregated across " || entry_count || ,
+  output[3] = "Dynamic schema-4 and schema-5 observations aggregated across " || entry_count || ,
       " exact images. Counts reflect each manifest cell's disclosed bounded argv; they are census evidence, not product timing or a performance-win claim."
   output[4] = ""
   output[5] = "## Calls by runtime path"
@@ -1238,7 +1269,7 @@ write_call_census_markdown: procedure = .int
   output[output[0] + 1] = "|---|---:|"
   call append_census_row output, "void", "return|placement|void", keys, counts
   call append_census_row output, "RET_REG local move", "return|placement|ret_reg_move_local", keys, counts
-  call append_census_row output, "RET_REG non-local copy", "return|placement|ret_reg_copy_nonlocal", keys, counts
+  call append_census_row output, "RET_REG value copy", "return|placement|ret_reg_copy", keys, counts
   call append_census_row output, "ignored value", "return|placement|value_ignored", keys, counts
   call append_census_row output, "immediate", "return|placement|immediate", keys, counts
   call append_census_row output, "terminal/external", "return|placement|terminal_external", keys, counts
@@ -1261,11 +1292,33 @@ write_call_census_markdown: procedure = .int
   call append_census_row output, "restoration failures", "unwind|signal|restoration_failures", keys, counts
 
   output[output[0] + 1] = ""
+  output[output[0] + 1] = "## Reference cleanup"
+  output[output[0] + 1] = ""
+  output[output[0] + 1] = "Run totals include frame retirement and standalone lifetime ends. Unavailable means the profile supplied no cleanup totals."
+  output[output[0] + 1] = ""
+  output[output[0] + 1] = "| Entry | Counter | Count | Status |"
+  output[output[0] + 1] = "|---|---|---:|---|"
+  do total_row = 1 to cleanup_totals[0]
+    output[output[0] + 1] = cleanup_totals[total_row]
+  end
+  if cleanup_callables[0] > 0 then do
+    output[output[0] + 1] = ""
+    output[output[0] + 1] = "### Inactive attribute visits by retiring callable"
+    output[output[0] + 1] = ""
+    output[output[0] + 1] = "Callable counts cover attributed frame retirement only. Degraded rows have partial attribution. The remaining callable counters are in call-census.csv."
+    output[output[0] + 1] = ""
+    output[output[0] + 1] = "| Entry | Callable | Module | Inactive visits | Status |"
+    output[output[0] + 1] = "|---|---|---|---:|---|"
+    do callable_row = 1 to cleanup_callables[0]
+      output[output[0] + 1] = cleanup_callables[callable_row]
+    end
+  end
+  output[output[0] + 1] = ""
   output[output[0] + 1] = "## NR-06 and NR-12 handoff"
   output[output[0] + 1] = ""
   output[output[0] + 1] = "- NR-06 call-window work should use the path and exact-arity distributions above, together with " || setup_swaps || " setup and " || restoration_swaps || " restoration swaps (" || ratio_text(setup_swaps + restoration_swaps, instruction_calls) || " combined per instruction call across this portfolio run)."
   output[output[0] + 1] = "- Frame recycling supplied " || reused_frames || " of " || fresh_frames + reused_frames || " observed bytecode activations; preserve the per-workload rows before generalising from the aggregate."
-  output[output[0] + 1] = "- NR-12 should distinguish " || defensive_copies || " attributable argument-copy instructions from the unclassified copy population, and should treat " || copied_returns || " measured non-local RET_REG copies separately from " || moved_returns || " local moves."
+  output[output[0] + 1] = "- NR-12 should distinguish " || defensive_copies || " attributable argument-copy instructions from the unclassified copy population, and should treat " || copied_returns || " measured COPY-equivalent RET_REG assignments separately from " || moved_returns || " legacy local-move counts."
   output[output[0] + 1] = "- Dynamic selection occurred " || dynamic_selections || " times and signal unwind occurred " || unwind_events || " times. Zero values mean unobserved in these bounded portfolio cells, not unreachable VM paths; focused semantic fixtures cover the cold paths."
   output[output[0] + 1] = "- These aggregate conclusions are portfolio-wide for the exact " || entry_count || "-image set. Workload-specific conclusions must be drawn from call-census.csv and the retained raw profile for that entry."
   return write_lines(path, output)
@@ -1294,6 +1347,8 @@ write_summary_markdown: procedure = .int
   end
   output[output[0] + 1] = ""
   output[output[0] + 1] = "Negative deltas mean the candidate completed faster. Review raw samples, correctness output, profile status, allocation definitions, and N=2/3/4 sequence candidates before drawing a causality conclusion."
+  output[output[0] + 1] = ""
+  output[output[0] + 1] = "See [reference cleanup](call-census.md#reference-cleanup) for retirement counts and callable coverage by image."
   return write_lines(path, output)
 
 run_command_lines: procedure = .string[]

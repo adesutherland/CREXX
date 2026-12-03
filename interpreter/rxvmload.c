@@ -40,7 +40,9 @@
 #define RXPA_CATALOGUE_UNLOCK() ((void)pthread_mutex_unlock(&rxpa_catalogue_lock))
 #endif
 #include "rxvmintp.h"
+#include "rxinline_recipe.h"
 #include "rxvmlinkindex.h"
+#include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
@@ -228,6 +230,7 @@ static void free_rxpa_context(rxpa_context *context);
 static void free_interface_factory_registry(rxvm_context *context);
 static void free_interface_method_registry(rxvm_context *context);
 static void build_module_runtime_procedures(module *mod);
+static void build_module_inline_diagnostics(module *mod);
 static void build_module_dynamic_site_caches(module *mod);
 static void apply_rxpa_proc_policies(rxpa_context *context,
                                      size_t module_number);
@@ -430,6 +433,8 @@ static int rxinimod_common(rxvm_context *context,
 #ifdef CREXX_VM_PROFILING
     context->profile_mode = 0;
     context->profile_output = 0;
+    context->profile_select = 0;
+    context->profile_panel_error = 0;
     context->sequence_count = 0;
     context->sequence_output = 0;
 #endif
@@ -590,6 +595,11 @@ void rxfremod(rxvm_context *context) {
                 }
                 *p_entry->frame_free_list = 0;
             }
+            if (p_entry->inlined_private_owner == p_entry && p_entry->inlined_private) {
+                (void)rxvm_memory_release(p_entry->inlined_private);
+                p_entry->inlined_private = NULL;
+                p_entry->inlined_private_count = 0u;
+            }
         }
 
         if (!rxvm_program_generation_owns_module(context, (size_t)j)) {
@@ -613,6 +623,12 @@ void rxfremod(rxvm_context *context) {
             (void)rxvm_memory_release(context->modules[j]->execution_image);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_cache_slots);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_caches);
+        rxvm_meta_index_free(context->modules[j]->metadata_index);
+        (void)rxvm_memory_release(context->modules[j]->inline_diagnostic_maps);
+        (void)rxvm_memory_release(context->modules[j]->inline_diagnostic_frames);
+        (void)rxvm_memory_release(context->modules[j]->inline_exits);
+        (void)rxvm_memory_release(context->modules[j]->inline_ranges);
+        (void)rxvm_memory_release(context->modules[j]->inline_regions);
         if (context->modules[j]->proc_runtime_lookup)
             (void)rxvm_memory_release(context->modules[j]->proc_runtime_lookup);
         if (context->modules[j]->procedures)
@@ -740,6 +756,18 @@ static int compare_proc_runtime_lookup_entries(const void *left, const void *rig
     return 0;
 }
 
+/* Only local bytecode entries have a binarySpace during initial construction.
+ * Temporarily sort the existing lookup storage; its offset order is restored
+ * before any lookup or external binding can observe it. */
+static int compare_proc_runtime_starts(const void *left, const void *right) {
+    const proc_runtime *a = ((const proc_runtime_lookup_entry *)left)->runtime;
+    const proc_runtime *b = ((const proc_runtime_lookup_entry *)right)->runtime;
+    int a_owned = a->binarySpace != NULL;
+    int b_owned = b->binarySpace != NULL;
+    if (a_owned != b_owned) return b_owned - a_owned;
+    return (a->start > b->start) - (a->start < b->start);
+}
+
 static int module_runtime_procedure_seen(const proc_runtime_lookup_entry *lookup, size_t count, size_t offset) {
     size_t i;
 
@@ -789,11 +817,17 @@ static void init_module_runtime_procedure(module *mod, proc_runtime *runtime, si
 
     runtime->definition = definition;
     runtime->locals = definition->locals;
+    runtime->owned_locals = definition->locals;
+    runtime->inlined_private_count = 0u;
+    runtime->inlined_private = NULL;
+    runtime->inlined_private_owner = runtime;
     runtime->native_capabilities = 0u;
+    runtime->entry_state_kind = 0u;
     runtime->binarySpace = (!mod->native && definition->start != SIZE_MAX) ? &mod->segment : 0;
     runtime->frame_free_list_head = 0;
     runtime->frame_free_list = &runtime->frame_free_list_head;
     runtime->start = definition->start;
+    runtime->end = 0u;
     runtime->name = definition->name;
 #ifdef CREXX_VM_PROFILING
     runtime->profile_id = SIZE_MAX;
@@ -801,10 +835,211 @@ static void init_module_runtime_procedure(module *mod, proc_runtime *runtime, si
     runtime->native_invoker = NULL;
 }
 
+static int compare_inline_diagnostic_frames(const void *left, const void *right) {
+    uint32_t a = ((const rxvm_inline_diagnostic_frame *)left)->definition->frame_id;
+    uint32_t b = ((const rxvm_inline_diagnostic_frame *)right)->definition->frame_id;
+    return (a > b) - (a < b);
+}
+
+static int compare_inline_diagnostic_maps(const void *left, const void *right) {
+    size_t a = ((const rxvm_inline_diagnostic_map *)left)->definition->start;
+    size_t b = ((const rxvm_inline_diagnostic_map *)right)->definition->start;
+    return (a > b) - (a < b);
+}
+
+static int compare_inline_diagnostic_steps(const void *left, const void *right) {
+    uint32_t a = (*(const meta_source_step_constant *const *)left)->step_id;
+    uint32_t b = (*(const meta_source_step_constant *const *)right)->step_id;
+    return (a > b) - (a < b);
+}
+
+static const rxvm_inline_diagnostic_frame *inline_diagnostic_frame_by_id(
+        const module *mod, uint32_t id) {
+    size_t low = 0u, high = mod->inline_diagnostic_frame_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2u;
+        const rxvm_inline_diagnostic_frame *frame = &mod->inline_diagnostic_frames[middle];
+        uint32_t found = frame->definition->frame_id;
+        if (found == id) return frame;
+        if (found < id) low = middle + 1u;
+        else high = middle;
+    }
+    return NULL;
+}
+
+static void *inline_diagnostic_index(module *mod, size_t count, size_t size) {
+    void *index;
+    if (!count) return NULL;
+    if (count > SIZE_MAX / size)
+        RX_PANIC_OOM("size rxvm inline diagnostic index", SIZE_MAX, mod->name);
+    index = rxvm_memory_calloc_bytes(mod->memory_worker, count, size);
+    if (!index)
+        RX_PANIC_OOM("calloc rxvm inline diagnostic index", count * size, mod->name);
+    return index;
+}
+
+static void build_module_inline_diagnostics(module *mod) {
+    const meta_source_step_constant **steps;
+    size_t step_count = 0u, frame_index = 0u, map_index = 0u, step_index = 0u;
+    size_t index;
+    int offset;
+    mod->inline_diagnostic_frames = NULL;
+    mod->inline_diagnostic_maps = NULL;
+    mod->inline_diagnostic_frame_count = 0u;
+    mod->inline_diagnostic_map_count = 0u;
+    for (offset = mod->meta_head; offset != -1;) {
+        const meta_entry *meta = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+        if (meta->base.type == META_INLINE_FRAME) ++mod->inline_diagnostic_frame_count;
+        else if (meta->base.type == META_INLINE_MAP) ++mod->inline_diagnostic_map_count;
+        else if (meta->base.type == META_SOURCE_STEP) ++step_count;
+        offset = meta->next;
+    }
+    if (!mod->inline_diagnostic_frame_count) return;
+    mod->inline_diagnostic_frames = inline_diagnostic_index(mod,
+            mod->inline_diagnostic_frame_count, sizeof(*mod->inline_diagnostic_frames));
+    mod->inline_diagnostic_maps = inline_diagnostic_index(mod,
+            mod->inline_diagnostic_map_count, sizeof(*mod->inline_diagnostic_maps));
+    steps = inline_diagnostic_index(mod, step_count, sizeof(*steps));
+    for (offset = mod->meta_head; offset != -1;) {
+        const meta_entry *meta = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+        if (meta->base.type == META_INLINE_FRAME) {
+            rxvm_inline_diagnostic_frame *frame = &mod->inline_diagnostic_frames[frame_index++];
+            const meta_inline_frame_constant *definition = (const meta_inline_frame_constant *)meta;
+            frame->definition = definition;
+            frame->module_name = (const string_constant *)(mod->segment.const_pool + definition->module_name);
+            frame->procedure_name = (const string_constant *)(mod->segment.const_pool + definition->procedure_name);
+        } else if (meta->base.type == META_INLINE_MAP) {
+            mod->inline_diagnostic_maps[map_index++].definition = (const meta_inline_map_constant *)meta;
+        } else if (meta->base.type == META_SOURCE_STEP) {
+            steps[step_index++] = (const meta_source_step_constant *)meta;
+        }
+        offset = meta->next;
+    }
+    qsort(mod->inline_diagnostic_frames, mod->inline_diagnostic_frame_count,
+            sizeof(*mod->inline_diagnostic_frames), compare_inline_diagnostic_frames);
+    if (mod->inline_diagnostic_map_count)
+        qsort(mod->inline_diagnostic_maps, mod->inline_diagnostic_map_count,
+                sizeof(*mod->inline_diagnostic_maps), compare_inline_diagnostic_maps);
+    if (step_count) qsort(steps, step_count, sizeof(*steps), compare_inline_diagnostic_steps);
+    for (index = 0u; index < mod->inline_diagnostic_frame_count; ++index) {
+        rxvm_inline_diagnostic_frame *frame = &mod->inline_diagnostic_frames[index];
+        uint32_t step_id = frame->definition->callsite_step_id;
+        size_t low = 0u, high = step_count;
+        if (frame->definition->parent_id)
+            frame->parent = inline_diagnostic_frame_by_id(mod, frame->definition->parent_id);
+        while (step_id && low < high) {
+            size_t middle = low + (high - low) / 2u;
+            if (steps[middle]->step_id == step_id) {
+                frame->callsite = steps[middle];
+                break;
+            }
+            if (steps[middle]->step_id < step_id) low = middle + 1u;
+            else high = middle;
+        }
+    }
+    for (index = 0u; index < mod->inline_diagnostic_map_count; ++index) {
+        rxvm_inline_diagnostic_map *map = &mod->inline_diagnostic_maps[index];
+        map->frame = inline_diagnostic_frame_by_id(mod, map->definition->frame_id);
+    }
+    (void)rxvm_memory_release(steps);
+}
+
+static int compare_inline_regions(const void *left, const void *right) {
+    uint32_t a = ((const rxvm_inline_region *)left)->definition->region_id;
+    uint32_t b = ((const rxvm_inline_region *)right)->definition->region_id;
+    return (a > b) - (a < b);
+}
+
+static int compare_inline_ranges(const void *left, const void *right) {
+    size_t a = ((const rxvm_inline_range *)left)->definition->start;
+    size_t b = ((const rxvm_inline_range *)right)->definition->start;
+    return (a > b) - (a < b);
+}
+
+static int compare_inline_exits(const void *left, const void *right) {
+    const meta_inline_exit_constant *a = ((const rxvm_inline_exit *)left)->definition;
+    const meta_inline_exit_constant *b = ((const rxvm_inline_exit *)right)->definition;
+    if (a->region_id != b->region_id)
+        return (a->region_id > b->region_id) - (a->region_id < b->region_id);
+    if (a->order != b->order) return (a->order > b->order) - (a->order < b->order);
+    return (a->start > b->start) - (a->start < b->start);
+}
+
+static rxvm_inline_region *inline_region_by_id(module *mod, uint32_t id) {
+    size_t low = 0u, high = mod->inline_region_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2u;
+        rxvm_inline_region *region = &mod->inline_regions[middle];
+        uint32_t found = region->definition->region_id;
+        if (found == id) return region;
+        if (found < id) low = middle + 1u;
+        else high = middle;
+    }
+    return NULL;
+}
+
+/* The shared RXBIN validator has already checked ancestry, typed references,
+ * ranges and action phases. This only binds their immutable runtime owners. */
+static void build_module_inline_exits(module *mod) {
+    size_t regions = 0u, ranges = 0u, exits = 0u, index;
+    int offset;
+    mod->inline_regions = NULL;
+    mod->inline_ranges = NULL;
+    mod->inline_exits = NULL;
+    mod->inline_region_count = 0u;
+    mod->inline_range_count = 0u;
+    mod->inline_exit_count = 0u;
+    for (offset = mod->meta_head; offset != -1;) {
+        const meta_entry *meta = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+        if (meta->base.type == META_INLINE_REGION) ++mod->inline_region_count;
+        else if (meta->base.type == META_INLINE_RANGE) ++mod->inline_range_count;
+        else if (meta->base.type == META_INLINE_EXIT) ++mod->inline_exit_count;
+        offset = meta->next;
+    }
+    if (!mod->inline_region_count) return;
+    mod->inline_regions = inline_diagnostic_index(mod, mod->inline_region_count, sizeof(*mod->inline_regions));
+    mod->inline_ranges = inline_diagnostic_index(mod, mod->inline_range_count, sizeof(*mod->inline_ranges));
+    mod->inline_exits = inline_diagnostic_index(mod, mod->inline_exit_count, sizeof(*mod->inline_exits));
+    for (offset = mod->meta_head; offset != -1;) {
+        const meta_entry *meta = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+        if (meta->base.type == META_INLINE_REGION)
+            mod->inline_regions[regions++].definition = (const meta_inline_region_constant *)meta;
+        else if (meta->base.type == META_INLINE_RANGE)
+            mod->inline_ranges[ranges++].definition = (const meta_inline_range_constant *)meta;
+        else if (meta->base.type == META_INLINE_EXIT)
+            mod->inline_exits[exits++].definition = (const meta_inline_exit_constant *)meta;
+        offset = meta->next;
+    }
+    qsort(mod->inline_regions, regions, sizeof(*mod->inline_regions), compare_inline_regions);
+    if (ranges) qsort(mod->inline_ranges, ranges, sizeof(*mod->inline_ranges), compare_inline_ranges);
+    if (exits) qsort(mod->inline_exits, exits, sizeof(*mod->inline_exits), compare_inline_exits);
+    for (index = 0u; index < regions; ++index) {
+        rxvm_inline_region *region = &mod->inline_regions[index];
+        region->procedure = rxvm_get_module_runtime_procedure(mod, region->definition->procedure);
+        region->parent = inline_region_by_id(mod, region->definition->parent_id);
+    }
+    /* Resolve arbitrary ID order before computing depths. */
+    for (index = 0u; index < regions; ++index) {
+        const rxvm_inline_region *parent;
+        mod->inline_regions[index].depth = 1u;
+        for (parent = mod->inline_regions[index].parent; parent; parent = parent->parent)
+            ++mod->inline_regions[index].depth;
+    }
+    for (index = 0u; index < ranges; ++index)
+        mod->inline_ranges[index].region = inline_region_by_id(mod, mod->inline_ranges[index].definition->region_id);
+    for (index = 0u; index < exits; ++index) {
+        rxvm_inline_region *region = inline_region_by_id(mod, mod->inline_exits[index].definition->region_id);
+        mod->inline_exits[index].region = region;
+        if (!region->action_count) region->first_action = index;
+        ++region->action_count;
+    }
+}
+
 static void build_module_runtime_procedures(module *mod) {
     int i;
     size_t proc_index;
     size_t lookup_capacity;
+    size_t bytecode_count = 0u;
 
     mod->procedures = 0;
     mod->procedure_count = 0;
@@ -862,11 +1097,52 @@ static void build_module_runtime_procedures(module *mod) {
         proc_runtime *runtime = &mod->procedures[proc_index];
         init_module_runtime_procedure(mod, runtime, mod->proc_runtime_lookup[proc_index].offset);
         mod->proc_runtime_lookup[proc_index].runtime = runtime;
+        if (runtime->binarySpace) bytecode_count++;
     }
 
     if (mod->proc_runtime_lookup_size > 1) {
+        if (bytecode_count) {
+            size_t first = 0u;
+            qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
+                  sizeof(proc_runtime_lookup_entry), compare_proc_runtime_starts);
+            while (first < bytecode_count) {
+                size_t after = first + 1u;
+                size_t start = mod->proc_runtime_lookup[first].runtime->start;
+                size_t end = mod->segment.inst_size;
+                while (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start == start)
+                    after++;
+                if (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start < end)
+                    end = mod->proc_runtime_lookup[after].runtime->start;
+                while (first < after)
+                    mod->proc_runtime_lookup[first++].runtime->end = end;
+            }
+        }
         qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
               sizeof(proc_runtime_lookup_entry), compare_proc_runtime_lookup_entries);
+    } else if (bytecode_count) {
+        mod->proc_runtime_lookup[0].runtime->end = mod->segment.inst_size;
+    }
+    {
+        int metadata = mod->meta_head;
+        while (metadata != -1) {
+            const meta_entry *entry = (const meta_entry *)(mod->segment.const_pool + metadata);
+            if (entry->base.type == META_ENTRY_STATE) {
+                const meta_entry_state_constant *state = (const meta_entry_state_constant *)entry;
+                proc_runtime *runtime = rxvm_get_module_runtime_procedure(mod,state->procedure);
+                /* The codec guarantees a local main owner. Keep constructed
+                 * native module overlays subject to the same invariant. */
+                if (!runtime || runtime->binarySpace != &mod->segment ||
+                    state->version != RXBIN_ENTRY_STATE_VERSION || state->kind != RXBIN_ENTRY_PROGRAM_DEFAULT ||
+                    strcmp(runtime->name,"main")) {
+                    fprintf(stderr,"PANIC: Invalid program entry contract in module %s\n",mod->name);
+                    exit(-1);
+                }
+                runtime->entry_state_kind = state->kind;
+            }
+            metadata = entry->next;
+        }
     }
 }
 
@@ -1015,7 +1291,10 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
                                     ((expose_proc_constant *) c_entry)->procedure);
                             if (p_entry->start == SIZE_MAX ) { /* If not already linked up */
                                 p_entry->locals = p_entry_linked->locals;
+                                p_entry->inlined_private_owner = p_entry_linked->inlined_private_owner;
+                                p_entry->entry_state_kind = p_entry_linked->entry_state_kind;
                                 p_entry->start = p_entry_linked->start;
+                                p_entry->end = p_entry_linked->end;
                                 p_entry->binarySpace =
                                         p_entry_linked->binarySpace;
                                 p_entry->frame_free_list =
@@ -1060,6 +1339,64 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
         }
     }
 
+}
+
+/* Resolve sealed storage only after every module overlay has linked globals.
+ * This is pointer preparation, never an initializer or a public-name lookup. */
+int rxvm_resolve_inlined_privates(rxvm_context *context) {
+    size_t m, i;
+    for (m = 0u; m < context->num_modules; m++) {
+        module *owner = context->modules[m];
+        int at = owner->file ? owner->file->header.meta_head : -1;
+        while (at != -1) {
+            const meta_entry *entry = (const meta_entry *)(owner->segment.const_pool + at);
+            if (entry->base.type == META_INLINED_PRIVATE) {
+                const meta_inlined_private_constant *binding = (const meta_inlined_private_constant *)entry;
+                const string_constant *constant = (const string_constant *)(owner->segment.const_pool + binding->provider);
+                rxinl_module_ref_view selector;
+                proc_runtime *procedure = rxvm_get_module_runtime_procedure(owner,binding->procedure);
+                module *provider = NULL;
+                size_t count;
+                if (!procedure || procedure->binarySpace != &owner->segment ||
+                    !rxinl_module_ref_decode(constant->string,constant->string_len,&selector) || !selector.sealed)
+                    return -1;
+                for (i = 0u; i < context->num_modules; i++) {
+                    module *candidate = context->modules[i];
+                    if (candidate->file && owner->file &&
+                        candidate->file->semantic_graph == owner->file->semantic_graph &&
+                        candidate->file->semantic_module_index == selector.image_module) {
+                        if (provider) return -1;
+                        provider = candidate;
+                    }
+                }
+                if (!provider || (selector.self_relative && provider != owner) ||
+                    binding->global_index >= (uint32_t)provider->segment.globals ||
+                    !provider->globals[binding->global_index]) return -1;
+                if (procedure->locals < 0 || binding->owned_locals >= (uint32_t)procedure->locals) return -1;
+                count = (size_t)procedure->locals - binding->owned_locals;
+                if (!procedure->inlined_private) {
+                    procedure->inlined_private = rxvm_memory_calloc_bytes(owner->memory_worker,count,sizeof(*procedure->inlined_private));
+                    if (!procedure->inlined_private) return -1;
+                    procedure->owned_locals = (int)binding->owned_locals;
+                    procedure->inlined_private_count = count;
+                }
+                if (procedure->owned_locals != (int)binding->owned_locals ||
+                    procedure->inlined_private_count != count || binding->local_index < binding->owned_locals ||
+                    binding->local_index >= (uint32_t)procedure->locals) return -1;
+                procedure->inlined_private[binding->local_index - binding->owned_locals].storage = provider->globals[binding->global_index];
+                procedure->inlined_private[binding->local_index - binding->owned_locals].provider = provider;
+            }
+            at = entry->next;
+        }
+        for (i = 0u; i < owner->procedure_count; i++) {
+            proc_runtime *procedure = &owner->procedures[i];
+            size_t slot;
+            if (procedure->inlined_private_owner != procedure) continue;
+            for (slot = 0u; slot < procedure->inlined_private_count; slot++)
+                if (!procedure->inlined_private[slot].storage) return -1;
+        }
+    }
+    return 0;
 }
 
 /* Common Functionality to prep and link a module */
@@ -1137,7 +1474,11 @@ size_t rxvm_materialize_module_overlay(
     context->modules[n]->dynamic_site_cache_slots = 0;
     context->modules[n]->dynamic_site_caches = 0;
     context->modules[n]->dynamic_site_cache_count = 0u;
+    context->modules[n]->metadata_index = 0;
     build_module_runtime_procedures(context->modules[n]);
+    build_module_inline_diagnostics(context->modules[n]);
+    context->modules[n]->metadata_index = rxvm_meta_index_build(context->modules[n]);
+    build_module_inline_exits(context->modules[n]);
     build_module_dynamic_site_caches(context->modules[n]);
     context->link_dirty = 1;
     context->interface_method_registry_dirty = 1;

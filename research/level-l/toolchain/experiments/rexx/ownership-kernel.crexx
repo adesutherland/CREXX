@@ -1,0 +1,412 @@
+/* cREXX License (MIT). Bounded ownership algorithm experiment.
+ * Shared equations, fixture oracle and measurement boundary:
+ * ../common/ownership-contract.md. Numeric arrays stay on one mutable owner;
+ * no whole-array VALUE argument or return is used by the kernel.
+ */
+options levelb
+namespace ownershipkernel
+import rxfnsb
+
+main: procedure = .int
+  arg arguments = .string[]
+  size = 32; fixturename = 'forward'; algorithm = 'sweep'; indexing = 'linear'; counts = 1
+  iterations = 1; timers = 1; a = .int
+  do a = 1 to arguments[0] by 2
+    if a = arguments[0] then return usage()
+    option = arguments[a]; value = arguments[a + 1]
+    select
+      when option == '--size' then do
+        if datatype(value,'W') = 0 then return usage()
+        size = value as .int
+      end
+      when option == '--case' then fixturename = value
+      when option == '--algorithm' then algorithm = value
+      when option == '--index' then indexing = value
+      when option == '--counts' then do
+        if datatype(value,'W') = 0 then return usage()
+        counts = value as .int
+      end
+      when option == '--timers' then do
+        if datatype(value,'W') = 0 then return usage()
+        timers = value as .int
+      end
+      when option == '--iterations' then do
+        if datatype(value,'W') = 0 then return usage()
+        iterations = value as .int
+      end
+      otherwise return usage()
+    end
+  end
+  fixture = .int; worklist = .int; dense = .int
+  if fixturename == 'forward' then fixture = 0
+  else if fixturename == 'reverse' then fixture = 1
+  else if fixturename == 'feedback' then fixture = 2
+  else return usage()
+  if algorithm == 'worklist' then worklist = 1
+  else if algorithm == 'sweep' then worklist = 0
+  else return usage()
+  if indexing == 'dense' then dense = 1
+  else if indexing == 'linear' then dense = 0
+  else return usage()
+  if size < 8 | size > 4096 | (fixture = 2 & size % 8 <> 0) | counts < 0 | counts > 1 | iterations < 1 | iterations > 4096 | timers < 0 | timers > 1 then return usage()
+  failures = 0; census = 0; edges = 0; dependencies = 0; closure = 0; snapshottime = 0; oracle = 0; total = 0; cleanup = 0
+  iteration = .int; report = .string
+  batchstarted = time('us') as .int
+  do iteration = 1 to iterations
+    kernel = .kernel(size,fixture,worklist,dense,counts,timers)
+    failures = failures + kernel.run()
+    census = census + kernel.elapsed(1); edges = edges + kernel.elapsed(2)
+    dependencies = dependencies + kernel.elapsed(3); closure = closure + kernel.elapsed(4)
+    snapshottime = snapshottime + kernel.elapsed(5); oracle = oracle + kernel.elapsed(6); total = total + kernel.elapsed(7)
+    if iteration = iterations then report = kernel.report(fixturename,algorithm,indexing)
+    started = kernelclock(timers); kernel = .kernel; cleanup = cleanup + elapsedus(started,timers)
+  end
+  batchwall = elapsedus(batchstarted,1)
+  say report || '|timers=' || timers || '|iterations=' || iterations || '|counter.scope=owner|time.scope=mean' ||,
+    '|census.us=' || ((census as .float) / iterations) || '|edges.us=' || ((edges as .float) / iterations) ||,
+    '|dependencies.us=' || ((dependencies as .float) / iterations) || '|closure.us=' || ((closure as .float) / iterations) ||,
+    '|snapshot.us=' || ((snapshottime as .float) / iterations) || '|oracle.us=' || ((oracle as .float) / iterations) ||,
+    '|total.us=' || ((total as .float) / iterations) || '|cleanup.us=' || ((cleanup as .float) / iterations) || '|batch.failures=' || failures || '|batch.wall.us=' || batchwall || '|batch.wall.scope=batch'
+  return failures
+
+usage: procedure = .int
+  say 'usage: ownership-kernel [--size 8..4096] [--case forward|reverse|feedback] [--algorithm sweep|worklist] [--index linear|dense] [--counts 0|1] [--timers 0|1] [--iterations 1..4096]'
+  return 2
+
+kernelclock: procedure = .int
+  arg timers = .int
+  if timers = 0 then return 0
+  return time('us') as .int
+
+elapsedus: procedure = .int
+  arg started = .int, timers = .int
+  elapsed = kernelclock(timers) - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  return elapsed
+
+kernel: class
+  _size = .int; _roots = .int; _fixture = .int; _worklist = .int; _dense = .int; _counts = .int; _timers = .int
+  _count = .int; _taskcount = .int; _aliascount = .int; _payloadcount = .int; _copycount = .int
+  _bank = .int[]; _index = .int[]; _owned = .int[]; _state = .int[]; _map = .int[]; _snapshot = .int[]
+  _kind = .int[]; _destination = .int[]; _source = .int[]
+  _head = .int[]; _deptask = .int[]; _depnext = .int[]; _depcount = .int
+  _queue = .int[]; _pending = .int[]; _qhead = .int; _qtail = .int; _qsize = .int
+  _censusprobes = .int; _edgeprobes = .int; _rootcreates = .int; _rootlookups = .int
+  _nodeapps = .int; _aliasapps = .int; _payloadapps = .int; _copyapps = .int
+  _exposedprobes = .int; _changes = .int; _sweeps = .int; _pushes = .int; _pops = .int; _dedups = .int; _depvisits = .int
+  _snapshotcells = .int; _digest = .int
+  _censusus = .int; _edgesus = .int; _depsus = .int; _closureus = .int; _snapshotus = .int; _oracleus = .int; _totalus = .int
+  _phase = .int; _changed = .int; _failures = .int; _error = .int
+
+  *: factory
+    arg size = .int, fixture = .int, worklist = .int, dense = .int, counts = .int, timers = .int
+    _size = size; _fixture = fixture; _worklist = worklist; _dense = dense; _counts = counts; _timers = timers
+    _roots = size + (fixture = 2)
+    _count = 0; _taskcount = 0; _aliascount = 0; _payloadcount = 0; _copycount = 0
+    _depcount = 0; _qhead = 1; _qtail = 1; _qsize = 0
+    _censusprobes = 0; _edgeprobes = 0; _rootcreates = 0; _rootlookups = 0
+    _nodeapps = 0; _aliasapps = 0; _payloadapps = 0; _copyapps = 0
+    _exposedprobes = 0; _changes = 0; _sweeps = 0; _pushes = 0; _pops = 0; _dedups = 0; _depvisits = 0
+    _snapshotcells = 0; _digest = 0; _censusus = 0; _edgesus = 0; _depsus = 0; _closureus = 0; _snapshotus = 0; _oracleus = 0
+    _phase = 0; _changed = 0; _failures = 0; _error = 0; _totalus = 0
+    return
+
+  cell: method = .int
+    arg root = .int, facet = .int
+    return (root - 1) * 5 + facet + 1
+  at: method = .int
+    arg root = .int, facet = .int
+    return _state[(root - 1) * 5 + facet + 1]
+  rootnode: method = .int
+    arg bank = .int, index = .int
+    r = .int; slot = (bank - 1) * _size + index + 1
+    if _counts then _rootlookups = _rootlookups + 1
+    if _dense then do
+      if _counts then do
+        if _phase = 1 then _censusprobes = _censusprobes + 1
+        else _edgeprobes = _edgeprobes + 1
+      end
+      if _map[slot] > 0 then return _map[slot]
+    end
+    else do r = 1 to _count
+      if _counts then do
+        if _phase = 1 then _censusprobes = _censusprobes + 1
+        else _edgeprobes = _edgeprobes + 1
+      end
+      if _bank[r] = bank & _index[r] = index then return r
+    end
+    r = _count + 1; _count = r
+    _bank[r] = bank; _index[r] = index; _owned[r] = bank = 1
+    /* Owned roots represent explicit prefix clears, not dirty default C=2. */
+    _state[(r - 1) * 5 + 3] = (bank <> 1) * 2
+    _state[(r - 1) * 5 + 5] = (bank <> 1) * 2
+    if _dense then _map[slot] = r
+    if _counts then _rootcreates = _rootcreates + 1
+    return r
+  lookup: method = .int
+    arg ordinal = .int
+    bank = 1; index = ordinal - 1
+    if _fixture = 2 & ordinal = _roots then do; bank = 3; index = 0; end
+    else if _fixture = 2 & (ordinal - 1) % 8 = 6 then do
+      bank = 2; index = (ordinal - 1) <idiv> 8
+    end
+    return rootnode(bank,index)
+  addtask: method = .void
+    arg kind = .int, destination = .int, source = .int
+    _taskcount = _taskcount + 1
+    _kind[_taskcount] = kind; _destination[_taskcount] = destination; _source[_taskcount] = source
+    return
+  edge: method = .void
+    arg kind = .int, destination = .int, source = .int
+    d = lookup(destination); s = lookup(source)
+    call addtask(kind,d,s)
+    return
+
+  prepare: method = .void
+    i = .int; b = .int; s = .int; ignored = .int
+    started = kernelclock(_timers); _phase = 1
+    do i = 1 to _roots
+      _bank[i] = 0; _index[i] = 0; _owned[i] = 0
+    end
+    do i = 1 to _roots * 5; _state[i] = 0; end
+    if _dense then do i = 1 to _size * 3; _map[i] = 0; end
+    do i = 1 to _roots; ignored = lookup(i); end
+    if _fixture = 2 then do
+      do b = 0 to _size - 1 by 8
+        _state[b * 5 + 1] = 1
+        _state[(b + 6) * 5 + 1] = 1
+      end
+      _state[(_roots - 1) * 5 + 1] = 2
+      _state[(_roots - 1) * 5 + 2] = 1
+      _state[(_roots - 1) * 5 + 4] = 1
+    end
+    else do; _state[2] = 1; _state[5] = 2; end
+    _censusus = elapsedus(started,_timers); started = kernelclock(_timers); _phase = 2
+    if _fixture = 2 then do b = 0 to _size - 1 by 8
+      call edge(1,b + 1,b + 2)
+      call edge(1,b + 4,b + 5)
+      call edge(1,b + 7,b + 6)
+    end
+    _aliascount = _taskcount
+    do i = 1 to _roots; call addtask(2,i,0); end
+    if _fixture = 2 then do b = 0 to _size - 1 by 8
+      call edge(3,b + 3,b + 2)
+      call edge(3,b + 3,_roots)
+      call edge(3,b + 1,b + 3)
+    end
+    else do i = 1 to _size - 1
+      if _fixture = 1 then s = _size - i
+      else s = i
+      call edge(3,s + 1,s)
+    end
+    _payloadcount = _taskcount - _aliascount - _roots
+    if _fixture = 2 then do b = 0 to _size - 1 by 8
+      call edge(4,b + 4,b + 3)
+      call edge(4,b + 4,_roots)
+      call edge(4,b + 1,b + 2)
+    end
+    else do i = 1 to _size - 1
+      if _fixture = 1 then s = _size - i
+      else s = i
+      call edge(4,s + 1,s)
+    end
+    _copycount = _taskcount - _aliascount - _roots - _payloadcount
+    _edgesus = elapsedus(started,_timers)
+    return
+
+  dependency: method = .void
+    arg root = .int, facet = .int, task = .int
+    c = cell(root,facet); _depcount = _depcount + 1
+    _deptask[_depcount] = task; _depnext[_depcount] = _head[c]; _head[c] = _depcount
+    return
+  dependencies: method = .void
+    if _worklist = 0 then return
+    started = kernelclock(_timers)
+    t = .int; j = .int; i = .int; kind = .int; d = .int; s = .int
+    do i = 1 to _roots * 5; _head[i] = 0; end
+    do i = 1 to _taskcount; _queue[i] = 0; _pending[i] = 0; end
+    do t = 1 to _taskcount
+      kind = _kind[t]; d = _destination[t]; s = _source[t]
+      if kind = 1 then do
+        call dependency(d,0,t); call dependency(d,1,t); call dependency(s,1,t)
+        call dependency(s,2,t); call dependency(d,3,t); call dependency(s,3,t); call dependency(s,4,t)
+      end
+      else if kind = 2 then do
+        call dependency(d,1,t); call dependency(d,3,t)
+        if _bank[d] = 3 then do
+          call dependency(d,0,t)
+          do j = 1 to _roots
+            if _owned[j] = 0 then iterate
+            call dependency(j,0,t); call dependency(j,2,t); call dependency(j,4,t)
+          end
+        end
+      end
+      else if kind = 3 then call dependency(s,2,t)
+      else call dependency(s,4,t)
+    end
+    _depsus = elapsedus(started,_timers)
+    return
+  enqueue: method = .void
+    arg task = .int
+    if _pending[task] then do
+      if _counts then _dedups = _dedups + 1
+      return
+    end
+    if _qsize = _taskcount then do; _error = 1; return; end
+    _queue[_qtail] = task; _qtail = _qtail % _taskcount + 1
+    _qsize = _qsize + 1; _pending[task] = 1
+    if _counts then _pushes = _pushes + 1
+    return
+  join: method = .void
+    arg root = .int, facet = .int, value = .int
+    c = cell(root,facet); a = .int
+    if value <= _state[c] then return
+    _state[c] = value; _changed = 1
+    if _counts then _changes = _changes + 1
+    if _worklist then do
+      a = _head[c]
+      do while a > 0
+        if _counts then _depvisits = _depvisits + 1
+        call enqueue(_deptask[a])
+        a = _depnext[a]
+      end
+    end
+    return
+  apply: method = .void
+    arg task = .int
+    kind = _kind[task]; d = _destination[task]; s = _source[task]; j = .int
+    if kind = 1 then do
+      if _counts then _aliasapps = _aliasapps + 1
+      call join(s,0,at(d,0)); call join(s,1,at(d,1))
+      call join(d,2,max(at(s,2),at(s,1)))
+      call join(s,3,at(d,3)); call join(d,4,max(at(s,4),at(s,3)))
+    end
+    else if kind = 2 then do
+      if _counts then _nodeapps = _nodeapps + 1
+      call join(d,2,at(d,1)); call join(d,4,at(d,3))
+      if _bank[d] <> 3 then return
+      do j = 1 to _roots
+        if _counts then _exposedprobes = _exposedprobes + 1
+        if _owned[j] = 0 | at(j,0) = 0 then iterate
+        call join(j,0,at(d,0)); call join(j,1,at(d,1)); call join(d,2,at(j,2))
+        call join(j,3,at(d,3)); call join(d,4,at(j,4))
+      end
+    end
+    else if kind = 3 then do
+      if _counts then _payloadapps = _payloadapps + 1
+      call join(d,1,at(s,2))
+    end
+    else do
+      if _counts then _copyapps = _copyapps + 1
+      call join(d,3,at(s,4))
+    end
+    return
+  closure: method = .void
+    t = .int; started = kernelclock(_timers)
+    if _worklist then do
+      /* Initial node-first FIFO order exposes late identity activation. */
+      do t = _aliascount + 1 to _aliascount + _roots; call enqueue(t); end
+      do t = 1 to _aliascount; call enqueue(t); end
+      do t = _aliascount + _roots + 1 to _taskcount; call enqueue(t); end
+      do while _qsize > 0 & _error = 0
+        t = _queue[_qhead]; _qhead = _qhead % _taskcount + 1
+        _qsize = _qsize - 1; _pending[t] = 0
+        if _counts then _pops = _pops + 1
+        call apply(t)
+      end
+    end
+    else do
+      _changed = 1
+      do while _changed
+        _changed = 0
+        if _counts then _sweeps = _sweeps + 1
+        do t = 1 to _taskcount; call apply(t); end
+      end
+    end
+    _closureus = elapsedus(started,_timers)
+    return
+
+  expected: method = .int
+    arg root = .int, facet = .int
+    if _fixture = 2 then do
+      if root = _roots then do
+        if facet = 0 | facet = 2 | facet = 4 then return 2
+        return 1
+      end
+      position = (root - 1) % 8 + 1
+      if position = 1 | position = 2 then do
+        if facet < 3 then return 2
+        return 1
+      end
+      if position = 3 then do
+        if facet = 1 | facet = 2 then return 2
+        return 0
+      end
+      if position = 4 | position = 5 then do
+        if facet > 2 then return 2
+        return 0
+      end
+      if position = 6 then do
+        if facet = 0 then return 2
+        return 1
+      end
+      if position = 7 then do
+        if facet = 0 then return 1
+        if facet = 2 | facet = 4 then return 2
+        return 0
+      end
+      return 0
+    end
+    if facet = 0 then return 0
+    if facet = 1 | facet = 2 then return 1
+    if facet = 3 & root = 1 then return 0
+    return 2
+  copysnapshot: method = .void
+    r = .int; f = .int; c = .int; expecteddigest = 0
+    started = kernelclock(_timers)
+    do r = 1 to _roots
+      do f = 0 to 4
+        c = cell(r,f); _snapshot[c] = _state[c]
+        if _counts then _snapshotcells = _snapshotcells + 1
+      end
+    end
+    _snapshotus = elapsedus(started,_timers); started = kernelclock(_timers)
+    do r = 1 to _roots
+      do f = 0 to 4
+        c = cell(r,f); wanted = expected(r,f)
+        if _snapshot[c] <> wanted then _failures = _failures + 1
+        _digest = (_digest * 131 + _snapshot[c] + 1) % 1000000007
+        expecteddigest = (expecteddigest * 131 + wanted + 1) % 1000000007
+      end
+    end
+    if _digest <> expecteddigest then _failures = _failures + 1
+    /* Deliberate numeric cell copy remains independent of source mutation. */
+    _state[1] = 2 - _state[1]
+    if _snapshot[1] <> expected(1,0) then _failures = _failures + 1
+    _oracleus = elapsedus(started,_timers)
+    return
+  run: method = .int
+    started = kernelclock(_timers)
+    call prepare(); call dependencies(); call closure(); call copysnapshot()
+    if _error then _failures = _failures + 1
+    _totalus = elapsedus(started,_timers)
+    return _failures
+  elapsed: method = .int
+    arg phase = .int
+    if phase = 1 then return _censusus
+    if phase = 2 then return _edgesus
+    if phase = 3 then return _depsus
+    if phase = 4 then return _closureus
+    if phase = 5 then return _snapshotus
+    if phase = 6 then return _oracleus
+    return _totalus
+  report: method = .string
+    arg fixture = .string, algorithm = .string, indexing = .string
+    status = 'ok'
+    if _failures > 0 then status = 'failed'
+    return 'OWNERSHIP_KERNEL|engine=L|status=' || status || '|case=' || fixture || '|size=' || _size || '|algorithm=' || algorithm || '|index=' || indexing || '|counts=' || _counts ||,
+      '|storage=arrays|roots=' || _roots || '|aliases=' || _aliascount || '|payloads=' || _payloadcount || '|copies=' || _copycount || '|tasks=' || _taskcount || '|dependencies=' || _depcount ||,
+      '|root.probes.census=' || _censusprobes || '|root.probes.edges=' || _edgeprobes || '|root.lookups=' || _rootlookups || '|root.creates=' || _rootcreates ||,
+      '|node.applications=' || _nodeapps || '|alias.applications=' || _aliasapps || '|payload.applications=' || _payloadapps || '|copy.applications=' || _copyapps ||,
+      '|exposed.probes=' || _exposedprobes || '|facet.changes=' || _changes || '|sweeps=' || _sweeps || '|queue.pushes=' || _pushes || '|queue.pops=' || _pops ||,
+      '|queue.dedups=' || _dedups || '|dependency.visits=' || _depvisits || '|snapshot.cells=' || _snapshotcells || '|digest=' || _digest || '|failures=' || _failures

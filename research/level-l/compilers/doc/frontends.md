@@ -68,7 +68,10 @@ The AST and IR own their storage; borrowed node/value handles follow Level L's
 owner/revision rules. Keep their owning result alive while using borrowed views.
 Independent requests can succeed or fail without invalidating an earlier
 request's tree or module. This establishes ordinary sequential service reuse;
-concurrent reentrancy and interpreted-group activation remain later gates.
+concurrent reentrancy is not qualified. C INTERPRET and Rexx source calls use
+these frontend services under the implemented bounded
+[dynamic execution contract](levelc-architecture.md#dynamic-execution-strategy);
+they do not extend G's admitted profile.
 
 The budget bounds source bytes and semantic visits, with a token-layout bound
 of sixteen times that budget. The IR builder receives the same entry limit and
@@ -253,13 +256,21 @@ label alone proves arbitrary abnormal control flow.
 
 ## Imported contracts
 
-[`llcompilercontracts.crexx`](../common/llcompilercontracts.crexx) is a Level B
-RXBIN007 reader. It validates the image envelope, directory ranges/alignment,
-reserved fields, expansion bounds, constant/metadata record framing, ordered IDs,
-and the selected callable/export/type/member/autoload records. Its bounded LZSS
-decoder expands only the constant and metadata sections. Unused code sections
-and unneeded metadata payloads stay opaque; this is not full object-file or
-production metadata conformance.
+[`llbinmeta`](../../../../langtools/common/llbinmeta.crexx) owns the Level B
+RXBIN007 reader: envelope, directory ranges/alignment, reserved fields,
+expansion bounds, constant/metadata record framing, ordered IDs and selected
+callable/export/type/member/autoload records. Its bounded LZSS decoder expands
+only the constant and metadata sections. Unused code sections and unneeded
+metadata payloads stay opaque; this is not full object-file or production
+metadata conformance.
+
+[`llcompilercontracts.crexx`](../common/llcompilercontracts.crexx) adapts that
+reader's catalog and selected signatures to compiler admission. Its text
+signature parser serves bootstrap/G imports and established C runtime ABI
+checks. C prepared provider bindings use binutils `rxcontract` for signature
+grammar, acquisition and bounded projection; the common adapter retains those
+projected fields without reparsing signature text. Language-specific callable
+and type admission remain with the compiler consumers.
 
 G LENGTH must resolve to `rxfnsb.length`, returning `.int` with one required
 `.string`. The Classic LENGTH/DIGITS/ARG routes check their actual exported
@@ -272,8 +283,9 @@ names, malformed literal-default metadata and unsupported types fail with a
 source location. Defaults remain in the provider; imported metadata supplies
 optionality, not a value to insert in the caller.
 Runtime packages are metadata inputs; they are separate from the compiler's
-B/L host imports. Full Classic packaging still has its existing G build
-prerequisite, which this frontend does not import.
+B/L host imports. The current Classic runtime is built from B with explicit
+B/Unicode/native-provider dependencies; C-only preparation does not require
+the G compiler or `rxfnsg`.
 
 ## Errors and recovery boundary
 

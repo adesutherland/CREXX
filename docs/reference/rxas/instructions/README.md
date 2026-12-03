@@ -1,7 +1,8 @@
 # RXAS Instruction Sections
 
-These files contain one section for every RXAS mnemonic, grouped for human
-reading rather than opcode order.
+These files group documented RXAS mnemonics for human reading rather than
+opcode order. The [reference overview](../README.md) lists remaining coverage
+gaps.
 
 ## Human Reference Format
 
@@ -46,11 +47,11 @@ explicitly marks it as a fragment.
 | Integer, Logical, And Boolean | 44 | [03-integer-logical-and-boolean.md](03-integer-logical-and-boolean.md) |
 | Floating Point | 24 | [04-floating-point.md](04-floating-point.md) |
 | Decimal And Numeric Settings | 46 | [05-decimal-and-numeric-settings.md](05-decimal-and-numeric-settings.md) |
-| Strings And Characters | 34 | [06-strings-and-characters.md](06-strings-and-characters.md) |
-| Binary Memory | 43 | [07-binary-memory.md](07-binary-memory.md) |
-| Arrays, Attributes, References, And Objects | 41 | [08-arrays-attributes-references-and-objects.md](08-arrays-attributes-references-and-objects.md) |
-| I/O, Sockets, Processes, And Time | 44 | [09-io-sockets-processes-and-time.md](09-io-sockets-processes-and-time.md) |
-| Signals, Breakpoints, And Runtime | 19 | [10-signals-breakpoints-and-runtime.md](10-signals-breakpoints-and-runtime.md) |
+| Strings And Characters | 31 | [06-strings-and-characters.md](06-strings-and-characters.md) |
+| Binary Memory | 41 | [07-binary-memory.md](07-binary-memory.md) |
+| Arrays, Attributes, References, And Objects | 37 | [08-arrays-attributes-references-and-objects.md](08-arrays-attributes-references-and-objects.md) |
+| I/O, Sockets, Processes, And Time | 49 | [09-io-sockets-processes-and-time.md](09-io-sockets-processes-and-time.md) |
+| Signals, Breakpoints, And Runtime | 18 | [10-signals-breakpoints-and-runtime.md](10-signals-breakpoints-and-runtime.md) |
 | Metadata And Introspection | 23 | [11-metadata-and-introspection.md](11-metadata-and-introspection.md) |
 | Large And Fused Instructions | 29 | [12-large-instructions.md](12-large-instructions.md) |
 | Uncategorized Review | 0 | [99-uncategorized-review.md](99-uncategorized-review.md) |

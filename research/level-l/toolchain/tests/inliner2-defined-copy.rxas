@@ -1,0 +1,9 @@
+* No source CALL: normal COPY defines the value consumed by ITOS and SAY.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,5
+copy r1,r0
+itos r1
+say r1
+ret 0

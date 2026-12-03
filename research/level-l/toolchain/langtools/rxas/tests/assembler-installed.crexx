@@ -1,0 +1,207 @@
+/* cREXX License (MIT). Installed library consumer with an explicit provider. */
+options levelb
+import llir
+import llrxasassemble
+import llrxasmachine
+import llrxasrecords
+import lllimits
+import llgraphobserve
+
+main: procedure = .int
+  arg files = .string[]
+  policyok = .int
+  if files[0] <> 1 then return 2
+  nl = '0a'x
+  source = 'main() .locals=1' || nl || 'load r0,42' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
+  assembler_service = .llrxasassemble..service()
+  assembled = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service')
+  if assembled.status() <> 'ok' then do; say assembled.diagnostic(); return 1; end
+  firstoutput = assembled.output(); firstimage = firstoutput.chunk(1); work = assembled.usedwork()
+  if firstoutput.bytes() < 8 | work < 2 then do; say 'FAIL|complete owned binary and positive usage'; return 1; end
+  exact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',work)
+  if exact.status() <> 'ok' then do; say 'FAIL|exact construction work: ' || exact.diagnostic(); return 1; end
+  shortwork = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',work - 1)
+  if shortwork.status() <> 'limit' | shortwork.output().bytes() <> 0 then do; say 'FAIL|one-short work exposes no partial output'; return 1; end
+  shortbytes = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,1)
+  if shortbytes.status() <> 'limit' | shortbytes.output().bytes() <> 0 then do; say 'FAIL|byte refusal exposes no partial output'; return 1; end
+  malformed = 'main() .locals=0' || nl || 'br missing' || nl
+  refused = assembler_service.assemble(malformed as .binary,'invalid.rxas','installed:invalid')
+  if refused.status() <> 'invalid' | refused.output().bytes() <> 0 then do; say 'FAIL|invalid fixup exposes no partial output'; return 1; end
+  repeated = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service')
+  if repeated.status() <> 'ok' then do; say 'FAIL|valid reuse after refusals'; return 1; end
+  output = repeated.output(); image = output.chunk(1); same = 0
+  assembler bineq same,firstimage,image
+  if same = 0 | firstoutput.bytes() <> output.bytes() then do; say 'FAIL|earlier owned result changed'; return 1; end
+  if repeated.optimizationwork() <> 0 | repeated.optimizationbytes() <> 0 | repeated.assemblywork() <> repeated.usedwork() | repeated.assemblybytes() <> repeated.usedbytes() then do
+    say 'FAIL|OFF constructs no optimization ledger'; return 1
+  end
+  fast = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1)
+  if fast.status() <> 'ok' then do; say 'FAIL|fast assembly: ' || fast.diagnostic(); return 1; end
+  fastoutput = fast.output(); fastimage = fastoutput.chunk(1); optwork = fast.optimizationwork()
+  if optwork < 2 | fast.optimizationbytes() < 1 | fast.usedwork() <> fast.assemblywork() + optwork | fast.usedbytes() <> fast.assemblybytes() + fast.optimizationbytes() then do
+    say 'FAIL|separate fast and assembly usage'; return 1
+  end
+  fastexact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,optwork)
+  if fastexact.status() <> 'ok' | fastexact.optimizationwork() <> optwork then do; say 'FAIL|exact fast work'; return 1; end
+  /* Exercise both original validation and final native encoding through the
+   * advisory entry, preserving the independent 42-output hand program. */
+  policytoken = lllimits..beginpolicy()
+  do
+    advised = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',1,1,,1,1,1)
+    policyok = advised.status() = 'ok' & advised.assemblywork() > 1 & advised.assemblybytes() > 1 & advised.optimizationwork() > 1 & advised.optimizationbytes() > 1
+    if policyok then do
+      advisedoutput = advised.output(); advisedimage = advisedoutput.chunk(1)
+      assembler bineq same,fastimage,advisedimage
+      policyok = same & advisedoutput.bytes() = fastoutput.bytes()
+    end
+    call lllimits..endpolicy(policytoken)
+  on signal as problem
+    call lllimits..endpolicy(policytoken)
+    say 'FAIL|advisory physical assembly signalled: ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
+  if policyok = 0 then do; say 'FAIL|advisory validation and encoding produce the complete unchanged hand image'; return 1; end
+  fastshort = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,optwork - 1)
+  if fastshort.status() <> 'limit' | fastshort.output().bytes() <> 0 then do; say 'FAIL|one-short fast work publishes no image'; return 1; end
+  fastbytes = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,,1)
+  if fastbytes.status() <> 'limit' | fastbytes.output().bytes() <> 0 then do; say 'FAIL|fast bytes publish no image'; return 1; end
+  aggregate = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2)
+  if aggregate.status() <> 'ok' | aggregate.optimizationwork() < optwork then do; say 'FAIL|explicit aggregate level'; return 1; end
+  aggregatework = aggregate.optimizationwork()
+  focus = .llgraphobserve..focus('rxas.legacy')
+  recorder = .llgraphobserve..session(focus)
+  observed = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,,,reference recorder)
+  if observed.status() <> 'ok' | observed.assemblywork() <> aggregate.assemblywork() | observed.assemblybytes() <> aggregate.assemblybytes() | observed.optimizationwork() <> aggregatework | observed.optimizationbytes() <> aggregate.optimizationbytes() then do
+    say 'FAIL|observer changes decision or public ledgers'; return 1
+  end
+  aggregateoutput = aggregate.output(); aggregateimage = aggregateoutput.chunk(1)
+  observedoutput = observed.output(); observedimage = observedoutput.chunk(1)
+  assembler bineq same,aggregateimage,observedimage
+  if same = 0 | aggregateoutput.bytes() <> observedoutput.bytes() then do; say 'FAIL|observer changes image'; return 1; end
+  saturated = .llgraphobserve..session(focus,1,512,256,1,16)
+  ignored = saturated.counter('saturation.prefill'); ignored = saturated.counter('saturation.overflow')
+  if saturated.status() <> 'truncated' then do; say 'FAIL|recorder saturation setup'; return 1; end
+  saturatedresult = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,,,reference saturated)
+  if saturatedresult.status() <> 'ok' | saturatedresult.assemblywork() <> aggregate.assemblywork() | saturatedresult.assemblybytes() <> aggregate.assemblybytes() | saturatedresult.optimizationwork() <> aggregatework | saturatedresult.optimizationbytes() <> aggregate.optimizationbytes() then do
+    say 'FAIL|saturated observer changes decision or public ledgers'; return 1
+  end
+  saturatedoutput = saturatedresult.output(); saturatedimage = saturatedoutput.chunk(1)
+  assembler bineq same,aggregateimage,saturatedimage
+  if same = 0 | aggregateoutput.bytes() <> saturatedoutput.bytes() then do; say 'FAIL|saturated observer changes image'; return 1; end
+  aggregateexact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,aggregatework)
+  if aggregateexact.status() <> 'ok' | aggregateexact.optimizationwork() <> aggregatework then do; say 'FAIL|exact cumulative aggregate allowance'; return 1; end
+  aggregateshort = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,aggregatework - 1)
+  if aggregateshort.status() <> 'limit' | aggregateshort.output().bytes() <> 0 then do; say 'FAIL|one-short aggregate work publishes no image'; return 1; end
+  invalidlevel = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,3)
+  if invalidlevel.status() <> 'invalid' | invalidlevel.output().bytes() <> 0 then do; say 'FAIL|invalid assembly level'; return 1; end
+  fastinvalid = assembler_service.assemble(malformed as .binary,'invalid.rxas','installed:invalid',,,,1)
+  if fastinvalid.status() <> 'invalid' | fastinvalid.output().bytes() <> 0 then do; say 'FAIL|fast validates before optional deletion'; return 1; end
+  deadframe = 'main() .locals=0' || nl || 'ret 0' || nl || '.inlineframe 1 1 "invalid.rxas" "main" 0' || nl || 'say "unreachable"' || nl || 'ret 0' || nl
+  refusedframe = assembler_service.assemble(deadframe as .binary,'invalid-frame.rxas','installed:invalid-frame',,,,1)
+  if refusedframe.status() <> 'invalid' | refusedframe.output().bytes() <> 0 | refusedframe.optimizationwork() < 1 then do
+    say 'FAIL|dead-code frame cycle cannot disappear before source admission'; return 1
+  end
+  /* Retired source syntax is rejected before optional diagnostic omission. */
+  traceinput = 'main() .locals=1' || nl || '.traceevent "A" 6 "K" "S" "s" 0 0 0 0 "" ""' || nl || 'ret 0' || nl
+  badtrace = assembler_service.assemble(traceinput as .binary,'trace-invalid.rxas','fixture:trace-invalid',,,,1)
+  if badtrace.status() <> 'invalid' | badtrace.output().bytes() <> 0 then do; say 'FAIL|TRACE admission precedes diagnostic omission'; return 1; end
+  bounded_output = .llir..output
+  if boundedcontrol(reference assembler_service,source,deadframe,bounded_output) = 0 then return 1
+  fastagain = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1)
+  if fastagain.status() <> 'ok' then do; say 'FAIL|fast valid reuse'; return 1; end
+  output = fastagain.output(); image = output.chunk(1)
+  assembler bineq same,fastimage,image
+  if same = 0 | fastoutput.bytes() <> output.bytes() then do; say 'FAIL|earlier fast result changed'; return 1; end
+  oldimage = firstoutput.chunk(1)
+  assembler bineq same,firstimage,oldimage
+  if same = 0 then do; say 'FAIL|earlier OFF owner changed after fast requests'; return 1; end
+  path = files[1]; mode = 'wb'; handle = 0; status = 0
+  assembler fopen handle,path,mode
+  if handle = 0 then return 1
+  do i = 1 to bounded_output.chunks()
+    part = bounded_output.chunk(i)
+    assembler fwriteb handle,part
+    assembler ferror status,handle
+    if status <> 0 then leave
+  end
+  closed = 0
+  assembler fclose closed,handle
+  if status <> 0 | closed <> 0 then return 1
+  say 'RXAS_OFF_SERVICE_INSTALLED|PASS'
+  say 'RXAS_FAST_SERVICE_INSTALLED|PASS'
+  return 0
+
+boundedcontrol: procedure = .int
+  arg service = reference .llrxasassemble..service, source = .string, deadframe = .string, expose encoded = .llir..output
+  same = .int
+  assembler_service = dereference service
+  nl = '0a'x
+  work = 1000000; bytes = 67108864
+  name = 'bounded-service.rxas'; artifact = 'fixture:bounded-service'
+  original = assembler_service.assemble(source as .binary,name,artifact)
+  lowwork = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,work,bytes,0,bytes)
+  lowbytes = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,work,bytes,work,0)
+  if original.status() \== 'ok' | lowwork.status() \== 'ok' | lowbytes.status() \== 'ok' then do
+    say 'FAIL|zero optional allowance must encode a valid source: ' || lowwork.diagnostic() || ' ' || lowbytes.diagnostic(); return 0
+  end
+  if lowwork.effort() \== 'partial-work' | lowbytes.effort() \== 'partial-bytes' then do
+    say 'FAIL|bounded physical refusal must identify work or bytes'; return 0
+  end
+  if lowwork.optimizationwork() <> 0 | lowwork.optimizationbytes() <> 0 | lowwork.optimizationchanges() <> 0 | lowbytes.optimizationwork() <> 0 | lowbytes.optimizationbytes() <> 0 | lowbytes.optimizationchanges() <> 0 then do
+    say 'FAIL|refused physical reservation was spent or applied'; return 0
+  end
+  baseline_output = original.output(); baseline = baseline_output.chunk(1)
+  low_output = lowwork.output(); low_image = low_output.chunk(1)
+  assembler bineq same,baseline,low_image
+  if same = 0 then do; say 'FAIL|zero-work physical image differs from hand input'; return 0; end
+  low_output = lowbytes.output(); low_image = low_output.chunk(1)
+  assembler bineq same,baseline,low_image
+  if same = 0 then do; say 'FAIL|zero-byte physical image differs from hand input'; return 0; end
+
+  /* Instructions following RET have no incoming edge. Both optimized
+   * receipts must retain their deletion and still report the value 42. */
+  edited = source || 'say "UNREACHABLE"' || nl || 'ret 1' || nl
+  strict = assembler_service.assemble(edited as .binary,name,artifact,,,,2)
+  full = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,work,bytes)
+  if strict.status() \== 'ok' | full.status() \== 'ok' | full.effort() \== 'complete' | full.optimizationchanges() < 2 then do
+    say 'FAIL|complete bounded physical optimization: ' || strict.diagnostic() || ' ' || full.diagnostic(); return 0
+  end
+  full_output = full.output(); full_image = full_output.chunk(1)
+  strict_output = strict.output(); strict_image = strict_output.chunk(1)
+  assembler bineq same,strict_image,full_image
+  if same = 0 | strict.usedwork() <> full.usedwork() | strict.usedbytes() <> full.usedbytes() then do
+    say 'FAIL|complete bounded assembly changed image or total accounting'; return 0
+  end
+  cutwork = full.optimizationwork() - 1
+  retained = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,cutwork,bytes)
+  if retained.status() \== 'ok' | retained.effort() \== 'partial-work' | retained.optimizationwork() <> cutwork | retained.optimizationchanges() <> full.optimizationchanges() then do
+    say 'FAIL|late bounded cutoff must retain committed physical edits: ' || retained.diagnostic(); return 0
+  end
+  retained_output = retained.output(); retained_image = retained_output.chunk(1)
+  assembler bineq same,full_image,retained_image
+  if same = 0 then do; say 'FAIL|late physical cutoff altered the committed queue'; return 0; end
+
+  refused = assembler_service.assemblebounded(deadframe as .binary,name,artifact,work,bytes,work,bytes,0,0)
+  if refused.status() \== 'invalid' | refused.output().bytes() <> 0 | refused.effort() \== '' then do
+    say 'FAIL|optional cutoff must not turn invalid original metadata into an image'; return 0
+  end
+  refused = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,1,bytes,0,0)
+  if refused.status() \== 'limit' | refused.output().bytes() <> 0 | refused.effort() \== '' then do
+    say 'FAIL|optional cutoff must not bypass a mandatory queue limit'; return 0
+  end
+  /* An empty admitted queue can test the ledger without constructing a
+   * synthetic proof or pretending its overspend was a future request. */
+  rows = .llrxasrecords..record[]
+  empty = .llrxasrecords..module(name,artifact,''x as .binary,rows,0,0,'',0,0,0)
+  machine = .llrxasmachine..stream(reference empty,work,bytes)
+  if machine.configureeffort(1,1) = 0 then return 0
+  if machine.prepare() = 0 then return 0
+  if machine.seal() = 0 then return 0
+  if machine.startoptional() = 0 then return 0
+  debit = machine.settlechild(2,0)
+  ended = machine.endoptional()
+  if debit | ended | machine.status() \== 'invalid' | machine.effortwork() <> 0 then do
+    say 'FAIL|child overreport must stay invalid and leave the ledger unchanged'; return 0
+  end
+  assembler move encoded,retained_output
+  return 1

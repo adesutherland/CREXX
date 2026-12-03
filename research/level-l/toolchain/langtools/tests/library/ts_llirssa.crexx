@@ -1,0 +1,846 @@
+/* cREXX License (MIT). Independent sparse-definition and typed-slot facts. */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import llirssa
+import llirssair
+import lllimits
+
+main: procedure = .int
+  failures = querybatches() + orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + coldroots() + typedslots() + attributepaths() + refusal()
+  say 'failures=' || failures
+  return failures
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+/** Independent four-row target: storage x/y both BASE x, domain1 both11.
+ * Inputs are authored numerically rather than captured from scalar output. */
+batchpacket: procedure = .binary
+  arg state = .int, x = .int, y = .int
+  packet = .binary; call binresize packet,16 * <sizeof..int>
+  <packed..int>(0) packet = 1; <packed..int>(1) packet = state; <packed..int>(2) packet = x; <packed..int>(3) packet = 0
+  <packed..int>(4) packet = 1; <packed..int>(5) packet = state; <packed..int>(6) packet = y; <packed..int>(7) packet = 0
+  <packed..int>(8) packet = 2; <packed..int>(9) packet = state; <packed..int>(10) packet = -1; <packed..int>(11) packet = 1
+  <packed..int>(12) packet = 2; <packed..int>(13) packet = state; <packed..int>(14) packet = -2; <packed..int>(15) packet = 1
+  return packet
+batchanswers: procedure = .int
+  arg reply = .binary, base = .int, literal = .int, message = .string
+  if <blen>(reply) <> 4 * <sizeof..int> then return check(0,message || ': reply extent')
+  return check(<packed..int>(0) reply = base & <packed..int>(1) reply = base & <packed..int>(2) reply = literal & <packed..int>(3) reply = literal,message)
+batchrefusal: procedure = .int
+  arg subject = .llirssa..persistent, packet = .binary, message = .string
+  failures = 0
+  do
+    reply = subject.querybatch(packet)
+    failures = check(<blen>(reply) = 0 & subject.status() = 'invalid',message)
+  on signal as problem
+    failures = check(0,message || ': unexpected signal ' || problem.name())
+  end
+  return failures
+
+querybatches: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('synchronous query batch hand target')
+  fn = draft.function('batch',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  foreignfn = draft.function('foreign',contract.voidtype()); foreignentry = foreignfn.block('entry'); call foreignentry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  complete = .llirssa..persistent(reference index,'fixture.batch')
+  x = complete.location(fn.id()); y = complete.location(fn.id()); other = complete.location(foreignfn.id())
+  initial = complete.entry(fn.id()); foreignstate = complete.entry(foreignfn.id())
+  literal = complete.value('constant',1,11,0,0,0,0,1,1)
+  loaded = complete.transfer(initial,entry.id()); ignored = complete.write(loaded,initial,x,1,literal)
+  linked = complete.transfer(loaded,entry.id()); ignored = complete.map(linked,y,'copy',loaded,x)
+  unknown = complete.transfer(linked,entry.id()); ignored = complete.map(unknown,y,'unknown')
+  failures = check(complete.freeze(),'batch hand inventory freezes')
+  packet = batchpacket(linked,x,y); saved = packet; scalar = complete
+  sx = scalar.storage(linked,x); sy = scalar.storage(linked,y)
+  vx = scalar.component(linked,sx,1); vy = scalar.component(linked,sy,1)
+  reply = complete.querybatch(packet)
+  failures = failures + batchanswers(reply,x,literal,'batch publishes the independent BASE x / constant11 IDs')
+  failures = failures + check(sx = x & sy = x & vx = literal & vy = literal,'unchanged scalar methods retain their independent hand target')
+  failures = failures + check(complete.usedwork() = scalar.usedwork() + 4 & complete.usedbytes() = scalar.usedbytes() + 4 * <sizeof..int>,'batch charges exactly its explicit dispatch/export in addition to the same solver fees')
+  names = 'states locations map.updates value.updates storages values storage.cache value.cache storage.phis value.phis storage.requests value.requests storage.cache.hits value.cache.hits storage.cache.misses value.cache.misses storage.parents value.parents storage.join.inputs value.join.inputs storage.walk.visits cache.probes'
+  do i = 1 to words(names)
+    name = word(names,i)
+    failures = failures + check(complete.metrics(name) = scalar.metrics(name),'scalar/batch solver metric ' || name)
+  end
+  failures = failures + check(bin2x(packet) == bin2x(saved),'VALUE request capture preserves the caller packet')
+  heldstorages = complete.metrics('storages'); heldvalues = complete.metrics('values')
+  heldstoragecache = complete.metrics('storage.cache'); heldvaluecache = complete.metrics('value.cache')
+  again = complete.querybatch(packet)
+  failures = failures + batchanswers(again,x,literal,'repeated batch returns exactly the same identities')
+  failures = failures + check(complete.metrics('storages') = heldstorages & complete.metrics('values') = heldvalues & complete.metrics('storage.cache') = heldstoragecache & complete.metrics('value.cache') = heldvaluecache,'repeated batch grows no persistent cache/version arena')
+  <packed..int>(0) reply = 999
+  failures = failures + check(<packed..int>(0) again = x & complete.valid(),'owned replies remain independent across later queries and caller writes')
+  alias = packet; alias = complete.querybatch(alias)
+  failures = failures + batchanswers(alias,x,literal,'request and result destination may be the same caller variable')
+  empty = .binary; empty = complete.querybatch(empty)
+  failures = failures + check(<blen>(empty) = 0 & complete.status() = 'ok','empty success is identified by live owner status')
+  unknownpacket = batchpacket(unknown,x,y); unknownreply = complete.querybatch(unknownpacket)
+  failures = failures + check(<blen>(unknownreply) = 4 * <sizeof..int> & complete.status() = 'ok','unknown storage is an admitted batch answer')
+  if <blen>(unknownreply) = 4 * <sizeof..int> then do
+    unknownvalue = <packed..int>(3) unknownreply
+    failures = failures + check(<packed..int>(1) unknownreply = 0 & complete.valuekind(unknownvalue) = 'unknown','negative reference to storage0 produces a conservative unknown component')
+  end
+  malformed = .binary; call binresize malformed,<sizeof..int> + 1
+  failures = failures + batchrefusal(complete,malformed,'malformed extent refuses before packed access')
+  do sample = 1 to 10
+    malformed = packet
+    select
+      when sample = 1 then <packed..int>(0) malformed = 3
+      when sample = 2 then <packed..int>(1) malformed = 0
+      when sample = 3 then <packed..int>(2) malformed = 99999
+      when sample = 4 then <packed..int>(3) malformed = 1
+      when sample = 5 then <packed..int>(10) malformed = -3
+      when sample = 6 then <packed..int>(10) malformed = -4
+      when sample = 7 then <packed..int>(10) malformed = -9223372036854775807 - 1
+      when sample = 8 then <packed..int>(14) malformed = -3
+      when sample = 9 then <packed..int>(1) malformed = foreignstate
+      otherwise <packed..int>(11) malformed = 0
+    end
+    failures = failures + batchrefusal(complete,malformed,'invalid batch row/reference ' || sample)
+  end
+  malformed = packet; <packed..int>(0) malformed = 2; <packed..int>(1) malformed = foreignstate; <packed..int>(2) malformed = x; <packed..int>(3) malformed = 1
+  failures = failures + batchrefusal(complete,malformed,'foreign component storage refuses')
+  malformed = packet; <packed..int>(10) malformed = 99999
+  failures = failures + batchrefusal(complete,malformed,'out-of-range component storage refuses')
+  worklimited = complete; heldrequests = worklimited.metrics('storage.requests')
+  ignored = worklimited.tighten(3,67108864); refused = worklimited.querybatch(packet)
+  failures = failures + check(<blen>(refused) = 0 & worklimited.status() = 'limit' & worklimited.metrics('storage.requests') = heldrequests,'dispatch preallocation refusal runs no resolver')
+  byteslimited = complete; ignored = byteslimited.tighten(1000000,0); refused = byteslimited.querybatch(packet)
+  failures = failures + check(<blen>(refused) = 0 & byteslimited.status() = 'limit' & byteslimited.metrics('storage.requests') = heldrequests,'reply byte preallocation refusal runs no resolver')
+  failures = failures + check(complete.valid() & complete.constant(literal) = 11,'invalid and resource-refused copies preserve the independent held owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + batchrefusal(complete,packet,'replaced index prevents all batch publication')
+  failures = failures + check(complete.status() = 'invalid','stale owner remains unavailable after refusal')
+  return failures
+
+/** A deliberately finite hand lattice. Zero is pending; 1 and 2 are distinct
+ * dirty/absent facts, 11 and 12 are distinct constants, and 3 is overdefined.
+ * The reducer has no graph, IR, alias or native-analysis access. */
+handfacts: class implements .llirssa..reducer
+  *: factory
+    return
+  valid: method = .int
+    return 1
+  identity: method = .int
+    return 72301
+  truth: method = .int
+    arg token = .int
+    if token = 0 then return 0
+    if token = 11 then return 1
+    if token = 12 then return 2
+    return 3
+  reduce: method = .int
+    arg kind = .int, tag = .int, inputs = .int[], previous = .int
+    if kind = 4 then return 3
+    answer = 0
+    if kind = 2 & tag = 1 then answer = inputs[1]
+    else if kind = 2 & tag = 2 then do
+      if inputs[1] = 11 then answer = 12
+      else if inputs[1] <> 0 then answer = 3
+    end
+    else if kind = 2 & tag = 4 then answer = 2
+    else if kind = 2 & tag = 5 then answer = 3
+    else do i = 1 to inputs[0]
+      value = inputs[i]
+      if value = 0 then iterate
+      if answer = 0 then answer = value
+      else if answer <> value then do; answer = 3; leave; end
+    end
+    if previous = 0 then return answer
+    if answer = 0 then return previous
+    if previous <> answer then return 3
+    return answer
+
+/** Two edges from the same predecessor carry opposite versions. Both joins
+ * have the same unordered leaves, but their edge-labelled selections differ.
+ * A third component has identical inputs; a fourth remains dirty. */
+orderedjoins: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('ordered sparse joins')
+  fn = draft.function('diamond',contract.voidtype())
+  entry = fn.block('entry'); join = fn.block('join')
+  condition = entry.constant(contract.boolean(),'true',at)
+  call entry.branch(condition,join,join,at); call join.returnvoid(at)
+  source = draft.finish(); saved = source.binary()
+  index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','parallel-edge graph verifies')
+  if index.status() <> 'ok' then return failures
+  indexid = index.identity(); revision = index.revision(); schemaid = index.schemaid()
+  failures = failures + check(index.matchesstamp(indexid,revision,schemaid),'one checked index stamp accepts the exact frozen revision')
+  failures = failures + check(index.matchesstamp(indexid + 1,revision,schemaid) = 0 & index.matchesstamp(indexid,revision + 1,schemaid) = 0 & index.matchesstamp(indexid,revision,schemaid + 1) = 0,'index stamp rejects another identity, revision or schema')
+  ssa = .llirssa..graph(reference index,'fixture.ordered')
+  a = ssa.key(fn.id(),'cell.integer'); b = ssa.key(fn.id(),'cell.other')
+  flag = ssa.key(fn.id(),'cell.flag'); dirty = ssa.key(fn.id(),'cell.dirty')
+  one = ssa.atom(entry.id(),11); two = ssa.atom(entry.id(),12)
+  empty = ssa.atom(entry.id(),2); missing = ssa.atom(entry.id(),1)
+  pendingcondition = ssa.node(entry.id(),1,1); call ssa.input(pendingcondition,1,pendingcondition)
+  call ssa.entry(a,one); call ssa.entry(b,two)
+  call ssa.entry(flag,empty); call ssa.entry(dirty,missing)
+  firstedge = index.edgeid(index.lastop(entry.id()),1); secondedge = index.edgeid(index.lastop(entry.id()),2)
+  incoming = index.firstincoming(join.id()); otherincoming = index.nextincoming(incoming)
+  failures = failures + check(incoming <> otherincoming & (incoming = firstedge | incoming = secondedge) & (otherincoming = firstedge | otherincoming = secondedge) & index.nextincoming(otherincoming) = 0,'incoming cursor preserves both parallel edge identities exactly once')
+  call ssa.guard(firstedge,pendingcondition,1); call ssa.guard(secondedge,pendingcondition,2)
+  call ssa.edgeexit(firstedge,a,one); call ssa.edgeexit(secondedge,a,two)
+  call ssa.edgeexit(firstedge,b,two); call ssa.edgeexit(secondedge,b,one)
+  ignored = ssa.close()
+  avalue = ssa.readentry(join.id(),a); bvalue = ssa.readentry(join.id(),b)
+  flagvalue = ssa.readentry(join.id(),flag); dirtyvalue = ssa.readentry(join.id(),dirty)
+  failures = failures + check(ignored & firstedge <> secondedge & avalue <> bvalue,'distinct edge versions produce distinct join nodes')
+  failures = failures + check(ssa.inputs(avalue) = 2 & ssa.inputs(bvalue) = 2,'parallel predecessor edges remain two inputs')
+  failures = failures + check(ssa.phiedge(avalue,1) = firstedge & ssa.phiedge(avalue,2) = secondedge,'phi preserves actual incoming edge order')
+  failures = failures + check(ssa.inputnode(avalue,1) = one & ssa.inputnode(avalue,2) = two & ssa.inputnode(bvalue,1) = two & ssa.inputnode(bvalue,2) = one,'reversed edge selection is not unordered-leaf equality')
+  caught = 0; value = .int
+  do; value = ssa.fact(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'unpublished sparse fact read signals')
+  caught = 0
+  do; value = ssa.symbol(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'unpublished symbolic identity read signals')
+  ignored = ssa.seal(); reducer = .handfacts()
+  solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','ordered graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(avalue) = 3 & ssa.fact(bvalue) = 3,'different branch constants are not a constant')
+  failures = failures + check(ssa.equivalent(avalue,avalue) & ssa.equivalent(avalue,bvalue) = 0,'an overdefined phi retains exact identity without unordered-leaf equality')
+  failures = failures + check(ssa.fact(pendingcondition) = 3,'unresolved condition enables both edges before final publication')
+  failures = failures + check(ssa.fact(flagvalue) = 2 & ssa.fact(dirtyvalue) = 1,'component keys preserve absent versus dirty')
+  failures = failures + check(ssa.matches(reference index) & bin2x(saved) == bin2x(source.binary()),'sparse analysis preserves exact source')
+  native = .llirssa..persistent(reference index,'fixture.native.ordered')
+  x = native.location(fn.id()); y = native.location(fn.id()); q = native.location(fn.id()); r = native.location(fn.id())
+  initial = native.entry(fn.id()); seeded = native.transfer(initial,entry.id())
+  nativeone = native.value('constant',1,11,0,0,0,0,1,1); nativetwo = native.value('constant',1,12,0,0,0,0,1,1)
+  call native.write(seeded,initial,x,1,nativeone); call native.write(seeded,initial,y,1,nativetwo)
+  leftstate = native.transfer(seeded,entry.id()); rightstate = native.transfer(seeded,entry.id())
+  call native.map(leftstate,q,'copy',seeded,x); call native.map(leftstate,r,'copy',seeded,y)
+  call native.map(rightstate,q,'copy',seeded,y); call native.map(rightstate,r,'copy',seeded,x)
+  joinedstate = native.join(join.id(),2)
+  call native.incoming(joinedstate,1,leftstate,firstedge); call native.incoming(joinedstate,2,rightstate,secondedge)
+  nativecopy = native.value('copy',1,0,joinedstate,q,1)
+  maystate = native.transfer(joinedstate,join.id()); call native.write(maystate,joinedstate,q,1,nativeone,1)
+  falsestate = native.transfer(joinedstate,join.id())
+  falseguard = native.value('constant',2,21,0,0,0,0,1,0)
+  call native.write(falsestate,joinedstate,x,1,nativetwo,0,falseguard)
+  failures = failures + check(native.freeze(),'native persistent inventory freezes')
+  qstorage = native.storage(joinedstate,q); rstorage = native.storage(joinedstate,r)
+  qvalue = native.component(joinedstate,qstorage,1); rvalue = native.component(joinedstate,rstorage,1)
+  failures = failures + check(native.storagekind(qstorage) = 'phi' & native.storagekind(rstorage) = 'phi' & qstorage <> rstorage,'persistent storage joins preserve opposite parallel selections')
+  failures = failures + check(native.constant(qvalue) = 0 & native.constant(rvalue) = 0 & native.equivalent(qvalue,rvalue) = 0,'correlated storage/component inputs do not compare unordered leaves')
+  failures = failures + check(native.equivalent(nativecopy,qvalue) & native.valuekind(nativecopy) = 'copy','lazy COPY preserves its own provenance and reduces to the selected phi anchor')
+  valuesbefore = native.metrics('values'); cachebefore = native.metrics('value.cache')
+  requestsbefore = native.metrics('value.requests'); hitsbefore = native.metrics('value.cache.hits')
+  heldwork = native.usedwork(); heldbytes = native.usedbytes(); operands = native.metrics('value.phi.operands')
+  failures = failures + check(operands > 0 & native.usedwork() = heldwork & native.usedbytes() = heldbytes,'passive persistent metrics spend no work or storage')
+  failures = failures + check(native.component(joinedstate,qstorage,1) = qvalue & native.metrics('values') = valuesbefore & native.metrics('value.cache') = cachebefore & native.metrics('value.requests') = requestsbefore + 1 & native.metrics('value.cache.hits') = hitsbefore + 1,'warm native query reuses IDs and records its actual cache hit')
+  mayvalue = native.component(maystate,native.storage(maystate,q),1)
+  failures = failures + check(native.constant(mayvalue) = 0 & native.inputs(mayvalue) = 2,'a MAY write retains old plus unknown instead of donating its new value')
+  failures = failures + check(native.component(falsestate,native.storage(falsestate,x),1) = nativeone,'proven false guard suppresses a persistent update')
+  tiny = .llirssa..persistent(reference index,'fixture.native.limit',1)
+  failures = failures + check(tiny.status() = 'limit' & tiny.effortshortage() = 1 & native.valid(),'persistent work refusal preserves the prior complete owner')
+  bytebound = .llirssa..persistent(reference index,'fixture.native.limit.bytes',1000000,1)
+  failures = failures + check(bytebound.status() = 'limit' & bytebound.effortshortage() = 2,'persistent cache inventory identifies a byte shortage')
+  overflow = .llirssa..persistent(reference index,'fixture.native.limit.overflow',9223372036854775807)
+  refused = overflow.reserve(9223372036854775807)
+  failures = failures + check(refused = 0 & overflow.status() = 'limit' & overflow.effortshortage() = 0,'persistent reservation overflow stays a hard refusal')
+  foreign = index
+  failures = failures + check(ssa.matches(reference foreign) = 0,'equal copied index is a foreign owner')
+  failures = failures + check(native.matches(reference foreign) = 0,'persistent IDs reject a copied index owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + check(tiny.effortshortage() = 0,'persistent owner replacement invalidates a shortage receipt')
+  failures = failures + check(ssa.matches(reference index) = 0,'replacing bound index expires sparse graph')
+  failures = failures + check(ssa.tighten(1,1) & ssa.valid() = 0 & ssa.limitremaining(1,1) = 0,'pure cap tightening grants no stale-owner or checked-query authority')
+  caught = 0
+  do; value = ssa.fact(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'stale sparse fact read signals')
+  caught = 0
+  do; value = ssa.firstuse(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'stale reverse-use read signals')
+  failures = failures + check(native.storage(joinedstate,q) = 0 & native.status() = 'invalid' & native.valid() = 0,'replaced owner prevents persistent cache publication')
+  return failures
+
+/** An atomic false guard enables only the false-labelled edge. Its untaken
+ * sibling cannot poison the join, even though both remain in its topology. */
+guardedjoin: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('guarded sparse join')
+  fn = draft.function('guarded',contract.voidtype()); entry = fn.block('entry'); join = fn.block('join')
+  condition = entry.constant(contract.boolean(),'false',at)
+  call entry.branch(condition,join,join,at); call join.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','guarded source verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.guard')
+  key = ssa.key(fn.id(),'value'); one = ssa.atom(entry.id(),11); two = ssa.atom(entry.id(),12)
+  call ssa.entry(key,one)
+  firstedge = index.edgeid(index.lastop(entry.id()),1); secondedge = index.edgeid(index.lastop(entry.id()),2)
+  call ssa.edgeexit(firstedge,key,one); call ssa.edgeexit(secondedge,key,two)
+  call ssa.guard(firstedge,one,1); call ssa.guard(secondedge,one,2)
+  ignored = ssa.close(); value = ssa.readentry(join.id(),key)
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','atomic guard graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(value) = 11,'only the compatible guarded edge contributes a value')
+  native = .llirssa..persistent(reference index,'fixture.native.guard')
+  x = native.location(fn.id()); y = native.location(fn.id()); q = native.location(fn.id())
+  initial = native.entry(fn.id()); seeded = native.transfer(initial,entry.id())
+  first = native.value('constant',1,11,0,0,0,0,1,1); second = native.value('constant',1,12,0,0,0,0,1,1)
+  absent = native.value('absent',2); falseguard = native.value('constant',2,21,0,0,0,0,1,0)
+  call native.write(seeded,initial,x,1,first); call native.write(seeded,initial,y,1,second); call native.write(seeded,initial,q,2,absent)
+  empty = native.transfer(seeded,entry.id()); leftstate = native.transfer(seeded,entry.id()); rightstate = native.transfer(seeded,entry.id())
+  call native.map(leftstate,q,'copy',seeded,x); call native.map(rightstate,q,'copy',seeded,y)
+  failures = failures + check(native.finishtransfer(empty) = seeded & native.finishtransfer(leftstate) = leftstate,'empty native transfer aliases its parent without losing a real delta')
+  selected = native.join(join.id(),2); missing = native.join(join.id(),2)
+  call native.incoming(selected,1,leftstate,firstedge); call native.incoming(selected,2,rightstate,secondedge,falseguard)
+  call native.incoming(missing,1,leftstate,firstedge,falseguard); call native.incoming(missing,2,rightstate,secondedge,falseguard)
+  cyclic = native.join(join.id(),2); body = native.transfer(cyclic,join.id())
+  captured = native.value('copy',2,0,cyclic,q,2); cyclicguard = native.predicate('presence',captured)
+  call native.write(body,cyclic,q,2,falseguard,0,cyclicguard)
+  call native.incoming(cyclic,1,seeded); call native.incoming(cyclic,2,body)
+  failures = failures + check(native.freeze(),'guarded persistent inventory freezes')
+  selectedstorage = native.storage(selected,q); selectedvalue = native.component(selected,selectedstorage,1)
+  missingstorage = native.storage(missing,q); missingvalue = native.component(missing,missingstorage,1)
+  failures = failures + check(selectedstorage = x & native.constant(selectedvalue) = 11,'settled false incoming edge is omitted from correlated storage and component joins')
+  failures = failures + check(missingstorage = 0 & native.constant(missingvalue) = 0 & native.presence(missingvalue) = 2,'all-false incoming edges establish unknown rather than absence')
+  failures = failures + check(native.storage(missing,x) = 0 & native.status() = 'ok','an unmapped location still needs surviving JOIN support')
+  failures = failures + check(native.truth(cyclicguard) = 2 & native.status() = 'ok','provisional and cyclic captured guard provenance cannot publish false')
+  return failures
+
+/** Independent hand graphs: F(n)=PHI(F(n-1),F(n-2)) has only two distinct
+ * present/defined leaves, so each root visits at most n+1 values, including
+ * its COPY. The matching all-false ANY DAG demands both children and at most
+ * two calls per node. A=PHI(B,present), B=PHI(A,absent) has mixed presence
+ * from either root; absence is still a defined value. No captured output
+ * supplies these facts or bounds. */
+projections: procedure = .int
+  i = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('linear scalar projection hand graphs')
+  fn = draft.function('projections',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','projection hand topology verifies')
+  if index.status() <> 'ok' then return failures
+  native = .llirssa..persistent(reference index,'fixture.native.projections')
+  x = native.location(fn.id()); initial = native.entry(fn.id())
+  first = native.value('constant',1,11,0,0,0,0,1,1); second = native.value('constant',1,12,0,0,0,0,1,1)
+  absent = native.value('absent',1); falsevalue = native.value('constant',1,21,0,0,0,0,1,0)
+  states = .int[]; truths = .int[]; inputs = .int[]
+  states[1] = native.transfer(initial,entry.id()); states[2] = native.transfer(initial,entry.id())
+  call native.write(states[1],initial,x,1,first); call native.write(states[2],initial,x,1,second)
+  truths[1] = absent; truths[2] = falsevalue
+  layers = 24; smaller = 12
+  do i = 3 to layers
+    states[i] = native.join(entry.id(),2)
+    call native.incoming(states[i],1,states[i - 1]); call native.incoming(states[i],2,states[i - 2])
+    inputs[1] = truths[i - 1]; inputs[2] = truths[i - 2]
+    truths[i] = native.predicate('any',0,inputs)
+  end
+  small = native.value('copy',1,0,states[smaller],x,1); large = native.value('copy',1,0,states[layers],x,1)
+  active = native.predicate('active-tree',truths[layers]); threshold = native.nonnegativeatleast(truths[layers],0)
+  derived = native.value('derived',1,0,states[1],x,1,0,0,0)
+  empty = native.transfer(initial,entry.id()); call native.write(empty,initial,x,1,absent)
+  a = native.join(entry.id(),2); b = native.join(entry.id(),2)
+  call native.incoming(a,1,b); call native.incoming(a,2,states[1])
+  call native.incoming(b,1,a); call native.incoming(b,2,empty)
+  mixeda = native.value('copy',1,0,a,x,1); mixedb = native.value('copy',1,0,b,x,1)
+  failures = failures + check(native.freeze(),'projection hand inventory freezes')
+  if native.status() <> 'ok' then do; say native.message(); return failures; end
+  before = native.metrics('projection.visits'); smallpresence = native.presence(small)
+  smallvisits = native.metrics('projection.visits') - before
+  before = native.metrics('projection.visits'); largepresence = native.presence(large)
+  largevisits = native.metrics('projection.visits') - before
+  failures = failures + check(smallpresence = 1 & largepresence = 1 & smallvisits <= smaller + 1 & largevisits <= layers + 1 & largevisits > smallvisits,'reconvergent presence folds equal leaves once with linear public visits')
+  before = native.metrics('projection.visits'); available = native.availability(large)
+  failures = failures + check(available = 1 & native.metrics('projection.visits') - before <= layers + 1,'reconvergent availability folds equal defined leaves once')
+  before = native.metrics('projection.visits')
+  presentpredicate = native.presence(truths[layers]); availablepredicate = native.availability(truths[layers]); constantpredicate = native.constant(truths[layers])
+  failures = failures + check(presentpredicate = 1 & availablepredicate = 1 & constantpredicate = 0 & native.metrics('projection.visits') - before = 2,'predicate presence, availability and constant terminate without truth dependencies')
+  before = native.metrics('projection.visits'); smalltruth = native.truth(truths[smaller])
+  smallvisits = native.metrics('projection.visits') - before
+  before = native.metrics('projection.visits'); largetruth = native.truth(truths[layers])
+  largevisits = native.metrics('projection.visits') - before
+  failures = failures + check(smalltruth = 0 & largetruth = 0 & smallvisits <= smaller * 2 & largevisits <= layers * 2 & largevisits > smallvisits,'one truth generation reuses completed all-false ANY subgraphs with linear calls')
+  failures = failures + check(native.truth(active) = 0,'one value has distinct memo keys for present and false truth projections')
+  before = native.metrics('projection.visits'); boundedtruth = native.truth(threshold)
+  failures = failures + check(boundedtruth = 2 & native.metrics('projection.visits') - before = 2,'predicate constant projection skips its truth graph inside a guard')
+  failures = failures + check(native.presence(derived) = 0 & native.truth(derived) = 0 & native.availability(derived) = 1,'DERIVED retains stored scalar facts while availability follows its source')
+  failures = failures + check(native.presence(mixeda) = 2 & native.presence(mixedb) = 2 & native.availability(mixeda) = 1 & native.availability(mixedb) = 1,'both mixed-cycle roots fold all real leaves and defined absence')
+  failures = failures + check(native.truth(mixeda) = 2 & native.truth(mixedb) = 2 & native.truth(first) = 1 & native.status() = 'ok','demanded truth cycles taint each root and the next root starts fresh')
+  limited = native; ignored = limited.tighten(0,0)
+  failures = failures + check(ignored & limited.truth(active) = 2 & limited.status() = 'limit' & limited.effortshortage() > 0 & native.valid(),'projection allowance refusal publishes unknown and preserves the prior complete owner')
+  /* One unary chain crosses the old defensive recursion allowance. NOT is
+   * exact three-valued complement; 1025 complements of false are true. Both
+   * requests build fresh inventories and use the same immutable tiny index. */
+  deep = .llirssa..persistent(reference index,'fixture.native.depth.strict')
+  predicate = deep.value('constant',2,31,0,0,0,0,1,0)
+  do i = 1 to 1025; predicate = deep.predicate('not',predicate); end
+  ignored = deep.freeze(); truth = deep.truth(predicate)
+  failures = failures + check(ignored & truth = 2 & deep.status() = 'limit' & deep.effortshortage() = 0 & pos('persistent resolution depth',deep.message()) > 0,'strict defensive depth allowance still refuses a complete unary chain')
+  policytoken = lllimits..beginpolicy()
+  do
+    deep = .llirssa..persistent(reference index,'fixture.native.depth.advisory')
+    predicate = deep.value('constant',2,31,0,0,0,0,1,0)
+    do i = 1 to 1025; predicate = deep.predicate('not',predicate); end
+    ignored = deep.freeze(); truth = deep.truth(predicate)
+    failures = failures + check(ignored & truth = 1 & deep.status() = 'ok' & deep.metrics('depth.highwater') > 1024,'advisory unary chain completes with independent odd-NOT parity beyond 1024')
+    call lllimits..endpolicy(policytoken)
+  on signal as problem
+    call lllimits..endpolicy(policytoken)
+    say 'FAIL|advisory depth signalled: ' || problem.name() || ': ' || problem.message()
+    return failures + 1
+  end
+  foreign = index
+  failures = failures + check(native.matches(reference foreign) = 0,'projection facts reject a copied index owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + check(native.presence(large) = 2 & native.status() = 'invalid','replaced owner refuses a formerly known projection')
+  return failures
+
+/** Independent component target:2048 transfers write domain2 while32 joins
+ * select the unchanged domain1 seed. The only domain1 leaf is constant11.
+ * The join near the seed has a true presence guard whose cold source crosses
+ * two domain3-writing transfers. Its nested component query must reuse the
+ * shared continuation arena above about2000 suspended outer frames. The initial
+ * component phase resolves storage only at ENTRY; a separate later storage
+ * demand omits unchanged TRANSFER walks while retaining all32 JOINs. */
+componentcontinuations: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('deep component continuation hand target')
+  fn = draft.function('continuations',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','component continuation topology verifies')
+  if index.status() <> 'ok' then return failures
+  native = .llirssa..persistent(reference index,'fixture.native.continuations')
+  x = native.location(fn.id()); initial = native.entry(fn.id()); seeded = native.transfer(initial,entry.id())
+  one = native.value('constant',1,11,0,0,0,0,1,1)
+  other = native.value('write',2); third = native.value('write',3)
+  call native.write(seeded,initial,x,1,one)
+  cold = native.transfer(seeded,entry.id()); call native.write(cold,seeded,x,3,third)
+  coldtail = native.transfer(cold,entry.id()); call native.write(coldtail,cold,x,3,third)
+  captured = native.value('copy',1,0,coldtail,x,1); guard = native.predicate('presence',captured)
+  current = seeded; next = .int; joined = .int
+  do i = 1 to 2048
+    next = native.transfer(current,entry.id()); call native.write(next,current,x,2,other)
+    current = next
+    if i % 64 = 0 then do
+      joined = native.join(entry.id(),2)
+      if i = 64 then call native.incoming(joined,1,current,0,guard)
+      else call native.incoming(joined,1,current)
+      call native.incoming(joined,2,seeded)
+      current = joined
+    end
+  end
+  failures = failures + check(native.freeze(),'deep component inventory freezes')
+  if native.status() <> 'ok' then do; say native.message(); return failures; end
+  base = native.storage(initial,x)
+  worklimited = native; byteslimited = native; batchworklimited = native; batchbyteslimited = native
+  value = native.component(current,base,1)
+  failures = failures + check(value = one & native.constant(value) = 11 & native.valid(),'deep mixed component provenance returns the independent constant11 target')
+  failures = failures + check(native.metrics('value.parents') = 2050 & native.metrics('value.join.inputs') = 64,'deep query schedules all2048 main and two cold-source parents plus both ordinals of each join')
+  failures = failures + check(native.source(captured) = one,'cold guarded source completes nested component continuations above the suspended outer segment')
+  storageparents = native.metrics('storage.parents'); storageinputs = native.metrics('storage.join.inputs'); storagecache = native.metrics('storage.cache')
+  deepstorage = native.storage(current,x)
+  failures = failures + check(deepstorage = base & native.valid(),'deep unmapped storage preserves the independent BASE through real component writes and joins')
+  failures = failures + check(native.metrics('storage.parents') = storageparents & native.metrics('storage.join.inputs') = storageinputs + 64 & native.metrics('storage.cache') = storagecache + 32,'unmapped storage omits2048 TRANSFER walks/cache rows while retaining32 joins and64 input ordinals')
+  valuesbefore = native.metrics('values'); cachebefore = native.metrics('value.cache')
+  requestsbefore = native.metrics('value.requests'); hitsbefore = native.metrics('value.cache.hits')
+  failures = failures + check(native.component(current,base,1) = one & native.metrics('values') = valuesbefore & native.metrics('value.cache') = cachebefore & native.metrics('value.requests') = requestsbefore + 1 & native.metrics('value.cache.hits') = hitsbefore + 1,'warm deep component query reuses its completed cache without reconstructing frames')
+  ignored = worklimited.tighten(512,67108864); refused = worklimited.component(current,base,1)
+  failures = failures + check(ignored & refused = 0 & worklimited.status() = 'limit' & worklimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight component work refusal preserves the successful independent owner')
+  ignored = byteslimited.tighten(1000000,4096); refused = byteslimited.component(current,base,1)
+  failures = failures + check(ignored & refused = 0 & byteslimited.status() = 'limit' & byteslimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight continuation growth refusal publishes no value or damage to the held owner')
+  packet = .binary; call binresize packet,4 * <sizeof..int>
+  <packed..int>(0) packet = 2; <packed..int>(1) packet = current; <packed..int>(2) packet = base; <packed..int>(3) packet = 1
+  ignored = batchworklimited.tighten(512,67108864); batchrefused = batchworklimited.querybatch(packet)
+  failures = failures + check(ignored & <blen>(batchrefused) = 0 & batchworklimited.status() = 'limit' & batchworklimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight batch work refusal keeps a private prefix but no reply and preserves the held owner')
+  ignored = batchbyteslimited.tighten(1000000,4096); batchrefused = batchbyteslimited.querybatch(packet)
+  failures = failures + check(ignored & <blen>(batchrefused) = 0 & batchbyteslimited.status() = 'limit' & batchbyteslimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight batch continuation growth refusal publishes no reply or damage to the held owner')
+  return failures
+
+/** The unchanged loop value is a trivial cyclic phi. A distinct cyclic term
+ * changes its input and must become overdefined. A pure pending cycle has no
+ * entry proof and must settle unknown, including its reverse users. */
+cycles: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('finite sparse cycles')
+  fn = draft.function('cycles',contract.voidtype())
+  entry = fn.block('entry'); head = fn.block('head'); body = fn.block('body'); done = fn.block('done')
+  call entry.jump(head,at); condition = head.constant(contract.boolean(),'true',at)
+  call head.branch(condition,body,done,at); call body.jump(head,at); call done.returnvoid(at)
+  source = draft.finish(); saved = source.binary(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','cyclic sparse graph verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.cycles')
+  same = ssa.key(fn.id(),'same'); changing = ssa.key(fn.id(),'changing')
+  strong = ssa.key(fn.id(),'strong'); weak = ssa.key(fn.id(),'weak')
+  one = ssa.atom(entry.id(),11); two = ssa.atom(body.id(),12)
+  call ssa.entry(same,one); call ssa.entry(changing,one)
+  call ssa.entry(strong,one); call ssa.entry(weak,one)
+  change = ssa.node(body.id(),2,1)
+  maywrite = ssa.node(body.id(),3,2)
+  pending = ssa.node(entry.id(),1,1); dependent = ssa.node(entry.id(),1,1)
+  call ssa.input(pending,1,pending); call ssa.input(dependent,1,pending)
+  call ssa.define(body.id(),changing,change)
+  call ssa.define(body.id(),strong,two); call ssa.define(body.id(),weak,maywrite)
+  ignored = ssa.close()
+  samebody = ssa.readentry(body.id(),same); samehead = ssa.readentry(head.id(),same)
+  changedhead = ssa.readentry(head.id(),changing)
+  call ssa.input(change,1,ssa.readentry(body.id(),changing))
+  call ssa.input(maywrite,1,ssa.readentry(body.id(),weak)); call ssa.input(maywrite,2,two)
+  strongafter = ssa.exit(body.id(),strong); weakafter = ssa.exit(body.id(),weak)
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','finite cyclic graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(samehead) = 11 & ssa.fact(samebody) = 11 & ssa.nodekind(samehead) = 1,'body-first cyclic trivial phis collapse to their anchored constant')
+  failures = failures + check(ssa.fact(changedhead) = 3,'changing loop does not equate repeated static writer values')
+  failures = failures + check(ssa.fact(strongafter) = 12 & ssa.fact(weakafter) = 3,'strong definition replaces while explicit may-write preserves old possibility')
+  failures = failures + check(ssa.fact(pending) = 3 & ssa.fact(dependent) = 3,'unanchored pending cycle and reverse user settle unknown')
+  failures = failures + check(ssa.nodes() < 100 & ssa.reductions() < 1000,'cycle does not expand node identities per iteration')
+  failures = failures + check(bin2x(saved) == bin2x(source.binary()),'cyclic solve leaves frozen IR unchanged')
+  return failures
+
+/** A stable loop carries one nontrivial diamond phi. Its two possible values
+ * forbid a constant claim; unchanged transport still has the same symbolic
+ * value. The observed input is discovered through the core reverse-use index.
+ */
+symbolicjoins: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('stable multialternative identity')
+  fn = draft.function('symbolic',contract.voidtype())
+  entry = fn.block('entry'); left = fn.block('left'); right = fn.block('right'); join = fn.block('join')
+  head = fn.block('head'); body = fn.block('body'); done = fn.block('done')
+  condition = entry.constant(contract.boolean(),'true',at); call entry.branch(condition,left,right,at)
+  call left.jump(join,at); call right.jump(join,at); call join.jump(head,at)
+  repeat = head.constant(contract.boolean(),'true',at); call head.branch(repeat,body,done,at)
+  call body.jump(head,at); call done.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','stable multialternative source verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.symbolic')
+  key = ssa.key(fn.id(),'value'); one = ssa.atom(left.id(),11); two = ssa.atom(right.id(),12)
+  call ssa.entry(key,one); call ssa.define(left.id(),key,one); call ssa.define(right.id(),key,two)
+  observed = ssa.node(done.id(),1,1)
+  ignored = ssa.close(); carried = ssa.readentry(body.id(),key); joined = ssa.readentry(join.id(),key)
+  call ssa.input(observed,1,ssa.readentry(done.id(),key))
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','stable multialternative graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(joined) = 3 & ssa.fact(carried) = 3 & ssa.fact(observed) = 3,'multialternative identity establishes no scalar constant')
+  failures = failures + check(ssa.nodekind(joined) = 3 & ssa.equivalent(joined,carried),'loop transport retains its exact nontrivial phi anchor')
+  found = 0; use = ssa.firstuse(joined)
+  do while use > 0
+    if ssa.useconsumer(use) = observed then found = found + (ssa.useordinal(use) = 1)
+    use = ssa.nextuse(use)
+  end
+  failures = failures + check(found = 1,'sealed reverse uses identify the actual observed operand once')
+  return failures
+
+/** Straight points have no selection duty. Four independent components cross
+ * the map-growth boundary while reusing their seeds, without per-point phis.
+ */
+straightchain: procedure = .int
+  i = .int; k = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('compressed straight demand')
+  fn = draft.function('straight',contract.voidtype()); current = fn.block('entry')
+  blocks = .int[]; blocks[1] = current.id()
+  do i = 2 to 64
+    next = fn.block('point' || i); call current.jump(next,at); current = next; blocks[i] = current.id()
+  end
+  call current.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','straight demand source verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.straight')
+  keys = .int[]; seeds = .int[]
+  do k = 1 to 4
+    keys[k] = ssa.key(fn.id(),'value.' || k); seeds[k] = ssa.atom(blocks[1],11)
+    call ssa.entry(keys[k],seeds[k])
+  end
+  ignored = ssa.close(); same = 1
+  do k = 1 to 4
+    same = same & ssa.readentry(blocks[64],keys[k]) = seeds[k]
+    do i = 1 to 64; same = same & ssa.readentry(blocks[i],keys[k]) = seeds[k]; end
+  end
+  value = ssa.readentry(blocks[64],keys[1])
+  failures = failures + check(same & ssa.nodes() = 4,'independent straight demands preserve memoized seeds through map growth without per-point phis')
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','compressed straight graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(value) = 11 & ssa.symbol(value) = seeds[1],'straight memoization preserves its independent fact and identity')
+  return failures
+
+/** A function-entry backedge cannot erase the initial activation's seed.
+ * An unreachable predecessor cannot contribute a different definition. */
+roots: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('entry and unreachable sparse inputs')
+  fn = draft.function('roots',contract.voidtype())
+  head = fn.block('head'); done = fn.block('done'); dead = fn.block('dead')
+  condition = head.constant(contract.boolean(),'true',at)
+  call head.branch(condition,head,done,at); call done.returnvoid(at); call dead.jump(done,at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok' & index.reachable(dead.id()) = 0,'entry-loop graph verifies with a disconnected predecessor')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.roots')
+  changed = ssa.key(fn.id(),'entry.changed'); preserved = ssa.key(fn.id(),'dead.only')
+  one = ssa.atom(head.id(),11); two = ssa.atom(head.id(),12)
+  call ssa.entry(changed,one); call ssa.entry(preserved,one)
+  call ssa.define(head.id(),changed,two); call ssa.define(dead.id(),preserved,two)
+  ignored = ssa.close(); initial = ssa.readentry(head.id(),changed); arrived = ssa.readentry(done.id(),preserved)
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','entry-loop sparse graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(initial) = 3,'entry seed and backedge version both reach function entry')
+  failures = failures + check(ssa.fact(arrived) = 11,'disconnected predecessor cannot poison a reachable fact')
+  return failures
+
+/** A retained input joins a normal predecessor; it cannot inherit that
+ * predecessor's definition or be dominated by the hot entry. One graph is
+ * shared by the generic overlay and actual typed persistent adapter. */
+coldroots: procedure = .int
+  schema = .llir..schema(); family = schema.family('cold.fixture',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('independent cold input and normal definition')
+  fn = draft.function('cold',contract.voidtype()); slot = fn.slot('value',integer)
+  entry = fn.block('entry'); joined = fn.block('cold.and.normal')
+  eleven = entry.constant(integer,'11',at); call entry.store(slot,eleven,at); call entry.jump(joined,at)
+  loaded = joined.load(slot,at); call joined.returnvoid(at)
+  source = draft.finish(); saved = source.binary()
+  plain = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & plain.status() = 'ok','cold-input source graph verifies')
+  if plain.status() <> 'ok' then return failures
+  edges = .llirgraph..edgeprofile(reference source)
+  call edges.put(plain.lastop(entry.id()),1,'normal','none')
+  call edges.boundary(plain.lastop(joined.id()),'terminal','none','fixture','cold.return')
+  call edges.putroot(joined.id()); sealed = edges.seal()
+  index = .llirgraph..index.typed(reference source,reference edges)
+  failures = failures + check(sealed & index.status() = 'ok','typed cold-root graph verifies')
+  if index.status() <> 'ok' then do; say index.message(); return failures; end
+  failures = failures + check(index.entryblock(joined.id()) & index.reachable(joined.id()) & index.dominates(entry.id(),joined.id()) = 0,'cold input is reachable independently of the normal predecessor')
+  overlay = .llirssa..graph(reference index,'fixture.cold')
+  key = overlay.key(fn.id(),'value'); unknown = overlay.atom(entry.id(),1); known = overlay.atom(entry.id(),11)
+  call overlay.entry(key,unknown); call overlay.define(entry.id(),key,known)
+  ignored = overlay.close(); value = overlay.readentry(joined.id(),key)
+  ignored = overlay.seal(); reducer = .handfacts(); solved = overlay.solve(reducer)
+  failures = failures + check(ignored & solved & overlay.status() = 'ok','generic overlay includes the retained input')
+  if overlay.status() = 'ok' then failures = failures + check(overlay.fact(value) = 3,'cold input and normal11 cannot become a constant definition')
+  persistent = .llirssair..persistentanalysis(reference index)
+  failures = failures + check(persistent.status() = 'ok','typed persistent adapter includes the retained input: ' || persistent.message())
+  if persistent.status() = 'ok' then do
+    storeop = index.nextop(index.definition(eleven.id()))
+    hot = persistent.slotafter(storeop,slot.id()); cold = persistent.value(loaded.id())
+    kernel = dereference persistent.graph(); hotsymbol = kernel.constant(hot); coldsymbol = kernel.constant(cold)
+    failures = failures + check(hotsymbol > 0 & coldsymbol = 0,'hot store remains known while cold/normal LOAD retains unknown input')
+    if hotsymbol > 0 then do; bits = persistent.constant(hot); failures = failures + check(<at..i64>(0) bits = 11,'normal store retains independent value11'); end
+  end
+  failures = failures + check(bin2x(saved) == bin2x(source.binary()),'cold-root analyses leave source IR unchanged')
+  return failures
+
+/** These facts come through the real typed-slot adapter, not hand-inserted
+ * graph definitions. The condition is a defined, unknown argument. */
+typedslots: procedure = .int
+  beforebits = .binary; afterbits = .binary
+  schema = .llir..schema(); family = schema.family('sparse.fixture',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('typed sparse slots')
+  fn = draft.function('slots',contract.voidtype()); argument = fn.argument(contract.boolean()); secondargument = fn.argument(contract.boolean())
+  entry = fn.block('entry'); left = fn.block('left'); right = fn.block('right'); join = fn.block('join'); dead = fn.block('dead')
+  a = fn.slot('same',integer); b = fn.slot('different',integer); c = fn.slot('partial',integer)
+  seven = entry.constant(integer,'7',at); call entry.store(a,seven,at)
+  condition = entry.readarg(argument,at); othercondition = entry.readarg(secondargument,at); call entry.branch(condition,left,right,at)
+  eleven = left.constant(integer,'11',at); call left.store(a,eleven,at)
+  call left.store(b,eleven,at); call left.store(c,eleven,at); call left.jump(join,at)
+  same = right.constant(integer,'11',at); call right.store(a,same,at)
+  twelve = right.constant(integer,'12',at); call right.store(b,twelve,at); call right.jump(join,at)
+  reada = join.load(a,at); readb = join.load(b,at); readc = join.load(c,at); call join.returnvoid(at)
+  poison = dead.constant(integer,'99',at); call dead.store(a,poison,at); call dead.jump(join,at)
+  other = draft.function('independent',contract.voidtype()); otherentry = other.block('entry')
+  untouched = other.slot('same',integer); otherread = otherentry.load(untouched,at); call otherentry.returnvoid(at)
+  source = draft.finish(); saved = source.binary(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','typed-slot graph verifies')
+  if index.status() <> 'ok' then return failures
+  slots = .llirssair..analysis(reference index)
+  failures = failures + check(slots.status() = 'ok','typed-slot adapter settles: ' || slots.message())
+  if slots.status() <> 'ok' then return failures
+  graph_ref = slots.graph(); graph = dereference graph_ref; opaque = 0
+  do n = 1 to graph.nodes()
+    if graph.nodekind(n) = 1 & graph.nodeblock(n) = entry.id() then do
+      if graph.fact(n) = 1 then opaque = opaque + 1
+    end
+  end
+  failures = failures + check(slots.value(condition.id()) = slots.value(othercondition.id()) & opaque = 2,'equal unknown fact tokens retain two distinct argument definitions')
+  arena = dereference source.storage()
+  loadop = arena.get(4,reada.id(),1); leftconstant = arena.get(4,eleven.id(),1); storeop = index.nextop(leftconstant)
+  before = slots.slotbefore(storeop,a.id()); after = slots.slotafter(storeop,a.id())
+  joined = slots.slotbefore(loadop,a.id()); value = slots.value(reada.id())
+  failures = failures + check(slots.known(before) & slots.known(after) & slots.known(joined) & slots.known(value),'typed store points and equal-arm join are constant')
+  if slots.known(before) & slots.known(after) & slots.known(joined) & slots.known(value) then do
+    beforebits = slots.constant(before); afterbits = slots.constant(after)
+    joinedbits = slots.constant(joined); valuebits = slots.constant(value)
+    failures = failures + check(<at..i64>(0) beforebits = 7 & <at..i64>(0) afterbits = 11 & <at..i64>(0) joinedbits = 11 & <at..i64>(0) valuebits = 11,'actual typed store and load values match hand facts')
+    <at..i64>(0) valuebits = 99; freshbits = slots.constant(value)
+    failures = failures + check(<at..i64>(0) freshbits = 11,'constant query returns an owned binary')
+  end
+  different = slots.value(readb.id()); partial = slots.value(readc.id()); independent = slots.value(otherread.id())
+  failures = failures + check(slots.known(different) = 0 & slots.known(partial) = 0 & different <> partial,'defined unknown and a possibly dirty slot stay distinct')
+  failures = failures + check(partial = independent & slots.known(independent) = 0,'separate function entry does not inherit another frame definition')
+  persistent = .llirssair..persistentanalysis(reference index)
+  failures = failures + check(persistent.status() = 'ok','typed IR lowers actual slot histories to the shared persistent kernel: ' || persistent.message())
+  if persistent.status() = 'ok' then do
+    kernel_ref = persistent.graph(); kernel = dereference kernel_ref
+    joinedversion = persistent.value(reada.id()); differentversion = persistent.value(readb.id()); partialversion = persistent.value(readc.id())
+    bits = persistent.constant(joinedversion)
+    failures = failures + check(<at..i64>(0) bits = 11 & kernel.availability(differentversion) = 1 & kernel.availability(partialversion) = 2,'persistent IR constant and defined-unknown/possibly-dirty duties match independent facts')
+    beforeversion = persistent.slotbefore(storeop,a.id()); afterversion = persistent.slotafter(storeop,a.id())
+    beforebits = persistent.constant(beforeversion); afterbits = persistent.constant(afterversion)
+    failures = failures + check(<at..i64>(0) beforebits = 7 & <at..i64>(0) afterbits = 11,'persistent IR store queries use exact before/after delta states')
+  end
+  failures = failures + check(bin2x(saved) == bin2x(source.binary()),'typed-slot overlay leaves core no-phi IR unchanged')
+  return failures
+
+/** The helper carries the actual index reference through unchanged. Its
+ * returned graph owns analysis data and does not borrow a helper-local index. */
+bounded: procedure = .llirssa..graph
+  arg owner = reference .llirgraph..index, functionid = .int, block = .int, work = 1000000, bytes = 67108864
+  ssa = .llirssa..graph(owner,'fixture.refusal',work,bytes)
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  key = ssa.key(functionid,'value')
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  one = ssa.atom(block,11)
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  call ssa.entry(key,one)
+  ignored = ssa.close()
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  value = ssa.readentry(block,key)
+  ignored = ssa.seal()
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  reducer = .handfacts(); ignored = ssa.solve(reducer)
+  return ssa
+
+/** Attribute paths are exact opaque tuples, never owned BASE storage. These
+ * expectations follow independently from two owners, two counts, two effect
+ * leaves and two slots; the same tuple must survive different mapping sites.
+ * The first query deliberately resolves a path inside an outer COPY proof. */
+attributepaths: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('attribute identity hand target')
+  fn = draft.function('paths',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(origin)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','attribute tuple topology verifies')
+  if index.status() <> 'ok' then return failures
+  native = .llirssa..persistent(reference index,'fixture.native.attributes')
+  owner = native.location(fn.id()); otherowner = native.location(fn.id())
+  first = native.location(fn.id()); second = native.location(fn.id()); effect = native.location(fn.id()); external = native.location(fn.id(),1)
+  siteid = native.site(owner,73)
+  initial = native.entry(fn.id()); seed = native.transfer(initial,entry.id())
+  countone = native.value('constant',9,401); counttwo = native.value('constant',9,402)
+  effectone = native.value('write',10,0,0,0,0,1); effecttwo = native.value('write',10,0,0,0,0,2)
+  number = native.value('constant',1,711)
+  ignored = native.integerconstant(401,1); ignored = native.integerconstant(402,2)
+  ignored = native.integerconstant(711,11); ignored = native.integerconstant(403,-1)
+  negative = native.value('constant',1,403); opaque = native.value('constant',1,999)
+  call native.write(seed,initial,owner,9,countone); call native.write(seed,initial,otherowner,9,countone)
+  call native.write(seed,initial,effect,10,effectone)
+  a = native.transfer(seed,entry.id()); call native.mapattribute(a,first,seed,owner,9,effectone,1)
+  b = native.transfer(seed,entry.id()); call native.mapattribute(b,second,seed,owner,9,effectone,1)
+  c = native.transfer(seed,entry.id()); call native.mapattribute(c,second,seed,otherowner,9,effectone,1)
+  d = native.transfer(seed,entry.id()); call native.mapattribute(d,second,seed,owner,9,effectone,2)
+  counted = native.transfer(seed,entry.id()); call native.write(counted,seed,owner,9,counttwo)
+  e = native.transfer(counted,entry.id()); call native.mapattribute(e,second,counted,owner,9,effectone,1)
+  f = native.transfer(seed,entry.id()); call native.mapattribute(f,second,seed,owner,9,effecttwo,1)
+  changed = native.transfer(seed,entry.id()); call native.write(changed,seed,effect,10,effecttwo)
+  cyclic = native.join(entry.id(),2); back = native.transfer(cyclic,entry.id())
+  call native.incoming(cyclic,1,seed); call native.incoming(cyclic,2,back)
+  repeated = native.value('copy',10,0,cyclic,effect,10)
+  g = native.transfer(cyclic,entry.id()); call native.mapattribute(g,second,cyclic,owner,9,repeated,1)
+  mixed = native.join(entry.id(),2); call native.incoming(mixed,1,seed); call native.incoming(mixed,2,changed)
+  differing = native.value('copy',10,0,mixed,effect,10)
+  h = native.transfer(mixed,entry.id()); call native.mapattribute(h,second,mixed,owner,9,differing,1)
+  mappedsite = native.transfer(seed,entry.id()); call native.map(mappedsite,second,'set',0,0,siteid)
+  dynamicbase = native.transfer(seed,entry.id()); call native.map(dynamicbase,owner,'dynamic')
+  dynamicsite = native.transfer(mappedsite,entry.id()); call native.map(dynamicsite,second,'dynamic')
+  dynamicpath = native.transfer(a,entry.id()); call native.map(dynamicpath,first,'dynamic')
+  written = native.transfer(a,entry.id()); call native.write(written,a,first,1,number)
+  captured = native.value('copy',1,0,written,first,1)
+  equalbound = native.nonnegativeatleast(captured,11); higherbound = native.nonnegativeatleast(captured,12)
+  negativebound = native.nonnegativeatleast(negative,0); opaquebound = native.nonnegativeatleast(opaque,0)
+  unequalbound = native.predicate('not',equalbound); lowerbound = native.predicate('not',higherbound); unknownbound = native.predicate('not',opaquebound)
+  localguard = native.nonlocalbase(seed,owner); externalguard = native.nonlocalbase(seed,external)
+  siteguard = native.nonlocalbase(mappedsite,second); pathguard = native.nonlocalbase(a,first)
+  skipped = native.transfer(written,entry.id()); call native.clobber(skipped,written,first,1,higherbound,'target')
+  affected = native.transfer(written,entry.id()); call native.clobber(affected,written,first,1,equalbound,'target')
+  counts = native.join(entry.id(),2); call native.incoming(counts,1,seed); call native.incoming(counts,2,counted)
+  countcapture = native.value('copy',9,0,counts,owner,9); mixedbound = native.nonnegativeatleast(countcapture,0)
+  nestedseed = native.transfer(a,entry.id()); call native.write(nestedseed,a,first,9,countone)
+  nestedstate = native.transfer(nestedseed,entry.id()); call native.mapattribute(nestedstate,second,nestedseed,first,9,effectone,1)
+  pathjoin = native.join(entry.id(),2); call native.incoming(pathjoin,1,a); call native.incoming(pathjoin,2,seed)
+  pathcycle = native.join(entry.id(),1); call native.incoming(pathcycle,1,pathcycle)
+  failures = failures + check(native.freeze(),'attribute histories freeze without point resolution')
+  if native.status() <> 'ok' then do; say native.message(); return failures; end
+  failures = failures + check(native.equivalent(captured,number),'nested source/path/effect proof retains its outer traversal')
+  path = native.storage(a,first); same = native.storage(b,second)
+  failures = failures + check(path > 0 & path = same & native.storagekind(path) = 'attribute','same exact tuple shares one path across mapping sites')
+  failures = failures + check(native.pathowner(path) = owner & native.pathcount(path) = countone & native.patheffect(path) = effectone & native.pathslot(path) = 1,'tuple projection retains exact owner/count/effect/slot identities')
+  cpath = native.storage(c,second); dpath = native.storage(d,second); epath = native.storage(e,second); fpath = native.storage(f,second)
+  failures = failures + check(cpath > 0 & dpath > 0 & epath > 0 & fpath > 0 & cpath <> path & dpath <> path & epath <> path & fpath <> path,'each different tuple coordinate creates a distinct exact path')
+  failures = failures + check(native.uniquevalue(repeated) = effectone & native.storage(g,second) = path,'cyclic effect phi with one real leaf preserves exact path')
+  failures = failures + check(native.uniquevalue(differing) = 0 & native.storage(h,second) = 0 & native.valid(),'mixed reference-effect leaves yield unknown without poisoning valid facts')
+  failures = failures + check(native.storage(mappedsite,second) = siteid & native.storagekind(siteid) = 'site' & native.uniquebase(siteid) = 0 & native.uniquebase(path) = 0,'dynamic sites and attribute paths grant no owned-base proof')
+  failures = failures + check(native.storage(dynamicbase,owner) = owner & native.storage(dynamicsite,second) = 0 & native.storage(dynamicpath,first) = 0,'dynamic mapping invalidation retains BASE but loses SITE and attribute identities')
+  failures = failures + check(native.storageequivalent(path,same) & native.storageequivalent(owner,otherowner) = 0 & native.storagealiases(owner,otherowner) = 0 & native.storagealiases(0,owner),'checked identity and MAY aliases preserve exact and unknown storage duties')
+  nestedpath = native.storage(nestedstate,second); joinedpath = native.storage(pathjoin,first); cyclicpath = native.storage(pathcycle,first)
+  failures = failures + check(native.storage(pathcycle,effect) = 0 & native.status() = 'ok','a never-mapped location has no BASE witness in a leafless JOIN cycle')
+  failures = failures + check(native.storagepathunder(nestedpath,path) = 1 & native.storagepathunder(nestedpath,owner) = 1 & native.storagepathoverlap(path,nestedpath) = 1,'captured nested ancestry follows exact owner tuples')
+  failures = failures + check(native.storagepathunder(owner,owner) = 1 & native.storagepathunder(owner,otherowner) = 0 & native.storagepathoverlap(owner,otherowner) = 0,'captured local BASE paths have equal or distinct symbolic roots without claiming heap independence')
+  failures = failures + check(native.storagepathunder(external,owner) = 2 & native.storagepathoverlap(external,owner) = 2 & native.storagepathoverlap(path,dpath) = 2,'borrowed roots and sibling slots grant no physical disjointness fact')
+  failures = failures + check(native.storagepathunder(joinedpath,path) = 2 & native.storagepathunder(cyclicpath,owner) = 2 & native.storagepathunder(siteid,owner) = 2,'mixed alternatives, leafless cycles and opaque sites stay unknown')
+  failures = failures + check(native.truth(equalbound) = 1 & native.truth(higherbound) = 0 & native.truth(negativebound) = 2 & native.truth(opaquebound) = 2 & native.truth(mixedbound) = 2,'late integer thresholds resolve exact nonnegative tokens without interpreting opaque, mixed or invalid counts')
+  failures = failures + check(native.truth(unequalbound) = 0 & native.truth(lowerbound) = 1 & native.truth(unknownbound) = 2,'three-valued complement preserves true, false and unknown incoming guards')
+  failures = failures + check(native.truth(localguard) = 0 & native.truth(externalguard) = 1 & native.truth(siteguard) = 2 & native.truth(pathguard) = 2,'late local-base guard distinguishes exact local/external roots from dynamic identities')
+  skippedvalue = native.component(skipped,native.storage(skipped,first),1); affectedvalue = native.component(affected,native.storage(affected,first),1)
+  failures = failures + check(native.constant(skippedvalue) = 711 & native.constant(affectedvalue) = 0,'one existing guarded target clobber consumes late count facts at the original source checkpoint')
+  conflicting = .llirssa..persistent(reference index,'fixture.native.integer.conflict')
+  accepted = conflicting.integerconstant(1,1); repeatedinteger = conflicting.integerconstant(1,1); refusedinteger = conflicting.integerconstant(1,2)
+  failures = failures + check(accepted & repeatedinteger & refusedinteger = 0 & conflicting.status() = 'invalid' & native.valid(),'integer registration is idempotent and conflicting meaning preserves the independent owner')
+  heldwork = native.usedwork(); heldbytes = native.usedbytes(); paths = native.metrics('storage.paths')
+  failures = failures + check(paths = 6 & native.usedwork() = heldwork & native.usedbytes() = heldbytes,'passive path inventory is charged only by actual tuple construction')
+  limited = native; ignored = limited.tighten(0,0); refused = limited.storagepathunder(nestedpath,owner)
+  failures = failures + check(ignored & refused = 0 & limited.status() = 'limit' & native.valid(),'query refusal preserves a prior complete path owner')
+  foreign = index
+  failures = failures + check(native.matches(reference foreign) = 0,'attribute result rejects a copied topology owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + check(native.storagepathoverlap(path,nestedpath) = 0 & native.status() = 'invalid','replaced topology prevents path relation publication')
+  return failures
+
+refusal: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('atomic sparse refusal')
+  fn = draft.function('refusal',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); saved = source.binary(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','refusal source verifies')
+  if index.status() <> 'ok' then return failures
+  complete = bounded(reference index,fn.id(),entry.id())
+  failures = failures + check(complete.status() = 'ok','ordinary sparse allowance completes')
+  if complete.status() <> 'ok' then do; say complete.message(); return failures; end
+  work = complete.usedwork()
+  tinywork = bounded(reference index,fn.id(),entry.id(),1)
+  tinybytes = bounded(reference index,fn.id(),entry.id(),1000000,1)
+  late = bounded(reference index,fn.id(),entry.id(),work - 1)
+  failures = failures + check(tinywork.status() = 'limit' & tinybytes.status() = 'limit' & late.status() = 'limit','early work, storage and exact late allowance refuse')
+  caught = 0; value = .int
+  do; value = late.fact(1); on signal; caught = 1; end
+  failures = failures + check(caught & complete.valid() & complete.matches(reference index),'refused graph publishes no fact and preserves prior result')
+  querylimit = bounded(reference index,fn.id(),entry.id()); ignored = querylimit.tighten(0,0)
+  enlarged = querylimit.tighten(1000000,67108864)
+  caught = 0
+  do; value = querylimit.symbol(1); on signal; caught = 1; end
+  failures = failures + check(ignored & enlarged & caught & querylimit.status() = 'limit' & complete.valid(),'pure quota updates cannot enlarge the remaining cumulative allowance')
+  recovered = bounded(reference index,fn.id(),entry.id())
+  failures = failures + check(recovered.status() = 'ok' & recovered.usedwork() = work & bin2x(saved) == bin2x(source.binary()),'retry has the same complete duty and unchanged source')
+  refused = recovered.newnode(1,entry.id(),0,0,12)
+  failures = failures + check(refused = 0 & recovered.status() = 'invalid' & complete.valid(),'sealed helper cannot insert a new published fact')
+  return failures

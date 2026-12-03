@@ -1,0 +1,3 @@
+/* Handwritten target, no destination retirement. */
+icopy r0,r1
+ret

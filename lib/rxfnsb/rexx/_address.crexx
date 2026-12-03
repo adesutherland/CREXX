@@ -323,7 +323,8 @@ addressbytestream: interface
  * Controller-owned adapter between classic ADDRESS redirection and bounded
  * byte endpoints. Input is snapshotted by the factory. Output is accumulated
  * as bytes and applied to the referenced Rexx receiver only by `finish()` on
- * the controlling execution.
+ * the controlling execution. A successful finish consumes the pending bytes;
+ * later writes start a new capture without replaying already delivered output.
  */
 addressredirect: class
   _kind = .int
@@ -443,6 +444,7 @@ addressredirect: class
       end
       target = dereference _string_target
       target = target || (_captured as .string)
+      assembler bclear _captured
       return
     end
     if _kind <> 3 then return
@@ -479,6 +481,7 @@ addressredirect: class
       assembler bslice line,_captured,start,line_length
       target_array[target_array[0] + 1] = line as .string
     end
+    assembler bclear _captured
     return
 
 addressrequest: class

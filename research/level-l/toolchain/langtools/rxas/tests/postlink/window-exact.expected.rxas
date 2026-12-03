@@ -1,0 +1,13 @@
+/* Independent packed-layout target. Count and actuals move together; real
+ * CALL and both distinct actual values remain. Expected output: 16. */
+.globals=0
+probe() .expose=postlink.sum
+  .meta "postlink.sum"="b" ".int" probe() "p1=.int,p2=.int"
+main() .locals=4 .entry=program-default
+  load r1,2
+  load r2,7
+  load r3,9
+  call r0,probe(),r1
+  itos r0
+  say r0
+  ret 0

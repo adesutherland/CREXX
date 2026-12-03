@@ -1,0 +1,53 @@
+/* An independent ordinary caller. All five fields differ from G's snapshot.
+ * The normal CALL and native prepared expansion must restore before continuation
+ * and before this owning outward handler, without a handler-side numeric reset. */
+.globals=0
+quotient() .expose=inlineprovider.quotient
+  .meta "inlineprovider.quotient"="b" ".string" quotient() "p1=.decimal"
+main() .locals=4
+  numsci 7,2,2
+  setnumfuz 2
+  setnumfrm 2
+  load r1,3d
+  load r0,1
+  settp r1,768
+  call r2,quotient(),r0
+  say r2
+  getnumdgts r3
+  bne numeric_bad,r3,7
+  getnumfuz r3
+  bne numeric_bad,r3,2
+  getnumfrm r3
+  bne numeric_bad,r3,2
+  getnumcas r3
+  bne numeric_bad,r3,2
+  getnumstd r3
+  bne numeric_bad,r3,2
+  load r3,"normal-restored"
+  say r3
+  sigbr numeric_caught,"DIVISION_BY_ZERO"
+  load r1,0d
+  load r0,1
+  settp r1,768
+  call r2,quotient(),r0
+  load r3,"missing-division-by-zero"
+  say r3
+  ret 1
+numeric_caught:
+  getnumdgts r3
+  bne numeric_bad,r3,7
+  getnumfuz r3
+  bne numeric_bad,r3,2
+  getnumfrm r3
+  bne numeric_bad,r3,2
+  getnumcas r3
+  bne numeric_bad,r3,2
+  getnumstd r3
+  bne numeric_bad,r3,2
+  load r3,"cold-restored"
+  say r3
+  ret 0
+numeric_bad:
+  load r3,"numeric-context-not-restored"
+  say r3
+  ret 1

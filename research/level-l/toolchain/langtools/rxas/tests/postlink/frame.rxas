@@ -1,0 +1,10 @@
+/* Independent semantic oracle: ordinary bytecode observes the caller's r1,
+ * which must still contain 9 when the shared cleanup rewrites its caller. */
+.globals=0
+probe() .locals=2 .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+  load r0,1
+  metalinkpreg r1,r0
+  itos r1
+  say r1
+  ret 0

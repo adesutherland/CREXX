@@ -1,0 +1,618 @@
+/* cREXX License (MIT). Compiler-resolved, one-generation IR inlining. */
+options levelb
+namespace llirinline expose request region
+import rxfnsb
+import llir
+import llirservices
+
+/* Own a variable-length formal map without assuming that a primitive array
+ * has an object downcast. The wrapper has no graph or callback authority. */
+formalmap: class
+  _items = .int[]
+  *: factory
+    arg items = .int[]
+    _items = items; return
+  size: method = .int
+    return _items[0]
+  at: method = .int
+    arg ordinal = .int
+    return _items[ordinal]
+
+/** Read-only coordinates of one expansion in the published result. These
+ * coordinates describe structure, not an implicit lifetime or state duty.
+ * A straight-line identity expansion may have no emitted operations. */
+region: class
+  _site = .int
+  _callee = .int
+  _entry = .int
+  _continuation = .int
+  _first = .int
+  _last = .int
+  _blocks = .int[]
+  _slots = .int[]
+  _values = .int[]
+  _exits = .int[]
+  *: factory
+    arg site = .int, callee = .int, entry = .int, continuation = .int
+    _site = site; _callee = callee; _entry = entry; _continuation = continuation
+    return
+  site: method = .int
+    return _site
+  callee: method = .int
+    return _callee
+  entry: method = .int
+    return _entry
+  continuation: method = .int
+    return _continuation
+  first: method = .int
+    return _first
+  last: method = .int
+    return _last
+  blocks: method = .int
+    return _blocks[0]
+  block: method = .int
+    arg ordinal = .int
+    return _blocks[ordinal]
+  slots: method = .int
+    return _slots[0]
+  slot: method = .int
+    arg ordinal = .int
+    return _slots[ordinal]
+  values: method = .int
+    return _values[0]
+  value: method = .int
+    arg ordinal = .int
+    return _values[ordinal]
+  exits: method = .int
+    return _exits[0]
+  exit: method = .int
+    arg ordinal = .int
+    return _exits[ordinal]
+  addblock: method = .void
+    arg id = .int
+    _blocks[_blocks[0] + 1] = id; return
+  addslot: method = .void
+    arg id = .int
+    _slots[_slots[0] + 1] = id; return
+  addvalue: method = .void
+    arg id = .int
+    _values[_values[0] + 1] = id; return
+  addexit: method = .void
+    arg id = .int
+    _exits[_exits[0] + 1] = id; return
+  extent: method = .void
+    arg first = .int, last = .int
+    if last >= first then do; _first = first; _last = last; end
+    return
+
+/** The frontend supplies the call meaning. formalInputs maps each callee
+ * formal to one source-call input ordinal, or zero for an omitted optional.
+ * Its trusted contract says that arguments are by value, a returned IR value
+ * has the ordinary call's value semantics, and moving this body into the
+ * caller preserves invocation-specific state. Core slots are private and
+ * cannot escape. No language names, RXAS opcodes or semantic solver enter here.
+ * Selection, planning, copying and clone work share one cumulative allowance.
+ * Only original selected sites expand; calls copied from a callee remain calls.
+ */
+request: class
+  _owner = reference .llir..module
+  _identity = .int
+  _graph = .llir..module
+  _source = reference .llir..arena
+  _contract = .llir..contract
+  _dest = .llir..arena
+  _budget = .int
+  _work = .int
+  _entries = .int
+  _bytes = .int
+  _scratch = .int
+  _status = .string
+  _message = .string
+  _ready = .int
+  _selected = .int
+  _targets = .int[]
+  _arguments = .object[]
+  _reasons = .string[]
+  _simple = .int[]
+  _inventoried = .int
+  _firstblocks = .int[]
+  _nextblocks = .int[]
+  _blockcounts = .int[]
+  _firstslots = .int[]
+  _nextslots = .int[]
+  _slotcounts = .int[]
+  _prefix = .string
+  _serial = .int
+  _opmap = .int[]
+  _valuemap = .int[]
+  _valueblock = .int[]
+  _blockmap = .int[]
+  _cross = .int[]
+  _spills = .int[]
+  _regions = .object[]
+  _result = .llir..module
+  *: factory
+    arg owner = reference .llir..module, work = 1000000, entries = 1000000, bytes = 67108864
+    _owner = owner; graph = dereference owner
+    /* Dereference creates a local alias. Retain one owned input snapshot;
+     * later queries borrow it rather than copying the complete graph. */
+    _graph = graph; _identity = graph.identity()
+    _budget = work; _entries = entries; _bytes = bytes; _status = 'open'
+    if graph.error() <> '' then do
+      _status = 'invalid'; _message = graph.error(); return
+    end
+    if work < 1 | entries < 1 | bytes < 1 then do
+      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.inline allowances must be positive'
+    end
+    return
+  fail: method = .void
+    arg status = .string, message = .string
+    if _status = 'invalid' | _status = 'limit' then return
+    _status = status; _message = message; return
+  validowner: method = .int
+    if <refvalid>(_owner) = 0 then do
+      call fail('invalid','LL_IR_INLINE_OWNER: source owner expired'); return 0
+    end
+    graph = dereference _owner
+    if graph.identity() <> _identity then do
+      call fail('invalid','LL_IR_INLINE_OWNER: source owner replaced'); return 0
+    end
+    return 1
+  spend: method = .int
+    arg count = 1
+    if _status = 'invalid' | _status = 'limit' then return 0
+    if count < 0 | count > _budget - _work then do
+      call fail('limit','LL_RESOURCE_LIMIT: ir.inline.work budget exhausted'); return 0
+    end
+    _work = _work + count; return 1
+  reserve: method = .int
+    arg bytes = .int
+    if bytes < 0 | bytes > _bytes - _scratch then do
+      call fail('limit','LL_RESOURCE_LIMIT: ir.inline.bytes planning budget exhausted'); return 0
+    end
+    _scratch = _scratch + bytes; return 1
+  /** Resolve structure once. This is a finite inventory, not a flow analysis. */
+  inventory: method = .int
+    b = .int; s = .int; f = .int; t = .int; column = .int; row = .int
+    collision = .int; name = .string
+    if _inventoried then return _status <> 'invalid' & _status <> 'limit'
+    _inventoried = 1
+    _source = _graph.storage(); source = dereference _source
+    contract = dereference source.contract(); _contract = contract
+    count = source.count(1)
+    /* Fixed planning maps and one reused clone-workspace high-water. Source
+     * storage is immutable input; emitted records use the remaining cap. */
+    if reserve(count * 64 + source.count(2) * 40 + source.count(5) * 32 + source.count(3) * 64 + source.count(4) * 64 + source.count(9) * 8) = 0 then return 0
+    lastblocks = .int[]; lastslots = .int[]
+    do b = 1 to source.count(2)
+      if spend() = 0 then return 0
+      f = source.get(2,b,1)
+      if _firstblocks[f] = 0 then _firstblocks[f] = b
+      else _nextblocks[lastblocks[f]] = b
+      lastblocks[f] = b; _blockcounts[f] = _blockcounts[f] + 1
+    end
+    do s = 1 to source.count(5)
+      if spend() = 0 then return 0
+      f = source.get(5,s,1)
+      if _firstslots[f] = 0 then _firstslots[f] = s
+      else _nextslots[lastslots[f]] = s
+      lastslots[f] = s; _slotcounts[f] = _slotcounts[f] + 1
+    end
+    /* One namespace prefix check avoids quadratic constructor name scans.
+     * The complete publication verifier still checks every generated name. */
+    _prefix = '$llinline.'
+    do forever
+      collision = 0
+      do t = 2 to 5 by 3
+        column = 4
+        if t = 5 then column = 3
+        do row = 1 to source.count(t)
+          if spend() = 0 then return 0
+          name = source.text(source.get(t,row,column))
+          if left(name,length(_prefix)) == _prefix then collision = 1
+        end
+      end
+      if collision = 0 then leave
+      _prefix = _prefix || '.'
+    end
+    return 1
+  /** @return Empty on acceptance, or the precise unchanged-site reason.
+   * Invalid maps and resource failures invalidate the whole unpublished batch.
+   * Invocation-wide protection needs an adapter-specific scoped contract and
+   * is refused here rather than silently outliving the removed invocation. */
+  select: method = .string
+    arg opid = .int, callee = .int, formalInputs = .int[]
+    i = .int; input = .int; op = .int
+    if _ready then return 'LL_IR_INLINE_LIFECYCLE: selection is closed'
+    if validowner() = 0 | inventory() = 0 then return _message
+    source = dereference _source; schema = dereference _contract.data()
+    if opid < 1 | opid > source.count(3) | callee < 1 | callee > source.count(1) then do
+      call fail('invalid','LL_IR_INLINE_MAP: invalid call or callee ID'); return _message
+    end
+    if _targets[opid] > 0 then do
+      call fail('invalid','LL_IR_INLINE_MAP: call site selected twice'); return _message
+    end
+    opcode = source.get(3,opid,1)
+    if opcode <= 16 then do
+      call fail('invalid','LL_IR_INLINE_MAP: selected site is not an extension call'); return _message
+    end
+    if schema.flow(opcode - 16) <> 'next' | source.get(3,opid,9) <> 0 then do
+      _reasons[opid] = 'LL_IR_INLINE_UNKNOWN: call continuation is not ordinary next flow'; return _reasons[opid]
+    end
+    count = source.get(1,callee,5); first = source.get(1,callee,4)
+    if formalInputs[0] <> count then do
+      call fail('invalid','LL_IR_INLINE_MAP: formal map arity mismatch'); return _message
+    end
+    seen = .int[]
+    if reserve(count * 16) = 0 then return _message
+    do i = 1 to count
+      if spend() = 0 then return _message
+      input = formalInputs[i]
+      if input = 0 then do
+        if source.get(12,first + i - 1,3) = 0 then call fail('invalid','LL_IR_INLINE_MAP: required formal omitted')
+      end
+      else if input < 1 | input > source.get(3,opid,5) then call fail('invalid','LL_IR_INLINE_MAP: input ordinal outside call')
+      else do
+        if seen[input] then call fail('invalid','LL_IR_INLINE_MAP: input mapped twice')
+        seen[input] = 1
+        if source.get(4,source.operand(opid,input),3) <> source.get(12,first + i - 1,2) then call fail('invalid','LL_IR_INLINE_MAP: formal/input type mismatch')
+      end
+    end
+    do i = 1 to source.get(3,opid,5)
+      if spend() = 0 then return _message
+      if seen[i] = 0 then call fail('invalid','LL_IR_INLINE_MAP: unmapped call input')
+    end
+    resulttype = source.get(1,callee,2); results = source.get(3,opid,7)
+    if (resulttype = 1 & results <> 0) | (resulttype <> 1 & results <> 1) then call fail('invalid','LL_IR_INLINE_MAP: result arity mismatch')
+    if resulttype <> 1 & results = 1 then do
+      if source.get(4,source.result(opid),3) <> resulttype then call fail('invalid','LL_IR_INLINE_MAP: result type mismatch')
+    end
+    if _status = 'invalid' | _status = 'limit' then return _message
+    simple = _blockcounts[callee] = 1; retained = 64 + (_blockcounts[callee] + _slotcounts[callee]) * 8
+    block = _firstblocks[callee]
+    do while block > 0
+      op = source.get(2,block,2)
+      do while op > 0
+        if spend() = 0 then return _message
+        opcode = source.get(3,op,1)
+        if opcode = 10 then do
+          _reasons[opid] = 'LL_IR_INLINE_UNKNOWN: callee owns invocation-wide protection'; return _reasons[opid]
+        end
+        if opcode > 16 then do
+          if schema.flow(opcode - 16) = 'unknown' then do
+            _reasons[opid] = 'LL_IR_INLINE_UNKNOWN: callee continuation is unknown'; return _reasons[opid]
+          end
+        end
+        retained = retained + source.get(3,op,7) * 8
+        if opcode = 7 then retained = retained + 8
+        op = source.get(3,op,3)
+      end
+      block = _nextblocks[block]
+    end
+    if simple then simple = source.get(3,source.get(2,_firstblocks[callee],3),1) = 7
+    if reserve(retained) = 0 then return _message
+    _targets[opid] = callee; _arguments[opid] = .formalmap(formalInputs) as .object
+    _simple[opid] = simple; _selected = _selected + 1; _reasons[opid] = ''
+    return ''
+  refusal: method = .string
+    arg opid = .int
+    return _reasons[opid]
+  work: method = .int
+    return _work
+  remaining: method = .int
+    return max(0,_budget - _work)
+  /** The source reference, rather than equal saved bytes, owns the request. */
+  change: method = .llirservices..change
+    call run()
+    empty = .int[]
+    if validowner() = 0 then return .llirservices..change(_status,_message,_graph,empty,empty)
+    if _status <> 'changed' then return .llirservices..change(_status,_message,_graph,empty,empty)
+    return .llirservices..change('changed','',_result,_opmap,_valuemap,_blockmap)
+  regions: method = .int
+    call run()
+    if validowner() = 0 | _status <> 'changed' then return 0
+    return _regions[0]
+  region: method = .llirinline..region
+    arg ordinal = .int
+    call run()
+    if validowner() = 0 | _status <> 'changed' then return .llirinline..region(0,0,0,0)
+    return _regions[ordinal] as .llirinline..region
+  freshblock: method = .int
+    arg fn = .int
+    _serial = _serial + 1
+    if spend() = 0 then return 0
+    return _dest.block(fn,_prefix || 'b' || _serial)
+  freshslot: method = .int
+    arg fn = .int, type = .int
+    _serial = _serial + 1
+    if spend() = 0 then return 0
+    return _dest.slot(fn,_prefix || 's' || _serial,.llir..typeid(_contract.identity(),type))
+  /** Copy all immutable records once; original function/block/slot IDs remain.
+   * Operation and value IDs are rebuilt and mapped, never patched in place. */
+  copytables: method = .void
+    i = .int; id = .int; t = .int; row = .int; col = .int; number = .int
+    source = dereference _source
+    do i = 1 to source.poolsize() while _dest.error() = ''
+      if spend() = 0 then return
+      id = _dest.pool(source.bits(i))
+    end
+    do t = 1 to 13 while _dest.error() = ''
+      if wordpos(t,'1 2 5 8 9 10 12 13') = 0 then iterate
+      do row = 1 to source.count(t) while _dest.error() = ''
+        if spend() = 0 then return
+        id = _dest.add(t)
+        if id = 0 then return
+        do col = 1 to source.width(t)
+          number = source.get(t,row,col)
+          if t = 2 & (col = 2 | col = 3) then number = 0
+          call _dest.put(t,id,col,number)
+        end
+      end
+    end
+    return
+  /** Find only values crossing an actual block split. No liveness fixed point
+   * is needed because immutable IR values never cross original blocks. */
+  crossings: method = .void
+    b = .int; segment = .int; op = .int; i = .int; value = .int; producer = .int
+    source = dereference _source; segments = .int[]; definitions = .int[]
+    do b = 1 to source.count(2)
+      segment = 0; op = source.get(2,b,2)
+      do while op > 0
+        if spend() = 0 then return
+        segments[op] = segment
+        if _targets[op] > 0 & _simple[op] = 0 then segment = segment + 1
+        do i = 1 to source.get(3,op,7)
+          definitions[source.result(op,i)] = segment
+        end
+        op = source.get(3,op,3)
+      end
+    end
+    do op = 1 to source.count(3)
+      do i = 1 to source.get(3,op,5)
+        if spend() = 0 then return
+        value = source.operand(op,i)
+        if definitions[value] <> segments[op] then _cross[value] = 1
+      end
+    end
+    do value = 1 to source.count(4)
+      if _cross[value] = 0 then iterate
+      producer = source.get(4,value,1); b = source.get(3,producer,2)
+      _spills[value] = freshslot(source.get(2,b,1),source.get(4,value,3))
+    end
+    return
+  /** Supply an original value in this reconstructed segment. A crossing
+   * value has one saved slot and at most one reload per consuming segment. */
+  originalinput: method = .int
+    arg value = .int, block = .int, origin = .int
+    if _valueblock[value] <> block then do
+      if _spills[value] = 0 then do
+        call fail('invalid','LL_IR_INLINE_MAP: missing cross-segment transport'); return 0
+      end
+      empty = .int[]; types = .int[]; source = dereference _source
+      types[1] = source.get(4,value,3)
+      if spend() = 0 then return 0
+      op = _dest.append(block,3,empty,types,empty,origin,_spills[value])
+      _valuemap[value] = _dest.result(op); _valueblock[value] = block
+    end
+    return _valuemap[value]
+  remember: method = .void
+    arg oldvalue = .int, value = .int, block = .int, origin = .int
+    _valuemap[oldvalue] = value; _valueblock[oldvalue] = block
+    if _cross[oldvalue] then do
+      empty = .int[]; inputs = .int[]; inputs[1] = value
+      if spend() = 0 then return
+      op = _dest.append(block,4,inputs,empty,empty,origin,_spills[oldvalue])
+    end
+    return
+  /** Schema-directed exact instruction and attribute copying. Auxiliary IDs
+   * are remapped by the core owner only for LOAD/STORE's private slot IDs. */
+  copyop: method = .int
+    arg oldop = .int, block = .int, inputs = .int[], edges = .int[], origin = .int, aux = .int
+    i = .int; old = .int; id = .int
+    source = dereference _source; schema = dereference _contract.data(); types = .int[]
+    do i = 1 to source.get(3,oldop,7)
+      types[i] = source.get(4,source.result(oldop,i),3)
+    end
+    if spend(1 + inputs[0] + types[0] + edges[0]) = 0 then return 0
+    opcode = source.get(3,oldop,1)
+    newop = _dest.append(block,opcode,inputs,types,edges,origin,aux)
+    if newop = 0 then return 0
+    if opcode > 16 then do
+      count = schema.arity(opcode - 16,3)
+      if count > 0 then call _dest.put(3,newop,10,_dest.count(11) + 1)
+      do i = 1 to count
+        if spend() = 0 then return 0
+        old = source.get(3,oldop,10) + i - 1; id = _dest.add(11)
+        if id = 0 then return 0
+        call _dest.put(11,id,1,newop); call _dest.put(11,id,2,i)
+        call _dest.put(11,id,3,source.get(11,old,3)); call _dest.put(11,id,4,source.get(11,old,4))
+      end
+    end
+    return newop
+  /** Callee source remains the primary location; removed call is an ordered
+   * contributor. This does not invent an executable handler or VM frame. */
+  cloneorigin: method = .int
+    arg old = .int, site = .int
+    source = dereference _source; parents = .int[]
+    parents[1] = old; parents[2] = source.get(3,site,11)
+    if spend(3) = 0 then return 0
+    return _dest.contributingorigin(source.get(9,old,1),source.get(9,old,2),source.get(9,old,3),3,parents)
+  /** Reconstruct one original selected call. Straight-line returns map the
+   * immutable result directly. A real CFG splice captures actuals once and
+   * transports return values through one typed join slot. */
+  expand: method = .int
+    arg site = .int, current = .int
+    i = .int; oldslot = .int; id = .int; first = .int; op = .int
+    bindex = .int; oldblock = .int; block = .int; oldop = .int
+    opcode = .int; origin = .int; aux = .int; newop = .int; alias = .int
+    value = .int; constid = .int
+    source = dereference _source; callee = _targets[site]
+    fn = source.get(2,source.get(3,site,2),1); at = source.get(3,site,11)
+    formals = _arguments[site] as .formalmap; supplied = .int[]; captures = .int[]
+    blocks = .int[]; slots = .int[]; cursor = _firstblocks[callee]
+    do while cursor > 0
+      blocks[blocks[0] + 1] = cursor; cursor = _nextblocks[cursor]
+    end
+    cursor = _firstslots[callee]
+    do while cursor > 0
+      slots[slots[0] + 1] = cursor; cursor = _nextslots[cursor]
+    end
+    blockmap = .int[]; slotmap = .int[]; values = .int[]; origins = .int[]
+    empty = .int[]; inputs = .int[]; types = .int[]; edges = .int[]
+    do i = 1 to formals.size()
+      if spend() = 0 then return current
+      if formals.at(i) > 0 then supplied[i] = originalinput(source.operand(site,formals.at(i)),current,at)
+    end
+    continuation = current
+    if _simple[site] = 0 then continuation = freshblock(fn)
+    do i = 1 to blocks[0]
+      blockmap[blocks[i]] = current
+      if _simple[site] = 0 then blockmap[blocks[i]] = freshblock(fn)
+    end
+    entry = blockmap[source.get(1,callee,3)]
+    note = .llirinline..region(site,callee,entry,continuation)
+    do i = 1 to blocks[0]
+      call note.addblock(blockmap[blocks[i]])
+    end
+    do i = 1 to slots[0]
+      oldslot = slots[i]; id = freshslot(fn,source.get(5,oldslot,2)); slotmap[oldslot] = id
+      call note.addslot(id)
+    end
+    returnslot = 0; resulttype = source.get(1,callee,2)
+    if _simple[site] = 0 then do
+      do i = 1 to formals.size()
+        if formals.at(i) = 0 then iterate
+        first = source.get(1,callee,4)
+        captures[i] = freshslot(fn,source.get(12,first + i - 1,2)); call note.addslot(captures[i])
+        inputs = empty; inputs[1] = supplied[i]
+        if spend() = 0 then return current
+        op = _dest.append(current,4,inputs,empty,empty,at,captures[i])
+      end
+      if resulttype <> 1 then do
+        returnslot = freshslot(fn,resulttype); call note.addslot(returnslot)
+      end
+      edges = empty; edges[1] = entry
+      if spend() = 0 then return current
+      op = _dest.append(current,5,empty,empty,edges,at); _opmap[site] = op
+    end
+    firstop = _dest.count(3) + 1
+    do bindex = 1 to blocks[0] while _dest.error() = ''
+      oldblock = blocks[bindex]; block = blockmap[oldblock]; oldop = source.get(2,oldblock,2)
+      do while oldop > 0 & _dest.error() = ''
+        if spend(1 + source.get(3,oldop,5) + source.get(3,oldop,7) + source.get(3,oldop,9)) = 0 then return current
+        opcode = source.get(3,oldop,1); origin = source.get(3,oldop,11)
+        if origins[origin] = 0 then origins[origin] = cloneorigin(origin,site)
+        origin = origins[origin]; aux = source.get(3,oldop,12)
+        inputs = empty; edges = empty
+        do i = 1 to source.get(3,oldop,5)
+          inputs[i] = values[source.operand(oldop,i)]
+        end
+        do i = 1 to source.get(3,oldop,9)
+          edges[i] = blockmap[source.successor(oldop,i)]
+        end
+        newop = 0; alias = 0
+        select
+          when opcode = 2 | opcode = 9 then do
+            if formals.at(aux) = 0 then alias = inputs[1]
+            else if _simple[site] then alias = supplied[aux]
+            else do
+              types = empty; types[1] = source.get(4,source.result(oldop),3)
+              newop = _dest.append(block,3,empty,types,empty,origin,captures[aux])
+            end
+          end
+          when opcode = 8 then do
+            codec = .llir..boolcodec(); bits = codec.parse((formals.at(aux) > 0) as .string)
+            constid = _dest.constant(_contract.boolean(),bits); types = empty; types[1] = 2
+            newop = _dest.append(block,1,empty,types,empty,origin,constid)
+          end
+          when opcode = 7 then do
+            if _simple[site] then do
+              if resulttype <> 1 then call remember(source.result(site),inputs[1],current,at)
+            end
+            else do
+              if resulttype <> 1 then newop = _dest.append(block,4,inputs,empty,empty,origin,returnslot)
+              edges = empty; edges[1] = continuation
+              newop = _dest.append(block,5,empty,empty,edges,origin)
+              call note.addexit(newop)
+            end
+          end
+          otherwise do
+            if opcode = 3 | opcode = 4 then aux = slotmap[aux]
+            newop = copyop(oldop,block,inputs,edges,origin,aux)
+          end
+        end
+        if source.get(3,oldop,7) > 0 then do
+          do i = 1 to source.get(3,oldop,7)
+            value = alias
+            if newop > 0 then value = _dest.result(newop,i)
+            values[source.result(oldop,i)] = value
+            if newop > 0 then call note.addvalue(value)
+          end
+        end
+        oldop = source.get(3,oldop,3)
+      end
+    end
+    call note.extent(firstop,_dest.count(3))
+    if _simple[site] = 0 & resulttype <> 1 then do
+      types = empty; types[1] = resulttype
+      if spend() = 0 then return current
+      op = _dest.append(continuation,3,empty,types,empty,at,returnslot)
+      call remember(source.result(site),_dest.result(op),continuation,at)
+    end
+    _regions[_regions[0] + 1] = note as .object
+    return continuation
+  run: method = .void
+    b = .int; current = .int; oldop = .int; origin = .int; i = .int; op = .int
+    empty = .int[]; inputs = .int[]; edges = .int[]
+    if _ready then return
+    _ready = 1
+    if validowner() = 0 then return
+    if _status = 'invalid' | _status = 'limit' then return
+    if _selected = 0 then do; _status = 'keep'; return; end
+    if inventory() = 0 then return
+    if _scratch >= _bytes then do
+      call fail('limit','LL_RESOURCE_LIMIT: ir.inline.bytes has no output allowance'); return
+    end
+    source = dereference _source
+    do
+      _dest = .llir..arena(_contract,_entries,_bytes - _scratch,1)
+      call copytables()
+      call crossings()
+      do b = 1 to source.count(2) while _dest.error() = ''
+        if _status = 'invalid' | _status = 'limit' then return
+        _blockmap[b] = b; current = b; oldop = source.get(2,b,2)
+        do while oldop > 0 & _dest.error() = ''
+          if _status = 'invalid' | _status = 'limit' then return
+          if spend(source.get(3,oldop,5) + source.get(3,oldop,9)) = 0 then return
+          origin = source.get(3,oldop,11)
+          if _targets[oldop] > 0 then current = expand(oldop,current)
+          else do
+            inputs = empty; edges = empty
+            do i = 1 to source.get(3,oldop,5)
+              inputs[i] = originalinput(source.operand(oldop,i),current,origin)
+            end
+            do i = 1 to source.get(3,oldop,9)
+              edges[i] = source.successor(oldop,i)
+            end
+            op = copyop(oldop,current,inputs,edges,origin,source.get(3,oldop,12)); _opmap[oldop] = op
+            if op = 0 then leave
+            do i = 1 to source.get(3,oldop,7)
+              call remember(source.result(oldop,i),_dest.result(op,i),current,origin)
+            end
+          end
+          oldop = source.get(3,oldop,3)
+        end
+      end
+      if _status = 'invalid' | _status = 'limit' then return
+      if _dest.error() = '' then ok = _dest.freeze()
+      if _dest.error() <> '' then do
+        status = 'invalid'
+        if pos('LL_RESOURCE_LIMIT:',_dest.error()) = 1 then status = 'limit'
+        call fail(status,_dest.error()); return
+      end
+      if validowner() = 0 then return
+      _result = .llir..module(_dest); _status = 'changed'
+    on signal as problem
+      call fail('invalid','LL_IR_INLINE: ' || problem.name() || ': ' || problem.message())
+    end
+    return

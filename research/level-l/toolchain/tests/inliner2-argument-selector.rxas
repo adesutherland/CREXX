@@ -1,0 +1,24 @@
+* Omitted tail, dynamic formal address, and two independent expansion sites.
+.globals=0
+main() .locals=4 .entry=program-default
+call r3,argument_selector()
+itos r3
+say r3
+null r0
+load r0,5
+null r1
+load r1,9
+null r2
+load r2,13
+call3 r3,argument_selector(),r0,r1,r2
+itos r3
+say r3
+ret 0
+
+argument_selector() .locals=2
+null r1
+ble argument_selector.none,a0,0
+linkarg r0,a0,0
+icopy r1,r0
+argument_selector.none:
+ret r1

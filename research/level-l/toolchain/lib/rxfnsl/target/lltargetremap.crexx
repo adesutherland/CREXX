@@ -1,0 +1,1797 @@
+/* cREXX License (MIT). Typed target remapping and atomic insertion. */
+options levelb
+namespace lltargetremap expose mapping recordchange change copyorigin modulemap modulebinding globalref mappedrecord correspondence eventmap
+import rxfnsb
+import lllimits
+import llir
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import llrxascatalog
+import llrxas
+
+bad: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+
+/** Copy all L contributors in topological order. Sources/origins are
+ * cached by their existing owner IDs; no returned handle borrows a local arena. */
+copyorigin: procedure = .llir..origin
+  arg owner = reference .llir..module, old = .llir..origin, target = reference .lltarget..draft, source_ref = reference .object[], origin_ref = reference .object[]
+  i = .int; j = .int; fileid = .int; parentid = .int
+  file = .llir..sourcefile; at = .llir..origin; parent = .llir..origin; copied = .llir..origin
+  parents = .object[]
+  sources = dereference source_ref; origins = dereference origin_ref; draft = dereference target
+  graph = dereference owner; store_ref = graph.storage(); store = dereference store_ref
+  do i = origins[0] + 1 to old.id()
+    if draft.preflight(1,0) = 0 then return draft.synthetic('failed provenance')
+    at = .llir..origin(store_ref,i); fileid = store.get(9,i,1)
+    if fileid > sources[0] then do; file = draft.source(at.filename(),at.sourcebytes()); sources[fileid] = file as .object; end
+    else if sources[fileid] is .llir..sourcefile then file = sources[fileid] as .llir..sourcefile
+    else do; file = draft.source(at.filename(),at.sourcebytes()); sources[fileid] = file as .object; end
+    if draft.preflight(at.parents(),0) = 0 then return draft.synthetic('failed provenance')
+    call objectarraydrop parents
+    do j = 1 to at.parents()
+      parent = at.parent(j); parentid = parent.id(); parents[j] = origins[parentid]
+    end
+    copied = draft.contributingorigin(file,at.first(),at.last(),at.kind(),parents)
+    origins[i] = copied as .object
+  end
+  return origins[old.id()] as .llir..origin
+
+/** Borrow one sealed operational profile from the exact source owner. Native
+ * canonical and constructed premises provide the same checked per-record
+ * relocation family; missing coverage never means an empty observation set. */
+relocationpremise: class
+  _owner = reference .lltarget..module
+  _profile = reference .lltargettransfer..profile
+  _revision = .int
+  _identity = .int
+  _provided = .int
+  _accepted = .int
+  *: factory
+    arg owner = reference .lltarget..module, ?profile_ref = reference .lltargettransfer..profile
+    _owner = owner
+    if <refvalid>(owner) = 0 then return
+    source = dereference owner
+    if source.valid() = 0 then return
+    _revision = source.identity(); _accepted = 1
+    if ?profile_ref = 0 then return
+    _provided = 1; _profile = profile_ref
+    if <refvalid>(profile_ref) = 0 then do; _accepted = 0; return; end
+    view = dereference profile_ref
+    if view.sealed() = 0 then do; _accepted = 0; return; end
+    if view.matches(owner) = 0 then do; _accepted = 0; return; end
+    _identity = view.identity()
+    return
+  valid: method = .int
+    if _accepted = 0 | <refvalid>(_owner) = 0 then return 0
+    source = dereference _owner
+    if source.valid() = 0 | source.identity() <> _revision then return 0
+    if _provided = 0 then return 1
+    if <refvalid>(_profile) = 0 then return 0
+    profile_ref = _profile; view = dereference profile_ref
+    return view.matches(_owner) & view.identity() = _identity
+  provided: method = .int
+    return _provided
+  identity: method = .int
+    return _identity
+  profile: method = reference .lltargettransfer..profile
+    if valid() = 0 | _provided = 0 then call bad('LL_TARGET_OWNER: relocation profile unavailable')
+    return _profile
+  querywork: method = .int
+    /* Unknown rows are unique across the fifteen supported transfer families. */
+    return 16
+  reason: method = .string
+    arg opid = .int
+    if valid() = 0 then return 'remap.relocation.profile.invalid'
+    if _provided = 0 then return 'remap.relocation.unknown'
+    profile_ref = _profile; view = dereference profile_ref
+    if view.complete(opid,'relocation') = 0 then return 'remap.relocation.unknown'
+    return ''
+
+recordchange: class
+  _evidence = .relocationpremise
+  _hasevidence = .int
+  _status = .string
+  _message = .string
+  _kind = .string
+  _opcode = .int
+  _fields = .object[]
+  _origin = .llir..origin
+  _target = reference .lltarget..bodydraft
+  _targetstore = reference .llir..arena
+  _targetfunction = .int
+  _targetrevision = .int
+  _hastarget = .int
+  *: factory
+    arg status = .string, message = .string, kind = .string, opcode = .int, fields = .object[], origin = .llir..origin, ?evidence = .relocationpremise
+    _status = status; _message = message; _kind = kind; _opcode = opcode; _fields = fields; _origin = origin
+    if ?evidence then do; _evidence = evidence; _hasevidence = 1; end
+    return
+  /** Successful direct results borrow the exact destination as well as their
+   * source premises. A different body in the same arena is a replacement. */
+  bound: factory
+    arg status = .string, message = .string, kind = .string, opcode = .int, fields = .object[], origin = .llir..origin, evidence = .relocationpremise, target = reference .lltarget..bodydraft
+    _status = status; _message = message; _kind = kind; _opcode = opcode; _fields = fields; _origin = origin
+    _evidence = evidence; _hasevidence = 1; _target = target; _hastarget = 1
+    if status <> 'ok' then return
+    if <refvalid>(target) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: rewrite destination expired'; return; end
+    destination = dereference target; _targetfunction = destination.functionid()
+    if _targetfunction < 2 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: rewrite destination invalid'; return; end
+    _targetstore = destination.storage()
+    if <refvalid>(_targetstore) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: rewrite destination storage expired'; return; end
+    store = dereference _targetstore; _targetrevision = store.identity()
+    return
+  targetvalid: method = .int
+    if _hastarget = 0 then return 1
+    if <refvalid>(_target) = 0 | <refvalid>(_targetstore) = 0 then return 0
+    destination = dereference _target
+    if destination.functionid() <> _targetfunction then return 0
+    current = destination.storage(); store = dereference _targetstore
+    if (current <refsame> _targetstore) = 0 | store.identity() <> _targetrevision then return 0
+    return _origin.valid() & _origin.belongs(_targetstore)
+  status: method = .string
+    if _status = 'ok' & _hasevidence then do; if _evidence.valid() = 0 then return 'invalid'; end
+    if _status = 'ok' & targetvalid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if _status = 'ok' & _hasevidence then do; if _evidence.valid() = 0 then return 'LL_TARGET_OWNER: stale relocation profile'; end
+    if _status = 'ok' & targetvalid() = 0 then return 'LL_TARGET_OWNER: stale rewrite destination'
+    return _message
+  kind: method = .string
+    return _kind
+  opcode: method = .int
+    return _opcode
+  fields: method = .object[]
+    if status() <> 'ok' then call bad('LL_TARGET_REMAP: unavailable rewritten fields')
+    return _fields
+  origin: method = .llir..origin
+    if status() <> 'ok' then call bad('LL_TARGET_REMAP: unavailable rewritten origin')
+    return _origin
+
+/** A checked source-to-draft map. Missing required identities never silently
+ * retain a foreign label, slot, source/clause or provenance reference. A
+ * supplied profile describes source observations; it does not prove inlining. */
+mapping: class
+  _owner = reference .lltarget..module
+  _target = reference .lltarget..bodydraft
+  _targetstore = reference .llir..arena
+  _targetrevision = .int
+  _targetfunction = .int
+  _revision = .int
+  _samemodule = .int
+  _catalog = .string
+  _relocation = .relocationpremise
+  _started = .int
+  _affinefunction = .int
+  _affineprefix = .int
+  _bankfunction = .int
+  _bankprefix = .int
+  _banksuffix = .int
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _tableold = .string[]
+  _tablenew = .string[]
+  _tablefunctions = .int[]
+  _old = .lltarget..operand[]
+  _new = .lltarget..operand[]
+  _originpresent = .int[]
+  _neworigin = .llir..origin[]
+  _steps = .int[]
+  _clauses = .int[]
+  _stepold = .int[]
+  _clauseold = .int[]
+  _frames = .int[]
+  _frameold = .int[]
+  _regions = .int[]
+  _regionold = .int[]
+  *: factory
+    arg owner = reference .lltarget..module, target = reference .lltarget..bodydraft, work = 1000000, bytes = 67108864
+    _owner = owner; _target = target; _worklimit = work; _bytelimit = bytes; _status = 'ok'
+    if <refvalid>(owner) = 0 | <refvalid>(target) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: remap input expired'; return; end
+    source = dereference owner; destination = dereference target
+    if source.valid() = 0 | destination.functionid() < 2 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: remap input invalid'; return; end
+    _targetfunction = destination.functionid()
+    _targetstore = destination.storage()
+    if <refvalid>(_targetstore) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: remap destination storage expired'; return; end
+    targetstore = dereference _targetstore; _targetrevision = targetstore.identity()
+    if _targetfunction > targetstore.count(1) | targetstore.error() <> '' then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: remap destination function invalid'; return; end
+    _revision = source.identity(); catalog = .llrxascatalog..catalog(); _catalog = catalog.fingerprint()
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetremap.work',work,0,1) = 0 | lllimits..admit('lltargetremap.bytes',bytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap budgets'; end
+    end
+    _relocation = .relocationpremise(owner)
+    if _status = 'ok' & _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: relocation profile is not sealed for source owner'; end
+    if _status = 'ok' then do; _work = 1; _bytes = 96; if ((_bytes < 0 | _bytes > bytes) & lllimits..admit('target.remap.profile.bytes',bytes,_bytes) = 0) then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap profile'; end; end
+    if _status = 'ok' then do
+      count = targetstore.count(3)
+      if (_work < 0 | count < 0 | count > (9223372036854775807 - _work) | _work + count > _worklimit) then do
+        if lllimits..admit('target.remap.descriptor.work',_worklimit,_work,count) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap descriptor scan'; return; end
+      end
+      _work = _work + count
+      do i = 1 to count
+        descriptor = .llir..opview(_targetstore,i)
+        if descriptor.name() <> 'rxas.target.module' then iterate
+        _samemodule = (descriptor.attribute('name') as .string) == source.name() & (descriptor.attribute('artifact') as .string) == source.artifact()
+      end
+    end
+
+    return
+  /** Attach an exact sealed operational profile before the first rewrite.
+   * A required reference keeps the imported B method contract explicit. */
+  useprofile: method = .int
+    arg profile_ref = reference .lltargettransfer..profile
+    if _status <> 'ok' then return 0
+    if valid() = 0 then do; call reject('invalid','LL_TARGET_OWNER: stale remap input'); return 0; end
+    if _started | _relocation.provided() then do; call reject('invalid','LL_TARGET_REMAP: relocation profile already fixed'); return 0; end
+    if reserve(96,1) = 0 then return 0
+    evidence = .relocationpremise(_owner,profile_ref)
+    if evidence.valid() = 0 then do; call reject('invalid','LL_TARGET_OWNER: relocation profile is not sealed for source owner'); return 0; end
+    _relocation = evidence
+    return 1
+  reserve: method = .int
+    arg bytes = .int, work = .int
+    if _status <> 'ok' then return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetremap.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetremap.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap work/bytes'; return 0
+      end
+    end
+    _bytes = _bytes + bytes; _work = _work + work
+    return 1
+  reject: method = .void
+    arg state = .string, message = .string
+    if _status = 'ok' then do; _status = state; _message = message; end
+    return
+  valid: method = .int
+    if _status <> 'ok' | <refvalid>(_owner) = 0 | <refvalid>(_target) = 0 then return 0
+    if _relocation.valid() = 0 then return 0
+    source = dereference _owner; catalog = .llrxascatalog..catalog(); destination = dereference _target
+    if destination.functionid() <> _targetfunction then return 0
+    if <refvalid>(_targetstore) = 0 then return 0
+    other = destination.storage(); targetstore = dereference _targetstore
+    return source.valid() & source.identity() = _revision & catalog.fingerprint() = _catalog & (other <refsame> _targetstore) & targetstore.identity() = _targetrevision
+  status: method = .string
+    if _status = 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if _status = 'ok' & valid() = 0 then return 'LL_TARGET_OWNER: remap input replaced'
+    return _message
+  /** Preserve the complete original packed r/g/a vector after fresh prefix
+   * growth. This is a layout constraint, not a count/value or inline proof.
+   * Same-module identity is required for the unchanged global segment. */
+  affine: method = .int
+    arg functionid = .int, prefix = .int
+    if valid() = 0 | _started then do; call reject('invalid','LL_TARGET_REMAP: affine layout must precede rewrites'); return 0; end
+    if _bankfunction <> 0 then do; call reject('invalid','LL_TARGET_REMAP: bank layout already fixed'); return 0; end
+    source = dereference _owner; destination = dereference _target; graph_ref = source.ir(); graph = dereference graph_ref
+    if prefix < 0 | functionid < 2 | functionid > graph.functions() then do; call reject('invalid','LL_TARGET_REMAP: invalid affine source/prefix'); return 0; end
+    body = source.body(functionid)
+    if body.locals() > 2147483647 - prefix | destination.locals() <> body.locals() + prefix | destination.globals() <> source.globals() then do; call reject('invalid','LL_TARGET_REMAP: affine packed-vector extent mismatch'); return 0; end
+    if _samemodule = 0 then do; call reject('invalid','LL_TARGET_REMAP: affine globals require the same logical module/artifact'); return 0; end
+    do i = 1 to _old[0]
+      if reserve(0,1) = 0 then return 0
+      old = _old[i]; replacement = _new[i]
+      if old.kind() <> 'R' | old.procedureid() <> functionid then iterate
+      expected = old.index(); if old.bank() = 'r' then expected = expected + prefix
+      if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with affine layout'); return 0; end
+    end
+    if _affinefunction <> 0 & (_affinefunction <> functionid | _affineprefix <> prefix) then do; call reject('invalid','LL_TARGET_REMAP: conflicting affine layout'); return 0; end
+    _affinefunction = functionid; _affineprefix = prefix
+    return 1
+  /** Preserve explicit r/g/a bank identities while inserting both an owned
+   * local prefix and a borrowed local suffix. Argument-relative addressing
+   * remains bank-relative; this is deliberately not a packed-window proof.
+   * @param functionid Exact original physical body.
+   * @param prefix Added local slots preceding its original r bank.
+   * @param suffix Added local slots following its original r bank.
+   * @return One when the structural map is checked, zero on refusal.
+   */
+  banks: method = .int
+    arg functionid = .int, prefix = .int, suffix = .int
+    if valid() = 0 | _started then do; call reject('invalid','LL_TARGET_REMAP: bank layout must precede rewrites'); return 0; end
+    source = dereference _owner; destination = dereference _target; graph_ref = source.ir(); graph = dereference graph_ref
+    if prefix < 0 | suffix < 0 | functionid < 2 | functionid > graph.functions() then do; call reject('invalid','LL_TARGET_REMAP: invalid bank layout'); return 0; end
+    body = source.body(functionid)
+    if prefix > 2147483647 - body.locals() | suffix > 2147483647 - body.locals() - prefix then do; call reject('limit','LL_RESOURCE_LIMIT: target.remap bank extent'); return 0; end
+    if destination.locals() <> body.locals() + prefix + suffix | destination.globals() <> source.globals() | _samemodule = 0 then do; call reject('invalid','LL_TARGET_REMAP: bank layout extent/module mismatch'); return 0; end
+    if _affinefunction <> 0 | _bankfunction <> 0 then do; call reject('invalid','LL_TARGET_REMAP: layout already fixed'); return 0; end
+    do i = 1 to _old[0]
+      if reserve(0,1) = 0 then return 0
+      old = _old[i]; replacement = _new[i]
+      if old.kind() <> 'R' | old.procedureid() <> functionid then iterate
+      expected = old.index(); if old.bank() = 'r' then expected = expected + prefix
+      if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with bank layout'); return 0; end
+    end
+    _bankfunction = functionid; _bankprefix = prefix; _banksuffix = suffix
+    return 1
+  bind: method = .int
+    arg old = .lltarget..operand, replacement = .lltarget..operand
+    expected = .int
+    if valid() = 0 then return 0
+    if old.kind() <> replacement.kind() | wordpos(old.kind(),'R L P') = 0 then do; call reject('invalid','LL_TARGET_REMAP: typed binding mismatch'); return 0; end
+    source = dereference _owner; destination = dereference _target
+    if old.kind() = 'R' then do
+      if old.owner() <> _revision then do; call reject('invalid','LL_TARGET_OWNER: foreign source register'); return 0; end
+      if _affinefunction = old.procedureid() then do
+        expected = old.index(); if old.bank() = 'r' then expected = expected + _affineprefix
+        if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with affine layout'); return 0; end
+      end
+      if _bankfunction = old.procedureid() then do
+        expected = old.index(); if old.bank() = 'r' then expected = expected + _bankprefix
+        if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with bank layout'); return 0; end
+      end
+      graph_ref = source.ir(); graph = dereference graph_ref; store_ref = graph.storage(); store = dereference store_ref
+      if old.slotid() < 1 | old.slotid() > store.count(5) | old.procedureid() < 2 | old.procedureid() > graph.functions() then do; call reject('invalid','LL_TARGET_OWNER: invalid source slot'); return 0; end
+      if store.get(5,old.slotid(),1) <> old.procedureid() | store.text(store.get(5,old.slotid(),3)) <> (old.bank() || old.index()) then do; call reject('invalid','LL_TARGET_OWNER: source slot descriptor mismatch'); return 0; end
+      checked = destination.reg(replacement.bank(),replacement.index())
+      if checked.owner() <> replacement.owner() | checked.procedureid() <> replacement.procedureid() | checked.slotid() <> replacement.slotid() then do; call reject('invalid','LL_TARGET_OWNER: foreign destination register'); return 0; end
+    end
+    do i = 1 to _old[0]
+      if reserve(0,1) = 0 then return 0
+      prior = _old[i]
+      same = prior.kind() = old.kind() & prior.bytes() = old.bytes()
+      if prior.kind() = 'L' & old.kind() = 'L' then do
+        if reserve(0,prior.length() + old.length()) = 0 then return 0
+        same = llrxas..symbolkey(prior.text()) == llrxas..symbolkey(old.text())
+      end
+      if old.kind() = 'R' then same = same & prior.procedureid() = old.procedureid() & prior.bank() = old.bank() & prior.index() = old.index()
+      if same = 0 then iterate
+      prior = _new[i]
+      same = prior.kind() = replacement.kind() & prior.bank() = replacement.bank() & prior.index() = replacement.index() & prior.owner() = replacement.owner() & prior.procedureid() = replacement.procedureid()
+      if old.kind() = 'L' then do
+        if reserve(0,prior.length() + replacement.length()) = 0 then return 0
+        same = same & llrxas..symbolkey(prior.text()) == llrxas..symbolkey(replacement.text())
+      end
+      else same = same & prior.bytes() = replacement.bytes()
+      if same = 0 then call reject('invalid','LL_TARGET_REMAP: conflicting binding')
+      return _status = 'ok'
+    end
+    if reserve(128 + old.length() + replacement.length(),1) = 0 then return 0
+    id = _old[0] + 1; _old[id] = old; _new[id] = replacement
+    return 1
+  label: method = .int
+    arg old = .string, replacement = .string
+    return bind(.lltarget..operand.symbol(old),.lltarget..operand.symbol(replacement))
+  /** Bind one procedure-local declared table. This namespace is independent
+   * of ordinary module labels, including an identically spelled label.
+   * @param functionid Exact source procedure identity, never destination ID.
+   */
+  table: method = .int
+    arg old = .string, replacement = .string, functionid = .int
+    i = .int
+    if valid() = 0 | _started then do; call reject('invalid','LL_TARGET_REMAP: table binding must precede rewrite'); return 0; end
+    source = dereference _owner; graph_ref = source.ir(); graph = dereference graph_ref
+    if functionid < 2 | functionid > graph.functions() | old = '' | replacement = '' then do; call reject('invalid','LL_TARGET_REMAP: table binding context'); return 0; end
+    if reserve(length(old) + length(replacement) + 32,length(old) + length(replacement) + 1) = 0 then return 0
+    old = llrxas..symbolkey(old)
+    do i = 1 to _tableold[0]
+      if reserve(0,length(old) + 1) = 0 then return 0
+      if _tablefunctions[i] = functionid & _tableold[i] == old then do
+        if _tablenew[i] <> replacement then call reject('invalid','LL_TARGET_REMAP: conflicting table binding')
+        return _status = 'ok'
+      end
+    end
+    i = _tableold[0] + 1; _tableold[i] = old; _tablenew[i] = replacement; _tablefunctions[i] = functionid
+    return 1
+  mappedtable: method = .lltarget..operand
+    arg value = .lltarget..operand, functionid = .int
+    name = llrxas..symbolkey(value.text())
+    do i = 1 to _tableold[0]
+      if reserve(0,length(name) + 1) = 0 then return value
+      if _tablefunctions[i] = functionid & _tableold[i] == name then return .lltarget..operand.symbol(_tablenew[i])
+    end
+    call reject('keep','remap.table.binding.missing')
+    return value
+  procedure: method = .int
+    arg old = .string, replacement = .string
+    return bind(.lltarget..operand.procedure(old),.lltarget..operand.procedure(replacement))
+  sourceid: method = .int
+    arg old = .int, replacement = .int
+    if old <= 0 then return 1
+    do i = 1 to _stepold[0]
+      if reserve(0,1) = 0 then return 0
+      if _stepold[i] = old then do
+        if _steps[i] <> replacement then call reject('invalid','LL_TARGET_REMAP: conflicting source identity')
+        return _status = 'ok'
+      end
+    end
+    if replacement <= 0 then do; call reject('invalid','LL_TARGET_REMAP: invalid source identity'); return 0; end
+    if reserve(16,1) = 0 then return 0
+    id = _stepold[0] + 1; _stepold[id] = old; _steps[id] = replacement
+    return 1
+  clauseid: method = .int
+    arg old = .int, replacement = .int
+    if old <= 0 then return 1
+    do i = 1 to _clauseold[0]
+      if reserve(0,1) = 0 then return 0
+      if _clauseold[i] = old then do
+        if _clauses[i] <> replacement then call reject('invalid','LL_TARGET_REMAP: conflicting clause identity')
+        return _status = 'ok'
+      end
+    end
+    if replacement <= 0 then do; call reject('invalid','LL_TARGET_REMAP: invalid clause identity'); return 0; end
+    if reserve(16,1) = 0 then return 0
+    id = _clauseold[0] + 1; _clauseold[id] = old; _clauses[id] = replacement
+    return 1
+  frameid: method = .int
+    arg old = .int, replacement = .int
+    if old = 0 then return replacement = 0
+    if old < 0 | old > 4294967295 | replacement < 1 | replacement > 4294967295 then do; call reject('invalid','LL_TARGET_REMAP: invalid inline frame identity'); return 0; end
+    do i = 1 to _frameold[0]
+      if reserve(0,1) = 0 then return 0
+      if _frameold[i] = old then do
+        if _frames[i] <> replacement then call reject('invalid','LL_TARGET_REMAP: conflicting inline frame identity')
+        return _status = 'ok'
+      end
+    end
+    if reserve(16,1) = 0 then return 0
+    id = _frameold[0] + 1; _frameold[id] = old; _frames[id] = replacement
+    return 1
+  regionid: method = .int
+    arg old = .int, replacement = .int
+    i = .int
+    if old = 0 then return replacement = 0
+    if old < 0 | old > 4294967295 | replacement < 1 | replacement > 4294967295 then do; call reject('invalid','LL_TARGET_REMAP: invalid executable region identity'); return 0; end
+    source = dereference _owner; found = 0
+    do i = 1 to source.regions()
+      if reserve(0,1) = 0 then return 0
+      if source.regionid(i) = old then found = 1
+    end
+    if found = 0 then do; call reject('invalid','LL_TARGET_REMAP: source region missing'); return 0; end
+    do i = 1 to _regionold[0]
+      if reserve(0,1) = 0 then return 0
+      if _regionold[i] = old then do
+        if _regions[i] <> replacement then call reject('invalid','LL_TARGET_REMAP: conflicting executable region identity')
+        return _status = 'ok'
+      end
+    end
+    if reserve(16,1) = 0 then return 0
+    id = _regionold[0] + 1; _regionold[id] = old; _regions[id] = replacement
+    return 1
+  origin: method = .int
+    arg old = .llir..origin, replacement = .llir..origin
+    if valid() = 0 | old.valid() = 0 | replacement.valid() = 0 then return 0
+    if replacement.belongs(_targetstore) = 0 then do; call reject('invalid','LL_TARGET_OWNER: foreign destination origin'); return 0; end
+    source = dereference _owner; graph_ref = source.ir(); graph = dereference graph_ref; store_ref = graph.storage()
+    if old.belongs(store_ref) = 0 then do; call reject('invalid','LL_TARGET_OWNER: foreign source origin'); return 0; end
+    id = old.id()
+    if id > _originpresent[0] then do
+      first = _originpresent[0] + 1; count = id - _originpresent[0]
+      if reserve(count * 40,count) = 0 then return 0
+      do i = first to id; _originpresent[i] = 0; end
+    end
+    if _originpresent[id] then do
+      prior = _neworigin[id]
+      if prior.id() <> replacement.id() then call reject('invalid','LL_TARGET_REMAP: conflicting origin')
+      return _status = 'ok'
+    end
+    if reserve(0,1) = 0 then return 0
+    _originpresent[id] = 1; _neworigin[id] = replacement
+    return 1
+  mapped: method = .lltarget..operand
+    arg value = .lltarget..operand
+    index = .int; replacement = .lltarget..operand
+    do i = 1 to _old[0]
+      if reserve(0,1) = 0 then return .lltarget..operand()
+      old = _old[i]
+      same = old.kind() = value.kind() & old.bytes() = value.bytes()
+      if old.kind() = 'L' & value.kind() = 'L' then do
+        if reserve(0,old.length() + value.length()) = 0 then return .lltarget..operand()
+        same = llrxas..symbolkey(old.text()) == llrxas..symbolkey(value.text())
+      end
+      if value.kind() = 'R' then same = same & old.owner() = value.owner() & old.procedureid() = value.procedureid() & old.bank() = value.bank() & old.index() = value.index()
+      if same then do
+        replacement = _new[i]
+        /* An identity relocation retains each reference's authored spelling. */
+        if value.kind() = 'L' & bin2x(old.bytes()) == bin2x(replacement.bytes()) then return value
+        return replacement
+      end
+    end
+    if value.kind() = 'R' & value.owner() = _revision & value.procedureid() = _affinefunction then do
+      index = value.index(); if value.bank() = 'r' then index = index + _affineprefix
+      affine_destination = dereference _target
+      return affine_destination.reg(value.bank(),index)
+    end
+    if value.kind() = 'R' & value.owner() = _revision & value.procedureid() = _bankfunction then do
+      index = value.index(); if value.bank() = 'r' then index = index + _bankprefix
+      bank_destination = dereference _target
+      return bank_destination.reg(value.bank(),index)
+    end
+    call reject('keep','remap.reference.missing')
+    return .lltarget..operand()
+  identity: method = .int
+    arg old = .int, family = .string
+    i = .int
+    if old <= 0 then return old
+    if family = 'source' then do
+      do i = 1 to _stepold[0]
+        if reserve(0,1) = 0 then return 0
+        if _stepold[i] = old then return _steps[i]
+      end
+    end
+    else if family = 'region' then do
+      do i = 1 to _regionold[0]
+        if reserve(0,1) = 0 then return 0
+        if _regionold[i] = old then return _regions[i]
+      end
+    end
+    else if family = 'frame' then do
+      do i = 1 to _frameold[0]
+        if reserve(0,1) = 0 then return 0
+        if _frameold[i] = old then return _frames[i]
+      end
+    end
+    else do
+      do i = 1 to _clauseold[0]
+        if reserve(0,1) = 0 then return 0
+        if _clauseold[i] = old then return _clauses[i]
+      end
+    end
+    call reject('keep','remap.' || family || '.missing'); return 0
+  rewrite: method = .lltargetremap..recordchange
+    arg opid = .int
+    i = .int; step = .int; clause = .int; ordinal = .int
+    fields = .object[]; registers = .object[]; value = .lltarget..operand; at = .llir..origin
+    _started = 1
+    if valid() = 0 then do
+      call reject('invalid','LL_TARGET_OWNER: stale remap input')
+      return .lltargetremap..recordchange(status(),message(),'instruction',-1,fields,at)
+    end
+    source = dereference _owner; destination = dereference _target; item = source.at(opid)
+    if source.rawtables() then do
+      call reject('keep','remap.raw.table.module.layout.unrelocatable')
+      return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
+    end
+    if item.valid() = 0 then do; call reject('invalid','LL_TARGET_REMAP: invalid source operation'); return .lltargetremap..recordchange(status(),message(),'',-1,fields,at); end
+    if item.procedureid() < 2 | item.kind() = 'procedure' then do
+      call reject('keep','remap.module.declaration.requires.module.map')
+      return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
+    end
+    if item.kind() = '.inlinedprivate' & _samemodule = 0 then do
+      call reject('keep','remap.private.provider.exact.module.required')
+      return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
+    end
+    if reserve(96,item.operands() + item.registerrefs() + 1) = 0 then return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
+    do i = 1 to item.registerrefs(); registers[i] = mapped(item.registerref(i)) as .object; end
+    if status() = 'ok' then fields = lltarget..remapregisters(item,registers)
+    catalog = .llrxascatalog..catalog()
+    do i = 1 to fields[0]
+      value = fields[i] as .lltarget..operand
+      if value.kind() = 'P' then fields[i] = mapped(value) as .object
+      if value.kind() = 'L' then do
+        tablerole = (item.kind() = '.jtable' | item.kind() = '.jcase') & i = 1
+        if item.kind() = 'instruction' then tablerole = catalog.tableoperand(item.opcode()) = i
+        if tablerole then fields[i] = mappedtable(value,item.procedureid()) as .object
+        else if item.kind() = 'instruction' | item.kind() = 'label' | item.kind() = '.inlinemap' | item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then fields[i] = mapped(value) as .object
+      end
+    end
+    if item.kind() = '.srcstep' | item.kind() = '.traceevent' then do
+      step = 1; clause = 2
+      if item.kind() = '.traceevent' then do; step = 7; clause = 8; end
+      if fields[0] >= clause then do
+        value = fields[step] as .lltarget..operand; fields[step] = .lltarget..operand.integer(identity(value.index(),'source')) as .object
+        value = fields[clause] as .lltarget..operand; fields[clause] = .lltarget..operand.integer(identity(value.index(),'clause')) as .object
+      end
+    end
+    if item.kind() = '.inlineframe' then do
+      do i = 1 to 2
+        value = fields[i] as .lltarget..operand; fields[i] = .lltarget..operand.integer(identity(value.index(),'frame')) as .object
+      end
+      value = fields[5] as .lltarget..operand; fields[5] = .lltarget..operand.integer(identity(value.index(),'source')) as .object
+    end
+    if item.kind() = '.inlinemap' then do
+      value = fields[3] as .lltarget..operand; fields[3] = .lltarget..operand.integer(identity(value.index(),'frame')) as .object
+    end
+    if item.kind() = '.inlineregion' then do
+      do i = 1 to 2
+        value = fields[i] as .lltarget..operand; fields[i] = .lltarget..operand.integer(identity(value.index(),'region')) as .object
+      end
+    end
+    if item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then do
+      ordinal = 1
+      if item.kind() = '.inlinerange' then ordinal = 3
+      value = fields[ordinal] as .lltarget..operand; fields[ordinal] = .lltarget..operand.integer(identity(value.index(),'region')) as .object
+    end
+    oldat = item.origin()
+    if oldat.id() <= _originpresent[0] then do
+      if _originpresent[oldat.id()] then at = _neworigin[oldat.id()]
+    end
+    if at.valid() = 0 then call reject('keep','remap.origin.missing')
+    if item.kind() = 'instruction' then do
+      catalog = .llrxascatalog..catalog()
+      if reserve(0,_relocation.querywork()) then do
+        reason = _relocation.reason(opid)
+        if reason <> '' then call reject('keep',reason)
+      end
+      if catalog.implicit(item.opcode()) <> 0 then do
+        body = source.body(item.procedureid()); layout = body.locals() = destination.locals() & source.globals() = destination.globals()
+        do i = 1 to _old[0]
+          old = _old[i]; replacement = _new[i]
+          if old.kind() = 'R' & (old.bank() <> replacement.bank() | old.index() <> replacement.index()) then layout = 0
+        end
+        if _affinefunction = item.procedureid() then layout = 1
+        if _bankfunction = item.procedureid() then do
+          /* Only explicit argument-relative selectors are invariant under
+           * the inserted r-bank hole. Windows and packed/local selectors
+           * need their own construction/normalization at the client owner. */
+          layout = 0; argumentrefs = 0
+          if _relocation.provided() then do
+            profile_ref = _relocation.profile()
+            profile = dereference profile_ref; instruction = profile.instruction(opid)
+            complete = instruction.complete('references')
+            do i = 1 to instruction.references()
+              if reserve(0,1) = 0 then do; complete = 0; leave; end
+              ref = instruction.ref(i)
+              if ref.kind() = 'address' then do
+                if ref.addresskind() = 'argument' then argumentrefs = argumentrefs + 1
+                else complete = 0
+              end
+              else if ref.kind() <> 'explicit' & ref.kind() <> 'metadata' then complete = 0
+            end
+            layout = complete & argumentrefs > 0
+          end
+        end
+        if layout = 0 then call reject('keep','remap.implicit.window.unproved')
+      end
+    end
+    if status() <> 'ok' then call objectarraydrop fields
+    return .lltargetremap..recordchange.bound(status(),message(),item.kind(),item.opcode(),fields,at,_relocation,_target)
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+
+/** Private whole-module transaction for safe entry normalization. A failure
+ * returns the unchanged input owner; staged fields never leak to publication. */
+change: class
+  _owner = reference .lltarget..module
+  _relocation = .relocationpremise
+  _revision = .int
+  _status = .string
+  _message = .string
+  _worklimit = .int
+  _bytelimit = .int
+  _anchors = .int[]
+  _inserthead = .int[]
+  _inserttail = .int[]
+  _insertnext = .int[]
+  _stagingwork = .int
+  _stagingbytes = .int
+  _registers = .lltarget..operand[]
+  _observations = .int[]
+  _operations = .int[]
+  _result = .lltarget..module
+  *: factory
+    arg owner = reference .lltarget..module, work = 1000000, bytes = 67108864
+    _owner = owner; _worklimit = work; _bytelimit = bytes; _status = 'staged'
+    if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: expired insertion owner'; return; end
+    source = dereference owner; _revision = source.identity()
+    if source.valid() = 0 then do; _status = 'invalid'; _message = source.error(); end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetremap.work',work,0,1) = 0 | lllimits..admit('lltargetremap.bytes',bytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap budgets'; end
+    end
+    if _status <> 'staged' then return
+    _relocation = .relocationpremise(owner)
+    if _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: relocation profile is not sealed for insertion source'; return; end
+    graph_ref = source.ir(); graph = dereference graph_ref
+    if ((graph.operations()) < 0 | (graph.operations()) > 9223372036854775807 | (graph.operations()) > work) | ((graph.operations()) < 0 | (graph.operations()) > (9223372036854775807 - 96) <idiv> 32 | 96 + (graph.operations()) * 32 > bytes) then do
+      if lllimits..admit('target.remap.staging.work',work,0,graph.operations()) = 0 | lllimits..admit('target.remap.staging.bytes',bytes,96,graph.operations(),32) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap staging index'; return
+      end
+    end
+    _stagingwork = graph.operations(); _stagingbytes = graph.operations() * 32 + 96
+    do i = 1 to graph.operations(); _inserthead[i] = 0; _inserttail[i] = 0; end
+    return
+  /** Attach once while the transaction is staged, before publication. */
+  useprofile: method = .int
+    arg profile_ref = reference .lltargettransfer..profile
+    if _status <> 'staged' then return 0
+    if _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion source replaced'; return 0; end
+    if _relocation.provided() then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: relocation profile already fixed'; return 0; end
+    if (_stagingwork < 0 | 1 > (9223372036854775807 - _stagingwork) | _stagingwork + 1 > _worklimit) | (_stagingbytes < 0 | 96 > (9223372036854775807 - _stagingbytes) | _stagingbytes + 96 > _bytelimit) then do
+      if lllimits..admit('target.remap.staging.work',_worklimit,_stagingwork,1) = 0 | lllimits..admit('target.remap.staging.bytes',_bytelimit,_stagingbytes,96) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap profile'; return 0
+      end
+    end
+    _stagingwork = _stagingwork + 1; _stagingbytes = _stagingbytes + 96
+    evidence = .relocationpremise(_owner,profile_ref)
+    if evidence.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: relocation profile is not sealed for insertion source'; return 0; end
+    _relocation = evidence
+    return 1
+  insertnullbefore: method = .int
+    arg sourceop = .int, value = .lltarget..operand, observation = 0
+    if _status <> 'staged' then return 0
+    if <refvalid>(_owner) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion input expired'; return 0; end
+    source = dereference _owner; anchor = source.at(sourceop)
+    if source.identity() <> _revision | value.kind() <> 'R' | value.bank() <> 'r' | value.owner() <> _revision | anchor.valid() = 0 | anchor.procedureid() <> value.procedureid() then do
+      _status = 'invalid'; _message = 'LL_TARGET_REMAP: insertion requires owned same-body local'; return 0
+    end
+    body = source.body(value.procedureid()); graph_ref = source.ir(); graph = dereference graph_ref; store_ref = graph.storage(); store = dereference store_ref
+    if value.index() < 0 | value.index() >= body.ownedlocals() | value.slotid() < 1 | value.slotid() > store.count(5) then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: insertion cannot clear borrowed or foreign storage'; return 0; end
+    if store.get(5,value.slotid(),1) <> value.procedureid() | store.text(store.get(5,value.slotid(),3)) <> ('r' || value.index()) then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: insertion slot descriptor mismatch'; return 0; end
+    if observation = 0 then observation = sourceop
+    witness = source.at(observation)
+    if witness.valid() = 0 | witness.procedureid() <> value.procedureid() then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: foreign insertion observation'; return 0; end
+    if (_stagingwork < 0 | 1 > (9223372036854775807 - _stagingwork) | _stagingwork + 1 > _worklimit) | (_stagingbytes < 0 | 96 > (9223372036854775807 - _stagingbytes) | _stagingbytes + 96 > _bytelimit) then do
+      if lllimits..admit('target.remap.staging.work',_worklimit,_stagingwork,1) = 0 | lllimits..admit('target.remap.staging.bytes',_bytelimit,_stagingbytes,96) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap insertions'; return 0
+      end
+    end
+    _stagingwork = _stagingwork + 1; _stagingbytes = _stagingbytes + 96
+    id = _anchors[0] + 1; _anchors[id] = sourceop; _registers[id] = value; _observations[id] = observation
+    _insertnext[id] = 0
+    if _inserttail[sourceop] > 0 then _insertnext[_inserttail[sourceop]] = id
+    else _inserthead[sourceop] = id
+    _inserttail[sourceop] = id
+    return 1
+  run: method = .void
+    i = .int; j = .int; step = .int; clause = .int; f = .int; opid = .int; remaining = .int; insertion = .int; activefunction = .int
+    item = .lltarget..record; privateitem = .lltarget..record; body = .lltarget..body; targetbody = .lltarget..bodydraft
+    mapper = .lltargetremap..mapping
+    bodies = .lltarget..bodydraft[]
+    sources = .object[]; origins = .object[]; fields = .object[]; contributors = .object[]
+    value = .lltarget..operand; prior = .lltarget..operand
+    mapwork = .int; mapbytes = .int
+    headerorigins = .llir..origin[]
+    if _status <> 'staged' then return
+    if <refvalid>(_owner) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion owner expired'; return; end
+    if _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion relocation profile replaced'; return; end
+    source = dereference _owner
+    if source.identity() <> _revision then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion owner replaced'; return; end
+    if source.rawtables() then do; _status = 'keep'; _message = 'remap.raw.table.module.layout.unrelocatable'; return; end
+    if _anchors[0] = 0 then do; _status = 'keep'; _message = 'remap.no.change'; return; end
+    remaining = (lllimits..remaining(_worklimit,_stagingwork)) <idiv> 2; remainingbytes = (lllimits..remaining(_bytelimit,_stagingbytes)) <idiv> 2
+    draft = .lltarget..draft(source.name(),source.artifact(),source.globals(),remaining,remainingbytes,remaining)
+    graph_ref = source.ir(); activefunction = 0
+    do i = 1 to source.records()
+      item = source.record(i); opid = item.id(); f = item.procedureid()
+      if draft.preflight(item.operands() + 1,0) = 0 then leave
+      at = copyorigin(graph_ref,item.origin(),reference draft,reference sources,reference origins)
+      if item.kind() = 'procedure' then do
+        activefunction = f
+        body = source.body(f); bodies[f] = draft.procedure(body.name(),body.locals(),at,body.expose(),body.entrykind())
+        targetbody = bodies[f]; ignored = targetbody.copytables(_owner,f)
+        body_ref = reference bodies[f]
+        mapper = .lltargetremap..mapping(_owner,body_ref,remaining,remainingbytes)
+        if _relocation.provided() then do
+          profile_ref = _relocation.profile()
+          ignored = mapper.useprofile(profile_ref)
+        end
+        if mapper.status() <> 'ok' then do; _status = mapper.status(); _message = mapper.message(); return; end
+        if draft.preflight(body.records(),0) = 0 then leave
+        do j = 1 to body.records()
+          tableitem = body.record(j)
+          if tableitem.kind() <> '.jtable' then iterate
+          tablename = tableitem.operand(1); ignored = mapper.table(tablename.text(),tablename.text(),f)
+        end
+        mapwork = mapper.usedwork(); mapbytes = mapper.usedbytes()
+        remaining = lllimits..remaining(remaining,mapwork); remainingbytes = lllimits..remaining(remainingbytes,mapbytes)
+        if (1 > remaining) | (1 > remainingbytes) then do
+          if lllimits..admit('lltargetremap.work',remaining,0,1) = 0 | lllimits..admit('lltargetremap.bytes',remainingbytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap mapper'; return; end
+        end
+        /* Borrowed declarations all have the entry coordinate. Emit them
+         * before a new executable prelude, preserving every original field
+         * and origin even when source labels precede the declarations. */
+        targetbody = bodies[f]
+        if draft.preflight(source.records(),0) = 0 then leave
+        do privateordinal = 1 to source.records()
+          privateitem = source.record(privateordinal)
+          if privateitem.procedureid() <> f | privateitem.kind() <> '.inlinedprivate' then iterate
+          privateat = copyorigin(graph_ref,privateitem.origin(),reference draft,reference sources,reference origins)
+          call objectarraydrop fields
+          do j = 1 to privateitem.operands()
+            value = privateitem.operand(j)
+            if value.kind() = 'R' then value = targetbody.reg(value.bank(),value.index())
+            fields[j] = value as .object
+          end
+          _operations[privateitem.id()] = targetbody.record('.inlinedprivate',fields,privateat)
+        end
+        headerorigins[f] = at; _operations[opid] = bodies[f].headerid(); iterate
+      end
+      if f < 2 then do
+        if item.kind() = '.import' then activefunction = 0
+        call objectarraydrop fields
+        do j = 1 to item.operands(); fields[j] = item.operand(j) as .object; end
+        _operations[opid] = draft.record(item.kind(),fields,at); iterate
+      end
+      if f <> activefunction then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: noncontiguous source procedure'; return; end
+      if item.kind() = '.inlinedprivate' then iterate
+      targetbody = bodies[f]
+      ignored = mapper.origin(item.origin(),at)
+      do j = 1 to item.registerrefs()
+        value = item.registerref(j); ignored = mapper.bind(value,targetbody.reg(value.bank(),value.index()))
+      end
+      do j = 1 to item.operands()
+        value = item.operand(j)
+        if value.kind() = 'L' then do
+          ordinarylabel = item.kind() = 'label' | item.kind() = '.inlinemap' | item.kind() = '.inlinerange' | item.kind() = '.inlineexit'
+          if item.kind() = 'instruction' then do
+            tablecatalog = .llrxascatalog..catalog(); ordinarylabel = tablecatalog.tableoperand(item.opcode()) <> j
+          end
+          if ordinarylabel then ignored = mapper.label(value.text(),value.text())
+        end
+        if value.kind() = 'P' then ignored = mapper.procedure(value.text(),value.text())
+      end
+      if item.kind() = '.srcstep' | item.kind() = '.traceevent' then do
+        step = 1; clause = 2
+        if item.kind() = '.traceevent' then do; step = 7; clause = 8; end
+        value = item.operand(step); ignored = mapper.sourceid(value.index(),value.index())
+        value = item.operand(clause); ignored = mapper.clauseid(value.index(),value.index())
+      end
+      if item.kind() = '.inlineframe' then do
+        do j = 1 to 2; value = item.operand(j); ignored = mapper.frameid(value.index(),value.index()); end
+        value = item.operand(5); ignored = mapper.sourceid(value.index(),value.index())
+      end
+      if item.kind() = '.inlinemap' then do; value = item.operand(3); ignored = mapper.frameid(value.index(),value.index()); end
+      if item.kind() = '.inlineregion' then do
+        do j = 1 to 2; value = item.operand(j); ignored = mapper.regionid(value.index(),value.index()); end
+      end
+      if item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then do; ignored = mapper.regionid(item.regionid(),item.regionid()); end
+      insertion = _inserthead[opid]
+      do while insertion > 0
+        value = _registers[insertion]; clear = targetbody.reg('r',value.index())
+        witness = source.at(_observations[insertion]); witnessat = copyorigin(graph_ref,witness.origin(),reference draft,reference sources,reference origins)
+        body = source.body(f)
+        file = draft.source(witnessat.filename(),witnessat.sourcebytes())
+        call objectarraydrop contributors
+        contributors[1] = headerorigins[f] as .object; contributors[2] = witnessat as .object
+        clearat = draft.contributingorigin(file,witnessat.first(),witnessat.last(),'synthetic',contributors)
+        call objectarraydrop fields; fields[1] = clear as .object
+        ignored = targetbody.emit('null',fields,clearat)
+        insertion = _insertnext[insertion]
+      end
+      rewritten = mapper.rewrite(opid)
+      if rewritten.status() <> 'ok' then do; _status = rewritten.status(); _message = rewritten.message(); return; end
+      fields = rewritten.fields()
+      if item.kind() = 'instruction' then _operations[opid] = targetbody.emit(item.mnemonic(),fields,rewritten.origin())
+      else _operations[opid] = targetbody.record(item.kind(),fields,rewritten.origin())
+      remaining = lllimits..remaining(remaining,(mapper.usedwork() - mapwork)); mapwork = mapper.usedwork()
+      remainingbytes = lllimits..remaining(remainingbytes,(mapper.usedbytes() - mapbytes)); mapbytes = mapper.usedbytes()
+      if (1 > remaining) then do
+        if lllimits..admit('lltargetremap.work',remaining,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap work'; return; end
+      end
+    end
+    if draft.error() <> '' then do
+      _status = 'invalid'; _message = draft.error()
+      if pos('LL_RESOURCE_LIMIT:',_message) > 0 then _status = 'limit'
+      return
+    end
+    candidate = draft.finish()
+    if candidate.valid() = 0 then do; _status = 'invalid'; _message = candidate.error(); return; end
+    _result = candidate; _status = 'changed'
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  changed: method = .int
+    return _status = 'changed'
+  result: method = .lltarget..module
+    if _status = 'changed' then return _result
+    if <refvalid>(_owner) = 0 then do; call bad('LL_TARGET_OWNER: insertion input expired'); return _result; end
+    original = dereference _owner
+    return original
+  operation: method = .int
+    arg old = .int
+    if _status <> 'changed' then return old
+    if old < 1 | old > _operations[0] then call bad('LL_TARGET_REMAP: source operation ordinal')
+    return _operations[old]
+
+/** One exact source/candidate event in an identity-copy/entry-clear
+ * transaction. This API describes one physical activation only. */
+eventmap: class
+  _owner = reference .lltargetremap..correspondence
+  _operation = .int
+  _ordinal = .int
+  _edge = .int
+  *: factory
+    arg owner = reference .lltargetremap..correspondence, operation = .int, ordinal = .int, edgeid = .int
+    _owner = owner; _operation = operation; _ordinal = ordinal; _edge = edgeid
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    owner = dereference _owner
+    return owner.eventvalid(_operation,_ordinal,_edge)
+  status: method = .string
+    if <refvalid>(_owner) = 0 then return 'invalid'
+    owner = dereference _owner
+    if owner.status() <> 'proved' then return owner.status()
+    if valid() = 0 then return 'invalid'
+    return 'proved'
+  reason: method = .string
+    if <refvalid>(_owner) = 0 then return 'correspondence.owner.expired'
+    owner = dereference _owner
+    if owner.status() <> 'proved' then return owner.reason()
+    if valid() = 0 then return 'correspondence.event.invalid'
+    return ''
+  sourceoperation: method = .int
+    return _operation
+  candidateoperation: method = .int
+    owner = dereference _owner; return owner.operation(_operation)
+  sourceordinal: method = .int
+    return _ordinal
+  candidateordinal: method = .int
+    return _ordinal
+  sourceedge: method = .int
+    return _edge
+  candidateedge: method = .int
+    owner = dereference _owner; return owner.edge(_edge)
+  sourcefunction: method = .int
+    owner = dereference _owner; source_ref = owner.sourceowner(); source = dereference source_ref
+    item = source.at(_operation); return item.procedureid()
+  candidatefunction: method = .int
+    owner = dereference _owner; candidate_ref = owner.candidateowner(); candidate = dereference candidate_ref
+    item = candidate.at(candidateoperation()); return item.procedureid()
+  sourceregion: method = .int
+    owner = dereference _owner; source_ref = owner.sourceowner(); source = dereference source_ref
+    return source.regionat(_operation)
+  candidateregion: method = .int
+    owner = dereference _owner; candidate_ref = owner.candidateowner(); candidate = dereference candidate_ref
+    return candidate.regionat(candidateoperation())
+
+/** Checked correspondence for the existing identity-copy and owned entry-NULL
+ * transaction. Maps are locators checked against both frozen models, transfer
+ * programs and CFGs. This proves event correspondence, not callback absence,
+ * normalized entry state or call-to-inline activation equivalence. */
+correspondence: class
+  _source = reference .lltarget..module
+  _candidate = reference .lltarget..module
+  _before = reference .lltargettransfer..profile
+  _after = reference .lltargettransfer..profile
+  _sourcecfg = reference .lltargetcfg..graph
+  _candidatecfg = reference .lltargetcfg..graph
+  _sourceid = .int
+  _candidateid = .int
+  _beforeid = .int
+  _afterid = .int
+  _sourcecfgid = .int
+  _candidatecfgid = .int
+  _catalog = .string
+  _operations = .int[]
+  _edges = .int[]
+  _insertions = .int[]
+  _originleft = .int[]
+  _originright = .int[]
+  _status = .string
+  _reason = .string
+  _limit = .int
+  _bytes = .int
+  _bytelimit = .int
+  _work = .int
+  *: factory
+    arg source = reference .lltarget..module, candidate = reference .lltarget..module, before = reference .lltargettransfer..profile, after = reference .lltargettransfer..profile, sourcecfg = reference .lltargetcfg..graph, candidatecfg = reference .lltargetcfg..graph, operations = .int[], work = 1000000, bytes = 67108864
+    _source = source; _candidate = candidate; _before = before; _after = after; _sourcecfg = sourcecfg; _candidatecfg = candidatecfg
+    _operations = operations; _limit = work; _bytes = bytes; _bytelimit = bytes; _status = 'building'
+    return
+  fail: method = .int
+    arg status = .string, reason = .string
+    _status = status; _reason = reason; return 0
+  spend: method = .int
+    arg amount = 1
+    if (_work < 0 | amount < 0 | amount > (9223372036854775807 - _work) | _work + amount > _limit) then do
+      if lllimits..admit('lltargetremap.work',_limit,_work,amount) = 0 then return fail('limit','correspondence.work')
+    end
+    _work = _work + amount; return 1
+  reserve: method = .int
+    arg amount = .int
+    resource_debit = .int
+    if (amount < 0 | amount > 9223372036854775807 | amount > _bytes) then do
+      if lllimits..admit('target.remap.correspondence.bytes',_bytes,0,amount) = 0 then return fail('limit','correspondence.bytes')
+    end
+    resource_debit = amount; if resource_debit < 0 | _bytes < resource_debit - 9223372036854775807 - 1 then do; return fail('invalid','LL_REPRESENTATION_LIMIT: correspondence byte balance'); end; _bytes = _bytes - resource_debit; return 1
+  ownersvalid: method = .int
+    if <refvalid>(_source) = 0 | <refvalid>(_candidate) = 0 | <refvalid>(_before) = 0 | <refvalid>(_after) = 0 | <refvalid>(_sourcecfg) = 0 | <refvalid>(_candidatecfg) = 0 then return 0
+    source = dereference _source; candidate = dereference _candidate; before = dereference _before; after = dereference _after
+    sourcecfg = dereference _sourcecfg; candidatecfg = dereference _candidatecfg; catalog = .llrxascatalog..catalog()
+    return source.valid() & candidate.valid() & source.identity() = _sourceid & candidate.identity() = _candidateid & before.valid() & after.valid() & before.identity() = _beforeid & after.identity() = _afterid & before.matches(_source) & after.matches(_candidate) & sourcecfg.valid() & candidatecfg.valid() & sourcecfg.identity() = _sourcecfgid & candidatecfg.identity() = _candidatecfgid & sourcecfg.matches(_source,_before) & candidatecfg.matches(_candidate,_after) & catalog.fingerprint() = _catalog
+  sameoperand: method = .int
+    arg left = .lltarget..operand, right = .lltarget..operand
+    if left.kind() <> right.kind() then return 0
+    if left.kind() = 'R' then return left.bank() = right.bank() & left.index() = right.index()
+    if spend(left.length() + right.length() + 1) = 0 then return 0
+    return left.index() = right.index() & bin2x(left.bytes()) == bin2x(right.bytes()) & left.text() == right.text()
+  sameorigin: method = .int
+    arg left = .llir..origin, right = .llir..origin
+    lefts = .llir..origin[]; rights = .llir..origin[]; head = 1; i = .int
+    lefts[1] = left; rights[1] = right
+    do while head <= lefts[0]
+      a = lefts[head]; b = rights[head]; head = head + 1; found = 0
+      do i = 1 to _originleft[0]
+        if spend() = 0 then return 0
+        if _originleft[i] = a.id() & _originright[i] = b.id() then do; found = 1; leave; end
+      end
+      if found then iterate
+      leftsource = a.sourcebytes(); rightsource = b.sourcebytes()
+      if spend(length(a.filename()) + length(b.filename()) + <blen>(leftsource) + <blen>(rightsource) + a.parents() + 1) = 0 | reserve(80 + a.parents() * 64) = 0 then return 0
+      if a.kind() <> b.kind() | (a.filename() == b.filename()) = 0 | a.first() <> b.first() | a.last() <> b.last() | (bin2x(leftsource) == bin2x(rightsource)) = 0 | a.parents() <> b.parents() then return 0
+      n = _originleft[0] + 1; _originleft[n] = a.id(); _originright[n] = b.id()
+      do i = 1 to a.parents()
+        n = lefts[0] + 1; lefts[n] = a.parent(i); rights[n] = b.parent(i)
+      end
+    end
+    return 1
+  refordinal: method = .int
+    arg instruction = .lltargettransfer..instruction, id = .int
+    if id = 0 then return 0
+    do i = 1 to instruction.references()
+      if spend() = 0 then return -1
+      view = instruction.ref(i); if view.id() = id then return i
+    end
+    return -1
+  actionordinal: method = .int
+    arg instruction = .lltargettransfer..instruction, id = .int
+    if id = 0 then return 0
+    do i = 1 to instruction.actions()
+      if spend() = 0 then return -1
+      action = instruction.action(i); if action.id() = id then return i
+    end
+    return -1
+  sametransfer: method = .int
+    arg left = .lltargettransfer..instruction, right = .lltargettransfer..instruction
+    i = .int; ad = .lltargettransfer..domain; bd = .lltargettransfer..domain
+    before = dereference _before; after = dereference _after
+    if left.references() <> right.references() | left.actions() <> right.actions() then return 0
+    do i = 1 to 15
+      if spend() = 0 then return 0
+      family = word('references order effects components flags bindings observations ownership numeric signals control failure calls relocation values',i)
+      if left.complete(family) <> right.complete(family) then return 0
+    end
+    do i = 1 to left.references()
+      if spend(2) = 0 then return 0
+      a = left.ref(i); b = right.ref(i)
+      if a.kind() <> b.kind() | a.anchor() <> b.anchor() | a.operandordinal() <> b.operandordinal() | a.extentknown() <> b.extentknown() | a.extent() <> b.extent() | a.role() <> b.role() | a.roleordinal() <> b.roleordinal() | sameoperand(a.operand(),b.operand()) = 0 then return 0
+      if a.kind() = 'address' then do
+        if a.addresskind() <> b.addresskind() | a.selectorkind() <> b.selectorkind() | a.selectoroffset() <> b.selectoroffset() | a.targetbank() <> b.targetbank() | a.targetanchor() <> b.targetanchor() | sameoperand(a.selectorvalue(),b.selectorvalue()) = 0 then return 0
+        if refordinal(left,a.baseid()) <> refordinal(right,b.baseid()) then return 0
+        if a.selectorkind() = 'reference' then do; if refordinal(left,a.selectorid()) <> refordinal(right,b.selectorid()) then return 0; end
+        else if a.selectorkind() = 'captured' then do; if actionordinal(left,a.selectorid()) <> actionordinal(right,b.selectorid()) then return 0; end
+      end
+    end
+    do i = 1 to left.actions()
+      if spend(3) = 0 then return 0
+      la = left.action(i); ra = right.action(i)
+      if la.flagoperation() <> ra.flagoperation() | la.flagmask() <> ra.flagmask() then return 0
+      if la.derivation() <> ra.derivation() | la.contextmask() <> ra.contextmask() then return 0
+      if (la.sourcedomain() = 0) <> (ra.sourcedomain() = 0) then return 0
+      if la.sourcedomain() > 0 then do
+        ad = before.domain(la.sourcedomain()); bd = after.domain(ra.sourcedomain())
+        if ad.kind() <> bd.kind() | ad.key() <> bd.key() | ad.nativebit() <> bd.nativebit() then return 0
+      end
+      if la.kind() <> ra.kind() | la.sourcekind() <> ra.sourcekind() | la.certainty() <> ra.certainty() | la.path() <> ra.path() | la.phase() <> ra.phase() | la.detail() <> ra.detail() | la.offset() <> ra.offset() | la.observation() <> ra.observation() | la.intrinsicfootprint() <> ra.intrinsicfootprint() | sameoperand(la.literal(),ra.literal()) = 0 then return 0
+      if refordinal(left,la.subject()) <> refordinal(right,ra.subject()) then return 0
+      if la.sourcekind() = 'reference' then do; if refordinal(left,la.sourceid()) <> refordinal(right,ra.sourceid()) then return 0; end
+      else if la.sourcekind() = 'captured' then do; if actionordinal(left,la.sourceid()) <> actionordinal(right,ra.sourceid()) then return 0; end
+      if (la.domain() = 0) <> (ra.domain() = 0) then return 0
+      if la.domain() > 0 then do
+        ad = before.domain(la.domain()); bd = after.domain(ra.domain())
+        if ad.kind() <> bd.kind() | ad.key() <> bd.key() | ad.nativebit() <> bd.nativebit() then return 0
+      end
+    end
+    return 1
+  run: method = .void
+    if _status <> 'building' then return
+    i = .int; j = .int; k = .int; next = .int; mapped = .int; entry = .int; targetentry = .int; ignored = .int; targetop = .int; targetinstall = .int
+    a = .lltarget..record; b = .lltarget..record; ae = .lltargetcfg..edge; be = .lltargetcfg..edge
+    do
+      if lllimits..allowance(_limit) = 0 | lllimits..allowance(_bytes) = 0 then do; ignored = fail('limit','correspondence.allowances'); return; end
+      if <refvalid>(_source) = 0 | <refvalid>(_candidate) = 0 | <refvalid>(_before) = 0 | <refvalid>(_after) = 0 | <refvalid>(_sourcecfg) = 0 | <refvalid>(_candidatecfg) = 0 then do; ignored = fail('invalid','correspondence.owner.expired'); return; end
+      source = dereference _source; candidate = dereference _candidate; before = dereference _before; after = dereference _after
+      sourcecfg = dereference _sourcecfg; candidatecfg = dereference _candidatecfg; catalog = .llrxascatalog..catalog()
+      if before.status() = 'limit' | after.status() = 'limit' | sourcecfg.status() = 'limit' | candidatecfg.status() = 'limit' then do; ignored = fail('limit','correspondence.analysis.allowance'); return; end
+      if before.status() <> 'ok' | after.status() <> 'ok' | sourcecfg.status() <> 'ok' | candidatecfg.status() <> 'ok' then do; ignored = fail('invalid','correspondence.analysis.unavailable'); return; end
+      _sourceid = source.identity(); _candidateid = candidate.identity(); _beforeid = before.identity(); _afterid = after.identity()
+      _sourcecfgid = sourcecfg.identity(); _candidatecfgid = candidatecfg.identity(); _catalog = catalog.fingerprint()
+      if ownersvalid() = 0 then do; ignored = fail('invalid','correspondence.owner.mismatch'); return; end
+      if (before.premise() == after.premise()) = 0 | (before.executioncontext() == after.executioncontext()) = 0 then do; ignored = fail('unknown','correspondence.operational.premise.changed'); return; end
+      sourceRoot = before.executionroot(); candidateRoot = after.executionroot()
+      if (sourceRoot = 0) <> (candidateRoot = 0) then do; ignored = fail('unknown','correspondence.execution.root.changed'); return; end
+      if sourceRoot > 0 then do
+        if spend(source.procedures() + candidate.procedures() + 1) = 0 then return
+        sourceBody = source.body(sourceRoot); candidateBody = candidate.body(candidateRoot)
+        if (sourceBody.name() == candidateBody.name()) = 0 | before.defaulthalt(sourceRoot) <> after.defaulthalt(candidateRoot) then do; ignored = fail('unknown','correspondence.execution.root.changed'); return; end
+      end
+      if source.globals() <> candidate.globals() | source.procedures() <> candidate.procedures() | source.name() <> candidate.name() then do; ignored = fail('unknown','correspondence.activation.mapping.required'); return; end
+      if reserve((source.records() + candidate.records() + sourcecfg.edges()) * 24 + 256) = 0 then return
+      next = 1
+      do i = 1 to source.records()
+        if spend() = 0 then return
+        a = source.record(i)
+        if a.id() > _operations[0] then do; ignored = fail('invalid','correspondence.operation.missing'); return; end
+        mapped = _operations[a.id()]
+        if a.kind() = '.inlinedprivate' then b = candidate.at(mapped)
+        else do
+        do while next <= candidate.records()
+          b = candidate.record(next)
+          if b.kind() = '.inlinedprivate' then do; next = next + 1; iterate; end
+          if b.id() = mapped then leave
+          if b.kind() <> 'instruction' | b.mnemonic() <> 'null' | b.operands() <> 1 | a.kind() = 'procedure' | a.procedureid() = 0 then do; ignored = fail('unknown','correspondence.insertion.unrepresented'); return; end
+          body = source.body(a.procedureid()); firstid = 0
+          if spend(source.records()) = 0 then return
+          do j = 1 to source.records()
+            first = source.record(j)
+            if first.procedureid() <> a.procedureid() | first.kind() = 'procedure' | first.kind() = '.inlinedprivate' then iterate
+            firstid = first.id(); leave
+          end
+          if firstid <> a.id() then do; ignored = fail('unknown','correspondence.insertion.not.entry'); return; end
+          value = b.operand(1)
+          if value.kind() <> 'R' | value.bank() <> 'r' | value.index() >= body.ownedlocals() | candidate.regionat(b.id()) <> 0 then do; ignored = fail('unknown','correspondence.insertion.owner.unproved'); return; end
+          _insertions[_insertions[0] + 1] = b.id(); next = next + 1
+          if spend() = 0 then return
+        end
+        if next > candidate.records() then do; ignored = fail('invalid','correspondence.operation.missing'); return; end
+        b = candidate.record(next); next = next + 1
+        end
+        if a.kind() <> b.kind() | a.opcode() <> b.opcode() | a.operands() <> b.operands() then do; ignored = fail('unknown','correspondence.record.changed'); return; end
+        leftorigin = a.origin(); rightorigin = b.origin()
+        if sameorigin(leftorigin,rightorigin) = 0 then do
+          if _status = 'building' then ignored = fail('unknown','correspondence.origin.changed')
+          return
+        end
+        if a.procedureid() > 0 then do
+          leftbody = source.body(a.procedureid()); rightbody = candidate.body(b.procedureid())
+          if leftbody.name() <> rightbody.name() | leftbody.locals() <> rightbody.locals() | leftbody.expose() <> rightbody.expose() | leftbody.ownedlocals() <> rightbody.ownedlocals() | leftbody.privatebindings() <> rightbody.privatebindings() then do; ignored = fail('unknown','correspondence.activation.mapping.required'); return; end
+        end
+        else if b.procedureid() <> 0 then do; ignored = fail('unknown','correspondence.activation.mapping.required'); return; end
+        do j = 1 to a.operands()
+          if spend() = 0 then return
+          if sameoperand(a.operand(j),b.operand(j)) = 0 then do
+            if _status = 'building' then ignored = fail('unknown','correspondence.operand.changed')
+            return
+          end
+        end
+        if a.procedureid() < 2 | a.kind() = 'procedure' | a.kind() = '.inlinedprivate' then iterate
+        if source.regionat(a.id()) <> candidate.regionat(b.id()) then do; ignored = fail('unknown','correspondence.region.changed'); return; end
+        left = before.instruction(a.id()); right = after.instruction(b.id())
+        if sametransfer(left,right) = 0 then do
+          if _status = 'building' then ignored = fail('unknown','correspondence.transfer.changed')
+          return
+        end
+        if sourcecfg.outedges(a.id()) <> candidatecfg.outedges(b.id()) then do; ignored = fail('unknown','correspondence.edges.changed'); return; end
+        do j = 1 to sourcecfg.outedges(a.id())
+          if spend() = 0 then return
+          ae = sourcecfg.outedge(a.id(),j); be = candidatecfg.outedge(b.id(),j)
+          if ae.role() <> be.role() | ae.phase() <> be.phase() | ae.signalname() <> be.signalname() | ae.complete() <> be.complete() | ae.exposure() <> be.exposure() | ae.asynchronous() <> be.asynchronous() | ae.callbackorigin() <> be.callbackorigin() | ae.callcauseordinal() <> be.callcauseordinal() | ae.boundarykind() <> be.boundarykind() | ae.regioncomplete() <> be.regioncomplete() | ae.regionexits() <> be.regionexits() | ae.coldactions() <> be.coldactions() then do; ignored = fail('unknown','correspondence.edge.changed'); return; end
+          targetinstall = 0
+          if ae.policyinstallation() > 0 then do
+            if ae.policyinstallation() > _operations[0] then do; ignored = fail('invalid','correspondence.edge.policy.missing'); return; end
+            targetinstall = _operations[ae.policyinstallation()]
+            if targetinstall = 0 then do; ignored = fail('invalid','correspondence.edge.policy.missing'); return; end
+          end
+          if be.policyinstallation() <> targetinstall then do; ignored = fail('unknown','correspondence.edge.policy.changed'); return; end
+          do k = 1 to ae.regionexits()
+            if ae.regionexit(k) <> be.regionexit(k) then do; ignored = fail('unknown','correspondence.region.exit.changed'); return; end
+          end
+          do k = 1 to ae.coldactions()
+            originalaction = ae.coldaction(k); candidateaction = be.coldaction(k)
+            if originalaction.id() > _operations[0] then do; ignored = fail('invalid','correspondence.cold.action.missing'); return; end
+            if _operations[originalaction.id()] <> candidateaction.id() then do; ignored = fail('unknown','correspondence.cold.action.changed'); return; end
+          end
+          targetop = 0
+          if ae.targetop() > 0 then do
+            if ae.targetop() > _operations[0] then do; ignored = fail('invalid','correspondence.edge.target.missing'); return; end
+            targetop = _operations[ae.targetop()]
+          end
+          if be.targetop() <> targetop then do; ignored = fail('unknown','correspondence.edge.target.changed'); return; end
+          _edges[ae.id()] = be.id()
+        end
+      end
+      if next <= candidate.records() then do; ignored = fail('unknown','correspondence.unmapped.candidate'); return; end
+      _status = 'proved'
+    on signal as problem
+      ignored = fail('invalid','correspondence.failed: ' || problem.name() || ': ' || problem.message())
+    end
+    return
+  valid: method = .int
+    call run(); return _status = 'proved' & ownersvalid()
+  status: method = .string
+    call run()
+    if _status = 'proved' & ownersvalid() = 0 then return 'invalid'
+    return _status
+  reason: method = .string
+    if status() = 'invalid' & _reason = '' then return 'correspondence.owner.expired.or.replaced'
+    return _reason
+  sourceowner: method = reference .lltarget..module
+    return _source
+  candidateowner: method = reference .lltarget..module
+    return _candidate
+  sourceprofile: method = reference .lltargettransfer..profile
+    return _before
+  candidateprofile: method = reference .lltargettransfer..profile
+    return _after
+  sourcecfg: method = reference .lltargetcfg..graph
+    return _sourcecfg
+  candidatecfg: method = reference .lltargetcfg..graph
+    return _candidatecfg
+  operation: method = .int
+    arg sourceop = .int
+    if valid() = 0 | sourceop < 1 | sourceop > _operations[0] then return 0
+    return _operations[sourceop]
+  edge: method = .int
+    arg sourceedge = .int
+    if sourceedge = 0 then return 0
+    if valid() = 0 | sourceedge < 1 | sourceedge > _edges[0] then return 0
+    return _edges[sourceedge]
+  mapsregister: method = .int
+    arg sourcebank = .string, sourceindex = .int, candidatebank = .string, candidateindex = .int
+    return valid() & sourcebank = candidatebank & sourceindex = candidateindex
+  eventvalid: method = .int
+    arg sourceop = .int, ordinal = .int, edgeid = 0
+    if valid() = 0 | operation(sourceop) = 0 then return 0
+    before = dereference _before; instruction = before.instruction(sourceop)
+    if ordinal < 1 | ordinal > instruction.actions() then return 0
+    if edgeid = 0 then return 1
+    if edge(edgeid) = 0 then return 0
+    cfg = dereference _sourcecfg; original = cfg.edge(edgeid)
+    return original.sourceop() = sourceop
+  event: method = .lltargetremap..eventmap
+    arg sourceop = .int, ordinal = .int, edgeid = 0
+    return .eventmap(reference self,sourceop,ordinal,edgeid)
+  insertions: method = .int
+    if valid() = 0 then return 0
+    return _insertions[0]
+  insertion: method = .int
+    arg ordinal = .int
+    if valid() = 0 | ordinal < 1 | ordinal > _insertions[0] then call bad('LL_TARGET_REMAP: insertion correspondence ordinal')
+    return _insertions[ordinal]
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    if _bytes < 0 then do
+      if _bytelimit > 9223372036854775807 + _bytes then do; call bad('LL_REPRESENTATION_LIMIT: correspondence byte usage'); return 0; end
+    end
+    return _bytelimit - _bytes
+
+/** A selected module is identified by its exact frozen owner and image-local
+ * module ID. Names and basenames are diagnostics, never binding keys. */
+modulebinding: class
+  _owner = reference .lltarget..module
+  _revision = .int
+  _imageid = .int
+  *: factory
+    arg ?owner = reference .lltarget..module, imageid = 0
+    if ?owner = 0 then return
+    _owner = owner; source = dereference owner; _revision = source.identity(); _imageid = imageid
+    return
+  valid: method = .int
+    if _imageid < 1 | <refvalid>(_owner) = 0 then return 0
+    source = dereference _owner
+    return source.valid() & source.identity() = _revision
+  matches: method = .int
+    arg owner = reference .lltarget..module
+    return valid() & (_owner <refsame> owner)
+  owner: method = reference .lltarget..module
+    if valid() = 0 then call bad('LL_TARGET_OWNER: selected module expired or replaced')
+    return _owner
+  revision: method = .int
+    return _revision
+  imageid: method = .int
+    return _imageid
+
+/** A borrowed global names original selected storage, not a caller gN alias.
+ * It carries no public name, visibility grant or initializer action. */
+globalref: class
+  _provider = .lltargetremap..modulebinding
+  _index = .int
+  *: factory
+    arg provider = .lltargetremap..modulebinding, index = .int
+    _provider = provider; _index = index
+    return
+  valid: method = .int
+    if _provider.valid() = 0 | _index < 0 then return 0
+    owner_ref = _provider.owner(); owner = dereference owner_ref
+    return _index < owner.globals()
+  provider: method = .lltargetremap..modulebinding
+    return _provider
+  index: method = .int
+    return _index
+  moduleid: method = .int
+    return _provider.imageid()
+  revision: method = .int
+    return _provider.revision()
+  owned: method = .int
+    return 0
+  renderable: method = .int
+    arg receiver = reference .lltarget..module
+    return valid() & _provider.matches(receiver)
+
+/** Model-only remapping result. Qualified globals/procedures are carried next
+ * to ordinary fields and are never silently rendered as caller-relative gN/P.
+ * Rendering unavailable is separate from a valid selected-provider binding. */
+mappedrecord: class
+  _evidence = .relocationpremise
+  _hasevidence = .int
+  _source = reference .lltarget..module
+  _receiver = reference .lltarget..module
+  _sourceid = .int
+  _receiverid = .int
+  _status = .string
+  _message = .string
+  _kind = .string
+  _opcode = .int
+  _fields = .object[]
+  _globals = .lltargetremap..globalref[]
+  _positions = .int[]
+  _procedures = .lltargetremap..modulebinding[]
+  _origin = .llir..origin
+  _renderreason = .string
+  _sourceop = .int
+  *: factory
+    arg source = reference .lltarget..module, receiver = reference .lltarget..module, state = .string, message = .string, kind = .string, opcode = .int, fields = .object[], globals = .lltargetremap..globalref[], positions = .int[], procedures = .lltargetremap..modulebinding[], origin = .llir..origin, renderreason = .string, sourceopid = 0, ?evidence = .relocationpremise
+    _source = source; _receiver = receiver; _status = state; _message = message
+    _kind = kind; _opcode = opcode; _fields = fields; _globals = globals; _positions = positions; _procedures = procedures
+    _origin = origin; _renderreason = renderreason; _sourceop = sourceopid
+    if ?evidence then do; _evidence = evidence; _hasevidence = 1; end
+    if state <> 'ok' then return
+    if <refvalid>(source) = 0 | <refvalid>(receiver) = 0 then do
+      _status = 'invalid'; _message = 'LL_TARGET_OWNER: mapped record owner expired'; return
+    end
+    original = dereference source; destination = dereference receiver
+    _sourceid = original.identity(); _receiverid = destination.identity()
+    return
+  valid: method = .int
+    i = .int
+    if _status <> 'ok' | <refvalid>(_source) = 0 | <refvalid>(_receiver) = 0 then return 0
+    if _hasevidence then do; if _evidence.valid() = 0 then return 0; end
+    source = dereference _source; receiver = dereference _receiver
+    if source.valid() = 0 | receiver.valid() = 0 | source.identity() <> _sourceid | receiver.identity() <> _receiverid then return 0
+    do i = 1 to _globals[0]; value = _globals[i]; if value.valid() = 0 then return 0; end
+    do i = 1 to _procedures[0]
+      provider = _procedures[i]
+      if provider.imageid() > 0 & provider.valid() = 0 then return 0
+    end
+    return 1
+  require: method = .void
+    if valid() = 0 then call bad('LL_TARGET_OWNER: unavailable or stale mapped record')
+    return
+  status: method = .string
+    if _status = 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if _status = 'ok' & valid() = 0 then return 'LL_TARGET_OWNER: stale module mapping result'
+    return _message
+  kind: method = .string
+    call require(); return _kind
+  opcode: method = .int
+    call require(); return _opcode
+  fields: method = .object[]
+    call require(); return _fields
+  globalrefs: method = .int
+    call require(); return _globals[0]
+  globalref: method = .lltargetremap..globalref
+    arg ordinal = .int
+    call require()
+    if ordinal < 1 | ordinal > _globals[0] then call bad('LL_TARGET_REMAP: global-reference ordinal')
+    return _globals[ordinal]
+  globaloperand: method = .int
+    arg ordinal = .int
+    call require()
+    if ordinal < 1 | ordinal > _positions[0] then call bad('LL_TARGET_REMAP: global operand ordinal')
+    return _positions[ordinal]
+  provider: method = .lltargetremap..modulebinding
+    arg operand = .int
+    call require()
+    if operand < 1 | operand > _procedures[0] then call bad('LL_TARGET_REMAP: procedure operand ordinal')
+    return _procedures[operand]
+  origin: method = .llir..origin
+    call require(); return _origin
+  sourceop: method = .int
+    call require(); return _sourceop
+  sourceowner: method = reference .lltarget..module
+    call require(); return _source
+  receiver: method = reference .lltarget..module
+    call require(); return _receiver
+  renderable: method = .int
+    return valid() & _renderreason = ''
+  renderreason: method = .string
+    call require(); return _renderreason
+
+/** Checked module-level link mapping. Selection is exact-owner based; no hash
+ * witness, synthetic exposure, RXAS opcode or .meta proof record is invented.
+ * All mappings are operational identities and selectors, never equivalence
+ * assertions. Foreign qualified operands remain model data until a runtime
+ * binding representation has been approved. */
+modulemap: class
+  _receiver = reference .lltarget..module
+  _revision = .int
+  _catalog = .string
+  _status = .string
+  _message = .string
+  _sealed = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _modules = .lltargetremap..modulebinding[]
+  _relocations = .relocationpremise[]
+  _bindingsource = .int[]
+  _bindingfunction = .int[]
+  _bindingkind = .string[]
+  _bindingold = .string[]
+  _bindingnew = .string[]
+  _bindingtarget = .int[]
+  _registerold = .lltarget..operand[]
+  _registernew = .lltarget..operand[]
+  _receiverentry = .int
+  *: factory
+    arg receiver = reference .lltarget..module, work = 1000000, bytes = 67108864
+    _receiver = receiver; _status = 'building'; _worklimit = work; _bytelimit = bytes
+    if <refvalid>(receiver) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: module-map receiver expired'; return; end
+    target = dereference receiver; _revision = target.identity(); catalog = .llrxascatalog..catalog(); _catalog = catalog.fingerprint()
+    if target.valid() = 0 then do; _status = 'invalid'; _message = target.error(); end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetremap.work',work,0,1) = 0 | lllimits..admit('lltargetremap.bytes',bytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: module-map budgets'; end
+    end
+    return
+  reserve: method = .int
+    arg bytes = .int, work = .int
+    if _status <> 'building' & _status <> 'ok' then return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetremap.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetremap.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: module-map work/bytes'; return 0
+      end
+    end
+    _bytes = _bytes + bytes; _work = _work + work
+    return 1
+  reject: method = .void
+    arg state = .string, message = .string
+    if _status = 'building' | _status = 'ok' then do; _status = state; _message = message; end
+    return
+  mutable: method = .int
+    if _sealed then do; call reject('invalid','LL_TARGET_REMAP: module-map is sealed'); return 0; end
+    return _status = 'building'
+  selectmodule: method = .int
+    arg owner = reference .lltarget..module, imageid = .int
+    return addselection(owner,imageid)
+  /** Select a provider with its required exact sealed operational profile. */
+  selectprofile: method = .int
+    arg owner = reference .lltarget..module, imageid = .int, profile_ref = reference .lltargettransfer..profile
+    return addselection(owner,imageid,profile_ref)
+  addselection: method = .int
+    arg owner = reference .lltarget..module, imageid = .int, ?profile_ref = reference .lltargettransfer..profile
+    if mutable() = 0 then return 0
+    if <refvalid>(owner) = 0 | imageid < 1 then do; call reject('invalid','LL_TARGET_REMAP: invalid selected module'); return 0; end
+    target = dereference owner
+    if target.valid() = 0 then do; call reject('invalid',target.error()); return 0; end
+    if ?profile_ref then evidence = .relocationpremise(owner,profile_ref)
+    else evidence = .relocationpremise(owner)
+    if evidence.valid() = 0 then do; call reject('invalid','LL_TARGET_OWNER: relocation profile is not sealed for selected source'); return 0; end
+    do i = 1 to _modules[0]
+      if reserve(0,1) = 0 then return 0
+      selected = _modules[i]
+      if selected.matches(owner) then do
+        if selected.imageid() <> imageid then call reject('invalid','LL_TARGET_REMAP: conflicting selected module ID')
+        prior = _relocations[i]
+        if prior.identity() <> evidence.identity() | prior.provided() <> evidence.provided() then call reject('invalid','LL_TARGET_REMAP: conflicting selected relocation profile')
+        if _receiver <refsame> owner then _receiverentry = i
+        return i
+      end
+      if selected.imageid() = imageid then do; call reject('invalid','LL_TARGET_REMAP: duplicate selected module ID'); return 0; end
+    end
+    if reserve(160,1) = 0 then return 0
+    id = _modules[0] + 1; _modules[id] = .lltargetremap..modulebinding(owner,imageid); _relocations[id] = evidence
+    if _receiver <refsame> owner then _receiverentry = id
+    return id
+  selected: method = .int
+    arg owner = reference .lltarget..module
+    do i = 1 to _modules[0]
+      if reserve(0,1) = 0 then return 0
+      selected = _modules[i]
+      if selected.matches(owner) then return i
+    end
+    call reject('keep','remap.selected.module.missing'); return 0
+  bind: method = .int
+    arg old = .lltarget..operand, replacement = .lltarget..operand
+    i = .int
+    if mutable() = 0 then return 0
+    if old.kind() <> 'R' | replacement.kind() <> 'R' | old.bank() = 'g' | replacement.owner() <> _revision then do
+      call reject('invalid','LL_TARGET_REMAP: module register binding requires non-global source and receiver register'); return 0
+    end
+    found = 0
+    do i = 1 to _modules[0]
+      if reserve(0,1) = 0 then return 0
+      candidate = _modules[i]
+      if candidate.revision() <> old.owner() then iterate
+      source_ref = candidate.owner(); source = dereference source_ref; sourcegraph_ref = source.ir(); sourcegraph = dereference sourcegraph_ref
+      sourcestore_ref = sourcegraph.storage(); sourcestore = dereference sourcestore_ref
+      if old.slotid() > 0 & old.slotid() <= sourcestore.count(5) then do
+        found = sourcestore.get(5,old.slotid(),1) = old.procedureid() & sourcestore.text(sourcestore.get(5,old.slotid(),3)) = (old.bank() || old.index())
+      end
+    end
+    if found = 0 then do; call reject('invalid','LL_TARGET_REMAP: source slot is not a selected owned binding'); return 0; end
+    target = dereference _receiver; graph_ref = target.ir(); graph = dereference graph_ref; store_ref = graph.storage(); store = dereference store_ref
+    if replacement.slotid() < 1 | replacement.slotid() > store.count(5) then do; call reject('invalid','LL_TARGET_REMAP: receiver slot bounds'); return 0; end
+    if store.get(5,replacement.slotid(),1) <> replacement.procedureid() | store.text(store.get(5,replacement.slotid(),3)) <> (replacement.bank() || replacement.index()) then do
+      call reject('invalid','LL_TARGET_REMAP: receiver slot identity'); return 0
+    end
+    do i = 1 to _registerold[0]
+      if reserve(0,1) = 0 then return 0
+      value = _registerold[i]
+      if value.owner() = old.owner() & value.procedureid() = old.procedureid() & value.bank() = old.bank() & value.index() = old.index() then do
+        value = _registernew[i]
+        if value.owner() <> replacement.owner() | value.procedureid() <> replacement.procedureid() | value.bank() <> replacement.bank() | value.index() <> replacement.index() then call reject('invalid','LL_TARGET_REMAP: conflicting module register map')
+        return _status = 'building'
+      end
+    end
+    if reserve(128,1) = 0 then return 0
+    id = _registerold[0] + 1; _registerold[id] = old; _registernew[id] = replacement
+    return 1
+  named: method = .int
+    arg source = reference .lltarget..module, kind = .string, functionid = .int, old = .string, replacement = .string, target = reference .lltarget..module
+    i = .int; found = .int; oldkey = .string; same = .int
+    if mutable() = 0 then return 0
+    sourceid = selected(source); targetid = selected(target)
+    if sourceid = 0 | targetid = 0 then return 0
+    if wordpos(kind,'procedure label source clause frame region module') = 0 | old = '' | replacement = '' then do; call reject('invalid','LL_TARGET_REMAP: named binding shape'); return 0; end
+    original = dereference source; destination = dereference target
+    if kind = 'label' then do
+      if functionid < 2 then do; call reject('invalid','LL_TARGET_REMAP: label requires source function'); return 0; end
+      if reserve(0,length(old)) = 0 then return 0
+      oldkey = llrxas..symbolkey(old)
+      found = 0
+      do i = 1 to original.records()
+        if reserve(0,1) = 0 then return 0
+        item = original.record(i)
+        if item.kind() = 'label' & item.procedureid() = functionid then do
+          value = item.operand(1)
+          if reserve(0,value.length()) = 0 then return 0
+          if llrxas..symbolkey(value.text()) == oldkey then found = 1
+        end
+      end
+      if found = 0 then do; call reject('invalid','LL_TARGET_REMAP: source label missing'); return 0; end
+    end
+    if kind = 'procedure' & destination.procedureid(replacement) = 0 then do; call reject('invalid','LL_TARGET_REMAP: selected procedure definition missing'); return 0; end
+    do i = 1 to _bindingold[0]
+      if reserve(0,1) = 0 then return 0
+      if _bindingsource[i] <> sourceid | _bindingfunction[i] <> functionid | _bindingkind[i] <> kind then iterate
+      same = _bindingold[i] = old
+      if kind = 'label' then do
+        if reserve(0,length(_bindingold[i])) = 0 then return 0
+        same = llrxas..symbolkey(_bindingold[i]) == oldkey
+      end
+      if same then do
+        same = _bindingnew[i] = replacement
+        if kind = 'label' then do
+          if reserve(0,length(_bindingnew[i]) + length(replacement)) = 0 then return 0
+          same = llrxas..symbolkey(_bindingnew[i]) == llrxas..symbolkey(replacement)
+        end
+        if same = 0 | _bindingtarget[i] <> targetid then call reject('invalid','LL_TARGET_REMAP: conflicting named binding')
+        return _status = 'building'
+      end
+    end
+    if reserve(64 + length(old) + length(replacement),1) = 0 then return 0
+    id = _bindingold[0] + 1; _bindingsource[id] = sourceid; _bindingfunction[id] = functionid
+    _bindingkind[id] = kind; _bindingold[id] = old; _bindingnew[id] = replacement; _bindingtarget[id] = targetid
+    return 1
+  procedure: method = .int
+    arg source = reference .lltarget..module, old = .string, target = reference .lltarget..module, replacement = .string
+    return named(source,'procedure',0,old,replacement,target)
+  label: method = .int
+    arg source = reference .lltarget..module, functionid = .int, old = .string, replacement = .string
+    return named(source,'label',functionid,old,replacement,_receiver)
+  sourceid: method = .int
+    arg source = reference .lltarget..module, old = .int, replacement = .int
+    if old <= 0 | replacement <= 0 then do; call reject('invalid','LL_TARGET_REMAP: source identity must be positive'); return 0; end
+    return named(source,'source',0,old as .string,replacement as .string,_receiver)
+  clauseid: method = .int
+    arg source = reference .lltarget..module, old = .int, replacement = .int
+    if old <= 0 | replacement <= 0 then do; call reject('invalid','LL_TARGET_REMAP: clause identity must be positive'); return 0; end
+    return named(source,'clause',0,old as .string,replacement as .string,_receiver)
+  frameid: method = .int
+    arg source = reference .lltarget..module, old = .int, replacement = .int
+    if old < 1 | old > 4294967295 | replacement < 1 | replacement > 4294967295 then do; call reject('invalid','LL_TARGET_REMAP: inline frame identity must be canonical nonzero u32'); return 0; end
+    original = dereference source
+    if original.inlineframeindex(old) = 0 then do; call reject('invalid','LL_TARGET_REMAP: source inline frame missing'); return 0; end
+    return named(source,'frame',0,old as .string,replacement as .string,_receiver)
+  regionid: method = .int
+    arg source = reference .lltarget..module, old = .int, replacement = .int
+    if old < 1 | old > 4294967295 | replacement < 1 | replacement > 4294967295 then do; call reject('invalid','LL_TARGET_REMAP: region identity must be canonical nonzero u32'); return 0; end
+    original = dereference source; found = 0
+    do i = 1 to original.regions()
+      if reserve(0,1) = 0 then return 0
+      if original.regionid(i) = old then found = 1
+    end
+    if found = 0 then do; call reject('invalid','LL_TARGET_REMAP: source region missing'); return 0; end
+    return named(source,'region',0,old as .string,replacement as .string,_receiver)
+  /** Bind a textual private-global selector to an already selected exact
+   * provider. The selected image still owns final QGR1 sealing. */
+  privateprovider: method = .int
+    arg source = reference .lltarget..module, selector = .string, target = reference .lltarget..module
+    targetid = selected(target)
+    if targetid = 0 then return 0
+    provider = _modules[targetid]
+    return named(source,'module',0,selector,'@' || provider.imageid(),target)
+  seal: method = .int
+    if _sealed then return valid()
+    if _status <> 'building' then return 0
+    if _receiverentry = 0 then do; call reject('invalid','LL_TARGET_REMAP: receiver is not selected'); return 0; end
+    _sealed = 1; _status = 'ok'
+    return valid()
+  valid: method = .int
+    if _sealed = 0 | _status <> 'ok' | _receiverentry = 0 | <refvalid>(_receiver) = 0 then return 0
+    target = dereference _receiver; catalog = .llrxascatalog..catalog()
+    if target.valid() = 0 | target.identity() <> _revision | catalog.fingerprint() <> _catalog then return 0
+    do i = 1 to _modules[0]
+      selected = _modules[i]; if selected.valid() = 0 then return 0
+      evidence = _relocations[i]; if evidence.valid() = 0 then return 0
+    end
+    return 1
+  status: method = .string
+    if _status = 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if _status = 'ok' & valid() = 0 then return 'LL_TARGET_OWNER: selected module replaced'
+    return _message
+  global: method = .lltargetremap..globalref
+    arg owner = reference .lltarget..module, index = .int
+    id = selected(owner)
+    if id = 0 then return .lltargetremap..globalref(.lltargetremap..modulebinding(),-1)
+    target = dereference owner
+    if index < 0 | index >= target.globals() then do
+      call reject('invalid','LL_TARGET_REMAP: selected global bounds'); return .lltargetremap..globalref(_modules[id],-1)
+    end
+    return .lltargetremap..globalref(_modules[id],index)
+  lookup: method = .int
+    arg moduleid = .int, kind = .string, functionid = .int, name = .string
+    same = .int
+    if kind = 'label' then do
+      if reserve(0,length(name)) = 0 then return 0
+      name = llrxas..symbolkey(name)
+    end
+    do i = 1 to _bindingold[0]
+      if reserve(0,1) = 0 then return 0
+      if _bindingsource[i] <> moduleid | _bindingkind[i] <> kind | _bindingfunction[i] <> functionid then iterate
+      same = _bindingold[i] = name
+      if kind = 'label' then do
+        if reserve(0,length(_bindingold[i])) = 0 then return 0
+        same = llrxas..symbolkey(_bindingold[i]) == name
+      end
+      if same then return i
+    end
+    return 0
+  rewrite: method = .lltargetremap..mappedrecord
+    arg owner = reference .lltarget..module, opid = .int
+    i = .int; j = .int; step = .int; clause = .int; ordinal = .int; found = .int; kind = .string; functionid = .int
+    first = .int; last = .int; provider = .lltargetremap..modulebinding
+    evidence = .lltargetremap..relocationpremise
+    replacement = .lltarget..operand
+    fields = .object[]; globals = .lltargetremap..globalref[]; positions = .int[]; providers = .lltargetremap..modulebinding[]
+    value = .lltarget..operand; item = .lltarget..record; renderreason = ''; resultstate = 'ok'; reason = ''
+    at = .llir..origin
+    if <refvalid>(owner) = 0 | valid() = 0 then return .lltargetremap..mappedrecord(owner,_receiver,'invalid','LL_TARGET_OWNER: module map unavailable','',-1,fields,globals,positions,providers,at,'')
+    source = dereference owner
+    if source.valid() = 0 then return .lltargetremap..mappedrecord(owner,_receiver,'invalid','LL_TARGET_OWNER: source module unavailable','',-1,fields,globals,positions,providers,at,'')
+    item = source.at(opid)
+    if source.rawtables() then return .lltargetremap..mappedrecord(owner,_receiver,'keep','remap.raw.table.module.layout.unrelocatable',item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
+    if item.valid() = 0 then return .lltargetremap..mappedrecord(owner,_receiver,'invalid','LL_TARGET_REMAP: source record identity','',-1,fields,globals,positions,providers,at,'')
+    at = item.origin()
+    catalog = .llrxascatalog..catalog()
+    declaredfamily = item.kind() = '.jtable' | item.kind() = '.jcase'
+    if item.kind() = 'instruction' then declaredfamily = catalog.tableoperand(item.opcode()) > 0
+    if declaredfamily then return .lltargetremap..mappedrecord(owner,_receiver,'keep','remap.table.module.insertion.unqualified',item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
+    moduleid = selected(owner)
+    if moduleid = 0 then return .lltargetremap..mappedrecord(owner,_receiver,status(),message(),item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
+    if reserve((item.operands() + item.registerrefs()) * 160 + 96,item.operands() + item.registerrefs()) = 0 then return .lltargetremap..mappedrecord(owner,_receiver,status(),message(),item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
+    registers = .object[]
+    do i = 1 to item.registerrefs()
+      value = item.registerref(i); replacement = value
+      if value.bank() = 'g' then do
+        selectedglobal = global(owner,value.index()); id = globals[0] + 1; globals[id] = selectedglobal; positions[id] = i
+        if selectedglobal.renderable(_receiver) = 0 then renderreason = 'remap.foreign.global.binding.unavailable'
+      end
+      else do
+        found = 0
+        do j = 1 to _registerold[0]
+          if reserve(0,1) = 0 then leave
+          old = _registerold[j]
+          if old.owner() = value.owner() & old.procedureid() = value.procedureid() & old.bank() = value.bank() & old.index() = value.index() then do; replacement = _registernew[j]; found = 1; leave; end
+        end
+        if found = 0 & value.owner() <> _revision then do; resultstate = 'keep'; reason = 'remap.register.binding.missing'; end
+      end
+      registers[i] = replacement as .object
+    end
+    if resultstate = 'ok' then fields = lltarget..remapregisters(item,registers)
+    do i = 1 to fields[0]
+      providers[i] = .lltargetremap..modulebinding(); value = fields[i] as .lltarget..operand
+      kind = ''; functionid = 0
+      if value.kind() = 'P' then kind = 'procedure'
+      if value.kind() = 'L' & (item.kind() = 'instruction' | item.kind() = 'label' | wordpos(item.kind(),'.inlinemap .inlinerange .inlineexit') > 0) then do; kind = 'label'; functionid = item.procedureid(); end
+      if kind = '' then iterate
+      found = lookup(moduleid,kind,functionid,value.text())
+      if found = 0 then do; resultstate = 'keep'; reason = 'remap.' || kind || '.binding.missing'; iterate; end
+      if kind = 'label' then do
+        if _bindingold[found] == _bindingnew[found] then fields[i] = value as .object
+        else fields[i] = .lltarget..operand.symbol(_bindingnew[found]) as .object
+      end
+      else do
+        fields[i] = .lltarget..operand.procedure(_bindingnew[found]) as .object; providers[i] = _modules[_bindingtarget[found]]
+        provider = providers[i]
+        if provider.matches(_receiver) = 0 & renderreason = '' then renderreason = 'remap.foreign.procedure.binding.unavailable'
+      end
+    end
+    if item.kind() = '.srcstep' | item.kind() = '.traceevent' then do
+      step = 1; clause = 2
+      if item.kind() = '.traceevent' then do; step = 7; clause = 8; end
+      do i = 1 to 2
+        ordinal = step; kind = 'source'
+        if i = 2 then do; ordinal = clause; kind = 'clause'; end
+        value = fields[ordinal] as .lltarget..operand
+        if value.index() <= 0 then iterate
+        found = lookup(moduleid,kind,0,value.index() as .string)
+        if found = 0 then do; resultstate = 'keep'; reason = 'remap.' || kind || '.binding.missing'; end
+        else fields[ordinal] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
+      end
+    end
+    if item.kind() = '.inlineframe' | item.kind() = '.inlinemap' then do
+      first = 1; last = 2
+      if item.kind() = '.inlinemap' then do; first = 3; last = 3; end
+      do i = first to last
+        value = fields[i] as .lltarget..operand
+        if value.index() = 0 then iterate
+        found = lookup(moduleid,'frame',0,value.index() as .string)
+        if found = 0 then do; resultstate = 'keep'; reason = 'remap.frame.binding.missing'; end
+        else fields[i] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
+      end
+      if item.kind() = '.inlineframe' then do
+        value = fields[5] as .lltarget..operand
+        if value.index() > 0 then do
+          found = lookup(moduleid,'source',0,value.index() as .string)
+          if found = 0 then do; resultstate = 'keep'; reason = 'remap.source.binding.missing'; end
+          else fields[5] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
+        end
+      end
+    end
+    if wordpos(item.kind(),'.inlineregion .inlinerange .inlineexit') > 0 then do
+      first = 1; last = 1
+      if item.kind() = '.inlineregion' then last = 2
+      if item.kind() = '.inlinerange' then do; first = 3; last = 3; end
+      do i = first to last
+        value = fields[i] as .lltarget..operand
+        if value.index() = 0 then iterate
+        found = lookup(moduleid,'region',0,value.index() as .string)
+        if found = 0 then do; resultstate = 'keep'; reason = 'remap.region.binding.missing'; end
+        else fields[i] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
+      end
+    end
+    if item.kind() = '.inlinedprivate' & resultstate = 'ok' then do
+      selector = item.operand(2); foreign = item.operand(3); providerid = moduleid
+      if selector.text() <> 'self' then do
+        found = lookup(moduleid,'module',0,selector.text())
+        if found = 0 then do; resultstate = 'keep'; reason = 'remap.private.provider.selection.missing'; end
+        else providerid = _bindingtarget[found]
+      end
+      if resultstate = 'ok' then do
+        provider = _modules[providerid]; provider_ref = provider.owner(); providerowner = dereference provider_ref
+        if foreign.index() >= providerowner.globals() then do; resultstate = 'invalid'; reason = 'LL_TARGET_REMAP: private global exceeds selected provider'; end
+        else do
+          providers[2] = provider
+          if provider.matches(_receiver) then fields[2] = .lltarget..operand.string('self' as .binary) as .object
+          else do
+            fields[2] = .lltarget..operand.string(('@' || provider.imageid()) as .binary) as .object
+            renderreason = 'remap.private.provider.image.sealing.required'
+          end
+        end
+      end
+    end
+    if item.kind() = 'instruction' then do
+      catalog = .llrxascatalog..catalog(); evidence = _relocations[moduleid]
+      if reserve(0,evidence.querywork()) then do
+        relocationreason = evidence.reason(opid)
+        if relocationreason <> '' then do; resultstate = 'keep'; reason = relocationreason; end
+      end
+      if catalog.implicit(item.opcode()) <> 0 & source.identity() <> _revision then do; resultstate = 'keep'; reason = 'remap.implicit.window.unproved'; end
+    end
+    if status() <> 'ok' then do; resultstate = status(); reason = message(); end
+    if resultstate <> 'ok' then call objectarraydrop fields
+    evidence = _relocations[moduleid]
+    return .lltargetremap..mappedrecord(owner,_receiver,resultstate,reason,item.kind(),item.opcode(),fields,globals,positions,providers,at,renderreason,opid,evidence)
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes

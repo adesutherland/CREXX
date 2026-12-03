@@ -26,6 +26,10 @@ def fail(message: str, output: str) -> int:
     return 1
 
 
+def has_portable_path(output: str, expected: str) -> bool:
+    return expected in output or expected in output.replace("/", "\\")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rxbuild", required=True, type=Path)
@@ -44,7 +48,7 @@ def main() -> int:
     for expected in ("graph-groups\\one.rxbin", "graph-groups\\sub\\two.rxbin",
                      "graph-groups\\three.rxbin", "graph-groups\\sub\\four.rxbin",
                      "@group/::programs"):
-        if expected not in output:
+        if not has_portable_path(output, expected):
             return fail("group target listing was incomplete: " + expected, output)
     rc, output = run(prefix + ["--list-targets", "others"], root)
     if (rc != 0 or "sub_one.rxbin" not in output
@@ -56,7 +60,7 @@ def main() -> int:
         return fail("group graph query failed", output)
     for expected in ("sources\\one.crexx", "sources\\sub\\two.crexx",
                      "sources\\three.crexx", "sources\\sub\\four.crexx"):
-        if expected not in output:
+        if not has_portable_path(output, expected):
             return fail("group graph query was incomplete: " + expected, output)
 
     rc, output = run(prefix + ["--dry-run", "--no-clean", "--no-rebuild", "programs"], root)
@@ -82,7 +86,7 @@ def main() -> int:
     if rc != 0:
         return fail("RXPP group target listing failed", output)
     for expected in ("graph-groups-rxpp\\one.rxbin", "graph-groups-rxpp\\sub\\two.rxbin"):
-        if expected not in output:
+        if not has_portable_path(output, expected):
             return fail("RXPP group target listing was incomplete: " + expected, output)
 
     rc, output = run(prefix + ["--verbose", "preprocessed"], root)

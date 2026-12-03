@@ -6,20 +6,11 @@ add_executable(llrxascataloggen EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tools/generate-rxas-catalog.c"
   "${CMAKE_SOURCE_DIR}/binutils/include/opdata.c"
   "${CMAKE_SOURCE_DIR}/binutils/rxopmeta.c")
-target_include_directories(llrxascataloggen PRIVATE "${CMAKE_SOURCE_DIR}/binutils/include")
-set(_catalog_inputs
-  "${CMAKE_SOURCE_DIR}/binutils/include/rxops.h"
-  "${CMAKE_SOURCE_DIR}/binutils/include/rxopeffects.h"
-  "${CMAKE_SOURCE_DIR}/binutils/include/rxopsignals.h"
-  "${CMAKE_SOURCE_DIR}/binutils/include/rxdefs.h"
-  "${CMAKE_SOURCE_DIR}/binutils/rxopmeta.c"
-  "${CMAKE_SOURCE_DIR}/binutils/include/opdata.c")
-set(_fingerprints "")
-foreach(_input IN LISTS _catalog_inputs)
-  file(SHA256 "${_input}" _sha)
-  string(APPEND _fingerprints "${_sha}")
-endforeach()
-string(SHA256 _fingerprint "${_fingerprints}")
+target_include_directories(llrxascataloggen PRIVATE
+  "${CMAKE_SOURCE_DIR}/binutils/include" "${CMAKE_SOURCE_DIR}/interpreter")
+include("${CMAKE_SOURCE_DIR}/cmake/CrexxRxasCatalog.cmake")
+get_property(_catalog_inputs GLOBAL PROPERTY CREXX_RXAS_CATALOG_INPUTS)
+get_property(_fingerprint GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
 target_compile_definitions(llrxascataloggen PRIVATE LL_RXAS_CATALOG_FINGERPRINT="${_fingerprint}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_catalog_inputs})
 if(BUILD_TESTING)
@@ -28,7 +19,7 @@ if(BUILD_TESTING)
     "${CMAKE_SOURCE_DIR}/binutils/include/opdata.c"
     "${CMAKE_SOURCE_DIR}/binutils/rxopmeta.c")
   target_include_directories(test_llrxascataloggen_no_tmpfile PRIVATE
-    "${CMAKE_SOURCE_DIR}/binutils/include")
+    "${CMAKE_SOURCE_DIR}/binutils/include" "${CMAKE_SOURCE_DIR}/interpreter")
   target_compile_definitions(test_llrxascataloggen_no_tmpfile PRIVATE
     LL_RXAS_CATALOG_FINGERPRINT="${_fingerprint}")
   add_test(NAME llrxascataloggen_scratch
@@ -49,8 +40,10 @@ add_custom_command(OUTPUT "${_catalog}"
   DEPENDS llrxascataloggen ${_catalog_inputs} VERBATIM)
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(rxfnsl_rxas_imports DIRECTORY "${_imports}"
-  OUTPUT_VARIABLE _import_files FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-  DEPENDS library)
+  OUTPUT_VARIABLE _import_files FILES
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/../rexx/lllimits.rxbin"
+  DEPENDS library rxfnsl_lllimits)
 set(_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
@@ -73,10 +66,20 @@ foreach(_module llrxascatalog llrxas)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
 endforeach()
 set(_control "${CMAKE_CURRENT_BINARY_DIR}/rxas.ctl")
+set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
+set(_link_image "${_link_root}/rxfnsl-rxas.rxbin")
+set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
+set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-rxas.rxbin.tmp")
 file(GENERATE OUTPUT "${_control}" CONTENT
-  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxas.rxbin\nINCLUDE llrxascatalog\nINCLUDE llrxas\nPRESERVE INLINE\nOUTPUT ${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas\n")
-crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
+  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxas.rxbin\nINCLUDE llrxascatalog\nINCLUDE llrxas\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas\n")
+crexx_add_fixture_command(OUTPUT "${_link_image}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
   DEPENDS rxlink ${_bins} "${_control}" VERBATIM)
-add_custom_target(rxfnsl_rxas ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
-crexx_install_bytecode(rxfnsl_rxas "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
+add_custom_command(OUTPUT "${_publish_image}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
+  COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
+  DEPENDS "${_link_image}" VERBATIM)
+add_custom_target(rxfnsl_rxas ALL DEPENDS "${_publish_image}")
+crexx_install_bytecode(rxfnsl_rxas "${_publish_image}")

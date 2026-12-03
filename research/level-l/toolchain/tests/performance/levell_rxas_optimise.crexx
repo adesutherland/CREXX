@@ -1,0 +1,172 @@
+/* cREXX License (MIT). Bounded existing-capability measurement consumer.
+ * No timing threshold is QA. Optimizer time and emitted-program runtime have
+ * different owners; this driver never executes the emitted program. */
+options levelb
+import rxfnsb
+import llir
+import lltarget
+import llrxascatalog
+import lltargetcleanup
+import llrxasinput
+import llrxasoutput
+import llfileoutput
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 5 | argv[0] > 6 then do; call usage(); return 2; end
+  sourcefile = argv[1]; destination = argv[2]; engine = argv[3]
+  capabilities = argv[4]; selection = argv[5]; repeats = 1
+  if engine <> 'none' & engine <> 'current' & engine <> 'ssa' then do; call usage(); return 2; end
+  if selection <> 'all' & selection <> 'main' then do; call usage(); return 2; end
+  if sourcefile == '' | destination == '' | capabilities == '' then do; call usage(); return 2; end
+  if engine = 'none' & capabilities <> 'all' then do
+    say 'OPT_CAP_OPTIONS: engine none requires capabilities all; it skips analysis'
+    return 2
+  end
+  if argv[0] = 6 then do
+    if argv[6] == '' | length(argv[6]) > 2 then do; call usage(); return 2; end
+    if verify(argv[6],'0123456789') <> 0 then do; call usage(); return 2; end
+    repeats = argv[6] as .int
+  end
+  if repeats < 1 | repeats > 32 then do; call usage(); return 2; end
+  workcap = 1000000000000; bytecap = 268435456; entrycap = 1000000; preparecap = 5000000
+  source = .binary; name = .string; message = .string; status = .string; reason = .string
+  frontend = .llrxasinput..reader; parsed = .llrxasinput..parsed
+  original = .lltarget..module; candidate = .lltarget..module; bodyvalue = .lltarget..body
+  cleaned = .lltargetcleanup..result; rendered = .llrxasoutput..emission; output = .llir..output
+  affected = .string[]
+  started = .int; ended = .int; read_us = .int; prepare_us = .int; parse_us = .int; selection_us = .int
+  cleanup_us = .int; render_us = .int; publish_us = .int; iteration = .int; i = .int; valid = .int
+  cleanupwork = .int; cleanupbytes = .int; originalidentity = .int; inputstatus = .int
+  do
+    started = time('us'); source = readbinary(sourcefile); ended = time('us')
+    read_us = ended - started; if read_us < 0 then read_us = read_us + 86400000000
+    name = basename(sourcefile)
+    started = time('us'); frontend = .llrxasinput..reader(); ended = time('us')
+    prepare_us = ended - started; if prepare_us < 0 then prepare_us = prepare_us + 86400000000
+    started = time('us')
+    parsed = frontend.parse(source,name,'optimization-capabilities:' || name,,entrycap,bytecap,preparecap)
+    inputstatus = parsed.status(); status = inputstatus as .string
+    if inputstatus = 0 then do; original = parsed.result(); valid = original.valid(); end
+    else valid = 0
+    ended = time('us'); parse_us = ended - started; if parse_us < 0 then parse_us = parse_us + 86400000000
+    say 'OPT_CAP_PREP|input=' || name || '|source_bytes=' || <blen>(source) || '|read_us=' || read_us || '|prepare_us=' || prepare_us || '|parse_inclusive_us=' || parse_us || '|parse_status=' || status || '|parse_work=' || parsed.usedwork() || '|parse_bytes=' || parsed.usedbytes()
+    if inputstatus <> 0 | valid = 0 then do
+      say 'OPT_CAP_INCOMPLETE|stage=input|message=' || parsed.diagnostic()
+      return 1
+    end
+    started = time('us')
+    if selection = 'all' then do i = 1 to original.procedures()
+      bodyvalue = original.procedure(i); affected[affected[0] + 1] = bodyvalue.name()
+    end
+    else do
+      if original.procedureid('main') < 2 then do; say 'OPT_CAP_INCOMPLETE|stage=selection|message=missing main'; return 1; end
+      affected[1] = 'main'
+    end
+    originalidentity = original.identity()
+    ended = time('us'); selection_us = ended - started; if selection_us < 0 then selection_us = selection_us + 86400000000
+    say 'OPT_CAP_JOB|engine=' || engine || '|capabilities=' || capabilities || '|selection=' || selection || '|procedures=' || affected[0] || '|selection_us=' || selection_us || '|repeats=' || repeats || '|work_cap=' || workcap || '|byte_cap=' || bytecap || '|entry_cap=' || entrycap || '|prepare_work_cap=' || preparecap
+    do iteration = 1 to repeats
+      cleanup_us = 0; cleanupwork = 0; cleanupbytes = 0; status = 'keep'; reason = 'cleanup.disabled'
+      if engine <> 'none' then do
+        started = time('us')
+        cleaned = lltargetcleanup..cleanup(reference original,affected,workcap,bytecap,entrycap,,0,engine,capabilities)
+        status = cleaned.status(); candidate = cleaned.result(); valid = candidate.valid()
+        ended = time('us'); cleanup_us = ended - started; if cleanup_us < 0 then cleanup_us = cleanup_us + 86400000000
+        reason = cleaned.message(); cleanupwork = cleaned.usedwork(); cleanupbytes = cleaned.usedbytes()
+        say 'OPT_CAP_CLEANUP|iteration=' || iteration || '|engine=' || engine || '|capabilities=' || capabilities || '|inclusive_us=' || cleanup_us || '|status=' || status || '|valid=' || valid || '|work=' || cleanupwork || '|bytes=' || cleanupbytes || '|message=' || reason
+        if wordpos(status,'changed keep') = 0 | valid = 0 then do
+          say 'OPT_CAP_INCOMPLETE|stage=cleanup|iteration=' || iteration || '|status=' || status || '|message=' || reason
+          return 1
+        end
+      end
+      else say 'OPT_CAP_CLEANUP|iteration=' || iteration || '|engine=none|capabilities=all|inclusive_us=0|status=keep|work=0|bytes=0|message=cleanup.disabled'
+      started = time('us')
+      if engine = 'none' then rendered = llrxasoutput..render(reference original,bytecap,workcap)
+      else rendered = llrxasoutput..render(reference candidate,bytecap,workcap)
+      message = rendered.error(); output = rendered.output()
+      ended = time('us'); render_us = ended - started; if render_us < 0 then render_us = render_us + 86400000000
+      say 'OPT_CAP_RENDER|iteration=' || iteration || '|inclusive_us=' || render_us || '|work=' || rendered.usedwork() || '|bytes=' || rendered.usedbytes() || '|output_bytes=' || output.bytes()
+      if message <> '' then do; say 'OPT_CAP_INCOMPLETE|stage=render|message=' || message; return 1; end
+      started = time('us'); message = llfileoutput..publish(output,destination); ended = time('us')
+      publish_us = ended - started; if publish_us < 0 then publish_us = publish_us + 86400000000
+      if message <> '' then do; say 'OPT_CAP_INCOMPLETE|stage=publish|message=' || message; return 1; end
+      say 'OPT_CAP_SAMPLE|iteration=' || iteration || '|engine=' || engine || '|capabilities=' || capabilities || '|cleanup_inclusive_us=' || cleanup_us || '|render_inclusive_us=' || render_us || '|publish_us=' || publish_us || '|output_bytes=' || output.bytes()
+      if original.identity() <> originalidentity | original.valid() = 0 then do
+        say 'OPT_CAP_INCOMPLETE|stage=owner|message=original owner changed'
+        return 1
+      end
+    end
+    /* These scans supply no premises and do not warm the first request. */
+    call shape(reference original,'input')
+    if engine = 'none' then call shape(reference original,'output')
+    else call shape(reference candidate,'output')
+  on signal as problem
+    say 'OPT_CAP_INCOMPLETE|stage=exception|name=' || problem.name() || '|message=' || problem.message()
+    return 1
+  end
+  say 'OPT_CAP|COMPLETE'
+  return 0
+
+/** Static source-record categories, never runtime costs or CPU shares. */
+shape: procedure = .void
+  arg owner = reference .lltarget..module, phase = .string
+  model = dereference owner
+  catalog = .llrxascatalog..catalog()
+  item = .lltarget..record; bodyvalue = .lltarget..body
+  i = .int; opcode = .int; flow = .int; fn = .int; locals = .int
+  mnemonic = .string; kind = .string
+  instructions = 0; labels = 0; metadata = 0; calls = 0; wholecopy = 0; componentcopy = 0
+  binarycopy = 0; swaps = 0; swapcalls = 0; nulls = 0; contextreads = 0; contextwrites = 0
+  srcsteps = 0; traceevents = 0; inlineexits = 0; localssum = 0; localsmax = 0
+  flows = .int[4]; bodyinstructions = .int[]
+  do i = 1 to 4; flows[i] = 0; end
+  do i = 1 to model.procedures()
+    bodyvalue = model.procedure(i); fn = bodyvalue.functionid(); bodyinstructions[fn + 1] = 0
+  end
+  do i = 1 to model.records()
+    item = model.record(i); kind = item.kind()
+    if kind <> 'instruction' then do
+      if kind = 'label' then labels = labels + 1
+      else if kind <> 'procedure' then metadata = metadata + 1
+      if kind = '.srcstep' then srcsteps = srcsteps + 1
+      if kind = '.traceevent' then traceevents = traceevents + 1
+      if kind = '.inlineexit' then inlineexits = inlineexits + 1
+      iterate
+    end
+    instructions = instructions + 1; opcode = item.opcode(); mnemonic = catalog.mnemonic(opcode)
+    fn = item.procedureid(); bodyinstructions[fn + 1] = bodyinstructions[fn + 1] + 1
+    flow = catalog.flow(opcode); if flow >= 0 & flow < 4 then flows[flow + 1] = flows[flow + 1] + 1
+    if catalog.callinvokes(opcode) then calls = calls + 1
+    if mnemonic = 'copy' then wholecopy = wholecopy + 1
+    if wordpos(mnemonic,'icopy fcopy scopy dcopy acopy') > 0 then componentcopy = componentcopy + 1
+    if mnemonic = 'bcopy' then binarycopy = binarycopy + 1
+    if mnemonic = 'swap' then swaps = swaps + 1
+    if pos('swapcall',mnemonic) > 0 then swapcalls = swapcalls + 1
+    if mnemonic = 'null' then nulls = nulls + 1
+    if catalog.contextreadmask(opcode) > 0 then contextreads = contextreads + 1
+    if catalog.contextwritemask(opcode) > 0 then contextwrites = contextwrites + 1
+  end
+  do i = 1 to model.procedures()
+    bodyvalue = model.procedure(i); locals = bodyvalue.locals(); fn = bodyvalue.functionid()
+    localssum = localssum + locals; localsmax = max(localsmax,locals)
+    say 'OPT_CAP_BODY|phase=' || phase || '|name=' || bodyvalue.name() || '|locals=' || locals || '|instructions=' || bodyinstructions[fn + 1]
+  end
+  say 'OPT_CAP_SHAPE|phase=' || phase || '|target_records=' || model.records() || '|procedures=' || model.procedures() || '|instructions=' || instructions || '|locals_sum=' || localssum || '|locals_max=' || localsmax || '|labels=' || labels || '|metadata=' || metadata || '|srcstep=' || srcsteps || '|traceevent=' || traceevents || '|inlineexit=' || inlineexits
+  say 'OPT_CAP_OPS|phase=' || phase || '|call_invokes=' || calls || '|whole_copy=' || wholecopy || '|component_copy=' || componentcopy || '|binary_copy=' || binarycopy || '|swap=' || swaps || '|swapcall=' || swapcalls || '|null=' || nulls || '|context_read_ops=' || contextreads || '|context_write_ops=' || contextwrites || '|flow_next=' || flows[1] || '|flow_jump=' || flows[2] || '|flow_cond=' || flows[3] || '|flow_term=' || flows[4]
+  return
+
+usage: procedure = .void
+  say 'Usage: levell_rxas_optimise INPUT OUTPUT ENGINE CAPABILITIES SELECTION [REPEATS=1, maximum32]'
+  say 'ENGINE: none|current|ssa; SELECTION: all|main; CAPABILITIES: all|none or quoted values/control/dead/copies/assign subset'
+  say 'engine none skips analysis; capabilities none performs initial facts/admission only'
+  say 'Diagnostic job only: work1e12/bytes268435456/entries1M/preparation5M; external hang guard is separate'
+  return
+
+/** Logical identity excludes host checkout and diagnostic output paths. */
+basename: procedure = .string
+  arg path = .string
+  do index = length(path) to 1 by -1
+    if substr(path,index,1) = '/' | substr(path,index,1) = '\' then return substr(path,index + 1)
+  end
+  return path

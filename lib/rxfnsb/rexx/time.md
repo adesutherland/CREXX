@@ -20,8 +20,9 @@ The case-insensitive options are:
 | `T`, `TS` | process clock ticks, or ticks per second |
 | `ZN` | standard and daylight timezone names separated by `;` |
 
-Unsupported options signal `INVALID_ARGUMENTS`. Platform clock failures are not
-reported by the current VM instructions; allocation failure is fatal.
+Unsupported options signal `INVALID_ARGUMENTS`. Failed platform clock, timezone
+or processor-clock queries signal `FAILURE`; clock-disabled builds signal
+`NOT_IMPLEMENTED`. Allocation failure is fatal.
 
 The `US`, offset, tick, and timezone paths return immediately after one clock
 instruction. Numeric decomposition occurs only for formats that require it;

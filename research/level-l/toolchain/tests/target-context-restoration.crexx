@@ -1,0 +1,658 @@
+/* cREXX License (MIT). Independent numeric restoration-plan consumer. */
+options levelb
+import rxfnsb
+import llir
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetsummary
+import lltargetnormalize
+import llrxascatalog
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+one: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, value = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = value as .object
+  return body.emit(name,fields,at)
+two: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(name,fields,at)
+enumerable: procedure = .int
+  arg plan = .lltargetsummary..restorationfact
+  do
+    count = plan.fields()
+    return 1
+    on signal
+      return 0
+  end
+  return 0
+
+run: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; field = .int; seeded = .int; called = .int; mainret = .int; changed = .int; leafret = .int; destination = .int; expected = .string
+  draft = .lltarget..draft('context.restore.' || mode,'fixture:context.restore',0)
+  at = draft.synthetic('context delta and all departures have independent evidence')
+  root = draft.procedure('main',1,at)
+  if mode = 1 then seeded = one(root,'setnumdgts',.lltarget..operand.integer(53),at)
+  else seeded = two(root,'load',root.reg('r',0),.lltarget..operand.integer(0),at)
+  if mode = 1 | mode = 6 then do
+    fields = .object[]; fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object; fields[3] = root.reg('r',0) as .object
+    called = root.emit('call1',fields,at)
+  end
+  else called = two(root,'call',root.reg('r',0),.lltarget..operand.procedure('leaf'),at)
+  mainret = one(root,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('leaf',1,at)
+  if mode = 1 | mode = 6 then changed = one(leaf,'setnumdgts',.lltarget..operand.integer(20),at)
+  else changed = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(1),at)
+  leafret = one(leaf,'ret',.lltarget..operand.integer(7),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'restoration fixture validates ' || mode)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  catalog = .llrxascatalog..catalog(); getter = catalog.find('getnumdgts','R')
+  premise = .lltargettransfer..profiledraft(reference source,'fixture.context.restore.' || mode)
+  integer = premise.domain('component','fixture.integer',catalog.componentmask('I'))
+  nativebit = catalog.contextreadmask(getter)
+  if mode = 2 then nativebit = 0
+  contextdomain = 0
+  if mode <> 9 then contextdomain = premise.domain('context','fixture.digits',nativebit)
+  if mode = 4 then do field = 2 to 5
+    code = catalog.find(word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',field),'R')
+    extra = premise.domain('context','fixture.numeric.' || field,catalog.contextreadmask(code))
+  end
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> 'procedure' & item.procedureid() > 1 then ignored = premise.operation(item.id())
+  end
+  if mode <> 1 then do
+    destination = premise.ref(seeded,1)
+    ignored = premise.event(seeded,'write',destination,integer,'literal',0,.lltarget..operand.integer(0))
+  end
+  if mode <> 6 & mode <> 9 then ignored = premise.event(seeded,'context',0,contextdomain,'literal',0,.lltarget..operand.integer(53))
+  provider = premise.ref(called,2,'procedure','symbolic')
+  ignored = premise.event(called,'call',0,0,'reference',provider)
+  ignored = premise.event(mainret,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  if mode <> 1 & mode <> 6 then do
+    destination = premise.ref(changed,1)
+    ignored = premise.event(changed,'write',destination,integer,'literal',0,.lltarget..operand.integer(1))
+  end
+  if mode > 0 & mode <> 9 then ignored = premise.event(changed,'context',0,contextdomain,'literal',0,.lltarget..operand.integer(20))
+  if mode = 3 then ignored = premise.event(changed,'edge',0,0,'none',0,.lltarget..operand(),'may','all','after','async')
+  if mode = 4 | mode = 8 | mode = 9 then ignored = premise.event(changed,'callback',0,0,'none',0,.lltarget..operand(),'may','all','unknown','fixture.observer')
+  if mode = 5 then call premise.unknown(changed,'numeric','fixture missing context writer contract')
+  if mode = 7 then ignored = premise.event(changed,'edge',0,0,'literal',0,.lltarget..operand.string('OTHER' as .binary),'may','failure','after','terminal')
+  ignored = premise.event(leafret,'return',0,integer,'literal',0,.lltarget..operand.integer(7))
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','restoration evidence builds ' || mode)
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | flow.status() <> 'ok' then do
+    say profile.message(); say cfg.message(); say flow.message(); return failures
+  end
+  summaries = .lltargetsummary..analysis(reference flow)
+  plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.valid() & plan.operation() = called & plan.procedure() = source.procedureid('leaf'),'restoration binds exact call and body ' || mode)
+  if mode = 0 | mode = 1 then do
+    contractflow = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg,0,1000000)
+    contractsites = .lltargetsummary..analysis.sites(reference contractflow,1000000)
+    structural = contractsites.contextrestoration(called,reference contractflow,'structural')
+    failures = failures + check(contractflow.status() = 'ok' & structural.allowed() & contractflow.complete(source.procedureid('leaf'),'entry-observation') = 0,'construction restoration uses checked contracts without a point-observation certificate')
+    if structural.allowed() then do
+      if mode = 0 then failures = failures + check(structural.fields() = 0 & structural.saves() = 0,'a scalar procedure with no numeric writer adds no construction saves')
+      else failures = failures + check(structural.fields() = 1 & structural.saves() = 1 & structural.mode(1) = 'saved' & structural.setter(1) = 'setnumdgts','a may-change DIGITS contract saves/restores its one field without caller-value proof')
+    end
+  end
+  if mode = 0 then do
+    failures = failures + check(plan.allowed(),'no written numeric field needs no save or restore')
+    if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'zero delta publishes a zero-cost plan')
+    repeated = summaries.contextrestoration(called)
+    failures = failures + check(repeated.allowed() & repeated.operation() = called,'repeated query uses the same frozen call')
+    replacement = .lltarget..draft('replaced','fixture:replacement',0)
+    at = replacement.synthetic('replace the exact proof owner'); body = replacement.procedure('main',0,at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at); source = replacement.finish()
+    failures = failures + check(plan.valid() = 0 & plan.status() = 'invalid' & enumerable(plan) = 0,'replacing a source invalidates restoration enumeration')
+  end
+  else if mode = 1 | mode = 6 then do
+    failures = failures + check(catalog.contextsynccontract() = 'value-only-nonreentrant.v1','numeric restoration uses the enforced value-only plugin contract')
+    failures = failures + check(plan.allowed(),'RET-only licensed context delta has a complete restore plan ' || mode || ': ' || plan.reason())
+    if plan.allowed() then do
+      expectedmode = 'literal'; saves = 0; if mode = 6 then do; expectedmode = 'saved'; saves = 1; end
+      failures = failures + check(plan.fields() = 1 & plan.mode(1) = expectedmode & plan.saves() = saves,'known and unknown caller digits choose exact literal/save lowering ' || mode)
+      failures = failures + check(plan.getter(1) = 'getnumdgts' & plan.setter(1) = 'setnumdgts' & plan.exits() = 1 & plan.exit(1) = leafret,'restore is bound to the numeric field and original RET ' || mode)
+      if mode = 1 then failures = failures + check(plan.literal(1).kind() = 'I' & plan.literal(1).index() = 53,'known caller digits restore the caller value')
+      else failures = failures + check(plan.saveordinal(1) = 1,'unknown caller digits reserve one integer save cell')
+
+    end
+  end
+  else if mode = 3 | mode = 4 | mode = 7 then do
+    failures = failures + check(plan.allowed(),'numeric restoration is independent of async, hook and terminal control ' || mode || ': ' || plan.reason())
+    if plan.allowed() then do
+      expectedfields = 1; if mode = 4 then expectedfields = 5
+      failures = failures + check(plan.fields() = expectedfields & plan.exits() = 1 & plan.exit(1) = leafret,'the complete numeric delta retains its ordinary return sites ' || mode)
+      failures = failures + check(plan.getter(1) = 'getnumdgts' & plan.setter(1) = 'setnumdgts','conservative hook/exit delta still uses canonical field lowering ' || mode)
+      if mode = 3 then failures = failures + check(plan.coldexits() > 0,'potential asynchronous outward exit is represented for cold restoration')
+    end
+  end
+  else do
+    expected = 'target.context.restore.domain.unrepresented'
+    if mode = 5 then expected = 'target.context.restore.effects.unproved'
+    failures = failures + check(plan.allowed() = 0 & plan.status() = 'unknown' & plan.reason() = expected,'unproved numeric contract identifies its exact missing fact ' || mode || ': ' || plan.reason())
+    failures = failures + check(enumerable(plan) = 0,'unknown delta cannot expose a partial restore list ' || mode)
+  end
+  return failures
+
+/** Canonical numeric writes use the same point/value and restoration owners
+ * as independent profiles. A later source write cannot change a captured
+ * integer, and an unknown borrowed source cannot invent a literal. */
+canonicalvalue: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; d = .int; digits = 0; captureid = 0; contextid = 0
+  expected = .string; saves = .int
+  draft = .lltarget..draft('context.value.' || mode,'fixture:context.value.' || mode,0)
+  at = draft.synthetic('independent canonical literal, captured and unknown context values')
+  root = draft.procedure('main',1,at,'',1)
+  ignored = one(root,'null',root.reg('r',0),at)
+  select mode
+    when 0 then changed = one(root,'setnumdgts',.lltarget..operand.integer(23),at)
+    when 1 then do
+      ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(23),at)
+      changed = one(root,'setnumdgts',root.reg('r',0),at)
+    end
+    otherwise changed = one(root,'setnumdgts',root.reg('a',1),at)
+  end
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(71),at)
+  fields = .object[]; fields[1] = root.reg('r',0) as .object
+  fields[2] = .lltarget..operand.procedure('leaf') as .object; fields[3] = root.reg('r',0) as .object
+  called = root.emit('call1',fields,at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('leaf',1,at)
+  ignored = one(leaf,'setnumdgts',.lltarget..operand.integer(7),at)
+  ignored = one(leaf,'null',leaf.reg('r',0),at)
+  ignored = one(leaf,'ret',leaf.reg('r',0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'canonical numeric value source validates ' || mode)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','canonical numeric value facts build ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  catalog = .llrxascatalog..catalog(); bit = catalog.contextreadmask(catalog.find('getnumdgts','R'))
+  do d = 1 to profile.domains()
+    domain = profile.domain(d)
+    if domain.kind() = 'context' & domain.nativebit() = bit then digits = d
+  end
+  failures = failures + check(digits > 0,'canonical numeric field has an exact context domain ' || mode)
+  if digits = 0 then return failures
+  instruction = profile.instruction(changed)
+  do d = 1 to instruction.actions()
+    action = instruction.action(d)
+    if action.kind() = 'capture' & action.detail() = 'catalog.context.source' then captureid = action.id()
+    if action.kind() = 'context' & action.domain() = digits then do
+      contextid = action.id()
+      expected = 'literal'; if mode > 0 then expected = 'captured'
+      failures = failures + check(action.sourcekind() = expected & action.path() = 'normal','canonical context assignment preserves its exact source and successful path ' || mode)
+      if mode > 0 then failures = failures + check(captureid > 0 & captureid < contextid & action.sourceid() = captureid,'integer capture precedes the context write ' || mode)
+    end
+  end
+  failures = failures + check(contextid > 0,'canonical setter supplies a context assignment ' || mode)
+  value = flow.componentat(called,'context',0,digits); literal = value.literal()
+  if mode < 2 then failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 23,'known context retains 23 after its source register becomes 71 ' || mode)
+  else failures = failures + check(value.known() = 0,'unknown borrowed integer remains an unknown context value')
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.allowed(),'canonical numeric source has a restoration plan ' || mode || ': ' || plan.reason())
+  if plan.allowed() then do
+    expected = 'literal'; saves = 0; if mode = 2 then do; expected = 'saved'; saves = 1; end
+    failures = failures + check(plan.fields() = 1 & plan.mode(1) = expected & plan.saves() = saves,'canonical known and unknown sources choose literal versus save ' || mode)
+    if mode < 2 then failures = failures + check(plan.literal(1).kind() = 'I' & plan.literal(1).index() = 23,'canonical restore uses the caller value 23 ' || mode)
+    else failures = failures + check(plan.saveordinal(1) = 1,'unknown canonical context reserves one save cell')
+  end
+  if mode = 0 then do
+    contracts = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg)
+    structural = .lltargetsummary..analysis.sites(reference contracts)
+    savedplan = structural.contextrestoration(called,,'structural')
+    failures = failures + check(savedplan.allowed(),'linear SETNUM then NULL-defined register return has a structural restoration plan: ' || savedplan.reason())
+    if savedplan.allowed() then failures = failures + check(savedplan.fields() = 1 & savedplan.saves() = 1 & savedplan.getter(1) = 'getnumdgts','a scalar register return after the entry reset adds no other numeric fields')
+  end
+  return failures
+
+/** The nested call remains real when the relay is cloned. Its child's own
+ * numeric setting is restored by that real frame, not by the relay clone. */
+retainedchild: procedure = .int
+  arg dynamic = .int
+  failures = 0; ignored = .int; fields = .object[]; d = .int; referenceid = 0; localnormal = 0; asyncignore = 0
+  draft = .lltarget..draft('context.retained.' || dynamic,'fixture:context.retained',0)
+  at = draft.synthetic('retained child and enclosing frame have separate numeric duties')
+  root = draft.procedure('main',4,at,'',1)
+  ignored = one(root,'null',root.reg('r',0),at)
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(7),at)
+  ignored = one(root,'null',root.reg('r',1),at)
+  ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(11),at)
+  fields[1] = root.reg('r',2) as .object; fields[2] = .lltarget..operand.procedure('relay') as .object
+  fields[3] = root.reg('r',0) as .object
+  fields[4] = root.reg('r',1) as .object; fields[5] = root.reg('r',0) as .object
+  called = root.emit('call3',fields,at)
+  ignored = one(root,'itos',root.reg('r',2),at)
+  ignored = one(root,'say',root.reg('r',2),at)
+  ignored = two(root,'icopy',root.reg('r',3),root.reg('r',0),at)
+  ignored = one(root,'itos',root.reg('r',3),at)
+  ignored = one(root,'say',root.reg('r',3),at)
+  ignored = two(root,'icopy',root.reg('r',3),root.reg('r',1),at)
+  ignored = one(root,'itos',root.reg('r',3),at)
+  ignored = one(root,'say',root.reg('r',3),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  relay = draft.procedure('relay',1 + dynamic,at)
+  call objectarraydrop fields
+  if dynamic then do
+    ignored = one(relay,'null',relay.reg('r',1),at)
+    fields[1] = relay.reg('r',0) as .object; fields[2] = relay.reg('r',1) as .object
+  end
+  else do
+    fields[1] = relay.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('child') as .object
+  end
+  fields[3] = relay.reg('a',0) as .object
+  callname = 'call'; if dynamic then callname = 'dcall'
+  nested = relay.emit(callname,fields,at)
+  relayret = one(relay,'ret',relay.reg('r',0),at)
+  child = draft.procedure('child',1,at)
+  changed = one(child,'setnumdgts',.lltarget..operand.integer(7),at)
+  call objectarraydrop fields
+  fields[1] = child.reg('a',1) as .object; fields[2] = child.reg('a',1) as .object
+  fields[3] = .lltarget..operand.integer(1) as .object
+  ignored = child.emit('iadd',fields,at)
+  ignored = one(child,'null',child.reg('r',0),at)
+  fields[1] = child.reg('r',0) as .object; fields[2] = child.reg('a',1) as .object
+  fields[3] = child.reg('a',2) as .object
+  ignored = child.emit('iadd',fields,at)
+  fields[1] = child.reg('r',0) as .object; fields[2] = child.reg('r',0) as .object
+  fields[3] = child.reg('a',3) as .object
+  ignored = child.emit('iadd',fields,at)
+  ended = one(child,'ret',child.reg('r',0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'nested real-child fixture validates ' || dynamic)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  /* Functional owner control, not a compile-time performance verdict. */
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,2000000)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','canonical nested real-child evidence builds ' || dynamic)
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | flow.status() <> 'ok' then do
+    say profile.message(); say cfg.message(); say flow.message(); return failures
+  end
+  summaries = .lltargetsummary..analysis(reference flow)
+  plan = summaries.contextrestoration(called)
+  nestedinstruction = profile.instruction(nested)
+  if dynamic then do
+    failures = failures + check(profile.callframedeferred(nested) = 0 & nestedinstruction.complete('numeric') = 0,'unknown invocation retains its unknown current-frame numeric footprint')
+    failures = failures + check(plan.status() = 'unknown' & plan.reason() = 'target.context.restore.effects.unproved' & enumerable(plan) = 0,'unknown child cannot publish an empty relay restoration duty')
+  end
+  else do
+    failures = failures + check(profile.callframedeferred(nested) & nestedinstruction.complete('numeric'),'exact retained child delegates its propagated numeric uncertainty')
+    do d = 1 to cfg.outedges(nested)
+      edge = cfg.outedge(nested,d)
+      if cfg.edgefeasible(edge.id()) = 0 | edge.targetblock() = 0 then iterate
+      if wordpos(edge.role(),'normal table') > 0 & edge.exposure() = 'local' then localnormal = localnormal + 1
+      if edge.exposure() = 'program-default-ignore-async' & edge.asynchronous() & edge.phase() = 'after' then asyncignore = asyncignore + 1
+    end
+    failures = failures + check(localnormal > 0 & asyncignore = 0,'retained child uses ordinary local successors without implicit checkpoint enumeration')
+    failures = failures + check(plan.allowed(),'retained numeric child does not block the enclosing relay: ' || plan.reason())
+    if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'relay itself has no numeric save or restoration duty')
+    childplan = summaries.contextrestoration(nested)
+    failures = failures + check(childplan.allowed(),'child direct numeric write retains a restoration plan: ' || childplan.reason())
+    if childplan.allowed() then failures = failures + check(childplan.fields() = 1 & childplan.setter(1) = 'setnumdgts' & childplan.exits() = 1 & childplan.exit(1) = ended,'removing the child frame still requires its own digits restoration')
+    instruction = profile.instruction(changed)
+    failures = failures + check(instruction.complete('numeric'),'direct child setter remains represented independently of retained-call isolation')
+    childresource = flow.resourceat(ended,'r',0,0,'base')
+    relayresource = flow.resourceat(relayret,'r',0,0,'base')
+    failures = failures + check(childresource.referenceabsent(),'the child NULL/IADD result has no retained reference at RET')
+    failures = failures + check(relayresource.referenceabsent(),'count-independent returned resources remain reference-free across failure/IGNORE')
+    countresource = flow.resourceat(relayret,'a',0,0,'base')
+    failures = failures + check(countresource.referenceabsent(),'the unknown borrowed tail cannot change the private count backing')
+    normalized = lltargetnormalize..normalize(reference source,reference flow)
+    failures = failures + check(normalized.status() = 'keep' & normalized.complete(source.procedureid('relay')) = 0 & normalized.unknownreason(source.procedureid('relay')) = 'target.flow.call.intrinsic.footprint.unproved','reference-only projection leaves the unknown scalar/dirty call footprint unresolved')
+    if childresource.referenceabsent() = 0 | relayresource.referenceabsent() = 0 then do
+      catalog = .llrxascatalog..catalog()
+      do d = 1 to profile.domains()
+        domain = profile.domain(d)
+        if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then referenceid = d
+      end
+      childvalue = flow.componentat(ended,'r',0,referenceid)
+      relayvalue = flow.componentat(relayret,'r',0,referenceid)
+      say 'RETAINED_REFERENCE|flow=' || flow.status() || '|reason=' || flow.message() || '|entry=' || profile.executionreason()
+      say 'RETAINED_REFERENCE|procedure=child|cfg=' || cfg.normalizationcomplete(source.procedureid('child')) || '|reason=' || cfg.normalizationreason(source.procedureid('child')) || '|default-overflow=' || profile.programdefaultresponse(source.procedureid('child'),'OVERFLOW_UNDERFLOW') || '|presence=' || childvalue.presence() || '|absent=' || childresource.referenceabsent()
+      say 'RETAINED_REFERENCE|procedure=relay|count=' || flow.captureargumentcount(nested) || '|deferred=' || profile.callframedeferred(nested) || '|presence=' || relayvalue.presence() || '|absent=' || relayresource.referenceabsent()
+    end
+  end
+  return failures
+
+/** A pointer/status prefix changes no numeric state. The retained child's
+ * invocation remains a callback for resources, but owns its numeric context.
+ * The native valid zero-count SWAPCALL oracle returns 7 with caller digits23. */
+fusedchild: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; swapordinal = 0; flagordinal = 0; captureordinal = 0; callbacks = 0; fields = .object[]
+  action = .lltargettransfer..action
+  draft = .lltarget..draft('context.fused.' || mode,'fixture:context.fused',0)
+  at = draft.synthetic('numeric-only real-child isolation preserves all other fused effects')
+  root = draft.procedure('main',2,at,'',1)
+  ignored = one(root,'setnumdgts',.lltarget..operand.integer(23),at)
+  ignored = one(root,'null',root.reg('r',0),at); ignored = one(root,'null',root.reg('r',1),at)
+  ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(1),at)
+  fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('relay') as .object; fields[3] = root.reg('r',1) as .object
+  called = root.emit('call1',fields,at); ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  relay = draft.procedure('relay',4,at)
+  do i = 0 to 3; ignored = one(relay,'null',relay.reg('r',i),at); end
+  ignored = two(relay,'load',relay.reg('r',0),.lltarget..operand.integer(0),at)
+  ignored = two(relay,'load',relay.reg('r',1),.lltarget..operand.integer(11),at)
+  ignored = two(relay,'load',relay.reg('r',2),.lltarget..operand.integer(22),at)
+  call objectarraydrop fields; fields[1] = relay.reg('r',3) as .object
+  if mode = 2 then fields[2] = relay.reg('r',1) as .object
+  else fields[2] = .lltarget..operand.procedure('child') as .object
+  fields[3] = relay.reg('r',0) as .object
+  if mode <> 2 then do
+    fields[4] = relay.reg('r',1) as .object
+    if mode = 1 then do; fields[5] = .lltarget..operand.integer(256) as .object; fields[6] = relay.reg('r',2) as .object; end
+    else fields[5] = relay.reg('r',2) as .object
+  end
+  callname = 'swapcall'
+  if mode = 1 then callname = 'settpswapcall'
+  else if mode = 2 then callname = 'dcall'
+  nested = relay.emit(callname,fields,at)
+  if mode = 3 then ignored = two(relay,'copy',relay.reg('r',2),relay.reg('a',1),at)
+  ignored = one(relay,'ret',relay.reg('r',3),at)
+  child = draft.procedure('child',0,at)
+  changed = one(child,'setnumdgts',.lltarget..operand.integer(7),at)
+  ended = one(child,'ret',.lltarget..operand.integer(7),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'numeric-only fused fixture validates ' || mode)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','numeric-only fused flow builds ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  instruction = profile.instruction(nested)
+  failures = failures + check(profile.callframedeferred(nested) = 0,'numeric isolation grants no stronger resource or post-prefix capture fact ' || mode)
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.effectkind() = 'flagwrite' then flagordinal = i
+    if action.kind() = 'swap' then swapordinal = i
+    if action.kind() = 'callcapture' then captureordinal = i
+    if action.kind() = 'callback' then callbacks = callbacks + 1
+  end
+  failures = failures + check(callbacks > 0,'retained invocation callback actions remain in canonical flow ' || mode)
+  if mode = 2 then do
+    failures = failures + check(profile.callnumericisolated(nested) = 0 & instruction.complete('numeric') = 0 & plan.status() = 'unknown','dynamic invocation cannot borrow exact-child numeric isolation')
+    return failures
+  end
+  failures = failures + check(profile.callnumericisolated(nested) & instruction.complete('numeric') & swapordinal > 0 & captureordinal > swapordinal,'checked SWAP remains before capture while only numeric propagation is deprojected ' || mode)
+  if mode = 1 then failures = failures + check(flagordinal > 0 & flagordinal < swapordinal,'genuine fused status write stays ordered before its pointer swap')
+  failures = failures + check(plan.allowed(),'fused retained child has a proved outer numeric plan ' || mode || ': ' || plan.reason())
+  if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'pointer/status preparation and transparent COPY add no enclosing numeric restoration ' || mode)
+  childplan = summaries.contextrestoration(nested)
+  failures = failures + check(childplan.allowed(),'fused invocation still exposes its child own numeric duty ' || mode || ': ' || childplan.reason())
+  if childplan.allowed() then failures = failures + check(childplan.fields() = 1 & childplan.setter(1) = 'setnumdgts' & childplan.exit(1) = ended,'child digits write is not erased by numeric isolation ' || mode)
+  return failures
+
+/** Complete scalar return absence survives a harmless result/actual alias or
+ * private handler. Actual COPY resources and physical routes remain hazards. */
+referenceguards: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; fields = .object[]
+  draft = .lltarget..draft('reference.guard.' || mode,'fixture:reference.guard',0)
+  at = draft.synthetic('count-independent resources retain real alias and observer uncertainty')
+  root = draft.procedure('main',4,at,'',1)
+  ignored = one(root,'null',root.reg('r',0),at)
+  ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(1),at)
+  ignored = one(root,'null',root.reg('r',2),at)
+  ignored = two(root,'load',root.reg('r',2),.lltarget..operand.integer(3),at)
+  ignored = one(root,'null',root.reg('r',3),at)
+  if mode = 0 | mode = 4 | mode = 5 then ignored = two(root,'link',root.reg('r',2),root.reg('r',0),at)
+  if mode = 2 then ignored = two(root,'mkref',root.reg('r',2),root.reg('r',3),at)
+  if mode = 3 then ignored = two(root,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OTHER' as .binary),at)
+  fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('child') as .object
+  fields[3] = root.reg('r',1) as .object; called = root.emit('call',fields,at)
+  ended = one(root,'ret',.lltarget..operand.integer(0),at)
+  child = draft.procedure('child',2,at)
+  ignored = one(child,'null',child.reg('r',0),at)
+  ignored = two(child,'load',child.reg('r',0),.lltarget..operand.integer(9),at)
+  if mode = 1 then do
+    ignored = two(child,'load',child.reg('r',1),.lltarget..operand.integer(0),at)
+    ignored = two(child,'metalinkpreg',child.reg('r',0),child.reg('r',1),at)
+  end
+  if mode = 4 | mode = 5 then do
+    ignored = two(child,'mkref',child.reg('a',1),child.reg('r',0),at)
+    if mode = 4 then do; call objectarraydrop fields; ignored = child.emit('ret',fields,at); end
+    else ignored = one(child,'ret',.lltarget..operand.integer(0),at)
+  end
+  else if mode = 2 then ignored = one(child,'ret',child.reg('a',1),at)
+  else ignored = one(child,'ret',child.reg('r',0),at)
+  if mode = 3 then do
+    handler = draft.procedure('handler',0,at)
+    ignored = one(handler,'ret',.lltarget..operand.integer(0),at)
+  end
+  source = draft.finish()
+  failures = failures + check(source.valid(),'resource guard fixture validates ' || mode)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','resource guard facts build ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  resource = flow.resourceat(ended,'r',0,0,'base')
+  if mode = 0 | mode = 3 then do
+    /* The child NULL/LOAD9/RET supplies a complete reference-free cell.
+     * Neither the unchanged actual alias nor the private RET0 handler writes
+     * a pointee before the captured normal result COPY. */
+    failures = failures + check(resource.referenceabsent(),'complete scalar normal return proves absence through harmless alias/private-handler controls ' || mode)
+  end
+  else failures = failures + check(resource.referenceabsent() = 0,'actual COPY resources and physical routes cannot invent result reference absence ' || mode)
+  return failures
+
+/** Independent target: an already restored callable wrapper needs no second
+ * numeric layer at a closed marked-root call. A prior host callback makes the
+ * caller value unknown but does not undo the wrapper's own GET/restore.
+ * Ordinary ingress can leave the value unknown while preserving that saved
+ * identity. A partial return still retains the unresolved duty. */
+entryandpreservation: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; d = .int; field = .int
+  marked = 1; if mode = 3 then marked = 0
+  draft = .lltarget..draft('context.entry.preservation.' || mode,'fixture:context.entry.preservation',0)
+  at = draft.synthetic('VM-owned entry defaults and independently authored saved restoration')
+  root = draft.procedure('main',1,at,'',marked)
+  ignored = one(root,'null',root.reg('r',0),at)
+  if mode = 2 then ignored = one(root,'say',root.reg('r',0),at)
+  called = two(root,'call',root.reg('r',0),.lltarget..operand.procedure('wrapper'),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  wrapper = draft.procedure('wrapper',1,at)
+  ignored = one(wrapper,'getnumdgts',wrapper.reg('r',0),at)
+  ignored = one(wrapper,'setnumdgts',.lltarget..operand.integer(7),at)
+  if mode = 1 then ignored = two(wrapper,'brt',.lltarget..operand.symbol('partial'),wrapper.reg('a',0),at)
+  ignored = one(wrapper,'setnumdgts',wrapper.reg('r',0),at)
+  fields = .object[]; fields[1] = .lltarget..operand.symbol('partial') as .object
+  ignored = wrapper.record('label',fields,at)
+  ended = one(wrapper,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'entry/preservation source validates ' || mode)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  inventory = profile.ownedtreeeffects(source.procedureid('wrapper'))
+  if mode = 0 then failures = failures + check(inventory.valid() & inventory.absent() & inventory.directidentityfree() & inventory.directingressfree(),'numeric GET/SET work requires no reference point/CFG facts')
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','entry/preservation flow builds ' || mode || ': ' || flow.reason())
+  if flow.status() <> 'ok' then return failures
+  catalog = .llrxascatalog..catalog(); checked = 0
+  do d = 1 to profile.domains()
+    domain = profile.domain(d)
+    if domain.kind() <> 'context' then iterate
+    expected = catalog.programdefaultnumeric(domain.nativebit())
+    if expected < 0 then iterate
+    checked = checked + 1; value = flow.componentat(called,'context',0,d); literal = value.literal()
+    if mode = 0 | mode = 1 then failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = expected,'checked root consumes the VM-owned numeric entry field ' || domain.nativebit())
+    else failures = failures + check(value.known() = 0,'callback/ordinary ingress cannot borrow a root numeric literal ' || mode)
+    helperentry = profile.entrynumeric(source.procedureid('wrapper'),domain.nativebit())
+    failures = failures + check(helperentry.kind() = '','ordinary callable wrapper has no root numeric seed')
+  end
+  failures = failures + check(checked = 5,'entry control covers the complete existing five-field VM inventory')
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.allowed(),'entry/preservation plan is represented ' || mode || ': ' || plan.reason())
+  if plan.allowed() then do
+    if mode = 0 | mode = 2 | mode = 3 then failures = failures + check(plan.fields() = 0 & plan.saves() = 0,'adequate same-field saved restoration preserves known or unknown caller settings without another layer ' || mode)
+    else do
+      failures = failures + check(plan.fields() > 0,'partial continuation retains restoration ' || mode)
+      failures = failures + check(plan.mode(1) = 'literal' & plan.literal(1).index() = 18,'partial wrapper restores the known root digits literally')
+    end
+  end
+  return failures
+
+/* A numeric cold row can be the body's only writer of that field. An unknown
+ * destination inside a validated region keeps actual cleanup unknown, but its
+ * possible numeric duty still needs a conservative outer restoration plan. */
+coldnumeric: procedure = .int
+  failures = 0; ignored = .int; i = .int; d = .int; fuzz = 0; unknownedges = 0; asyncunknown = 0; syncunknown = 0
+  edge = .lltargetcfg..edge; item = .lltarget..record; literal = .lltarget..operand
+  draft = .lltarget..draft('context.cold.numeric','fixture:context.cold.numeric',0)
+  at = draft.synthetic('cold-only numeric delta is independent of destination completeness')
+  root = draft.procedure('main',1,at)
+  seeded = one(root,'setnumfuz',.lltarget..operand.integer(0),at)
+  called = two(root,'call',root.reg('r',0),.lltarget..operand.procedure('leaf'),at)
+  mainret = one(root,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('leaf',1,at)
+  fields = .object[]
+  fields[1] = .lltarget..operand.integer(1) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+  ignored = leaf.record('.inlineregion',fields,at)
+  fields[1] = .lltarget..operand.symbol('cold.begin') as .object; fields[2] = .lltarget..operand.symbol('cold.done') as .object
+  fields[3] = .lltarget..operand.integer(1) as .object
+  ignored = leaf.record('.inlinerange',fields,at)
+  fields[1] = .lltarget..operand.integer(1) as .object; fields[2] = .lltarget..operand.symbol('cold.begin') as .object
+  fields[3] = .lltarget..operand.symbol('cold.done') as .object; fields[4] = .lltarget..operand.integer(0) as .object
+  fields[5] = .lltarget..operand.string('fuzz' as .binary) as .object; fields[6] = .lltarget..operand.integer(5) as .object
+  ignored = leaf.record('.inlineexit',fields,at)
+  fields[4] = .lltarget..operand.integer(1) as .object; fields[5] = .lltarget..operand.string('unlink' as .binary) as .object
+  fields[6] = leaf.reg('r',0) as .object
+  ignored = leaf.record('.inlineexit',fields,at)
+  call objectarraydrop fields
+  fields[1] = .lltarget..operand.symbol('cold.begin') as .object; ignored = leaf.record('label',fields,at)
+  probe = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(1),at)
+  fields[1] = .lltarget..operand.symbol('cold.done') as .object; ignored = leaf.record('label',fields,at)
+  leafret = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'cold-only numeric source validates')
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  catalog = .llrxascatalog..catalog()
+  premise = .lltargettransfer..profiledraft(reference source,'fixture.context.cold.numeric.v1')
+  integer = premise.domain('component','fixture.integer',catalog.componentmask('I'))
+  do i = 1 to 5
+    getter = catalog.find(word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',i),'R')
+    d = premise.domain('context','fixture.numeric.' || i,catalog.contextreadmask(getter))
+    if i = 2 then fuzz = d
+  end
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> 'procedure' & item.procedureid() > 1 then ignored = premise.operation(item.id())
+  end
+  ignored = premise.event(seeded,'context',0,fuzz,'literal',0,.lltarget..operand.integer(0))
+  provider = premise.ref(called,2,'procedure','symbolic'); ignored = premise.event(called,'call',0,0,'reference',provider)
+  ignored = premise.event(mainret,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  destination = premise.ref(probe,1); ignored = premise.event(probe,'write',destination,integer,'literal',0,.lltarget..operand.integer(1))
+  ignored = premise.event(probe,'edge',0,0,'none',0,.lltarget..operand(),'may','all','after','async')
+  ignored = premise.event(probe,'edge',0,0,'none',0,.lltarget..operand(),'unknown','all','unknown','unknown')
+  ignored = premise.event(leafret,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','cold-only numeric evidence builds')
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | flow.status() <> 'ok' then return failures
+  do i = 1 to cfg.outedges(probe)
+    edge = cfg.outedge(probe,i)
+    if edge.regionreason() == 'target.cfg.region.destination.unknown' then do
+      unknownedges = unknownedges + 1
+      if edge.role() = 'async' then asyncunknown = 1
+      if edge.role() = 'unknown' then syncunknown = 1
+      failures = failures + check(edge.regioncomplete() = 0 & edge.coldactions() = 0,'unknown destination supplies no selected cleanup actions')
+    end
+  end
+  failures = failures + check(source.regionat(probe) = 1 & unknownedges > 0 & asyncunknown & syncunknown,'unknown synchronous and asynchronous destinations originate inside the validated region')
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.allowed(),'cold-only numeric duty has an outer restoration plan: ' || plan.reason())
+  if plan.allowed() then do
+    failures = failures + check(plan.fields() = 1 & plan.setter(1) = 'setnumfuz' & plan.mode(1) = 'literal','only the potential FUZZ row contributes a numeric duty, not UNLINK or other represented fields')
+    if plan.fields() = 1 then do
+      literal = plan.literal(1)
+      failures = failures + check(literal.kind() = 'I' & literal.index() = 0 & plan.saves() = 0,'the cold-only FUZZ duty restores the known caller value zero')
+    end
+    failures = failures + check(plan.coldexits() > 0,'unknown outward selection remains an explicit cold continuation')
+  end
+  do i = 1 to cfg.outedges(probe)
+    edge = cfg.outedge(probe,i)
+    if edge.regionreason() == 'target.cfg.region.destination.unknown' then failures = failures + check(edge.regioncomplete() = 0 & edge.coldactions() = 0,'numeric planning does not invent selected cleanup or control completeness')
+  end
+  return failures
+
+/** An unresolved dynamic invocation has a dependency-top context action.
+ * It must widen structural restoration to the five public settings, never
+ * become a sixth field without a GET/SET lowering. No point proof supplies it. */
+unknownnumeric: procedure = .int
+  failures = 0; ignored = .int; i = .int; d = .int; sentinel = 0; witnessed = 0; ordinal = .int
+  seen = .int[]
+  draft = .lltarget..draft('context.unknown.field','fixture:context.unknown.field',0)
+  at = draft.synthetic('canonical unknown context dependency has five public restore fields')
+  root = draft.procedure('main',1,at)
+  fields = .object[]; fields[1] = root.reg('r',0) as .object
+  fields[2] = .lltarget..operand.procedure('relay') as .object; fields[3] = root.reg('a',1) as .object
+  called = root.emit('call1',fields,at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  relay = draft.procedure('relay',1,at)
+  call objectarraydrop fields
+  fields[1] = relay.reg('r',0) as .object; fields[2] = relay.reg('a',1) as .object; fields[3] = relay.reg('a',0) as .object
+  nested = relay.emit('dcall',fields,at)
+  ignored = one(relay,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'unknown context field source validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  contracts = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & contracts.status() = 'ok','unknown context field has checked structural premises')
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | contracts.status() <> 'ok' then return failures
+  do d = 1 to profile.domains()
+    domain = profile.domain(d)
+    if domain.kind() = 'context' & domain.nativebit() = 512 then sentinel = d
+  end
+  instruction = profile.instruction(nested)
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.kind() = 'context' & action.domain() = sentinel & sentinel > 0 then witnessed = 1
+  end
+  failures = failures + check(witnessed,'the retained dynamic invocation exposes the actual UNKNOWN512 context action')
+  summaries = .lltargetsummary..analysis.sites(reference contracts)
+  plan = summaries.contextrestoration(called,,'structural')
+  failures = failures + check(plan.allowed(),'unknown dependency context has a structural restoration plan: ' || plan.reason())
+  if plan.allowed() = 0 then return failures
+  failures = failures + check(plan.fields() = 5 & plan.saves() = 5,'dependency top widens to exactly the five public saved fields')
+  do i = 1 to 5; seen[i] = 0; end
+  do i = 1 to plan.fields()
+    ordinal = wordpos(plan.setter(i),'setnumdgts setnumfuz setnumfrm setnumcas setnumstd')
+    failures = failures + check(ordinal > 0,'restoration never lowers UNKNOWN512 as a sixth setting')
+    if ordinal < 1 then iterate
+    failures = failures + check(seen[ordinal] = 0 & plan.mode(i) = 'saved' & plan.getter(i) = word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',ordinal),'each public context field has one matching ordinary saved GET/SET')
+    seen[ordinal] = 1
+  end
+  return failures
+
+main: procedure = .int
+  failures = 0; mode = .int
+  empty = .lltargetsummary..restorationfact()
+  failures = failures + check(empty.valid() = 0 & empty.status() = 'invalid' & enumerable(empty) = 0,'unbound plan supplies no restoration authority')
+  do mode = 0 to 9; failures = failures + run(mode); end
+  do mode = 0 to 2; failures = failures + canonicalvalue(mode); end
+  do mode = 0 to 3; failures = failures + entryandpreservation(mode); end
+  failures = failures + retainedchild(0) + retainedchild(1)
+  failures = failures + coldnumeric()
+  failures = failures + unknownnumeric()
+  do mode = 0 to 3; failures = failures + fusedchild(mode); end
+  do mode = 0 to 5; failures = failures + referenceguards(mode); end
+  say 'TARGET_CONTEXT_RESTORATION|failures=' || failures
+  return failures

@@ -1,0 +1,6 @@
+/* Nonzero return status is part of the oracle. */
+.globals=0
+main() .locals=1 .entry=program-default
+  load r0,7
+  say "exit-check"
+  ret r0

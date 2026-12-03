@@ -1,0 +1,18 @@
+* Ordered status preparation precedes ordinary counted ingress.
+.globals=0
+main() .locals=4 .entry=program-default
+null r0
+load r0,1
+null r1
+load r1,43
+settpcall r2,integer(),r0,r1,512
+getandtp r3,r1,512
+itos r2
+say r2
+itos r3
+say r3
+ret 0
+integer() .locals=1
+null r0
+icopy r0,a1
+ret r0

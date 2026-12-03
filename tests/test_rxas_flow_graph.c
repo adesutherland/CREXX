@@ -18,6 +18,41 @@
 #define FIXTURE_MAX_ITEMS 256
 #define FIXTURE_MAX_TOKENS 512
 
+/* Unknown mutations may be leaves or inputs of a may-preserve phi. Require
+ * the actual unknown alternative, rather than accepting any changed kind. */
+static int fixture_value_is_uncertain(const RxasFlowSsaAnalysis *ssa,
+                                     unsigned long epoch,
+                                     const RxasFlowComponentFact *fact) {
+    size_t count, head = 0, tail = 0;
+    size_t *pending;
+    unsigned char *seen;
+    int found = 0;
+    if (fact->kind == RXAS_FLOW_VALUE_UNKNOWN) return 1;
+    count = rxas_flow_value_version_count(ssa, epoch);
+    if (fact->kind != RXAS_FLOW_VALUE_PHI || fact->value_id >= count) return 0;
+    pending = calloc(count, sizeof(*pending));
+    seen = calloc(count, sizeof(*seen));
+    if (!pending || !seen) exit(2);
+    pending[tail++] = fact->value_id;
+    seen[fact->value_id] = 1;
+    while (head < tail && !found) {
+        RxasFlowValueNode node;
+        size_t input;
+        if (!rxas_flow_value_node(ssa, epoch, pending[head++], &node)) break;
+        if (node.kind == RXAS_FLOW_VALUE_UNKNOWN) found = 1;
+        if (node.kind != RXAS_FLOW_VALUE_PHI) continue;
+        for (input = 0; input < node.input_count; input++) {
+            size_t id = rxas_flow_value_input(ssa, epoch, node.id, input);
+            if (id >= count || seen[id]) continue;
+            seen[id] = 1;
+            pending[tail++] = id;
+        }
+    }
+    free(pending);
+    free(seen);
+    return found;
+}
+
 typedef struct FlowFixture {
     instruction_queue items[FIXTURE_MAX_ITEMS];
     size_t item_count;
@@ -618,7 +653,7 @@ static void test_signal_roots_and_determinism(Assembler_Context *context) {
     RxasFlowPolicyFact fact;
     size_t sigbr_block;
     size_t sigbr_normal_edge;
-    size_t sigbr_skip_edge;
+    size_t sigbr_failure_edge;
     size_t inc_handler_edge;
     size_t sigbr_instruction;
     size_t inc_instruction;
@@ -681,7 +716,7 @@ static void test_signal_roots_and_determinism(Assembler_Context *context) {
               "handler and asynchronous roots do not reach the handler");
         metrics = rxas_flow_procedure_metrics(first, 7);
         check(metrics && metrics->complete_control_flow &&
-              metrics->signal_skip_edges >= 2,
+              metrics->signal_skip_edges >= 1,
               "signal graph metrics are incomplete");
         check(first_analysis &&
               rxas_flow_structural_predecessor_count(
@@ -702,28 +737,55 @@ static void test_signal_roots_and_determinism(Assembler_Context *context) {
               fact.effect == RXOP_POLICY_EFFECT_BRANCH &&
               fact.defining_instruction == sigbr_instruction,
               "SIGBR normal transfer did not install an exact policy");
+        {
+            const RxasFlowSignalMetrics *query_metrics;
+            size_t solves, hits, work;
+            RxasFlowPolicyFact other;
+            check(first_signal && rxas_flow_policy_at_instruction(
+                        first_signal, 7, inc_instruction, 0, "FAILURE", &other),
+                  "independent named policy query is unavailable");
+            query_metrics = rxas_flow_signal_metrics(first_signal, 7);
+            solves = query_metrics ? query_metrics->policy_query_solves : 0;
+            hits = query_metrics ? query_metrics->policy_query_cache_hits : 0;
+            work = query_metrics ? query_metrics->policy_query_work : 0;
+            check(rxas_flow_policy_at_instruction(first_signal, 7, sigbr_instruction, 1,
+                        "OVERFLOW_UNDERFLOW", &other) &&
+                      other.state == RXAS_FLOW_POLICY_EXACT &&
+                      other.effect == RXOP_POLICY_EFFECT_BRANCH &&
+                      other.defining_instruction == sigbr_instruction,
+                  "completed named policy answer changed after another query");
+            query_metrics = rxas_flow_signal_metrics(first_signal, 7);
+            check(query_metrics && query_metrics->policy_query_solves == solves &&
+                      query_metrics->policy_query_cache_hits == hits + 1 &&
+                      query_metrics->policy_query_work == work,
+                  "repeated named query reran or recharged the complete policy solver");
+        }
         sigbr_normal_edge = fixture_edge_id(
                 first, 7, sigbr_block, inc_block, RXAS_FLOW_EDGE_NORMAL);
-        sigbr_skip_edge = fixture_edge_id(
-                first, 7, sigbr_block, inc_block,
-                RXAS_FLOW_EDGE_SIGNAL_SKIP);
+        sigbr_failure_edge = fixture_edge_id(
+                first, 7, sigbr_block,
+                rxas_flow_procedure_terminal_exit(first, 7),
+                RXAS_FLOW_EDGE_TERMINAL);
         check(sigbr_normal_edge != RXAS_FLOW_ID_NONE && first_signal &&
               rxas_flow_policy_on_edge(
                     first_signal, 7, sigbr_normal_edge,
                     "OVERFLOW_UNDERFLOW", &fact) &&
               fact.state == RXAS_FLOW_POLICY_EXACT,
               "SIGBR normal edge lost its successful policy write");
-        check(sigbr_skip_edge != RXAS_FLOW_ID_NONE && first_signal &&
+        check(sigbr_failure_edge != RXAS_FLOW_ID_NONE &&
+              !fixture_has_edge(first, 7, sigbr_block, inc_block,
+                                RXAS_FLOW_EDGE_SIGNAL_SKIP) && first_signal &&
               rxas_flow_policy_on_edge(
-                    first_signal, 7, sigbr_skip_edge,
+                    first_signal, 7, sigbr_failure_edge,
                     "OVERFLOW_UNDERFLOW", &fact) &&
               fact.state == RXAS_FLOW_POLICY_INHERITED_UNKNOWN,
-              "SIGBR failure edge incorrectly observed a policy write");
+              "SIGBR terminal install failure observed a policy write or resumed");
         check(first_signal && rxas_flow_policy_at_instruction(
                     first_signal, 7, inc_instruction, 0,
                     "OVERFLOW_UNDERFLOW", &fact) &&
-              fact.state == RXAS_FLOW_POLICY_MERGED_UNKNOWN,
-              "parallel success/skip edges did not retain distinct policy states");
+              fact.state == RXAS_FLOW_POLICY_EXACT &&
+              fact.effect == RXOP_POLICY_EFFECT_BRANCH,
+              "terminal install failure polluted the successful SIGBR successor");
         inc_handler_edge = fixture_edge_id(
                 first, 7, inc_block, handler_root,
                 RXAS_FLOW_EDGE_HANDLER);
@@ -731,8 +793,9 @@ static void test_signal_roots_and_determinism(Assembler_Context *context) {
               rxas_flow_policy_on_edge(
                     first_signal, 7, inc_handler_edge,
                     "OVERFLOW_UNDERFLOW", &fact) &&
-              fact.state == RXAS_FLOW_POLICY_MERGED_UNKNOWN,
-              "handler edge did not preserve the incoming policy merge");
+              fact.state == RXAS_FLOW_POLICY_EXACT &&
+              fact.effect == RXOP_POLICY_EFFECT_BRANCH,
+              "handler edge lost the successfully installed SIGBR policy");
         trace_before = first_signal ? rxas_flow_effect_at_instruction(
                 first_signal, 7, inc_instruction, 1,
                 RXAS_FLOW_EFFECT_TRACE) : RXAS_FLOW_ID_NONE;
@@ -936,9 +999,8 @@ static void test_policy_stack_uncertainty(Assembler_Context *context) {
                 procedure, 11, 1)->instruction_id;
         check(analysis && rxas_flow_policy_at_instruction(
                     analysis, 11, instruction_id, 1, "BREAKPOINT", &fact) &&
-              fact.state == RXAS_FLOW_POLICY_EXACT &&
-              fact.effect == RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE,
-              "SIGPUSH changed the active handler policy");
+              fact.state == RXAS_FLOW_POLICY_INHERITED_UNKNOWN,
+              "BPOFF/SIGPUSH invented a structural handler policy");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -990,9 +1052,8 @@ static void test_policy_loop_identity(Assembler_Context *context) {
                 procedure, 13, 2)->instruction_id;
         check(analysis && rxas_flow_policy_at_instruction(
                     analysis, 13, loop_instruction, 0, "BREAKPOINT", &fact) &&
-              fact.state == RXAS_FLOW_POLICY_EXACT &&
-              fact.effect == RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE,
-              "loop phi did not preserve an unchanged write-once policy");
+              fact.state == RXAS_FLOW_POLICY_INHERITED_UNKNOWN,
+              "loop phi did not preserve the unchanged inherited policy");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -1530,7 +1591,7 @@ static void test_propagated_call_failure_state(
                     fixture_local_register(4), RXOP_COMPONENT_INTEGER,
                     &argument_failure) &&
               argument_failure.value_id != argument_before.value_id &&
-              argument_failure.kind == RXAS_FLOW_VALUE_UNKNOWN,
+              fixture_value_is_uncertain(analysis, 26, &argument_failure),
               "counted CALL failure preserved caller-owned argument state");
         check(rxas_flow_component_at_instruction(
                     analysis, 26, call_instruction, 0,
@@ -1546,7 +1607,7 @@ static void test_propagated_call_failure_state(
                     analysis, 26, failure_edge,
                     fixture_local_register(8), RXOP_COMPONENT_INTEGER,
                     &result_failure) &&
-              result_failure.kind == RXAS_FLOW_VALUE_UNKNOWN,
+              fixture_value_is_uncertain(analysis, 26, &result_failure),
               "counted CALL failure omitted a possible partial result write");
         rxas_flow_procedure_destroy(procedure);
     }
@@ -1587,8 +1648,54 @@ static void test_propagated_call_failure_state(
                     fixture_local_register(3), RXOP_COMPONENT_INTEGER,
                     &count_failure) &&
               count_failure.value_id != count_before.value_id &&
-              count_failure.kind == RXAS_FLOW_VALUE_UNKNOWN,
+              fixture_value_is_uncertain(analysis, 27, &count_failure),
               "argument alias did not invalidate the failure count ValueId");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+
+    /* A previous bytecode call can publish MKREF(a1) globally. Reloading the
+     * scalar count preserves that escaped storage; a later initializer can
+     * change it before the second call captures its window. */
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 3);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 9);
+    operands[1] = fixture_text_token(&fixture, FUNC, "publish_count_reference");
+    operands[2] = fixture_register(&fixture, 3);
+    fixture_op(&fixture, "call1", operands, 3);
+    operands[0] = fixture_register(&fixture, 3);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 5);
+    operands[1] = fixture_integer(&fixture, 23);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 8);
+    operands[1] = fixture_text_token(&fixture, FUNC, "callee");
+    operands[2] = fixture_register(&fixture, 3);
+    fixture_op(&fixture, "call", operands, 3);
+    fixture_op(&fixture, "ret", 0, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items,
+                                          fixture.item_count, 270);
+    check(procedure != 0, "escaped-count fixture construction failed");
+    if (procedure) {
+        analysis = rxas_flow_require_ssa_analysis(procedure, 270, 0);
+        call_instruction = rxas_flow_procedure_record(procedure, 270, 4)->instruction_id;
+        check(analysis && rxas_flow_call_window_bounds_at_instruction(
+                    analysis, 270, call_instruction, &base_register, &last_register) &&
+              base_register == 3 && last_register >= 5 &&
+              rxas_flow_component_at_instruction(
+                    analysis, 270, call_instruction, 0,
+                    fixture_local_register(5), RXOP_COMPONENT_INTEGER,
+                    &unrelated_before) &&
+              rxas_flow_component_at_instruction(
+                    analysis, 270, call_instruction, 1,
+                    fixture_local_register(5), RXOP_COMPONENT_INTEGER,
+                    &unrelated_failure) &&
+              unrelated_before.kind == RXAS_FLOW_VALUE_CONSTANT &&
+              fixture_value_is_uncertain(analysis, 270, &unrelated_failure),
+              "escaped count borrowed its pre-initializer constant as a fixed window");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -1805,7 +1912,7 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
                     fixture_local_register(0), RXOP_COMPONENT_INTEGER,
                     &after_call_value) &&
               after_call_value.value_id != before_call_value.value_id &&
-              after_call_value.kind == RXAS_FLOW_VALUE_UNKNOWN,
+              fixture_value_is_uncertain(analysis, 18, &after_call_value),
               "call preserved a possibly externally mutable component");
         check(signal_analysis &&
               numeric_before_call == numeric_on_call_skip,
@@ -1841,7 +1948,7 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
                     analysis, 19, skip_edge, fixture_local_register(0),
                     RXOP_COMPONENT_STRING, &skip_value) &&
               normal_value.kind == RXAS_FLOW_VALUE_WRITE &&
-              skip_value.kind == RXAS_FLOW_VALUE_UNKNOWN,
+              fixture_value_is_uncertain(analysis, 19, &skip_value),
               "partial-write signal edge did not invalidate its component");
         rxas_flow_procedure_destroy(procedure);
     }
@@ -1949,8 +2056,10 @@ static void test_derivation_contexts(Assembler_Context *context) {
     RxasFlowComponentFact stale_string;
     RxasFlowComponentFact float_source;
     RxasFlowComponentFact float_string;
-    RxasFlowComponentFact decimal_source;
     RxasFlowComponentFact decimal_string;
+    RxasFlowComponentFact recovered_source;
+    RxasFlowComponentFact recovered_string;
+    RxasFlowComponentFact recovered_stale;
     RxasFlowComponentFact two_register_source;
     RxasFlowComponentFact two_register_float;
     size_t initial_itos;
@@ -1958,17 +2067,14 @@ static void test_derivation_contexts(Assembler_Context *context) {
     size_t ftos_instruction;
     size_t dtos_instruction;
     size_t two_register_itof;
+    size_t recovery_itos;
+    size_t recovery_stale;
     memset(&fixture, 0, sizeof(fixture));
     operands[0] = fixture_register(&fixture, 1);
     operands[1] = fixture_float(&fixture, 1.5);
     fixture_op(&fixture, "load", operands, 2);
     operands[0] = fixture_register(&fixture, 1);
     fixture_op(&fixture, "ftos", operands, 1);
-    operands[0] = fixture_register(&fixture, 2);
-    operands[1] = fixture_text_token(&fixture, DECIMAL, "2.5");
-    fixture_op(&fixture, "load", operands, 2);
-    operands[0] = fixture_register(&fixture, 2);
-    fixture_op(&fixture, "dtos", operands, 1);
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_integer(&fixture, 5);
     fixture_op(&fixture, "load", operands, 2);
@@ -1984,6 +2090,22 @@ static void test_derivation_contexts(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 4);
     operands[1] = fixture_register(&fixture, 3);
     fixture_op(&fixture, "itof", operands, 2);
+    operands[0] = fixture_register(&fixture, 2);
+    operands[1] = fixture_text_token(&fixture, DECIMAL, "2.5");
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 2);
+    fixture_op(&fixture, "dtos", operands, 1);
+    /* Conversion providers have no callback-free promise. Restore owned
+     * coordinates explicitly, then establish new scalar facts. */
+    operands[0] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "unlink", operands, 1);
+    operands[1] = fixture_integer(&fixture, 11);
+    fixture_op(&fixture, "load", operands, 2);
+    fixture_op(&fixture, "itos", operands, 1);
+    operands[0] = fixture_integer(&fixture, 21);
+    fixture_op(&fixture, "setnumdgts", operands, 1);
+    operands[0] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "itos", operands, 1);
     fixture_op(&fixture, "ret", 0, 0);
     procedure = rxas_flow_procedure_build(context, fixture.items,
                                           fixture.item_count, 20);
@@ -1991,15 +2113,19 @@ static void test_derivation_contexts(Assembler_Context *context) {
     if (procedure) {
         analysis = rxas_flow_require_ssa_analysis(procedure, 20, 0);
         initial_itos = rxas_flow_procedure_record(
-                procedure, 20, 5)->instruction_id;
+                procedure, 20, 3)->instruction_id;
         repeated_itos = rxas_flow_procedure_record(
-                procedure, 20, 7)->instruction_id;
+                procedure, 20, 5)->instruction_id;
         ftos_instruction = rxas_flow_procedure_record(
                 procedure, 20, 1)->instruction_id;
         dtos_instruction = rxas_flow_procedure_record(
-                procedure, 20, 3)->instruction_id;
-        two_register_itof = rxas_flow_procedure_record(
                 procedure, 20, 9)->instruction_id;
+        two_register_itof = rxas_flow_procedure_record(
+                procedure, 20, 7)->instruction_id;
+        recovery_itos = rxas_flow_procedure_record(
+                procedure, 20, 12)->instruction_id;
+        recovery_stale = rxas_flow_procedure_record(
+                procedure, 20, 14)->instruction_id;
         check(analysis && rxas_flow_component_at_instruction(
                     analysis, 20, initial_itos, 1,
                     fixture_local_register(0), RXOP_COMPONENT_INTEGER,
@@ -2037,25 +2163,32 @@ static void test_derivation_contexts(Assembler_Context *context) {
               float_string.signal_dependencies ==
                     RXOP_SIGNAL_DEP_NUMERIC_CONTEXT,
               "FTOS did not retain its source and derivation context");
-        check(rxas_flow_component_at_instruction(
-                    analysis, 20, dtos_instruction, 1,
-                    fixture_local_register(2), RXOP_COMPONENT_DECIMAL,
-                    &decimal_source) &&
+        check((rxop_callback_obligations(OP_DTOS_REG) & RXOP_CALLBACK_UNKNOWN) &&
               rxas_flow_component_at_instruction(
                     analysis, 20, dtos_instruction, 1,
                     fixture_local_register(2), RXOP_COMPONENT_STRING,
                     &decimal_string) &&
-              decimal_string.derivation ==
-                    RXOP_DERIVATION_DECIMAL_TO_STRING &&
-              decimal_string.source_value_id == decimal_source.value_id &&
-              decimal_string.signal_dependencies ==
-                    (RXOP_SIGNAL_DEP_NUMERIC_CONTEXT |
-                     RXOP_SIGNAL_DEP_PLUGIN) &&
-              decimal_string.definition_effects[RXAS_FLOW_EFFECT_PLUGIN] !=
-                    RXAS_FLOW_ID_NONE &&
-              decimal_string.definition_effects[RXAS_FLOW_EFFECT_PLUGIN] ==
-                    decimal_string.current_effects[RXAS_FLOW_EFFECT_PLUGIN],
-              "DTOS did not retain its numeric/plugin derivation contexts");
+              fixture_value_is_uncertain(analysis, 20, &decimal_string),
+              "DTOS borrowed a callback-free guarantee absent from its provider contract");
+        check(rxas_flow_component_at_instruction(
+                    analysis, 20, recovery_itos, 1,
+                    fixture_local_register(0), RXOP_COMPONENT_INTEGER,
+                    &recovered_source) &&
+              rxas_flow_component_at_instruction(
+                    analysis, 20, recovery_itos, 1,
+                    fixture_local_register(0), RXOP_COMPONENT_STRING,
+                    &recovered_string) &&
+              rxas_flow_component_at_instruction(
+                    analysis, 20, recovery_stale, 0,
+                    fixture_local_register(0), RXOP_COMPONENT_STRING,
+                    &recovered_stale) &&
+              recovered_source.kind == RXAS_FLOW_VALUE_CONSTANT &&
+              recovered_string.kind == RXAS_FLOW_VALUE_DERIVED &&
+              recovered_string.source_value_id == recovered_source.value_id &&
+              recovered_string.value_id == recovered_stale.value_id &&
+              recovered_string.definition_numeric_context !=
+                    recovered_stale.current_effects[RXAS_FLOW_EFFECT_NUMERIC_CONTEXT],
+              "UNLINK and explicit scalar definitions did not recover facts after an opaque provider");
         check(rxas_flow_component_at_instruction(
                     analysis, 20, two_register_itof, 1,
                     fixture_local_register(3), RXOP_COMPONENT_INTEGER,
@@ -2083,6 +2216,8 @@ static void test_fused_failure_mappings(Assembler_Context *context) {
     RxasFlowStorageFact before_right;
     RxasFlowStorageFact failure_left;
     RxasFlowStorageFact failure_right;
+    RxasFlowStorageFact success_left;
+    RxasFlowStorageFact success_right;
     RxasFlowStorageFact normal_link;
     RxasFlowStorageFact failure_link;
     RxasFlowComponentFact joined_component;
@@ -2124,14 +2259,23 @@ static void test_fused_failure_mappings(Assembler_Context *context) {
               rxas_flow_storage_on_edge(
                     analysis, 21, skip_edge,
                     fixture_local_register(3), &failure_right) &&
-              failure_left.storage_id == before_right.storage_id &&
-              failure_right.storage_id == before_left.storage_id,
-              "swap-call failure edge did not retain its pre-call swap");
+              failure_left.kind == RXAS_FLOW_STORAGE_UNKNOWN &&
+              failure_right.kind == RXAS_FLOW_STORAGE_UNKNOWN,
+              "combined swap-call failure invented whether the checked prefix ran");
+        check(rxas_flow_storage_at_instruction(
+                    analysis, 21, instruction_id, 1,
+                    fixture_local_register(2), &success_left) &&
+              rxas_flow_storage_at_instruction(
+                    analysis, 21, instruction_id, 1,
+                    fixture_local_register(3), &success_right) &&
+              success_left.storage_id == before_right.storage_id &&
+              success_right.storage_id == before_left.storage_id,
+              "successful swap-call did not retain its exact prefix mapping");
         check(rxas_flow_component_at_instruction(
                     analysis, 21, instruction_id, 1,
                     fixture_local_register(0), RXOP_COMPONENT_INTEGER,
                     &fused_value) &&
-              fused_value.kind == RXAS_FLOW_VALUE_UNKNOWN,
+              fixture_value_is_uncertain(analysis, 21, &fused_value),
               "fused remap/value opcode invented an intra-instruction order");
         rxas_flow_procedure_destroy(procedure);
     }
@@ -2316,6 +2460,111 @@ static void test_proof_service(Assembler_Context *context) {
               !result.proved && result.reason ==
                     RXAS_FLOW_PROOF_STALE_EPOCH,
               "stale proof service did not fail closed");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+}
+
+/* A handler before the first guard can invalidate equality between separate
+ * copied registers. A later successful check of r3 cannot certify r0. Query
+ * the guard owner directly so unrelated copy-forwarding policy is excluded. */
+static void test_range_resume_guard_proof(Assembler_Context *context) {
+    FlowFixture fixture;
+    RxasFlowProcedure *procedure;
+    const RxasFlowProofService *proof;
+    RxasFlowProofResult result;
+    Assembler_Token *operands[3];
+    size_t first, second, repeated, narrowed;
+    const unsigned long epoch = 73;
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_string(&fixture, "OUT_OF_RANGE");
+    fixture_op(&fixture, "sighalt", operands, 1);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 3);
+    operands[1] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "icopy", operands, 2);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 4);
+    operands[2] = fixture_register(&fixture, 5);
+    fixture_op(&fixture, "iadd", operands, 3);
+    operands[0] = fixture_register(&fixture, 3);
+    operands[1] = fixture_integer(&fixture, 0);
+    operands[2] = fixture_integer(&fixture, 2);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[0] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[2] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_op(&fixture, "ret", 0, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items,
+                                          fixture.item_count, epoch);
+    check(procedure != 0, "range resume proof fixture construction failed");
+    if (procedure) {
+        proof = rxas_flow_require_proof_service(procedure, epoch, 0);
+        first = rxas_flow_procedure_record(procedure, epoch, 4)->instruction_id;
+        second = rxas_flow_procedure_record(procedure, epoch, 5)->instruction_id;
+        repeated = rxas_flow_procedure_record(procedure, epoch, 6)->instruction_id;
+        narrowed = rxas_flow_procedure_record(procedure, epoch, 7)->instruction_id;
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, RXAS_FLOW_ID_NONE, first, &result) &&
+              !result.proved,
+              "a resumed handler before the first range guard was ignored");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, first, second, &result) && !result.proved,
+              "a range certificate for a separate register bypassed the handler");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, second, repeated, &result) && result.proved,
+              "adjacent checks of the same actual range did not reuse success");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, RXAS_FLOW_ID_NONE, narrowed, &result) &&
+              !result.proved,
+              "range inclusion was promoted to a stale SSA constant");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch, repeated, narrowed, &result) && !result.proved,
+              "a narrower range was covered by the earlier wider check");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+
+    /* A backedge can revisit the statically adjacent second check without
+     * executing the first check again. The handler may mutate r0 meanwhile. */
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_string(&fixture, "OUT_OF_RANGE");
+    fixture_op(&fixture, "sighalt", operands, 1);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 0);
+    operands[2] = fixture_integer(&fixture, 2);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_label(&fixture, "range_backedge");
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 2);
+    operands[2] = fixture_register(&fixture, 3);
+    fixture_op(&fixture, "iadd", operands, 3);
+    operands[0] = fixture_label_ref(&fixture, "range_backedge");
+    fixture_op(&fixture, "br", operands, 1);
+    procedure = rxas_flow_procedure_build(context, fixture.items,
+                                          fixture.item_count, epoch + 1);
+    check(procedure != 0, "range backedge fixture construction failed");
+    if (procedure) {
+        proof = rxas_flow_require_proof_service(procedure, epoch + 1, 0);
+        first = rxas_flow_procedure_record(procedure, epoch + 1, 2)->instruction_id;
+        second = rxas_flow_procedure_record(procedure, epoch + 1, 4)->instruction_id;
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 1, RXAS_FLOW_ID_NONE, first, &result) &&
+              result.proved, "the initial safe range check was not proved");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 1, RXAS_FLOW_ID_NONE, second, &result) &&
+              !result.proved, "a direct range proof missed a resumed backedge");
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 1, first, second, &result) && !result.proved,
+              "static adjacency bypassed a mutating handler backedge");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -3683,12 +3932,645 @@ static void test_semantic_queue_batch(Assembler_Context *context) {
     fixture_destroy(&growth_fixture);
 }
 
-int main(void) {
+/* Transparent COPY owns a value transfer, not a Rexx callback or reentry. */
+static void test_callback_execution_control(Assembler_Context *context) {
+    FlowFixture fixture;
+    Assembler_Token *operands[2];
+    RxasFlowProcedure *procedure;
+    const RxasFlowSsaAnalysis *ssa;
+    const RxasFlowSignalAnalysis *signals;
+    const RxasFlowProofService *proof;
+    const RxasFlowInstruction *setter;
+    RxasFlowStorageFact before, after;
+    RxasFlowComponentFact entry, result, source;
+    RxasFlowPolicyFact policy, policy_before;
+    RxasFlowProofResult proved;
+    RxasFlowRegister reg;
+    const RxasFlowMetrics *metrics;
+    size_t copy, itos, edge_id, callbacks = 0, effect_before, effect_after;
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "getnumdgts", operands, 1);
+    fixture_op(&fixture, "itos", operands, 1);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 2);
+    fixture_op(&fixture, "copy", operands, 2);
+    operands[0] = fixture_register(&fixture, 2);
+    operands[1] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "icopy", operands, 2);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 9);
+    fixture_op(&fixture, "load", operands, 2);
+    fixture_op(&fixture, "ret", operands, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 91);
+    check(procedure != NULL, "callback execution fixture did not build");
+    if (!procedure) { fixture_destroy(&fixture); return; }
+    itos = rxas_flow_procedure_record(procedure, 91, 1)->instruction_id;
+    copy = rxas_flow_procedure_record(procedure, 91, 2)->instruction_id;
+    setter = rxas_flow_procedure_instruction(procedure, 91, copy);
+    check(setter && setter->intrinsic_signal.state == RXOP_SIGNAL_STATE_NONE &&
+              setter->callback_obligations == RXOP_CALLBACK_NONE &&
+              setter->signal.state == RXOP_SIGNAL_STATE_NONE,
+          "transparent COPY invented source-hook execution control");
+    metrics = rxas_flow_procedure_metrics(procedure, 91);
+    for (edge_id = 0; edge_id < metrics->edges; ++edge_id) {
+        const RxasFlowEdge *edge = rxas_flow_procedure_edge(procedure, 91, edge_id);
+        if (edge->producer_instruction == copy && edge->cause == RXAS_FLOW_CAUSE_CALLBACK)
+            ++callbacks;
+    }
+    check(callbacks == 0, "transparent COPY has operation-caused callback exits");
+    ssa = rxas_flow_require_ssa_analysis(procedure, 91, 0);
+    signals = rxas_flow_require_signal_analysis(procedure, 91, 0);
+    proof = rxas_flow_require_proof_service(procedure, 91, 0);
+    reg.register_class = RXAS_FLOW_REGISTER_LOCAL; reg.number = 0;
+    check(ssa && rxas_flow_storage_at_instruction(ssa, 91, copy, 0, reg, &before) &&
+              before.storage_id &&
+              rxas_flow_storage_at_instruction(ssa, 91, copy, 1, reg, &after) &&
+              after.storage_id == before.storage_id,
+          "COPY changed an unrelated pointer coordinate");
+    reg.number = 1;
+    check(ssa && rxas_flow_component_at_instruction(ssa, 91, copy, 0, reg,
+              RXOP_COMPONENT_NATIVE_PAYLOAD, &entry) &&
+              entry.kind == RXAS_FLOW_VALUE_ENTRY &&
+              entry.presence == RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN,
+          "raw local entry was treated as absent native backing");
+    check(rxas_flow_component_at_instruction(ssa, 91, copy, 0,
+              fixture_local_register(2), RXOP_COMPONENT_INTEGER, &source) &&
+              source.kind == RXAS_FLOW_VALUE_ENTRY &&
+              rxas_flow_component_at_instruction(ssa, 91, copy, 1, reg,
+              RXOP_COMPONENT_INTEGER, &result) &&
+              result.kind == RXAS_FLOW_VALUE_COPY && !result.constant_token &&
+              result.source_value_id == source.value_id,
+          "COPY lost exact source transport or invented a literal from unknown input");
+    reg.number = 0;
+    check(rxas_flow_component_at_instruction(ssa, 91, copy, 0, reg,
+              RXOP_COMPONENT_INTEGER, &entry) &&
+              rxas_flow_component_at_instruction(ssa, 91, copy, 1, reg,
+                  RXOP_COMPONENT_INTEGER, &result) &&
+              result.value_id == entry.value_id && result.kind == entry.kind,
+          "transparent COPY clobbered an unrelated integer value");
+    check(rxas_flow_component_at_instruction(ssa, 91,
+              rxas_flow_procedure_record(procedure, 91, 4)->instruction_id, 1, reg,
+              RXOP_COMPONENT_INTEGER, &result) &&
+              result.kind == RXAS_FLOW_VALUE_CONSTANT && result.constant_token &&
+              result.constant_token->token_value.integer == 9,
+          "definite scalar write lost its exact value after COPY");
+    effect_before = rxas_flow_effect_at_instruction(signals, 91, copy, 0, RXAS_FLOW_EFFECT_NUMERIC_CONTEXT);
+    effect_after = rxas_flow_effect_at_instruction(signals, 91, copy, 1, RXAS_FLOW_EFFECT_NUMERIC_CONTEXT);
+    check(effect_before != RXAS_FLOW_ID_NONE && effect_after == effect_before,
+          "transparent COPY changed numeric context");
+    check(rxas_flow_policy_at_instruction(signals, 91, copy, 0, "ERROR", &policy_before) &&
+              rxas_flow_policy_at_instruction(signals, 91, copy, 1, "ERROR", &policy) &&
+              policy.state == policy_before.state && policy.version_id == policy_before.version_id,
+          "transparent COPY changed structural signal policy");
+    check(proof && rxas_flow_prove_instruction_speculatable(proof, 91, copy, &proved) &&
+              proved.proved && proved.reason == RXAS_FLOW_PROOF_PROVED,
+          "transparent intrinsic-NONE COPY retained a source-hook speculation barrier");
+    check(rxas_flow_prove_instruction_speculatable(proof, 91, itos, &proved) && proved.proved,
+          "reviewed callback-free ITOS lost its speculation control");
+    rxas_flow_procedure_destroy(procedure);
+    fixture_destroy(&fixture);
+}
+
+static void test_callback_captured_resources(Assembler_Context *context) {
+    FlowFixture fixture;
+    Assembler_Token *operands[2];
+    RxasFlowProcedure *procedure;
+    const RxasFlowSsaAnalysis *ssa;
+    RxasFlowStorageFact receiver;
+    RxasFlowComponentFact component;
+    RxasFlowCallbackResourceFact resources;
+    size_t setter;
+    size_t copy_kind;
+    static const char *clean_copies[] = { "copy", "bcopy" };
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_register(&fixture, 1);
+    fixture_op(&fixture, "link", operands, 2);
+    operands[1] = fixture_integer(&fixture, 17);
+    fixture_op(&fixture, "load", operands, 2);
+    fixture_op(&fixture, "ret", NULL, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 93);
+    check(procedure != NULL, "captured receiver resource fixture did not build");
+    if (!procedure) { fixture_destroy(&fixture); return; }
+    setter = rxas_flow_procedure_record(procedure, 93, 1)->instruction_id;
+    ssa = rxas_flow_require_ssa_analysis(procedure, 93, 0);
+    check(ssa && rxas_flow_storage_at_instruction(ssa, 93, setter, 0,
+              fixture_local_register(0), &receiver) && receiver.storage_id &&
+              rxas_flow_callback_resources_at_instruction(ssa, 93, setter, 0, &resources) &&
+              resources.proved && resources.obligations == 0 &&
+              resources.checked_resources == 0,
+          "scalar LOAD invented a cleanup callback on a dirty receiver");
+    check(rxas_flow_component_for_storage_at_instruction(ssa, 93, setter, 1,
+              receiver.storage_id, RXOP_COMPONENT_INTEGER, &component) &&
+              component.kind == RXAS_FLOW_VALUE_CONSTANT && component.constant_token &&
+              component.constant_token->token_value.integer == 17,
+          "captured physical receiver lost its exact normal postwrite");
+    check(rxas_flow_component_at_instruction(ssa, 93, setter, 1,
+              fixture_local_register(1), RXOP_COMPONENT_NATIVE_PAYLOAD, &component) &&
+              component.storage_id == receiver.storage_id &&
+              component.kind == RXAS_FLOW_VALUE_ABSENT && component.presence == RXAS_FLOW_COMPONENT_ABSENT,
+          "normal final native reset was not attributed through the aliased receiver");
+    check(rxas_flow_component_at_instruction(ssa, 93, setter, 1,
+              fixture_local_register(1), RXOP_COMPONENT_REFERENCE, &component) &&
+              component.kind == RXAS_FLOW_VALUE_ABSENT &&
+              component.presence == RXAS_FLOW_COMPONENT_ABSENT,
+          "callback-free LOAD did not reset the aliased reference component");
+    check(rxas_flow_callback_resources_at_instruction(ssa, 93, setter, 1, &resources) &&
+              resources.proved && resources.owner == ssa && resources.epoch == 93 &&
+              resources.after_instruction == 1 && resources.obligations == 0 &&
+              resources.checked_resources == 0,
+          "scalar LOAD reported a nonexistent receiver callback condition");
+    check(!rxas_flow_callback_resources_at_instruction(ssa, 94, setter, 0, &resources) &&
+              resources.reason == RXAS_FLOW_CALLBACK_RESOURCE_STALE,
+          "resource condition fact borrowed a different epoch");
+    rxas_flow_procedure_destroy(procedure); fixture_destroy(&fixture);
+
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_register(&fixture, 1);
+    fixture_op(&fixture, "copy", operands, 2);
+    fixture_op(&fixture, "ret", NULL, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 95);
+    check(procedure != NULL, "source COPY resource fixture did not build");
+    if (procedure) {
+        setter = rxas_flow_procedure_record(procedure, 95, 0)->instruction_id;
+        ssa = rxas_flow_require_ssa_analysis(procedure, 95, 0);
+        check(rxas_flow_callback_resources_at_instruction(ssa, 95, setter, 0, &resources) &&
+                  resources.proved && resources.obligations == RXOP_CALLBACK_NONE &&
+                  resources.unresolved_obligations == 0 && resources.checked_resources == 0,
+              "unknown COPY source invented a callback or required recursive hook absence");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+
+    /* Callback absence is uniform, not a source-cleanliness theorem. Keep the
+     * independent NULL/LOAD component facts without demanding them for COPY. */
+    for (copy_kind = 0; copy_kind < 2; copy_kind++) {
+        unsigned long epoch = 109ul + (unsigned long)copy_kind;
+        memset(&fixture, 0, sizeof(fixture));
+        operands[0] = fixture_register(&fixture, 1);
+        fixture_op(&fixture, "null", operands, 1);
+        operands[1] = fixture_string(&fixture, "clean source");
+        fixture_op(&fixture, "load", operands, 2);
+        operands[0] = fixture_register(&fixture, 0);
+        operands[1] = fixture_register(&fixture, 1);
+        fixture_op(&fixture, clean_copies[copy_kind], operands, 2);
+        fixture_op(&fixture, "ret", NULL, 0);
+        procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, epoch);
+        check(procedure != NULL, "explicit clean COPY source fixture did not build");
+        if (procedure) {
+            setter = rxas_flow_procedure_record(procedure, epoch, 2)->instruction_id;
+            ssa = rxas_flow_require_ssa_analysis(procedure, epoch, 0);
+            check(ssa && rxas_flow_callback_resources_at_instruction(ssa, epoch, setter, 0, &resources) &&
+                      resources.proved && resources.obligations == RXOP_CALLBACK_NONE &&
+                      resources.unresolved_obligations == 0 &&
+                      resources.checked_resources == 0,
+                  "transparent COPY/BCOPY unnecessarily solved source resource absence");
+            check(rxas_flow_component_at_instruction(ssa, epoch, setter, 0,
+                      fixture_local_register(1), RXOP_COMPONENT_ATTRIBUTE_COUNT, &component) &&
+                      component.kind == RXAS_FLOW_VALUE_ABSENT &&
+                      component.presence == RXAS_FLOW_COMPONENT_ABSENT,
+                  "clean source COPY borrowed an unstated zero-child premise");
+            rxas_flow_procedure_destroy(procedure);
+        }
+        fixture_destroy(&fixture);
+    }
+
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 1);
+    fixture_op(&fixture, "null", operands, 1);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "setattrs", operands, 2);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_register(&fixture, 1);
+    fixture_op(&fixture, "copy", operands, 2);
+    fixture_op(&fixture, "ret", NULL, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 111);
+    check(procedure != NULL, "nonempty COPY child source fixture did not build");
+    if (procedure) {
+        setter = rxas_flow_procedure_record(procedure, 111, 2)->instruction_id;
+        ssa = rxas_flow_require_ssa_analysis(procedure, 111, 0);
+        check(ssa && rxas_flow_component_at_instruction(ssa, 111, setter, 0,
+                  fixture_local_register(1), RXOP_COMPONENT_NATIVE_PAYLOAD, &component) &&
+                  component.kind == RXAS_FLOW_VALUE_ABSENT &&
+                  rxas_flow_callback_resources_at_instruction(ssa, 111, setter, 0, &resources) &&
+                  resources.proved && resources.obligations == RXOP_CALLBACK_NONE &&
+                  resources.unresolved_obligations == 0 && resources.checked_resources == 0,
+              "nonempty child tree invented recursive COPY-hook callback obligations");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0); operands[1] = fixture_integer(&fixture, 5);
+    fixture_op(&fixture, "inot", operands, 2);
+    fixture_op(&fixture, "ret", NULL, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 96);
+    check(procedure != NULL, "computed setter resource fixture did not build");
+    if (procedure) {
+        setter = rxas_flow_procedure_record(procedure, 96, 0)->instruction_id;
+        ssa = rxas_flow_require_ssa_analysis(procedure, 96, 0);
+        check(rxas_flow_component_at_instruction(ssa, 96, setter, 1,
+                  fixture_local_register(0), RXOP_COMPONENT_INTEGER, &component) &&
+                  component.kind != RXAS_FLOW_VALUE_CONSTANT,
+              "computed immediate operand was copied as an identity literal");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+}
+
+static void test_callback_fused_invocation(Assembler_Context *context) {
+    FlowFixture fixture;
+    Assembler_Token *operands[5];
+    RxasFlowProcedure *procedure;
+    const RxasFlowInstruction *call;
+    const RxasFlowSsaAnalysis *ssa;
+    const RxasFlowSignalAnalysis *signals;
+    RxasFlowStorageFact before, after;
+    RxasFlowPolicyFact policy, before_policy;
+    RxasFlowComponentFact result;
+    RxasFlowCallbackResourceFact resources;
+    size_t instruction;
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "getnumdgts", operands, 1);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_text_token(&fixture, FUNC, "callee");
+    operands[2] = fixture_register(&fixture, 0);
+    operands[3] = fixture_register(&fixture, 2);
+    operands[4] = fixture_register(&fixture, 3);
+    fixture_op(&fixture, "swapcall", operands, 5);
+    fixture_op(&fixture, "ret", NULL, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 92);
+    check(procedure != NULL, "fused callback invocation fixture did not build");
+    if (!procedure) { fixture_destroy(&fixture); return; }
+    instruction = rxas_flow_procedure_record(procedure, 92, 1)->instruction_id;
+    call = rxas_flow_procedure_instruction(procedure, 92, instruction);
+    check(call && (call->callback_obligations & RXOP_CALLBACK_INVOCATION) &&
+              call->signal.state == RXOP_SIGNAL_STATE_UNKNOWN,
+          "pointer-only SWAPCALL prefix hid whole-op invocation control");
+    ssa = rxas_flow_require_ssa_analysis(procedure, 92, 0);
+    check(ssa && rxas_flow_storage_at_instruction(ssa, 92, instruction, 0,
+              fixture_local_register(0), &before) && before.storage_id &&
+              rxas_flow_storage_at_instruction(ssa, 92, instruction, 1,
+              fixture_local_register(0), &after) &&
+              after.storage_id == before.storage_id,
+          "fused invocation lost its suspended caller slot coordinates");
+    check(rxas_flow_component_at_instruction(ssa, 92, instruction, 1,
+                  fixture_local_register(1), RXOP_COMPONENT_INTEGER, &result) &&
+              fixture_value_is_uncertain(ssa, 92, &result) &&
+              rxas_flow_callback_resources_at_instruction(ssa, 92, instruction, 0, &resources) &&
+              !resources.proved && (resources.unresolved_obligations & RXOP_CALLBACK_INVOCATION),
+          "fused invocation borrowed a resource-only no-hook or result-value proof");
+    signals = rxas_flow_require_signal_analysis(procedure, 92, 0);
+    check(rxas_flow_policy_at_instruction(signals, 92, instruction, 0, "ERROR", &before_policy) &&
+              rxas_flow_policy_at_instruction(signals, 92, instruction, 1, "ERROR", &policy) &&
+              policy.state == RXAS_FLOW_POLICY_INHERITED_UNKNOWN &&
+              policy.version_id == before_policy.version_id,
+          "fused invocation lost the caller's frame-local handler policy");
+    rxas_flow_procedure_destroy(procedure);
+    fixture_destroy(&fixture);
+}
+
+/* Callback-free scalar initialization preserves LINK/ITOS in both raw and
+ * explicitly profiled graphs. Entry policy does not create value precision. */
+static void test_entry_policy_posthook(Assembler_Context *context) {
+    int mode;
+    for (mode = 0; mode < 2; mode++) {
+        FlowFixture fixture;
+        Assembler_Token *operands[2];
+        RxasFlowProcedure *raw, *view, *foreign;
+        RxasFlowEntryProfile *profile;
+        RxasFlowPolicyViewStatus status;
+        const RxasFlowSsaAnalysis *ssa, *raw_ssa;
+        const RxasFlowSignalAnalysis *signals;
+        const RxasFlowMetrics *metrics;
+        RxasFlowComponentFact integer, string, raw_integer, native, other;
+        RxasFlowStorageFact left, right;
+        RxasFlowPolicyFact policy;
+        RxasFlowCallbackResourceFact resources;
+        size_t edge_id, callbacks = 0, skips = 0, terminals = 0, raw_edges;
+        unsigned long epoch = 100 + (unsigned long)mode;
+        unsigned long view_epoch = 200 + (unsigned long)mode;
+        memset(&fixture, 0, sizeof(fixture));
+        operands[0] = fixture_register(&fixture, 0); operands[1] = fixture_integer(&fixture, 7);
+        fixture_op(&fixture, "load", operands, 2);
+        operands[0] = fixture_register(&fixture, 1); operands[1] = fixture_register(&fixture, 0);
+        fixture_op(&fixture, "link", operands, 2);
+        fixture_op(&fixture, "itos", operands, 1);
+        fixture_op(&fixture, "ret", NULL, 0);
+        raw = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, epoch);
+        check(raw != NULL, "exact policy source graph did not build");
+        if (!raw) { fixture_destroy(&fixture); continue; }
+        metrics = rxas_flow_procedure_metrics(raw, epoch); raw_edges = metrics->edges;
+        raw_ssa = rxas_flow_require_ssa_analysis(raw, epoch, 0);
+        check(raw_ssa && rxas_flow_component_at_instruction(raw_ssa, epoch, 2, 0,
+                    fixture_local_register(1), RXOP_COMPONENT_INTEGER, &raw_integer) &&
+                  raw_integer.kind == RXAS_FLOW_VALUE_CONSTANT &&
+                  raw_integer.constant_token &&
+                  raw_integer.constant_token->token_value.integer == 7,
+              "callback-free LOAD/LINK lost the raw source-identity positive");
+        profile = rxas_flow_entry_profile_create(raw, epoch,
+                mode ? RXAS_FLOW_ENTRY_POLICY_IGNORE : RXAS_FLOW_ENTRY_POLICY_HALT, 1);
+        check(profile != NULL, "ordinary exact entry-policy profile did not seal");
+        view = rxas_flow_procedure_entry_view(raw, epoch, profile, view_epoch, 0, &status);
+        check(view && status == RXAS_FLOW_POLICY_VIEW_OK, "exact policy view did not freeze");
+        if (view) {
+            ssa = rxas_flow_require_ssa_analysis(view, view_epoch, 0);
+            signals = rxas_flow_require_signal_analysis(view, view_epoch, 0);
+            check(ssa && rxas_flow_storage_at_instruction(ssa, view_epoch, 1, 1,
+                        fixture_local_register(0), &left) &&
+                      rxas_flow_storage_at_instruction(ssa, view_epoch, 1, 1,
+                        fixture_local_register(1), &right) &&
+                      left.storage_id && left.storage_id == right.storage_id,
+                  "profiled LINK lost captured storage identity");
+            check(rxas_flow_component_at_instruction(ssa, view_epoch, 2, 1,
+                        fixture_local_register(0), RXOP_COMPONENT_INTEGER, &integer) &&
+                      integer.kind == RXAS_FLOW_VALUE_CONSTANT && integer.constant_token &&
+                      integer.constant_token->token_value.integer == 7 &&
+                      rxas_flow_component_at_instruction(ssa, view_epoch, 2, 1,
+                        fixture_local_register(1), RXOP_COMPONENT_STRING, &string) &&
+                      string.derivation == RXOP_DERIVATION_INTEGER_TO_STRING &&
+                      string.source_value_id == integer.value_id,
+                  "exact HALT/IGNORE profile did not recover existing LINK/ITOS positive");
+            check(rxas_flow_component_at_instruction(ssa, view_epoch, 1, 0,
+                        fixture_local_register(0), RXOP_COMPONENT_NATIVE_PAYLOAD, &native) &&
+                      native.presence == RXAS_FLOW_COMPONENT_ABSENT &&
+                      rxas_flow_component_at_instruction(ssa, view_epoch, 1, 0,
+                        fixture_local_register(1), RXOP_COMPONENT_INTEGER, &other) &&
+                      other.kind == RXAS_FLOW_VALUE_ENTRY,
+                  "callback-free LOAD changed an unrelated entry pointee");
+            check(rxas_flow_callback_resources_at_instruction(ssa, view_epoch, 0, 0, &resources) &&
+                      resources.proved && resources.obligations == 0 &&
+                      resources.checked_resources == 0,
+                  "entry policy invented a scalar LOAD callback route");
+            check(signals && rxas_flow_policy_at_instruction(signals, view_epoch, 1, 0,
+                        "UNKNOWN_FUTURE_SIGNAL", &policy) && policy.state == RXAS_FLOW_POLICY_EXACT &&
+                      policy.effect == (mode ? RXOP_POLICY_EFFECT_IGNORE : RXOP_POLICY_EFFECT_HALT),
+                  "sealed default class did not own untouched signal-name policy");
+            metrics = rxas_flow_procedure_metrics(view, view_epoch);
+            for (edge_id = 0; edge_id < metrics->edges; edge_id++) {
+                const RxasFlowEdge *edge = rxas_flow_procedure_edge(view, view_epoch, edge_id);
+                if (edge->producer_instruction != 0 || edge->cause != RXAS_FLOW_CAUSE_CALLBACK) continue;
+                callbacks++;
+                if (edge->kind == RXAS_FLOW_EDGE_SIGNAL_SKIP) skips++;
+                if (edge->kind == RXAS_FLOW_EDGE_TERMINAL) terminals++;
+            }
+            check(callbacks == 0 && skips == 0 && terminals == 0,
+                  "HALT/IGNORE policy invented a scalar LOAD callback");
+            check(rxas_flow_entry_profile_create(view, view_epoch, RXAS_FLOW_ENTRY_POLICY_HALT, 1) == NULL,
+                  "a filtered graph was resealed as an unfiltered source");
+            rxas_flow_procedure_destroy(view);
+        }
+        check(rxas_flow_entry_profile_create(raw, epoch, RXAS_FLOW_ENTRY_POLICY_HALT, 0) == NULL,
+              "handler/unknown activation borrowed an ordinary entry premise");
+        view = rxas_flow_procedure_entry_view(raw, epoch, profile, view_epoch, 1, &status);
+        check(!view && status == RXAS_FLOW_POLICY_VIEW_LIMIT,
+              "bounded policy worklist published a partial view");
+        view = rxas_flow_procedure_entry_view(raw, epoch + 1, profile, view_epoch, 0, &status);
+        check(!view && status == RXAS_FLOW_POLICY_VIEW_STALE,
+              "policy view borrowed a stale source epoch");
+        foreign = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, epoch);
+        view = rxas_flow_procedure_entry_view(foreign, epoch, profile, view_epoch, 0, &status);
+        check(!view && status == RXAS_FLOW_POLICY_VIEW_FOREIGN,
+              "policy profile borrowed a foreign equal-shaped owner");
+        check(rxas_flow_procedure_metrics(raw, epoch)->edges == raw_edges,
+              "policy construction mutated the raw graph on success or refusal");
+        rxas_flow_procedure_destroy(foreign);
+        rxas_flow_entry_profile_destroy(profile);
+        rxas_flow_procedure_destroy(raw); fixture_destroy(&fixture);
+    }
+}
+
+static void test_entry_policy_causes(Assembler_Context *context) {
+    FlowFixture fixture;
+    Assembler_Token *operands[3];
+    RxasFlowProcedure *raw, *view;
+    RxasFlowEntryProfile *profile;
+    RxasFlowPolicyViewStatus status;
+    const RxasFlowSsaAnalysis *ssa;
+    const RxasFlowSignalAnalysis *signals;
+    const RxasFlowMetrics *metrics;
+    RxasFlowComponentFact value;
+    size_t edge_id, intrinsic = 0, callback = 0, before_effect, after_effect;
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0); operands[1] = fixture_integer(&fixture, 7);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 1); operands[1] = fixture_register(&fixture, 0);
+    operands[2] = fixture_integer(&fixture, 1); fixture_op(&fixture, "iadd", operands, 3);
+    fixture_op(&fixture, "ret", NULL, 0);
+    raw = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 102);
+    profile = rxas_flow_entry_profile_create(raw, 102, RXAS_FLOW_ENTRY_POLICY_IGNORE, 1);
+    view = rxas_flow_procedure_entry_view(raw, 102, profile, 202, 0, &status);
+    check(view && status == RXAS_FLOW_POLICY_VIEW_OK, "split-cause policy fixture did not freeze");
+    if (view) {
+        ssa = rxas_flow_require_ssa_analysis(view, 202, 0);
+        signals = rxas_flow_require_signal_analysis(view, 202, 0);
+        before_effect = rxas_flow_effect_at_instruction(signals, 202, 1, 0, RXAS_FLOW_EFFECT_NUMERIC_CONTEXT);
+        after_effect = rxas_flow_effect_at_instruction(signals, 202, 1, 1, RXAS_FLOW_EFFECT_NUMERIC_CONTEXT);
+        metrics = rxas_flow_procedure_metrics(view, 202);
+        for (edge_id = 0; edge_id < metrics->edges; edge_id++) {
+            const RxasFlowEdge *edge = rxas_flow_procedure_edge(view, 202, edge_id);
+            if (edge->producer_instruction != 1 || edge->kind != RXAS_FLOW_EDGE_SIGNAL_SKIP) continue;
+            if (edge->cause == RXAS_FLOW_CAUSE_INTRINSIC) {
+                intrinsic++;
+                check(edge->checkpoint == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                          rxas_flow_component_on_edge(ssa, 202, edge_id, fixture_local_register(1),
+                            RXOP_COMPONENT_INTEGER, &value) && value.kind != RXAS_FLOW_VALUE_DERIVED &&
+                          rxas_flow_effect_on_edge(signals, 202, edge_id, RXAS_FLOW_EFFECT_NUMERIC_CONTEXT) == before_effect,
+                      "intrinsic overflow edge borrowed setter poststate");
+            }
+            if (edge->cause == RXAS_FLOW_CAUSE_CALLBACK) {
+                callback++;
+            }
+        }
+        check(intrinsic == 1 && callback == 0 && after_effect == before_effect,
+              "IADD invented a cleanup callback or lost its intrinsic overflow cause");
+        rxas_flow_procedure_destroy(view);
+    }
+    rxas_flow_entry_profile_destroy(profile); rxas_flow_procedure_destroy(raw); fixture_destroy(&fixture);
+}
+
+static void test_signal_instruction_terminal_policy(Assembler_Context *context) {
+    FlowFixture fixture;
+    Assembler_Token *operands[1];
+    RxasFlowProcedure *raw, *view;
+    RxasFlowEntryProfile *profile;
+    RxasFlowPolicyViewStatus status;
+    size_t edge_id, terminal[3] = {0}, skip[3] = {0}, handlers[3] = {0};
+    const RxasFlowMetrics *metrics;
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_string(&fixture, "OTHER");
+    fixture_op(&fixture, "sigpush", operands, 1);
+    fixture_op(&fixture, "signal", operands, 1);
+    fixture_op(&fixture, "sigpop", operands, 1);
+    fixture_op(&fixture, "ret", NULL, 0);
+    raw = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 108);
+    profile = rxas_flow_entry_profile_create(raw, 108, RXAS_FLOW_ENTRY_POLICY_IGNORE, 1);
+    view = rxas_flow_procedure_entry_view(raw, 108, profile, 208, 0, &status);
+    check(view && status == RXAS_FLOW_POLICY_VIEW_OK, "terminal self-error policy fixture did not freeze");
+    if (view) {
+        metrics = rxas_flow_procedure_metrics(view, 208);
+        for (edge_id = 0; edge_id < metrics->edges; ++edge_id) {
+            const RxasFlowEdge *edge = rxas_flow_procedure_edge(view, 208, edge_id);
+            size_t id = edge->producer_instruction;
+            if (id >= 3 || edge->cause != RXAS_FLOW_CAUSE_INTRINSIC) continue;
+            terminal[id] += edge->kind == RXAS_FLOW_EDGE_TERMINAL;
+            skip[id] += edge->kind == RXAS_FLOW_EDGE_SIGNAL_SKIP;
+            handlers[id] += edge->kind == RXAS_FLOW_EDGE_HANDLER;
+        }
+        check(terminal[0] && terminal[2] && !skip[0] && !skip[2] && !handlers[0] && !handlers[2],
+              "IGNORE policy caught a signal-management self-error");
+        check(terminal[1] && skip[1] && !handlers[1],
+              "requested SIGNAL event lost its catchable path or its terminal validation alternative");
+        rxas_flow_procedure_destroy(view);
+    }
+    rxas_flow_entry_profile_destroy(profile);
+    rxas_flow_procedure_destroy(raw);
+    fixture_destroy(&fixture);
+}
+
+static void test_entry_policy_growth(Assembler_Context *context) {
+    int mode;
+    for (mode = 0; mode < 4; mode++) {
+        FlowFixture fixture;
+        Assembler_Token *operands[2];
+        RxasFlowProcedure *raw, *view;
+        RxasFlowEntryProfile *profile;
+        RxasFlowPolicyViewStatus status;
+        const RxasFlowMetrics *metrics;
+        const RxasFlowSsaAnalysis *ssa;
+        const RxasFlowProofService *proof;
+        RxasFlowComponentFact value;
+        RxasFlowPolicyFact policy;
+        RxasFlowProofResult proved;
+        size_t callout, edge_id, ignore = 0, handled = 0, terminals = 0;
+        memset(&fixture, 0, sizeof(fixture));
+        if (mode == 0 || mode == 3) {
+            operands[0] = fixture_text_token(&fixture, FUNC, "handler");
+            operands[1] = fixture_string(&fixture, mode == 3 ? "BREAKPOINT" : "error");
+            fixture_op(&fixture, "sigcalla", operands, 2);
+            if (mode == 3) fixture_op(&fixture, "bpoff", NULL, 0);
+        }
+        if (mode == 1) {
+            operands[0] = fixture_string(&fixture, "external"); fixture_op(&fixture, "sayx", operands, 1);
+        }
+        if (mode == 2) fixture_label(&fixture, "again");
+        /* Explicit host output retains real queued/delivered callback routes.
+         * Transparent ownership COPY cannot supply this control obligation. */
+        operands[0] = fixture_string(&fixture, "callback");
+        fixture_op(&fixture, "sayx", operands, 1);
+        callout = fixture.item_count - 1;
+        if (mode == 2) {
+            operands[0] = fixture_string(&fixture, "error"); fixture_op(&fixture, "sigignore", operands, 1);
+            operands[0] = fixture_label_ref(&fixture, "again"); fixture_op(&fixture, "br", operands, 1);
+        }
+        else {
+            operands[0] = fixture_register(&fixture, 1); operands[1] = fixture_register(&fixture, 0);
+            fixture_op(&fixture, "link", operands, 2); fixture_op(&fixture, "ret", NULL, 0);
+        }
+        raw = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 103 + (unsigned long)mode);
+        profile = rxas_flow_entry_profile_create(raw, 103 + (unsigned long)mode, RXAS_FLOW_ENTRY_POLICY_HALT, 1);
+        view = rxas_flow_procedure_entry_view(raw, 103 + (unsigned long)mode, profile, 203 + (unsigned long)mode, 0, &status);
+        check(view && status == RXAS_FLOW_POLICY_VIEW_OK, "policy-growth fixture did not freeze");
+        if (view) {
+            unsigned long epoch = 203 + (unsigned long)mode;
+            size_t callout_instruction = rxas_flow_procedure_record(view, epoch, callout)->instruction_id;
+            metrics = rxas_flow_procedure_metrics(view, epoch);
+            ssa = rxas_flow_require_ssa_analysis(view, epoch, 0);
+            if (mode == 3)
+                check(rxas_flow_policy_at_instruction(rxas_flow_require_signal_analysis(view, epoch, 0),
+                            epoch, callout_instruction, 0, "BREAKPOINT", &policy) &&
+                          policy.state == RXAS_FLOW_POLICY_EXACT && policy.effect == RXOP_POLICY_EFFECT_CALL_ACTION,
+                      "BPOFF replaced an installed handler instead of clearing a pending bit");
+            if (mode == 1) {
+                const RxasFlowInstruction *output = rxas_flow_procedure_instruction(view, epoch, 0);
+                proof = rxas_flow_require_proof_service(view, epoch, 0);
+                check(output && proof && (output->callback_obligations & RXOP_CALLBACK_HOST) &&
+                          output->signal.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+                          rxas_flow_prove_instruction_speculatable(proof, epoch, 0, &proved) &&
+                          !proved.proved,
+                      "bytes output lost its real HOST/control/speculation boundary");
+                check(rxas_flow_policy_at_instruction(rxas_flow_require_signal_analysis(view, epoch, 0),
+                            epoch, callout_instruction, 0, "ERROR", &policy) &&
+                          policy.state == RXAS_FLOW_POLICY_EXACT &&
+                          policy.effect == RXOP_POLICY_EFFECT_HALT,
+                      "returning bytes-output callback changed the suspended signal policy");
+            }
+            for (edge_id = 0; edge_id < metrics->edges; edge_id++) {
+                const RxasFlowEdge *edge = rxas_flow_procedure_edge(view, epoch, edge_id);
+                if (edge->cause != RXAS_FLOW_CAUSE_CALLBACK || edge->producer_instruction != callout_instruction) continue;
+                if (edge->kind == RXAS_FLOW_EDGE_TERMINAL) terminals++;
+                if (edge->kind != RXAS_FLOW_EDGE_SIGNAL_SKIP) continue;
+                if (edge->response == RXAS_FLOW_RESPONSE_IGNORE) ignore++;
+                if (edge->response == RXAS_FLOW_RESPONSE_HANDLED) {
+                    handled++;
+                    check(rxas_flow_component_on_edge(ssa, epoch, edge_id, fixture_local_register(0),
+                                RXOP_COMPONENT_INTEGER, &value) && fixture_value_is_uncertain(ssa, epoch, &value) &&
+                              rxas_flow_policy_on_edge(rxas_flow_require_signal_analysis(view, epoch, 0),
+                                epoch, edge_id, mode == 3 ? "BREAKPOINT" : "ERROR", &policy) &&
+                              policy.state == RXAS_FLOW_POLICY_CLOBBERED,
+                          "after-completion checkpoint bypassed delivered handler havoc");
+                }
+            }
+            check(mode == 1 ? terminals > 0 && ignore == 0 && handled == 0 :
+                    mode == 2 ? ignore == 1 : handled == 1,
+                  "policy worklist lost handler/host uncertainty or a later backedge override");
+            rxas_flow_procedure_destroy(view);
+        }
+        rxas_flow_entry_profile_destroy(profile); rxas_flow_procedure_destroy(raw); fixture_destroy(&fixture);
+    }
+}
+
+static void test_entry_policy_budget(Assembler_Context *context) {
+    FlowFixture fixture;
+    Assembler_Token *operands[1];
+    RxasFlowProcedure *raw, *view;
+    RxasFlowEntryProfile *profile;
+    RxasFlowPolicyViewStatus status;
+    char long_name[1024];
+    memset(&fixture, 0, sizeof(fixture));
+    memset(long_name, 'A', sizeof(long_name) - 1); long_name[sizeof(long_name) - 1] = '\0';
+    operands[0] = fixture_string(&fixture, long_name); fixture_op(&fixture, "sigignore", operands, 1);
+    fixture_op(&fixture, "ret", NULL, 0);
+    raw = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 107);
+    profile = rxas_flow_entry_profile_create(raw, 107, RXAS_FLOW_ENTRY_POLICY_HALT, 1);
+    view = rxas_flow_procedure_entry_view(raw, 107, profile, 207, 128, &status);
+    check(!view && status == RXAS_FLOW_POLICY_VIEW_LIMIT,
+          "policy-name byte scans escaped the work allowance");
+    view = rxas_flow_procedure_entry_view(raw, 107, profile, 207, 0, &status);
+    check(view && status == RXAS_FLOW_POLICY_VIEW_OK,
+          "bounded refusal corrupted raw owner or prevented size-derived retry");
+    rxas_flow_procedure_destroy(view); rxas_flow_entry_profile_destroy(profile);
+    rxas_flow_procedure_destroy(raw); fixture_destroy(&fixture);
+}
+
+int main(int argc, char **argv) {
     Assembler_Context context;
     memset(&context, 0, sizeof(context));
     context.current_proc_name = "flow_graph_contract";
     context.binary.inst_size = 100;
     failures = 0;
+
+    if (argc == 2 && !strcmp(argv[1], "--policy-view")) {
+        test_entry_policy_posthook(&context);
+        test_entry_policy_causes(&context);
+        test_signal_instruction_terminal_policy(&context);
+        test_entry_policy_growth(&context);
+        test_entry_policy_budget(&context);
+        goto done;
+    }
+
+    test_callback_execution_control(&context);
+    test_callback_fused_invocation(&context);
+    test_callback_captured_resources(&context);
+    if (argc == 2 && !strcmp(argv[1], "--callbacks")) {
+        test_signal_roots_and_determinism(&context);
+        test_policy_stack_uncertainty(&context);
+        test_policy_loop_identity(&context);
+        goto done;
+    }
 
     test_unreachable_and_mapping(&context);
     test_diamond(&context);
@@ -3708,6 +4590,7 @@ int main(void) {
     test_derivation_contexts(&context);
     test_fused_failure_mappings(&context);
     test_proof_service(&context);
+    test_range_resume_guard_proof(&context);
     test_redundant_constant_proof(&context);
     test_redundant_absent_proof(&context);
     test_redundant_self_copy_proof(&context);
@@ -3720,6 +4603,7 @@ int main(void) {
     test_branch_thread_plans(&context);
     test_semantic_queue_batch(&context);
 
+done:
     if (failures) {
         fprintf(stderr, "RXAS immutable flow graph failures: %d\n", failures);
         return 1;
