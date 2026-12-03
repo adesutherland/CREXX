@@ -133,7 +133,12 @@ typedef enum rxvm_jit_general_op {
     RXVM_JIT_G_ADD, RXVM_JIT_G_SUB, RXVM_JIT_G_MUL, RXVM_JIT_G_COMPARE,
     RXVM_JIT_G_INC, RXVM_JIT_G_DEC, RXVM_JIT_G_COUNT_UP,
     RXVM_JIT_G_COUNT_POSITIVE, RXVM_JIT_G_COUNT_NONNEGATIVE,
-    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN
+    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN,
+    RXVM_JIT_G_CALL, RXVM_JIT_G_RETURN, RXVM_JIT_G_MKREF,
+    RXVM_JIT_G_LINKATTR, RXVM_JIT_G_MINLINKATTR, RXVM_JIT_G_ISETATTR,
+    RXVM_JIT_G_UNLINK, RXVM_JIT_G_UNLINK2, RXVM_JIT_G_IGETUNLINK,
+    RXVM_JIT_G_SETTYPE, RXVM_JIT_G_LINKREF, RXVM_JIT_G_ASSERT_INITIALIZED,
+    RXVM_JIT_G_NUMSCI
 } rxvm_jit_general_op;
 
 typedef enum rxvm_jit_general_predicate {
@@ -144,6 +149,7 @@ typedef enum rxvm_jit_general_predicate {
 typedef enum rxvm_jit_general_exit_reason {
     RXVM_JIT_G_EDGE, RXVM_JIT_G_UNSUPPORTED, RXVM_JIT_G_POLL, RXVM_JIT_G_LAYOUT,
     RXVM_JIT_G_OVERFLOW, RXVM_JIT_G_HELPER_GUARD, RXVM_JIT_G_HELPER_SIGNAL,
+    RXVM_JIT_G_CALL_GUARD, RXVM_JIT_G_RETURN_GUARD,
     RXVM_JIT_G_EXIT_REASON_COUNT
 } rxvm_jit_general_exit_reason;
 
@@ -160,19 +166,44 @@ typedef struct rxvm_jit_general_edge {
 
 typedef struct rxvm_jit_general_node {
     size_t pc;
+    size_t frame;
     rxvm_jit_general_op op;
     rxvm_jit_general_predicate predicate;
     size_t operand_count, edge_count;
-    rxvm_jit_general_operand operands[3];
+    rxvm_jit_general_operand operands[4];
     rxvm_jit_general_edge edges[2]; /* taken/sole edge, then false edge */
     rxvm_jit_general_helper helper;
+    size_t reference_source; /* Optional immediate MINLINKATTR predecessor. */
+    uint32_t type_flags, type_preserve;
 } rxvm_jit_general_node;
 
-enum { RXVM_JIT_GENERAL_MAX_NODES = 256 };
+enum {
+    RXVM_JIT_GENERAL_MAX_NODES = 256,
+    RXVM_JIT_GENERAL_MAX_FRAMES = 16,
+    RXVM_JIT_GENERAL_MAX_DEPTH = 2
+};
+
+/* Each frame is a separate static call context. Procedure/image identity
+ * remains valid only within the execution-image lifetime of the site. */
+typedef struct rxvm_jit_general_frame {
+    const void *procedure, *canonical, *execution;
+    size_t entry_pc, locals_count, owned_locals;
+    size_t parent, call_node, continuation_node, continuation_pc, argument_reg;
+} rxvm_jit_general_frame;
+
+typedef struct rxvm_jit_general_live_frame {
+    void *locals;
+    const void *base_locals;
+    void *return_reg;
+    unsigned char *reference_lifetimes;
+    void *numeric;
+} rxvm_jit_general_live_frame;
 
 typedef struct rxvm_jit_general {
     const rxvm_jit_general_node *nodes; /* Header at index zero. */
+    const rxvm_jit_general_frame *frames; /* Root at index zero; NULL in the control. */
     size_t count, direct_nodes, helper_nodes, exit_edges;
+    size_t frame_count, vm_step_nodes;
     size_t locals_count;
     size_t int_offset, reference_payload_offset, native_ops_offset;
     size_t strlen_nodes, string_length_offset, string_chars_offset, status_offset;
@@ -232,6 +263,8 @@ struct rxvm_jit_state;
  * the interpreter. A zero return may not commit any effects of that op. */
 typedef int (*rxvm_jit_fused_step_fn)(void *opaque, struct rxvm_jit_state *,
                                      uint32_t step, size_t canonical_pc);
+typedef int (*rxvm_jit_general_step_fn)(void *opaque, struct rxvm_jit_state *,
+                                       uint32_t node_index);
 
 typedef struct rxvm_jit_state {
     int64_t iv;
@@ -280,6 +313,12 @@ typedef struct rxvm_jit_state {
     uint64_t fused_sweep_finished_collision_arms;
     uint64_t fused_direct_mkref, fused_direct_ret;
     uint64_t fused_direct_mkref_fallback, fused_direct_ret_fallback;
+
+    rxvm_jit_general_live_frame *general_frames;
+    rxvm_jit_general_step_fn general_step;
+    uint32_t general_frame;
+    uint64_t general_calls, general_returns;
+    uint64_t general_nested_calls, general_nested_returns;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

@@ -6466,7 +6466,16 @@ RX_INLINE sig_atomic_t rxvm_compatibility_pending_load(
 }
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
-#include "../research/rxvm-jit/vm/rxvm_jit_general_vm.inc"
+RX_INLINE int rxvm_jit_owned_decimal_provider(const rxvm_context *vm,
+        const stack_frame *frame) {
+    /* Dynamic providers can have effects beyond the VM's decimal operations. */
+    const rxvmplugin_instance *decimal = &vm->plugin_instances.entries[RXVM_PLUGIN_DECIMAL];
+    return frame->decimal && decimal->plugin == &frame->decimal->base &&
+           decimal->descriptor && !decimal->descriptor->library &&
+           strcmp(decimal->descriptor->name, "decnumber") == 0 &&
+           frame->decimal->base.version &&
+           strcmp(frame->decimal->base.version, "Plugin:0.1 Library:3.64") == 0;
+}
 
 typedef struct {
     volatile sig_atomic_t *pending;
@@ -7031,6 +7040,8 @@ static stack_frame *rxvm_jit_fused_reserve(rxvm_context *vm, stack_frame *caller
     return rxvm_jit_fused_borrow_frame(procedure, caller, recv_reg,
                                       image + fused->return_pc, reason);
 }
+
+#include "../research/rxvm-jit/vm/rxvm_jit_general_vm.inc"
 #endif
 
 typedef enum rxvm_sparse_safepoint_kind {
@@ -7975,49 +7986,35 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 rxvm_jit_enter_general:
     {
-        const rxvm_jit_region *region = &jit_site->region;
-        if (!region->general || !current_locals ||
-            current_frame->number_locals < region->general->locals_count) {
+        rxvm_jit_general_result resume;
+        rxvm_jit_general_result_kind result = rxvm_jit_execute_general(jit_site,
+                context, current_frame, &jit_poll, interrupt_object, diagnostic_owners,
+                jit_call_boundary.profile_enabled, &resume);
+        if (result == RXVM_JIT_GENERAL_RETRY) {
             if (jit_call_boundary.profile_enabled) rxvm_jit_site_guard(jit_site);
             rxvm_jit_loop_restore(jit_site);
             goto rxvm_jit_interpret;
         }
-
-        rxvm_jit_general_run run = {
-            .image = current_execution_base, .frame = current_frame,
-            .locals = current_locals, .const_pool = current_const_pool,
-        };
-        if (region->general->helper_nodes)
-            rxvm_jit_prepare_general(&run, context, &pending_interrupts,
-                    interrupt_object, diagnostic_owners);
-        rxvm_jit_state state = {
-            .locals = current_locals, .pending = &pending_interrupts,
-            .general_opaque = &run,
-        };
-        uint32_t outcome = jit_site->program.entry(&state, rxvm_jit_poll_pending, &jit_poll);
-        if (state.exit_pc >= current_binary_space->inst_size ||
-            !rxvm_jit_valid_general_exit(region, outcome, &state) ||
-            (outcome == RXVM_JIT_EXIT_SIGNAL
-                ? (!run.fault.code || run.fault_pc != VM_EXECUTION_POINTER(state.exit_pc) || !run.next_pc ||
-                   run.next_pc >= current_execution_base + current_binary_space->inst_size)
-                : (run.fault.code || run.fault_pc))) {
-            clear_value(&run.fault.payload);
+        if (result == RXVM_JIT_GENERAL_INVALID) {
             fprintf(stderr, "PANIC - Invalid native RXVM general continuation\n");
             rc = RXSIGNAL_FAILURE;
             goto interprt_finished;
         }
-        if (jit_call_boundary.profile_enabled) rxvm_jit_site_record(jit_site, outcome, &state);
-        if (outcome == RXVM_JIT_EXIT_SIGNAL) {
+        if (resume.frame != current_frame) {
+            VM_ACTIVATE_FRAME(resume.frame, RXVM_TRANSITION_CALL);
+        } else if (resume.outcome == RXVM_JIT_EXIT_GUARD &&
+                   resume.pc == jit_site->region.header_pc) {
+            rxvm_jit_loop_restore(jit_site);
+        }
+        if (resume.outcome == RXVM_JIT_EXIT_SIGNAL) {
             /* Apply the already executed helper's fault before selecting its
              * successor. This can release any previous signal payload. */
-            pc = run.fault_pc;
-            VM_SELECT_POINTER(run.next_pc, RXVM_TRANSITION_SEQUENTIAL);
-            SET_SIGNAL_MSG(run.fault.code, run.fault.payload.string_value);
-            clear_value(&run.fault.payload);
+            pc = resume.fault_pc;
+            VM_SELECT_POINTER(resume.next_pc, RXVM_TRANSITION_SEQUENTIAL);
+            SET_SIGNAL_MSG(resume.fault.code, resume.fault.payload.string_value);
+            clear_value(&resume.fault.payload);
         } else {
-            if (outcome == RXVM_JIT_EXIT_GUARD && state.exit_pc == region->header_pc)
-                rxvm_jit_loop_restore(jit_site);
-            VM_SELECT_INDEX(state.exit_pc, RXVM_TRANSITION_SEQUENTIAL);
+            VM_SELECT_INDEX(resume.pc, RXVM_TRANSITION_SEQUENTIAL);
         }
         RXVM_OWNER_DISPATCH();
     }

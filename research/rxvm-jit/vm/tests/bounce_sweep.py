@@ -337,7 +337,105 @@ def opcode_pc(listing, instruction):
     return int(matches[0], 16)
 
 
-def check_signal(root, env, args, canonical):
+def general_options(env, profile):
+    return dict(env, CREXX_RXVM_JIT="general", CREXX_RXVM_JIT_GENERAL_DIRECT="1",
+                CREXX_RXVM_JIT_HOT_THRESHOLD="1", CREXX_RXVM_JIT_PROFILE=str(profile))
+
+
+def general_call_site(profile, procedure, header=None):
+    with profile.open(newline="") as stream:
+        rows = [r for r in csv.DictReader(stream)
+                if r["procedure"] == procedure and r["compiled"] == "1"
+                and int(r["general_calls"]) and (header is None or int(r["header_pc"]) == header)]
+    require(rows, f"No compiled call site for {procedure} in {profile.read_text()}")
+    return max(rows, key=lambda r: int(r["general_calls"]))
+
+
+def check_general(root, env, args, canonical):
+    assembler, _, stock, jit, image, library = args
+    # A countdown around a persistent receiver exercises two distinct RETs.
+    # The independent oracle checks the returned sum and an alias write.
+    fixture = Path(__file__).with_name("general_call.rxas")
+    countdown = root / "countdown.rxbin"
+    assembled = execute([assembler, "-n", "-o", countdown, fixture], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    reference = execute([stock, countdown], env)
+    require((reference.returncode, reference.stdout, reference.stderr) ==
+            (0, "PASS: six calls, sum 33, original field 6, alias 77\n", ""), reference)
+    profile = root / "countdown.csv"
+    same_execution(reference, execute([jit, countdown], general_options(env, profile)))
+    row = general_call_site(profile, "main")
+    require(int(row["general_calls"]) == int(row["general_returns"]) == 5 and
+            int(row["general_max_iterations"]) >= 4, row)
+
+    # On the third trip the child delegates the same update to itself once.
+    # The compiler must leave at that CALL with the real receiver and frame.
+    recursive = root / "recursive.rxas"
+    source = fixture.read_text().replace(".globals=0", ".globals=1").replace(
+        "    load r0,1", "    load g0,0\n    load r0,1", 1).replace(
+        "    iadd r1,r0,1", """    bne advance,r0,2
+    brt advance,g0
+    load g0,1
+    call1 r3,update(),a1
+    ret r3
+advance:
+    iadd r1,r0,1""")
+    recursive.write_text(source)
+    program = recursive.with_suffix(".rxbin")
+    assembled = execute([assembler, "-n", "-o", program, recursive], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    same_execution(reference, execute([stock, program], env))
+    profile = root / "recursive.csv"
+    same_execution(reference, execute([jit, program], general_options(env, profile)))
+    row = general_call_site(profile, "main")
+    require("recursive-call-target" in row["general_call_refusals_by_pc"] and
+            int(row["general_calls"]) > int(row["general_returns"]), row)
+
+    # Either arm can reach the latch. Expanding the called arm exhausts
+    # the node budget; the original same-frame path must still compile.
+    wide = root / "budget.rxas"
+    wide.write_text(".globals=0\nmain() .locals=5\n    load r0,3\n    load r1,1\n"
+                    "    load r2,0\nhead:\n    brf common,r1\n"
+                    "    call1 r3,wide(),r1\ncommon:\n" + "    inc r2\n" * 100 +
+                    "    dec r0\n    bgt head,r0,0\n    bne failed,r2,300\n"
+                    '    say "budget sum 300"\n    ret 0\nfailed:\n    ret 1\n'
+                    "wide() .locals=1\n    icopy r0,a1\n" + "    inc r0\n" * 170 +
+                    "    ret r0\n")
+    program = wide.with_suffix(".rxbin")
+    assembled = execute([assembler, "-n", "-o", program, wide], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    baseline = execute([stock, program], env)
+    require((baseline.returncode, baseline.stdout, baseline.stderr) == (0, "budget sum 300\n", ""), baseline)
+    profile = root / "budget.csv"
+    same_execution(baseline, execute([jit, program], general_options(env, profile)))
+    with profile.open(newline="") as stream:
+        require(any(r["compiled"] == "1" and r["general_budget_retry_pc"]
+                    and r["general_calls"] == "0" for r in csv.DictReader(stream)),
+                "expected a same-frame compilation after exceeding the cross-call node budget")
+
+    for variant in ("canonical", "lifetimes", "overflow"):
+        program = image if variant == "canonical" else make_probe(assembler, canonical, root, env, variant)
+        command = [program, library, "-a", "1"]
+        reference = execute([stock, *command], env)
+        if variant == "overflow":
+            require(reference.returncode != 0 and "abs(INT64_MIN)" in reference.stderr, reference)
+        else:
+            require(reference.returncode == 0 and not reference.stderr and
+                    "repetitions=1 result=1331" in reference.stdout, reference)
+            if variant == "lifetimes":
+                check_fields(reference.stdout)
+                require(reference.stdout.splitlines().count("aliases checked") == 2, reference.stdout)
+        profile = root / f"{variant}.csv"
+        same_execution(reference, execute([jit, *command], general_options(env, profile)))
+        row = general_call_site(profile, RUN, HEADER if variant == "canonical" else None)
+        if variant != "overflow":
+            # Surface calls that merely exit back to the interpreter on collision.
+            require(int(row["general_nested_returns"]) > 1000 and
+                    int(row["general_returns"]) - int(row["general_nested_returns"]) >= 4800 and
+                    int(row["general_max_iterations"]) >= 90, row)
+
+
+def check_signal(root, env, args, canonical, general=False):
     from async_signal import with_signal
 
     assembler, disassembler, _, jit, _, library = args
@@ -365,13 +463,17 @@ def check_signal(root, env, args, canonical):
                 events.append((Path(loaded_name).stem, *map(int, values)))
         require(events == [(module, pc, *fields)], events)
         profile = root / f"signal-{name}.csv"
-        options = settings(env, profile)
+        options = general_options(env, profile) if general else settings(env, profile)
         if name == "nested":
             # An inherited fused-mode polling option must not relax this tier.
             options["CREXX_RXVM_JIT_POLL"] = "header"
         observed = with_signal(jit, probe, options, native=True,
                                pc=pc, visits=1, args=arguments)
         require(observed == reference, (reference, observed))
+        if general:
+            row = general_call_site(profile, RUN)
+            require(row["interrupts"] == "1", row)
+            continue
         row = sweep_site(profile)
         materialized = int(row["fused_frame_materializations"])
         require(row["interrupts"] == "1" and (materialized >= depth if depth else materialized == 0) and
@@ -389,8 +491,11 @@ def main():
     require(canonical.returncode == 0, canonical.stderr)
     args = assembler, disassembler, stock, jit, image, library
     with tempfile.TemporaryDirectory(prefix="rxvm bounce sweep ") as directory:
-        check = {"fixture": check_fixture, "signal": check_signal}[kind]
-        check(Path(directory), env, args, canonical.stdout)
+        if kind == "general-signal":
+            check_signal(Path(directory), env, args, canonical.stdout, general=True)
+        else:
+            check = {"fixture": check_fixture, "signal": check_signal, "general": check_general}[kind]
+            check(Path(directory), env, args, canonical.stdout)
 
 
 if __name__ == "__main__":

@@ -140,6 +140,14 @@ if(BUILD_TESTING)
     set_tests_properties(rxvm_jit_bounce_sweep PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit"
         LABELS "interpreter;jit" TIMEOUT 90)
+    add_test(NAME rxvm_jit_general_calls COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/bounce_sweep.py" general
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+            "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    set_tests_properties(rxvm_jit_general_calls PROPERTIES
+        CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit"
+        LABELS "interpreter;jit" TIMEOUT 90)
     add_test(NAME rxvm_jit_general_loop COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -195,6 +203,14 @@ if(BUILD_TESTING)
                 "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
                 "${CMAKE_BINARY_DIR}/bin/library.rxbin")
         set_tests_properties(rxvm_jit_bounce_sweep_signal PROPERTIES
+            CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit_async"
+            LABELS "interpreter;jit;signal" TIMEOUT 120)
+        add_test(NAME rxvm_jit_general_calls_signal COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/bounce_sweep.py" general-signal
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>
+                "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+        set_tests_properties(rxvm_jit_general_calls_signal PROPERTIES
             CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit_async"
             LABELS "interpreter;jit;signal" TIMEOUT 120)
     endif()

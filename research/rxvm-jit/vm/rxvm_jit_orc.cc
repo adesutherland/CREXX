@@ -933,8 +933,10 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
                 offsetof(rxvm_jit_state, fused_direct_mkref_fallback), [&](SweepDirectIR &direct) {
             auto *object_base = ir.CreateLoad(code.pointer, slot(base, region.object_reg));
             auto *destination_base = ir.CreateLoad(code.pointer, slot(base, fused.mkref_reg));
+            auto *lifetimes = load_pointer(
+                offsetof(rxvm_jit_state, fused_caller_reference_lifetimes));
             direct.bind_reference(object, object_base, index, selected, local(fused.mkref_reg),
-                                  destination_base, region.destination_reg);
+                                  destination_base, region.destination_reg, lifetimes);
         });
     } else {
         helper(RXVM_JIT_FUSED_MKREF, region.exit_pc, false);
@@ -985,7 +987,10 @@ bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
             auto *source_base = ir.CreateLoad(code.pointer, slot(callee_base, fused.callee_return_reg));
             // CALL captured this result binding. The callee can write its
             // value through an alias, but it cannot rebind the caller slot.
-            direct.move_scalar_return(source, source_base, local(caller.result_reg));
+            auto *result = direct.move_scalar_return(source, source_base, local(caller.result_reg));
+            direct.record_ball(result);
+            auto *depth = load_pointer(offsetof(rxvm_jit_state, fused_active_depth));
+            ir.CreateStore(ir.getInt32(0), depth);
         });
     } else {
         helper(RXVM_JIT_FUSED_RET, fused.callee_ret_pc, true);

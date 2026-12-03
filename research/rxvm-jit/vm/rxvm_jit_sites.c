@@ -7,6 +7,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <stddef.h>
+#include <time.h>
 
 enum {
     WORD_INSTRUCTION = 1u,
@@ -48,9 +49,16 @@ typedef struct retired_exit_bin {
 typedef struct general_exit_bin {
     struct general_exit_bin *next;
     uint32_t reason;
-    size_t pc;
+    size_t pc, module_id, procedure_pc;
+    int child;
     uint64_t count;
 } general_exit_bin;
+
+typedef struct general_call_refusal {
+    struct general_call_refusal *next;
+    const char *reason;
+    size_t module_id, procedure_pc, call_pc, target_module_id, target_pc;
+} general_call_refusal;
 
 typedef struct site_record {
     rxvm_jit_site site;
@@ -84,7 +92,12 @@ typedef struct site_record {
     uint64_t fused_side_exits, fused_operations;
     uint64_t general_direct, general_helpers, general_max_iterations, general_multi_entries;
     uint64_t general_installations, general_strlen_direct, general_strlen_fallback;
+    uint64_t general_calls, general_returns, general_nested_calls, general_nested_returns;
+    uint64_t general_call_guards, general_return_guards, general_call_refusals;
+    size_t general_budget_retry_pc;
+    uint64_t jit_compile_ns;
     general_exit_bin *general_exits;
+    general_call_refusal *general_refusals;
     uint64_t fused_fast_mkref, fused_fast_ret;
     uint64_t fused_direct_mkref, fused_direct_ret;
     uint64_t fused_direct_mkref_fallback, fused_direct_ret_fallback;
@@ -144,7 +157,7 @@ struct rxvm_jit_sites {
     int cache_method_calls;
     int method_side_path;
     int caller_mode;
-    int fused_mode, fused_header_poll, general_mode, general_direct, sweep_mode;
+    int fused_mode, fused_header_poll, general_mode, general_direct, general_calls, sweep_mode;
     int fused_fast_mkref, fused_fast_ret;
     unsigned sweep_direct;
     site_record **patch_slots;
@@ -173,6 +186,16 @@ static uint64_t hot_threshold(void)
     return !errno && value && value <= UINT64_MAX ? (uint64_t)value : 32;
 }
 
+static uint64_t jit_profile_now_ns(void)
+{
+#ifdef CLOCK_MONOTONIC
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+        return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
+#endif
+    return 0;
+}
+
 rxvm_jit_sites *rxvm_jit_sites_create(void)
 {
     rxvm_jit_sites *sites = calloc(1, sizeof(*sites));
@@ -186,6 +209,7 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         const char *fast_ret = getenv("CREXX_RXVM_JIT_FAST_RET");
         const char *sweep_direct = getenv("CREXX_RXVM_JIT_SWEEP_DIRECT");
         const char *general_direct = getenv("CREXX_RXVM_JIT_GENERAL_DIRECT");
+        const char *general_calls = getenv("CREXX_RXVM_JIT_GENERAL_CALLS");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
         sites->method_mode = sites->cache_method_calls ||
@@ -198,6 +222,8 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         sites->general_mode = mode && strcmp(mode, "general") == 0;
         sites->general_direct = sites->general_mode && general_direct &&
                                 strcmp(general_direct, "1") == 0;
+        sites->general_calls = sites->general_mode &&
+                               (!general_calls || strcmp(general_calls, "0") != 0);
         sites->fused_header_poll = !sites->sweep_mode && poll && strcmp(poll, "header") == 0;
         sites->fused_fast_mkref = sites->fused_mode && fast_mkref && strcmp(fast_mkref, "1") == 0;
         sites->fused_fast_ret = sites->fused_mode && fast_ret && strcmp(fast_ret, "1") == 0;
@@ -735,6 +761,7 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         record->procedure_pc = procedure->start;
         record->procedure_end = end;
         record->blocked_target_pc = SIZE_MAX;
+        record->general_budget_retry_pc = SIZE_MAX;
         if (sites->profile_path) record->procedure_name = copy_string(procedure->name);
         record->next = image->sites;
         image->sites = record;
@@ -748,9 +775,14 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
     }
     if (!record->site.program.entry) {
         if (sites->fused_mode || sites->general_mode) {
+            const uint64_t started = sites->profile_path ? jit_profile_now_ns() : 0;
             const int compiled = sites->fused_mode
                     ? compile_fused(sites, mod, procedure, record)
                     : compile_general(sites, mod, procedure, record);
+            if (started) {
+                const uint64_t finished = jit_profile_now_ns();
+                if (finished >= started) record->jit_compile_ns = finished - started;
+            }
             if (refused) *refused = !compiled && record->refusal != NULL;
             return compiled ? &record->site : NULL;
         }
@@ -1555,21 +1587,38 @@ static void record_general_exit(site_record *record, const rxvm_jit_state *state
                                                state->general_strlen_direct);
     record->general_strlen_fallback = add_count(record->general_strlen_fallback,
                                                  state->general_strlen_fallback);
+    record->general_calls = add_count(record->general_calls, state->general_calls);
+    record->general_returns = add_count(record->general_returns, state->general_returns);
+    record->general_nested_calls = add_count(record->general_nested_calls, state->general_nested_calls);
+    record->general_nested_returns = add_count(record->general_nested_returns, state->general_nested_returns);
+    if (state->general_exit_reason == RXVM_JIT_G_CALL_GUARD)
+        record->general_call_guards = add_count(record->general_call_guards, 1);
+    if (state->general_exit_reason == RXVM_JIT_G_RETURN_GUARD)
+        record->general_return_guards = add_count(record->general_return_guards, 1);
     if (state->iterations > record->general_max_iterations)
         record->general_max_iterations = state->iterations;
     if (state->iterations > 1)
         record->general_multi_entries = add_count(record->general_multi_entries, 1);
 
+    const rxvm_jit_general *general = record->site.region.general;
+    const proc_runtime *procedure = state->general_frame
+        ? general->frames[state->general_frame].procedure : record->procedure;
+    const size_t module_id = procedure->binarySpace->module->module_number;
     general_exit_bin *bin = record->general_exits;
-    while (bin && (bin->reason != state->general_exit_reason || bin->pc != state->exit_pc))
+    while (bin && (bin->reason != state->general_exit_reason || bin->pc != state->exit_pc ||
+                   bin->module_id != module_id || bin->procedure_pc != procedure->start ||
+                   bin->child != (state->general_frame != 0)))
         bin = bin->next;
     if (bin) {
         bin->count = add_count(bin->count, 1);
     } else {
         bin = malloc(sizeof(*bin));
         if (bin) {
-            *bin = (general_exit_bin){record->general_exits, state->general_exit_reason,
-                                     state->exit_pc, 1};
+            *bin = (general_exit_bin){
+                .next = record->general_exits, .reason = state->general_exit_reason,
+                .pc = state->exit_pc, .module_id = module_id, .procedure_pc = procedure->start,
+                .child = state->general_frame != 0, .count = 1,
+            };
             record->general_exits = bin;
         }
     }
@@ -1760,15 +1809,38 @@ static void write_general_profile(FILE *out, const site_record *record)
         [RXVM_JIT_G_LAYOUT] = "layout",
         [RXVM_JIT_G_OVERFLOW] = "overflow",
         [RXVM_JIT_G_HELPER_GUARD] = "helper-guard",
-        [RXVM_JIT_G_HELPER_SIGNAL] = "helper-signal"
+        [RXVM_JIT_G_HELPER_SIGNAL] = "helper-signal",
+        [RXVM_JIT_G_CALL_GUARD] = "call-guard",
+        [RXVM_JIT_G_RETURN_GUARD] = "return-guard",
     };
     const char *separator = "";
     for (const general_exit_bin *bin = record->general_exits; bin; bin = bin->next) {
-        fprintf(out, "%s%s@%zu=%" PRIu64, separator, reasons[bin->reason], bin->pc, bin->count);
+        fprintf(out, "%s%s@", separator, reasons[bin->reason]);
+        if (bin->child) fprintf(out, "%zu:%zu:", bin->module_id, bin->procedure_pc);
+        fprintf(out, "%zu=%" PRIu64, bin->pc, bin->count);
         separator = "|";
     }
     fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64, record->general_installations,
             record->general_strlen_direct, record->general_strlen_fallback);
+}
+
+static void write_general_call_profile(FILE *out, const site_record *record)
+{
+    fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
+            ",%" PRIu64 ",", record->general_calls, record->general_returns,
+            record->general_nested_calls, record->general_nested_returns,
+            record->general_call_guards, record->general_return_guards, record->general_call_refusals);
+    const char *separator = "";
+    for (const general_call_refusal *refusal = record->general_refusals; refusal; refusal = refusal->next) {
+        fprintf(out, "%s%s@%zu:%zu:%zu", separator, refusal->reason, refusal->module_id,
+                refusal->procedure_pc, refusal->call_pc);
+        if (refusal->target_module_id != SIZE_MAX)
+            fprintf(out, ">%zu:%zu", refusal->target_module_id, refusal->target_pc);
+        separator = "|";
+    }
+    fprintf(out, ",%" PRIu64 ",", record->jit_compile_ns);
+    if (record->site.region.kind == RXVM_JIT_GENERAL_LOOP && record->general_budget_retry_pc != SIZE_MAX)
+        fprintf(out, "%zu", record->general_budget_retry_pc);
 }
 
 static void write_profile(const rxvm_jit_sites *sites)
@@ -1799,7 +1871,10 @@ static void write_profile(const rxvm_jit_sites *sites)
           "fused_collision_x_low,fused_collision_y_high,fused_collision_y_low,"
           "fused_collided_balls,fused_corner_balls,"
           "fused_direct_mkref,fused_direct_ret,"
-          "fused_direct_mkref_fallback,fused_direct_ret_fallback\n", out);
+          "fused_direct_mkref_fallback,fused_direct_ret_fallback,"
+          "general_calls,general_returns,general_nested_calls,general_nested_returns,"
+          "general_call_guards,general_return_guards,general_call_refusals,"
+          "general_call_refusals_by_pc,jit_compile_ns,general_budget_retry_pc\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1887,6 +1962,7 @@ static void write_profile(const rxvm_jit_sites *sites)
             fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64,
                     record->fused_direct_mkref, record->fused_direct_ret,
                     record->fused_direct_mkref_fallback, record->fused_direct_ret_fallback);
+            write_general_call_profile(out, record);
             fputc('\n', out);
         }
     }
@@ -1914,8 +1990,17 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
                 free((rxvm_jit_fused_sweep *)record->site.region.fused->sweep);
             free((rxvm_jit_fused *)record->site.region.fused);
             const rxvm_jit_general *general = record->site.region.general;
-            if (general) free((rxvm_jit_general_node *)general->nodes);
+            if (general) {
+                free((rxvm_jit_general_node *)general->nodes);
+                free((rxvm_jit_general_frame *)general->frames);
+            }
             free((rxvm_jit_general *)general);
+            general_call_refusal *refusal = record->general_refusals;
+            while (refusal) {
+                general_call_refusal *next_refusal = refusal->next;
+                free(refusal);
+                refusal = next_refusal;
+            }
             general_exit_bin *general_bin = record->general_exits;
             while (general_bin) {
                 general_exit_bin *next_bin = general_bin->next;

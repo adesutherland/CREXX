@@ -1,14 +1,13 @@
-/* Generated common cases for the two per-ball operations. The owning VM
+/* Generated common cases for bytecode reference binding and scalar return. The VM
  * helpers handle allocation, final releases, and other value shapes. */
-struct SweepDirectIR {
+struct DirectValueIR {
     RegionIR &code;
     llvm::IRBuilder<> &ir;
     llvm::PointerType *const pointer;
-    const bool profile;
     llvm::BasicBlock *const fallback;
 
-    SweepDirectIR(RegionIR &code, bool profile, llvm::BasicBlock *fallback)
-        : code(code), ir(code.ir), pointer(code.pointer), profile(profile), fallback(fallback) {}
+    DirectValueIR(RegionIR &code, llvm::BasicBlock *fallback)
+        : code(code), ir(code.ir), pointer(code.pointer), fallback(fallback) {}
 
     llvm::Value *field(llvm::Value *owner, size_t offset) {
         return ir.CreateConstInBoundsGEP1_64(ir.getInt8Ty(), owner, offset);
@@ -66,18 +65,10 @@ struct SweepDirectIR {
         store(ir.getInt32(0), cell, offsetof(value, native_payload_flags));
     }
 
-    void count(size_t offset) {
-        if (profile) add_to_counter(offset, ir.getInt64(1));
-    }
-
-    void add_to_counter(size_t offset, llvm::Value *count) {
-        auto *previous = load(ir.getInt64Ty(), code.state, offset);
-        store(ir.CreateAdd(previous, count), code.state, offset);
-    }
-
     void bind_reference(llvm::Value *root, llvm::Value *root_base, llvm::Value *index,
                         llvm::Value *target, llvm::Value *destination,
-                        llvm::Value *destination_base, size_t source_reg) {
+                        llvm::Value *destination_base, size_t source_reg,
+                        llvm::Value *lifetimes) {
         // MINLINKATTR1 just proved the index and current selection. Check the
         // physical slot and caller ownership before using the attribute path.
         require(ir.CreateICmpEQ(root, root_base));
@@ -129,31 +120,11 @@ struct SweepDirectIR {
         store(null, cell, offsetof(rxvm_reference_cell, debug_name));
         clear_scalar(destination);
         store(cell, destination, offsetof(value, reference_payload));
-        auto *lifetimes = load(pointer, code.state,
-                               offsetof(rxvm_jit_state, fused_caller_reference_lifetimes));
         ir.CreateStore(ir.getInt8(1), lifetimes);
     }
 
-    void record_ball(llvm::Value *result) {
-        if (!profile) return;
-        llvm::Value *arms = ir.getInt64(0);
-        for (size_t arm = 0; arm < RXVM_JIT_SWEEP_ARMS; ++arm) {
-            const size_t offset = offsetof(rxvm_jit_state, fused_sweep_collisions) +
-                                  arm * sizeof(uint64_t);
-            arms = ir.CreateAdd(arms, load(ir.getInt64Ty(), code.state, offset));
-        }
-        const size_t finished_offset = offsetof(rxvm_jit_state, fused_sweep_finished_collision_arms);
-        auto *finished = load(ir.getInt64Ty(), code.state, finished_offset);
-        auto *corner = ir.CreateICmpUGT(ir.CreateSub(arms, finished), ir.getInt64(1));
-        add_to_counter(offsetof(rxvm_jit_state, fused_sweep_collided_balls),
-                       ir.CreateZExt(ir.CreateIsNotNull(result), ir.getInt64Ty()));
-        add_to_counter(offsetof(rxvm_jit_state, fused_sweep_corner_balls),
-                       ir.CreateZExt(corner, ir.getInt64Ty()));
-        store(arms, code.state, finished_offset);
-    }
-
-    void move_scalar_return(llvm::Value *source, llvm::Value *source_base,
-                            llvm::Value *destination) {
+    llvm::Value *move_scalar_return(llvm::Value *source, llvm::Value *source_base,
+                                   llvm::Value *destination) {
         require(ir.CreateAnd(ir.CreateIsNotNull(source), ir.CreateIsNotNull(destination)));
         require(ir.CreateAnd(ir.CreateICmpEQ(source, source_base),
                              ir.CreateICmpNE(source, destination)));
@@ -187,8 +158,40 @@ struct SweepDirectIR {
               offsetof(value, string_chars));
 #endif
         clear_scalar(source);
-        record_ball(result);
-        auto *depth = load(pointer, code.state, offsetof(rxvm_jit_state, fused_active_depth));
-        ir.CreateStore(ir.getInt32(0), depth);
+        return result;
+    }
+};
+
+struct SweepDirectIR : DirectValueIR {
+    const bool profile;
+
+    SweepDirectIR(RegionIR &code, bool profile, llvm::BasicBlock *fallback)
+        : DirectValueIR(code, fallback), profile(profile) {}
+
+    void count(size_t offset) {
+        if (profile) add_to_counter(offset, ir.getInt64(1));
+    }
+
+    void add_to_counter(size_t offset, llvm::Value *count) {
+        auto *previous = load(ir.getInt64Ty(), code.state, offset);
+        store(ir.CreateAdd(previous, count), code.state, offset);
+    }
+
+    void record_ball(llvm::Value *result) {
+        if (!profile) return;
+        llvm::Value *arms = ir.getInt64(0);
+        for (size_t arm = 0; arm < RXVM_JIT_SWEEP_ARMS; ++arm) {
+            const size_t offset = offsetof(rxvm_jit_state, fused_sweep_collisions) +
+                                  arm * sizeof(uint64_t);
+            arms = ir.CreateAdd(arms, load(ir.getInt64Ty(), code.state, offset));
+        }
+        const size_t finished_offset = offsetof(rxvm_jit_state, fused_sweep_finished_collision_arms);
+        auto *finished = load(ir.getInt64Ty(), code.state, finished_offset);
+        auto *corner = ir.CreateICmpUGT(ir.CreateSub(arms, finished), ir.getInt64(1));
+        add_to_counter(offsetof(rxvm_jit_state, fused_sweep_collided_balls),
+                       ir.CreateZExt(ir.CreateIsNotNull(result), ir.getInt64Ty()));
+        add_to_counter(offsetof(rxvm_jit_state, fused_sweep_corner_balls),
+                       ir.CreateZExt(corner, ir.getInt64Ty()));
+        store(arms, code.state, finished_offset);
     }
 };

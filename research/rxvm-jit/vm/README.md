@@ -292,6 +292,34 @@ condition hands the VM the faulting instruction and its successor, preserving
 the handler's skip semantics. External interrupts are polled at every
 canonical boundary in this mode.
 
+### Calls in a general loop
+
+The general compiler can follow a resolved one-argument bytecode `CALL1`
+or `SWAPCALL` and a register `RET`. It discovers branches and return sites
+in each callee and connects them to the continuation of the calling
+instruction. The same operation lowerings handle a caller that traverses
+attributes, one that keeps a persistent receiver, and multiple return
+instructions in the child. Set `CREXX_RXVM_JIT_GENERAL_CALLS=0` to run
+the same-frame control. `CREXX_RXVM_JIT=general` enables calls by default.
+
+The shared limit is 256 native nodes, 16 static frame contexts including
+the root, and two nested calls. The VM checks the resolved target at the
+call, reserves recycled frame storage, and preserves the active frame,
+argument bindings, numeric context and canonical PC at an exit. Every
+reached bytecode boundary retains its external-event poll. Unsupported
+effects and recursive calls can resume in the interpreter with the child
+active. A root loop that exhausts its node budget through call expansion
+gets a second attempt with the same-frame decoder.
+
+To reproduce the comparison, use the same optimized RXBIN, runtime
+libraries and providers across three fresh-process cells per host. For
+Bounce run stock, the frozen sweep at `3e335bfdd` with both direct
+shortcuts, and general with `CREXX_RXVM_JIT_GENERAL_DIRECT=1`. For
+canonical RexxCPS 2.2d, use no program arguments and compare stock,
+the research executable with the JIT unset, and the enabled general
+configuration. Use the workload's clauses/second for RexxCPS since it
+calibrates its own iteration count.
+
 The interpreter's `profile-30` panel includes 180 opcode forms across
 five placement tiers. Selection reflects the interpreter workload mix.
 The general compiler directly handles 52 integer, comparison and branch
@@ -500,6 +528,9 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `general_direct_nodes`, `general_helper_nodes`, `general_exit_edges` | Static graph counts, including helper-capable nodes with a specialized path. |
 | `general_direct_operations`, `general_helper_operations`, `general_strlen_direct`, `general_strlen_fallback` | Dynamic bytecodes retired directly and through a helper, and the paths taken at specialized string lengths. A helper that raises counts as a fallback attempt but does not retire the instruction. |
 | `general_installations`, `native_iterations`, `general_max_iterations`, `general_multi_iteration_entries`, `general_exits_by_pc` | Header installations, native backedges, longest run in one entry, number of entries taking multiple backedges, and exit counts by reason and canonical PC. |
+| `general_calls`, `general_returns`, `general_nested_calls`, `general_nested_returns` | Dynamic compiled call and return counts. The totals include the nested operations. A call returning through the interpreter records no compiled return. |
+| `general_call_guards`, `general_return_guards`, `general_call_refusals_by_pc`, `general_budget_retry_pc` | Dynamic guard exits, static rejected targets with their coordinates and reasons, and the root PC where expanded code exceeded its budget. Child exits include module and procedure coordinates. |
+| `jit_compile_ns` | Monotonic elapsed time for a profiled general or fused site compilation attempt. Site profiling also instruments the generated code, so use separate profiling-off runs for timings. |
 | `native_retired_by_exit`, `native_retired_unknown` | Method and caller transfer counts grouped by outcome, canonical resume word and retired bytecode length. Each bin has the form `outcome@pc:length=count`. Unknown transfers have no valid length sample. |
 
 Use `python3 profile_report.py "$build/sites.csv"` from this directory to

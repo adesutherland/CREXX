@@ -17,7 +17,7 @@ hooks into that executable.
 | Method plus caller continuation | `methods` with `CREXX_RXVM_JIT_CALLER_LOOP=1` | Two native functions. The first updates the ball. After the VM returns from the method, the second handles a few instructions in the caller. Each ball still crosses the VM boundary. |
 | Fused loop | `CREXX_RXVM_JIT=fused` | One native function spans the loop in the caller and the common path of the called bytecode method. It can advance through consecutive balls. A collision transfers to the original bytecode with the method frame active. |
 | Full Bounce sweep | `CREXX_RXVM_JIT=sweep` | Extends the fused loop through all four wall tests and the resolved bytecode `intabs` call. The original ball objects carry the state. Each sweep ends at the caller's loop exit. Strict polling includes the instructions in the nested call. |
-| General loop | `CREXX_RXVM_JIT=general` | A loop discovered from branches in one procedure. LLVM emits its control flow and simple operations and calls VM helpers for other admitted instructions. This mode compiles the RexxCPS decimal loop without a decoder written for that sequence. |
+| General loop | `CREXX_RXVM_JIT=general` | Discovers a loop from its branches and can compile resolved bytecode calls and their returns into the same native function. This covers the complete Bounce sweep, a countdown loop with two method returns, and the same-frame RexxCPS decimal loop. |
 
 **What “fused” means in Bounce.** The caller selects a ball, calls its
 update method, uses the returned collision flag, increments the index and
@@ -26,8 +26,8 @@ the common path inside the method. It borrows storage for the callee and
 can call small C helpers inside the native function. With strict polling
 it still checks for pending events at each bytecode boundary. On a
 collision it can resume inside the method with the earlier writes visible.
-The general compiler handles a wider variety of loop bodies. The fused
-and sweep modes can both compile across method calls.
+The general compiler discovers callee control flow independently of the
+caller and the instructions used by the specialized Bounce decoder.
 
 **How to read the benchmark labels.** The previous fused executable is
 frozen at `735536db9`. The general compiler and the two fused helper
@@ -44,7 +44,8 @@ executable holds its interpreter layout fixed.
   The default installs an entry at the loop header, covering the first trip
   of subsequent invocations. `GENERAL_DIRECT=1` adds the cached `STRLEN`
   fast path. Integer arithmetic and branches already compile directly
-  with either setting.
+  with either setting. `GENERAL_CALLS=0` selects the same-frame compiler.
+  [General cross-call support](vm/README.md#calls-in-a-general-loop).
 - For **sweep**, `SWEEP_DIRECT=mkref|ret|both` emits the selected per-ball
   reference or return operation directly. Leave this option unset to run
   the previous sweep in the same executable. The frozen executable for
