@@ -408,9 +408,16 @@ with Adrian.
    branch, decode one supported loop, lower its bytecode operations to LLVM IR
    and enter the ORC-compiled function from RXVM. Select by instruction shape
    and runtime guards so a different program with the same loop shape can use
-   the path. Keep program counters in canonical coordinates. Test an ordinary
-   loop exit and a forced exit after some iterations with exact live registers
-   and resume PC. Exercise unsupported inputs, observation, interrupt/cancel
+   the path. The proposed entry is one private handler at an eligible loop
+   header in the prepared execution image. Preserve original instruction
+   coordinates and interior branch targets. Let the handler execute the
+   original header while the site is cold, ineligible or compilation fails.
+   Keep the hotness counter, compiled entry and exit map in image-owned side
+   data. Start with a normal native function call returning an exit ID. Each
+   exit identifies the live values to write back and the canonical instruction
+   to run next, or the faulting instruction for a signal. Exercise a guard
+   failure after several successful iterations and prove that an observable
+   update executes exactly once. Poll for pending events on the loop backedge. Exercise unsupported inputs, observation, interrupt/cancel
    and failed compilation through the interpreter path. Scope compiled-code
    ownership and invalidation to its execution image and test teardown.
    Compare off/on using the same executable, panel and RXBIN, first on one
