@@ -14,7 +14,8 @@ typedef enum rxvm_jit_kind {
     RXVM_JIT_SIGNAL_LOOP,
     RXVM_JIT_ATTRIBUTE_PREFIX,
     RXVM_JIT_METHOD_TRACE,
-    RXVM_JIT_CALLER_LOOP
+    RXVM_JIT_CALLER_LOOP,
+    RXVM_JIT_FUSED_LOOP
 } rxvm_jit_kind;
 
 typedef enum rxvm_jit_method_opcode {
@@ -56,6 +57,22 @@ typedef struct rxvm_jit_caller {
     int test_poll;
 } rxvm_jit_caller;
 
+typedef enum rxvm_jit_fused_step {
+    RXVM_JIT_FUSED_MKREF, RXVM_JIT_FUSED_LINKREF, RXVM_JIT_FUSED_CALL,
+    RXVM_JIT_FUSED_ASSERT, RXVM_JIT_FUSED_NUMSCI, RXVM_JIT_FUSED_RET
+} rxvm_jit_fused_step;
+
+typedef struct rxvm_jit_fused {
+    const void *callee;
+    size_t callee_entry_pc, callee_numeric_pc, callee_body_pc, callee_ret_pc;
+    size_t callee_return_reg, callee_locals, return_pc;
+    size_t mkref_reg, unlink_selected_pc, unlink_argument_pc, linkref_pc;
+    size_t argument_reg, settype_pc, status_offset;
+    uint32_t type_flags, type_preserve;
+    int test_poll, header_poll;
+    size_t max_unpolled;
+} rxvm_jit_fused;
+
 /*
  * The VM validates this canonical sequence and its external entries.
  *
@@ -93,6 +110,7 @@ typedef struct rxvm_jit_region {
     int64_t offset;
     const rxvm_jit_method *method;
     const rxvm_jit_caller *caller;
+    const rxvm_jit_fused *fused;
 } rxvm_jit_region;
 
 typedef enum rxvm_jit_exit {
@@ -108,6 +126,12 @@ typedef enum rxvm_jit_exit {
  * exit precedes that instruction. RESUME identifies the first instruction
  * outside the region.
  */
+struct rxvm_jit_state;
+/* Return one after retiring the canonical helper, zero if it must run in
+ * the interpreter. A zero return may not commit any effects of that op. */
+typedef int (*rxvm_jit_fused_step_fn)(void *opaque, struct rxvm_jit_state *,
+                                     uint32_t step, size_t canonical_pc);
+
 typedef struct rxvm_jit_state {
     int64_t iv;
     uint64_t iterations;
@@ -128,6 +152,17 @@ typedef struct rxvm_jit_state {
     void *locals;
     const void *base_locals;
     const volatile sig_atomic_t *pending;
+
+    /* Borrowed inactive callee storage refreshed by CALL. On exit the VM
+     * materializes that frame if fused_in_callee is set. iterations counts
+     * successful logical returns; fused_retired includes both procedures. */
+    void *fused_locals;
+    const void *fused_base_locals;
+    const void *fused_attributes;
+    void *fused_opaque;
+    rxvm_jit_fused_step_fn fused_step;
+    uint64_t fused_retired;
+    unsigned fused_in_callee;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

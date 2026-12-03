@@ -2969,10 +2969,7 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
                     DISPATCH;
                 }
 
-                if (current_frame_owner) current_frame->has_reference_lifetimes = 1;
-                else rxvm_mark_reference_lifetime_ancestors(current_frame);
-                clear_value_contents(op1R);
-                rxvm_reference_value_set_payload(op1R, cell);
+                RXVM_BIND_MKREF(current_frame, op1R, cell, current_frame_owner)
             }
             DISPATCH;
 

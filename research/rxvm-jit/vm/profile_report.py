@@ -8,7 +8,7 @@ import re
 
 
 BIN = re.compile(r"(normal|side|interrupt|guard)@(\d+):(\d+)=(\d+)")
-KINDS = {"method-trace", "caller-loop"}
+KINDS = {"method-trace", "caller-loop", "fused-loop"}
 
 
 def parse_bins(field):
@@ -65,7 +65,8 @@ def stock_instruction_total(path):
 
 def report(path, stock_total=None):
     with path.open(encoding="utf-8", newline="") as stream:
-        active = [row for row in csv.DictReader(stream) if int(row["entries"])]
+        sites = list(csv.DictReader(stream))
+    active = [row for row in sites if int(row["entries"])]
     rows = [row for row in active if row["region_kind"] in KINDS]
     other_kinds = {row["region_kind"] for row in active if row["region_kind"] not in KINDS}
     native_total = known_total = unknown_total = 0
@@ -73,21 +74,37 @@ def report(path, stock_total=None):
     for row in sorted(rows, key=lambda row: -int(row["entries"])):
         entries = int(row["entries"])
         transfers = int(row["exits"])
+        label = f'{row["module"]} / {row["procedure"]} [{row["region_kind"]}]'
+        if stock_total is not None and (entries < 1 or entries != transfers):
+            raise ValueError(f"{label}: native entry and transfer counts differ")
+        print(f'  {label}, entry word {row["header_pc"]}')
+        print(f"    {entries:,} native entries, {transfers:,} native-to-VM transfers")
+        if row["region_kind"] == "fused-loop":
+            if entries != transfers:
+                raise ValueError(f"{label}: native entry and transfer counts differ")
+            total = int(row["fused_operations"])
+            completed = int(row["native_iterations"])
+            frames = int(row["fused_frame_materializations"])
+            reserved = int(row["fused_frame_reservations"])
+            if not (0 <= completed <= total and 0 <= frames <= reserved == entries):
+                raise ValueError(f"{label}: inconsistent fused instruction or frame counts")
+            print(f"    {completed:,} inlined returns, {completed / entries:.2f} per native entry")
+            print(f"    {total:,} retired RXVM bytecodes, {total / entries:.2f} per native entry")
+            print(f"    {reserved:,} frame reservations, {frames:,} materialized callee frames")
+            print(f'    Maximum graph-proved polling gap: {int(row["fused_max_unpolled"])} bytecodes')
+            native_total += total
+            known_total += transfers
+            continue
         bins = parse_bins(row.get("native_retired_by_exit"))
         unknown = int(row.get("native_retired_unknown", transfers))
         known = sum(bins.values())
-        label = f'{row["module"]} / {row["procedure"]} [{row["region_kind"]}]'
         if unknown < 0 or known + unknown != transfers:
             raise ValueError(f"{label}: retired-exit counts do not sum to transfers")
-        if stock_total is not None and (entries < 1 or entries != transfers):
-            raise ValueError(f"{label}: native entry and transfer counts differ")
         total = sum(retired * count for (_, _, retired), count in bins.items())
         native_total += total
         known_total += known
         unknown_total += unknown
 
-        print(f'  {label}, entry word {row["header_pc"]}')
-        print(f"    {entries:,} native entries, {transfers:,} native-to-VM transfers")
         if known:
             mean = total / known
             print(f"    {total:,} retired RXVM bytecodes, mean {mean:.2f} "
@@ -100,6 +117,22 @@ def report(path, stock_total=None):
             print(f"    {unknown:,} transfers have no retired-length sample")
     if not rows:
         print("  No method or caller regions entered native code.")
+    guarded = [row for row in sites if row["region_kind"] == "fused-loop"
+               and int(row.get("runtime_guards") or 0)]
+    for row in sorted(guarded, key=lambda row: -int(row["runtime_guards"])):
+        print(f'  {row["module"]} / {row["procedure"]} word {row["header_pc"]}: '
+              f'{row["runtime_guards"]} rejected entries before native execution')
+        if row.get("fused_runtime_guards_by_reason"):
+            print(f'    {row["fused_runtime_guards_by_reason"]}')
+    refused = sorted((row for row in sites if row.get("decision") == "refused"),
+                     key=lambda row: -int(row["taken_backedges"] or 0))
+    if refused:
+        print(f"  Hottest refused sites ({min(10, len(refused))} of {len(refused)})")
+        for row in refused[:10]:
+            target = row.get("blocked_target_pc")
+            location = f" at word {target}" if target else ""
+            print(f'    {row["module"]} / {row["procedure"]} word {row["header_pc"]}: '
+                  f'{row["taken_backedges"]} observed backedges, {row["reason"]}{location}')
 
     if stock_total is not None:
         if native_total > stock_total:

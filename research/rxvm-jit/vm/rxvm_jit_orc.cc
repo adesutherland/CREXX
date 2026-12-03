@@ -1,7 +1,9 @@
 #include "rxvm_jit_region.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
+#include "llvm/IR/CFG.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/MDBuilder.h"
@@ -44,13 +46,14 @@ struct RegionIR {
     llvm::Value *const poll;
     llvm::Value *const opaque;
 
-    explicit RegionIR(llvm::Module &module)
+    explicit RegionIR(llvm::Module &module, const char *name = entry_symbol,
+                      llvm::GlobalValue::LinkageTypes linkage = llvm::Function::ExternalLinkage)
         : ir(module.getContext()), word(ir.getIntNTy(sizeof(size_t) * CHAR_BIT)),
           pointer(llvm::PointerType::getUnqual(module.getContext())),
           poll_type(llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false)),
           entry(llvm::Function::Create(
               llvm::FunctionType::get(ir.getInt32Ty(), {pointer, pointer, pointer}, false),
-              llvm::Function::ExternalLinkage, entry_symbol, module)),
+              linkage, name, module)),
           state(entry->getArg(0)), poll(entry->getArg(1)), opaque(entry->getArg(2)) {}
 
     llvm::BasicBlock *add_block(const char *name) {
@@ -229,9 +232,11 @@ void lower_attribute_prefix(llvm::Module &module, const rxvm_jit_region &region)
     ir.CreateCondBr(ir.CreateIsNotNull(selected), resume, guard);
 }
 
-void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
+llvm::Function *lower_method_trace(llvm::Module &module, const rxvm_jit_region &region,
+                                   bool emit_polls = true, bool fused = false) {
     const auto &method = *region.method;
-    RegionIR code(module);
+    RegionIR code(module, fused ? "rxvm.fused.method" : entry_symbol,
+                  fused ? llvm::Function::InternalLinkage : llvm::Function::ExternalLinkage);
     auto &ir = code.ir;
     auto *integer = ir.getInt64Ty();
     auto *pending_type = ir.getIntNTy(sizeof(sig_atomic_t) * CHAR_BIT);
@@ -321,19 +326,21 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
 
     auto lower_op = [&](const rxvm_jit_method_op &op, uint32_t i, bool keep_private,
                         llvm::BasicBlock *side) {
-        auto *interrupted = exit_block("interrupt", RXVM_JIT_EXIT_INTERRUPT, op.pc, i);
-        if (method.test_poll) {
-            code.poll_before(op.pc, interrupted, interrupt_weights);
-        } else {
-            // This is the real VM pending word. Its asynchronous writer only
-            // publishes a bit; the ordinary dispatcher owns delivery.
-            auto *waiting = ir.CreateLoad(pending_type, pending, "waiting");
-            waiting->setAlignment(llvm::Align(alignof(sig_atomic_t)));
-            waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
-            waiting->setVolatile(true);
-            auto *execute = code.add_block("execute");
-            ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute, interrupt_weights);
-            ir.SetInsertPoint(execute);
+        if (emit_polls) {
+            auto *interrupted = exit_block("interrupt", RXVM_JIT_EXIT_INTERRUPT, op.pc, i);
+            if (method.test_poll) {
+                code.poll_before(op.pc, interrupted, interrupt_weights);
+            } else {
+                // This is the real VM pending word. Its asynchronous writer only
+                // publishes a bit; the ordinary dispatcher owns delivery.
+                auto *waiting = ir.CreateLoad(pending_type, pending, "waiting");
+                waiting->setAlignment(llvm::Align(alignof(sig_atomic_t)));
+                waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
+                waiting->setVolatile(true);
+                auto *execute = code.add_block("execute");
+                ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute, interrupt_weights);
+                ir.SetInsertPoint(execute);
+            }
         }
 
         llvm::BasicBlock *guard = nullptr;
@@ -443,6 +450,7 @@ void lower_method_trace(llvm::Module &module, const rxvm_jit_region &region) {
         ir.CreateBr(exit_block("side.resume", RXVM_JIT_EXIT_RESUME, method.side_resume_pc,
                                main_count + static_cast<uint32_t>(method.side_count)));
     }
+    return code.entry;
 }
 
 bool valid_method_op(const rxvm_jit_method &method, const rxvm_jit_method_op &op, size_t next) {
@@ -691,6 +699,275 @@ bool valid_caller(const rxvm_jit_region &region) {
     return true;
 }
 
+bool graph_acyclic_between_polls(const llvm::Function &function,
+                                const llvm::BasicBlock *poll) {
+    llvm::SmallPtrSet<const llvm::BasicBlock *, 32> active, checked;
+    auto visit = [&](auto &&self, const llvm::BasicBlock *block) -> bool {
+        if (block == poll || checked.contains(block)) return true;
+        if (!active.insert(block).second) return false;
+        for (auto *next : llvm::successors(block))
+            if (!self(self, next)) return false;
+        active.erase(block);
+        checked.insert(block);
+        return true;
+    };
+    if (!visit(visit, &function.getEntryBlock())) return false;
+    if (poll)
+        for (auto *next : llvm::successors(poll))
+            if (!visit(visit, next)) return false;
+    return true;
+}
+
+rxvm_jit_region fused_method_region(const rxvm_jit_region &region) {
+    rxvm_jit_region method{};
+    method.kind = RXVM_JIT_METHOD_TRACE;
+    method.header_pc = region.fused->callee_body_pc;
+    method.exit_pc = region.fused->callee_ret_pc;
+    method.method = region.method;
+    return method;
+}
+
+bool valid_fused(const rxvm_jit_region &region) {
+    if (!region.fused || !region.method || !region.caller) return false;
+    const auto &fused = *region.fused;
+    const auto &caller = *region.caller;
+    rxvm_jit_region tail = region;
+    tail.header_pc = fused.return_pc;
+    if (region.header_pc != caller.loop_head_pc || !valid_caller(tail) ||
+        caller.call_pc - region.exit_pc != 13 ||
+        fused.unlink_selected_pc != region.exit_pc + 3 ||
+        fused.unlink_argument_pc != fused.unlink_selected_pc + 2 ||
+        fused.linkref_pc != fused.unlink_argument_pc + 2 ||
+        fused.settype_pc != fused.linkref_pc + 3 ||
+        fused.callee_numeric_pc <= fused.callee_entry_pc ||
+        fused.callee_numeric_pc - fused.callee_entry_pc != 2 ||
+        fused.callee_body_pc <= fused.callee_numeric_pc ||
+        fused.callee_body_pc - fused.callee_numeric_pc != 4 ||
+        fused.mkref_reg > caller.max_reg || fused.argument_reg > caller.max_reg ||
+        fused.callee_return_reg >= fused.callee_locals ||
+        fused.test_poll != region.method->test_poll ||
+        !fused.max_unpolled || region.method->side_count)
+        return false;
+    return valid_method(fused_method_region(region));
+}
+
+bool lower_fused_loop(llvm::Module &module, const rxvm_jit_region &region) {
+    const auto &fused = *region.fused;
+    const auto &caller = *region.caller;
+    auto *body = lower_method_trace(module, fused_method_region(region), !fused.header_poll, true);
+    body->addFnAttr(llvm::Attribute::AlwaysInline);
+
+    RegionIR code(module);
+    auto &ir = code.ir;
+    auto *integer = ir.getInt64Ty();
+    auto *pending_type = ir.getIntNTy(sizeof(sig_atomic_t) * CHAR_BIT);
+    auto word = [&](size_t n) { return llvm::ConstantInt::get(code.word, n); };
+    auto load_pointer = [&](size_t offset) {
+        return ir.CreateLoad(code.pointer, code.state_field(offset));
+    };
+    auto field = [&](llvm::Value *value, size_t offset) {
+        return ir.CreateConstInBoundsGEP1_64(ir.getInt8Ty(), value, offset);
+    };
+    auto slot = [&](llvm::Value *table, size_t index) {
+        return ir.CreateGEP(code.pointer, table, word(index));
+    };
+
+    ir.SetInsertPoint(code.add_block("entry"));
+    auto *child = ir.CreateAlloca(ir.getInt8Ty(), word(sizeof(rxvm_jit_state)), "method.state");
+    child->setAlignment(llvm::Align(alignof(rxvm_jit_state)));
+    auto *locals = load_pointer(offsetof(rxvm_jit_state, locals));
+    auto *base = load_pointer(offsetof(rxvm_jit_state, base_locals));
+    auto *pending = load_pointer(offsetof(rxvm_jit_state, pending));
+    auto *step = load_pointer(offsetof(rxvm_jit_state, fused_step));
+    auto *opaque = load_pointer(offsetof(rxvm_jit_state, fused_opaque));
+    auto *step_type = llvm::FunctionType::get(ir.getInt32Ty(),
+        {code.pointer, code.pointer, ir.getInt32Ty(), code.word}, false);
+    auto *first = ir.GetInsertBlock();
+    auto *header = code.add_block("ball.header");
+
+    llvm::Value *retired = ir.getInt64(0);
+    llvm::Value *trips = ir.getInt64(0);
+    auto exit_block = [&](const char *name, llvm::Value *reason, llvm::Value *pc, bool in_callee,
+                          llvm::Value *total) {
+        llvm::IRBuilderBase::InsertPointGuard restore(ir);
+        auto *block = code.add_block(name);
+        ir.SetInsertPoint(block);
+        ir.CreateStore(pc, code.state_field(offsetof(rxvm_jit_state, exit_pc)));
+        ir.CreateStore(trips, code.state_field(offsetof(rxvm_jit_state, iterations)));
+        ir.CreateStore(total, code.state_field(offsetof(rxvm_jit_state, fused_retired)));
+        ir.CreateStore(ir.getInt32(in_callee),
+                       code.state_field(offsetof(rxvm_jit_state, fused_in_callee)));
+        ir.CreateRet(reason);
+        return block;
+    };
+    auto stop = [&](const char *name, rxvm_jit_exit reason, size_t pc, bool in_callee) {
+        return exit_block(name, ir.getInt32(reason), word(pc), in_callee, retired);
+    };
+    auto *ready = ir.CreateAnd(ir.CreateAnd(ir.CreateIsNotNull(locals), ir.CreateIsNotNull(base)),
+        ir.CreateAnd(ir.CreateIsNotNull(fused.test_poll ? code.poll : pending),
+                     ir.CreateIsNotNull(step)));
+    ir.CreateCondBr(ready, header, stop("entry.guard", RXVM_JIT_EXIT_GUARD, region.header_pc, false));
+    ir.SetInsertPoint(header);
+    auto *raw_retired = ir.CreatePHI(integer, 2, "retired");
+    raw_retired->addIncoming(retired, first);
+    retired = raw_retired;
+    auto *raw_trips = ir.CreatePHI(integer, 2, "trips");
+    raw_trips->addIncoming(trips, first);
+    trips = raw_trips;
+
+    auto poll = [&](size_t pc, bool in_callee) {
+        if (fused.header_poll && pc != region.header_pc) {
+            // Only the async test can rendezvous just after the checked poll.
+            // Deliberately ignore the pending result at that boundary.
+            if (fused.test_poll && pc == region.branch_pc && !in_callee)
+                ir.CreateCall(code.poll_type, code.poll, {code.opaque, word(pc)});
+            return;
+        }
+        auto *interrupted = stop("interrupt", RXVM_JIT_EXIT_INTERRUPT, pc, in_callee);
+        if (fused.test_poll) {
+            code.poll_before(pc, interrupted);
+        } else {
+            auto *waiting = ir.CreateLoad(pending_type, pending, "waiting");
+            waiting->setAlignment(llvm::Align(alignof(sig_atomic_t)));
+            waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
+            waiting->setVolatile(true);
+            auto *execute = code.add_block("execute");
+            ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute);
+            ir.SetInsertPoint(execute);
+        }
+    };
+    auto guard = [&](llvm::Value *ok, size_t pc, bool in_callee = false) {
+        auto *success = code.add_block("guard.passed");
+        ir.CreateCondBr(ok, success, stop("opcode.guard", RXVM_JIT_EXIT_GUARD, pc, in_callee));
+        ir.SetInsertPoint(success);
+    };
+    auto retire = [&]() { retired = ir.CreateAdd(retired, ir.getInt64(1)); };
+    auto helper = [&](rxvm_jit_fused_step op, size_t pc, bool in_callee) {
+        poll(pc, in_callee);
+        auto *done = ir.CreateCall(step_type, step, {opaque, code.state, ir.getInt32(op), word(pc)});
+        guard(ir.CreateIsNotNull(done), pc, in_callee);
+        retire();
+    };
+    auto local = [&](size_t index) { return ir.CreateLoad(code.pointer, slot(locals, index)); };
+    auto int_field = [&](llvm::Value *cell) { return field(cell, caller.int_offset); };
+    auto read_int = [&](size_t index) { return ir.CreateLoad(integer, int_field(local(index))); };
+    auto writable_int = [&](llvm::Value *cell) {
+        auto *reference = ir.CreateLoad(code.pointer, field(cell, caller.reference_payload_offset));
+        auto *native = ir.CreateLoad(code.pointer, field(cell, caller.native_ops_offset));
+        return ir.CreateAnd(ir.CreateIsNull(reference), ir.CreateIsNull(native));
+    };
+    auto checked_add = [&](llvm::Value *left, int64_t right) {
+        return ir.CreateBinaryIntrinsic(llvm::Intrinsic::sadd_with_overflow, left, ir.getInt64(right));
+    };
+    auto unlink = [&](size_t pc, size_t index) {
+        poll(pc, false);
+        auto *value = ir.CreateLoad(code.pointer, slot(base, index));
+        ir.CreateStore(value, slot(locals, index));
+        retire();
+    };
+
+    poll(region.header_pc, false);
+    auto *beyond = ir.CreateICmpSGT(read_int(region.iv_reg), read_int(region.bound_reg));
+    auto *condition = local(region.condition_reg);
+    guard(writable_int(condition), region.header_pc);
+    ir.CreateStore(ir.CreateZExt(beyond, integer), int_field(condition));
+    retire();
+
+    poll(region.branch_pc, false);
+    auto *leave = ir.CreateIsNotNull(read_int(region.condition_reg));
+    retire();
+    auto *attribute = code.add_block("minlinkattr1");
+    ir.CreateCondBr(leave, stop("loop.complete", RXVM_JIT_EXIT_RESUME, region.taken_pc, false),
+                    attribute);
+    ir.SetInsertPoint(attribute);
+    poll(region.attribute_pc, false);
+    auto *offset = checked_add(read_int(region.iv_reg), region.offset);
+    auto *one_based = ir.CreateExtractValue(offset, 0);
+    auto *object = local(region.object_reg);
+    auto *count = ir.CreateLoad(code.word, field(object, caller.attribute_count_offset));
+    auto *array = ir.CreateLoad(code.pointer, field(object, caller.attributes_offset));
+    auto *range = ir.CreateAnd(ir.CreateICmpSGT(one_based, ir.getInt64(0)),
+        ir.CreateICmpULE(one_based, ir.CreateZExtOrTrunc(count, integer)));
+    auto *fits = ir.CreateAnd(ir.CreateNot(ir.CreateExtractValue(offset, 1)), range);
+    guard(ir.CreateAnd(fits, ir.CreateIsNotNull(array)), region.attribute_pc);
+    auto *index = ir.CreateSub(one_based, ir.getInt64(1));
+    auto *selected = ir.CreateLoad(code.pointer, ir.CreateGEP(code.pointer, array, index));
+    guard(ir.CreateIsNotNull(selected), region.attribute_pc);
+    ir.CreateStore(selected, slot(locals, region.destination_reg));
+    retire();
+
+    helper(RXVM_JIT_FUSED_MKREF, region.exit_pc, false);
+    unlink(fused.unlink_selected_pc, region.destination_reg);
+    unlink(fused.unlink_argument_pc, fused.argument_reg);
+    helper(RXVM_JIT_FUSED_LINKREF, fused.linkref_pc, false);
+    poll(fused.settype_pc, false);
+    auto *status = field(local(fused.argument_reg), fused.status_offset);
+    auto *flags = ir.CreateLoad(ir.getInt32Ty(), status);
+    ir.CreateStore(ir.CreateOr(ir.CreateAnd(flags, ir.getInt32(fused.type_preserve)),
+                               ir.getInt32(fused.type_flags)), status);
+    retire();
+
+    helper(RXVM_JIT_FUSED_CALL, caller.call_pc, false);
+    helper(RXVM_JIT_FUSED_ASSERT, fused.callee_entry_pc, true);
+    helper(RXVM_JIT_FUSED_NUMSCI, fused.callee_numeric_pc, true);
+    auto child_field = [&](size_t offset) { return field(child, offset); };
+    ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_locals)),
+                   child_field(offsetof(rxvm_jit_state, locals)));
+    ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_base_locals)),
+                   child_field(offsetof(rxvm_jit_state, base_locals)));
+    ir.CreateStore(load_pointer(offsetof(rxvm_jit_state, fused_attributes)),
+                   child_field(offsetof(rxvm_jit_state, attributes)));
+    ir.CreateStore(pending, child_field(offsetof(rxvm_jit_state, pending)));
+    auto *outcome = ir.CreateCall(body, {child, code.poll, code.opaque});
+    auto *pc = ir.CreateLoad(code.word, child_field(offsetof(rxvm_jit_state, exit_pc)));
+    auto *completed = ir.CreateLoad(ir.getInt32Ty(), child_field(offsetof(rxvm_jit_state, completed)));
+    auto *body_retired = ir.CreateAdd(retired, ir.CreateZExt(completed, integer));
+    auto *returned = ir.CreateAnd(ir.CreateICmpEQ(pc, word(fused.callee_ret_pc)),
+                                  ir.CreateICmpEQ(outcome, ir.getInt32(RXVM_JIT_EXIT_RESUME)));
+    auto *ret = code.add_block("callee.ret");
+    ir.CreateCondBr(returned, ret, exit_block("callee.exit", outcome, pc, true, body_retired));
+    ir.SetInsertPoint(ret);
+    retired = ir.CreateAdd(retired, ir.getInt64(region.method->count));
+    helper(RXVM_JIT_FUSED_RET, fused.callee_ret_pc, true);
+    trips = ir.CreateAdd(trips, ir.getInt64(1));
+
+    poll(fused.return_pc, false);
+    auto *has_result = ir.CreateIsNotNull(read_int(caller.result_reg));
+    retire();
+    auto *skip_count_pc = ir.GetInsertBlock();
+    auto *skip_count_retired = retired;
+    auto *increment = code.add_block("count.iadd");
+    auto *latch = code.add_block("loop.latch");
+    ir.CreateCondBr(has_result, increment, latch);
+    ir.SetInsertPoint(increment);
+    poll(caller.count_pc, false);
+    auto *counter = local(caller.count_reg);
+    auto *sum = checked_add(ir.CreateLoad(integer, int_field(counter)), caller.count_step);
+    guard(ir.CreateAnd(ir.CreateNot(ir.CreateExtractValue(sum, 1)), writable_int(counter)),
+          caller.count_pc);
+    ir.CreateStore(ir.CreateExtractValue(sum, 0), int_field(counter));
+    retire();
+    auto *counted = ir.GetInsertBlock();
+    ir.CreateBr(latch);
+    ir.SetInsertPoint(latch);
+    auto *merged_retired = ir.CreatePHI(integer, 2, "after.result.branch");
+    merged_retired->addIncoming(skip_count_retired, skip_count_pc);
+    merged_retired->addIncoming(retired, counted);
+    retired = merged_retired;
+
+    poll(region.latch_pc, false);
+    auto *iv = local(region.iv_reg);
+    auto *next = checked_add(ir.CreateLoad(integer, int_field(iv)), 1);
+    guard(ir.CreateNot(ir.CreateExtractValue(next, 1)), region.latch_pc);
+    ir.CreateStore(ir.CreateExtractValue(next, 0), int_field(iv));
+    retire();
+    raw_retired->addIncoming(retired, ir.GetInsertBlock());
+    raw_trips->addIncoming(trips, ir.GetInsertBlock());
+    ir.CreateBr(header);
+    return graph_acyclic_between_polls(*body, nullptr) &&
+           graph_acyclic_between_polls(*code.entry, header);
+}
+
 void optimize_module(llvm::Module &module, llvm::TargetMachine *target) {
     llvm::LoopAnalysisManager loops;
     llvm::FunctionAnalysisManager functions;
@@ -726,6 +1003,8 @@ bool valid_region(const rxvm_jit_region &region) {
             return valid_method(region);
         case RXVM_JIT_CALLER_LOOP:
             return valid_caller(region);
+        case RXVM_JIT_FUSED_LOOP:
+            return valid_fused(region);
     }
     return false;
 }
@@ -791,7 +1070,8 @@ uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry
 void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &region,
                               const std::shared_ptr<uint64_t> &size) {
     std::string dump_path;
-    if (region.kind == RXVM_JIT_METHOD_TRACE || region.kind == RXVM_JIT_CALLER_LOOP)
+    if (region.kind == RXVM_JIT_METHOD_TRACE || region.kind == RXVM_JIT_CALLER_LOOP ||
+        region.kind == RXVM_JIT_FUSED_LOOP)
         dump_path = scratch_path("CREXX_RXVM_JIT_METHOD_OBJECT");
     if (dump_path.empty() && !size) return;
 
@@ -821,6 +1101,7 @@ void write_code_map(llvm::StringRef path, const rxvm_jit_region &region,
         case RXVM_JIT_ATTRIBUTE_PREFIX: kind = "attribute_prefix"; break;
         case RXVM_JIT_METHOD_TRACE: kind = "method"; break;
         case RXVM_JIT_CALLER_LOOP: kind = "caller"; break;
+        case RXVM_JIT_FUSED_LOOP: kind = "fused"; break;
     }
     std::error_code error;
     llvm::raw_fd_ostream out(path, error, llvm::sys::fs::OF_Append);
@@ -883,6 +1164,9 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
             break;
         case RXVM_JIT_CALLER_LOOP:
             lower_caller_loop(*module, *region);
+            break;
+        case RXVM_JIT_FUSED_LOOP:
+            if (!lower_fused_loop(*module, *region)) return 0;
             break;
     }
     if (llvm::verifyModule(*module)) {

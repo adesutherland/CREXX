@@ -119,6 +119,19 @@ if(BUILD_TESTING)
     set_tests_properties(rxvm_jit_method_bounce PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit"
         LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_fused_loop COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fused_loop.py" fixture
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_fused_loop PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_fused_bounce COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fused_loop.py" bounce
+            $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
+            "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    set_tests_properties(rxvm_jit_fused_bounce PROPERTIES
+        CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit"
+        LABELS "interpreter;jit" TIMEOUT 60)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
         target_compile_definitions(rxbvm_jit_async PRIVATE CREXX_RXVM_JIT_ASYNC_TEST=1)
@@ -132,6 +145,12 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/method_trace.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_method_signal PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
+            LABELS "interpreter;jit;signal" TIMEOUT 60)
+        add_test(NAME rxvm_jit_fused_signal COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fused_loop.py" signal
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_fused_signal PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
             LABELS "interpreter;jit;signal" TIMEOUT 60)
     endif()

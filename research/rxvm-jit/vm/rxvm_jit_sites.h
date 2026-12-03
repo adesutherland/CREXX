@@ -6,6 +6,7 @@
 
 struct module;
 struct proc_runtime;
+union bin_code;
 typedef struct rxvm_jit_sites rxvm_jit_sites;
 
 typedef struct rxvm_jit_site {
@@ -47,6 +48,30 @@ const rxvm_jit_site *rxvm_jit_caller_visit(rxvm_jit_sites *sites,
         size_t return_pc);
 int rxvm_jit_valid_caller_exit(const rxvm_jit_region *region, uint32_t outcome,
                               const rxvm_jit_state *state);
+
+const char *rxvm_jit_decode_fused(rxvm_jit_sites *, const struct module *,
+        const struct proc_runtime *, size_t from_pc, size_t header_pc, int header_poll,
+        rxvm_jit_region *, rxvm_jit_caller *, rxvm_jit_method *, rxvm_jit_fused *,
+        size_t *blocked_target_pc);
+int rxvm_jit_valid_fused_exit(const rxvm_jit_region *, uint32_t outcome,
+        const rxvm_jit_state *);
+int rxvm_jit_fused_install(rxvm_jit_sites *, const rxvm_jit_site *,
+        union bin_code *word, int private_opcode);
+const rxvm_jit_site *rxvm_jit_fused_installed(const rxvm_jit_sites *,
+        const struct proc_runtime *, const union bin_code *word);
+void rxvm_jit_fused_restore(const rxvm_jit_site *);
+typedef enum rxvm_jit_fused_guard_reason {
+    RXVM_JIT_FUSED_ARGUMENT_LIFETIME,
+    RXVM_JIT_FUSED_CALLEE_CHANGED,
+    RXVM_JIT_FUSED_DECIMAL_PROVIDER,
+    RXVM_JIT_FUSED_FRAME_LAYOUT,
+    RXVM_JIT_FUSED_NO_RECYCLED_FRAME,
+    RXVM_JIT_FUSED_MODULE_INITIALIZATION,
+    RXVM_JIT_FUSED_GUARD_REASON_COUNT
+} rxvm_jit_fused_guard_reason;
+void rxvm_jit_fused_guard(const rxvm_jit_site *, rxvm_jit_fused_guard_reason);
+void rxvm_jit_fused_record(const rxvm_jit_site *, uint32_t outcome,
+        const rxvm_jit_state *, int materialized);
 
 /* Call once after each actual native entry. A rejected native result has a
  * guard outcome and no state. */

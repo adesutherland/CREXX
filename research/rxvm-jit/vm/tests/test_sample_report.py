@@ -1,5 +1,6 @@
 """Check exclusive sample attribution using a small macOS call graph."""
 
+from collections import Counter
 from pathlib import Path
 import sys
 import unittest
@@ -25,16 +26,20 @@ Sort by top of stack, same collapsed (when >= 5):
 """
 CODE_MAP = """1000 30 rxvm_method_pc_386_pid_42
 2000 20 rxvm_caller_pc_741_pid_42
+3000 18 rxvm_fused_pc_712_pid_42
 """
 
 
 class SampleReportTest(unittest.TestCase):
     def test_exclusive_counts_and_invalid_pairs(self):
-        pid, total, native, remaining = summarize(SAMPLE, CODE_MAP)
+        calls = Counter()
+        pid, total, native, remaining = summarize(SAMPLE, CODE_MAP, calls)
+        self.assertEqual(calls, {("rxvm_method_pc_386_pid_42", 0): 2})
         self.assertEqual((pid, total), (42, 12))
         self.assertEqual(native, {
             "rxvm_method_pc_386_pid_42": 4,
             "rxvm_caller_pc_741_pid_42": 2,
+            "rxvm_fused_pc_712_pid_42": 0,
         })
         self.assertEqual(remaining, {
             "vm (in rxbvm_jit)": 2,

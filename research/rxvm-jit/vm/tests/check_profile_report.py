@@ -51,6 +51,23 @@ def check_profile_report(root, env):
     require("Match the exact RXBIN, loaded modules, arguments, and canonical dispatch"
             in result.stdout, result)
 
+    fused = dict(caller, region_kind="fused-loop", native_iterations=3, fused_operations=16,
+                 fused_frame_materializations=1, fused_frame_reservations=1,
+                 fused_max_unpolled=42)
+    refused = dict(caller, entries=0, exits=0, decision="refused",
+                   taken_backedges=22, reason="multiple-entry")
+    fused_fields = tuple(dict.fromkeys((*native_fields, *fused, *refused)))
+    profile_fused = write_csv(root / "report-fused.csv", fused_fields, [fused, refused])
+    result = run(profile_fused, stock)
+    require(result.returncode == 0 and "3.00 per native entry" in result.stdout
+            and "1 materialized callee frames" in result.stdout
+            and "22 observed backedges, multiple-entry" in result.stdout
+            and "coverage: 40.00% (16 / 40" in result.stdout, result)
+    invalid = write_csv(root / "report-invalid-fused.csv", fused_fields,
+                        [dict(fused, fused_frame_materializations=2)])
+    result = run(invalid)
+    require(result.returncode == 1 and "inconsistent fused" in result.stderr, result)
+
     partial = write_csv(root / "report-partial.csv", native_fields, [
         dict(method, entries=4, exits=4, native_retired_unknown=1), caller,
         dict(caller, region_kind="attribute-prefix", native_retired_by_exit=""),

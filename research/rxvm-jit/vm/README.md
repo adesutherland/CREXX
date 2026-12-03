@@ -1,6 +1,6 @@
 # Runtime compilation in the switch VM
 
-`rxbvm_jit` runs ordinary RXBIN. With the JIT enabled, a handler records a branch when it selects the same or an earlier instruction. After the normal interrupt check, the VM verifies that execution reached that target in the same frame and image and counts the direct backedge. Once a site reaches its threshold, it checks whether it can lower the loop and whether every external entry passes through the header. LLVM ORC then builds a native function from the decoded bytecode operands. The research switch dispatch calls it directly through a private entry. Each execution owns its profiles and generated code. The serialized bytecode and the prepared instruction words retain their original opcodes.
+`rxbvm_jit` runs ordinary RXBIN. With the JIT enabled, a handler records a branch when it selects the same or an earlier instruction. After the normal interrupt check, the VM verifies that execution reached that target in the same frame and image and counts the direct backedge. Once a site reaches its threshold, it checks whether it can lower the loop and whether every external entry passes through the header. LLVM ORC then builds a native function from the decoded bytecode operands. The research switch dispatch calls it directly through a private entry. Each execution owns its profiles and generated code. The serialized bytecode always retains its original opcodes. The fused-loop experiment installs a temporary private instruction in the prepared switch image.
 
 The first lowering covers an in-place local integer increment by a positive literal, a conditional branch around a literal-name `SIGNAL` carrying that register, and a conditional backedge with a literal bound. It validates branch, handler, procedure and supported jump-table targets across the module. For this four-instruction shape, excluding every other entry into the interior proves the header dominates the latch. An unresolved transfer or table conservatively blocks the proof. A site that fails selection continues in the interpreter.
 
@@ -38,7 +38,7 @@ Two options test the boundaries of a direct method call independently.
   cleanup resume at the responsible instruction. The next reference, call
   and return still execute in the VM.
 
-## Why the current Bounce regions save little time
+## Why separate method and caller regions save little time
 
 The common trip starts in the interpreter. It constructs a reference to
 the next ball, binds the receiver, sets its status, and activates a real
@@ -76,26 +76,85 @@ This demonstrates what a wide native loop can achieve under a simpler
 representation and interrupt contract. Its speedup cannot be assigned
 to widening the region alone. [Packed kernel experiment](../bridge/README.md).
 
-The next experiment should install a private native-block opcode in the
-prepared execution image at a hot caller header. Give that entry explicit
-exits and let its common path cross the resolved method call, its return,
-and the backedge. Multiple ball updates can then share one native entry.
-On a collision, guard or interrupt, restore the canonical PC, logical
-frames, numeric contexts, return destination and all observable bindings
-and writes. Invalidate the installed entry before a relink retires its
-code. Measure updates per native entry, interpreter frame activations,
-exit reasons, and whole-program time on unchanged RXBIN. Cross-call
-tracing with reconstructible frames has published precedent.
-[Gal et al., PLDI 2009, sections 3.1–3.3](https://doi.org/10.1145/1542476.1542528).
+## A single native entry across a bytecode call
 
-For the fused loop, compare precise per-instruction polling with a poll
-at the per-ball header. The current image's backedge at word 748 targets
-the bound test at word 712. A no-collision trip back to that header
-executes 41 canonical instructions across caller and callee. Header
-polling would let an external handler see the next ball boundary or an
-earlier return to the VM. A graph check can verify that every cycle crosses
-a poll and bound the number of instructions between polls. Synchronous
-signals and overflow still identify the instruction that raised them.
+Set `CREXX_RXVM_JIT=fused` to count taken backedges and try the cross-call
+loop decoder. It recognizes a counted traversal of an attribute array and a
+resolved, same-module, single-receiver bytecode method with a supported
+integer body. An entry into the middle of the caller region disqualifies it.
+A compiled site replaces the prepared header's bound test with a private
+opcode. Both the index increment and the backedge execute in the LLVM
+function. The next receiver can therefore be updated before control returns
+to the interpreter. Cross-call tracing with reconstructible frames has
+published precedent. [Gal et al., PLDI 2009, sections 3.1–3.3](https://doi.org/10.1145/1542476.1542528).
+
+The generated path borrows a callee frame's value storage across trips.
+Small VM helpers carry out reference binding, call setup, the receiver and
+numeric prologue, and return-value transfer. The checked integer body uses
+the static decNumber provider and can defer synchronizing its decimal cache
+until an exit activates the child. An unrecognized provider takes the normal
+VM path. A collision transfers to the
+original bytecode with the child frame active. An arithmetic guard transfers
+before the offending operation, preserving the child's earlier writes and
+aliases so the usual instruction raises the synchronous Rexx condition.
+The experiment targets one resolved call. Collision handlers that call
+`intabs` still run through the interpreter.
+
+The default `CREXX_RXVM_JIT_POLL=strict` checks for an external interrupt at
+each reached canonical instruction boundary. Set `CREXX_RXVM_JIT_POLL=header`
+to check before the per-ball bound test and when execution returns to the VM.
+The decoder computes the longest path to a checked header or an exit. ORC
+also checks that cutting the polled header breaks every cycle in the emitted
+control-flow graph, including the inlined method. In the optimized Bounce
+image, word 748 branches to word 712. A no-collision trip retires 41 bytecodes.
+The bound includes the optional count increment and is 42. It measures
+bytecodes, so it gives no wall-clock latency guarantee. An interrupt arriving
+just after the header can observe the completed ball on the next trip, or enter
+the interpreter earlier at a collision. Synchronous conditions keep their
+original faulting instruction in both modes. When a ball first needs a
+reference identity, header mode exits at `MKREF` for allocation. This can
+increase its entry count and reduce the number of inlined returns compared
+with strict mode on the same input.
+
+The fused fixture checks a retained caller reference after return, the old
+and new field values at an overflow, and distinct caller and child numeric
+formats. Real SIGUSR1 tests inject an event after the header and inside
+the method. A separate case follows a collision into bytecode while a
+signal is pending. Relinking on that cold path retires the installed header.
+The external-entry variant verifies the refusal reason and exact target PC.
+
+### Where the fused loop still spends time
+
+Both fused modes reduced whole-process time on the standard and extended
+Bounce runs on macOS and Linux. A single repetition ran fastest on the
+stock switch VM. Precise polling retained most of the sustained gain.
+Comparing the old policy with the fused policy in the same executable
+isolates this result from relinking the VM. The frozen previous JIT is
+also needed because changing the binary affected the old policy's timing.
+
+The method block ends at the first taken collision arm. Bounce's four wall
+tests therefore keep a ceiling on the number of consecutive balls one entry
+can complete. Ordinary passes also call back into the VM to implement the
+reference and return contracts. A retired-bytecode count includes those
+helpers. In address-mapped samples on both ARM64 hosts, the VM helper that
+bridges these operations accounted for more exclusive samples than the LLVM
+body. On macOS, matching sampled return addresses to the actual generated
+object identified `MKREF` and `RET` as the two largest helper call sites.
+
+First test a fast path for an existing valid reference or a proven scalar
+return, keeping identical entry and exit counts. Preserve retains, aliases,
+destination cleanup, and precise exits. Compare it against the existing
+strict mode. To measure the value of a longer region, handle a collision
+path through its velocity update and return, then check for a reduction in
+materialized frames and native-to-VM transfers. The `intabs` call, checked
+arithmetic, and alias-visible field writes remain part of that path.
+
+Canonical RexxCPS illustrates the cost of discovery when no region qualifies.
+In the optimized image the frequently taken branch at word 650 jumps back
+to a decimal comparison at 549. The counted traversal from 1124 to 469
+lacks the supported receiver/call sequence. The refusal profile distinguishes
+these cases. A first improvement for this workload is to stop charging
+repeated discovery costs at known misses when profiling is off.
 
 ## Build and run the tests
 
@@ -115,7 +174,8 @@ build=$(mktemp -d)
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCREXX_RXVM_JIT_TEST=ON -DCREXX_VM_PROFILING=OFF \
     -DLLVM_DIR="$("${LLVM_CONFIG:-llvm-config}" --cmakedir)"
-cmake --build "$build" --target rxas rxbvm rxbvm_jit test_rxvm_jit_native_exits benchmark_awfy_bounce_opt_artifact
+cmake --build "$build" --target rxas rxbvm rxbvm_jit test_rxvm_jit_native_exits \
+    benchmark_awfy_bounce_opt_artifact benchmark_rexxcps_levelb_opt_artifact
 # On POSIX hosts, also build the external-signal test executable.
 cmake --build "$build" --target rxbvm_jit_async
 ctest --test-dir "$build" -R '^rxvm_jit_' --output-on-failure
@@ -141,11 +201,12 @@ directory the two workloads run as follows.
 
 ```sh
 export CREXX_PROVIDER_PATH="$PWD/providers"
-CREXX_RXVM_JIT=methods ./rxbvm_jit ../tests/benchmarks/benchmark_awfy_bounce_opt.rxbin library.rxbin -a 3200
-CREXX_RXVM_JIT=methods ./rxbvm_jit ../tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin library.rxbin
+CREXX_RXVM_JIT=fused CREXX_RXVM_JIT_POLL=header ./rxbvm_jit ../tests/benchmarks/benchmark_awfy_bounce_opt.rxbin library.rxbin -a 3200
+CREXX_RXVM_JIT=fused CREXX_RXVM_JIT_POLL=header ./rxbvm_jit ../tests/benchmarks/benchmark_rexxcps_levelb_opt.rxbin library.rxbin
 ```
 
-Use `./rxbvm` for the stock switch control. Use one and 32,000 repetitions
+Use `CREXX_RXVM_JIT_POLL=strict` in the same executable for the strict comparison,
+and `./rxbvm` for the stock switch control. Use one and 32,000 repetitions
 for the short and extended Bounce comparisons. Canonical RexxCPS takes no
 arguments and reports its own clause rate.
 
@@ -162,6 +223,25 @@ llvm-objdump -h "$vm"
 llvm-nm -n "$vm" | rg 'rxvm_run_owned_core|rxvm_handler_CALL1_REG_FUNC_REG'
 llvm-objdump -d --no-show-raw-insn "$vm" > "$scratch/disassembly"
 ```
+
+For a research-only edit, also compare the ordinary switch VM with a frozen
+build using the same inputs, compiler and flags. Check every text symbol's
+name and address and inspect any changed instruction bytes. Set `section=.text`
+on ELF or `section=__TEXT,__text` on Mach-O before running the comparison.
+
+```sh
+for side in before after; do
+    vm="$scratch/$side/rxbvm"
+    llvm-nm -n "$vm" | awk '$2 ~ /^[tT]$/' > "$scratch/$side.symbols"
+    llvm-objcopy --dump-section "$section=$scratch/$side.text" "$vm" "$scratch/copy"
+done
+diff -u "$scratch/before.symbols" "$scratch/after.symbols"
+cmp "$scratch/before.text" "$scratch/after.text"
+```
+
+A changed text size or a moved handler is layout drift. Identical addresses
+can coexist with changed instruction contents, such as a different immediate
+carrying a diagnostic source line. Use disassembly to identify those changes.
 
 Compare text section address and length, image-relative symbol addresses
 and instructions at differences. A different executable hash can be as
@@ -194,6 +274,7 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `compiled`, `entries`, `native_iterations` | Compilation succeeded, native code was entered, and integer increments were actually committed, respectively. A compiled site can have zero entries. |
 | `exits`, `normal_exits`, `signals`, `interrupts`, `guards` | Total native returns and their outcomes. `signals` counts native raises. `interrupts` counts returns for pending events. `guards` counts native guard exits. |
 | `runtime_guards` | The VM declined entry to a compiled site because the live register binding or representation required interpreter handling. |
+| `fused_runtime_guards_by_reason` | Counts failed reservations by cause, including provider selection, callee identity, frame capacity and argument lifetime. A site may have compiled without entering any generated code. |
 | `region_kind`, `attribute_links`, `around_exits` | The recognized lowering and its completed native attribute selections and loop-exit branches. `native_iterations` stays zero when only a prefix of the loop ran natively. |
 | `attribute_pc`, `exit_pc`, `taken_pc` | For an attribute prefix these identify the guarded lookup, the original `MKREF` that consumes a successful lookup, and the continuation beyond the loop. |
 | `method_visits`, `method_side_exits` | In `methods` mode the threshold counts calls reaching the checked prologue. A side exit resumes at a forward branch's fallthrough or after its compiled prefix. A normal exit resumes at the original `RET`. |
@@ -202,6 +283,8 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `method_call_cache_hits` | Visits that found an already compiled entry in the caller-site cache. The live receiver and frame guards still run. |
 | `method_call_handoffs` | Warm direct calls that entered the native method through the callee-entry shortcut. |
 | `caller_visits`, `caller_operations` | Returns observed at a candidate caller site and bytecode operations actually retired by its native continuation. A caller entry covers part of one trip. `attribute_links` counts resumes at `MKREF` and `around_exits` counts branches out of the loop. |
+| `fused_installations`, `fused_frame_reservations`, `fused_frame_materializations` | Installed private headers, callee frames borrowed for native entries, and those made active on child exits. |
+| `fused_operations`, `native_iterations`, `fused_side_exits`, `fused_max_unpolled` | In a fused row these count all retired original caller and callee instructions, inlined returns completed, transfers to child cold paths, and the graph-proved maximum distance between polls or exits. |
 | `native_retired_by_exit`, `native_retired_unknown` | Method and caller transfer counts grouped by outcome, canonical resume word and retired bytecode length. Each bin has the form `outcome@pc:length=count`. Unknown transfers have no valid length sample. |
 
 Use `python3 profile_report.py "$build/sites.csv"` from this directory to
@@ -229,7 +312,7 @@ active sites shows coverage as unavailable.
 
 To inspect what actually ran, set `CREXX_RXVM_JIT_METHOD_OBJECT` to an
 absolute path for a new scratch file on macOS or Linux. ORC writes the
-first compiled method or caller continuation's relocatable object and uses
+first compiled method, caller continuation or fused loop's relocatable object and uses
 that same buffer for execution. Enable only the caller option to capture its
 object specifically. Run `llvm-objdump -d --no-show-raw-insn` on the file and match
 exit coordinates against the site profile and the same RXBIN disassembly.
@@ -240,17 +323,22 @@ absolute scratch path. After linking each native region, the backend appends
 its actual start and object symbol extent in hexadecimal, followed by a label
 with the region kind, decimal canonical entry PC and process ID. For example,
 Bounce's method has label `rxvm_method_pc_386_pid_<pid>` and the caller
-continuation has `rxvm_caller_pc_741_pid_<pid>`. On macOS, start sampling
+continuation has `rxvm_caller_pc_741_pid_<pid>`. Fused Bounce uses `rxvm_fused_pc_712_pid_<pid>`. On macOS, start sampling
 once the map contains the desired regions, then run the report from this
 directory.
 
 ```sh
 sample "$vm_pid" 3 1 -file "$scratch/sampled.txt"
-python3 sample_report.py "$scratch/sampled.txt" "$scratch/code.map"
+python3 sample_report.py --calls "$scratch/sampled.txt" "$scratch/code.map"
 ```
 
 The report subtracts immediate child counts from each node in the main-thread
 call graph. It maps single unknown addresses and reports sample shares.
+With `--calls`, it also counts samples below each generated return address.
+Match the offset to the instruction following a call in the captured
+object. In the fused loop, the immediate canonical PC passed to the helper
+identifies the original operation. These callee counts are inclusive and
+can overlap the exclusive leaf-symbol counts above them.
 On Linux, use `perf record -- …` followed by `perf script -F pid,ip,sym` and
 match the instruction addresses for that PID against the map's half-open ranges.
 

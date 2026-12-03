@@ -1297,6 +1297,24 @@ static void rxvm_release_frame_reference_lifetimes(stack_frame *frame) {
     frame->has_reference_lifetimes = 0;
 }
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+RX_INLINE void rxvm_bind_reference_cell(stack_frame *frame, value *destination,
+                                         rxvm_reference_cell *cell, int frame_owner) {
+    if (frame_owner) frame->has_reference_lifetimes = 1;
+    else rxvm_mark_reference_lifetime_ancestors(frame);
+    clear_value_contents(destination);
+    rxvm_reference_value_set_payload(destination, cell);
+}
+#define RXVM_BIND_MKREF(frame_, destination_, cell_, frame_owner_)             \
+    rxvm_bind_reference_cell(frame_, destination_, cell_, frame_owner_);
+#else
+#define RXVM_BIND_MKREF(frame_, destination_, cell_, frame_owner_)             \
+    if (frame_owner_) frame_->has_reference_lifetimes = 1;                      \
+    else rxvm_mark_reference_lifetime_ancestors(frame_);                       \
+    clear_value_contents(destination_);                                        \
+    rxvm_reference_value_set_payload(destination_, cell_);
+#endif
+
 /* This defines the expected max number of args - if a call has more args than
  * this then an oversized block will be malloced
  * In terms of memory usage / waste each one is only 2 x pointer size */
@@ -2132,7 +2150,24 @@ static char *build_runtime_factory_descriptor(const string_constant *interface_s
 enum {
     RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT = OP_MAX_INSTRUCTIONS,
     RXVM_PRIVATE_R1_RELINK_REG_REG
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    , RXVM_PRIVATE_FUSED_LOOP
+#endif
 };
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+static void rxvm_restore_fused_image(module *mod) {
+    if (!mod->execution_image || !mod->segment.binary) return;
+    for (size_t pc = 0; pc < mod->segment.inst_size; ) {
+        const bin_code *canonical = &mod->segment.binary[pc];
+        bin_code *word = &mod->execution_image[pc];
+        if (word->instruction.opcode == RXVM_PRIVATE_FUSED_LOOP) *word = *canonical;
+        const int operands = canonical->instruction.no_ops;
+        if (operands < 0 || (size_t)operands >= mod->segment.inst_size - pc) break;
+        pc += (size_t)operands + 1;
+    }
+}
+#endif
 
 static int rxvm_private_r2_copyattr1_candidate(const module *mod,
                                                size_t instruction_index) {
@@ -3856,6 +3891,10 @@ void rxvm_rebuild_graph_bindings(rxvm_context *context) {
     size_t binding_index;
 
     if (!context) return;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    for (module_index = 0; module_index < context->num_modules; ++module_index)
+        rxvm_restore_fused_image(context->modules[module_index]);
+#endif
     rxvm_free_graph_bindings(context);
     for (module_index = 0u; module_index < context->num_modules; module_index++) {
         module *mod;
@@ -4441,12 +4480,20 @@ static void rxsignal_clear_handler_stack(stack_frame *frame) {
 }
 
 /* Stack Frame Factory */
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+RX_INLINE stack_frame *frame_f_prepare(
+#else
 RX_INLINE stack_frame *frame_f(
+#endif
                     proc_runtime *procedure,
                     int no_args,
                     stack_frame *parent,
                     bin_code *return_pc,
-                    value *return_reg) {
+                    value *return_reg
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+                    , int sync_decimal
+#endif
+                    ) {
     stack_frame *this;
     size_t num_locals;
     size_t nominal_num_locals;
@@ -4645,7 +4692,11 @@ RX_INLINE stack_frame *frame_f(
         this->num_context = parent->num_context;
 
         // Set the numeric context of the decimal plugin
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+        if (this->decimal && sync_decimal) {
+#else
         if (this->decimal) {
+#endif
             this->decimal->num_context = &this->num_context;
             this->decimal->syncNumericContext(this->decimal);
         }
@@ -4760,6 +4811,13 @@ RX_INLINE stack_frame *frame_f(
 
     return this;
 }
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+RX_INLINE stack_frame *frame_f(proc_runtime *procedure, int no_args, stack_frame *parent,
+                               bin_code *return_pc, value *return_reg) {
+    return frame_f_prepare(procedure, no_args, parent, return_pc, return_reg, 1);
+}
+#endif
 
 /* Clear Stack Frame - deallocating register contents and plugins */
 RX_INLINE void clear_frame(stack_frame *frame) {
@@ -5561,6 +5619,11 @@ static void rxvm_prepare_execution_image(
         (void)handler_address_map__;
         (void)private_r2_handler__;
         (void)private_r1_handler__;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+        if (vm_module__->execution_image[vm_instruction__].instruction.opcode ==
+                RXVM_PRIVATE_FUSED_LOOP)
+            vm_module__->execution_image[vm_instruction__] = vm_module__->segment.binary[vm_instruction__];
+#endif
 #else
         vm_module__->execution_image[vm_instruction__].handler =
                 vm_opcode__ < OP_MAX_INSTRUCTIONS
@@ -5618,12 +5681,15 @@ typedef enum rxvm_handler_result {
 
 /* Use inside a handler block with a frame identifier and simple operands.
  * Read each operand in its original assignment, including the stock opNI. */
-#define RXVM_APPLY_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)    \
+#define RXVM_SET_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)      \
     frame_->num_context.digits = digits_;                                      \
     frame_->num_context.fuzz = 0;                                               \
     frame_->num_context.form = 1;                                               \
     frame_->num_context.casetype = (int)casetype_;                              \
-    frame_->num_context.standard = (int)standard_;                              \
+    frame_->num_context.standard = (int)standard_;
+
+#define RXVM_APPLY_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)    \
+    RXVM_SET_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)          \
     if (frame_->decimal) {                                                      \
         frame_->decimal->syncNumericContext(frame_->decimal);                  \
     }
@@ -6578,6 +6644,154 @@ static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_run_caller_loop(
     if (boundary->profile_enabled) rxvm_jit_site_record(site, outcome, &state);
     return image + state.exit_pc;
 }
+
+typedef struct {
+    rxvm_context *vm;
+    stack_frame *caller;
+    stack_frame *callee;
+    const rxvm_jit_region *region;
+    int in_callee;
+    int reference_oom;
+} rxvm_jit_fused_run;
+
+/* The loop may release ordinary buffers and reference retains. Native
+ * payload callbacks, including callbacks on owned children, stay in the VM. */
+static int rxvm_jit_fused_can_discard(const value *v) {
+    return v && !v->native_payload_ops && !v->attributes && !v->unlinked_attributes &&
+           !v->attribute_buffers;
+}
+
+static int rxvm_jit_fused_make_reference(rxvm_jit_fused_run *run) {
+    const rxvm_jit_region *region = run->region;
+    stack_frame *caller = run->caller;
+    value *root = caller->locals[region->object_reg];
+    value *target = caller->locals[region->destination_reg];
+    value *destination = caller->locals[region->fused->mkref_reg];
+    rxinteger index;
+    if (!root || !target || root != caller->baselocals[region->object_reg] ||
+        !rxinteger_checked_add(caller->locals[region->iv_reg]->int_value, region->offset, &index) ||
+        index < 1 || (size_t)index > root->num_attributes ||
+        !root->attributes || !root->unlinked_attributes ||
+        root->attributes[index - 1] != target || root->unlinked_attributes[index - 1] != target ||
+        !rxvm_jit_fused_can_discard(destination) ||
+        (region->fused->header_poll && !target->reference_identity)) return 0;
+
+    rxvm_reference_cell *cell = rxvm_reference_identity_for_context(
+            &run->vm->references, target, RXVM_REF_ATTRIBUTE, NULL,
+            region->destination_reg, NULL);
+    if (!cell) {
+        run->reference_oom = 1;
+        return 0;
+    }
+    rxvm_bind_reference_cell(caller, destination, cell, 1);
+    return 1;
+}
+
+static int rxvm_jit_fused_step_vm(void *opaque, rxvm_jit_state *state,
+                                 uint32_t step, size_t pc) {
+    rxvm_jit_fused_run *run = opaque;
+    stack_frame *caller = run->caller;
+    stack_frame *callee = run->callee;
+    const rxvm_jit_region *region = run->region;
+    const rxvm_jit_fused *fused = region->fused;
+    const size_t recv_reg = region->method->receiver_reg;
+    switch (step) {
+    case RXVM_JIT_FUSED_MKREF:
+        return !run->in_callee && pc == region->exit_pc && rxvm_jit_fused_make_reference(run);
+    case RXVM_JIT_FUSED_LINKREF: {
+        if (run->in_callee || pc != fused->linkref_pc) return 0;
+        value *target = rxvm_reference_cell_target(
+                rxvm_reference_payload_cell(caller->locals[fused->mkref_reg]));
+        if (!target) return 0;
+        caller->locals[fused->argument_reg] = target;
+        return 1;
+    }
+    case RXVM_JIT_FUSED_CALL:
+        if (run->in_callee || pc != region->caller->call_pc) return 0;
+        memcpy(callee->locals, callee->baselocals, fused->callee_locals * sizeof(*callee->locals));
+        callee->locals[recv_reg] = callee->baselocals[recv_reg] = caller->locals[fused->argument_reg];
+        callee->return_reg = caller->locals[region->caller->result_reg];
+        callee->num_context = caller->num_context;
+        state->fused_attributes = NULL;
+        run->in_callee = 1;
+        return 1;
+    case RXVM_JIT_FUSED_ASSERT: {
+        if (!run->in_callee || pc != fused->callee_entry_pc) return 0;
+        value *receiver = callee->locals[recv_reg];
+        if (!receiver || value_is_uninitialized_object(receiver) || !receiver->attributes ||
+            receiver->num_attributes < region->method->max_attr) return 0;
+        state->fused_attributes = receiver->attributes;
+        return 1;
+    }
+    case RXVM_JIT_FUSED_NUMSCI: {
+        if (!run->in_callee || pc != fused->callee_numeric_pc) return 0;
+        const bin_code *numeric = callee->procedure->binarySpace->binary + pc;
+        rxinteger digits = numeric[1].iconst;
+        rxinteger casetype = numeric[2].iconst;
+        rxinteger standard = numeric[3].iconst;
+        if (digits < 5 || casetype < 1 || casetype > 2 || standard < 1 || standard > 2)
+            return 0;
+        RXVM_SET_SCIENTIFIC_CONTEXT(callee, digits, casetype, standard)
+        return 1;
+    }
+    case RXVM_JIT_FUSED_RET: {
+        if (!run->in_callee || pc != fused->callee_ret_pc) return 0;
+        value *source = callee->locals[fused->callee_return_reg];
+        value *destination = callee->return_reg;
+        if (source != callee->baselocals[fused->callee_return_reg] ||
+            !rxvm_jit_fused_can_discard(destination)) return 0;
+        move_value(destination, source);
+        run->in_callee = 0;
+        return 1;
+    }
+    default:
+        return 0;
+    }
+}
+
+static stack_frame *rxvm_jit_fused_reserve(rxvm_context *vm, stack_frame *caller,
+        const rxvm_jit_region *region, bin_code *image, rxvm_jit_fused_guard_reason *reason) {
+    *reason = RXVM_JIT_FUSED_FRAME_LAYOUT;
+#ifdef SAFE_RECYCLED_STACKFRAMES
+    return NULL;
+#endif
+    const rxvm_jit_fused *fused = region->fused;
+    if (!fused || !region->caller || !region->method ||
+        region->caller->max_reg >= caller->number_locals || !caller->locals || !caller->baselocals)
+        return NULL;
+    *reason = RXVM_JIT_FUSED_MODULE_INITIALIZATION;
+    if (vm->initialized_module_count != vm->num_modules) return NULL;
+    *reason = RXVM_JIT_FUSED_CALLEE_CHANGED;
+    if (image[region->caller->call_pc + 2].handler != fused->callee) return NULL;
+
+    /* The verified static decNumber provider's sync only caches its current
+     * digits, clamp and rounding. No native operation in the fused region
+     * uses it. The caller keeps that cache until a real child is activated. */
+    const rxvmplugin_instance *decimal = &vm->plugin_instances.entries[RXVM_PLUGIN_DECIMAL];
+    *reason = RXVM_JIT_FUSED_DECIMAL_PROVIDER;
+    if (!caller->decimal || decimal->plugin != &caller->decimal->base || !decimal->descriptor ||
+        decimal->descriptor->library || strcmp(decimal->descriptor->name, "decnumber") != 0 ||
+        !caller->decimal->base.version ||
+        strcmp(caller->decimal->base.version, "Plugin:0.1 Library:3.64") != 0) return NULL;
+
+    proc_runtime *procedure = (proc_runtime *)fused->callee;
+    const size_t recv_reg = region->method->receiver_reg;
+    *reason = RXVM_JIT_FUSED_FRAME_LAYOUT;
+    if (!procedure->binarySpace || procedure->binarySpace->module->state < RXVM_MOD_THREADED ||
+        !procedure->frame_free_list || !recv_reg) return NULL;
+    stack_frame *spare = *procedure->frame_free_list;
+    *reason = RXVM_JIT_FUSED_NO_RECYCLED_FRAME;
+    if (!spare || spare->nominal_number_locals <= recv_reg) return NULL;
+    value *arg_count = spare->baselocals[recv_reg - 1];
+    *reason = RXVM_JIT_FUSED_ARGUMENT_LIFETIME;
+    if (!rxvm_jit_fused_can_discard(arg_count) || arg_count->reference_payload ||
+        arg_count->reference_identity) return NULL;
+
+    /* Borrow the real recycled value slots without activating their frame.
+     * The canonical CALL owns allocation when no spare is available. */
+    *reason = RXVM_JIT_FUSED_FRAME_LAYOUT;
+    return frame_f_prepare(procedure, 1, caller, image + fused->return_pc, NULL, 0);
+}
 #endif
 
 typedef enum rxvm_sparse_safepoint_kind {
@@ -6786,6 +7000,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     rxvm_jit_call_boundary *jit_caller_loop = NULL;
     int jit_method_from_call = 0;
     int jit_method_cache = 0;
+    int jit_fused = 0;
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
     rxvm_jit_poll_state jit_poll = { &pending_interrupts };
@@ -6962,16 +7177,20 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         const char *caller = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
         int caller_loop = caller && strcmp(caller, "1") == 0;
         int loops = enabled && strcmp(enabled, "1") == 0;
+        if (enabled && strcmp(enabled, "fused") == 0) {
+            jit_fused = !previous_pending_interrupts;
+            caller_loop = 0;
+        }
         jit_method_cache = enabled && strcmp(enabled, "methods") == 0;
         int methods = jit_method_cache ||
                       (enabled && strcmp(enabled, "methods-uncached") == 0);
-        if (methods || loops || caller_loop) {
+        if (methods || loops || caller_loop || jit_fused) {
             jit_sites = rxvm_jit_sites_create();
             jit_generation = context->semantic_generation;
             jit_module_count = context->num_modules;
             if (jit_sites) {
                 if (methods) jit_method_entry = &jit_request;
-                if (loops) jit_backedge = &jit_request;
+                if (loops || jit_fused) jit_backedge = &jit_request;
 
                 const char *handoff = getenv("CREXX_RXVM_JIT_CALL_HANDOFF");
                 const char *profile = getenv("CREXX_RXVM_JIT_PROFILE");
@@ -7556,6 +7775,25 @@ rxvm_jit_enter:
         RXVM_OWNER_DISPATCH();
     }
 
+rxvm_jit_retire:
+    /* Any installed opcode is restored before releasing its native entry. */
+    rxvm_jit_sites_destroy(jit_sites);
+    jit_sites = NULL;
+    jit_request.target = NULL;
+    jit_backedge = NULL;
+    jit_method_entry = NULL;
+    jit_call_boundary.sites = NULL;
+    jit_call_boundary.method = NULL;
+    jit_call_boundary.caller = NULL;
+    jit_call_handoff = NULL;
+    jit_caller_loop = NULL;
+    jit_fused = 0;
+    handler_state.jit_backedge = NULL;
+    handler_state.jit_method_entry = NULL;
+    handler_state.jit_call_handoff = NULL;
+    handler_state.jit_caller_loop = NULL;
+    goto rxvm_jit_interpret;
+
 CASE_START:
     if (jit_request.target) {
         const bin_code *selected = jit_request.target;
@@ -7565,19 +7803,7 @@ CASE_START:
 
         if (jit_generation != context->semantic_generation ||
             jit_module_count != context->num_modules || context->link_dirty) {
-            /* Relinking can refresh a dispatch image in place. */
-            rxvm_jit_sites_destroy(jit_sites);
-            jit_sites = NULL;
-            jit_backedge = NULL;
-            jit_method_entry = NULL;
-            jit_call_boundary.sites = NULL;
-            jit_call_boundary.caller = NULL;
-            jit_call_handoff = NULL;
-            jit_caller_loop = NULL;
-            handler_state.jit_backedge = NULL;
-            handler_state.jit_method_entry = NULL;
-            handler_state.jit_call_handoff = NULL;
-            handler_state.jit_caller_loop = NULL;
+            goto rxvm_jit_retire;
         } else if (selected == pc && jit_request.frame == current_frame &&
                    jit_request.image == current_execution_base &&
                    !current_frame->is_interrupt && !context->debug_mode) {
@@ -7595,21 +7821,96 @@ CASE_START:
                     jit_site = rxvm_jit_method_visit(jit_sites, current_module,
                             current_frame->procedure, VM_CANONICAL_INDEX(pc));
                 }
-            } else {
+            } else if (!jit_fused || pc->instruction.opcode != RXVM_PRIVATE_FUSED_LOOP) {
                 jit_site = rxvm_jit_site_visit(jit_sites, current_module,
                         current_frame->procedure, jit_request.source_pc,
                         VM_CANONICAL_INDEX(pc));
-            }
+            } else goto rxvm_jit_interpret;
             /* A signal can arrive while compiling a newly hot site. */
             if (pending_interrupts) goto INTERRUPT;
             if (jit_site) {
                 if (jit_method_entry) goto rxvm_jit_enter_method;
+                if (jit_fused) {
+                    rxvm_jit_fused_install(jit_sites, jit_site, pc, RXVM_PRIVATE_FUSED_LOOP);
+                    goto rxvm_jit_interpret;
+                }
                 goto rxvm_jit_enter;
             }
         }
     }
 rxvm_jit_interpret:
     switch ((instructions)(pc->instruction.opcode)) {
+    case RXVM_PRIVATE_FUSED_LOOP: {
+        if (jit_fused && !rxvm_jit_current_call_boundary(&jit_call_boundary, context))
+            goto rxvm_jit_retire;
+        const rxvm_jit_site *site = jit_fused ?
+                rxvm_jit_fused_installed(jit_sites, current_frame->procedure, pc) : NULL;
+        if (!site) {
+            /* A nested run can encounter the outer owner's patched word. */
+            *pc = *VM_CANONICAL_POINTER(VM_CANONICAL_INDEX(pc));
+            goto rxvm_jit_interpret;
+        }
+        if (current_frame->is_interrupt || context->debug_mode) {
+            rxvm_jit_fused_restore(site);
+            goto rxvm_jit_interpret;
+        }
+        if (pending_interrupts) goto INTERRUPT;
+
+        const rxvm_jit_region *region = &site->region;
+        rxvm_jit_fused_guard_reason guard_reason;
+        stack_frame *callee = rxvm_jit_fused_reserve(context, current_frame, region,
+                                                   current_execution_base, &guard_reason);
+        if (!callee) {
+            rxvm_jit_fused_guard(site, guard_reason);
+            rxvm_jit_fused_restore(site);
+            goto rxvm_jit_interpret;
+        }
+        rxvm_jit_fused_run run = {
+            .vm = context, .caller = current_frame, .callee = callee, .region = region,
+        };
+        rxvm_jit_state state = {
+            .locals = current_locals, .base_locals = current_frame->baselocals,
+            .pending = &pending_interrupts, .fused_locals = callee->locals,
+            .fused_base_locals = callee->baselocals, .fused_opaque = &run,
+            .fused_step = rxvm_jit_fused_step_vm,
+        };
+        uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, &jit_poll);
+        if (state.fused_in_callee != (unsigned)run.in_callee ||
+            state.exit_pc >= current_binary_space->inst_size ||
+            !rxvm_jit_valid_fused_exit(region, outcome, &state) ||
+            (run.reference_oom && (run.in_callee || outcome != RXVM_JIT_EXIT_GUARD ||
+                                   state.exit_pc != region->exit_pc))) {
+            free_frame(callee);
+            rxvm_jit_fused_record(site, RXVM_JIT_EXIT_GUARD, NULL, 0);
+            fprintf(stderr, "PANIC - Invalid native RXVM fused continuation\n");
+            rc = RXSIGNAL_FAILURE;
+            goto interprt_finished;
+        }
+        if (jit_call_boundary.profile_enabled)
+            rxvm_jit_fused_record(site, run.reference_oom ? RXVM_JIT_EXIT_SIGNAL : outcome,
+                                  &state, run.in_callee);
+        if (run.in_callee) {
+            VM_ACTIVATE_FRAME(callee, RXVM_TRANSITION_CALL);
+            callee->decimal->num_context = &callee->num_context;
+            callee->decimal->syncNumericContext(callee->decimal);
+        } else {
+            free_frame(callee);
+            /* A pending event leaves via the owner before this header can run
+             * again. A representation guard needs an interpreted retry. */
+            if (outcome == RXVM_JIT_EXIT_GUARD && state.exit_pc == region->header_pc)
+                rxvm_jit_fused_restore(site);
+        }
+        if (run.reference_oom) {
+            /* The failed allocator ran once. Deliver the original MKREF
+             * signal before its successor without retrying the mutation. */
+            pc = VM_EXECUTION_POINTER(state.exit_pc);
+            VM_ADVANCE(2);
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        } else {
+            VM_SELECT_INDEX(state.exit_pc, RXVM_TRANSITION_SEQUENTIAL);
+        }
+        RXVM_OWNER_DISPATCH();
+    }
 #else
 START_OF_INSTRUCTIONS
 #endif

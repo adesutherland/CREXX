@@ -16,7 +16,7 @@ RAW_PC = re.compile(r"\?\?\?\s+\(in <unknown binary>\)\s+\[(0x[0-9a-fA-F]+)\]")
 SYMBOL = re.compile(r"(.+?)\s+\(in ([^)]+)\)")
 MAP_ROW = re.compile(
     r"([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+"
-    r"(rxvm_(?:method|caller|attribute_prefix|signal_loop)_pc_[0-9]+_pid_([0-9]+))"
+    r"(rxvm_(?:method|caller|fused|attribute_prefix|signal_loop)_pc_[0-9]+_pid_([0-9]+))"
 )
 END_SECTIONS = ("Total number in stack", "Sort by top of stack", "Binary Images:")
 
@@ -100,7 +100,7 @@ def read_call_graph(contents):
     return main_samples, main_frames
 
 
-def summarize(contents, code_map):
+def summarize(contents, code_map, call_sites=None):
     process_ids = PROCESS.findall(contents)
     if len(process_ids) != 1 or int(process_ids[0]) <= 0:
         raise ValueError("expected a single positive PID in the sample Process header")
@@ -111,13 +111,18 @@ def summarize(contents, code_map):
     remaining = Counter()
     for frame in frames:
         count = frame.samples - frame.child_samples
-        if not count:
-            continue
         raw_pc = RAW_PC.fullmatch(frame.description.rstrip())
         label = None
         if raw_pc:
             address = int(raw_pc[1], 16)
-            label = next((name for start, end, name in ranges if start <= address < end), None)
+            for start, end, name in ranges:
+                if start <= address < end:
+                    label = name
+                    if call_sites is not None and frame.child_samples:
+                        call_sites[name, address - start] += frame.child_samples
+                    break
+        if not count:
+            continue
         if label:
             native[label] += count
         else:
@@ -133,10 +138,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sample", type=Path)
     parser.add_argument("code_map", type=Path)
+    parser.add_argument("--calls", action="store_true",
+                        help="count samples below each mapped native return address")
     args = parser.parse_args()
+    call_sites = Counter() if args.calls else None
     try:
         pid, total, native, remaining = summarize(
-            args.sample.read_text(encoding="utf-8"), args.code_map.read_text(encoding="utf-8")
+            args.sample.read_text(encoding="utf-8"), args.code_map.read_text(encoding="utf-8"),
+            call_sites
         )
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
@@ -148,6 +157,10 @@ def main():
     print("Top remaining symbols by exclusive samples")
     for label, count in remaining.most_common(10):
         print(f"  {count:>6,} / {total:,} ({count / total:6.1%})  {label}")
+    if call_sites is not None:
+        print("Samples in callees by generated return address (inclusive)")
+        for (label, offset), count in call_sites.most_common():
+            print(f"  {count:>6,} / {total:,} ({count / total:6.1%})  {label}+{offset:#x}")
 
 
 if __name__ == "__main__":

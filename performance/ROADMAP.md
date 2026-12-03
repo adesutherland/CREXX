@@ -586,20 +586,34 @@ with Adrian.
    The current caller retires only part of one trip and the regular method
    still activates an interpreter frame for every ball.
 
-   The next candidate for a larger gain is Adrian's private native-block
-   opcode in the prepared image. Give it explicit exit descriptors and inline
-   one resolved bytecode call into the native caller loop so the common path
-   can reach another iteration without an interpreter call and return. Restore
-   the original instruction on invalidation and permit an interpreter retry
-   at a guarded entry. Measure actual ball updates and frame activations per
-   native entry alongside the end-to-end comparison. Start with a leaf
-   fixture. Guard the callee identity and image generation. Prove that a
-   signal or arithmetic guard can reconstruct the caller and callee, their
-   numeric contexts, live aliases, return destination and exact instruction
-   before extending to Bounce's collision path. Retain instruction-boundary
-   polling and compare the previous executable as well as same-binary flags.
-   TraceMonkey describes cross-call traces, frame restoration on exits and
-   the cost of repeatedly entering very short traces.
+   **Fused caller and method.** The research switch VM installs a private
+   opcode at the hot per-ball header. The common generated path executes
+   the resolved call, return and caller backedge. A collision makes the
+   borrowed child frame active at its original instruction. Tests cover
+   live references, distinct numeric contexts, synchronous overflow, real
+   external interrupts, refusal of an outside interior entry, and retirement
+   on relink. Strict mode checks each reached bytecode. Optional header
+   polling uses a proved instruction bound and can expose a later state to
+   an external handler. Production selection and its delivery contract
+   remain open.
+
+   Keep the research frame and reference helpers behind the research build
+   flag. Sharing their refactored forms with the ordinary VM moved its linked
+   code. Restoring the stock expansion preserved the switch VM's text size
+   and symbol addresses on both hosts.
+
+   Widening the region cut elapsed time on standard Bounce on the Mac and
+   Linux guest, including against the previous JIT and the legacy mode in
+   the same executable. Strict polling retained most of the benefit. Canonical
+   RexxCPS compiled no region and lost throughput with discovery enabled.
+   Keep the experiment opt-in. Use negative-site profiles to address the
+   cost of repeatedly observing rejected backedges. On Bounce, address-mapped
+   samples identify reference construction and return-value transfer as
+   candidates for smaller helpers. Compare each change with the fused
+   baseline while preserving side-exit state. The
+   [research guide](../research/rxvm-jit/vm/README.md) describes the
+   controls, profile counters and sampling method. Cross-call trace formation
+   and frame reconstruction have published precedent.
    [Gal et al., sections 3.1 and 3.3](https://doi.org/10.1145/1542476.1542528).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
