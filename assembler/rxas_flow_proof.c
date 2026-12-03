@@ -22,6 +22,11 @@ typedef struct FlowProofCacheEntry {
     RxasFlowProofResult result;
 } FlowProofCacheEntry;
 
+typedef struct FlowProofGuardCover {
+    size_t instruction_plus_one[2];
+    unsigned char proved[2];
+} FlowProofGuardCover;
+
 struct RxasFlowProofService {
     RxasFlowProcedure *procedure;
     const RxasFlowStructuralAnalysis *structural;
@@ -49,6 +54,10 @@ struct RxasFlowProofService {
     size_t *effect_stack;
     size_t effect_capacity;
     size_t effect_generation;
+    FlowProofGuardCover *guard_covers;
+    size_t guard_cover_capacity;
+    unsigned char *safe_guards;
+    size_t safe_guard_count;
     FlowProofCacheEntry *cache;
     size_t cache_count;
     size_t cache_capacity;
@@ -246,6 +255,8 @@ static void flow_proof_set_retained_bytes(RxasFlowProofService *service) {
             service->value_capacity * 3 * sizeof(size_t) +
             service->storage_capacity * 2 * sizeof(size_t) +
             service->effect_capacity * 2 * sizeof(size_t) +
+            service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
             service->cache_capacity * sizeof(*service->cache) +
             service->rewrite_capacity * sizeof(*service->rewrites) +
             service->trace_deletion_capacity *
@@ -534,6 +545,9 @@ static int flow_proof_guard_success_dominates(
         const RxasFlowInstruction *generator,
         const RxasFlowInstruction *candidate) {
     RxasFlowPolicyFact policy;
+    if (generator && generator->id < service->safe_guard_count &&
+        service->safe_guards[generator->id])
+        return 1;
     if (generator && generator->signal.static_names &&
         !strchr(generator->signal.static_names, '|') &&
         rxas_flow_policy_at_instruction(
@@ -591,7 +605,9 @@ static int flow_proof_append_cache(RxasFlowProofService *service,
                 service->value_capacity * 3 * sizeof(size_t) +
                 service->storage_capacity * 2 * sizeof(size_t) +
                 service->effect_capacity * 2 * sizeof(size_t) +
-                service->cache_capacity * sizeof(*service->cache) +
+                service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
+            service->cache_capacity * sizeof(*service->cache) +
                 service->rewrite_capacity * sizeof(*service->rewrites) +
                 service->trace_deletion_capacity *
                         sizeof(*service->trace_deletions);
@@ -718,6 +734,8 @@ static int flow_proof_prepare_value_walk(RxasFlowProofService *service) {
             service->value_capacity * 3 * sizeof(size_t) +
             service->storage_capacity * 2 * sizeof(size_t) +
             service->effect_capacity * 2 * sizeof(size_t) +
+            service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
             service->cache_capacity * sizeof(*service->cache) +
             service->rewrite_capacity * sizeof(*service->rewrites) +
             service->trace_deletion_capacity *
@@ -774,6 +792,8 @@ static int flow_proof_prepare_storage_walk(RxasFlowProofService *service) {
             service->value_capacity * 3 * sizeof(size_t) +
             service->storage_capacity * 2 * sizeof(size_t) +
             service->effect_capacity * 2 * sizeof(size_t) +
+            service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
             service->cache_capacity * sizeof(*service->cache) +
             service->rewrite_capacity * sizeof(*service->rewrites) +
             service->trace_deletion_capacity *
@@ -812,6 +832,8 @@ static int flow_proof_prepare_effect_walk(RxasFlowProofService *service) {
             service->value_capacity * 3 * sizeof(size_t) +
             service->storage_capacity * 2 * sizeof(size_t) +
             service->effect_capacity * 2 * sizeof(size_t) +
+            service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
             service->cache_capacity * sizeof(*service->cache) +
             service->rewrite_capacity * sizeof(*service->rewrites) +
             service->trace_deletion_capacity *
@@ -1852,6 +1874,8 @@ void rxas_flow_proof_service_destroy(struct RxasFlowProofService *service) {
     free(service->storage_stack);
     free(service->effect_marks);
     free(service->effect_stack);
+    free(service->guard_covers);
+    free(service->safe_guards);
     free(service->cache);
     free(service->rewrites);
     free(service->trace_deletions);
@@ -2119,10 +2143,165 @@ static int flow_proof_guard_constant_token(
  * A loop or branch phi is proved when every reachable non-cyclic attributes
  * leaf is an exact SETOBJTYPE write (and, for ASSERTTYPE, writes the required
  * literal type). COPY nodes are transparent. */
+static int flow_proof_prepare_guard_covers(RxasFlowProofService *service) {
+    const RxasFlowMetrics *metrics = rxas_flow_procedure_metrics(
+            service->procedure, service->metrics.epoch);
+    if (!metrics) return 0;
+    if (service->guard_cover_capacity < service->value_capacity) {
+        size_t old = service->guard_cover_capacity;
+        FlowProofGuardCover *covers;
+        if (service->value_capacity > (size_t)PTRDIFF_MAX / sizeof(*covers)) return 0;
+        covers = realloc(service->guard_covers, service->value_capacity * sizeof(*covers));
+        if (!covers) return 0;
+        memset(covers + old, 0, (service->value_capacity - old) * sizeof(*covers));
+        service->guard_covers = covers;
+        service->guard_cover_capacity = service->value_capacity;
+    }
+    if (!service->safe_guards) {
+        service->safe_guards = calloc(metrics->instructions ? metrics->instructions : 1, 1);
+        if (!service->safe_guards) return 0;
+        service->safe_guard_count = metrics->instructions;
+    }
+    flow_proof_set_retained_bytes(service);
+    return 1;
+}
+
+/* M08's mutable flag/type dependency needs a no-resumed-handler interval;
+ * signal possibility does not alter shared SSA or other proof clients. Named
+ * policy answers come from the epoch-local signal owner's reusable cache. */
+static int flow_proof_guard_instruction_no_resume(
+        RxasFlowProofService *service, const RxasFlowInstruction *instruction) {
+    const char *start;
+    if (!instruction || !instruction->op || instruction->callback_obligations)
+        return 0;
+    if (instruction->id < service->safe_guard_count &&
+        service->safe_guards[instruction->id]) return 1;
+    if (instruction->signal.state == RXOP_SIGNAL_STATE_NONE ||
+        !(instruction->signal.continuations & RXOP_SIGNAL_CONT_SKIP)) return 1;
+    if (instruction->signal.state != RXOP_SIGNAL_STATE_KNOWN ||
+        instruction->signal.source != RXOP_SIGNAL_SOURCE_STATIC_NAMES ||
+        !instruction->signal.static_names || !*instruction->signal.static_names)
+        return 0;
+    start = instruction->signal.static_names;
+    while (*start) {
+        const char *end = strchr(start, '|');
+        const char *name = start;
+        char *owned_name = NULL;
+        size_t length = end ? (size_t)(end - start) : strlen(start);
+        RxasFlowPolicyFact policy;
+        int known;
+        const RxasFlowSignalMetrics *signal_metrics;
+        size_t query_work_before;
+        if (!length || !flow_proof_consume(service, length + 1)) return 0;
+        if (end) {
+            owned_name = malloc(length + 1);
+            if (!owned_name) return 0;
+            memcpy(owned_name, start, length);
+            owned_name[length] = 0;
+            name = owned_name;
+        }
+        signal_metrics = rxas_flow_signal_metrics(service->signal, service->metrics.epoch);
+        query_work_before = signal_metrics ? signal_metrics->policy_query_work : 0;
+        known = rxas_flow_policy_at_instruction(
+                service->signal, service->metrics.epoch, instruction->id, 0,
+                name, &policy);
+        free(owned_name);
+        signal_metrics = rxas_flow_signal_metrics(service->signal, service->metrics.epoch);
+        if (!signal_metrics || signal_metrics->policy_query_work < query_work_before ||
+            !flow_proof_consume(service, signal_metrics->policy_query_work - query_work_before)) return 0;
+        if (!known || policy.state != RXAS_FLOW_POLICY_EXACT) return 0;
+        switch (policy.effect) {
+            case RXOP_POLICY_EFFECT_IGNORE:
+            case RXOP_POLICY_EFFECT_HALT:
+            case RXOP_POLICY_EFFECT_SILENT_HALT:
+            case RXOP_POLICY_EFFECT_BRANCH:
+            case RXOP_POLICY_EFFECT_BRANCH_VALUE:
+            case RXOP_POLICY_EFFECT_CALL_BRANCH:
+                break;
+            default: return 0;
+        }
+        if (!end) break;
+        start = end + 1;
+    }
+    return 1;
+}
+
+static int flow_proof_guard_scan_block(
+        RxasFlowProofService *service, const RxasFlowBlock *block,
+        size_t before_instruction, const size_t *cuts, size_t cut_count,
+        int *cut) {
+    size_t id;
+    *cut = 0;
+    if (!block) return 0;
+    if (!cut_count && block->kind == RXAS_FLOW_BLOCK_ENTRY) { *cut = 1; return 1; }
+    if (block->first_instruction == RXAS_FLOW_ID_NONE) return 1;
+    id = before_instruction;
+    while (id > block->first_instruction) {
+        const RxasFlowInstruction *instruction;
+        size_t index;
+        id--;
+        if (!flow_proof_consume(service, cut_count + 1)) return 0;
+        service->metrics.guard_interval_instructions++;
+        for (index = 0; index < cut_count; index++)
+            if (cuts[index] == id) { *cut = 1; return 1; }
+        instruction = rxas_flow_procedure_instruction(
+                service->procedure, service->metrics.epoch, id);
+        if (!flow_proof_guard_instruction_no_resume(service, instruction)) return 0;
+    }
+    return 1;
+}
+
+static int flow_proof_guard_no_resume_since(
+        RxasFlowProofService *service, const RxasFlowInstruction *candidate,
+        const size_t *cuts, size_t cut_count) {
+    const RxasFlowBlock *block;
+    size_t head = 0, tail = 0, predecessor;
+    int cut;
+    service->metrics.guard_interval_queries++;
+    service->visit_generation++;
+    if (!service->visit_generation) {
+        memset(service->visit_marks, 0, service->block_count * sizeof(*service->visit_marks));
+        service->visit_generation = 1;
+    }
+    block = rxas_flow_procedure_block(
+            service->procedure, service->metrics.epoch, candidate->block_id);
+    if (!flow_proof_guard_scan_block(service, block, candidate->id, cuts, cut_count, &cut)) return 0;
+    if (cut) return 1;
+    /* Do not mark the initially partial block: a backedge must also examine
+     * its suffix, including any later instruction that can precede a revisit. */
+    for (;;) {
+        size_t count = rxas_flow_structural_predecessor_count(
+                service->structural, service->metrics.epoch, block->id);
+        if (!count) return 0;
+        for (predecessor = 0; predecessor < count; predecessor++) {
+            size_t previous = rxas_flow_structural_predecessor(
+                    service->structural, service->metrics.epoch, block->id, predecessor);
+            if (!flow_proof_consume(service, 1) ||
+                !flow_proof_mark_root(service, previous, &tail)) return 0;
+        }
+        if (head == tail) return 1;
+        block = rxas_flow_procedure_block(
+                service->procedure, service->metrics.epoch, service->visit_queue[head++]);
+        if (!block) return 0;
+        if (!flow_proof_guard_scan_block(service, block,
+                    block->last_instruction == RXAS_FLOW_ID_NONE ? 0 : block->last_instruction + 1,
+                    cuts, cut_count, &cut)) return 0;
+        while (cut && head < tail) {
+            block = rxas_flow_procedure_block(
+                    service->procedure, service->metrics.epoch, service->visit_queue[head++]);
+            if (!block || !flow_proof_guard_scan_block(service, block,
+                        block->last_instruction == RXAS_FLOW_ID_NONE ? 0 : block->last_instruction + 1,
+                        cuts, cut_count, &cut)) return 0;
+        }
+        if (cut) return head == tail;
+    }
+}
+
 static FlowProofValueWalkResult flow_proof_guard_type_producer_leaves(
         RxasFlowProofService *service, size_t value_id,
         const instruction_queue *candidate_item,
-        FlowProofGuardKind candidate_kind, RxasFlowProofResult *result) {
+        FlowProofGuardKind candidate_kind, RxasFlowProofResult *result,
+        size_t *producer_count) {
     RxasFlowValueNode first;
     size_t head;
     size_t tail;
@@ -2218,7 +2397,7 @@ static FlowProofValueWalkResult flow_proof_guard_type_producer_leaves(
                          flow_proof_operand(producer_item, 1),
                          flow_proof_operand(candidate_item, 1))))
                 return FLOW_PROOF_VALUE_MULTIPLE;
-            leaf_count++;
+            service->value_aux[leaf_count++] = producer->id;
             if (leaf_count == 1) {
                 result->generator_instruction = producer->id;
                 result->result_value_id = node.id;
@@ -2230,6 +2409,7 @@ static FlowProofValueWalkResult flow_proof_guard_type_producer_leaves(
             }
         }
     }
+    *producer_count = leaf_count;
     return leaf_count ? FLOW_PROOF_VALUE_UNIQUE
                       : FLOW_PROOF_VALUE_UNAVAILABLE;
 }
@@ -2242,6 +2422,7 @@ static int flow_proof_guard_direct_producer(
     RxasFlowRegister candidate_register;
     RxasFlowComponentFact candidate_fact;
     size_t defining_instruction;
+    size_t producer_count;
     FlowProofValueWalkResult walk;
     const Assembler_Token *first;
     const Assembler_Token *second;
@@ -2324,8 +2505,35 @@ static int flow_proof_guard_direct_producer(
     result->source_kind = candidate_fact.kind;
     walk = flow_proof_guard_type_producer_leaves(
             service, candidate_fact.value_id, candidate_item,
-            candidate_kind, result);
-    return walk == FLOW_PROOF_VALUE_UNIQUE;
+            candidate_kind, result, &producer_count);
+    if (walk != FLOW_PROOF_VALUE_UNIQUE || !flow_proof_prepare_guard_covers(service)) return 0;
+    {
+        FlowProofGuardCover *cover;
+        const RxasFlowInstruction *previous = NULL;
+        size_t kind = candidate_kind == FLOW_PROOF_GUARD_TYPE ? 1 : 0;
+        size_t cut_instruction;
+        int safe;
+        if (candidate_fact.value_id >= service->guard_cover_capacity) return 0;
+        cover = &service->guard_covers[candidate_fact.value_id];
+        if (cover->instruction_plus_one[kind])
+            previous = rxas_flow_procedure_instruction(service->procedure, service->metrics.epoch,
+                    cover->instruction_plus_one[kind] - 1);
+        if (previous && flow_proof_instruction_dominates(service, previous, candidate)) {
+            service->metrics.guard_interval_cache_hits++;
+            if (!cover->proved[kind]) return 0;
+            cut_instruction = previous->id;
+            safe = flow_proof_guard_no_resume_since(service, candidate, &cut_instruction, 1);
+        }
+        /* Alternate producer IDs are not value-path certificates: a later
+         * initialization of another storage could hide an earlier handler
+         * mutation. Multi-producer facts conservatively inspect the complete
+         * relevant prefix; signal-free exclusive branch producers still pass. */
+        else safe = flow_proof_guard_no_resume_since(service, candidate,
+                service->value_aux, producer_count == 1 ? 1 : 0);
+        cover->instruction_plus_one[kind] = candidate->id + 1;
+        cover->proved[kind] = (unsigned char)safe;
+        return safe;
+    }
 }
 
 static int flow_proof_guard_integer_bound_covers(
@@ -2537,10 +2745,18 @@ int rxas_flow_prove_redundant_successful_guard(
         result->reason = RXAS_FLOW_PROOF_SUCCESS_EDGE_NOT_DOMINATING;
         goto complete;
     }
+    if ((candidate_kind == FLOW_PROOF_GUARD_INITIALIZED || candidate_kind == FLOW_PROOF_GUARD_TYPE) &&
+        !flow_proof_guard_no_resume_since(service, candidate, &generator_instruction, 1)) {
+        result->reason = RXAS_FLOW_PROOF_GUARD_NOT_COVERED;
+        goto complete;
+    }
     result->proved = 1;
     result->reason = RXAS_FLOW_PROOF_PROVED;
 
 complete:
+    if (result->proved && candidate_instruction < service->safe_guard_count &&
+        (candidate_kind == FLOW_PROOF_GUARD_INITIALIZED || candidate_kind == FLOW_PROOF_GUARD_TYPE))
+        service->safe_guards[candidate_instruction] = 1;
     if (!result->proved &&
         service->metrics.status == RXAS_FLOW_ANALYSIS_BUDGET_EXHAUSTED)
         result->reason = RXAS_FLOW_PROOF_BUDGET_EXHAUSTED;
@@ -3275,6 +3491,8 @@ complete:
             service->value_capacity * 3 * sizeof(size_t) +
             service->storage_capacity * 2 * sizeof(size_t) +
             service->effect_capacity * 2 * sizeof(size_t) +
+            service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
             service->cache_capacity * sizeof(*service->cache) +
             service->rewrite_capacity * sizeof(*service->rewrites) +
             service->trace_deletion_capacity *
@@ -5135,6 +5353,8 @@ complete:
             service->value_capacity * 3 * sizeof(size_t) +
             service->storage_capacity * 2 * sizeof(size_t) +
             service->effect_capacity * 2 * sizeof(size_t) +
+            service->guard_cover_capacity * sizeof(*service->guard_covers) +
+            service->safe_guard_count * sizeof(*service->safe_guards) +
             service->cache_capacity * sizeof(*service->cache) +
             service->rewrite_capacity * sizeof(*service->rewrites) +
             service->trace_deletion_capacity *
@@ -7826,6 +8046,7 @@ int rxas_flow_proof_dump(const RxasFlowProofService *service,
             "trace-deletions=%llu preheader=%llu "
             "string-literal-reuse=%llu/%llu rejected=%llu rewrites=%llu "
             "successful-guard=%llu/%llu rejected=%llu "
+            "guard-intervals=%llu guard-interval-cache-hits=%llu guard-interval-instructions=%llu "
             "success-edge=%llu loop=%llu ssa-bytes=%llu ssa-values=%llu "
             "ssa-storages=%llu\n",
             service->metrics.epoch,
@@ -7896,6 +8117,9 @@ int rxas_flow_proof_dump(const RxasFlowProofService *service,
             (unsigned long long)service->metrics.successful_guard_proved,
             (unsigned long long)service->metrics.successful_guard_queries,
             (unsigned long long)service->metrics.successful_guard_rejected,
+            (unsigned long long)service->metrics.guard_interval_queries,
+            (unsigned long long)service->metrics.guard_interval_cache_hits,
+            (unsigned long long)service->metrics.guard_interval_instructions,
             (unsigned long long)service->metrics.success_edge_queries,
             (unsigned long long)service->metrics.loop_queries,
             (unsigned long long)(ssa_metrics
@@ -7904,6 +8128,16 @@ int rxas_flow_proof_dump(const RxasFlowProofService *service,
                     ? ssa_metrics->value_versions : 0),
             (unsigned long long)(ssa_metrics
                     ? ssa_metrics->storage_versions : 0));
+    if (service->metrics.guard_interval_queries) {
+        const RxasFlowSignalMetrics *signal_metrics = rxas_flow_signal_metrics(
+                service->signal, expected_epoch);
+        if (signal_metrics)
+            fprintf(stream, "PERF3 guard-policy-queries work=%llu solves=%llu cache-hits=%llu bytes=%llu\n",
+                    (unsigned long long)signal_metrics->policy_query_work,
+                    (unsigned long long)signal_metrics->policy_query_solves,
+                    (unsigned long long)signal_metrics->policy_query_cache_hits,
+                    (unsigned long long)signal_metrics->policy_query_bytes);
+    }
     for (index = 0; index < service->cache_count; index++) {
         fprintf(stream,
                 "PERF3 flow-proof-repetition generator=%llu candidate=%llu "

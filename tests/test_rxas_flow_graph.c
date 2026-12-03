@@ -737,6 +737,29 @@ static void test_signal_roots_and_determinism(Assembler_Context *context) {
               fact.effect == RXOP_POLICY_EFFECT_BRANCH &&
               fact.defining_instruction == sigbr_instruction,
               "SIGBR normal transfer did not install an exact policy");
+        {
+            const RxasFlowSignalMetrics *query_metrics;
+            size_t solves, hits, work;
+            RxasFlowPolicyFact other;
+            check(first_signal && rxas_flow_policy_at_instruction(
+                        first_signal, 7, inc_instruction, 0, "FAILURE", &other),
+                  "independent named policy query is unavailable");
+            query_metrics = rxas_flow_signal_metrics(first_signal, 7);
+            solves = query_metrics ? query_metrics->policy_query_solves : 0;
+            hits = query_metrics ? query_metrics->policy_query_cache_hits : 0;
+            work = query_metrics ? query_metrics->policy_query_work : 0;
+            check(rxas_flow_policy_at_instruction(first_signal, 7, sigbr_instruction, 1,
+                        "OVERFLOW_UNDERFLOW", &other) &&
+                      other.state == RXAS_FLOW_POLICY_EXACT &&
+                      other.effect == RXOP_POLICY_EFFECT_BRANCH &&
+                      other.defining_instruction == sigbr_instruction,
+                  "completed named policy answer changed after another query");
+            query_metrics = rxas_flow_signal_metrics(first_signal, 7);
+            check(query_metrics && query_metrics->policy_query_solves == solves &&
+                      query_metrics->policy_query_cache_hits == hits + 1 &&
+                      query_metrics->policy_query_work == work,
+                  "repeated named query reran or recharged the complete policy solver");
+        }
         sigbr_normal_edge = fixture_edge_id(
                 first, 7, sigbr_block, inc_block, RXAS_FLOW_EDGE_NORMAL);
         sigbr_failure_edge = fixture_edge_id(

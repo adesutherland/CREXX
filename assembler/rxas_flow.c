@@ -3971,6 +3971,14 @@ static size_t flow_remove_redundant_successful_guards(
                     return removed;
                 }
                 if (proof_result.proved) break;
+                /* A nearer equal initialized-value guard whose failure can
+                 * reach this use cannot be bypassed by trying older guards.
+                 * A previously proved non-signalling guard is already a safe
+                 * certificate in the proof owner. Avoid a quadratic retry
+                 * ladder for repeated unproved inherited-handler guards. */
+                if (family == 1 && proof_result.reason ==
+                        RXAS_FLOW_PROOF_SUCCESS_EDGE_NOT_DOMINATING)
+                    break;
             }
         }
         if (candidate_key.kind != RXAS_FLOW_GUARD_KEY_NONE) {
@@ -4008,6 +4016,24 @@ static size_t flow_remove_redundant_successful_guards(
         stats->successful_guard_proof_proved++;
         stats->successful_guards_removed++;
         removed++;
+    }
+    if (graph->context->debug_mode) {
+        const RxasFlowProofMetrics *metrics = rxas_flow_proof_metrics(proof, session->epoch);
+        const RxasFlowSignalAnalysis *signal = rxas_flow_require_signal_analysis(
+                session->procedure, session->epoch, 0);
+        const RxasFlowSignalMetrics *policy = rxas_flow_signal_metrics(signal, session->epoch);
+        if (metrics && policy)
+            fprintf(stderr,
+                    "PERF3 successful-guard-cost procedure=%s work=%llu intervals=%llu interval-cache-hits=%llu interval-instructions=%llu policy-work=%llu policy-solves=%llu policy-cache-hits=%llu policy-bytes=%llu\n",
+                    graph->context->current_proc_name ? graph->context->current_proc_name : "(directives)",
+                    (unsigned long long)metrics->work,
+                    (unsigned long long)metrics->guard_interval_queries,
+                    (unsigned long long)metrics->guard_interval_cache_hits,
+                    (unsigned long long)metrics->guard_interval_instructions,
+                    (unsigned long long)policy->policy_query_work,
+                    (unsigned long long)policy->policy_query_solves,
+                    (unsigned long long)policy->policy_query_cache_hits,
+                    (unsigned long long)policy->policy_query_bytes);
     }
     free(guards);
     return removed;

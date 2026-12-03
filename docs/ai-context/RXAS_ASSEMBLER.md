@@ -1193,6 +1193,37 @@ entry is an explicit inherited-unknown policy parameter. Static/literal
 handler installation produces an exact named action; unresolved opcodes
 clobber the whole policy. Parallel normal and signal-skip edges remain distinct
 phi inputs even when Stage 3 correctly reports one unique predecessor block.
+A raw signal-skip edge includes resumption after an inherited CALL/action
+handler, not just IGNORE. Its producer's before-write checkpoint does not
+preserve suspended caller bindings or values across that handler: even owned
+locals can be reached through `METALINKPREG`. Initialized-receiver guard proofs
+therefore require no intervening resumed-handler route. Explicit HALT,
+SILENT_HALT and IGNORE retain their separate no-handler continuation facts;
+a public procedure named `main` does not imply any of them.
+This qualification belongs to object initialization/type guard deletion, not
+all raw SSA clients. A single producer is a storage-qualified boundary;
+alternative producer IDs alone are not. The current multi-producer guard proof
+checks the relevant prefix rather than hiding mutations behind a later factory
+for another storage. Shared raw SSA identities do not certify arbitrary
+resumed-handler mutation for other edits. Register-derived integer/binary range
+guards still need that separate qualification. A concrete defect is `LOAD r0,1`,
+checked overflowing arithmetic, and `ICHKRNG r0,0,2`: a resumed handler may
+change the suspended `r0` to 99, invalidating its earlier constant fact while
+range elimination still uses it. This preexisting range defect needs a separate
+repair and qualification;
+literal-only range tautologies have no mutable operand obligation.
+The existing M08 exact-type producer path also still uses status provenance;
+its separate `OBJECT_TYPE` descriptor projection is unverified. In particular,
+`ACOPY` transports status without changing the runtime descriptor, so no
+stronger descriptor-projection claim follows from this resume qualification.
+Named policy answers are retained lazily by exact owner/epoch and canonical
+signal name. Already resolved answers remain usable after unrelated queries;
+M08 charges newly performed solver work to its own proof budget. Mutable query
+work/cache bytes remain in the metrics API and guard diagnostics; the canonical
+signal-policy dump describes immutable structure independently of query history.
+Guard interval
+certificates reuse a prior dominating answer for the same component ValueId,
+so repeated straight-line guards do not rescan the whole prefix.
 Cyclic phi queries defer the backedge identity and merge external definitions,
 which preserves an unchanged loop policy without using source order as proof.
 

@@ -9,6 +9,7 @@ direct_object_guards() .locals=3
     ret
 
 direct_object_guard_after_attr_store() .locals=3
+    sighalt "OUT_OF_RANGE"
     null r0
     setattrs r0,1
     setobjtype r0,"successful_guard_flow.box"
@@ -17,6 +18,16 @@ direct_object_guard_after_attr_store() .locals=3
     * Full COPY preserves the initialized status of the source tree.
     copy r2,r0
     assertinitialized r2
+    ret
+
+/* A genuine no-resume premise preserves the initialized receiver even when
+ * unrelated checked arithmetic signals. Retain this positive with the raw
+ * inherited-handler runtime negative. */
+halted_arithmetic_initialized_guard() .locals=2
+    sighalt "OVERFLOW_UNDERFLOW"
+    setobjtype r0,"successful_guard_flow.box"
+    iadd r1,a0,a1
+    assertinitialized r0
     ret
 
 copied_uninitialized_tree_guard() .locals=5
@@ -29,6 +40,7 @@ copied_uninitialized_tree_guard() .locals=5
     ret
 
 direct_object_guard_after_igetunlink() .locals=4
+    sighalt "OUT_OF_RANGE"
     setattrs r0,1
     setobjtype r0,"successful_guard_flow.box"
     linkattr1 r2,r0,1
@@ -37,6 +49,7 @@ direct_object_guard_after_igetunlink() .locals=4
     ret
 
 direct_object_guard_after_same_register_igetunlink() .locals=3
+    sighalt "OUT_OF_RANGE"
     setattrs r0,1
     setobjtype r0,"successful_guard_flow.box"
     linkattr1 r2,r0,1
