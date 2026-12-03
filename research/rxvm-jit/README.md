@@ -2,6 +2,54 @@
 
 These experiments support [PERF-JIT-01](../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01). The switch VM detects hot loops and, in a separate mode, hot methods in ordinary RXBIN. The three standalone experiments select regions explicitly and pair LLVM ORC with an ahead-of-time control.
 
+## Which JIT is which?
+
+The research executable is `rxbvm_jit`. Its modes use LLVM ORC to produce
+machine code at runtime. The ordinary switch executable `rxbvm` supplies
+the stock comparison. Leaving `CREXX_RXVM_JIT` unset in the research
+executable supplies a separate control for the cost of building the JIT
+hooks into that executable.
+
+| Experiment | How to select it | What one native entry covers |
+| --- | --- | --- |
+| Early loop prototypes | `CREXX_RXVM_JIT=1` | Recognized bytecode shapes. One exercises integer looping and precise signals. Another looks up a Bounce ball's attribute and returns before the reference and call. |
+| Method trace | `CREXX_RXVM_JIT=methods` | Part of one hot method. For Bounce this is one ball's motion and wall tests. The VM normally handles the call and return. `methods-uncached` disables call-site entry caching for comparison. |
+| Method plus caller continuation | `methods` with `CREXX_RXVM_JIT_CALLER_LOOP=1` | Two native functions. The first updates the ball. After the VM returns from the method, the second handles a few instructions in the caller. Each ball still crosses the VM boundary. |
+| Fused loop | `CREXX_RXVM_JIT=fused` | One native function spans the loop in the caller and the common path of the called bytecode method. It can advance through consecutive balls. A collision transfers to the original bytecode with the method frame active. |
+| General loop | `CREXX_RXVM_JIT=general` | A loop discovered from branches in one procedure. LLVM emits its control flow and simple operations and calls VM helpers for other admitted instructions. This mode compiles the RexxCPS decimal loop without a decoder written for that sequence. |
+
+**What “fused” means in Bounce.** The caller selects a ball, calls its
+update method, uses the returned collision flag, increments the index and
+branches to the next ball. Fused mode compiles that sequence together with
+the common path inside the method. It borrows storage for the callee and
+can call small C helpers inside the native function. With strict polling
+it still checks for pending events at each bytecode boundary. On a
+collision it can resume inside the method with the earlier writes visible.
+The general compiler handles a wider variety of loop bodies. Cross-method
+fusion is currently available only in fused mode.
+
+**How to read the benchmark labels.** The previous fused executable is
+frozen at `735536db9`. The general compiler and the two fused helper
+shortcuts landed together in `c6d1d6412`. Both modes are available in the
+latter executable. A comparison against the previous executable includes
+the effects of relinking. A comparison between options in the same
+executable holds its interpreter layout fixed.
+
+- For **fused**, `FAST_MKREF` and `FAST_RET` independently enable the
+  existing-reference and scalar-return shortcuts. “Both” means both are
+  enabled. `POLL=strict` is the default. `POLL=header` is a separate
+  experiment with different external interrupt timing.
+- For **general**, `GENERAL_HEADER=0` enters on the backward branch.
+  The default installs an entry at the loop header, covering the first trip
+  of subsequent invocations. `GENERAL_DIRECT=1` adds the cached `STRLEN`
+  fast path. Integer arithmetic and branches already compile directly
+  with either setting.
+- These option names have the prefix `CREXX_RXVM_JIT_`. The
+  `profile-20` and `profile-30` settings control interpreter code
+  placement at build time. They are independent of JIT mode.
+
+## Standalone controls and the VM
+
 | Directory | Experiment |
 | --- | --- |
 | [`vm`](vm/README.md) | Runtime loop and method compilation in unchanged Bounce and RexxCPS, including control-flow discovery, direct LLVM operations, canonical VM helpers, precise exits and per-site refusal profiles |
