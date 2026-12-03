@@ -438,6 +438,20 @@ with Adrian.
    sparse-worker cancellation boundaries and TRACE/breakpoint visibility.
    Also prove a forced guard exit, unsupported inputs, compile failure,
    execution-image invalidation and teardown.
+   For the first switch-VM test, profile each visited candidate by module,
+   procedure and canonical header/latch coordinates. Report its observed
+   heat, eligibility decision and specific refusal reason, alongside native
+   entries, work and exits. Use a cold edge into an otherwise supported loop
+   as the negative control. Prove that it runs in the interpreter and appears
+   as a hot graph refusal. LLVM and the test entry are opt-in research inputs.
+   The [switch-VM research target](../research/rxvm-jit/vm/README.md) now
+   implements on-demand discovery at taken direct backedges and a private
+   dispatch entry with execution-local side data. Its four-instruction loop
+   demonstrates native raises on ordinary RXBIN. The tests cover skip, caller
+   unwind, unhandled source origin, alias fallback, interior branch and handler
+   refusals, and generated-code exits for pending events and overflow. An
+   installed image opcode, full-VM asynchronous delivery, relink and failed
+   compilation tests, wider lowerings and break-even remain open.
    Compare off/on using the same executable, panel and RXBIN, first on one
    engine and then on the second. Count compilations, entries, native
    iterations and exits. Measure cold, warm and full-process times, RSS and

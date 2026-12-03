@@ -100,6 +100,12 @@
 #include "rxvmplugin_framework.h"
 #include "rxvmsock.h"
 
+#if defined(CREXX_RXVM_JIT_TEST) && defined(NTHREADED) && \
+    !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST)
+#define RXVM_RESEARCH_JIT_SWITCH 1
+#include "../research/rxvm-jit/vm/rxvm_jit_sites.h"
+#endif
+
 #ifndef CREXX_VM_NO_CLOCK
 #ifdef _MSC_VER
 typedef struct rxvm_timeval {
@@ -6158,6 +6164,49 @@ RX_INLINE sig_atomic_t rxvm_compatibility_pending_load(
 #endif
 }
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+typedef struct {
+    volatile sig_atomic_t *pending;
+} rxvm_jit_poll_state;
+
+static int rxvm_jit_poll_pending(void *opaque, size_t canonical_pc) {
+    const rxvm_jit_poll_state *poll = opaque;
+    (void)canonical_pc;
+    return rxvm_compatibility_pending_load(poll->pending) != 0;
+}
+
+static value *rxvm_jit_locate_iv(const stack_frame *frame, size_t index) {
+    value *iv;
+
+    if (index >= (size_t)frame->procedure->locals || index >= frame->number_locals) {
+        return NULL;
+    }
+    iv = frame->locals[index];
+    if (!iv || iv != frame->baselocals[index] || iv->reference_identity ||
+        iv->reference_payload || rxvm_value_native_ops(iv)) {
+        return NULL;
+    }
+    return iv;
+}
+
+static int rxvm_jit_valid_exit(const rxvm_jit_region *region, uint32_t outcome,
+                              size_t exit_pc) {
+    switch (outcome) {
+        case RXVM_JIT_EXIT_RESUME:
+            return exit_pc == region->exit_pc;
+        case RXVM_JIT_EXIT_INTERRUPT:
+            return exit_pc == region->header_pc || exit_pc == region->branch_pc ||
+                   exit_pc == region->signal_pc || exit_pc == region->latch_pc;
+        case RXVM_JIT_EXIT_SIGNAL:
+            return exit_pc == region->signal_pc;
+        case RXVM_JIT_EXIT_GUARD:
+            return exit_pc == region->header_pc;
+        default:
+            return 0;
+    }
+}
+#endif
+
 typedef enum rxvm_sparse_safepoint_kind {
     RXVM_SPARSE_SAFEPOINT_NONE = 0,
     RXVM_SPARSE_SAFEPOINT_BACKEDGE,
@@ -6353,6 +6402,16 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     volatile sig_atomic_t *previous_pending_interrupts = 0;
     volatile sig_atomic_t *compatibility_interrupts =
             context->active.compatibility_interrupts;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    rxvm_jit_sites *jit_sites = NULL;
+    const rxvm_jit_site *jit_site;
+    stack_frame *jit_previous_frame = NULL;
+    const bin_code *jit_previous_image = NULL;
+    size_t jit_previous_pc = 0;
+    uint64_t jit_generation = 0;
+    size_t jit_module_count = 0;
+    rxvm_jit_poll_state jit_poll = { &pending_interrupts };
+#endif
     rxvm_handler_state handler_state;
     unsigned int sparse_dispatch_opcode = OP_IUNKNOWN;
     size_t sparse_source_index = 0;
@@ -6518,6 +6577,18 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         goto interprt_finished;
     }
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
+        !context->debug_mode && !context->ext_proc) {
+        const char *enabled = getenv("CREXX_RXVM_JIT");
+        if (enabled && strcmp(enabled, "1") == 0) {
+            jit_sites = rxvm_jit_sites_create();
+            jit_generation = context->semantic_generation;
+            jit_module_count = context->num_modules;
+        }
+    }
+#endif
+
     /* Find the program's entry point */
     DEBUG("Find program entry point\n");
     if (context->ext_proc) {
@@ -6660,6 +6731,11 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 
     /* Signal Interrupt Support - this is only used/called when interrupts are pending */
     START_INTERRUPT;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    /* The cold route can choose a handler target instead of the branch's
+     * selected target. Its next dispatch has no interpreted predecessor. */
+    jit_previous_frame = NULL;
+#endif
     if (context->active.external_mailbox_claim) {
         pending_interrupts |= context->active.external_mailbox_claim(
                 context->active.external_mailbox_owner);
@@ -6991,7 +7067,73 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     /* Should never get here */
     RXVM_SELECTED_TARGET();
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+rxvm_jit_enter:
+    {
+        const rxvm_jit_region *region = &jit_site->region;
+        value *iv = rxvm_jit_locate_iv(current_frame, region->iv_reg);
+        if (!iv) {
+            rxvm_jit_site_guard(jit_site);
+            goto rxvm_jit_interpret;
+        }
+
+        rxvm_jit_state state = { .iv = iv->int_value };
+        uint32_t outcome = jit_site->program.entry(
+                &state, rxvm_jit_poll_pending, &jit_poll);
+        if (!rxvm_jit_valid_exit(region, outcome, state.exit_pc)) {
+            rxvm_jit_site_record(jit_site, RXVM_JIT_EXIT_GUARD, 0);
+            goto rxvm_jit_interpret;
+        }
+        rxvm_jit_site_record(jit_site, outcome, state.iterations);
+        if (state.iterations) set_int(iv, state.iv);
+
+        /* A native exit has no interpreted predecessor. An overflow guard
+         * at the header therefore executes the original IADD exactly once. */
+        jit_previous_frame = NULL;
+        if (outcome == RXVM_JIT_EXIT_SIGNAL) {
+            pc = VM_EXECUTION_POINTER(state.exit_pc);
+            VM_ADVANCE(2);
+            SET_SIGNAL_PAYLOAD_FROM_NAME(op1S->string, op2R);
+        } else {
+            VM_SELECT_INDEX(state.exit_pc, RXVM_TRANSITION_BRANCH);
+        }
+        RXVM_OWNER_DISPATCH();
+    }
+
+CASE_START:
+    if (jit_sites) {
+        if (jit_generation != context->semantic_generation ||
+            jit_module_count != context->num_modules || context->link_dirty) {
+            /* Relinking can refresh a dispatch image in place. */
+            rxvm_jit_sites_destroy(jit_sites);
+            jit_sites = NULL;
+        } else if (current_frame->is_interrupt || context->debug_mode) {
+            jit_previous_frame = NULL;
+        } else {
+            size_t index = VM_CANONICAL_INDEX(pc);
+            size_t predecessor = jit_previous_pc;
+            int possible_backedge = jit_previous_frame == current_frame &&
+                    jit_previous_image == current_execution_base &&
+                    predecessor >= index;
+
+            jit_previous_frame = current_frame;
+            jit_previous_image = current_execution_base;
+            jit_previous_pc = index;
+            if (possible_backedge && !pending_interrupts) {
+                jit_site = rxvm_jit_site_visit(
+                        jit_sites, current_module, current_frame->procedure,
+                        predecessor, index);
+                /* A signal can arrive while compiling a newly hot site. */
+                if (pending_interrupts) goto INTERRUPT;
+                if (jit_site) goto rxvm_jit_enter;
+            }
+        }
+    }
+rxvm_jit_interpret:
+    switch ((instructions)(pc->instruction.opcode)) {
+#else
 START_OF_INSTRUCTIONS
+#endif
 
 #ifdef NTHREADED
 #undef END_OF_INSTRUCTIONS
@@ -7345,6 +7487,10 @@ START_OF_INSTRUCTIONS
         RXVM_SELECTED_DISPATCH();
 
     interprt_finished:
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (jit_sites) rxvm_jit_sites_destroy(jit_sites);
+#endif
 
     if (current_module && pc) {
         RXVM_INSTRUMENTATION_INSTRUCTION_TERMINAL(current_module->module_number,

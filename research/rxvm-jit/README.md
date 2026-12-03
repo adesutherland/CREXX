@@ -1,14 +1,15 @@
 # RXVM hot-region research
 
-These opt-in controls support [PERF-JIT-01](../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01). Each experiment manually selects a region for LLVM ORC and pairs it with an AOT control. Build them separately against the prepared cREXX toolchain. Each workload adaptation has its own entry point.
+These experiments support [PERF-JIT-01](../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01). The switch-VM experiment finds loops at runtime in ordinary RXBIN. The three standalone experiments select regions explicitly and pair LLVM ORC with an ahead-of-time control.
 
 | Directory | Experiment |
 | --- | --- |
+| [`vm`](vm/README.md) | Automatic hot-loop discovery, per-site refusal profiles and native Rexx signal exits on the switch VM |
 | [`bridge`](bridge/README.md) | Level B AWFY Bounce adaptation with one explicit RXPA call per repetition and the original Rexx RNG and object construction |
 | [`scalar`](scalar/README.md) | Standalone Bounce RNG and one-ball scalar loops, with equivalent Level B fixtures |
 | [`decimal`](decimal/README.md) | Standalone RexxCPS decimal string increment using shared decNumber helpers, with a Level B fixture |
 
-The directories hold maintained sources, build recipes and correctness checks. Copy them to a temporary directory before building. Run each build from its copied directory using the absolute checkout and tool paths documented there.
+Build the VM experiment from the checkout using its [CMake instructions](vm/README.md). For the three standalone experiments, copy the sources to a temporary directory and follow the build recipe in each copied directory.
 
 ```sh
 # Run from the CREXX checkout.

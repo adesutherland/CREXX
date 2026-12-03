@@ -1,0 +1,150 @@
+/* Ordinary bytecode shared by the interpreter and the opt-in JIT test.
+ * Every signal handler is installed by the caller. */
+.globals=2
+
+main() .locals=5
+    load g0,0
+    sigcalla observe(),"OTHER"
+    call r1,accepted()
+    bne failed,r1,12
+    call r1,refused()
+    bne failed,r1,12
+    call r1,second()
+    bne failed,r1,15
+    bne failed,g0,3
+    call r1,unsupported()
+    bne failed,r1,10
+    call r1,handlerroot()
+    bne failed,r1,12
+    call r1,aliased()
+    bne failed,r1,12
+
+    sigbrv caught,r0,"OTHER"
+    call r1,accepted()
+    br failed
+caught:
+    /* The caller regained control without executing the callee's return. */
+    linkattr1 r1,r0,5
+    linkattr1 r2,r1,5
+    bne failed,r2,7
+    linkattr1 r3,r2,1
+    seq r4,r3,"preserved payload attribute"
+    brf failed,r4
+    unlink r3
+    unlink r2
+    linkattr1 r2,r1,3
+    bne failed,r2,g1
+    unlink r2
+    unlink r1
+    say "PASS: caller caught signal from the loop"
+    ret 0
+
+failed:
+    say "FAIL: loop result, signal count, payload or origin"
+    ret 1
+
+observe() .locals=4
+    inc g0
+    linkattr1 r1,a1,4
+    seq r2,r1,"OTHER"
+    brf bad_event,r2
+    unlink r1
+    linkattr1 r1,a1,2
+    sayx "module="
+    icopy r3,r1
+    itos r3
+    say r3
+    unlink r1
+    linkattr1 r1,a1,3
+    bne print_origin,g0,1
+    icopy g1,r1
+print_origin:
+    sayx "origin="
+    icopy r3,r1
+    itos r3
+    say r3
+    unlink r1
+    linkattr1 r1,a1,5
+    bne print_payload,g0,1
+    linkattr1 r2,r1,1
+    seq r3,r2,"preserved payload attribute"
+    brf bad_event,r3
+    unlink r2
+print_payload:
+    sayx "payload="
+    icopy r3,r1
+    itos r3
+    say r3
+    unlink r1
+    ret "__rxsignal_skip"
+bad_event:
+    ret "__rxsignal_fail"
+
+accepted() .locals=3
+    load r1,0
+    setattrs r1,1
+    linkattr1 r2,r1,1
+    load r2,"preserved payload attribute"
+    unlink r2
+accepted_header:
+    iadd r1,r1,1
+    bne accepted_latch,r1,7
+    signal "OTHER",r1
+accepted_latch:
+    blt accepted_header,r1,12
+    ret r1
+
+refused() .locals=2
+    load r1,0
+    /* This edge is cold, but the latch is still a second legal entry. */
+    beq refused_latch,r1,99
+refused_header:
+    iadd r1,r1,1
+    bne refused_latch,r1,7
+    signal "OTHER",r1
+refused_latch:
+    blt refused_header,r1,12
+    ret r1
+
+second() .locals=2
+    load r1,0
+second_header:
+    iadd r1,r1,3
+    bne second_latch,r1,12
+    signal "OTHER",r1
+second_latch:
+    blt second_header,r1,15
+    ret r1
+
+/* A frequently taken edge whose arithmetic has no native lowering yet. */
+unsupported() .locals=2
+    load r1,0
+unsupported_header:
+    inc r1
+    blt unsupported_header,r1,10
+    ret r1
+
+/* Even a handler that never fires makes its target another entry. */
+handlerroot() .locals=2
+    sigbr handler_latch,"HALT"
+    load r1,0
+handler_header:
+    iadd r1,r1,1
+    bne handler_latch,r1,19
+    signal "OTHER",r1
+handler_latch:
+    blt handler_header,r1,12
+    ret r1
+
+/* Compilable site, but the IV is currently another register's storage. */
+aliased() .locals=3
+    load r2,0
+    link r1,r2
+alias_header:
+    iadd r1,r1,1
+    bne alias_latch,r1,19
+    signal "OTHER",r1
+alias_latch:
+    blt alias_header,r1,12
+    unlink r1
+    ret r2

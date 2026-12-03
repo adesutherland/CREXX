@@ -1,0 +1,564 @@
+#include "rxvmintp.h"
+#include "rxvm_jit_sites.h"
+#include "rxjtable.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <stddef.h>
+
+enum {
+    WORD_INSTRUCTION = 1u,
+    WORD_BRANCH = 2u,
+    WORD_MULTIPLE_BRANCHES = 4u,
+    WORD_HANDLER = 8u,
+    WORD_PROCEDURE = 16u,
+    WORD_TABLE = 32u
+};
+
+typedef struct opcode_layout {
+    const char *operands;
+    FlowType flow;
+} opcode_layout;
+
+/* The VM's normal switch build does not link the optional profiling table.
+ * Generate this small view from the existing canonical opcode inventory. */
+static const opcode_layout layouts[OP_MAX_INSTRUCTIONS] = {
+#define X(name, opcode, format, flow, flags, description) [OP_##name] = {format, flow},
+#include "rxops.h"
+#undef X
+};
+
+typedef struct site_record {
+    rxvm_jit_site site;
+    struct site_record *next;
+    const proc_runtime *procedure;
+    size_t procedure_pc;
+    size_t blocked_target_pc;
+    char *procedure_name;
+    char *signal_name;
+    int region_valid;
+    uint64_t taken_backedges;
+    uint64_t entries;
+    uint64_t native_iterations;
+    uint64_t normal_exits;
+    uint64_t signal_exits;
+    uint64_t interrupt_exits;
+    uint64_t guard_exits;
+    uint64_t runtime_guards;
+    const char *refusal;
+} site_record;
+
+typedef struct module_sites {
+    struct module_sites *next;
+    const module *owner;
+    const bin_code *canonical;
+    const bin_code *execution;
+    size_t ordinal;
+    char *name;
+    unsigned char *words;
+    int checked;
+    const char *refusal;
+    site_record *sites;
+} module_sites;
+
+struct rxvm_jit_sites {
+    module_sites *modules;
+    char *profile_path;
+    uint64_t threshold;
+};
+
+static char *copy_string(const char *text)
+{
+    if (!text) return NULL;
+    size_t size = strlen(text) + 1;
+    char *copy = malloc(size);
+    if (copy) memcpy(copy, text, size);
+    return copy;
+}
+
+static uint64_t hot_threshold(void)
+{
+    const char *setting = getenv("CREXX_RXVM_JIT_HOT_THRESHOLD");
+    if (!setting || !*setting || setting[strspn(setting, "0123456789")])
+        return 32;
+    errno = 0;
+    uintmax_t value = strtoumax(setting, NULL, 10);
+    return !errno && value && value <= UINT64_MAX ? (uint64_t)value : 32;
+}
+
+rxvm_jit_sites *rxvm_jit_sites_create(void)
+{
+    rxvm_jit_sites *sites = calloc(1, sizeof(*sites));
+    if (sites) {
+        const char *path = getenv("CREXX_RXVM_JIT_PROFILE");
+        sites->threshold = hot_threshold();
+        if (path && *path) sites->profile_path = copy_string(path);
+    }
+    return sites;
+}
+
+static int has_opcode(const bin_code *code, Opcode opcode, int operands)
+{
+    return code->instruction.opcode == (int)opcode &&
+           code->instruction.no_ops == operands;
+}
+
+static const opcode_layout *instruction_layout(const bin_space *image, size_t pc)
+{
+    const bin_code *code = image->binary + pc;
+    const int opcode = code->instruction.opcode;
+    const int operands = code->instruction.no_ops;
+    if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS ||
+        !layouts[opcode].operands || operands < 0 ||
+        (size_t)operands >= image->inst_size - pc ||
+        (size_t)operands != strlen(layouts[opcode].operands))
+        return NULL;
+    return &layouts[opcode];
+}
+
+static int is_direct_backedge(const bin_space *image, size_t from_pc, size_t pc)
+{
+    if (from_pc < pc || from_pc >= image->inst_size) return 0;
+    const opcode_layout *layout = instruction_layout(image, from_pc);
+    if (!layout || (layout->flow != FLOW_COND && layout->flow != FLOW_JUMP))
+        return 0;
+    const bin_code *code = image->binary + from_pc;
+    for (size_t i = 0; layout->operands[i]; ++i) {
+        if (layout->operands[i] == 'L' && code[i + 1].index == pc) return 1;
+    }
+    return 0;
+}
+
+static size_t procedure_end(const module *mod, const proc_runtime *procedure)
+{
+    size_t end = mod->segment.inst_size;
+    for (size_t i = 0; i < mod->procedure_count; ++i) {
+        const proc_runtime *other = &mod->procedures[i];
+        if (other->binarySpace == &mod->segment && other->start > procedure->start &&
+            other->start < end)
+            end = other->start;
+    }
+    return end;
+}
+
+static int match_shape(const module *mod, const proc_runtime *procedure,
+                       size_t from_pc, size_t pc, rxvm_jit_region *region)
+{
+    const bin_space *image = &mod->segment;
+    const size_t latch_offset = 11;
+    const size_t width = 15;
+    if (procedure->locals <= 0 || image->inst_size - pc <= width ||
+        from_pc != pc + latch_offset)
+        return 0;
+
+    const bin_code *code = image->binary + pc;
+    if (!has_opcode(code, OP_IADD_REG_REG_INT, 3) ||
+        !has_opcode(code + 4, OP_BNE_ID_REG_INT, 3) ||
+        !has_opcode(code + 8, OP_SIGNAL_STRING_REG, 2) ||
+        !has_opcode(code + latch_offset, OP_BLT_ID_REG_INT, 3))
+        return 0;
+
+    const size_t iv = code[1].index;
+    /* VM frames put procedure locals first, then append module globals. */
+    if (iv >= (size_t)procedure->locals || code[2].index != iv ||
+        code[3].iconst <= 0 || code[5].index != from_pc ||
+        code[6].index != iv ||
+        code[10].index != iv || code[12].index != pc ||
+        code[13].index != iv)
+        return 0;
+
+    *region = (rxvm_jit_region) {
+        .header_pc = pc,
+        .branch_pc = pc + 4,
+        .signal_pc = pc + 8,
+        .latch_pc = from_pc,
+        .exit_pc = pc + width,
+        .iv_reg = iv,
+        .step = code[3].iconst,
+        .signal_at = code[7].iconst,
+        .limit = code[14].iconst
+    };
+    return 1;
+}
+
+static module_sites *get_module_sites(rxvm_jit_sites *sites, const module *mod)
+{
+    module_sites *found;
+    for (found = sites->modules; found; found = found->next) {
+        if (found->owner == mod && found->canonical == mod->segment.binary &&
+            found->execution == mod->execution_image &&
+            found->ordinal == mod->module_number)
+            return found;
+    }
+    found = calloc(1, sizeof(*found));
+    if (!found) return NULL;
+    found->owner = mod;
+    found->canonical = mod->segment.binary;
+    found->execution = mod->execution_image;
+    found->ordinal = mod->module_number;
+    if (sites->profile_path) found->name = copy_string(mod->name);
+    found->next = sites->modules;
+    sites->modules = found;
+    return found;
+}
+
+static const unsigned char *pool_payload(const bin_space *image, size_t offset,
+        enum const_pool_type type, size_t *length)
+{
+    const size_t prefix = offsetof(string_constant, string);
+    string_constant entry;
+    if (!image->const_pool || offset > image->const_size ||
+        image->const_size - offset < prefix)
+        return NULL;
+    memcpy(&entry, image->const_pool + offset, prefix);
+    if (entry.base.type != type || entry.base.size_in_pool < prefix ||
+        entry.base.size_in_pool > image->const_size - offset ||
+        entry.string_len > entry.base.size_in_pool - prefix ||
+        (type == STRING_CONST && entry.string_len == entry.base.size_in_pool - prefix))
+        return NULL;
+    *length = entry.string_len;
+    return image->const_pool + offset + prefix;
+}
+
+static int mark_target(unsigned char *words, size_t count, size_t index,
+                       unsigned char kind)
+{
+    if (index >= count || !(words[index] & WORD_INSTRUCTION)) return 0;
+    if (kind == WORD_BRANCH && (words[index] & WORD_BRANCH))
+        words[index] |= WORD_MULTIPLE_BRANCHES;
+    words[index] |= kind;
+    return 1;
+}
+
+static uint16_t read_u16(const unsigned char *bytes)
+{
+    return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8));
+}
+
+static uint32_t read_u32(const unsigned char *bytes)
+{
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+           ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+}
+
+/* Enumerate the flat table formats using the on-disk layout shared with RXVM.
+ * A hierarchical table requires an additional continuation/node proof. */
+static int mark_jump_table(const bin_space *image, size_t pool_index,
+                           unsigned char *words)
+{
+    size_t length;
+    const unsigned char *bytes = pool_payload(image, pool_index, BINARY_CONST, &length);
+    if (!bytes || length < RX_JTABLE_HEADER_SIZE) return 0;
+
+    const size_t header = read_u16(bytes + 2);
+    const size_t cases = read_u32(bytes + 8);
+    size_t rows, stride, key_field;
+    if (cases == 0 || header > length) return 0;
+    switch (bytes[0]) {
+    case RX_JTABLE_ALG_LINEAR:
+        if (header != RX_JTABLE_HEADER_SIZE) return 0;
+        rows = cases;
+        stride = RX_JTABLE_LINEAR_ENTRY_SIZE;
+        key_field = 0;
+        break;
+    case RX_JTABLE_ALG_OPENHASH:
+        if (header != RX_JTABLE_OPEN_HEADER_SIZE) return 0;
+        rows = read_u32(bytes + 12);
+        if (rows < 2 || (rows & (rows - 1)) != 0 || cases > rows / 2)
+            return 0;
+        stride = RX_JTABLE_OPEN_SLOT_SIZE;
+        key_field = 4;
+        break;
+    default:
+        return 0;
+    }
+
+    if (rows > (length - header) / stride) return 0;
+    size_t found = 0;
+    for (size_t row = 0; row < rows; ++row) {
+        const unsigned char *fields = bytes + header + row * stride + key_field;
+        const size_t key = read_u32(fields);
+        if (key_field && key == RX_JTABLE_OPEN_EMPTY) continue;
+        if (key > length || read_u32(fields + 4) > length - key ||
+            !mark_target(words, image->inst_size, read_u32(fields + 8), WORD_TABLE))
+            return 0;
+        ++found;
+    }
+    return found == cases;
+}
+
+static int is_jump_table_opcode(int opcode)
+{
+    switch (opcode) {
+    case OP_JUMPS_REG_BINARY:
+    case OP_JUMPB_REG_BINARY:
+    case OP_JUMPBS_REG_REG_BINARY:
+    case OP_JUMPI_REG_BINARY:
+    case OP_JUMPR_REG_BINARY:
+    case OP_JUMPN_REG_BINARY:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static const char *scan_module(const module *mod, unsigned char *words)
+{
+    const bin_space *image = &mod->segment;
+    const bin_code *code = image->binary;
+    const size_t count = image->inst_size;
+    for (size_t pc = 0; pc < count;) {
+        if (!instruction_layout(image, pc))
+            return "invalid-canonical-instruction";
+        words[pc] = WORD_INSTRUCTION;
+        pc += (size_t)code[pc].instruction.no_ops + 1;
+    }
+
+    for (size_t i = 0; i < mod->procedure_count; ++i) {
+        const proc_runtime *procedure = &mod->procedures[i];
+        if (procedure->binarySpace == image &&
+            !mark_target(words, count, procedure->start, WORD_PROCEDURE))
+            return "unresolved-procedure-entry";
+    }
+
+    for (size_t pc = 0; pc < count;) {
+        const opcode_layout *layout = &layouts[code[pc].instruction.opcode];
+        const size_t operands = (size_t)code[pc].instruction.no_ops;
+        int direct = 0;
+        for (size_t i = 0; i < operands; ++i) {
+            if (layout->operands[i] != 'L') continue;
+            /* FLOW_NEXT label operands register an asynchronous entry root
+             * (SIGBR, SIGBRV or SIGCALLBR), not a same-instruction transfer. */
+            const unsigned char kind = layout->flow == FLOW_NEXT ?
+                WORD_HANDLER : WORD_BRANCH;
+            if (!mark_target(words, count, code[pc + i + 1].index, kind))
+                return kind == WORD_HANDLER ? "unresolved-handler-entry" :
+                                             "unresolved-branch-target";
+            direct = 1;
+        }
+        if (!direct && (layout->flow == FLOW_COND || layout->flow == FLOW_JUMP)) {
+            if (!is_jump_table_opcode(code[pc].instruction.opcode) ||
+                !operands || layout->operands[operands - 1] != 'B')
+                return "unresolved-transfer";
+            if (!mark_jump_table(image, code[pc + operands].index, words))
+                return "unresolved-jump-table";
+        }
+        pc += operands + 1;
+    }
+    return NULL;
+}
+
+static const char *validate_site(module_sites *image, site_record *record)
+{
+    const module *mod = image->owner;
+    if (!image->checked) {
+        image->checked = 1;
+        image->words = calloc(mod->segment.inst_size, sizeof(*image->words));
+        image->refusal = image->words ? scan_module(mod, image->words) :
+                                        "validation-unavailable";
+    }
+    if (image->refusal) return image->refusal;
+
+    const rxvm_jit_region *region = &record->site.region;
+    const unsigned char *words = image->words;
+    if (!(words[region->header_pc] & WORD_INSTRUCTION) ||
+        !(words[region->exit_pc] & WORD_INSTRUCTION))
+        return "unresolved-region-boundary";
+
+    /* The exact shape contains only one branch to its interior, the BNE
+     * targeting the latch. With no other entry, the header dominates it.
+     * A call return can only be the successor of a call; no region
+     * instruction is a call or admits an outside fallthrough to its interior. */
+    for (size_t pc = region->header_pc + 1; pc < region->exit_pc; ++pc) {
+        const unsigned char marks = words[pc];
+        const char *refusal = NULL;
+        if (marks & WORD_HANDLER) refusal = "handler-interior-entry";
+        else if (marks & WORD_PROCEDURE) refusal = "procedure-interior-entry";
+        else if (marks & WORD_TABLE) refusal = "jump-table-interior-entry";
+        else if ((marks & WORD_MULTIPLE_BRANCHES) ||
+                 ((marks & WORD_BRANCH) && pc != region->latch_pc))
+            refusal = "external-interior-entry";
+        if (refusal) {
+            record->blocked_target_pc = pc;
+            return refusal;
+        }
+    }
+    if (words[region->exit_pc] & WORD_PROCEDURE) return "procedure-exit-boundary";
+
+    const bin_space *binary = &mod->segment;
+    size_t length;
+    const size_t name = binary->binary[region->signal_pc + 1].index;
+    const unsigned char *payload = pool_payload(binary, name, STRING_CONST, &length);
+    if (!payload || !length || payload[length] != 0 || memchr(payload, 0, length))
+        return "unresolved-signal-literal";
+    record->signal_name = copy_string((const char *)payload);
+    return NULL;
+}
+
+const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
+        const module *mod, const proc_runtime *procedure, size_t from_pc,
+        size_t pc)
+{
+    if (!sites || !mod || !procedure || !mod->segment.binary ||
+        procedure->binarySpace != &mod->segment || pc < procedure->start ||
+        !is_direct_backedge(&mod->segment, from_pc, pc))
+        return NULL;
+
+    module_sites *image = get_module_sites(sites, mod);
+    if (!image) return NULL;
+    site_record *record = image->sites;
+    while (record && (record->procedure != procedure ||
+                      record->site.region.header_pc != pc ||
+                      record->site.region.latch_pc != from_pc))
+        record = record->next;
+    if (!record) {
+        if (from_pc >= procedure_end(mod, procedure)) return NULL;
+        record = calloc(1, sizeof(*record));
+        if (!record) return NULL;
+        record->site.region.header_pc = pc;
+        record->site.region.latch_pc = from_pc;
+        record->procedure = procedure;
+        record->procedure_pc = procedure->start;
+        record->blocked_target_pc = SIZE_MAX;
+        if (sites->profile_path) record->procedure_name = copy_string(procedure->name);
+        record->next = image->sites;
+        image->sites = record;
+    }
+
+    if (record->taken_backedges < UINT64_MAX) ++record->taken_backedges;
+    if (record->taken_backedges < sites->threshold || record->refusal) return NULL;
+    if (!record->site.program.entry) {
+        if (!match_shape(mod, procedure, from_pc, pc, &record->site.region)) {
+            record->refusal = "unsupported-loop-shape";
+            return NULL;
+        }
+        record->region_valid = 1;
+        record->refusal = validate_site(image, record);
+        if (record->refusal) return NULL;
+        if (!rxvm_jit_compile(&record->site.region, &record->site.program)) {
+            record->refusal = "compile-failed";
+            return NULL;
+        }
+    }
+    return &record->site;
+}
+
+static uint64_t add_count(uint64_t value, uint64_t add)
+{
+    return add > UINT64_MAX - value ? UINT64_MAX : value + add;
+}
+
+void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
+                          uint64_t iterations)
+{
+    /* site is the leading member of its private, mutable record. */
+    site_record *record = (site_record *)site;
+    record->entries = add_count(record->entries, 1);
+    record->native_iterations = add_count(record->native_iterations, iterations);
+    switch (outcome) {
+    case RXVM_JIT_EXIT_RESUME:
+        record->normal_exits = add_count(record->normal_exits, 1);
+        break;
+    case RXVM_JIT_EXIT_SIGNAL:
+        record->signal_exits = add_count(record->signal_exits, 1);
+        break;
+    case RXVM_JIT_EXIT_INTERRUPT:
+        record->interrupt_exits = add_count(record->interrupt_exits, 1);
+        break;
+    case RXVM_JIT_EXIT_GUARD:
+        record->guard_exits = add_count(record->guard_exits, 1);
+        break;
+    }
+}
+
+void rxvm_jit_site_guard(const rxvm_jit_site *site)
+{
+    site_record *record = (site_record *)site;
+    record->runtime_guards = add_count(record->runtime_guards, 1);
+}
+
+static void csv_text(FILE *out, const char *text)
+{
+    fputc('"', out);
+    if (text) {
+        for (; *text; ++text) {
+            if (*text == '"') fputc('"', out);
+            fputc((unsigned char)*text, out);
+        }
+    }
+    fputc('"', out);
+}
+
+static void write_profile(const rxvm_jit_sites *sites)
+{
+    if (!sites->profile_path) return;
+    FILE *out = fopen(sites->profile_path, "w");
+    if (!out) {
+        fprintf(stderr, "RXVM JIT profile %s: %s\n", sites->profile_path, strerror(errno));
+        return;
+    }
+
+    fputs("module_id,module,procedure,procedure_pc,header_pc,latch_pc,signal_pc,exit_pc,"
+          "iv_reg,limit,signal_name,taken_backedges,hot_threshold,decision,reason,compiled,"
+          "entries,native_iterations,exits,normal_exits,signals,interrupts,guards,"
+          "runtime_guards,blocked_target_pc\n", out);
+    for (const module_sites *image = sites->modules; image; image = image->next) {
+        for (const site_record *record = image->sites; record; record = record->next) {
+            const rxvm_jit_region *region = &record->site.region;
+            const int compiled = record->site.program.entry != NULL;
+            const char *decision = compiled ? "compiled" :
+                (record->refusal ? "refused" : "cold");
+            const char *reason = compiled ? "eligible" :
+                (record->refusal ? record->refusal : "below-threshold");
+            fprintf(out, "%zu,", image->ordinal);
+            csv_text(out, image->name);
+            fputc(',', out);
+            csv_text(out, record->procedure_name);
+            fprintf(out, ",%zu,%zu,%zu,",
+                    record->procedure_pc, region->header_pc, region->latch_pc);
+            if (record->region_valid)
+                fprintf(out, "%zu,%zu,%zu,%" PRId64 ",",
+                        region->signal_pc, region->exit_pc, region->iv_reg, region->limit);
+            else
+                fputs(",,,,", out);
+            csv_text(out, record->signal_name);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%s,%s,%d,"
+                    "%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ","
+                    "%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
+                    record->taken_backedges, sites->threshold, decision, reason, compiled,
+                    record->entries, record->native_iterations, record->entries,
+                    record->normal_exits, record->signal_exits,
+                    record->interrupt_exits, record->guard_exits, record->runtime_guards);
+            if (record->blocked_target_pc != SIZE_MAX)
+                fprintf(out, "%zu", record->blocked_target_pc);
+            fputc('\n', out);
+        }
+    }
+    if (fclose(out) != 0)
+        fprintf(stderr, "RXVM JIT profile %s: %s\n", sites->profile_path, strerror(errno));
+}
+
+void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
+{
+    if (!sites) return;
+    write_profile(sites);
+    module_sites *image = sites->modules;
+    while (image) {
+        module_sites *next_image = image->next;
+        site_record *record = image->sites;
+        while (record) {
+            site_record *next_record = record->next;
+            rxvm_jit_dispose(&record->site.program);
+            free(record->procedure_name);
+            free(record->signal_name);
+            free(record);
+            record = next_record;
+        }
+        free(image->name);
+        free(image->words);
+        free(image);
+        image = next_image;
+    }
+    free(sites->profile_path);
+    free(sites);
+}
