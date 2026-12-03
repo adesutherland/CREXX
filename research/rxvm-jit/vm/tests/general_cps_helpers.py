@@ -21,16 +21,20 @@ def main():
         require((reference.returncode, reference.stdout, reference.stderr) == expected, reference)
         same_execution(reference, execute([jit, image], env))
 
-        profile = root / "cps-helpers.csv"
-        same_execution(reference, execute([jit, image], settings(env, profile)))
-        matches = [row for row in rows(profile) if row["region_kind"] == "general-loop"
-                   and row["procedure"] == "main"]
-        require(len(matches) == 1, matches)
-        row = matches[0]
-        require(row["compiled"] == row["entries"] == row["exits"] == "1"
-                and row["general_max_iterations"] == "2"
-                and int(row["general_helper_operations"]) >= 42
-                and row["guards"] == row["signals"] == "0", row)
+        # The negative two-digit value takes the variant once warmed. The
+        # three-digit value and the first write to r25 use canonical ITOS.
+        for small_itos in ("0", "1"):
+            profile = root / f"cps-helpers-{small_itos}.csv"
+            options = dict(settings(env, profile), CREXX_RXVM_JIT_GENERAL_SMALL_ITOS=small_itos)
+            same_execution(reference, execute([jit, image], options))
+            matches = [row for row in rows(profile) if row["region_kind"] == "general-loop"
+                       and row["procedure"] == "main"]
+            require(len(matches) == 1, matches)
+            row = matches[0]
+            require(row["compiled"] == row["entries"] == row["exits"] == "1"
+                    and row["general_max_iterations"] == "2"
+                    and int(row["general_helper_operations"]) >= 42
+                    and row["guards"] == row["signals"] == "0", row)
 
 
 if __name__ == "__main__":

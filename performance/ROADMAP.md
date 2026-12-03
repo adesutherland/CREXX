@@ -617,6 +617,12 @@ with Adrian.
       Two-argument `SWAPCALL` and unenumerated jump-table targets remain
       precise, observable limits. Measure cold compilation separately from
       steady-state work before selecting more sites to compile.
+   5. **Guarded integer formatting experiment.** The warm outer-loop
+      profile attributes repeated work to integer-to-string formatting.
+      The research switch can bind a bounded formatter at compile time.
+      Use the same-binary canonical-helper control, a cold-buffer fallback
+      and the original stock executable. The production VM retains its
+      existing formatting owner.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

@@ -402,6 +402,16 @@ iterations, completed calls and exact exits. The short inner loop can run
 as its own region before the enclosing loop becomes hot. Its subsequent
 work is counted inside the outer region.
 
+Set `CREXX_RXVM_JIT_GENERAL_SMALL_ITOS=1` to bind a specialized C helper
+for integer-to-string conversions in a compiled region. It handles signed
+values from −99 through 99 when the active decimal precision can represent
+two digits on the ordinary formatting path and both existing buffers fit.
+It writes the canonical result and normalized scratch state, including
+string lengths and UTF cache state. Other cases call the ordinary handler.
+The generated code keeps the original instruction boundary and event poll.
+The default resolver binds the ordinary helper. Compare both settings on
+the same binary using canonical RexxCPS clauses per second.
+
 For a real compiler workload, run the retained Level L `llrxas` command
 image with its filesystem and RXBIN codec providers. Use `--opt-level 1`
 to enable the legacy optimizer. Supply identical source bytes, input name,
@@ -410,6 +420,41 @@ emitted image against stock and execute the Sieve result (669 primes) as
 an independent oracle. Compilation latency is part of the end-to-end
 time for this command. The Level L [toolchain plan](../../level-l/toolchain/PLAN.md)
 describes the retained assembler and its build boundary.
+
+For a source build of that worker, use a disposable source export. The
+three build-manifest substitutions keep the production checkout intact.
+
+1. In the export's `lib/rxfnsl/CMakeLists.txt`, select the research
+   `analysis`, `rxas` and `target` subdirectories under
+   `research/level-l/toolchain/lib/rxfnsl` for the target-I/O build.
+   Give them the binary directories `analysis`, `rxas` and `target`
+   respectively, alongside the ordinary `rexx` and `execute` targets.
+2. In the research analysis manifest, source `llireffects.crexx` from
+   `lib/rxfnsl/analysis` in the repository root. Keep the other modules
+   in the research analysis directory.
+3. In the export's top-level target-I/O block, add
+   `research/level-l/toolchain/langtools/rxas` with binary directory
+   `langtools/research-rxas`. Configure Release with
+   `CREXX_BUILD_TARGET_IO=ON`, `ENABLE_PARSER_MODE=OFF` and
+   `BUILD_TESTING=OFF`, then build `llrxas_bytecode`. The native
+   `rxllbincodec` and `rxfs` providers must match the execution host.
+   The linked command image can be shared across the two ARM64 hosts.
+
+Run the Sieve RXAS from `tests/benchmarks/awfy_sieve.crexx` or the generated
+`lib/rxfnsl/target/io/llrxasrecords.rxas` through the actual command.
+For the records module, the command accepts `--work 100000000`. Keep
+the logical input filename constant across comparisons.
+
+```sh
+"$vm" --no-autoload "$command_image" "$filesystem_provider" "$codec_provider" \
+  -a --opt-level 1 -o result.rxbin input.rxas
+```
+
+Use whole-command elapsed time for the assembler. Compare a short command
+with a larger module to expose compile latency. Rank candidate regions by
+sampled time in addition to backedge counts. The assembler can complete
+millions of iterations in compiled word scans while most of a compiler
+pass still runs in interpreted code.
 
 A next experiment is to share formatting work across `length(j as .string)`
 and the following string comparison. The selected bytecode first formats a

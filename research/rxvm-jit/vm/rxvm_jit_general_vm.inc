@@ -264,11 +264,63 @@ static int rxvm_jit_general_can_reset_stem(value *stem) {
             RXVM_JIT_GENERAL_VALUE(1)))                                         \
     operation_(MKREF_REG_REG, 2, rxvm_jit_fused_can_discard(                      \
             RXVM_JIT_GENERAL_VALUE(1)))                                         \
-    operation_(SIGNAL_STRING_STRING, 0, string_to_interrupt(                     \
-            ((const string_constant *)(run->const_pool + instruction[1].index))->string) \
-            != RXSIGNAL_MAX)
+    operation_(SIGNAL_STRING_STRING, 0, rxsignal_operand_code(                    \
+            RXVM_JIT_GENERAL_CONSTANT(1)->string,                                \
+            RXVM_JIT_GENERAL_CONSTANT(1)->string_len) != RXSIGNAL_MAX)
 
 RXVM_JIT_GENERAL_OPERATIONS(RXVM_JIT_GENERAL_HELPER)
+
+RX_INLINE void rxvm_jit_general_finish_itos(value *v, rxvm_string_metric length) {
+    rxvm_value_set_string_length_known(v, length);
+    string_cache_reset(v);
+#ifndef NUTF8
+    mark_ascii_string_valid_count(v);
+#endif
+}
+
+static int rxvm_jit_general_small_itos(void *opaque, size_t canonical_pc) {
+    rxvm_jit_general_run *run = opaque;
+    rxvm_jit_general_select_helper_frame(run);
+    const bin_code *instruction = run->image + canonical_pc;
+    value *result = RXVM_JIT_GENERAL_VALUE(1);
+    value *scratch = run->scratch;
+    const int digits = run->frame->num_context.digits;
+    if (!result || !scratch || digits < 2 || digits >= DIGITS_STRIKE_POINT ||
+        !result->string_value || !scratch->string_value ||
+        scratch->string_value == result->string_value ||
+        RXVM_VALUE_STRING_CAPACITY(scratch) < SMALLEST_STRING_BUFFER_LENGTH ||
+        result->int_value < -99 || result->int_value > 99)
+        return rxvm_jit_general_ITOS_REG(opaque, canonical_pc);
+
+    /* Both significant digits fit, so the canonical formatter selects
+     * plain notation. Preserve its normalized scratch and output fields. */
+    const unsigned sign = result->int_value < 0;
+    const unsigned magnitude = (unsigned)(sign ? -result->int_value : result->int_value);
+    const unsigned exponent = magnitude >= 10;
+    const rxvm_string_metric coefficient_length = sign + 1 + 2 * exponent;
+    /* RexxDecimalFormat reserves coefficient length + exponent digits + 5. */
+    if (RXVM_VALUE_STRING_CAPACITY(result) < coefficient_length + 6)
+        return rxvm_jit_general_ITOS_REG(opaque, canonical_pc);
+
+    char *out = result->string_value;
+    char *coefficient = scratch->string_value;
+    if (sign) out[0] = coefficient[0] = '-';
+    const char first = (char)('0' + (exponent ? magnitude / 10 : magnitude));
+    out[sign] = coefficient[sign] = first;
+    if (exponent) {
+        const char last = (char)('0' + magnitude % 10);
+        out[sign + 1] = last;
+        coefficient[sign + 1] = '.';
+        coefficient[sign + 2] = last;
+    }
+    const rxvm_string_metric result_length = sign + 1 + exponent;
+    out[result_length] = '\0';
+    coefficient[coefficient_length] = '\0';
+    scratch->int_value = (rxinteger)exponent;
+    rxvm_jit_general_finish_itos(scratch, coefficient_length);
+    rxvm_jit_general_finish_itos(result, result_length);
+    return RXVM_JIT_GENERAL_HELPER_RETIRED;
+}
 
 static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
     rxvm_jit_general_run *run = opaque;
@@ -288,7 +340,8 @@ static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
 #undef RXVM_JIT_GENERAL_SAVE_FAULT
 #undef RXVM_JIT_GENERAL_SET_PC
 
-rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode) {
+rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode, int small_itos) {
+    if (small_itos && opcode == OP_ITOS_REG) return rxvm_jit_general_small_itos;
     switch (opcode) {
 #define RXVM_JIT_GENERAL_MATCH(name_, registers_, guard_)                        \
     case OP_##name_: return rxvm_jit_general_##name_;

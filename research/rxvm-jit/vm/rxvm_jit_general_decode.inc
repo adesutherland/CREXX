@@ -295,7 +295,7 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
     rxvm_jit_general_helper helper = NULL;
     if (lower.op == RXVM_JIT_G_UNSUPPORTED_OP || lower.op == RXVM_JIT_G_HELPER) {
         if (layout->flow != FLOW_NEXT) return 0;
-        helper = rxvm_jit_general_helper_for(opcode);
+        helper = rxvm_jit_general_helper_for(opcode, builder->sites->general_small_itos);
         if (!helper) return 0;
     }
 

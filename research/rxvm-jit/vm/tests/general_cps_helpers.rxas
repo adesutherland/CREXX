@@ -1,6 +1,7 @@
 /* One interpreted trip warms the remaining two. Repeated targets exercise
  * the handlers' source snapshots, and each new key follows a stem reset. */
-main() .locals=23
+main() .locals=26
+    numsci 9,1,2
     load r0,0
     load r8,3
     load r9,1
@@ -8,11 +9,19 @@ main() .locals=23
     load r17,2.5d
     load r18,2d
     load r20,"missing"
+    load r23,-14
+    load r24,123
 head:
     igt r22,r8,r0
     brf done,r22
     iadd r0,r0,1
     itos r0
+    itos r23
+    itos r24
+    bne strings,r0,2
+    load r25,5
+    itos r25
+strings:
     load r1,"7"
     load r2," beta"
     concat r1,r1,r2
@@ -45,6 +54,13 @@ done:
     bne fail,r14,1
     bne fail,r16,1
     bne fail,r21,7
+    bne fail,r23,-14
+    seq r22,r23,"-14"
+    brf fail,r22
+    seq r22,r24,"123"
+    brf fail,r22
+    seq r22,r25,"5"
+    brf fail,r22
     seq r22,r1,"7"
     brf fail,r22
     seq r22,r3,"7"

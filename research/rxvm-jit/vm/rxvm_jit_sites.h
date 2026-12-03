@@ -72,7 +72,7 @@ int rxvm_jit_valid_fused_exit(const rxvm_jit_region *, uint32_t outcome,
 int rxvm_jit_valid_general_exit(const rxvm_jit_region *, uint32_t outcome,
         const rxvm_jit_state *);
 /* Defined by the research switch VM. A null result marks an effect boundary. */
-rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode);
+rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode, int small_itos);
 int rxvm_jit_loop_install(rxvm_jit_sites *, const rxvm_jit_site *,
         union bin_code *word, int private_opcode);
 const rxvm_jit_site *rxvm_jit_loop_installed(const rxvm_jit_sites *,
