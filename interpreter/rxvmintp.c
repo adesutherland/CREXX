@@ -5616,6 +5616,35 @@ typedef enum rxvm_handler_result {
     RXVM_HANDLER_RESULT_FINISHED
 } rxvm_handler_result;
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+typedef struct {
+    const bin_code *target;
+    const bin_code *image;
+    const stack_frame *frame;
+    size_t source_pc;
+} rxvm_jit_backedge;
+
+/* Expanded only at interpreted branch selection. Use address arithmetic
+ * before recording coordinates so unrelated code pointers are never ordered
+ * or subtracted as C pointers. The graph owns canonical branch validation. */
+#define RXVM_JIT_SELECT_BACKEDGE(edge_, target_, reason_)                     \
+    do {                                                                      \
+        if ((reason_) == RXVM_TRANSITION_BRANCH && (edge_)) {                 \
+            const bin_code *selected__ = (target_);                           \
+            uintptr_t source__ = (uintptr_t)pc;                              \
+            uintptr_t target__ = (uintptr_t)selected__;                      \
+            uintptr_t base__ = (uintptr_t)current_execution_base;            \
+            if (target__ <= source__ && target__ >= base__) {                 \
+                rxvm_jit_backedge *edge__ = (edge_);                          \
+                edge__->source_pc = (source__ - base__) / sizeof(bin_code);   \
+                edge__->image = current_execution_base;                      \
+                edge__->frame = current_frame;                               \
+                edge__->target = selected__;                                 \
+            }                                                                 \
+        }                                                                     \
+    } while (0)
+#endif
+
 #if RXVM_HANDLER_USE_POINTER_FACADE
 /* Preserve the R2 all-inline source shape exactly. Although this facade is
  * optimized away when every handler expands in the owner, deleting it changes
@@ -5647,6 +5676,9 @@ typedef struct rxvm_handler_state {
     value **work1;
     module **current_module;
     volatile sig_atomic_t *pending_interrupts;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    rxvm_jit_backedge *jit_backedge;
+#endif
     const void *const *address_map;
     void *private_r2_handler;
     void *private_r1_handler;
@@ -5692,6 +5724,9 @@ typedef struct rxvm_handler_state {
     value *work1;
     module *current_module;
     volatile sig_atomic_t *pending_interrupts;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    rxvm_jit_backedge *jit_backedge;
+#endif
     const void *const *address_map;
     void *private_r2_handler;
     void *private_r1_handler;
@@ -6030,12 +6065,27 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #define RXVM_PRIVATE_HANDLER(name_, dispatch_opcode_, profile_opcode_, ...)     \
     RXVM_HANDLER(name_, __VA_ARGS__)
 
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+#undef RXVM_CONTROL_FLOW_SAFEPOINT
+#define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
+    RXVM_JIT_SELECT_BACKEDGE(rxvm_state->jit_backedge, target_, reason_)
+#endif
+
 #include "rxvmhandlers_core.inc"
 #include "rxvmhandlers_control.inc"
 #include "rxvmhandlers_numeric.inc"
 #include "rxvmhandlers_string.inc"
 #include "rxvmhandlers_system.inc"
 #include "rxvmhandlers_channel.inc"
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+#undef RXVM_CONTROL_FLOW_SAFEPOINT
+#define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
+    do {                                                                      \
+        (void)(target_);                                                       \
+        (void)(reason_);                                                       \
+    } while (0)
+#endif
 
 #undef RXVM_PRIVATE_HANDLER
 #undef RXVM_HANDLER
@@ -6243,6 +6293,7 @@ static int rxvm_jit_valid_attribute_exit(const rxvm_jit_region *region,
             if (exit_pc == region->branch_pc) return state->completed == 1;
             /* fall through */
         case RXVM_JIT_EXIT_GUARD:
+            if (exit_pc == region->header_pc) return state->completed == 0;
             return exit_pc == region->attribute_pc && state->completed == 2 &&
                    state->condition == 0;
         default:
@@ -6466,9 +6517,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_sites *jit_sites = NULL;
     const rxvm_jit_site *jit_site;
-    stack_frame *jit_previous_frame = NULL;
-    const bin_code *jit_previous_image = NULL;
-    size_t jit_previous_pc = 0;
+    rxvm_jit_backedge jit_edge = {0};
+    rxvm_jit_backedge *jit_backedge = NULL;
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
     rxvm_jit_poll_state jit_poll = { &pending_interrupts };
@@ -6648,6 +6698,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             jit_module_count = context->num_modules;
         }
     }
+    if (jit_sites) jit_backedge = &jit_edge;
+    handler_state.jit_backedge = jit_backedge;
 #endif
 
     /* Find the program's entry point */
@@ -6792,11 +6844,6 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 
     /* Signal Interrupt Support - this is only used/called when interrupts are pending */
     START_INTERRUPT;
-#ifdef RXVM_RESEARCH_JIT_SWITCH
-    /* The cold route can choose a handler target instead of the branch's
-     * selected target. Its next dispatch has no interpreted predecessor. */
-    jit_previous_frame = NULL;
-#endif
     if (context->active.external_mailbox_claim) {
         pending_interrupts |= context->active.external_mailbox_claim(
                 context->active.external_mailbox_owner);
@@ -6839,6 +6886,12 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                                               VM_CANONICAL_INDEX(pc));
         RXVM_SELECTED_TARGET();
     }
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    /* An ignored signal kept the selected target. A delivered signal can
+     * redirect or unwind it, so discard the unconsumed interpreted edge. */
+    jit_edge.target = NULL;
+#endif
 
     // Clear the interrupt
     if (last_interrupt != RXSIGNAL_BREAKPOINT) {
@@ -7170,9 +7223,8 @@ rxvm_jit_enter:
             set_int(written, state.iv);
         }
 
-        /* A native exit has no interpreted predecessor. An overflow guard
-         * at the header therefore executes the original IADD exactly once. */
-        jit_previous_frame = NULL;
+        /* The edge was consumed before entry. This handoff is outside the
+         * interpreted branch hook, including a guard back to the header. */
         if (outcome == RXVM_JIT_EXIT_SIGNAL) {
             pc = VM_EXECUTION_POINTER(state.exit_pc);
             VM_ADVANCE(2);
@@ -7184,32 +7236,27 @@ rxvm_jit_enter:
     }
 
 CASE_START:
-    if (jit_sites) {
+    if (jit_edge.target) {
+        const bin_code *selected = jit_edge.target;
+        jit_edge.target = NULL;
+
         if (jit_generation != context->semantic_generation ||
             jit_module_count != context->num_modules || context->link_dirty) {
             /* Relinking can refresh a dispatch image in place. */
             rxvm_jit_sites_destroy(jit_sites);
             jit_sites = NULL;
-        } else if (current_frame->is_interrupt || context->debug_mode) {
-            jit_previous_frame = NULL;
-        } else {
-            size_t index = VM_CANONICAL_INDEX(pc);
-            size_t predecessor = jit_previous_pc;
-            int possible_backedge = jit_previous_frame == current_frame &&
-                    jit_previous_image == current_execution_base &&
-                    predecessor >= index;
-
-            jit_previous_frame = current_frame;
-            jit_previous_image = current_execution_base;
-            jit_previous_pc = index;
-            if (possible_backedge && !pending_interrupts) {
-                jit_site = rxvm_jit_site_visit(
-                        jit_sites, current_module, current_frame->procedure,
-                        predecessor, index);
-                /* A signal can arrive while compiling a newly hot site. */
-                if (pending_interrupts) goto INTERRUPT;
-                if (jit_site) goto rxvm_jit_enter;
-            }
+            jit_backedge = NULL;
+            handler_state.jit_backedge = NULL;
+        } else if (selected == pc && jit_edge.frame == current_frame &&
+                   jit_edge.image == current_execution_base &&
+                   !current_frame->is_interrupt && !context->debug_mode) {
+            if (pending_interrupts) goto INTERRUPT;
+            jit_site = rxvm_jit_site_visit(jit_sites, current_module,
+                    current_frame->procedure, jit_edge.source_pc,
+                    VM_CANONICAL_INDEX(pc));
+            /* A signal can arrive while compiling a newly hot site. */
+            if (pending_interrupts) goto INTERRUPT;
+            if (jit_site) goto rxvm_jit_enter;
         }
     }
 rxvm_jit_interpret:
@@ -7282,6 +7329,12 @@ START_OF_INSTRUCTIONS
 #define RXVM_PRIVATE_HANDLER(name_, dispatch_opcode_, profile_opcode_, ...)     \
         RXVM_OWNER_PRIVATE_SELECT(RXVM_HANDLER_POLICY(name_))(                  \
                 name_, dispatch_opcode_, profile_opcode_, __VA_ARGS__)
+#endif
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+#undef RXVM_CONTROL_FLOW_SAFEPOINT
+#define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
+    RXVM_JIT_SELECT_BACKEDGE(jit_backedge, target_, reason_)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -7565,6 +7618,9 @@ START_OF_INSTRUCTIONS
         abort();
 
     interrupt_table_oom:
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+        jit_edge.target = NULL;
+#endif
         rxsignal_raise_private_table_oom(&pending_interrupts, current_frame, &interrupted_pc, pc,
                                          interrupt_object, diagnostic_owners);
         RXVM_SELECTED_DISPATCH();

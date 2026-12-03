@@ -40,7 +40,12 @@ def check_bounce(args, scratch, env):
                  and row["procedure"].endswith(".bouncebenchmark.run")]
     require(len(sites) == 1, sites)
     row = sites[0]
-    require(0 < int(row["attribute_links"]) <= 5000 and row["around_exits"] == "50" and
+    # Each of the 50 sweeps takes 100 backedges. The 32nd reaches threshold.
+    # The last entry in every sweep takes the loop exit instead of a ball.
+    backedges = 50 * 100
+    entries = backedges - (32 - 1)
+    require(int(row["taken_backedges"]) == backedges and int(row["entries"]) == entries and
+            int(row["attribute_links"]) == entries - 50 and row["around_exits"] == "50" and
             row["native_iterations"] == row["guards"] == "0", row)
 
 

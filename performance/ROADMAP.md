@@ -467,10 +467,17 @@ with Adrian.
    in-bounds attribute selection. Growth, exceptional cases, reference
    construction and the method call retain their VM owners. Its profile counts
    attribute selections separately from completed native loop iterations.
-   Counting direct backedges at every dispatch cost more than this prefix
-   recovered. Compare recording branch selections with observing every
-   predecessor. Preserve complete hot/refused-site accounting, precise
-   interrupt handling and execution-image invalidation under either scheme.
+   The research switch now records backward branch selections in both inline
+   and outlined handlers and consumes them after the ordinary interrupt check.
+   This reduced discovery overhead compared with observing every dispatched
+   predecessor. Stock Bounce and canonical RexxCPS retained identical site
+   profiles across the change on macOS. The three-op prefix still took longer
+   than JIT-off execution in the paired whole-process Bounce comparison.
+   Keep it as the reference and aliasing test. The next performance candidate
+   is a guarded region covering the ball method's coordinate reads, checked
+   adds and writes. Account for the method-call boundary and side exits on
+   wall collisions before selecting a larger lowering. Test a cheaper pending
+   flag load separately from any change to polling frequency.
    [LLVM ORC](https://llvm.org/docs/ORCv2.html).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
