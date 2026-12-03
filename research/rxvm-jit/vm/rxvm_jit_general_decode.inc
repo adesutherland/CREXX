@@ -98,7 +98,11 @@ static const general_lowering general_lowerings[OP_MAX_INSTRUCTIONS] = {
  * The original same-frame decoder remains available as a comparison. */
 static const rxvm_jit_general_op general_cross_ops[OP_MAX_INSTRUCTIONS] = {
     [OP_CALL1_REG_FUNC_REG] = RXVM_JIT_G_CALL,
+    [OP_CALL2_REG_FUNC_REG_REG] = RXVM_JIT_G_CALL,
+    [OP_CALL3_REG_FUNC_REG_REG_REG] = RXVM_JIT_G_CALL,
+    [OP_CALL4_REG_FUNC_REG_REG_REG_REG] = RXVM_JIT_G_CALL,
     [OP_SWAPCALL_REG_FUNC_REG_REG_REG] = RXVM_JIT_G_CALL,
+    [OP_RET] = RXVM_JIT_G_RETURN,
     [OP_RET_REG] = RXVM_JIT_G_RETURN,
     [OP_ASSERTINITIALIZED_REG] = RXVM_JIT_G_ASSERT_INITIALIZED,
     [OP_NUMSCI_INT_INT_INT] = RXVM_JIT_G_NUMSCI,
@@ -363,7 +367,7 @@ static void general_record_call_refusal(general_builder *builder, size_t frame,
 
 static const char *general_inline_call(general_builder *builder, const module_sites *caller,
         size_t frame, size_t depth, size_t call_index, size_t continuation_pc,
-        const module **target_module, size_t *blocked_pc)
+        size_t argument_count, const module **target_module, size_t *blocked_pc)
 {
     rxvm_jit_general_node *call = &builder->nodes[call_index];
     const size_t frame_count = builder->region.frame_count;
@@ -389,19 +393,20 @@ static const char *general_inline_call(general_builder *builder, const module_si
     const size_t end = procedure_end(mod, target);
     if (!(image->words[target->start] & WORD_PROCEDURE) || end <= target->start)
         return "invalid-callee-entry";
+    const size_t argument_reg = (size_t)target->locals + (size_t)target->binarySpace->globals + 1;
+    if (argument_reg > INT_MAX - argument_count) return "unsupported-callee-frame-size";
 
     general_graph graph = {0};
     const size_t entry_node = builder->region.count;
     refusal = general_build_graph(image, target->start, end,
                                   4 * RXVM_JIT_GENERAL_MAX_NODES, &graph);
     if (!refusal) {
-        const size_t argument_reg = (size_t)target->locals + (size_t)target->binarySpace->globals + 1;
         builder->frames[frame_count] = (rxvm_jit_general_frame){
             .procedure = target, .canonical = image->canonical, .execution = image->execution,
             .entry_pc = target->start, .owned_locals = (size_t)target->locals,
             .parent = frame, .call_node = call_index,
             .continuation_node = SIZE_MAX, .continuation_pc = continuation_pc,
-            .argument_reg = argument_reg,
+            .argument_reg = argument_reg, .argument_count = argument_count,
         };
         ++builder->region.frame_count;
         refusal = general_select_native(builder, image, &graph, frame_count, depth + 1, 0,
@@ -443,7 +448,8 @@ static const char *general_select_native(general_builder *builder, const module_
     rxvm_jit_general *region = &builder->region;
     rxvm_jit_general_node *nodes = builder->nodes;
     rxvm_jit_general_frame *frame = &builder->frames[frame_index];
-    const size_t locals = frame_index ? frame->argument_reg + 1 : frame->owned_locals;
+    const size_t locals = frame_index ? frame->argument_reg + frame->argument_count
+                                     : frame->owned_locals;
     size_t used = 0;
     size_t first_unsupported = SIZE_MAX;
     int has_return = 0;
@@ -468,8 +474,10 @@ static const char *general_select_native(general_builder *builder, const module_
         const size_t native_index = region->count++;
         nodes[native_index] = decoded;
         if (decoded.op == RXVM_JIT_G_CALL) {
+            const int mapped = image->canonical[source->pc].instruction.opcode ==
+                               OP_SWAPCALL_REG_FUNC_REG_REG_REG;
             const size_t count_reg = decoded.operands[1].value.reg;
-            const int mapped = decoded.operand_count == 4;
+            const size_t argument_count = mapped ? 1 : decoded.operand_count - 1;
             const module *target_module = NULL;
             size_t target_pc = SIZE_MAX;
             const char *refusal = NULL;
@@ -478,7 +486,8 @@ static const char *general_select_native(general_builder *builder, const module_
             } else {
                 if (mapped && count_reg + 2 > locals_count) locals_count = count_reg + 2;
                 refusal = general_inline_call(builder, image, frame_index, depth, native_index,
-                                              source->targets[0], &target_module, &target_pc);
+                                              source->targets[0], argument_count,
+                                              &target_module, &target_pc);
             }
             if (refusal) {
                 --region->count;
@@ -587,6 +596,10 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
             return (general_binding_effect){GENERAL_BIND_SWAP, node->operands[2].value.reg,
                                             node->operands[3].value.reg};
         case OP_CALL1_REG_FUNC_REG:
+        case OP_CALL2_REG_FUNC_REG_REG:
+        case OP_CALL3_REG_FUNC_REG_REG_REG:
+        case OP_CALL4_REG_FUNC_REG_REG_REG_REG:
+        case OP_RET:
         case OP_RET_REG:
         case OP_ASSERTINITIALIZED_REG:
         case OP_NUMSCI_INT_INT_INT:
@@ -597,14 +610,30 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_DLT_REG_REG_REG:
         case OP_DEQ_REG_REG_REG:
         case OP_DADD_REG_REG_REG:
+        case OP_DMULT_REG_REG_REG:
         case OP_DCOPY_REG_REG:
         case OP_DTOS_REG:
         case OP_STOD_REG:
         case OP_SCOPY_REG_REG:
+        case OP_LOAD_REG_STRING:
+        case OP_ITOS_REG:
+        case OP_CONCAT_REG_REG_REG:
+        case OP_CONCAT_REG_REG_STRING:
+        case OP_CONCAT_REG_STRING_REG:
+        case OP_APPEND_REG_REG:
         case OP_STRLEN_REG_REG:
+        case OP_SUBSTRING_REG_REG_REG_REG:
+        case OP_STRPOS_REG_REG_REG:
+        case OP_PARSEPOS2_REG_REG_REG_INT:
+        case OP_PARSEWORDS3_REG_REG_REG_REG:
+        case OP_PARSEWORDS3D_REG_REG_REG_REG:
+        case OP_REQ_REG_REG_REG:
         case OP_REQ_REG_REG_STRING:
+        case OP_RNE_REG_REG_STRING:
+        case OP_SEQ_REG_REG_STRING:
         case OP_STEMGET_REG_REG_REG:
         case OP_STEMSET_REG_REG_REG:
+        case OP_STEMRESET_REG_REG:
         case OP_NULLN_REG_REG_REG:
         case OP_NULLN_REG_REG_REG_REG:
         case OP_SIGNAL_STRING_STRING:

@@ -171,7 +171,7 @@ typedef struct rxvm_jit_general_node {
     rxvm_jit_general_op op;
     rxvm_jit_general_predicate predicate;
     size_t operand_count, edge_count;
-    rxvm_jit_general_operand operands[4];
+    rxvm_jit_general_operand operands[5];
     rxvm_jit_general_edge edges[2]; /* taken/sole edge, then false edge */
     rxvm_jit_general_helper helper;
     size_t reference_source; /* Optional immediate MINLINKATTR predecessor. */
@@ -198,6 +198,7 @@ typedef struct rxvm_jit_general_frame {
     const void *procedure, *canonical, *execution;
     size_t entry_pc, locals_count, owned_locals;
     size_t parent, call_node, continuation_node, continuation_pc, argument_reg;
+    size_t argument_count;
     rxvm_jit_general_frame_reset reset;
     const void *warm_call1_pc; /* Prepared instruction of an eligible caller. */
     size_t warm_argument, warm_result;

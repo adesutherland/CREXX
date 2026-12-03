@@ -675,6 +675,13 @@ with Adrian.
    STEP04. Keep the ordinary switch build, unchanged RXBIN and strict
    signal semantics as controls on both ARM64 hosts.
 
+   In this increment deliver JIT requests from their originating transitions,
+   map the complete common path of the RexxCPS 14-trip loop, and qualify its
+   native iterations, precise exits and helper cost against canonical stock
+   throughput. Include the research Level L assembler (`llrxas`) as a real
+   toolchain workload. Use a maintained input and check the emitted artifact
+   as well as stock/off/on end-to-end time and region coverage on both hosts.
+
    1. **JIT-off dispatch controls implemented.** Compare the same stock
       dispatch object in the research link, the full research dispatch with
       compilation disabled, and builds omitting the pending-entry check,

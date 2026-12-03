@@ -103,6 +103,9 @@
 #if defined(CREXX_RXVM_JIT_TEST) && defined(NTHREADED) && \
     !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST)
 #define RXVM_RESEARCH_JIT_SWITCH 1
+#if !defined(CREXX_RXVM_JIT_DISPATCH_REQUEST) && !defined(CREXX_RXVM_JIT_NO_REQUEST)
+#define RXVM_JIT_TRANSITION_REQUEST 1
+#endif
 #include "../research/rxvm-jit/vm/rxvm_jit_sites.h"
 #endif
 
@@ -5698,7 +5701,10 @@ typedef enum rxvm_handler_result {
     RXVM_HANDLER_RESULT_INTERRUPT,
     RXVM_HANDLER_RESULT_RESUME,
     RXVM_HANDLER_RESULT_INTERRUPT_TABLE_OOM,
-    RXVM_HANDLER_RESULT_FINISHED
+    RXVM_HANDLER_RESULT_FINISHED,
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+    RXVM_HANDLER_RESULT_JIT_REQUEST,
+#endif
 } rxvm_handler_result;
 
 /* Use inside a handler block with a frame identifier and simple operands.
@@ -5719,6 +5725,22 @@ typedef enum rxvm_handler_result {
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
+
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+/* Local to one handler invocation. Only request-producing transitions set
+ * this, so every other handler dispatches without inspecting request state. */
+#define RXVM_JIT_HANDLER_LOCAL()                                               \
+    int jit_request_selected = 0;                                             \
+    (void)jit_request_selected;
+#define RXVM_JIT_REQUEST_SELECTED() (jit_request_selected = 1)
+#define RXVM_JIT_OUTLINED_RESULT()                                              \
+    (jit_request_selected ? RXVM_HANDLER_RESULT_JIT_REQUEST                    \
+                          : RXVM_HANDLER_RESULT_DISPATCH)
+#else
+#define RXVM_JIT_HANDLER_LOCAL()
+#define RXVM_JIT_REQUEST_SELECTED() ((void)0)
+#define RXVM_JIT_OUTLINED_RESULT() RXVM_HANDLER_RESULT_DISPATCH
+#endif
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 typedef struct {
@@ -5792,6 +5814,7 @@ RX_INLINE rxvm_jit_rejected_edge *rxvm_jit_rejected_slot(
                 edge__->image = current_execution_base;                      \
                 edge__->frame = current_frame;                               \
                 edge__->target = selected__;                                 \
+                RXVM_JIT_REQUEST_SELECTED();                                 \
             }                                                                 \
         }                                                                     \
     } while (0)
@@ -5806,6 +5829,7 @@ RX_INLINE rxvm_jit_rejected_edge *rxvm_jit_rejected_slot(
             request__->image = current_execution_base;                        \
             request__->frame = current_frame;                                 \
             request__->target = next_pc;                                      \
+            RXVM_JIT_REQUEST_SELECTED();                                      \
         }                                                                     \
     } while (0)
 
@@ -5817,8 +5841,18 @@ RX_INLINE rxvm_jit_rejected_edge *rxvm_jit_rejected_slot(
                     current_frame, current_execution_base, next_pc,             \
                     &pending_interrupts);                                       \
             if (resume__ != next_pc) VM_SELECT_POINTER(resume__, RXVM_TRANSITION_CALL); \
+            RXVM_JIT_MARK_CALL_HANDOFF(boundary_);                               \
         }                                                                      \
     } while (0)
+
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+#define RXVM_JIT_MARK_CALL_HANDOFF(boundary_)                                   \
+    do {                                                                      \
+        if ((boundary_)->method) RXVM_JIT_REQUEST_SELECTED();                 \
+    } while (0)
+#else
+#define RXVM_JIT_MARK_CALL_HANDOFF(boundary_) ((void)0)
+#endif
 
 #define RXVM_JIT_TRY_CALLER_LOOP(boundary_)                                     \
     do {                                                                       \
@@ -6268,7 +6302,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
         RXVM_DISPATCH_PREPARE();                                               \
         if (pending_interrupts && !current_frame->is_interrupt)                \
             return RXVM_HANDLER_RESULT_INTERRUPT;                              \
-        return RXVM_HANDLER_RESULT_DISPATCH;                                   \
+        return RXVM_JIT_OUTLINED_RESULT();                                      \
     } while (0)
 #undef VM_RESUME_INTERRUPTED
 #define VM_RESUME_INTERRUPTED(signal_)                                         \
@@ -6284,6 +6318,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #define RXVM_HANDLER(name_, ...)                                               \
     static RXVM_HELPER_NOINLINE rxvm_handler_result                            \
             rxvm_handler_##name_(rxvm_handler_state *rxvm_state) {             \
+        RXVM_JIT_HANDLER_LOCAL()                                               \
         __VA_ARGS__                                                            \
     }
 #define RXVM_PRIVATE_HANDLER(name_, dispatch_opcode_, profile_opcode_, ...)     \
@@ -7178,11 +7213,20 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
 #define RXVM_JIT_KEEP_SELECTED_INSTRUCTION()
 #endif
 
-#if defined(RXVM_RESEARCH_JIT_SWITCH) && defined(CREXX_RXVM_JIT_NO_REQUEST)
-/* Keep the entry/interrupt routes and private opcode handling in this control.
- * Hot interpreted dispatch goes straight to the existing switch. */
+#if defined(RXVM_JIT_TRANSITION_REQUEST) || \
+        (defined(RXVM_RESEARCH_JIT_SWITCH) && defined(CREXX_RXVM_JIT_NO_REQUEST))
 #undef VM_DISPATCH_TARGET
 #define VM_DISPATCH_TARGET() goto rxvm_jit_interpret
+#endif
+
+#if defined(RXVM_JIT_TRANSITION_REQUEST)
+/* The cold interrupt path may still have a request if all events were ignored. */
+#define RXVM_SELECTED_DISPATCH_TARGET()                                        \
+    do {                                                                      \
+        if (jit_request.target) goto rxvm_jit_deliver_request;                 \
+        VM_DISPATCH_TARGET();                                                 \
+    } while (0)
+#elif defined(RXVM_RESEARCH_JIT_SWITCH) && defined(CREXX_RXVM_JIT_NO_REQUEST)
 #define RXVM_SELECTED_DISPATCH_TARGET() goto CASE_START
 #else
 #define RXVM_SELECTED_DISPATCH_TARGET() VM_DISPATCH_TARGET()
@@ -8002,7 +8046,7 @@ rxvm_jit_enter_general:
     {
         rxvm_jit_general_result resume;
         rxvm_jit_general_result_kind result = rxvm_jit_execute_general(jit_site,
-                context, current_frame, &jit_poll, interrupt_object, diagnostic_owners,
+                context, current_frame, &jit_poll, interrupt_object, diagnostic_owners, work1,
                 jit_call_boundary.profile_enabled, &resume);
         if (result == RXVM_JIT_GENERAL_RETRY) {
             if (jit_call_boundary.profile_enabled) rxvm_jit_site_guard(jit_site);
@@ -8138,8 +8182,13 @@ rxvm_jit_retire:
     handler_state.jit_caller_loop = NULL;
     goto rxvm_jit_interpret;
 
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+rxvm_jit_deliver_request:
+#else
 CASE_START:
-    if (jit_request.target) {
+    if (jit_request.target)
+#endif
+    {
         const bin_code *selected = jit_request.target;
         const rxvm_jit_site *handoff = jit_call_handoff ? jit_call_boundary.method : NULL;
         jit_request.target = NULL;
@@ -8301,27 +8350,43 @@ START_OF_INSTRUCTIONS
 #endif
 #endif
 
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+#undef DISPATCH
+/* Retire the originating instruction before delivering the request. The
+ * normal interrupt route owns any pending event and the selected bytecode. */
+#define DISPATCH                                                               \
+    do {                                                                       \
+        RXVM_DISPATCH_PREPARE();                                               \
+        if (pending_interrupts && !current_frame->is_interrupt)                \
+            goto INTERRUPT;                                                    \
+        if (jit_request_selected) goto rxvm_jit_deliver_request;                \
+        VM_DISPATCH_TARGET();                                                  \
+    } while (0)
+#endif
+
 #if RXVM_HANDLER_USE_POINTER_FACADE
 #define RXVM_HANDLER(name_, ...)                                               \
-        START_INSTRUCTION(name_) RXVM_EMIT_HANDLER(name_, __VA_ARGS__);
+        START_INSTRUCTION(name_)                                              \
+        RXVM_EMIT_HANDLER(name_, RXVM_JIT_HANDLER_LOCAL() __VA_ARGS__);
 #ifdef NTHREADED
 #define RXVM_PRIVATE_HANDLER(name_, dispatch_opcode_, profile_opcode_, ...)     \
         case dispatch_opcode_:                                                 \
             RXVM_INSTRUMENTATION_INSTRUCTION_BEGIN(                            \
                     current_module->module_number, VM_CANONICAL_INDEX(pc),      \
                     profile_opcode_, RXVM_HANDLER_IS_INLINE(name_));            \
-            RXVM_EMIT_HANDLER(name_, __VA_ARGS__);
+            RXVM_EMIT_HANDLER(name_, RXVM_JIT_HANDLER_LOCAL() __VA_ARGS__);
 #else
 #define RXVM_PRIVATE_HANDLER(name_, dispatch_opcode_, profile_opcode_, ...)     \
         name_:                                                                 \
             RXVM_INSTRUMENTATION_INSTRUCTION_BEGIN(                            \
                     current_module->module_number, VM_CANONICAL_INDEX(pc),      \
                     profile_opcode_, RXVM_HANDLER_IS_INLINE(name_));            \
-            RXVM_EMIT_HANDLER(name_, __VA_ARGS__);
+            RXVM_EMIT_HANDLER(name_, RXVM_JIT_HANDLER_LOCAL() __VA_ARGS__);
 #endif
 #else
 #define RXVM_OWNER_HANDLER_INLINE(name_, ...)                                 \
-        START_INSTRUCTION(name_) RXVM_HANDLER_EMIT_INLINE(name_, __VA_ARGS__);
+        START_INSTRUCTION(name_)                                              \
+        RXVM_HANDLER_EMIT_INLINE(name_, RXVM_JIT_HANDLER_LOCAL() __VA_ARGS__);
 #define RXVM_OWNER_HANDLER_OUTLINE(name_, ...)
 #define RXVM_OWNER_HANDLER_SELECT_INNER(policy_) \
         RXVM_OWNER_HANDLER_ ## policy_
@@ -8338,14 +8403,14 @@ START_OF_INSTRUCTIONS
             RXVM_INSTRUMENTATION_INSTRUCTION_BEGIN(                            \
                     current_module->module_number, VM_CANONICAL_INDEX(pc),      \
                     profile_opcode_, RXVM_HANDLER_IS_INLINE(name_));            \
-            RXVM_HANDLER_EMIT_INLINE(name_, __VA_ARGS__);
+            RXVM_HANDLER_EMIT_INLINE(name_, RXVM_JIT_HANDLER_LOCAL() __VA_ARGS__);
 #else
 #define RXVM_OWNER_PRIVATE_INLINE(name_, dispatch_opcode_, profile_opcode_, ...) \
         name_:                                                                 \
             RXVM_INSTRUMENTATION_INSTRUCTION_BEGIN(                            \
                     current_module->module_number, VM_CANONICAL_INDEX(pc),      \
                     profile_opcode_, RXVM_HANDLER_IS_INLINE(name_));            \
-            RXVM_HANDLER_EMIT_INLINE(name_, __VA_ARGS__);
+            RXVM_HANDLER_EMIT_INLINE(name_, RXVM_JIT_HANDLER_LOCAL() __VA_ARGS__);
 #endif
 #define RXVM_OWNER_PRIVATE_OUTLINE(name_, dispatch_opcode_, profile_opcode_, ...)
 #define RXVM_OWNER_PRIVATE_SELECT_INNER(policy_) \
@@ -8399,6 +8464,11 @@ START_OF_INSTRUCTIONS
 #undef RXVM_OWNER_HANDLER_SELECT_INNER
 #undef RXVM_OWNER_HANDLER_OUTLINE
 #undef RXVM_OWNER_HANDLER_INLINE
+#endif
+
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+#undef DISPATCH
+#define DISPATCH RXVM_OWNER_DISPATCH()
 #endif
 
     END_OF_INSTRUCTIONS
@@ -8543,6 +8613,11 @@ START_OF_INSTRUCTIONS
 
     rxvm_sparse_handler_result:
         switch (handler_result) {
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+            case RXVM_HANDLER_RESULT_JIT_REQUEST:
+                /* Sparse execution never enables JIT sites. */
+                abort();
+#endif
             case RXVM_HANDLER_RESULT_DISPATCH:
             case RXVM_HANDLER_RESULT_RESUME:
                 {
@@ -8649,6 +8724,10 @@ START_OF_INSTRUCTIONS
         switch (handler_result) {
             case RXVM_HANDLER_RESULT_DISPATCH:
                 VM_DISPATCH_TARGET();
+#ifdef RXVM_JIT_TRANSITION_REQUEST
+            case RXVM_HANDLER_RESULT_JIT_REQUEST:
+                goto rxvm_jit_deliver_request;
+#endif
             case RXVM_HANDLER_RESULT_INTERRUPT:
                 goto INTERRUPT;
             case RXVM_HANDLER_RESULT_RESUME:

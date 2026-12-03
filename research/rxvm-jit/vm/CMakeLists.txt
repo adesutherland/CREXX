@@ -63,6 +63,8 @@ if(CREXX_RXVM_JIT_DISPATCH_CONTROLS)
     # switch objects used by rxbvm. The CLI and JIT front end link normally.
     crexx_link_jit_research_vm(rxbvm_jit_stock_dispatch
                                rxvm_jit_stock_control.c rxvm_jit_sites.c)
+    crexx_add_jit_research_vm(rxbvm_jit_dispatch_request)
+    target_compile_definitions(rxbvm_jit_dispatch_request PRIVATE CREXX_RXVM_JIT_DISPATCH_REQUEST=1)
     crexx_add_jit_research_vm(rxbvm_jit_no_general)
     target_compile_definitions(rxbvm_jit_no_general PRIVATE CREXX_RXVM_JIT_NO_GENERAL_ENTRY=1)
     crexx_add_jit_research_vm(rxbvm_jit_no_probes)
@@ -71,10 +73,11 @@ if(CREXX_RXVM_JIT_DISPATCH_CONTROLS)
     crexx_add_jit_research_vm(rxbvm_jit_no_request)
     target_compile_definitions(rxbvm_jit_no_request PRIVATE CREXX_RXVM_JIT_NO_REQUEST=1)
     crexx_add_jit_research_vm(rxbvm_jit_no_backedge)
-    target_compile_definitions(rxbvm_jit_no_backedge PRIVATE CREXX_RXVM_JIT_NO_BACKEDGE=1)
+    target_compile_definitions(rxbvm_jit_no_backedge PRIVATE
+                               CREXX_RXVM_JIT_DISPATCH_REQUEST=1 CREXX_RXVM_JIT_NO_BACKEDGE=1)
     crexx_add_jit_research_vm(rxbvm_jit_rejected_storage)
     target_compile_definitions(rxbvm_jit_rejected_storage PRIVATE CREXX_RXVM_JIT_REJECT_STORAGE=1)
-    set_target_properties(rxbvm_jit_stock_dispatch rxbvm_jit_no_general
+    set_target_properties(rxbvm_jit_stock_dispatch rxbvm_jit_dispatch_request rxbvm_jit_no_general
                           rxbvm_jit_no_probes rxbvm_jit_no_request
                           rxbvm_jit_no_backedge rxbvm_jit_rejected_storage
                           PROPERTIES EXCLUDE_FROM_ALL TRUE)
@@ -184,6 +187,11 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" nulln
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_nulln PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_general_cps_helpers COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_cps_helpers.py"
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_general_cps_helpers PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
     add_test(NAME rxvm_jit_general_strlen COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" fixture

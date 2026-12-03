@@ -15,6 +15,7 @@ typedef struct {
     bin_code *pc, *next_pc, *fault_pc;
     stack_frame *frame;
     value **locals;
+    value *scratch;
     unsigned char *const_pool;
     module *module;
     int decimal_allowed;
@@ -57,6 +58,9 @@ static void rxvm_jit_prepare_general(rxvm_jit_general_run *run, rxvm_context *vm
         .current_execution_base = &run->image, .current_frame = &run->frame,
         .current_canonical_base = &run->canonical, .current_module = &run->module,
         .current_locals = &run->locals, .current_const_pool = &run->const_pool,
+        .work1 = &run->scratch,
+#else
+        .work1 = run->scratch,
 #endif
         .context = vm, .pending_interrupts = pending,
         .interrupt_object = interrupt_object, .diagnostic_owners = diagnostic_owners,
@@ -96,22 +100,60 @@ static int rxvm_jit_general_can_zero(value *const *locals,
     return 1;
 }
 
-static int rxvm_jit_general_can_set_stem(value *stem, const value *key) {
-    rxstem_header header;
-    uint32_t found;
+static int rxvm_jit_general_can_recycle(const value *v) {
+    if (!rxvm_jit_general_can_replace(v)) return 0;
+    for (size_t i = 0; i < v->max_num_attributes; ++i) {
+        const value *child = v->unlinked_attributes[i];
+        if (child && !rxvm_jit_general_can_recycle(child)) return 0;
+    }
+    return 1;
+}
 
-    /* The preflight must be read-only. Lazy initialization and insertion may
-     * grow or recycle attributes containing provider-managed values. */
-    if (!stem->binary_length || !rxvm_jit_general_can_replace(stem)) return 0;
-#ifndef NUTF8
-    if (!has_utf8_valid_count_or_empty(key)) return 0;
-#endif
+/* The stock growth code reclaims inactive owned cells. Check only those that
+ * the operation can reclaim, including their inactive descendants. */
+static int rxvm_jit_general_can_resize_stem_attributes(const value *v,
+                                                       size_t count) {
+    if (v->num_attributes > count) return 0;
+    if (count > v->max_num_attributes) count = v->max_num_attributes;
+    for (size_t i = v->num_attributes; i < count; ++i) {
+        if (!rxvm_jit_general_can_recycle(v->unlinked_attributes[i])) return 0;
+    }
+    return 1;
+}
+
+static int rxvm_jit_general_can_init_stem(const value *stem) {
+    return !stem->num_attributes && rxvm_jit_general_can_resize_stem_attributes(
+            stem, RXSTEM_ATTRIBUTE_COUNT);
+}
+
+static int rxvm_jit_general_can_set_stem(value *stem, const value *key) {
+    if (!rxvm_jit_general_can_replace(stem)) return 0;
+    /* rxstem_load lazily initializes an empty cell. Keep that write, and
+     * any allocation failure, in the handler after this read-only guard. */
+    if (!stem->binary_length) return rxvm_jit_general_can_init_stem(stem);
+    rxstem_header header;
     if (rxstem_load(stem, &header) != RXSTEM_OK) return 0;
+
+    uint32_t found;
     const rxstem_key_parts parts = rxstem_one_part(key);
-    if (rxstem_find(stem, &header, &parts, rxstem_hash_parts(&parts), &found) != RXSTEM_OK ||
-        found == UINT32_MAX) return 0;
-    return rxvm_jit_general_can_replace(
-            stem->attributes[RXSTEM_VALUES_ATTRIBUTE]->attributes[found]);
+    if (rxstem_find(stem, &header, &parts, rxstem_hash_parts(&parts), &found) != RXSTEM_OK)
+        return 0;
+    const value *values = stem->attributes[RXSTEM_VALUES_ATTRIBUTE];
+    if (found != UINT32_MAX) return rxvm_jit_general_can_replace(values->attributes[found]);
+    if (header.count == UINT32_MAX) return 1; /* The handler reports overflow. */
+
+    const value *keys = stem->attributes[RXSTEM_KEYS_ATTRIBUTE];
+    return keys->num_attributes == header.count && values->num_attributes == header.count &&
+           rxvm_jit_general_can_resize_stem_attributes(keys, (size_t)header.count + 1) &&
+           rxvm_jit_general_can_resize_stem_attributes(values, (size_t)header.count + 1);
+}
+
+static int rxvm_jit_general_can_reset_stem(value *stem) {
+    if (!rxvm_jit_general_can_replace(stem)) return 0;
+    if (!stem->binary_length) return rxvm_jit_general_can_init_stem(stem);
+    rxstem_header header;
+    return rxstem_load(stem, &header) == RXSTEM_OK && rxvm_jit_general_can_replace(
+            stem->attributes[RXSTEM_DEFAULT_ATTRIBUTE]);
 }
 
 /* Each helper address is bound once at decode. The existing handler consumes
@@ -129,6 +171,8 @@ static int rxvm_jit_general_can_set_stem(value *stem, const value *key) {
 #endif
 
 #define RXVM_JIT_GENERAL_VALUE(operand_) run->locals[instruction[operand_].index]
+#define RXVM_JIT_GENERAL_CONSTANT(operand_)                                     \
+    ((const string_constant *)(run->const_pool + instruction[operand_].index))
 #define RXVM_JIT_GENERAL_HELPER(name_, registers_, guard_)                       \
     static int rxvm_jit_general_##name_(void *opaque, size_t canonical_pc) {     \
         rxvm_jit_general_run *run = opaque;                                      \
@@ -148,6 +192,12 @@ static int rxvm_jit_general_can_set_stem(value *stem, const value *key) {
 
 #define RXVM_JIT_GENERAL_SCALAR_DESTINATION()                                   \
     rxvm_jit_general_can_replace(RXVM_JIT_GENERAL_VALUE(1))
+#define RXVM_JIT_GENERAL_PARSE_DESTINATIONS(count_)                             \
+    (RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&                                   \
+     rxvm_jit_general_can_replace(RXVM_JIT_GENERAL_VALUE(2)) &&                  \
+     ((count_) == 2 || rxvm_jit_general_can_replace(RXVM_JIT_GENERAL_VALUE(3))))
+#define RXVM_JIT_GENERAL_CONCAT_FITS(left_, right_)                             \
+    ((right_) <= UINT32_MAX && (left_) <= UINT32_MAX - (right_))
 #define RXVM_JIT_GENERAL_DECIMAL_COMPARE()                                      \
     (RXVM_JIT_GENERAL_SCALAR_DESTINATION() && rxvm_jit_general_enable_decimal(run))
 
@@ -156,21 +206,49 @@ static int rxvm_jit_general_can_set_stem(value *stem, const value *key) {
     operation_(DLT_REG_REG_REG, 3, RXVM_JIT_GENERAL_DECIMAL_COMPARE())             \
     operation_(DEQ_REG_REG_REG, 3, RXVM_JIT_GENERAL_DECIMAL_COMPARE())             \
     operation_(DADD_REG_REG_REG, 3, rxvm_jit_general_enable_decimal(run))         \
+    operation_(DMULT_REG_REG_REG, 3, RXVM_JIT_GENERAL_VALUE(2)->decimal_value &&   \
+            RXVM_JIT_GENERAL_VALUE(3)->decimal_value &&                          \
+            RXVM_JIT_GENERAL_DECIMAL_COMPARE())                                  \
     operation_(DCOPY_REG_REG, 2, 1)                                               \
     operation_(DTOS_REG, 1, rxvm_jit_general_enable_decimal(run))                 \
     operation_(STOD_REG, 1, rxvm_jit_general_enable_decimal(run))                 \
+    operation_(ITOS_REG, 1, 1)                                                  \
+    operation_(LOAD_REG_STRING, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION())         \
     operation_(SCOPY_REG_REG, 2, 1)                                               \
+    operation_(CONCAT_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&    \
+            RXVM_JIT_GENERAL_CONCAT_FITS(RXVM_JIT_GENERAL_VALUE(2)->string_length, \
+                                        RXVM_JIT_GENERAL_VALUE(3)->string_length)) \
+    operation_(CONCAT_REG_REG_STRING, 2, RXVM_JIT_GENERAL_SCALAR_DESTINATION() && \
+            RXVM_JIT_GENERAL_CONCAT_FITS(RXVM_JIT_GENERAL_VALUE(2)->string_length, \
+                                        RXVM_JIT_GENERAL_CONSTANT(3)->string_len)) \
+    operation_(CONCAT_REG_STRING_REG, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION() && \
+            RXVM_JIT_GENERAL_VALUE(3) &&                                        \
+            RXVM_JIT_GENERAL_CONCAT_FITS(RXVM_JIT_GENERAL_VALUE(3)->string_length, \
+                                        RXVM_JIT_GENERAL_CONSTANT(2)->string_len)) \
+    operation_(APPEND_REG_REG, 2, RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&        \
+            RXVM_JIT_GENERAL_CONCAT_FITS(RXVM_JIT_GENERAL_VALUE(1)->string_length, \
+                                        RXVM_JIT_GENERAL_VALUE(2)->string_length)) \
     operation_(STRLEN_REG_REG, 2, 1)                                              \
+    operation_(STRPOS_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION())       \
+    operation_(SUBSTRING_REG_REG_REG_REG, 4, RXVM_JIT_GENERAL_SCALAR_DESTINATION()) \
     operation_(NULLN_REG_REG_REG, 0, rxvm_jit_general_can_zero(                   \
             run->locals, instruction, 3))                                       \
     operation_(NULLN_REG_REG_REG_REG, 0, rxvm_jit_general_can_zero(               \
             run->locals, instruction, 4))                                       \
     operation_(REQ_REG_REG_STRING, 2, RXVM_JIT_GENERAL_SCALAR_DESTINATION())       \
+    operation_(REQ_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION())          \
+    operation_(RNE_REG_REG_STRING, 2, RXVM_JIT_GENERAL_SCALAR_DESTINATION())       \
+    operation_(SEQ_REG_REG_STRING, 2, RXVM_JIT_GENERAL_SCALAR_DESTINATION())       \
+    operation_(PARSEPOS2_REG_REG_REG_INT, 3, RXVM_JIT_GENERAL_PARSE_DESTINATIONS(2)) \
+    operation_(PARSEWORDS3_REG_REG_REG_REG, 4, RXVM_JIT_GENERAL_PARSE_DESTINATIONS(3)) \
+    operation_(PARSEWORDS3D_REG_REG_REG_REG, 4, RXVM_JIT_GENERAL_PARSE_DESTINATIONS(3)) \
     operation_(STEMGET_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&    \
             RXVM_JIT_GENERAL_VALUE(2)->binary_length &&                           \
             rxvm_jit_general_can_replace(RXVM_JIT_GENERAL_VALUE(2)))              \
     operation_(STEMSET_REG_REG_REG, 3, rxvm_jit_general_can_set_stem(             \
             RXVM_JIT_GENERAL_VALUE(1), RXVM_JIT_GENERAL_VALUE(2)))               \
+    operation_(STEMRESET_REG_REG, 2, rxvm_jit_general_can_reset_stem(              \
+            RXVM_JIT_GENERAL_VALUE(1)))                                         \
     operation_(MKREF_REG_REG, 2, rxvm_jit_fused_can_discard(                      \
             RXVM_JIT_GENERAL_VALUE(1)))                                         \
     operation_(SIGNAL_STRING_STRING, 0, string_to_interrupt(                     \
@@ -188,8 +266,11 @@ static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
 }
 
 #undef RXVM_JIT_GENERAL_DECIMAL_COMPARE
+#undef RXVM_JIT_GENERAL_CONCAT_FITS
+#undef RXVM_JIT_GENERAL_PARSE_DESTINATIONS
 #undef RXVM_JIT_GENERAL_SCALAR_DESTINATION
 #undef RXVM_JIT_GENERAL_HELPER
+#undef RXVM_JIT_GENERAL_CONSTANT
 #undef RXVM_JIT_GENERAL_VALUE
 #undef RXVM_JIT_GENERAL_SAVE_FAULT
 #undef RXVM_JIT_GENERAL_SET_PC
@@ -224,11 +305,11 @@ RX_INLINE int rxvm_jit_general_can_reset_a0(const value *a0) {
     return rxvm_jit_fused_can_discard(a0) && !a0->reference_payload && !a0->reference_identity;
 }
 
-RX_INLINE void rxvm_jit_general_reset_a0(value *a0) {
+RX_INLINE void rxvm_jit_general_reset_a0(value *a0, size_t argument_count) {
     /* a0 can be reached through a value alias, even without an explicit a0
      * operand. Retain the ordinary logical reset and sticky capacity. */
     value_zero(a0);
-    a0->int_value = 1;
+    a0->int_value = (rxinteger)argument_count;
 }
 
 /* A reserved frame has already released its return-time lifetimes. Refresh
@@ -238,10 +319,11 @@ RX_INLINE void rxvm_jit_general_reset_a0(value *a0) {
 static void rxvm_jit_general_refresh_frame(stack_frame *frame, stack_frame *parent,
         const rxvm_jit_general_frame *target, bin_code *return_pc) {
     const size_t argument_reg = target->argument_reg;
+    const size_t frame_extent = argument_reg + target->argument_count;
     const rxvm_jit_general_frame_reset *reset = &target->reset;
     if (reset->full) {
         memcpy(frame->locals, frame->baselocals, argument_reg * sizeof(*frame->locals));
-        for (size_t i = 0; i <= argument_reg; ++i) frame->local_identity[i] = (uint32_t)i;
+        for (size_t i = 0; i < frame_extent; ++i) frame->local_identity[i] = (uint32_t)i;
     } else {
         for (size_t i = 0; i < reset->rebound_count; ++i) {
             const size_t reg = reset->rebound[i];
@@ -252,7 +334,9 @@ static void rxvm_jit_general_refresh_frame(stack_frame *frame, stack_frame *pare
             frame->local_identity[reg] = reg;
         }
     }
-    rxvm_jit_general_reset_a0(frame->baselocals[argument_reg - 1]);
+    rxvm_jit_general_reset_a0(frame->baselocals[argument_reg - 1], target->argument_count);
+    frame->number_locals = frame_extent;
+    frame->number_args = target->argument_count;
     frame->num_context = parent->num_context;
     /* These fields are stable across activations at the same call site.
      * A different static context can reuse this procedure's reserved frame. */
@@ -281,15 +365,17 @@ static stack_frame *rxvm_jit_general_reserve_frame(rxvm_jit_general_frames *cros
             }
         }
     }
-    if (frame) {
-        const value *arg_count = frame->baselocals[argument_reg - 1];
-        if (!rxvm_jit_general_can_reset_a0(arg_count)) return NULL;
-        rxvm_jit_general_refresh_frame(frame, parent, target, return_pc);
-    } else {
-        rxvm_jit_fused_guard_reason reason;
-        frame = rxvm_jit_fused_borrow_frame(procedure, parent, argument_reg, return_pc, &reason);
+    const int recycled = !frame;
+    if (recycled) frame = *procedure->frame_free_list;
+    if (!frame || frame->nominal_number_locals < argument_reg + target->argument_count ||
+        !rxvm_jit_general_can_reset_a0(frame->baselocals[argument_reg - 1])) return NULL;
+    if (recycled) {
+        /* Leave cold allocation and its signals to the original CALL. */
+        frame = frame_f_prepare(procedure, (int)target->argument_count, parent, return_pc, NULL, 0);
         if (!frame) return NULL;
         cross->reserved[cross->reserved_count++] = frame;
+    } else {
+        rxvm_jit_general_refresh_frame(frame, parent, target, return_pc);
     }
     cross->frames[index] = frame;
     return frame;
@@ -326,29 +412,35 @@ static RXVM_HELPER_NOINLINE int rxvm_jit_general_call(rxvm_jit_general_run *run,
             return 0;
     }
 
-    value *argument, *result;
+    value *arguments[4], *result;
     size_t argument_base = UINT32_MAX;
-    const int swap = node->operand_count == 4;
+    const int swap = target->argument_count == 1 && node->operand_count == 4;
     if (swap) {
         const size_t count = call[3].index, first = call[4].index, second = call[5].index;
         value *count_cell = rxvm_jit_general_swapped_slot(locals, count, first, second);
         if (!count_cell || (int)count_cell->int_value != 1) return 0;
         argument_base = count + 1;
-        argument = rxvm_jit_general_swapped_slot(locals, argument_base, first, second);
+        arguments[0] = rxvm_jit_general_swapped_slot(locals, argument_base, first, second);
         result = rxvm_jit_general_swapped_slot(locals, call[1].index, first, second);
     } else {
-        argument = locals[call[3].index];
+        for (size_t i = 0; i < target->argument_count; ++i)
+            arguments[i] = locals[call[3 + i].index];
         result = locals[call[1].index];
     }
-    if (!argument || !result) return 0;
+    if (!result) return 0;
+    for (size_t i = 0; i < target->argument_count; ++i)
+        if (!arguments[i]) return 0;
 
-    stack_frame *callee = rxvm_jit_general_reserve_frame(cross, child, procedure, parent,
-                                                        call + (swap ? 6 : 4));
+    bin_code *return_pc = call + (swap ? 6 : 3 + target->argument_count);
+    stack_frame *callee = rxvm_jit_general_reserve_frame(cross, child, procedure, parent, return_pc);
     if (!callee) return 0;
     if (swap) rxvm_jit_swap_frame_slots(parent, call[4].index, call[5].index);
     callee->return_reg = result;
     callee->caller_arg_base = (uint32_t)argument_base;
-    callee->baselocals[target->argument_reg] = callee->locals[target->argument_reg] = argument;
+    for (size_t i = 0; i < target->argument_count; ++i) {
+        const size_t reg = target->argument_reg + i;
+        callee->baselocals[reg] = callee->locals[reg] = arguments[i];
+    }
     if (!cross->live[child].locals) cross->live[child] = rxvm_jit_general_live_row(callee);
     cross->live[child].return_reg = result;
     rxvm_jit_general_set_active(state, child);
@@ -369,7 +461,7 @@ static int rxvm_jit_general_warm_call1(void *opaque, rxvm_jit_state *state,
         const size_t argument_reg = target->argument_reg;
         value *a0 = callee->baselocals[argument_reg - 1];
         if (argument && result && rxvm_jit_general_can_reset_a0(a0)) {
-            rxvm_jit_general_reset_a0(a0);
+            rxvm_jit_general_reset_a0(a0, 1);
             callee->num_context = parent->num_context;
             callee->return_reg = result;
             callee->locals[argument_reg] = callee->baselocals[argument_reg] = argument;
@@ -447,10 +539,10 @@ typedef enum {
 
 static rxvm_jit_general_result_kind rxvm_jit_invoke_general(const rxvm_jit_site *site,
         rxvm_context *vm, stack_frame *root, rxvm_jit_poll_state *poll,
-        value **interrupt_object, value *diagnostic_owners, int profile,
+        value **interrupt_object, value *diagnostic_owners, value *scratch, int profile,
         rxvm_jit_general_frames *cross, rxvm_jit_general_result *result) {
     const rxvm_jit_general *general = site->region.general;
-    rxvm_jit_general_run run = {.cross = cross, .frame = root};
+    rxvm_jit_general_run run = {.cross = cross, .frame = root, .scratch = scratch};
     if (general->helper_nodes || cross)
         run.decimal_allowed = rxvm_jit_owned_decimal_provider(vm, root);
     rxvm_jit_state state = {
@@ -501,7 +593,7 @@ static rxvm_jit_general_result_kind rxvm_jit_invoke_general(const rxvm_jit_site 
 
 static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_general_cross(
         const rxvm_jit_site *site, rxvm_context *vm, stack_frame *root,
-        rxvm_jit_poll_state *poll, value **interrupt_object, value *diagnostic_owners,
+        rxvm_jit_poll_state *poll, value **interrupt_object, value *diagnostic_owners, value *scratch,
         int profile, rxvm_jit_general_result *result) {
     const rxvm_jit_general *general = site->region.general;
     const rxvm_jit_general_frame *entry = &general->frames[0];
@@ -516,20 +608,20 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_genera
 #endif
     rxvm_jit_general_frames frames = {.general = general};
     return rxvm_jit_invoke_general(site, vm, root, poll, interrupt_object, diagnostic_owners,
-                                   profile, &frames, result);
+                                   scratch, profile, &frames, result);
 }
 
 static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_general(
         const rxvm_jit_site *site, rxvm_context *vm, stack_frame *root,
-        rxvm_jit_poll_state *poll, value **interrupt_object, value *diagnostic_owners,
+        rxvm_jit_poll_state *poll, value **interrupt_object, value *diagnostic_owners, value *scratch,
         int profile, rxvm_jit_general_result *result) {
     const rxvm_jit_general *general = site->region.general;
     if (!general || !root->locals || root->number_locals < general->locals_count)
         return RXVM_JIT_GENERAL_RETRY;
     if (general->frames)
         return rxvm_jit_execute_general_cross(site, vm, root, poll, interrupt_object,
-                                              diagnostic_owners, profile, result);
+                                              diagnostic_owners, scratch, profile, result);
     return rxvm_jit_invoke_general(site, vm, root, poll, interrupt_object, diagnostic_owners,
-                                   profile, NULL, result);
+                                   scratch, profile, NULL, result);
 }
 #endif

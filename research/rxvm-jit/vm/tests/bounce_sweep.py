@@ -409,6 +409,22 @@ def check_general(root, env, args, canonical):
     require(int(row["general_calls"]) == int(row["general_returns"]) == 10 and
             row["general_reactivation_clean_frames"] == "2" and row["general_warm_call1_hits"] == "0", row)
 
+    # CALL4 and CALL1 share a frame with changing a0 and aliased arguments.
+    # Void RET must leave the two result registers untouched.
+    fixed_fixture = fixture.with_name("general_fixed_call.rxas")
+    program = root / "fixed-call.rxbin"
+    assembled = execute([assembler, "-n", "-o", program, fixed_fixture], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    expected = execute([stock, program], env)
+    require((expected.returncode, expected.stdout, expected.stderr) ==
+            (0, "PASS: fixed call arguments, aliases and void returns\n", ""), expected)
+    for reactivation in ("0", "1"):
+        profile = root / f"fixed-call-{reactivation}.csv"
+        options = dict(general_options(env, profile), CREXX_RXVM_JIT_GENERAL_REACTIVATE=reactivation)
+        same_execution(expected, execute([jit, program], options))
+        row = general_call_site(profile, "main")
+        require(int(row["general_calls"]) == int(row["general_returns"]) == 10, row)
+
     # On the third trip the child delegates the same update to itself once.
     # The compiler must leave at that CALL with the real receiver and frame.
     recursive = root / "recursive.rxas"

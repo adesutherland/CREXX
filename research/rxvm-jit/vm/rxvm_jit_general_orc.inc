@@ -1,6 +1,7 @@
 /* LLVM lowering of the private, canonical general-region graph. */
 bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_node &node) {
-    if (node.operand_count > 4 || node.edge_count > 2 ||
+    if (node.operand_count > sizeof(node.operands) / sizeof(node.operands[0]) ||
+        node.edge_count > 2 ||
         node.frame >= (general.frames ? general.frame_count : 1) ||
         static_cast<unsigned>(node.predicate) > RXVM_JIT_G_GE)
         return false;
@@ -28,6 +29,10 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                     const auto &child = general.frames[target.frame];
                     if (!target.frame || child.parent != node.frame || child.entry_pc != target.pc ||
                         child.call_node != static_cast<size_t>(&node - general.nodes))
+                        return false;
+                    if (child.argument_count < 1 || child.argument_count > 4 ||
+                        (child.argument_count + 1 != node.operand_count &&
+                         (child.argument_count != 1 || node.operand_count != 4)))
                         return false;
                     if (child.warm_call1_pc &&
                         (!general.warm_call1 || node.operand_count != 2 || child.reset.full ||
@@ -76,10 +81,11 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         case RXVM_JIT_G_COUNT_ZERO:
             return node.edge_count == 2 && first_reg && (count == 1 || (count == 2 && second_reg));
         case RXVM_JIT_G_CALL:
-            return node.edges[0].node != SIZE_MAX && first_reg && second_reg &&
-                   (count == 2 || (count == 4 && third_reg && node.operands[3].kind == 'R'));
+            for (size_t i = 0; i < count; ++i)
+                if (node.operands[i].kind != 'R') return false;
+            return node.edges[0].node != SIZE_MAX;
         case RXVM_JIT_G_RETURN:
-            return node.frame && count == 1 && first_reg &&
+            return node.frame && (count == 0 || (count == 1 && first_reg)) &&
                    general.frames[node.frame].parent < general.frame_count &&
                    general.frames[node.frame].continuation_node == node.edges[0].node;
         case RXVM_JIT_G_MKREF:
@@ -419,15 +425,17 @@ struct GeneralIR : RegionIR {
     void emit_return(const rxvm_jit_general_node &node) {
         const auto &frame = general.frames[node.frame];
         const size_t reg = node.operands[0].value.reg;
-        if (reg < frame.owned_locals) {
+        if (!node.operand_count || reg < frame.owned_locals) {
             auto *slow = add_block("return.helper");
             DirectValueIR value(*this, slow);
             auto *lifetimes = live_frame_pointer(node.frame,
                 offsetof(rxvm_jit_general_live_frame, reference_lifetimes));
             value.require(ir.CreateIsNull(ir.CreateLoad(ir.getInt8Ty(), lifetimes)));
-            auto *destination = live_frame_pointer(node.frame,
-                offsetof(rxvm_jit_general_live_frame, return_reg));
-            value.move_scalar_return(register_cell(reg), base_cell(reg), destination);
+            if (node.operand_count) {
+                auto *destination = live_frame_pointer(node.frame,
+                    offsetof(rxvm_jit_general_live_frame, return_reg));
+                value.move_scalar_return(register_cell(reg), base_cell(reg), destination);
+            }
             ir.CreateStore(ir.getInt32(frame.parent), state_field(offsetof(rxvm_jit_state, general_frame)));
             ir.CreateStore(locals_table(frame.parent), state_field(offsetof(rxvm_jit_state, locals)));
             increment(returns);

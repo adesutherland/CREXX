@@ -485,7 +485,7 @@ Configure the same profiling-off Release build with
 `-DCREXX_RXVM_JIT_DISPATCH_CONTROLS=ON`. Build the controls explicitly.
 
 ```sh
-cmake --build "$build" --target rxbvm rxbvm_jit rxbvm_jit_stock_dispatch \
+cmake --build "$build" --target rxbvm rxbvm_jit rxbvm_jit_stock_dispatch rxbvm_jit_dispatch_request \
     rxbvm_jit_no_probes rxbvm_jit_no_request rxbvm_jit_no_backedge \
     rxbvm_jit_no_general rxbvm_jit_rejected_storage
 ```
@@ -493,8 +493,11 @@ cmake --build "$build" --target rxbvm rxbvm_jit rxbvm_jit_stock_dispatch \
 From the prepared build's `bin` directory, use this command for each executable.
 Set `vm` to the executable name and run the comparisons serially, rotating
 the order across rounds. Check the reported benchmark result on each run.
-The pending JIT request selects a compiled entry. The dispatch controls
-retain the VM's interrupt checks.
+Taken backedges and method entries deliver JIT requests after retiring the
+originating instruction and checking for interrupts. Outlined handlers return
+the same request to the switch owner as a distinct handler result. If all
+pending interrupts are ignored, the selected instruction retains its request.
+A delivered interrupt discards the request before changing execution state.
 
 ```sh
 env -u CREXX_RXVM_JIT -u CREXX_RXVM_JIT_CALLER_LOOP -u CREXX_RXVM_JIT_PROFILE \
@@ -510,8 +513,12 @@ RexxCPS's clause rate and Bounce's elapsed time in their own units.
   into the executable. Compare with `rxbvm` to observe the link and placement
   change, then with `rxbvm_jit` to observe the research dispatch change in
   that link configuration.
+- `rxbvm_jit_dispatch_request` checks for a pending request at every normal
+  opcode dispatch. It supports the same JIT modes as `rxbvm_jit`, so both
+  request delivery mechanisms can be compared on the same revision with JIT
+  disabled and enabled.
 - `rxbvm_jit_no_request` bypasses the pending JIT entry check on normal
-  opcode dispatch while retaining the entry and interrupt routes.
+  opcode dispatch in that control while retaining the entry and interrupt routes.
 - `rxbvm_jit_no_backedge` omits JIT branch selection in inline and outlined
   handlers while retaining the pending JIT entry check.
 - `rxbvm_jit_no_probes` applies both changes. All three probe controls retain

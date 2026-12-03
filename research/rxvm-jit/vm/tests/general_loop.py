@@ -54,6 +54,37 @@ def check_fixture(root, env, args, asynchronous):
         row = site(path, HEADER, "main")
         require(row["interrupts"] == row["signals"] == "1", row)
 
+        # Deliver SIGUSR1 in the interpreter poll after the first taken
+        # backedge. A handled event discards that request, so native work
+        # starts on trip three. An ignored event retains it for trip two.
+        path = root / "request-interrupted.csv"
+        expected = (0, f"external origin={HEADER} iteration=1\n" + EXPECTED, "")
+        reference = with_signal(jit, image, env, native=False, pc=HEADER, visits=2)
+        require(reference == expected, reference)
+        result = with_signal(jit, image, settings(env, path), native=False,
+                             pc=HEADER, visits=2)
+        require(result == expected, result)
+        row = site(path, HEADER, "main")
+        require(row["signals"] == "1" and row["interrupts"] == "0" and
+                row["native_iterations"] == "2", row)
+
+        altered = root / "ignored-signal.rxas"
+        altered.write_text(source.read_text().replace(
+            '    sigcall on_interrupt(),"POSIX_USR1"', '    sigignore "POSIX_USR1"'))
+        image = root / "ignored-signal.rxbin"
+        assemble(assembler, altered, image, env)
+        header, convert = HEADER - 1, CONVERT - 1
+        path = root / "request-ignored.csv"
+        expected = (0, f"conversion origin={convert}\n{PASS}", "")
+        reference = with_signal(jit, image, env, native=False, pc=header, visits=2)
+        require(reference == expected, reference)
+        result = with_signal(jit, image, settings(env, path), native=False,
+                             pc=header, visits=2)
+        require(result == expected, result)
+        row = site(path, header, "main")
+        require(row["signals"] == "1" and row["interrupts"] == "0" and
+                row["native_iterations"] == "3", row)
+
         # SIGBR selects the loop header. The ordinary VM executes that IADD
         # before attending the other pending signal at its successor.
         altered = root / "queued-signals.rxas"
@@ -122,6 +153,14 @@ def check_rexxcps(root, env, args):
     # Both body trips of each subsequent invocation use the prepared header.
     require(int(row["general_installations"]) == 1 and row["general_max_iterations"] == "2"
             and int(row["general_multi_iteration_entries"]) > 0, row)
+    # The enclosing loop includes the decimal loop, a four-argument CALL
+    # and its void return, and the caller's string parse through its own latch.
+    row = site(path, 469, "main")
+    require(row["latch_pc"] == "1124" and row["compiled"] == "1"
+            and row["entries"] == row["exits"] and row["general_max_iterations"] == "14"
+            and int(row["general_multi_iteration_entries"]) > 0
+            and int(row["general_calls"]) == int(row["general_returns"]) > 0,
+            row)
 
 
 def check_nulln(root, env, args, asynchronous):
