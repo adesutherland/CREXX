@@ -53,6 +53,13 @@ caller-owned maps and separately qualify old compiled callers, fresh callers,
 native reads/writes, direct Rexx growth/shrink and expired-reference refusal.
 Rebuilding the callers does not establish binary compatibility.
 
+The published native compiler also has a known object VALUE isolation defect.
+In `inline_test_object_const_arg_mutation`, calling a setter through a plain
+formal changes the caller's field from `seed` to `changed`. In
+`inline_test_class_methods`, the plain formal in `update` similarly exposes
+`gamma`. Preserve these witnesses when evaluating the experimental call model.
+Its acceptance requires both VALUE isolation and old ADDRESS caller compatibility.
+
 Production independently retains the following correctness repairs on the
 unchanged develop compiler architecture:
 
