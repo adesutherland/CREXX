@@ -36,6 +36,18 @@ const rxvm_jit_site *rxvm_jit_method_visit_at_call(rxvm_jit_sites *sites,
         const struct module *callee_mod, const struct proc_runtime *procedure,
         size_t start_pc);
 
+/* Look only for a ready call-site entry, without heating or compiling it. */
+const rxvm_jit_site *rxvm_jit_method_find_cached_call(rxvm_jit_sites *sites,
+        const void *return_pc, const struct proc_runtime *procedure, size_t start_pc);
+void rxvm_jit_method_record_handoff(const rxvm_jit_site *site, int entered);
+
+/* Visit only the observed continuation of a normal bytecode return. */
+const rxvm_jit_site *rxvm_jit_caller_visit(rxvm_jit_sites *sites,
+        const struct module *mod, const struct proc_runtime *procedure,
+        size_t return_pc);
+int rxvm_jit_valid_caller_exit(const rxvm_jit_region *region, uint32_t outcome,
+                              const rxvm_jit_state *state);
+
 /* Call once after each actual native entry. A rejected native result has a
  * guard outcome and no state. */
 void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,

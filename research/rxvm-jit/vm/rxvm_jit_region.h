@@ -13,7 +13,8 @@ extern "C" {
 typedef enum rxvm_jit_kind {
     RXVM_JIT_SIGNAL_LOOP,
     RXVM_JIT_ATTRIBUTE_PREFIX,
-    RXVM_JIT_METHOD_TRACE
+    RXVM_JIT_METHOD_TRACE,
+    RXVM_JIT_CALLER_LOOP
 } rxvm_jit_kind;
 
 typedef enum rxvm_jit_method_opcode {
@@ -42,6 +43,18 @@ typedef struct rxvm_jit_method {
     size_t side_branch, side_count, side_resume_pc;
     rxvm_jit_method_op side_ops[4];
 } rxvm_jit_method;
+
+/* One caller trip from a normal CALL1 return through BRF, optional IADD,
+ * BCTP, and the next IGT/BRT/MINLINKATTR1 prefix. Frame ownership and MKREF
+ * stay with the VM. Register operands and PCs are canonical. */
+typedef struct rxvm_jit_caller {
+    size_t call_pc, count_pc, loop_head_pc;
+    size_t result_reg, count_reg, max_reg;
+    int64_t count_step;
+    size_t int_offset, reference_payload_offset, native_ops_offset;
+    size_t attribute_count_offset, attributes_offset;
+    int test_poll;
+} rxvm_jit_caller;
 
 /*
  * The VM validates this canonical sequence and its external entries.
@@ -79,6 +92,7 @@ typedef struct rxvm_jit_region {
     size_t destination_reg;
     int64_t offset;
     const rxvm_jit_method *method;
+    const rxvm_jit_caller *caller;
 } rxvm_jit_region;
 
 typedef enum rxvm_jit_exit {

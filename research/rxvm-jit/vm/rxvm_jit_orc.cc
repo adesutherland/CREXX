@@ -521,6 +521,173 @@ bool valid_method(const rxvm_jit_region &region) {
     return true;
 }
 
+void lower_caller_loop(llvm::Module &module, const rxvm_jit_region &region) {
+    const auto &caller = *region.caller;
+    RegionIR code(module);
+    auto &ir = code.ir;
+    auto *integer = ir.getInt64Ty();
+    auto *pending_type = ir.getIntNTy(sizeof(sig_atomic_t) * CHAR_BIT);
+
+    ir.SetInsertPoint(code.add_block("entry"));
+    auto *locals = ir.CreateLoad(
+        code.pointer, code.state_field(offsetof(rxvm_jit_state, locals)), "locals");
+    auto *pending = caller.test_poll ? code.poll : ir.CreateLoad(
+        code.pointer, code.state_field(offsetof(rxvm_jit_state, pending)), "pending");
+    auto *exit_pc_slot = code.state_field(offsetof(rxvm_jit_state, exit_pc));
+    auto *completed_slot = code.state_field(offsetof(rxvm_jit_state, completed));
+    auto *iterations_slot = code.state_field(offsetof(rxvm_jit_state, iterations));
+
+    auto exit_block = [&](const char *name, rxvm_jit_exit reason, size_t pc, llvm::Value *completed) {
+        llvm::IRBuilderBase::InsertPointGuard restore(ir);
+        auto *block = code.add_block(name);
+        ir.SetInsertPoint(block);
+        ir.CreateStore(llvm::ConstantInt::get(code.word, pc), exit_pc_slot);
+        ir.CreateStore(completed, completed_slot);
+        ir.CreateStore(ir.getInt64(0), iterations_slot);
+        ir.CreateRet(ir.getInt32(reason));
+        return block;
+    };
+    auto guard = [&](size_t pc, llvm::Value *completed, llvm::Value *condition) {
+        auto *failure = exit_block("opcode.guard", RXVM_JIT_EXIT_GUARD, pc, completed);
+        auto *success = code.add_block("guard.passed");
+        ir.CreateCondBr(condition, success, failure);
+        ir.SetInsertPoint(success);
+    };
+    auto poll = [&](size_t pc, llvm::Value *completed) {
+        auto *interrupted = exit_block("interrupt", RXVM_JIT_EXIT_INTERRUPT, pc, completed);
+        if (caller.test_poll) {
+            code.poll_before(pc, interrupted);
+            return;
+        }
+        auto *waiting = ir.CreateLoad(pending_type, pending, "waiting");
+        waiting->setAlignment(llvm::Align(alignof(sig_atomic_t)));
+        waiting->setAtomic(llvm::AtomicOrdering::Monotonic);
+        waiting->setVolatile(true);
+        auto *execute = code.add_block("execute");
+        ir.CreateCondBr(ir.CreateIsNotNull(waiting), interrupted, execute);
+        ir.SetInsertPoint(execute);
+    };
+    auto local_slot = [&](size_t index) {
+        return ir.CreateGEP(code.pointer, locals, llvm::ConstantInt::get(code.word, index));
+    };
+    auto local = [&](size_t index) {
+        return ir.CreateLoad(code.pointer, local_slot(index));
+    };
+    auto field = [&](llvm::Value *value, size_t offset) {
+        return ir.CreateConstInBoundsGEP1_64(ir.getInt8Ty(), value, offset);
+    };
+    auto int_field = [&](llvm::Value *value) {
+        return field(value, caller.int_offset);
+    };
+    auto read_int = [&](size_t index) {
+        return ir.CreateLoad(integer, int_field(local(index)));
+    };
+    auto writable_int = [&](llvm::Value *cell) {
+        auto *reference = ir.CreateLoad(code.pointer, field(cell, caller.reference_payload_offset));
+        auto *native = ir.CreateLoad(code.pointer, field(cell, caller.native_ops_offset));
+        return ir.CreateAnd(ir.CreateIsNull(reference), ir.CreateIsNull(native));
+    };
+    auto checked_add = [&](llvm::Value *base, int64_t step) {
+        return ir.CreateBinaryIntrinsic(llvm::Intrinsic::sadd_with_overflow, base, ir.getInt64(step));
+    };
+    auto advance = [&](llvm::Value *completed) {
+        return ir.CreateAdd(completed, ir.getInt32(1));
+    };
+
+    auto *ready = ir.CreateAnd(ir.CreateIsNotNull(locals), ir.CreateIsNotNull(pending));
+    guard(region.header_pc, ir.getInt32(0), ready);
+
+    // Original BRF on the real callee's returned integer. A false result
+    // skips the IADD, including its dispatch-boundary poll.
+    poll(region.header_pc, ir.getInt32(0));
+    auto *result = read_int(caller.result_reg);
+    auto *count = code.add_block("count.iadd");
+    auto *latch = code.add_block("index.bctp");
+    auto *skip_count = ir.GetInsertBlock();
+    ir.CreateCondBr(ir.CreateIsNotNull(result), count, latch);
+
+    ir.SetInsertPoint(count);
+    poll(caller.count_pc, ir.getInt32(1));
+    auto *counter = local(caller.count_reg);
+    auto *sum = checked_add(ir.CreateLoad(integer, int_field(counter)), caller.count_step);
+    auto *count_fits = ir.CreateNot(ir.CreateExtractValue(sum, 1));
+    guard(caller.count_pc, ir.getInt32(1), ir.CreateAnd(count_fits, writable_int(counter)));
+    ir.CreateStore(ir.CreateExtractValue(sum, 0), int_field(counter));
+    auto *counted = ir.GetInsertBlock();
+    ir.CreateBr(latch);
+
+    ir.SetInsertPoint(latch);
+    auto *completed = ir.CreatePHI(ir.getInt32Ty(), 2, "after.result.branch");
+    completed->addIncoming(ir.getInt32(1), skip_count);
+    completed->addIncoming(ir.getInt32(2), counted);
+    poll(region.latch_pc, completed);
+    auto *index = local(region.iv_reg);
+    auto *next_index = checked_add(ir.CreateLoad(integer, int_field(index)), 1);
+    guard(region.latch_pc, completed, ir.CreateNot(ir.CreateExtractValue(next_index, 1)));
+    // BCTP performs a checked raw integer write and selects the loop head.
+    ir.CreateStore(ir.CreateExtractValue(next_index, 0), int_field(index));
+    llvm::Value *retired = advance(completed);
+
+    poll(caller.loop_head_pc, retired);
+    auto *iv = read_int(region.iv_reg);
+    auto *bound = read_int(region.bound_reg);
+    auto *beyond = ir.CreateICmpSGT(iv, bound);
+    auto *test = local(region.condition_reg);
+    guard(caller.loop_head_pc, retired, writable_int(test));
+    ir.CreateStore(ir.CreateZExt(beyond, integer), int_field(test));
+    retired = advance(retired);
+
+    poll(region.branch_pc, retired);
+    auto *exit_taken = ir.CreateIsNotNull(read_int(region.condition_reg));
+    retired = advance(retired);
+    auto *done = exit_block("loop.complete", RXVM_JIT_EXIT_RESUME, region.taken_pc, retired);
+    auto *attribute = code.add_block("minlinkattr1");
+    ir.CreateCondBr(exit_taken, done, attribute);
+
+    ir.SetInsertPoint(attribute);
+    poll(region.attribute_pc, retired);
+    // Fetch the current owner and index after earlier writes. Registers can
+    // be bound to the same value, so an entry-time snapshot would be stale.
+    auto *offset_index = checked_add(read_int(region.iv_reg), region.offset);
+    auto *one_based = ir.CreateExtractValue(offset_index, 0);
+    auto *object = local(region.object_reg);
+    auto *count_word = ir.CreateLoad(code.word, field(object, caller.attribute_count_offset));
+    auto *attribute_count = ir.CreateZExtOrTrunc(count_word, integer);
+    auto *attribute_table = ir.CreateLoad(code.pointer, field(object, caller.attributes_offset));
+    auto *range = ir.CreateAnd(ir.CreateICmpSGT(one_based, ir.getInt64(0)),
+                               ir.CreateICmpULE(one_based, attribute_count));
+    auto *fits = ir.CreateAnd(ir.CreateNot(ir.CreateExtractValue(offset_index, 1)), range);
+    guard(region.attribute_pc, retired, ir.CreateAnd(fits, ir.CreateIsNotNull(attribute_table)));
+    auto *slot = ir.CreateGEP(code.pointer, attribute_table, ir.CreateSub(one_based, ir.getInt64(1)));
+    auto *selected = ir.CreateLoad(code.pointer, slot, "live.attribute");
+    guard(region.attribute_pc, retired, ir.CreateIsNotNull(selected));
+    ir.CreateStore(selected, local_slot(region.destination_reg));
+    ir.CreateBr(exit_block("resume.mkref", RXVM_JIT_EXIT_RESUME, region.exit_pc, advance(retired)));
+}
+
+bool valid_caller(const rxvm_jit_region &region) {
+    if (!region.caller) return false;
+    const auto &caller = *region.caller;
+    if (caller.count_step <= 0 ||
+        !(caller.loop_head_pc < region.branch_pc && region.branch_pc < region.attribute_pc &&
+          region.attribute_pc < region.exit_pc && region.exit_pc <= caller.call_pc &&
+          caller.call_pc < region.header_pc && region.header_pc < caller.count_pc &&
+          caller.count_pc < region.latch_pc && region.latch_pc < region.taken_pc))
+        return false;
+    if (region.branch_pc - caller.loop_head_pc != 4 ||
+        region.attribute_pc - region.branch_pc != 3 || region.exit_pc - region.attribute_pc != 5 ||
+        region.header_pc - caller.call_pc != 4 || caller.count_pc - region.header_pc != 3 ||
+        region.latch_pc - caller.count_pc != 4 || region.taken_pc - region.latch_pc != 3)
+        return false;
+    const size_t registers[] = {
+        caller.result_reg, caller.count_reg, region.iv_reg, region.condition_reg,
+        region.bound_reg, region.object_reg, region.destination_reg
+    };
+    for (size_t index : registers)
+        if (index > caller.max_reg) return false;
+    return true;
+}
+
 void optimize_module(llvm::Module &module, llvm::TargetMachine *target) {
     llvm::LoopAnalysisManager loops;
     llvm::FunctionAnalysisManager functions;
@@ -554,6 +721,8 @@ bool valid_region(const rxvm_jit_region &region) {
                    region.latch_pc < region.taken_pc;
         case RXVM_JIT_METHOD_TRACE:
             return valid_method(region);
+        case RXVM_JIT_CALLER_LOOP:
+            return valid_caller(region);
     }
     return false;
 }
@@ -614,7 +783,8 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
     (*jit)->getExecutionSession().setErrorReporter(
         [](llvm::Error error) { llvm::consumeError(std::move(error)); });
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-    if (region->kind == RXVM_JIT_METHOD_TRACE) configure_method_dump(**jit);
+    if (region->kind == RXVM_JIT_METHOD_TRACE || region->kind == RXVM_JIT_CALLER_LOOP)
+        configure_method_dump(**jit);
 #endif
 
     auto context = std::make_unique<llvm::LLVMContext>();
@@ -630,6 +800,9 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
             break;
         case RXVM_JIT_METHOD_TRACE:
             lower_method_trace(*module, *region);
+            break;
+        case RXVM_JIT_CALLER_LOOP:
+            lower_caller_loop(*module, *region);
             break;
     }
     if (llvm::verifyModule(*module)) {

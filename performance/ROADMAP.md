@@ -548,6 +548,36 @@ with Adrian.
    per-PC census available. For a larger speedup, measure and reduce the
    caller-to-native entry, frame setup and return costs before extending
    more wall handlers. Canonical RexxCPS still enters no compiled method.
+
+   **Direct calls and caller loops.** The matched stock RXAS fixture
+   attributes more cost to the direct call, frame and return together than
+   to the receiver check and numeric prologue. Two independent probes retain
+   the real callee frame. The first hands a warm `CALL1` directly to the
+   checked numeric prologue and compiled method. The second enters generated
+   caller code after `RET` and covers the result branch and the start of the
+   next loop iteration. It returns to the VM for `MKREF` or the loop exit.
+   Use the caller profile's retired operations and both exit counts to tell
+   how much work a native entry covers. Verify the real interrupt PC and
+   visible updates on both sides of the return.
+
+   Keep both switches experimental. On the standard Bounce run the warm
+   handoff saved a little time on both hosts in the same executable. The
+   caller continuation helped the Linux guest and cost time on the Mac.
+   The previous Mac JIT still beat the new build even with its faster
+   handoff enabled. Canonical RexxCPS entered neither region. Retain the
+   frozen stock and previous JIT executables for comparisons across edits.
+
+   The next candidate for a larger gain is to inline one resolved bytecode
+   call into the native caller loop so the common path can reach the next
+   iteration without an interpreter call and return. Start with a leaf
+   fixture. Guard the callee identity and image generation. Prove that a
+   signal or arithmetic guard can reconstruct the caller and callee, their
+   numeric contexts, live aliases, return destination and exact instruction
+   before extending to Bounce's collision path. Retain instruction-boundary
+   polling and compare the previous executable as well as same-binary flags.
+   TraceMonkey describes cross-call traces, frame restoration on exits and
+   the cost of repeatedly entering very short traces.
+   [Gal et al., sections 3.1 and 3.3](https://doi.org/10.1145/1542476.1542528).
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

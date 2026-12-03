@@ -1,0 +1,103 @@
+/* One counted caller loop around three ordinary CALL1/RET pairs.
+ * The first returned true, then false, then true. A signal just before the
+ * next IGT must see the first count increment and the incremented index.
+ * An optional argument names a module to load inside the second call. */
+.globals=5
+
+main() .locals=10
+    sigcall saw_signal(),"POSIX_USR1"
+    load g0,1
+    load g1,0
+    load g2,0
+    load g4,0
+    getattrs r3,a1,0
+    brf setup,r3
+    bne fail,r3,1
+    linkattr1 r3,a1,1
+    scopy g3,r3
+    unlink r3
+    metaloadedmodules r3
+    getattrs g4,r3,0
+    iadd g4,g4,1
+
+setup:
+    setattrs r0,3
+    load r3,1
+    isetattr1 r0,1,r3
+    load r3,0
+    isetattr1 r0,2,r3
+    load r3,1
+    isetattr1 r0,3,r3
+    load r2,3
+
+    /* Use local register operands whose live values the handler can see. */
+    setattrs r9,2
+    linktoattr1 1,r9,g0
+    linktoattr1 2,r9,g1
+    linkattr1 r1,r9,1
+    linkattr1 r6,r9,2
+head:
+    igt r3,r1,r2
+    brt done,r3
+    minlinkattr1 r4,r0,r1,0
+    mkref r5,r4
+    unlink r4
+    unlink r7
+    linkref r7,r5
+    call1 r8,ball(),r7
+    brf latch,r8
+    iadd r6,r6,1
+latch:
+    bctp head,r1
+done:
+    unlink r7
+    endlife r5
+    bne fail,g0,4
+    bne fail,g1,2
+    bne fail,g2,3
+    brf plain,g4
+    bne fail,g4,-1
+    say "PASS: retired caller cache after loading a module inside the callee"
+    ret 0
+plain:
+    say "PASS: caller continuation kept returned result and live state"
+    ret 0
+fail:
+    ret 1
+
+ball() .locals=2
+    inc g2
+    bne returned,g2,2
+    brf returned,g4
+    metaloadmodule r0,g3
+    bne bad_load,r0,g4
+    metaloadedmodules r1
+    getattrs r0,r1,0
+    bne bad_load,r0,g4
+    load g4,-1
+returned:
+    ret a1
+bad_load:
+    signal "FAILURE","caller cache fixture could not load the module"
+    ret 0
+
+saw_signal() .locals=3
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    unlink r0
+    itos r1
+    sayx "caller interrupt at "
+    sayx r1
+    sayx " count="
+    icopy r2,g1
+    itos r2
+    sayx r2
+    sayx " index="
+    icopy r2,g0
+    itos r2
+    sayx r2
+    sayx " calls="
+    icopy r2,g2
+    itos r2
+    say r2
+    ret 0

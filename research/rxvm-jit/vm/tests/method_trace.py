@@ -9,12 +9,16 @@ import tempfile
 from hot_signals import execute, require, same_execution
 
 
-def method_row(path, procedure):
+def site_row(path, procedure, kind):
     with path.open(newline="") as stream:
         rows = [row for row in csv.DictReader(stream)
-                if row["procedure"] == procedure and row["region_kind"] == "method-trace"]
+                if row["procedure"] == procedure and row["region_kind"] == kind]
     require(len(rows) == 1, rows)
     return rows[0]
+
+
+def method_row(path, procedure):
+    return site_row(path, procedure, "method-trace")
 
 
 def method_settings(env, path, mode="methods", threshold=1):
@@ -97,6 +101,99 @@ def check_bounce(root, env, args):
         header + 148: 312,
         header + 197: 307,
     })
+    check_bounce_caller_loop(root, env, jit, workload, reference)
+
+
+def caller_settings(env, path=None):
+    settings = dict(env, CREXX_RXVM_JIT_CALLER_LOOP="1", CREXX_RXVM_JIT_HOT_THRESHOLD="1")
+    if path is None:
+        settings.pop("CREXX_RXVM_JIT_PROFILE", None)
+    else:
+        settings["CREXX_RXVM_JIT_PROFILE"] = str(path)
+    return settings
+
+
+def check_caller_profile(row, visits, links, around, operations, interrupts=0):
+    normal = links + around
+    expected = {
+        "compiled": "1", "decision": "compiled", "reason": "eligible",
+        "caller_visits": str(visits), "entries": str(normal + interrupts),
+        "exits": str(normal + interrupts), "normal_exits": str(normal),
+        "attribute_links": str(links), "around_exits": str(around),
+        "caller_operations": str(operations), "interrupts": str(interrupts),
+        "guards": "0", "runtime_guards": "0", "native_iterations": "0",
+    }
+    require(all(row[key] == value for key, value in expected.items()), row)
+
+
+def check_bounce_caller_loop(root, env, jit, workload, reference):
+    for combined in (False, True):
+        path = root / ("bounce-caller-and-handoff.csv" if combined else "bounce-caller.csv")
+        settings = caller_settings(env, path)
+        if combined:
+            settings.update(CREXX_RXVM_JIT="methods", CREXX_RXVM_JIT_CALL_HANDOFF="1")
+        same_execution(reference, execute([jit, *workload], settings))
+        row = site_row(path, "§awfy_bounce.bouncebenchmark.run", "caller-loop")
+        # Each of 5,000 returns executes BRF, BCTP, IGT and BRT. The 1,331
+        # true results also count, and 4,950 nonfinal trips link the next ball.
+        check_caller_profile(row, visits=5000, links=4950, around=50,
+                             operations=4 * 5000 + 1331 + 4950)
+        if combined:
+            method = method_row(path, "§awfy_bounce.bounceball.bounce")
+            require(method["entries"] == "5000" and method["method_call_handoffs"] == "4999",
+                    method)
+
+
+def check_caller_loop_signal(root, env, args):
+    from async_signal import with_signal
+
+    assembler, stock, jit = args
+    image = root / "caller-loop-signal.rxbin"
+    source = Path(__file__).with_name("caller_loop_signal.rxas")
+    assembled = execute([assembler, "-n", "-o", image, source], env)
+    require(assembled.returncode == 0, assembled)
+    plain = "PASS: caller continuation kept returned result and live state\n"
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) ==
+            (0, plain, ""), reference)
+
+    path = root / "caller-loop-reference.csv"
+    same_execution(reference, execute([jit, image], caller_settings(env, path)))
+    row = site_row(path, "main", "caller-loop")
+    check_caller_profile(row, visits=3, links=2, around=1, operations=16)
+    # The prefix before MINLINKATTR1 is IGT (four words), then BRT (three).
+    pc = int(row["attribute_pc"]) - 7
+    expected = (0, f"caller interrupt at {pc} count=1 index=2 calls=1\n" + plain, "")
+    observed = with_signal(jit, image, env, native=False, pc=pc, visits=2)
+    require(observed == expected, observed)
+    path = root / "caller-loop-interrupt.csv"
+    observed = with_signal(jit, image, caller_settings(env, path), native=True, pc=pc, visits=1)
+    require(observed == expected, observed)
+    row = site_row(path, "main", "caller-loop")
+    # Before the first IGT the native BRF, IADD and BCTP have retired.
+    check_caller_profile(row, visits=3, links=1, around=1, operations=3 + 5 + 5,
+                         interrupts=1)
+
+
+def check_caller_loop_retirement(root, env, args, late_image):
+    assembler, stock, jit = args
+    image = root / "caller-loop-retirement.rxbin"
+    source = Path(__file__).with_name("caller_loop_signal.rxas")
+    assembled = execute([assembler, "-n", "-o", image, source], env)
+    require(assembled.returncode == 0, assembled)
+    invocation = [image, "-a", late_image]
+    reference = execute([stock, *invocation], env)
+    require((reference.returncode, reference.stdout, reference.stderr) ==
+            (0, "PASS: retired caller cache after loading a module inside the callee\n", ""),
+            reference)
+    # The first RET populates the unprofiled cache. The second callee relinks
+    # before its RET, so the cached continuation must no longer be used.
+    same_execution(reference, execute([jit, *invocation], caller_settings(env)))
+
+    path = root / "caller-loop-retirement.csv"
+    same_execution(reference, execute([jit, *invocation], caller_settings(env, path)))
+    row = site_row(path, "main", "caller-loop")
+    check_caller_profile(row, visits=1, links=1, around=0, operations=6)
 
 
 def check_call_cache(root, env, args):
@@ -149,13 +246,71 @@ def check_call_cache_retirement(root, env, args):
             (0, "PASS: retired method cache after loading a module\n", ""), reference)
 
     profile = root / "cache-retirement.csv"
-    same_execution(reference, execute([jit, *invocation], method_settings(env, profile)))
+    enabled = dict(env, CREXX_RXVM_JIT_CALL_HANDOFF="1")
+    same_execution(reference, execute([jit, *invocation], method_settings(enabled, profile)))
     row = method_row(profile, "advance")
-    # The first call compiles and the second hits. Three more calls from the
-    # same CALL1 execute after the module load has retired the method sites.
-    require(row["compiled"] == row["method_call_cache_hits"] == "1"
+    # The first call compiles and the second uses the handoff. Three more
+    # calls from that CALL1 execute after the load retires the method site.
+    require(row["compiled"] == row["method_call_cache_hits"] == row["method_call_handoffs"] == "1"
             and row["method_visits"] == row["entries"] == row["exits"] == row["normal_exits"] == "2"
             and row["method_side_exits"] == row["guards"] == row["runtime_guards"] == "0", row)
+    return late_image
+
+
+def check_call_handoff(root, env, args, asynchronous):
+    assembler, stock, jit = args
+    image = root / "method-handoff.rxbin"
+    source = Path(__file__).with_name("method_handoff.rxas")
+    assembled = execute([assembler, "-n", "-o", image, source], env)
+    require(assembled.returncode == 0, assembled)
+    enabled = dict(env, CREXX_RXVM_JIT_CALL_HANDOFF="1")
+    plain = "PASS: warmed call returned all field updates\n"
+    reference = execute([stock, image], env)
+    require((reference.returncode, reference.stdout, reference.stderr) == (0, plain, ""), reference)
+
+    profile = root / "handoff-plain.csv"
+    same_execution(reference, execute([jit, image], method_settings(enabled, profile)))
+    row = method_row(profile, "advance")
+    require(row["method_call_handoffs"] == "2"
+            and row["entries"] == row["normal_exits"] == "3", row)
+    body_pc = int(row["header_pc"])
+
+    if asynchronous:
+        from async_signal import with_signal
+
+        # ASSERTINITIALIZED is two words and NUMSCI four words. Compare the
+        # second visit at each boundary, after the first CALL1 filled its site.
+        for name, pc, native in (("assert", body_pc - 6, False),
+                                 ("numsci", body_pc - 4, False),
+                                 ("body", body_pc, True)):
+            profile = root / f"handoff-{name}.csv"
+            expected = (0, f"handoff interrupt at {pc} after write 5\n" + plain, "")
+            stock_signal = with_signal(jit, image, env, native=False, pc=pc, visits=2)
+            require(stock_signal == expected, stock_signal)
+            result = with_signal(jit, image, method_settings(enabled, profile),
+                                 native=native, pc=pc, visits=2)
+            require(result == expected, result)
+            row = method_row(profile, "advance")
+            require(row["method_call_handoffs"] == ("2" if native else "1")
+                    and row["interrupts"] == str(int(native)), row)
+        return
+
+    expected_modes = {
+        "uninitialized": ("PASS: warmed call rejected an uninitialized receiver\n", "1", "0", "0"),
+        "overflow": (f"handoff overflow at {body_pc + 26}\n"
+                     "PASS: warmed call preserved the earlier write on overflow\n",
+                     "3", "2", "1"),
+    }
+    for name, (output, entries, handoffs, guards) in expected_modes.items():
+        invocation = [image, "-a", name]
+        reference = execute([stock, *invocation], env)
+        require((reference.returncode, reference.stdout, reference.stderr) ==
+                (0, output, ""), reference)
+        profile = root / f"handoff-{name}.csv"
+        same_execution(reference, execute([jit, *invocation], method_settings(enabled, profile)))
+        row = method_row(profile, "advance")
+        require((row["entries"], row["method_call_handoffs"], row["guards"]) ==
+                (entries, handoffs, guards), row)
 
 
 def check_overflow(root, env, args):
@@ -234,9 +389,13 @@ if __name__ == "__main__":
                 check_overflow(Path(directory), cold_interrupts, args)
                 check_overflow(Path(directory), private_temp, args)
                 check_call_cache(Path(directory), env, args)
-                check_call_cache_retirement(Path(directory), env, args)
+                late_image = check_call_cache_retirement(Path(directory), env, args)
+                check_caller_loop_retirement(Path(directory), env, args, late_image)
                 check_side_path(Path(directory), env, args, False)
                 check_side_path(Path(directory), private_temp, args, False)
+                check_call_handoff(Path(directory), env, args, False)
             elif mode == "signal":
                 check_fixture(Path(directory), cold_interrupts, args, True)
                 check_side_path(Path(directory), private_temp, args, True)
+                check_call_handoff(Path(directory), env, args, True)
+                check_caller_loop_signal(Path(directory), env, args)

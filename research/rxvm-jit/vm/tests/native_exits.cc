@@ -556,6 +556,121 @@ bool check_method_side() {
     return passed;
 }
 
+struct CallerCell {
+    int64_t integer;
+    const void *reference_payload = nullptr;
+    const void *native_ops = nullptr;
+    size_t attribute_count = 0;
+    void **attributes = nullptr;
+};
+
+bool check_caller_loop() {
+    const rxvm_jit_caller caller{
+        /* call_pc, count_pc, loop_head_pc */ 120, 127, 100,
+        /* result_reg, count_reg, max_reg */ 1, 2, 6,
+        /* count_step */ 3,
+        offsetof(CallerCell, integer), offsetof(CallerCell, reference_payload),
+        offsetof(CallerCell, native_ops), offsetof(CallerCell, attribute_count),
+        offsetof(CallerCell, attributes), 1
+    };
+    rxvm_jit_region region{};
+    region.kind = RXVM_JIT_CALLER_LOOP;
+    region.caller = &caller;
+    region.header_pc = 124;
+    region.latch_pc = 131;
+    region.branch_pc = 104;
+    region.attribute_pc = 107;
+    region.exit_pc = 112;
+    region.taken_pc = 134;
+    region.iv_reg = 3;
+    region.bound_reg = 4;
+    region.condition_reg = 5;
+    region.object_reg = 0;
+    region.destination_reg = 6;
+    rxvm_jit_program program{};
+    if (!rxvm_jit_compile(&region, &program) || !program.entry) {
+        std::fprintf(stderr, "FAIL: could not compile caller continuation\n");
+        rxvm_jit_dispose(&program);
+        return false;
+    }
+
+    struct Case {
+        const char *name;
+        int64_t flag, initial_count, initial_iv, bound;
+        size_t attribute_count, stop_pc;
+        bool alias_count_to_iv;
+        uint32_t outcome;
+        size_t exit_pc;
+        uint32_t completed;
+        int64_t count, iv, condition;
+        size_t selected_index;  // zero means no attribute binding
+    };
+    constexpr Case cases[] = {
+        {"zero result skips IADD", 0, 10, 1, 3, 3, 0, false,
+         RXVM_JIT_EXIT_RESUME, 112, 5, 10, 2, 0, 2},
+        {"nonzero result increments", -1, 10, 1, 3, 3, 0, false,
+         RXVM_JIT_EXIT_RESUME, 112, 6, 13, 2, 0, 2},
+        {"equal bound stays in loop", 1, 10, 2, 3, 3, 0, false,
+         RXVM_JIT_EXIT_RESUME, 112, 6, 13, 3, 0, 3},
+        {"past bound skips MINLINK", 1, 10, 3, 3, 3, 0, false,
+         RXVM_JIT_EXIT_RESUME, 134, 5, 13, 4, 1, 0},
+        {"zero result and loop exit", 0, 10, 3, 3, 3, 0, false,
+         RXVM_JIT_EXIT_RESUME, 134, 4, 10, 4, 1, 0},
+        {"attribute growth guard", 1, 10, 1, 3, 1, 0, false,
+         RXVM_JIT_EXIT_GUARD, 107, 5, 13, 2, 0, 0},
+        {"counter overflow guard", 1, INT64_MAX - 1, 1, 3, 3, 0, false,
+         RXVM_JIT_EXIT_GUARD, 127, 1, INT64_MAX - 1, 1, -7, 0},
+        {"BCTP overflow after count", 1, 10, INT64_MAX, INT64_MAX, 3, 0, false,
+         RXVM_JIT_EXIT_GUARD, 131, 2, 13, INT64_MAX, -7, 0},
+        {"pending at caller latch", 1, 10, 1, 3, 3, 131, false,
+         RXVM_JIT_EXIT_INTERRUPT, 131, 2, 13, 1, -7, 0},
+        {"pending at loop header", 1, 10, 1, 3, 3, 100, false,
+         RXVM_JIT_EXIT_INTERRUPT, 100, 3, 13, 2, -7, 0},
+        {"pending before MINLINK", 1, 10, 1, 3, 3, 107, false,
+         RXVM_JIT_EXIT_INTERRUPT, 107, 5, 13, 2, 0, 0},
+        {"count and index share live cell", 1, 10, 1, 5, 5, 0, true,
+         RXVM_JIT_EXIT_RESUME, 112, 6, 5, 5, 0, 5},
+    };
+    bool passed = true;
+    for (const auto &test : cases) {
+        CallerCell children[] = {{25}, {26}, {27}, {28}, {29}};
+        void *attributes[] = {&children[0], &children[1], &children[2], &children[3], &children[4]};
+        CallerCell object{0, nullptr, nullptr, test.attribute_count, attributes};
+        CallerCell flag{test.flag}, counter{test.initial_count}, index{test.initial_iv},
+            bound{test.bound}, condition{-7}, destination{-48};
+        auto *live_count = test.alias_count_to_iv ? &index : &counter;
+        void *locals[] = {&object, &flag, live_count, &index, &bound, &condition, &destination};
+        rxvm_jit_state state{};
+        state.locals = locals;
+        state.completed = UINT32_MAX;
+        state.exit_pc = SIZE_MAX;
+        state.iterations = UINT64_MAX;
+
+        Poll poll{test.stop_pc};
+        const uint32_t outcome = program.entry(&state, poll_opcode, &poll);
+        auto *selected = test.selected_index ? attributes[test.selected_index - 1] : &destination;
+        const std::array<size_t, 6> nonzero{124, 127, 131, 100, 104, 107};
+        const std::array<size_t, 5> zero{124, 131, 100, 104, 107};
+        const size_t visits = test.completed + (test.outcome != RXVM_JIT_EXIT_RESUME);
+        const size_t *order = test.flag ? nonzero.data() : zero.data();
+        if (outcome != test.outcome || state.exit_pc != test.exit_pc ||
+            state.completed != test.completed || state.iterations != 0 ||
+            live_count->integer != test.count || index.integer != test.iv ||
+            condition.integer != test.condition || locals[6] != selected ||
+            (test.alias_count_to_iv && counter.integer != test.initial_count) ||
+            destination.integer != -48 || poll.size != visits ||
+            !std::equal(poll.observed.begin(), poll.observed.begin() + visits, order)) {
+            std::fprintf(stderr, "FAIL: caller %s (outcome=%" PRIu32 " pc=%zu operations=%" PRIu32
+                                 " count=%" PRId64 " index=%" PRId64 ")\n",
+                         test.name, outcome, state.exit_pc, state.completed,
+                         live_count->integer, index.integer);
+            passed = false;
+        }
+    }
+    rxvm_jit_dispose(&program);
+    return passed;
+}
+
 } // namespace
 
 int main() {
@@ -627,7 +742,8 @@ int main() {
     }
     const bool attribute_exits = check_attribute_prefix(program);
     rxvm_jit_dispose(&program);
-    if (!attribute_exits || !check_method_trace() || !check_method_bindings() || !check_method_side()) {
+    if (!attribute_exits || !check_method_trace() || !check_method_bindings() || !check_method_side() ||
+        !check_caller_loop()) {
         return 1;
     }
 

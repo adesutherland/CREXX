@@ -5616,7 +5616,21 @@ typedef enum rxvm_handler_result {
     RXVM_HANDLER_RESULT_FINISHED
 } rxvm_handler_result;
 
+/* Use inside a handler block with a frame identifier and simple operands.
+ * Read each operand in its original assignment, including the stock opNI. */
+#define RXVM_APPLY_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)    \
+    frame_->num_context.digits = digits_;                                      \
+    frame_->num_context.fuzz = 0;                                               \
+    frame_->num_context.form = 1;                                               \
+    frame_->num_context.casetype = (int)casetype_;                              \
+    frame_->num_context.standard = (int)standard_;                              \
+    if (frame_->decimal) {                                                      \
+        frame_->decimal->syncNumericContext(frame_->decimal);                  \
+    }
+
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
+#define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
+#define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 typedef struct {
@@ -5625,6 +5639,27 @@ typedef struct {
     const stack_frame *frame;
     size_t source_pc;
 } rxvm_jit_entry_request;
+
+typedef struct {
+    rxvm_jit_sites *sites;
+    rxvm_jit_entry_request *request;
+    const rxvm_jit_site *method;
+    const rxvm_jit_site *caller;
+    const proc_runtime *caller_procedure;
+    const bin_code *caller_image;
+    const bin_code *caller_return;
+    uint64_t generation;
+    size_t module_count;
+    int profile_enabled;
+} rxvm_jit_call_boundary;
+
+static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_call1_handoff(
+        rxvm_jit_call_boundary *boundary, rxvm_context *vm, stack_frame *frame,
+        bin_code *image, bin_code *entry, volatile sig_atomic_t *pending);
+static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_run_caller_loop(
+        rxvm_jit_call_boundary *boundary, rxvm_context *vm, const stack_frame *frame,
+        const module *mod, bin_code *image, bin_code *entry,
+        volatile sig_atomic_t *pending);
 
 /* Expanded only at interpreted branch selection. Use address arithmetic
  * before recording coordinates so unrelated code pointers are never ordered
@@ -5657,6 +5692,32 @@ typedef struct {
             request__->frame = current_frame;                                 \
             request__->target = next_pc;                                      \
         }                                                                     \
+    } while (0)
+
+#define RXVM_JIT_TRY_CALL1_HANDOFF(boundary_)                                  \
+    do {                                                                       \
+        if ((boundary_) && !pending_interrupts && !context->debug_mode &&      \
+                !current_frame->is_interrupt) {                                \
+            bin_code *resume__ = rxvm_jit_call1_handoff((boundary_), context,    \
+                    current_frame, current_execution_base, next_pc,             \
+                    &pending_interrupts);                                       \
+            if (resume__ != next_pc) VM_SELECT_POINTER(resume__, RXVM_TRANSITION_CALL); \
+        }                                                                      \
+    } while (0)
+
+#define RXVM_JIT_TRY_CALLER_LOOP(boundary_)                                     \
+    do {                                                                       \
+        if ((boundary_) && !is_interrupt && !current_frame->is_interrupt &&     \
+                !pending_interrupts && !context->debug_mode) {                 \
+            bin_code *resume__ = rxvm_jit_run_caller_loop((boundary_), context,  \
+                    current_frame, current_module, current_execution_base,      \
+                    next_pc, &pending_interrupts);                               \
+            if (!resume__) {                                                    \
+                rc = RXSIGNAL_FAILURE;                                          \
+                RXVM_HANDLER_FINISH();                                          \
+            }                                                                  \
+            if (resume__ != next_pc) VM_SELECT_POINTER(resume__, RXVM_TRANSITION_RETURN); \
+        }                                                                      \
     } while (0)
 #endif
 
@@ -5694,6 +5755,8 @@ typedef struct rxvm_handler_state {
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_entry_request *jit_backedge;
     rxvm_jit_entry_request *jit_method_entry;
+    rxvm_jit_call_boundary *jit_call_handoff;
+    rxvm_jit_call_boundary *jit_caller_loop;
 #endif
     const void *const *address_map;
     void *private_r2_handler;
@@ -5743,6 +5806,8 @@ typedef struct rxvm_handler_state {
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_entry_request *jit_backedge;
     rxvm_jit_entry_request *jit_method_entry;
+    rxvm_jit_call_boundary *jit_call_handoff;
+    rxvm_jit_call_boundary *jit_caller_loop;
 #endif
     const void *const *address_map;
     void *private_r2_handler;
@@ -6089,6 +6154,10 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT()                                        \
     RXVM_JIT_SELECT_METHOD_ENTRY(rxvm_state->jit_method_entry)
+#undef RXVM_CALL1_HANDOFF_SAFEPOINT
+#define RXVM_CALL1_HANDOFF_SAFEPOINT() RXVM_JIT_TRY_CALL1_HANDOFF(rxvm_state->jit_call_handoff)
+#undef RXVM_CALLER_LOOP_SAFEPOINT
+#define RXVM_CALLER_LOOP_SAFEPOINT() RXVM_JIT_TRY_CALLER_LOOP(rxvm_state->jit_caller_loop)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -6107,6 +6176,10 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
     } while (0)
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
+#undef RXVM_CALL1_HANDOFF_SAFEPOINT
+#define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
+#undef RXVM_CALLER_LOOP_SAFEPOINT
+#define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER
@@ -6399,6 +6472,112 @@ static int rxvm_jit_valid_method_exit(const rxvm_jit_region *region,
             return 0;
     }
 }
+
+static int rxvm_jit_current_call_boundary(const rxvm_jit_call_boundary *boundary,
+                                          const rxvm_context *vm) {
+    return boundary->sites && boundary->generation == vm->semantic_generation &&
+           boundary->module_count == vm->num_modules && !vm->link_dirty;
+}
+
+static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_call1_handoff(
+        rxvm_jit_call_boundary *boundary, rxvm_context *vm, stack_frame *frame,
+        bin_code *image, bin_code *entry, volatile sig_atomic_t *pending) {
+    if (!rxvm_jit_current_call_boundary(boundary, vm)) return entry;
+
+    const proc_runtime *procedure = frame->procedure;
+    const size_t start = procedure->start;
+    if (start >= procedure->binarySpace->inst_size ||
+        procedure->binarySpace->inst_size - start <= 6 ||
+        entry != image + start) {
+        return entry;
+    }
+    const size_t body = start + 6;
+    const rxvm_jit_site *site = rxvm_jit_method_find_cached_call(
+            boundary->sites, frame->return_pc, procedure, body);
+    if (!site) return entry;
+
+    const rxvm_jit_method *method = site->region.method;
+    if (!method || method->receiver_reg >= frame->number_locals) return entry;
+    const value *receiver = frame->locals[method->receiver_reg];
+    if (!receiver || value_is_uninitialized_object(receiver)) return entry;
+
+    /* The cache proved both canonical prologue opcodes. If NUMSCI would
+     * reject its operands, let the ordinary handler raise its diagnostic. */
+    bin_code *numeric = image + start + 2;
+    rxinteger digits = numeric[1].iconst;
+    rxinteger casetype = numeric[2].iconst;
+    rxinteger standard = numeric[3].iconst;
+    if (digits < 5 || casetype < 1 || casetype > 2 ||
+        standard < 1 || standard > 2) {
+        return entry;
+    }
+
+    RXVM_JIT_ASYNC_OPCODE_POLL(pending, start, 0)
+    if (*pending) return entry;
+    /* The successful receiver check leaves its value and binding alone. */
+    RXVM_JIT_ASYNC_OPCODE_POLL(pending, start + 2, 0)
+    if (*pending) return numeric;
+    RXVM_APPLY_SCIENTIFIC_CONTEXT(frame, digits, casetype, standard)
+
+    boundary->method = site;
+    boundary->request->image = image;
+    boundary->request->frame = frame;
+    boundary->request->target = image + body;
+    return image + body;
+}
+
+static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_run_caller_loop(
+        rxvm_jit_call_boundary *boundary, rxvm_context *vm, const stack_frame *frame,
+        const module *mod, bin_code *image, bin_code *entry,
+        volatile sig_atomic_t *pending) {
+    if (!rxvm_jit_current_call_boundary(boundary, vm)) return entry;
+
+    const rxvm_jit_site *site = boundary->caller;
+    if (!site || frame->procedure != boundary->caller_procedure ||
+        entry != boundary->caller_return || image != boundary->caller_image) {
+        uintptr_t selected = (uintptr_t)entry;
+        uintptr_t base = (uintptr_t)image;
+        if (selected < base) return entry;
+        uintptr_t offset = selected - base;
+        if (offset % sizeof(*image) || offset / sizeof(*image) >= mod->segment.inst_size)
+            return entry;
+        site = rxvm_jit_caller_visit(boundary->sites, mod, frame->procedure,
+                                     offset / sizeof(*image));
+        if (!site) return entry;
+        /* Profiling keeps counting every visit through the owning site table. */
+        if (!boundary->profile_enabled) {
+            boundary->caller_procedure = frame->procedure;
+            boundary->caller_image = image;
+            boundary->caller_return = entry;
+            boundary->caller = site;
+        }
+    }
+    if (*pending) return entry;
+
+    const rxvm_jit_region *region = &site->region;
+    if (region->kind != RXVM_JIT_CALLER_LOOP || !region->caller ||
+        region->caller->max_reg >= frame->number_locals || !frame->locals) {
+        if (boundary->profile_enabled) rxvm_jit_site_guard(site);
+        return entry;
+    }
+
+    /* The caller entry reads only these inputs. Every generated exit writes
+     * exit_pc, completed and iterations before returning to the VM. */
+    rxvm_jit_state state;
+    state.locals = frame->locals;
+    state.pending = pending;
+    rxvm_jit_poll_state poll = { pending };
+    uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, &poll);
+    if (state.exit_pc >= mod->segment.inst_size ||
+        !rxvm_jit_valid_caller_exit(region, outcome, &state)) {
+        if (boundary->profile_enabled)
+            rxvm_jit_site_record(site, RXVM_JIT_EXIT_GUARD, NULL);
+        fprintf(stderr, "PANIC - Invalid native RXVM caller continuation\n");
+        return NULL;
+    }
+    if (boundary->profile_enabled) rxvm_jit_site_record(site, outcome, &state);
+    return image + state.exit_pc;
+}
 #endif
 
 typedef enum rxvm_sparse_safepoint_kind {
@@ -6602,6 +6781,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     rxvm_jit_entry_request jit_request = {0};
     rxvm_jit_entry_request *jit_backedge = NULL;
     rxvm_jit_entry_request *jit_method_entry = NULL;
+    rxvm_jit_call_boundary jit_call_boundary = {0};
+    rxvm_jit_call_boundary *jit_call_handoff = NULL;
+    rxvm_jit_call_boundary *jit_caller_loop = NULL;
+    int jit_method_from_call = 0;
     int jit_method_cache = 0;
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
@@ -6776,21 +6959,37 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
         !context->debug_mode && !context->ext_proc) {
         const char *enabled = getenv("CREXX_RXVM_JIT");
+        const char *caller = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
+        int caller_loop = caller && strcmp(caller, "1") == 0;
+        int loops = enabled && strcmp(enabled, "1") == 0;
         jit_method_cache = enabled && strcmp(enabled, "methods") == 0;
         int methods = jit_method_cache ||
                       (enabled && strcmp(enabled, "methods-uncached") == 0);
-        if (methods || (enabled && strcmp(enabled, "1") == 0)) {
+        if (methods || loops || caller_loop) {
             jit_sites = rxvm_jit_sites_create();
             jit_generation = context->semantic_generation;
             jit_module_count = context->num_modules;
             if (jit_sites) {
                 if (methods) jit_method_entry = &jit_request;
-                else jit_backedge = &jit_request;
+                if (loops) jit_backedge = &jit_request;
+
+                const char *handoff = getenv("CREXX_RXVM_JIT_CALL_HANDOFF");
+                const char *profile = getenv("CREXX_RXVM_JIT_PROFILE");
+                jit_call_boundary = (rxvm_jit_call_boundary) {
+                    .sites = jit_sites, .request = &jit_request,
+                    .generation = jit_generation, .module_count = jit_module_count,
+                    .profile_enabled = profile && *profile
+                };
+                if (caller_loop) jit_caller_loop = &jit_call_boundary;
+                if (jit_method_cache && handoff && strcmp(handoff, "1") == 0)
+                    jit_call_handoff = &jit_call_boundary;
             }
         }
     }
     handler_state.jit_backedge = jit_backedge;
     handler_state.jit_method_entry = jit_method_entry;
+    handler_state.jit_call_handoff = jit_call_handoff;
+    handler_state.jit_caller_loop = jit_caller_loop;
 #endif
 
     /* Find the program's entry point */
@@ -6982,6 +7181,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     /* An ignored signal kept the selected target. A delivered signal can
      * redirect or unwind it, so discard the unconsumed interpreted edge. */
     jit_request.target = NULL;
+    jit_call_boundary.method = NULL;
 #endif
 
     // Clear the interrupt
@@ -7277,9 +7477,12 @@ rxvm_jit_enter_method:
     {
         const rxvm_jit_region *region = &jit_site->region;
         rxvm_jit_state state = {0};
-        if (region->kind != RXVM_JIT_METHOD_TRACE ||
-            !rxvm_jit_prepare_method(current_frame, region->method, &state,
-                                     &pending_interrupts)) {
+        int prepared = region->kind == RXVM_JIT_METHOD_TRACE &&
+                rxvm_jit_prepare_method(current_frame, region->method, &state,
+                                       &pending_interrupts);
+        if (jit_method_from_call && jit_call_boundary.profile_enabled)
+            rxvm_jit_method_record_handoff(jit_site, prepared);
+        if (!prepared) {
             rxvm_jit_site_guard(jit_site);
             goto rxvm_jit_interpret;
         }
@@ -7356,7 +7559,9 @@ rxvm_jit_enter:
 CASE_START:
     if (jit_request.target) {
         const bin_code *selected = jit_request.target;
+        const rxvm_jit_site *handoff = jit_call_handoff ? jit_call_boundary.method : NULL;
         jit_request.target = NULL;
+        if (handoff) jit_call_boundary.method = NULL;
 
         if (jit_generation != context->semantic_generation ||
             jit_module_count != context->num_modules || context->link_dirty) {
@@ -7365,14 +7570,23 @@ CASE_START:
             jit_sites = NULL;
             jit_backedge = NULL;
             jit_method_entry = NULL;
+            jit_call_boundary.sites = NULL;
+            jit_call_boundary.caller = NULL;
+            jit_call_handoff = NULL;
+            jit_caller_loop = NULL;
             handler_state.jit_backedge = NULL;
             handler_state.jit_method_entry = NULL;
+            handler_state.jit_call_handoff = NULL;
+            handler_state.jit_caller_loop = NULL;
         } else if (selected == pc && jit_request.frame == current_frame &&
                    jit_request.image == current_execution_base &&
                    !current_frame->is_interrupt && !context->debug_mode) {
             if (pending_interrupts) goto INTERRUPT;
             if (jit_method_entry) {
-                if (jit_method_cache && current_frame->parent) {
+                jit_method_from_call = handoff != NULL;
+                if (handoff) {
+                    jit_site = handoff;
+                } else if (jit_method_cache && current_frame->parent) {
                     jit_site = rxvm_jit_method_visit_at_call(jit_sites,
                             current_frame->parent->procedure, current_frame->return_pc,
                             current_module, current_frame->procedure,
@@ -7472,6 +7686,10 @@ START_OF_INSTRUCTIONS
     RXVM_JIT_SELECT_BACKEDGE(jit_backedge, target_, reason_)
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT() RXVM_JIT_SELECT_METHOD_ENTRY(jit_method_entry)
+#undef RXVM_CALL1_HANDOFF_SAFEPOINT
+#define RXVM_CALL1_HANDOFF_SAFEPOINT() RXVM_JIT_TRY_CALL1_HANDOFF(jit_call_handoff)
+#undef RXVM_CALLER_LOOP_SAFEPOINT
+#define RXVM_CALLER_LOOP_SAFEPOINT() RXVM_JIT_TRY_CALLER_LOOP(jit_caller_loop)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -7484,6 +7702,10 @@ START_OF_INSTRUCTIONS
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
+#undef RXVM_CALL1_HANDOFF_SAFEPOINT
+#define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
+#undef RXVM_CALLER_LOOP_SAFEPOINT
+#define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER
@@ -7762,6 +7984,7 @@ START_OF_INSTRUCTIONS
     interrupt_table_oom:
 #ifdef RXVM_RESEARCH_JIT_SWITCH
         jit_request.target = NULL;
+        jit_call_boundary.method = NULL;
 #endif
         rxsignal_raise_private_table_oom(&pending_interrupts, current_frame, &interrupted_pc, pc,
                                          interrupt_object, diagnostic_owners);

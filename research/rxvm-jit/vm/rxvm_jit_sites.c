@@ -54,7 +54,9 @@ typedef struct site_record {
     uint64_t method_side_entries;
     uint64_t method_side_completions;
     uint64_t method_call_cache_hits;
-    int method_profile;
+    uint64_t method_call_handoffs;
+    uint64_t caller_visits, caller_operations;
+    int method_profile, caller_profile;
     const char *refusal;
 } site_record;
 
@@ -100,7 +102,9 @@ struct rxvm_jit_sites {
     int method_mode;
     int cache_method_calls;
     int method_side_path;
+    int caller_mode;
     method_lookup methods[16];
+    method_lookup callers[16];
     method_call_bucket calls[16];
 };
 
@@ -130,12 +134,14 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         const char *path = getenv("CREXX_RXVM_JIT_PROFILE");
         const char *mode = getenv("CREXX_RXVM_JIT");
         const char *side_path = getenv("CREXX_RXVM_JIT_SIDE_PATH");
+        const char *caller_loop = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
         sites->method_mode = sites->cache_method_calls ||
                              (mode && strcmp(mode, "methods-uncached") == 0);
         sites->method_side_path = sites->method_mode &&
                                   side_path && strcmp(side_path, "1") == 0;
+        sites->caller_mode = caller_loop && strcmp(caller_loop, "1") == 0;
         if (path && *path) sites->profile_path = copy_string(path);
     }
     return sites;
@@ -639,6 +645,197 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
     return &record->site;
 }
 
+static const char *decode_caller(module_sites *image, site_record *record,
+                                 rxvm_jit_caller *caller)
+{
+    enum { CALL_WIDTH = 4, COUNT_OFFSET = 3, LATCH_OFFSET = 7, TAIL_WIDTH = 10 };
+    const bin_space *binary = &image->owner->segment;
+    const size_t pc = record->site.region.header_pc;
+    const size_t end = record->procedure_end;
+    if (pc < record->procedure_pc || pc - record->procedure_pc < CALL_WIDTH ||
+        pc >= end || end - pc <= TAIL_WIDTH || record->procedure->locals <= 0)
+        return "unsupported-caller-shape";
+
+    const size_t call_pc = pc - CALL_WIDTH;
+    const size_t count_pc = pc + COUNT_OFFSET;
+    const size_t latch_pc = pc + LATCH_OFFSET;
+    const bin_code *call = binary->binary + call_pc;
+    const bin_code *branch = binary->binary + pc;
+    const bin_code *count = binary->binary + count_pc;
+    const bin_code *latch = binary->binary + latch_pc;
+    const unsigned char *words = image->words;
+    if (!(words[call_pc] & WORD_INSTRUCTION) || !(words[pc] & WORD_INSTRUCTION) ||
+        !(words[count_pc] & WORD_INSTRUCTION) || !(words[latch_pc] & WORD_INSTRUCTION) ||
+        !has_opcode(call, OP_CALL1_REG_FUNC_REG, 3) ||
+        !has_opcode(branch, OP_BRF_ID_REG, 2) ||
+        !has_opcode(count, OP_IADD_REG_REG_INT, 3) ||
+        !has_opcode(latch, OP_BCTP_ID_REG, 2) ||
+        branch[1].index != latch_pc || branch[2].index != call[1].index ||
+        count[2].index != count[1].index || count[3].iconst <= 0)
+        return "unsupported-caller-shape";
+
+    const proc_runtime *callee = image->execution ? image->execution[call_pc + 2].handler : NULL;
+    if (!callee || !callee->binarySpace || callee->start >= callee->binarySpace->inst_size)
+        return "caller-not-bytecode";
+
+    const size_t loop_head = latch[1].index;
+    if (loop_head < record->procedure_pc || loop_head >= call_pc ||
+        !(words[loop_head] & WORD_INSTRUCTION))
+        return "unsupported-caller-shape";
+
+    /* Use the existing counted-prefix decoder and CFG proof for the next
+     * trip. CALL1/BRF/IADD are still within that proven loop body. */
+    site_record prefix = {
+        .site.region = { .header_pc = loop_head, .latch_pc = latch_pc },
+        .procedure = record->procedure,
+        .procedure_end = end,
+        .blocked_target_pc = SIZE_MAX
+    };
+    rxvm_jit_region *region = &prefix.site.region;
+    if (!match_attribute_prefix(binary, &prefix, region) ||
+        region->exit_pc + 3 > call_pc)
+        return "unsupported-caller-prefix";
+    const char *refusal = validate_attribute_prefix(image, &prefix);
+    if (refusal) {
+        record->blocked_target_pc = prefix.blocked_target_pc;
+        return refusal;
+    }
+
+    const size_t registers[] = {
+        branch[2].index, count[1].index, region->iv_reg, region->condition_reg,
+        region->bound_reg, region->object_reg, region->destination_reg
+    };
+    const size_t locals = (size_t)record->procedure->locals;
+    size_t max_reg = 0;
+    for (size_t i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i) {
+        if (registers[i] >= locals) return "caller-register-range";
+        if (max_reg < registers[i]) max_reg = registers[i];
+    }
+
+    *caller = (rxvm_jit_caller){
+        .call_pc = call_pc, .count_pc = count_pc, .loop_head_pc = loop_head,
+        .result_reg = branch[2].index, .count_reg = count[1].index, .max_reg = max_reg,
+        .count_step = count[3].iconst,
+        .int_offset = offsetof(value, int_value),
+        .reference_payload_offset = offsetof(value, reference_payload),
+        .native_ops_offset = offsetof(value, native_payload_ops),
+        .attribute_count_offset = offsetof(value, num_attributes),
+        .attributes_offset = offsetof(value, attributes),
+#ifdef CREXX_RXVM_JIT_ASYNC_TEST
+        .test_poll = 1,
+#endif
+    };
+    region->header_pc = pc;
+    region->kind = RXVM_JIT_CALLER_LOOP;
+    region->caller = caller;
+    record->site.region = *region;
+    return NULL;
+}
+
+static site_record *find_caller_site(rxvm_jit_sites *sites, const module *mod,
+        const proc_runtime *procedure, size_t return_pc)
+{
+    const bin_space *binary = &mod->segment;
+    /* Uninteresting returns do not allocate. The full boundary map is
+     * checked once the candidate has reached its compilation threshold. */
+    if (return_pc < procedure->start || return_pc - procedure->start < 4 ||
+        return_pc >= binary->inst_size ||
+        !has_opcode(binary->binary + return_pc, OP_BRF_ID_REG, 2) ||
+        !has_opcode(binary->binary + return_pc - 4, OP_CALL1_REG_FUNC_REG, 3))
+        return NULL;
+    module_sites *image = get_module_sites(sites, mod);
+    if (!image) return NULL;
+    for (site_record *record = image->sites; record; record = record->next) {
+        if (record->site.region.kind == RXVM_JIT_CALLER_LOOP &&
+            record->procedure == procedure && record->site.region.header_pc == return_pc)
+            return record;
+    }
+    const size_t end = procedure_end(mod, procedure);
+    if (return_pc >= end) return NULL;
+    site_record *record = calloc(1, sizeof(*record));
+    if (!record) return NULL;
+    record->procedure = procedure;
+    record->procedure_pc = procedure->start;
+    record->procedure_end = end;
+    record->blocked_target_pc = SIZE_MAX;
+    record->site.region.kind = RXVM_JIT_CALLER_LOOP;
+    record->site.region.header_pc = return_pc;
+    record->caller_profile = sites->profile_path != NULL;
+    if (record->caller_profile) record->procedure_name = copy_string(procedure->name);
+    record->next = image->sites;
+    image->sites = record;
+    return record;
+}
+
+const rxvm_jit_site *rxvm_jit_caller_visit(rxvm_jit_sites *sites, const module *mod,
+        const proc_runtime *procedure, size_t return_pc)
+{
+    if (!sites || !sites->caller_mode || !mod || !procedure || !mod->segment.binary ||
+        procedure->binarySpace != &mod->segment)
+        return NULL;
+    const size_t slot = ((uintptr_t)procedure / sizeof(void *) + return_pc) %
+                        (sizeof(sites->callers) / sizeof(sites->callers[0]));
+    method_lookup *lookup = &sites->callers[slot];
+    if (lookup->procedure != procedure || lookup->mod != mod ||
+        lookup->start_pc != return_pc || lookup->canonical != mod->segment.binary ||
+        lookup->execution != mod->execution_image) {
+        *lookup = (method_lookup){
+            .mod = mod, .canonical = mod->segment.binary, .execution = mod->execution_image,
+            .procedure = procedure, .start_pc = return_pc,
+            .record = find_caller_site(sites, mod, procedure, return_pc)
+        };
+    }
+    site_record *record = lookup->record;
+    if (!record) return NULL;
+    if ((record->caller_profile || record->caller_visits < sites->threshold) &&
+        record->caller_visits < UINT64_MAX)
+        ++record->caller_visits;
+    if (record->caller_visits < sites->threshold || record->refusal) return NULL;
+    if (record->site.program.entry) return &record->site;
+
+    module_sites *image = get_module_sites(sites, mod);
+    record->refusal = image ? prepare_module_targets(image) : "validation-unavailable";
+    if (record->refusal) return NULL;
+    rxvm_jit_caller *caller = calloc(1, sizeof(*caller));
+    if (!caller) {
+        record->refusal = "validation-unavailable";
+        return NULL;
+    }
+    record->refusal = decode_caller(image, record, caller);
+    if (record->refusal) {
+        free(caller);
+        return NULL;
+    }
+    record->region_valid = 1;
+    if (!rxvm_jit_compile(&record->site.region, &record->site.program)) {
+        record->refusal = "compile-failed";
+        return NULL;
+    }
+    return &record->site;
+}
+
+int rxvm_jit_valid_caller_exit(const rxvm_jit_region *region, uint32_t outcome,
+                              const rxvm_jit_state *state)
+{
+    if (!region || !region->caller || !state || state->iterations) return 0;
+    const rxvm_jit_caller *caller = region->caller;
+    const size_t pc = state->exit_pc;
+    const uint32_t completed = state->completed;
+    if (outcome == RXVM_JIT_EXIT_RESUME) {
+        if (pc == region->exit_pc) return completed == 5 || completed == 6;
+        return pc == region->taken_pc && (completed == 4 || completed == 5);
+    }
+    if (outcome != RXVM_JIT_EXIT_GUARD && outcome != RXVM_JIT_EXIT_INTERRUPT)
+        return 0;
+    if (pc == region->header_pc) return completed == 0;
+    if (pc == caller->count_pc) return completed == 1;
+    if (pc == region->latch_pc) return completed == 1 || completed == 2;
+    if (pc == caller->loop_head_pc) return completed == 2 || completed == 3;
+    if (pc == region->branch_pc)
+        return outcome == RXVM_JIT_EXIT_INTERRUPT && (completed == 3 || completed == 4);
+    return pc == region->attribute_pc && (completed == 4 || completed == 5);
+}
+
 static int checked_method_receiver(const bin_space *image,
         const proc_runtime *procedure, size_t start_pc, size_t *receiver)
 {
@@ -1011,6 +1208,46 @@ static int resolved_direct_call(const proc_runtime *caller, const void *return_p
     return 0;
 }
 
+static method_call_bucket *method_call_bucket_for(rxvm_jit_sites *sites,
+                                                   const void *return_pc)
+{
+    const size_t slot = ((uintptr_t)return_pc / sizeof(bin_code)) %
+                        (sizeof(sites->calls) / sizeof(sites->calls[0]));
+    return &sites->calls[slot];
+}
+
+static method_call_entry *find_method_call(method_call_bucket *bucket,
+        const void *return_pc, const proc_runtime *procedure, size_t start_pc)
+{
+    for (size_t way = 0; way < sizeof(bucket->ways) / sizeof(bucket->ways[0]); ++way) {
+        method_call_entry *candidate = &bucket->ways[way];
+        if (candidate->return_pc == return_pc && candidate->procedure == procedure &&
+            candidate->start_pc == start_pc) {
+            return candidate;
+        }
+    }
+    return NULL;
+}
+
+const rxvm_jit_site *rxvm_jit_method_find_cached_call(rxvm_jit_sites *sites,
+        const void *return_pc, const proc_runtime *procedure, size_t start_pc)
+{
+    if (!sites || !sites->cache_method_calls || !return_pc || !procedure)
+        return NULL;
+    method_call_entry *entry = find_method_call(method_call_bucket_for(sites, return_pc),
+                                               return_pc, procedure, start_pc);
+    return entry && entry->record ? &entry->record->site : NULL;
+}
+
+void rxvm_jit_method_record_handoff(const rxvm_jit_site *site, int entered)
+{
+    site_record *record = (site_record *)site;
+    if (!record->method_profile) return;
+    record->method_visits = add_count(record->method_visits, 1);
+    record->method_call_cache_hits = add_count(record->method_call_cache_hits, 1);
+    if (entered) record->method_call_handoffs = add_count(record->method_call_handoffs, 1);
+}
+
 const rxvm_jit_site *rxvm_jit_method_visit_at_call(rxvm_jit_sites *sites,
         const proc_runtime *caller, const void *return_pc, const module *callee_mod,
         const proc_runtime *procedure, size_t start_pc)
@@ -1020,18 +1257,8 @@ const rxvm_jit_site *rxvm_jit_method_visit_at_call(rxvm_jit_sites *sites,
 
     /* The return address and resolved procedure are generation-local.
      * The entry PC distinguishes the actual post-prologue dispatch. */
-    const size_t slot = ((uintptr_t)return_pc / sizeof(bin_code)) %
-                        (sizeof(sites->calls) / sizeof(sites->calls[0]));
-    method_call_bucket *bucket = &sites->calls[slot];
-    method_call_entry *entry = NULL;
-    for (size_t way = 0; way < sizeof(bucket->ways) / sizeof(bucket->ways[0]); ++way) {
-        method_call_entry *candidate = &bucket->ways[way];
-        if (candidate->return_pc == return_pc && candidate->procedure == procedure &&
-            candidate->start_pc == start_pc) {
-            entry = candidate;
-            break;
-        }
-    }
+    method_call_bucket *bucket = method_call_bucket_for(sites, return_pc);
+    method_call_entry *entry = find_method_call(bucket, return_pc, procedure, start_pc);
     if (entry && entry->record) {
         site_record *record = entry->record;
         if (record->method_profile) {
@@ -1111,12 +1338,15 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
     /* site is the leading member of its private, mutable record. */
     site_record *record = (site_record *)site;
     const int method = site->region.kind == RXVM_JIT_METHOD_TRACE;
-    if (method && !record->method_profile) return;
+    const int caller = site->region.kind == RXVM_JIT_CALLER_LOOP;
+    if ((method && !record->method_profile) || (caller && !record->caller_profile)) return;
     record->entries = add_count(record->entries, 1);
     const int side_completed = method && state &&
         record_method_side_path(record, outcome, state);
     if (state && site->region.kind == RXVM_JIT_SIGNAL_LOOP)
         record->native_iterations = add_count(record->native_iterations, state->iterations);
+    if (caller && state)
+        record->caller_operations = add_count(record->caller_operations, state->completed);
     switch (outcome) {
     case RXVM_JIT_EXIT_RESUME:
         if (method && state && state->exit_pc != site->region.exit_pc) {
@@ -1124,8 +1354,8 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
             break;
         }
         record->normal_exits = add_count(record->normal_exits, 1);
-        if (state && site->region.kind == RXVM_JIT_ATTRIBUTE_PREFIX) {
-            if (state->exit_pc == site->region.exit_pc && state->selected)
+        if (state && (caller || site->region.kind == RXVM_JIT_ATTRIBUTE_PREFIX)) {
+            if (state->exit_pc == site->region.exit_pc && (caller || state->selected))
                 record->attribute_links = add_count(record->attribute_links, 1);
             else if (state->exit_pc == site->region.taken_pc)
                 record->around_exits = add_count(record->around_exits, 1);
@@ -1147,6 +1377,7 @@ void rxvm_jit_site_guard(const rxvm_jit_site *site)
 {
     site_record *record = (site_record *)site;
     if (site->region.kind == RXVM_JIT_METHOD_TRACE && !record->method_profile) return;
+    if (site->region.kind == RXVM_JIT_CALLER_LOOP && !record->caller_profile) return;
     record->runtime_guards = add_count(record->runtime_guards, 1);
 }
 
@@ -1202,12 +1433,15 @@ static void write_profile(const rxvm_jit_sites *sites)
           "entries,native_iterations,exits,normal_exits,signals,interrupts,guards,"
           "runtime_guards,blocked_target_pc,region_kind,attribute_links,around_exits,"
           "attribute_pc,taken_pc,method_visits,method_side_exits,method_call_cache_hits,"
-          "method_side_exits_by_pc,method_side_entries,method_side_completions\n", out);
+          "method_call_handoffs,"
+          "method_side_exits_by_pc,method_side_entries,method_side_completions,"
+          "caller_visits,caller_operations\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
             const int prefix = record->region_valid && region->kind == RXVM_JIT_ATTRIBUTE_PREFIX;
             const int method = region->kind == RXVM_JIT_METHOD_TRACE;
+            const int caller = region->kind == RXVM_JIT_CALLER_LOOP;
             const int compiled = record->site.program.entry != NULL;
             const char *decision = compiled ? "compiled" :
                 (record->refusal ? "refused" : "cold");
@@ -1218,9 +1452,9 @@ static void write_profile(const rxvm_jit_sites *sites)
             fputc(',', out);
             csv_text(out, record->procedure_name);
             fprintf(out, ",%zu,%zu,", record->procedure_pc, region->header_pc);
-            if (!method) fprintf(out, "%zu", region->latch_pc);
+            if (!method && (!caller || record->region_valid)) fprintf(out, "%zu", region->latch_pc);
             fputc(',', out);
-            if (prefix)
+            if (prefix || (caller && record->region_valid))
                 fprintf(out, ",%zu,%zu,,", region->exit_pc, region->iv_reg);
             else if (method && record->region_valid)
                 fprintf(out, ",%zu,,,", region->exit_pc);
@@ -1239,20 +1473,21 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
-            const char *kind = method ? "method-trace" : (prefix ? "attribute-prefix" :
-                               (record->region_valid ? "signal-loop" : ""));
+            const char *kind = caller ? "caller-loop" : (method ? "method-trace" :
+                (prefix ? "attribute-prefix" : (record->region_valid ? "signal-loop" : "")));
             fprintf(out, ",%s,%" PRIu64 ",%" PRIu64 ",",
                     kind, record->attribute_links, record->around_exits);
-            if (prefix)
+            if (prefix || (caller && record->region_valid))
                 fprintf(out, "%zu,%zu", region->attribute_pc, region->taken_pc);
             else
                 fputc(',', out);
-            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
                     record->method_visits, record->method_side_exits,
-                    record->method_call_cache_hits);
+                    record->method_call_cache_hits, record->method_call_handoffs);
             write_method_side_exit_counts(out, record);
-            fprintf(out, ",%" PRIu64 ",%" PRIu64 "\n",
-                    record->method_side_entries, record->method_side_completions);
+            fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+                    record->method_side_entries, record->method_side_completions,
+                    record->caller_visits, record->caller_operations);
         }
     }
     if (fclose(out) != 0)
@@ -1271,6 +1506,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
             site_record *next_record = record->next;
             rxvm_jit_dispose(&record->site.program);
             free((rxvm_jit_method *)record->site.region.method);
+            free((rxvm_jit_caller *)record->site.region.caller);
             free(record->method_side_exit_counts);
             free(record->procedure_name);
             free(record->signal_name);

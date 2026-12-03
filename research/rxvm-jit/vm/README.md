@@ -8,7 +8,7 @@ The counted-loop lowering handles `IGT`, `BRT` and the in-bounds form of `MINLIN
 
 `CREXX_RXVM_JIT=methods` selects a separate method-entry experiment. It counts calls that reach the first instruction after a receiver check and numeric setup. Once hot, it decodes up to 64 instructions through forward `BRF` targets. The supported path reads integer fields on the receiver, adds with overflow checking, writes fields, and compares values with literals. LLVM ORC compiles the register numbers, field indices, constants and continuations from that RXBIN. A branch falling through returns to its original bytecode. The VM also owns the method call, its frame, numeric setup and return. The switch can still interpret a direct branch into the original method body.
 
-All three lowerings poll before each native bytecode operation. Method code loads the VM's pending word directly. If an external event is pending, it exits before the selected instruction, leaving earlier field writes and register bindings visible. A synchronous raise in the integer loop supplies the original raising PC, full Rexx payload and post-signal continuation. On integer overflow the method resumes at the failing add and the VM raises the condition. The same fallback preserves value ownership when a destination requires payload cleanup.
+All lowerings poll before each native bytecode operation. Method and caller code load the VM's pending word directly. If an external event is pending, the region exits before the selected instruction, leaving earlier field writes and register bindings visible. A synchronous raise in the integer loop supplies the original raising PC, full Rexx payload and post-signal continuation. On integer overflow the method resumes at the failing add and the VM raises the condition. The same fallback preserves value ownership when a destination requires payload cleanup.
 
 The method probe runs after the numeric prologue succeeds. The first visit
 from a direct call validates the caller's saved return address against the
@@ -18,6 +18,25 @@ sites share the callee's warmup count. Relinking retires the cache with its
 code and the execution continues in the interpreter. Set
 `CREXX_RXVM_JIT=methods-uncached` for a comparison that uses the same
 binary and prologue but looks up each method by callee.
+
+Two options test the boundaries of a direct method call independently.
+
+- `CREXX_RXVM_JIT_CALL_HANDOFF=1` with `CREXX_RXVM_JIT=methods` looks
+  up a warm method after `CALL1` has created the callee frame and bound its
+  receiver. On a hit, the VM checks the receiver and applies the method's
+  original `NUMSCI` settings directly. It can deliver an interrupt at the
+  original receiver check, numeric setup or first body instruction.
+  An uncached callee or uninitialized receiver takes the ordinary path.
+- `CREXX_RXVM_JIT_CALLER_LOOP=1` can run alone or alongside method
+  compilation. After a normal `RET` has installed the return value, restored
+  the caller's numeric context and released the callee frame, the VM counts
+  visits to the result branch. At a hot, eligible site, LLVM compiles the
+  result branch, optional integer count, index increment and branch, and
+  the following bound test and in-bounds attribute lookup. The generated
+  function updates the live caller frame in instruction order and resumes at
+  `MKREF` or the loop exit. Growth, overflow and destinations requiring
+  cleanup resume at the responsible instruction. The next reference, call
+  and return still execute in the VM.
 
 ## Build and run the tests
 
@@ -71,6 +90,34 @@ Use `./rxbvm` for the stock switch control. Use one and 32,000 repetitions
 for the short and extended Bounce comparisons. Canonical RexxCPS takes no
 arguments and reports its own clause rate.
 
+Keep the previous research executable and its adjacent ORC module when
+comparing revisions. First time both options disabled and each option
+enabled in the **same** new executable. Then compare against the previous
+research executable and frozen stock. The first comparison holds linked VM
+layout fixed. The second includes the cost and placement of the new hooks
+even when they never enter generated code. To inspect a physical change,
+run these commands on each linked executable with the same LLVM tools.
+
+```sh
+llvm-objdump -h "$vm"
+llvm-nm -n "$vm" | rg 'rxvm_run_owned_core|rxvm_handler_CALL1_REG_FUNC_REG'
+llvm-objdump -d --no-show-raw-insn "$vm" > "$scratch/disassembly"
+```
+
+Compare text section address and length, image-relative symbol addresses
+and instructions at differences. A different executable hash can be as
+small a change as a source-line immediate in an out-of-memory diagnostic.
+
+For a matched measure of direct-call overhead, assemble
+`tests/call_cost.rxas` with `rxas -n` and run that image with
+`rxbvm call_cost.rxbin -a MODE COUNT`. Use `call-basic` and `inline-basic`
+for the joint cost of call, frame handling and return. The `-checked` and
+`-numsci` pairs add the receiver check and numeric setup. The `-copy` modes
+exercise a linked return value and an explicit inline copy. Every mode warms
+the same execution site before measurement and checks the final field and
+return checksum. Divide the reported CPU ticks by the reported frequency
+and iteration count for CPU seconds per trip. Time full processes separately.
+
 ## Read a site profile
 
 ```sh
@@ -94,11 +141,14 @@ Pass the program's usual libraries, provider paths and arguments. Give each proc
 | `method_side_exits_by_pc` | Counts side exits at the actual canonical resume PC. A compiled side prefix moves the exit to the original call. |
 | `method_side_entries`, `method_side_completions` | Native entries to the selected fallthrough and completions of its four operations. A guard or pending signal can end an entry before completion. |
 | `method_call_cache_hits` | Visits that found an already compiled entry in the caller-site cache. The live receiver and frame guards still run. |
+| `method_call_handoffs` | Warm direct calls that entered the native method through the callee-entry shortcut. |
+| `caller_visits`, `caller_operations` | Returns observed at a candidate caller site and bytecode operations actually retired by its native continuation. A caller entry covers part of one trip. `attribute_links` counts resumes at `MKREF` and `around_exits` counts branches out of the loop. |
 
 To inspect what actually ran, set `CREXX_RXVM_JIT_METHOD_OBJECT` to an
 absolute path for a new scratch file on macOS or Linux. ORC writes the
-first compiled method's relocatable object and uses that same buffer for
-execution. Run `llvm-objdump -d --no-show-raw-insn` on the file and match
+first compiled method or caller continuation's relocatable object and uses
+that same buffer for execution. Enable only the caller option to capture its
+object specifically. Run `llvm-objdump -d --no-show-raw-insn` on the file and match
 exit coordinates against the site profile and the same RXBIN disassembly.
 Leave the variable unset for timings.
 

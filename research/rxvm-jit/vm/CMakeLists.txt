@@ -55,6 +55,11 @@ crexx_add_jit_research_vm(rxbvm_jit)
 
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME rxvm_jit_call_cost COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_cost.py"
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>)
+    set_tests_properties(rxvm_jit_call_cost PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm" LABELS "interpreter;jit" TIMEOUT 60)
     add_executable(test_rxvm_jit_native_exits tests/native_exits.cc)
     target_compile_features(test_rxvm_jit_native_exits PRIVATE cxx_std_17)
     target_include_directories(test_rxvm_jit_native_exits PRIVATE .)

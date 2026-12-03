@@ -1506,15 +1506,7 @@ RXVM_HANDLER(NUMSCI_INT_INT_INT, VM_ADVANCE(3);
         SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Standard must be 1 (common) or 2 (classic)");
         DISPATCH;
     }
-    current_frame->num_context.digits = op1I;
-    current_frame->num_context.fuzz = 0;
-    current_frame->num_context.form = 1; // scientific
-    current_frame->num_context.casetype = (int)op2I;
-    current_frame->num_context.standard = (int)op3I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
+    RXVM_APPLY_SCIENTIFIC_CONTEXT(current_frame, op1I, op2I, op3I)
     RXVM_METHOD_ENTRY_SAFEPOINT();
     DISPATCH;
 
@@ -2749,6 +2741,7 @@ RXVM_HANDLER(RET_REG,
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
                 VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_CALLER_LOOP_SAFEPOINT();
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
