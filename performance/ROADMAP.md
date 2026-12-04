@@ -650,10 +650,16 @@ with Adrian.
       their union across the live guest stack so nested visits count once.
       A twofold whole-command improvement needs coverage beyond those
       traversals. The remaining persistent analysis is the next broad target.
-      Test whether effectful callees can keep their locals in native code
-      and reconstruct the active VM frames at a signal or guard after a
-      visible write. Check the exact resume instruction, arguments, aliases
-      and charges before timing that path on the unchanged command.
+      A deferred-frame prototype resumed an effectful callee correctly
+      after a signal between two borrowed updates. It still initialized
+      boxed local values and register-pointer tables for each activation,
+      and ran slower than ordinary native calls on both hosts. Keep the
+      signal case as a test for a native calling convention. Select an
+      effectful callee from canonical RXAS, keep its private integers in
+      LLVM registers or stack slots, and reconstruct the active VM frames
+      before unwinding generated code. Check the exact resume instruction,
+      borrowed arguments, aliases and charges before comparing whole-command
+      time on the unchanged assembler.
       See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.
