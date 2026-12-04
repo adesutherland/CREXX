@@ -118,6 +118,9 @@ typedef struct rxvm_jit_recursive_probe {
 } rxvm_jit_recursive_probe;
 
 rxvm_jit_recursive_probe *rxvm_jit_recursive_probes(rxvm_jit_sites *);
+
+rxvm_jit_recursive_node_counts *rxvm_jit_recursive_return_edge(
+        const rxvm_jit_site *child, const rxvm_jit_site *caller);
 /* Observe the actual child activation selected by an interpreted direct call. */
 uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *, const struct stack_frame *,
         const union bin_code *call_source, int private_opcode,

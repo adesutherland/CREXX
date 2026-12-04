@@ -114,6 +114,22 @@ static int install_recursive(rxvm_jit_sites *sites, site_record *root, int priva
     return 1;
 }
 
+rxvm_jit_recursive_node_counts *rxvm_jit_recursive_return_edge(
+        const rxvm_jit_site *child, const rxvm_jit_site *caller)
+{
+    const rxvm_jit_recursive *group = child->region.recursive;
+    if (!caller || group != caller->region.recursive || !caller->recursive_node) return NULL;
+    const rxvm_jit_recursive_procedure *member = &group->procedures[caller->recursive_procedure];
+    const size_t call_index = caller->recursive_node - 1;
+    const rxvm_jit_general_node *call = &member->general.nodes[call_index];
+    if (!member->node_counts || call->op != RXVM_JIT_G_CALL ||
+        call->recursive_callee != child->recursive_procedure ||
+        call->edges[0].node != caller->recursive_node ||
+        call->edges[0].pc != caller->region.header_pc)
+        return NULL;
+    return &member->node_counts[call_index];
+}
+
 rxvm_jit_recursive_probe *rxvm_jit_recursive_probes(rxvm_jit_sites *sites)
 {
     rxvm_jit_recursive_comparison *comparison = sites->recursive_comparison;

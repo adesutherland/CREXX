@@ -270,6 +270,8 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
         .frame = active, .pc = state.exit_pc, .outcome = outcome,
         .retry_instruction = outcome == RXVM_JIT_EXIT_GUARD ||
                     (outcome == RXVM_JIT_EXIT_RESUME && state.general_exit_reason == RXVM_JIT_G_UNSUPPORTED),
+        .profiled_work = state.general_direct || state.general_helpers || state.general_calls ||
+                         state.general_returns,
         .fault_pc = run.fault_pc, .next_pc = run.next_pc, .fault = run.fault,
     };
     return RXVM_JIT_GENERAL_FINISHED;

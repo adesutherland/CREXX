@@ -229,6 +229,8 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
 #define RXVM_JIT_GENERAL_DECIMAL_COMPARE()                                      \
     (RXVM_JIT_GENERAL_SCALAR_DESTINATION() && rxvm_jit_general_enable_decimal(run))
 
+/* LOADSETTP2 can release its payload as ordinary cleanup. The canonical
+ * handler then applies the flags to the live binding, which may share a cell. */
 #define RXVM_JIT_GENERAL_OPERATIONS(operation_)                                  \
     operation_(DGT_REG_REG_REG, 3, RXVM_JIT_GENERAL_DECIMAL_COMPARE())             \
     operation_(DLT_REG_REG_REG, 3, RXVM_JIT_GENERAL_DECIMAL_COMPARE())             \
@@ -241,9 +243,11 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
     operation_(DTOS_REG, 1, rxvm_jit_general_enable_decimal(run))                 \
     operation_(STOD_REG, 1, rxvm_jit_general_enable_decimal(run))                 \
     operation_(ITOS_REG, 1, 1)                                                  \
+    operation_(IEQ_REG_REG_INT, 2, !rxvm_value_native_ops(RXVM_JIT_GENERAL_VALUE(1))) \
     operation_(LOAD_REG_STRING, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION())         \
     operation_(LOADSETTP_REG_INT_INT, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION())   \
     operation_(LOADSETTP_REG_STRING_INT, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION()) \
+    operation_(LOADSETTP2_REG_INT_REG_INT, 1, RXVM_JIT_GENERAL_VALUE(3))           \
     operation_(LOADSETTPSWAP_REG_INT_REG_INT_REG, 1,                             \
             RXVM_JIT_GENERAL_VALUE(3) && RXVM_JIT_GENERAL_VALUE(5) &&            \
             RXVM_JIT_GENERAL_SCALAR_DESTINATION())                               \
@@ -643,6 +647,7 @@ typedef struct {
     size_t pc;
     uint32_t outcome;
     int retry_instruction;
+    int profiled_work;
     bin_code *fault_pc, *next_pc;
     rxvm_jit_general_fault fault;
 } rxvm_jit_general_result;

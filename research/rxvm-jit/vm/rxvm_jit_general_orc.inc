@@ -69,7 +69,9 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
     if (node.op == RXVM_JIT_G_STRLEN)
         return node.helper && node.edge_count == 1 && node.operand_count == 2 &&
                node.operands[0].kind == 'R' && node.operands[1].kind == 'R';
-    if (node.helper) return false;
+    if (node.helper && (!recursive || node.op != RXVM_JIT_G_COMPARE ||
+        node.predicate != RXVM_JIT_G_EQ || node.operand_count != 3 ||
+        node.operands[1].kind != 'R' || node.operands[2].kind != 'I')) return false;
     const size_t count = node.operand_count;
     const bool first_reg = count && node.operands[0].kind == 'R';
     const bool second_reg = count > 1 && node.operands[1].kind == 'R';
@@ -300,6 +302,7 @@ struct GeneralIR : RegionIR {
     llvm::Value *root_base = nullptr;
     llvm::Value *root_numeric = nullptr;
     llvm::Value *recursive_counts = nullptr;
+    llvm::Value *recursive_body_counts = nullptr;
     llvm::Value *frame_table = nullptr;
     llvm::Value *pending = nullptr;
     llvm::Value *helper_context = nullptr;
@@ -393,6 +396,33 @@ struct GeneralIR : RegionIR {
     void stack_ret(const rxvm_jit_general_node &);
     void emit_direct_pair(const rxvm_jit_general_node &, const rxvm_jit_direct_pair &, size_t);
 
+    void profile_recursive_body(llvm::Value *procedure) {
+        recursive_body_counts = field(procedure, offsetof(rxvm_jit_recursive_procedure, body_counts));
+        increment_body(offsetof(rxvm_jit_recursive_body_counts, entries));
+        if (recursive->procedures[procedure_index].node_counts)
+            recursive_counts = ir.CreateLoad(pointer,
+                field(procedure, offsetof(rxvm_jit_recursive_procedure, node_counts)));
+    }
+
+    void increment_body(size_t offset) {
+        if (recursive_body_counts) increment(field(recursive_body_counts, offset));
+    }
+
+    void record_direct() {
+        increment(direct);
+        increment_body(offsetof(rxvm_jit_recursive_body_counts, direct));
+    }
+
+    void record_helper() {
+        increment(helpers);
+        increment_body(offsetof(rxvm_jit_recursive_body_counts, helpers));
+    }
+
+    void record_return() {
+        increment(returns);
+        increment_body(offsetof(rxvm_jit_recursive_body_counts, returns));
+    }
+
     void enter_recursive() {
         ir.SetInsertPoint(add_block("entry"));
         root_locals = load_state_pointer(offsetof(rxvm_jit_state, locals));
@@ -417,9 +447,7 @@ struct GeneralIR : RegionIR {
                 strlen_direct = state_field(offsetof(rxvm_jit_state, general_strlen_direct));
                 strlen_fallback = state_field(offsetof(rxvm_jit_state, general_strlen_fallback));
             }
-            if (recursive->procedures[procedure_index].node_counts)
-                recursive_counts = ir.CreateLoad(pointer,
-                    field(procedure, offsetof(rxvm_jit_recursive_procedure, node_counts)));
+            profile_recursive_body(procedure);
         }
         auto *invalid = add_block("invalid.entry");
         auto *dispatch = ir.CreateSwitch(entry->getArg(3), invalid);
@@ -600,7 +628,7 @@ struct GeneralIR : RegionIR {
         outcome->addCase(ir.getInt32(RXVM_JIT_GENERAL_HELPER_RETIRED), retired);
         outcome->addCase(ir.getInt32(RXVM_JIT_GENERAL_HELPER_SIGNAL), signalled);
         ir.SetInsertPoint(retired);
-        increment(helpers);
+        record_helper();
         ir.CreateBr(edge_target(node.edges[0]));
     }
 
@@ -633,7 +661,7 @@ struct GeneralIR : RegionIR {
             ir.CreateCondBr(success, retired, declined);
         }
         ir.SetInsertPoint(retired);
-        increment(helpers);
+        record_helper();
         if (warm && warm_calls) {
             auto *hit = ir.CreateICmpEQ(result, ir.getInt32(RXVM_JIT_GENERAL_WARM_CALL1_RETIRED));
             ir.CreateStore(ir.CreateAdd(ir.CreateLoad(integer, warm_calls), ir.CreateZExt(hit, integer)),
@@ -724,7 +752,7 @@ struct GeneralIR : RegionIR {
             return;
         }
         step_at(node, RXVM_JIT_G_RETURN_GUARD);
-        increment(returns);
+        record_return();
         ir.CreateRet(ir.getInt32(RXVM_JIT_RECURSIVE_RETURNED));
     }
 
@@ -799,7 +827,7 @@ struct GeneralIR : RegionIR {
     }
 
     void retire_branch(const rxvm_jit_general_node &node, llvm::Value *condition) {
-        increment(direct);
+        record_direct();
         auto *taken = edge_target(node.edges[0]);
         if (!condition) {
             ir.CreateBr(taken);
@@ -809,14 +837,29 @@ struct GeneralIR : RegionIR {
         }
     }
 
-    void guard_set_int(llvm::Value *cell, size_t pc) {
-        if (stack_slot(cell) != SIZE_MAX) return;
+    llvm::Value *can_store_integer(llvm::Value *cell) {
         // set_int writes the same scalar without changing the status flags,
         // except when it has to release a reference or native payload.
         auto *reference = ir.CreateLoad(pointer, field(cell, general.reference_payload_offset));
         auto *native_ops = ir.CreateLoad(pointer, field(cell, general.native_ops_offset));
-        guard(ir.CreateAnd(ir.CreateIsNull(reference), ir.CreateIsNull(native_ops)),
-              pc, RXVM_JIT_G_LAYOUT);
+        return ir.CreateAnd(ir.CreateIsNull(reference), ir.CreateIsNull(native_ops));
+    }
+
+    void guard_set_int(llvm::Value *cell, size_t pc) {
+        if (stack_slot(cell) == SIZE_MAX) guard(can_store_integer(cell), pc, RXVM_JIT_G_LAYOUT);
+    }
+
+    void guard_compare_destination(const rxvm_jit_general_node &node, llvm::Value *cell) {
+        if (!node.helper || native_stack) {
+            guard_set_int(cell, node.pc);
+            return;
+        }
+        auto *scalar = add_block("compare.scalar");
+        auto *clear_reference = add_block("compare.release.reference");
+        ir.CreateCondBr(can_store_integer(cell), scalar, clear_reference);
+        ir.SetInsertPoint(clear_reference);
+        emit_helper(node);
+        ir.SetInsertPoint(scalar);
     }
 
     llvm::Value *compare(rxvm_jit_general_predicate predicate, llvm::Value *lhs, llvm::Value *rhs) {
@@ -1042,7 +1085,7 @@ struct GeneralIR : RegionIR {
             auto *decrement = add_block("counter.nonzero");
             ir.CreateCondBr(ir.CreateICmpEQ(prior, ir.getInt64(0)), zero, decrement);
             ir.SetInsertPoint(zero);
-            increment(direct);
+            record_direct();
             ir.CreateBr(edge_target(node.edges[0]));
             ir.SetInsertPoint(decrement);
         }
@@ -1066,7 +1109,7 @@ struct GeneralIR : RegionIR {
         else if (node.op == RXVM_JIT_G_COUNT_NONNEGATIVE)
             condition = ir.CreateICmpSGE(new_counter, ir.getInt64(0));
         if (node.op == RXVM_JIT_G_COUNT_ZERO) {
-            increment(direct);
+            record_direct();
             ir.CreateBr(edge_target(node.edges[1]));
         } else {
             retire_branch(node, condition);
@@ -1144,7 +1187,7 @@ struct GeneralIR : RegionIR {
                 break;
             }
             case RXVM_JIT_G_COMPARE:
-                guard_set_int(cells[0], node.pc);
+                guard_compare_destination(node, cells[0]);
                 result = ir.CreateZExt(compare(node.predicate, arg(1), arg(2)), integer);
                 break;
             case RXVM_JIT_G_INC:

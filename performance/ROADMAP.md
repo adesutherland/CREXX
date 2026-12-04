@@ -721,11 +721,22 @@ with Adrian.
       `LOADSETTP2` and no generated call returning directly to its
       generated caller. The selected group omitted the hot persistent
       traversals and the proof methods `semantic` and `permutations`.
-      Rank outgoing paths from `runentry` by stock CPU time, then test
-      whether one compiled path carries the expensive work through its
-      callees and back. Use the
+      **Selected runentry path implemented.** Stock CPU samples identify
+      `runentry → semantic` as the dominant outgoing call on both hosts.
+      Admitting `LOADSETTP2` moves most of its former exits to the next
+      call. Almost all sampled time below `semantic` belongs to its
+      descendants. A guarded comparison on a reference-bearing destination lets
+      the typed call enter `semantic` natively. Its generated return
+      reaches the original caller swap after interpreted descendant work.
+      The focused profile distinguishes this from an uninterrupted native
+      call and return.
+      The deeper measured path runs through `typedcopies` and
+      `redirectable`. Extending the group reaches both, but execution in
+      `indexvalues` frequently transfers to its callees and to the VM
+      for `MINLINKATTR1`. Preserve the attribute-growth and binding duties
+      when investigating that path. Use the
       [cold-command budget](../research/rxvm-jit/vm/README.md#measuring-one-compiled-traversal)
-      to size the required coverage, execution saving and compilation cost.
+      to compare work saved after entry with compilation and total time.
       The `ownerlive` call to `matchesstamp` is a separate measured
       opportunity outside the projection/storage walks. Preserve owner
       validity and revision checks when specializing the call chain.

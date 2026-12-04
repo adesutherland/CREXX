@@ -27,6 +27,43 @@ def callsites(row):
     return counts
 
 
+def check_return_rejoin(assembler, stock, jit, root, env):
+    image = root / "return-rejoin.rxbin"
+    source = Path(__file__).with_name("recursive_return_rejoin.rxas")
+    assembled = execute([assembler, "-n", "-o", image, source], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    reference = execute([stock, image], env)
+    expected = "PASS: native returns, borrowed writes and signal unwind\n"
+    require((reference.returncode, reference.stdout, reference.stderr) == (0, expected, ""), reference)
+    profile = root / "returns.csv"
+    options = dict(env, CREXX_RXVM_JIT="recursive", CREXX_RXVM_JIT_HOT_THRESHOLD="2",
+                   CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT="1",
+                   CREXX_RXVM_JIT_RECURSIVE_PROCEDURE="walk",
+                   CREXX_RXVM_JIT_RECURSIVE_SUPPORT="child", CREXX_RXVM_JIT_PROFILE=str(profile))
+    same_execution(reference, execute([jit, image], options))
+    with profile.open(newline="") as stream:
+        control, = [row for row in csv.DictReader(stream) if row["compiled"] == "1"]
+    require(len(callsites(control)) == 1 and callsites(control)[0][2:] == (0, 0), control)
+    options["CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE"] = "1"
+    same_execution(reference, execute([jit, image], options))
+    with profile.open(newline="") as stream:
+        rows = [row for row in csv.DictReader(stream) if row["compiled"] == "1"]
+    require(len(rows) == 1, rows)
+    row = rows[0]
+    edges = callsites(row)
+    require(len(edges) == 1, edges)
+    (module, caller, call), (child_module, child), entered, direct = edges[0]
+    require(entered >= 3 and entered - direct == 2, edges)
+    rejoined = row["recursive_rejoined_returns"].split("|")
+    require(len(rejoined) == 1, rejoined)
+    edge, count = rejoined[0].split("=")
+    require(edge == f"{module}:{caller}:{call}>{child_module}:{child}@{call + 5}"
+            and count == "1", rejoined)
+    body_counts = dict(item.split("=") for item in row["recursive_body_counts"].split("|"))
+    entries, operations, _, returns = map(int, body_counts[f"{child_module}:{child}"].split(":"))
+    require(entries == entered + 1 and operations > entered and returns == direct + 1, body_counts)
+
+
 def check_async(vm, image, root, env):
     from async_signal import with_signal
 
@@ -162,6 +199,9 @@ def main():
     env = {key: value for key, value in os.environ.items() if not key.startswith("CREXX_RXVM_JIT")}
     with tempfile.TemporaryDirectory(prefix="rxvm recursion ") as directory:
         root = Path(directory)
+        if mode == "return-rejoin":
+            check_return_rejoin(assembler, stock, jit, root, env)
+            return
         if mode in ("call-windows", "call-windows-async"):
             check_call_windows(assembler, stock, jit, root, env, mode == "call-windows-async")
             return

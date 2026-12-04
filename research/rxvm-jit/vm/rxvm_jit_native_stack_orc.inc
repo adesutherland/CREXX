@@ -27,9 +27,7 @@ void GeneralIR::enter_native_stack() {
         helpers = state_field(offsetof(rxvm_jit_state, general_helpers));
         auto *procedures = load_state_pointer(offsetof(rxvm_jit_state, recursive_procedures));
         auto *procedure = field(procedures, procedure_index * sizeof(rxvm_jit_recursive_procedure));
-        if (recursive->procedures[procedure_index].node_counts)
-            recursive_counts = ir.CreateLoad(pointer,
-                field(procedure, offsetof(rxvm_jit_recursive_procedure, node_counts)));
+        profile_recursive_body(procedure);
     }
     for (size_t i = 0; i < general.count; ++i) blocks[i] = add_block("stack.bytecode");
     ir.CreateBr(blocks[recursive->procedures[procedure_index].entry_node]);
@@ -153,6 +151,6 @@ void GeneralIR::stack_ret(const rxvm_jit_general_node &node) {
     auto *accepted = stack_action(RXVM_JIT_STACK_RETURN,
         ir.CreateOr(ir.CreateShl(status, index(2)), index(kind)), scalar);
     guard(ir.CreateIsNotNull(accepted), node.pc, RXVM_JIT_G_RETURN_GUARD);
-    increment(returns);
+    record_return();
     ir.CreateRet(ir.getInt32(RXVM_JIT_RECURSIVE_RETURNED));
 }

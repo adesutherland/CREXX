@@ -825,6 +825,12 @@ An explicitly selected supporting body can contain up to 1,024 RXAS
 instructions. The group still has the ordinary total instruction and
 procedure budgets.
 
+Set `CREXX_RXVM_JIT_RECURSIVE_LOADSETTP2=1` to lower `LOADSETTP2` in
+the boxed recursive group. The canonical handler writes the integer, including
+payload cleanup, then applies the public flag write to the live status operand.
+The generated path polls at the original instruction boundary and retires both
+effects together. Leave the option unset for the same-executable control.
+
 For the records traversal, use `llirssa.persistent.resolvecomponent`
 as the root. Follow its call to `componentbody` and the fused calls
 from there to `findcache`. Include the cache helpers and
@@ -835,6 +841,52 @@ callers elsewhere in the command. Compare it with
 experiment installs interpreter entries only in the named root.
 Use `recursive_callsite_counts` to distinguish calls into a generated
 callee from calls that return to the same generated caller.
+
+`recursive_body_counts` reports generated function entries, directly
+lowered instructions, successful runtime helper calls and generated RETs
+per canonical module and procedure PC. Continuation entries can give one
+VM activation several generated function entries. The counters for the
+inlined getter and hash pair remain at their own call sites.
+`recursive_rejoined_returns` names a generated RET that selected its actual
+parent frame at an installed same-group CALL continuation, where generated
+code then retired work. It records the caller module, procedure and CALL
+PC, the callee module and procedure PC, and the continuation PC. A callee
+can leave generated code for a helper, instruction or descendant and reach
+this counter after a fresh native entry. `recursive_callsite_counts` keeps
+its separate count of returns made in one generated invocation.
+
+`CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE=1` lets the scoped recursive
+tier use the canonical `IEQ reg,reg,int` helper when its destination holds
+a reference descriptor. The helper consumes the live operand bindings and
+releases the old descriptor through the normal VM setter. Ordinary integer
+destinations use the direct comparison. Destinations with native payloads
+still return to the VM for their cleanup.
+
+On the frozen records workload, the dominant call out of `runentry` is
+the typed call to `llrxaslegacyproof.session.semantic`. To reproduce the
+narrow experiment, nominate `llrxaslegacy.runner.runentry` as a direct
+root at threshold one. Enable the fused load and reference comparison
+options above, leave the entry policy at its default and set
+`CREXX_RXVM_JIT_RECURSIVE_SUPPORT` to
+`llrxaslegacyproof.session.semantic,llrxaslegacyproof.session.completion`.
+The caller's integer comparison can replace a reference left in its
+destination by an earlier call setup. After `semantic` returns, the caller
+must execute its original register swap. Compare the call-site, body and
+rejoined-return fields together to see which parts executed natively.
+
+The expensive descendant chain on this input leads through
+`typedcopies` to `redirectable`. To rank children of a stock procedure,
+carry its direct call site's identity down the active VM frame chain until
+return or unwind. Count each process CPU sample once and record its
+innermost procedure as well. This shows how much of an edge's inclusive
+time the selected callee spends in its own instructions.
+Enabling entries in supporting procedures
+also admits native re-entry after an interpreted descendant returns.
+Consequently a generated return to the right caller can coexist with
+thousands of transfers elsewhere in the same subtree. For a matched
+execution comparison use `CREXX_RXVM_JIT_RECURSIVE_COMPARE=interpret`
+and `native` with identical support names. Both compile the same group.
+Time a separate ordinary stock process to include the price of compiling it.
 
 On records, each observed native call from `componentbody` to
 `findcache` returns directly with both entry policies. Some complete

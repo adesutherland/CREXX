@@ -272,9 +272,13 @@ typedef struct rxvm_jit_direct_pair_counts {
 } rxvm_jit_direct_pair_counts;
 
 typedef struct rxvm_jit_recursive_node_counts {
-    uint64_t calls, returns;
+    uint64_t calls, returns, rejoined_returns;
     rxvm_jit_direct_pair_counts direct_pair;
 } rxvm_jit_recursive_node_counts;
+
+typedef struct rxvm_jit_recursive_body_counts {
+    uint64_t entries, direct, helpers, returns;
+} rxvm_jit_recursive_body_counts;
 
 /* One graph and native function per procedure, regardless of activation depth.
  * Descriptors are private to the current, generation-checked execution image. */
@@ -283,6 +287,7 @@ typedef struct rxvm_jit_recursive_procedure {
     rxvm_jit_general_frame frame;
     size_t entry_node;
     rxvm_jit_recursive_node_counts *node_counts;
+    rxvm_jit_recursive_body_counts body_counts;
 } rxvm_jit_recursive_procedure;
 
 enum {

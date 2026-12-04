@@ -310,6 +310,8 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
     const bin_code *words = image->binary + source->pc;
     const int opcode = words->instruction.opcode;
     const int scoped_calls = recursive && sites->recursive_support;
+    if (opcode == OP_LOADSETTP2_REG_INT_REG_INT &&
+        !(recursive && sites->recursive_loadsettp2)) return 0;
     if (!sites->general_nulln &&
         (opcode == OP_NULLN_REG_REG || opcode == OP_NULLN_REG_REG_REG ||
          opcode == OP_NULLN_REG_REG_REG_REG)) return 0;
@@ -337,8 +339,11 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
         if (!helper) return 0;
     }
 
+    const int reference_compare = recursive && sites->recursive_reference_compare &&
+                                  opcode == OP_IEQ_REG_REG_INT;
+    if (reference_compare) helper = rxvm_jit_general_helper_for(opcode, 0);
     node->pc = source->pc;
-    node->op = helper ? RXVM_JIT_G_HELPER : lower.op;
+    node->op = helper && !reference_compare ? RXVM_JIT_G_HELPER : lower.op;
     if (helper && sites->general_direct && opcode == OP_STRLEN_REG_REG)
         node->op = RXVM_JIT_G_STRLEN;
     node->predicate = lower.predicate;

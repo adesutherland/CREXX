@@ -7907,6 +7907,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
     int jit_general_header = 0;
     int jit_call_region = 0;
+    const rxvm_jit_site *jit_recursive_return_site = NULL;
+    rxvm_jit_recursive_node_counts *jit_recursive_return_edge = NULL;
 #endif
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
@@ -8370,6 +8372,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 
     /* Signal Interrupt Support - this is only used/called when interrupts are pending */
     START_INTERRUPT;
+#if defined(RXVM_RESEARCH_JIT_SWITCH) && !defined(CREXX_RXVM_JIT_NO_GENERAL_ENTRY)
+    /* A signal can replace the selected continuation, including by unwind. */
+    jit_recursive_return_edge = NULL;
+#endif
     if (context->active.external_mailbox_claim) {
         pending_interrupts |= context->active.external_mailbox_claim(
                 context->active.external_mailbox_owner);
@@ -8674,6 +8680,12 @@ rxvm_jit_enter_general:
                     interrupt_object, diagnostic_owners, work1, &jit_call_boundary, &resume) :
                 rxvm_jit_execute_general(jit_site, context, current_frame, &jit_poll, interrupt_object,
                     diagnostic_owners, work1, jit_call_boundary.profile_enabled, &resume);
+        if (jit_recursive_return_edge) {
+            if (jit_recursive_return_site == jit_site && result == RXVM_JIT_GENERAL_FINISHED &&
+                resume.profiled_work && jit_recursive_return_edge->rejoined_returns < UINT64_MAX)
+                ++jit_recursive_return_edge->rejoined_returns;
+            jit_recursive_return_edge = NULL;
+        }
         if (result == RXVM_JIT_GENERAL_RETRY) {
             if (jit_call_boundary.profile_enabled) rxvm_jit_site_guard(jit_site);
             rxvm_jit_loop_restore(jit_site);
@@ -8717,6 +8729,13 @@ rxvm_jit_enter_general:
             clear_value(&resume.fault.payload);
         } else if (resume.outcome == RXVM_JIT_RECURSIVE_RETURNED) {
             VM_SELECT_INDEX(resume.pc, RXVM_TRANSITION_RETURN);
+            if (jit_call_boundary.profile_enabled &&
+                next_pc->instruction.opcode == RXVM_PRIVATE_JIT_LOOP) {
+                jit_recursive_return_site = rxvm_jit_loop_installed(jit_sites,
+                        current_frame->procedure, next_pc);
+                jit_recursive_return_edge = rxvm_jit_recursive_return_edge(jit_site,
+                        jit_recursive_return_site);
+            }
         } else {
             VM_SELECT_INDEX(resume.pc, RXVM_TRANSITION_SEQUENTIAL);
         }
@@ -8808,6 +8827,9 @@ rxvm_jit_enter:
     }
 
 rxvm_jit_retire:
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+    jit_recursive_return_edge = NULL;
+#endif
     /* Any installed opcode is restored before releasing its native entry. */
     if (jit_recursive_comparison->path)
         rxvm_jit_recursive_comparison_retire(jit_sites, jit_recursive_comparison, 1);
@@ -8938,11 +8960,17 @@ rxvm_jit_interpret:
         const rxvm_jit_site *site = (jit_fused || jit_general) ?
                 rxvm_jit_loop_installed(jit_sites, current_frame->procedure, pc) : NULL;
         if (!site) {
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+            jit_recursive_return_edge = NULL;
+#endif
             /* A nested run can encounter the outer owner's patched word. */
             *pc = *VM_CANONICAL_POINTER(VM_CANONICAL_INDEX(pc));
             goto rxvm_jit_interpret;
         }
         if (current_frame->is_interrupt || context->debug_mode) {
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+            jit_recursive_return_edge = NULL;
+#endif
             rxvm_jit_loop_restore(site);
             goto rxvm_jit_interpret;
         }

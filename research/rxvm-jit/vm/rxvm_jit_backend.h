@@ -22,8 +22,8 @@ typedef struct rxvm_jit_object_request {
 #define RXVM_JIT_ENTRY_SYMBOL "rxvm_hot_region"
 #define RXVM_JIT_OBJECT_IDENTITY_SYMBOL "rxvm_jit_prebuilt_identity_v1"
 
-/* V6 adds the recursive direct-integer pair descriptor and site counters. */
-typedef struct rxvm_jit_backend_v6 {
+/* V7 adds per-procedure counters and split-return call-site counts. */
+typedef struct rxvm_jit_backend_v7 {
     size_t region_size;
     size_t method_size;
     size_t state_size;
@@ -31,16 +31,17 @@ typedef struct rxvm_jit_backend_v6 {
     size_t general_node_size;
     size_t general_frame_size;
     size_t recursive_size;
+    size_t recursive_procedure_size;
     size_t recursive_node_counts_size;
     int (*compile)(const rxvm_jit_region *region, rxvm_jit_program *program,
                    int reusable, const rxvm_jit_object_request *object);
     void (*dispose)(rxvm_jit_program *program);
-} rxvm_jit_backend_v6;
+} rxvm_jit_backend_v7;
 
-#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v6"
-typedef const rxvm_jit_backend_v6 *(*rxvm_jit_get_backend_fn)(void);
+#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v7"
+typedef const rxvm_jit_backend_v7 *(*rxvm_jit_get_backend_fn)(void);
 
-const rxvm_jit_backend_v6 *rxvm_jit_get_backend_v6(void);
+const rxvm_jit_backend_v7 *rxvm_jit_get_backend_v7(void);
 
 #ifdef __cplusplus
 }
