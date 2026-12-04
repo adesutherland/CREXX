@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from preference_gallery import (
     ROUTE_COLOUR, close, element, emphasize_changed_routes, same_path, signed, square_path, text,
 )
-from refinement_gallery import SVG_NAMESPACE, common_viewport, crossings
+from refinement_gallery import SVG_NAMESPACE, common_viewport, crossings, square_segments
 
 
 SVG = f"{{{SVG_NAMESPACE}}}"
@@ -58,6 +58,60 @@ def connector_paths(snapshot):
 def metrics(snapshot, paths):
     exported = snapshot["layout"]["metrics"]
     return crossings(paths), exported["bend_count"], exported["route_length"]
+
+
+def closest_right_tracks(snapshot):
+    """Centreline gap between overlapping vertical runs on the Service output side."""
+    paths = connector_paths(snapshot)
+    middle = square_segments(paths["worker-db"])[1]
+    neighbours = square_segments(paths["cache-db"])[1] + square_segments(paths["worker-audit"])[1]
+    return min(abs(x - other_x) for x, top, bottom in middle
+               for other_x, other_top, other_bottom in neighbours
+               if max(top, other_top) < min(bottom, other_bottom))
+
+
+def draw_spacing(directory):
+    cases = (("db", "Database moved right"), ("open", "Database and Audit moved right"))
+    modes = ("compact", "adaptive")
+    stems = [f"spacing-{case}-{mode}" for case, _ in cases for mode in modes]
+    snapshots = {stem: read_snapshot(directory, stem) for stem in stems}
+    # Crop to Service and its destinations. All four panels use identical world coordinates.
+    boxes = [obj for snapshot in snapshots.values() for obj in snapshot["containers"] + snapshot["nodes"]
+             if obj["id"] in ("service", "db", "audit")]
+    left = min(box["x"] for box in boxes) - 5
+    top = min(box["y"] for box in boxes) - 5
+    width = max(box["x"] + box["width"] for box in boxes) + 5 - left
+    height = max(box["y"] + box["height"] for box in boxes) + 5 - top
+    plot_width = 390
+    plot_height = ceil(height * plot_width / width)
+    row_height = plot_height + 77
+    canvas_height = 76 + 2 * row_height
+    canvas = ET.Element(SVG + "svg", {
+        "viewBox": f"0 0 840 {canvas_height}", "width": "840", "height": str(canvas_height),
+        "role": "img", "aria-labelledby": "title description", "font-family": "system-ui, sans-serif",
+        "fill": "#172638",
+    })
+    element(canvas, "title", {"id": "title"}, "Connector spacing beside Service")
+    element(canvas, "desc", {"id": "description"},
+            "Compact and adaptive spacing at two channel widths. Worker to Database is highlighted.")
+    element(canvas, "rect", {"width": 840, "height": canvas_height, "fill": "white"})
+    text(canvas, 18, 31, "Connector spacing beside Service", 25, bold=True)
+    text(canvas, 18, 56, "Worker → Database is teal. Gaps are measured between parallel vertical lines.", 16)
+    for row, (case, label) in enumerate(cases):
+        y = 76 + row * row_height
+        text(canvas, 18, y + 20, label, 19, bold=True)
+        for column, mode in enumerate(modes):
+            stem = f"spacing-{case}-{mode}"
+            diagram = ET.parse(directory / f"{stem}.svg").getroot()
+            emphasize_changed_routes(diagram, stem, {"worker-db"}, stroke_width="1.5")
+            x = 18 + column * 414
+            gap = closest_right_tracks(snapshots[stem])
+            text(canvas, x, y + 46, f"{mode.capitalize()} · closest gap {gap:.3g} pt", 16)
+            diagram.attrib.update({"x": str(x), "y": str(y + 54),
+                                   "width": str(plot_width), "height": str(plot_height),
+                                   "viewBox": f"{left} {top} {width} {height}", "overflow": "hidden"})
+            canvas.append(diagram)
+    ET.ElementTree(canvas).write(directory / "connector-spacing.svg", encoding="utf-8")
 
 
 def draw_graph(plot, directory, stem, snapshot, moved, changed):
@@ -219,6 +273,9 @@ def main():
         svg = draw_pair(directory, case, viewport, snapshots, moved, changed, counts)
         ET.ElementTree(svg).write(directory / f"{stem}-comparison.svg", encoding="utf-8")
         sections.append(section_html(case, moved, changed))
+    if not args.custom:
+        draw_spacing(directory)
+        sections.append('<p><a href="connector-spacing.svg">Compare compact and adaptive connector spacing</a></p>')
     name = "edits-custom-comparison" if args.custom else "visual-edit-comparison"
     (directory / f"{name}.html").write_text(page(sections, args.custom), encoding="utf-8")
 

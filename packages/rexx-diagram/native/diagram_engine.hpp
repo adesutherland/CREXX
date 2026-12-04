@@ -32,6 +32,7 @@ inline unsigned axis_bit(Axis axis) { return axis == Axis::X ? 1u : 2u; }
 inline double &coordinate(Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
 inline double coordinate(const Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
 enum class ConnectorStyle { Square, Rounded, Flowing };
+enum class ConnectorSpacing { Compact, Adaptive };
 struct PathCommand {
     char op;
     Point end, control1, control2;
@@ -161,12 +162,15 @@ struct Document {
     void remove_constraint(const std::string &id);
     void set_connector_style(std::string_view style);
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
+    void set_connector_spacing(std::string_view mode);
+    ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;
     void commit_result(std::shared_ptr<const Snapshot> result) noexcept;
 
 private:
     ConnectorStyle connector_style_ = ConnectorStyle::Square;
+    ConnectorSpacing connector_spacing_ = ConnectorSpacing::Compact;
     std::vector<AboveConstraint> constraints_;
     std::vector<AxisRelation> axis_relations_;
     std::vector<EdgeLength> edge_lengths_;

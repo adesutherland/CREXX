@@ -161,6 +161,53 @@ def check_gallery(directory):
     require(len(scales) == 1, "all gallery panels use the same scale")
 
 
+def parallel_gap(edges, spine, neighbour):
+    """Sample two vertical runs midway between the neighbour's port heights."""
+    points = edges[neighbour]["points"]
+    y = (points[0][1] + points[-1][1]) / 2
+
+    def x_at(edge):
+        xs = [a[0] for a, b in zip(edge["points"], edge["points"][1:])
+              if abs(a[0] - b[0]) < TOLERANCE and min(a[1], b[1]) < y < max(a[1], b[1])]
+        require(len(xs) == 1, f"{edge['id']}: expected one vertical track at {y}")
+        return xs[0]
+
+    return abs(x_at(edges[spine]) - x_at(edges[neighbour]))
+
+
+def check_spacing(directory):
+    narrow = None
+    for case in ("db", "open"):
+        modes = {}
+        for mode in ("compact", "adaptive"):
+            stem = f"spacing-{case}-{mode}"
+            snapshot = load_child_diagram(directory, stem)
+            require(snapshot["connector_spacing"] == mode, f"{stem}: selected spacing")
+            modes[mode] = snapshot
+        compact, adaptive = modes["compact"], modes["adaptive"]
+        check_delta(compact, adaptive, {}, case)
+        require(compact["nodes"] == adaptive["nodes"] and compact["containers"] == adaptive["containers"],
+                f"{case}: same nodes, pins, ports and frames in both modes")
+        compact_edges, adaptive_edges = index(compact["edges"]), index(adaptive["edges"])
+        neighbours = ("cache-db", "worker-audit")
+        for neighbour in neighbours:
+            equal_number(parallel_gap(compact_edges, "worker-db", neighbour), 4.0, f"{case}: original compact tracks")
+        adaptive_gaps = [parallel_gap(adaptive_edges, "worker-db", neighbour) for neighbour in neighbours]
+        equal_number(parallel_gap(adaptive_edges, "api-worker", "api-cache"), 12.0,
+                     f"{case}: separate API channel has room for full spacing in the same diagram")
+        if case == "db":
+            narrow = adaptive
+            require(all(4 + TOLERANCE < gap < 12 - TOLERANCE for gap in adaptive_gaps),
+                    "Audit constrains both neighbouring adaptive tracks")
+            old = read_geometry(directory, "edits-human")
+            require(old["nodes"] == compact["nodes"] and old["edges"] == compact["edges"],
+                    "compact reproduces the original Database edit")
+        else:
+            check_delta(narrow, adaptive, {"audit": (48, 0)}, case)
+            for gap in adaptive_gaps:
+                equal_number(gap, 12.0, "opened space accommodates the full target")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compare_directory", type=Path)
@@ -170,6 +217,7 @@ def main():
     after = check_frame_render(directory, "frame-port-after", "container-after")
     check_delta(before, after, dict.fromkeys(("service", "worker", "cache"), (24, 60)), "frame-port")
     check_gallery(directory)
+    check_spacing(directory)
     print("RXDIAGRAM_VISUAL_EDITS_OK")
 
 

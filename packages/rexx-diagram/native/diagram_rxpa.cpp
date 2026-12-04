@@ -150,7 +150,8 @@ enum class Operation { create, add_node, add_edge, layout, last_result, doc_diag
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine,
-                       move, pin, unpin, add_above, remove_constraint, add_container, set_parent, set_connector_style,
+                       move, pin, unpin, add_above, remove_constraint, add_container, set_parent,
+                       set_connector_style, set_connector_spacing,
                        add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
                        positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
@@ -250,14 +251,16 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             document.diagnostic = std::move(diagnostic);
             break;
         }
-        case Operation::set_connector_style: {
+        case Operation::set_connector_style:
+        case Operation::set_connector_spacing: {
             auto &document = *resource(args[0], Kind::document).document;
-            constexpr auto name = "set_connector_style";
-            diagram::Diagnostic diagnostic{0, name, "", ""};
+            const bool spacing = operation == Operation::set_connector_spacing;
+            diagram::Diagnostic diagnostic{0, method, "", ""};
             try {
-                const auto style = document.closed ? std::string{} : input(args[1], name, 7);
+                const auto value = document.closed ? std::string{} : input(args[1], method, spacing ? 8 : 7);
                 integer(result, 0); // Publish before changing the document preference.
-                document.set_connector_style(style);
+                if (spacing) document.set_connector_spacing(value);
+                else document.set_connector_style(value);
             } catch (const diagram::Error &error) {
                 diagnostic = error.diagnostic;
                 integer(result, diagnostic.code);
@@ -503,6 +506,7 @@ DIAGRAM_METHOD(unpin_node, unpin)
 DIAGRAM_METHOD(add_above, add_above)
 DIAGRAM_METHOD(remove_constraint, remove_constraint)
 DIAGRAM_METHOD(set_connector_style, set_connector_style)
+DIAGRAM_METHOD(set_connector_spacing, set_connector_spacing)
 DIAGRAM_METHOD(positioner_name, positioner_name)
 DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
 DIAGRAM_METHOD(native_position, position)
@@ -616,6 +620,7 @@ ADDMETHODPROC(unpin_node, "diagram.document", "unpin", ".int", "id=.string");
 ADDMETHODPROC(add_above, "diagram.document", "add_above", ".int", "id=.string,upper=.string,lower=.string,gap=.float");
 ADDMETHODPROC(remove_constraint, "diagram.document", "remove_constraint", ".int", "id=.string");
 ADDMETHODPROC(set_connector_style, "diagram.document", "set_connector_style", ".int", "style=.string");
+ADDMETHODPROC(set_connector_spacing, "diagram.document", "set_connector_spacing", ".int", "mode=.string");
 ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_id=.string,message=.string");
 ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");

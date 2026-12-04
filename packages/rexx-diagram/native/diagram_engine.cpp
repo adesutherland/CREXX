@@ -27,6 +27,15 @@ constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"rounded", ConnectorStyle::Rounded},
     {"flowing", ConnectorStyle::Flowing},
 };
+struct SpacingPreset {
+    std::string_view name;
+    ConnectorSpacing mode;
+    double ideal_distance;
+};
+constexpr SpacingPreset connector_spacing_presets[] = {
+    {"compact", ConnectorSpacing::Compact, 4.0},
+    {"adaptive", ConnectorSpacing::Adaptive, 12.0},
+};
 constexpr std::pair<std::string_view, PortSide> port_sides[] = {
     {"west", PortSide::West}, {"east", PortSide::East},
     {"north", PortSide::North}, {"south", PortSide::South},
@@ -808,10 +817,13 @@ void validate_route(const Snapshot &snapshot, const Edge &edge,
     }
 }
 void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
-                 const std::vector<std::size_t> &edges, std::optional<std::size_t> interior) {
+                 const std::vector<std::size_t> &edges, std::optional<std::size_t> interior,
+                 double ideal_distance) {
     constexpr unsigned first_frame_id = 129;
     Avoid::Router router(Avoid::OrthogonalRouting);
     router.setRoutingParameter(Avoid::shapeBufferDistance, clearance);
+    // libavoid reduces this target locally when the channel cannot fit it.
+    router.setRoutingParameter(Avoid::idealNudgingDistance, ideal_distance);
     const auto add_shape = [&](Point position, double width, double height, unsigned id) {
         Avoid::Rectangle rectangle(Avoid::Point(position.x, position.y),
                                    Avoid::Point(position.x + width, position.y + height));
@@ -894,7 +906,7 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
         validate_route(snapshot, edge, blocked, interior);
     }
 }
-void route(Snapshot &snapshot) {
+void route(Snapshot &snapshot, double ideal_distance) {
     // Endpoints sharing the same obstacle set can be routed in one transaction.
     using Scope = std::pair<std::vector<std::size_t>, std::optional<std::size_t>>;
     std::map<Scope, std::vector<std::size_t>> groups;
@@ -902,7 +914,8 @@ void route(Snapshot &snapshot) {
         const auto &edge = snapshot.edges[i];
         groups[{blocked_frames(snapshot, edge), enclosing_frame(snapshot, edge)}].push_back(i);
     }
-    for (const auto &[scope, edges] : groups) route_group(snapshot, scope.first, edges, scope.second);
+    for (const auto &[scope, edges] : groups)
+        route_group(snapshot, scope.first, edges, scope.second, ideal_distance);
 }
 std::string xml(const std::string &text) {
     std::string result;
@@ -935,6 +948,11 @@ std::string_view connector_style_name(ConnectorStyle style) {
     for (const auto &[name, value] : connector_styles)
         if (value == style) return name;
     throw std::logic_error("invalid connector style");
+}
+const SpacingPreset &connector_spacing_preset(ConnectorSpacing mode) {
+    for (const auto &preset : connector_spacing_presets)
+        if (preset.mode == mode) return preset;
+    throw std::logic_error("invalid connector spacing");
 }
 std::string_view port_side_name(PortSide side) {
     for (const auto &[name, value] : port_sides)
@@ -986,7 +1004,8 @@ void draw_frame_ports(std::ostream &svg, const Container &frame) {
             << "\" r=\"3\" fill=\"#475569\"><title>" << id << "</title></circle>\n";
     }
 }
-void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Preference> &preference) {
+void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacing,
+               const std::optional<Preference> &preference) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
     auto bounds = [&](Point p) {
@@ -1026,7 +1045,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
         << "markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
         << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"#475569\"/></marker></defs>\n";
     geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
-             << connector_style_name(style) << "\",\"bounds\":["
+             << connector_style_name(style) << "\",\"connector_spacing\":\"" << spacing << "\",\"bounds\":["
              << left << ',' << top << ',' << right - left << ',' << bottom - top << ']';
     const bool has_containers = !snapshot.containers.empty();
     if (has_containers) {
@@ -1495,6 +1514,17 @@ void Document::set_connector_style(std::string_view style) {
     }
     fail(-1, "set_connector_style", "", "unknown connector style (use square, rounded or flowing)");
 }
+void Document::set_connector_spacing(std::string_view mode) {
+    constexpr auto operation = "set_connector_spacing";
+    require_open(*this, operation);
+    for (const auto &preset : connector_spacing_presets) {
+        if (mode == preset.name) {
+            connector_spacing_ = preset.mode;
+            return;
+        }
+    }
+    fail(-1, operation, "", "unknown connector spacing (use compact or adaptive)");
+}
 std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     require_open(*this, "capture");
     if (settings.seed < 1 || settings.seed > 2147483647) fail(-1, "capture", "", "seed is outside 1..2147483647");
@@ -1624,8 +1654,9 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
     validate_axis_relations(result->nodes, *input, operation);
     fit_containers(result->nodes, result->containers, true, operation);
     result->diagnostic = positions.diagnostic;
-    route(*result);
-    serialize(*result, document.connector_style(), positions.preference());
+    const auto &spacing = connector_spacing_preset(document.connector_spacing());
+    route(*result, spacing.ideal_distance);
+    serialize(*result, document.connector_style(), spacing.name, positions.preference());
     result->diagnostic.operation = operation;
     return result;
 }

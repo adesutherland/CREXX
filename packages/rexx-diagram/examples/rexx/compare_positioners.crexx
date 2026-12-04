@@ -5,6 +5,7 @@
  * Compare two weights for a soft placement preference on the same dot input.
  * Move a frame containing Cache and Worker and reroute their connections.
  * Compare frame and child ports, then replay separate edits from the moved frame.
+ * Compare compact and adaptive spacing before and after opening the Audit gap.
  * Optional ID DX DY triples replay a new edit list from that same baseline.
  * @docType example
  */
@@ -274,6 +275,43 @@ compare_visual_edits: procedure = .void
   call replay_moves baseline, model, 1, output_dir || "/edits-llm-replay", 0
   return
 
+/** @param baseline captured moved Service placement @param output_dir artifact directory */
+compare_spacing: procedure = .void
+  arg baseline = .diagram..layout_input, output_dir = .string
+  document = copy_service(baseline, 0)
+  prefix = output_dir || "/spacing-"
+
+  call require document.move("db", 48.0, 0.0) = 0, "move Database right as in the human edit"
+  compact = document.reroute()
+  if compact.status() \= 0 then call require 0, compact.diagnostic().message()
+  compact_geometry = compact.geometry()
+  compact_svg = compact.svg()
+  call require document.set_connector_spacing("adaptive") = 0, "select adaptive connector spacing"
+  call require document.last_result().geometry() = compact_geometry, "spacing selection preserves last result"
+  adaptive = document.reroute()
+  call write_result adaptive, prefix || "db-adaptive"
+  adaptive_geometry = adaptive.geometry()
+  adaptive_svg = adaptive.svg()
+
+  call require document.set_connector_spacing("unknown") = -1, "reject unknown connector spacing"
+  call require document.last_result().geometry() = adaptive_geometry, "invalid spacing preserves last result"
+  repeated = document.reroute()
+  call require repeated.geometry() = adaptive_geometry & repeated.svg() = adaptive_svg, "invalid spacing preserves the adaptive reroute"
+  call require document.set_connector_spacing("compact") = 0, "restore compact connector spacing"
+  restored = document.reroute()
+  call write_result restored, prefix || "db-compact"
+  call require restored.geometry() = compact_geometry & restored.svg() = compact_svg, "compact reroute matches the default"
+
+  call require document.move("audit", 48.0, 0.0) = 0, "move Audit right to widen the gap"
+  call write_result document.reroute(), prefix || "open-compact"
+  call require document.set_connector_spacing("adaptive") = 0, "select adaptive spacing for the wider gap"
+  call write_result document.reroute(), prefix || "open-adaptive"
+  call require document.close() = 0, "close spacing comparison"
+  call require document.set_connector_spacing("compact") = -2, "closed document rejects connector spacing"
+  call require compact.geometry() = compact_geometry & compact.svg() = compact_svg, "compact snapshot survives spacing changes and close"
+  call require adaptive.geometry() = adaptive_geometry & adaptive.svg() = adaptive_svg, "adaptive snapshot survives spacing changes and close"
+  return
+
 /** @param args optional output directory followed by ID DX DY triples @return zero on success */
 main: procedure = .int
   arg args = .string[]
@@ -335,6 +373,7 @@ main: procedure = .int
   call require length(result.geometry()) > 0, "edited snapshot survives close"
   call compare_frame_port grouped, output_dir
   call compare_visual_edits moved, output_dir
+  call compare_spacing moved, output_dir
   say "Geometry and descriptive metrics:" output_dir
   say "RXDIAGRAM_COMPARE_OK"
   return 0
