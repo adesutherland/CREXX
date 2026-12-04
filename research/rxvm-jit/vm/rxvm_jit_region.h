@@ -267,8 +267,13 @@ enum {
     RXVM_JIT_RECURSIVE_MAX_DEPTH = 128
 };
 
+typedef struct rxvm_jit_direct_pair_counts {
+    uint64_t admitted, returns, fallbacks, exits;
+} rxvm_jit_direct_pair_counts;
+
 typedef struct rxvm_jit_recursive_node_counts {
     uint64_t calls, returns;
+    rxvm_jit_direct_pair_counts direct_pair;
 } rxvm_jit_recursive_node_counts;
 
 /* One graph and native function per procedure, regardless of activation depth.
@@ -280,10 +285,28 @@ typedef struct rxvm_jit_recursive_procedure {
     rxvm_jit_recursive_node_counts *node_counts;
 } rxvm_jit_recursive_procedure;
 
+enum {
+    RXVM_JIT_DIRECT_PAIR_SITES = 2,
+    RXVM_JIT_DIRECT_PAIR_OPS = 13,
+    RXVM_JIT_DIRECT_PAIR_LOCALS = 12
+};
+
+typedef struct rxvm_jit_direct_pair {
+    size_t caller, callee;
+    size_t calls[RXVM_JIT_DIRECT_PAIR_SITES];
+    size_t body[RXVM_JIT_DIRECT_PAIR_OPS];
+} rxvm_jit_direct_pair;
+
+typedef struct rxvm_jit_direct_pair_spill {
+    uint32_t written;
+    int64_t integers[RXVM_JIT_DIRECT_PAIR_LOCALS];
+} rxvm_jit_direct_pair_spill;
+
 typedef struct rxvm_jit_recursive {
     const rxvm_jit_recursive_procedure *procedures;
     size_t count, root_node, cycle_count;
     int stack_mode;
+    rxvm_jit_direct_pair *direct_pair;
 } rxvm_jit_recursive;
 
 enum { RXVM_JIT_NATIVE_STACK_LOCALS = 40 };
@@ -293,7 +316,9 @@ typedef enum rxvm_jit_stack_action {
     RXVM_JIT_STACK_LEAF_VALUE,
     RXVM_JIT_STACK_STRING_EQUAL,
     RXVM_JIT_STACK_RETURN,
-    RXVM_JIT_STACK_MATERIALIZE
+    RXVM_JIT_STACK_MATERIALIZE,
+    RXVM_JIT_DIRECT_PAIR_GUARD,
+    RXVM_JIT_DIRECT_PAIR_RESUME
 } rxvm_jit_stack_action;
 
 typedef struct rxvm_jit_stack_spill {

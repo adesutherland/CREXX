@@ -210,14 +210,15 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
 
     rxvm_jit_general_run run = {
         .frame = root, .scratch = scratch, .virtual_bank = boundary->virtual_bank,
-        .recursive_group = group,
+        .recursive_group = group, .direct_pair_generation = vm->semantic_generation,
     };
     run.decimal_allowed = rxvm_jit_owned_decimal_provider(vm, root);
     if (root->decimal && !run.decimal_allowed) return RXVM_JIT_GENERAL_RETRY;
     rxvm_jit_prepare_general(&run, vm, poll->pending, interrupt_object, diagnostic_owners);
     rxvm_jit_state state = {
         .pending = poll->pending, .general_opaque = &run, .general_step = rxvm_jit_step_recursive,
-        .stack_control = run.virtual_bank && run.virtual_bank->stack_mode ? rxvm_jit_stack_control : NULL,
+        .stack_control = group->direct_pair || (run.virtual_bank && run.virtual_bank->stack_mode)
+            ? rxvm_jit_stack_control : NULL,
         .stack_empty_status = run.virtual_bank ? run.virtual_bank->empty_status : 0,
         .recursive_procedures = group->procedures, .recursive_procedure = site->recursive_procedure,
         .recursive_node = site->recursive_node, .general_exit_node = UINT32_MAX,

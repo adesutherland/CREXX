@@ -124,8 +124,8 @@ struct DirectValueIR {
         ir.CreateStore(ir.CreateOr(flags, ir.getInt8(RXVM_JIT_REFERENCE_DIRTY)), lifetimes);
     }
 
-    llvm::Value *copy_scalar_return(llvm::Value *source, llvm::Value *source_base,
-                                   llvm::Value *destination) {
+    void require_scalar_return(llvm::Value *source, llvm::Value *source_base,
+                               llvm::Value *destination) {
         require(ir.CreateAnd(ir.CreateIsNotNull(source), ir.CreateIsNotNull(destination)));
         require(ir.CreateAnd(ir.CreateICmpEQ(source, source_base),
                              ir.CreateICmpNE(source, destination)));
@@ -141,9 +141,10 @@ struct DirectValueIR {
         for (size_t offset : {offsetof(value, num_attributes), offsetof(value, max_num_attributes),
                               offsetof(value, num_attribute_buffers)})
             require(ir.CreateIsNull(load(code.word, source, offset)));
+    }
 
+    void assign_scalar_return(llvm::Value *source, llvm::Value *destination, llvm::Value *result) {
         // COPY leaves the source and the destination's owned capacity intact.
-        auto *result = load(ir.getInt64Ty(), source, offsetof(value, int_value));
         store(result, destination, offsetof(value, int_value));
         store(load(ir.getInt32Ty(), source, offsetof(value, status)), destination,
               offsetof(value, status));
@@ -160,6 +161,13 @@ struct DirectValueIR {
         store(ir.getInt32(0), destination, offsetof(value, string_cache_byte_pos));
         store(ir.getInt32(0), destination, offsetof(value, string_cache_char_pos));
 #endif
+    }
+
+    llvm::Value *copy_scalar_return(llvm::Value *source, llvm::Value *source_base,
+                                   llvm::Value *destination) {
+        require_scalar_return(source, source_base, destination);
+        auto *result = load(ir.getInt64Ty(), source, offsetof(value, int_value));
+        assign_scalar_return(source, destination, result);
         return result;
     }
 };

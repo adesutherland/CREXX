@@ -21,6 +21,7 @@ typedef struct {
     bin_code *recursive_return_pc;
     struct rxvm_jit_virtual_bank *virtual_bank;
     const rxvm_jit_recursive *recursive_group;
+    uint64_t direct_pair_generation;
     unsigned int virtual_depth;
     bin_space *space;
     value **locals;

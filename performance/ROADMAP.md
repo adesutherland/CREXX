@@ -691,11 +691,22 @@ with Adrian.
       `componentbody` and its descendants take less time than stock
       after compilation on both hosts. Compilation costs more than the
       traversal saves. The whole command is slower than stock and the
-      prior selected JIT on Mac and Linux. The arithmetic hash path
-      still exchanges boxed values at each call. Prioritize a guarded
-      scalar calling convention for that path only if its measured call
-      and data-movement costs justify compilation. A caller's owned cell
-      may be writable through an attribute or parent-register link.
+      prior selected JIT on Mac and Linux. A caller's owned cell may
+      be writable through an attribute or parent-register link.
+      **Two hash calls implemented and measured, 2026-12-04.** The
+      [opt-in experiment](../research/rxvm-jit/vm/README.md#inlining-the-two-hash-calls-in-bucket)
+      runs both `bucket` calls to `nativepair` as scalar arithmetic inside
+      the caller. Each child instruction keeps its interrupt boundary.
+      A returning handler can modify a live child local and the resumed
+      hash observes that change, including at the aliased second call.
+      Both sites run inline on the records image. Sampling from the caller's
+      poll to its continuation showed that inlining reduced the time inside
+      both calls on Mac and Linux. Their combined original cost was below
+      one percent of command time. The paired whole-command comparisons
+      showed no material gain and stock remained faster on both hosts.
+      Keep this as a correctness example for a larger
+      region. Select the next region by its share of stock execution time
+      and include compilation in its break-even calculation.
       The `ownerlive` call to `matchesstamp` is a separate measured
       opportunity outside the projection/storage walks. Preserve owner
       validity and revision checks when specializing the call chain.

@@ -821,10 +821,10 @@ in `componentupdate` and `clobbers`, or on layout checks in `makevalue`
 and `addcache`. Restricting entry patches to the root gives a useful
 way to reconcile each incomplete invocation with its first exit.
 
-Check the value representation as well as the call counters. In the
-ARM64 object, `bucket` calls the generated `nativepair` through VM
-frame setup and reloads the boxed result. Its second hash call passes
-the first result as both argument and destination. In `findcache`
+Check the value representation as well as the call counters. By default,
+`bucket` calls the generated `nativepair` through VM frame setup and
+reloads the boxed result. Its second hash call passes the first result
+as both argument and destination. In `findcache`
 the row index in `r7` is stored before the call to `reserve` and
 reloaded after it. `reserve` itself uses the scalar tier and its
 inline getter. A generic rule that reuses a saved caller integer from
@@ -832,7 +832,7 @@ an owned register must account for writable cell aliases. For example,
 `LINKTOATTR1` can publish that cell as an attribute, and a callee's
 `ISETATTR1` then changes the caller's integer. A guard or interrupt
 inside an inlined hash call must also reconstruct the child's progress,
-the argument binding and the caller's aliased return destination.
+the argument bindings and the caller's aliased return destination.
 
 The ordinary backedge selector scans branch targets once per module. It
 uses the same checked ACPH table walker as the disassembler and validates
@@ -867,6 +867,59 @@ compile-time trade-off with separate
 fast and optimizing tiers. Its gain also varies markedly between hot
 kernel and application workloads.
 [Sparkplug](https://v8.dev/blog/sparkplug) and [Maglev](https://v8.dev/blog/maglev).
+
+#### Inlining the two hash calls in `bucket`
+
+Add `CREXX_RXVM_JIT_RECURSIVE_DIRECT_PAIR=1` to a recursive group that
+already contains `llirssa.persistent.bucket` and its integer hash callee.
+The caller must have both resolved `CALL2` sites, including the shared
+argument and destination at the second site. The decoder checks the
+callee's canonical operations, constants, data dependencies and return.
+A bytecode change that breaks this match keeps the existing compiled calls.
+Selection is specific to this caller and callee shape.
+
+LLVM emits the hash arithmetic in the caller and keeps the child's private
+integers in native registers. Each admitted call still checks the target,
+the reusable frame's storage and the whole-value return conditions. An
+unsupported value or frame takes the ordinary call. All thirteen child
+instruction boundaries still poll for interrupts. A pending event activates
+the child at the interrupted instruction with its live argument bindings,
+the private integers already written and the applicable numeric settings.
+The return writes into the original caller cell, including when that cell
+supplied the first argument.
+
+`rxvm_jit_recursive_direct_pair` checks both the native and boxed paths,
+including an attributed destination and a changed hash constant.
+`rxvm_jit_recursive_direct_pair_async` delivers a real `SIGUSR1` inside
+the second hash. Its handler changes a partially computed value and the
+resumed calculation must use that change.
+
+In a diagnostic run, `recursive_direct_pair_counts` gives each caller
+module, procedure PC and call PC, followed by admissions, direct returns,
+boxed fallbacks and interrupt exits. Compare identical records invocations
+with the switch unset and set in the same executable. A separate profile
+and object dump show whether both sites ran inline. Sampling the ordinary
+calls from just after the caller's poll through the restored return
+estimates how much time eliminating both call windows could save.
+
+To reproduce the records selection, use the release switch VM with the
+ordinary VM profiler disabled, the default supporting entries and this
+group. The unqualified `nativepair` is the name in the linked records image.
+
+```sh
+export CREXX_RXVM_JIT=recursive CREXX_RXVM_JIT_HOT_THRESHOLD=32
+export CREXX_RXVM_JIT_RECURSIVE_STACK=1 CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT=1
+export CREXX_RXVM_JIT_RECURSIVE_PROCEDURE=llirssa.persistent.resolvecomponent
+support=llirssa.persistent.descend,llirssa.persistent.reserve,llirssa.persistent.componentbody
+support=$support,llirssa.persistent.tcanonical,llirssa.persistent.findcache,llirssa.persistent.bucket,nativepair
+support=$support,llirssa.persistent.vcanonical,llirssa.persistent.componentupdate,llirssa.persistent.clobbers
+export CREXX_RXVM_JIT_RECURSIVE_SUPPORT=$support,llirssa.persistent.makevalue,llirssa.persistent.addcache,lllimits.advisoryrequest
+export CREXX_RXVM_JIT_RECURSIVE_COMPARE=native
+export CREXX_RXVM_JIT_RECURSIVE_COMPARE_OUTPUT="$scratch/phase.csv"
+export CREXX_RXVM_JIT_RECURSIVE_DIRECT_PAIR=1
+"$vm" --no-autoload "$command_image" "$filesystem_provider" "$codec_provider" \
+  -a --opt-level 1 --work 100000000 -o "$scratch/result.rxbin" records.rxas
+```
 
 ## Build and run the tests
 

@@ -1,3 +1,5 @@
+#include "rxvm_jit_direct_pair_vm.inc"
+
 /* Cold bridge between scalar LLVM activations and the ordinary frame owner. */
 static value *rxvm_jit_stack_leaf_value(rxvm_jit_general_run *run, rxvm_jit_state *state,
         const rxvm_jit_recursive_procedure *parent, const rxvm_jit_general_node *node) {
@@ -91,6 +93,10 @@ static uintptr_t rxvm_jit_stack_control(void *opaque, rxvm_jit_state *state,
                                         (uint32_t)(first >> 2));
         case RXVM_JIT_STACK_MATERIALIZE:
             return rxvm_jit_stack_resume(run, state, data);
+        case RXVM_JIT_DIRECT_PAIR_GUARD:
+            return (uintptr_t)rxvm_jit_direct_pair_guard(run, state, first);
+        case RXVM_JIT_DIRECT_PAIR_RESUME:
+            return rxvm_jit_direct_pair_resume(run, state, first, (size_t)second, data);
         default:
             return 0;
     }

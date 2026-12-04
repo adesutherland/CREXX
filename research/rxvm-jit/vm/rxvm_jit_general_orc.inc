@@ -391,6 +391,7 @@ struct GeneralIR : RegionIR {
             llvm::Value *second = nullptr, llvm::Value *data = nullptr);
     void stack_leaf_call(const rxvm_jit_general_node &);
     void stack_ret(const rxvm_jit_general_node &);
+    void emit_direct_pair(const rxvm_jit_general_node &, const rxvm_jit_direct_pair &, size_t);
 
     void enter_recursive() {
         ir.SetInsertPoint(add_block("entry"));
@@ -400,7 +401,8 @@ struct GeneralIR : RegionIR {
         pending = load_state_pointer(offsetof(rxvm_jit_state, pending));
         helper_context = load_state_pointer(offsetof(rxvm_jit_state, general_opaque));
         step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
-        if (stack_functions) stack_control = load_state_pointer(offsetof(rxvm_jit_state, stack_control));
+        if (stack_functions || (recursive->direct_pair && recursive->direct_pair->caller == procedure_index))
+            stack_control = load_state_pointer(offsetof(rxvm_jit_state, stack_control));
         auto *procedures = load_state_pointer(offsetof(rxvm_jit_state, recursive_procedures));
         auto *procedure = field(procedures, procedure_index * sizeof(rxvm_jit_recursive_procedure));
         if (general.helper_nodes)
@@ -540,8 +542,7 @@ struct GeneralIR : RegionIR {
         return block;
     }
 
-    void poll_at(size_t pc) {
-        auto *interrupted = stop("interrupt", pc, RXVM_JIT_EXIT_INTERRUPT, RXVM_JIT_G_POLL);
+    void poll_to(size_t pc, llvm::BasicBlock *interrupted) {
         if (general.test_poll) {
             poll_before(pc, interrupted);
             return;
@@ -555,6 +556,10 @@ struct GeneralIR : RegionIR {
         ir.CreateCondBr(ir.CreateICmpNE(waiting, llvm::ConstantInt::get(type, 0)),
                         interrupted, execute);
         ir.SetInsertPoint(execute);
+    }
+
+    void poll_at(size_t pc) {
+        poll_to(pc, stop("interrupt", pc, RXVM_JIT_EXIT_INTERRUPT, RXVM_JIT_G_POLL));
     }
 
     void guard(llvm::Value *ok, size_t pc, rxvm_jit_general_exit_reason reason) {
@@ -656,6 +661,10 @@ struct GeneralIR : RegionIR {
         if (native_stack) {
             stack_leaf_call(node);
             return;
+        }
+        if (const auto *pair = recursive->direct_pair; pair && pair->caller == procedure_index) {
+            for (size_t i = 0; i < RXVM_JIT_DIRECT_PAIR_SITES; ++i)
+                if (pair->calls[i] == node_index) emit_direct_pair(node, *pair, i);
         }
         const auto callee = node.recursive_callee;
         const auto child_entry = recursive->procedures[callee].entry_node;
@@ -1154,6 +1163,7 @@ struct GeneralIR : RegionIR {
 };
 
 #include "rxvm_jit_native_stack_orc.inc"
+#include "rxvm_jit_direct_pair_orc.inc"
 
 void lower_general_nodes(GeneralIR &code) {
     for (size_t i = 0; i < code.general.count; ++i) {

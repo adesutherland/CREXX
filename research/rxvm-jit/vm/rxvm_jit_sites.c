@@ -178,6 +178,7 @@ struct rxvm_jit_sites {
     const char *recursive_procedure;
     const char *recursive_support;
     int recursive_cycle_entries, recursive_stack_mode, recursive_direct_root;
+    int recursive_direct_pair;
     rxvm_jit_call_entry_cache *call_entries;
     rxvm_jit_recursive_comparison *recursive_comparison;
     recursive_candidate *recursive_candidates;
@@ -390,6 +391,8 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
             sites->recursive_cycle_entries = entries && strcmp(entries, "cycle") == 0;
             const char *stack_mode = getenv("CREXX_RXVM_JIT_RECURSIVE_STACK");
             sites->recursive_stack_mode = stack_mode && strcmp(stack_mode, "1") == 0;
+            const char *direct_pair = getenv("CREXX_RXVM_JIT_RECURSIVE_DIRECT_PAIR");
+            sites->recursive_direct_pair = direct_pair && strcmp(direct_pair, "1") == 0;
             const char *call_entry = getenv("CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY");
             if (sites->recursive_stack_mode && call_entry && strcmp(call_entry, "1") == 0)
                 sites->call_entries = create_call_entries();
@@ -2186,7 +2189,7 @@ static void write_recursive_profile(FILE *out, const rxvm_jit_sites *sites,
                                     const site_record *record)
 {
     if (!record->recursive_reentries) {
-        fputs(",,,,,,,,,", out);
+        fputs(",,,,,,,,,,", out);
         return;
     }
     fprintf(out, ",%" PRIu64 ",%zu,%zu:%zu,%" PRIu32 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
@@ -2215,6 +2218,19 @@ static void write_recursive_profile(FILE *out, const rxvm_jit_sites *sites,
                     callee->binarySpace->module->module_number, callee->start,
                     member->node_counts[n].calls, member->node_counts[n].returns);
             separator = "|";
+        }
+    }
+    fputc(',', out);
+    if (group && group->direct_pair) {
+        const rxvm_jit_direct_pair *pair = group->direct_pair;
+        const rxvm_jit_recursive_procedure *member = &group->procedures[pair->caller];
+        const proc_runtime *owner = member->frame.procedure;
+        for (size_t i = 0; i < RXVM_JIT_DIRECT_PAIR_SITES; ++i) {
+            const rxvm_jit_direct_pair_counts *counts = &member->node_counts[pair->calls[i]].direct_pair;
+            fprintf(out, "%s%zu:%zu:%zu=%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRIu64,
+                    i ? "|" : "", owner->binarySpace->module->module_number, owner->start,
+                    member->general.nodes[pair->calls[i]].pc,
+                    counts->admitted, counts->returns, counts->fallbacks, counts->exits);
         }
     }
 }
@@ -2256,7 +2272,7 @@ static void write_profile(const rxvm_jit_sites *sites)
           "native_source,recursive_reentries,recursive_members,recursive_trigger,"
           "recursive_peak_depth,recursive_depth_bailouts,"
           "recursive_candidate_misses,recursive_stack_misses,"
-          "recursive_procedures,recursive_callsite_counts\n", out);
+          "recursive_procedures,recursive_callsite_counts,recursive_direct_pair_counts\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;

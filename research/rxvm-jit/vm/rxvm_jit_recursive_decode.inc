@@ -22,6 +22,7 @@ static void free_recursive(const rxvm_jit_recursive *group)
         free(group->procedures[i].node_counts);
     }
     free((void *)group->procedures);
+    free(group->direct_pair);
     free((void *)group);
 }
 
@@ -188,6 +189,8 @@ static int recursive_named_support(const char *names, const proc_runtime *target
     return 0;
 }
 
+#include "rxvm_jit_direct_pair_decode.inc"
+
 static void recursive_admit_support(recursive_builder *builder)
 {
     const char *names = builder->support_names;
@@ -330,6 +333,7 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
     recursive_admit_support(&builder);
     group->count = builder.count;
     for (size_t i = 0; i < builder.count; ++i) recursive_bind_procedure(&builder, i);
+    if (sites->recursive_direct_pair) group->direct_pair = recursive_direct_pair(group);
     if (!sites->recursive_direct_root && !recursive_has_root_cycle(&builder)) {
         record->refusal = "no-lowered-recursive-cycle";
         free_recursive(group);
