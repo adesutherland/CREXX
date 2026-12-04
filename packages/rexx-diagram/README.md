@@ -1,9 +1,10 @@
 # cREXX diagram generator
 
-**Status: STEP03 and STEP04.1 implemented and locally qualified on macOS ARM64.**
+**STEP03, STEP04.1 and STEP04.2 passed the local macOS ARM64 Debug component checks.**
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
-Owned SVG/JSON include geometry, provenance and metrics. This README remains the
+Rexx can select square, rounded or flowing connectors. Owned SVG/JSON include
+the drawn paths, placement provenance and routing metrics. This README remains the
 single scope and plan. Qualification is bounded to the contracts below and
 focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
 
@@ -347,8 +348,8 @@ no greater than 100000 points, valid existing endpoint IDs and `west`/`east`
 ports; reject self-edges and unknown ports. `west` and `east` are the middle of
 the corresponding box sides. Route endpoints match those positions; the source's
 next-minus-first vector and target's penultimate-minus-last vector point outward
-from their selected sides. Routes must be finite,
-axis-aligned and avoid unrelated node rectangles with eight-point clearance.
+from their selected sides. The routing waypoints form a finite orthogonal path
+that avoids unrelated node rectangles with eight-point clearance.
 Terminal escape/entry segments may cross their own node's clearance region.
 Validate these postconditions independently with a 1e-6-point geometry tolerance;
 report the failing edge/node ID rather than publishing an invalid route.
@@ -508,6 +509,44 @@ Python oracle. The selected component checks cover this contract, including
 fractional two-anchor reflow. Stable AC01–AC09 and STEP01–STEP06 remain; completion
 of STEP04.1 does not close the wider STEP04/AC04/AC05 outcomes.
 
+## STEP04.2 contract — connector styles
+
+`document.set_connector_style(style=.string)` returns an integer status and
+selects `square` (the default), `rounded` or `flowing` for subsequent
+`layout`, `reflow` and `reroute` results. The selection belongs to the
+document's rendering preferences. Captured positioning inputs and previously
+returned results remain valid. An unknown style returns `-1` and preserves the
+previous selection and result. A closed document returns `-2`.
+
+For a document that already has positions, select a style and reroute.
+
+```rexx
+status = document.set_connector_style("flowing")
+if status \= 0 then return status
+result = document.reroute()
+```
+
+All styles start from the same libavoid route. Square draws its orthogonal
+segments. Rounded replaces a right-angle turn with a cubic of up to 12 points
+in radius. Flowing can span two opposing turns with one cubic, leaving
+straight runs at the ports. Each style meets the same named ports with their
+specified directions. Only the straight exit and entry
+at their own endpoints may use the eight-point node buffer. The fitter bounds
+each cubic by its control points and subdivides it when those bounds overlap a
+buffer. If it cannot prove clearance, it tries local rounded bends and keeps
+any tight turn square. This lets a single edge combine curves and straight
+segments around different obstacles. Straight connections stay straight.
+
+Version 1 JSON adds the top-level requested `connector_style` and an edge
+`path` containing absolute commands `["M",x,y]`, `["L",x,y]` and
+`["C",cx1,cy1,cx2,cy2,x,y]`. The SVG uses the same commands. Orthogonal
+`points`, route length and bend count continue to describe the routing
+waypoints. The [Rexx comparison](examples/rexx/compare_positioners.crexx) pins
+Worker and moves Audit into the original Worker → Database path. The independent
+checker intersects each drawn path with the node rectangles before and after
+the edit, checks the port directions and pin, and verifies that every other
+node retains its position.
+
 ## Decisions for later increments
 
 - Select any Graphviz upgrades/extra plugins and associated dependency closure;
@@ -572,6 +611,9 @@ The example target compiles, assembles, links and runs the Rexx consumer and
 writes `slice/example/diagram.svg` and `diagram.json` below that build directory.
 The comparison target compiles/assembles the Rexx positioner module and writes
 three same-input diagrams plus move/reroute/reflow outputs in `slice/compare/`.
+Open `slice/compare/connector-styles.html` to compare the six dot SVGs. Each
+`connectors-STYLE-before.svg` and `connectors-STYLE-after.svg` has a matching
+JSON snapshot with the actual path commands.
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
@@ -625,17 +667,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    examples, Rexx as the editable layered alternative, and neato available for
    free placement and the existing pinned reflow.
 
-   **STEP04.2 — Open. Curved connectors (AC04, AC06).** Let Rexx choose a connector
-   style independently of the positioner. First compare square and rounded
-   orthogonal paths on one frozen layout. Libavoid can already turn polyline
-   corners into Bézier segments. Validate each curve against the eight-point
-   obstacle clearance and the named port directions. Keep a tight corner square
-   when rounding would cut into an obstacle's clearance. Expose the drawn
-   segments and control points in JSON so a reviewer can match them to the SVG;
-   retain the orthogonal waypoints and their existing metrics. Exercise an
-   obstructed route and a move/reroute with a pinned neighbour. Evaluate flowing
-   splines on the same fixtures as a second style.
-   [Libavoid curve API](https://www.adaptagrams.org/documentation/classAvoid_1_1Polygon.html)
+   **STEP04.2 — Done (local slice). Curved connectors (AC04, AC06).** The Rexx
+   example renders square, rounded and flowing paths on the same dot positions,
+   then moves Audit into a connector's path and reroutes. The SVG and JSON
+   expose the same checked geometry under the connector styles contract above.
 
    **STEP04.3 — Open. Refine a layered layout after an edit (AC04, AC06).**
    Start with dot or Rexx positions. In the service example, pin API, align Cache

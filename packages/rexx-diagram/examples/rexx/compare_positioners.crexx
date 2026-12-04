@@ -1,6 +1,6 @@
 /**
  * Compare native and Rexx positioners, then move, pin, reroute and reflow.
- * Every comparison uses one immutable graph/settings snapshot.
+ * Compare connector styles on the same dot positions before and after an edit.
  * @docType example
  */
 options levelb
@@ -24,6 +24,52 @@ write_result: procedure = .void
   geometry = result.geometry() as .binary
   call require writebinary(prefix || ".svg", svg) = binlength(svg), "write comparison SVG"
   call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write comparison geometry/metrics"
+  return
+
+/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
+compare_connectors: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
+  prefix = output_dir || "/connectors-"
+  input = document.capture(.diagram..layout_settings(17, 0))
+  candidate = dot.position(input)
+
+  square = document.reflow(input, candidate)
+  call write_result square, prefix || "square-before"
+  square_geometry = square.geometry()
+  call require document.set_connector_style("rounded") = 0, "select rounded connectors"
+  call require document.last_result().geometry() = square_geometry, "style selection preserves last result"
+  rounded = document.reflow(input, candidate)
+  call write_result rounded, prefix || "rounded-before"
+  rounded_geometry = rounded.geometry()
+  rounded_svg = rounded.svg()
+
+  call require document.set_connector_style("bezier") = -1, "reject unknown connector style"
+  call require document.last_result().geometry() = rounded_geometry, "invalid style preserves last result"
+  call require document.reflow(input, candidate).geometry() = rounded_geometry, "invalid style preserves rounded selection"
+  call require document.layout().svg() = rounded_svg, "default dot layout uses the selected connector style"
+  call require document.set_connector_style("flowing") = 0, "select flowing connectors"
+  flowing = document.reflow(input, candidate)
+  call write_result flowing, prefix || "flowing-before"
+
+  /* Worker is third and Audit sixth in the service model's insertion order.
+   * Move Audit into the Worker–Database route, leaving Worker pinned in place. */
+  before = document.capture(.diagram..layout_settings(17, 0))
+  x = before.previous_x()
+  y = before.previous_y()
+  widths = before.widths()
+  heights = before.heights()
+  audit_x = x[3] + widths[3] + 20.0
+  audit_y = y[3] + heights[3] / 2.0 - 40.0
+  call require document.pin("worker", x[3], y[3]) = 0, "pin stationary worker"
+  call require document.move("audit", audit_x - x[6], audit_y - y[6]) = 0, "move audit into worker-database route"
+
+  call write_result document.reroute(), prefix || "flowing-after"
+  call require document.set_connector_style("square") = 0, "select square connectors"
+  call write_result document.reroute(), prefix || "square-after"
+  call require document.set_connector_style("rounded") = 0, "select rounded connectors after edit"
+  call write_result document.reroute(), prefix || "rounded-after"
+  call require square.geometry() = square_geometry, "square snapshot survives style changes and rerouting"
+  call require rounded.geometry() = rounded_geometry & rounded.svg() = rounded_svg, "rounded snapshot survives style changes and rerouting"
   return
 
 /** @param args optional existing output directory @return zero on success */
@@ -71,7 +117,9 @@ main: procedure = .int
   result = document.reflow(input, neato.position(input))
   call write_result result, output_dir || "/edited-reflow"
   call require document.unpin("audit") = 0, "unpin audit"
+  call compare_connectors document, dot, output_dir
   call require document.close() = 0, "close comparison document"
+  call require document.set_connector_style("square") = -2, "closed document rejects connector style"
   call require length(result.geometry()) > 0, "edited snapshot survives close"
   say "Geometry and descriptive metrics:" output_dir
   say "RXDIAGRAM_COMPARE_OK"

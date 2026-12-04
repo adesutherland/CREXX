@@ -5,9 +5,13 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace diagram {
+inline constexpr double geometry_epsilon = 1e-6;
+inline constexpr double clearance = 8;
+
 struct Diagnostic {
     int code = 0;
     std::string operation, object_id, message;
@@ -18,6 +22,11 @@ public:
     explicit Error(Diagnostic value);
 };
 struct Point { double x = 0, y = 0; };
+enum class ConnectorStyle { Square, Rounded, Flowing };
+struct PathCommand {
+    char op;
+    Point end, control1, control2;
+};
 struct Node {
     std::string id, label;
     double width = 0, height = 0;
@@ -79,9 +88,14 @@ struct Document {
     void move(const std::string &id, Point delta);
     void pin(const std::string &id, Point anchor);
     void unpin(const std::string &id);
+    void set_connector_style(std::string_view style);
+    ConnectorStyle connector_style() const noexcept { return connector_style_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;
     void commit_result(std::shared_ptr<const Snapshot> result) noexcept;
+
+private:
+    ConnectorStyle connector_style_ = ConnectorStyle::Square;
 };
 
 /** Validate complete UTF-8/XML text; labels additionally reject CR/LF. */

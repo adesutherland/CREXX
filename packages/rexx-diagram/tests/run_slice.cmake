@@ -66,6 +66,8 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
     run("Rexx positioner assemble" "${TOOLS}/rxas" -o "${positioners}" "${positioners}")
     consumer(compare_positioners "${SOURCE_ROOT}/examples/rexx/compare_positioners.crexx"
         "${OUTPUT_ROOT}/compare" RXDIAGRAM_COMPARE_OK "${positioners}")
+    configure_file("${SOURCE_ROOT}/examples/connector-styles.html"
+        "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")
         consumer(positioning_slice "${SOURCE_ROOT}/tests/positioning_slice.crexx"
             "${OUTPUT_ROOT}/positioning" RXDIAGRAM_POSITIONING_OK "${positioners}")
@@ -73,6 +75,11 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
             "${OUTPUT_ROOT}/compare" "${OUTPUT_ROOT}/positioning")
         if(NOT last_output MATCHES "RXDIAGRAM_POSITIONING_GEOMETRY_OK")
             message(FATAL_ERROR "Positioning checker did not report completion")
+        endif()
+        run("connector path checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_connectors.py"
+            "${OUTPUT_ROOT}/compare")
+        if(NOT last_output MATCHES "RXDIAGRAM_CONNECTORS_OK")
+            message(FATAL_ERROR "Connector checker did not report completion")
         endif()
     endif()
 endif()

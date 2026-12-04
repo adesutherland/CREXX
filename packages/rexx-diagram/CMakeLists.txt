@@ -37,7 +37,7 @@ if(NOT COMMAND add_dynamic_plugin_target)
     include("${_diagram_repository}/rxpa/RXPluginFunction.cmake")
 endif()
 
-add_library(diagram_engine OBJECT native/diagram_engine.cpp)
+add_library(diagram_engine OBJECT native/diagram_engine.cpp native/connector_path.cpp)
 set_target_properties(diagram_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(diagram_engine PRIVATE cxx_std_17)
 target_include_directories(diagram_engine SYSTEM PRIVATE "${REXX_DIAGRAM_AVOID_INCLUDE_DIR}")

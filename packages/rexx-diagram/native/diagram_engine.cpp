@@ -1,5 +1,6 @@
 /* cREXX License (MIT). Graphviz placement and libavoid routing adapters. */
 #include "diagram_engine.hpp"
+#include "connector_path.hpp"
 #include <cgraph.h>
 #include <gvc.h>
 #include <libavoid/libavoid.h>
@@ -16,8 +17,11 @@
 
 namespace diagram {
 namespace {
-constexpr double tolerance = 1e-6;
-constexpr double clearance = 8;
+constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
+    {"square", ConnectorStyle::Square},
+    {"rounded", ConnectorStyle::Rounded},
+    {"flowing", ConnectorStyle::Flowing},
+};
 std::mutex graphviz_mutex;
 std::string *graphviz_message = nullptr; // Only accessed under graphviz_mutex.
 std::atomic_uint64_t next_identity{1};
@@ -48,8 +52,8 @@ bool bounded(Point point) {
            std::abs(point.x) <= 100000000 && std::abs(point.y) <= 100000000;
 }
 bool overlaps(const Node &a, Point ap, const Node &b, Point bp) {
-    return ap.x + a.width > bp.x + tolerance && bp.x + b.width > ap.x + tolerance &&
-           ap.y + a.height > bp.y + tolerance && bp.y + b.height > ap.y + tolerance;
+    return ap.x + a.width > bp.x + geometry_epsilon && bp.x + b.width > ap.x + geometry_epsilon &&
+           ap.y + a.height > bp.y + geometry_epsilon && bp.y + b.height > ap.y + geometry_epsilon;
 }
 bool near(double a, double b);
 void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true) {
@@ -86,7 +90,7 @@ Point port_position(const Node &node, const std::string &port) {
     return {node.position.x + (port == "east" ? node.width : 0),
             node.position.y + node.height / 2};
 }
-bool near(double a, double b) { return std::abs(a - b) <= tolerance; }
+bool near(double a, double b) { return std::abs(a - b) <= geometry_epsilon; }
 bool finite(Point p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
 int capture_graphviz(char *message) noexcept {
@@ -199,10 +203,10 @@ bool segment_hits(Point a, Point b, const Node &node) {
     const double top = node.position.y - clearance;
     const double bottom = node.position.y + node.height + clearance;
     if (near(a.y, b.y))
-        return a.y > top + tolerance && a.y < bottom - tolerance &&
-               std::max(a.x, b.x) > left + tolerance && std::min(a.x, b.x) < right - tolerance;
-    return a.x > left + tolerance && a.x < right - tolerance &&
-           std::max(a.y, b.y) > top + tolerance && std::min(a.y, b.y) < bottom - tolerance;
+        return a.y > top + geometry_epsilon && a.y < bottom - geometry_epsilon &&
+               std::max(a.x, b.x) > left + geometry_epsilon && std::min(a.x, b.x) < right - geometry_epsilon;
+    return a.x > left + geometry_epsilon && a.x < right - geometry_epsilon &&
+           std::max(a.y, b.y) > top + geometry_epsilon && std::min(a.y, b.y) < bottom - geometry_epsilon;
 }
 void validate_route(const Snapshot &snapshot, const Edge &edge) {
     const auto &points = edge.points;
@@ -216,8 +220,8 @@ void validate_route(const Snapshot &snapshot, const Edge &edge) {
     const double source_out = next.x - source.x;
     const double target_out = previous.x - target.x; // Reverse at the target.
     if (!near(next.y, source.y) || !near(previous.y, target.y) ||
-        (edge.source_port == "east" ? source_out <= tolerance : source_out >= -tolerance) ||
-        (edge.target_port == "east" ? target_out <= tolerance : target_out >= -tolerance))
+        (edge.source_port == "east" ? source_out <= geometry_epsilon : source_out >= -geometry_epsilon) ||
+        (edge.target_port == "east" ? target_out <= geometry_epsilon : target_out >= -geometry_epsilon))
         fail(-3, "route", edge.id, "route violates the port direction");
     for (std::size_t i = 0; i < points.size(); ++i) {
         if (!finite(points[i])) fail(-3, "route", edge.id, "non-finite route point");
@@ -294,7 +298,12 @@ std::string json(const std::string &text) {
     }
     return result + '"';
 }
-void serialize(Snapshot &snapshot) {
+std::string_view connector_style_name(ConnectorStyle style) {
+    for (const auto &[name, value] : connector_styles)
+        if (value == style) return name;
+    throw std::logic_error("invalid connector style");
+}
+void serialize(Snapshot &snapshot, ConnectorStyle style) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
     auto bounds = [&](Point p) {
@@ -305,7 +314,20 @@ void serialize(Snapshot &snapshot) {
         bounds(node.position);
         bounds({node.position.x + node.width, node.position.y + node.height});
     }
-    for (const auto &edge : snapshot.edges) for (Point p : edge.points) bounds(p);
+    std::vector<std::vector<PathCommand>> paths;
+    paths.reserve(snapshot.edges.size());
+    for (const auto &edge : snapshot.edges) {
+        for (Point p : edge.points) bounds(p);
+        const auto &path = paths.emplace_back(connector_path(snapshot.nodes, edge, style));
+        for (const auto &command : path) {
+            bounds(command.end);
+            // The control polygon contains the full Bézier segment.
+            if (command.op == 'C') {
+                bounds(command.control1);
+                bounds(command.control2);
+            }
+        }
+    }
     left -= 16; top -= 16; right += 16; bottom += 16;
     std::ostringstream svg, geometry;
     svg.imbue(std::locale::classic()); geometry.imbue(std::locale::classic());
@@ -316,14 +338,21 @@ void serialize(Snapshot &snapshot) {
         << "<defs><marker id=\"arrow\" viewBox=\"0 0 8 8\" refX=\"8\" refY=\"4\" "
         << "markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
         << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"#475569\"/></marker></defs>\n";
-    geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"bounds\":["
+    geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
+             << connector_style_name(style) << "\",\"bounds\":["
              << left << ',' << top << ',' << right - left << ',' << bottom - top << "],\"nodes\":[";
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
         svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
             << "\" fill=\"none\" stroke=\"#475569\" stroke-width=\"1.5\" marker-end=\"url(#arrow)\" d=\"";
-        for (std::size_t p = 0; p < edge.points.size(); ++p)
-            svg << (p == 0 ? "M" : " L") << edge.points[p].x << ' ' << edge.points[p].y;
+        for (const auto &command : paths[i]) {
+            if (command.op != 'M') svg << ' ';
+            svg << command.op;
+            if (command.op == 'C')
+                svg << command.control1.x << ' ' << command.control1.y << ' '
+                    << command.control2.x << ' ' << command.control2.y << ' ';
+            svg << command.end.x << ' ' << command.end.y;
+        }
         svg << "\"/>\n";
     }
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
@@ -358,6 +387,16 @@ void serialize(Snapshot &snapshot) {
         for (std::size_t p = 0; p < edge.points.size(); ++p) {
             if (p) geometry << ',';
             geometry << '[' << edge.points[p].x << ',' << edge.points[p].y << ']';
+        }
+        geometry << "],\"path\":[";
+        for (std::size_t p = 0; p < paths[i].size(); ++p) {
+            if (p) geometry << ',';
+            const auto &command = paths[i][p];
+            geometry << "[\"" << command.op << "\",";
+            if (command.op == 'C')
+                geometry << command.control1.x << ',' << command.control1.y << ','
+                         << command.control2.x << ',' << command.control2.y << ',';
+            geometry << command.end.x << ',' << command.end.y << ']';
         }
         geometry << "]}";
     }
@@ -475,6 +514,16 @@ void Document::unpin(const std::string &id) {
     auto &node = nodes[find_node(nodes, id, "unpin")];
     if (node.pinned) { node.pinned = false; advance_revision(*this); }
 }
+void Document::set_connector_style(std::string_view style) {
+    require_open(*this, "set_connector_style");
+    for (const auto &[name, value] : connector_styles) {
+        if (style == name) {
+            connector_style_ = value;
+            return;
+        }
+    }
+    fail(-1, "set_connector_style", "", "unknown connector style (use square, rounded or flowing)");
+}
 std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     require_open(*this, "capture");
     if (settings.seed < 1 || settings.seed > 2147483647) fail(-1, "capture", "", "seed is outside 1..2147483647");
@@ -549,7 +598,8 @@ std::shared_ptr<const Snapshot> finish(const Document &document,
     }
     validate_nodes(result->nodes);
     result->diagnostic = positions.diagnostic;
-    route(*result); serialize(*result);
+    route(*result);
+    serialize(*result, document.connector_style());
     result->diagnostic.operation = "reflow";
     return result;
 }

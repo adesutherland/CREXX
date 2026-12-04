@@ -143,7 +143,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
 enum class Operation { create, add_node, add_edge, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_positions, capture, reflow, reroute,
-                       move, pin, unpin, positioner_name, positioner_capabilities, position,
+                       move, pin, unpin, set_connector_style, positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
                        node_ids, widths, heights, edge_sources, edge_targets, previous_x, previous_y,
                        pin_x, pin_y, pinned, document_id, revision, seed, use_previous, has_previous, has_cycles };
@@ -207,6 +207,21 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             const int status = diagnostic.code;
             integer(result, status);
             if (status == 0) document.commit_edit(candidate);
+            document.diagnostic = std::move(diagnostic);
+            break;
+        }
+        case Operation::set_connector_style: {
+            auto &document = *resource(args[0], Kind::document).document;
+            constexpr auto name = "set_connector_style";
+            diagram::Diagnostic diagnostic{0, name, "", ""};
+            try {
+                const auto style = document.closed ? std::string{} : input(args[1], name, 7);
+                integer(result, 0); // Publish before changing the document preference.
+                document.set_connector_style(style);
+            } catch (const diagram::Error &error) {
+                diagnostic = error.diagnostic;
+                integer(result, diagnostic.code);
+            }
             document.diagnostic = std::move(diagnostic);
             break;
         }
@@ -379,6 +394,7 @@ DIAGRAM_METHOD(reroute_document, reroute)
 DIAGRAM_METHOD(move_node, move)
 DIAGRAM_METHOD(pin_node, pin)
 DIAGRAM_METHOD(unpin_node, unpin)
+DIAGRAM_METHOD(set_connector_style, set_connector_style)
 DIAGRAM_METHOD(positioner_name, positioner_name)
 DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
 DIAGRAM_METHOD(native_position, position)
@@ -469,6 +485,7 @@ ADDMETHODPROC(reroute_document, "diagram.document", "reroute", ".diagram..result
 ADDMETHODPROC(move_node, "diagram.document", "move", ".int", "id=.string,dx=.float,dy=.float");
 ADDMETHODPROC(pin_node, "diagram.document", "pin", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(unpin_node, "diagram.document", "unpin", ".int", "id=.string");
+ADDMETHODPROC(set_connector_style, "diagram.document", "set_connector_style", ".int", "style=.string");
 ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_id=.string,message=.string");
 ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");
