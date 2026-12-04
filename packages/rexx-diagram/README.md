@@ -619,6 +619,31 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    **STEP04.1 — Done (local slice):** pluggable dot/neato/Rexx positioning,
    same-input comparison and exact move/pin/reroute/reflow under the contract
    above, including fractional hard anchors; depends on STEP03.
+
+   For the six-node service diagram Adrian prefers dot, followed by the Rexx
+   layered positioner, then neato. Keep dot as the starting layout for directed
+   examples, Rexx as the editable layered alternative, and neato available for
+   free placement and the existing pinned reflow.
+
+   **STEP04.2 — Open. Curved connectors (AC04, AC06).** Let Rexx choose a connector
+   style independently of the positioner. First compare square and rounded
+   orthogonal paths on one frozen layout. Libavoid can already turn polyline
+   corners into Bézier segments. Validate each curve against the eight-point
+   obstacle clearance and the named port directions. Keep a tight corner square
+   when rounding would cut into an obstacle's clearance. Expose the drawn
+   segments and control points in JSON so a reviewer can match them to the SVG;
+   retain the orthogonal waypoints and their existing metrics. Exercise an
+   obstructed route and a move/reroute with a pinned neighbour. Evaluate flowing
+   splines on the same fixtures as a second style.
+   [Libavoid curve API](https://www.adaptagrams.org/documentation/classAvoid_1_1Polygon.html)
+
+   **STEP04.3 — Open. Refine a layered layout after an edit (AC04, AC06).**
+   Start with dot or Rexx positions. In the service example, pin API, align Cache
+   above Worker with a specified gap, and reroute. Verify the pin and relative
+   placement, preserve unaffected positions wherever feasible, and report
+   conflicting constraint IDs. Use movement and connector crossings alongside
+   the paired previews to judge refinements. Follow with soft placement
+   preferences, then parent-relative children and ports under AC05.
 5. **STEP05 — Open: extend Rexx authoring.** Depends on the relevant STEP04
    contracts and STEP03 RXPA consumer. Add Rexx-authored shapes and graph/diagram
    formats on that existing library/example foundation (AC07).
