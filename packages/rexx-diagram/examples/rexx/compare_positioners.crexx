@@ -1,6 +1,7 @@
 /**
  * Compare native and Rexx positioners, then move, pin, reroute and reflow.
  * Compare connector styles on the same dot positions before and after an edit.
+ * Refine fresh and manually nudged dot positions with a named relation.
  * @docType example
  */
 options levelb
@@ -70,6 +71,43 @@ compare_connectors: procedure = .void
   call write_result document.reroute(), prefix || "rounded-after"
   call require square.geometry() = square_geometry, "square snapshot survives style changes and rerouting"
   call require rounded.geometry() = rounded_geometry & rounded.svg() = rounded_svg, "rounded snapshot survives style changes and rerouting"
+  call require document.unpin("worker") = 0, "unpin worker after connector comparison"
+  return
+
+/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
+compare_refinement: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
+  prefix = output_dir || "/refine-"
+  settings = .diagram..layout_settings(17, 0)
+  call require document.set_connector_style("square") = 0, "select square connectors for refinement"
+  input = document.capture(settings)
+  call write_result document.reflow(input, dot.position(input)), prefix || "dot-before"
+
+  before = document.capture(settings)
+  ids = before.node_ids()
+  x = before.previous_x()
+  y = before.previous_y()
+  api_index = 0
+  do node = 1 to ids[0]
+    if ids[node] = "api" then do
+      api_index = node
+      leave
+    end
+  end
+  call require api_index > 0, "find API in the dot layout"
+  call require document.pin("api", x[api_index], y[api_index]) = 0, "pin API at its dot position"
+  relation = "cache-above-worker"
+  call require document.add_above(relation, "cache", "worker", 36.0) = 0, "require Cache above Worker"
+  call write_result document.refine(), prefix || "dot-after"
+
+  /* Publish a second starting layout with Cache displaced from the relation. */
+  call require document.remove_constraint(relation) = 0, "remove the relation before nudging Cache"
+  call require document.move("cache", 24.0, -24.0) = 0, "nudge Cache right and up"
+  call write_result document.reroute(), prefix || "nudged-before"
+  call require document.add_above(relation, "cache", "worker", 36.0) = 0, "restore the Cache above Worker relation"
+  call write_result document.refine(), prefix || "nudged-after"
+  call require document.remove_constraint(relation) = 0, "remove the comparison relation"
+  call require document.unpin("api") = 0, "unpin API after refinement"
   return
 
 /** @param args optional existing output directory @return zero on success */
@@ -118,6 +156,7 @@ main: procedure = .int
   call write_result result, output_dir || "/edited-reflow"
   call require document.unpin("audit") = 0, "unpin audit"
   call compare_connectors document, dot, output_dir
+  call compare_refinement document, dot, output_dir
   call require document.close() = 0, "close comparison document"
   call require document.set_connector_style("square") = -2, "closed document rejects connector style"
   call require length(result.geometry()) > 0, "edited snapshot survives close"

@@ -47,6 +47,138 @@ check_failure: procedure = .void
   call require document.last_result().geometry() = previous, "failure preserves previous result"
   return
 
+/** @param input captured four-node refinement model @return deliberately misaligned positions */
+unaligned_positions: procedure = .diagram..positions
+  arg input = .diagram..layout_input
+  candidate = .diagram..positions(input, "fixture-unaligned", 0)
+  call require candidate.set("Aster", 20.0, 0.0) = 0, "unaligned Aster"
+  call require candidate.set("Birch", 240.0, 65.0) = 0, "unaligned Birch"
+  call require candidate.set("Cedar", 400.0, 180.0) = 0, "unaligned Cedar"
+  call require candidate.set("Dogwood", 650.0, 80.0) = 0, "unaligned Dogwood"
+  return candidate
+
+/** Check the exact top-left position at a known insertion-order index. */
+check_working_position: procedure = .void
+  arg input = .diagram..layout_input, node = .int, x = .float, y = .float, message = .string
+  xs = input.previous_x()
+  ys = input.previous_y()
+  call require xs[node] = x & ys[node] = y, message
+  return
+
+/** @param settings settings for the refinement cases */
+check_refinement: procedure = .void
+  arg settings = .diagram..layout_settings
+  document = .diagram..document()
+  call check_failure document, document.refine(), -5, ""
+  call require document.add_node("Aster", "Aster", 100.0, 40.0) = 0, "refinement top node"
+  call require document.add_node("Birch", "Birch", 80.0, 30.0) = 0, "refinement middle node"
+  call require document.add_node("Cedar", "Cedar", 120.0, 50.0) = 0, "refinement lower reference"
+  call require document.add_node("Dogwood", "Dogwood", 90.0, 40.0) = 0, "refinement isolated node"
+  input = document.capture(settings)
+  baseline = document.reflow(input, unaligned_positions(input))
+  call require baseline.status() = 0, "publish unaligned positions"
+  original = baseline.geometry()
+  previous = original
+
+  call require document.add_above("too-far", "Cedar", "Dogwood", 100000100.0) = 0, "finite gap outside layout reach"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  call require rejected.diagnostic().object_id() = "too-far", "out-of-bounds refinement identifies constraint"
+  call check_working_position document.capture(settings), 3, 400.0, 180.0, "out-of-bounds refinement preserves working Cedar"
+  call require document.remove_constraint("too-far") = 0, "remove out-of-bounds intent"
+
+  input = document.capture(settings)
+  candidate = unaligned_positions(input)
+  call require document.add_above("step-one", "Aster", "Birch", 12.0) = 0, "record upper relation"
+  call check_failure document, document.reflow(input, candidate), -7, previous
+  call require document.add_above("step-two", "Birch", "Cedar", 20.0) = 0, "record lower relation"
+  input = document.capture(settings)
+  call require document.add_above("step-one", "Aster", "Birch", 12.0) = -1, "duplicate constraint ID"
+  call require document.add_above("unused", "Aster", "Cedar", -1.0) = -1, "negative gap"
+  call require document.add_above("unused", "Aster", "Aster", 0.0) = -1, "same node on both ends"
+  call require document.add_above("unused", "Aster", "missing", 0.0) = -1, "unknown constraint endpoint"
+  call require document.add_above(copies("x", 257), "Aster", "Birch", 0.0) = -1, "constraint ID byte limit"
+  call require document.remove_constraint("STEP-ONE") = -1, "constraint IDs are case-sensitive"
+  call require document.capture(settings).revision() = input.revision(), "invalid constraint edits preserve revision"
+  rejected = document.reflow(input, unaligned_positions(input))
+  call check_failure document, rejected, -1, previous
+  call require rejected.diagnostic().operation() = "reflow" & rejected.diagnostic().object_id() = "step-one", "reflow validates existing relations"
+
+  call require document.move("Dogwood", -240.0, -2.0) = 0, "place blocker at the solved top position"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  diagnostic = rejected.diagnostic()
+  call require diagnostic.object_id() = "step-one", "overlap identifies responsible constraint"
+  call require pos("Aster", diagnostic.message()) > 0 & pos("Dogwood", diagnostic.message()) > 0, "overlap identifies both rectangles"
+  call check_working_position document.capture(settings), 1, 20.0, 0.0, "blocked refinement preserves working Aster"
+  call require document.move("Dogwood", 240.0, 2.0) = 0, "restore isolated node"
+
+  refined = document.refine()
+  call require refined.status() = 0, refined.diagnostic().message()
+  working = document.capture(settings)
+  /* Common center 460. Cedar stays at y=180. Subtract height and gap at each step. */
+  call check_working_position working, 1, 410.0, 78.0, "upper unequal-width center and exact gap"
+  call check_working_position working, 2, 420.0, 130.0, "middle unequal-width center and exact gap"
+  call check_working_position working, 3, 400.0, 180.0, "unpinned lower reference stays fixed"
+  call check_working_position working, 4, 650.0, 80.0, "isolated rectangle stays fixed"
+  repeated = document.refine()
+  call require repeated.status() = 0 & repeated.svg() = refined.svg(), "repeat refinement preserves geometry"
+  previous = repeated.geometry()
+  call require document.move("Aster", 18.0, 0.0) = 0, "move can leave a pending relation"
+  rejected = document.reroute()
+  call check_failure document, rejected, -1, previous
+  call require rejected.diagnostic().operation() = "reroute" & rejected.diagnostic().object_id() = "step-one", "reroute rejects pending relation"
+  call check_working_position document.capture(settings), 1, 428.0, 78.0, "failed reroute preserves manual move"
+  repaired = document.refine()
+  call require repaired.status() = 0 & repaired.svg() = refined.svg(), "refine resolves the pending relation"
+
+  call require document.pin("Birch", 420.25, 130.5) = 0, "pin the middle of the chain"
+  pinned = document.refine()
+  call require pinned.status() = 0, pinned.diagnostic().message()
+  working = document.capture(settings)
+  call check_working_position working, 1, 410.25, 78.5, "exact pin translates the top"
+  call check_working_position working, 2, 420.25, 130.5, "exact middle pin"
+  call check_working_position working, 3, 400.25, 180.5, "exact pin translates lower reference"
+  previous = pinned.geometry()
+
+  call require document.pin("Cedar", 400.25, 240.5) = 0, "record a non-overlapping incompatible pin"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  diagnostic = rejected.diagnostic()
+  call require diagnostic.operation() = "refine" & diagnostic.object_id() = "step-two", "pin conflict identifies its relation"
+  message = diagnostic.message()
+  call require pos("Birch", message) > 0 & pos("Cedar", message) > 0, "pin conflict identifies both anchors"
+  call check_working_position document.capture(settings), 3, 400.25, 180.5, "failed refinement preserves working Cedar"
+  call require document.unpin("Cedar") = 0, "remove incompatible pin"
+
+  call require document.add_above("conflicting-total", "Aster", "Cedar", 90.0) = 0, "record incompatible composed gap"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  diagnostic = rejected.diagnostic()
+  message = diagnostic.message()
+  call require pos("step-one", message) > 0 & pos("step-two", message) > 0 & pos("conflicting-total", message) > 0, "conflict identifies all relation IDs"
+  id = diagnostic.object_id()
+  call require id = "step-one" | id = "step-two" | id = "conflicting-total", "conflict diagnostic is associated with a relation"
+  call require document.remove_constraint("conflicting-total") = 0, "remove composed conflict"
+  input = document.capture(settings)
+  candidate = unaligned_positions(input)
+  call require document.remove_constraint("step-one") = 0, "remove upper intent"
+  call check_failure document, document.reflow(input, candidate), -7, previous
+  call require document.move("Aster", 18.0, 0.0) = 0, "move the newly unconstrained top rectangle"
+  remaining = document.reroute()
+  call require remaining.status() = 0, remaining.diagnostic().message()
+  call check_working_position document.capture(settings), 1, 428.25, 78.5, "reroute keeps unconstrained position"
+  call require pos('"step-one"', remaining.geometry()) = 0 & pos('"step-two"', remaining.geometry()) > 0, "new snapshot reflects constraint removal"
+  call require pos('"step-one"', pinned.geometry()) > 0, "previous snapshot retains removed intent"
+  call require baseline.geometry() = original, "baseline snapshot retains original positions"
+
+  previous = remaining.geometry()
+  call require document.close() = 0, "close refinement document"
+  call require document.add_above("closed", "Aster", "Birch", 0.0) = -2, "closed document refuses constraint creation"
+  call require document.remove_constraint("step-two") = -2, "closed document refuses constraint removal"
+  call check_failure document, document.refine(), -2, previous
+  return
+
 /** @param args optional existing output directory @return zero on success */
 main: procedure = .int
   arg args = .string[]
@@ -54,6 +186,7 @@ main: procedure = .int
   output_dir = "."
   if args[0] = 1 then output_dir = args[1]
   settings = .diagram..layout_settings(23, 0)
+  call check_refinement settings
   document = new_dag()
   input = document.capture(settings)
   dot = .diagram..dot_positioner() as .diagram..positioner

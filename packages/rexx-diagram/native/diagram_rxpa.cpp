@@ -142,8 +142,9 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
 
 enum class Operation { create, add_node, add_edge, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
-                       create_settings, create_dot, create_neato, create_positions, capture, reflow, reroute,
-                       move, pin, unpin, set_connector_style, positioner_name, positioner_capabilities, position,
+                       create_settings, create_dot, create_neato, create_positions, capture, reflow, reroute, refine,
+                       move, pin, unpin, add_above, remove_constraint, set_connector_style,
+                       positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
                        node_ids, widths, heights, edge_sources, edge_targets, previous_x, previous_y,
                        pin_x, pin_y, pinned, document_id, revision, seed, use_previous, has_previous, has_cycles };
@@ -185,11 +186,14 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::add_edge:
         case Operation::move:
         case Operation::pin:
-        case Operation::unpin: {
+        case Operation::unpin:
+        case Operation::add_above:
+        case Operation::remove_constraint: {
             auto &document = *resource(args[0], Kind::document).document;
             const char *name = operation == Operation::add_node ? "add_node" :
                 operation == Operation::add_edge ? "add_edge" : operation == Operation::move ? "move" :
-                operation == Operation::pin ? "pin" : "unpin";
+                operation == Operation::pin ? "pin" : operation == Operation::unpin ? "unpin" :
+                operation == Operation::add_above ? "add_above" : "remove_constraint";
             diagram::Diagnostic diagnostic{0, name, "", ""};
             auto candidate = document;
             try {
@@ -202,7 +206,12 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
                     candidate.move(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
                 else if (operation == Operation::pin)
                     candidate.pin(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
-                else candidate.unpin(input(args[1], name, 256));
+                else if (operation == Operation::unpin)
+                    candidate.unpin(input(args[1], name, 256));
+                else if (operation == Operation::add_above)
+                    candidate.add_above(input(args[1], name, 256), input(args[2], name, 256),
+                                        input(args[3], name, 256), GETFLOAT(args[4]));
+                else candidate.remove_constraint(input(args[1], name, 256));
             } catch (const diagram::Error &error) { diagnostic = error.diagnostic; }
             const int status = diagnostic.code;
             integer(result, status);
@@ -227,13 +236,16 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         }
         case Operation::layout:
         case Operation::reroute:
+        case Operation::refine:
         case Operation::reflow: {
             auto &document = *resource(args[0], Kind::document).document;
-            const char *name = operation == Operation::layout ? "layout" : operation == Operation::reroute ? "reroute" : "reflow";
+            const char *name = operation == Operation::layout ? "layout" : operation == Operation::reroute ? "reroute" :
+                operation == Operation::refine ? "refine" : "reflow";
             std::shared_ptr<const diagram::Snapshot> snapshot;
             try {
                 if (operation == Operation::layout) snapshot = diagram::layout(document);
                 else if (operation == Operation::reroute) snapshot = diagram::reroute(document);
+                else if (operation == Operation::refine) snapshot = diagram::refine(document);
                 else {
                     if (!ISINITIALIZED(args[1]) || !ISINITIALIZED(args[2]))
                         throw diagram::Error({-1, name, "", "uninitialized input or candidate"});
@@ -391,9 +403,12 @@ DIAGRAM_METHOD(diagnostic_message, message)
 DIAGRAM_METHOD(capture_document, capture)
 DIAGRAM_METHOD(reflow_document, reflow)
 DIAGRAM_METHOD(reroute_document, reroute)
+DIAGRAM_METHOD(refine_document, refine)
 DIAGRAM_METHOD(move_node, move)
 DIAGRAM_METHOD(pin_node, pin)
 DIAGRAM_METHOD(unpin_node, unpin)
+DIAGRAM_METHOD(add_above, add_above)
+DIAGRAM_METHOD(remove_constraint, remove_constraint)
 DIAGRAM_METHOD(set_connector_style, set_connector_style)
 DIAGRAM_METHOD(positioner_name, positioner_name)
 DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
@@ -482,9 +497,12 @@ ADDMETHODPROC(close_document, "diagram.document", "close", ".int", "");
 ADDMETHODPROC(capture_document, "diagram.document", "capture", ".diagram..layout_input", "settings=.diagram..layout_settings");
 ADDMETHODPROC(reflow_document, "diagram.document", "reflow", ".diagram..result", "input=.diagram..layout_input,positions=.diagram..positions");
 ADDMETHODPROC(reroute_document, "diagram.document", "reroute", ".diagram..result", "");
+ADDMETHODPROC(refine_document, "diagram.document", "refine", ".diagram..result", "");
 ADDMETHODPROC(move_node, "diagram.document", "move", ".int", "id=.string,dx=.float,dy=.float");
 ADDMETHODPROC(pin_node, "diagram.document", "pin", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(unpin_node, "diagram.document", "unpin", ".int", "id=.string");
+ADDMETHODPROC(add_above, "diagram.document", "add_above", ".int", "id=.string,upper=.string,lower=.string,gap=.float");
+ADDMETHODPROC(remove_constraint, "diagram.document", "remove_constraint", ".int", "id=.string");
 ADDMETHODPROC(set_connector_style, "diagram.document", "set_connector_style", ".int", "style=.string");
 ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_id=.string,message=.string");

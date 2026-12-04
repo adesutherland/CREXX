@@ -17,6 +17,8 @@
 
 namespace diagram {
 namespace {
+constexpr double position_limit = 100000000;
+constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
 constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"square", ConnectorStyle::Square},
     {"rounded", ConnectorStyle::Rounded},
@@ -49,22 +51,46 @@ void advance_revision(Document &document) {
 }
 bool bounded(Point point) {
     return std::isfinite(point.x) && std::isfinite(point.y) &&
-           std::abs(point.x) <= 100000000 && std::abs(point.y) <= 100000000;
+           std::abs(point.x) <= position_limit && std::abs(point.y) <= position_limit;
 }
 bool overlaps(const Node &a, Point ap, const Node &b, Point bp) {
     return ap.x + a.width > bp.x + geometry_epsilon && bp.x + b.width > ap.x + geometry_epsilon &&
            ap.y + a.height > bp.y + geometry_epsilon && bp.y + b.height > ap.y + geometry_epsilon;
 }
-bool near(double a, double b);
-void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true) {
+bool near(double a, double b) { return std::abs(a - b) <= geometry_epsilon; }
+bool near(Point a, Point b) { return near(a.x, b.x) && near(a.y, b.y); }
+bool matches_above(const Node &upper, Point up, const Node &lower, Point down, double gap) {
+    return near(up.x + upper.width / 2, down.x + lower.width / 2) &&
+           near(down.y - up.y - upper.height, gap);
+}
+[[noreturn]] void fail_constraints(const std::vector<AboveConstraint> &constraints,
+    const char *operation, std::vector<std::size_t> involved, std::string message) {
+    std::sort(involved.begin(), involved.end());
+    involved.erase(std::unique(involved.begin(), involved.end()), involved.end());
+    message += " (constraints:";
+    for (const auto index : involved) message += " '" + constraints[index].id + "'";
+    fail(-1, operation, constraints[involved.front()].id, message + ')');
+}
+void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true,
+                    const char *operation = "reflow", const LayoutInput *input = nullptr) {
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        if (!bounded(nodes[i].position)) fail(-1, "reflow", nodes[i].id, "invalid or out-of-range position");
-        if (enforce_pins && nodes[i].pinned && (!near(nodes[i].position.x, nodes[i].anchor.x) ||
-                               !near(nodes[i].position.y, nodes[i].anchor.y)))
-            fail(-1, "reflow", nodes[i].id, "candidate violates an exact pin");
-        for (std::size_t j = 0; j < i; ++j)
-            if (overlaps(nodes[i], nodes[i].position, nodes[j], nodes[j].position))
-                fail(-1, "reflow", nodes[i].id, "node overlaps " + nodes[j].id);
+        if (!bounded(nodes[i].position)) fail(-1, operation, nodes[i].id, "invalid or out-of-range position");
+        if (enforce_pins && nodes[i].pinned && !near(nodes[i].position, nodes[i].anchor))
+            fail(-1, operation, nodes[i].id, "candidate violates an exact pin");
+        for (std::size_t j = 0; j < i; ++j) {
+            if (!overlaps(nodes[i], nodes[i].position, nodes[j], nodes[j].position)) continue;
+            if (input) {
+                std::vector<std::size_t> involved;
+                for (std::size_t link = 0; link < input->constraints.size(); ++link) {
+                    const auto &relation = input->constraints[link];
+                    if (relation.upper == i || relation.lower == i || relation.upper == j || relation.lower == j)
+                        involved.push_back(link);
+                }
+                if (!involved.empty()) fail_constraints(input->constraints, operation, std::move(involved),
+                    "node '" + nodes[i].id + "' overlaps node '" + nodes[j].id + "'");
+            }
+            fail(-1, operation, nodes[i].id, "node overlaps " + nodes[j].id);
+        }
     }
 }
 bool cyclic(const std::vector<Node> &nodes, const std::vector<Edge> &edges) {
@@ -90,8 +116,191 @@ Point port_position(const Node &node, const std::string &port) {
     return {node.position.x + (port == "east" ? node.width : 0),
             node.position.y + node.height / 2};
 }
-bool near(double a, double b) { return std::abs(a - b) <= geometry_epsilon; }
 bool finite(Point p) { return std::isfinite(p.x) && std::isfinite(p.y); }
+
+class AboveRelations {
+public:
+    explicit AboveRelations(const LayoutInput &input) : input_(input), incident_(input.nodes.size()) {
+        for (std::size_t link = 0; link < input_.constraints.size(); ++link) {
+            const auto &relation = input_.constraints[link];
+            incident_[relation.upper].push_back(link);
+            incident_[relation.lower].push_back(link);
+        }
+    }
+
+    void validate(const std::vector<Node> &nodes, const char *operation) const {
+        check_order(operation);
+        for (std::size_t link = 0; link < input_.constraints.size(); ++link) {
+            const auto &relation = input_.constraints[link];
+            const auto &upper = nodes[relation.upper], &lower = nodes[relation.lower];
+            if (!matches_above(upper, upper.position, lower, lower.position, relation.gap))
+                fail_constraints(input_.constraints, operation, {link},
+                    "node '" + upper.id + "' must be centered above node '" + lower.id +
+                    "' at the requested edge gap");
+        }
+    }
+
+    void solve(std::vector<Point> &points) const {
+        check_order("refine");
+        std::vector<bool> visited(input_.nodes.size());
+        std::vector<std::size_t> parent(input_.nodes.size(), no_index);
+        std::vector<long double> offset(input_.nodes.size());
+        for (std::size_t first = 0; first < input_.nodes.size(); ++first) {
+            if (visited[first]) continue;
+            if (incident_[first].empty()) {
+                if (input_.nodes[first].pinned) points[first] = input_.nodes[first].anchor;
+                continue;
+            }
+            auto component = collect_component(first, visited, parent, offset);
+            place_component(component, parent, offset, points);
+        }
+    }
+
+private:
+    const LayoutInput &input_;
+    std::vector<std::vector<std::size_t>> incident_;
+
+    std::size_t other(std::size_t node, std::size_t link) const {
+        const auto &relation = input_.constraints[link];
+        return node == relation.upper ? relation.lower : relation.upper;
+    }
+
+    void check_order(const char *operation) const {
+        enum class Mark { Unseen, Active, Done };
+        std::vector<Mark> marks(input_.nodes.size(), Mark::Unseen);
+        std::vector<std::size_t> parent(input_.nodes.size(), no_index);
+        auto visit = [&](auto &walk, std::size_t node) -> void {
+            marks[node] = Mark::Active;
+            for (const auto link : incident_[node]) {
+                const auto &relation = input_.constraints[link];
+                if (relation.upper != node) continue;
+                const auto lower = relation.lower;
+                if (marks[lower] == Mark::Active) {
+                    auto involved = path_between(node, lower, parent);
+                    involved.push_back(link);
+                    fail_constraints(input_.constraints, operation, std::move(involved),
+                        "cyclic above relations at nodes '" + input_.nodes[node].id + "' and '" +
+                        input_.nodes[lower].id + "'");
+                }
+                if (marks[lower] == Mark::Unseen) {
+                    parent[lower] = link;
+                    walk(walk, lower);
+                }
+            }
+            marks[node] = Mark::Done;
+        };
+        for (std::size_t i = 0; i < input_.nodes.size(); ++i)
+            if (marks[i] == Mark::Unseen) visit(visit, i);
+    }
+
+    std::vector<std::size_t> path_between(std::size_t from, std::size_t to,
+                                         const std::vector<std::size_t> &parent) const {
+        auto path_to_root = [&](std::size_t node) {
+            std::vector<std::size_t> path;
+            while (parent[node] != no_index) {
+                const auto link = parent[node];
+                path.push_back(link);
+                node = other(node, link);
+            }
+            return path;
+        };
+        auto path = path_to_root(from), tail = path_to_root(to);
+        while (!path.empty() && !tail.empty() && path.back() == tail.back()) {
+            path.pop_back();
+            tail.pop_back();
+        }
+        path.insert(path.end(), tail.begin(), tail.end());
+        return path;
+    }
+
+    std::vector<std::size_t> collect_component(std::size_t first, std::vector<bool> &visited,
+        std::vector<std::size_t> &parent, std::vector<long double> &offset) const {
+        std::vector<std::size_t> component{first};
+        visited[first] = true;
+        for (std::size_t at = 0; at < component.size(); ++at) {
+            const auto node = component[at];
+            for (const auto link : incident_[node]) {
+                const auto &relation = input_.constraints[link];
+                const long double distance = input_.nodes[relation.upper].height +
+                                             static_cast<long double>(relation.gap);
+                if (distance > 2 * position_limit + geometry_epsilon)
+                    fail_constraints(input_.constraints, "refine", {link},
+                        "edge gap between nodes '" + input_.nodes[relation.upper].id + "' and '" +
+                        input_.nodes[relation.lower].id + "' exceeds the position bounds");
+                const auto next = other(node, link);
+                const auto next_offset = offset[node] + (node == relation.upper ? distance : -distance);
+                if (!visited[next]) {
+                    visited[next] = true;
+                    offset[next] = next_offset;
+                    parent[next] = link;
+                    component.push_back(next);
+                } else if (std::abs(offset[next] - next_offset) > geometry_epsilon) {
+                    auto involved = path_between(node, next, parent);
+                    involved.push_back(link);
+                    fail_constraints(input_.constraints, "refine", std::move(involved),
+                        "incompatible edge gaps between nodes '" + input_.nodes[node].id + "' and '" +
+                        input_.nodes[next].id + "'");
+                }
+            }
+        }
+        return component;
+    }
+
+    bool matches_neighbors(std::size_t index, Point point, const std::vector<Point> &points) const {
+        for (const auto link : incident_[index]) {
+            const auto &relation = input_.constraints[link];
+            const auto up = relation.upper == index ? point : points[relation.upper];
+            const auto down = relation.lower == index ? point : points[relation.lower];
+            if (!matches_above(input_.nodes[relation.upper], up, input_.nodes[relation.lower], down, relation.gap))
+                return false;
+        }
+        return true;
+    }
+
+    void place_component(const std::vector<std::size_t> &component,
+        const std::vector<std::size_t> &parent, const std::vector<long double> &offset,
+        std::vector<Point> &points) const {
+        std::size_t pinned = no_index, terminal = no_index;
+        bool unchanged = true;
+        for (const auto index : component) {
+            const auto &node = input_.nodes[index];
+            if (node.pinned) {
+                pinned = std::min(pinned, index);
+                unchanged = unchanged && node.anchor.x == node.position.x && node.anchor.y == node.position.y;
+            }
+            if (std::none_of(incident_[index].begin(), incident_[index].end(), [&](std::size_t link) {
+                return input_.constraints[link].upper == index;
+            })) terminal = std::min(terminal, index);
+            unchanged = unchanged && matches_neighbors(index, points[index], points);
+        }
+
+        // All nodes share the reference's horizontal centre. The weighted
+        // graph traversal supplies each top edge's offset on the y axis.
+        const auto reference = pinned == no_index ? terminal : pinned;
+        const auto &reference_node = input_.nodes[reference];
+        const auto origin = reference_node.pinned ? reference_node.anchor : reference_node.position;
+        for (const auto index : component) {
+            const auto &node = input_.nodes[index];
+            const Point projected{origin.x + (reference_node.width - node.width) / 2,
+                                  static_cast<double>(origin.y + (offset[index] - offset[reference]))};
+            if (node.pinned && !near(projected, node.anchor))
+                fail_constraints(input_.constraints, "refine", path_between(index, reference, parent),
+                    "incompatible pins on nodes '" + reference_node.id + "' and '" + node.id + "'");
+            if (unchanged) continue;
+            points[index] = node.pinned ? node.anchor : projected;
+            if (!bounded(points[index]))
+                fail_constraints(input_.constraints, "refine", path_between(index, reference, parent),
+                    "node '" + node.id + "' is outside the position bounds with reference node '" +
+                    reference_node.id + "'");
+        }
+        if (unchanged) return;
+        for (const auto index : component) {
+            const auto &node = input_.nodes[index];
+            if (!node.pinned && near(points[index], node.position) &&
+                matches_neighbors(index, node.position, points)) points[index] = node.position;
+        }
+    }
+};
 
 int capture_graphviz(char *message) noexcept {
     try {
@@ -417,6 +626,14 @@ void serialize(Snapshot &snapshot, ConnectorStyle style) {
         for (std::size_t i = 0; i < snapshot.nodes.size(); ++i)
             movement += std::hypot(snapshot.nodes[i].position.x - input.nodes[i].position.x,
                                    snapshot.nodes[i].position.y - input.nodes[i].position.y);
+    geometry << "],\"constraints\":[";
+    for (std::size_t i = 0; i < input.constraints.size(); ++i) {
+        const auto &relation = input.constraints[i];
+        if (i) geometry << ',';
+        geometry << "{\"id\":" << json(relation.id) << ",\"kind\":\"above\",\"upper\":"
+                 << json(snapshot.nodes[relation.upper].id) << ",\"lower\":" << json(snapshot.nodes[relation.lower].id)
+                 << ",\"gap\":" << relation.gap << '}';
+    }
     geometry << "],\"layout\":{\"algorithm\":" << json(snapshot.algorithm) << ",\"profile\":" << json(snapshot.profile)
              << ",\"capabilities\":" << snapshot.capabilities << ",\"seed\":" << input.settings.seed
              << ",\"seed_used\":" << ((snapshot.capabilities & 8) ? "true" : "false")
@@ -481,7 +698,10 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
     advance_revision(*this);
     edges.push_back({std::move(id), std::move(source_port), std::move(target_port), source_index, target_index, {}});
 }
-void Document::close() { closed = true; has_positions = false; nodes.clear(); edges.clear(); }
+void Document::close() {
+    closed = true; has_positions = false;
+    nodes.clear(); edges.clear(); constraints_.clear();
+}
 void Document::move(const std::string &id, Point delta) {
     require_open(*this, "move");
     if (!has_positions) fail(-5, "move", id, "complete working positions are unavailable");
@@ -514,6 +734,29 @@ void Document::unpin(const std::string &id) {
     auto &node = nodes[find_node(nodes, id, "unpin")];
     if (node.pinned) { node.pinned = false; advance_revision(*this); }
 }
+void Document::add_above(std::string id, std::string upper, std::string lower, double gap) {
+    constexpr auto operation = "add_above";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid constraint ID");
+    if (!std::isfinite(gap) || gap < 0) fail(-1, operation, id, "gap must be finite and nonnegative");
+    if (constraints_.size() == 256) fail(-1, operation, id, "constraint limit is 256");
+    for (const auto &relation : constraints_)
+        if (relation.id == id) fail(-1, operation, id, "duplicate constraint ID");
+    const auto upper_index = find_node(nodes, upper, operation), lower_index = find_node(nodes, lower, operation);
+    if (upper_index == lower_index) fail(-1, operation, id, "above requires two distinct nodes");
+    advance_revision(*this);
+    constraints_.push_back({std::move(id), upper_index, lower_index, gap});
+}
+void Document::remove_constraint(const std::string &id) {
+    constexpr auto operation = "remove_constraint";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid constraint ID");
+    const auto found = std::find_if(constraints_.begin(), constraints_.end(),
+        [&](const AboveConstraint &relation) { return relation.id == id; });
+    if (found == constraints_.end()) fail(-1, operation, id, "unknown constraint ID");
+    advance_revision(*this);
+    constraints_.erase(found);
+}
 void Document::set_connector_style(std::string_view style) {
     require_open(*this, "set_connector_style");
     for (const auto &[name, value] : connector_styles) {
@@ -530,11 +773,13 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     auto input = std::make_shared<LayoutInput>();
     input->identity = identity; input->revision = revision; input->settings = settings;
     input->has_previous = has_positions; input->nodes = nodes; input->edges = edges;
+    input->constraints = constraints_;
     input->has_cycles = cyclic(nodes, edges);
     return input;
 }
 void Document::commit_edit(Document &candidate) noexcept {
     nodes.swap(candidate.nodes); edges.swap(candidate.edges);
+    constraints_.swap(candidate.constraints_);
     revision = candidate.revision; has_positions = candidate.has_positions;
 }
 void Document::commit_result(std::shared_ptr<const Snapshot> result) noexcept {
@@ -578,30 +823,38 @@ std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, co
     } catch (const Error &error) { candidate->diagnostic = error.diagnostic; }
     return candidate;
 }
-std::shared_ptr<const Snapshot> finish(const Document &document,
-    std::shared_ptr<const LayoutInput> input, const Positions &positions) {
-    require_open(document, "reflow");
+namespace {
+std::shared_ptr<const Snapshot> finish_result(const Document &document,
+    std::shared_ptr<const LayoutInput> input, const Positions &positions, const char *operation) {
+    require_open(document, operation);
     if (document.identity != input->identity || document.revision != input->revision || positions.input != input)
-        fail(-7, "reflow", "", "stale, foreign or incompatible positioning input");
+        fail(-7, operation, "", "stale, foreign or incompatible positioning input");
     if (positions.diagnostic.code) throw Error(positions.diagnostic);
-    if (input->nodes.empty()) fail(-1, "reflow", "", "document has no nodes");
+    if (input->nodes.empty()) fail(-1, operation, "", "document has no nodes");
     if (positions.points.size() != input->nodes.size() || positions.assigned.size() != input->nodes.size())
-        fail(-1, "reflow", "", "candidate has incompatible position arrays");
+        fail(-1, operation, "", "candidate has incompatible position arrays");
     check_capabilities(*input, positions.capabilities);
     auto result = std::make_shared<Snapshot>();
     result->nodes = input->nodes; result->edges = input->edges; result->input = input;
     result->algorithm = positions.algorithm; result->profile = positions.profile;
     result->capabilities = positions.capabilities;
     for (std::size_t i = 0; i < result->nodes.size(); ++i) {
-        if (!positions.assigned[i]) fail(-1, "reflow", result->nodes[i].id, "candidate omits a node");
+        if (!positions.assigned[i]) fail(-1, operation, result->nodes[i].id, "candidate omits a node");
         result->nodes[i].position = positions.points[i];
     }
-    validate_nodes(result->nodes);
+    validate_nodes(result->nodes, true, operation, input.get());
+    if (!input->constraints.empty()) AboveRelations(*input).validate(result->nodes, operation);
     result->diagnostic = positions.diagnostic;
     route(*result);
     serialize(*result, document.connector_style());
-    result->diagnostic.operation = "reflow";
+    result->diagnostic.operation = operation;
     return result;
+}
+} // namespace
+
+std::shared_ptr<const Snapshot> finish(const Document &document,
+    std::shared_ptr<const LayoutInput> input, const Positions &positions) {
+    return finish_result(document, std::move(input), positions, "reflow");
 }
 std::shared_ptr<const Snapshot> layout(const Document &document) {
     require_open(document, "layout");
@@ -618,7 +871,18 @@ std::shared_ptr<const Snapshot> reroute(const Document &document) {
     for (std::size_t i = 0; i < input->nodes.size(); ++i) {
         candidate.points[i] = input->nodes[i].position; candidate.assigned[i] = true;
     }
-    return finish(document, input, candidate);
+    return finish_result(document, input, candidate, "reroute");
+}
+std::shared_ptr<const Snapshot> refine(const Document &document) {
+    require_open(document, "refine");
+    if (!document.has_positions) fail(-5, "refine", "", "complete working positions are unavailable");
+    auto input = document.capture({1, true});
+    Positions candidate(input, "refine", 7);
+    for (std::size_t i = 0; i < input->nodes.size(); ++i) {
+        candidate.points[i] = input->nodes[i].position; candidate.assigned[i] = true;
+    }
+    AboveRelations(*input).solve(candidate.points);
+    return finish_result(document, input, candidate, "refine");
 }
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic) {
     auto result = std::make_shared<Snapshot>();

@@ -39,6 +39,11 @@ struct Edge {
     std::size_t source = 0, target = 0;
     std::vector<Point> points;
 };
+struct AboveConstraint {
+    std::string id;
+    std::size_t upper, lower;
+    double gap;
+};
 struct Settings { std::int64_t seed = 1; bool use_previous = false; };
 struct Identity { std::uint64_t number; };
 struct LayoutInput {
@@ -48,6 +53,7 @@ struct LayoutInput {
     bool has_previous = false, has_cycles = false;
     std::vector<Node> nodes;
     std::vector<Edge> edges;
+    std::vector<AboveConstraint> constraints;
 };
 struct Positions {
     std::shared_ptr<const LayoutInput> input;
@@ -88,6 +94,8 @@ struct Document {
     void move(const std::string &id, Point delta);
     void pin(const std::string &id, Point anchor);
     void unpin(const std::string &id);
+    void add_above(std::string id, std::string upper, std::string lower, double gap);
+    void remove_constraint(const std::string &id);
     void set_connector_style(std::string_view style);
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
@@ -96,6 +104,7 @@ struct Document {
 
 private:
     ConnectorStyle connector_style_ = ConnectorStyle::Square;
+    std::vector<AboveConstraint> constraints_;
 };
 
 /** Validate complete UTF-8/XML text; labels additionally reject CR/LF. */
@@ -106,5 +115,6 @@ std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, co
 std::shared_ptr<const Snapshot> finish(const Document &document,
     std::shared_ptr<const LayoutInput> input, const Positions &positions);
 std::shared_ptr<const Snapshot> reroute(const Document &document);
+std::shared_ptr<const Snapshot> refine(const Document &document);
 std::string document_id(const LayoutInput &input);
 } // namespace diagram

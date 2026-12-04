@@ -1,10 +1,11 @@
 # cREXX diagram generator
 
-**STEP03, STEP04.1 and STEP04.2 passed the local macOS ARM64 Debug component checks.**
+**STEP03 through STEP04.3 passed the local macOS ARM64 Debug component checks.**
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
-Rexx can select square, rounded or flowing connectors. Owned SVG/JSON include
-the drawn paths, placement provenance and routing metrics. This README remains the
+Rexx can refine an existing layout with pins and named above relations, then
+route square, rounded or flowing connectors. Owned SVG/JSON include the
+drawn paths, placement provenance and routing metrics. This README remains the
 single scope and plan. Qualification is bounded to the contracts below and
 focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
 
@@ -547,6 +548,45 @@ checker intersects each drawn path with the node rectangles before and after
 the edit, checks the port directions and pin, and verifies that every other
 node retains its position.
 
+## STEP04.3 contract — refining a layered layout
+
+Start from a document with resolved positions. `document.add_above(id,upper,lower,gap)`
+records a named hard equality. The upper and lower rectangles have the same
+horizontal centre, and the distance from the upper rectangle's bottom to the
+lower rectangle's top is exactly `gap` logical points. Constraint IDs are
+case-sensitive and unique within the document's set of up to 256 relations.
+The two nodes must exist and the gap must be finite and nonnegative. A relation
+may be registered before positioning. `document.remove_constraint(id)`
+removes that intent. Both edits use the usual status, revision and stale-input
+rules. Version 1 geometry includes the named constraints in each successful
+snapshot.
+
+`document.refine()` returns a result using the current working positions.
+Solve connected above relations together. Exact pins take priority. Otherwise
+keep the lower reference at its current position (for several references, use
+stable document order). Isolated unpinned nodes keep their positions. Report
+incompatible relations, pins or an overlap at the chosen placement with their
+IDs. Publish geometry only after validating all constraints and rerouting
+with the selected connector style. Manual moves may leave a pending relation;
+plain reroute and ordinary reflow validate it, and refine resolves it. A
+failed refinement preserves working positions and the last successful result.
+
+```rexx
+status = document.pin("api", api_x, api_y)
+if status \= 0 then return status
+status = document.add_above("cache-above-worker", "cache", "worker", 36.0)
+if status \= 0 then return status
+result = document.refine()
+```
+
+The public Rexx example starts with the original dot positions and pins API.
+Compare all node deltas, changed route IDs and proper crossings of the square
+connectors before and after adding the 36-point Cache-above-Worker relation.
+Also start from a deliberately nudged Cache to exercise an actual correction.
+Use one viewport for the paired diagrams. Check unequal widths, chained
+relations, conflicting IDs, removal and snapshot preservation in the local
+component suite. General soft forces and child containment remain open.
+
 ## Decisions for later increments
 
 - Select any Graphviz upgrades/extra plugins and associated dependency closure;
@@ -614,6 +654,9 @@ three same-input diagrams plus move/reroute/reflow outputs in `slice/compare/`.
 Open `slice/compare/connector-styles.html` to compare the six dot SVGs. Each
 `connectors-STYLE-before.svg` and `connectors-STYLE-after.svg` has a matching
 JSON snapshot with the actual path commands.
+Open `slice/compare/refine-comparison.html` for both refinement comparisons,
+per-node movement, changed connector paths and crossings. The gallery uses
+the corresponding `refine-*.svg` and `refine-*.json` outputs.
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
@@ -622,9 +665,10 @@ dependencies are supplied. A package-private copy of `crexx_version.h` avoids
 putting broad repository/generated directories on C++ header search paths.
 
 The local component has measured boxes, two standard named ports, two native
-positioners and one Rexx DAG positioner. Hard pins use the documented neato KK
-profile; dot/Rexx limitations are explicit. General relative constraints, soft
-forces and child containment remain future work. Rendering uses ordinary host
+positioners and one Rexx DAG positioner. Refine enforces hard pins and named
+above relations on resolved positions. Neato's KK profile also supports pins
+during placement. Other relative constraints, soft forces and child containment
+remain future work. Rendering uses ordinary host
 fonts; no cross-platform font or identical-pixel guarantee has been qualified.
 Unverified acceptance criteria below remain open.
 
@@ -672,13 +716,13 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    then moves Audit into a connector's path and reroutes. The SVG and JSON
    expose the same checked geometry under the connector styles contract above.
 
-   **STEP04.3 — Open. Refine a layered layout after an edit (AC04, AC06).**
-   Start with dot or Rexx positions. In the service example, pin API, align Cache
-   above Worker with a specified gap, and reroute. Verify the pin and relative
-   placement, preserve unaffected positions wherever feasible, and report
-   conflicting constraint IDs. Use movement and connector crossings alongside
-   the paired previews to judge refinements. Follow with soft placement
-   preferences, then parent-relative children and ports under AC05.
+   **STEP04.3 — Done (local slice). Refine a layered layout after an edit
+   (AC04, AC06).** Named above relations and hard pins refine existing positions.
+   The dot example compares the original layout and a deliberately nudged Cache,
+   including rerouted connectors, node movement and proper crossings. The
+   component fixtures check conflict diagnostics and preservation of the previous
+   result. Soft placement preferences and parent-relative children and ports
+   remain open under AC04 and AC05.
 5. **STEP05 — Open: extend Rexx authoring.** Depends on the relevant STEP04
    contracts and STEP03 RXPA consumer. Add Rexx-authored shapes and graph/diagram
    formats on that existing library/example foundation (AC07).
