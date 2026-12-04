@@ -654,9 +654,10 @@ three same-input diagrams plus move/reroute/reflow outputs in `slice/compare/`.
 Open `slice/compare/connector-styles.html` to compare the six dot SVGs. Each
 `connectors-STYLE-before.svg` and `connectors-STYLE-after.svg` has a matching
 JSON snapshot with the actual path commands.
-Open `slice/compare/refine-comparison.html` for both refinement comparisons,
-per-node movement, changed connector paths and crossings. The gallery uses
-the corresponding `refine-*.svg` and `refine-*.json` outputs.
+Open `slice/compare/refine-comparison.html` to see Cache before and after
+correcting a deliberate nudge, with per-node movement and changed connector
+paths. Expand the original dot comparison to inspect the already-satisfied
+constraint. Both comparisons use the corresponding SVG and JSON snapshots.
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
