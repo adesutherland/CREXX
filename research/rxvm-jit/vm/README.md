@@ -573,6 +573,53 @@ inside `vcanonical`. Compare its committed `reserve` calls and returns
 with the `vcanonical` counts and use `general_exits_by_pc` to identify
 where each native entry rejoins the interpreter.
 
+### Recursive calls
+
+`CREXX_RXVM_JIT=recursive` detects hot re-entry from ordinary bytecode calls.
+An observed direct call heats a candidate only when the active frame chain
+already contains the callee's canonical procedure entry. Separate invocations
+that return before the next call do not contribute. The selector samples
+frequently called acyclic entries after the first 16 probes and bounds the
+stack walk and number of compilation attempts. Set
+`CREXX_RXVM_JIT_RECURSIVE_PROCEDURE` to an exact procedure name to inspect one
+entry, or set `CREXX_RXVM_JIT_RECURSIVE_BACKEDGES=1` to enable loop selection in
+the same run. The default recursive mode measures call-triggered selection on
+its own and requires neither procedure names nor word offsets.
+
+Each compiled member has one native function. Recursive calls activate
+ordinary VM frames and native child returns continue at their generated
+caller. A depth guard, unsupported operation or interrupt leaves any active
+frames with the dispatcher. Where available, patched continuations resume
+native execution after the interpreter executes an unsupported operation.
+Set `CREXX_RXVM_JIT_RECURSIVE_ENTRIES=cycle` to install interpreter entry
+points only in the procedures observed in the recursive cycle. Direct
+native calls to supporting procedures still use their compiled bodies.
+Compare this with the default, which also installs entry points in those
+supporting procedures. Their interpreted callers may reach them elsewhere
+in the program.
+The research compiler admits up to 16 procedure bodies and 1,800 canonical
+instructions per group, with at most 512 in one body. After 128 nested
+native calls, the VM handles the next call with its ordinary stack and
+signal policy. Recursive groups use the live LLVM
+backend; the prebuilt caller-region loader handles the separate
+`call-region` experiment.
+
+In the site CSV, `general-recursive` rows include sampled re-entry heat,
+trigger call location, selected group members, peak native depth and depth
+bailouts. The call-site census prints
+`caller-module:procedure-pc:call-pc>callee-module:procedure-pc=calls:returns`.
+It counts committed native calls and returns to generated callers. A native
+entry's outermost return to the interpreter contributes to `general_returns`
+and has no matching call-site return. The discovery budget fields count probes
+that reached the candidate table or active-stack limit.
+
+A cold or refused row describes the attempt to compile that procedure as
+a root. Another compiled group can include the same procedure. To check
+coverage of a tree walk, compare the exact child site's native returns to
+its incoming call count from the ordinary VM's selected-procedure panel.
+For `llrxas`, locate the call to `project` in `projectbody`'s PHI-input
+loop in the disassembly of the current image.
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.

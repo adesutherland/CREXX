@@ -141,7 +141,9 @@ typedef enum rxvm_jit_general_op {
     RXVM_JIT_G_LINKATTR, RXVM_JIT_G_MINLINKATTR, RXVM_JIT_G_ISETATTR,
     RXVM_JIT_G_UNLINK, RXVM_JIT_G_UNLINK2, RXVM_JIT_G_IGETUNLINK,
     RXVM_JIT_G_SETTYPE, RXVM_JIT_G_LINKREF, RXVM_JIT_G_ASSERT_INITIALIZED,
-    RXVM_JIT_G_NUMSCI, RXVM_JIT_G_IGETATTR
+    RXVM_JIT_G_NUMSCI, RXVM_JIT_G_IGETATTR,
+    RXVM_JIT_G_GETATTRS, RXVM_JIT_G_UNLINKBR,
+    RXVM_JIT_G_ISETUNLINK2, RXVM_JIT_G_ILOADSETUNLINK2
 } rxvm_jit_general_op;
 
 typedef enum rxvm_jit_general_predicate {
@@ -178,6 +180,9 @@ typedef struct rxvm_jit_general_node {
     rxvm_jit_general_helper helper;
     size_t reference_source; /* Optional immediate MINLINKATTR predecessor. */
     uint32_t type_flags, type_preserve;
+    size_t recursive_callee, recursive_arity;
+    unsigned recursive_call_form;
+    int recursive_entry;
 } rxvm_jit_general_node;
 
 enum {
@@ -246,6 +251,31 @@ typedef struct rxvm_jit_general {
     int profile, test_poll, warm_call1;
 } rxvm_jit_general;
 
+enum {
+    RXVM_JIT_RECURSIVE_MAX_PROCEDURES = 16,
+    RXVM_JIT_RECURSIVE_MAX_NODES = 512,
+    /* The VM can continue the same recursion when the native stack is full. */
+    RXVM_JIT_RECURSIVE_MAX_DEPTH = 128
+};
+
+typedef struct rxvm_jit_recursive_node_counts {
+    uint64_t calls, returns;
+} rxvm_jit_recursive_node_counts;
+
+/* One graph and native function per procedure, regardless of activation depth.
+ * Descriptors are private to the current, generation-checked execution image. */
+typedef struct rxvm_jit_recursive_procedure {
+    rxvm_jit_general general;
+    rxvm_jit_general_frame frame;
+    size_t entry_node;
+    rxvm_jit_recursive_node_counts *node_counts;
+} rxvm_jit_recursive_procedure;
+
+typedef struct rxvm_jit_recursive {
+    const rxvm_jit_recursive_procedure *procedures;
+    size_t count, root_node;
+} rxvm_jit_recursive;
+
 /*
  * Coordinates are canonical instruction word indices. The original signal
  * loop is IADD at header, conditional branch, SIGNAL, and BLT backedge.
@@ -278,6 +308,7 @@ typedef struct rxvm_jit_region {
     const rxvm_jit_caller *caller;
     const rxvm_jit_fused *fused;
     const rxvm_jit_general *general;
+    const rxvm_jit_recursive *recursive;
 } rxvm_jit_region;
 
 typedef enum rxvm_jit_exit {
@@ -286,6 +317,10 @@ typedef enum rxvm_jit_exit {
     RXVM_JIT_EXIT_SIGNAL,
     RXVM_JIT_EXIT_GUARD
 } rxvm_jit_exit;
+
+/* Internal outcome. A generated caller takes its normal continuation only
+ * after its child reports that the VM return and frame retirement completed. */
+enum { RXVM_JIT_RECURSIVE_RETURNED = RXVM_JIT_EXIT_GUARD + 1 };
 
 /*
  * The caller supplies IV. Native code returns IV, the number of committed
@@ -360,6 +395,13 @@ typedef struct rxvm_jit_state {
     const rxvm_jit_general_node *general_nodes;
     const rxvm_jit_general_frame *general_descriptors;
     rxvm_jit_general_frame_counts *general_frame_counts;
+
+    const rxvm_jit_recursive_procedure *recursive_procedures;
+    const void *recursive_base;
+    void *recursive_numeric;
+    uint32_t recursive_procedure, recursive_node, recursive_depth;
+    uint32_t recursive_peak_depth;
+    uint64_t recursive_depth_bailouts;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);

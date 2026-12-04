@@ -140,6 +140,27 @@ def check_fixture(root, env, args, asynchronous):
         same_execution(reference, execute([jit, image], options))
 
 
+def check_attribute_unlink(root, env, args):
+    assembler, stock, jit = args
+    source = Path(__file__).with_name("general_attribute_unlink.rxas")
+    image = root / "attribute-unlink.rxbin"
+    assemble(assembler, source, image, env)
+    reference = execute([stock, image], env)
+    expected = (0, "PASS: attribute count, aliased integer stores and branch unlink\n", "")
+    require((reference.returncode, reference.stdout, reference.stderr) == expected, reference)
+    profile = root / "attribute-unlink.csv"
+    options = dict(settings(env, profile), CREXX_RXVM_JIT_GENERAL_CALLS="1")
+    same_execution(reference, execute([jit, image], options))
+    sites = [row for row in rows(profile) if row["procedure"] == "main"
+             and row["region_kind"] == "general-loop"]
+    require(len(sites) == 1, sites)
+    row = sites[0]
+    require(row["compiled"] == "1" and row["native_iterations"] == "3"
+            and row["entries"] == row["exits"] == "1"
+            and row["general_helper_operations"] == "0"
+            and row["guards"] == row["signals"] == row["interrupts"] == "0", row)
+
+
 def check_word(root, env, args):
     assembler, stock, jit = args
     source = Path(__file__).with_name("general_word.rxas")
@@ -280,6 +301,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rxvm general ") as folder:
         if kind == "cps":
             check_rexxcps(Path(folder), env, args)
+        elif kind == "attribute-unlink":
+            check_attribute_unlink(Path(folder), env, args)
         elif kind in ("nulln", "nulln-signal"):
             check_nulln(Path(folder), env, args, kind == "nulln-signal")
         else:

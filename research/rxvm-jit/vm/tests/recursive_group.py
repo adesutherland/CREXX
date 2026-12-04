@@ -1,0 +1,115 @@
+"""Require ordinary recursive RETs inside the generated PHI-style traversal."""
+
+import csv
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+from hot_signals import execute, require, same_execution
+
+
+EXPECTED = "PASS: two PHI results, five borrowed updates and branch unwind\n"
+LEAF_RETURN_PC = 195
+
+
+def callsites(row):
+    counts = []
+    for entry in row["recursive_callsite_counts"].split("|"):
+        if not entry:
+            continue
+        call, outcome = entry.split("=")
+        caller, callee = call.split(">")
+        module, procedure, pc = map(int, caller.split(":"))
+        callee_module, callee_pc = map(int, callee.split(":"))
+        pushed, returned = map(int, outcome.split(":"))
+        counts.append(((module, procedure, pc), (callee_module, callee_pc), pushed, returned))
+    return counts
+
+
+def check_async(vm, image, root, env):
+    from async_signal import with_signal
+
+    expected = (0, f"External child origin={LEAF_RETURN_PC}\n{EXPECTED}", "")
+    reference = with_signal(vm, image, env, native=False, pc=LEAF_RETURN_PC, visits=1)
+    require(reference == expected, reference)
+    profile = root / "async.csv"
+    options = dict(env, CREXX_RXVM_JIT="recursive", CREXX_RXVM_JIT_HOT_THRESHOLD="2",
+                   CREXX_RXVM_JIT_PROFILE=str(profile))
+    result = with_signal(vm, image, options, native=True, pc=LEAF_RETURN_PC, visits=1)
+    require(result == expected, result)
+    with profile.open(newline="") as stream:
+        compiled = [row for row in csv.DictReader(stream) if row["compiled"] == "1"]
+    require(len(compiled) == 1 and compiled[0]["interrupts"] == "1"
+            and compiled[0]["signals"] == "1"
+            and any(item.startswith("poll@") and item.count(":") == 2
+                    and item.endswith(f":{LEAF_RETURN_PC}=1")
+                    for item in compiled[0]["general_exits_by_pc"].split("|")), compiled)
+
+
+def main():
+    mode, assembler, stock, jit = sys.argv[1:]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CREXX_RXVM_JIT")}
+    with tempfile.TemporaryDirectory(prefix="rxvm recursion ") as directory:
+        root = Path(directory)
+        image = root / "recursive_group.rxbin"
+        assembled = execute([assembler, "-n", "-o", image, Path(__file__).with_suffix(".rxas")], env)
+        require(assembled.returncode == 0, assembled.stderr)
+        if mode == "async":
+            check_async(jit, image, root, env)
+            return
+        reference = execute([stock, image], env)
+        require((reference.returncode, reference.stdout, reference.stderr) == (0, EXPECTED, ""),
+                reference)
+        same_execution(reference, execute([jit, image], env))
+
+        standard = None
+        for threshold, backedges, cycle_entries in (
+                (2, False, False), (1000, False, False), (2, True, False), (2, False, True)):
+            profile = root / f"sites-{threshold}-{backedges}-{cycle_entries}.csv"
+            options = dict(env, CREXX_RXVM_JIT="recursive",
+                           CREXX_RXVM_JIT_HOT_THRESHOLD=str(threshold),
+                           CREXX_RXVM_JIT_PROFILE=str(profile))
+            if backedges:
+                options["CREXX_RXVM_JIT_RECURSIVE_BACKEDGES"] = "1"
+            if cycle_entries:
+                options["CREXX_RXVM_JIT_RECURSIVE_ENTRIES"] = "cycle"
+            same_execution(reference, execute([jit, image], options))
+            with profile.open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            loops = [row for row in rows if row["region_kind"] == "general-loop"]
+            require(bool(loops) == backedges, rows)
+            if backedges:
+                require(len(loops) == 1 and loops[0]["procedure"] == "main"
+                        and loops[0]["compiled"] == "1" and int(loops[0]["entries"]) > 0, loops)
+            recursive = [row for row in rows if row["region_kind"] == "general-recursive"]
+            require(recursive and len(recursive) + len(loops) == len(rows)
+                    and all(row["procedure"] in ("project", "project_body")
+                            and row["taken_backedges"] == "0" for row in recursive), rows)
+            compiled = [row for row in recursive if row["compiled"] == "1"]
+            if threshold == 1000:
+                require(not compiled and all(row["decision"] == "cold" for row in recursive), rows)
+                continue
+            require(len(compiled) == 1, rows)
+            site = compiled[0]
+            require(site["recursive_reentries"] == "2" and site["recursive_members"] == "2"
+                    and site["recursive_peak_depth"] == "128" and site["signals"] == "1"
+                    and int(site["recursive_depth_bailouts"]) > 0
+                    and "helper-signal@" in site["general_exits_by_pc"], site)
+            edges = callsites(site)
+            require(len(edges) == 4 and len({edge[0] for edge in edges}) == 4, edges)
+            require(all(0 < returned <= pushed and caller[:2] != callee
+                        for caller, callee, pushed, returned in edges), edges)
+            require(sum(edge[2] for edge in edges) == int(site["general_calls"])
+                    and sum(edge[3] for edge in edges) <= int(site["general_returns"]), site)
+            require(sum(pushed - returned for _, _, pushed, returned in edges) > 0, edges)
+            installations = int(site["general_installations"])
+            if cycle_entries:
+                expected_edges, standard_installations = standard
+                require(edges == expected_edges and installations < standard_installations, site)
+            elif not backedges:
+                standard = edges, installations
+
+
+if __name__ == "__main__":
+    main()

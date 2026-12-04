@@ -21,6 +21,7 @@ typedef struct {
 typedef struct rxvm_jit_site {
     rxvm_jit_region region;
     rxvm_jit_program program;
+    size_t recursive_procedure, recursive_node;
 } rxvm_jit_site;
 
 int rxvm_jit_reusable_identity(const struct module *mod, const rxvm_jit_region *region,
@@ -47,6 +48,18 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
 int rxvm_jit_call_region_visit(rxvm_jit_sites *,
         const struct proc_runtime *caller, const struct proc_runtime *callee,
         const union bin_code *return_pc, int private_opcode);
+
+struct stack_frame;
+enum { RXVM_JIT_RECURSIVE_PROBE_SLOTS = 64 };
+typedef struct rxvm_jit_recursive_probe {
+    const struct proc_runtime *procedure;
+    uint32_t skip;
+} rxvm_jit_recursive_probe;
+
+rxvm_jit_recursive_probe *rxvm_jit_recursive_probes(rxvm_jit_sites *);
+/* Observe the actual child activation selected by an interpreted direct call. */
+uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *, const struct stack_frame *,
+        const union bin_code *call_source, int private_opcode);
 
 /* Visit a method at the canonical instruction after its executed prologue. */
 const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,

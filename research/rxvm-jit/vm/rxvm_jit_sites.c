@@ -63,6 +63,7 @@ typedef struct general_call_refusal {
 typedef struct site_record {
     rxvm_jit_site site;
     struct site_record *next;
+    struct site_record *recursive_owner, *recursive_entries;
     const proc_runtime *procedure;
     size_t procedure_pc;
     size_t procedure_end;
@@ -98,6 +99,9 @@ typedef struct site_record {
     size_t general_budget_retry_pc;
     size_t general_call_pc;
     uint64_t jit_compile_ns;
+    uint64_t recursive_reentries, recursive_depth_bailouts;
+    uint32_t recursive_peak_depth;
+    size_t recursive_members, recursive_call_module, recursive_call_pc;
     general_exit_bin *general_exits;
     general_call_refusal *general_refusals;
     uint64_t fused_fast_mkref, fused_fast_ret;
@@ -152,10 +156,31 @@ typedef struct method_call_bucket {
     unsigned int replace;
 } method_call_bucket;
 
+enum {
+    RECURSIVE_CANDIDATE_SLOTS = 4096,
+    RECURSIVE_CANDIDATE_PROBES = 8,
+    RECURSIVE_STACK_LIMIT = 64,
+    RECURSIVE_GROUP_LIMIT = 12,
+    RECURSIVE_COMPILE_ATTEMPTS = 16
+};
+
+typedef struct recursive_candidate {
+    const proc_runtime *procedure;
+    site_record *record;
+    uint64_t observed;
+    int done;
+} recursive_candidate;
+
 struct rxvm_jit_sites {
     module_sites *modules;
     char *profile_path;
     const char *call_region_procedure;
+    const char *recursive_procedure;
+    int recursive_cycle_entries;
+    recursive_candidate *recursive_candidates;
+    rxvm_jit_recursive_probe recursive_probes[RXVM_JIT_RECURSIVE_PROBE_SLOTS];
+    size_t recursive_attempts;
+    uint64_t recursive_candidate_misses, recursive_stack_misses;
     size_t call_region_name_length, call_region_start, call_region_call, call_region_end;
     size_t call_region_depth;
     uint64_t threshold;
@@ -169,7 +194,7 @@ struct rxvm_jit_sites {
     int fused_fast_mkref, fused_fast_ret;
     unsigned sweep_direct;
     site_record **patch_slots;
-    size_t patch_count;
+    size_t patch_count, patch_capacity;
     method_lookup methods[16];
     method_lookup callers[16];
     method_call_bucket calls[16];
@@ -278,8 +303,18 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         sites->sweep_mode = mode && strcmp(mode, "sweep") == 0;
         sites->fused_mode = sites->sweep_mode || (mode && strcmp(mode, "fused") == 0);
         const int call_region = mode && strcmp(mode, "call-region") == 0;
+        const int recursive = mode && strcmp(mode, "recursive") == 0;
         if (call_region) parse_call_region(sites, getenv("CREXX_RXVM_JIT_CALL_REGION"));
-        sites->general_mode = call_region || (mode && strcmp(mode, "general") == 0);
+        if (recursive) {
+            const char *entries = getenv("CREXX_RXVM_JIT_RECURSIVE_ENTRIES");
+            sites->recursive_cycle_entries = entries && strcmp(entries, "cycle") == 0;
+            sites->recursive_candidates = calloc(RECURSIVE_CANDIDATE_SLOTS,
+                                                  sizeof(*sites->recursive_candidates));
+            sites->recursive_procedure = getenv("CREXX_RXVM_JIT_RECURSIVE_PROCEDURE");
+            if (sites->recursive_procedure && !*sites->recursive_procedure)
+                sites->recursive_procedure = NULL;
+        }
+        sites->general_mode = call_region || recursive || (mode && strcmp(mode, "general") == 0);
         sites->general_direct = sites->general_mode && general_direct &&
                                 strcmp(general_direct, "1") == 0;
         sites->general_calls = sites->general_mode &&
@@ -731,6 +766,7 @@ static const char *prepare_module_targets(module_sites *image)
 }
 
 #include "rxvm_jit_general_decode.inc"
+#include "rxvm_jit_recursive_decode.inc"
 
 static const char *validate_site(module_sites *image, site_record *record)
 {
@@ -970,11 +1006,16 @@ int rxvm_jit_loop_install(rxvm_jit_sites *sites, const rxvm_jit_site *site,
     if (!record->patch_index) {
         if (sites->patch_count >= INT_MAX ||
             sites->patch_count >= SIZE_MAX / sizeof(*sites->patch_slots)) return 0;
-        site_record **slots = realloc(sites->patch_slots,
-                (sites->patch_count + 1) * sizeof(*sites->patch_slots));
-        if (!slots) return 0;
-        sites->patch_slots = slots;
-        slots[sites->patch_count++] = record;
+        if (sites->patch_count == sites->patch_capacity) {
+            size_t capacity = sites->patch_capacity ? sites->patch_capacity * 2 : 16;
+            if (capacity > SIZE_MAX / sizeof(*sites->patch_slots) || capacity > INT_MAX)
+                capacity = sites->patch_count + 1;
+            site_record **slots = realloc(sites->patch_slots, capacity * sizeof(*slots));
+            if (!slots) return 0;
+            sites->patch_slots = slots;
+            sites->patch_capacity = capacity;
+        }
+        sites->patch_slots[sites->patch_count++] = record;
         record->patch_index = (int)sites->patch_count;
     }
     record->original_word = *word;
@@ -995,7 +1036,9 @@ const rxvm_jit_site *rxvm_jit_loop_installed(const rxvm_jit_sites *sites,
     const int index = word->instruction.no_ops;
     if (!sites || index <= 0 || (size_t)index > sites->patch_count) return NULL;
     const site_record *record = sites->patch_slots[index - 1];
-    return record->procedure == procedure && record->patch_word == word ? &record->site : NULL;
+    const int same_procedure = record->procedure == procedure ||
+        (record->site.region.recursive && recursive_same_procedure(record->procedure, procedure));
+    return same_procedure && record->patch_word == word ? &record->site : NULL;
 }
 
 void rxvm_jit_loop_restore(const rxvm_jit_site *site) {
@@ -1005,6 +1048,8 @@ void rxvm_jit_loop_restore(const rxvm_jit_site *site) {
         word->instruction.no_ops == record->patch_index) *word = record->original_word;
     record->patch_word = NULL;
 }
+
+#include "rxvm_jit_recursive_sites.inc"
 
 static const char *decode_caller(module_sites *image, site_record *record,
                                  rxvm_jit_caller *caller)
@@ -1753,13 +1798,27 @@ static void record_general_exit(site_record *record, const rxvm_jit_state *state
         record->general_multi_entries = add_count(record->general_multi_entries, 1);
 
     const rxvm_jit_general *general = record->site.region.general;
-    const proc_runtime *procedure = state->general_frame
-        ? general->frames[state->general_frame].procedure : record->procedure;
+    const rxvm_jit_recursive *recursive = record->site.region.recursive;
+    const int child = recursive ? state->recursive_depth != 0 || state->recursive_procedure != 0
+                                : state->general_frame != 0;
+    const proc_runtime *procedure = record->procedure;
+    if (recursive) {
+        procedure = recursive->procedures[state->recursive_procedure].frame.procedure;
+        if (state->recursive_peak_depth > record->recursive_peak_depth)
+            record->recursive_peak_depth = state->recursive_peak_depth;
+        record->recursive_depth_bailouts = add_count(record->recursive_depth_bailouts,
+                                                     state->recursive_depth_bailouts);
+        /* A successful root RET resumes in its ordinary VM caller, outside
+         * the group's canonical coordinates. It is counted as a normal exit. */
+        if (state->general_exit_node == UINT32_MAX) return;
+    } else if (child) {
+        procedure = general->frames[state->general_frame].procedure;
+    }
     const size_t module_id = procedure->binarySpace->module->module_number;
     general_exit_bin *bin = record->general_exits;
     while (bin && (bin->reason != state->general_exit_reason || bin->pc != state->exit_pc ||
                    bin->module_id != module_id || bin->procedure_pc != procedure->start ||
-                   bin->child != (state->general_frame != 0)))
+                   bin->child != child))
         bin = bin->next;
     if (bin) {
         bin->count = add_count(bin->count, 1);
@@ -1769,7 +1828,7 @@ static void record_general_exit(site_record *record, const rxvm_jit_state *state
             *bin = (general_exit_bin){
                 .next = record->general_exits, .reason = state->general_exit_reason,
                 .pc = state->exit_pc, .module_id = module_id, .procedure_pc = procedure->start,
-                .child = state->general_frame != 0, .count = 1,
+                .child = child, .count = 1,
             };
             record->general_exits = bin;
         }
@@ -1781,6 +1840,7 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
 {
     /* site is the leading member of its private, mutable record. */
     site_record *record = (site_record *)site;
+    if (record->recursive_owner) record = record->recursive_owner;
     const int method = site->region.kind == RXVM_JIT_METHOD_TRACE;
     const int caller = site->region.kind == RXVM_JIT_CALLER_LOOP;
     const int general = site->region.kind == RXVM_JIT_GENERAL_LOOP;
@@ -1827,6 +1887,7 @@ void rxvm_jit_site_record(const rxvm_jit_site *site, uint32_t outcome,
 void rxvm_jit_site_guard(const rxvm_jit_site *site)
 {
     site_record *record = (site_record *)site;
+    if (record->recursive_owner) record = record->recursive_owner;
     if (site->region.kind == RXVM_JIT_METHOD_TRACE && !record->method_profile) return;
     if (site->region.kind == RXVM_JIT_CALLER_LOOP && !record->caller_profile) return;
     if (site->region.kind == RXVM_JIT_FUSED_LOOP && !record->fused_profile) return;
@@ -2016,6 +2077,43 @@ static void write_general_call_profile(FILE *out, const site_record *record)
     }
 }
 
+static void write_recursive_profile(FILE *out, const rxvm_jit_sites *sites,
+                                    const site_record *record)
+{
+    if (!record->recursive_reentries) {
+        fputs(",,,,,,,,,", out);
+        return;
+    }
+    fprintf(out, ",%" PRIu64 ",%zu,%zu:%zu,%" PRIu32 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
+            record->recursive_reentries, record->recursive_members, record->recursive_call_module,
+            record->recursive_call_pc, record->recursive_peak_depth,
+            record->recursive_depth_bailouts,
+            sites->recursive_candidate_misses, sites->recursive_stack_misses);
+    const rxvm_jit_recursive *group = record->site.region.recursive;
+    const char *separator = "";
+    for (size_t i = 0; group && i < group->count; ++i) {
+        const proc_runtime *owner = group->procedures[i].frame.procedure;
+        fprintf(out, "%s%zu:%zu", separator, owner->binarySpace->module->module_number, owner->start);
+        separator = "|";
+    }
+    fputc(',', out);
+    separator = "";
+    for (size_t i = 0; group && i < group->count; ++i) {
+        const rxvm_jit_recursive_procedure *member = &group->procedures[i];
+        const proc_runtime *owner = member->frame.procedure;
+        for (size_t n = 0; member->node_counts && n < member->general.count; ++n) {
+            const rxvm_jit_general_node *node = &member->general.nodes[n];
+            if (node->op != RXVM_JIT_G_CALL || node->recursive_callee >= group->count) continue;
+            const proc_runtime *callee = group->procedures[node->recursive_callee].frame.procedure;
+            fprintf(out, "%s%zu:%zu:%zu>%zu:%zu=%" PRIu64 ":%" PRIu64, separator,
+                    owner->binarySpace->module->module_number, owner->start, node->pc,
+                    callee->binarySpace->module->module_number, callee->start,
+                    member->node_counts[n].calls, member->node_counts[n].returns);
+            separator = "|";
+        }
+    }
+}
+
 static void write_profile(const rxvm_jit_sites *sites)
 {
     if (!sites->profile_path) return;
@@ -2050,7 +2148,10 @@ static void write_profile(const rxvm_jit_sites *sites)
           "general_call_refusals_by_pc,jit_compile_ns,general_budget_retry_pc,"
           "general_reactivation_clean_frames,general_reactivation_partial_frames,"
           "general_reactivation_full_frames,general_warm_call1_hits,general_frame_counts,"
-          "native_source\n", out);
+          "native_source,recursive_reentries,recursive_members,recursive_trigger,"
+          "recursive_peak_depth,recursive_depth_bailouts,"
+          "recursive_candidate_misses,recursive_stack_misses,"
+          "recursive_procedures,recursive_callsite_counts\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -2092,7 +2193,8 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
-            const char *kind = general_call ? "general-call" : general ? "general-loop" :
+            const char *kind = record->recursive_reentries ? "general-recursive" :
+                general_call ? "general-call" : general ? "general-loop" :
                 record->sweep ? "fused-sweep" :
                 fused ? "fused-loop" :
                 (caller ? "caller-loop" : (method ? "method-trace" :
@@ -2142,7 +2244,9 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->fused_direct_mkref, record->fused_direct_ret,
                     record->fused_direct_mkref_fallback, record->fused_direct_ret_fallback);
             write_general_call_profile(out, record);
-            fprintf(out, ",%s\n", compiled ? (record->site.program.prebuilt ? "prebuilt" : "orc") : "");
+            fprintf(out, ",%s", compiled ? (record->site.program.prebuilt ? "prebuilt" : "orc") : "");
+            write_recursive_profile(out, sites, record);
+            fputc('\n', out);
         }
     }
     if (fclose(out) != 0)
@@ -2155,6 +2259,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
     for (size_t i = 0; i < sites->patch_count; ++i)
         rxvm_jit_loop_restore(&sites->patch_slots[i]->site);
     free(sites->patch_slots);
+    free(sites->recursive_candidates);
     write_profile(sites);
     module_sites *image = sites->modules;
     while (image) {
@@ -2169,12 +2274,20 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
                 free((rxvm_jit_fused_sweep *)record->site.region.fused->sweep);
             free((rxvm_jit_fused *)record->site.region.fused);
             const rxvm_jit_general *general = record->site.region.general;
-            if (general) {
+            if (record->site.region.recursive) {
+                site_record *entry = record->recursive_entries;
+                while (entry) {
+                    site_record *next = entry->next;
+                    free(entry);
+                    entry = next;
+                }
+                free_recursive(record->site.region.recursive);
+            } else if (general) {
                 free((rxvm_jit_general_node *)general->nodes);
                 free((rxvm_jit_general_frame *)general->frames);
                 free(general->frame_counts);
+                free((rxvm_jit_general *)general);
             }
-            free((rxvm_jit_general *)general);
             general_call_refusal *refusal = record->general_refusals;
             while (refusal) {
                 general_call_refusal *next_refusal = refusal->next;

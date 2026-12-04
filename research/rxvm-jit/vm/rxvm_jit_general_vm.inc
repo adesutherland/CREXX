@@ -17,6 +17,8 @@ typedef struct {
     bin_code *image, *canonical;
     bin_code *pc, *next_pc, *fault_pc;
     stack_frame *frame;
+    stack_frame *recursive_frame;
+    bin_code *recursive_return_pc;
     bin_space *space;
     value **locals;
     value *scratch;
@@ -75,7 +77,9 @@ static void rxvm_jit_prepare_general(rxvm_jit_general_run *run, rxvm_context *vm
 #endif
 
 RX_INLINE void rxvm_jit_general_select_helper_frame(rxvm_jit_general_run *run) {
-    if (run->cross) {
+    if (run->recursive_frame) {
+        if (run->frame != run->recursive_frame) rxvm_jit_general_bind_frame(run, run->recursive_frame);
+    } else if (run->cross) {
         stack_frame *frame = run->cross->frames[run->cross->state->general_frame];
         if (run->frame != frame) rxvm_jit_general_bind_frame(run, frame);
     }
@@ -83,7 +87,7 @@ RX_INLINE void rxvm_jit_general_select_helper_frame(rxvm_jit_general_run *run) {
 
 RX_INLINE int rxvm_jit_general_enable_decimal(rxvm_jit_general_run *run) {
     if (!run->decimal_allowed) return 0;
-    if (run->cross) rxvm_jit_general_sync_decimal(run->frame);
+    if (run->cross || run->recursive_frame) rxvm_jit_general_sync_decimal(run->frame);
     return 1;
 }
 
@@ -615,6 +619,7 @@ typedef struct {
     stack_frame *frame;
     size_t pc;
     uint32_t outcome;
+    int retry_instruction;
     bin_code *fault_pc, *next_pc;
     rxvm_jit_general_fault fault;
 } rxvm_jit_general_result;
@@ -714,4 +719,6 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_genera
     return rxvm_jit_invoke_general(site, vm, root, poll, interrupt_object, diagnostic_owners,
                                    scratch, profile, NULL, result);
 }
+
+#include "rxvm_jit_recursive_vm.inc"
 #endif

@@ -115,9 +115,13 @@ static const rxvm_jit_general_op general_cross_ops[OP_MAX_INSTRUCTIONS] = {
     [OP_MINLINKATTR1_REG_REG_REG_INT] = RXVM_JIT_G_MINLINKATTR,
     [OP_ISETATTR1_REG_INT_REG] = RXVM_JIT_G_ISETATTR,
     [OP_IGETATTR1_REG_INT_REG] = RXVM_JIT_G_IGETATTR,
+    [OP_GETATTRS_REG_REG_INT] = RXVM_JIT_G_GETATTRS,
     [OP_UNLINK_REG] = RXVM_JIT_G_UNLINK,
+    [OP_UNLINKBR_REG_ID] = RXVM_JIT_G_UNLINKBR,
     [OP_UNLINKN_REG_REG] = RXVM_JIT_G_UNLINK2,
     [OP_IGETUNLINK_REG_REG] = RXVM_JIT_G_IGETUNLINK,
+    [OP_ISETUNLINKN_REG_REG_REG] = RXVM_JIT_G_ISETUNLINK2,
+    [OP_ILOADSETUNLINKN_REG_REG_INT_REG] = RXVM_JIT_G_ILOADSETUNLINK2,
     [OP_SETTP_REG_INT] = RXVM_JIT_G_SETTYPE,
     [OP_LINKREF_REG_REG] = RXVM_JIT_G_LINKREF,
     [OP_MKREF_REG_REG] = RXVM_JIT_G_MKREF,
@@ -296,31 +300,31 @@ static const char *general_members(general_graph *graph, size_t header, size_t l
 }
 
 static int general_decode_node(const bin_space *image, const general_graph_node *source,
-        size_t locals, const general_builder *builder, rxvm_jit_general_node *node,
-        size_t *max_locals)
+        size_t locals, const rxvm_jit_sites *sites, int calls, int recursive,
+        rxvm_jit_general_node *node, size_t *max_locals)
 {
     const bin_code *words = image->binary + source->pc;
     const int opcode = words->instruction.opcode;
-    if (!builder->sites->general_nulln &&
+    if (!sites->general_nulln &&
         (opcode == OP_NULLN_REG_REG_REG || opcode == OP_NULLN_REG_REG_REG_REG)) return 0;
     const opcode_layout *layout = &layouts[opcode];
     general_lowering lower = general_lowerings[opcode];
     const rxvm_jit_general_op cross = general_cross_ops[opcode];
     if (cross != RXVM_JIT_G_UNSUPPORTED_OP) {
-        if (!builder->calls || (!node->frame && (cross == RXVM_JIT_G_RETURN ||
-                                                 opcode == OP_SIGNAL_STRING_STRING))) return 0;
+        if (!calls || (!recursive && !node->frame && (cross == RXVM_JIT_G_RETURN ||
+                opcode == OP_SIGNAL_STRING_STRING))) return 0;
         lower.op = cross;
     }
     rxvm_jit_general_helper helper = NULL;
     if (lower.op == RXVM_JIT_G_UNSUPPORTED_OP || lower.op == RXVM_JIT_G_HELPER) {
         if (layout->flow != FLOW_NEXT) return 0;
-        helper = rxvm_jit_general_helper_for(opcode, builder->sites->general_small_itos);
+        helper = rxvm_jit_general_helper_for(opcode, sites->general_small_itos);
         if (!helper) return 0;
     }
 
     node->pc = source->pc;
     node->op = helper ? RXVM_JIT_G_HELPER : lower.op;
-    if (helper && builder->sites->general_direct && opcode == OP_STRLEN_REG_REG)
+    if (helper && sites->general_direct && opcode == OP_STRLEN_REG_REG)
         node->op = RXVM_JIT_G_STRLEN;
     node->predicate = lower.predicate;
     node->edge_count = source->target_count;
@@ -368,15 +372,14 @@ static const char *general_select_native(general_builder *, const module_sites *
         general_graph *, size_t frame, size_t depth, size_t header, size_t latch,
         size_t *blocked_pc);
 
-static void general_record_call_refusal(general_builder *builder, size_t frame,
-        size_t call_pc, const char *reason, const module *target, size_t blocked_pc)
+static void general_record_call_refusal(rxvm_jit_sites *sites, site_record *record,
+        const proc_runtime *caller, size_t call_pc, const char *reason,
+        const module *target, size_t blocked_pc)
 {
-    if (!builder->sites->profile_path) return;
-    site_record *record = builder->record;
+    if (!sites->profile_path) return;
     ++record->general_call_refusals;
     general_call_refusal *refusal = malloc(sizeof(*refusal));
     if (!refusal) return;
-    const proc_runtime *caller = builder->frames[frame].procedure;
     *refusal = (general_call_refusal){
         .next = record->general_refusals, .reason = reason, .call_pc = call_pc,
         .module_id = caller->binarySpace->module->module_number,
@@ -525,12 +528,12 @@ static const char *general_select_native(general_builder *builder, const module_
         if (selected_call && general_cross_ops[opcode] == RXVM_JIT_G_CALL &&
             ((!frame_index && source->pc != builder->record->general_call_pc) ||
              (frame_index && builder->sites->call_region_depth == 1))) continue;
-        if (!general_decode_node(&image->owner->segment, source, locals, builder,
+        if (!general_decode_node(&image->owner->segment, source, locals, builder->sites, builder->calls, 0,
                                  &decoded, &locals_count)) {
             const rxvm_jit_general_op op = general_cross_ops[opcode];
             if (builder->calls && op == RXVM_JIT_G_CALL)
-                general_record_call_refusal(builder, frame_index, source->pc,
-                                            "unsupported-call-operands", NULL, SIZE_MAX);
+                general_record_call_refusal(builder->sites, builder->record, frame->procedure,
+                                            source->pc, "unsupported-call-operands", NULL, SIZE_MAX);
             if (first_unsupported == SIZE_MAX) first_unsupported = source->pc;
             continue;
         }
@@ -570,8 +573,8 @@ static const char *general_select_native(general_builder *builder, const module_
             }
             if (refusal) {
                 --region->count;
-                general_record_call_refusal(builder, frame_index, source->pc, refusal,
-                                            target_module, target_pc);
+                general_record_call_refusal(builder->sites, builder->record, frame->procedure,
+                                            source->pc, refusal, target_module, target_pc);
                 if (first_unsupported == SIZE_MAX) first_unsupported = source->pc;
                 continue;
             }
@@ -662,12 +665,19 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_LINKREF_REG_REG:
             return (general_binding_effect){GENERAL_BIND_LINK, node->operands[0].value.reg, 0};
         case OP_UNLINK_REG:
+        case OP_UNLINKBR_REG_ID:
             return (general_binding_effect){GENERAL_BIND_UNLINK, node->operands[0].value.reg, 0};
         case OP_IGETUNLINK_REG_REG:
             return (general_binding_effect){GENERAL_BIND_UNLINK, node->operands[1].value.reg, 0};
         case OP_UNLINKN_REG_REG:
             return (general_binding_effect){GENERAL_BIND_UNLINK_PAIR, node->operands[0].value.reg,
                                             node->operands[1].value.reg};
+        case OP_ISETUNLINKN_REG_REG_REG:
+            return (general_binding_effect){GENERAL_BIND_UNLINK_PAIR, node->operands[0].value.reg,
+                                            node->operands[2].value.reg};
+        case OP_ILOADSETUNLINKN_REG_REG_INT_REG:
+            return (general_binding_effect){GENERAL_BIND_UNLINK_PAIR, node->operands[1].value.reg,
+                                            node->operands[3].value.reg};
         case OP_SWAP_REG_REG:
             return (general_binding_effect){GENERAL_BIND_SWAP, node->operands[0].value.reg,
                                             node->operands[1].value.reg};
@@ -687,6 +697,7 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_NUMSCI_INT_INT_INT:
         case OP_ISETATTR1_REG_INT_REG:
         case OP_IGETATTR1_REG_INT_REG:
+        case OP_GETATTRS_REG_REG_INT:
         case OP_SETTP_REG_INT:
         case OP_MKREF_REG_REG:
         case OP_DGT_REG_REG_REG:

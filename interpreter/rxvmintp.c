@@ -6185,11 +6185,15 @@ typedef struct {
 typedef struct {
     const bin_code *target;
     const bin_code *image;
+    const bin_code *call_source;
     const stack_frame *frame;
     size_t source_pc;
     rxvm_jit_rejected_edge *rejected;
     uint64_t reject_generation;
     size_t reject_module_count;
+    rxvm_jit_recursive_probe *recursive_probes;
+    int observe_recursive_calls;
+    int observe_backedges;
 } rxvm_jit_entry_request;
 
 typedef struct {
@@ -6219,12 +6223,36 @@ RX_INLINE rxvm_jit_rejected_edge *rxvm_jit_rejected_slot(
     return &request->rejected[slot];
 }
 
-/* Expanded only at interpreted branch selection. Use address arithmetic
+RX_INLINE rxvm_jit_recursive_probe *rxvm_jit_recursive_probe_slot(
+        rxvm_jit_entry_request *request, const proc_runtime *procedure)
+{
+    size_t slot = ((uintptr_t)procedure / _Alignof(proc_runtime)) % RXVM_JIT_RECURSIVE_PROBE_SLOTS;
+    return &request->recursive_probes[slot];
+}
+
+/* Expanded only at interpreted transition selection. Use address arithmetic
  * before recording coordinates so unrelated code pointers are never ordered
  * or subtracted as C pointers. The graph owns canonical branch validation. */
 #define RXVM_JIT_SELECT_BACKEDGE(edge_, target_, reason_)                     \
     do {                                                                      \
-        if ((reason_) == RXVM_TRANSITION_BRANCH && (edge_)) {                 \
+        if ((reason_) == RXVM_TRANSITION_CALL && (edge_) &&                   \
+            (edge_)->recursive_probes && current_frame->parent &&            \
+            (target_) == current_execution_base + current_frame->procedure->start && \
+            (target_)->instruction.opcode != RXVM_PRIVATE_JIT_LOOP) {        \
+            rxvm_jit_entry_request *edge__ = (edge_);                         \
+            const proc_runtime *callee__ = current_frame->procedure;         \
+            rxvm_jit_recursive_probe *probe__ = rxvm_jit_recursive_probe_slot(edge__, callee__); \
+            if (probe__->procedure == callee__ && probe__->skip) {           \
+                if (probe__->skip != UINT32_MAX) --probe__->skip;            \
+                break;                                                        \
+            }                                                                 \
+            edge__->call_source = pc;                                        \
+            edge__->image = current_execution_base;                          \
+            edge__->frame = current_frame;                                   \
+            edge__->target = (target_);                                      \
+            RXVM_JIT_REQUEST_SELECTED();                                     \
+        } else if ((reason_) == RXVM_TRANSITION_BRANCH && (edge_) &&          \
+                   (edge_)->observe_backedges) {                              \
             const bin_code *selected__ = (target_);                           \
             uintptr_t source__ = (uintptr_t)pc;                              \
             uintptr_t target__ = (uintptr_t)selected__;                      \
@@ -6245,6 +6273,7 @@ RX_INLINE rxvm_jit_rejected_edge *rxvm_jit_rejected_slot(
                         break;                                                \
                 }                                                             \
                 edge__->source_pc = source_pc__;                              \
+                edge__->call_source = NULL;                                  \
                 edge__->image = current_execution_base;                      \
                 edge__->frame = current_frame;                               \
                 edge__->target = selected__;                                 \
@@ -8007,6 +8036,14 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             jit_call_region = jit_general = !previous_pending_interrupts;
 #endif
             caller_loop = 0;
+        } else if (enabled && strcmp(enabled, "recursive") == 0) {
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+            jit_general = !previous_pending_interrupts;
+            jit_request.observe_recursive_calls = jit_general;
+            const char *backedges = getenv("CREXX_RXVM_JIT_RECURSIVE_BACKEDGES");
+            jit_general_header = backedges && strcmp(backedges, "1") == 0;
+#endif
+            caller_loop = 0;
         }
         jit_method_cache = enabled && strcmp(enabled, "methods") == 0;
         int methods = jit_method_cache ||
@@ -8017,7 +8054,15 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             jit_module_count = context->num_modules;
             if (jit_sites) {
                 if (methods) jit_method_entry = &jit_request;
-                if (loops || jit_fused || jit_general) jit_backedge = &jit_request;
+                jit_request.observe_backedges = loops || jit_fused || jit_general;
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+                if (jit_request.observe_recursive_calls)
+                    jit_request.observe_backedges = jit_general_header;
+                if (jit_request.observe_recursive_calls)
+                    jit_request.recursive_probes = rxvm_jit_recursive_probes(jit_sites);
+#endif
+                if (jit_request.observe_backedges || jit_request.observe_recursive_calls)
+                    jit_backedge = &jit_request;
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
                 if (jit_call_region) {
                     jit_method_entry = &jit_request;
@@ -8529,9 +8574,13 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 rxvm_jit_enter_general:
     {
         rxvm_jit_general_result resume;
-        rxvm_jit_general_result_kind result = rxvm_jit_execute_general(jit_site,
-                context, current_frame, &jit_poll, interrupt_object, diagnostic_owners, work1,
-                jit_call_boundary.profile_enabled, &resume);
+        const int recursive = jit_site->region.recursive != NULL;
+        rxvm_jit_general_result_kind result = recursive ?
+                rxvm_jit_execute_recursive(jit_site, context, current_frame, &jit_poll,
+                    interrupt_object, diagnostic_owners, work1, jit_call_boundary.profile_enabled,
+                    &resume) :
+                rxvm_jit_execute_general(jit_site, context, current_frame, &jit_poll, interrupt_object,
+                    diagnostic_owners, work1, jit_call_boundary.profile_enabled, &resume);
         if (result == RXVM_JIT_GENERAL_RETRY) {
             if (jit_call_boundary.profile_enabled) rxvm_jit_site_guard(jit_site);
             rxvm_jit_loop_restore(jit_site);
@@ -8543,10 +8592,22 @@ rxvm_jit_enter_general:
             goto interprt_finished;
         }
         if (resume.frame != current_frame) {
-            VM_ACTIVATE_FRAME(resume.frame, RXVM_TRANSITION_CALL);
+            if (resume.outcome == RXVM_JIT_RECURSIVE_RETURNED) {
+                VM_ACTIVATE_FRAME(resume.frame, RXVM_TRANSITION_RETURN);
+            } else {
+                VM_ACTIVATE_FRAME(resume.frame, RXVM_TRANSITION_CALL);
+            }
         } else if (resume.outcome == RXVM_JIT_EXIT_GUARD &&
                    resume.pc == jit_site->region.header_pc) {
             rxvm_jit_loop_restore(jit_site);
+        }
+        if (resume.retry_instruction) {
+            bin_code *retry = VM_EXECUTION_POINTER(resume.pc);
+            if (retry->instruction.opcode == RXVM_PRIVATE_JIT_LOOP) {
+                const rxvm_jit_site *installed =
+                        rxvm_jit_loop_installed(jit_sites, current_frame->procedure, retry);
+                if (installed) rxvm_jit_loop_restore(installed);
+            }
         }
         if (resume.outcome == RXVM_JIT_EXIT_SIGNAL) {
             /* Apply the already executed helper's fault before selecting its
@@ -8559,6 +8620,8 @@ rxvm_jit_enter_general:
                 SET_SIGNAL(resume.fault.code);
             }
             clear_value(&resume.fault.payload);
+        } else if (resume.outcome == RXVM_JIT_RECURSIVE_RETURNED) {
+            VM_SELECT_INDEX(resume.pc, RXVM_TRANSITION_RETURN);
         } else {
             VM_SELECT_INDEX(resume.pc, RXVM_TRANSITION_SEQUENTIAL);
         }
@@ -8655,6 +8718,7 @@ rxvm_jit_retire:
     jit_sites = NULL;
     jit_request.target = NULL;
     jit_request.rejected = NULL;
+    jit_request.recursive_probes = NULL;
     jit_backedge = NULL;
     jit_method_entry = NULL;
     jit_call_boundary.sites = NULL;
@@ -8690,6 +8754,17 @@ CASE_START:
                    !current_frame->is_interrupt && !context->debug_mode) {
             if (pending_interrupts) goto INTERRUPT;
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+            if (jit_request.call_source) {
+                const bin_code *call_source = jit_request.call_source;
+                jit_request.call_source = NULL;
+                rxvm_jit_recursive_probe *probe =
+                        rxvm_jit_recursive_probe_slot(&jit_request, current_frame->procedure);
+                probe->procedure = current_frame->procedure;
+                probe->skip = rxvm_jit_recursive_visit(jit_sites, current_frame,
+                                                      call_source, RXVM_PRIVATE_JIT_LOOP);
+                if (pending_interrupts) goto INTERRUPT;
+                goto rxvm_jit_interpret;
+            }
             if (jit_call_region) {
                 if (current_frame->parent &&
                     rxvm_jit_call_region_visit(jit_sites, current_frame->parent->procedure,

@@ -1,5 +1,6 @@
 /* LLVM lowering of the private, canonical general-region graph. */
-bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_node &node) {
+bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_node &node,
+                        const rxvm_jit_recursive *recursive = nullptr) {
     if (node.operand_count > sizeof(node.operands) / sizeof(node.operands[0]) ||
         node.edge_count > 2 ||
         node.frame >= (general.frames ? general.frame_count : 1) ||
@@ -23,7 +24,7 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         } else {
             if (edge.node >= general.count || general.nodes[edge.node].pc != edge.pc) return false;
             const auto &target = general.nodes[edge.node];
-            if (node.op == RXVM_JIT_G_CALL || node.op == RXVM_JIT_G_RETURN) {
+            if (!recursive && (node.op == RXVM_JIT_G_CALL || node.op == RXVM_JIT_G_RETURN)) {
                 if (!general.frames || target.frame >= general.frame_count) return false;
                 if (node.op == RXVM_JIT_G_CALL) {
                     const auto &child = general.frames[target.frame];
@@ -73,7 +74,9 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
     const bool first_reg = count && node.operands[0].kind == 'R';
     const bool second_reg = count > 1 && node.operands[1].kind == 'R';
     const bool third_reg = count > 2 && node.operands[2].kind == 'R';
-    if (node.op >= RXVM_JIT_G_CALL && (!general.frames || node.edge_count != 1))
+    if (node.op >= RXVM_JIT_G_CALL && !recursive && (!general.frames || node.edge_count != 1))
+        return false;
+    if (node.op >= RXVM_JIT_G_MKREF && node.edge_count != 1)
         return false;
     switch (node.op) {
         case RXVM_JIT_G_JUMP: return node.edge_count == 1 && count == 0;
@@ -101,8 +104,25 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         case RXVM_JIT_G_CALL:
             for (size_t i = 0; i < count; ++i)
                 if (node.operands[i].kind != 'R') return false;
+            if (recursive) {
+                if (node.edge_count != 1 || node.recursive_callee >= recursive->count ||
+                    node.recursive_arity > 4 || node.edges[0].node == SIZE_MAX)
+                    return false;
+                const auto &callee = recursive->procedures[node.recursive_callee].frame;
+                if (callee.argument_reg > callee.locals_count ||
+                    callee.locals_count - callee.argument_reg > node.recursive_arity)
+                    return false;
+                switch (node.recursive_call_form) {
+                    case RXVM_JIT_FIXED_CALL:
+                        return node.recursive_arity && count == node.recursive_arity + 1;
+                    case RXVM_JIT_COUNTED_CALL: return count == 2;
+                    case RXVM_JIT_SWAPPED_CALL: return count == 4 && node.recursive_arity == 1;
+                    default: return false;
+                }
+            }
             return node.edges[0].node != SIZE_MAX;
         case RXVM_JIT_G_RETURN:
+            if (recursive) return node.edge_count == 0 && count <= 1;
             return node.frame && count <= 1 &&
                    general.frames[node.frame].parent < general.frame_count &&
                    general.frames[node.frame].continuation_node == node.edges[0].node;
@@ -119,7 +139,15 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         case RXVM_JIT_G_ISETATTR:
         case RXVM_JIT_G_IGETATTR:
             return count == 3 && first_reg && !second_reg && third_reg;
+        case RXVM_JIT_G_GETATTRS:
+            return count == 3 && first_reg && second_reg && !third_reg;
+        case RXVM_JIT_G_ISETUNLINK2:
+            return count == 3 && first_reg && second_reg && third_reg;
+        case RXVM_JIT_G_ILOADSETUNLINK2:
+            return count == 4 && first_reg && second_reg && !third_reg &&
+                   node.operands[3].kind == 'R';
         case RXVM_JIT_G_UNLINK:
+        case RXVM_JIT_G_UNLINKBR:
         case RXVM_JIT_G_ASSERT_INITIALIZED:
             return count == 1 && first_reg;
         case RXVM_JIT_G_SETTYPE:
@@ -129,7 +157,7 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                    node.operands[0].value.literal >= 5 &&
                    node.operands[1].value.literal >= 1 && node.operands[1].value.literal <= 2 &&
                    node.operands[2].value.literal >= 1 && node.operands[2].value.literal <= 2;
-        case RXVM_JIT_G_UNSUPPORTED_OP:
+        case RXVM_JIT_G_UNSUPPORTED_OP: return recursive && node.edge_count == 0 && !count;
         case RXVM_JIT_G_STRLEN:
         case RXVM_JIT_G_HELPER: return false;
     }
@@ -189,11 +217,50 @@ bool valid_general(const rxvm_jit_region &region) {
            vm_steps == general->vm_step_nodes;
 }
 
+bool valid_recursive(const rxvm_jit_region &region) {
+    const auto &recursive = *region.recursive;
+    if (!recursive.procedures || !recursive.count ||
+        recursive.count > RXVM_JIT_RECURSIVE_MAX_PROCEDURES ||
+        region.general != &recursive.procedures[0].general)
+        return false;
+    for (size_t p = 0; p < recursive.count; ++p) {
+        const auto &procedure = recursive.procedures[p];
+        const auto &general = procedure.general;
+        const auto &frame = procedure.frame;
+        if (!general.nodes || !general.count || general.count > RXVM_JIT_RECURSIVE_MAX_NODES ||
+            general.frames || general.frame_counts || general.frame_count || general.warm_call1 ||
+            !frame.procedure || !frame.canonical || !frame.execution ||
+            !frame.argument_reg || frame.locals_count != general.locals_count ||
+            procedure.entry_node >= general.count || !general.nodes[procedure.entry_node].recursive_entry ||
+            general.nodes[procedure.entry_node].pc != frame.entry_pc)
+            return false;
+        if (p == 0 && (recursive.root_node >= general.count ||
+                      !general.nodes[recursive.root_node].recursive_entry ||
+                      general.nodes[recursive.root_node].pc != region.header_pc))
+            return false;
+        size_t helpers = 0, strlen_nodes = 0, vm_steps = 0;
+        for (size_t i = 0; i < general.count; ++i) {
+            const auto &node = general.nodes[i];
+            if (!valid_general_node(general, node, &recursive)) return false;
+            if (node.helper) ++helpers;
+            if (node.op == RXVM_JIT_G_STRLEN) ++strlen_nodes;
+            if (general_vm_step(node.op)) ++vm_steps;
+        }
+        if (helpers != general.helper_nodes || strlen_nodes != general.strlen_nodes ||
+            vm_steps != general.vm_step_nodes)
+            return false;
+    }
+    return true;
+}
+
 struct GeneralIR : RegionIR {
     const rxvm_jit_general &general;
     const bool reusable;
+    llvm::Function *const *const recursive_functions = nullptr;
+    const rxvm_jit_recursive *const recursive = nullptr;
+    const size_t procedure_index = 0;
     llvm::IntegerType *const integer = ir.getInt64Ty();
-    llvm::BasicBlock *blocks[RXVM_JIT_GENERAL_MAX_NODES] = {};
+    llvm::BasicBlock *blocks[RXVM_JIT_RECURSIVE_MAX_NODES] = {};
     struct FrameSlots {
         llvm::Value *locals;
         llvm::Value *base;
@@ -204,8 +271,11 @@ struct GeneralIR : RegionIR {
         llvm::Value *target;
     };
     FrameSlots frames[RXVM_JIT_GENERAL_MAX_FRAMES] = {};
-    AttributeSelection min_links[RXVM_JIT_GENERAL_MAX_NODES] = {};
+    AttributeSelection min_links[RXVM_JIT_RECURSIVE_MAX_NODES] = {};
     llvm::Value *root_locals = nullptr;
+    llvm::Value *root_base = nullptr;
+    llvm::Value *root_numeric = nullptr;
+    llvm::Value *recursive_counts = nullptr;
     llvm::Value *frame_table = nullptr;
     llvm::Value *pending = nullptr;
     llvm::Value *helper_context = nullptr;
@@ -228,6 +298,11 @@ struct GeneralIR : RegionIR {
 
     GeneralIR(llvm::Module &module, const rxvm_jit_general &general, bool reusable)
         : RegionIR(module), general(general), reusable(reusable) {}
+
+    GeneralIR(llvm::Function &function, const rxvm_jit_recursive &group,
+              const size_t procedure, llvm::Function *const *functions)
+        : RegionIR(function), general(group.procedures[procedure].general), reusable(true),
+          recursive_functions(functions), recursive(&group), procedure_index(procedure) {}
 
     llvm::ConstantInt *index(size_t value) { return llvm::ConstantInt::get(word, value); }
 
@@ -266,8 +341,45 @@ struct GeneralIR : RegionIR {
     }
 
     llvm::Value *base_cell(size_t reg) {
-        auto *base = ir.CreateLoad(pointer, frames[active_frame()].base);
+        auto *base = recursive ? root_base : ir.CreateLoad(pointer, frames[active_frame()].base);
         return ir.CreateLoad(pointer, ir.CreateGEP(pointer, base, index(reg)));
+    }
+
+    void enter_recursive() {
+        ir.SetInsertPoint(add_block("entry"));
+        root_locals = load_state_pointer(offsetof(rxvm_jit_state, locals));
+        root_base = load_state_pointer(offsetof(rxvm_jit_state, recursive_base));
+        root_numeric = load_state_pointer(offsetof(rxvm_jit_state, recursive_numeric));
+        pending = load_state_pointer(offsetof(rxvm_jit_state, pending));
+        helper_context = load_state_pointer(offsetof(rxvm_jit_state, general_opaque));
+        step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
+        auto *procedures = load_state_pointer(offsetof(rxvm_jit_state, recursive_procedures));
+        auto *procedure = field(procedures, procedure_index * sizeof(rxvm_jit_recursive_procedure));
+        if (general.helper_nodes)
+            node_table = ir.CreateLoad(pointer, field(procedure,
+                offsetof(rxvm_jit_recursive_procedure, general) + offsetof(rxvm_jit_general, nodes)));
+        if (general.profile) {
+            direct = state_field(offsetof(rxvm_jit_state, general_direct));
+            helpers = state_field(offsetof(rxvm_jit_state, general_helpers));
+            calls = state_field(offsetof(rxvm_jit_state, general_calls));
+            returns = state_field(offsetof(rxvm_jit_state, general_returns));
+            if (general.strlen_nodes) {
+                strlen_direct = state_field(offsetof(rxvm_jit_state, general_strlen_direct));
+                strlen_fallback = state_field(offsetof(rxvm_jit_state, general_strlen_fallback));
+            }
+            if (recursive->procedures[procedure_index].node_counts)
+                recursive_counts = ir.CreateLoad(pointer,
+                    field(procedure, offsetof(rxvm_jit_recursive_procedure, node_counts)));
+        }
+        auto *invalid = add_block("invalid.entry");
+        auto *dispatch = ir.CreateSwitch(entry->getArg(3), invalid);
+        for (size_t i = 0; i < general.count; ++i) {
+            blocks[i] = add_block("canonical.op");
+            if (general.nodes[i].recursive_entry)
+                dispatch->addCase(ir.getInt32(i), blocks[i]);
+        }
+        ir.SetInsertPoint(invalid);
+        ir.CreateRet(ir.getInt32(UINT32_MAX));
     }
 
     void enter(const rxvm_jit_region &region) {
@@ -363,16 +475,18 @@ struct GeneralIR : RegionIR {
         ir.CreateStore(index(pc), state_field(offsetof(rxvm_jit_state, exit_pc)));
         ir.CreateStore(ir.getInt32(reason), state_field(offsetof(rxvm_jit_state, general_exit_reason)));
         ir.CreateStore(ir.getInt32(node_index), state_field(offsetof(rxvm_jit_state, general_exit_node)));
-        store_counter(direct, offsetof(rxvm_jit_state, general_direct));
-        store_counter(helpers, offsetof(rxvm_jit_state, general_helpers));
-        store_counter(iterations, offsetof(rxvm_jit_state, iterations));
-        store_counter(strlen_direct, offsetof(rxvm_jit_state, general_strlen_direct));
-        store_counter(strlen_fallback, offsetof(rxvm_jit_state, general_strlen_fallback));
-        store_counter(calls, offsetof(rxvm_jit_state, general_calls));
-        store_counter(returns, offsetof(rxvm_jit_state, general_returns));
-        store_counter(nested_calls, offsetof(rxvm_jit_state, general_nested_calls));
-        store_counter(nested_returns, offsetof(rxvm_jit_state, general_nested_returns));
-        store_counter(warm_calls, offsetof(rxvm_jit_state, general_warm_calls));
+        if (!recursive) {
+            store_counter(direct, offsetof(rxvm_jit_state, general_direct));
+            store_counter(helpers, offsetof(rxvm_jit_state, general_helpers));
+            store_counter(iterations, offsetof(rxvm_jit_state, iterations));
+            store_counter(strlen_direct, offsetof(rxvm_jit_state, general_strlen_direct));
+            store_counter(strlen_fallback, offsetof(rxvm_jit_state, general_strlen_fallback));
+            store_counter(calls, offsetof(rxvm_jit_state, general_calls));
+            store_counter(returns, offsetof(rxvm_jit_state, general_returns));
+            store_counter(nested_calls, offsetof(rxvm_jit_state, general_nested_calls));
+            store_counter(nested_returns, offsetof(rxvm_jit_state, general_nested_returns));
+            store_counter(warm_calls, offsetof(rxvm_jit_state, general_warm_calls));
+        }
         ir.CreateRet(ir.getInt32(outcome));
         return block;
     }
@@ -469,6 +583,39 @@ struct GeneralIR : RegionIR {
         ir.CreateBr(edge_target(node.edges[0]));
     }
 
+    void increment_recursive_node(size_t offset) {
+        if (recursive_counts)
+            increment(field(recursive_counts, node_index * sizeof(rxvm_jit_recursive_node_counts) +
+                          offset));
+    }
+
+    void emit_recursive_call(const rxvm_jit_general_node &node) {
+        step_at(node, RXVM_JIT_G_CALL_GUARD);
+        increment(calls);
+        increment_recursive_node(offsetof(rxvm_jit_recursive_node_counts, calls));
+        const auto callee = node.recursive_callee;
+        const auto child_entry = recursive->procedures[callee].entry_node;
+        auto *outcome = ir.CreateCall(recursive_functions[callee],
+                                      {state, poll, opaque, ir.getInt32(child_entry)});
+        auto *returned = add_block("child.returned");
+        auto *exited = add_block("child.exited");
+        ir.CreateCondBr(ir.CreateICmpEQ(outcome, ir.getInt32(RXVM_JIT_RECURSIVE_RETURNED)),
+                        returned, exited);
+        ir.SetInsertPoint(exited);
+        ir.CreateRet(outcome);
+        ir.SetInsertPoint(returned);
+        ir.CreateStore(ir.getInt32(procedure_index),
+                       state_field(offsetof(rxvm_jit_state, recursive_procedure)));
+        increment_recursive_node(offsetof(rxvm_jit_recursive_node_counts, returns));
+        ir.CreateBr(edge_target(node.edges[0]));
+    }
+
+    void emit_recursive_return(const rxvm_jit_general_node &node) {
+        step_at(node, RXVM_JIT_G_RETURN_GUARD);
+        increment(returns);
+        ir.CreateRet(ir.getInt32(RXVM_JIT_RECURSIVE_RETURNED));
+    }
+
     void emit_return(const rxvm_jit_general_node &node) {
         const auto &frame = general.frames[node.frame];
         const bool immediate = node.operand_count && node.operands[0].kind == 'I';
@@ -505,7 +652,7 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_mkref(const rxvm_jit_general_node &node) {
-        if (node.reference_source != SIZE_MAX) {
+        if (!recursive && node.reference_source != SIZE_MAX) {
             const auto &source = general.nodes[node.reference_source];
             const size_t root = source.operands[1].value.reg;
             if (root < general.frames[node.frame].owned_locals) {
@@ -636,13 +783,41 @@ struct GeneralIR : RegionIR {
                 store_integer(cell(0), load_integer(selection.target));
                 break;
             }
+            case RXVM_JIT_G_GETATTRS: {
+                auto *destination = cell(0);
+                auto *count = ir.CreateLoad(word, field(cell(1), offsetof(value, num_attributes)));
+                auto *offset = ir.getInt64(node.operands[2].value.literal);
+                guard_set_int(destination, node.pc);
+                auto *size = ir.CreateZExtOrTrunc(count, integer);
+                auto *result = word == integer ? ir.CreateAdd(size, offset) :
+                    checked(llvm::Intrinsic::sadd_with_overflow, size, offset, node.pc);
+                store_integer(destination, result);
+                break;
+            }
             case RXVM_JIT_G_UNLINK2:
                 unload(first);
                 unload(node.operands[1].value.reg);
                 break;
             case RXVM_JIT_G_UNLINK:
+            case RXVM_JIT_G_UNLINKBR:
                 unload(first);
                 break;
+            case RXVM_JIT_G_ISETUNLINK2:
+                store_integer(cell(0), load_integer(cell(1)));
+                unload(first);
+                unload(node.operands[2].value.reg);
+                break;
+            case RXVM_JIT_G_ILOADSETUNLINK2: {
+                auto *temporary = cell(0);
+                auto *destination = cell(1);
+                auto *literal = ir.getInt64(node.operands[2].value.literal);
+                guard_set_int(temporary, node.pc);
+                store_integer(temporary, literal);
+                store_integer(destination, literal);
+                unload(node.operands[1].value.reg);
+                unload(node.operands[3].value.reg);
+                break;
+            }
             case RXVM_JIT_G_IGETUNLINK: {
                 const size_t source = node.operands[1].value.reg;
                 auto *prior = load_integer(cell(1));
@@ -693,7 +868,8 @@ struct GeneralIR : RegionIR {
                       sizeof(numeric_context::form) == sizeof(uint32_t) &&
                       sizeof(numeric_context::casetype) == sizeof(uint32_t) &&
                       sizeof(numeric_context::standard) == sizeof(uint32_t));
-        auto *numeric = live_frame_pointer(node.frame, offsetof(rxvm_jit_general_live_frame, numeric));
+        auto *numeric = recursive ? root_numeric :
+            live_frame_pointer(node.frame, offsetof(rxvm_jit_general_live_frame, numeric));
         auto store = [&](size_t offset, uint32_t value) {
             ir.CreateStore(ir.getInt32(value), field(numeric, offset));
         };
@@ -856,15 +1032,17 @@ struct GeneralIR : RegionIR {
     }
 };
 
-void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reusable) {
-    GeneralIR code(module, *region.general, reusable);
-    code.enter(region);
+void lower_general_nodes(GeneralIR &code) {
     for (size_t i = 0; i < code.general.count; ++i) {
         const auto &node = code.general.nodes[i];
         code.node_index = static_cast<uint32_t>(i);
         code.ir.SetInsertPoint(code.blocks[i]);
         code.poll_at(node.pc);
         switch (node.op) {
+            case RXVM_JIT_G_UNSUPPORTED_OP:
+                code.ir.CreateBr(code.stop("unsupported", node.pc, RXVM_JIT_EXIT_RESUME,
+                                           RXVM_JIT_G_UNSUPPORTED));
+                break;
             case RXVM_JIT_G_STRLEN:
                 code.emit_strlen(node);
                 break;
@@ -872,10 +1050,12 @@ void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reu
                 code.emit_helper(node);
                 break;
             case RXVM_JIT_G_CALL:
-                code.emit_call(node);
+                if (code.recursive) code.emit_recursive_call(node);
+                else code.emit_call(node);
                 break;
             case RXVM_JIT_G_RETURN:
-                code.emit_return(node);
+                if (code.recursive) code.emit_recursive_return(node);
+                else code.emit_return(node);
                 break;
             case RXVM_JIT_G_MKREF:
                 code.emit_mkref(node);
@@ -887,9 +1067,13 @@ void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reu
             case RXVM_JIT_G_MINLINKATTR:
             case RXVM_JIT_G_ISETATTR:
             case RXVM_JIT_G_IGETATTR:
+            case RXVM_JIT_G_GETATTRS:
             case RXVM_JIT_G_UNLINK:
+            case RXVM_JIT_G_UNLINKBR:
             case RXVM_JIT_G_UNLINK2:
             case RXVM_JIT_G_IGETUNLINK:
+            case RXVM_JIT_G_ISETUNLINK2:
+            case RXVM_JIT_G_ILOADSETUNLINK2:
             case RXVM_JIT_G_SETTYPE:
             case RXVM_JIT_G_LINKREF:
             case RXVM_JIT_G_ASSERT_INITIALIZED:
@@ -900,4 +1084,44 @@ void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reu
                 break;
         }
     }
+}
+
+void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reusable) {
+    GeneralIR code(module, *region.general, reusable);
+    code.enter(region);
+    lower_general_nodes(code);
+}
+
+void lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
+    llvm::Function *functions[RXVM_JIT_RECURSIVE_MAX_PROCEDURES] = {};
+    auto *type = RegionIR::entry_type(module.getContext(), true);
+    for (size_t p = 0; p < group.count; ++p) {
+        functions[p] = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
+            "rxvm_procedure_" + std::to_string(group.procedures[p].frame.entry_pc), module);
+        functions[p]->addFnAttr(llvm::Attribute::NoInline);
+    }
+    for (size_t p = 0; p < group.count; ++p) {
+        GeneralIR code(*functions[p], group, p, functions);
+        code.enter_recursive();
+        lower_general_nodes(code);
+    }
+
+    RegionIR wrapper(module);
+    auto &ir = wrapper.ir;
+    ir.SetInsertPoint(wrapper.add_block("entry"));
+    auto *procedure = ir.CreateLoad(ir.getInt32Ty(),
+        wrapper.state_field(offsetof(rxvm_jit_state, recursive_procedure)));
+    auto *node = ir.CreateLoad(ir.getInt32Ty(),
+        wrapper.state_field(offsetof(rxvm_jit_state, recursive_node)));
+    auto *invalid = wrapper.add_block("invalid.procedure");
+    auto *dispatch = ir.CreateSwitch(procedure, invalid, group.count);
+    for (size_t p = 0; p < group.count; ++p) {
+        auto *enter = wrapper.add_block("procedure");
+        dispatch->addCase(ir.getInt32(p), enter);
+        ir.SetInsertPoint(enter);
+        auto *result = ir.CreateCall(functions[p], {wrapper.state, wrapper.poll, wrapper.opaque, node});
+        ir.CreateRet(result);
+    }
+    ir.SetInsertPoint(invalid);
+    ir.CreateRet(ir.getInt32(UINT32_MAX));
 }

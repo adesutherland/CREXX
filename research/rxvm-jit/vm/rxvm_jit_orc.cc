@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <utility>
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
@@ -29,7 +30,6 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
-#include <string>
 #include <system_error>
 #endif
 
@@ -47,15 +47,24 @@ struct RegionIR {
     llvm::Value *const poll;
     llvm::Value *const opaque;
 
+    explicit RegionIR(llvm::Function &function)
+        : ir(function.getContext()), word(ir.getIntNTy(sizeof(size_t) * CHAR_BIT)),
+          pointer(llvm::PointerType::getUnqual(function.getContext())),
+          poll_type(llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false)),
+          entry(&function),
+          state(entry->getArg(0)), poll(entry->getArg(1)), opaque(entry->getArg(2)) {}
+
+    static llvm::FunctionType *entry_type(llvm::LLVMContext &context, bool recursive = false) {
+        auto *pointer = llvm::PointerType::getUnqual(context);
+        auto *result = llvm::Type::getInt32Ty(context);
+        if (recursive) return llvm::FunctionType::get(result, {pointer, pointer, pointer, result}, false);
+        return llvm::FunctionType::get(result, {pointer, pointer, pointer}, false);
+    }
+
     explicit RegionIR(llvm::Module &module, const char *name = entry_symbol,
                       llvm::GlobalValue::LinkageTypes linkage = llvm::Function::ExternalLinkage)
-        : ir(module.getContext()), word(ir.getIntNTy(sizeof(size_t) * CHAR_BIT)),
-          pointer(llvm::PointerType::getUnqual(module.getContext())),
-          poll_type(llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false)),
-          entry(llvm::Function::Create(
-              llvm::FunctionType::get(ir.getInt32Ty(), {pointer, pointer, pointer}, false),
-              linkage, name, module)),
-          state(entry->getArg(0)), poll(entry->getArg(1)), opaque(entry->getArg(2)) {}
+        : RegionIR(*llvm::Function::Create(entry_type(module.getContext()),
+                                          linkage, name, module)) {}
 
     llvm::BasicBlock *add_block(const char *name) {
         return llvm::BasicBlock::Create(entry->getContext(), name, entry);
@@ -1073,7 +1082,7 @@ bool valid_region(const rxvm_jit_region &region) {
         case RXVM_JIT_FUSED_LOOP:
             return valid_fused(region);
         case RXVM_JIT_GENERAL_LOOP:
-            return valid_general(region);
+            return region.recursive ? valid_recursive(region) : valid_general(region);
     }
     return false;
 }
@@ -1210,7 +1219,8 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
         return 0;
     }
     if ((object && (!reusable || !object->output)) ||
-        (reusable && (region->kind != RXVM_JIT_GENERAL_LOOP || region->latch_pc != SIZE_MAX)))
+        (reusable && (region->kind != RXVM_JIT_GENERAL_LOOP || region->recursive ||
+                      region->latch_pc != SIZE_MAX)))
         return 0;
 
     auto builder = llvm::orc::JITTargetMachineBuilder::detectHost();
@@ -1272,7 +1282,8 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
             if (!lower_fused_loop(*module, *region)) return 0;
             break;
         case RXVM_JIT_GENERAL_LOOP:
-            lower_general(*module, *region, reusable != 0);
+            if (region->recursive) lower_recursive(*module, *region->recursive);
+            else lower_general(*module, *region, reusable != 0);
             break;
     }
     if (llvm::verifyModule(*module)) {
