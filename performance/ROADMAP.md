@@ -617,25 +617,30 @@ with Adrian.
       Two-argument `SWAPCALL` and unenumerated jump-table targets remain
       precise, observable limits. Measure cold compilation separately from
       steady-state work before selecting more sites to compile. Prioritise
-      whole-command speed on these Level L workloads. Start with the hot
-      callers of `llirssa.persistent.reserve`, whose usual path has no loop.
-      Use caller profiles to select the region and the existing pass observer
-      to distinguish repeated algorithm work from the cost per visit.
+      whole-command speed on these Level L workloads. The selected-caller
+      experiment follows `llirssa.persistent.vcanonical` through
+      `reserve` and its ordinary return. On records the default optimizer
+      work allowance makes the advisory path hot. Investigate the cost of
+      repeated admissions after the first warning. Preserve the warning,
+      strict refusals, exact debits, overflow checks and request scope.
+      Use the passive observer to verify work and the stock VM to measure time.
+      For a wider native region, inspect the measured upstream caller
+      `llirssa.persistent.project`, where one compiled entry could cover
+      multiple canonicalization calls.
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.
       The research switch can bind a bounded formatter at compile time.
       Use the same-binary canonical-helper control, a cold-buffer fallback
       and the original stock executable. The production VM retains its
       existing formatting owner.
-   6. **PERF-JIT-01-AOT — whole RXBIN compilation candidate.** Use the
-      linked assembler command as input. First compare the same lowered
-      procedures under ORC and in an ahead-of-time native object against
-      stock. Measure fresh-process startup and whole-command time on both
-      assembler inputs. Preserve signal delivery, references, numeric
-      context and provider binding. Reusable objects need relocatable
-      references and a check that the image, runtime ABI and target match.
-      Record how much execution uses generated code, VM helpers and
-      interpreter fallback before deciding whether to extend coverage.
+   6. **PERF-JIT-01-AOT — selected region implemented; whole image open.**
+      The same LLVM caller region can execute through ORC or be exported,
+      linked and loaded in a fresh process with the LLVM backend absent.
+      Live tables bind helpers and frame descriptors. The loader checks
+      the VM executable, canonical input and lowering configuration.
+      Keep native returns, exits and whole-command time visible. Measure
+      the cost of validating the image separately from loading the object
+      before expanding this mechanism to additional procedures.
 5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
    alternatives, with their measured trade-offs, for Adrian's production
    selection. Apply the first Release verdict gate only to the selected edit.

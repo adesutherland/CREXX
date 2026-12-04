@@ -23,6 +23,9 @@ typedef struct rxvm_jit_site {
     rxvm_jit_program program;
 } rxvm_jit_site;
 
+int rxvm_jit_reusable_identity(const struct module *mod, const rxvm_jit_region *region,
+                               unsigned char digest[RXVM_JIT_IMAGE_DIGEST_SIZE]);
+
 /* Instantiate only for the opted-in, owned switch VM run. Destroy before
  * permitting an entry from a different execution-image generation. */
 rxvm_jit_sites *rxvm_jit_sites_create(void);
@@ -38,6 +41,12 @@ rxvm_jit_rejected_edge *rxvm_jit_sites_rejected_edges(rxvm_jit_sites *sites);
 const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         const struct module *mod, const struct proc_runtime *procedure,
         size_t from_pc, size_t pc, int *refused);
+
+/* Warm the selected caller window on an observed call into its child. A
+ * completed attempt disarms the discovery hook for this execution. */
+int rxvm_jit_call_region_visit(rxvm_jit_sites *,
+        const struct proc_runtime *caller, const struct proc_runtime *callee,
+        const union bin_code *return_pc, int private_opcode);
 
 /* Visit a method at the canonical instruction after its executed prologue. */
 const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,

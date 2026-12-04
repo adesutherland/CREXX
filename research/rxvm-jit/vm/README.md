@@ -456,12 +456,25 @@ sampled time in addition to backedge counts. The assembler can complete
 millions of iterations in compiled word scans while most of a compiler
 pass still runs in interpreted code.
 
-For the next assembler experiment, look at the callers of
-`llirssa.persistent.reserve` in an ordinary VM callable profile. This
-method charges work and byte allowances. Its usual path has no backward
-branch to make it independently hot under loop detection. Compiling its
-caller could cover several cheap checks in one native entry while keeping
-the failure and resource-warning paths in the VM. Another repeated refusal
+The stock VM's selected procedure panel attributes calls to
+`llirssa.persistent.reserve` to incoming bytecode PCs. This method charges
+work and byte allowances and has no backedge on its usual path. The
+call-site experiment selects the loop in `llirssa.persistent.vcanonical`.
+It follows the checked charge and the integer return. When a charge needs
+the allowance policy, it resumes at the callee instruction that prepares
+`lllimits.admit`. That exit can dominate the records workload after the
+default optimizer allowance is exhausted. The command warns once per metric
+and continues to account for subsequent charges. Use an explicit
+`--opt-work` comparison to distinguish the cost of these repeated checks.
+Compare output, stage charges and warning behaviour within each setting.
+On the records module, `llirssa.persistent.project` supplies most incoming
+calls to `vcanonical`. An enclosing region there is a candidate for
+amortizing native entry across several calls. Check the caller's dynamic
+exits and available loop iterations before extending the decoder.
+The [prebuilt experiment](#reuse-a-selected-caller-region-in-a-fresh-process) loads the same lowered
+code in a later process.
+
+Another repeated refusal
 occurs at the two-argument `SWAPCALL` in `llrxaslegacy.runner.local`.
 Qualify the count, swap, aliases and interrupted frame before admitting
 that call family. Modules with an unenumerated ACPH jump table still need a
@@ -490,6 +503,50 @@ opcode in either category makes it available to other eligible graphs.
 Deegen and CPython also reuse instruction descriptions across execution
 tiers. [Deegen](https://compilers.stanford.edu/software/deegen/) and
 [CPython JIT internals](https://github.com/python/cpython/blob/main/InternalDocs/jit.md).
+
+## Reuse a selected caller region in a fresh process
+
+On macOS and Linux, `CREXX_RXVM_JIT=call-region` selects a window in
+the linked image. Set `CREXX_RXVM_JIT_CALL_REGION` to
+`procedure:start:call:end` using canonical word indices from its
+disassembly. The same LLVM lowering runs through ORC and exports a
+position-independent native object. Signals and native exits still go
+through the VM dispatcher. The generated function gets helper and frame
+pointers from the current execution.
+
+The caller window includes `start` and excludes `end`. The VM counts
+interpreted calls at `call` when the child reaches its method prologue.
+At `CREXX_RXVM_JIT_HOT_THRESHOLD` (default 32), it tries the selected
+window once and disarms call discovery. Only the prepared word at `start`
+changes. The compiler follows that call into the child and leaves other
+calls, including cold resource refusal, at their original VM instructions.
+
+```sh
+objects="$scratch/prebuilt"
+mkdir "$objects"
+export CREXX_RXVM_JIT=call-region
+export CREXX_RXVM_JIT_CALL_REGION="$procedure:$start:$call:$end"
+
+CREXX_RXVM_JIT_PREBUILT_EXPORT="$objects" \
+  "$vm" --no-autoload "$command_image" "$filesystem_provider" "$codec_provider" \
+  -a --opt-level 1 -o orc-result.rxbin input.rxas
+python3 "$repo/research/rxvm-jit/vm/link_prebuilt.py" "$objects"
+
+CREXX_RXVM_JIT_PREBUILT_DIR="$objects" \
+  "$vm" --no-autoload "$command_image" "$filesystem_provider" "$codec_provider" \
+  -a --opt-level 1 -o prebuilt-result.rxbin input.rxas
+```
+
+Use an absolute directory for each configuration and load only artifacts
+from trusted directories. The platform loader checks the native target.
+The VM checks the object against the exact executable and the current
+canonical module and region data before entry. A missing or incompatible
+artifact leaves execution in the interpreter. Setting
+`CREXX_RXVM_JIT_PREBUILT_DIR` skips loading the LLVM backend.
+
+Set `CREXX_RXVM_JIT_PROFILE` in both runs to check `native_source` and
+actual native entries. Export a separate unprofiled object for timings
+because the profiling choice affects the emitted code and its identity.
 
 ## Build and run the tests
 

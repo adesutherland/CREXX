@@ -104,6 +104,12 @@ static int rxvm_jit_general_can_zero(value *const *locals,
     return 1;
 }
 
+static int rxvm_jit_general_can_get_string_attr(const value *object, rxinteger index) {
+    /* The handler owns the out-of-range signal and its continuation. */
+    return index < 1 || (uint64_t)index > object->num_attributes ||
+           (object->attributes && object->attributes[(size_t)index - 1]);
+}
+
 static int rxvm_jit_general_can_recycle(const value *v) {
     if (!rxvm_jit_general_can_replace(v)) return 0;
     for (size_t i = 0; i < v->max_num_attributes; ++i) {
@@ -162,7 +168,7 @@ static int rxvm_jit_general_can_reset_stem(value *stem) {
 
 /* Each helper address is bound once at decode. The existing handler consumes
  * prepared operands and writes to the live frame. The admitted operations
- * signal only through the staged message and plugin fault paths. An external
+ * use only staged synchronous faults that end the instruction. An external
  * event is checked by the next generated boundary. */
 #if RXVM_HANDLER_USE_POINTER_FACADE
 #define RXVM_JIT_GENERAL_SET_PC(run_, instruction_) (run_)->pc = (instruction_)
@@ -224,6 +230,9 @@ static int rxvm_jit_general_can_reset_stem(value *stem) {
             RXVM_JIT_GENERAL_VALUE(3) && RXVM_JIT_GENERAL_VALUE(5) &&            \
             RXVM_JIT_GENERAL_SCALAR_DESTINATION())                               \
     operation_(SCOPY_REG_REG, 2, 1)                                               \
+    operation_(SGETATTR1_REG_INT_REG, 1, RXVM_JIT_GENERAL_VALUE(3) &&               \
+            rxvm_jit_general_can_get_string_attr(RXVM_JIT_GENERAL_VALUE(3),       \
+                                                instruction[2].iconst))         \
     operation_(CONCAT_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&    \
             RXVM_JIT_GENERAL_CONCAT_FITS(RXVM_JIT_GENERAL_VALUE(2)->string_length, \
                                         RXVM_JIT_GENERAL_VALUE(3)->string_length)) \
@@ -558,14 +567,17 @@ static int rxvm_jit_general_return(rxvm_jit_general_frames *cross, rxvm_jit_stat
     const rxvm_jit_general_frame *scope = &cross->general->frames[node->frame];
     stack_frame *frame = cross->frames[node->frame];
     if (node->operand_count) {
-        size_t reg = node->operands[0].value.reg;
-        value *source = frame->locals[reg];
         value *destination = frame->return_reg;
-        if (!rxvm_jit_fused_can_discard(source) || !rxvm_jit_fused_can_discard(destination)) return 0;
-        const int reference_result = (frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY) ||
-                                     source->reference_payload || source->reference_identity;
-        copy_value(destination, source);
-        if (reference_result) rxvm_mark_reference_lifetime_ancestors(frame->parent);
+        if (node->operands[0].kind == 'I') {
+            if (destination) destination->int_value = node->operands[0].value.literal;
+        } else {
+            value *source = frame->locals[node->operands[0].value.reg];
+            if (!rxvm_jit_fused_can_discard(source) || !rxvm_jit_fused_can_discard(destination)) return 0;
+            const int reference_result = (frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY) ||
+                                         source->reference_payload || source->reference_identity;
+            copy_value(destination, source);
+            if (reference_result) rxvm_mark_reference_lifetime_ancestors(frame->parent);
+        }
     }
     rxvm_release_frame_reference_lifetimes(frame);
     rxvm_jit_general_set_active(state, scope->parent);
@@ -622,6 +634,7 @@ static rxvm_jit_general_result_kind rxvm_jit_invoke_general(const rxvm_jit_site 
         run.decimal_allowed = rxvm_jit_owned_decimal_provider(vm, root);
     rxvm_jit_state state = {
         .locals = root->locals, .pending = poll->pending, .general_opaque = &run,
+        .general_nodes = general->nodes, .general_descriptors = general->frames,
     };
     if (cross) {
         if (root->decimal && !run.decimal_allowed) return RXVM_JIT_GENERAL_RETRY;

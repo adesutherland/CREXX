@@ -5692,6 +5692,7 @@ void clear_signal(unsigned char signal) {
     } while (0)
 
 #define RXVM_JIT_STAGE_SYNC_SIGNAL(signal_, message_)
+#define RXVM_JIT_STAGE_SYNC_CODE(signal_)
 
 // Macro to detect and throw a signal if a RXVM plugin-raised error is present
 #define RXSIGNAL_IF_RXVM_PLUGIN_ERROR(signal) \
@@ -5708,6 +5709,7 @@ set_null_string(interrupt_object[(signal)->base.signal_number], (signal)->base.s
 // Macro to throw a signal
 #define SET_SIGNAL(signal) \
 {if (!current_frame->is_interrupt) interrupted_pc = pc; \
+RXVM_JIT_STAGE_SYNC_CODE(signal) \
 rxvm_signal_pending_or(&pending_interrupts, rxsignal_mask(signal)); \
 value_zero(&diagnostic_owners[(signal)]); \
 value_zero(interrupt_object[(signal)]);}
@@ -6176,6 +6178,7 @@ typedef enum rxvm_handler_result {
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 typedef struct {
     unsigned char code;
+    unsigned char has_message;
     value payload;
 } rxvm_jit_general_fault;
 
@@ -6713,13 +6716,20 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 #undef RXVM_JIT_STAGE_SYNC_SIGNAL
+#undef RXVM_JIT_STAGE_SYNC_CODE
 /* Only admitted helpers use this sink. Defer replacing any previous owner
  * payload, which can invoke provider cleanup, until after the native exit. */
 #define RXVM_JIT_STAGE_SYNC_SIGNAL(signal_, message_)                           \
     if (rxvm_state->jit_general_fault) {                                        \
         rxvm_state->jit_general_fault->code = (signal_);                        \
+        rxvm_state->jit_general_fault->has_message = 1;                         \
         set_null_string(&rxvm_state->jit_general_fault->payload, (message_));   \
         null_terminate_string_buffer(&rxvm_state->jit_general_fault->payload);  \
+        return RXVM_HANDLER_RESULT_INTERRUPT;                                  \
+    }
+#define RXVM_JIT_STAGE_SYNC_CODE(signal_)                                       \
+    if (rxvm_state->jit_general_fault) {                                        \
+        rxvm_state->jit_general_fault->code = (signal_);                        \
         return RXVM_HANDLER_RESULT_INTERRUPT;                                  \
     }
 #endif
@@ -6806,7 +6816,9 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_JIT_HELPER_DISPATCH
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 #undef RXVM_JIT_STAGE_SYNC_SIGNAL
+#undef RXVM_JIT_STAGE_SYNC_CODE
 #define RXVM_JIT_STAGE_SYNC_SIGNAL(signal_, message_)
+#define RXVM_JIT_STAGE_SYNC_CODE(signal_)
 #endif
 
 #if !RXVM_HANDLER_USE_POINTER_FACADE
@@ -7791,6 +7803,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     int jit_general = 0;
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
     int jit_general_header = 0;
+    int jit_call_region = 0;
 #endif
     uint64_t jit_generation = 0;
     size_t jit_module_count = 0;
@@ -7989,6 +8002,11 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             jit_general_header = !header || strcmp(header, "0") != 0;
 #endif
             caller_loop = 0;
+        } else if (enabled && strcmp(enabled, "call-region") == 0) {
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+            jit_call_region = jit_general = !previous_pending_interrupts;
+#endif
+            caller_loop = 0;
         }
         jit_method_cache = enabled && strcmp(enabled, "methods") == 0;
         int methods = jit_method_cache ||
@@ -8000,6 +8018,12 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             if (jit_sites) {
                 if (methods) jit_method_entry = &jit_request;
                 if (loops || jit_fused || jit_general) jit_backedge = &jit_request;
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+                if (jit_call_region) {
+                    jit_method_entry = &jit_request;
+                    jit_backedge = NULL;
+                }
+#endif
 
                 const char *handoff = getenv("CREXX_RXVM_JIT_CALL_HANDOFF");
                 const char *profile = getenv("CREXX_RXVM_JIT_PROFILE");
@@ -8529,7 +8553,11 @@ rxvm_jit_enter_general:
              * successor. This can release any previous signal payload. */
             pc = resume.fault_pc;
             VM_SELECT_POINTER(resume.next_pc, RXVM_TRANSITION_SEQUENTIAL);
-            SET_SIGNAL_MSG(resume.fault.code, resume.fault.payload.string_value);
+            if (resume.fault.has_message) {
+                SET_SIGNAL_MSG(resume.fault.code, resume.fault.payload.string_value);
+            } else {
+                SET_SIGNAL(resume.fault.code);
+            }
             clear_value(&resume.fault.payload);
         } else {
             VM_SELECT_INDEX(resume.pc, RXVM_TRANSITION_SEQUENTIAL);
@@ -8661,6 +8689,18 @@ CASE_START:
                    jit_request.image == current_execution_base &&
                    !current_frame->is_interrupt && !context->debug_mode) {
             if (pending_interrupts) goto INTERRUPT;
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+            if (jit_call_region) {
+                if (current_frame->parent &&
+                    rxvm_jit_call_region_visit(jit_sites, current_frame->parent->procedure,
+                            current_frame->procedure, current_frame->return_pc, RXVM_PRIVATE_JIT_LOOP)) {
+                    jit_method_entry = NULL;
+                    handler_state.jit_method_entry = NULL;
+                }
+                if (pending_interrupts) goto INTERRUPT;
+                goto rxvm_jit_interpret;
+            }
+#endif
             if (jit_method_entry) {
                 jit_method_from_call = handoff != NULL;
                 if (handoff) {

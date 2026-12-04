@@ -135,12 +135,13 @@ typedef enum rxvm_jit_general_op {
     RXVM_JIT_G_ADD, RXVM_JIT_G_SUB, RXVM_JIT_G_MUL, RXVM_JIT_G_COMPARE,
     RXVM_JIT_G_INC, RXVM_JIT_G_DEC, RXVM_JIT_G_COUNT_UP,
     RXVM_JIT_G_COUNT_POSITIVE, RXVM_JIT_G_COUNT_NONNEGATIVE,
-    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN,
+    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_TYPE_BRANCH, RXVM_JIT_G_DIV_ONE,
+    RXVM_JIT_G_BOOL_INT, RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN,
     RXVM_JIT_G_CALL, RXVM_JIT_G_RETURN, RXVM_JIT_G_MKREF,
     RXVM_JIT_G_LINKATTR, RXVM_JIT_G_MINLINKATTR, RXVM_JIT_G_ISETATTR,
     RXVM_JIT_G_UNLINK, RXVM_JIT_G_UNLINK2, RXVM_JIT_G_IGETUNLINK,
     RXVM_JIT_G_SETTYPE, RXVM_JIT_G_LINKREF, RXVM_JIT_G_ASSERT_INITIALIZED,
-    RXVM_JIT_G_NUMSCI
+    RXVM_JIT_G_NUMSCI, RXVM_JIT_G_IGETATTR
 } rxvm_jit_general_op;
 
 typedef enum rxvm_jit_general_predicate {
@@ -348,6 +349,9 @@ typedef struct rxvm_jit_state {
     uint64_t general_nested_calls, general_nested_returns;
     rxvm_jit_general_call1_fn general_warm_call1;
     uint64_t general_warm_calls;
+    /* The reusable lowering addresses these live tables by canonical index. */
+    const rxvm_jit_general_node *general_nodes;
+    const rxvm_jit_general_frame *general_descriptors;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);
@@ -357,12 +361,21 @@ typedef uint32_t (*rxvm_jit_entry_fn)(
 typedef struct rxvm_jit_program {
     void *owner;
     rxvm_jit_entry_fn entry;
+    int prebuilt;
 } rxvm_jit_program;
+
+enum { RXVM_JIT_IMAGE_DIGEST_SIZE = 32 };
 
 /* Supply an empty program. Failure leaves it empty and interpretation viable.
  * The entry is valid until disposal and must not race with disposal.
  */
 int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program *program);
+/* This entry is for a lowering whose constants contain no process addresses.
+ * The digest covers the canonical input and all lowering choices for this site.
+ * Supplying NULL allows ordinary compilation but disables object reuse. */
+int rxvm_jit_compile_reusable(const rxvm_jit_region *region,
+        const unsigned char image_digest[RXVM_JIT_IMAGE_DIGEST_SIZE], rxvm_jit_program *program);
+int rxvm_jit_prebuilt_requested(void);
 void rxvm_jit_dispose(rxvm_jit_program *program);
 
 #ifdef __cplusplus

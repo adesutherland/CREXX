@@ -1,4 +1,4 @@
-#include "rxvm_jit_region.h"
+#include "rxvm_jit_backend.h"
 #include "../../../binutils/include/rxflags.h"
 #include "../../../interpreter/rxvalue.h"
 
@@ -22,7 +22,6 @@
 #include <utility>
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-#include "rxvm_jit_backend.h"
 #include "llvm/ExecutionEngine/Orc/ObjectTransformLayer.h"
 #include "llvm/Object/SymbolSize.h"
 #include "llvm/Support/FileSystem.h"
@@ -36,7 +35,7 @@
 
 namespace {
 
-constexpr char entry_symbol[] = "rxvm_hot_region";
+constexpr char entry_symbol[] = RXVM_JIT_ENTRY_SYMBOL;
 
 struct RegionIR {
     llvm::IRBuilder<> ir;
@@ -1138,7 +1137,8 @@ uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry
 }
 
 void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &region,
-                              const std::shared_ptr<uint64_t> &size) {
+                              const std::shared_ptr<uint64_t> &size,
+                              const rxvm_jit_object_request *request) {
     std::string dump_path;
     if (region.kind == RXVM_JIT_METHOD_TRACE || region.kind == RXVM_JIT_CALLER_LOOP ||
         region.kind == RXVM_JIT_FUSED_LOOP)
@@ -1149,16 +1149,25 @@ void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &regi
         if (placeholder != std::string::npos)
             dump_path.replace(placeholder, 4, std::to_string(region.header_pc));
     }
-    if (dump_path.empty() && !size) return;
+    std::string object_path = request ? request->output : "";
+    if (dump_path.empty() && object_path.empty() && !size) return;
 
     const char prefix = jit.getDataLayout().getGlobalPrefix();
     std::string symbol = prefix ? std::string(1, prefix) + entry_symbol : entry_symbol;
     jit.getObjTransformLayer().setTransform(
-        [dump_path = std::move(dump_path), symbol = std::move(symbol), size]
+        [dump_path = std::move(dump_path), object_path = std::move(object_path),
+         symbol = std::move(symbol), size]
         (std::unique_ptr<llvm::MemoryBuffer> object)
             -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
             if (size) *size = native_symbol_extent(object->getMemBufferRef(), symbol);
             if (!dump_path.empty()) dump_object(dump_path, object->getBuffer());
+            if (!object_path.empty()) {
+                auto error = llvm::writeToOutput(object_path, [&](llvm::raw_ostream &out) {
+                    out << object->getBuffer();
+                    return llvm::Error::success();
+                });
+                if (error) return std::move(error);
+            }
             return object;
         });
 }
@@ -1194,16 +1203,26 @@ void write_code_map(llvm::StringRef path, const rxvm_jit_region &region,
 }
 #endif
 
-int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
+int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
+                    int reusable, const rxvm_jit_object_request *object) {
     if (!region || !program || program->owner || program->entry ||
         !valid_region(*region) || !native_target_ready()) {
         return 0;
     }
+    if ((object && (!reusable || !object->output)) ||
+        (reusable && (region->kind != RXVM_JIT_GENERAL_LOOP || region->latch_pc != SIZE_MAX)))
+        return 0;
 
     auto builder = llvm::orc::JITTargetMachineBuilder::detectHost();
     if (!builder) {
         llvm::consumeError(builder.takeError());
         return 0;
+    }
+    if (reusable) {
+        // The OS loader validates the object format and architecture. The
+        // generic CPU keeps emission within that architecture's baseline ISA.
+        builder->setCPU("generic").setFeatures("")
+            .setRelocationModel(llvm::Reloc::PIC_).setCodeModel(llvm::CodeModel::Small);
     }
     auto target = builder->createTargetMachine();
     if (!target) {
@@ -1222,13 +1241,20 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
     std::string map_path = scratch_path("CREXX_RXVM_JIT_CODE_MAP");
     auto code_size = map_path.empty() ? nullptr : std::make_shared<uint64_t>(0);
-    configure_object_capture(**jit, *region, code_size);
+    configure_object_capture(**jit, *region, code_size, object);
 #endif
 
     auto context = std::make_unique<llvm::LLVMContext>();
     auto module = std::make_unique<llvm::Module>("rxvm.hot_region", *context);
     module->setDataLayout((*jit)->getDataLayout());
     module->setTargetTriple((*jit)->getTargetTriple());
+    if (object) {
+        const llvm::StringRef bytes(reinterpret_cast<const char *>(&object->identity),
+                                    sizeof(object->identity));
+        auto *identity = llvm::ConstantDataArray::getString(*context, bytes, false);
+        new llvm::GlobalVariable(*module, identity->getType(), true,
+            llvm::GlobalValue::ExternalLinkage, identity, RXVM_JIT_OBJECT_IDENTITY_SYMBOL);
+    }
     switch (region->kind) {
         case RXVM_JIT_SIGNAL_LOOP:
             lower_signal_loop(*module, *region);
@@ -1246,7 +1272,7 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program) {
             if (!lower_fused_loop(*module, *region)) return 0;
             break;
         case RXVM_JIT_GENERAL_LOOP:
-            lower_general(*module, *region);
+            lower_general(*module, *region, reusable != 0);
             break;
     }
     if (llvm::verifyModule(*module)) {
@@ -1287,8 +1313,8 @@ void dispose_backend(rxvm_jit_program *program) {
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 extern "C" __attribute__((visibility("default")))
-const rxvm_jit_backend_v3 *rxvm_jit_get_backend_v3() {
-    static const rxvm_jit_backend_v3 api = {
+const rxvm_jit_backend_v4 *rxvm_jit_get_backend_v4() {
+    static const rxvm_jit_backend_v4 api = {
         sizeof(rxvm_jit_region), sizeof(rxvm_jit_method), sizeof(rxvm_jit_state),
         sizeof(rxvm_jit_program), sizeof(rxvm_jit_general_node), sizeof(rxvm_jit_general_frame),
         compile_backend, dispose_backend
@@ -1297,7 +1323,16 @@ const rxvm_jit_backend_v3 *rxvm_jit_get_backend_v3() {
 }
 #else
 extern "C" int rxvm_jit_compile(const rxvm_jit_region *region, rxvm_jit_program *program) {
-    return compile_backend(region, program);
+    return compile_backend(region, program, 0, nullptr);
+}
+
+extern "C" int rxvm_jit_compile_reusable(const rxvm_jit_region *region,
+        const unsigned char *, rxvm_jit_program *program) {
+    return compile_backend(region, program, 1, nullptr);
+}
+
+extern "C" int rxvm_jit_prebuilt_requested(void) {
+    return 0;
 }
 
 extern "C" void rxvm_jit_dispose(rxvm_jit_program *program) {

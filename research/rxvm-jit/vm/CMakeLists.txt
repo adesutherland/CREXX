@@ -21,7 +21,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
     target_include_directories(rxvm_jit_loader PRIVATE "${CMAKE_SOURCE_DIR}/platform")
     target_compile_definitions(rxvm_jit_loader PRIVATE
         CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_orc>")
-    target_link_libraries(rxvm_jit_loader PRIVATE platform Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_libraries(rxvm_jit_loader PRIVATE platform rxbin Threads::Threads ${CMAKE_DL_LIBS})
     add_dependencies(rxvm_jit_loader rxvm_jit_orc)
     set(_rxvm_jit_frontend rxvm_jit_loader)
 else()
@@ -40,7 +40,7 @@ endif()
 
 function(crexx_link_jit_research_vm target)
     set(_rxvm_src "${CMAKE_SOURCE_DIR}/interpreter")
-    add_executable(${target} "${_rxvm_src}/rxvmmain.c" ${ARGN})
+    add_executable(${target} "${_rxvm_src}/rxvmmain.c" rxvm_jit_object_identity.c ${ARGN})
     crexx_apply_vm_compile_resource_pool(${target})
     target_compile_definitions(${target} PRIVATE CREXX_RXVM_JIT_TEST=1
             $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>)
@@ -108,6 +108,11 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hot_signals.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     if(_rxvm_jit_lazy)
+        add_test(NAME rxvm_jit_prebuilt_call COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/prebuilt_call.py"
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+        set_tests_properties(rxvm_jit_prebuilt_call PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
         add_test(NAME rxvm_jit_missing_backend COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_backend.py"
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
@@ -183,6 +188,11 @@ if(BUILD_TESTING)
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_loop PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_call_region COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_region.py" sync
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_call_region PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
     add_test(NAME rxvm_jit_general_nulln COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" nulln
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -208,6 +218,20 @@ if(BUILD_TESTING)
         LABELS "interpreter;jit" TIMEOUT 90)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
+        add_test(NAME rxvm_jit_call_region_async COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_region.py" async
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_call_region_async PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
+            LABELS "interpreter;jit;signal" TIMEOUT 60)
+        if(_rxvm_jit_lazy)
+            add_test(NAME rxvm_jit_prebuilt_call_async COMMAND "${Python3_EXECUTABLE}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/prebuilt_call.py"
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async> async)
+            set_tests_properties(rxvm_jit_prebuilt_call_async PROPERTIES
+                CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
+                LABELS "interpreter;jit;signal" TIMEOUT 60)
+        endif()
         add_test(NAME rxvm_jit_general_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)

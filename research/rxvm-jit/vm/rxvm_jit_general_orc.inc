@@ -77,6 +77,8 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
     switch (node.op) {
         case RXVM_JIT_G_JUMP: return node.edge_count == 1 && count == 0;
         case RXVM_JIT_G_BRANCH: return node.edge_count == 2 && first_reg && count <= 2;
+        case RXVM_JIT_G_TYPE_BRANCH:
+            return node.edge_count == 2 && count == 2 && first_reg && !second_reg;
         case RXVM_JIT_G_COPY: return node.edge_count == 1 && count == 2 && first_reg && second_reg;
         case RXVM_JIT_G_LOAD: return node.edge_count == 1 && count == 2 && first_reg &&
                                     node.operands[1].kind == 'I';
@@ -84,6 +86,10 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         case RXVM_JIT_G_SUB:
         case RXVM_JIT_G_MUL:
         case RXVM_JIT_G_COMPARE: return node.edge_count == 1 && count == 3 && first_reg;
+        case RXVM_JIT_G_DIV_ONE:
+            return node.edge_count == 1 && count == 3 && first_reg && second_reg &&
+                   !third_reg && node.operands[2].value.literal == 1;
+        case RXVM_JIT_G_BOOL_INT:
         case RXVM_JIT_G_INC:
         case RXVM_JIT_G_DEC:
         case RXVM_JIT_G_COUNT_UP: return node.edge_count == 1 && count == 1 && first_reg;
@@ -96,7 +102,7 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                 if (node.operands[i].kind != 'R') return false;
             return node.edges[0].node != SIZE_MAX;
         case RXVM_JIT_G_RETURN:
-            return node.frame && (count == 0 || (count == 1 && first_reg)) &&
+            return node.frame && count <= 1 &&
                    general.frames[node.frame].parent < general.frame_count &&
                    general.frames[node.frame].continuation_node == node.edges[0].node;
         case RXVM_JIT_G_MKREF:
@@ -110,6 +116,7 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
             return count == 4 && first_reg && second_reg && third_reg &&
                    node.operands[3].kind == 'I';
         case RXVM_JIT_G_ISETATTR:
+        case RXVM_JIT_G_IGETATTR:
             return count == 3 && first_reg && !second_reg && third_reg;
         case RXVM_JIT_G_UNLINK:
         case RXVM_JIT_G_ASSERT_INITIALIZED:
@@ -162,7 +169,7 @@ bool valid_general(const rxvm_jit_region &region) {
         (general->frames != nullptr) != (general->frame_count != 0))
         return false;
 
-    bool latch_found = false;
+    bool latch_found = region.latch_pc == SIZE_MAX;
     size_t helpers = 0, strlen_nodes = 0, vm_steps = 0;
     for (size_t i = 0; i < general->count; ++i) {
         const auto &node = general->nodes[i];
@@ -183,6 +190,7 @@ bool valid_general(const rxvm_jit_region &region) {
 
 struct GeneralIR : RegionIR {
     const rxvm_jit_general &general;
+    const bool reusable;
     llvm::IntegerType *const integer = ir.getInt64Ty();
     llvm::BasicBlock *blocks[RXVM_JIT_GENERAL_MAX_NODES] = {};
     struct FrameSlots {
@@ -200,6 +208,8 @@ struct GeneralIR : RegionIR {
     llvm::Value *frame_table = nullptr;
     llvm::Value *pending = nullptr;
     llvm::Value *helper_context = nullptr;
+    llvm::Value *node_table = nullptr;
+    llvm::Value *descriptor_table = nullptr;
     llvm::Value *step = nullptr;
     llvm::Value *warm_call1 = nullptr;
     llvm::Value *direct = nullptr;
@@ -214,8 +224,8 @@ struct GeneralIR : RegionIR {
     llvm::Value *warm_calls = nullptr;
     uint32_t node_index = 0;
 
-    GeneralIR(llvm::Module &module, const rxvm_jit_general &general)
-        : RegionIR(module), general(general) {}
+    GeneralIR(llvm::Module &module, const rxvm_jit_general &general, bool reusable)
+        : RegionIR(module), general(general), reusable(reusable) {}
 
     llvm::ConstantInt *index(size_t value) { return llvm::ConstantInt::get(word, value); }
 
@@ -264,6 +274,10 @@ struct GeneralIR : RegionIR {
         pending = load_state_pointer(offsetof(rxvm_jit_state, pending));
         if (general.helper_nodes || general.vm_step_nodes)
             helper_context = load_state_pointer(offsetof(rxvm_jit_state, general_opaque));
+        if (reusable && general.helper_nodes)
+            node_table = load_state_pointer(offsetof(rxvm_jit_state, general_nodes));
+        if (reusable && general.warm_call1)
+            descriptor_table = load_state_pointer(offsetof(rxvm_jit_state, general_descriptors));
         if (general.vm_step_nodes)
             step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
         if (general.warm_call1)
@@ -301,6 +315,9 @@ struct GeneralIR : RegionIR {
             ready = ir.CreateAnd(ready, ir.CreateIsNotNull(root_locals));
         if (helper_context)
             ready = ir.CreateAnd(ready, ir.CreateIsNotNull(helper_context));
+        if (node_table) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(node_table));
+        if (descriptor_table)
+            ready = ir.CreateAnd(ready, ir.CreateIsNotNull(descriptor_table));
         if (step) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(step));
         if (warm_call1) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(warm_call1));
         if (frame_table) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(frame_table));
@@ -375,7 +392,14 @@ struct GeneralIR : RegionIR {
 
     void emit_helper(const rxvm_jit_general_node &node) {
         auto *type = llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false);
-        auto *target = ir.CreateIntToPtr(index(reinterpret_cast<uintptr_t>(node.helper)), pointer);
+        llvm::Value *target;
+        if (reusable) {
+            const size_t offset = node_index * sizeof(rxvm_jit_general_node) +
+                                  offsetof(rxvm_jit_general_node, helper);
+            target = ir.CreateLoad(pointer, field(node_table, offset));
+        } else {
+            target = ir.CreateIntToPtr(index(reinterpret_cast<uintptr_t>(node.helper)), pointer);
+        }
         auto *result = ir.CreateCall(type, target, {helper_context, index(node.pc)});
         auto *retired = add_block("helper.retired");
         auto *declined = stop("helper.guard", node.pc, RXVM_JIT_EXIT_GUARD, RXVM_JIT_G_HELPER_GUARD);
@@ -394,8 +418,9 @@ struct GeneralIR : RegionIR {
         llvm::Value *result;
         auto *integer32 = ir.getInt32Ty();
         if (warm) {
-            auto *descriptor = ir.CreateIntToPtr(
-                index(reinterpret_cast<uintptr_t>(&general.frames[child])), pointer);
+            auto *descriptor = reusable ?
+                field(descriptor_table, child * sizeof(rxvm_jit_general_frame)) :
+                ir.CreateIntToPtr(index(reinterpret_cast<uintptr_t>(&general.frames[child])), pointer);
             auto *type = llvm::FunctionType::get(integer32, {pointer, pointer, pointer, integer32}, false);
             result = ir.CreateCall(type, warm_call1, {helper_context, state, descriptor, ir.getInt32(child)});
         } else {
@@ -435,8 +460,8 @@ struct GeneralIR : RegionIR {
 
     void emit_return(const rxvm_jit_general_node &node) {
         const auto &frame = general.frames[node.frame];
-        const size_t reg = node.operands[0].value.reg;
-        if (!node.operand_count || reg < frame.owned_locals) {
+        const bool immediate = node.operand_count && node.operands[0].kind == 'I';
+        if (immediate || !node.operand_count || node.operands[0].value.reg < frame.owned_locals) {
             auto *slow = add_block("return.helper");
             DirectValueIR value(*this, slow);
             auto *lifetimes = live_frame_pointer(node.frame,
@@ -445,7 +470,13 @@ struct GeneralIR : RegionIR {
             if (node.operand_count) {
                 auto *destination = live_frame_pointer(node.frame,
                     offsetof(rxvm_jit_general_live_frame, return_reg));
-                value.copy_scalar_return(register_cell(reg), base_cell(reg), destination);
+                if (immediate) {
+                    value.require(ir.CreateIsNotNull(destination));
+                    store_integer(destination, ir.getInt64(node.operands[0].value.literal));
+                } else {
+                    const size_t reg = node.operands[0].value.reg;
+                    value.copy_scalar_return(register_cell(reg), base_cell(reg), destination);
+                }
             }
             ir.CreateStore(ir.getInt32(frame.parent), state_field(offsetof(rxvm_jit_state, general_frame)));
             ir.CreateStore(locals_table(frame.parent), state_field(offsetof(rxvm_jit_state, locals)));
@@ -584,6 +615,12 @@ struct GeneralIR : RegionIR {
                 auto *one_based = ir.getInt64(node.operands[1].value.literal);
                 auto selection = select_attribute(cell(0), one_based, node.pc);
                 store_integer(selection.target, load_integer(cell(2)));
+                break;
+            }
+            case RXVM_JIT_G_IGETATTR: {
+                auto *one_based = ir.getInt64(node.operands[1].value.literal);
+                auto selection = select_attribute(cell(2), one_based, node.pc);
+                store_integer(cell(0), load_integer(selection.target));
                 break;
             }
             case RXVM_JIT_G_UNLINK2:
@@ -750,6 +787,13 @@ struct GeneralIR : RegionIR {
                 retire_branch(node, compare(node.predicate, arg(0), rhs));
                 return;
             }
+            case RXVM_JIT_G_TYPE_BRANCH: {
+                const uint32_t mask = static_cast<uint32_t>(node.operands[1].value.literal) &
+                                      RXFLAG_READABLE_MASK;
+                auto *flags = ir.CreateLoad(ir.getInt32Ty(), field(cells[0], offsetof(value, status)));
+                retire_branch(node, ir.CreateIsNotNull(ir.CreateAnd(flags, ir.getInt32(mask))));
+                return;
+            }
             case RXVM_JIT_G_COUNT_UP:
             case RXVM_JIT_G_COUNT_POSITIVE:
             case RXVM_JIT_G_COUNT_NONNEGATIVE:
@@ -762,6 +806,13 @@ struct GeneralIR : RegionIR {
                 break;
             case RXVM_JIT_G_COPY:
                 result = arg(1);
+                break;
+            case RXVM_JIT_G_DIV_ONE:
+                guard_set_int(cells[0], node.pc);
+                result = arg(1);
+                break;
+            case RXVM_JIT_G_BOOL_INT:
+                result = ir.CreateZExt(ir.CreateIsNotNull(arg(0)), integer);
                 break;
             case RXVM_JIT_G_ADD:
             case RXVM_JIT_G_SUB:
@@ -792,8 +843,8 @@ struct GeneralIR : RegionIR {
     }
 };
 
-void lower_general(llvm::Module &module, const rxvm_jit_region &region) {
-    GeneralIR code(module, *region.general);
+void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reusable) {
+    GeneralIR code(module, *region.general, reusable);
     code.enter(region);
     for (size_t i = 0; i < code.general.count; ++i) {
         const auto &node = code.general.nodes[i];
@@ -822,6 +873,7 @@ void lower_general(llvm::Module &module, const rxvm_jit_region &region) {
             case RXVM_JIT_G_LINKATTR:
             case RXVM_JIT_G_MINLINKATTR:
             case RXVM_JIT_G_ISETATTR:
+            case RXVM_JIT_G_IGETATTR:
             case RXVM_JIT_G_UNLINK:
             case RXVM_JIT_G_UNLINK2:
             case RXVM_JIT_G_IGETUNLINK:

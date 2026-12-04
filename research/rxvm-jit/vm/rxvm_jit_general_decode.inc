@@ -39,6 +39,7 @@ static const general_lowering general_lowerings[OP_MAX_INSTRUCTIONS] = {
 #define LOWER(name, op) [OP_##name] = {RXVM_JIT_G_##op, RXVM_JIT_G_EQ}
 #define CMP(name, op, cond) [OP_##name] = {RXVM_JIT_G_##op, RXVM_JIT_G_##cond}
     LOWER(BR_ID, JUMP),
+    LOWER(BRTPANDT_ID_REG_INT, TYPE_BRANCH),
     CMP(BRT_ID_REG, BRANCH, NE),
     CMP(BRF_ID_REG, BRANCH, EQ),
     CMP(BRTF_ID_ID_REG, BRANCH, NE),
@@ -58,6 +59,8 @@ static const general_lowering general_lowerings[OP_MAX_INSTRUCTIONS] = {
     CMP(ILTBR_ID_REG_REG, BRANCH, LT),
     LOWER(LOAD_REG_INT, LOAD),
     LOWER(ICOPY_REG_REG, COPY),
+    LOWER(IDIV_REG_REG_INT, DIV_ONE),
+    LOWER(BTOI_REG, BOOL_INT),
     LOWER(IADD_REG_REG_REG, ADD),
     LOWER(IADD_REG_REG_INT, ADD),
     LOWER(ISUB_REG_REG_REG, SUB),
@@ -105,11 +108,13 @@ static const rxvm_jit_general_op general_cross_ops[OP_MAX_INSTRUCTIONS] = {
     [OP_SWAPCALL_REG_FUNC_REG_REG_REG] = RXVM_JIT_G_CALL,
     [OP_RET] = RXVM_JIT_G_RETURN,
     [OP_RET_REG] = RXVM_JIT_G_RETURN,
+    [OP_RET_INT] = RXVM_JIT_G_RETURN,
     [OP_ASSERTINITIALIZED_REG] = RXVM_JIT_G_ASSERT_INITIALIZED,
     [OP_NUMSCI_INT_INT_INT] = RXVM_JIT_G_NUMSCI,
     [OP_LINKATTR1_REG_REG_INT] = RXVM_JIT_G_LINKATTR,
     [OP_MINLINKATTR1_REG_REG_REG_INT] = RXVM_JIT_G_MINLINKATTR,
     [OP_ISETATTR1_REG_INT_REG] = RXVM_JIT_G_ISETATTR,
+    [OP_IGETATTR1_REG_INT_REG] = RXVM_JIT_G_IGETATTR,
     [OP_UNLINK_REG] = RXVM_JIT_G_UNLINK,
     [OP_UNLINKN_REG_REG] = RXVM_JIT_G_UNLINK2,
     [OP_IGETUNLINK_REG_REG] = RXVM_JIT_G_IGETUNLINK,
@@ -156,7 +161,8 @@ static void general_mark_target(general_graph *graph, size_t source, size_t pc)
 }
 
 static const char *general_build_graph(const module_sites *image, size_t start,
-                                      size_t end, size_t limit, general_graph *graph)
+                                      size_t end, size_t limit, int local_edges,
+                                      general_graph *graph)
 {
     const bin_space *binary = &image->owner->segment;
     const bin_code *words = binary->binary;
@@ -179,11 +185,24 @@ static const char *general_build_graph(const module_sites *image, size_t start,
         pc += (size_t)words[pc].instruction.no_ops + 1;
     }
 
-    for (size_t pc = 0, i = 0; pc < binary->inst_size;) {
+    const size_t first_pc = local_edges ? start : 0;
+    const size_t last_pc = local_edges ? end : binary->inst_size;
+    for (size_t pc = first_pc, i = 0; pc < last_pc;) {
         const opcode_layout *layout = &layouts[words[pc].instruction.opcode];
         const size_t operands = (size_t)words[pc].instruction.no_ops;
         const size_t next = pc + operands + 1;
         const int inside = pc >= start && pc < end;
+        if (local_edges) {
+            /* Native entry is possible only at the patched caller header.
+             * Check destinations this region can use. An interpreter entry
+             * into any other word still dispatches the original instruction. */
+            for (size_t j = 0; j < operands; ++j) {
+                if (layout->operands[j] != 'L') continue;
+                const size_t dest = words[pc + j + 1].index;
+                if (dest >= binary->inst_size || !(image->words[dest] & WORD_INSTRUCTION))
+                    return "unresolved-region-target";
+            }
+        }
         size_t labels = 0;
         if (layout->flow == FLOW_COND || layout->flow == FLOW_JUMP) {
             for (size_t j = 0; j < operands; ++j) {
@@ -199,7 +218,7 @@ static const char *general_build_graph(const module_sites *image, size_t start,
             }
         }
         /* BRTF provides both successors as labels. Table destinations are
-         * separate entry roots validated by scan_module. */
+         * separate entry roots in the full natural-loop proof. */
         if (inside) {
             if (layout->flow == FLOW_NEXT || (layout->flow == FLOW_COND && labels < 2)) {
                 if (next >= binary->inst_size) return "unresolved-region-boundary";
@@ -335,6 +354,7 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
          words[3].iconst < 1 || words[3].iconst > 2)) return 0;
     if (node->op == RXVM_JIT_G_LINKATTR &&
         (words[3].iconst < 1 || words[3].iconst > INT_MAX)) return 0;
+    if (node->op == RXVM_JIT_G_DIV_ONE && words[3].iconst != 1) return 0;
     if (node->op == RXVM_JIT_G_SETTYPE) {
         const uint32_t requested = (uint32_t)words[2].iconst;
         node->type_flags = RXFLAGS_PUBLIC_WRITE(0, requested);
@@ -392,7 +412,8 @@ static const char *general_inline_call(general_builder *builder, const module_si
         return "unavailable-call-target";
     module_sites *image = get_module_sites(builder->sites, mod);
     if (!image) return "validation-unavailable";
-    const char *refusal = prepare_module_targets(image);
+    const int selected_call = builder->record->site.region.latch_pc == SIZE_MAX;
+    const char *refusal = selected_call ? prepare_module_layout(image) : prepare_module_targets(image);
     if (refusal) return refusal;
     const size_t end = procedure_end(mod, target);
     if (!(image->words[target->start] & WORD_PROCEDURE) || end <= target->start)
@@ -403,7 +424,8 @@ static const char *general_inline_call(general_builder *builder, const module_si
     general_graph graph = {0};
     const size_t entry_node = builder->region.count;
     refusal = general_build_graph(image, target->start, end,
-                                  4 * RXVM_JIT_GENERAL_SAME_FRAME_NODES, &graph);
+            4 * RXVM_JIT_GENERAL_SAME_FRAME_NODES,
+            selected_call, &graph);
     if (!refusal) {
         builder->frames[frame_count] = (rxvm_jit_general_frame){
             .procedure = target, .canonical = image->canonical, .execution = image->execution,
@@ -488,6 +510,7 @@ static const char *general_select_native(general_builder *builder, const module_
                                      : INT_MAX;
     const size_t node_budget = builder->calls ? RXVM_JIT_GENERAL_MAX_NODES
                                               : RXVM_JIT_GENERAL_SAME_FRAME_NODES;
+    const int selected_call = builder->record->site.region.latch_pc == SIZE_MAX;
     size_t used = 0;
     size_t first_unsupported = SIZE_MAX;
     int has_return = 0;
@@ -496,9 +519,12 @@ static const char *general_select_native(general_builder *builder, const module_
         general_graph_node *source = &graph->nodes[graph->work[cursor]];
         rxvm_jit_general_node decoded = {.frame = frame_index};
         size_t locals_count = frame->locals_count;
+        const int opcode = image->canonical[source->pc].instruction.opcode;
+        if (selected_call && general_cross_ops[opcode] == RXVM_JIT_G_CALL &&
+            (frame_index || source->pc != builder->record->general_call_pc)) continue;
         if (!general_decode_node(&image->owner->segment, source, locals, builder,
                                  &decoded, &locals_count)) {
-            const rxvm_jit_general_op op = general_cross_ops[image->canonical[source->pc].instruction.opcode];
+            const rxvm_jit_general_op op = general_cross_ops[opcode];
             if (builder->calls && op == RXVM_JIT_G_CALL)
                 general_record_call_refusal(builder, frame_index, source->pc,
                                             "unsupported-call-operands", NULL, SIZE_MAX);
@@ -512,7 +538,6 @@ static const char *general_select_native(general_builder *builder, const module_
         const size_t native_index = region->count++;
         nodes[native_index] = decoded;
         if (decoded.op == RXVM_JIT_G_CALL) {
-            const int opcode = image->canonical[source->pc].instruction.opcode;
             rxvm_jit_general_call_form call_form = RXVM_JIT_FIXED_CALL;
             size_t argument_count = decoded.operand_count - 1;
             const size_t count_reg = decoded.operands[1].value.reg;
@@ -556,7 +581,7 @@ static const char *general_select_native(general_builder *builder, const module_
         }
     }
     if (graph->nodes[header].native_index == SIZE_MAX ||
-        (frame_index ? !has_return : graph->nodes[latch].native_index == SIZE_MAX)) {
+        (frame_index ? !has_return : latch != SIZE_MAX && graph->nodes[latch].native_index == SIZE_MAX)) {
         *blocked_pc = first_unsupported == SIZE_MAX ? graph->nodes[header].pc : first_unsupported;
         return frame_index ? "callee-no-native-return" : "unsupported-cycle";
     }
@@ -651,9 +676,11 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_CALL4_REG_FUNC_REG_REG_REG_REG:
         case OP_RET:
         case OP_RET_REG:
+        case OP_RET_INT:
         case OP_ASSERTINITIALIZED_REG:
         case OP_NUMSCI_INT_INT_INT:
         case OP_ISETATTR1_REG_INT_REG:
+        case OP_IGETATTR1_REG_INT_REG:
         case OP_SETTP_REG_INT:
         case OP_MKREF_REG_REG:
         case OP_DGT_REG_REG_REG:
@@ -665,6 +692,7 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_DTOS_REG:
         case OP_STOD_REG:
         case OP_SCOPY_REG_REG:
+        case OP_SGETATTR1_REG_INT_REG:
         case OP_LOAD_REG_STRING:
         case OP_LOADSETTP_REG_INT_INT:
         case OP_LOADSETTP_REG_STRING_INT:
@@ -891,20 +919,34 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
         record->refusal = "validation-unavailable";
         return 0;
     }
-    record->refusal = prepare_module_targets(image);
-    if (record->refusal) return 0;
     rxvm_jit_region *region = &record->site.region;
+    const int selected_call = region->latch_pc == SIZE_MAX;
+    record->refusal = selected_call ? prepare_module_layout(image) : prepare_module_targets(image);
+    if (record->refusal) return 0;
+    const size_t first_pc = selected_call ? region->header_pc : procedure->start;
+    const size_t last_pc = selected_call ? region->exit_pc : record->procedure_end;
+    if (selected_call && (!(image->words[first_pc] & WORD_INSTRUCTION) ||
+                          !(image->words[last_pc] & WORD_INSTRUCTION))) {
+        record->refusal = "invalid-caller-boundary";
+        return 0;
+    }
     general_graph graph = {0};
     general_builder builder = {.sites = sites, .record = record, .calls = sites->general_calls};
-    record->refusal = general_build_graph(image, procedure->start, record->procedure_end,
-                                          SIZE_MAX, &graph);
+    record->refusal = general_build_graph(image, first_pc, last_pc,
+            selected_call ? RXVM_JIT_GENERAL_MAX_NODES : SIZE_MAX, selected_call, &graph);
     if (!record->refusal) {
         size_t header = general_node_index(&graph, region->header_pc);
         size_t latch = general_node_index(&graph, region->latch_pc);
-        if (header == SIZE_MAX || latch == SIZE_MAX || procedure->locals < 0) {
+        if (header == SIZE_MAX || (!selected_call && latch == SIZE_MAX) || procedure->locals < 0) {
             record->refusal = "invalid-loop-boundary";
         } else {
-            record->refusal = general_members(&graph, header, latch, &record->blocked_target_pc);
+            if (selected_call) {
+                /* Only the entry word is patched. Other callers and canonical
+                 * transfers into the interior continue in the interpreter. */
+                for (size_t i = 0; i < graph.count; ++i) graph.nodes[i].flags |= GENERAL_MEMBER;
+            } else {
+                record->refusal = general_members(&graph, header, latch, &record->blocked_target_pc);
+            }
             if (!record->refusal) {
                 builder.region.frame_count = 1;
                 builder.frames[0] = (rxvm_jit_general_frame){
@@ -916,12 +958,17 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
                 };
                 record->refusal = general_select_native(&builder, image, &graph, 0, 0, header,
                                                         latch, &record->blocked_target_pc);
-                if (record->refusal == general_node_budget && builder.region.frame_count > 1) {
+                if (!selected_call && record->refusal == general_node_budget &&
+                    builder.region.frame_count > 1) {
                     record->general_budget_retry_pc = record->blocked_target_pc;
                     record->blocked_target_pc = SIZE_MAX;
                     general_reset_selection(&builder, &graph);
                     record->refusal = general_select_native(&builder, image, &graph, 0, 0, header,
                                                             latch, &record->blocked_target_pc);
+                }
+                if (selected_call && !record->refusal && builder.region.frame_count != 2) {
+                    record->refusal = "selected-call-not-lowered";
+                    record->blocked_target_pc = record->general_call_pc;
                 }
             }
         }
@@ -985,7 +1032,17 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
     *general = decoded;
     region->general = general;
     record->region_valid = 1;
-    if (!rxvm_jit_compile(region, &record->site.program)) {
+    unsigned char digest[32];
+    int compiled;
+    if (selected_call) {
+        const int have_identity = rxvm_jit_prebuilt_requested() &&
+                                  rxvm_jit_reusable_identity(mod, region, digest);
+        compiled = rxvm_jit_compile_reusable(region, have_identity ? digest : NULL,
+                                              &record->site.program);
+    } else {
+        compiled = rxvm_jit_compile(region, &record->site.program);
+    }
+    if (!compiled) {
         record->refusal = "compile-failed";
         return 0;
     }

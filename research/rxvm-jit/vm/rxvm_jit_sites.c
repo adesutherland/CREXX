@@ -96,6 +96,7 @@ typedef struct site_record {
     uint64_t general_warm_calls;
     uint64_t general_call_guards, general_return_guards, general_call_refusals;
     size_t general_budget_retry_pc;
+    size_t general_call_pc;
     uint64_t jit_compile_ns;
     general_exit_bin *general_exits;
     general_call_refusal *general_refusals;
@@ -123,6 +124,7 @@ typedef struct module_sites {
     size_t ordinal;
     char *name;
     unsigned char *words;
+    const char *layout_refusal;
     int checked;
     const char *refusal;
     site_record *sites;
@@ -153,6 +155,8 @@ typedef struct method_call_bucket {
 struct rxvm_jit_sites {
     module_sites *modules;
     char *profile_path;
+    const char *call_region_procedure;
+    size_t call_region_name_length, call_region_start, call_region_call, call_region_end;
     uint64_t threshold;
     int method_mode;
     int cache_method_calls;
@@ -209,6 +213,29 @@ static uint64_t jit_profile_now_ns(void)
     return 0;
 }
 
+static void parse_call_region(rxvm_jit_sites *sites, const char *text)
+{
+    const char *name_end = text ? strchr(text, ':') : NULL;
+    if (!name_end || name_end == text) return;
+    const char *field = name_end + 1;
+    size_t pcs[3];
+    for (size_t i = 0; i < sizeof(pcs) / sizeof(*pcs); ++i) {
+        if (*field < '0' || *field > '9') return;
+        char *end;
+        errno = 0;
+        uintmax_t number = strtoumax(field, &end, 10);
+        if (errno || number >= SIZE_MAX || *end != (i < 2 ? ':' : '\0')) return;
+        pcs[i] = (size_t)number;
+        field = end + 1;
+    }
+    if (pcs[0] > pcs[1] || pcs[1] >= pcs[2]) return;
+    sites->call_region_procedure = text;
+    sites->call_region_name_length = (size_t)(name_end - text);
+    sites->call_region_start = pcs[0];
+    sites->call_region_call = pcs[1];
+    sites->call_region_end = pcs[2];
+}
+
 rxvm_jit_sites *rxvm_jit_sites_create(void)
 {
     rxvm_jit_sites *sites = calloc(1, sizeof(*sites));
@@ -236,7 +263,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
         sites->caller_mode = caller_loop && strcmp(caller_loop, "1") == 0;
         sites->sweep_mode = mode && strcmp(mode, "sweep") == 0;
         sites->fused_mode = sites->sweep_mode || (mode && strcmp(mode, "fused") == 0);
-        sites->general_mode = mode && strcmp(mode, "general") == 0;
+        const int call_region = mode && strcmp(mode, "call-region") == 0;
+        if (call_region) parse_call_region(sites, getenv("CREXX_RXVM_JIT_CALL_REGION"));
+        sites->general_mode = call_region || (mode && strcmp(mode, "general") == 0);
         sites->general_direct = sites->general_mode && general_direct &&
                                 strcmp(general_direct, "1") == 0;
         sites->general_calls = sites->general_mode &&
@@ -552,7 +581,7 @@ static int is_jump_table_opcode(int opcode)
     }
 }
 
-static const char *scan_module(const module *mod, unsigned char *words)
+static const char *scan_module_layout(const module *mod, unsigned char *words)
 {
     const bin_space *image = &mod->segment;
     const bin_code *code = image->binary;
@@ -571,6 +600,14 @@ static const char *scan_module(const module *mod, unsigned char *words)
             return "unresolved-procedure-entry";
     }
 
+    return NULL;
+}
+
+static const char *scan_module_targets(const module *mod, unsigned char *words)
+{
+    const bin_space *image = &mod->segment;
+    const bin_code *code = image->binary;
+    const size_t count = image->inst_size;
     for (size_t pc = 0; pc < count;) {
         const opcode_layout *layout = &layouts[code[pc].instruction.opcode];
         const size_t operands = (size_t)code[pc].instruction.no_ops;
@@ -606,7 +643,7 @@ static const char *interior_root_reason(unsigned char marks)
     return NULL;
 }
 
-/* scan_module has already checked every instruction boundary and direct target.
+/* The module scan has already checked every instruction boundary and direct target.
  * Keep source provenance here so branches within the interpreted tail can
  * reach the latch without turning it into an alternate loop entry. */
 static size_t outside_loop_target(const bin_space *image,
@@ -659,14 +696,22 @@ static const char *validate_attribute_prefix(const module_sites *image,
     return NULL;
 }
 
+static const char *prepare_module_layout(module_sites *image)
+{
+    if (!image->words && !image->layout_refusal) {
+        image->words = calloc(image->owner->segment.inst_size, sizeof(*image->words));
+        image->layout_refusal = image->words ? scan_module_layout(image->owner, image->words) :
+                                              "validation-unavailable";
+    }
+    return image->layout_refusal;
+}
+
 static const char *prepare_module_targets(module_sites *image)
 {
-    const module *mod = image->owner;
     if (!image->checked) {
         image->checked = 1;
-        image->words = calloc(mod->segment.inst_size, sizeof(*image->words));
-        image->refusal = image->words ? scan_module(mod, image->words) :
-                                        "validation-unavailable";
+        image->refusal = prepare_module_layout(image);
+        if (!image->refusal) image->refusal = scan_module_targets(image->owner, image->words);
     }
     return image->refusal;
 }
@@ -824,6 +869,73 @@ const rxvm_jit_site *rxvm_jit_site_visit(rxvm_jit_sites *sites,
         }
     }
     return &record->site;
+}
+
+int rxvm_jit_call_region_visit(rxvm_jit_sites *sites,
+        const proc_runtime *caller, const proc_runtime *callee, const bin_code *return_pc,
+        int private_opcode)
+{
+    if (!sites->call_region_procedure || !caller || !caller->name || !caller->binarySpace)
+        return 0;
+    const bin_space *space = caller->binarySpace;
+    const module *mod = space->module;
+    const size_t call = sites->call_region_call;
+    const char *name = caller->name;
+    if (strncmp(name, "§", sizeof("§") - 1) == 0 &&
+        strncmp(sites->call_region_procedure, "§", sizeof("§") - 1) != 0)
+        name += sizeof("§") - 1;
+    if (!mod || space != &mod->segment || !mod->execution_image || !space->binary ||
+        call < caller->start || call >= space->inst_size ||
+        strncmp(name, sites->call_region_procedure, sites->call_region_name_length) ||
+        name[sites->call_region_name_length] != '\0') return 0;
+
+    const opcode_layout *layout = instruction_layout(space, call);
+    if (!layout || general_cross_ops[space->binary[call].instruction.opcode] != RXVM_JIT_G_CALL ||
+        call + (size_t)space->binary[call].instruction.no_ops + 1 >= space->inst_size ||
+        return_pc != mod->execution_image + call + space->binary[call].instruction.no_ops + 1 ||
+        mod->execution_image[call + 2].handler != callee) return 0;
+
+    module_sites *image = get_module_sites(sites, mod);
+    if (!image) return 1;
+    site_record *record = image->sites;
+    while (record && (record->procedure != caller || record->site.region.latch_pc != SIZE_MAX))
+        record = record->next;
+    if (!record) {
+        const size_t end = procedure_end(mod, caller);
+        if (sites->call_region_start < caller->start || sites->call_region_end >= end)
+            return 1;
+        record = calloc(1, sizeof(*record));
+        if (!record) return 1;
+        record->site.region = (rxvm_jit_region){
+            .kind = RXVM_JIT_GENERAL_LOOP, .header_pc = sites->call_region_start,
+            .latch_pc = SIZE_MAX, .exit_pc = sites->call_region_end,
+        };
+        record->general_call_pc = call;
+        record->procedure = caller;
+        record->procedure_pc = caller->start;
+        record->procedure_end = end;
+        record->blocked_target_pc = SIZE_MAX;
+        record->general_budget_retry_pc = SIZE_MAX;
+        if (sites->profile_path) record->procedure_name = copy_string(caller->name);
+        record->next = image->sites;
+        image->sites = record;
+    }
+    if (record->caller_visits < UINT64_MAX) ++record->caller_visits;
+    if (record->caller_visits < sites->threshold) return 0;
+    if (record->refusal) return 1;
+    if (!record->site.program.entry) {
+        const uint64_t started = sites->profile_path ? jit_profile_now_ns() : 0;
+        const int compiled = compile_general(sites, mod, caller, record);
+        if (started) {
+            const uint64_t finished = jit_profile_now_ns();
+            if (finished >= started) record->jit_compile_ns = finished - started;
+        }
+        if (!compiled) return 1;
+    }
+    if (!rxvm_jit_loop_install(sites, &record->site,
+                mod->execution_image + record->site.region.header_pc, private_opcode))
+        record->refusal = "caller-entry-installation";
+    return 1;
 }
 
 int rxvm_jit_loop_install(rxvm_jit_sites *sites, const rxvm_jit_site *site,
@@ -1911,7 +2023,7 @@ static void write_profile(const rxvm_jit_sites *sites)
           "general_call_guards,general_return_guards,general_call_refusals,"
           "general_call_refusals_by_pc,jit_compile_ns,general_budget_retry_pc,"
           "general_reactivation_clean_frames,general_reactivation_partial_frames,"
-          "general_reactivation_full_frames,general_warm_call1_hits\n", out);
+          "general_reactivation_full_frames,general_warm_call1_hits,native_source\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -1920,6 +2032,7 @@ static void write_profile(const rxvm_jit_sites *sites)
             const int caller = region->kind == RXVM_JIT_CALLER_LOOP;
             const int fused = region->kind == RXVM_JIT_FUSED_LOOP;
             const int general = region->kind == RXVM_JIT_GENERAL_LOOP;
+            const int general_call = general && region->latch_pc == SIZE_MAX;
             const int compiled = record->site.program.entry != NULL;
             const char *decision = compiled ? "compiled" :
                 (record->refusal ? "refused" : "cold");
@@ -1930,11 +2043,12 @@ static void write_profile(const rxvm_jit_sites *sites)
             fputc(',', out);
             csv_text(out, record->procedure_name);
             fprintf(out, ",%zu,%zu,", record->procedure_pc, region->header_pc);
-            if (!method && (!caller || record->region_valid)) fprintf(out, "%zu", region->latch_pc);
+            if (!method && !general_call && (!caller || record->region_valid))
+                fprintf(out, "%zu", region->latch_pc);
             fputc(',', out);
             if (prefix || ((caller || fused) && record->region_valid))
                 fprintf(out, ",%zu,%zu,,", region->exit_pc, region->iv_reg);
-            else if (method && record->region_valid)
+            else if (general_call || (method && record->region_valid))
                 fprintf(out, ",%zu,,,", region->exit_pc);
             else if (record->region_valid && !general)
                 fprintf(out, "%zu,%zu,%zu,%" PRId64 ",",
@@ -1951,7 +2065,8 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->interrupt_exits, record->guard_exits, record->runtime_guards);
             if (record->blocked_target_pc != SIZE_MAX)
                 fprintf(out, "%zu", record->blocked_target_pc);
-            const char *kind = general ? "general-loop" : record->sweep ? "fused-sweep" :
+            const char *kind = general_call ? "general-call" : general ? "general-loop" :
+                record->sweep ? "fused-sweep" :
                 fused ? "fused-loop" :
                 (caller ? "caller-loop" : (method ? "method-trace" :
                 (prefix ? "attribute-prefix" : (record->region_valid ? "signal-loop" : ""))));
@@ -2000,7 +2115,7 @@ static void write_profile(const rxvm_jit_sites *sites)
                     record->fused_direct_mkref, record->fused_direct_ret,
                     record->fused_direct_mkref_fallback, record->fused_direct_ret_fallback);
             write_general_call_profile(out, record);
-            fputc('\n', out);
+            fprintf(out, ",%s\n", compiled ? (record->site.program.prebuilt ? "prebuilt" : "orc") : "");
         }
     }
     if (fclose(out) != 0)
