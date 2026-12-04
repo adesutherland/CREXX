@@ -81,6 +81,26 @@ def signed(value):
     return "0" if close(value, 0) else f"{value:+g}"
 
 
+def emphasize_changed_routes(diagram, case, changed, *, stroke_width="2"):
+    """Keep marker references local to this panel and emphasize its changed routes."""
+    if changed:
+        defs = diagram.find(f"{{{SVG_NAMESPACE}}}defs")
+        arrow = deepcopy(defs.find(f"{{{SVG_NAMESPACE}}}marker[@id='arrow']"))
+        arrow.set("id", "changed-arrow")
+        arrow.find(f"{{{SVG_NAMESPACE}}}path").set("fill", ROUTE_COLOUR)
+        defs.append(arrow)
+    for item in diagram.iter():
+        item_id = item.get("id")
+        if item_id:
+            item.set("id", f"{case}-{item_id}")
+        marker = item.get("marker-end")
+        if marker:
+            item.set("marker-end", marker.replace("url(#", f"url(#{case}-"))
+        if item.tag == f"{{{SVG_NAMESPACE}}}path" and item.get("data-id") in changed:
+            item.attrib.update({"stroke": ROUTE_COLOUR, "stroke-width": stroke_width,
+                                "marker-end": f"url(#{case}-changed-arrow)"})
+
+
 def overview(directory, snapshots, layouts, nodes, movements, target, residuals, gap, changed):
     left, top, width, height = map(float, common_viewport(snapshots))
     canvas_width = 760
@@ -134,22 +154,8 @@ def overview(directory, snapshots, layouts, nodes, movements, target, residuals,
         })
         guide(plot, original_x, guide_top, original_x, guide_bottom, ORIGIN_COLOUR, ORIGIN_DASHES)
         guide(plot, target[0], guide_top, target[0], guide_bottom, TARGET_COLOUR, TARGET_DASHES)
-        if changed[case]:
-            defs = diagram.find(f"{{{SVG_NAMESPACE}}}defs")
-            arrow = deepcopy(defs.find(f"{{{SVG_NAMESPACE}}}marker[@id='arrow']"))
-            arrow.set("id", "changed-arrow")
-            arrow.find(f"{{{SVG_NAMESPACE}}}path").set("fill", ROUTE_COLOUR)
-            defs.append(arrow)
+        emphasize_changed_routes(diagram, case, changed[case])
         for item in diagram.iter():
-            item_id = item.get("id")
-            if item_id:
-                item.set("id", f"{case}-{item_id}")
-            marker = item.get("marker-end")
-            if marker:
-                item.set("marker-end", marker.replace("url(#", f"url(#{case}-"))
-            if item.tag == f"{{{SVG_NAMESPACE}}}path" and item.get("data-id") in changed[case]:
-                item.attrib.update({"stroke": ROUTE_COLOUR, "stroke-width": "2",
-                                    "marker-end": f"url(#{case}-changed-arrow)"})
             if item.tag == f"{{{SVG_NAMESPACE}}}text":
                 item.set("font-size", "16")
             if item.tag == f"{{{SVG_NAMESPACE}}}g" and item.get("data-id") in ("worker", "cache"):

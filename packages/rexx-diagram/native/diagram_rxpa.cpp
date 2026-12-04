@@ -150,10 +150,11 @@ enum class Operation { create, add_node, add_edge, layout, last_result, doc_diag
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine,
-                       move, pin, unpin, add_above, remove_constraint, set_connector_style,
+                       move, pin, unpin, add_above, remove_constraint, add_container, set_parent, set_connector_style,
                        positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
-                       node_ids, widths, heights, edge_sources, edge_targets, previous_x, previous_y,
+                       node_ids, node_parents, container_ids, container_parents, container_padding,
+                       widths, heights, edge_sources, edge_targets, previous_x, previous_y,
                        pin_x, pin_y, pinned, document_id, revision, seed, use_previous, has_previous, has_cycles };
 void dispatch(Operation operation, rxpa_attribute_value *args,
               rxpa_attribute_value result, rxpa_attribute_value signal) noexcept {
@@ -203,12 +204,15 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::pin:
         case Operation::unpin:
         case Operation::add_above:
+        case Operation::add_container:
+        case Operation::set_parent:
         case Operation::remove_constraint: {
             auto &document = *resource(args[0], Kind::document).document;
             const char *name = operation == Operation::add_node ? "add_node" :
                 operation == Operation::add_edge ? "add_edge" : operation == Operation::move ? "move" :
                 operation == Operation::pin ? "pin" : operation == Operation::unpin ? "unpin" :
-                operation == Operation::add_above ? "add_above" : "remove_constraint";
+                operation == Operation::add_above ? "add_above" : operation == Operation::add_container ? "add_container" :
+                operation == Operation::set_parent ? "set_parent" : "remove_constraint";
             diagram::Diagnostic diagnostic{0, name, "", ""};
             auto candidate = document;
             try {
@@ -217,6 +221,10 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
                 else if (operation == Operation::add_edge)
                     candidate.add_edge(input(args[1], name, 256), input(args[2], name, 256), input(args[3], name, 256),
                                       input(args[4], name, 256), input(args[5], name, 256));
+                else if (operation == Operation::add_container)
+                    candidate.add_container(input(args[1], name, 256), input(args[2], name, 4096), GETFLOAT(args[3]));
+                else if (operation == Operation::set_parent)
+                    candidate.set_parent(input(args[1], name, 256), input(args[2], name, 256));
                 else if (operation == Operation::move)
                     candidate.move(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
                 else if (operation == Operation::pin)
@@ -314,7 +322,20 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             integer(result, resource(args[0], Kind::positions).positions->diagnostic.code); break;
         case Operation::positions_diagnostic:
             publish_diagnostic(result, resource(args[0], Kind::positions).positions->diagnostic); break;
+        case Operation::container_ids:
+        case Operation::container_parents:
+        case Operation::container_padding: {
+            const auto &containers = resource(args[0], Kind::layout_input).layout_input->containers;
+            array(result, containers.size(), [&](rxpa_attribute_value item, std::size_t i) {
+                const auto &frame = containers[i];
+                if (operation == Operation::container_padding) SETFLOAT(item, frame.padding);
+                else if (operation == Operation::container_ids) array_text(item, frame.id);
+                else array_text(item, frame.parent ? containers[*frame.parent].id : "");
+            });
+            break;
+        }
         case Operation::node_ids:
+        case Operation::node_parents:
         case Operation::widths:
         case Operation::heights:
         case Operation::edge_sources:
@@ -333,6 +354,8 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
                 array(result, model.nodes.size(), [&](rxpa_attribute_value item, std::size_t i) {
                     const auto &node = model.nodes[i];
                     if (operation == Operation::node_ids) array_text(item, node.id);
+                    else if (operation == Operation::node_parents)
+                        array_text(item, node.parent ? model.containers[*node.parent].id : "");
                     else if (operation == Operation::pinned) SETINT(item, node.pinned ? 1 : 0);
                     else {
                         const double value = operation == Operation::widths ? node.width : operation == Operation::heights ? node.height :
@@ -407,6 +430,8 @@ DIAGRAM_FACTORY(make_positions, create_positions)
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal); }
 DIAGRAM_METHOD(add_node, add_node)
 DIAGRAM_METHOD(add_edge, add_edge)
+DIAGRAM_METHOD(add_container, add_container)
+DIAGRAM_METHOD(set_parent, set_parent)
 DIAGRAM_METHOD(layout_document, layout)
 DIAGRAM_METHOD(last_result, last_result)
 DIAGRAM_METHOD(document_diagnostic, doc_diagnostic)
@@ -437,6 +462,10 @@ DIAGRAM_METHOD(reject_positions, reject_positions)
 DIAGRAM_METHOD(positions_status, positions_status)
 DIAGRAM_METHOD(positions_diagnostic, positions_diagnostic)
 DIAGRAM_METHOD(node_ids, node_ids)
+DIAGRAM_METHOD(node_parents, node_parents)
+DIAGRAM_METHOD(container_ids, container_ids)
+DIAGRAM_METHOD(container_parents, container_parents)
+DIAGRAM_METHOD(container_padding, container_padding)
 DIAGRAM_METHOD(widths, widths)
 DIAGRAM_METHOD(heights, heights)
 DIAGRAM_METHOD(edge_sources, edge_sources)
@@ -514,6 +543,8 @@ ADDMETHODPROC(positioner_name, "diagram.preferred_positioner", "name", ".string"
 ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
+ADDMETHODPROC(add_container, "diagram.document", "add_container", ".int", "id=.string,label=.string,padding=.float");
+ADDMETHODPROC(set_parent, "diagram.document", "set_parent", ".int", "child=.string,parent=.string");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");
 ADDMETHODPROC(last_result, "diagram.document", "last_result", ".diagram..result", "");
@@ -534,6 +565,10 @@ ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_i
 ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");
 ADDMETHODPROC(positions_diagnostic, "diagram.positions", "diagnostic", ".diagram..diagnostic", "");
 ADDMETHODPROC(node_ids, "diagram.layout_input", "node_ids", ".string[*]", "");
+ADDMETHODPROC(node_parents, "diagram.layout_input", "node_parents", ".string[*]", "");
+ADDMETHODPROC(container_ids, "diagram.layout_input", "container_ids", ".string[*]", "");
+ADDMETHODPROC(container_parents, "diagram.layout_input", "container_parents", ".string[*]", "");
+ADDMETHODPROC(container_padding, "diagram.layout_input", "container_padding", ".float[*]", "");
 ADDMETHODPROC(widths, "diagram.layout_input", "widths", ".float[*]", "");
 ADDMETHODPROC(heights, "diagram.layout_input", "heights", ".float[*]", "");
 ADDMETHODPROC(edge_sources, "diagram.layout_input", "edge_sources", ".int[*]", "");

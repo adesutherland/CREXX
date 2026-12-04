@@ -321,6 +321,97 @@ check_blocked_preference: procedure = .void
   call require document.close() = 0, "close blocked preference document"
   return
 
+/** Exercise nested movement and a route that can hit a frame without hitting a leaf. */
+check_containers: procedure = .void
+  arg settings = .diagram..layout_settings, directory = .string
+  document = .diagram..document()
+  call require document.add_node("left", "Left", 40.0, 20.0) = 0, "left terminal"
+  call require document.add_node("right", "Right", 40.0, 20.0) = 0, "right terminal"
+  call require document.add_node("leaf", "Leaf", 20.0, 20.0) = 0, "nested leaf"
+  call require document.add_edge("external", "left", "east", "right", "west") = 0, "external connector"
+  call require document.add_edge("outgoing", "leaf", "east", "right", "west") = 0, "child connector"
+  call require document.add_container("inner", "Inner", 12.0) = 0, "inner frame"
+  call require document.add_container("outer", "Outer", 9.0) = 0, "outer frame"
+  call require document.add_container("left", "Duplicate", 1.0) = -1, "node name already taken"
+  call require document.add_node("outer", "Duplicate", 2.0, 2.0) = -1, "frame name already taken"
+  call require document.add_container("bad", "Bad", -1.0) = -1, "negative padding rejected"
+  call require document.set_parent("inner", "inner") = -1, "self-parent rejected"
+  call require document.set_parent("missing", "inner") = -1, "unknown child rejected"
+  call require document.set_parent("leaf", "left") = -1, "a node cannot own a child"
+  call require document.set_parent("leaf", "missing") = -1, "unknown frame rejected"
+  call require document.set_parent("inner", "outer") = 0, "nest containers"
+  call require document.set_parent("outer", "inner") = -1, "ancestor cycle rejected"
+  old_input = document.capture(settings)
+  call require document.set_parent("leaf", "inner") = 0, "adopt leaf"
+  input = document.capture(settings)
+  old_parents = old_input.node_parents()
+  parents = input.node_parents()
+  frames = input.container_ids()
+  owners = input.container_parents()
+  padding = input.container_padding()
+  call require old_parents[3] = "" & parents[3] = "inner", "capture freezes hierarchy"
+  call require frames[0] = 2 & frames[1] = "inner" & frames[2] = "outer", "typed container IDs"
+  call require owners[1] = "outer" & owners[2] = "" & padding[1] = 12.0 & padding[2] = 9.0, "frame parents and padding"
+  call require document.set_parent("leaf", "inner") = 0, "identical parent is a no-op"
+  candidate = .diagram..positions(input, "container-fixture", 7)
+  call require candidate.set("left", 0.0, 0.0) = 0, "place left"
+  call require candidate.set("right", 300.0, 0.0) = 0, "place right"
+  call require candidate.set("leaf", 145.0, 42.0) = 0, "place leaf off the external connector"
+  original = document.reflow(input, candidate)
+  call write_result original, directory || "/container-nested-before"
+  call require document.set_connector_style("flowing") = 0, "curve around the outer frame"
+  call write_result document.reroute(), directory || "/container-nested-flowing"
+  call require document.set_connector_style("square") = 0, "restore square geometry"
+  revision = document.capture(settings).revision()
+  call require document.move("outer", -105.0, 0.0) = -1, "frame alone would overlap an unrelated node"
+  call require document.move("outer", 99999835.0, 0.0) = -1, "outer frame exceeds world although leaf still fits"
+  call require document.move("outer", 0.0, 0.0) = 0, "zero translation"
+  call require document.capture(settings).revision() = revision, "failed and zero moves preserve revision"
+  call require document.pin("leaf", 145.0, 42.0) = 0, "pin nested descendant"
+  pinned = document.reroute()
+  call require pinned.status() = 0, pinned.diagnostic().message()
+  call require document.move("outer", 10.0, 50.0) = -1, "absolute leaf pin blocks ancestor movement"
+  call check_working_position document.capture(settings), 3, 145.0, 42.0, "failed moves preserve leaf"
+  call require document.last_result().geometry() = pinned.geometry(), "failed move preserves published snapshot"
+  call require document.unpin("leaf") = 0, "release nested pin"
+  call require document.move("outer", 10.0, 50.0) = 0, "move nested ancestors and leaf"
+  previous = document.reroute()
+  call write_result previous, directory || "/container-nested-after"
+  call check_working_position document.capture(settings), 3, 155.0, 92.0, "nested leaf moves exactly once"
+  call check_failure document, document.reflow(input, candidate), -7, previous.geometry()
+  call require document.set_parent("leaf", "") = 0, "detach to root without displacement"
+  detached = document.capture(settings)
+  parents = detached.node_parents()
+  call require parents[3] = "", "detached root parent"
+  call check_working_position detached, 3, 155.0, 92.0, "detach keeps world coordinates"
+  call require document.reroute().status() \= 0, "unpopulated frame cannot publish"
+  call require document.set_parent("leaf", "inner") = 0, "restore populated hierarchy"
+  call require document.reroute().status() = 0, "publish restored hierarchy"
+  call require document.close() = 0, "close container document"
+  call require document.set_parent("leaf", "") = -2, "closed document refuses reparent"
+  call require length(original.svg()) > 0 & length(previous.geometry()) > 0, "owned container outputs survive close"
+
+  /* Frame padding overlaps the second node until both have been adopted. */
+  pair = .diagram..document()
+  call require pair.add_node("a", "A", 20.0, 20.0) = 0, "first closely spaced node"
+  call require pair.add_node("b", "B", 20.0, 20.0) = 0, "second closely spaced node"
+  pair_input = pair.capture(settings)
+  pair_positions = .diagram..positions(pair_input, "adjacent", 0)
+  call require pair_positions.set("a", 0.0, 0.0) = 0, "place first node"
+  call require pair_positions.set("b", 30.0, 0.0) = 0, "leave a ten-point gap"
+  placed = pair.reflow(pair_input, pair_positions)
+  call require placed.status() = 0, placed.diagnostic().message()
+  call require pair.add_container("one", "One", 16.0) = 0, "add a padded frame"
+  call require pair.set_parent("a", "one") = 0, "begin membership edit on positioned nodes"
+  call require pair.set_parent("b", "one") = 0, "complete membership edit"
+  grouped = pair.reroute()
+  call require grouped.status() = 0, grouped.diagnostic().message()
+  call require pair.add_container("two", "Two", 16.0) = 0, "add a sibling frame"
+  call require pair.set_parent("b", "two") = 0, "reparent to sibling"
+  call check_failure pair, pair.reroute(), -1, grouped.geometry()
+  call require pair.close() = 0, "close sibling frame fixture"
+  return
+
 /** @param args optional existing output directory @return zero on success */
 main: procedure = .int
   arg args = .string[]
@@ -331,6 +422,7 @@ main: procedure = .int
   call check_refinement settings
   call check_preferences settings
   call check_blocked_preference settings
+  call check_containers settings, output_dir
   document = new_dag()
   input = document.capture(settings)
   dot = .diagram..dot_positioner() as .diagram..positioner

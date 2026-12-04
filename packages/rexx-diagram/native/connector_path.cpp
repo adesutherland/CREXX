@@ -110,7 +110,13 @@ bool avoids(const Cubic &curve, const Box &box, unsigned remaining) {
            avoids({split, e, c, curve.end}, box, remaining - 1);
 }
 
-bool clear_curve(const Cubic &curve, const std::vector<Node> &nodes) {
+template<typename Rectangle>
+Box clearance_box(const Rectangle &rectangle) {
+    return {rectangle.position.x - clearance, rectangle.position.x + rectangle.width + clearance,
+            rectangle.position.y - clearance, rectangle.position.y + rectangle.height + clearance};
+}
+
+bool clear_curve(const Cubic &curve, const std::vector<Box> &obstacles) {
     double scale = 0;
     for (Point point : {curve.start, curve.control1, curve.control2, curve.end}) {
         if (!std::isfinite(point.x) || !std::isfinite(point.y)) return false;
@@ -121,9 +127,7 @@ bool clear_curve(const Cubic &curve, const std::vector<Node> &nodes) {
     const double margin = geometry_epsilon +
         (3 * max_subdivisions + 2) * std::numeric_limits<double>::epsilon() * scale;
     const Box bounds = control_bounds(curve);
-    for (const auto &node : nodes) {
-        const Box box{node.position.x - clearance, node.position.x + node.width + clearance,
-                      node.position.y - clearance, node.position.y + node.height + clearance};
+    for (const auto &box : obstacles) {
         // Original bounds use the actual control points, so they can touch
         // the eight-point boundary. Box arithmetic is within geometry_epsilon.
         if (separated(bounds, box)) continue;
@@ -145,8 +149,8 @@ void append_curve(std::vector<PathCommand> &path, const Cubic &curve) {
 }
 } // namespace
 
-std::vector<PathCommand> connector_path(const std::vector<Node> &nodes, const Edge &edge,
-                                        ConnectorStyle style) {
+std::vector<PathCommand> connector_path(const Snapshot &snapshot, const Edge &edge,
+                                        ConnectorStyle style, const std::vector<std::size_t> &blocked_frames) {
     const auto &points = edge.points;
     if (points.empty()) return {};
     std::vector<PathCommand> path{{'M', points.front(), {}, {}}};
@@ -156,6 +160,12 @@ std::vector<PathCommand> connector_path(const std::vector<Node> &nodes, const Ed
         return path;
     }
 
+    std::vector<Box> obstacles;
+    obstacles.reserve(snapshot.nodes.size() + blocked_frames.size());
+    for (const auto &node : snapshot.nodes) obstacles.push_back(clearance_box(node));
+    for (const std::size_t frame : blocked_frames)
+        obstacles.push_back(clearance_box(snapshot.containers[frame]));
+
     std::vector<Leg> legs;
     legs.reserve(points.size() - 1);
     for (std::size_t i = 1; i < points.size(); ++i)
@@ -164,7 +174,7 @@ std::vector<PathCommand> connector_path(const std::vector<Node> &nodes, const Ed
         if (style == ConnectorStyle::Flowing && i + 2 < points.size()) {
             const auto flow = flowing_turns(points[i], points[i + 1], legs[i - 1], legs[i],
                                             legs[i + 1], i == 1, i + 3 == points.size());
-            if (flow && clear_curve(*flow, nodes)) {
+            if (flow && clear_curve(*flow, obstacles)) {
                 append_curve(path, *flow);
                 ++i;
                 continue;
@@ -172,7 +182,7 @@ std::vector<PathCommand> connector_path(const std::vector<Node> &nodes, const Ed
         }
         const auto round = rounded_corner(points[i], legs[i - 1], legs[i],
                                           i == 1, i + 2 == points.size());
-        if (round && clear_curve(*round, nodes)) append_curve(path, *round);
+        if (round && clear_curve(*round, obstacles)) append_curve(path, *round);
         else append_line(path, points[i]);
     }
     append_line(path, points.back());

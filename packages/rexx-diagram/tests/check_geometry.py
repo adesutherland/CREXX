@@ -99,7 +99,7 @@ def svg_points(path, context):
     return points
 
 
-def check_artifacts(directory, stem, expected_nodes, expected_edges, *, long=False):
+def check_artifacts(directory, stem, expected_nodes, expected_edges, *, long=False, frame_ids=()):
     context = stem
     geometry = json.loads((directory / f"{stem}.json").read_text(encoding="utf-8"))
     svg_bytes = (directory / f"{stem}.svg").read_bytes()
@@ -189,6 +189,10 @@ def check_artifacts(directory, stem, expected_nodes, expected_edges, *, long=Fal
     xml_ids = [element.attrib["id"] for element in svg.iter() if "id" in element.attrib]
     require(len(xml_ids) == len(set(xml_ids)), f"{context}: unique generated SVG IDs")
     groups = [element for element in svg.iter(SVG_NS + "g") if "data-id" in element.attrib]
+    frames = [group for group in groups if group.get("data-id") in frame_ids]
+    require(len(frames) == len(frame_ids) and {g.get("data-id") for g in frames} == set(frame_ids),
+            f"{context}: expected SVG containers")
+    groups = [group for group in groups if group.get("data-id") not in frame_ids]
     paths = [element for element in svg.iter(SVG_NS + "path") if "data-id" in element.attrib]
     require(len(groups) == len(expected_nodes) and len(paths) == len(expected_edges),
             f"{context}: SVG object counts")

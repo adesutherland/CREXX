@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -18,6 +19,7 @@
 namespace diagram {
 namespace {
 constexpr double position_limit = 100000000;
+constexpr double container_title_height = 20;
 constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
 constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"square", ConnectorStyle::Square},
@@ -34,6 +36,11 @@ std::atomic_uint64_t next_identity{1};
 }
 void require_open(const Document &document, const char *operation) {
     if (document.closed) fail(-2, operation, "", "document is closed");
+}
+template<typename Object>
+std::optional<std::size_t> object_index(const std::vector<Object> &objects, const std::string &id) {
+    for (std::size_t i = 0; i < objects.size(); ++i) if (objects[i].id == id) return i;
+    return std::nullopt;
 }
 std::size_t node_index(const Document &document, const std::string &id) {
     for (std::size_t i = 0; i < document.nodes.size(); ++i)
@@ -53,7 +60,8 @@ bool bounded(Point point) {
     return std::isfinite(point.x) && std::isfinite(point.y) &&
            std::abs(point.x) <= position_limit && std::abs(point.y) <= position_limit;
 }
-bool overlaps(const Node &a, Point ap, const Node &b, Point bp) {
+template<typename A, typename B>
+bool overlaps(const A &a, Point ap, const B &b, Point bp) {
     return ap.x + a.width > bp.x + geometry_epsilon && bp.x + b.width > ap.x + geometry_epsilon &&
            ap.y + a.height > bp.y + geometry_epsilon && bp.y + b.height > ap.y + geometry_epsilon;
 }
@@ -90,6 +98,75 @@ void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true,
                     "node '" + nodes[i].id + "' overlaps node '" + nodes[j].id + "'");
             }
             fail(-1, operation, nodes[i].id, "node overlaps " + nodes[j].id);
+        }
+    }
+}
+struct Bounds {
+    Point top_left, bottom_right;
+};
+void include_bounds(std::optional<Bounds> &bounds, Point origin, double width, double height) {
+    const Point corner{origin.x + width, origin.y + height};
+    if (!bounds) {
+        bounds = Bounds{origin, corner};
+        return;
+    }
+    bounds->top_left.x = std::min(bounds->top_left.x, origin.x);
+    bounds->top_left.y = std::min(bounds->top_left.y, origin.y);
+    bounds->bottom_right.x = std::max(bounds->bottom_right.x, corner.x);
+    bounds->bottom_right.y = std::max(bounds->bottom_right.y, corner.y);
+}
+void fit_containers(const std::vector<Node> &nodes, std::vector<Container> &containers,
+                    bool require_complete, const char *operation) {
+    if (containers.empty()) return;
+
+    const auto root = containers.size();
+    std::vector<std::vector<std::size_t>> child_frames(root + 1);
+    std::vector<std::optional<Bounds>> bounds(root);
+    for (std::size_t i = 0; i < containers.size(); ++i)
+        child_frames[containers[i].parent.value_or(root)].push_back(i);
+    for (const auto &node : nodes) if (node.parent)
+        include_bounds(bounds[*node.parent], node.position, node.width, node.height);
+
+    // A parent-first walk of the validated forest gives an iterative bottom-up sizing order.
+    auto order = child_frames[root];
+    order.reserve(root);
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto &children = child_frames[order[i]];
+        order.insert(order.end(), children.begin(), children.end());
+    }
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const auto index = *it;
+        auto &frame = containers[index];
+        if (!bounds[index]) {
+            if (require_complete) fail(-1, operation, frame.id, "empty container has no geometry");
+            frame.position = {};
+            frame.width = frame.height = 0;
+            continue;
+        }
+        const auto &box = *bounds[index];
+        frame.position = {box.top_left.x - frame.padding, box.top_left.y - frame.padding - container_title_height};
+        const Point corner{box.bottom_right.x + frame.padding, box.bottom_right.y + frame.padding};
+        if (!bounded(frame.position) || !bounded(corner))
+            fail(-1, operation, frame.id, "container is outside the world bounds");
+        frame.width = corner.x - frame.position.x;
+        frame.height = corner.y - frame.position.y;
+        if (frame.parent) include_bounds(bounds[*frame.parent], frame.position, frame.width, frame.height);
+    }
+
+    // Containment makes any unrelated overlap visible between siblings at some level.
+    for (const auto &siblings : child_frames) {
+        for (std::size_t i = 0; i < siblings.size(); ++i) {
+            if (!bounds[siblings[i]]) continue;
+            const auto &frame = containers[siblings[i]];
+            for (const auto &node : nodes)
+                if (node.parent == frame.parent && overlaps(frame, frame.position, node, node.position))
+                    fail(-1, operation, frame.id, "container overlaps unrelated node " + node.id);
+            for (std::size_t j = 0; j < i; ++j) {
+                if (!bounds[siblings[j]]) continue;
+                const auto &other = containers[siblings[j]];
+                if (overlaps(frame, frame.position, other, other.position))
+                    fail(-1, operation, frame.id, "container overlaps sibling container " + other.id);
+            }
         }
     }
 }
@@ -485,18 +562,37 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
     }
 }
 
-bool segment_hits(Point a, Point b, const Node &node) {
-    const double left = node.position.x - clearance;
-    const double right = node.position.x + node.width + clearance;
-    const double top = node.position.y - clearance;
-    const double bottom = node.position.y + node.height + clearance;
+std::vector<std::size_t> blocked_frames(const Snapshot &snapshot, const Edge &edge) {
+    std::vector<bool> traversable(snapshot.containers.size(), false);
+    for (const std::size_t node : {edge.source, edge.target}) {
+        auto parent = snapshot.nodes[node].parent;
+        while (parent && !traversable[*parent]) {
+            traversable[*parent] = true;
+            parent = snapshot.containers[*parent].parent;
+        }
+    }
+    std::vector<std::size_t> blocked;
+    for (std::size_t i = 0; i < snapshot.containers.size(); ++i) {
+        const auto parent = snapshot.containers[i].parent;
+        // A blocked frame also covers all rectangles inside it, including their clearance.
+        if (!traversable[i] && (!parent || traversable[*parent])) blocked.push_back(i);
+    }
+    return blocked;
+}
+template<typename Rectangle>
+bool segment_hits(Point a, Point b, const Rectangle &box) {
+    const double left = box.position.x - clearance;
+    const double right = box.position.x + box.width + clearance;
+    const double top = box.position.y - clearance;
+    const double bottom = box.position.y + box.height + clearance;
     if (near(a.y, b.y))
         return a.y > top + geometry_epsilon && a.y < bottom - geometry_epsilon &&
                std::max(a.x, b.x) > left + geometry_epsilon && std::min(a.x, b.x) < right - geometry_epsilon;
     return a.x > left + geometry_epsilon && a.x < right - geometry_epsilon &&
            std::max(a.y, b.y) > top + geometry_epsilon && std::min(a.y, b.y) < bottom - geometry_epsilon;
 }
-void validate_route(const Snapshot &snapshot, const Edge &edge) {
+void validate_route(const Snapshot &snapshot, const Edge &edge,
+                    const std::vector<std::size_t> &blocked) {
     const auto &points = edge.points;
     if (points.size() < 2) fail(-3, "route", edge.id, "router returned no usable route");
     const Point source = port_position(snapshot.nodes[edge.source], edge.source_port);
@@ -516,6 +612,11 @@ void validate_route(const Snapshot &snapshot, const Edge &edge) {
         if (i == 0) continue;
         if (!near(points[i - 1].x, points[i].x) && !near(points[i - 1].y, points[i].y))
             fail(-3, "route", edge.id, "non-orthogonal route segment");
+        for (const std::size_t frame : blocked) {
+            const auto &container = snapshot.containers[frame];
+            if (segment_hits(points[i - 1], points[i], container))
+                fail(-3, "route", edge.id, "route violates clearance at container " + container.id);
+        }
         for (std::size_t n = 0; n < snapshot.nodes.size(); ++n) {
             if ((n == edge.source && i == 1) || (n == edge.target && i + 1 == points.size())) continue;
             if (segment_hits(points[i - 1], points[i], snapshot.nodes[n]))
@@ -523,25 +624,39 @@ void validate_route(const Snapshot &snapshot, const Edge &edge) {
         }
     }
 }
-void route(Snapshot &snapshot) {
+void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
+                 const std::vector<std::size_t> &edges) {
+    constexpr unsigned first_frame_id = 129;
     Avoid::Router router(Avoid::OrthogonalRouting);
     router.setRoutingParameter(Avoid::shapeBufferDistance, clearance);
-    std::vector<Avoid::ShapeRef *> shapes;
+    const auto add_shape = [&](Point position, double width, double height, unsigned id) {
+        Avoid::Rectangle rectangle(Avoid::Point(position.x, position.y),
+                                   Avoid::Point(position.x + width, position.y + height));
+        return new Avoid::ShapeRef(&router, rectangle, id); // Router owns shapes, pins and connectors.
+    };
+    std::vector<Avoid::ShapeRef *> shapes(snapshot.nodes.size());
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
         const auto &node = snapshot.nodes[i];
-        Avoid::Rectangle rectangle(Avoid::Point(node.position.x, node.position.y),
-                                   Avoid::Point(node.position.x + node.width, node.position.y + node.height));
-        auto *shape = new Avoid::ShapeRef(&router, rectangle, static_cast<unsigned>(i + 1));
-        shapes.push_back(shape); // Router owns shapes, pins and connectors.
+        if (std::any_of(blocked.begin(), blocked.end(), [&](std::size_t frame) {
+            return is_ancestor(snapshot.containers, frame, node.parent);
+        })) continue;
+        auto *shape = add_shape(node.position, node.width, node.height, static_cast<unsigned>(i + 1));
+        shapes[i] = shape;
         auto *west = new Avoid::ShapeConnectionPin(shape, 1, 0, 0.5, true, 0, Avoid::ConnDirLeft);
         west->setExclusive(false);
         auto *east = new Avoid::ShapeConnectionPin(shape, 2, 1, 0.5, true, 0, Avoid::ConnDirRight);
         east->setExclusive(false);
     }
+    for (const std::size_t frame : blocked) {
+        const auto &container = snapshot.containers[frame];
+        add_shape(container.position, container.width, container.height,
+                  first_frame_id + static_cast<unsigned>(frame));
+    }
     std::vector<Avoid::ConnRef *> connectors;
-    for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
-        const auto &edge = snapshot.edges[i];
-        auto *connector = new Avoid::ConnRef(&router, static_cast<unsigned>(129 + i));
+    for (const std::size_t index : edges) {
+        const auto &edge = snapshot.edges[index];
+        auto *connector = new Avoid::ConnRef(&router,
+            first_frame_id + static_cast<unsigned>(snapshot.containers.size() + index));
         connector->setRoutingType(Avoid::ConnType_Orthogonal);
         connector->setEndpoints(Avoid::ConnEnd(shapes[edge.source], edge.source_port == "west" ? 1 : 2),
                                 Avoid::ConnEnd(shapes[edge.target], edge.target_port == "west" ? 1 : 2));
@@ -550,14 +665,22 @@ void route(Snapshot &snapshot) {
     router.processTransaction();
     for (std::size_t i = 0; i < connectors.size(); ++i) {
         const auto &polyline = connectors[i]->displayRoute();
-        auto &points = snapshot.edges[i].points;
+        auto &edge = snapshot.edges[edges[i]];
+        auto &points = edge.points;
         for (const auto &point : polyline.ps) {
             Point p{point.x, point.y};
             if (points.empty() || !near(points.back().x, p.x) || !near(points.back().y, p.y))
                 points.push_back(p);
         }
-        validate_route(snapshot, snapshot.edges[i]);
+        validate_route(snapshot, edge, blocked);
     }
+}
+void route(Snapshot &snapshot) {
+    // Endpoints sharing the same obstacle set can be routed in one transaction.
+    std::map<std::vector<std::size_t>, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < snapshot.edges.size(); ++i)
+        groups[blocked_frames(snapshot, snapshot.edges[i])].push_back(i);
+    for (const auto &[blocked, edges] : groups) route_group(snapshot, blocked, edges);
 }
 std::string xml(const std::string &text) {
     std::string result;
@@ -591,6 +714,29 @@ std::string_view connector_style_name(ConnectorStyle style) {
         if (value == style) return name;
     throw std::logic_error("invalid connector style");
 }
+void serialize_membership(std::ostream &geometry, const std::vector<Container> &containers,
+                          std::optional<std::size_t> parent, Point local) {
+    geometry << ",\"parent\":";
+    if (parent) {
+        const auto &frame = containers[*parent];
+        geometry << json(frame.id);
+        local.x -= frame.position.x;
+        local.y -= frame.position.y;
+    } else geometry << "null";
+    geometry << ",\"local\":[" << local.x << ',' << local.y << ']';
+}
+void draw_frame(std::ostream &svg, const Container &frame, std::size_t index) {
+    const auto label = xml(frame.label);
+    svg << "<g id=\"c" << index << "\" data-id=\"" << xml(frame.id)
+        << "\"><title>" << label << "</title><rect x=\"" << frame.position.x
+        << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width << "\" height=\"" << frame.height
+        << "\" fill=\"#f1f5f9\" stroke=\"#64748b\"/>"
+        << "<svg x=\"" << frame.position.x << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width
+        << "\" height=\"" << container_title_height << "\" overflow=\"hidden\">"
+        << "<text x=\"" << frame.width / 2 << "\" y=\"" << container_title_height / 2
+        << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"sans-serif\""
+        << " font-size=\"12\" fill=\"#0f172a\">" << label << "</text></svg></g>\n";
+}
 void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Preference> &preference) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
@@ -598,6 +744,10 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
         left = std::min(left, p.x); top = std::min(top, p.y);
         right = std::max(right, p.x); bottom = std::max(bottom, p.y);
     };
+    for (const auto &frame : snapshot.containers) {
+        bounds(frame.position);
+        bounds({frame.position.x + frame.width, frame.position.y + frame.height});
+    }
     for (const auto &node : snapshot.nodes) {
         bounds(node.position);
         bounds({node.position.x + node.width, node.position.y + node.height});
@@ -606,7 +756,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
     paths.reserve(snapshot.edges.size());
     for (const auto &edge : snapshot.edges) {
         for (Point p : edge.points) bounds(p);
-        const auto &path = paths.emplace_back(connector_path(snapshot.nodes, edge, style));
+        const auto &path = paths.emplace_back(connector_path(snapshot, edge, style, blocked_frames(snapshot, edge)));
         for (const auto &command : path) {
             bounds(command.end);
             // The control polygon contains the full Bézier segment.
@@ -628,7 +778,35 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
         << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"#475569\"/></marker></defs>\n";
     geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
              << connector_style_name(style) << "\",\"bounds\":["
-             << left << ',' << top << ',' << right - left << ',' << bottom - top << "],\"nodes\":[";
+             << left << ',' << top << ',' << right - left << ',' << bottom - top << ']';
+    const bool has_containers = !snapshot.containers.empty();
+    if (has_containers) {
+        std::vector<bool> drawn(snapshot.containers.size(), false);
+        std::vector<std::size_t> ancestors;
+        geometry << ",\"containers\":[";
+        for (std::size_t i = 0; i < snapshot.containers.size(); ++i) {
+            const auto &frame = snapshot.containers[i];
+            if (i) geometry << ',';
+            geometry << "{\"id\":" << json(frame.id) << ",\"label\":" << json(frame.label)
+                     << ",\"x\":" << frame.position.x << ",\"y\":" << frame.position.y
+                     << ",\"width\":" << frame.width << ",\"height\":" << frame.height
+                     << ",\"padding\":" << frame.padding;
+            serialize_membership(geometry, snapshot.containers, frame.parent, frame.position);
+            geometry << '}';
+            // Paint ancestors first even when a nested child was declared before its parent.
+            for (std::optional<std::size_t> next = i; next && !drawn[*next]; next = snapshot.containers[*next].parent) {
+                ancestors.push_back(*next);
+                drawn[*next] = true;
+            }
+            while (!ancestors.empty()) {
+                const auto index = ancestors.back();
+                ancestors.pop_back();
+                draw_frame(svg, snapshot.containers[index], index);
+            }
+        }
+        geometry << ']';
+    }
+    geometry << ",\"nodes\":[";
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
         svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
@@ -657,7 +835,9 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
             if (p) geometry << ',';
             geometry << json(name) << ":[" << point.x << ',' << point.y << ']';
         }
-        geometry << "}}";
+        geometry << '}';
+        if (has_containers) serialize_membership(geometry, snapshot.containers, node.parent, node.position);
+        geometry << '}';
         svg << "<g id=\"n" << i << "\" data-id=\"" << xml(node.id) << "\"><rect x=\""
             << node.position.x << "\" y=\"" << node.position.y << "\" width=\"" << node.width
             << "\" height=\"" << node.height << "\" fill=\"#eff6ff\" stroke=\"#2563eb\"/>"
@@ -738,6 +918,12 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
 Error::Error(Diagnostic value) : std::runtime_error(value.message), diagnostic(std::move(value)) {}
 Document::Document() : identity(std::make_shared<Identity>(Identity{next_identity.fetch_add(1)})) {}
 std::string document_id(const LayoutInput &input) { return "diagram-" + std::to_string(input.identity->number); }
+bool is_ancestor(const std::vector<Container> &containers, std::size_t ancestor,
+                 std::optional<std::size_t> parent) {
+    for (; parent; parent = containers[*parent].parent)
+        if (*parent == ancestor) return true;
+    return false;
+}
 
 bool valid_text(const std::string &text, std::size_t limit, bool single_line) {
     if (text.size() > limit) return false;
@@ -767,10 +953,41 @@ void Document::add_node(std::string id, std::string label, double width, double 
     if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 || width > 100000 || height > 100000)
         fail(-1, "add_node", id, "dimensions must be finite and in (0,100000]");
     if (nodes.size() == 128) fail(-1, "add_node", id, "node limit is 128");
-    for (const auto &node : nodes) if (node.id == id) fail(-1, "add_node", id, "duplicate node ID");
+    if (object_index(nodes, id) || object_index(containers, id))
+        fail(-1, "add_node", id, "duplicate node or container ID");
     advance_revision(*this);
-    nodes.push_back({std::move(id), std::move(label), width, height, {}, false, {}});
+    nodes.push_back({std::move(id), std::move(label), width, height, {}, false, {}, {}});
     has_positions = false;
+}
+void Document::add_container(std::string id, std::string label, double padding) {
+    constexpr auto operation = "add_container";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid container ID");
+    if (!valid_text(label, 4096, true)) fail(-1, operation, id, "invalid single-line UTF-8 label");
+    if (!std::isfinite(padding) || padding < 0)
+        fail(-1, operation, id, "padding must be finite and nonnegative");
+    if (object_index(containers, id) || object_index(nodes, id))
+        fail(-1, operation, id, "duplicate node or container ID");
+    advance_revision(*this);
+    containers.push_back({std::move(id), std::move(label), padding, {}, {}});
+}
+void Document::set_parent(const std::string &child, const std::string &parent_id) {
+    constexpr auto operation = "set_parent";
+    require_open(*this, operation);
+    const auto frame = object_index(containers, child);
+    const auto node = object_index(nodes, child);
+    if (!frame && !node)
+        fail(-1, operation, valid_text(child, 256, false) ? child : "", "unknown child ID");
+    const auto parent = parent_id.empty() ? std::nullopt : object_index(containers, parent_id);
+    if (!parent_id.empty() && !parent)
+        fail(-1, operation, valid_text(parent_id, 256, false) ? parent_id : "", "unknown parent container ID");
+    if (frame && is_ancestor(containers, *frame, parent))
+        fail(-1, operation, child, "container membership would create a cycle");
+    auto &current_parent = frame ? containers[*frame].parent : nodes[*node].parent;
+    if (current_parent == parent) return;
+    // Membership can be assembled before fitting frames around the working positions.
+    advance_revision(*this);
+    current_parent = parent;
 }
 void Document::add_edge(std::string id, std::string source, std::string source_port,
                         std::string target, std::string target_port) {
@@ -787,23 +1004,46 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
 }
 void Document::close() {
     closed = true; has_positions = false;
-    nodes.clear(); edges.clear(); constraints_.clear();
+    nodes.clear(); containers.clear(); edges.clear(); constraints_.clear();
 }
 void Document::move(const std::string &id, Point delta) {
-    require_open(*this, "move");
-    if (!has_positions) fail(-5, "move", id, "complete working positions are unavailable");
-    if (!std::isfinite(delta.x) || !std::isfinite(delta.y)) fail(-1, "move", id, "non-finite delta");
-    const auto index = find_node(nodes, id, "move");
+    constexpr auto operation = "move";
+    require_open(*this, operation);
+    if (!has_positions) fail(-5, operation, id, "complete working positions are unavailable");
+    if (!std::isfinite(delta.x) || !std::isfinite(delta.y)) fail(-1, operation, id, "non-finite delta");
+    const auto frame = object_index(containers, id);
+    const auto index = frame ? no_index : find_node(nodes, id, operation);
     if (delta.x == 0 && delta.y == 0) return;
-    nodes[index].position.x += delta.x; nodes[index].position.y += delta.y;
-    if (nodes[index].pinned) {
-        nodes[index].anchor = nodes[index].position;
-        for (std::size_t i = 0; i < nodes.size(); ++i)
-            if (i != index && nodes[i].pinned && overlaps(nodes[index], nodes[index].anchor, nodes[i], nodes[i].anchor))
-                fail(-1, "move", id, "moved anchor overlaps pinned node " + nodes[i].id);
+
+    auto next_nodes = nodes;
+    const auto translate = [&](Node &node) {
+        node.position.x += delta.x;
+        node.position.y += delta.y;
+    };
+    if (frame) {
+        bool moved = false;
+        for (auto &node : next_nodes) {
+            if (!is_ancestor(containers, *frame, node.parent)) continue;
+            if (node.pinned) fail(-1, operation, id, "container has pinned descendant " + node.id);
+            translate(node);
+            moved = true;
+        }
+        if (!moved) fail(-5, operation, id, "container has no positioned descendants");
+    } else {
+        auto &node = next_nodes[index];
+        translate(node);
+        if (node.pinned) {
+            node.anchor = node.position;
+            for (std::size_t i = 0; i < nodes.size(); ++i)
+                if (i != index && nodes[i].pinned && overlaps(node, node.anchor, nodes[i], nodes[i].anchor))
+                    fail(-1, operation, id, "moved anchor overlaps pinned node " + nodes[i].id);
+        }
     }
-    validate_nodes(nodes, false); // Other pending anchors are enforced by reflow, not this edit.
+    validate_nodes(next_nodes, false, operation); // Other pending anchors are enforced by reflow.
+    auto next_containers = containers;
+    fit_containers(next_nodes, next_containers, false, operation);
     advance_revision(*this);
+    nodes.swap(next_nodes);
 }
 void Document::pin(const std::string &id, Point anchor) {
     require_open(*this, "pin");
@@ -860,12 +1100,13 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     auto input = std::make_shared<LayoutInput>();
     input->identity = identity; input->revision = revision; input->settings = settings;
     input->has_previous = has_positions; input->nodes = nodes; input->edges = edges;
+    input->containers = containers;
     input->constraints = constraints_;
     input->has_cycles = cyclic(nodes, edges);
     return input;
 }
 void Document::commit_edit(Document &candidate) noexcept {
-    nodes.swap(candidate.nodes); edges.swap(candidate.edges);
+    nodes.swap(candidate.nodes); containers.swap(candidate.containers); edges.swap(candidate.edges);
     constraints_.swap(candidate.constraints_);
     revision = candidate.revision; has_positions = candidate.has_positions;
 }
@@ -953,7 +1194,8 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
         fail(-1, operation, "", "candidate has incompatible position arrays");
     check_capabilities(*input, positions.capabilities);
     auto result = std::make_shared<Snapshot>();
-    result->nodes = input->nodes; result->edges = input->edges; result->input = input;
+    result->nodes = input->nodes; result->containers = input->containers;
+    result->edges = input->edges; result->input = input;
     result->algorithm = positions.algorithm; result->profile = positions.profile;
     result->capabilities = positions.capabilities;
     for (std::size_t i = 0; i < result->nodes.size(); ++i) {
@@ -962,6 +1204,7 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
     }
     validate_nodes(result->nodes, true, operation, input.get());
     if (!input->constraints.empty()) AboveRelations(*input).validate(result->nodes, operation);
+    fit_containers(result->nodes, result->containers, true, operation);
     result->diagnostic = positions.diagnostic;
     route(*result);
     serialize(*result, document.connector_style(), positions.preference());

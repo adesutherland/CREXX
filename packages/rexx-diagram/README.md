@@ -1,11 +1,12 @@
 # cREXX diagram generator
 
-**STEP03 through STEP04.4 passed the local macOS ARM64 Debug component checks.**
+**STEP03 through STEP04.5 passed the local macOS ARM64 Debug component checks.**
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
 Rexx can request a weighted target for a node while preserving pins and named
 above relations, then route square, rounded or flowing connectors. Owned SVG/JSON include the
-drawn paths, placement provenance and routing metrics. This README remains the
+drawn paths, placement provenance and routing metrics. Rexx authors can group
+nodes in nested frames and move a frame with its children. This README remains the
 single scope and plan. Qualification is bounded to the contracts below and
 focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
 
@@ -274,9 +275,9 @@ This completed local foundation serves AC03 and provides a direct
 Rexx-to-RXPA-to-layout/routing-to-SVG path. Default no-argument `layout()` uses
 Graphviz `dot`, left to right, supplied rectangular node sizes and no Graphviz
 edge routing. Libavoid produces orthogonal connectors through named boundary
-ports. STEP04.1 adds the positioning/edit APIs below. General relative/soft
-constraints, children, edge labels and native ELK phases remain open; these
-increments do not establish the wider AC04–AC08 outcomes.
+ports. The STEP04 contracts below extend this foundation with editable
+positions, weighted targets and container hierarchies. Edge labels and
+native ELK phases remain open.
 
 ### Concrete RXPA surface
 
@@ -401,8 +402,8 @@ outside the package. No SDK, compiler, VM or shared-runtime source was changed.
 **Status: implemented and locally qualified under the selected normal Debug checks.**
 This development increment serves parts of AC04/AC06/AC07. It adds native
 `dot`/`neato` and a Rexx-authored DAG positioner behind one typed interface,
-same-input comparison, exact move/pin/reroute and seeded reflow. General relative
-constraints, per-axis pins, soft forces and child containment remain open.
+same-input comparison, exact move/pin/reroute and seeded reflow. STEP04.3
+through STEP04.5 extend this contract with relations, preferences and child objects.
 Reuse the existing local dependencies, Debug tools, one VM and shared router/
 renderer; no SDK, compiler, VM, Java/ELK or additional solver work is planned.
 
@@ -585,7 +586,7 @@ connectors before and after adding the 36-point Cache-above-Worker relation.
 Also start from a deliberately nudged Cache to exercise an actual correction.
 Use one viewport for the paired diagrams. Check unequal widths, chained
 relations, conflicting IDs, removal and snapshot preservation in the local
-component suite. General soft forces and child containment remain open.
+component suite. STEP04.4 adds weighted placement and STEP04.5 adds containers.
 
 ## STEP04.4 contract — soft placement preferences
 
@@ -626,6 +627,57 @@ to the right. Compare the original with weight 1 (weak) and weight 8 (strong)
 on a single viewport. Inspect per-node movement and changed connector paths
 against the original. Check a pinned target, a blocked request, invalid input
 and repeated evaluation from the same capture in the local component suite.
+
+## STEP04.5 contract — child objects and container movement
+
+`document.add_container(id,label,padding)` declares a named frame.
+`document.set_parent(child,parent)` assigns a node or container to one
+container, preserving current world positions. An empty parent ID detaches
+the child to the root. Container and node IDs share a namespace. Reject
+unknown IDs, self-parenting and cycles. Membership is captured with the
+graph and advances its revision when changed. A Rexx positioner can read
+`input.node_parents()` in node order, and `input.container_ids()`,
+`input.container_parents()` and `input.container_padding()` in container
+declaration order. The parent arrays use an empty string for a root object.
+You can assign several children consecutively. The enclosing geometry is
+checked when moving objects or publishing the resulting layout.
+
+Size each frame to the union of its direct children with the given padding
+on each side and a further 20-point title band at the top. Nested frames
+are measured from the inside out. Empty containers can be assembled over
+several edits and need a child before publishing geometry. Frames must fit
+the world coordinate range and may enclose only their descendants.
+`document.move(container,dx,dy)` translates every descendant exactly once.
+Child offsets are measured from the immediate frame's top-left. A nonzero
+group move with an absolutely pinned descendant fails. Validate the move
+before committing it, preserving the last successful snapshot on failure.
+
+Route connectors through the existing named child ports. The boundary of
+an endpoint's ancestor frame is traversable. Unrelated frames act as
+obstacles. Frame-owned connection ports and automatic compound layout are
+later work. Emit frame bounds, parent IDs and local positions alongside
+world geometry, and draw labelled frames behind their children. With frames
+present, the JSON includes a top-level `containers` array. Each node and
+frame has a `parent` ID (null at the root) and a `local` coordinate pair.
+
+After the initial dot placement, API pin and above relation, the example
+groups the children at their existing positions.
+
+```rexx
+call require document.add_container("service", "Service", 12.0) = 0, "add Service"
+call require document.set_parent("worker", "service") = 0, "group Worker"
+call require document.set_parent("cache", "service") = 0, "group Cache"
+before = document.reroute()
+call require document.move("service", 24.0, 60.0) = 0, "move Service"
+after = document.reroute()
+```
+
+In the existing dot example, pin API, preserve the Cache-above-Worker
+36-point gap and group both in Service. Move only Service by (+24,+60)
+points, then reroute. Compare the two actual renders in a common viewport,
+including frame and child deltas, child ports, changed route IDs and
+crossings. Check nested translation, invalid membership, pins, overlap,
+and routing around an unrelated container in the package component suite.
 
 ## Decisions for later increments
 
@@ -701,6 +753,9 @@ constraint. Both comparisons use the corresponding SVG and JSON snapshots.
 Open `slice/compare/preference-comparison.html` for the original, weak and
 strong positioning preferences. The same directory contains its SVG overview
 and the three SVG/JSON pairs generated by the Rexx example.
+Open `slice/compare/container-comparison.html` to compare the Service move,
+inspect parent-relative positions and see which child ports and paths moved.
+Its before and after SVG/JSON pairs use the same object IDs.
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
@@ -712,8 +767,9 @@ The local component has measured boxes, two standard named ports, native dot,
 neato and preferred-position implementations, and a Rexx DAG positioner.
 Refine enforces hard pins and named above relations on resolved positions.
 A weighted target can move a free group while preserving these constraints.
-Neato's KK profile also supports pins during placement. Other relative
-constraints, general forces and child containment remain future work. Rendering uses ordinary host
+Neato's KK profile also supports pins during placement. Moving a frame
+translates its descendants. Other relative constraints, general forces,
+frame-owned ports and automatic compound placement remain future work. Rendering uses ordinary host
 fonts; no cross-platform font or identical-pixel guarantee has been qualified.
 Unverified acceptance criteria below remain open.
 
@@ -772,8 +828,13 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    From one captured dot layout, the Rexx example compares the original with
    weak and strong requests to move Worker 30 points right. Both preserve the
    API pin and Cache's 36-point gap. The gallery identifies moved boxes and
-   changed connector paths. General forces and parent-relative children and
-   ports remain open under AC04 and AC05.
+   changed connector paths. General forces remain open under AC04.
+
+   **STEP04.5 — Done (local slice). Child objects and movable containers
+   (AC05, AC06).** Move Service in the dot example, retain child offsets and
+   reroute through their ports. The comparison shows both renders at one
+   scale. The fixtures also check nesting and routing around unrelated frames.
+   AC05 remains open for connections to ports on a frame itself.
 5. **STEP05 — Open: extend Rexx authoring.** Depends on the relevant STEP04
    contracts and STEP03 RXPA consumer. Add Rexx-authored shapes and graph/diagram
    formats on that existing library/example foundation (AC07).

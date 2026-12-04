@@ -3,6 +3,7 @@
  * Compare connector styles on the same dot positions before and after an edit.
  * Refine fresh and manually nudged dot positions with a named relation.
  * Compare two weights for a soft placement preference on the same dot input.
+ * Move a frame containing Cache and Worker and reroute their connections.
  * @docType example
  */
 options levelb
@@ -105,14 +106,18 @@ compare_preferences: procedure = .void
   call require restored.status() = 0, restored.diagnostic().message()
   return
 
-/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
-compare_refinement: procedure = .void
-  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
-  prefix = output_dir || "/refine-"
+/**
+ * Set up a fresh dot placement with an API pin and a Cache-above-Worker relation.
+ * @param document existing service diagram @param dot dot positioner
+ * @param relation relation ID @return original dot result
+ */
+prepare_refinement: procedure = .diagram..result
+  arg document = .diagram..document, dot = .diagram..positioner, relation = .string
   settings = .diagram..layout_settings(17, 0)
   call require document.set_connector_style("square") = 0, "select square connectors for refinement"
   input = document.capture(settings)
-  call write_result document.reflow(input, dot.position(input)), prefix || "dot-before"
+  original = document.reflow(input, dot.position(input))
+  if original.status() \= 0 then call require 0, original.diagnostic().message()
 
   before = document.capture(settings)
   ids = before.node_ids()
@@ -127,8 +132,16 @@ compare_refinement: procedure = .void
   end
   call require api_index > 0, "find API in the dot layout"
   call require document.pin("api", x[api_index], y[api_index]) = 0, "pin API at its dot position"
-  relation = "cache-above-worker"
   call require document.add_above(relation, "cache", "worker", 36.0) = 0, "require Cache above Worker"
+  return original
+
+/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
+compare_refinement: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
+  prefix = output_dir || "/refine-"
+  relation = "cache-above-worker"
+  original = prepare_refinement(document, dot, relation)
+  call write_result original, prefix || "dot-before"
   call compare_preferences document, output_dir
   call write_result document.refine(), prefix || "dot-after"
 
@@ -140,6 +153,23 @@ compare_refinement: procedure = .void
   call write_result document.refine(), prefix || "nudged-after"
   call require document.remove_constraint(relation) = 0, "remove the comparison relation"
   call require document.unpin("api") = 0, "unpin API after refinement"
+  return
+
+/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
+compare_containers: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
+  prefix = output_dir || "/container-"
+  call prepare_refinement document, dot, "cache-above-worker"
+  refined = document.refine()
+  if refined.status() \= 0 then call require 0, refined.diagnostic().message()
+
+  call require document.add_container("service", "Service", 12.0) = 0, "add Service frame"
+  call require document.set_parent("worker", "service") = 0, "group Worker in Service"
+  call require document.set_parent("cache", "service") = 0, "group Cache in Service"
+  call write_result document.reroute(), prefix || "before"
+
+  call require document.move("service", 24.0, 60.0) = 0, "move Service and its children"
+  call write_result document.reroute(), prefix || "after"
   return
 
 /** @param args optional existing output directory @return zero on success */
@@ -189,6 +219,7 @@ main: procedure = .int
   call require document.unpin("audit") = 0, "unpin audit"
   call compare_connectors document, dot, output_dir
   call compare_refinement document, dot, output_dir
+  call compare_containers document, dot, output_dir
   call require document.close() = 0, "close comparison document"
   call require document.set_connector_style("square") = -2, "closed document rejects connector style"
   call require length(result.geometry()) > 0, "edited snapshot survives close"

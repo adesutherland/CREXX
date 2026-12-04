@@ -70,6 +70,8 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
         "${OUTPUT_ROOT}/compare")
     run("soft preference gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/preference_gallery.py"
         "${OUTPUT_ROOT}/compare")
+    run("container movement comparison" "${PYTHON}" "${SOURCE_ROOT}/examples/container_gallery.py"
+        "${OUTPUT_ROOT}/compare")
     configure_file("${SOURCE_ROOT}/examples/connector-styles.html"
         "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")
@@ -89,6 +91,11 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
             "${OUTPUT_ROOT}/compare")
         if(NOT last_output MATCHES "RXDIAGRAM_REFINEMENT_OK")
             message(FATAL_ERROR "Refinement checker did not report completion")
+        endif()
+        run("container geometry and routing checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_containers.py"
+            "${OUTPUT_ROOT}/compare" "${OUTPUT_ROOT}/positioning")
+        if(NOT last_output MATCHES "RXDIAGRAM_CONTAINERS_OK")
+            message(FATAL_ERROR "Container checker did not report completion")
         endif()
     endif()
 endif()

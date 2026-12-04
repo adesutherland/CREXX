@@ -37,6 +37,15 @@ struct Node {
     Point position;
     bool pinned = false;
     Point anchor;
+    std::optional<std::size_t> parent;
+};
+struct Container {
+    std::string id, label;
+    double padding;
+    std::optional<std::size_t> parent;
+    // Bounds are derived from node positions for a fitted snapshot.
+    Point position;
+    double width = 0, height = 0;
 };
 struct Edge {
     std::string id, source_port, target_port;
@@ -56,6 +65,7 @@ struct LayoutInput {
     Settings settings;
     bool has_previous = false, has_cycles = false;
     std::vector<Node> nodes;
+    std::vector<Container> containers;
     std::vector<Edge> edges;
     std::vector<AboveConstraint> constraints;
 };
@@ -80,6 +90,7 @@ private:
 struct Snapshot {
     Diagnostic diagnostic;
     std::vector<Node> nodes;
+    std::vector<Container> containers;
     std::vector<Edge> edges;
     std::string svg, geometry;
     std::shared_ptr<const LayoutInput> input;
@@ -94,10 +105,13 @@ struct Document {
     std::shared_ptr<const Identity> identity;
     std::int64_t revision = 0;
     std::vector<Node> nodes;
+    std::vector<Container> containers;
     std::vector<Edge> edges;
     Diagnostic diagnostic;
     std::shared_ptr<const Snapshot> last_result;
     void add_node(std::string id, std::string label, double width, double height);
+    void add_container(std::string id, std::string label, double padding);
+    void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
     void close();
@@ -119,6 +133,9 @@ private:
 
 /** Validate complete UTF-8/XML text; labels additionally reject CR/LF. */
 bool valid_text(const std::string &text, std::size_t limit, bool single_line);
+/** Check a parent chain in the validated container forest. */
+bool is_ancestor(const std::vector<Container> &containers, std::size_t ancestor,
+    std::optional<std::size_t> parent);
 std::shared_ptr<const Snapshot> layout(const Document &document);
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic);
 std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, const std::string &algorithm);
