@@ -707,6 +707,25 @@ with Adrian.
       Keep this as a correctness example for a larger
       region. Select the next region by its share of stock execution time
       and include compilation in its break-even calculation.
+      **Records traversal coverage measured, 2026-12-04.** On both stock
+      ARM64 hosts, `resolvecomponent` is the largest of the three named
+      subtrees. Much of `project` runs with `resolvecomponent` already on
+      the stack. Their union with `resolvestorage` covers only about half
+      of process CPU time. Even an extremely fast combined implementation
+      would leave little budget for compilation on a fresh command.
+      The enclosing `llrxaslegacy.runner.runentry`, including its
+      descendants, covers over nine tenths on both hosts. Selecting this
+      root at either the first or the thirty-second call filled the
+      sixteen-procedure group. Both whole commands still took longer
+      than stock. The early Mac profile showed frequent exits at
+      `LOADSETTP2` and no generated call returning directly to its
+      generated caller. The selected group omitted the hot persistent
+      traversals and the proof methods `semantic` and `permutations`.
+      Rank outgoing paths from `runentry` by stock CPU time, then test
+      whether one compiled path carries the expensive work through its
+      callees and back. Use the
+      [cold-command budget](../research/rxvm-jit/vm/README.md#measuring-one-compiled-traversal)
+      to size the required coverage, execution saving and compilation cost.
       The `ownerlive` call to `matchesstamp` is a separate measured
       opportunity outside the projection/storage walks. Preserve owner
       validity and revision checks when specializing the call chain.

@@ -676,6 +676,29 @@ all of their work gives the ideal ceiling `1 / (1 - f)`, assuming equal
 time elsewhere. For a CPU-bound command, guest stack samples estimate
 this fraction. Check sampling overhead against a time-only control.
 
+For the records command, measure `project`, `resolvestorage` and
+`resolvecomponent` by assigning a bit to each exact procedure. Carry
+the parent's bits across calls and restore them on return or unwind.
+One process CPU sample then increments one combination, even when a
+procedure recurs. Sum the combinations containing a given bit for the
+individual share, or all combinations containing any selected bit for
+the union. Keep samples outside active Rexx frames in the denominator,
+including VM startup and retirement. Time the complete process separately.
+Identify procedures by linked module and canonical PC. The enclosing
+per-procedure optimizer, `llrxaslegacy.runner.runentry`, belongs to a
+different module from the three persistent-analysis methods.
+
+For a cold command, let `W` be stock elapsed seconds, `G` the estimated
+stock seconds in the eligible subtree, `C` the compilation charge and
+`k` the factor by which that work accelerates. With other costs fixed,
+the projected elapsed time is `W - G + G/k + C`. To reach twice stock
+throughput, compilation must fit within `G × (1 - 1/k) - W/2`. Estimate
+`G` from stock process CPU time and the sampled share. If the VM was
+descheduled, also check how the conclusion changes when the wait scales
+with CPU time. Apply the budget to work that the generated code actually
+executes. A native entry in an outer procedure can still hand its hot
+descendants back to the interpreter.
+
 #### Native stack calls within a recursive group
 
 Set `CREXX_RXVM_JIT_RECURSIVE_STACK=1` with `CREXX_RXVM_JIT=recursive` to
