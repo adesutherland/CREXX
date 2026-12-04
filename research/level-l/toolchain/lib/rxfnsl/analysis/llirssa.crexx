@@ -975,6 +975,8 @@ persistent: class
   _lhasmap = .int[]
   _sjoin = .int[]
   _yieldshortage = .int
+  _workwarningrequest = .int
+  _bytewarningrequest = .int
   *: factory
     arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
     policy_guard1 = .int; policy_guard2 = .int
@@ -1013,28 +1015,44 @@ persistent: class
     return 0
   reserve: method = .int
     arg work = .int, bytes = 0
-    policy_guard1 = .int; policy_guard2 = .int
+    request = .int
     if (_status == 'invalid' | _status == 'limit') then return 0
-    policy_guard1 = 0
-    if (_work) >= 0 & (work) >= 0 & (1) >= 1 then do
-      if (work) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (work) * (1) <= (_worklimit)
+
+    /* Work has the first warning/refusal even when the bytes charge is invalid. */
+    if _work < 0 | work < 0 | work > 9223372036854775807 - _work then
+      return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
+    workcrossed = _work + work > _worklimit
+    if workcrossed then do
+      request = lllimits..advisoryrequest()
+      if request = 0 | request <> _workwarningrequest then do
+        if lllimits..admit('ir.persistent.work',_worklimit,_work,work) = 0 then return reservationrefused(work,bytes)
+        /* A warning can perform I/O. Recheck scope before recording its fact
+         * and before using the active request for the bytes charge. */
+        active = lllimits..advisoryrequest()
+        if request = active then _workwarningrequest = active
+        request = active
+      end
     end
-    policy_guard2 = 0
-    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
-      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard2 = (_bytes) + (bytes) * (1) <= (_bytelimit)
-    end
-    if policy_guard1 = 0 | policy_guard2 = 0 then do
-      if lllimits..admit('ir.persistent.work',_worklimit,_work,work) = 0 | lllimits..admit('ir.persistent.bytes',_bytelimit,_bytes,bytes) = 0 then do
-        if _work >= 0 & _bytes >= 0 & work >= 0 & bytes >= 0 then do
-          if work <= 9223372036854775807 - _work & bytes <= 9223372036854775807 - _bytes then do
-            if _work + work > _worklimit then _yieldshortage = 1
-            else if _bytes + bytes > _bytelimit then _yieldshortage = 2
-          end
-        end
-        return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
+
+    if _bytes < 0 | bytes < 0 | bytes > 9223372036854775807 - _bytes then
+      return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
+    if _bytes + bytes > _bytelimit then do
+      if workcrossed = 0 then request = lllimits..advisoryrequest()
+      if request = 0 | request <> _bytewarningrequest then do
+        if lllimits..admit('ir.persistent.bytes',_bytelimit,_bytes,bytes) = 0 then return reservationrefused(work,bytes)
+        if request <> 0 & request = lllimits..advisoryrequest() then _bytewarningrequest = request
       end
     end
     _work = _work + work; _bytes = _bytes + bytes; return 1
+  reservationrefused: method = .int
+    arg work = .int, bytes = .int
+    if _work >= 0 & _bytes >= 0 & work >= 0 & bytes >= 0 then do
+      if work <= 9223372036854775807 - _work & bytes <= 9223372036854775807 - _bytes then do
+        if _work + work > _worklimit then _yieldshortage = 1
+        else if _bytes + bytes > _bytelimit then _yieldshortage = 2
+      end
+    end
+    return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
   ownerlive: method = .int
     if <refvalid>(_owner) = 0 then return 0
     index = dereference _owner

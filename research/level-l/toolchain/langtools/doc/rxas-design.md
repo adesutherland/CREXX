@@ -848,9 +848,9 @@ handled-error outcomes, after validation, rendering and publication have settled
 These command mains are terminal program entrypoints: an uncaught fatal signal
 ends the VM request, whose teardown destroys its module-local policy state.
 They add no catch-all handler that could turn ignored notifications such as
-child-process completion into an abort. No owner layout or existing callable
-arity changes. The separately bounded lexical performance-warning tool retains its
-own scan/output limits and explicit truncation contract.
+child-process completion into an abort. The separately bounded lexical
+performance-warning tool retains its own scan/output limits and explicit
+truncation contract.
 
 The private codec bridge selects named advisory encoding/validation entries
 within this scope. They use the same native materializer and encoder as strict
@@ -863,6 +863,15 @@ The persistent SSA kernel and target scalar-projection adapter's defensive
 1024-depth thresholds also warn in advisory scope; strict calls retain their
 refusals. Dynamic scratch charging, cycle handling and complete truth/projection
 resolution remain unchanged.
+
+The persistent arena remembers which active advisory request has already
+recorded each work or byte warning. Each reservation still checks its signed
+charge and current limit. The first crossing uses the shared warning path,
+and subsequent crossings can reuse its warning status within the same
+advisory request. Nested strict scopes use ordinary refusal. Rebuild research
+consumers with the matching analysis package because the two private fields
+changed the compiled `persistent` attribute layout.
+
 True representation and format limits remain failures; the word `LIMIT` in a
 diagnostic does not itself identify an advisory policy threshold.
 
