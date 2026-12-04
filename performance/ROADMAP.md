@@ -617,16 +617,21 @@ with Adrian.
       Two-argument `SWAPCALL` and unenumerated jump-table targets remain
       precise, observable limits. Measure cold compilation separately from
       steady-state work before selecting more sites to compile. Prioritise
-      whole-command speed on these Level L workloads. The selected-caller
-      experiment follows `llirssa.persistent.vcanonical` through
-      `reserve` and its ordinary return. On records the default optimizer
-      work allowance makes the advisory path hot. Investigate the cost of
-      repeated admissions after the first warning. Preserve the warning,
-      strict refusals, exact debits, overflow checks and request scope.
-      Use the passive observer to verify work and the stock VM to measure time.
-      For a wider native region, inspect the measured upstream caller
-      `llirssa.persistent.project`, where one compiled entry could cover
-      multiple canonicalization calls.
+      whole-command speed on these Level L workloads. A persistent owner
+      can reuse an advisory warning within its request. Reservations still
+      check signed capacity, strict refusals and both debits. Use the passive
+      observer to check the logical work independently of VM execution time.
+      The selected caller region in `project` now returns through
+      `advisoryrequest`, `reserve` and `vcanonical`, then hands control to
+      the VM at `projectspace`. The repeated PHI-input walk occurs further
+      out, in the cycle between `projectbody` and `project`. Use selected
+      procedure re-entry counts and branch counts to locate that cycle and
+      native frame counts to verify how much of it a region covers. Keep
+      this region opt-in. Both live compilation and prebuilt code cost
+      whole-command time against the repaired interpreter on both inputs.
+      The next JIT experiment should enter at the PHI-input traversal and measure
+      child visits, recursive returns, signal exits and full command time.
+      Automatic selection of recursive call paths remains open.
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.
       The research switch can bind a bounded formatter at compile time.

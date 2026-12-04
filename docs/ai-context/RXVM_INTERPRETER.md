@@ -2834,8 +2834,9 @@ census output retain schema 5. The `selected` column holds a one-based
 callable ID. `panel_module` maps module IDs to loaded module names.
 `entries` and `resumes` hold source module ID and canonical RXBIN word
 index. `panel_procedure,entry_coordinate` identifies the selected callee
-entry. `panel_call` describes the observed incoming call site, where zero
-coordinates denote a root entry. `panel_edge` records actual transfers
+entry. Separate loaded entries with the same callable name have separate
+IDs and coordinates. `panel_call` describes the observed incoming call site,
+where zero coordinates denote a root entry. `panel_edge` records actual transfers
 at branch sites, including executed switch edges. Its `terminals` and
 `high_water` fields hold target module and word index. Procedure/site
 work rows overlap by design. `panel_run` and `panel_unattributed`
