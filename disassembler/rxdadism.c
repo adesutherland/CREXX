@@ -777,23 +777,27 @@ static int rxda_range_valid(size_t total, size_t offset, size_t length) {
     return offset <= total && length <= total - offset;
 }
 
-static int rxda_add_jtable_case(rxda_jtable *table, const unsigned char *payload,
-                                size_t payload_length, uint32_t key_offset,
-                                uint32_t key_length, uint32_t target,
-                                size_t instruction_count) {
-    rxda_jtable_case *entry;
-
-    if (!rxda_range_valid(payload_length, key_offset, key_length) ||
-        target >= instruction_count) return 0;
-    entry = calloc(1, sizeof(*entry));
+static int rxda_append_jtable_case(void *context, const unsigned char *key,
+                                    uint32_t key_length, uint32_t target) {
+    rxda_jtable *table = context;
+    rxda_jtable_case *entry = calloc(1, sizeof(*entry));
     if (!entry) return 0;
-    entry->key = payload + key_offset;
+    entry->key = key;
     entry->key_length = key_length;
     entry->target = target;
     if (table->cases_tail) table->cases_tail->next = entry;
     else table->cases = entry;
     table->cases_tail = entry;
     return 1;
+}
+
+static int rxda_add_jtable_case(rxda_jtable *table, const unsigned char *payload,
+                                size_t payload_length, uint32_t key_offset,
+                                uint32_t key_length, uint32_t target,
+                                size_t instruction_count) {
+    if (!rxda_range_valid(payload_length, key_offset, key_length) ||
+        target >= instruction_count) return 0;
+    return rxda_append_jtable_case(table, payload + key_offset, key_length, target);
 }
 
 static int rxda_decode_linear_jtable(rxda_jtable *table, const unsigned char *payload,
@@ -843,92 +847,6 @@ static int rxda_decode_open_jtable(rxda_jtable *table, const unsigned char *payl
     return found == case_count;
 }
 
-static int rxda_decode_acph_jtable(rxda_jtable *table, const unsigned char *payload,
-                                   size_t payload_length, uint32_t case_count,
-                                   size_t instruction_count) {
-    uint32_t *pending;
-    uint32_t *visited;
-    size_t pending_count = 0;
-    size_t visited_count = 0;
-    size_t found = 0;
-    size_t capacity = (size_t)case_count + 1u;
-    int ok = 1;
-
-    if (!rxda_range_valid(payload_length, 0, RX_JTABLE_ACPH_HEADER_SIZE) ||
-        capacity > SIZE_MAX / sizeof(*pending)) return 0;
-    pending = malloc(capacity * sizeof(*pending));
-    visited = malloc(capacity * sizeof(*visited));
-    if (!pending || !visited) {
-        free(pending);
-        free(visited);
-        return 0;
-    }
-    pending[pending_count++] = rxda_read_u32le(payload + 12u);
-    while (pending_count && ok) {
-        uint32_t node_offset = pending[--pending_count];
-        uint16_t slot_count;
-        size_t node_length;
-        size_t i;
-
-        for (i = 0; i < visited_count; i++) {
-            if (visited[i] == node_offset) {
-                ok = 0;
-                break;
-            }
-        }
-        if (!ok || visited_count >= capacity ||
-            !rxda_range_valid(payload_length, node_offset, RX_JTABLE_ACPH_NODE_SIZE)) {
-            ok = 0;
-            break;
-        }
-        visited[visited_count++] = node_offset;
-        slot_count = rxda_read_u16le(payload + node_offset + 4u);
-        if (slot_count == 0 || slot_count > RX_JTABLE_ACPH_SYMBOL_COUNT ||
-            (size_t)slot_count > (SIZE_MAX - RX_JTABLE_ACPH_NODE_SIZE) / RX_JTABLE_ACPH_SLOT_SIZE) {
-            ok = 0;
-            break;
-        }
-        node_length = RX_JTABLE_ACPH_NODE_SIZE + (size_t)slot_count * RX_JTABLE_ACPH_SLOT_SIZE;
-        if (!rxda_range_valid(payload_length, node_offset, node_length)) {
-            ok = 0;
-            break;
-        }
-        for (i = 0; i < slot_count; i++) {
-            size_t slot_offset = node_offset + RX_JTABLE_ACPH_NODE_SIZE +
-                                 i * RX_JTABLE_ACPH_SLOT_SIZE;
-            unsigned char kind = payload[slot_offset + 2u];
-            uint32_t value_offset = rxda_read_u32le(payload + slot_offset + 4u);
-            if (kind == RX_JTABLE_ACPH_SLOT_EMPTY) continue;
-            if (kind == RX_JTABLE_ACPH_SLOT_CHILD) {
-                if (pending_count >= capacity) {
-                    ok = 0;
-                    break;
-                }
-                pending[pending_count++] = value_offset;
-            }
-            else if (kind == RX_JTABLE_ACPH_SLOT_LEAF) {
-                if (!rxda_range_valid(payload_length, value_offset, RX_JTABLE_ACPH_LEAF_SIZE) ||
-                    !rxda_add_jtable_case(table, payload, payload_length,
-                                          rxda_read_u32le(payload + value_offset),
-                                          rxda_read_u32le(payload + value_offset + 4u),
-                                          rxda_read_u32le(payload + value_offset + 8u),
-                                          instruction_count)) {
-                    ok = 0;
-                    break;
-                }
-                found++;
-            }
-            else {
-                ok = 0;
-                break;
-            }
-        }
-    }
-    free(pending);
-    free(visited);
-    return ok && found == case_count;
-}
-
 static int rxda_decode_jtable(bin_space *pgm, rxda_jtable *table) {
     string_constant *constant;
     const unsigned char *payload;
@@ -956,9 +874,8 @@ static int rxda_decode_jtable(bin_space *pgm, rxda_jtable *table) {
             return rxda_decode_open_jtable(table, payload, payload_length,
                                            case_count, pgm->inst_size);
         case RX_JTABLE_ALG_ACPH:
-            if (header_size != RX_JTABLE_ACPH_HEADER_SIZE) return 0;
-            return rxda_decode_acph_jtable(table, payload, payload_length,
-                                           case_count, pgm->inst_size);
+            return rx_jtable_visit_acph(payload, payload_length, pgm->inst_size,
+                                        rxda_append_jtable_case, table);
         default:
             return 0;
     }

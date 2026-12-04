@@ -176,7 +176,8 @@ struct rxvm_jit_sites {
     char *profile_path;
     const char *call_region_procedure;
     const char *recursive_procedure;
-    int recursive_cycle_entries, recursive_stack_mode;
+    const char *recursive_support;
+    int recursive_cycle_entries, recursive_stack_mode, recursive_direct_root;
     rxvm_jit_call_entry_cache *call_entries;
     rxvm_jit_recursive_comparison *recursive_comparison;
     recursive_candidate *recursive_candidates;
@@ -397,6 +398,12 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
             sites->recursive_procedure = getenv("CREXX_RXVM_JIT_RECURSIVE_PROCEDURE");
             if (sites->recursive_procedure && !*sites->recursive_procedure)
                 sites->recursive_procedure = NULL;
+            if (sites->recursive_procedure) {
+                const char *support = getenv("CREXX_RXVM_JIT_RECURSIVE_SUPPORT");
+                if (support && *support) sites->recursive_support = support;
+                const char *direct = getenv("CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT");
+                sites->recursive_direct_root = direct && strcmp(direct, "1") == 0;
+            }
             prepare_recursive_comparison(sites, path, comparison);
         }
         sites->general_mode = call_region || recursive || (mode && strcmp(mode, "general") == 0);
@@ -654,8 +661,18 @@ static uint32_t read_u32(const unsigned char *bytes)
            ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
 }
 
-/* Enumerate the flat table formats using the on-disk layout shared with RXVM.
- * A hierarchical table requires an additional continuation/node proof. */
+static int mark_acph_target(void *context, const unsigned char *key,
+                            uint32_t key_length, uint32_t target)
+{
+    unsigned char *words = context;
+    (void)key;
+    (void)key_length;
+    /* The shared walker already checked that target is within the image. */
+    if (!(words[target] & WORD_INSTRUCTION)) return 0;
+    words[target] |= WORD_TABLE;
+    return 1;
+}
+
 static int mark_jump_table(const bin_space *image, size_t pool_index,
                            unsigned char *words)
 {
@@ -682,6 +699,9 @@ static int mark_jump_table(const bin_space *image, size_t pool_index,
         stride = RX_JTABLE_OPEN_SLOT_SIZE;
         key_field = 4;
         break;
+    case RX_JTABLE_ALG_ACPH:
+        return rx_jtable_visit_acph(bytes, length, image->inst_size,
+                                    mark_acph_target, words);
     default:
         return 0;
     }

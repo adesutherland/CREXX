@@ -55,6 +55,7 @@ def check_hot(sites, origins):
     compiled = {"accepted", "second"}
     refused = {"refused": "external-interior-entry",
                "handlerroot": "handler-interior-entry",
+               "tableroot": "jump-table-interior-entry",
                "unsupported": "unsupported-loop-shape"}
     require(set(sites) == compiled | set(refused) | {"aliased"}, f"Unexpected sites: {sites}")
     for name, row in sites.items():
@@ -107,7 +108,8 @@ def main():
         require(len(set(origins)) == 3, origins)
         check_hot(hot, origins)
         check_cold(cold, {"accepted": 17, "second": 4, "refused": 11,
-                          "handlerroot": 11, "unsupported": 9, "aliased": 11})
+                          "handlerroot": 11, "tableroot": 11,
+                          "unsupported": 9, "aliased": 11})
 
         reference, hot, cold = compare_modes("unhandled", args, Path(scratch), env)
         require(reference.returncode == 30 and "PANIC: (SIGNAL OTHER)" in reference.stderr and

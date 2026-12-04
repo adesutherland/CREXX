@@ -136,12 +136,16 @@ uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *sites, const stack_frame *fram
     const uint32_t skip = !candidate->record && !sites->recursive_procedure &&
                           candidate->observed == 16 ? 63 : 0;
     const proc_runtime *members[RECURSIVE_GROUP_LIMIT + 1];
-    size_t count;
-    int limited = 0;
-    if (!recursive_cycle(frame, members, &count, &limited)) {
-        if (limited && sites->profile_path && sites->recursive_stack_misses < UINT64_MAX)
-            ++sites->recursive_stack_misses;
-        return skip;
+    size_t count = 1;
+    if (sites->recursive_direct_root) {
+        members[0] = procedure;
+    } else {
+        int limited = 0;
+        if (!recursive_cycle(frame, members, &count, &limited)) {
+            if (limited && sites->profile_path && sites->recursive_stack_misses < UINT64_MAX)
+                ++sites->recursive_stack_misses;
+            return skip;
+        }
     }
     const size_t call_pc = recursive_direct_call_pc(frame, source);
     if (call_pc == SIZE_MAX) return skip;

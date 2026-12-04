@@ -291,13 +291,13 @@ condition hands the VM the faulting instruction and its successor, preserving
 the handler's skip semantics. External interrupts are polled at every
 canonical boundary in this mode.
 
-The three- and four-register `NULLN` helpers check all live operands before
+The two-, three- and four-register `NULLN` helpers check all live operands before
 the interpreter handler resets them in bytecode operand order. Aliases may
 share a cell. The reset releases reference retains, preserves storage
 identities and keeps ordinary backing buffers for reuse. Missing bindings,
 active attributes or native payloads return to the original instruction in
 the interpreter. Set `CREXX_RXVM_JIT_GENERAL_NULLN=0` to compare the same
-general compiler with both forms disabled.
+general compiler with all three forms disabled.
 
 ### Calls in a general loop
 
@@ -790,23 +790,62 @@ On the records input that group included `resolvecomponent` and
 the cycle-only entry policy. Check entry and call counts as well as the
 list of emitted functions when deciding what a workload actually ran.
 
-The ordinary backedge selector has a separate limitation. It caches the
-result of scanning a module's branch targets. Its jump-table reader
-handles linear and open-hash tables. A valid hierarchical ACPH table
-therefore makes the module's single-entry proof unavailable even for a
-loop in another procedure. On the records image the first table that
-blocked each affected module used ACPH. The table in
-`llirssa.persistent.map` has this effect on four backedges in
-`componentbody`.
-The [disassembler](../../../disassembler/rxdadism.c) already walks the
-ACPH structure. Share checked target enumeration and keep the JIT's
-instruction-boundary tests. This can make a region eligible for analysis.
-The compiler still has to lower the executed path inside it.
+To measure a hot method directly, set
+`CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT=1` and give its exact runtime
+name in `CREXX_RXVM_JIT_RECURSIVE_PROCEDURE`. Ordinary resolved calls
+to the named method count toward the heat threshold. This experiment
+uses the existing native-call and frame-reconstruction machinery and
+can start at a method that has no recursive ancestor. The optional
+`CREXX_RXVM_JIT_RECURSIVE_SUPPORT` is a comma-separated list of exact
+callee names. Only a reachable direct call can admit a listed callee.
+An explicitly selected supporting body can contain up to 1,024 RXAS
+instructions. The group still has the ordinary total instruction and
+procedure budgets.
+
+For the records traversal, use `llirssa.persistent.resolvecomponent`
+as the root. Follow its call to `componentbody` and the fused calls
+from there to `findcache`. Include the cache helpers and
+`lllimits.advisoryrequest` when testing the common return path. The
+default entry policy also patches supporting procedures for interpreted
+callers elsewhere in the command. Compare it with
+`CREXX_RXVM_JIT_RECURSIVE_ENTRIES=cycle`, which in the direct-root
+experiment installs interpreter entries only in the named root.
+Use `recursive_callsite_counts` to distinguish calls into a generated
+callee from calls that return to the same generated caller.
+
+On records, each observed native call from `componentbody` to
+`findcache` returns directly with both entry policies. Some complete
+invocations of `componentbody` now return to `resolvecomponent` in
+native code. Other paths leave at `valuephi`, at calls to `guardtruth`
+in `componentupdate` and `clobbers`, or on layout checks in `makevalue`
+and `addcache`. Restricting entry patches to the root gives a useful
+way to reconcile each incomplete invocation with its first exit.
+
+Check the value representation as well as the call counters. In the
+ARM64 object, `bucket` calls the generated `nativepair` through VM
+frame setup and reloads the boxed result. Its second hash call passes
+the first result as both argument and destination. In `findcache`
+the row index in `r7` is stored before the call to `reserve` and
+reloaded after it. `reserve` itself uses the scalar tier and its
+inline getter. A generic rule that reuses a saved caller integer from
+an owned register must account for writable cell aliases. For example,
+`LINKTOATTR1` can publish that cell as an attribute, and a callee's
+`ISETATTR1` then changes the caller's integer. A guard or interrupt
+inside an inlined hash call must also reconstruct the child's progress,
+the argument binding and the caller's aliased return destination.
+
+The ordinary backedge selector scans branch targets once per module. It
+uses the same checked ACPH table walker as the disassembler and validates
+each target against the instruction boundaries. A malformed table still
+invalidates the proof. A valid table in another procedure no longer hides
+loops elsewhere in the module. On the records image, all four observed
+backedges in `componentbody` now reach graph analysis. One runs as a
+native loop. The remaining three share a header with an unsupported cycle.
 
 In a Mac sensitivity test, admitting the entire `componentbody` made
-native calls reach it. An unsupported two-register `NULLN` near entry
-returned control to the VM. Later native continuations also exited on
-the fused call to `findcache`. Broadening the group increased compilation
+native calls reach it. Before two-register `NULLN` was admitted, a clear
+near entry returned control to the VM. Later native continuations also
+exited on the fused call to `findcache`. Broadening the group increased compilation
 time with little change in subsequent execution. Inspect the hot path
 through its callee and return, including state kept in registers, before
 increasing either graph limit. Compare dynamic operations per transition

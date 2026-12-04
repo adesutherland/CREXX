@@ -59,7 +59,11 @@ static const general_lowering general_lowerings[OP_MAX_INSTRUCTIONS] = {
     CMP(ILTBR_ID_REG_REG, BRANCH, LT),
     LOWER(LOAD_REG_INT, LOAD),
     LOWER(ICOPY_REG_REG, COPY),
-    LOWER(IDIV_REG_REG_INT, DIV_ONE),
+    LOWER(IDIV_REG_REG_INT, DIV_LITERAL),
+    LOWER(IAND_REG_REG_REG, BIT_AND),
+    LOWER(IAND_REG_REG_INT, BIT_AND),
+    LOWER(IXOR_REG_REG_REG, BIT_XOR),
+    LOWER(IXOR_REG_REG_INT, BIT_XOR),
     LOWER(BTOI_REG, BOOL_INT),
     LOWER(IADD_REG_REG_REG, ADD),
     LOWER(IADD_REG_REG_INT, ADD),
@@ -305,11 +309,22 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
 {
     const bin_code *words = image->binary + source->pc;
     const int opcode = words->instruction.opcode;
+    const int scoped_calls = recursive && sites->recursive_support;
     if (!sites->general_nulln &&
-        (opcode == OP_NULLN_REG_REG_REG || opcode == OP_NULLN_REG_REG_REG_REG)) return 0;
+        (opcode == OP_NULLN_REG_REG || opcode == OP_NULLN_REG_REG_REG ||
+         opcode == OP_NULLN_REG_REG_REG_REG)) return 0;
+    /* The recursive tier has live boxed frames. Inline loop frames would
+     * also need to include each permutation in their recycler reset plan. */
+    if (!scoped_calls && (opcode == OP_SWAPN_REG_REG_REG_REG ||
+                          opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG ||
+                          opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG ||
+                          opcode == OP_SWAPSETTP_REG_REG_REG_INT)) return 0;
     const opcode_layout *layout = &layouts[opcode];
     general_lowering lower = general_lowerings[opcode];
-    const rxvm_jit_general_op cross = general_cross_ops[opcode];
+    const rxvm_jit_general_op cross = scoped_calls &&
+            (opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG ||
+             opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT)
+            ? RXVM_JIT_G_CALL : general_cross_ops[opcode];
     if (cross != RXVM_JIT_G_UNSUPPORTED_OP) {
         if (!calls || (!recursive && !node->frame && (cross == RXVM_JIT_G_RETURN ||
                 opcode == OP_SIGNAL_STRING_STRING))) return 0;
@@ -358,7 +373,11 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
          words[3].iconst < 1 || words[3].iconst > 2)) return 0;
     if (node->op == RXVM_JIT_G_LINKATTR &&
         (words[3].iconst < 1 || words[3].iconst > INT_MAX)) return 0;
-    if (node->op == RXVM_JIT_G_DIV_ONE && words[3].iconst != 1) return 0;
+    if ((node->op == RXVM_JIT_G_BIT_AND || node->op == RXVM_JIT_G_BIT_XOR) && !scoped_calls)
+        return 0;
+    if (node->op == RXVM_JIT_G_DIV_LITERAL &&
+        (scoped_calls ? words[3].iconst == 0 || words[3].iconst == -1
+                      : words[3].iconst != 1)) return 0;
     if (node->op == RXVM_JIT_G_SETTYPE) {
         const uint32_t requested = (uint32_t)words[2].iconst;
         node->type_flags = RXFLAGS_PUBLIC_WRITE(0, requested);
@@ -734,6 +753,7 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_STEMSET_REG_REG_REG:
         case OP_STEMRESET_REG_REG:
         case OP_NULL_REG:
+        case OP_NULLN_REG_REG:
         case OP_NULLN_REG_REG_REG:
         case OP_NULLN_REG_REG_REG_REG:
         case OP_SIGNAL_STRING_STRING:

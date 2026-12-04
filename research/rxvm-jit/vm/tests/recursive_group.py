@@ -113,11 +113,58 @@ def check_recursive_code_map(path, comparison):
     require(len(ranges) == len(expected) and {label for _, _, label in ranges} == expected, ranges)
 
 
+def check_call_windows(assembler, stock, jit, root, env, asynchronous):
+    image = root / "recursive_call_window.rxbin"
+    source = Path(__file__).with_name("recursive_call_window.rxas")
+    assembled = execute([assembler, "-n", "-o", image, source], env)
+    require(assembled.returncode == 0, assembled.stderr)
+    reference = execute([stock, image], env)
+    expected = "PASS: mapped call windows preserve aliases and native returns\n"
+    require((reference.returncode, reference.stdout, reference.stderr) == (0, expected, ""),
+            reference)
+    profile = root / "call-windows.csv"
+    options = dict(env, CREXX_RXVM_JIT="recursive", CREXX_RXVM_JIT_HOT_THRESHOLD="2",
+                   CREXX_RXVM_JIT_RECURSIVE_PROCEDURE="walk",
+                   CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT="1",
+                   CREXX_RXVM_JIT_RECURSIVE_SUPPORT="lookup,hash",
+                   CREXX_RXVM_JIT_RECURSIVE_ENTRIES="cycle", CREXX_RXVM_JIT_PROFILE=str(profile))
+    same_execution(reference, execute([jit, image], options))
+    with profile.open(newline="") as stream:
+        rows = [row for row in csv.DictReader(stream) if row["compiled"] == "1"]
+    require(len(rows) == 1 and rows[0]["procedure"] == "walk", rows)
+    row = rows[0]
+    edges = callsites(row)
+    require(len(edges) == 2 and all(0 < returned == pushed
+                                   for _, _, pushed, returned in edges), edges)
+    require({caller[:2] for caller, _, _, _ in edges} &
+            {callee for _, callee, _, _ in edges}, edges)
+    require(sum(item.startswith("call-guard@") and item.endswith("=1")
+                for item in row["general_exits_by_pc"].split("|")) == 1, row)
+    if asynchronous:
+        from async_signal import with_signal
+
+        (module, entry), = (callee for caller, callee, _, _ in edges
+                            if caller[1] == int(row["procedure_pc"]))
+        interrupted = (0, f"External mapped child origin={entry}\n{expected}", "")
+        require(with_signal(jit, image, env, native=False, pc=entry, visits=2) == interrupted,
+                "Interpreter did not resume the mapped child")
+        require(with_signal(jit, image, options, native=True, pc=entry) == interrupted,
+                "Native poll did not resume the mapped child")
+        with profile.open(newline="") as stream:
+            row, = [row for row in csv.DictReader(stream) if row["compiled"] == "1"]
+        require(row["interrupts"] == "1" and
+                f"poll@{module}:{entry}:{entry}=1" in row["general_exits_by_pc"].split("|"),
+                row)
+
+
 def main():
     mode, assembler, stock, jit = sys.argv[1:]
     env = {key: value for key, value in os.environ.items() if not key.startswith("CREXX_RXVM_JIT")}
     with tempfile.TemporaryDirectory(prefix="rxvm recursion ") as directory:
         root = Path(directory)
+        if mode in ("call-windows", "call-windows-async"):
+            check_call_windows(assembler, stock, jit, root, env, mode == "call-windows-async")
+            return
         image = root / "recursive_group.rxbin"
         assembled = execute([assembler, "-n", "-o", image, Path(__file__).with_suffix(".rxas")], env)
         require(assembled.returncode == 0, assembled.stderr)

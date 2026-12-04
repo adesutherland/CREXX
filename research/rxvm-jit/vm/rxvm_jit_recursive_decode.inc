@@ -1,6 +1,7 @@
 /* Build each admitted procedure once, independently of the recursive
  * activation path. General opcode decoding and canonical CFGs are shared. */
 enum {
+    RECURSIVE_PROCEDURE_NODE_LIMIT = 512,
     RECURSIVE_GROUP_NODE_LIMIT = 1800,
     RECURSIVE_SUPPORT_CANDIDATES = 64
 };
@@ -9,6 +10,7 @@ typedef struct recursive_builder {
     rxvm_jit_sites *sites;
     site_record *record;
     rxvm_jit_recursive_procedure *procedures;
+    const char *support_names;
     const proc_runtime *refused[RECURSIVE_SUPPORT_CANDIDATES];
     size_t count, refused_count, nodes;
 } recursive_builder;
@@ -48,26 +50,42 @@ static const proc_runtime *recursive_call_target(const rxvm_jit_recursive_proced
 }
 
 static int recursive_decode_call(const general_graph *graph, const general_graph_node *source,
-        const bin_code *canonical, rxvm_jit_general_node *node, size_t *locals_count)
+        const bin_code *canonical, rxvm_jit_general_node *node, size_t *locals_count,
+        int dynamic_arity)
 {
     const int opcode = canonical[source->pc].instruction.opcode;
     node->recursive_call_form = RXVM_JIT_FIXED_CALL;
     node->recursive_arity = node->operand_count - 1;
-    if (opcode == OP_CALL_REG_FUNC_REG || opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG) {
+    if (opcode == OP_CALL_REG_FUNC_REG || opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG ||
+        opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG ||
+        opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT) {
         const size_t count_reg = node->operands[1].value.reg;
-        node->recursive_call_form = opcode == OP_CALL_REG_FUNC_REG ?
-                RXVM_JIT_COUNTED_CALL : RXVM_JIT_SWAPPED_CALL;
-        node->recursive_arity = opcode == OP_CALL_REG_FUNC_REG ?
-                general_counted_arity(graph, source, canonical, count_reg) : 1;
-        if (node->recursive_arity == SIZE_MAX || count_reg >= INT_MAX - node->recursive_arity)
-            return 0;
-        const size_t extent = count_reg + 1 + node->recursive_arity;
-        if (extent > *locals_count) *locals_count = extent;
+        if (opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG) {
+            node->recursive_call_form = RXVM_JIT_TYPED_SWAPPED_CALL;
+            node->recursive_arity = SIZE_MAX;
+        } else if (opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT) {
+            node->recursive_call_form = RXVM_JIT_TYPED_COUNTED_CALL;
+            node->recursive_arity = SIZE_MAX;
+        } else if (opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG) {
+            node->recursive_call_form = RXVM_JIT_SWAPPED_CALL;
+            node->recursive_arity = dynamic_arity ? SIZE_MAX : 1;
+        } else {
+            node->recursive_call_form = RXVM_JIT_COUNTED_CALL;
+            node->recursive_arity = general_counted_arity(graph, source, canonical, count_reg);
+        }
+        if (node->recursive_arity == SIZE_MAX) {
+            if (!dynamic_arity) return 0;
+        } else {
+            if (count_reg >= INT_MAX - node->recursive_arity) return 0;
+            const size_t extent = count_reg + 1 + node->recursive_arity;
+            if (extent > *locals_count) *locals_count = extent;
+        }
     }
     return source->target_count == 1;
 }
 
-static const char *recursive_decode_procedure(recursive_builder *builder, const proc_runtime *proc)
+static const char *recursive_decode_procedure(recursive_builder *builder, const proc_runtime *proc,
+                                               size_t procedure_budget)
 {
     const bin_space *space = proc->binarySpace;
     if (!space || !space->module || !space->module->execution_image ||
@@ -86,7 +104,7 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
 
     general_graph graph = {0};
     size_t budget = RECURSIVE_GROUP_NODE_LIMIT - builder->nodes;
-    if (budget > RXVM_JIT_RECURSIVE_MAX_NODES) budget = RXVM_JIT_RECURSIVE_MAX_NODES;
+    if (budget > procedure_budget) budget = procedure_budget;
     failure = general_build_graph(image, proc->start, proc->end, budget, 1, &graph);
     if (failure) {
         general_free_graph(&graph);
@@ -110,7 +128,8 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
         size_t locals = max_locals;
         if (!general_decode_node(space, source, INT_MAX, builder->sites, 1, 1, &node, &locals) ||
             (node.op == RXVM_JIT_G_CALL &&
-             !recursive_decode_call(&graph, source, image->canonical, &node, &locals))) {
+             !recursive_decode_call(&graph, source, image->canonical, &node, &locals,
+                                    builder->support_names != NULL))) {
             nodes[i] = (rxvm_jit_general_node){.pc = source->pc,
                                               .op = RXVM_JIT_G_UNSUPPORTED_OP};
             continue;
@@ -154,8 +173,26 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
     return NULL;
 }
 
+static int recursive_named_support(const char *names, const proc_runtime *target)
+{
+    const char *name = target->name;
+    if (!name) return 0;
+    if (!strncmp(name, "§", sizeof("§") - 1)) name += sizeof("§") - 1;
+    const size_t length = strlen(name);
+    while (*names) {
+        const size_t token = strcspn(names, ",");
+        if (token == length && !strncmp(names, name, length)) return 1;
+        names += token;
+        if (*names) ++names;
+    }
+    return 0;
+}
+
 static void recursive_admit_support(recursive_builder *builder)
 {
+    const char *names = builder->support_names;
+    const size_t procedure_budget = names ? RXVM_JIT_RECURSIVE_MAX_NODES :
+                                            RECURSIVE_PROCEDURE_NODE_LIMIT;
     for (size_t p = 0; p < builder->count; ++p) {
         const rxvm_jit_recursive_procedure *procedure = &builder->procedures[p];
         const rxvm_jit_general *general = &procedure->general;
@@ -166,12 +203,13 @@ static void recursive_admit_support(recursive_builder *builder)
             const rxvm_jit_general_node *node = &general->nodes[i];
             if (node->op != RXVM_JIT_G_CALL) continue;
             const proc_runtime *target = recursive_call_target(procedure, node);
-            if (!target || recursive_procedure_index(builder, target) != SIZE_MAX) continue;
+            if (!target || (names && !recursive_named_support(names, target)) ||
+                recursive_procedure_index(builder, target) != SIZE_MAX) continue;
             size_t rejected = 0;
             while (rejected < builder->refused_count &&
                    !recursive_same_procedure(target, builder->refused[rejected])) ++rejected;
             if (rejected != builder->refused_count) continue;
-            if (recursive_decode_procedure(builder, target))
+            if (recursive_decode_procedure(builder, target, procedure_budget))
                 builder->refused[builder->refused_count++] = target;
         }
     }
@@ -187,7 +225,10 @@ static void recursive_bind_procedure(recursive_builder *builder, size_t index)
         rxvm_jit_general_node *node = &nodes[i];
         const bin_code *canonical = procedure->frame.canonical;
         const int opcode = canonical[node->pc].instruction.opcode;
-        if (node->op == RXVM_JIT_G_UNSUPPORTED_OP && general_cross_ops[opcode] == RXVM_JIT_G_CALL) {
+        if (node->op == RXVM_JIT_G_UNSUPPORTED_OP &&
+            (general_cross_ops[opcode] == RXVM_JIT_G_CALL ||
+             opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG ||
+             opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT)) {
             const proc_runtime *callee = recursive_call_target(procedure, node);
             general_record_call_refusal(builder->sites, builder->record, procedure->frame.procedure,
                     node->pc, "unsupported-call-operands-or-arity",
@@ -199,7 +240,9 @@ static void recursive_bind_procedure(recursive_builder *builder, size_t index)
             const char *reason = NULL;
             if (target != SIZE_MAX && node->edges[0].node != SIZE_MAX) {
                 const rxvm_jit_general_frame *frame = &builder->procedures[target].frame;
-                if (frame->locals_count - frame->argument_reg <= node->recursive_arity)
+                const size_t arity = node->recursive_arity == SIZE_MAX ?
+                    RXVM_JIT_RECURSIVE_MAX_ARGS : node->recursive_arity;
+                if (frame->locals_count - frame->argument_reg <= arity)
                     node->recursive_callee = target;
                 else
                     reason = "callee-live-register-window";
@@ -261,7 +304,9 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
         const proc_runtime *const *members, size_t count)
 {
     rxvm_jit_recursive *group = calloc(1, sizeof(*group));
-    recursive_builder builder = {.sites = sites, .record = record};
+    recursive_builder builder = {
+        .sites = sites, .record = record, .support_names = sites->recursive_support,
+    };
     builder.procedures = calloc(RXVM_JIT_RECURSIVE_MAX_PROCEDURES, sizeof(*builder.procedures));
     if (!group || !builder.procedures) {
         free(group);
@@ -270,10 +315,11 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
         return 0;
     }
     group->procedures = builder.procedures;
-    record->refusal = recursive_decode_procedure(&builder, procedure);
+    record->refusal = recursive_decode_procedure(&builder, procedure, RECURSIVE_PROCEDURE_NODE_LIMIT);
     for (size_t i = 0; !record->refusal && i < count; ++i)
         if (recursive_procedure_index(&builder, members[i]) == SIZE_MAX)
-            record->refusal = recursive_decode_procedure(&builder, members[i]);
+            record->refusal = recursive_decode_procedure(&builder, members[i],
+                                                        RECURSIVE_PROCEDURE_NODE_LIMIT);
     if (record->refusal) {
         group->count = builder.count;
         free_recursive(group);
@@ -284,7 +330,7 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
     recursive_admit_support(&builder);
     group->count = builder.count;
     for (size_t i = 0; i < builder.count; ++i) recursive_bind_procedure(&builder, i);
-    if (!recursive_has_root_cycle(&builder)) {
+    if (!sites->recursive_direct_root && !recursive_has_root_cycle(&builder)) {
         record->refusal = "no-lowered-recursive-cycle";
         free_recursive(group);
         return 0;

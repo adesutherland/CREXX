@@ -22,8 +22,8 @@ typedef struct rxvm_jit_object_request {
 #define RXVM_JIT_ENTRY_SYMBOL "rxvm_hot_region"
 #define RXVM_JIT_OBJECT_IDENTITY_SYMBOL "rxvm_jit_prebuilt_identity_v1"
 
-/* V4 adds a portable object output request to the current region contract. */
-typedef struct rxvm_jit_backend_v4 {
+/* V5 adds general-region arithmetic and wider ordered-swap descriptors. */
+typedef struct rxvm_jit_backend_v5 {
     size_t region_size;
     size_t method_size;
     size_t state_size;
@@ -33,12 +33,12 @@ typedef struct rxvm_jit_backend_v4 {
     int (*compile)(const rxvm_jit_region *region, rxvm_jit_program *program,
                    int reusable, const rxvm_jit_object_request *object);
     void (*dispose)(rxvm_jit_program *program);
-} rxvm_jit_backend_v4;
+} rxvm_jit_backend_v5;
 
-#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v4"
-typedef const rxvm_jit_backend_v4 *(*rxvm_jit_get_backend_fn)(void);
+#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v5"
+typedef const rxvm_jit_backend_v5 *(*rxvm_jit_get_backend_fn)(void);
 
-const rxvm_jit_backend_v4 *rxvm_jit_get_backend_v4(void);
+const rxvm_jit_backend_v5 *rxvm_jit_get_backend_v5(void);
 
 #ifdef __cplusplus
 }

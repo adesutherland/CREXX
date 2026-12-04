@@ -15,10 +15,12 @@ add_library(rxbin STATIC
         rxcore_parse_decl.c
         rxcore_invoke_decl.c
         rxcontract.c
+        rxjtable.c
         rxsha256.c
         rxgraph.c
         include/rxsignature.h
         include/rxcontract.h
+        include/rxjtable.h
         include/rxsha256.h
         include/rxgraph.h
         include/rxbin.h)
@@ -30,6 +32,13 @@ target_include_directories(rxbin
 set_target_properties(rxbin PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(BUILD_TESTING)
+    add_executable(test_rxjtable tests/test_rxjtable.c)
+    target_link_libraries(test_rxjtable PRIVATE rxbin)
+    add_test(NAME jump_table_acph_enumeration COMMAND test_rxjtable)
+    set_tests_properties(jump_table_acph_enumeration PROPERTIES
+        LABELS "unit;binutils;jump-table;regression" TIMEOUT 30
+        CREXX_PREP_TARGETS test_rxjtable)
+
     add_executable(test_inline_exits tests/test_inline_exits.c)
     target_link_libraries(test_inline_exits PRIVATE rxbin)
     add_test(NAME inline_exit_records COMMAND test_inline_exits)

@@ -677,15 +677,25 @@ with Adrian.
       bodies. The complete records command remains slower than stock.
       Unfiltered recursive selection, including the backward-branch
       variant, also regresses on the same input.
-      Reuse checked ACPH jump-table enumeration so one unrelated table
-      no longer disqualifies a module's otherwise eligible loops. Preserve
-      all alternate-entry checks and qualify malformed tables. Select a
-      measured path in `componentbody`, including the `findcache` call,
-      and check native continuations, frame materialization and cold/warm
-      cost. A wider group admitted the whole procedure on Mac but all
-      observed generated calls into it exited before returning to their
-      native callers. The wider group failed to improve the execution
-      phase materially and took longer to compile.
+      **ACPH discovery and direct method experiment implemented.** Shared
+      checked ACPH enumeration lets the four records `componentbody`
+      backedges reach graph analysis. One executes natively. The other
+      three hit an unsupported cycle. An exact hot method can now
+      nominate itself at call entry and follow named direct callees.
+      The records path returns from `findcache` to `componentbody` in
+      generated code and completes the common cache-hit traversal through
+      `resolvecomponent`. Calls that leave for `valuephi` or `guardtruth`
+      still return through the VM. The ordinary frame-backed call path
+      preserves binding permutations and checked argument windows.
+      Keep this mode experimental. With support entries enabled,
+      `componentbody` and its descendants take less time than stock
+      after compilation on both hosts. Compilation costs more than the
+      traversal saves. The whole command is slower than stock and the
+      prior selected JIT on Mac and Linux. The arithmetic hash path
+      still exchanges boxed values at each call. Prioritize a guarded
+      scalar calling convention for that path only if its measured call
+      and data-movement costs justify compilation. A caller's owned cell
+      may be writable through an attribute or parent-register link.
       The `ownerlive` call to `matchesstamp` is a separate measured
       opportunity outside the projection/storage walks. Preserve owner
       validity and revision checks when specializing the call chain.

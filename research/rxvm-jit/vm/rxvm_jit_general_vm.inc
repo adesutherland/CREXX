@@ -246,6 +246,10 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
     operation_(LOADSETTPSWAP_REG_INT_REG_INT_REG, 1,                             \
             RXVM_JIT_GENERAL_VALUE(3) && RXVM_JIT_GENERAL_VALUE(5) &&            \
             RXVM_JIT_GENERAL_SCALAR_DESTINATION())                               \
+    operation_(SWAPN_REG_REG_REG_REG, 4, 1)                                      \
+    operation_(SWAPN_REG_REG_REG_REG_REG_REG, 6, 1)                              \
+    operation_(SWAPN_REG_REG_REG_REG_REG_REG_REG_REG, 8, 1)                      \
+    operation_(SWAPSETTP_REG_REG_REG_INT, 3, 1)                                  \
     operation_(SCOPY_REG_REG, 2, 1)                                               \
     operation_(SGETATTR1_REG_INT_REG, 1, RXVM_JIT_GENERAL_VALUE(3) &&               \
             rxvm_jit_general_can_get_string_attr(RXVM_JIT_GENERAL_VALUE(3),       \
@@ -271,6 +275,8 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
             RXVM_JIT_GENERAL_VALUE(3)->int_value >= 0)                           \
     operation_(SUBSTRING_REG_REG_REG_REG, 4, RXVM_JIT_GENERAL_SCALAR_DESTINATION()) \
     operation_(NULL_REG, 0, rxvm_jit_general_can_zero(run->locals, instruction, 1)) \
+    operation_(NULLN_REG_REG, 0, rxvm_jit_general_can_zero(                       \
+            run->locals, instruction, 2))                                       \
     operation_(NULLN_REG_REG_REG, 0, rxvm_jit_general_can_zero(                   \
             run->locals, instruction, 3))                                       \
     operation_(NULLN_REG_REG_REG_REG, 0, rxvm_jit_general_can_zero(               \

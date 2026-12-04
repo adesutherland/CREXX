@@ -135,8 +135,9 @@ typedef enum rxvm_jit_general_op {
     RXVM_JIT_G_ADD, RXVM_JIT_G_SUB, RXVM_JIT_G_MUL, RXVM_JIT_G_COMPARE,
     RXVM_JIT_G_INC, RXVM_JIT_G_DEC, RXVM_JIT_G_COUNT_UP,
     RXVM_JIT_G_COUNT_POSITIVE, RXVM_JIT_G_COUNT_NONNEGATIVE,
-    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_TYPE_BRANCH, RXVM_JIT_G_DIV_ONE,
-    RXVM_JIT_G_BOOL_INT, RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN,
+    RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_TYPE_BRANCH, RXVM_JIT_G_DIV_LITERAL,
+    RXVM_JIT_G_BOOL_INT, RXVM_JIT_G_BIT_AND, RXVM_JIT_G_BIT_XOR,
+    RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN,
     RXVM_JIT_G_CALL, RXVM_JIT_G_RETURN, RXVM_JIT_G_MKREF,
     RXVM_JIT_G_LINKATTR, RXVM_JIT_G_MINLINKATTR, RXVM_JIT_G_ISETATTR,
     RXVM_JIT_G_UNLINK, RXVM_JIT_G_UNLINK2, RXVM_JIT_G_IGETUNLINK,
@@ -179,12 +180,12 @@ typedef struct rxvm_jit_general_node {
     rxvm_jit_general_op op;
     rxvm_jit_general_predicate predicate;
     size_t operand_count, edge_count;
-    rxvm_jit_general_operand operands[5];
+    rxvm_jit_general_operand operands[8];
     rxvm_jit_general_edge edges[2]; /* taken/sole edge, then false edge */
     rxvm_jit_general_helper helper;
     size_t reference_source; /* Optional immediate MINLINKATTR predecessor. */
     uint32_t type_flags, type_preserve;
-    size_t recursive_callee, recursive_arity;
+    size_t recursive_callee, recursive_arity; /* SIZE_MAX checks the live argument count. */
     unsigned recursive_call_form;
     int recursive_entry;
     rxvm_jit_stack_helper stack_helper;
@@ -210,7 +211,9 @@ typedef struct rxvm_jit_general_frame_reset {
 typedef enum rxvm_jit_general_call_form {
     RXVM_JIT_FIXED_CALL,
     RXVM_JIT_COUNTED_CALL,
-    RXVM_JIT_SWAPPED_CALL
+    RXVM_JIT_SWAPPED_CALL,
+    RXVM_JIT_TYPED_SWAPPED_CALL,
+    RXVM_JIT_TYPED_COUNTED_CALL
 } rxvm_jit_general_call_form;
 
 /* Each frame is a separate static call context. Procedure/image identity
@@ -258,7 +261,8 @@ typedef struct rxvm_jit_general {
 
 enum {
     RXVM_JIT_RECURSIVE_MAX_PROCEDURES = 16,
-    RXVM_JIT_RECURSIVE_MAX_NODES = 512,
+    RXVM_JIT_RECURSIVE_MAX_NODES = 1024,
+    RXVM_JIT_RECURSIVE_MAX_ARGS = 10,
     /* The VM can continue the same recursion when the native stack is full. */
     RXVM_JIT_RECURSIVE_MAX_DEPTH = 128
 };

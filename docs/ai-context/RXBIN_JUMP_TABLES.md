@@ -14,6 +14,10 @@ constants. User-facing RXAS syntax and instruction behavior are documented in
   allocate or copy the source key.
 - `rxdas` decodes the payload, synthesizes a stable table name and case
   labels, and emits reassemblable RXAS.
+- Binutils provides `rx_jtable_visit_acph` for checked enumeration of
+  hierarchical tables. The disassembler uses its keys and targets. The
+  research JIT also checks each target against the module's instruction
+  boundaries before using it in a loop-entry proof.
 - Shared constants, little-endian helpers, hashes, and `auto` policy belong in
   `binutils/include/rxjtable.h`.
 

@@ -38,37 +38,44 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
     const size_t caller_extent = run->virtual_depth
             ? rxvm_jit_virtual_top(run)->extent : (size_t)parent->number_locals;
     value *result = locals[call[1].index];
-    value *arguments[4];
+    value *arguments[RXVM_JIT_RECURSIVE_MAX_ARGS];
     size_t argument_base = UINT32_MAX;
-    const size_t argument_count = node->recursive_arity;
-    if (argument_count > sizeof(arguments) / sizeof(arguments[0]))
-        return RXVM_JIT_GENERAL_HELPER_GUARD;
-    const int swap = node->recursive_call_form == RXVM_JIT_SWAPPED_CALL;
+    size_t argument_count = node->recursive_arity;
+    const int typed_swap = node->recursive_call_form == RXVM_JIT_TYPED_SWAPPED_CALL;
+    const int set_type = typed_swap || node->recursive_call_form == RXVM_JIT_TYPED_COUNTED_CALL;
+    const int swap = typed_swap || node->recursive_call_form == RXVM_JIT_SWAPPED_CALL;
+    const size_t first = swap || set_type ? call[4].index : 0;
+    const size_t second = swap ? call[set_type ? 6 : 5].index : 0;
+    value *typed = set_type ? locals[first] : NULL;
+    if (set_type && !typed) return RXVM_JIT_GENERAL_HELPER_GUARD;
     if (node->recursive_call_form == RXVM_JIT_FIXED_CALL) {
         for (size_t i = 0; i < argument_count; ++i)
             arguments[i] = locals[call[3 + i].index];
     } else {
         const size_t count_reg = call[3].index;
         argument_base = count_reg + 1;
-        value *count = swap ? rxvm_jit_general_swapped_slot(locals, count_reg, call[4].index,
-                                                           call[5].index) : locals[count_reg];
-        if (!count || count->int_value != (rxinteger)argument_count ||
+        value *count = swap ? rxvm_jit_general_swapped_slot(locals, count_reg, first, second)
+                            : locals[count_reg];
+        if (!count || count->int_value < 0 || count->int_value > RXVM_JIT_RECURSIVE_MAX_ARGS ||
+            (argument_count != SIZE_MAX && count->int_value != (rxinteger)argument_count))
+            return RXVM_JIT_GENERAL_HELPER_GUARD;
+        argument_count = (size_t)count->int_value;
+        if (argument_count < target->locals_count - target->argument_reg ||
             argument_base > caller_extent || argument_count > caller_extent - argument_base)
             return RXVM_JIT_GENERAL_HELPER_GUARD;
         for (size_t i = 0; i < argument_count; ++i) {
             const size_t reg = argument_base + i;
-            arguments[i] = swap ? rxvm_jit_general_swapped_slot(locals, reg, call[4].index,
-                                                                call[5].index) : locals[reg];
+            arguments[i] = swap ? rxvm_jit_general_swapped_slot(locals, reg, first, second)
+                                : locals[reg];
         }
-        if (swap) result = rxvm_jit_general_swapped_slot(locals, call[1].index, call[4].index,
-                                                        call[5].index);
+        if (swap) result = rxvm_jit_general_swapped_slot(locals, call[1].index, first, second);
     }
     if (!result) return RXVM_JIT_GENERAL_HELPER_GUARD;
     for (size_t i = 0; i < argument_count; ++i)
         if (!arguments[i]) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
     bin_code *return_pc = (bin_code *)caller->frame.execution + node->edges[0].pc;
-    if (run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
+    if (!set_type && run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
         rxvm_jit_virtual_push(run, state, procedure, target, node->recursive_callee,
                              argument_count, node->recursive_call_form, arguments, result,
                              (uint32_t)argument_base, return_pc, stack_only)) {
@@ -88,7 +95,12 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
     stack_frame *callee = frame_f_prepare(procedure, (int)argument_count, parent, return_pc, result, 0);
     if (!callee) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
-    if (swap) rxvm_jit_swap_frame_slots(parent, call[4].index, call[5].index);
+    /* Preparation cannot expose caller slots. Commit the fused effects
+     * only after allocation succeeds so a guard retries the original PC. */
+    if (set_type)
+        typed->status.all_type_flags = RXFLAGS_PUBLIC_WRITE(typed->status.all_type_flags,
+                                                           (uint32_t)call[5].iconst);
+    if (swap) rxvm_jit_swap_frame_slots(parent, first, second);
     callee->caller_arg_base = (uint32_t)argument_base;
     for (size_t i = 0; i < argument_count; ++i)
         callee->baselocals[target->argument_reg + i] = callee->locals[target->argument_reg + i] =

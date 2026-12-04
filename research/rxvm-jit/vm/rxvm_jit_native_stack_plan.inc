@@ -67,7 +67,9 @@ bool native_stack_node(const rxvm_jit_recursive &group, const rxvm_jit_general_n
         case RXVM_JIT_G_ADD:
         case RXVM_JIT_G_SUB:
         case RXVM_JIT_G_MUL:
-        case RXVM_JIT_G_DIV_ONE:
+        case RXVM_JIT_G_DIV_LITERAL:
+        case RXVM_JIT_G_BIT_AND:
+        case RXVM_JIT_G_BIT_XOR:
         case RXVM_JIT_G_COMPARE:
         case RXVM_JIT_G_INC:
         case RXVM_JIT_G_DEC:

@@ -90,9 +90,13 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         case RXVM_JIT_G_SUB:
         case RXVM_JIT_G_MUL:
         case RXVM_JIT_G_COMPARE: return node.edge_count == 1 && count == 3 && first_reg;
-        case RXVM_JIT_G_DIV_ONE:
+        case RXVM_JIT_G_DIV_LITERAL:
             return node.edge_count == 1 && count == 3 && first_reg && second_reg &&
-                   !third_reg && node.operands[2].value.literal == 1;
+                   !third_reg && node.operands[2].value.literal &&
+                   node.operands[2].value.literal != -1;
+        case RXVM_JIT_G_BIT_AND:
+        case RXVM_JIT_G_BIT_XOR:
+            return node.edge_count == 1 && count == 3 && first_reg && second_reg;
         case RXVM_JIT_G_BOOL_INT:
         case RXVM_JIT_G_INC:
         case RXVM_JIT_G_DEC:
@@ -102,21 +106,31 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         case RXVM_JIT_G_COUNT_ZERO:
             return node.edge_count == 2 && first_reg && (count == 1 || (count == 2 && second_reg));
         case RXVM_JIT_G_CALL:
-            for (size_t i = 0; i < count; ++i)
-                if (node.operands[i].kind != 'R') return false;
+            for (size_t i = 0; i < count; ++i) {
+                const char kind = recursive &&
+                    (node.recursive_call_form == RXVM_JIT_TYPED_SWAPPED_CALL ||
+                     node.recursive_call_form == RXVM_JIT_TYPED_COUNTED_CALL)
+                    && i == 3 ? 'I' : 'R';
+                if (node.operands[i].kind != kind) return false;
+            }
             if (recursive) {
+                const bool dynamic_arity = node.recursive_arity == SIZE_MAX;
+                const size_t arity = dynamic_arity ? RXVM_JIT_RECURSIVE_MAX_ARGS :
+                                                   node.recursive_arity;
                 if (node.edge_count != 1 || node.recursive_callee >= recursive->count ||
-                    node.recursive_arity > 4 || node.edges[0].node == SIZE_MAX)
+                    arity > RXVM_JIT_RECURSIVE_MAX_ARGS || node.edges[0].node == SIZE_MAX)
                     return false;
                 const auto &callee = recursive->procedures[node.recursive_callee].frame;
                 if (callee.argument_reg > callee.locals_count ||
-                    callee.locals_count - callee.argument_reg > node.recursive_arity)
+                    callee.locals_count - callee.argument_reg > arity)
                     return false;
                 switch (node.recursive_call_form) {
                     case RXVM_JIT_FIXED_CALL:
-                        return node.recursive_arity && count == node.recursive_arity + 1;
+                        return !dynamic_arity && arity && count == arity + 1;
                     case RXVM_JIT_COUNTED_CALL: return count == 2;
-                    case RXVM_JIT_SWAPPED_CALL: return count == 4 && node.recursive_arity == 1;
+                    case RXVM_JIT_SWAPPED_CALL: return count == 4 && (dynamic_arity || arity == 1);
+                    case RXVM_JIT_TYPED_SWAPPED_CALL: return count == 5 && dynamic_arity;
+                    case RXVM_JIT_TYPED_COUNTED_CALL: return count == 4 && dynamic_arity;
                     default: return false;
                 }
             }
@@ -1095,9 +1109,17 @@ struct GeneralIR : RegionIR {
             case RXVM_JIT_G_COPY:
                 result = arg(1);
                 break;
-            case RXVM_JIT_G_DIV_ONE:
+            case RXVM_JIT_G_DIV_LITERAL:
                 guard_set_int(cells[0], node.pc);
-                result = arg(1);
+                result = ir.CreateSDiv(arg(1), arg(2));
+                break;
+            case RXVM_JIT_G_BIT_AND:
+                guard_set_int(cells[0], node.pc);
+                result = ir.CreateAnd(arg(1), arg(2));
+                break;
+            case RXVM_JIT_G_BIT_XOR:
+                guard_set_int(cells[0], node.pc);
+                result = ir.CreateXor(arg(1), arg(2));
                 break;
             case RXVM_JIT_G_BOOL_INT:
                 result = ir.CreateZExt(ir.CreateIsNotNull(arg(0)), integer);

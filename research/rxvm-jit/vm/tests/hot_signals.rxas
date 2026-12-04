@@ -16,6 +16,8 @@ main() .locals=5
     bne failed,r1,10
     call r1,handlerroot()
     bne failed,r1,12
+    call r1,tableroot()
+    bne failed,r1,12
     call r1,aliased()
     bne failed,r1,12
 
@@ -134,6 +136,23 @@ handler_header:
     signal "OTHER",r1
 handler_latch:
     blt handler_header,r1,12
+    ret r1
+
+/* The cases for "aa" and "ab" are below a child node. The unselected edge
+ * to the latch is still a legal second entry while other procedures compile. */
+tableroot() .locals=3
+    .jtable choices acph
+    load r1,0
+    load r2,"ba"
+    jumps r2,choices
+table_header: .jcase choices "ba"
+table_header_alias: .jcase choices "cb"
+    iadd r1,r1,1
+    bne table_latch,r1,19
+    signal "OTHER",r1
+table_latch: .jcase choices "aa"
+table_latch_alias: .jcase choices "ab"
+    blt table_header,r1,12
     ret r1
 
 /* Compilable site, but the IV is currently another register's storage. */
