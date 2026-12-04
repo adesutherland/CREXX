@@ -115,6 +115,9 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
                                               .op = RXVM_JIT_G_UNSUPPORTED_OP};
             continue;
         }
+        const int opcode = image->canonical[node.pc].instruction.opcode;
+        if (opcode == OP_NULL_REG) node.stack_helper = RXVM_JIT_STACK_HELPER_NULL;
+        if (opcode == OP_SEQ_REG_REG_STRING) node.stack_helper = RXVM_JIT_STACK_HELPER_COMPARE_STRING;
         max_locals = locals;
         for (size_t e = 0; e < node.edge_count; ++e) {
             const size_t pc = source->targets[e];
@@ -276,6 +279,8 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
         free_recursive(group);
         return 0;
     }
+    group->cycle_count = count;
+    group->stack_mode = sites->recursive_stack_mode;
     recursive_admit_support(&builder);
     group->count = builder.count;
     for (size_t i = 0; i < builder.count; ++i) recursive_bind_procedure(&builder, i);

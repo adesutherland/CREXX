@@ -1,0 +1,130 @@
+/*
+ * Independent expected behavior: the second charge reads the first charge
+ * through a3, a borrowed alias of attribute 1. A returning signal may change
+ * that same attribute. A live private status and active reference view must
+ * survive the exit, and a register RET copies the global's string and status
+ * as well as its integer component.
+ */
+.globals=3
+main() .locals=7
+    sigcall checked(),"OUT_OF_RANGE"
+    numsci 12,1,1
+    load g0,1
+    setattrs g0,2
+    load g1,0
+    null g2
+    load g2,73
+
+    load r2,10
+    isetattr1 g0,1,r2
+    load r2,20
+    isetattr1 g0,2,r2
+    load r3,0
+    linkattr1 r0,g0,1
+    call3 r1,charge(),g0,r3,r0
+    bne fail,r1,1
+    bne fail,r0,11
+    unlink r0
+    igetattr1 r4,2,g0
+    bne fail,r4,31
+
+    load r2,10
+    isetattr1 g0,1,r2
+    load r2,20
+    isetattr1 g0,2,r2
+    load r2,4
+    load r3,1
+    call2 r1,project(),r2,r3
+    bne fail,r1,1
+    bne fail,g1,1
+    igetattr1 r4,1,g0
+    bne fail,r4,14
+    igetattr1 r4,2,g0
+    bne fail,r4,34
+
+    load g2,"request"
+    settp g2,256
+    load r2,10
+    isetattr1 g0,1,r2
+    load r2,20
+    isetattr1 g0,2,r2
+    load r2,4
+    load r3,2
+    call2 r1,project(),r2,r3
+    bne fail,r1,1
+    bne fail,g1,1
+    igetattr1 r4,1,g0
+    bne fail,r4,11
+    igetattr1 r4,2,g0
+    bne fail,r4,31
+    getnumdgts r4
+    bne fail,r4,12
+    say "PASS: debit alias, live status and whole getter return"
+    ret 0
+fail:
+    say "FAIL: stale borrowed value, lost state or partial getter return"
+    ret 1
+
+project() .locals=3
+    beq leaf,a1,0
+    isub r0,a1,1
+    call2 r1,project(),r0,a2
+    ret r1
+leaf:
+    linkattr1 r2,g0,1
+    call3 r1,charge(),g0,a2,r2
+    ret r1
+
+charge() .locals=7
+    numsci 23,1,1
+    null r4
+    load r6,0
+    call r4,policyread(),r6
+    bne bad_charge,r4,73
+    bne start_debits,a2,2
+    seq r3,r4,"request"
+    brf bad_charge,r3
+    brtpandt start_debits,r4,256
+    br bad_charge
+start_debits:
+    null r5
+    load r5,7
+    settp r5,256
+    linkattr1 r0,a1,1
+    iadd r1,r0,1
+    isetattr1 a1,1,r1
+    bne second_debit,a2,1
+    signal "OUT_OF_RANGE","returning halfway through the charge"
+    bne bad_charge,r0,14
+    brtpandt check_value,r5,256
+    br bad_charge
+check_value:
+    bne bad_charge,r5,7
+    getnumdgts r3
+    bne bad_charge,r3,23
+second_debit:
+    unlink r0
+    linkattr1 r0,a1,2
+    iadd r1,r0,a3
+    unlink r0
+    isetattr1 a1,2,r1
+    ret 1
+bad_charge:
+    ret 0
+
+policyread() .locals=0
+    numsci 33,1,1
+    ret g2
+
+checked() .locals=3
+    igetattr1 r0,1,g0
+    bne bad_handler,r0,11
+    igetattr1 r1,2,g0
+    bne bad_handler,r1,20
+    load r2,14
+    isetattr1 g0,1,r2
+    load g1,1
+    ret 0
+bad_handler:
+    say "FAIL: handler did not see exactly one committed debit"
+    ret 0

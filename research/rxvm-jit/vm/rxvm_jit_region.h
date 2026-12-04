@@ -169,6 +169,10 @@ typedef struct rxvm_jit_general_edge {
     rxvm_jit_general_exit_reason reason;
 } rxvm_jit_general_edge;
 
+typedef enum rxvm_jit_stack_helper {
+    RXVM_JIT_STACK_HELPER_NONE, RXVM_JIT_STACK_HELPER_NULL, RXVM_JIT_STACK_HELPER_COMPARE_STRING
+} rxvm_jit_stack_helper;
+
 typedef struct rxvm_jit_general_node {
     size_t pc;
     size_t frame;
@@ -183,6 +187,7 @@ typedef struct rxvm_jit_general_node {
     size_t recursive_callee, recursive_arity;
     unsigned recursive_call_form;
     int recursive_entry;
+    rxvm_jit_stack_helper stack_helper;
 } rxvm_jit_general_node;
 
 enum {
@@ -273,8 +278,31 @@ typedef struct rxvm_jit_recursive_procedure {
 
 typedef struct rxvm_jit_recursive {
     const rxvm_jit_recursive_procedure *procedures;
-    size_t count, root_node;
+    size_t count, root_node, cycle_count;
+    int stack_mode;
 } rxvm_jit_recursive;
+
+enum { RXVM_JIT_NATIVE_STACK_LOCALS = 40 };
+
+typedef enum rxvm_jit_stack_action {
+    RXVM_JIT_STACK_ENTER,
+    RXVM_JIT_STACK_LEAF_VALUE,
+    RXVM_JIT_STACK_STRING_EQUAL,
+    RXVM_JIT_STACK_RETURN,
+    RXVM_JIT_STACK_MATERIALIZE
+} rxvm_jit_stack_action;
+
+typedef struct rxvm_jit_stack_spill {
+    int64_t integers[RXVM_JIT_NATIVE_STACK_LOCALS];
+    uint32_t statuses[RXVM_JIT_NATIVE_STACK_LOCALS];
+    void *linked[RXVM_JIT_NATIVE_STACK_LOCALS];
+    uint64_t linked_mask;
+    uint32_t leaf_node, leaf_progress;
+} rxvm_jit_stack_spill;
+
+struct rxvm_jit_state;
+typedef uintptr_t (*rxvm_jit_stack_control_fn)(void *, struct rxvm_jit_state *,
+        uint32_t action, size_t first, uint64_t second, void *data);
 
 /*
  * Coordinates are canonical instruction word indices. The original signal
@@ -396,6 +424,8 @@ typedef struct rxvm_jit_state {
     const rxvm_jit_general_frame *general_descriptors;
     rxvm_jit_general_frame_counts *general_frame_counts;
 
+    rxvm_jit_stack_control_fn stack_control;
+    uint32_t stack_empty_status;
     const rxvm_jit_recursive_procedure *recursive_procedures;
     const void *recursive_base;
     void *recursive_numeric;

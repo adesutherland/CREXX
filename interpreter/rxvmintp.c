@@ -6215,6 +6215,7 @@ typedef struct {
     int profile_enabled;
     rxvm_jit_recursive_observation recursive_observation;
     int *recursive_witness;
+    struct rxvm_jit_virtual_bank *virtual_bank;
 } rxvm_jit_call_boundary;
 
 static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_call1_handoff(
@@ -8103,6 +8104,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                     .recursive_observation = profile && *profile
                         ? RXVM_JIT_RECURSIVE_OBSERVE_PROFILE : RXVM_JIT_RECURSIVE_OBSERVE_NONE,
                 };
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+                if (jit_request.observe_recursive_calls)
+                    jit_call_boundary.virtual_bank = rxvm_jit_virtual_create();
+#endif
                 if (caller_loop) jit_caller_loop = &jit_call_boundary;
                 if (jit_method_cache && handoff && strcmp(handoff, "1") == 0)
                     jit_call_handoff = &jit_call_boundary;
@@ -8587,7 +8592,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 rxvm_jit_enter_general:
     {
-        rxvm_jit_general_result resume;
+        rxvm_jit_general_result resume = {0};
         const int recursive = jit_site->region.recursive != NULL;
         rxvm_jit_general_result_kind result = recursive ?
                 rxvm_jit_execute_recursive(jit_site, context, current_frame, &jit_poll,
@@ -8600,6 +8605,8 @@ rxvm_jit_enter_general:
             goto rxvm_jit_interpret;
         }
         if (result == RXVM_JIT_GENERAL_INVALID) {
+            if (resume.frame && resume.frame != current_frame)
+                VM_ACTIVATE_FRAME(resume.frame, RXVM_TRANSITION_CALL);
             fprintf(stderr, "PANIC - Invalid native RXVM general continuation\n");
             rc = RXSIGNAL_FAILURE;
             goto interprt_finished;
@@ -9346,6 +9353,9 @@ START_OF_INSTRUCTIONS
     } else if (jit_sites) {
         rxvm_jit_sites_destroy(jit_sites);
     }
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+    rxvm_jit_virtual_destroy(jit_call_boundary.virtual_bank);
+#endif
 #endif
 
     if (current_module && pc) {

@@ -676,6 +676,51 @@ all of their work gives the ideal ceiling `1 / (1 - f)`, assuming equal
 time elsewhere. For a CPU-bound command, guest stack samples estimate
 this fraction. Check sampling overhead against a time-only control.
 
+#### Native stack calls within a recursive group
+
+Set `CREXX_RXVM_JIT_RECURSIVE_STACK=1` with `CREXX_RXVM_JIT=recursive` to
+enable the native stack experiment. The compiler selects at most one
+supporting procedure in each group. It follows the canonical graph through
+scalar operations and borrowed attribute updates, checking that each reached
+register binding has a consistent storage class. It can inline a counted call
+with no arguments to a leaf containing only `NUMSCI` and a return of a module
+global. This uses the existing interpreter entry and dispatch for the main
+program. Native callers within the compiled group can enter the selected
+procedure after validating the call operands and a suitable recycled VM frame.
+
+The selected function keeps private integers and status in LLVM scalar slots.
+Borrowed arguments and receiver attributes continue to use their live value
+cells. A successful call does not activate or retire a VM frame. Admission
+still reads the recycler slot layout and checks its owned storage and argument
+count cell. The inline leaf still checks its resolved target, frame
+availability, pending events at the two canonical instructions, and the full
+return value. Its scalar fast return requires all other components to have
+their empty representation.
+
+At a guard, unsupported operation or pending event, the function spills the
+active scalar values and bindings before unwinding the generated stack. The VM
+reconstructs the selected procedure and, if active, its inline child from the
+checked recycled frames. The interpreter resumes at the exact canonical
+instruction with preceding borrowed updates already committed. A full-value
+return, including a nonempty string or the bit pattern of a signed floating
+zero, runs through the ordinary VM when the scalar guard fails. A callee with
+private borrowed registers uses the ordinary call path.
+
+In separate correctness or attribution runs, set
+`CREXX_RXVM_JIT_RECURSIVE_VIRTUAL_REPORT` to a fresh output path for counts of
+activations, normal returns and materialized frames. The per-target field uses
+`module:procedure=activations:returns:materializations:cycle:depth:layout:spare:backing:active-recycler`.
+Use `CREXX_RXVM_JIT_GENERAL_OBJECT` to verify the generated `rxvm_stack_<pc>`
+body, or `CREXX_RXVM_JIT_CODE_MAP` to locate it in the live image. Leave both
+capture options, the count report and `CREXX_RXVM_JIT_PROFILE` unset in measured
+runs. Use the recursive comparison above to check the common threshold and
+execution interval with stack mode enabled and disabled.
+
+`CREXX_RXVM_JIT_RECURSIVE_VIRTUAL=1` selects the experimental deferred-frame
+control. It keeps boxed private register storage in an activation bank and
+shares the cold frame materialization path. This control still initializes that
+storage on each call. When both options are present, stack mode takes precedence.
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.

@@ -253,10 +253,20 @@ bool valid_recursive(const rxvm_jit_region &region) {
     return true;
 }
 
+#include "rxvm_jit_native_stack_plan.inc"
+
 struct GeneralIR : RegionIR {
     const rxvm_jit_general &general;
     const bool reusable;
     llvm::Function *const *const recursive_functions = nullptr;
+    llvm::Function *const *const stack_functions = nullptr;
+    const NativeStackPlan *const native_stack = nullptr;
+    llvm::Value *stack_i64[RXVM_JIT_NATIVE_STACK_LOCALS] = {};
+    llvm::Value *stack_status[RXVM_JIT_NATIVE_STACK_LOCALS] = {};
+    llvm::Value *stack_borrow[RXVM_JIT_NATIVE_STACK_LOCALS] = {};
+    llvm::Value *stack_spill = nullptr, *stack_control = nullptr, *empty_status = nullptr;
+    llvm::BasicBlock *stack_exit = nullptr;
+    llvm::Value *stack_outcome = nullptr;
     const rxvm_jit_recursive *const recursive = nullptr;
     const size_t procedure_index = 0;
     llvm::IntegerType *const integer = ir.getInt64Ty();
@@ -300,9 +310,11 @@ struct GeneralIR : RegionIR {
         : RegionIR(module), general(general), reusable(reusable) {}
 
     GeneralIR(llvm::Function &function, const rxvm_jit_recursive &group,
-              const size_t procedure, llvm::Function *const *functions)
+              const size_t procedure, llvm::Function *const *functions,
+              llvm::Function *const *stacks = nullptr, const NativeStackPlan *plan = nullptr)
         : RegionIR(function), general(group.procedures[procedure].general), reusable(true),
-          recursive_functions(functions), recursive(&group), procedure_index(procedure) {}
+          recursive_functions(functions), stack_functions(stacks), native_stack(plan),
+          recursive(&group), procedure_index(procedure) {}
 
     llvm::ConstantInt *index(size_t value) { return llvm::ConstantInt::get(word, value); }
 
@@ -332,11 +344,24 @@ struct GeneralIR : RegionIR {
         return frame ? ir.CreateLoad(pointer, frames[frame].locals) : root_locals;
     }
 
+    size_t owned_stack_count() const {
+        return native_stack ? recursive->procedures[procedure_index].frame.owned_locals : 0;
+    }
+
+    size_t stack_slot(llvm::Value *cell) const {
+        for (size_t i = 0; i < owned_stack_count(); ++i)
+            if (cell == stack_i64[i]) return i;
+        return SIZE_MAX;
+    }
+
     llvm::Value *register_slot(size_t reg) {
+        if (reg < owned_stack_count()) return stack_borrow[reg];
         return ir.CreateGEP(pointer, locals_table(active_frame()), index(reg));
     }
 
     llvm::Value *register_cell(size_t reg) {
+        if (reg < owned_stack_count() && !(native_stack->borrowed[node_index] & (UINT64_C(1) << reg)))
+            return stack_i64[reg];
         return ir.CreateLoad(pointer, register_slot(reg));
     }
 
@@ -344,6 +369,14 @@ struct GeneralIR : RegionIR {
         auto *base = recursive ? root_base : ir.CreateLoad(pointer, frames[active_frame()].base);
         return ir.CreateLoad(pointer, ir.CreateGEP(pointer, base, index(reg)));
     }
+
+    void enter_native_stack();
+    llvm::BasicBlock *native_stack_stop(const char *, size_t, rxvm_jit_exit,
+            rxvm_jit_general_exit_reason, uint32_t leaf = UINT32_MAX, uint32_t progress = 0);
+    llvm::Value *stack_action(rxvm_jit_stack_action, llvm::Value *first,
+            llvm::Value *second = nullptr, llvm::Value *data = nullptr);
+    void stack_leaf_call(const rxvm_jit_general_node &);
+    void stack_ret(const rxvm_jit_general_node &);
 
     void enter_recursive() {
         ir.SetInsertPoint(add_block("entry"));
@@ -353,6 +386,7 @@ struct GeneralIR : RegionIR {
         pending = load_state_pointer(offsetof(rxvm_jit_state, pending));
         helper_context = load_state_pointer(offsetof(rxvm_jit_state, general_opaque));
         step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
+        if (stack_functions) stack_control = load_state_pointer(offsetof(rxvm_jit_state, stack_control));
         auto *procedures = load_state_pointer(offsetof(rxvm_jit_state, recursive_procedures));
         auto *procedure = field(procedures, procedure_index * sizeof(rxvm_jit_recursive_procedure));
         if (general.helper_nodes)
@@ -469,6 +503,7 @@ struct GeneralIR : RegionIR {
 
     llvm::BasicBlock *stop(const char *label, size_t pc, rxvm_jit_exit outcome,
                            rxvm_jit_general_exit_reason reason) {
+        if (native_stack) return native_stack_stop(label, pc, outcome, reason);
         llvm::IRBuilderBase::InsertPointGuard restore(ir);
         auto *block = add_block(label);
         ir.SetInsertPoint(block);
@@ -515,6 +550,20 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_helper(const rxvm_jit_general_node &node) {
+        if (native_stack) {
+            auto *destination = require_cell(register_cell(node.operands[0].value.reg), node.pc);
+            if (node.stack_helper == RXVM_JIT_STACK_HELPER_NULL) {
+                store_integer(destination, ir.getInt64(0));
+                ir.CreateStore(empty_status, status_field(destination));
+            } else {
+                auto *source = require_cell(register_cell(node.operands[1].value.reg), node.pc);
+                guard_set_int(destination, node.pc);
+                auto *equal = stack_action(RXVM_JIT_STACK_STRING_EQUAL, index(node.pc), nullptr, source);
+                store_integer(destination, ir.CreateZExtOrTrunc(equal, integer));
+            }
+            retire_branch(node, nullptr);
+            return;
+        }
         auto *type = llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false);
         llvm::Value *target;
         if (reusable) {
@@ -590,13 +639,49 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_recursive_call(const rxvm_jit_general_node &node) {
-        step_at(node, RXVM_JIT_G_CALL_GUARD);
-        increment(calls);
-        increment_recursive_node(offsetof(rxvm_jit_recursive_node_counts, calls));
+        if (native_stack) {
+            stack_leaf_call(node);
+            return;
+        }
         const auto callee = node.recursive_callee;
         const auto child_entry = recursive->procedures[callee].entry_node;
-        auto *outcome = ir.CreateCall(recursive_functions[callee],
-                                      {state, poll, opaque, ir.getInt32(child_entry)});
+        auto enter_boxed = [&]() {
+            step_at(node, RXVM_JIT_G_CALL_GUARD);
+            increment(calls);
+            increment_recursive_node(offsetof(rxvm_jit_recursive_node_counts, calls));
+            return ir.CreateCall(recursive_functions[callee],
+                                 {state, poll, opaque, ir.getInt32(child_entry)});
+        };
+        llvm::Value *outcome;
+        if (stack_functions && stack_functions[callee]) {
+            auto *prepare = add_block("stack.prepare.call");
+            auto *machine_stack = add_block("stack.call");
+            auto *boxed = add_block("stack.boxed.fallback");
+            auto *complete = add_block("stack.call.complete");
+            ir.CreateCondBr(ir.CreateIsNotNull(stack_control), prepare, boxed);
+            ir.SetInsertPoint(prepare);
+            auto *eligible = stack_action(RXVM_JIT_STACK_ENTER, index(node_index));
+            ir.CreateCondBr(ir.CreateIsNotNull(eligible), machine_stack, boxed);
+
+            ir.SetInsertPoint(machine_stack);
+            increment(calls);
+            increment_recursive_node(offsetof(rxvm_jit_recursive_node_counts, calls));
+            auto *stack_result = ir.CreateCall(stack_functions[callee],
+                {state, poll, opaque, ir.getInt32(child_entry)});
+            ir.CreateBr(complete);
+
+            ir.SetInsertPoint(boxed);
+            auto *boxed_result = enter_boxed();
+            auto *boxed_completion = ir.GetInsertBlock();
+            ir.CreateBr(complete);
+            ir.SetInsertPoint(complete);
+            auto *combined = ir.CreatePHI(ir.getInt32Ty(), 2);
+            combined->addIncoming(stack_result, machine_stack);
+            combined->addIncoming(boxed_result, boxed_completion);
+            outcome = combined;
+        } else {
+            outcome = enter_boxed();
+        }
         auto *returned = add_block("child.returned");
         auto *exited = add_block("child.exited");
         ir.CreateCondBr(ir.CreateICmpEQ(outcome, ir.getInt32(RXVM_JIT_RECURSIVE_RETURNED)),
@@ -611,6 +696,10 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_recursive_return(const rxvm_jit_general_node &node) {
+        if (native_stack) {
+            stack_ret(node);
+            return;
+        }
         step_at(node, RXVM_JIT_G_RETURN_GUARD);
         increment(returns);
         ir.CreateRet(ir.getInt32(RXVM_JIT_RECURSIVE_RETURNED));
@@ -698,6 +787,7 @@ struct GeneralIR : RegionIR {
     }
 
     void guard_set_int(llvm::Value *cell, size_t pc) {
+        if (stack_slot(cell) != SIZE_MAX) return;
         // set_int writes the same scalar without changing the status flags,
         // except when it has to release a reference or native payload.
         auto *reference = ir.CreateLoad(pointer, field(cell, general.reference_payload_offset));
@@ -726,11 +816,18 @@ struct GeneralIR : RegionIR {
     }
 
     llvm::Value *load_integer(llvm::Value *cell) {
-        return ir.CreateLoad(integer, field(cell, general.int_offset));
+        auto *address = stack_slot(cell) == SIZE_MAX ? field(cell, general.int_offset) : cell;
+        return ir.CreateLoad(integer, address);
     }
 
     void store_integer(llvm::Value *cell, llvm::Value *value) {
-        ir.CreateStore(value, field(cell, general.int_offset));
+        auto *address = stack_slot(cell) == SIZE_MAX ? field(cell, general.int_offset) : cell;
+        ir.CreateStore(value, address);
+    }
+
+    llvm::Value *status_field(llvm::Value *cell) {
+        const size_t slot = stack_slot(cell);
+        return slot == SIZE_MAX ? field(cell, offsetof(value, status)) : stack_status[slot];
     }
 
     llvm::Value *require_cell(llvm::Value *cell, size_t pc) {
@@ -754,7 +851,9 @@ struct GeneralIR : RegionIR {
         auto cell = [&](size_t operand) {
             return require_cell(register_cell(node.operands[operand].value.reg), node.pc);
         };
-        auto unload = [&](size_t reg) { ir.CreateStore(base_cell(reg), register_slot(reg)); };
+        auto unload = [&](size_t reg) {
+            if (reg >= owned_stack_count()) ir.CreateStore(base_cell(reg), register_slot(reg));
+        };
         switch (node.op) {
             case RXVM_JIT_G_MINLINKATTR: {
                 auto *one_based = checked(llvm::Intrinsic::sadd_with_overflow,
@@ -830,7 +929,7 @@ struct GeneralIR : RegionIR {
                 break;
             }
             case RXVM_JIT_G_SETTYPE: {
-                auto *flags = field(cell(0), offsetof(value, status));
+                auto *flags = status_field(cell(0));
                 auto *old = ir.CreateLoad(ir.getInt32Ty(), flags);
                 auto *updated = ir.CreateOr(ir.CreateAnd(old, ir.getInt32(node.type_preserve)),
                                             ir.getInt32(node.type_flags));
@@ -851,7 +950,7 @@ struct GeneralIR : RegionIR {
                 break;
             }
             case RXVM_JIT_G_ASSERT_INITIALIZED: {
-                auto *status = ir.CreateLoad(ir.getInt32Ty(), field(cell(0), offsetof(value, status)));
+                auto *status = ir.CreateLoad(ir.getInt32Ty(), status_field(cell(0)));
                 guard(ir.CreateIsNull(ir.CreateAnd(status, ir.getInt32(RXFLAG_VM_OBJECT_UNINITIALIZED))),
                       node.pc, RXVM_JIT_G_LAYOUT);
                 break;
@@ -979,7 +1078,7 @@ struct GeneralIR : RegionIR {
             case RXVM_JIT_G_TYPE_BRANCH: {
                 const uint32_t mask = static_cast<uint32_t>(node.operands[1].value.literal) &
                                       RXFLAG_READABLE_MASK;
-                auto *flags = ir.CreateLoad(ir.getInt32Ty(), field(cells[0], offsetof(value, status)));
+                auto *flags = ir.CreateLoad(ir.getInt32Ty(), status_field(cells[0]));
                 retire_branch(node, ir.CreateIsNotNull(ir.CreateAnd(flags, ir.getInt32(mask))));
                 return;
             }
@@ -1032,12 +1131,23 @@ struct GeneralIR : RegionIR {
     }
 };
 
+#include "rxvm_jit_native_stack_orc.inc"
+
 void lower_general_nodes(GeneralIR &code) {
     for (size_t i = 0; i < code.general.count; ++i) {
         const auto &node = code.general.nodes[i];
         code.node_index = static_cast<uint32_t>(i);
         code.ir.SetInsertPoint(code.blocks[i]);
+        if (code.native_stack && !code.native_stack->reachable[i]) {
+            code.ir.CreateUnreachable();
+            continue;
+        }
         code.poll_at(node.pc);
+        if (code.native_stack && !code.native_stack->emitted[i]) {
+            code.ir.CreateBr(code.stop("stack.unsupported", node.pc, RXVM_JIT_EXIT_RESUME,
+                                      RXVM_JIT_G_UNSUPPORTED));
+            continue;
+        }
         switch (node.op) {
             case RXVM_JIT_G_UNSUPPORTED_OP:
                 code.ir.CreateBr(code.stop("unsupported", node.pc, RXVM_JIT_EXIT_RESUME,
@@ -1094,15 +1204,35 @@ void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reu
 
 void lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
     llvm::Function *functions[RXVM_JIT_RECURSIVE_MAX_PROCEDURES] = {};
+    llvm::Function *stacks[RXVM_JIT_RECURSIVE_MAX_PROCEDURES] = {};
+    NativeStackPlan plan;
+    size_t selected = SIZE_MAX;
     auto *type = RegionIR::entry_type(module.getContext(), true);
     for (size_t p = 0; p < group.count; ++p) {
         functions[p] = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
             "rxvm_procedure_" + std::to_string(group.procedures[p].frame.entry_pc), module);
         functions[p]->addFnAttr(llvm::Attribute::NoInline);
     }
+    if (group.stack_mode && sizeof(void *) == sizeof(int64_t)) {
+        for (size_t p = group.cycle_count; p < group.count; ++p) {
+            NativeStackPlan candidate;
+            if (!plan_native_stack(group, p, candidate)) continue;
+            selected = p;
+            plan = candidate;
+            stacks[p] = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
+                "rxvm_stack_" + std::to_string(group.procedures[p].frame.entry_pc), module);
+            stacks[p]->addFnAttr(llvm::Attribute::NoInline);
+            break;
+        }
+    }
     for (size_t p = 0; p < group.count; ++p) {
-        GeneralIR code(*functions[p], group, p, functions);
+        GeneralIR code(*functions[p], group, p, functions, selected == SIZE_MAX ? nullptr : stacks);
         code.enter_recursive();
+        lower_general_nodes(code);
+    }
+    if (selected != SIZE_MAX) {
+        GeneralIR code(*stacks[selected], group, selected, functions, nullptr, &plan);
+        code.enter_native_stack();
         lower_general_nodes(code);
     }
 

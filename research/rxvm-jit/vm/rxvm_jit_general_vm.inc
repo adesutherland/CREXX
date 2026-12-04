@@ -19,6 +19,9 @@ typedef struct {
     stack_frame *frame;
     stack_frame *recursive_frame;
     bin_code *recursive_return_pc;
+    struct rxvm_jit_virtual_bank *virtual_bank;
+    const rxvm_jit_recursive *recursive_group;
+    unsigned int virtual_depth;
     bin_space *space;
     value **locals;
     value *scratch;
@@ -170,6 +173,15 @@ static int rxvm_jit_general_can_reset_stem(value *stem) {
             stem->attributes[RXSTEM_DEFAULT_ATTRIBUTE]);
 }
 
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, size_t pc);
+#define RXVM_JIT_VIRTUAL_HELPER(run_, opcode_, pc_)                             \
+    if ((run_)->virtual_depth)                                                 \
+        return rxvm_jit_execute_virtual_helper((run_), (opcode_), (pc_));
+#else
+#define RXVM_JIT_VIRTUAL_HELPER(run_, opcode_, pc_)
+#endif
+
 /* Each helper address is bound once at decode. The existing handler consumes
  * prepared operands and writes to the live frame. The admitted operations
  * use only staged synchronous faults that end the instruction. An external
@@ -190,6 +202,7 @@ static int rxvm_jit_general_can_reset_stem(value *stem) {
 #define RXVM_JIT_GENERAL_HELPER(name_, registers_, guard_)                       \
     static int rxvm_jit_general_##name_(void *opaque, size_t canonical_pc) {     \
         rxvm_jit_general_run *run = opaque;                                      \
+        RXVM_JIT_VIRTUAL_HELPER(run, OP_##name_, canonical_pc)                   \
         rxvm_jit_general_select_helper_frame(run);                               \
         bin_code *instruction = run->image + canonical_pc;                      \
         for (size_t operand = 1; operand <= (registers_); ++operand) {           \
@@ -294,6 +307,7 @@ RX_INLINE void rxvm_jit_general_finish_itos(value *v, rxvm_string_metric length)
 
 static int rxvm_jit_general_small_itos(void *opaque, size_t canonical_pc) {
     rxvm_jit_general_run *run = opaque;
+    RXVM_JIT_VIRTUAL_HELPER(run, OP_ITOS_REG, canonical_pc)
     rxvm_jit_general_select_helper_frame(run);
     const bin_code *instruction = run->image + canonical_pc;
     value *result = RXVM_JIT_GENERAL_VALUE(1);
@@ -338,6 +352,7 @@ static int rxvm_jit_general_small_itos(void *opaque, size_t canonical_pc) {
 
 static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
     rxvm_jit_general_run *run = opaque;
+    RXVM_JIT_VIRTUAL_HELPER(run, OP_SWAP_REG_REG, canonical_pc)
     rxvm_jit_general_select_helper_frame(run);
     const bin_code *instruction = run->image + canonical_pc;
     rxvm_jit_swap_frame_slots(run->frame, instruction[1].index, instruction[2].index);
@@ -349,6 +364,7 @@ static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
 #undef RXVM_JIT_GENERAL_PARSE_DESTINATIONS
 #undef RXVM_JIT_GENERAL_SCALAR_DESTINATION
 #undef RXVM_JIT_GENERAL_HELPER
+#undef RXVM_JIT_VIRTUAL_HELPER
 #undef RXVM_JIT_GENERAL_CONSTANT
 #undef RXVM_JIT_GENERAL_VALUE
 #undef RXVM_JIT_GENERAL_SAVE_FAULT
@@ -720,5 +736,6 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_genera
                                    scratch, profile, NULL, result);
 }
 
+#include "rxvm_jit_virtual_vm.inc"
 #include "rxvm_jit_recursive_vm.inc"
 #endif

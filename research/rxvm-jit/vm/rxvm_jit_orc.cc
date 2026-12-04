@@ -1130,6 +1130,10 @@ llvm::StringRef unprefixed_symbol_name(llvm::StringRef name, char prefix) {
     return name;
 }
 
+bool recursive_code_symbol(llvm::StringRef name) {
+    return name.starts_with("rxvm_procedure_") || name.starts_with("rxvm_stack_");
+}
+
 uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry,
                               char prefix, RecursiveCodeRanges *procedures) {
     auto object = llvm::object::ObjectFile::createObjectFile(bytes);
@@ -1171,7 +1175,7 @@ uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry
                     continue;
                 }
                 const auto name = unprefixed_symbol_name(*member_name, prefix);
-                if (!name.starts_with("rxvm_procedure_") || !member_size) continue;
+                if (!recursive_code_symbol(name) || !member_size) continue;
                 auto member_section = member.getSection();
                 if (!member_section) {
                     llvm::consumeError(member_section.takeError());
@@ -1243,7 +1247,7 @@ public:
                 if (!symbol->hasName() || !symbol->getSize()) continue;
                 const auto name = unprefixed_symbol_name(*symbol->getName(), prefix);
                 if (name == entry_symbol) wrapper = symbol;
-                if (name.starts_with("rxvm_procedure_"))
+                if (recursive_code_symbol(name))
                     ranges->linked.push_back({symbol->getAddress().getValue(), symbol->getSize(), name.str()});
             }
             // ELF JITLink can discard private symbol names. Relate the input

@@ -21,7 +21,7 @@ RX_INLINE void rxvm_jit_recursive_activate(rxvm_jit_general_run *run,
 }
 
 static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *state,
-        const rxvm_jit_recursive_procedure *caller, const rxvm_jit_general_node *node) {
+        const rxvm_jit_recursive_procedure *caller, const rxvm_jit_general_node *node, int stack_only) {
     if (state->recursive_depth >= RXVM_JIT_RECURSIVE_MAX_DEPTH) {
         ++state->recursive_depth_bailouts;
         return RXVM_JIT_GENERAL_HELPER_GUARD;
@@ -34,11 +34,15 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
         procedure->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT)
         return RXVM_JIT_GENERAL_HELPER_GUARD;
 
-    value **locals = parent->locals;
+    value **locals = state->locals;
+    const size_t caller_extent = run->virtual_depth
+            ? rxvm_jit_virtual_top(run)->extent : (size_t)parent->number_locals;
     value *result = locals[call[1].index];
     value *arguments[4];
     size_t argument_base = UINT32_MAX;
     const size_t argument_count = node->recursive_arity;
+    if (argument_count > sizeof(arguments) / sizeof(arguments[0]))
+        return RXVM_JIT_GENERAL_HELPER_GUARD;
     const int swap = node->recursive_call_form == RXVM_JIT_SWAPPED_CALL;
     if (node->recursive_call_form == RXVM_JIT_FIXED_CALL) {
         for (size_t i = 0; i < argument_count; ++i)
@@ -49,7 +53,7 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
         value *count = swap ? rxvm_jit_general_swapped_slot(locals, count_reg, call[4].index,
                                                            call[5].index) : locals[count_reg];
         if (!count || count->int_value != (rxinteger)argument_count ||
-            !rxvm_call_count_fits(parent, count->int_value, argument_base))
+            argument_base > caller_extent || argument_count > caller_extent - argument_base)
             return RXVM_JIT_GENERAL_HELPER_GUARD;
         for (size_t i = 0; i < argument_count; ++i) {
             const size_t reg = argument_base + i;
@@ -63,11 +67,23 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
     for (size_t i = 0; i < argument_count; ++i)
         if (!arguments[i]) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
+    bin_code *return_pc = (bin_code *)caller->frame.execution + node->edges[0].pc;
+    if (run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
+        rxvm_jit_virtual_push(run, state, procedure, target, node, arguments, result,
+                             (uint32_t)argument_base, return_pc, stack_only)) {
+        state->recursive_procedure = (uint32_t)node->recursive_callee;
+        if (++state->recursive_depth > state->recursive_peak_depth)
+            state->recursive_peak_depth = state->recursive_depth;
+        return RXVM_JIT_GENERAL_HELPER_RETIRED;
+    }
+    /* A real child cannot borrow virtual storage. The caller's canonical
+     * CALL will execute after the active virtual ancestors are reconstructed. */
+    if (stack_only || run->virtual_depth) return RXVM_JIT_GENERAL_HELPER_GUARD;
+
     stack_frame *recycled = *procedure->frame_free_list;
     if (recycled && (!rxvm_jit_general_can_reset_a0(recycled->baselocals[target->argument_reg - 1]) ||
                      !rxvm_jit_can_borrow_frame_payloads(recycled)))
         return RXVM_JIT_GENERAL_HELPER_GUARD;
-    bin_code *return_pc = (bin_code *)caller->frame.execution + node->edges[0].pc;
     stack_frame *callee = frame_f_prepare(procedure, (int)argument_count, parent, return_pc, result, 0);
     if (!callee) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
@@ -83,8 +99,35 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
     return RXVM_JIT_GENERAL_HELPER_RETIRED;
 }
 
+static int rxvm_jit_virtual_return(rxvm_jit_general_run *run, rxvm_jit_state *state,
+        const rxvm_jit_general_node *node) {
+    rxvm_jit_virtual_bank *bank = run->virtual_bank;
+    const rxvm_jit_virtual_activation *activation = rxvm_jit_virtual_top(run);
+    value *destination = activation->return_reg;
+    if (destination && node->operand_count) {
+        if (node->operands[0].kind == 'I') {
+            destination->int_value = node->operands[0].value.literal;
+        } else {
+            value *source = activation->active[node->operands[0].value.reg];
+            if (!rxvm_jit_virtual_plain_value(source) ||
+                !rxvm_jit_general_can_replace(destination) ||
+                !rxvm_jit_fused_can_discard(destination))
+                return RXVM_JIT_GENERAL_HELPER_GUARD;
+            copy_value(destination, source);
+        }
+    }
+
+    --state->recursive_depth;
+    if (--run->virtual_depth) rxvm_jit_virtual_select(state, rxvm_jit_virtual_top(run));
+    else rxvm_jit_recursive_activate(run, state, run->recursive_frame);
+    if (activation->census) ++activation->census->returns;
+    if (bank->report_path) ++bank->virtual_returns;
+    return RXVM_JIT_GENERAL_HELPER_RETIRED;
+}
+
 static int rxvm_jit_recursive_return(rxvm_jit_general_run *run, rxvm_jit_state *state,
         const rxvm_jit_general_node *node) {
+    if (run->virtual_depth) return rxvm_jit_virtual_return(run, state, node);
     stack_frame *frame = run->recursive_frame;
     stack_frame *parent = frame->parent;
     const size_t a0 = state->recursive_procedures[state->recursive_procedure].frame.argument_reg - 1;
@@ -127,12 +170,16 @@ static int rxvm_jit_step_recursive(void *opaque, rxvm_jit_state *state, uint32_t
     const rxvm_jit_recursive_procedure *procedure = &state->recursive_procedures[state->recursive_procedure];
     const rxvm_jit_general_node *node = &procedure->general.nodes[node_index];
     switch (node->op) {
-        case RXVM_JIT_G_CALL: return rxvm_jit_recursive_call(run, state, procedure, node);
+        case RXVM_JIT_G_CALL: return rxvm_jit_recursive_call(run, state, procedure, node, 0);
         case RXVM_JIT_G_RETURN: return rxvm_jit_recursive_return(run, state, node);
-        case RXVM_JIT_G_MKREF: return rxvm_jit_general_MKREF_REG_REG(opaque, node->pc);
+        case RXVM_JIT_G_MKREF:
+            if (run->virtual_depth) return RXVM_JIT_GENERAL_HELPER_GUARD;
+            return rxvm_jit_general_MKREF_REG_REG(opaque, node->pc);
         default: return RXVM_JIT_GENERAL_HELPER_GUARD;
     }
 }
+
+#include "rxvm_jit_native_stack_vm.inc"
 
 static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recursive(
         const rxvm_jit_site *site, rxvm_context *vm, stack_frame *root,
@@ -145,17 +192,26 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
         vm->initialized_module_count != vm->num_modules)
         return RXVM_JIT_GENERAL_RETRY;
 
-    rxvm_jit_general_run run = {.frame = root, .scratch = scratch};
+    rxvm_jit_general_run run = {
+        .frame = root, .scratch = scratch, .virtual_bank = boundary->virtual_bank,
+        .recursive_group = group,
+    };
     run.decimal_allowed = rxvm_jit_owned_decimal_provider(vm, root);
     if (root->decimal && !run.decimal_allowed) return RXVM_JIT_GENERAL_RETRY;
     rxvm_jit_prepare_general(&run, vm, poll->pending, interrupt_object, diagnostic_owners);
     rxvm_jit_state state = {
         .pending = poll->pending, .general_opaque = &run, .general_step = rxvm_jit_step_recursive,
+        .stack_control = run.virtual_bank && run.virtual_bank->stack_mode ? rxvm_jit_stack_control : NULL,
+        .stack_empty_status = run.virtual_bank ? run.virtual_bank->empty_status : 0,
         .recursive_procedures = group->procedures, .recursive_procedure = site->recursive_procedure,
         .recursive_node = site->recursive_node, .general_exit_node = UINT32_MAX,
     };
     rxvm_jit_recursive_activate(&run, &state, root);
     const uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, poll);
+    if (run.virtual_depth && !rxvm_jit_virtual_materialize(&run)) {
+        result->frame = run.recursive_frame;
+        return RXVM_JIT_GENERAL_INVALID;
+    }
     stack_frame *active = run.recursive_frame;
     const bin_space *space = active->procedure->binarySpace;
     bin_code *image = space->module->execution_image;

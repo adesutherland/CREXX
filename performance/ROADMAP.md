@@ -654,12 +654,19 @@ with Adrian.
       after a signal between two borrowed updates. It still initialized
       boxed local values and register-pointer tables for each activation,
       and ran slower than ordinary native calls on both hosts. Keep the
-      signal case as a test for a native calling convention. Select an
-      effectful callee from canonical RXAS, keep its private integers in
-      LLVM registers or stack slots, and reconstruct the active VM frames
-      before unwinding generated code. Check the exact resume instruction,
-      borrowed arguments, aliases and charges before comparing whole-command
-      time on the unchanged assembler.
+      signal case as a test for a native calling convention.
+      **Native caller-to-callee experiment implemented.** Within a compiled
+      group, the caller can enter a supporting procedure with scalar LLVM
+      locals and inline a guarded zero-argument getter. Cold exits rebuild
+      the live VM frames before native code unwinds. The records command
+      exercises this path through `reserve`. On Mac and Linux the native
+      calls shortened execution after compilation. Compilation still cost
+      more than the saving on the complete command. Keep this tier opt-in.
+      An interpreted caller entering the group still prepares a VM frame.
+      To save that cost, the caller's CALL would need to enter a cached
+      native target before frame creation. Rank those incoming call sites
+      by time and measure their reach outside the two recursive traversals
+      before expanding the native calling convention.
       See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.

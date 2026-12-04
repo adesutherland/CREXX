@@ -176,7 +176,7 @@ struct rxvm_jit_sites {
     char *profile_path;
     const char *call_region_procedure;
     const char *recursive_procedure;
-    int recursive_cycle_entries;
+    int recursive_cycle_entries, recursive_stack_mode;
     rxvm_jit_recursive_comparison *recursive_comparison;
     recursive_candidate *recursive_candidates;
     rxvm_jit_recursive_probe recursive_probes[RXVM_JIT_RECURSIVE_PROBE_SLOTS];
@@ -384,6 +384,8 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
         if (recursive) {
             const char *entries = getenv("CREXX_RXVM_JIT_RECURSIVE_ENTRIES");
             sites->recursive_cycle_entries = entries && strcmp(entries, "cycle") == 0;
+            const char *stack_mode = getenv("CREXX_RXVM_JIT_RECURSIVE_STACK");
+            sites->recursive_stack_mode = stack_mode && strcmp(stack_mode, "1") == 0;
             sites->recursive_candidates = calloc(RECURSIVE_CANDIDATE_SLOTS,
                                                   sizeof(*sites->recursive_candidates));
             sites->recursive_procedure = getenv("CREXX_RXVM_JIT_RECURSIVE_PROCEDURE");
