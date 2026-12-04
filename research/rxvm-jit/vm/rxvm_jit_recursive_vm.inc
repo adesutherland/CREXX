@@ -41,6 +41,7 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
     value *arguments[RXVM_JIT_RECURSIVE_MAX_ARGS];
     size_t argument_base = UINT32_MAX;
     size_t argument_count = node->recursive_arity;
+    const int clear_result = node->recursive_call_form == RXVM_JIT_FIXED_CALL && !argument_count;
     const int typed_swap = node->recursive_call_form == RXVM_JIT_TYPED_SWAPPED_CALL;
     const int set_type = typed_swap || node->recursive_call_form == RXVM_JIT_TYPED_COUNTED_CALL;
     const int swap = typed_swap || node->recursive_call_form == RXVM_JIT_SWAPPED_CALL;
@@ -71,11 +72,13 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
         if (swap) result = rxvm_jit_general_swapped_slot(locals, call[1].index, first, second);
     }
     if (!result) return RXVM_JIT_GENERAL_HELPER_GUARD;
+    if (clear_result && (result->num_attributes || rxvm_value_native_ops(result)))
+        return RXVM_JIT_GENERAL_HELPER_GUARD;
     for (size_t i = 0; i < argument_count; ++i)
         if (!arguments[i]) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
     bin_code *return_pc = (bin_code *)caller->frame.execution + node->edges[0].pc;
-    if (!set_type && run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
+    if (!set_type && !clear_result && run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
         rxvm_jit_virtual_push(run, state, procedure, target, node->recursive_callee,
                              argument_count, node->recursive_call_form, arguments, result,
                              (uint32_t)argument_base, return_pc, stack_only)) {
@@ -95,8 +98,9 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
     stack_frame *callee = frame_f_prepare(procedure, (int)argument_count, parent, return_pc, result, 0);
     if (!callee) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
-    /* Preparation cannot expose caller slots. Commit the fused effects
+    /* Preparation cannot expose caller slots. Commit the call effects
      * only after allocation succeeds so a guard retries the original PC. */
+    if (clear_result) value_zero(result);
     if (set_type)
         typed->status.all_type_flags = RXFLAGS_PUBLIC_WRITE(typed->status.all_type_flags,
                                                            (uint32_t)call[5].iconst);

@@ -178,7 +178,10 @@ struct rxvm_jit_sites {
     const char *recursive_procedure;
     const char *recursive_support;
     int recursive_cycle_entries, recursive_stack_mode, recursive_direct_root;
+    int recursive_extended_group;
+    int recursive_owner_checks;
     int recursive_direct_pair, recursive_loadsettp2;
+    int recursive_minlinkattr1;
     int recursive_reference_compare;
     rxvm_jit_call_entry_cache *call_entries;
     rxvm_jit_recursive_comparison *recursive_comparison;
@@ -400,6 +403,8 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
             sites->recursive_direct_pair = direct_pair && strcmp(direct_pair, "1") == 0;
             const char *loadsettp2 = getenv("CREXX_RXVM_JIT_RECURSIVE_LOADSETTP2");
             sites->recursive_loadsettp2 = loadsettp2 && strcmp(loadsettp2, "1") == 0;
+            const char *minlinkattr1 = getenv("CREXX_RXVM_JIT_RECURSIVE_MINLINKATTR1");
+            sites->recursive_minlinkattr1 = minlinkattr1 && strcmp(minlinkattr1, "1") == 0;
             const char *call_entry = getenv("CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY");
             if (sites->recursive_stack_mode && call_entry && strcmp(call_entry, "1") == 0)
                 sites->call_entries = create_call_entries();
@@ -413,6 +418,11 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
                 if (support && *support) sites->recursive_support = support;
                 const char *direct = getenv("CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT");
                 sites->recursive_direct_root = direct && strcmp(direct, "1") == 0;
+                const char *extended = getenv("CREXX_RXVM_JIT_RECURSIVE_EXTENDED_GROUP");
+                sites->recursive_extended_group = sites->recursive_direct_root &&
+                    sites->recursive_support && extended && strcmp(extended, "1") == 0;
+                const char *owner_checks = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_CHECKS");
+                sites->recursive_owner_checks = owner_checks && strcmp(owner_checks, "1") == 0;
                 const char *compare = getenv("CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE");
                 sites->recursive_reference_compare = compare && strcmp(compare, "1") == 0;
             }
@@ -2280,6 +2290,24 @@ static void write_recursive_profile(FILE *out, const rxvm_jit_sites *sites,
     }
 }
 
+static void write_recursive_stretch(FILE *out, const site_record *record)
+{
+    const rxvm_jit_recursive *group = record->site.region.recursive;
+    for (size_t p = 0; group && p < group->count; ++p) {
+        const rxvm_jit_recursive_procedure *member = &group->procedures[p];
+        const rxvm_jit_recursive_stretch *stretch = member->stretch;
+        if (!stretch) continue;
+        const proc_runtime *owner = member->frame.procedure;
+        fprintf(out, ",%zu:%zu:", owner->binarySpace->module->module_number, owner->start);
+        for (size_t i = 0; i < stretch->count; ++i)
+            fprintf(out, "%s%zu=%" PRIu64, i ? "|" : "", stretch->pcs[i], stretch->reached[i]);
+        fprintf(out, ",%" PRIu64 ",%" PRIu64 ",%" PRIu64, stretch->total_work,
+                stretch->min_work, stretch->max_work);
+        return;
+    }
+    fputs(",,,,", out);
+}
+
 static void write_profile(const rxvm_jit_sites *sites)
 {
     if (!sites->profile_path) return;
@@ -2318,7 +2346,8 @@ static void write_profile(const rxvm_jit_sites *sites)
           "recursive_peak_depth,recursive_depth_bailouts,"
           "recursive_candidate_misses,recursive_stack_misses,"
           "recursive_procedures,recursive_callsite_counts,recursive_direct_pair_counts,"
-          "recursive_body_counts,recursive_rejoined_returns\n", out);
+          "recursive_body_counts,recursive_rejoined_returns,recursive_stretch_checkpoints,"
+          "recursive_stretch_ops,recursive_stretch_min_ops,recursive_stretch_max_ops\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -2413,6 +2442,7 @@ static void write_profile(const rxvm_jit_sites *sites)
             write_general_call_profile(out, record);
             fprintf(out, ",%s", compiled ? (record->site.program.prebuilt ? "prebuilt" : "orc") : "");
             write_recursive_profile(out, sites, record);
+            write_recursive_stretch(out, record);
             fputc('\n', out);
         }
     }

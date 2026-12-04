@@ -137,7 +137,7 @@ typedef enum rxvm_jit_general_op {
     RXVM_JIT_G_COUNT_POSITIVE, RXVM_JIT_G_COUNT_NONNEGATIVE,
     RXVM_JIT_G_COUNT_ZERO, RXVM_JIT_G_TYPE_BRANCH, RXVM_JIT_G_DIV_LITERAL,
     RXVM_JIT_G_BOOL_INT, RXVM_JIT_G_BIT_AND, RXVM_JIT_G_BIT_XOR,
-    RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN,
+    RXVM_JIT_G_HELPER, RXVM_JIT_G_STRLEN, RXVM_JIT_G_JUMPR,
     RXVM_JIT_G_CALL, RXVM_JIT_G_RETURN, RXVM_JIT_G_MKREF,
     RXVM_JIT_G_LINKATTR, RXVM_JIT_G_MINLINKATTR, RXVM_JIT_G_ISETATTR,
     RXVM_JIT_G_UNLINK, RXVM_JIT_G_UNLINK2, RXVM_JIT_G_IGETUNLINK,
@@ -187,7 +187,7 @@ typedef struct rxvm_jit_general_node {
     uint32_t type_flags, type_preserve;
     size_t recursive_callee, recursive_arity; /* SIZE_MAX checks the live argument count. */
     unsigned recursive_call_form;
-    int recursive_entry;
+    int recursive_entry, recursive_table_target;
     rxvm_jit_stack_helper stack_helper;
 } rxvm_jit_general_node;
 
@@ -260,7 +260,7 @@ typedef struct rxvm_jit_general {
 } rxvm_jit_general;
 
 enum {
-    RXVM_JIT_RECURSIVE_MAX_PROCEDURES = 16,
+    RXVM_JIT_RECURSIVE_MAX_PROCEDURES = 40,
     RXVM_JIT_RECURSIVE_MAX_NODES = 1024,
     RXVM_JIT_RECURSIVE_MAX_ARGS = 10,
     /* The VM can continue the same recursion when the native stack is full. */
@@ -280,6 +280,18 @@ typedef struct rxvm_jit_recursive_body_counts {
     uint64_t entries, direct, helpers, returns;
 } rxvm_jit_recursive_body_counts;
 
+enum { RXVM_JIT_STRETCH_MAX_POINTS = 8 };
+typedef struct rxvm_jit_stretch_cursor {
+    uint64_t next, start_work;
+} rxvm_jit_stretch_cursor;
+
+typedef struct rxvm_jit_recursive_stretch {
+    void (*visit)(struct rxvm_jit_recursive_stretch *, rxvm_jit_stretch_cursor *,
+                  const struct rxvm_jit_state *, size_t point);
+    size_t count, pcs[RXVM_JIT_STRETCH_MAX_POINTS];
+    uint64_t reached[RXVM_JIT_STRETCH_MAX_POINTS], total_work, min_work, max_work;
+} rxvm_jit_recursive_stretch;
+
 /* One graph and native function per procedure, regardless of activation depth.
  * Descriptors are private to the current, generation-checked execution image. */
 typedef struct rxvm_jit_recursive_procedure {
@@ -288,6 +300,7 @@ typedef struct rxvm_jit_recursive_procedure {
     size_t entry_node;
     rxvm_jit_recursive_node_counts *node_counts;
     rxvm_jit_recursive_body_counts body_counts;
+    rxvm_jit_recursive_stretch *stretch;
 } rxvm_jit_recursive_procedure;
 
 enum {

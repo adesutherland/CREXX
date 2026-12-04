@@ -310,6 +310,12 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
     const bin_code *words = image->binary + source->pc;
     const int opcode = words->instruction.opcode;
     const int scoped_calls = recursive && sites->recursive_support;
+    const int owner_step = opcode == OP_REFVALID_REG_REG || opcode == OP_REFSAME_REG_REG_REG ||
+        opcode == OP_ISINITIALIZED_REG_REG || opcode == OP_ISTYPE_REG_REG_STRING ||
+        opcode == OP_SETTPSWAP_REG_INT_REG || opcode == OP_ENDLIFE_REG ||
+        opcode == OP_SNE_REG_REG_STRING || opcode == OP_COPY_REG_REG ||
+        opcode == OP_IDIV_REG_REG_REG || opcode == OP_CALL_REG_FUNC;
+    if (owner_step && !(scoped_calls && sites->recursive_owner_checks)) return 0;
     if (opcode == OP_LOADSETTP2_REG_INT_REG_INT &&
         !(recursive && sites->recursive_loadsettp2)) return 0;
     if (!sites->general_stoi && (opcode == OP_STOI_REG || opcode == OP_STOI_REG_REG))
@@ -327,7 +333,7 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
     general_lowering lower = general_lowerings[opcode];
     const rxvm_jit_general_op cross = scoped_calls &&
             (opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG ||
-             opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT)
+             opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT || opcode == OP_CALL_REG_FUNC)
             ? RXVM_JIT_G_CALL : general_cross_ops[opcode];
     if (cross != RXVM_JIT_G_UNSUPPORTED_OP) {
         if (!calls || (!recursive && !node->frame && (cross == RXVM_JIT_G_RETURN ||
@@ -344,9 +350,12 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
 
     const int reference_compare = recursive && sites->recursive_reference_compare &&
                                   opcode == OP_IEQ_REG_REG_INT;
-    if (reference_compare) helper = rxvm_jit_general_helper_for(opcode, RXVM_JIT_ITOS_CANONICAL, 0);
+    const int minlink_fallback = recursive && sites->recursive_minlinkattr1 &&
+                                 opcode == OP_MINLINKATTR1_REG_REG_REG_INT;
+    if (reference_compare || minlink_fallback)
+        helper = rxvm_jit_general_helper_for(opcode, RXVM_JIT_ITOS_CANONICAL, 0);
     node->pc = source->pc;
-    node->op = helper && !reference_compare ? RXVM_JIT_G_HELPER : lower.op;
+    node->op = helper && !reference_compare && !minlink_fallback ? RXVM_JIT_G_HELPER : lower.op;
     if (helper && sites->general_direct && opcode == OP_STRLEN_REG_REG)
         node->op = RXVM_JIT_G_STRLEN;
     node->predicate = lower.predicate;
@@ -368,10 +377,17 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
         } else if (kind == 'I') {
             operand->value.literal = words[i + 1].iconst;
         } else if (kind == 'S' && helper) {
-            size_t length;
-            const unsigned char *bytes = pool_payload(image, words[i + 1].index,
-                                                        STRING_CONST, &length);
-            if (!bytes || bytes[length] != '\0') return 0;
+            if (rx_graph_operand_kind(opcode, (unsigned int)i) == RX_GRAPH_OPERAND_TYPE) {
+                const module *owner = image->module;
+                const RxGraph *graph = owner && owner->file ? owner->file->semantic_graph : NULL;
+                const size_t type = words[i + 1].index;
+                if (!graph || type > UINT32_MAX || !rx_graph_type_ref(graph, (RxGraphId)type)) return 0;
+            } else {
+                size_t length;
+                const unsigned char *bytes = pool_payload(image, words[i + 1].index,
+                                                            STRING_CONST, &length);
+                if (!bytes || bytes[length] != '\0') return 0;
+            }
         } else {
             return 0;
         }

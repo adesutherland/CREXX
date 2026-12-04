@@ -44,6 +44,11 @@ def check_return_rejoin(assembler, stock, jit, root, env):
     with profile.open(newline="") as stream:
         control, = [row for row in csv.DictReader(stream) if row["compiled"] == "1"]
     require(len(callsites(control)) == 1 and callsites(control)[0][2:] == (0, 0), control)
+    (mod, start, push_pc), _, _, _ = callsites(control)[0]
+    # CALL2, its IADD continuation, then REFVALID. The returning handler
+    # resumes at the same continuation but cannot complete the native stretch.
+    points = (push_pc, push_pc + 5, push_pc + 9)
+    options["CREXX_RXVM_JIT_RECURSIVE_STRETCH"] = f"{mod}:{start}:" + ",".join(map(str, points))
     options["CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE"] = "1"
     same_execution(reference, execute([jit, image], options))
     with profile.open(newline="") as stream:
@@ -54,6 +59,10 @@ def check_return_rejoin(assembler, stock, jit, root, env):
     require(len(edges) == 1, edges)
     (module, caller, call), (child_module, child), entered, direct = edges[0]
     require(entered >= 3 and entered - direct == 2, edges)
+    require(row["recursive_stretch_checkpoints"] ==
+            f"{module}:{caller}:{points[0]}={entered}|{points[1]}={direct}|{points[2]}={direct}", row)
+    require(int(row["recursive_stretch_ops"]) == 6 * direct and
+            row["recursive_stretch_min_ops"] == row["recursive_stretch_max_ops"] == "6", row)
     rejoined = row["recursive_rejoined_returns"].split("|")
     require(len(rejoined) == 1, rejoined)
     edge, count = rejoined[0].split("=")

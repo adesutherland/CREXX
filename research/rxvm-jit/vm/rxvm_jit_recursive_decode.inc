@@ -3,6 +3,8 @@
 enum {
     RECURSIVE_PROCEDURE_NODE_LIMIT = 512,
     RECURSIVE_GROUP_NODE_LIMIT = 1800,
+    RECURSIVE_GROUP_PROCEDURE_LIMIT = 16,
+    RECURSIVE_EXTENDED_GROUP_NODE_LIMIT = 3200,
     RECURSIVE_SUPPORT_CANDIDATES = 64
 };
 
@@ -13,6 +15,7 @@ typedef struct recursive_builder {
     const char *support_names;
     const proc_runtime *refused[RECURSIVE_SUPPORT_CANDIDATES];
     size_t count, refused_count, nodes;
+    size_t procedure_limit, node_limit;
 } recursive_builder;
 
 static void free_recursive(const rxvm_jit_recursive *group)
@@ -20,6 +23,7 @@ static void free_recursive(const rxvm_jit_recursive *group)
     for (size_t i = 0; i < group->count; ++i) {
         free((void *)group->procedures[i].general.nodes);
         free(group->procedures[i].node_counts);
+        free(group->procedures[i].stretch);
     }
     free((void *)group->procedures);
     free(group->direct_pair);
@@ -104,7 +108,7 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
         return "invalid-recursive-boundary";
 
     general_graph graph = {0};
-    size_t budget = RECURSIVE_GROUP_NODE_LIMIT - builder->nodes;
+    size_t budget = builder->node_limit - builder->nodes;
     if (budget > procedure_budget) budget = procedure_budget;
     failure = general_build_graph(image, proc->start, proc->end, budget, 1, &graph);
     if (failure) {
@@ -123,10 +127,45 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
         free(counts);
         return "validation-unavailable";
     }
+    int table_dispatch = builder->support_names && builder->sites->recursive_owner_checks &&
+        !builder->sites->recursive_stack_mode && proc->end <= INT_MAX;
+    if (table_dispatch) {
+        size_t tables = 0, targets = 0;
+        for (size_t i = 0; i < graph.count; ++i) {
+            const bin_code *op = image->canonical + graph.nodes[i].pc;
+            if (op->instruction.opcode != OP_JUMPR_REG_BINARY) continue;
+            ++tables;
+            if (!mark_jump_table(space, op[2].index, image->words)) {
+                table_dispatch = 0;
+                break;
+            }
+        }
+        if (tables)
+            for (size_t i = 0; i < graph.count; ++i)
+                if (image->words[graph.nodes[i].pc] & WORD_TABLE) ++targets;
+        /* Bound generated switch cases per table in this procedure. */
+        table_dispatch = table_dispatch && tables && targets <= 64;
+    }
     for (size_t i = 0; i < graph.count; ++i) {
         const general_graph_node *source = &graph.nodes[i];
         rxvm_jit_general_node node = {0};
         size_t locals = max_locals;
+        if (table_dispatch && image->canonical[source->pc].instruction.opcode == OP_JUMPR_REG_BINARY &&
+            i + 1 < graph.count) {
+            const size_t reg = image->canonical[source->pc + 1].index;
+            if (reg < (size_t)INT_MAX && reg < argument_reg + RXVM_JIT_RECURSIVE_MAX_ARGS) {
+                node.pc = source->pc;
+                node.op = RXVM_JIT_G_JUMPR;
+                node.helper = rxvm_jit_general_helper_for(OP_JUMPR_REG_BINARY, RXVM_JIT_ITOS_CANONICAL, 0);
+                node.operand_count = 1;
+                node.operands[0] = (rxvm_jit_general_operand){.kind = 'R', .value.reg = reg};
+                node.edge_count = 1;
+                node.edges[0] = (rxvm_jit_general_edge){.pc = graph.nodes[i + 1].pc, .node = i + 1};
+                if (reg >= max_locals) max_locals = reg + 1;
+                nodes[i] = node;
+                continue;
+            }
+        }
         if (!general_decode_node(space, source, INT_MAX, builder->sites, 1, 1, &node, &locals) ||
             (node.op == RXVM_JIT_G_CALL &&
              !recursive_decode_call(&graph, source, image->canonical, &node, &locals,
@@ -147,6 +186,9 @@ static const char *recursive_decode_procedure(recursive_builder *builder, const 
         }
         nodes[i] = node;
     }
+    if (table_dispatch)
+        for (size_t i = 0; i < graph.count; ++i)
+            nodes[i].recursive_table_target = (image->words[nodes[i].pc] & WORD_TABLE) != 0;
     rxvm_jit_recursive_procedure *procedure = &builder->procedures[builder->count++];
     procedure->frame = (rxvm_jit_general_frame){
         .procedure = proc, .canonical = image->canonical, .execution = image->execution,
@@ -200,7 +242,7 @@ static void recursive_admit_support(recursive_builder *builder)
         const rxvm_jit_recursive_procedure *procedure = &builder->procedures[p];
         const rxvm_jit_general *general = &procedure->general;
         for (size_t i = 0; i < general->count; ++i) {
-            if (builder->count == RXVM_JIT_RECURSIVE_MAX_PROCEDURES ||
+            if (builder->count == builder->procedure_limit ||
                 builder->refused_count == RECURSIVE_SUPPORT_CANDIDATES)
                 return;
             const rxvm_jit_general_node *node = &general->nodes[i];
@@ -258,8 +300,9 @@ static void recursive_bind_procedure(recursive_builder *builder, size_t index)
                 general_record_call_refusal(builder->sites, builder->record, procedure->frame.procedure,
                         node->pc, reason, callee ? callee->binarySpace->module : NULL,
                         callee ? callee->start : SIZE_MAX);
-                const int entry = node->recursive_entry;
+                const int entry = node->recursive_entry, label = node->recursive_table_target;
                 *node = (rxvm_jit_general_node){.pc = node->pc, .recursive_entry = entry,
+                                                .recursive_table_target = label,
                                                 .op = RXVM_JIT_G_UNSUPPORTED_OP};
             }
         }
@@ -302,15 +345,20 @@ static int recursive_has_root_cycle(const recursive_builder *builder)
     return 0;
 }
 
+#include "rxvm_jit_stretch_profile.inc"
+
 static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
         const proc_runtime *procedure, site_record *record,
         const proc_runtime *const *members, size_t count)
 {
     rxvm_jit_recursive *group = calloc(1, sizeof(*group));
+    const int extended = sites->recursive_extended_group;
     recursive_builder builder = {
         .sites = sites, .record = record, .support_names = sites->recursive_support,
+        .procedure_limit = extended ? RXVM_JIT_RECURSIVE_MAX_PROCEDURES : RECURSIVE_GROUP_PROCEDURE_LIMIT,
+        .node_limit = extended ? RECURSIVE_EXTENDED_GROUP_NODE_LIMIT : RECURSIVE_GROUP_NODE_LIMIT,
     };
-    builder.procedures = calloc(RXVM_JIT_RECURSIVE_MAX_PROCEDURES, sizeof(*builder.procedures));
+    builder.procedures = calloc(builder.procedure_limit, sizeof(*builder.procedures));
     if (!group || !builder.procedures) {
         free(group);
         free(builder.procedures);
@@ -340,6 +388,8 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
         return 0;
     }
 
+    if (sites->profile_path && !group->stack_mode && !group->direct_pair)
+        bind_recursive_stretch(&builder, getenv("CREXX_RXVM_JIT_RECURSIVE_STRETCH"));
     rxvm_jit_site *site = &record->site;
     site->region.recursive = group;
     site->region.general = &builder.procedures[0].general;

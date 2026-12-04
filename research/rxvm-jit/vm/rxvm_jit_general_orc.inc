@@ -65,13 +65,20 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
         }
     }
 
+    if (node.op == RXVM_JIT_G_JUMPR)
+        return recursive && !recursive->stack_mode && node.helper && node.edge_count == 1 &&
+               node.edges[0].node != SIZE_MAX && node.operand_count == 1 && node.operands[0].kind == 'R';
     if (node.op == RXVM_JIT_G_HELPER) return node.helper && node.edge_count == 1;
     if (node.op == RXVM_JIT_G_STRLEN)
         return node.helper && node.edge_count == 1 && node.operand_count == 2 &&
                node.operands[0].kind == 'R' && node.operands[1].kind == 'R';
-    if (node.helper && (!recursive || node.op != RXVM_JIT_G_COMPARE ||
-        node.predicate != RXVM_JIT_G_EQ || node.operand_count != 3 ||
-        node.operands[1].kind != 'R' || node.operands[2].kind != 'I')) return false;
+    if (node.helper) {
+        if (!recursive) return false;
+        if (node.op != RXVM_JIT_G_MINLINKATTR &&
+            (node.op != RXVM_JIT_G_COMPARE || node.predicate != RXVM_JIT_G_EQ ||
+             node.operand_count != 3 || node.operands[1].kind != 'R' ||
+             node.operands[2].kind != 'I')) return false;
+    }
     const size_t count = node.operand_count;
     const bool first_reg = count && node.operands[0].kind == 'R';
     const bool second_reg = count > 1 && node.operands[1].kind == 'R';
@@ -128,7 +135,7 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                     return false;
                 switch (node.recursive_call_form) {
                     case RXVM_JIT_FIXED_CALL:
-                        return !dynamic_arity && arity && count == arity + 1;
+                        return !dynamic_arity && count == arity + 1;
                     case RXVM_JIT_COUNTED_CALL: return count == 2;
                     case RXVM_JIT_SWAPPED_CALL: return count == 4 && (dynamic_arity || arity == 1);
                     case RXVM_JIT_TYPED_SWAPPED_CALL: return count == 5 && dynamic_arity;
@@ -175,6 +182,7 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                    node.operands[2].value.literal >= 1 && node.operands[2].value.literal <= 2;
         case RXVM_JIT_G_UNSUPPORTED_OP: return recursive && node.edge_count == 0 && !count;
         case RXVM_JIT_G_STRLEN:
+        case RXVM_JIT_G_JUMPR:
         case RXVM_JIT_G_HELPER: return false;
     }
     return false;
@@ -303,6 +311,9 @@ struct GeneralIR : RegionIR {
     llvm::Value *root_numeric = nullptr;
     llvm::Value *recursive_counts = nullptr;
     llvm::Value *recursive_body_counts = nullptr;
+    llvm::Value *stretch_descriptor = nullptr;
+    llvm::Value *stretch_visit = nullptr;
+    llvm::Value *stretch_cursor = nullptr;
     llvm::Value *frame_table = nullptr;
     llvm::Value *pending = nullptr;
     llvm::Value *helper_context = nullptr;
@@ -402,6 +413,27 @@ struct GeneralIR : RegionIR {
         if (recursive->procedures[procedure_index].node_counts)
             recursive_counts = ir.CreateLoad(pointer,
                 field(procedure, offsetof(rxvm_jit_recursive_procedure, node_counts)));
+        if (recursive->procedures[procedure_index].stretch) {
+            stretch_descriptor = ir.CreateLoad(pointer,
+                field(procedure, offsetof(rxvm_jit_recursive_procedure, stretch)));
+            stretch_visit = ir.CreateLoad(pointer,
+                field(stretch_descriptor, offsetof(rxvm_jit_recursive_stretch, visit)));
+            stretch_cursor = ir.CreateAlloca(integer, ir.getInt32(2), "stretch.cursor");
+            static_assert(sizeof(rxvm_jit_stretch_cursor) == 2 * sizeof(uint64_t) &&
+                          offsetof(rxvm_jit_stretch_cursor, next) == 0);
+            ir.CreateStore(ir.getInt64(0), stretch_cursor);
+        }
+    }
+
+    void visit_stretch_point(size_t pc) {
+        if (!stretch_cursor) return;
+        const auto &stretch = *recursive->procedures[procedure_index].stretch;
+        for (size_t i = 0; i < stretch.count; ++i) {
+            if (stretch.pcs[i] != pc) continue;
+            auto *type = llvm::FunctionType::get(ir.getVoidTy(), {pointer, pointer, pointer, word}, false);
+            ir.CreateCall(type, stretch_visit, {stretch_descriptor, stretch_cursor, state, index(i)});
+            return;
+        }
     }
 
     void increment_body(size_t offset) {
@@ -590,10 +622,44 @@ struct GeneralIR : RegionIR {
         poll_to(pc, stop("interrupt", pc, RXVM_JIT_EXIT_INTERRUPT, RXVM_JIT_G_POLL));
     }
 
-    void guard(llvm::Value *ok, size_t pc, rxvm_jit_general_exit_reason reason) {
+    void guard(llvm::Value *ok, size_t pc, rxvm_jit_general_exit_reason reason,
+               llvm::BasicBlock *fallback = nullptr) {
         auto *ready = add_block("guard.ok");
-        ir.CreateCondBr(ok, ready, stop("guard", pc, RXVM_JIT_EXIT_GUARD, reason));
+        auto *failed = fallback ? fallback : stop("guard", pc, RXVM_JIT_EXIT_GUARD, reason);
+        ir.CreateCondBr(ok, ready, failed);
         ir.SetInsertPoint(ready);
+    }
+
+    llvm::Value *call_node_helper(const rxvm_jit_general_node &node) {
+        auto *type = llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false);
+        llvm::Value *target;
+        if (reusable) {
+            const size_t offset = node_index * sizeof(rxvm_jit_general_node) +
+                                  offsetof(rxvm_jit_general_node, helper);
+            target = ir.CreateLoad(pointer, field(node_table, offset));
+        } else {
+            target = ir.CreateIntToPtr(index(reinterpret_cast<uintptr_t>(node.helper)), pointer);
+        }
+        return ir.CreateCall(type, target, {helper_context, index(node.pc)});
+    }
+
+    void emit_jumpr(const rxvm_jit_general_node &node) {
+        auto *pc = call_node_helper(node);
+        auto *retry = stop("jumpr.guard", node.pc, RXVM_JIT_EXIT_GUARD, RXVM_JIT_G_HELPER_GUARD);
+        auto *targets = ir.CreateSwitch(pc, retry);
+        for (size_t n = 0; n < general.count; ++n) {
+            if (!general.nodes[n].recursive_table_target && n != node.edges[0].node) continue;
+            rxvm_jit_general_edge edge{general.nodes[n].pc, n, RXVM_JIT_G_EDGE};
+            auto *dest = edge_target(edge);
+            if (general.profile) {
+                auto *retired = add_block("jumpr.retired");
+                ir.SetInsertPoint(retired);
+                record_helper();
+                ir.CreateBr(dest);
+                dest = retired;
+            }
+            targets->addCase(ir.getInt32(edge.pc), dest);
+        }
     }
 
     void emit_helper(const rxvm_jit_general_node &node) {
@@ -611,16 +677,7 @@ struct GeneralIR : RegionIR {
             retire_branch(node, nullptr);
             return;
         }
-        auto *type = llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false);
-        llvm::Value *target;
-        if (reusable) {
-            const size_t offset = node_index * sizeof(rxvm_jit_general_node) +
-                                  offsetof(rxvm_jit_general_node, helper);
-            target = ir.CreateLoad(pointer, field(node_table, offset));
-        } else {
-            target = ir.CreateIntToPtr(index(reinterpret_cast<uintptr_t>(node.helper)), pointer);
-        }
-        auto *result = ir.CreateCall(type, target, {helper_context, index(node.pc)});
+        auto *result = call_node_helper(node);
         auto *retired = add_block("helper.retired");
         auto *declined = stop("helper.guard", node.pc, RXVM_JIT_EXIT_GUARD, RXVM_JIT_G_HELPER_GUARD);
         auto *signalled = stop("helper.signal", node.pc, RXVM_JIT_EXIT_SIGNAL, RXVM_JIT_G_HELPER_SIGNAL);
@@ -875,9 +932,9 @@ struct GeneralIR : RegionIR {
     }
 
     llvm::Value *checked(llvm::Intrinsic::ID operation, llvm::Value *lhs, llvm::Value *rhs,
-                         size_t pc) {
+                         size_t pc, llvm::BasicBlock *fallback = nullptr) {
         auto *result = ir.CreateBinaryIntrinsic(operation, lhs, rhs);
-        guard(ir.CreateNot(ir.CreateExtractValue(result, 1)), pc, RXVM_JIT_G_OVERFLOW);
+        guard(ir.CreateNot(ir.CreateExtractValue(result, 1)), pc, RXVM_JIT_G_OVERFLOW, fallback);
         return ir.CreateExtractValue(result, 0);
     }
 
@@ -901,12 +958,13 @@ struct GeneralIR : RegionIR {
         return cell;
     }
 
-    AttributeSelection select_attribute(llvm::Value *root, llvm::Value *one_based, size_t pc) {
+    AttributeSelection select_attribute(llvm::Value *root, llvm::Value *one_based, size_t pc,
+                                        llvm::BasicBlock *fallback = nullptr) {
         auto *count = ir.CreateLoad(word, field(root, offsetof(value, num_attributes)));
         auto *array = ir.CreateLoad(pointer, field(root, offsetof(value, attributes)));
         auto *in_range = ir.CreateAnd(ir.CreateICmpSGT(one_based, ir.getInt64(0)),
             ir.CreateICmpULE(one_based, ir.CreateZExtOrTrunc(count, integer)));
-        guard(ir.CreateAnd(in_range, ir.CreateIsNotNull(array)), pc, RXVM_JIT_G_LAYOUT);
+        guard(ir.CreateAnd(in_range, ir.CreateIsNotNull(array)), pc, RXVM_JIT_G_LAYOUT, fallback);
         auto *index = ir.CreateSub(one_based, ir.getInt64(1));
         auto *target = ir.CreateLoad(pointer, ir.CreateGEP(pointer, array, index));
         return {root, index, require_cell(target, pc)};
@@ -922,11 +980,19 @@ struct GeneralIR : RegionIR {
         };
         switch (node.op) {
             case RXVM_JIT_G_MINLINKATTR: {
+                auto *fallback = node.helper && !native_stack ? add_block("minlink.helper") : nullptr;
                 auto *one_based = checked(llvm::Intrinsic::sadd_with_overflow,
-                    load_integer(cell(2)), ir.getInt64(node.operands[3].value.literal), node.pc);
-                auto selection = select_attribute(cell(1), one_based, node.pc);
+                    load_integer(cell(2)), ir.getInt64(node.operands[3].value.literal), node.pc,
+                    fallback);
+                auto selection = select_attribute(cell(1), one_based, node.pc, fallback);
                 ir.CreateStore(selection.target, register_slot(first));
                 min_links[node_index] = selection;
+                if (fallback) {
+                    retire_branch(node, nullptr);
+                    ir.SetInsertPoint(fallback);
+                    emit_helper(node);
+                    return;
+                }
                 break;
             }
             case RXVM_JIT_G_LINKATTR: {
@@ -1217,6 +1283,7 @@ void lower_general_nodes(GeneralIR &code) {
             code.ir.CreateUnreachable();
             continue;
         }
+        code.visit_stretch_point(node.pc);
         code.poll_at(node.pc);
         if (code.native_stack && !code.native_stack->emitted[i]) {
             code.ir.CreateBr(code.stop("stack.unsupported", node.pc, RXVM_JIT_EXIT_RESUME,
@@ -1227,6 +1294,9 @@ void lower_general_nodes(GeneralIR &code) {
             case RXVM_JIT_G_UNSUPPORTED_OP:
                 code.ir.CreateBr(code.stop("unsupported", node.pc, RXVM_JIT_EXIT_RESUME,
                                            RXVM_JIT_G_UNSUPPORTED));
+                break;
+            case RXVM_JIT_G_JUMPR:
+                code.emit_jumpr(node);
                 break;
             case RXVM_JIT_G_STRLEN:
                 code.emit_strlen(node);

@@ -850,11 +850,38 @@ An explicitly selected supporting body can contain up to 1,024 RXAS
 instructions. The group still has the ordinary total instruction and
 procedure budgets.
 
+`CREXX_RXVM_JIT_RECURSIVE_EXTENDED_GROUP=1` raises the group limit from
+16 to 40 procedures and from 1,800 to 3,200 instructions. The larger budget
+requires a named direct root and an explicit support list. Per-procedure
+and runtime recursion limits still apply.
+
+`CREXX_RXVM_JIT_RECURSIVE_OWNER_CHECKS=1` enables the boxed call paths used by
+the owner and resource checks below. They use the canonical handlers for
+reference validity and identity, initialization, same-graph type matching,
+whole-value copy, string comparison, division, and lifetime and binding
+operations. Cross-graph type matching can relink the image and stays with
+the VM. Copies that could invoke native payload hooks also return to the VM.
+A direct zero-argument CALL clears its result before entering the child,
+including when the child returns an immediate integer.
+
+This mode also admits `JUMPR` in a boxed procedure with a bounded set of
+local table targets. The VM's canonical table lookup trims trailing spaces
+from the current key and selects the target. The generated switch uses that
+PC, or the following instruction for a missing key. Malformed tables and
+external targets use the ordinary instruction's signal or transfer behavior.
+
 Set `CREXX_RXVM_JIT_RECURSIVE_LOADSETTP2=1` to lower `LOADSETTP2` in
 the boxed recursive group. The canonical handler writes the integer, including
 payload cleanup, then applies the public flag write to the live status operand.
 The generated path polls at the original instruction boundary and retires both
 effects together. Leave the option unset for the same-executable control.
+
+Set `CREXX_RXVM_JIT_RECURSIVE_MINLINKATTR1=1` to let a boxed recursive
+region call the canonical register-plus-offset `MINLINKATTR1` handler for
+attribute growth. The generated code still selects and binds existing children
+directly. The handler owns allocation, clearing recycled slots, and binding
+the selected child. It also owns zero-index and overflow signals, whose exit
+uses the original instruction address and its selected continuation.
 
 For the records traversal, use `llirssa.persistent.resolvecomponent`
 as the root. Follow its call to `componentbody` and the fused calls
@@ -879,6 +906,24 @@ PC, the callee module and procedure PC, and the continuation PC. A callee
 can leave generated code for a helper, instruction or descendant and reach
 this counter after a fresh native entry. `recursive_callsite_counts` keeps
 its separate count of returns made in one generated invocation.
+
+To measure an uninterrupted stretch in a boxed recursive group, leave
+the scalar-stack and direct-pair tiers off and set
+`CREXX_RXVM_JIT_RECURSIVE_STRETCH` alongside the site profile.
+Supply decimal `module:procedure_pc:pc,pc,...`
+with two to eight distinct instruction PCs in that procedure. Put the last
+checkpoint at the instruction *after* the final operation of interest.
+`recursive_stretch_checkpoints` counts the ordered prefixes reached before
+polling at the listed PCs. The first checkpoint starts a fresh observation.
+Each generated activation owns its progress, so an interpreted instruction,
+signal exit or later re-entry cannot join two fragments. Direct calls to
+generated children can return and continue the parent's stretch.
+`recursive_stretch_ops`, `recursive_stretch_min_ops` and
+`recursive_stretch_max_ops` count retired operations on completed stretches,
+including direct operations, successful helpers, native calls and returns
+in descendants. If a procedure recurses into another matching stretch,
+both observations include the nested work. Timings use the same executable
+with site profiling off.
 
 `CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE=1` lets the scoped recursive
 tier use the canonical `IEQ reg,reg,int` helper when its destination holds
@@ -967,6 +1012,46 @@ compile-time trade-off with separate
 fast and optimizing tiers. Its gain also varies markedly between hot
 kernel and application workloads.
 [Sparkplug](https://v8.dev/blog/sparkplug) and [Maglev](https://v8.dev/blog/maglev).
+
+#### Continuous calls in `indexvalues`
+
+Use the frozen records command with `llrxaslegacyproof.session.indexvalues`
+as the direct root. The selected stretch starts at `settle`, continues
+through `metrics`, `valuespace` and `charge`, and ends immediately after
+`MINLINKATTR1`. The support list includes the ledger, live-owner and stamp
+checks those calls make. Install entries only in the selected root to avoid
+patching unrelated interpreter calls into shared helpers.
+
+```sh
+support=llrxaslegacyproof.session.settle,llrxaslegacyproof.session.valuespace
+support=$support,llrxaslegacyproof.session.charge,llrxaslegacyproof.session.inputvalid
+support=$support,llirssa.persistent.metrics,llirssa.persistent.status,llirssa.persistent.ownerlive
+support=$support,llirssa.persistent.limitremaining,llirssa.persistent.tighten
+support=$support,llrxasmachine.stream.settlechild,llrxasmachine.stream.spend
+support=$support,llrxasmachine.stream.valid,llrxasmachine.stream.live,llrxasmachine.epoch.valid
+support=$support,llirgraph.index.matchesstamp,llirgraph.index.valid
+support=$support,llirgraph.edgeprofile.matches,llirgraph.edgeprofile.identity
+support=$support,llirgraph.edgeprofile.ownerlive,llirgraph.edgeprofile.valid
+support=$support,llir.module.identity,llir.module.error
+support=$support,lllimits.remaining,lllimits.admit,lllimits.advisory,advisory
+export CREXX_RXVM_JIT=recursive CREXX_RXVM_JIT_HOT_THRESHOLD=1
+export CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT=1 CREXX_RXVM_JIT_RECURSIVE_ENTRIES=cycle
+export CREXX_RXVM_JIT_RECURSIVE_STACK=0 CREXX_RXVM_JIT_RECURSIVE_DIRECT_PAIR=0
+export CREXX_RXVM_JIT_RECURSIVE_BACKEDGES=0
+export CREXX_RXVM_JIT_RECURSIVE_PROCEDURE=llrxaslegacyproof.session.indexvalues
+export CREXX_RXVM_JIT_RECURSIVE_SUPPORT="$support"
+export CREXX_RXVM_JIT_RECURSIVE_LOADSETTP2=1 CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE=1
+export CREXX_RXVM_JIT_RECURSIVE_EXTENDED_GROUP=1 CREXX_RXVM_JIT_RECURSIVE_OWNER_CHECKS=1
+export CREXX_RXVM_JIT_RECURSIVE_MINLINKATTR1=1
+export CREXX_RXVM_JIT_RECURSIVE_STRETCH=3:43089:43282,43313,43324,43350,43386,43391
+CREXX_RXVM_JIT_PROFILE="$scratch/indexvalues.csv" \
+  "$vm" --no-autoload "$command_image" "$filesystem_provider" "$codec_provider" \
+  -a --opt-level 1 --work 100000000 -o "$scratch/result.rxbin" records.rxas
+```
+
+Use `CREXX_RXVM_JIT_RECURSIVE_MINLINKATTR1=0` with the same group to
+measure the growth handoff. Verify command output and RXBIN identity in
+both arms. Clear the site profile and stretch observation for timing.
 
 #### Inlining the two hash calls in `bucket`
 

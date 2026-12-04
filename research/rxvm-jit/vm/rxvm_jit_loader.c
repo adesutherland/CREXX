@@ -21,7 +21,7 @@ _Static_assert(RXVM_JIT_IMAGE_DIGEST_SIZE == RX_SHA256_DIGEST_SIZE,
  * with an unload or be repeatedly initialized by another execution. */
 static struct {
     void *handle;
-    const rxvm_jit_backend_v7 *api;
+    const rxvm_jit_backend_v8 *api;
 } backend;
 
 static char *adjacent_backend(void)
@@ -52,7 +52,7 @@ static char *adjacent_backend(void)
     return adjacent;
 }
 
-static int compatible(const rxvm_jit_backend_v7 *api)
+static int compatible(const rxvm_jit_backend_v8 *api)
 {
     return api && api->region_size == sizeof(rxvm_jit_region) &&
            api->method_size == sizeof(rxvm_jit_method) &&
@@ -89,7 +89,7 @@ static void load_backend(void)
         rxvm_jit_get_backend_fn get_backend;
         _Static_assert(sizeof(get_backend) == sizeof(symbol), "POSIX dlsym function pointer size");
         memcpy(&get_backend, &symbol, sizeof(get_backend));
-        const rxvm_jit_backend_v7 *api = get_backend();
+        const rxvm_jit_backend_v8 *api = get_backend();
         if (compatible(api)) {
             backend.handle = handle;
             backend.api = api;

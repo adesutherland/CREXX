@@ -118,6 +118,17 @@ static int rxvm_jit_general_can_get_string_attr(const value *object, rxinteger i
            (object->attributes && object->attributes[(size_t)index - 1]);
 }
 
+static int rxvm_jit_general_can_minlinkattr1(const value *object, const value *base,
+                                             rxinteger offset) {
+    if (!object || !base) return 0;
+    rxinteger index;
+    if (!rxinteger_checked_add(base->int_value, offset, &index)) return 1;
+    /* The legacy handler converts a negative index to size_t in its growth
+     * test. Leave that case and malformed in-range storage to the VM. */
+    if (index < 0 || (uint64_t)index > SIZE_MAX) return 0;
+    return !index || (size_t)index > object->num_attributes;
+}
+
 static int rxvm_jit_general_can_recycle(const value *v) {
     if (!rxvm_jit_general_can_replace(v)) return 0;
     for (size_t i = 0; i < v->max_num_attributes; ++i) {
@@ -245,6 +256,7 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
     operation_(STOI_REG, 1, 1)                                                  \
     operation_(STOI_REG_REG, 2, 1)                                              \
     operation_(ITOS_REG, 1, 1)                                                  \
+    operation_(IDIV_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION())        \
     operation_(IEQ_REG_REG_INT, 2, !rxvm_value_native_ops(RXVM_JIT_GENERAL_VALUE(1))) \
     operation_(LOAD_REG_STRING, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION())         \
     operation_(LOADSETTP_REG_INT_INT, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION())   \
@@ -256,8 +268,15 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
     operation_(SWAPN_REG_REG_REG_REG, 4, 1)                                      \
     operation_(SWAPN_REG_REG_REG_REG_REG_REG, 6, 1)                              \
     operation_(SWAPN_REG_REG_REG_REG_REG_REG_REG_REG, 8, 1)                      \
+    operation_(SETTPSWAP_REG_INT_REG, 1, RXVM_JIT_GENERAL_VALUE(3))              \
     operation_(SWAPSETTP_REG_REG_REG_INT, 3, 1)                                  \
+    operation_(COPY_REG_REG, 2, !rxvm_native_payload_scan_required() || (       \
+            rxvm_jit_fused_can_discard(RXVM_JIT_GENERAL_VALUE(1)) &&             \
+            rxvm_jit_fused_can_discard(RXVM_JIT_GENERAL_VALUE(2))))               \
     operation_(SCOPY_REG_REG, 2, 1)                                               \
+    operation_(MINLINKATTR1_REG_REG_REG_INT, 0, rxvm_jit_general_can_minlinkattr1(   \
+            RXVM_JIT_GENERAL_VALUE(2), RXVM_JIT_GENERAL_VALUE(3),                 \
+            instruction[4].iconst))                                                \
     operation_(SGETATTR1_REG_INT_REG, 1, RXVM_JIT_GENERAL_VALUE(3) &&               \
             rxvm_jit_general_can_get_string_attr(RXVM_JIT_GENERAL_VALUE(3),       \
                                                 instruction[2].iconst))         \
@@ -275,6 +294,7 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
             RXVM_JIT_GENERAL_CONCAT_FITS(RXVM_JIT_GENERAL_VALUE(1)->string_length, \
                                         RXVM_JIT_GENERAL_VALUE(2)->string_length)) \
     operation_(STRLEN_REG_REG, 2, 1)                                              \
+    operation_(SNE_REG_REG_STRING, 2, RXVM_JIT_GENERAL_SCALAR_DESTINATION())     \
     operation_(STRPOS_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION())       \
     operation_(FNDBLNK_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&    \
             RXVM_JIT_GENERAL_VALUE(3)->int_value >= 0)                           \
@@ -282,6 +302,18 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
             RXVM_JIT_GENERAL_VALUE(3)->int_value >= 0)                           \
     operation_(SUBSTRING_REG_REG_REG_REG, 4, RXVM_JIT_GENERAL_SCALAR_DESTINATION()) \
     operation_(NULL_REG, 0, rxvm_jit_general_can_zero(run->locals, instruction, 1)) \
+    operation_(REFVALID_REG_REG, 2, rxvm_jit_general_can_zero(run->locals, instruction, 1)) \
+    operation_(REFSAME_REG_REG_REG, 3, rxvm_jit_general_can_zero(run->locals, instruction, 1)) \
+    operation_(ENDLIFE_REG, 1, 1)                                               \
+    operation_(ISINITIALIZED_REG_REG, 2, rxvm_jit_general_can_zero(run->locals, instruction, 1)) \
+    /* Only same-graph matching stays in the compiled region. The generic
+     * cross-graph path can relink, and resetting an aliased destination can
+     * remove the source type before the lookup. */                          \
+    operation_(ISTYPE_REG_REG_STRING, 2,                                         \
+            RXVM_JIT_GENERAL_VALUE(1) != RXVM_JIT_GENERAL_VALUE(2) &&             \
+            RXVM_JIT_GENERAL_VALUE(2)->object_type &&                           \
+            RXVM_JIT_GENERAL_VALUE(2)->object_type->graph == runtime_module_graph(run->module) && \
+            rxvm_jit_general_can_zero(run->locals, instruction, 1))             \
     operation_(NULLN_REG_REG, 0, rxvm_jit_general_can_zero(                       \
             run->locals, instruction, 2))                                       \
     operation_(NULLN_REG_REG_REG, 0, rxvm_jit_general_can_zero(                   \
@@ -459,6 +491,24 @@ static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
     return RXVM_JIT_GENERAL_HELPER_RETIRED;
 }
 
+/* A read-only lookup returns an in-procedure PC, or -1 so the original
+ * instruction handles an external target, malformed table or missing cell. */
+static int rxvm_jit_general_jumpr(void *opaque, size_t pc) {
+    rxvm_jit_general_run *run = opaque;
+    rxvm_jit_general_select_helper_frame(run);
+    const bin_code *words = run->canonical + pc;
+    const value *key = run->locals[words[1].index];
+    if (!key || (key->string_length && !key->string_value)) return -1;
+    size_t length = key->string_length, target;
+    while (length && key->string_value[length - 1] == ' ') --length;
+    string_constant *table = (string_constant *)(run->const_pool + words[2].index);
+    int found = rxvm_jtable_lookup(table, (const unsigned char *)key->string_value, length, &target);
+    if (found < 0) return -1;
+    if (!found) target = pc + 3;
+    const proc_runtime *owner = run->frame->procedure;
+    return target >= owner->start && target < owner->end && target <= INT_MAX ? (int)target : -1;
+}
+
 #undef RXVM_JIT_GENERAL_DECIMAL_COMPARE
 #undef RXVM_JIT_GENERAL_CONCAT_FITS
 #undef RXVM_JIT_GENERAL_PARSE_DESTINATIONS
@@ -483,6 +533,7 @@ rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode, rxvm_jit_itos_mo
     RXVM_JIT_GENERAL_OPERATIONS(RXVM_JIT_GENERAL_MATCH)
 #undef RXVM_JIT_GENERAL_MATCH
     case OP_SWAP_REG_REG: return rxvm_jit_general_swap;
+    case OP_JUMPR_REG_BINARY: return rxvm_jit_general_jumpr;
     default: return NULL;
     }
 }

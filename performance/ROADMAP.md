@@ -742,6 +742,22 @@ with Adrian.
       separate from the conversion opportunity below. Use the
       [cold-command budget](../research/rxvm-jit/vm/README.md#measuring-one-compiled-traversal)
       to compare work saved after entry with compilation and total time.
+      **Continuous calls in `indexvalues` implemented.** On the frozen
+      records input the boxed group returns directly from `settle`,
+      `metrics`, `valuespace` and `charge`, then completes the growing
+      `MINLINKATTR1` in the same native activation on both hosts. The
+      matched calls-only control exits at that instruction. The complete
+      group still exits at the earlier `valuekind`, `inputs` and `input`
+      calls. An ordered checkpoint probe counts retired work across callees
+      and discards a partial observation on a VM handoff. See the
+      [indexvalues configuration](../research/rxvm-jit/vm/README.md#continuous-calls-in-indexvalues).
+      Most removed link exits moved to those earlier calls on subsequent
+      iterations. The cold command remained slower than stock on both
+      hosts and gained no material time against the same group compiled
+      and then interpreted. Stock sampling on the Mac bounds the gain
+      available from the complete subtree. For a cheaper-call experiment,
+      measure frame handling on the repeated owner and revision checks
+      against the same compiled group before widening coverage further.
       The `ownerlive` call to `matchesstamp` is a separate measured
       opportunity outside the projection/storage walks. Preserve owner
       validity and revision checks when specializing the call chain.

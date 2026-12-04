@@ -1457,8 +1457,8 @@ void dispose_backend(rxvm_jit_program *program) {
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 extern "C" __attribute__((visibility("default")))
-const rxvm_jit_backend_v7 *rxvm_jit_get_backend_v7() {
-    static const rxvm_jit_backend_v7 api = {
+const rxvm_jit_backend_v8 *rxvm_jit_get_backend_v8() {
+    static const rxvm_jit_backend_v8 api = {
         sizeof(rxvm_jit_region), sizeof(rxvm_jit_method), sizeof(rxvm_jit_state),
         sizeof(rxvm_jit_program), sizeof(rxvm_jit_general_node), sizeof(rxvm_jit_general_frame),
         sizeof(rxvm_jit_recursive), sizeof(rxvm_jit_recursive_procedure),
