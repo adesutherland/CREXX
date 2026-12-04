@@ -642,6 +642,10 @@ with Adrian.
       callees, especially the advisory request getter. Use the discovery-only
       control and measure LLVM startup and code generation independently
       when deciding whether a candidate has enough remaining work to compile.
+      Compare a single named attempt with and without installing its generated
+      entries. Match the image, trigger call and heat, and emitted object.
+      Park discovery in both runs at the decision and measure execution to
+      the same VM boundary, with setup and retirement visible separately.
       See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.

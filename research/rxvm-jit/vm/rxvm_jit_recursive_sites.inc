@@ -116,11 +116,13 @@ static int install_recursive(rxvm_jit_sites *sites, site_record *root, int priva
 
 rxvm_jit_recursive_probe *rxvm_jit_recursive_probes(rxvm_jit_sites *sites)
 {
+    rxvm_jit_recursive_comparison *comparison = sites->recursive_comparison;
+    if (comparison) comparison->armed = recursive_comparison_now(comparison);
     return sites->recursive_candidates ? sites->recursive_probes : NULL;
 }
 
 uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *sites, const stack_frame *frame,
-        const bin_code *source, int private_opcode)
+        const bin_code *source, int private_opcode, rxvm_jit_recursive_probe **armed_probes)
 {
     if (frame->invocation || !frame->parent) return 0;
     const proc_runtime *procedure = frame->procedure;
@@ -170,24 +172,42 @@ uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *sites, const stack_frame *fram
     record->recursive_call_pc = call_pc;
     if (record->recursive_reentries < sites->threshold) return 0;
     candidate->done = 1;
+    rxvm_jit_recursive_comparison *comparison = sites->recursive_comparison;
+    if (comparison) {
+        comparison->decided = recursive_comparison_now(comparison);
+        comparison->module = mod->module_number;
+        comparison->procedure_pc = procedure->start;
+        comparison->call_module = record->recursive_call_module;
+        comparison->call_pc = call_pc;
+        comparison->heat = record->recursive_reentries;
+        comparison->members = count;
+        /* Both inline and outlined CALL transitions read this same pointer. */
+        *armed_probes = NULL;
+    }
     if (count > RECURSIVE_GROUP_LIMIT) {
         record->refusal = "recursive-procedure-budget";
-        return UINT32_MAX;
-    }
-    if (sites->recursive_attempts >= RECURSIVE_COMPILE_ATTEMPTS) {
+    } else if (sites->recursive_attempts >= RECURSIVE_COMPILE_ATTEMPTS) {
         record->refusal = "recursive-compilation-budget";
-        return UINT32_MAX;
+    } else {
+        ++sites->recursive_attempts;
+        const uint64_t start = sites->profile_path ? jit_profile_now_ns() : 0;
+        const int compiled = compile_recursive(sites, mod, procedure, record, members, count);
+        if (start) record->jit_compile_ns = elapsed_ns(start, jit_profile_now_ns());
+        if (comparison) {
+            comparison->compiled_at = recursive_comparison_now(comparison);
+            comparison->compiled = compiled;
+            if (compiled) comparison->bodies = record->site.region.recursive->count;
+        }
+        if (compiled && (!comparison || comparison->install) &&
+            !install_recursive(sites, record, private_opcode)) {
+            record->refusal = "recursive-entry-installation";
+            rxvm_jit_dispose(&record->site.program);
+        }
     }
-    ++sites->recursive_attempts;
-    const uint64_t start = sites->profile_path ? jit_profile_now_ns() : 0;
-    const int compiled = compile_recursive(sites, mod, procedure, record, members, count);
-    if (start) {
-        const uint64_t end = jit_profile_now_ns();
-        if (end >= start) record->jit_compile_ns = end - start;
-    }
-    if (compiled && !install_recursive(sites, record, private_opcode)) {
-        record->refusal = "recursive-entry-installation";
-        rxvm_jit_dispose(&record->site.program);
+    if (comparison) {
+        comparison->decision = record->refusal ? record->refusal : "compiled";
+        comparison->patches = sites->patch_count;
+        comparison->resumed = recursive_comparison_now(comparison);
     }
     return UINT32_MAX;
 }

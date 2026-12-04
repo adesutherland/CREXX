@@ -177,6 +177,7 @@ struct rxvm_jit_sites {
     const char *call_region_procedure;
     const char *recursive_procedure;
     int recursive_cycle_entries;
+    rxvm_jit_recursive_comparison *recursive_comparison;
     recursive_candidate *recursive_candidates;
     rxvm_jit_recursive_probe recursive_probes[RXVM_JIT_RECURSIVE_PROBE_SLOTS];
     size_t recursive_attempts;
@@ -239,6 +240,81 @@ static uint64_t jit_profile_now_ns(void)
     return 0;
 }
 
+static uint64_t recursive_comparison_now(const rxvm_jit_recursive_comparison *comparison)
+{
+    return comparison->clock ? jit_profile_now_ns() : 0;
+}
+
+static uint64_t elapsed_ns(uint64_t start, uint64_t end)
+{
+    return start && end >= start ? end - start : 0;
+}
+
+void rxvm_jit_recursive_comparison_finish(rxvm_jit_recursive_comparison *comparison)
+{
+    comparison->finished = recursive_comparison_now(comparison);
+}
+
+void rxvm_jit_recursive_comparison_retire(rxvm_jit_sites *sites,
+        rxvm_jit_recursive_comparison *comparison, int early)
+{
+    const uint64_t start = recursive_comparison_now(comparison);
+    rxvm_jit_sites_destroy(sites);
+    comparison->retirement_ns = elapsed_ns(start, recursive_comparison_now(comparison));
+    comparison->retired_early = early;
+}
+
+void rxvm_jit_recursive_comparison_report(const rxvm_jit_recursive_comparison *comparison, int rc)
+{
+    const uint64_t end = recursive_comparison_now(comparison);
+    FILE *out = fopen(comparison->path, "w");
+    if (!out) {
+        fprintf(stderr, "RXVM recursive JIT comparison: cannot open %s\n", comparison->path);
+        return;
+    }
+    fputs("mode,clock,decision,module,procedure_pc,call_module,call_pc,heat,threshold,"
+          "members,bodies,compiled,patches,entered,retired_early,rc,prefix_ns,compile_ns,"
+          "setup_ns,suffix_ns,retirement_ns,suffix_with_cleanup_ns\n", out);
+    fprintf(out, "%s,%d,%s,%zu,%zu,%zu,%zu,%" PRIu64 ",%" PRIu64 ",%zu,%zu,%d,"
+            "%zu,%d,%d,%d,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
+            ",%" PRIu64 "\n",
+            comparison->install ? "native" : "interpret", comparison->clock,
+            comparison->decision ? comparison->decision : "cold", comparison->module,
+            comparison->procedure_pc, comparison->call_module, comparison->call_pc,
+            comparison->heat, comparison->threshold, comparison->members, comparison->bodies,
+            comparison->compiled, comparison->patches, comparison->entered,
+            comparison->retired_early, rc, elapsed_ns(comparison->armed, comparison->decided),
+            elapsed_ns(comparison->decided, comparison->compiled_at),
+            elapsed_ns(comparison->compiled_at, comparison->resumed),
+            elapsed_ns(comparison->resumed, comparison->finished), comparison->retirement_ns,
+            elapsed_ns(comparison->resumed, end));
+    if (fclose(out) != 0)
+        fprintf(stderr, "RXVM recursive JIT comparison: cannot write %s\n", comparison->path);
+}
+
+static void prepare_recursive_comparison(rxvm_jit_sites *sites, const char *profile,
+        rxvm_jit_recursive_comparison *comparison)
+{
+    const char *mode = getenv("CREXX_RXVM_JIT_RECURSIVE_COMPARE");
+    if (!mode || !*mode) return;
+    const int install = strcmp(mode, "native") == 0;
+    const char *path = getenv("CREXX_RXVM_JIT_RECURSIVE_COMPARE_OUTPUT");
+    const char *backedges = getenv("CREXX_RXVM_JIT_RECURSIVE_BACKEDGES");
+    if ((!install && strcmp(mode, "interpret") != 0) || !path || !*path ||
+        !sites->recursive_procedure || (profile && *profile) ||
+        (backedges && strcmp(backedges, "1") == 0)) {
+        fputs("RXVM recursive JIT comparison requires interpret or native, a named procedure, "
+              "an output path, and profiling and backedges disabled\n", stderr);
+        return;
+    }
+    const char *clock = getenv("CREXX_RXVM_JIT_RECURSIVE_COMPARE_CLOCK");
+    *comparison = (rxvm_jit_recursive_comparison){
+        .path = path, .install = install, .clock = !clock || strcmp(clock, "0") != 0,
+        .threshold = sites->threshold,
+    };
+    sites->recursive_comparison = comparison;
+}
+
 static void parse_call_region(rxvm_jit_sites *sites, const char *text)
 {
     const char *name_end = text ? strchr(text, ':') : NULL;
@@ -275,7 +351,7 @@ static void parse_call_region(rxvm_jit_sites *sites, const char *text)
     sites->call_region_depth = depth;
 }
 
-rxvm_jit_sites *rxvm_jit_sites_create(void)
+rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
 {
     rxvm_jit_sites *sites = calloc(1, sizeof(*sites));
     if (sites) {
@@ -313,6 +389,7 @@ rxvm_jit_sites *rxvm_jit_sites_create(void)
             sites->recursive_procedure = getenv("CREXX_RXVM_JIT_RECURSIVE_PROCEDURE");
             if (sites->recursive_procedure && !*sites->recursive_procedure)
                 sites->recursive_procedure = NULL;
+            prepare_recursive_comparison(sites, path, comparison);
         }
         sites->general_mode = call_region || recursive || (mode && strcmp(mode, "general") == 0);
         sites->general_direct = sites->general_mode && general_direct &&

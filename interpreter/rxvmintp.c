@@ -6196,6 +6196,12 @@ typedef struct {
     int observe_backedges;
 } rxvm_jit_entry_request;
 
+typedef enum {
+    RXVM_JIT_RECURSIVE_OBSERVE_NONE,
+    RXVM_JIT_RECURSIVE_OBSERVE_PROFILE,
+    RXVM_JIT_RECURSIVE_OBSERVE_FIRST_ENTRY
+} rxvm_jit_recursive_observation;
+
 typedef struct {
     rxvm_jit_sites *sites;
     rxvm_jit_entry_request *request;
@@ -6207,6 +6213,8 @@ typedef struct {
     uint64_t generation;
     size_t module_count;
     int profile_enabled;
+    rxvm_jit_recursive_observation recursive_observation;
+    int *recursive_witness;
 } rxvm_jit_call_boundary;
 
 static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_call1_handoff(
@@ -7764,7 +7772,11 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
 
 /* Interpreter */
 static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
-        rxvm_context *context, int argc, char *argv[]) {
+        rxvm_context *context, int argc, char *argv[]
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+        , rxvm_jit_recursive_comparison *jit_recursive_comparison
+#endif
+) {
     proc_runtime *procedure = 0;
     proc_runtime *step_handler = 0;
     int rc = 0;
@@ -8049,7 +8061,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         int methods = jit_method_cache ||
                       (enabled && strcmp(enabled, "methods-uncached") == 0);
         if (methods || loops || caller_loop || jit_fused || jit_general) {
-            jit_sites = rxvm_jit_sites_create();
+            jit_sites = rxvm_jit_sites_create(jit_recursive_comparison);
             jit_generation = context->semantic_generation;
             jit_module_count = context->num_modules;
             if (jit_sites) {
@@ -8087,7 +8099,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                 jit_call_boundary = (rxvm_jit_call_boundary) {
                     .sites = jit_sites, .request = &jit_request,
                     .generation = jit_generation, .module_count = jit_module_count,
-                    .profile_enabled = profile && *profile
+                    .profile_enabled = profile && *profile,
+                    .recursive_observation = profile && *profile
+                        ? RXVM_JIT_RECURSIVE_OBSERVE_PROFILE : RXVM_JIT_RECURSIVE_OBSERVE_NONE,
                 };
                 if (caller_loop) jit_caller_loop = &jit_call_boundary;
                 if (jit_method_cache && handoff && strcmp(handoff, "1") == 0)
@@ -8577,8 +8591,7 @@ rxvm_jit_enter_general:
         const int recursive = jit_site->region.recursive != NULL;
         rxvm_jit_general_result_kind result = recursive ?
                 rxvm_jit_execute_recursive(jit_site, context, current_frame, &jit_poll,
-                    interrupt_object, diagnostic_owners, work1, jit_call_boundary.profile_enabled,
-                    &resume) :
+                    interrupt_object, diagnostic_owners, work1, &jit_call_boundary, &resume) :
                 rxvm_jit_execute_general(jit_site, context, current_frame, &jit_poll, interrupt_object,
                     diagnostic_owners, work1, jit_call_boundary.profile_enabled, &resume);
         if (result == RXVM_JIT_GENERAL_RETRY) {
@@ -8714,7 +8727,10 @@ rxvm_jit_enter:
 
 rxvm_jit_retire:
     /* Any installed opcode is restored before releasing its native entry. */
-    rxvm_jit_sites_destroy(jit_sites);
+    if (jit_recursive_comparison->path)
+        rxvm_jit_recursive_comparison_retire(jit_sites, jit_recursive_comparison, 1);
+    else
+        rxvm_jit_sites_destroy(jit_sites);
     jit_sites = NULL;
     jit_request.target = NULL;
     jit_request.rejected = NULL;
@@ -8761,7 +8777,11 @@ CASE_START:
                         rxvm_jit_recursive_probe_slot(&jit_request, current_frame->procedure);
                 probe->procedure = current_frame->procedure;
                 probe->skip = rxvm_jit_recursive_visit(jit_sites, current_frame,
-                                                      call_source, RXVM_PRIVATE_JIT_LOOP);
+                        call_source, RXVM_PRIVATE_JIT_LOOP, &jit_request.recursive_probes);
+                if (!jit_request.recursive_probes && jit_recursive_comparison->patches) {
+                    jit_call_boundary.recursive_observation = RXVM_JIT_RECURSIVE_OBSERVE_FIRST_ENTRY;
+                    jit_call_boundary.recursive_witness = &jit_recursive_comparison->entered;
+                }
                 if (pending_interrupts) goto INTERRUPT;
                 goto rxvm_jit_interpret;
             }
@@ -9319,7 +9339,13 @@ START_OF_INSTRUCTIONS
     interprt_finished:
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
-    if (jit_sites) rxvm_jit_sites_destroy(jit_sites);
+    if (jit_recursive_comparison->path) {
+        rxvm_jit_recursive_comparison_finish(jit_recursive_comparison);
+        if (jit_sites)
+            rxvm_jit_recursive_comparison_retire(jit_sites, jit_recursive_comparison, 0);
+    } else if (jit_sites) {
+        rxvm_jit_sites_destroy(jit_sites);
+    }
 #endif
 
     if (current_module && pc) {
@@ -9516,7 +9542,12 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
     context->active.callback_signal = callback_signal;
     context->active.callback_capture = capture_out;
     context->active.callback_diagnostic = diagnostic_out;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    rxvm_jit_recursive_comparison jit_recursive_comparison = {0};
+    rc = rxvm_run_owned_core(context, argc, argv, &jit_recursive_comparison);
+#else
     rc = rxvm_run_owned_core(context, argc, argv);
+#endif
     /* A nested root temporarily points the shared decimal provider at its
      * own frame. Restore the live outer frame before the callback resumes;
      * after a top-level run do not retain a pointer to a freed root frame. */
@@ -9533,6 +9564,10 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
             RXVM_WORKER_TRANSITION_OK) {
         abort();
     }
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (jit_recursive_comparison.path)
+        rxvm_jit_recursive_comparison_report(&jit_recursive_comparison, rc);
+#endif
     return rc;
 }
 

@@ -620,6 +620,49 @@ its incoming call count from the ordinary VM's selected-procedure panel.
 For `llrxas`, locate the call to `project` in `projectbody`'s PHI-input
 loop in the disassembly of the current image.
 
+#### Measuring one compiled traversal
+
+Use the same VM, image, threshold, entry policy and exact procedure name for
+the two `CREXX_RXVM_JIT_RECURSIVE_COMPARE` modes. Both run the same discovery
+and LLVM compilation and disarm recursive discovery at the threshold decision.
+`interpret` retains the compiled region until retirement and executes the
+ordinary interpreter suffix. `native` installs the generated entries for that
+suffix. Leave `CREXX_RXVM_JIT_PROFILE` unset and backedge selection disabled.
+
+```sh
+CREXX_RXVM_JIT=recursive \
+CREXX_RXVM_JIT_RECURSIVE_PROCEDURE=project \
+CREXX_RXVM_JIT_RECURSIVE_COMPARE=interpret \
+CREXX_RXVM_JIT_RECURSIVE_COMPARE_OUTPUT="$scratch/interpret.csv" \
+  "$build/bin/rxbvm_jit" "$image"
+```
+
+Run the same command with `native` and a separate output path. Check the
+program output and status and match `module`, `procedure_pc`, `call_module`,
+`call_pc`, `heat`, `threshold`, `members` and `bodies`. Both rows should have
+`decision=compiled`, `compiled=1` and `retired_early=0`. The native row needs
+positive `patches` and `entered=1`. Those fields should both be zero for the
+interpreted row. `entered` witnesses one valid call into generated code without
+instruction, helper or recursive call counts.
+
+The monotonic `prefix_ns` includes interpreted work from arming discovery to
+the threshold decision. `compile_ns` includes validation, decoding and LLVM
+materialization. `setup_ns` includes the installation decision and any patching.
+`suffix_ns` spans resumed dispatch through bytecode termination before normal
+JIT retirement. `suffix_with_cleanup_ns` extends to the end of the owned VM
+request, including JIT disposal, frame and signal cleanup and worker retirement.
+`retirement_ns` is the JIT disposal part of that interval. Deferred
+initialization reached by the request is included in the interval that
+executes it. These durations are request phases and do not measure cumulative
+time inside the recursive procedure alone.
+
+The clock-free control uses `CREXX_RXVM_JIT_RECURSIVE_COMPARE_CLOCK=0` with the
+same comparison and leaves all duration fields zero. On macOS and Linux this
+control can also use `CREXX_RXVM_JIT_GENERAL_OBJECT` with a separate fresh
+absolute path for each arm. Compare those objects' bytes to verify code
+generation separately from timing. Keep object dumping disabled in the timed
+runs.
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.

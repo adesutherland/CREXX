@@ -47,6 +47,52 @@ def check_async(vm, image, root, env):
                     for item in compiled[0]["general_exits_by_pc"].split("|")), compiled)
 
 
+def check_matched_suffix(vm, image, root, env, reference):
+    selection = None
+    has_object_capture = sys.platform in ("darwin", "linux")
+    for clock in (("0", "1") if has_object_capture else ("0",)):
+        objects = []
+        for mode in ("interpret", "native"):
+            report = root / f"comparison-{clock}-{mode}.csv"
+            options = dict(env, CREXX_RXVM_JIT="recursive", CREXX_RXVM_JIT_HOT_THRESHOLD="2",
+                           CREXX_RXVM_JIT_RECURSIVE_PROCEDURE="project",
+                           CREXX_RXVM_JIT_RECURSIVE_COMPARE=mode,
+                           CREXX_RXVM_JIT_RECURSIVE_COMPARE_OUTPUT=str(report),
+                           CREXX_RXVM_JIT_RECURSIVE_COMPARE_CLOCK=clock)
+            if has_object_capture and clock == "0":
+                object_path = report.with_suffix(".o")
+                objects.append(object_path)
+                options["CREXX_RXVM_JIT_GENERAL_OBJECT"] = str(object_path)
+            same_execution(reference, execute([vm, image], options))
+            with report.open(newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            require(len(rows) == 1, rows)
+            row = rows[0]
+            require(row["mode"] == mode and row["clock"] == clock
+                    and row["decision"] == "compiled" and row["compiled"] == "1"
+                    and row["heat"] == row["threshold"] == "2" and row["members"] == "2"
+                    and row["retired_early"] == row["rc"] == "0", row)
+            expected_native = mode == "native"
+            require((int(row["patches"]) > 0) == expected_native
+                    and row["entered"] == str(int(expected_native)), row)
+            current = tuple(row[key] for key in
+                            ("module", "procedure_pc", "call_module", "call_pc", "members", "bodies"))
+            if selection is None:
+                selection = current
+            require(current == selection, (selection, current))
+            times = [int(row[key]) for key in ("prefix_ns", "compile_ns", "setup_ns",
+                     "suffix_ns", "retirement_ns", "suffix_with_cleanup_ns")]
+            if clock == "0":
+                require(not any(times), row)
+            else:
+                prefix, compilation, _, suffix, retire, inclusive = times
+                require(prefix > 0 and compilation > 0 and suffix > 0
+                        and inclusive >= suffix + retire, row)
+        if objects:
+            first, second = (path.read_bytes() for path in objects)
+            require(bool(first) and first == second, "matched recursive object changed between arms")
+
+
 def main():
     mode, assembler, stock, jit = sys.argv[1:]
     env = {key: value for key, value in os.environ.items() if not key.startswith("CREXX_RXVM_JIT")}
@@ -62,6 +108,7 @@ def main():
         require((reference.returncode, reference.stdout, reference.stderr) == (0, EXPECTED, ""),
                 reference)
         same_execution(reference, execute([jit, image], env))
+        check_matched_suffix(jit, image, root, env, reference)
 
         standard = None
         for threshold, backedges, cycle_entries in (

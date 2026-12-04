@@ -27,10 +27,24 @@ typedef struct rxvm_jit_site {
 int rxvm_jit_reusable_identity(const struct module *mod, const rxvm_jit_region *region,
                                unsigned char digest[RXVM_JIT_IMAGE_DIGEST_SIZE]);
 
+/* A single scoped decision in an owned VM request. Keep the witness alive
+ * through VM and JIT retirement, including early execution-image invalidation. */
+typedef struct rxvm_jit_recursive_comparison {
+    const char *path, *decision;
+    int install, clock, compiled, entered, retired_early;
+    size_t module, procedure_pc, call_module, call_pc, members, bodies, patches;
+    uint64_t heat, threshold;
+    uint64_t armed, decided, compiled_at, resumed, finished, retirement_ns;
+} rxvm_jit_recursive_comparison;
+
 /* Instantiate only for the opted-in, owned switch VM run. Destroy before
  * permitting an entry from a different execution-image generation. */
-rxvm_jit_sites *rxvm_jit_sites_create(void);
+rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *);
 void rxvm_jit_sites_destroy(rxvm_jit_sites *sites);
+void rxvm_jit_recursive_comparison_finish(rxvm_jit_recursive_comparison *);
+void rxvm_jit_recursive_comparison_retire(rxvm_jit_sites *,
+        rxvm_jit_recursive_comparison *, int early);
+void rxvm_jit_recursive_comparison_report(const rxvm_jit_recursive_comparison *, int rc);
 #ifdef CREXX_RXVM_JIT_REJECT_STORAGE
 /* Use the zero-initialized table owned by this execution's site allocation. */
 rxvm_jit_rejected_edge *rxvm_jit_sites_rejected_edges(rxvm_jit_sites *sites);
@@ -59,7 +73,8 @@ typedef struct rxvm_jit_recursive_probe {
 rxvm_jit_recursive_probe *rxvm_jit_recursive_probes(rxvm_jit_sites *);
 /* Observe the actual child activation selected by an interpreted direct call. */
 uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *, const struct stack_frame *,
-        const union bin_code *call_source, int private_opcode);
+        const union bin_code *call_source, int private_opcode,
+        rxvm_jit_recursive_probe **armed_probes);
 
 /* Visit a method at the canonical instruction after its executed prologue. */
 const rxvm_jit_site *rxvm_jit_method_visit(rxvm_jit_sites *sites,

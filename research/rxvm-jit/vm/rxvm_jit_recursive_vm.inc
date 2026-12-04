@@ -137,7 +137,7 @@ static int rxvm_jit_step_recursive(void *opaque, rxvm_jit_state *state, uint32_t
 static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recursive(
         const rxvm_jit_site *site, rxvm_context *vm, stack_frame *root,
         rxvm_jit_poll_state *poll, value **interrupt_object, value *diagnostic_owners,
-        value *scratch, int profile, rxvm_jit_general_result *result) {
+        value *scratch, rxvm_jit_call_boundary *boundary, rxvm_jit_general_result *result) {
     const rxvm_jit_recursive *group = site->region.recursive;
     const rxvm_jit_recursive_procedure *procedure = &group->procedures[site->recursive_procedure];
     if (!root->locals || root->number_locals < procedure->frame.locals_count ||
@@ -185,7 +185,14 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
         clear_value(&run.fault.payload);
         return RXVM_JIT_GENERAL_INVALID;
     }
-    if (profile) rxvm_jit_site_record(site, returned ? RXVM_JIT_EXIT_RESUME : outcome, &state);
+    if (boundary->recursive_observation) {
+        if (boundary->recursive_observation == RXVM_JIT_RECURSIVE_OBSERVE_PROFILE) {
+            rxvm_jit_site_record(site, returned ? RXVM_JIT_EXIT_RESUME : outcome, &state);
+        } else {
+            *boundary->recursive_witness = 1;
+            boundary->recursive_observation = RXVM_JIT_RECURSIVE_OBSERVE_NONE;
+        }
+    }
     *result = (rxvm_jit_general_result) {
         .frame = active, .pc = state.exit_pc, .outcome = outcome,
         .retry_instruction = outcome == RXVM_JIT_EXIT_GUARD ||
