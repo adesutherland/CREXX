@@ -11,6 +11,7 @@
 
 namespace diagram {
 inline constexpr double geometry_epsilon = 1e-6;
+inline constexpr double position_limit = 100000000;
 inline constexpr double clearance = 8;
 inline constexpr char preferred_position_name[] = "preferred-position";
 inline constexpr int preferred_position_capabilities = 7;
@@ -26,6 +27,10 @@ public:
 };
 struct Point { double x = 0, y = 0; };
 struct Preference { std::string node; Point target; double weight; };
+enum class Axis { X, Y };
+inline unsigned axis_bit(Axis axis) { return axis == Axis::X ? 1u : 2u; }
+inline double &coordinate(Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
+inline double coordinate(const Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
 enum class ConnectorStyle { Square, Rounded, Flowing };
 struct PathCommand {
     char op;
@@ -38,6 +43,15 @@ struct Node {
     bool pinned = false;
     Point anchor;
     std::optional<std::size_t> parent;
+    unsigned axis_pins = 0;
+    double movement_weight = 1;
+    unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
+};
+enum class PortSide { West, East, North, South };
+struct Port {
+    std::string id;
+    PortSide side;
+    double fraction;
 };
 struct Container {
     std::string id, label;
@@ -46,16 +60,31 @@ struct Container {
     // Bounds are derived from node positions for a fitted snapshot.
     Point position;
     double width = 0, height = 0;
+    std::vector<Port> ports;
 };
 struct Edge {
     std::string id, source_port, target_port;
     std::size_t source = 0, target = 0;
     std::vector<Point> points;
+    // Use the container index for a frame endpoint and the node index otherwise.
+    bool source_frame = false, target_frame = false;
+    bool node_only() const noexcept { return !source_frame && !target_frame; }
 };
 struct AboveConstraint {
     std::string id;
     std::size_t upper, lower;
     double gap;
+};
+struct AxisRelation {
+    std::string id;
+    Axis axis;
+    std::size_t first, second;
+    std::optional<double> gap; // An empty gap aligns centres; otherwise separate the ordered edges.
+};
+struct EdgeLength {
+    std::string id;
+    std::size_t edge;
+    double length, weight;
 };
 struct Settings { std::int64_t seed = 1; bool use_previous = false; };
 struct Identity { std::uint64_t number; };
@@ -68,6 +97,8 @@ struct LayoutInput {
     std::vector<Container> containers;
     std::vector<Edge> edges;
     std::vector<AboveConstraint> constraints;
+    std::vector<AxisRelation> axis_relations;
+    std::vector<EdgeLength> edge_lengths;
 };
 struct Positions {
     std::shared_ptr<const LayoutInput> input;
@@ -111,6 +142,7 @@ struct Document {
     std::shared_ptr<const Snapshot> last_result;
     void add_node(std::string id, std::string label, double width, double height);
     void add_container(std::string id, std::string label, double padding);
+    void add_port(std::string frame, std::string name, std::string_view side, double fraction);
     void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
@@ -118,7 +150,14 @@ struct Document {
     void move(const std::string &id, Point delta);
     void pin(const std::string &id, Point anchor);
     void unpin(const std::string &id);
+    void pin_axis(const std::string &id, std::string_view axis, double anchor);
+    void unpin_axis(const std::string &id, std::string_view axis);
     void add_above(std::string id, std::string upper, std::string lower, double gap);
+    void add_alignment(std::string id, std::string_view axis, const std::string &first, const std::string &second);
+    void add_separation(std::string id, std::string_view axis, const std::string &first,
+        const std::string &second, double gap);
+    void add_edge_length(std::string id, const std::string &edge, double length, double weight);
+    void set_movement_weight(const std::string &id, double weight);
     void remove_constraint(const std::string &id);
     void set_connector_style(std::string_view style);
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
@@ -129,6 +168,11 @@ struct Document {
 private:
     ConnectorStyle connector_style_ = ConnectorStyle::Square;
     std::vector<AboveConstraint> constraints_;
+    std::vector<AxisRelation> axis_relations_;
+    std::vector<EdgeLength> edge_lengths_;
+    void check_constraint_id(const std::string &id, const char *operation) const;
+    void add_axis_relation(std::string id, std::string_view axis, const std::string &first,
+        const std::string &second, std::optional<double> gap, const char *operation);
 };
 
 /** Validate complete UTF-8/XML text; labels additionally reject CR/LF. */

@@ -1,12 +1,13 @@
 # cREXX diagram generator
 
-**STEP03 through STEP04.5 passed the local macOS ARM64 Debug component checks.**
+**STEP03 and STEP04 are complete for the local macOS ARM64 Debug component.**
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
 Rexx can request a weighted target for a node while preserving pins and named
 above relations, then route square, rounded or flowing connectors. Owned SVG/JSON include the
 drawn paths, placement provenance and routing metrics. Rexx authors can group
-nodes in nested frames and move a frame with its children. This README remains the
+nodes in nested frames, connect to a named frame port, refine positions using
+axis pins and weighted edge lengths, and replay edits by object ID. This README remains the
 single scope and plan. Qualification is bounded to the contracts below and
 focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
 
@@ -422,8 +423,8 @@ there is no JSON parsing or native forwarding implementation of its algorithm.
 | `.diagram..layout_settings(seed=.int,use_previous=.boolean)` | Immutable settings; seed in 1..2147483647. Deterministic algorithms record but do not use the seed. |
 | `document.capture(settings=.diagram..layout_settings)` | Immutable `.diagram..layout_input` containing document identity, model revision, measured graph, working previous positions, hard pins and settings. |
 | `input.node_ids`, `input.widths`, `input.heights` | Copied `.string[*]` / `.float[*]` arrays, one-based in Rexx, stable insertion order. |
-| `input.edge_sources`, `input.edge_targets` | Copied `.int[*]` arrays of one-based node indices; no backend objects. |
-| `input.previous_x`, `input.previous_y`, `input.pin_x`, `input.pin_y`, `input.pinned` | Copied `.float[*]` / `.int[*]` arrays aligned with node IDs; pin mask is 0/1. Missing previous geometry uses zero-filled arrays and `has_previous()=false`. |
+| `input.edge_sources`, `input.edge_targets` | Copied `.int[*]` arrays of one-based node indices for node-to-node edges. STEP04.6 adds owner and port IDs for every edge. |
+| `input.previous_x`, `input.previous_y`, `input.pin_x`, `input.pin_y`, `input.pinned` | Copied arrays aligned with node IDs. `pinned()` reports 1 for any pinned axis and 0 otherwise. `pin_axes()` gives the individual bits. Missing previous geometry uses zero-filled arrays and `has_previous()=false`. |
 | `input.document_id`, `input.revision`, `input.seed`, `input.use_previous`, `input.has_previous`, `input.has_cycles` | Immutable scalar getters: string identity, integer revision/seed and booleans. |
 | `.diagram..positions(input=.diagram..layout_input,algorithm=.string,capabilities=.int)` | Mutable candidate bound to that exact input/settings snapshot; no pointer/identity lookup registry. |
 | `positions.set(id=.string,x=.float,y=.float)` | `.int`; one finite top-left position per known node ID. Unknown/duplicate IDs or invalid coordinates make the candidate fail explicitly. |
@@ -649,13 +650,13 @@ several edits and need a child before publishing geometry. Frames must fit
 the world coordinate range and may enclose only their descendants.
 `document.move(container,dx,dy)` translates every descendant exactly once.
 Child offsets are measured from the immediate frame's top-left. A nonzero
-group move with an absolutely pinned descendant fails. Validate the move
+group move that changes a pinned descendant coordinate fails. Validate the move
 before committing it, preserving the last successful snapshot on failure.
 
 Route connectors through the existing named child ports. The boundary of
 an endpoint's ancestor frame is traversable. Unrelated frames act as
-obstacles. Frame-owned connection ports and automatic compound layout are
-later work. Emit frame bounds, parent IDs and local positions alongside
+obstacles. STEP04.6 adds frame ports and STEP04.7 adds automatic cluster
+placement. Emit frame bounds, parent IDs and local positions alongside
 world geometry, and draw labelled frames behind their children. With frames
 present, the JSON includes a top-level `containers` array. Each node and
 frame has a `parent` ID (null at the root) and a `local` coordinate pair.
@@ -678,6 +679,93 @@ points, then reroute. Compare the two actual renders in a common viewport,
 including frame and child deltas, child ports, changed route IDs and
 crossings. Check nested translation, invalid membership, pins, overlap,
 and routing around an unrelated container in the package component suite.
+
+## STEP04.6–STEP04.8 contracts
+
+**STEP04.6 — Named frame ports (AC05).** Declare a port with
+`document.add_port(frame,name,side,fraction)`. The fraction ranges from zero
+to one along a west/east edge from top to bottom, or a north/south edge from
+left to right. Use the same `add_edge` endpoint ID and port-name arguments
+for nodes and frames. Fit frames before resolving their ports. Report the
+world point, side and fraction in owned geometry, draw the named attachment
+and enforce the outward direction and clearance on the actual route. Verify
+frame movement, nested boundaries, invalid ports and snapshot preservation.
+Keep node-only Rexx positioners' graph indices valid and expose the original
+endpoint identities separately for compound-aware consumers.
+
+For an external edge the terminal segment meets the frame from the outside.
+An edge from a frame to its own descendant uses the inner face and stays
+inside the enclosing rectangle. Each approach has an eight-point straight
+run. Child nodes retain their ordinary east and west ports. Frame ports
+appear under `containers[].ports[name]` with `side`, `fraction` and world
+`point`. The corresponding SVG circle carries `data-frame` and `data-port`.
+Capture methods `edge_ids()`, `edge_source_ids()`, `edge_target_ids()`,
+`edge_source_ports()` and `edge_target_ports()` cover every edge in insertion
+order. `edge_sources()` and `edge_targets()` give one-based indices for
+node-to-node edges. The supplied Rexx DAG positioner diagnoses frame endpoints.
+
+**STEP04.7 — Automatic compound placement and adjustable refinement (AC04,
+AC05).** Start grouped diagrams with native dot clusters. Preserve measured
+leaf boxes and fit owned frames. Reject unsupported placement combinations
+explicitly. On resolved positions support x/y pins, centre alignment,
+ordered minimum edge separation, and weighted preferred edge lengths in
+addition to the existing exact move, full pin, above and soft target.
+Hard constraints take priority over soft forces. Expose adjustable movement
+resistance, validate hard postconditions and publish only fully routed
+geometry. Check a numerical spring example, pin/constraint conflicts,
+compound initial placement, and the previously qualified operations.
+
+Native dot builds nested Cgraph clusters. During ranking, a frame endpoint
+uses its first descendant node in document order. The router attaches to the
+declared frame port after measuring the actual frame. The placement profile
+in JSON is `dot-clusters`. Dot reserves padding and title space with a
+symmetric cluster margin. [Graphviz cluster margins](https://graphviz.org/docs/attrs/margin/)
+
+| Rexx document method | Effect |
+| --- | --- |
+| `pin_axis(node,axis,value)`, `unpin_axis(node,axis)` | Fix or release the world x or y coordinate. The other axis retains its state. `input.pin_axes()` reports x as 1, y as 2 and both as 3. |
+| `add_alignment(id,axis,first,second)` | Match the node centres along x or y. |
+| `add_separation(id,axis,first,second,gap)` | Keep at least the requested edge-to-edge gap, with the second node to the right or below the first. |
+| `add_edge_length(id,edge,length,weight)` | Prefer a centre-to-centre distance for a node-to-node edge. Zero weight disables the spring. |
+| `set_movement_weight(node,weight)` | Set the positive resistance to displacement from the captured node position. Default 1. |
+| `remove_constraint(id)` | Remove a named above, alignment, separation or edge-length request. |
+
+Use lowercase `"x"` or `"y"` and measure distances in points. Apply the
+requests with `refine()` after initial layout. The solver balances squared
+displacement and weighted squared preferred-length errors while enforcing
+hard pins and relations. It starts from the current positions and makes
+bounded, deterministic local improvements. Infeasible hard requests, failure
+to converge, overlapping boxes or an unroutable result return diagnostics
+and preserve the last published geometry. Exact `reroute()` checks hard
+constraints at the working coordinates. JSON retains the historical full-pin
+`pinned` field and adds `pin_axes` for a partial pin. The [controlled layout example](examples/rexx/controlled_layout.crexx)
+applies the public methods to reserve a channel between Worker and Database.
+
+**STEP04.8 — Visual inspection and repeatable edits (AC06).** From the moved
+Service diagram, a human and a vision-capable LLM each specify edits by
+stable ID. Replay each from the same baseline through the public Rexx API,
+reroute and compare emitted SVGs at one scale. Include frame-port movement
+as a separate pair. Show actual node and route changes, crossings, bends
+and route length. Verify repeatable geometry and ID mapping. STEP05 authoring
+extensions and STEP06 Mermaid and delivery qualification retain their own gates.
+
+The comparison target writes `slice/compare/visual-edit-comparison.html`.
+Its two editing cases start at the moved Service layout. The human request
+opens space to the right of Service by moving `db` right. The LLM request
+aligns `db` and `audit` with the child rows by moving them down. The third
+pair shows an edge ending on `service.request` through a frame move.
+The [Rexx example](examples/rexx/compare_positioners.crexx) accepts additional
+`ID DX DY` triples for an independent replay from the same baseline. For
+example, from the package directory with the prepared tool directory in
+`CREXX_TOOLS`:
+
+```sh
+build="$PWD/cmake-build-debug"
+mkdir -p "$build/slice/custom"
+CREXX_PROVIDER_PATH="$build/bin" "$CREXX_TOOLS/rxvm" "$build/slice/compare_positioners-linked" \
+  -a "$build/slice/custom" db 36 0
+python3 examples/visual_edit_gallery.py "$build/slice/custom" --custom
+```
 
 ## Decisions for later increments
 
@@ -768,8 +856,9 @@ neato and preferred-position implementations, and a Rexx DAG positioner.
 Refine enforces hard pins and named above relations on resolved positions.
 A weighted target can move a free group while preserving these constraints.
 Neato's KK profile also supports pins during placement. Moving a frame
-translates its descendants. Other relative constraints, general forces,
-frame-owned ports and automatic compound placement remain future work. Rendering uses ordinary host
+translates its descendants. Named frame ports, compound dot placement, axis
+pins, alignment, separation and weighted edge lengths are described above.
+Rendering uses ordinary host
 fonts; no cross-platform font or identical-pixel guarantee has been qualified.
 Unverified acceptance criteria below remain open.
 
@@ -783,9 +872,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC01 | Done | Create the subproject directory and this single setup plan. Review the file and changed paths: README only, no implementation or dependency changes. |
 | AC02 | Open | Select and document the native baseline, components, provenance, build approach and contracts above, verified against owning sources and a reviewed integration design. The initial STEP03 choices/contracts are complete; wider backend/constraint/platform choices remain unresolved. |
 | AC03 | Done (local slice) | A minimal RXPA class provider and direct cREXX consumer produce placement, named-port routing, owned geometry and SVG. Normal Debug `rxc`/`rxas`/`rxlink`/`rxvm` checks cover independent documents, reuse, invalid input, signals/diagnostics, payload copies/finalization, failure preservation and snapshots surviving document close; the independent oracle checks escaped output and geometric invariants. |
-| AC04 | Open | Automatic positioning and connector routing work with absolute anchors, relative anchors, nudges and adjustable forces. Maintained fixtures check these features, conflicts, explicit refusal of unsupported engine combinations and rerouting after edits against independent expected constraints. |
-| AC05 | Open | Child objects, container coordinates, bounds and ports remain coherent through layout and edits. Fixtures check nesting, parent movement, boundary connections and invalid containment. |
-| AC06 | Open | Render artifacts and geometry retain stable model identities through the inspect/edit/rerender loop. A human and a vision-capable LLM each inspect rendered output, make ID-based structured adjustments and rerender. Check deterministic edits and documented repeatability without an embedded LLM service or required GUI. |
+| AC04 | Done (local slice) | Automatic positioning and connector routing work with absolute anchors, relative anchors, nudges and adjustable forces. Maintained fixtures check these features, conflicts, explicit refusal of unsupported engine combinations and rerouting after edits against independent expected constraints. |
+| AC05 | Done (local slice) | Child objects, container coordinates, bounds and ports remain coherent through layout and edits. Fixtures check nesting, parent movement, boundary connections and invalid containment. |
+| AC06 | Done (local slice) | Render artifacts and geometry retain stable model identities through the inspect/edit/rerender loop. A human and a vision-capable LLM each inspect rendered output, make ID-based structured adjustments and rerender. Check deterministic edits and documented repeatability without an embedded LLM service or required GUI. |
 | AC07 | Open | Extend the reusable RXPA-backed cREXX library/example with independent Rexx-defined shapes and diagram formats, without changing the native layout algorithm. Exercise these extensions through the owning cREXX toolchain. |
 | AC08 | Open | Same-content comparisons with Mermaid on the agreed corpus meet objective readability checks and Adrian's visual acceptance. Check label legibility, unintended overlaps, crossings, connector ambiguity and spacing; record remaining limits without a blanket superiority claim. |
 | AC09 | Open | Build/install instructions and the example work on the selected supported platforms, with dependency/license obligations and capability limits documented. Verify clean consumer use and the focused lifecycle/memory checks warranted by the native integration. |
@@ -800,7 +889,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 3. **STEP03 — Done for local slice: prove the RXPA boundary.** Depends on STEP02.
    Native classes and direct cREXX example provide Graphviz placement, libavoid
    routing, owned results/diagnostics and focused lifecycle checks (AC03).
-4. **STEP04 — Open: support controlled layout and iteration.** Depends on STEP03.
+4. **STEP04 — Done (local slice). Controlled layout and iteration.** Depends on STEP03.
    Add the agreed constraints, child/port behavior, artifact/geometry mapping
    and structured adjustment loop in bounded increments (AC04–AC06).
    **STEP04.1 — Done (local slice):** pluggable dot/neato/Rexx positioning,
@@ -828,13 +917,24 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    From one captured dot layout, the Rexx example compares the original with
    weak and strong requests to move Worker 30 points right. Both preserve the
    API pin and Cache's 36-point gap. The gallery identifies moved boxes and
-   changed connector paths. General forces remain open under AC04.
+   changed connector paths. STEP04.7 adds adjustable edge lengths and movement resistance.
 
    **STEP04.5 — Done (local slice). Child objects and movable containers
    (AC05, AC06).** Move Service in the dot example, retain child offsets and
    reroute through their ports. The comparison shows both renders at one
    scale. The fixtures also check nesting and routing around unrelated frames.
-   AC05 remains open for connections to ports on a frame itself.
+   STEP04.6 adds connections to ports on the frame itself.
+
+   **STEP04.6 — Done (local slice). Named frame ports.** Resolve, route and
+   render edges to all four sides, including edges inside nested containers.
+
+   **STEP04.7 — Done (local slice). Compound placement and adjustable
+   refinement.** Place nested dot clusters and refine resolved positions with
+   axis pins, alignments, minimum gaps, springs and movement resistance.
+
+   **STEP04.8 — Done (local slice). Visual inspection and edit replay.**
+   Apply the human and LLM edits to the moved Service example, export their
+   common-scale comparison and verify replay through the public Rexx interface.
 5. **STEP05 — Open: extend Rexx authoring.** Depends on the relevant STEP04
    contracts and STEP03 RXPA consumer. Add Rexx-authored shapes and graph/diagram
    formats on that existing library/example foundation (AC07).

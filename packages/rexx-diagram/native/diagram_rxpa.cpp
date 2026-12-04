@@ -151,13 +151,37 @@ enum class Operation { create, add_node, add_edge, layout, last_result, doc_diag
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine,
                        move, pin, unpin, add_above, remove_constraint, add_container, set_parent, set_connector_style,
+                       add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
                        positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
                        node_ids, node_parents, container_ids, container_parents, container_padding,
-                       widths, heights, edge_sources, edge_targets, previous_x, previous_y,
-                       pin_x, pin_y, pinned, document_id, revision, seed, use_previous, has_previous, has_cycles };
+                       widths, heights, edge_sources, edge_targets, edge_ids, edge_source_ids, edge_target_ids,
+                       edge_source_ports, edge_target_ports, previous_x, previous_y,
+                       pin_x, pin_y, pinned, pin_axes, document_id, revision, seed, use_previous, has_previous, has_cycles };
+void apply_edit(diagram::Document &doc, const char *name, Operation operation, rxpa_attribute_value *args) {
+    const auto id = [&](std::size_t index) { return input(args[index], name, 256); };
+    switch (operation) {
+    case Operation::add_node: doc.add_node(id(1), input(args[2], name, 4096), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
+    case Operation::add_edge: doc.add_edge(id(1), id(2), id(3), id(4), id(5)); break;
+    case Operation::add_container: doc.add_container(id(1), input(args[2], name, 4096), GETFLOAT(args[3])); break;
+    case Operation::set_parent: doc.set_parent(id(1), id(2)); break;
+    case Operation::add_port: doc.add_port(id(1), id(2), id(3), GETFLOAT(args[4])); break;
+    case Operation::move: doc.move(id(1), {GETFLOAT(args[2]), GETFLOAT(args[3])}); break;
+    case Operation::pin: doc.pin(id(1), {GETFLOAT(args[2]), GETFLOAT(args[3])}); break;
+    case Operation::unpin: doc.unpin(id(1)); break;
+    case Operation::pin_axis: doc.pin_axis(id(1), id(2), GETFLOAT(args[3])); break;
+    case Operation::unpin_axis: doc.unpin_axis(id(1), id(2)); break;
+    case Operation::add_above: doc.add_above(id(1), id(2), id(3), GETFLOAT(args[4])); break;
+    case Operation::add_alignment: doc.add_alignment(id(1), id(2), id(3), id(4)); break;
+    case Operation::add_separation: doc.add_separation(id(1), id(2), id(3), id(4), GETFLOAT(args[5])); break;
+    case Operation::add_edge_length: doc.add_edge_length(id(1), id(2), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
+    case Operation::set_movement_weight: doc.set_movement_weight(id(1), GETFLOAT(args[2])); break;
+    case Operation::remove_constraint: doc.remove_constraint(id(1)); break;
+    default: throw std::logic_error("invalid document edit");
+    }
+}
 void dispatch(Operation operation, rxpa_attribute_value *args,
-              rxpa_attribute_value result, rxpa_attribute_value signal) noexcept {
+              rxpa_attribute_value result, rxpa_attribute_value signal, const char *method = nullptr) noexcept {
     try {
         if (!current) throw std::runtime_error("diagram VM session is unavailable");
         switch (operation) {
@@ -206,35 +230,19 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::add_above:
         case Operation::add_container:
         case Operation::set_parent:
+        case Operation::add_port:
+        case Operation::pin_axis:
+        case Operation::unpin_axis:
+        case Operation::add_alignment:
+        case Operation::add_separation:
+        case Operation::add_edge_length:
+        case Operation::set_movement_weight:
         case Operation::remove_constraint: {
             auto &document = *resource(args[0], Kind::document).document;
-            const char *name = operation == Operation::add_node ? "add_node" :
-                operation == Operation::add_edge ? "add_edge" : operation == Operation::move ? "move" :
-                operation == Operation::pin ? "pin" : operation == Operation::unpin ? "unpin" :
-                operation == Operation::add_above ? "add_above" : operation == Operation::add_container ? "add_container" :
-                operation == Operation::set_parent ? "set_parent" : "remove_constraint";
-            diagram::Diagnostic diagnostic{0, name, "", ""};
+            diagram::Diagnostic diagnostic{0, method, "", ""};
             auto candidate = document;
             try {
-                if (operation == Operation::add_node)
-                    candidate.add_node(input(args[1], name, 256), input(args[2], name, 4096), GETFLOAT(args[3]), GETFLOAT(args[4]));
-                else if (operation == Operation::add_edge)
-                    candidate.add_edge(input(args[1], name, 256), input(args[2], name, 256), input(args[3], name, 256),
-                                      input(args[4], name, 256), input(args[5], name, 256));
-                else if (operation == Operation::add_container)
-                    candidate.add_container(input(args[1], name, 256), input(args[2], name, 4096), GETFLOAT(args[3]));
-                else if (operation == Operation::set_parent)
-                    candidate.set_parent(input(args[1], name, 256), input(args[2], name, 256));
-                else if (operation == Operation::move)
-                    candidate.move(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
-                else if (operation == Operation::pin)
-                    candidate.pin(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
-                else if (operation == Operation::unpin)
-                    candidate.unpin(input(args[1], name, 256));
-                else if (operation == Operation::add_above)
-                    candidate.add_above(input(args[1], name, 256), input(args[2], name, 256),
-                                        input(args[3], name, 256), GETFLOAT(args[4]));
-                else candidate.remove_constraint(input(args[1], name, 256));
+                apply_edit(candidate, method, operation, args);
             } catch (const diagram::Error &error) { diagnostic = error.diagnostic; }
             const int status = diagnostic.code;
             integer(result, status);
@@ -334,38 +342,66 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             });
             break;
         }
+        case Operation::edge_ids:
+        case Operation::edge_source_ids:
+        case Operation::edge_target_ids:
+        case Operation::edge_source_ports:
+        case Operation::edge_target_ports: {
+            const auto &model = *resource(args[0], Kind::layout_input).layout_input;
+            array(result, model.edges.size(), [&](rxpa_attribute_value item, std::size_t i) {
+                const auto &edge = model.edges[i];
+                switch (operation) {
+                case Operation::edge_ids: array_text(item, edge.id); break;
+                case Operation::edge_source_ports: array_text(item, edge.source_port); break;
+                case Operation::edge_target_ports: array_text(item, edge.target_port); break;
+                case Operation::edge_source_ids:
+                    array_text(item, edge.source_frame ? model.containers[edge.source].id : model.nodes[edge.source].id);
+                    break;
+                default:
+                    array_text(item, edge.target_frame ? model.containers[edge.target].id : model.nodes[edge.target].id);
+                    break;
+                }
+            });
+            break;
+        }
+        case Operation::edge_sources:
+        case Operation::edge_targets: {
+            const auto &model = *resource(args[0], Kind::layout_input).layout_input;
+            std::vector<std::size_t> indices;
+            for (const auto &edge : model.edges)
+                if (edge.node_only()) indices.push_back(operation == Operation::edge_sources ? edge.source : edge.target);
+            array(result, indices.size(), [&](rxpa_attribute_value item, std::size_t i) {
+                SETINT(item, static_cast<rxinteger>(1 + indices[i]));
+            });
+            break;
+        }
         case Operation::node_ids:
         case Operation::node_parents:
         case Operation::widths:
         case Operation::heights:
-        case Operation::edge_sources:
-        case Operation::edge_targets:
         case Operation::previous_x:
         case Operation::previous_y:
         case Operation::pin_x:
         case Operation::pin_y:
-        case Operation::pinned: {
+        case Operation::pinned:
+        case Operation::pin_axes: {
             const auto &model = *resource(args[0], Kind::layout_input).layout_input;
-            if (operation == Operation::edge_sources || operation == Operation::edge_targets) {
-                array(result, model.edges.size(), [&](rxpa_attribute_value item, std::size_t i) {
-                    SETINT(item, static_cast<rxinteger>(1 + (operation == Operation::edge_sources ? model.edges[i].source : model.edges[i].target)));
-                });
-            } else {
-                array(result, model.nodes.size(), [&](rxpa_attribute_value item, std::size_t i) {
-                    const auto &node = model.nodes[i];
-                    if (operation == Operation::node_ids) array_text(item, node.id);
-                    else if (operation == Operation::node_parents)
-                        array_text(item, node.parent ? model.containers[*node.parent].id : "");
-                    else if (operation == Operation::pinned) SETINT(item, node.pinned ? 1 : 0);
-                    else {
-                        const double value = operation == Operation::widths ? node.width : operation == Operation::heights ? node.height :
-                            operation == Operation::previous_x ? (model.has_previous ? node.position.x : 0) :
-                            operation == Operation::previous_y ? (model.has_previous ? node.position.y : 0) :
-                            operation == Operation::pin_x ? (node.pinned ? node.anchor.x : 0) : (node.pinned ? node.anchor.y : 0);
-                        SETFLOAT(item, value);
-                    }
-                });
-            }
+            array(result, model.nodes.size(), [&](rxpa_attribute_value item, std::size_t i) {
+                const auto &node = model.nodes[i];
+                if (operation == Operation::node_ids) array_text(item, node.id);
+                else if (operation == Operation::node_parents)
+                    array_text(item, node.parent ? model.containers[*node.parent].id : "");
+                else if (operation == Operation::pinned) SETINT(item, node.pin_mask() != 0);
+                else if (operation == Operation::pin_axes) SETINT(item, node.pin_mask());
+                else {
+                    const double value = operation == Operation::widths ? node.width : operation == Operation::heights ? node.height :
+                        operation == Operation::previous_x ? (model.has_previous ? node.position.x : 0) :
+                        operation == Operation::previous_y ? (model.has_previous ? node.position.y : 0) :
+                        operation == Operation::pin_x ? ((node.pin_mask() & 1) ? node.anchor.x : 0) :
+                                                       ((node.pin_mask() & 2) ? node.anchor.y : 0);
+                    SETFLOAT(item, value);
+                }
+            });
             break;
         }
         case Operation::document_id:
@@ -427,9 +463,22 @@ DIAGRAM_FACTORY(make_neato, create_neato)
 DIAGRAM_FACTORY(make_preferred, create_preferred)
 DIAGRAM_FACTORY(make_positions, create_positions)
 #define DIAGRAM_METHOD(name, op) \
-    METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal); }
+    METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal, #op); }
 DIAGRAM_METHOD(add_node, add_node)
 DIAGRAM_METHOD(add_edge, add_edge)
+DIAGRAM_METHOD(add_port, add_port)
+DIAGRAM_METHOD(pin_axis, pin_axis)
+DIAGRAM_METHOD(unpin_axis, unpin_axis)
+DIAGRAM_METHOD(add_alignment, add_alignment)
+DIAGRAM_METHOD(add_separation, add_separation)
+DIAGRAM_METHOD(add_edge_length, add_edge_length)
+DIAGRAM_METHOD(set_movement_weight, set_movement_weight)
+DIAGRAM_METHOD(pin_axes, pin_axes)
+DIAGRAM_METHOD(edge_ids, edge_ids)
+DIAGRAM_METHOD(edge_source_ids, edge_source_ids)
+DIAGRAM_METHOD(edge_target_ids, edge_target_ids)
+DIAGRAM_METHOD(edge_source_ports, edge_source_ports)
+DIAGRAM_METHOD(edge_target_ports, edge_target_ports)
 DIAGRAM_METHOD(add_container, add_container)
 DIAGRAM_METHOD(set_parent, set_parent)
 DIAGRAM_METHOD(layout_document, layout)
@@ -543,6 +592,13 @@ ADDMETHODPROC(positioner_name, "diagram.preferred_positioner", "name", ".string"
 ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
+ADDMETHODPROC(add_port, "diagram.document", "add_port", ".int", "frame=.string,name=.string,side=.string,fraction=.float");
+ADDMETHODPROC(pin_axis, "diagram.document", "pin_axis", ".int", "id=.string,axis=.string,value=.float");
+ADDMETHODPROC(unpin_axis, "diagram.document", "unpin_axis", ".int", "id=.string,axis=.string");
+ADDMETHODPROC(add_alignment, "diagram.document", "add_alignment", ".int", "id=.string,axis=.string,first=.string,second=.string");
+ADDMETHODPROC(add_separation, "diagram.document", "add_separation", ".int", "id=.string,axis=.string,first=.string,second=.string,gap=.float");
+ADDMETHODPROC(add_edge_length, "diagram.document", "add_edge_length", ".int", "id=.string,edge=.string,length=.float,weight=.float");
+ADDMETHODPROC(set_movement_weight, "diagram.document", "set_movement_weight", ".int", "id=.string,weight=.float");
 ADDMETHODPROC(add_container, "diagram.document", "add_container", ".int", "id=.string,label=.string,padding=.float");
 ADDMETHODPROC(set_parent, "diagram.document", "set_parent", ".int", "child=.string,parent=.string");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
@@ -565,6 +621,12 @@ ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_i
 ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");
 ADDMETHODPROC(positions_diagnostic, "diagram.positions", "diagnostic", ".diagram..diagnostic", "");
 ADDMETHODPROC(node_ids, "diagram.layout_input", "node_ids", ".string[*]", "");
+ADDMETHODPROC(pin_axes, "diagram.layout_input", "pin_axes", ".int[*]", "");
+ADDMETHODPROC(edge_ids, "diagram.layout_input", "edge_ids", ".string[*]", "");
+ADDMETHODPROC(edge_source_ids, "diagram.layout_input", "edge_source_ids", ".string[*]", "");
+ADDMETHODPROC(edge_target_ids, "diagram.layout_input", "edge_target_ids", ".string[*]", "");
+ADDMETHODPROC(edge_source_ports, "diagram.layout_input", "edge_source_ports", ".string[*]", "");
+ADDMETHODPROC(edge_target_ports, "diagram.layout_input", "edge_target_ports", ".string[*]", "");
 ADDMETHODPROC(node_parents, "diagram.layout_input", "node_parents", ".string[*]", "");
 ADDMETHODPROC(container_ids, "diagram.layout_input", "container_ids", ".string[*]", "");
 ADDMETHODPROC(container_parents, "diagram.layout_input", "container_parents", ".string[*]", "");

@@ -1,0 +1,59 @@
+/* cREXX License (MIT). Compound dot layout through the public Rexx interface. */
+options levelb
+namespace diagram_compound_test
+import diagram
+import diagram_positioners
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  directory = args[1]
+  doc = .diagram..document()
+  call require doc.add_node("client", "Client", 100.0, 42.0) = 0, "client"
+  call require doc.add_node("worker", "Worker", 110.0, 56.0) = 0, "worker"
+  call require doc.add_node("cache", "Cache", 88.0, 40.0) = 0, "cache"
+  call require doc.add_node("db", "Database", 104.0, 50.0) = 0, "database"
+  call require doc.add_container("core", "Core", 15.0) = 0, "declare inner first"
+  call require doc.add_container("service", "Service", 20.0) = 0, "outer frame"
+  call require doc.add_container("store", "Storage", 18.0) = 0, "sibling frame"
+  call require doc.set_parent("core", "service") = 0, "nest Core"
+  call require doc.set_parent("worker", "core") = 0, "nest Worker"
+  call require doc.set_parent("cache", "service") = 0, "nest Cache"
+  call require doc.set_parent("db", "store") = 0, "nest Database"
+  call require doc.add_port("service", "in", "west", 0.5) = 0, "service inlet"
+  call require doc.add_port("service", "out", "east", 0.5) = 0, "service outlet"
+  call require doc.add_port("store", "in", "west", 0.5) = 0, "storage inlet"
+  call require doc.add_edge("enter", "client", "east", "service", "in") = 0, "node to frame"
+  call require doc.add_edge("internal", "worker", "east", "cache", "west") = 0, "child to child"
+  call require doc.add_edge("deliver", "service", "out", "store", "in") = 0, "frame to frame"
+  input = doc.capture(.diagram..layout_settings(17, 0))
+  sources = input.edge_sources()
+  targets = input.edge_targets()
+  ids = input.edge_ids()
+  owners = input.edge_source_ids()
+  ends = input.edge_target_ids()
+  ports = input.edge_source_ports()
+  call require sources[0] = 1 & sources[1] = 2 & targets[1] = 3, "valid node-only graph indices"
+  call require ids[0] = 3 & owners[3] = "service" & ends[3] = "store" & ports[3] = "out", "original frame endpoint IDs"
+  call require \input.has_previous(), "fresh placement without seeds"
+  result = doc.layout()
+  call require result.status() = 0, result.diagnostic().message()
+  geometry = result.geometry() as .binary
+  svg = result.svg() as .binary
+  call require writebinary(directory || "/compound.json", geometry) = binlength(geometry), "write compound geometry"
+  call require writebinary(directory || "/compound.svg", svg) = binlength(svg), "write compound image"
+  call require doc.layout().svg() = result.svg(), "repeatable fresh compound placement"
+  neato = .diagram..neato_positioner() as .diagram..positioner
+  rexx = .diagram_positioners..layered_positioner() as .diagram..positioner
+  call require neato.position(input).status() = -6, "neato identifies unsupported frame endpoints"
+  call require rexx.position(input).status() = -6, "node-only Rexx layout rejects frame endpoints"
+  call require doc.last_result().geometry() = result.geometry(), "unsupported candidates preserve output"
+  call require doc.close() = 0, "close"
+  say "RXDIAGRAM_COMPOUND_OK"
+  return 0

@@ -97,6 +97,43 @@ def check_nested(directory):
         require(detour == (suffix != "after"), f"{stem}: frame alone forces a detour until the move")
 
 
+def check_compound(directory):
+    data = read_geometry(directory, "compound")
+    require(data["layout"]["profile"] == "dot-clusters" and not data["layout"]["use_previous"],
+            "nested frames positioned by fresh dot")
+    nodes = {node["id"]: node for node in data["nodes"]}
+    frames = {frame["id"]: frame for frame in data["containers"]}
+    objects = {**nodes, **frames}
+    require({k: n["parent"] for k, n in nodes.items()} ==
+            {"client": None, "worker": "core", "cache": "service", "db": "store"},
+            "dot preserves all memberships")
+    expected = {}
+    for key, label, parent, members, pad in (
+            ("core", "Core", "service", ("worker",), 15),
+            ("service", "Service", None, ("core", "cache"), 20),
+            ("store", "Storage", None, ("db",), 18)):
+        children = [objects[m] for m in members]
+        left = min(c["x"] for c in children) - pad
+        top = min(c["y"] for c in children) - pad - 20
+        right = max(c["x"] + c["width"] for c in children) + pad
+        bottom = max(c["y"] + c["height"] for c in children) + pad
+        expected[key] = (parent, label, (left, top, right - left, bottom - top), pad)
+    check_frames(directory, "compound", expected)
+    for a, b in (("core", "cache"), ("service", "store"), ("service", "client"), ("store", "client")):
+        p, q = objects[a], objects[b]
+        require(any(p[k] + p[extent] <= q[k] or q[k] + q[extent] <= p[k]
+                    for k, extent in (("x", "width"), ("y", "height"))), f"compound: separated {a} and {b}")
+    edges = {e["id"]: e for e in data["edges"]}
+    for eid, source, target in (("enter", "client", "service"), ("internal", "worker", "cache"),
+                                ("deliver", "service", "store")):
+        e = edges[eid]
+        require((e["source"], e["target"]) == (source, target), "owned endpoint identities survive dot")
+        for owner, port, point in ((source, e["source_port"], e["points"][0]),
+                                   (target, e["target_port"], e["points"][-1])):
+            ref = objects[owner]["ports"][port]
+            equal_point(point, ref["point"] if owner in frames else ref, f"{eid} meets {owner}.{port}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compare", type=Path)
@@ -105,6 +142,7 @@ if __name__ == "__main__":
     try:
         check_service(args.compare)
         check_nested(args.fixtures)
+        check_compound(args.fixtures)
     except (CheckError, KeyError, TypeError, ValueError, OSError, ET.ParseError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         sys.exit(1)

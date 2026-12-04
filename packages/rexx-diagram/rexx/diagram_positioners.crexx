@@ -40,6 +40,11 @@ layered_positioner: class implements .diagram..positioner
     pinned = input.pinned()
     sources = input.edge_sources()
     targets = input.edge_targets()
+    all_edges = input.edge_ids()
+    if sources[0] \= all_edges[0] then do
+      call candidate.reject("", "Rexx layered placement requires node-to-node edges")
+      return candidate
+    end
     count = ids[0]
     node = .int
     edge = .int

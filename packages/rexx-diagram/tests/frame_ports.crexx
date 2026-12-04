@@ -1,0 +1,121 @@
+/* cREXX License (MIT). Public frame port, routing and snapshot contracts. */
+options levelb
+namespace frame_ports_test
+import diagram
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+write_result: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  call require result.status() = 0, result.diagnostic().message()
+  artwork = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", artwork) = binlength(artwork), "write frame port SVG"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write frame port geometry"
+  return
+
+check_projection: procedure = .void
+  arg input = .diagram..layout_input
+  sources = input.edge_sources()
+  targets = input.edge_targets()
+  call require sources[0] = 1 & sources[1] = 2, "node-only source projection"
+  call require targets[0] = 1 & targets[1] = 3, "node-only target projection"
+  ids = input.edge_ids()
+  source_ids = input.edge_source_ids()
+  target_ids = input.edge_target_ids()
+  source_ports = input.edge_source_ports()
+  target_ports = input.edge_target_ports()
+  call require ids[0] = 8 & ids[5] = "descendant-frame" & ids[8] = "flat", "all edge IDs in declaration order"
+  call require source_ids[1] = "left" & target_ids[1] = "outer", "node to frame identities"
+  call require source_ports[1] = "east" & target_ports[1] = "west<&", "node to frame port names"
+  call require source_ids[3] = "outer" & target_ids[3] = "right", "frame to node identities"
+  call require source_ports[3] = "exit" & target_ports[3] = "west", "frame to node port names"
+  call require source_ids[5] = "outer" & target_ids[5] = "inner", "frame to frame identities"
+  call require source_ports[5] = "top" & target_ports[5] = "ceiling", "frame to frame port names"
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+  prefix = output_dir || "/frame-ports-"
+  settings = .diagram..layout_settings(23, 0)
+  document = .diagram..document()
+  call require document.add_node("leaf", "Leaf", 40.0, 24.0) = 0, "leaf"
+  call require document.add_node("left", "Left", 40.0, 24.0) = 0, "left node"
+  call require document.add_node("right", "Right", 40.0, 24.0) = 0, "right node"
+  call require document.add_node("north", "North", 40.0, 24.0) = 0, "north node"
+  call require document.add_node("south", "South", 40.0, 24.0) = 0, "south node"
+  call require document.add_container("inner", "Inner", 36.0) = 0, "inner frame"
+  call require document.add_container("outer", "Outer", 32.0) = 0, "outer frame"
+  call require document.set_parent("leaf", "inner") = 0, "leaf in inner frame"
+  call require document.set_parent("inner", "outer") = 0, "inner in outer frame"
+  call require document.add_port("outer", "west<&", "west", 0.0) = 0, "west corner port"
+  call require document.add_port("outer", "top", "north", 0.25) = 0, "north port"
+  call require document.add_port("outer", "exit", "east", 0.55) = 0, "east port"
+  call require document.add_port("outer", "bottom", "south", 1.0) = 0, "south corner port"
+  call require document.add_port("inner", "ceiling", "north", 0.75) = 0, "inner north port"
+  call require document.add_port("inner", "slot", "east", 0.5) = 0, "inner east port"
+  call require document.add_port("inner", "back", "west", 0.75) = 0, "inner west port"
+
+  revision = document.capture(settings).revision()
+  call require document.add_port("leaf", "p", "west", 0.5) = -1, "only frames declare ports"
+  call require document.add_port("missing", "p", "west", 0.5) = -1, "unknown frame"
+  call require document.add_port("outer", "top", "east", 0.2) = -1, "duplicate name in one frame"
+  call require document.add_port("outer", "", "west", 0.5) = -1, "empty port name"
+  call require document.add_port("outer", '00'x as .string, "west", 0.5) = -1, "forbidden character"
+  call require document.add_port("outer", "p", "up", 0.5) = -1, "invalid side"
+  call require document.add_port("outer", "p", "west", -0.25) = -1, "fraction below zero"
+  call require document.add_port("outer", "p", "west", 1.25) = -1, "fraction above one"
+  call require document.add_edge("bad", "left", "east", "outer", "west") = -1, "undeclared frame port"
+  call require document.add_edge("bad", "left", "top", "outer", "top") = -1, "undeclared node port"
+  call require document.add_edge("bad", "outer", "top", "outer", "bottom") = -1, "frame self-edge"
+  call require document.capture(settings).revision() = revision, "invalid edits preserve revision"
+
+  call require document.add_edge("left-to-frame", "left", "east", "outer", "west<&") = 0, "west approach"
+  call require document.add_edge("north-to-frame", "north", "east", "outer", "top") = 0, "north approach"
+  call require document.add_edge("frame-to-right", "outer", "exit", "right", "west") = 0, "east departure"
+  call require document.add_edge("frame-to-south", "outer", "bottom", "south", "west") = 0, "south departure"
+  call require document.add_edge("descendant-frame", "outer", "top", "inner", "ceiling") = 0, "frame descendant"
+  call require document.add_edge("child-to-frame", "leaf", "east", "inner", "slot") = 0, "child reaches inner frame"
+  acyclic_input = document.capture(settings)
+  call require \acyclic_input.has_cycles(), "frame indices are independent of node indices"
+  call require document.add_edge("frame-to-child", "inner", "back", "leaf", "west") = 0, "inner frame reaches child"
+  call require document.add_edge("flat", "left", "east", "right", "west") = 0, "mixed graph node edge"
+  input = document.capture(settings)
+  call require input.has_cycles() & \acyclic_input.has_cycles(), "own-descendant cycle in current capture only"
+  call check_projection input
+  positions = .diagram..positions(input, "frame-ports-fixture", 7)
+  call require positions.set("leaf", 200.0, 160.0) = 0, "place leaf"
+  call require positions.set("left", 0.0, 24.0) = 0, "place left"
+  call require positions.set("right", 450.0, 135.0) = 0, "place right"
+  call require positions.set("north", 200.0, -100.0) = 0, "place north"
+  call require positions.set("south", 365.0, 340.0) = 0, "place south"
+  baseline = document.reflow(input, positions)
+  call write_result baseline, prefix || "square"
+  saved = baseline.geometry()
+  call require document.set_connector_style("rounded") = 0, "rounded frame connectors"
+  call write_result document.reroute(), prefix || "rounded"
+  call require document.set_connector_style("flowing") = 0, "flowing frame connectors"
+  call write_result document.reroute(), prefix || "flowing"
+  call require document.move("outer", 24.0, 44.0) = 0, "move ancestor and all descendant attachments"
+  moved = document.reroute()
+  call write_result moved, prefix || "moved"
+  call require baseline.geometry() = saved, "earlier snapshot survives exact group move"
+  last_geometry = moved.geometry()
+  call require document.move("left", 112.0, 60.0) = 0, "move close to frame without overlap"
+  blocked = document.reroute()
+  call require blocked.status() = -3, "four-point gap fails frame port clearance"
+  call require blocked.geometry() = "" & blocked.svg() = "", "blocked route publishes no artifacts"
+  call require document.last_result().geometry() = last_geometry, "blocked route preserves moved snapshot"
+  call require document.close() = 0, "close diagram"
+  call require document.add_port("outer", "later", "east", 0.5) = -2, "closed frame port edit"
+  call require moved.geometry() = last_geometry & baseline.geometry() = saved, "snapshots survive owner close"
+  say "RXDIAGRAM_FRAME_PORTS_OK"
+  return 0

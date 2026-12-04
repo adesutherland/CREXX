@@ -1,11 +1,13 @@
 /* cREXX License (MIT). Graphviz placement and libavoid routing adapters. */
 #include "diagram_engine.hpp"
+#include "diagram_refinement.hpp"
 #include "connector_path.hpp"
 #include <cgraph.h>
 #include <gvc.h>
 #include <libavoid/libavoid.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <iomanip>
@@ -18,13 +20,16 @@
 
 namespace diagram {
 namespace {
-constexpr double position_limit = 100000000;
 constexpr double container_title_height = 20;
 constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
 constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"square", ConnectorStyle::Square},
     {"rounded", ConnectorStyle::Rounded},
     {"flowing", ConnectorStyle::Flowing},
+};
+constexpr std::pair<std::string_view, PortSide> port_sides[] = {
+    {"west", PortSide::West}, {"east", PortSide::East},
+    {"north", PortSide::North}, {"south", PortSide::South},
 };
 std::mutex graphviz_mutex;
 std::string *graphviz_message = nullptr; // Only accessed under graphviz_mutex.
@@ -41,11 +46,6 @@ template<typename Object>
 std::optional<std::size_t> object_index(const std::vector<Object> &objects, const std::string &id) {
     for (std::size_t i = 0; i < objects.size(); ++i) if (objects[i].id == id) return i;
     return std::nullopt;
-}
-std::size_t node_index(const Document &document, const std::string &id) {
-    for (std::size_t i = 0; i < document.nodes.size(); ++i)
-        if (document.nodes[i].id == id) return i;
-    fail(-1, "add_edge", id, "unknown node ID");
 }
 std::size_t find_node(const std::vector<Node> &nodes, const std::string &id, const char *operation) {
     for (std::size_t i = 0; i < nodes.size(); ++i) if (nodes[i].id == id) return i;
@@ -67,6 +67,16 @@ bool overlaps(const A &a, Point ap, const B &b, Point bp) {
 }
 bool near(double a, double b) { return std::abs(a - b) <= geometry_epsilon; }
 bool near(Point a, Point b) { return near(a.x, b.x) && near(a.y, b.y); }
+Axis parse_axis(std::string_view axis, const char *operation, const std::string &id) {
+    if (axis == "x") return Axis::X;
+    if (axis == "y") return Axis::Y;
+    fail(-1, operation, id, "unknown axis (use x or y)");
+}
+const char *axis_name(Axis axis) { return axis == Axis::X ? "x" : "y"; }
+void set_pin_mask(Node &node, unsigned mask) {
+    node.pinned = mask == 3;
+    node.axis_pins = node.pinned ? 0 : mask;
+}
 bool matches_above(const Node &upper, Point up, const Node &lower, Point down, double gap) {
     return near(up.x + upper.width / 2, down.x + lower.width / 2) &&
            near(down.y - up.y - upper.height, gap);
@@ -83,8 +93,12 @@ void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true,
                     const char *operation = "reflow", const LayoutInput *input = nullptr) {
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         if (!bounded(nodes[i].position)) fail(-1, operation, nodes[i].id, "invalid or out-of-range position");
-        if (enforce_pins && nodes[i].pinned && !near(nodes[i].position, nodes[i].anchor))
-            fail(-1, operation, nodes[i].id, "candidate violates an exact pin");
+        if (enforce_pins) {
+            for (const auto axis : {Axis::X, Axis::Y})
+                if ((nodes[i].pin_mask() & axis_bit(axis)) &&
+                    !near(coordinate(nodes[i].position, axis), coordinate(nodes[i].anchor, axis)))
+                    fail(-1, operation, nodes[i].id, std::string("candidate violates an exact ") + axis_name(axis) + " pin");
+        }
         for (std::size_t j = 0; j < i; ++j) {
             if (!overlaps(nodes[i], nodes[i].position, nodes[j], nodes[j].position)) continue;
             if (input) {
@@ -96,9 +110,25 @@ void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true,
                 }
                 if (!involved.empty()) fail_constraints(input->constraints, operation, std::move(involved),
                     "node '" + nodes[i].id + "' overlaps node '" + nodes[j].id + "'");
+                for (const auto &relation : input->axis_relations)
+                    if (relation.first == i || relation.second == i || relation.first == j || relation.second == j)
+                        fail(-1, operation, relation.id,
+                            "node '" + nodes[i].id + "' overlaps node '" + nodes[j].id + "'");
             }
             fail(-1, operation, nodes[i].id, "node overlaps " + nodes[j].id);
         }
+    }
+}
+void validate_axis_relations(const std::vector<Node> &nodes, const LayoutInput &input, const char *operation) {
+    for (const auto &relation : input.axis_relations) {
+        const auto &first = nodes[relation.first], &second = nodes[relation.second];
+        const auto axis = relation.axis;
+        const double a = coordinate(first.position, axis), b = coordinate(second.position, axis);
+        const double extent = axis_extent(first, axis);
+        const bool matches = relation.gap ? b - a - extent >= *relation.gap - geometry_epsilon :
+            near(b - a, (extent - axis_extent(second, axis)) / 2);
+        if (!matches) fail(-1, operation, relation.id, std::string(relation.gap ? "separation" : "alignment") +
+            " on axis " + axis_name(axis) + " is unsatisfied between nodes '" + first.id + "' and '" + second.id + "'");
     }
 }
 struct Bounds {
@@ -170,14 +200,22 @@ void fit_containers(const std::vector<Node> &nodes, std::vector<Container> &cont
         }
     }
 }
-bool cyclic(const std::vector<Node> &nodes, const std::vector<Edge> &edges) {
-    std::vector<std::size_t> degree(nodes.size(), 0), ready;
-    for (const auto &edge : edges) ++degree[edge.target];
-    for (std::size_t i = 0; i < nodes.size(); ++i) if (degree[i] == 0) ready.push_back(i);
+bool cyclic(const LayoutInput &input) {
+    const auto node_count = input.nodes.size();
+    const auto object_count = node_count + input.containers.size();
+    std::vector<std::vector<std::size_t>> outgoing(object_count);
+    std::vector<std::size_t> degree(object_count, 0), ready;
+    for (const auto &edge : input.edges) {
+        const auto source = edge.source + (edge.source_frame ? node_count : 0);
+        const auto target = edge.target + (edge.target_frame ? node_count : 0);
+        outgoing[source].push_back(target);
+        ++degree[target];
+    }
+    for (std::size_t i = 0; i < object_count; ++i) if (degree[i] == 0) ready.push_back(i);
     for (std::size_t at = 0; at < ready.size(); ++at)
-        for (const auto &edge : edges)
-            if (edge.source == ready[at] && --degree[edge.target] == 0) ready.push_back(edge.target);
-    return ready.size() != nodes.size();
+        for (const auto target : outgoing[ready[at]])
+            if (--degree[target] == 0) ready.push_back(target);
+    return ready.size() != object_count;
 }
 void check_capabilities(const LayoutInput &input, int flags) {
     if (input.has_cycles && !(flags & 1)) fail(-6, "position", "", "positioner does not support cycles");
@@ -186,12 +224,52 @@ void check_capabilities(const LayoutInput &input, int flags) {
     if (input.settings.use_previous && !(flags & 2))
         fail(-6, "position", "", "positioner does not support requested previous-position seeding");
     if (!(flags & 4)) for (const auto &node : input.nodes)
-        if (node.pinned) fail(-6, "position", node.id, "positioner does not support hard pins");
+        if (node.pin_mask()) fail(-6, "position", node.id, "positioner does not support hard pins");
 }
 bool port_name(const std::string &port) { return port == "west" || port == "east"; }
 Point port_position(const Node &node, const std::string &port) {
     return {node.position.x + (port == "east" ? node.width : 0),
             node.position.y + node.height / 2};
+}
+Point port_offset(const Port &port) {
+    switch (port.side) {
+    case PortSide::West: return {0, port.fraction};
+    case PortSide::East: return {1, port.fraction};
+    case PortSide::North: return {port.fraction, 0};
+    case PortSide::South: return {port.fraction, 1};
+    }
+    throw std::logic_error("invalid port side");
+}
+Point port_position(const Container &frame, const Port &port) {
+    const auto offset = port_offset(port);
+    return {frame.position.x + frame.width * offset.x, frame.position.y + frame.height * offset.y};
+}
+PortSide opposite(PortSide side) {
+    switch (side) {
+    case PortSide::West: return PortSide::East;
+    case PortSide::East: return PortSide::West;
+    case PortSide::North: return PortSide::South;
+    case PortSide::South: return PortSide::North;
+    }
+    throw std::logic_error("invalid port side");
+}
+Point port_normal(PortSide side) {
+    switch (side) {
+    case PortSide::West: return {-1, 0};
+    case PortSide::East: return {1, 0};
+    case PortSide::North: return {0, -1};
+    case PortSide::South: return {0, 1};
+    }
+    throw std::logic_error("invalid port side");
+}
+Avoid::ConnDirFlags avoid_direction(PortSide side) {
+    switch (side) {
+    case PortSide::West: return Avoid::ConnDirLeft;
+    case PortSide::East: return Avoid::ConnDirRight;
+    case PortSide::North: return Avoid::ConnDirUp;
+    case PortSide::South: return Avoid::ConnDirDown;
+    }
+    throw std::logic_error("invalid port side");
 }
 bool finite(Point p) { return std::isfinite(p.x) && std::isfinite(p.y); }
 
@@ -421,8 +499,11 @@ void apply_preference(const std::vector<Node> &baseline, const std::vector<std::
     if (preference.weight == 0 || std::any_of(component.begin(), component.end(),
         [&](std::size_t index) { return baseline[index].pinned; })) return;
 
-    const double mass = static_cast<double>(component.size());
-    const double weight = preference.weight;
+    double scale = preference.weight;
+    for (const auto member : component) scale = std::max(scale, baseline[member].movement_weight);
+    double mass = 0;
+    for (const auto member : component) mass += baseline[member].movement_weight / scale;
+    const double weight = preference.weight / scale;
     const auto movement = [mass, weight](double distance) {
         // Preserve small displacements without forming a subnormal fraction first.
         return weight <= mass ? (distance * weight) / (mass + weight) : distance / (1 + mass / weight);
@@ -495,6 +576,29 @@ void attribute(void *object, const char *name, const std::string &value) {
                  const_cast<char *>("")) != 0)
         fail(-3, "layout", "", "cannot set Graphviz attribute");
 }
+std::vector<Agraph_t *> dot_clusters(Agraph_t *graph, const std::vector<Container> &frames) {
+    std::vector<Agraph_t *> clusters(frames.size());
+    std::vector<std::size_t> pending;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        for (std::optional<std::size_t> next = i; next && !clusters[*next]; next = frames[*next].parent)
+            pending.push_back(*next);
+        while (!pending.empty()) {
+            const auto index = pending.back();
+            pending.pop_back();
+            const auto &frame = frames[index];
+            if (frame.padding > position_limit)
+                fail(-1, "position", frame.id, "container padding exceeds the world bounds");
+            auto *parent = frame.parent ? clusters[*frame.parent] : graph;
+            std::string name = "cluster_" + std::to_string(index);
+            clusters[index] = agsubg(parent, name.data(), 1);
+            if (!clusters[index]) fail(-4, "position", frame.id, "cannot create dot cluster");
+            // dot cluster margins are symmetric and in points. Reserve the title band
+            // during placement, then derive the exact asymmetric frame from its children.
+            attribute(clusters[index], "margin", number(std::ceil(frame.padding + container_title_height)));
+        }
+    }
+    return clusters;
+}
 void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algorithm) {
     GraphvizCall call;
     call.context = gvContext();
@@ -507,8 +611,11 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
     attribute(call.graph, "ranksep", "0.75");
     attribute(call.graph, "splines", "none");
     const bool neato = algorithm == "neato";
+    if (neato) for (const auto &edge : input.edges)
+        if (!edge.node_only()) fail(-6, "position", edge.id, "neato does not place frame endpoints");
     const bool pinned = std::any_of(input.nodes.begin(), input.nodes.end(), [](const Node &n) { return n.pinned; });
-    snapshot.profile = neato ? (pinned ? "neato-KK" : "neato-major") : "dot";
+    snapshot.profile = neato ? (pinned ? "neato-KK" : "neato-major")
+                             : (input.containers.empty() ? "dot" : "dot-clusters");
     if (neato) {
         attribute(call.graph, "start", std::to_string(input.settings.seed));
         attribute(call.graph, "inputscale", "72");
@@ -521,12 +628,22 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
         attribute(call.graph, "mode", pinned ? "KK" : "major");
         if (pinned) attribute(call.graph, "maxiter", "1000");
     }
+    const auto clusters = neato ? std::vector<Agraph_t *>{} : dot_clusters(call.graph, input.containers);
+    std::vector<std::size_t> first_leaf(clusters.size(), no_index);
     std::vector<Agnode_t *> nodes;
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
         std::string id = "n" + std::to_string(i);
-        auto *node = agnode(call.graph, id.data(), 1);
+        auto parent = snapshot.nodes[i].parent;
+        auto *scope = !neato && parent ? clusters[*parent] : call.graph;
+        auto *node = agnode(scope, id.data(), 1);
         if (!node) fail(-4, "layout", snapshot.nodes[i].id, "cannot create layout node");
         nodes.push_back(node);
+        if (!neato) {
+            while (parent && first_leaf[*parent] == no_index) {
+                first_leaf[*parent] = i;
+                parent = input.containers[*parent].parent;
+            }
+        }
         attribute(node, "shape", "box");
         attribute(node, "label", "");
         attribute(node, "fixedsize", "true");
@@ -539,10 +656,18 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
             if (input.nodes[i].pinned) attribute(node, "pin", "true");
         }
     }
+    for (std::size_t i = 0; i < first_leaf.size(); ++i)
+        if (first_leaf[i] == no_index)
+            fail(-1, "position", input.containers[i].id, "empty container has no geometry");
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
+        // Frame connections can influence ranks through a stable descendant. Only
+        // this private placement graph uses a proxy. Routing uses the named port.
+        const auto source = edge.source_frame ? first_leaf[edge.source] : edge.source;
+        const auto target = edge.target_frame ? first_leaf[edge.target] : edge.target;
+        if (source == target) continue;
         std::string id = "e" + std::to_string(i);
-        auto *native_edge = agedge(call.graph, nodes[edge.source], nodes[edge.target], id.data(), 1);
+        auto *native_edge = agedge(call.graph, nodes[source], nodes[target], id.data(), 1);
         if (!native_edge)
             fail(-4, "layout", edge.id, "cannot create layout edge");
         if (neato) {
@@ -562,10 +687,32 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
     }
 }
 
+struct Endpoint {
+    std::size_t index;
+    bool frame;
+    const std::string &port;
+};
+std::array<Endpoint, 2> endpoints(const Edge &edge) {
+    return {{{edge.source, edge.source_frame, edge.source_port},
+             {edge.target, edge.target_frame, edge.target_port}}};
+}
+std::optional<std::size_t> endpoint_parent(const Snapshot &snapshot, const Endpoint &end) {
+    return end.frame ? snapshot.containers[end.index].parent : snapshot.nodes[end.index].parent;
+}
+const std::string &endpoint_id(const Snapshot &snapshot, const Endpoint &end) {
+    return end.frame ? snapshot.containers[end.index].id : snapshot.nodes[end.index].id;
+}
+std::optional<std::size_t> enclosing_frame(const Snapshot &snapshot, const Edge &edge) {
+    const auto [source, target] = endpoints(edge);
+    const auto &frames = snapshot.containers;
+    if (source.frame && is_ancestor(frames, source.index, endpoint_parent(snapshot, target))) return source.index;
+    if (target.frame && is_ancestor(frames, target.index, endpoint_parent(snapshot, source))) return target.index;
+    return std::nullopt;
+}
 std::vector<std::size_t> blocked_frames(const Snapshot &snapshot, const Edge &edge) {
     std::vector<bool> traversable(snapshot.containers.size(), false);
-    for (const std::size_t node : {edge.source, edge.target}) {
-        auto parent = snapshot.nodes[node].parent;
+    for (const auto &end : endpoints(edge)) {
+        auto parent = endpoint_parent(snapshot, end);
         while (parent && !traversable[*parent]) {
             traversable[*parent] = true;
             parent = snapshot.containers[*parent].parent;
@@ -578,6 +725,24 @@ std::vector<std::size_t> blocked_frames(const Snapshot &snapshot, const Edge &ed
         if (!traversable[i] && (!parent || traversable[*parent])) blocked.push_back(i);
     }
     return blocked;
+}
+struct Attachment {
+    Point point;
+    PortSide direction;
+    unsigned pin;
+};
+Attachment attachment(const Snapshot &snapshot, const Endpoint &end,
+                      std::optional<std::size_t> interior) {
+    if (!end.frame) {
+        const bool west = end.port == "west";
+        return {port_position(snapshot.nodes[end.index], end.port),
+                west ? PortSide::West : PortSide::East, west ? 1u : 2u};
+    }
+    const auto &frame = snapshot.containers[end.index];
+    const auto index = object_index(frame.ports, end.port).value();
+    const auto &port = frame.ports[index];
+    return {port_position(frame, port), interior == end.index ? opposite(port.side) : port.side,
+            static_cast<unsigned>(index + 1)};
 }
 template<typename Rectangle>
 bool segment_hits(Point a, Point b, const Rectangle &box) {
@@ -592,40 +757,58 @@ bool segment_hits(Point a, Point b, const Rectangle &box) {
            std::max(a.y, b.y) > top + geometry_epsilon && std::min(a.y, b.y) < bottom - geometry_epsilon;
 }
 void validate_route(const Snapshot &snapshot, const Edge &edge,
-                    const std::vector<std::size_t> &blocked) {
+                    const std::vector<std::size_t> &blocked, std::optional<std::size_t> interior) {
     const auto &points = edge.points;
     if (points.size() < 2) fail(-3, "route", edge.id, "router returned no usable route");
-    const Point source = port_position(snapshot.nodes[edge.source], edge.source_port);
-    const Point target = port_position(snapshot.nodes[edge.target], edge.target_port);
-    if (!near(points.front().x, source.x) || !near(points.front().y, source.y) ||
-        !near(points.back().x, target.x) || !near(points.back().y, target.y))
-        fail(-3, "route", edge.id, "route does not meet the named ports");
-    const Point next = points[1], previous = points[points.size() - 2];
-    const double source_out = next.x - source.x;
-    const double target_out = previous.x - target.x; // Reverse at the target.
-    if (!near(next.y, source.y) || !near(previous.y, target.y) ||
-        (edge.source_port == "east" ? source_out <= geometry_epsilon : source_out >= -geometry_epsilon) ||
-        (edge.target_port == "east" ? target_out <= geometry_epsilon : target_out >= -geometry_epsilon))
-        fail(-3, "route", edge.id, "route violates the port direction");
+    const auto ends = endpoints(edge);
+    const auto &source = ends[0];
+    const auto &target = ends[1];
+    const auto check_terminal = [&](const Endpoint &end, Point point, Point next) {
+        const auto port = attachment(snapshot, end, interior);
+        if (!near(point, port.point)) fail(-3, "route", edge.id, "route does not meet the named ports");
+        const auto normal = port_normal(port.direction);
+        const double dx = next.x - point.x, dy = next.y - point.y;
+        const double run = dx * normal.x + dy * normal.y;
+        if (!near(dx * normal.y - dy * normal.x, 0) || run <= geometry_epsilon)
+            fail(-3, "route", edge.id, "route violates the port direction");
+        if (end.frame && run < clearance - geometry_epsilon)
+            fail(-3, "route", edge.id, "route violates frame port clearance");
+    };
+    check_terminal(source, points.front(), points[1]);
+    check_terminal(target, points.back(), points[points.size() - 2]);
+    const auto terminal_at = [&](bool frame, std::size_t index, std::size_t segment) {
+        return (segment == 1 && source.frame == frame && source.index == index) ||
+               (segment + 1 == points.size() && target.frame == frame && target.index == index);
+    };
     for (std::size_t i = 0; i < points.size(); ++i) {
-        if (!finite(points[i])) fail(-3, "route", edge.id, "non-finite route point");
+        const auto point = points[i];
+        if (!finite(point)) fail(-3, "route", edge.id, "non-finite route point");
+        if (interior) {
+            const auto &frame = snapshot.containers[*interior];
+            if (point.x < frame.position.x - geometry_epsilon ||
+                point.x > frame.position.x + frame.width + geometry_epsilon ||
+                point.y < frame.position.y - geometry_epsilon ||
+                point.y > frame.position.y + frame.height + geometry_epsilon)
+                fail(-3, "route", edge.id, "route leaves enclosing container " + frame.id);
+        }
         if (i == 0) continue;
-        if (!near(points[i - 1].x, points[i].x) && !near(points[i - 1].y, points[i].y))
+        if (!near(points[i - 1].x, point.x) && !near(points[i - 1].y, point.y))
             fail(-3, "route", edge.id, "non-orthogonal route segment");
         for (const std::size_t frame : blocked) {
+            if (terminal_at(true, frame, i)) continue;
             const auto &container = snapshot.containers[frame];
-            if (segment_hits(points[i - 1], points[i], container))
+            if (segment_hits(points[i - 1], point, container))
                 fail(-3, "route", edge.id, "route violates clearance at container " + container.id);
         }
         for (std::size_t n = 0; n < snapshot.nodes.size(); ++n) {
-            if ((n == edge.source && i == 1) || (n == edge.target && i + 1 == points.size())) continue;
-            if (segment_hits(points[i - 1], points[i], snapshot.nodes[n]))
+            if (terminal_at(false, n, i)) continue;
+            if (segment_hits(points[i - 1], point, snapshot.nodes[n]))
                 fail(-3, "route", edge.id, "route violates clearance at node " + snapshot.nodes[n].id);
         }
     }
 }
 void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
-                 const std::vector<std::size_t> &edges) {
+                 const std::vector<std::size_t> &edges, std::optional<std::size_t> interior) {
     constexpr unsigned first_frame_id = 129;
     Avoid::Router router(Avoid::OrthogonalRouting);
     router.setRoutingParameter(Avoid::shapeBufferDistance, clearance);
@@ -634,53 +817,92 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
                                    Avoid::Point(position.x + width, position.y + height));
         return new Avoid::ShapeRef(&router, rectangle, id); // Router owns shapes, pins and connectors.
     };
-    std::vector<Avoid::ShapeRef *> shapes(snapshot.nodes.size());
+    const auto add_pin = [](Avoid::ShapeRef *shape, unsigned id, Point offset, PortSide side) {
+        auto *pin = new Avoid::ShapeConnectionPin(shape, id, offset.x, offset.y, true, 0, avoid_direction(side));
+        pin->setExclusive(false);
+    };
+    std::vector<Avoid::ShapeRef *> nodes(snapshot.nodes.size());
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
         const auto &node = snapshot.nodes[i];
         if (std::any_of(blocked.begin(), blocked.end(), [&](std::size_t frame) {
             return is_ancestor(snapshot.containers, frame, node.parent);
         })) continue;
         auto *shape = add_shape(node.position, node.width, node.height, static_cast<unsigned>(i + 1));
-        shapes[i] = shape;
-        auto *west = new Avoid::ShapeConnectionPin(shape, 1, 0, 0.5, true, 0, Avoid::ConnDirLeft);
-        west->setExclusive(false);
-        auto *east = new Avoid::ShapeConnectionPin(shape, 2, 1, 0.5, true, 0, Avoid::ConnDirRight);
-        east->setExclusive(false);
+        nodes[i] = shape;
+        add_pin(shape, 1, {0, 0.5}, PortSide::West);
+        add_pin(shape, 2, {1, 0.5}, PortSide::East);
     }
+    std::vector<Avoid::ShapeRef *> frames(snapshot.containers.size());
     for (const std::size_t frame : blocked) {
         const auto &container = snapshot.containers[frame];
-        add_shape(container.position, container.width, container.height,
-                  first_frame_id + static_cast<unsigned>(frame));
+        auto *shape = add_shape(container.position, container.width, container.height,
+                                first_frame_id + static_cast<unsigned>(frame));
+        frames[frame] = shape;
+        for (std::size_t i = 0; i < container.ports.size(); ++i) {
+            const auto &port = container.ports[i];
+            add_pin(shape, static_cast<unsigned>(i + 1), port_offset(port), port.side);
+        }
     }
+    const auto first_connector_id = first_frame_id + static_cast<unsigned>(snapshot.containers.size()) +
+                                    (interior ? 4 : 0);
+    if (interior) {
+        // Buffer each temporary wall so its inner obstacle edge is the actual
+        // frame edge. The walls meet outside the available routing rectangle.
+        const auto &frame = snapshot.containers[*interior];
+        const auto [x, y] = frame.position;
+        const double right = x + frame.width, bottom = y + frame.height;
+        const double border = 2 * clearance;
+        add_shape({x - border, y - border}, frame.width + 2 * border, clearance, first_connector_id - 4);
+        add_shape({x - border, bottom + clearance}, frame.width + 2 * border, clearance, first_connector_id - 3);
+        add_shape({x - border, y}, clearance, frame.height, first_connector_id - 2);
+        add_shape({right + clearance, y}, clearance, frame.height, first_connector_id - 1);
+    }
+    const auto inside = [interior](const Endpoint &end) { return end.frame && interior == end.index; };
+    const auto conn_end = [&](const Endpoint &end) {
+        const auto port = attachment(snapshot, end, interior);
+        if (inside(end)) {
+            // Route from the end of a fixed inward run. Forbid doubling back
+            // along the run, then splice the exact port point onto the result.
+            const auto normal = port_normal(port.direction);
+            const auto directions = Avoid::ConnDirAll & ~avoid_direction(opposite(port.direction));
+            return Avoid::ConnEnd(Avoid::Point(port.point.x + normal.x * clearance,
+                                             port.point.y + normal.y * clearance), directions);
+        }
+        return Avoid::ConnEnd(end.frame ? frames[end.index] : nodes[end.index], port.pin);
+    };
     std::vector<Avoid::ConnRef *> connectors;
     for (const std::size_t index : edges) {
         const auto &edge = snapshot.edges[index];
-        auto *connector = new Avoid::ConnRef(&router,
-            first_frame_id + static_cast<unsigned>(snapshot.containers.size() + index));
+        const auto [source, target] = endpoints(edge);
+        auto *connector = new Avoid::ConnRef(&router, first_connector_id + static_cast<unsigned>(index));
         connector->setRoutingType(Avoid::ConnType_Orthogonal);
-        connector->setEndpoints(Avoid::ConnEnd(shapes[edge.source], edge.source_port == "west" ? 1 : 2),
-                                Avoid::ConnEnd(shapes[edge.target], edge.target_port == "west" ? 1 : 2));
+        connector->setEndpoints(conn_end(source), conn_end(target));
         connectors.push_back(connector);
     }
     router.processTransaction();
     for (std::size_t i = 0; i < connectors.size(); ++i) {
         const auto &polyline = connectors[i]->displayRoute();
         auto &edge = snapshot.edges[edges[i]];
+        const auto [source, target] = endpoints(edge);
         auto &points = edge.points;
-        for (const auto &point : polyline.ps) {
-            Point p{point.x, point.y};
-            if (points.empty() || !near(points.back().x, p.x) || !near(points.back().y, p.y))
-                points.push_back(p);
-        }
-        validate_route(snapshot, edge, blocked);
+        const auto append = [&](Point point) {
+            if (points.empty() || !near(points.back(), point)) points.push_back(point);
+        };
+        if (inside(source)) append(attachment(snapshot, source, interior).point);
+        for (const auto &point : polyline.ps) append({point.x, point.y});
+        if (inside(target)) append(attachment(snapshot, target, interior).point);
+        validate_route(snapshot, edge, blocked, interior);
     }
 }
 void route(Snapshot &snapshot) {
     // Endpoints sharing the same obstacle set can be routed in one transaction.
-    std::map<std::vector<std::size_t>, std::vector<std::size_t>> groups;
-    for (std::size_t i = 0; i < snapshot.edges.size(); ++i)
-        groups[blocked_frames(snapshot, snapshot.edges[i])].push_back(i);
-    for (const auto &[blocked, edges] : groups) route_group(snapshot, blocked, edges);
+    using Scope = std::pair<std::vector<std::size_t>, std::optional<std::size_t>>;
+    std::map<Scope, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
+        const auto &edge = snapshot.edges[i];
+        groups[{blocked_frames(snapshot, edge), enclosing_frame(snapshot, edge)}].push_back(i);
+    }
+    for (const auto &[scope, edges] : groups) route_group(snapshot, scope.first, edges, scope.second);
 }
 std::string xml(const std::string &text) {
     std::string result;
@@ -714,6 +936,11 @@ std::string_view connector_style_name(ConnectorStyle style) {
         if (value == style) return name;
     throw std::logic_error("invalid connector style");
 }
+std::string_view port_side_name(PortSide side) {
+    for (const auto &[name, value] : port_sides)
+        if (value == side) return name;
+    throw std::logic_error("invalid port side");
+}
 void serialize_membership(std::ostream &geometry, const std::vector<Container> &containers,
                           std::optional<std::size_t> parent, Point local) {
     geometry << ",\"parent\":";
@@ -736,6 +963,28 @@ void draw_frame(std::ostream &svg, const Container &frame, std::size_t index) {
         << "<text x=\"" << frame.width / 2 << "\" y=\"" << container_title_height / 2
         << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"sans-serif\""
         << " font-size=\"12\" fill=\"#0f172a\">" << label << "</text></svg></g>\n";
+}
+void serialize_frame_ports(std::ostream &geometry, const Container &frame) {
+    if (frame.ports.empty()) return;
+    geometry << ",\"ports\":{";
+    for (std::size_t i = 0; i < frame.ports.size(); ++i) {
+        const auto &port = frame.ports[i];
+        const auto point = port_position(frame, port);
+        if (i) geometry << ',';
+        geometry << json(port.id) << ":{\"side\":\"" << port_side_name(port.side)
+                 << "\",\"fraction\":" << port.fraction << ",\"point\":["
+                 << point.x << ',' << point.y << "]}";
+    }
+    geometry << '}';
+}
+void draw_frame_ports(std::ostream &svg, const Container &frame) {
+    for (const auto &port : frame.ports) {
+        const auto point = port_position(frame, port);
+        const auto id = xml(port.id);
+        svg << "<circle data-frame=\"" << xml(frame.id) << "\" data-port=\"" << id
+            << "\" cx=\"" << point.x << "\" cy=\"" << point.y
+            << "\" r=\"3\" fill=\"#475569\"><title>" << id << "</title></circle>\n";
+    }
 }
 void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Preference> &preference) {
     double left = std::numeric_limits<double>::infinity(), top = left;
@@ -792,6 +1041,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
                      << ",\"width\":" << frame.width << ",\"height\":" << frame.height
                      << ",\"padding\":" << frame.padding;
             serialize_membership(geometry, snapshot.containers, frame.parent, frame.position);
+            serialize_frame_ports(geometry, frame);
             geometry << '}';
             // Paint ancestors first even when a nested child was declared before its parent.
             for (std::optional<std::size_t> next = i; next && !drawn[*next]; next = snapshot.containers[*next].parent) {
@@ -805,6 +1055,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
             }
         }
         geometry << ']';
+        for (const auto &frame : snapshot.containers) draw_frame_ports(svg, frame);
     }
     geometry << ",\"nodes\":[";
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
@@ -828,7 +1079,11 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
                  << ",\"x\":" << node.position.x << ",\"y\":" << node.position.y
                  << ",\"width\":" << node.width << ",\"height\":" << node.height
                  << ",\"pinned\":" << (node.pinned ? "true" : "false") << ",\"pin\":["
-                 << (node.pinned ? node.anchor.x : 0) << ',' << (node.pinned ? node.anchor.y : 0) << "],\"ports\":{";
+                 << (node.pin_mask() & 1 ? node.anchor.x : 0) << ','
+                 << (node.pin_mask() & 2 ? node.anchor.y : 0) << ']';
+        if (node.axis_pins) geometry << ",\"pin_axes\":" << node.axis_pins;
+        if (node.movement_weight != 1) geometry << ",\"movement_weight\":" << node.movement_weight;
+        geometry << ",\"ports\":{";
         for (int p = 0; p < 2; ++p) {
             const auto name = p == 0 ? "west" : "east";
             const auto point = port_position(node, name);
@@ -848,10 +1103,11 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
     geometry << "],\"edges\":[";
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
+        const auto [source, target] = endpoints(edge);
         if (i) geometry << ',';
-        geometry << "{\"id\":" << json(edge.id) << ",\"source\":" << json(snapshot.nodes[edge.source].id)
+        geometry << "{\"id\":" << json(edge.id) << ",\"source\":" << json(endpoint_id(snapshot, source))
                  << ",\"source_port\":" << json(edge.source_port) << ",\"target\":"
-                 << json(snapshot.nodes[edge.target].id) << ",\"target_port\":" << json(edge.target_port) << ",\"points\":[";
+                 << json(endpoint_id(snapshot, target)) << ",\"target_port\":" << json(edge.target_port) << ",\"points\":[";
         for (std::size_t p = 0; p < edge.points.size(); ++p) {
             if (p) geometry << ',';
             geometry << '[' << edge.points[p].x << ',' << edge.points[p].y << ']';
@@ -886,12 +1142,35 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Pre
             movement += std::hypot(snapshot.nodes[i].position.x - input.nodes[i].position.x,
                                    snapshot.nodes[i].position.y - input.nodes[i].position.y);
     geometry << "],\"constraints\":[";
-    for (std::size_t i = 0; i < input.constraints.size(); ++i) {
-        const auto &relation = input.constraints[i];
-        if (i) geometry << ',';
+    bool wrote_constraint = false;
+    const auto next_constraint = [&] {
+        if (wrote_constraint) geometry << ',';
+        wrote_constraint = true;
+    };
+    for (const auto &relation : input.constraints) {
+        next_constraint();
         geometry << "{\"id\":" << json(relation.id) << ",\"kind\":\"above\",\"upper\":"
                  << json(snapshot.nodes[relation.upper].id) << ",\"lower\":" << json(snapshot.nodes[relation.lower].id)
                  << ",\"gap\":" << relation.gap << '}';
+    }
+    for (const auto &relation : input.axis_relations) {
+        next_constraint();
+        geometry << "{\"id\":" << json(relation.id) << ",\"kind\":"
+                 << json(relation.gap ? "separation" : "alignment") << ",\"axis\":" << json(axis_name(relation.axis))
+                 << ",\"first\":" << json(snapshot.nodes[relation.first].id)
+                 << ",\"second\":" << json(snapshot.nodes[relation.second].id);
+        if (relation.gap) geometry << ",\"gap\":" << *relation.gap;
+        geometry << '}';
+    }
+    for (const auto &spring : input.edge_lengths) {
+        next_constraint();
+        const auto &edge = snapshot.edges[spring.edge];
+        const auto &a = snapshot.nodes[edge.source], &b = snapshot.nodes[edge.target];
+        const auto actual = std::hypot((b.position.x - a.position.x) + (b.width - a.width) / 2,
+                                      (b.position.y - a.position.y) + (b.height - a.height) / 2);
+        geometry << "{\"id\":" << json(spring.id) << ",\"kind\":\"edge-length\",\"edge\":" << json(edge.id)
+                 << ",\"length\":" << spring.length << ",\"weight\":" << spring.weight << ",\"actual\":" << actual
+                 << ",\"residual\":" << std::abs(actual - spring.length) << '}';
     }
     geometry << "],\"layout\":{\"algorithm\":" << json(snapshot.algorithm) << ",\"profile\":" << json(snapshot.profile)
              << ",\"capabilities\":" << snapshot.capabilities << ",\"seed\":" << input.settings.seed
@@ -969,7 +1248,26 @@ void Document::add_container(std::string id, std::string label, double padding) 
     if (object_index(containers, id) || object_index(nodes, id))
         fail(-1, operation, id, "duplicate node or container ID");
     advance_revision(*this);
-    containers.push_back({std::move(id), std::move(label), padding, {}, {}});
+    containers.push_back({std::move(id), std::move(label), padding, {}, {}, 0, 0, {}});
+}
+void Document::add_port(std::string frame, std::string name, std::string_view side, double fraction) {
+    constexpr auto operation = "add_port";
+    require_open(*this, operation);
+    const auto index = object_index(containers, frame);
+    if (!index) fail(-1, operation, valid_text(frame, 256, false) ? frame : "", "unknown container ID");
+    if (name.empty() || !valid_text(name, 256, false)) fail(-1, operation, frame, "invalid port name");
+    if (!std::isfinite(fraction) || fraction < 0 || fraction > 1)
+        fail(-1, operation, frame, "port fraction must be finite and in [0,1]");
+    auto &ports = containers[*index].ports;
+    if (object_index(ports, name)) fail(-1, operation, frame, "duplicate port name '" + name + "'");
+    for (const auto &[valid_side, value] : port_sides) {
+        if (side == valid_side) {
+            advance_revision(*this);
+            ports.push_back({std::move(name), value, fraction});
+            return;
+        }
+    }
+    fail(-1, operation, frame, "unknown port side (use west, east, north or south)");
 }
 void Document::set_parent(const std::string &child, const std::string &parent_id) {
     constexpr auto operation = "set_parent";
@@ -996,15 +1294,30 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
     if (edges.size() == 256) fail(-1, "add_edge", id, "edge limit is 256");
     for (const auto &edge : edges) if (edge.id == id) fail(-1, "add_edge", id, "duplicate edge ID");
     if (!valid_text(source, 256, false) || !valid_text(target, 256, false)) fail(-1, "add_edge", id, "invalid endpoint ID");
-    if (!port_name(source_port) || !port_name(target_port)) fail(-1, "add_edge", id, "unknown port (use west or east)");
-    const auto source_index = node_index(*this, source), target_index = node_index(*this, target);
-    if (source_index == target_index) fail(-1, "add_edge", id, "self-edges are not supported in this slice");
+    const auto find_endpoint = [&](const std::string &owner, const std::string &port) {
+        if (const auto frame = object_index(containers, owner)) {
+            if (!object_index(containers[*frame].ports, port))
+                fail(-1, "add_edge", id, "unknown port on container '" + owner + "'");
+            return std::pair{*frame, true};
+        }
+        if (const auto node = object_index(nodes, owner)) {
+            if (!port_name(port)) fail(-1, "add_edge", id, "unknown port (use west or east)");
+            return std::pair{*node, false};
+        }
+        fail(-1, "add_edge", owner, "unknown node or container ID");
+    };
+    const auto [source_index, source_frame] = find_endpoint(source, source_port);
+    const auto [target_index, target_frame] = find_endpoint(target, target_port);
+    if (source_frame == target_frame && source_index == target_index)
+        fail(-1, "add_edge", id, "self-edges are not supported in this slice");
     advance_revision(*this);
-    edges.push_back({std::move(id), std::move(source_port), std::move(target_port), source_index, target_index, {}});
+    edges.push_back({std::move(id), std::move(source_port), std::move(target_port),
+                     source_index, target_index, {}, source_frame, target_frame});
 }
 void Document::close() {
     closed = true; has_positions = false;
     nodes.clear(); containers.clear(); edges.clear(); constraints_.clear();
+    axis_relations_.clear(); edge_lengths_.clear();
 }
 void Document::move(const std::string &id, Point delta) {
     constexpr auto operation = "move";
@@ -1024,7 +1337,8 @@ void Document::move(const std::string &id, Point delta) {
         bool moved = false;
         for (auto &node : next_nodes) {
             if (!is_ancestor(containers, *frame, node.parent)) continue;
-            if (node.pinned) fail(-1, operation, id, "container has pinned descendant " + node.id);
+            if (((node.pin_mask() & 1) && delta.x != 0) || ((node.pin_mask() & 2) && delta.y != 0))
+                fail(-1, operation, id, "container has pinned descendant " + node.id);
             translate(node);
             moved = true;
         }
@@ -1037,6 +1351,10 @@ void Document::move(const std::string &id, Point delta) {
             for (std::size_t i = 0; i < nodes.size(); ++i)
                 if (i != index && nodes[i].pinned && overlaps(node, node.anchor, nodes[i], nodes[i].anchor))
                     fail(-1, operation, id, "moved anchor overlaps pinned node " + nodes[i].id);
+        } else {
+            for (const auto axis : {Axis::X, Axis::Y})
+                if ((node.pin_mask() & axis_bit(axis)) && coordinate(delta, axis) != 0)
+                    coordinate(node.anchor, axis) = coordinate(node.position, axis);
         }
     }
     validate_nodes(next_nodes, false, operation); // Other pending anchors are enforced by reflow.
@@ -1053,36 +1371,119 @@ void Document::pin(const std::string &id, Point anchor) {
     for (std::size_t i = 0; i < nodes.size(); ++i)
         if (i != index && nodes[i].pinned && overlaps(nodes[index], anchor, nodes[i], nodes[i].anchor))
             fail(-1, "pin", id, "pin rectangle overlaps pinned node " + nodes[i].id);
-    nodes[index].pinned = true; nodes[index].anchor = anchor;
     advance_revision(*this);
+    set_pin_mask(nodes[index], 3);
+    nodes[index].anchor = anchor;
 }
 void Document::unpin(const std::string &id) {
     require_open(*this, "unpin");
     auto &node = nodes[find_node(nodes, id, "unpin")];
-    if (node.pinned) { node.pinned = false; advance_revision(*this); }
+    if (node.pin_mask()) {
+        advance_revision(*this);
+        set_pin_mask(node, 0);
+    }
+}
+void Document::pin_axis(const std::string &id, std::string_view axis_name, double anchor) {
+    constexpr auto operation = "pin_axis";
+    require_open(*this, operation);
+    const auto index = find_node(nodes, id, operation);
+    const auto axis = parse_axis(axis_name, operation, id);
+    if (!std::isfinite(anchor) || std::abs(anchor) > position_limit)
+        fail(-1, operation, id, "invalid or out-of-range anchor");
+    auto &node = nodes[index];
+    const auto bit = axis_bit(axis), mask = node.pin_mask() | bit;
+    if ((node.pin_mask() & bit) && coordinate(node.anchor, axis) == anchor) return;
+    auto point = node.anchor;
+    coordinate(point, axis) = anchor;
+    if (mask == 3) {
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            if (i != index && nodes[i].pinned && overlaps(node, point, nodes[i], nodes[i].anchor))
+                fail(-1, operation, id, "pin rectangle overlaps pinned node " + nodes[i].id);
+    }
+    advance_revision(*this);
+    set_pin_mask(node, mask);
+    node.anchor = point;
+}
+void Document::unpin_axis(const std::string &id, std::string_view axis_name) {
+    constexpr auto operation = "unpin_axis";
+    require_open(*this, operation);
+    auto &node = nodes[find_node(nodes, id, operation)];
+    const auto bit = axis_bit(parse_axis(axis_name, operation, id));
+    if (node.pin_mask() & bit) {
+        advance_revision(*this);
+        set_pin_mask(node, node.pin_mask() & ~bit);
+    }
+}
+void Document::check_constraint_id(const std::string &id, const char *operation) const {
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid constraint ID");
+    if (constraints_.size() + axis_relations_.size() + edge_lengths_.size() == 256)
+        fail(-1, operation, id, "constraint limit is 256");
+    if (object_index(constraints_, id) || object_index(axis_relations_, id) || object_index(edge_lengths_, id))
+        fail(-1, operation, id, "duplicate constraint ID");
 }
 void Document::add_above(std::string id, std::string upper, std::string lower, double gap) {
     constexpr auto operation = "add_above";
     require_open(*this, operation);
-    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid constraint ID");
+    check_constraint_id(id, operation);
     if (!std::isfinite(gap) || gap < 0) fail(-1, operation, id, "gap must be finite and nonnegative");
-    if (constraints_.size() == 256) fail(-1, operation, id, "constraint limit is 256");
-    for (const auto &relation : constraints_)
-        if (relation.id == id) fail(-1, operation, id, "duplicate constraint ID");
     const auto upper_index = find_node(nodes, upper, operation), lower_index = find_node(nodes, lower, operation);
     if (upper_index == lower_index) fail(-1, operation, id, "above requires two distinct nodes");
     advance_revision(*this);
     constraints_.push_back({std::move(id), upper_index, lower_index, gap});
 }
+void Document::add_axis_relation(std::string id, std::string_view axis_name, const std::string &first,
+    const std::string &second, std::optional<double> gap, const char *operation) {
+    require_open(*this, operation);
+    check_constraint_id(id, operation);
+    const auto axis = parse_axis(axis_name, operation, id);
+    const auto a = find_node(nodes, first, operation), b = find_node(nodes, second, operation);
+    if (a == b) fail(-1, operation, id, "constraint requires two distinct nodes");
+    if (gap && (!std::isfinite(*gap) || *gap < 0)) fail(-1, operation, id, "gap must be finite and nonnegative");
+    advance_revision(*this);
+    axis_relations_.push_back({std::move(id), axis, a, b, gap});
+}
+void Document::add_alignment(std::string id, std::string_view axis, const std::string &first, const std::string &second) {
+    add_axis_relation(std::move(id), axis, first, second, std::nullopt, "add_alignment");
+}
+void Document::add_separation(std::string id, std::string_view axis, const std::string &first,
+    const std::string &second, double gap) {
+    add_axis_relation(std::move(id), axis, first, second, gap, "add_separation");
+}
+void Document::add_edge_length(std::string id, const std::string &edge_id, double length, double weight) {
+    constexpr auto operation = "add_edge_length";
+    require_open(*this, operation);
+    check_constraint_id(id, operation);
+    const auto edge = object_index(edges, edge_id);
+    if (!edge) fail(-1, operation, id, "unknown edge ID");
+    if (edges[*edge].source_frame || edges[*edge].target_frame)
+        fail(-6, operation, id, "edge lengths require a node-to-node edge");
+    if (!std::isfinite(length) || length < 0 || !std::isfinite(weight) || weight < 0)
+        fail(-1, operation, id, "length and weight must be finite and nonnegative");
+    advance_revision(*this);
+    edge_lengths_.push_back({std::move(id), *edge, length, weight});
+}
+void Document::set_movement_weight(const std::string &id, double weight) {
+    constexpr auto operation = "set_movement_weight";
+    require_open(*this, operation);
+    auto &node = nodes[find_node(nodes, id, operation)];
+    if (!std::isfinite(weight) || weight <= 0) fail(-1, operation, id, "movement weight must be finite and positive");
+    if (node.movement_weight == weight) return;
+    advance_revision(*this);
+    node.movement_weight = weight;
+}
 void Document::remove_constraint(const std::string &id) {
     constexpr auto operation = "remove_constraint";
     require_open(*this, operation);
     if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid constraint ID");
-    const auto found = std::find_if(constraints_.begin(), constraints_.end(),
-        [&](const AboveConstraint &relation) { return relation.id == id; });
-    if (found == constraints_.end()) fail(-1, operation, id, "unknown constraint ID");
-    advance_revision(*this);
-    constraints_.erase(found);
+    const auto remove = [&](auto &constraints) {
+        const auto found = object_index(constraints, id);
+        if (!found) return false;
+        advance_revision(*this);
+        constraints.erase(constraints.begin() + *found);
+        return true;
+    };
+    if (!remove(constraints_) && !remove(axis_relations_) && !remove(edge_lengths_))
+        fail(-1, operation, id, "unknown constraint ID");
 }
 void Document::set_connector_style(std::string_view style) {
     require_open(*this, "set_connector_style");
@@ -1102,12 +1503,16 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     input->has_previous = has_positions; input->nodes = nodes; input->edges = edges;
     input->containers = containers;
     input->constraints = constraints_;
-    input->has_cycles = cyclic(nodes, edges);
+    input->axis_relations = axis_relations_;
+    input->edge_lengths = edge_lengths_;
+    input->has_cycles = cyclic(*input);
     return input;
 }
 void Document::commit_edit(Document &candidate) noexcept {
     nodes.swap(candidate.nodes); containers.swap(candidate.containers); edges.swap(candidate.edges);
     constraints_.swap(candidate.constraints_);
+    axis_relations_.swap(candidate.axis_relations_);
+    edge_lengths_.swap(candidate.edge_lengths_);
     revision = candidate.revision; has_positions = candidate.has_positions;
 }
 void Document::commit_result(std::shared_ptr<const Snapshot> result) noexcept {
@@ -1141,6 +1546,14 @@ std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, co
     try {
         if (input->nodes.empty()) fail(-1, "position", "", "document has no nodes");
         check_capabilities(*input, flags);
+        for (const auto &node : input->nodes)
+            if (node.axis_pins) fail(-6, "position", node.id, "native placement does not support per-axis pins");
+        if (!input->axis_relations.empty())
+            fail(-6, "position", input->axis_relations.front().id,
+                "native placement does not solve alignment or separation; refine resolved geometry");
+        for (const auto &spring : input->edge_lengths)
+            if (spring.weight > 0) fail(-6, "position", spring.id,
+                "native placement does not apply preferred edge lengths; refine resolved geometry");
         Snapshot temporary; temporary.nodes = input->nodes; temporary.edges = input->edges;
         place(temporary, *input, algorithm);
         candidate->profile = std::move(temporary.profile);
@@ -1172,11 +1585,15 @@ std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput>
         for (std::size_t i = 0; i < input->nodes.size(); ++i)
             candidate->points[i] = input->nodes[i].position;
 
-        const auto component = AboveRelations(*input).solve(candidate->points, preferred_position_name, selected);
-        auto baseline = input->nodes;
-        for (std::size_t i = 0; i < baseline.size(); ++i) baseline[i].position = candidate->points[i];
-        validate_nodes(baseline, true, preferred_position_name, input.get());
-        apply_preference(baseline, component, selected, preference, candidate->points);
+        if (uses_general_refinement(*input)) {
+            solve_refinement(*input, candidate->points, preferred_position_name, &preference, selected);
+        } else {
+            const auto component = AboveRelations(*input).solve(candidate->points, preferred_position_name, selected);
+            auto baseline = input->nodes;
+            for (std::size_t i = 0; i < baseline.size(); ++i) baseline[i].position = candidate->points[i];
+            validate_nodes(baseline, true, preferred_position_name, input.get());
+            apply_preference(baseline, component, selected, preference, candidate->points);
+        }
         std::fill(candidate->assigned.begin(), candidate->assigned.end(), true);
         candidate->preference_ = preference;
     } catch (const Error &error) { candidate->diagnostic = error.diagnostic; }
@@ -1204,6 +1621,7 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
     }
     validate_nodes(result->nodes, true, operation, input.get());
     if (!input->constraints.empty()) AboveRelations(*input).validate(result->nodes, operation);
+    validate_axis_relations(result->nodes, *input, operation);
     fit_containers(result->nodes, result->containers, true, operation);
     result->diagnostic = positions.diagnostic;
     route(*result);
@@ -1242,7 +1660,8 @@ std::shared_ptr<const Snapshot> refine(const Document &document) {
     for (std::size_t i = 0; i < input->nodes.size(); ++i) {
         candidate.points[i] = input->nodes[i].position; candidate.assigned[i] = true;
     }
-    AboveRelations(*input).solve(candidate.points, "refine");
+    if (uses_general_refinement(*input)) solve_refinement(*input, candidate.points, "refine");
+    else AboveRelations(*input).solve(candidate.points, "refine");
     return finish_result(document, input, candidate, "refine");
 }
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic) {

@@ -170,6 +170,8 @@ std::vector<PathCommand> connector_path(const Snapshot &snapshot, const Edge &ed
     legs.reserve(points.size() - 1);
     for (std::size_t i = 1; i < points.size(); ++i)
         legs.push_back(leg_between(points[i - 1], points[i]));
+    // Curve control points stay on the adjacent legs. When a route is inside
+    // an enclosing endpoint frame, its convex frame bounds also contain the curve.
     for (std::size_t i = 1; i + 1 < points.size(); ++i) {
         if (style == ConnectorStyle::Flowing && i + 2 < points.size()) {
             const auto flow = flowing_turns(points[i], points[i + 1], legs[i - 1], legs[i],

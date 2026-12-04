@@ -66,17 +66,34 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
     run("Rexx positioner assemble" "${TOOLS}/rxas" -o "${positioners}" "${positioners}")
     consumer(compare_positioners "${SOURCE_ROOT}/examples/rexx/compare_positioners.crexx"
         "${OUTPUT_ROOT}/compare" RXDIAGRAM_COMPARE_OK "${positioners}")
+    consumer(controlled_layout "${SOURCE_ROOT}/examples/rexx/controlled_layout.crexx"
+        "${OUTPUT_ROOT}/compare" RXDIAGRAM_CONTROLLED_OK)
     run("refinement comparison gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/refinement_gallery.py"
         "${OUTPUT_ROOT}/compare")
     run("soft preference gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/preference_gallery.py"
         "${OUTPUT_ROOT}/compare")
     run("container movement comparison" "${PYTHON}" "${SOURCE_ROOT}/examples/container_gallery.py"
         "${OUTPUT_ROOT}/compare")
+    run("visual edit comparison" "${PYTHON}" "${SOURCE_ROOT}/examples/visual_edit_gallery.py"
+        "${OUTPUT_ROOT}/compare")
     configure_file("${SOURCE_ROOT}/examples/connector-styles.html"
         "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")
         consumer(positioning_slice "${SOURCE_ROOT}/tests/positioning_slice.crexx"
             "${OUTPUT_ROOT}/positioning" RXDIAGRAM_POSITIONING_OK "${positioners}")
+        consumer(frame_ports "${SOURCE_ROOT}/tests/frame_ports.crexx"
+            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_FRAME_PORTS_OK)
+        consumer(compound_layout "${SOURCE_ROOT}/tests/compound_layout.crexx"
+            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_COMPOUND_OK "${positioners}")
+        consumer(constraint_refinement "${SOURCE_ROOT}/tests/constraint_refinement.crexx"
+            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_CONSTRAINT_REFINEMENT_OK)
+        run("frame port geometry checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_frame_ports.py"
+            "${OUTPUT_ROOT}/positioning")
+        run("visual edit geometry checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_visual_edits.py"
+            "${OUTPUT_ROOT}/compare")
+        if(NOT last_output MATCHES "RXDIAGRAM_VISUAL_EDITS_OK")
+            message(FATAL_ERROR "Visual edit checker did not report completion")
+        endif()
         run("positioning geometry/metrics checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_positioning.py"
             "${OUTPUT_ROOT}/compare" "${OUTPUT_ROOT}/positioning")
         if(NOT last_output MATCHES "RXDIAGRAM_POSITIONING_GEOMETRY_OK")
