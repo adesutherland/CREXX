@@ -198,10 +198,14 @@ uint32_t rxvm_jit_recursive_visit(rxvm_jit_sites *sites, const stack_frame *fram
             comparison->compiled = compiled;
             if (compiled) comparison->bodies = record->site.region.recursive->count;
         }
-        if (compiled && (!comparison || comparison->install) &&
-            !install_recursive(sites, record, private_opcode)) {
-            record->refusal = "recursive-entry-installation";
-            rxvm_jit_dispose(&record->site.program);
+        if (compiled && (!comparison || comparison->install)) {
+            if (install_recursive(sites, record, private_opcode)) {
+                if (sites->call_entries && record->site.program.stack_entry)
+                    publish_call_entry(sites->call_entries, &record->site);
+            } else {
+                record->refusal = "recursive-entry-installation";
+                rxvm_jit_dispose(&record->site.program);
+            }
         }
     }
     if (comparison) {

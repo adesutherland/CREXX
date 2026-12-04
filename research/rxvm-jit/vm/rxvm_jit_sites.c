@@ -177,6 +177,7 @@ struct rxvm_jit_sites {
     const char *call_region_procedure;
     const char *recursive_procedure;
     int recursive_cycle_entries, recursive_stack_mode;
+    rxvm_jit_call_entry_cache *call_entries;
     rxvm_jit_recursive_comparison *recursive_comparison;
     recursive_candidate *recursive_candidates;
     rxvm_jit_recursive_probe recursive_probes[RXVM_JIT_RECURSIVE_PROBE_SLOTS];
@@ -203,6 +204,8 @@ struct rxvm_jit_sites {
     rxvm_jit_rejected_edge rejected[RXVM_JIT_REJECTED_SLOTS];
 #endif
 };
+
+#include "rxvm_jit_call_entry_sites.inc"
 
 #ifdef CREXX_RXVM_JIT_REJECT_STORAGE
 rxvm_jit_rejected_edge *rxvm_jit_sites_rejected_edges(rxvm_jit_sites *sites)
@@ -386,6 +389,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
             sites->recursive_cycle_entries = entries && strcmp(entries, "cycle") == 0;
             const char *stack_mode = getenv("CREXX_RXVM_JIT_RECURSIVE_STACK");
             sites->recursive_stack_mode = stack_mode && strcmp(stack_mode, "1") == 0;
+            const char *call_entry = getenv("CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY");
+            if (sites->recursive_stack_mode && call_entry && strcmp(call_entry, "1") == 0)
+                sites->call_entries = create_call_entries();
             sites->recursive_candidates = calloc(RECURSIVE_CANDIDATE_SLOTS,
                                                   sizeof(*sites->recursive_candidates));
             sites->recursive_procedure = getenv("CREXX_RXVM_JIT_RECURSIVE_PROCEDURE");
@@ -2339,6 +2345,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
         rxvm_jit_loop_restore(&sites->patch_slots[i]->site);
     free(sites->patch_slots);
     free(sites->recursive_candidates);
+    destroy_call_entries(sites->call_entries);
     write_profile(sites);
     module_sites *image = sites->modules;
     while (image) {

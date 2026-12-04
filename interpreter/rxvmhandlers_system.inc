@@ -1377,6 +1377,7 @@ RXVM_HANDLER(RESERVED_279,
 
 
 RXVM_HANDLER(SWAPCALL_REG_FUNC_REG_REG_REG, VM_ADVANCE(5);
+            RXVM_NATIVE_CALL_ENTRY(PROC_OP(2), NULL, 0, NULL, 0, RXVM_JIT_SWAPPED_CALL);
             if (PROC_OP(2)->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
                 SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
                                "Program entry cannot be called as a child")
@@ -1391,6 +1392,7 @@ RXVM_HANDLER(SWAPCALL_REG_FUNC_REG_REG_REG, VM_ADVANCE(5);
 )
 
 RXVM_HANDLER(SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG, VM_ADVANCE(6);
+            RXVM_NATIVE_CALL_ENTRY(PROC_OP(2), NULL, 0, NULL, 0, RXVM_JIT_SWAPPED_CALL);
             if (PROC_OP(2)->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
                 SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
                                "Program entry cannot be called as a child")
@@ -1408,6 +1410,7 @@ RXVM_HANDLER(SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG, VM_ADVANCE(6);
 )
 
 RXVM_HANDLER(SETTPCALL_REG_FUNC_REG_REG_INT, VM_ADVANCE(5);
+            RXVM_NATIVE_CALL_ENTRY(PROC_OP(2), NULL, 0, NULL, 0, RXVM_JIT_SWAPPED_CALL);
             if (PROC_OP(2)->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
                 SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
                                "Program entry cannot be called as a child")
@@ -1643,6 +1646,8 @@ RXVM_HANDLER(RESERVED_299,
                                "Module initialization failed");               \
                 DISPATCH;                                                       \
             }                                                                   \
+            RXVM_NATIVE_CALL_ENTRY(explicit_called__, explicit_result__, (ARITY_), \
+                                   explicit_args__, UINT32_MAX, RXVM_JIT_FIXED_CALL); \
             temp_frame = frame_f(explicit_called__, (ARITY_), current_frame,   \
                                  next_pc, explicit_result__);                   \
             if (!temp_frame) {                                                  \

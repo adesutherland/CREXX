@@ -14,6 +14,7 @@
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Target/TargetMachine.h"
 
+#include <algorithm>
 #include <climits>
 #include <csignal>
 #include <cstdlib>
@@ -1250,13 +1251,16 @@ public:
                 if (recursive_code_symbol(name))
                     ranges->linked.push_back({symbol->getAddress().getValue(), symbol->getSize(), name.str()});
             }
-            // ELF JITLink can discard private symbol names. Relate the input
-            // offsets to runtime addresses only for the unchanged text block.
-            if (ranges->linked.empty() && wrapper && wrapper->getOffset() == ranges->wrapper_offset &&
+            // ELF JITLink may keep the exported stack entry while dropping
+            // private names. Recover missing names only in the surviving,
+            // unchanged wrapper text block.
+            if (wrapper && wrapper->getOffset() == ranges->wrapper_offset &&
                     wrapper->getBlock().getSize() == ranges->text_size) {
                 const uint64_t base = wrapper->getBlock().getAddress().getValue();
                 for (const auto &procedure : ranges->object) {
-                    if (procedure.start <= UINT64_MAX - base)
+                    const bool named = std::any_of(ranges->linked.begin(), ranges->linked.end(),
+                        [&](const auto &linked) { return linked.name == procedure.name; });
+                    if (!named && procedure.start <= UINT64_MAX - base)
                         ranges->linked.push_back({base + procedure.start, procedure.size, procedure.name});
                 }
             }
@@ -1380,6 +1384,7 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
         new llvm::GlobalVariable(*module, identity->getType(), true,
             llvm::GlobalValue::ExternalLinkage, identity, RXVM_JIT_OBJECT_IDENTITY_SYMBOL);
     }
+    size_t stack_procedure = SIZE_MAX;
     switch (region->kind) {
         case RXVM_JIT_SIGNAL_LOOP:
             lower_signal_loop(*module, *region);
@@ -1397,7 +1402,7 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
             if (!lower_fused_loop(*module, *region)) return 0;
             break;
         case RXVM_JIT_GENERAL_LOOP:
-            if (region->recursive) lower_recursive(*module, *region->recursive);
+            if (region->recursive) stack_procedure = lower_recursive(*module, *region->recursive);
             else lower_general(*module, *region, reusable != 0);
             break;
     }
@@ -1418,6 +1423,15 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
     }
     if (!*address) {
         return 0;
+    }
+    if (stack_procedure != SIZE_MAX) {
+        auto stack = (*jit)->lookup(stack_symbol(region->recursive->procedures[stack_procedure]));
+        if (stack && *stack) {
+            program->stack_entry = stack->toPtr<rxvm_jit_stack_entry_fn>();
+            program->stack_procedure = stack_procedure;
+        } else if (!stack) {
+            llvm::consumeError(stack.takeError());
+        }
     }
     program->entry = address->toPtr<rxvm_jit_entry_fn>();
     program->owner = jit->release();

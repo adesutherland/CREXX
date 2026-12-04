@@ -8,7 +8,8 @@ static value *rxvm_jit_stack_leaf_value(rxvm_jit_general_run *run, rxvm_jit_stat
     if (state->recursive_depth >= RXVM_JIT_RECURSIVE_MAX_DEPTH ||
         !rxvm_jit_recursive_matches(procedure, layout) || procedure->locals ||
         procedure->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT ||
-        !rxvm_jit_virtual_spare(run, procedure, layout, node, NULL))
+        !rxvm_jit_virtual_spare(run, procedure, layout, node->recursive_callee,
+                               node->recursive_arity, node->recursive_call_form, NULL))
         return NULL;
     const rxvm_jit_general_node *return_node = &leaf->general.nodes[1];
     const size_t global = return_node->operands[0].value.reg;

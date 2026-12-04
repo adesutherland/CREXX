@@ -667,6 +667,28 @@ with Adrian.
       native target before frame creation. Rank those incoming call sites
       by time and measure their reach outside the two recursive traversals
       before expanding the native calling convention.
+      **Incoming call experiment implemented.** An interpreted direct
+      call can enter a published scalar callee before creating its VM
+      frame. The exact-site and lookup-only controls separate native work
+      from the lookup. The existing group already covers most generated
+      calls to `reserve`. Among the remaining interpreted calls,
+      `tcanonical` ranks first on both hosts. Widening the incoming cache
+      helps the existing JIT but still limits it to callees with scalar
+      bodies. The complete records command remains slower than stock.
+      Unfiltered recursive selection, including the backward-branch
+      variant, also regresses on the same input.
+      Reuse checked ACPH jump-table enumeration so one unrelated table
+      no longer disqualifies a module's otherwise eligible loops. Preserve
+      all alternate-entry checks and qualify malformed tables. Select a
+      measured path in `componentbody`, including the `findcache` call,
+      and check native continuations, frame materialization and cold/warm
+      cost. A wider group admitted the whole procedure on Mac but all
+      observed generated calls into it exited before returning to their
+      native callers. The wider group failed to improve the execution
+      phase materially and took longer to compile.
+      The `ownerlive` call to `matchesstamp` is a separate measured
+      opportunity outside the projection/storage walks. Preserve owner
+      validity and revision checks when specializing the call chain.
       See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.

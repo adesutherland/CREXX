@@ -127,15 +127,15 @@ RX_INLINE stack_frame *rxvm_jit_virtual_decline(rxvm_jit_virtual_census *census,
 
 static stack_frame *rxvm_jit_virtual_spare(const rxvm_jit_general_run *run,
         proc_runtime *procedure, const rxvm_jit_general_frame *layout,
-        const rxvm_jit_general_node *node, rxvm_jit_virtual_census *census) {
+        size_t callee, size_t argument_count, unsigned call_form, rxvm_jit_virtual_census *census) {
     const rxvm_jit_virtual_bank *bank = run->virtual_bank;
-    const size_t extent = layout->argument_reg + node->recursive_arity;
-    if (node->recursive_callee < run->recursive_group->cycle_count)
+    const size_t extent = layout->argument_reg + argument_count;
+    if (callee < run->recursive_group->cycle_count)
         return rxvm_jit_virtual_decline(census, RXVM_JIT_VIRTUAL_CYCLE);
     if (run->virtual_depth == RXVM_JIT_VIRTUAL_DEPTH)
         return rxvm_jit_virtual_decline(census, RXVM_JIT_VIRTUAL_DEPTH_LIMIT);
-    if (node->recursive_call_form == RXVM_JIT_SWAPPED_CALL ||
-        node->recursive_arity > NOMINAL_NUM_ARGS || extent > RXVM_JIT_VIRTUAL_REGISTERS ||
+    if (call_form == RXVM_JIT_SWAPPED_CALL ||
+        argument_count > NOMINAL_NUM_ARGS || extent > RXVM_JIT_VIRTUAL_REGISTERS ||
         layout->locals_count > extent || layout->owned_locals > RXVM_JIT_VIRTUAL_OWNED ||
         layout->owned_locals != (size_t)procedure->locals)
         return rxvm_jit_virtual_decline(census, RXVM_JIT_VIRTUAL_LAYOUT);
@@ -165,21 +165,23 @@ static stack_frame *rxvm_jit_virtual_spare(const rxvm_jit_general_run *run,
 
 static int rxvm_jit_virtual_push(rxvm_jit_general_run *run, rxvm_jit_state *state,
         proc_runtime *procedure, const rxvm_jit_general_frame *layout,
-        const rxvm_jit_general_node *node, value *const *arguments, value *result,
+        size_t callee, size_t argument_count, unsigned call_form,
+        value *const *arguments, value *result,
         uint32_t argument_base, bin_code *return_pc, int stack_only) {
     rxvm_jit_virtual_bank *bank = run->virtual_bank;
     rxvm_jit_virtual_census *census = bank->report_path
             ? rxvm_jit_virtual_target(bank, procedure) : NULL;
-    stack_frame *spare = rxvm_jit_virtual_spare(run, procedure, layout, node, census);
+    stack_frame *spare = rxvm_jit_virtual_spare(run, procedure, layout, callee,
+                                               argument_count, call_form, census);
     if (!spare) return 0;
-    const size_t extent = layout->argument_reg + node->recursive_arity;
+    const size_t extent = layout->argument_reg + argument_count;
     const numeric_context inherited = *(numeric_context *)state->recursive_numeric;
     rxvm_jit_virtual_activation *activation = &bank->activations[run->virtual_depth++];
     activation->procedure = procedure;
     activation->layout = layout;
     activation->spare = spare;
     activation->census = census;
-    activation->argument_count = node->recursive_arity;
+    activation->argument_count = argument_count;
     activation->extent = extent;
     activation->caller_arg_base = argument_base;
     activation->numeric = inherited;
@@ -198,10 +200,10 @@ static int rxvm_jit_virtual_push(rxvm_jit_general_run *run, rxvm_jit_state *stat
     for (size_t i = layout->owned_locals; i < a0; ++i)
         activation->active[i] = activation->base[i] = mod->globals[i - layout->owned_locals];
     value *count = &activation->owned[layout->owned_locals];
-    count->int_value = (rxinteger)node->recursive_arity;
+    count->int_value = (rxinteger)argument_count;
     count->status.all_type_flags = bank->empty_status;
     activation->active[a0] = activation->base[a0] = count;
-    for (size_t i = 0; i < node->recursive_arity; ++i)
+    for (size_t i = 0; i < argument_count; ++i)
         activation->active[layout->argument_reg + i] = activation->base[layout->argument_reg + i] =
                 arguments[i];
     rxvm_jit_virtual_select(state, activation);

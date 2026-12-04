@@ -69,7 +69,8 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
 
     bin_code *return_pc = (bin_code *)caller->frame.execution + node->edges[0].pc;
     if (run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
-        rxvm_jit_virtual_push(run, state, procedure, target, node, arguments, result,
+        rxvm_jit_virtual_push(run, state, procedure, target, node->recursive_callee,
+                             argument_count, node->recursive_call_form, arguments, result,
                              (uint32_t)argument_base, return_pc, stack_only)) {
         state->recursive_procedure = (uint32_t)node->recursive_callee;
         if (++state->recursive_depth > state->recursive_peak_depth)
@@ -180,6 +181,9 @@ static int rxvm_jit_step_recursive(void *opaque, rxvm_jit_state *state, uint32_t
 }
 
 #include "rxvm_jit_native_stack_vm.inc"
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+#include "rxvm_jit_call_entry_vm.inc"
+#endif
 
 static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recursive(
         const rxvm_jit_site *site, rxvm_context *vm, stack_frame *root,

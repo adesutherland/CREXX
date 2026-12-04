@@ -721,6 +721,114 @@ control. It keeps boxed private register storage in an activation bank and
 shares the cold frame materialization path. This control still initializes that
 storage on each call. When both options are present, stack mode takes precedence.
 
+#### An interpreted caller entering a native callee
+
+With recursive stack mode active, set
+`CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY=1` to publish the selected scalar
+entry to interpreted callers in the same running image. A counted `CALL`
+or fixed `CALL1` through `CALL4` can enter it before activating an RXVM
+frame. The counted form uses the argument count captured after module
+initialization. Ineligible state and fused call forms use the ordinary
+handler. A generation change invalidates the entry. A guard or signal
+after admission materializes the required frames at the original PC.
+
+Set `CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY_SITE=MODULE:PC` to select one
+canonical call word, in decimal. That site caches the resolved callee and
+its native entry. Add `CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY_PROBE=1` to do
+the same lookup and take the ordinary call. Without a site filter each
+eligible interpreted call checks the directory of published targets.
+Neither setting discovers additional callee bodies.
+
+Use `CREXX_RXVM_JIT_RECURSIVE_CALL_ENTRY_REPORT` in a separate run for
+per-site native returns, refusals and reconstructed frames. Rank sites
+while the existing JIT is running. A call made by generated code can no
+longer benefit from an interpreter call-site cache. Compare the selected
+site with the lookup-only control, the existing native-stack mode and
+stock on the same command.
+
+The incoming bridge currently initializes a general run context and JIT
+state on each accepted call. The ARM64 Release builds zero both areas
+before calling the scalar body and check the recycled register storage
+again. The generated caller already has an active run context. Measure
+these two entry paths separately. Reuse of a prepared context would need
+to account for nested entries, signal delivery and frame reconstruction.
+
+#### Why recursive compilation has limited reach on the assembler
+
+A call can be expensive because its child performs substantial work, because
+entry and return prepare many VM registers, or both. An inclusive sample at
+a call site measures the entire subtree. Use exclusive samples in the
+call, return and frame helpers to estimate the cost of the boundary itself.
+For recursive calls or overlapping traversals, count each stock CPU sample
+once when estimating the fraction of program time a proposed region covers.
+
+The current selector starts from a recursive cycle and follows available
+direct calls in graph order until the group is full. It emits a callable
+body for every admitted procedure. Only one supporting procedure gets scalar
+locals, and ordinary generated procedure bodies have LLVM's `noinline`
+attribute. Their call and return helpers still make the register values
+accessible through VM frames. LLVM can optimize the arithmetic it sees;
+the emitter chooses which operations and values it exposes across a call.
+Select hot caller–callee paths using measured time, then test whether their
+private values can stay scalar across successive calls. Borrowed cells,
+numeric context, precise signal resumption and whole-value returns constrain
+which values can be kept private. This is the distinction behind type-feedback
+inlining in Self and frame scalar replacement in Truffle.
+[Self's adaptive optimizer](https://bibliography.selflanguage.org/urs-thesis.html)
+and [Truffle partial evaluation](https://www.graalvm.org/dev/graalvm-as-a-platform/language-implementation-framework/PartialEvaluation/).
+
+Remove the procedure and site filters to test automatic recursive
+selection. Enable `CREXX_RXVM_JIT_RECURSIVE_BACKEDGES=1` to let loop
+selection compete in the same run. These modes still enforce graph and
+operation limits. For example, the records command's `componentbody`
+has 801 RXAS instructions and 106 locals. That exceeds both the recursive
+decoder's 512-instruction limit and the scalar tier's 40-local limit.
+Its caller can be compiled while this call remains an exit. The focused
+`project` comparison measures one decision and disables further discovery.
+On the records input that group included `resolvecomponent` and
+`tcanonical` without recording a generated call into either one under
+the cycle-only entry policy. Check entry and call counts as well as the
+list of emitted functions when deciding what a workload actually ran.
+
+The ordinary backedge selector has a separate limitation. It caches the
+result of scanning a module's branch targets. Its jump-table reader
+handles linear and open-hash tables. A valid hierarchical ACPH table
+therefore makes the module's single-entry proof unavailable even for a
+loop in another procedure. On the records image the first table that
+blocked each affected module used ACPH. The table in
+`llirssa.persistent.map` has this effect on four backedges in
+`componentbody`.
+The [disassembler](../../../disassembler/rxdadism.c) already walks the
+ACPH structure. Share checked target enumeration and keep the JIT's
+instruction-boundary tests. This can make a region eligible for analysis.
+The compiler still has to lower the executed path inside it.
+
+In a Mac sensitivity test, admitting the entire `componentbody` made
+native calls reach it. An unsupported two-register `NULLN` near entry
+returned control to the VM. Later native continuations also exited on
+the fused call to `findcache`. Broadening the group increased compilation
+time with little change in subsequent execution. Inspect the hot path
+through its callee and return, including state kept in registers, before
+increasing either graph limit. Compare dynamic operations per transition
+between the VM and native code as well as aggregate bytecode coverage.
+On the records command, automatic selection with backedges increased
+the share of executed RXAS operations covered by generated code while
+shortening the average native visit and increasing whole-command time.
+
+The recursive backend builds one LLVM module for the group and runs a full
+O2 pipeline before looking up its native entry. On a fresh assembler process
+that expense is on the critical path. Split IR construction, optimization,
+machine-code generation and linking from the subsequent execution when
+comparing pipelines. A cheaper compiler earns its place only if the complete
+command benefits. In the records experiment, retaining LLVM's normal
+machine-code generation with a short scalar IR pipeline recovered most of
+the execution quality of O2. Disabling machine-code optimization cut
+compilation time further and slowed subsequent execution. V8 addresses this
+compile-time trade-off with separate
+fast and optimizing tiers. Its gain also varies markedly between hot
+kernel and application workloads.
+[Sparkplug](https://v8.dev/blog/sparkplug) and [Maglev](https://v8.dev/blog/maglev).
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.

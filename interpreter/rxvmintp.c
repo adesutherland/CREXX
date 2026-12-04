@@ -6158,6 +6158,7 @@ typedef enum rxvm_handler_result {
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
+#define RXVM_NATIVE_CALL_ENTRY(...) ((void)0)
 
 #ifdef RXVM_JIT_TRANSITION_REQUEST
 /* Local to one handler invocation. Only request-producing transitions set
@@ -6216,7 +6217,58 @@ typedef struct {
     rxvm_jit_recursive_observation recursive_observation;
     int *recursive_witness;
     struct rxvm_jit_virtual_bank *virtual_bank;
+    rxvm_jit_call_entry_cache *native_entries;
+    const bin_code *native_call_filter;
 } rxvm_jit_call_boundary;
+
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+typedef struct {
+    stack_frame *frame;
+    bin_code *instruction;
+} rxvm_jit_call_resume;
+
+static RXVM_HELPER_NOINLINE int rxvm_jit_enter_native_call(
+        rxvm_jit_call_boundary *, const rxvm_jit_site *, rxvm_context *,
+        stack_frame *, proc_runtime *, bin_code *, bin_code *, value *, rxinteger,
+        value *const *, size_t, unsigned, volatile sig_atomic_t *,
+        rxvm_jit_call_resume *);
+
+#define RXVM_JIT_NATIVE_CALL(boundary_, target_, result_, count_, args_, base_, form_) \
+    do {                                                                        \
+        rxvm_jit_call_boundary *boundary__ = (boundary_);                       \
+        if (boundary__ && (!boundary__->native_call_filter || pc == boundary__->native_call_filter) && \
+            boundary__->native_entries->published &&                            \
+            ((form_) != RXVM_JIT_SWAPPED_CALL || boundary__->native_entries->report) && \
+            boundary__->generation == context->semantic_generation &&           \
+            boundary__->module_count == context->num_modules && !context->link_dirty) { \
+            rxvm_jit_call_entry_cache *cache__ = boundary__->native_entries;     \
+            const rxvm_jit_call_entry *entry__ = cache__->selected;              \
+            if (!entry__) {                                                      \
+                entry__ = rxvm_jit_call_entry_slot(cache__, (target_));          \
+                if (boundary__->native_call_filter && entry__ && entry__->site) \
+                    cache__->selected = entry__;                                \
+            }                                                                    \
+            if (entry__ && entry__->site && entry__->procedure == (target_)) {  \
+                rxvm_jit_call_resume resume__ = {0};                             \
+                int taken__ = rxvm_jit_enter_native_call(boundary__, entry__->site, \
+                        context, current_frame, (target_), pc, next_pc,          \
+                        (result_), (count_), (args_), (base_), (form_),          \
+                        &pending_interrupts, &resume__);                         \
+                if (taken__) {                                                   \
+                    if (resume__.frame && resume__.frame != current_frame)      \
+                        VM_ACTIVATE_FRAME(resume__.frame, RXVM_TRANSITION_CALL); \
+                    if (taken__ < 0) {                                           \
+                        fprintf(stderr, "PANIC - Invalid native RXVM call continuation\n"); \
+                        rc = RXSIGNAL_FAILURE;                                   \
+                        RXVM_HANDLER_FINISH();                                   \
+                    }                                                            \
+                    VM_SELECT_POINTER(resume__.instruction, RXVM_TRANSITION_SEQUENTIAL); \
+                    DISPATCH;                                                    \
+                }                                                                \
+            }                                                                    \
+        }                                                                        \
+    } while (0)
+#endif
 
 static RXVM_HELPER_NOINLINE bin_code *rxvm_jit_call1_handoff(
         rxvm_jit_call_boundary *boundary, rxvm_context *vm, stack_frame *frame,
@@ -6378,6 +6430,7 @@ typedef struct rxvm_handler_state {
     rxvm_jit_entry_request *jit_method_entry;
     rxvm_jit_call_boundary *jit_call_handoff;
     rxvm_jit_call_boundary *jit_caller_loop;
+    rxvm_jit_call_boundary *jit_native_call_entry;
     rxvm_jit_general_fault *jit_general_fault;
 #endif
     const void *const *address_map;
@@ -6430,6 +6483,7 @@ typedef struct rxvm_handler_state {
     rxvm_jit_entry_request *jit_method_entry;
     rxvm_jit_call_boundary *jit_call_handoff;
     rxvm_jit_call_boundary *jit_caller_loop;
+    rxvm_jit_call_boundary *jit_native_call_entry;
     rxvm_jit_general_fault *jit_general_fault;
 #endif
     const void *const *address_map;
@@ -6825,6 +6879,10 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() RXVM_JIT_TRY_CALL1_HANDOFF(rxvm_state->jit_call_handoff)
 #undef RXVM_CALLER_LOOP_SAFEPOINT
 #define RXVM_CALLER_LOOP_SAFEPOINT() RXVM_JIT_TRY_CALLER_LOOP(rxvm_state->jit_caller_loop)
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+#undef RXVM_NATIVE_CALL_ENTRY
+#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(rxvm_state->jit_native_call_entry, __VA_ARGS__)
+#endif
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -6847,6 +6905,8 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
 #undef RXVM_CALLER_LOOP_SAFEPOINT
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
+#undef RXVM_NATIVE_CALL_ENTRY
+#define RXVM_NATIVE_CALL_ENTRY(...) ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER
@@ -7839,6 +7899,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     rxvm_jit_call_boundary jit_call_boundary = {0};
     rxvm_jit_call_boundary *jit_call_handoff = NULL;
     rxvm_jit_call_boundary *jit_caller_loop = NULL;
+    rxvm_jit_call_boundary *jit_native_call_entry = NULL;
     int jit_method_from_call = 0;
     int jit_method_cache = 0;
     int jit_fused = 0;
@@ -8107,6 +8168,19 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
                 if (jit_request.observe_recursive_calls)
                     jit_call_boundary.virtual_bank = rxvm_jit_virtual_create();
+                jit_call_boundary.native_entries = rxvm_jit_call_entries(jit_sites);
+                if (jit_call_boundary.virtual_bank && jit_call_boundary.native_entries) {
+                    const rxvm_jit_call_entry_cache *cache = jit_call_boundary.native_entries;
+                    if (!cache->filter_site) {
+                        jit_native_call_entry = &jit_call_boundary;
+                    } else if (cache->caller_module && cache->caller_module <= context->num_modules) {
+                        const module *mod = context->modules[cache->caller_module - 1];
+                        if (mod->execution_image && cache->call_pc < mod->segment.inst_size) {
+                            jit_call_boundary.native_call_filter = mod->execution_image + cache->call_pc;
+                            jit_native_call_entry = &jit_call_boundary;
+                        }
+                    }
+                }
 #endif
                 if (caller_loop) jit_caller_loop = &jit_call_boundary;
                 if (jit_method_cache && handoff && strcmp(handoff, "1") == 0)
@@ -8118,6 +8192,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     handler_state.jit_method_entry = jit_method_entry;
     handler_state.jit_call_handoff = jit_call_handoff;
     handler_state.jit_caller_loop = jit_caller_loop;
+    handler_state.jit_native_call_entry = jit_native_call_entry;
     handler_state.jit_general_fault = NULL;
 #endif
 
@@ -8749,12 +8824,14 @@ rxvm_jit_retire:
     jit_call_boundary.caller = NULL;
     jit_call_handoff = NULL;
     jit_caller_loop = NULL;
+    jit_native_call_entry = NULL;
     jit_fused = 0;
     jit_general = 0;
     handler_state.jit_backedge = NULL;
     handler_state.jit_method_entry = NULL;
     handler_state.jit_call_handoff = NULL;
     handler_state.jit_caller_loop = NULL;
+    handler_state.jit_native_call_entry = NULL;
     goto rxvm_jit_interpret;
 
 #ifdef RXVM_JIT_TRANSITION_REQUEST
@@ -9035,6 +9112,10 @@ START_OF_INSTRUCTIONS
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() RXVM_JIT_TRY_CALL1_HANDOFF(jit_call_handoff)
 #undef RXVM_CALLER_LOOP_SAFEPOINT
 #define RXVM_CALLER_LOOP_SAFEPOINT() RXVM_JIT_TRY_CALLER_LOOP(jit_caller_loop)
+#ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
+#undef RXVM_NATIVE_CALL_ENTRY
+#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(jit_native_call_entry, __VA_ARGS__)
+#endif
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -9051,6 +9132,8 @@ START_OF_INSTRUCTIONS
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
 #undef RXVM_CALLER_LOOP_SAFEPOINT
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
+#undef RXVM_NATIVE_CALL_ENTRY
+#define RXVM_NATIVE_CALL_ENTRY(...) ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER

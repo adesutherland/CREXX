@@ -437,11 +437,15 @@ typedef struct rxvm_jit_state {
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);
 typedef uint32_t (*rxvm_jit_entry_fn)(
         rxvm_jit_state *state, rxvm_jit_poll_fn poll, void *opaque);
+typedef uint32_t (*rxvm_jit_stack_entry_fn)(
+        rxvm_jit_state *state, rxvm_jit_poll_fn poll, void *opaque, uint32_t node);
 
 typedef struct rxvm_jit_program {
     void *owner;
     rxvm_jit_entry_fn entry;
     int prebuilt;
+    rxvm_jit_stack_entry_fn stack_entry;
+    size_t stack_procedure;
 } rxvm_jit_program;
 
 enum { RXVM_JIT_IMAGE_DIGEST_SIZE = 32 };

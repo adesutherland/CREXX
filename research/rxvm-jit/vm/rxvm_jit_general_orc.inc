@@ -1202,7 +1202,11 @@ void lower_general(llvm::Module &module, const rxvm_jit_region &region, bool reu
     lower_general_nodes(code);
 }
 
-void lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
+std::string stack_symbol(const rxvm_jit_recursive_procedure &procedure) {
+    return "rxvm_stack_" + std::to_string(procedure.frame.entry_pc);
+}
+
+size_t lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
     llvm::Function *functions[RXVM_JIT_RECURSIVE_MAX_PROCEDURES] = {};
     llvm::Function *stacks[RXVM_JIT_RECURSIVE_MAX_PROCEDURES] = {};
     NativeStackPlan plan;
@@ -1219,8 +1223,8 @@ void lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
             if (!plan_native_stack(group, p, candidate)) continue;
             selected = p;
             plan = candidate;
-            stacks[p] = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
-                "rxvm_stack_" + std::to_string(group.procedures[p].frame.entry_pc), module);
+            stacks[p] = llvm::Function::Create(type, llvm::GlobalValue::ExternalLinkage,
+                stack_symbol(group.procedures[p]), module);
             stacks[p]->addFnAttr(llvm::Attribute::NoInline);
             break;
         }
@@ -1254,4 +1258,5 @@ void lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
     }
     ir.SetInsertPoint(invalid);
     ir.CreateRet(ir.getInt32(UINT32_MAX));
+    return selected;
 }

@@ -2517,6 +2517,8 @@ RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
                     /* frame_f may finalize a recycled a0 and reenter. Never
                      * reload the mutable caller count after that checkpoint. */
                     captured_count = op3R->int_value;
+                    RXVM_NATIVE_CALL_ENTRY(called_function, op1R, captured_count, NULL,
+                                           caller_arg_base, RXVM_JIT_COUNTED_CALL);
                     temp_frame = rxvm_call_count_fits(current_frame, captured_count, caller_arg_base)
                         ? frame_f(called_function, (int)captured_count, current_frame, next_pc, op1R)
                         : NULL;

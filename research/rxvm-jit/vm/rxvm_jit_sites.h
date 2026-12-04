@@ -24,6 +24,53 @@ typedef struct rxvm_jit_site {
     size_t recursive_procedure, recursive_node;
 } rxvm_jit_site;
 
+enum { RXVM_JIT_CALL_ENTRY_SLOTS = 64 };
+typedef struct rxvm_jit_call_entry {
+    const struct proc_runtime *procedure;
+    const rxvm_jit_site *site;
+} rxvm_jit_call_entry;
+
+typedef struct rxvm_jit_call_entry_cache {
+    rxvm_jit_call_entry slots[RXVM_JIT_CALL_ENTRY_SLOTS];
+    const rxvm_jit_call_entry *selected;
+    size_t published;
+    size_t caller_module, call_pc;
+    int filter_site, probe_only;
+    struct rxvm_jit_call_entry_report *report;
+} rxvm_jit_call_entry_cache;
+
+/* Only called after checking the slot owner's execution generation. */
+static inline const rxvm_jit_call_entry *rxvm_jit_call_entry_slot(
+        const rxvm_jit_call_entry_cache *cache, const struct proc_runtime *procedure)
+{
+    size_t slot = ((uintptr_t)procedure >> 4) % RXVM_JIT_CALL_ENTRY_SLOTS;
+    for (size_t probe = 0; probe < RXVM_JIT_CALL_ENTRY_SLOTS; ++probe) {
+        const rxvm_jit_call_entry *entry =
+                &cache->slots[(slot + probe) % RXVM_JIT_CALL_ENTRY_SLOTS];
+        if (!entry->procedure || entry->procedure == procedure) return entry;
+    }
+    return NULL;
+}
+
+rxvm_jit_call_entry_cache *rxvm_jit_call_entries(rxvm_jit_sites *);
+
+typedef enum {
+    RXVM_JIT_CALL_ENTRY_UNSUPPORTED,
+    RXVM_JIT_CALL_ENTRY_ARGUMENTS,
+    RXVM_JIT_CALL_ENTRY_STATE,
+    RXVM_JIT_CALL_ENTRY_SPARE,
+    RXVM_JIT_CALL_ENTRY_PROBE,
+    RXVM_JIT_CALL_ENTRY_RETURNED,
+    RXVM_JIT_CALL_ENTRY_GUARD,
+    RXVM_JIT_CALL_ENTRY_INTERRUPT,
+    RXVM_JIT_CALL_ENTRY_INVALID,
+    RXVM_JIT_CALL_ENTRY_OUTCOMES
+} rxvm_jit_call_entry_outcome;
+
+void rxvm_jit_call_entry_record(rxvm_jit_call_entry_cache *, const rxvm_jit_site *,
+        const struct proc_runtime *caller, size_t pc, unsigned opcode,
+        rxvm_jit_call_entry_outcome, unsigned materialized);
+
 int rxvm_jit_reusable_identity(const struct module *mod, const rxvm_jit_region *region,
                                unsigned char digest[RXVM_JIT_IMAGE_DIGEST_SIZE]);
 
