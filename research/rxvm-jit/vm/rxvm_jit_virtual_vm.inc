@@ -46,17 +46,21 @@ typedef struct rxvm_jit_virtual_bank {
     uint64_t activations_started, virtual_returns, materializations;
     rxvm_jit_virtual_census targets[RXVM_JIT_VIRTUAL_REPORT_SITES];
     size_t target_count;
-    int report_overflow, stack_mode;
+    int report_overflow, stack_mode, owner_mode;
 } rxvm_jit_virtual_bank;
 
 static rxvm_jit_virtual_bank *rxvm_jit_virtual_create(void) {
     const char *enabled = getenv("CREXX_RXVM_JIT_RECURSIVE_VIRTUAL");
     const char *stack_mode = getenv("CREXX_RXVM_JIT_RECURSIVE_STACK");
     const int lower_stack = stack_mode && strcmp(stack_mode, "1") == 0;
-    if (!lower_stack && (!enabled || strcmp(enabled, "1") != 0)) return NULL;
+    const char *owner = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES");
+    const int virtual_enabled = enabled && !strcmp(enabled, "1");
+    const int defer_owner = !lower_stack && !virtual_enabled && owner && !strcmp(owner, "1");
+    if (!lower_stack && !virtual_enabled && !defer_owner) return NULL;
     rxvm_jit_virtual_bank *bank = calloc(1, sizeof(*bank));
     if (!bank) return NULL;
     bank->stack_mode = lower_stack;
+    bank->owner_mode = defer_owner;
     for (size_t depth = 0; depth < RXVM_JIT_VIRTUAL_DEPTH; ++depth)
         for (size_t i = 0; i <= RXVM_JIT_VIRTUAL_OWNED; ++i)
             value_init(&bank->activations[depth].owned[i]);

@@ -180,6 +180,7 @@ struct rxvm_jit_sites {
     int recursive_cycle_entries, recursive_stack_mode, recursive_direct_root;
     int recursive_extended_group;
     int recursive_owner_checks;
+    const char *recursive_owner_frame_chain;
     int recursive_direct_pair, recursive_loadsettp2;
     int recursive_minlinkattr1;
     int recursive_reference_compare;
@@ -423,6 +424,17 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
                     sites->recursive_support && extended && strcmp(extended, "1") == 0;
                 const char *owner_checks = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_CHECKS");
                 sites->recursive_owner_checks = owner_checks && strcmp(owner_checks, "1") == 0;
+                const char *owner_frames = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES");
+                const char *virtual_frames = getenv("CREXX_RXVM_JIT_RECURSIVE_VIRTUAL");
+                if (sites->recursive_direct_root && sites->recursive_support &&
+                    owner_frames && !strcmp(owner_frames, "1") &&
+                    !sites->recursive_stack_mode && !sites->recursive_direct_pair &&
+                    (!virtual_frames || strcmp(virtual_frames, "1"))) {
+                    const char *chain = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAME_CHAIN");
+                    sites->recursive_owner_frame_chain = chain ? chain :
+                        "llirssa.persistent.ownerlive,llirgraph.index.matchesstamp,"
+                        "llirgraph.index.valid,llir.module.identity";
+                }
                 const char *compare = getenv("CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE");
                 sites->recursive_reference_compare = compare && strcmp(compare, "1") == 0;
             }

@@ -769,6 +769,37 @@ control. It keeps boxed private register storage in an activation bank and
 shares the cold frame materialization path. This control still initializes that
 storage on each call. When both options are present, stack mode takes precedence.
 
+#### Deferring the three owner-check frames
+
+With the boxed `indexvalues` group below, set
+`CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES=1` to defer its three exact native
+calls from `llirssa.persistent.ownerlive` to `llirgraph.index.matchesstamp`,
+then to `llirgraph.index.valid`, then to `llir.module.identity`. The decoder
+marks only resolved call edges in the named group. For a fixture, use
+`CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAME_CHAIN` to supply the exact procedure
+names in comma-separated call order. The experiment uses ORC compilation
+and boxed direct-root selection. Leave scalar stack, virtual frames and
+direct-pair mode off. Builds that fully clear recycled local values on
+reuse use ordinary frame preparation.
+
+An eligible call uses the value backing of a suitable warm recycled frame
+without removing it from the recycler. It initializes live register
+bindings, the canonical `a0` count and the inherited numeric context.
+The generated body determines whether to also initialize slot identities
+and base argument bindings. Return destinations and metadata needed by the
+ordinary dispatcher are recorded separately until publication. The existing
+instruction polls, storage helpers and return copies still run. Boxed
+siblings use ordinary preparation and inherit the same active parent view.
+The JIT leaves before acquiring a frame that another active call still holds.
+
+A generated return completes reference-lifetime cleanup and leaves the warm
+backing in the recycler. A bailout publishes any deferred frames and their
+remaining metadata before ordinary dispatch or signal handling. Use
+`CREXX_RXVM_JIT_RECURSIVE_VIRTUAL_REPORT` to count deferred activations,
+generated returns and frames published on bailout by canonical procedure.
+Unset the report and site profile for paired timing. Compare against the
+same executable and group with `CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES=0`.
+
 #### An interpreted caller entering a native callee
 
 With recursive stack mode active, set

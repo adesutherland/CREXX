@@ -213,6 +213,11 @@ if(BUILD_TESTING)
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_call_window PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_recursive_owner_frames COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_frames.py" sync
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_recursive_owner_frames PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
     add_test(NAME rxvm_jit_recursive_owner_checks COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_owner_checks.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -288,6 +293,11 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_group_async PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        add_test(NAME rxvm_jit_recursive_owner_frames_async COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_frames.py" async
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_recursive_owner_frames_async PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
         add_test(NAME rxvm_jit_recursive_call_window_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" call-windows-async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)

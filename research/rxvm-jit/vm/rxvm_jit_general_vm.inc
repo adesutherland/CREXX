@@ -11,6 +11,18 @@ typedef struct {
     size_t reserved_count;
 } rxvm_jit_general_frames;
 
+enum { RXVM_JIT_OWNER_FRAME_DEPTH = 3 };
+
+typedef struct {
+    stack_frame *frame;
+    struct rxvm_jit_virtual_census *census;
+    const rxvm_jit_general_frame *layout;
+    bin_code *return_pc;
+    value *return_reg;
+    uint32_t caller_arg_base;
+    unsigned init;
+} rxvm_jit_owner_activation;
+
 typedef struct {
     rxvm_handler_state handler;
     rxvm_jit_general_frames *cross;
@@ -23,6 +35,8 @@ typedef struct {
     const rxvm_jit_recursive *recursive_group;
     uint64_t direct_pair_generation;
     unsigned int virtual_depth;
+    unsigned int owner_frame_depth;
+    rxvm_jit_owner_activation owner_frames[RXVM_JIT_OWNER_FRAME_DEPTH];
     bin_space *space;
     value **locals;
     value *scratch;
@@ -90,7 +104,7 @@ RX_INLINE void rxvm_jit_general_select_helper_frame(rxvm_jit_general_run *run) {
 }
 
 RX_INLINE int rxvm_jit_general_enable_decimal(rxvm_jit_general_run *run) {
-    if (!run->decimal_allowed) return 0;
+    if (!run->decimal_allowed || run->owner_frame_depth) return 0;
     if (run->cross || run->recursive_frame) rxvm_jit_general_sync_decimal(run->frame);
     return 1;
 }
@@ -894,5 +908,6 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_genera
 }
 
 #include "rxvm_jit_virtual_vm.inc"
+#include "rxvm_jit_owner_frames.inc"
 #include "rxvm_jit_recursive_vm.inc"
 #endif

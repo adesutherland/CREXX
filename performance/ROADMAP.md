@@ -758,9 +758,22 @@ with Adrian.
       available from the complete subtree. For a cheaper-call experiment,
       measure frame handling on the repeated owner and revision checks
       against the same compiled group before widening coverage further.
-      The `ownerlive` call to `matchesstamp` is a separate measured
-      opportunity outside the projection/storage walks. Preserve owner
-      validity and revision checks when specializing the call chain.
+      **Owner frame experiment implemented.** The boxed JIT can defer
+      preparation and retirement on the three resolved calls from
+      `persistent.ownerlive` through `index.matchesstamp` and `index.valid`
+      to `module.identity`. A warm frame still supplies live value storage,
+      argument aliases and numeric context. The ordinary dispatcher receives
+      complete frames on a signal or side exit. The frozen records command
+      reaches all three deferred returns on both hosts. Calibrated call-site
+      timing found no repeatable saving over the previous JIT across the
+      selected subtree. The cold command remained slower than stock on
+      both hosts, and enabling the option in the same executable gave
+      opposite median results across hosts. Keep this path experimental.
+      For attribution, time the `ownerlive` call to
+      `matchesstamp` under `indexvalues`, ending after its result transfer
+      and frame retirement. Weight the generated and interpreted samples by their verified call counts. Compare
+      whole commands separately with site clocks disabled and compilation
+      included. See the [owner frame experiment](../research/rxvm-jit/vm/README.md#deferring-the-three-owner-check-frames).
       See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.

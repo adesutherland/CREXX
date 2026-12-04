@@ -27,7 +27,8 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
         return RXVM_JIT_GENERAL_HELPER_GUARD;
     }
     stack_frame *parent = run->recursive_frame;
-    const rxvm_jit_general_frame *target = &state->recursive_procedures[node->recursive_callee].frame;
+    const rxvm_jit_recursive_procedure *child = &state->recursive_procedures[node->recursive_callee];
+    const rxvm_jit_general_frame *target = &child->frame;
     bin_code *call = (bin_code *)caller->frame.execution + node->pc;
     proc_runtime *procedure = call[2].handler;
     if (!rxvm_jit_recursive_matches(procedure, target) ||
@@ -78,7 +79,8 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
         if (!arguments[i]) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
     bin_code *return_pc = (bin_code *)caller->frame.execution + node->edges[0].pc;
-    if (!set_type && !clear_result && run->virtual_bank && (stack_only || !run->virtual_bank->stack_mode) &&
+    if (!set_type && !clear_result && run->virtual_bank && !run->virtual_bank->owner_mode &&
+        (stack_only || !run->virtual_bank->stack_mode) &&
         rxvm_jit_virtual_push(run, state, procedure, target, node->recursive_callee,
                              argument_count, node->recursive_call_form, arguments, result,
                              (uint32_t)argument_base, return_pc, stack_only)) {
@@ -91,12 +93,20 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
      * CALL will execute after the active virtual ancestors are reconstructed. */
     if (stack_only || run->virtual_depth) return RXVM_JIT_GENERAL_HELPER_GUARD;
 
-    stack_frame *recycled = *procedure->frame_free_list;
-    if (recycled && (!rxvm_jit_general_can_reset_a0(recycled->baselocals[target->argument_reg - 1]) ||
-                     !rxvm_jit_can_borrow_frame_payloads(recycled)))
-        return RXVM_JIT_GENERAL_HELPER_GUARD;
-    stack_frame *callee = frame_f_prepare(procedure, (int)argument_count, parent, return_pc, result, 0);
-    if (!callee) return RXVM_JIT_GENERAL_HELPER_GUARD;
+    stack_frame *callee = NULL;
+    if (node->recursive_owner_frame && run->virtual_bank && run->virtual_bank->owner_mode)
+        callee = rxvm_jit_owner_prepare(run, target, procedure, argument_count, return_pc, result,
+                                       (uint32_t)argument_base, child->owner_frame_init);
+    const int deferred = callee != NULL;
+    if (!callee) {
+        stack_frame *recycled = *procedure->frame_free_list;
+        if (recycled && (rxvm_jit_owner_frame_held(run, recycled) ||
+                         !rxvm_jit_general_can_reset_a0(recycled->baselocals[target->argument_reg - 1]) ||
+                         !rxvm_jit_can_borrow_frame_payloads(recycled)))
+            return RXVM_JIT_GENERAL_HELPER_GUARD;
+        callee = frame_f_prepare(procedure, (int)argument_count, parent, return_pc, result, 0);
+        if (!callee) return RXVM_JIT_GENERAL_HELPER_GUARD;
+    }
 
     /* Preparation cannot expose caller slots. Commit the call effects
      * only after allocation succeeds so a guard retries the original PC. */
@@ -105,10 +115,13 @@ static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *st
         typed->status.all_type_flags = RXFLAGS_PUBLIC_WRITE(typed->status.all_type_flags,
                                                            (uint32_t)call[5].iconst);
     if (swap) rxvm_jit_swap_frame_slots(parent, first, second);
-    callee->caller_arg_base = (uint32_t)argument_base;
-    for (size_t i = 0; i < argument_count; ++i)
-        callee->baselocals[target->argument_reg + i] = callee->locals[target->argument_reg + i] =
-                arguments[i];
+    if (!deferred) callee->caller_arg_base = (uint32_t)argument_base;
+    const int set_bases = !deferred || (child->owner_frame_init & RXVM_JIT_OWNER_INIT_ARGUMENT_BASES);
+    for (size_t i = 0; i < argument_count; ++i) {
+        const size_t slot = target->argument_reg + i;
+        callee->locals[slot] = arguments[i];
+        if (set_bases) callee->baselocals[slot] = arguments[i];
+    }
     rxvm_jit_recursive_activate(run, state, callee);
     state->recursive_procedure = (uint32_t)node->recursive_callee;
     if (++state->recursive_depth > state->recursive_peak_depth)
@@ -148,13 +161,17 @@ static int rxvm_jit_recursive_return(rxvm_jit_general_run *run, rxvm_jit_state *
     stack_frame *frame = run->recursive_frame;
     stack_frame *parent = frame->parent;
     const size_t a0 = state->recursive_procedures[state->recursive_procedure].frame.argument_reg - 1;
-    if (!parent || !frame->return_pc || frame->invocation || frame->interrupt_stack ||
-        frame->interrupt_table_owned || frame->is_interrupt || frame->is_interrupt_action ||
+    const rxvm_jit_owner_activation *deferred = run->owner_frame_depth
+        ? &run->owner_frames[run->owner_frame_depth - 1] : NULL;
+    if (deferred && deferred->frame != frame) deferred = NULL;
+    if (!parent || frame->is_interrupt ||
+        (!deferred && (!frame->return_pc || frame->invocation || frame->interrupt_stack ||
+                       frame->interrupt_table_owned || frame->is_interrupt_action)) ||
         !rxvm_jit_can_borrow_frame_payloads(frame) ||
         (rxvm_native_payload_scan_required() && !rxvm_jit_fused_can_discard(frame->baselocals[a0])))
         return RXVM_JIT_GENERAL_HELPER_GUARD;
 
-    value *destination = frame->return_reg;
+    value *destination = deferred ? deferred->return_reg : frame->return_reg;
     if (destination && node->operand_count) {
         if (node->operands[0].kind == 'I') {
             destination->int_value = node->operands[0].value.literal;
@@ -177,7 +194,10 @@ static int rxvm_jit_recursive_return(rxvm_jit_general_run *run, rxvm_jit_state *
      * pointed at retired storage between a return and the next native helper. */
     if (parent->decimal && parent->decimal->num_context == &frame->num_context)
         rxvm_jit_general_sync_decimal(parent);
-    free_frame(frame);
+    if (deferred)
+        rxvm_jit_owner_return(run, frame);
+    else
+        free_frame(frame);
     rxvm_jit_recursive_activate(run, state, parent);
     return RXVM_JIT_GENERAL_HELPER_RETIRED;
 }
@@ -229,6 +249,10 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
     };
     rxvm_jit_recursive_activate(&run, &state, root);
     const uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, poll);
+    if (run.owner_frame_depth && !rxvm_jit_owner_publish(&run)) {
+        result->frame = run.recursive_frame;
+        return RXVM_JIT_GENERAL_INVALID;
+    }
     if (run.virtual_depth && !rxvm_jit_virtual_materialize(&run)) {
         result->frame = run.recursive_frame;
         return RXVM_JIT_GENERAL_INVALID;

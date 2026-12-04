@@ -22,8 +22,8 @@ typedef struct rxvm_jit_object_request {
 #define RXVM_JIT_ENTRY_SYMBOL "rxvm_hot_region"
 #define RXVM_JIT_OBJECT_IDENTITY_SYMBOL "rxvm_jit_prebuilt_identity_v1"
 
-/* V8 adds local jump-table targets and optional recursive checkpoint profiling. */
-typedef struct rxvm_jit_backend_v8 {
+/* V9 adds scoped deferred owner-frame descriptors to recursive groups. */
+typedef struct rxvm_jit_backend_v9 {
     size_t region_size;
     size_t method_size;
     size_t state_size;
@@ -36,12 +36,12 @@ typedef struct rxvm_jit_backend_v8 {
     int (*compile)(const rxvm_jit_region *region, rxvm_jit_program *program,
                    int reusable, const rxvm_jit_object_request *object);
     void (*dispose)(rxvm_jit_program *program);
-} rxvm_jit_backend_v8;
+} rxvm_jit_backend_v9;
 
-#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v8"
-typedef const rxvm_jit_backend_v8 *(*rxvm_jit_get_backend_fn)(void);
+#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v9"
+typedef const rxvm_jit_backend_v9 *(*rxvm_jit_get_backend_fn)(void);
 
-const rxvm_jit_backend_v8 *rxvm_jit_get_backend_v8(void);
+const rxvm_jit_backend_v9 *rxvm_jit_get_backend_v9(void);
 
 #ifdef __cplusplus
 }

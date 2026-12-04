@@ -233,6 +233,88 @@ static int recursive_named_support(const char *names, const proc_runtime *target
 
 #include "rxvm_jit_direct_pair_decode.inc"
 
+static int recursive_owner_name(const proc_runtime *procedure, const char *name, size_t length)
+{
+    const char *actual = procedure->name;
+    if (!actual || !length) return 0;
+    if (!strncmp(actual, "§", sizeof("§") - 1)) actual += sizeof("§") - 1;
+    return strlen(actual) == length && !strncmp(actual, name, length);
+}
+
+static int recursive_owner_edge(const char *chain, const proc_runtime *caller,
+                                const proc_runtime *callee)
+{
+    if (!chain) return 0;
+    for (const char *next = strchr(chain, ','); next; next = strchr(chain, ',')) {
+        const char *after = strchr(next + 1, ',');
+        const size_t length = after ? (size_t)(after - (next + 1)) : strlen(next + 1);
+        if (recursive_owner_name(caller, chain, (size_t)(next - chain)) &&
+            recursive_owner_name(callee, next + 1, length)) return 1;
+        chain = next + 1;
+    }
+    return 0;
+}
+
+/* While executing generated code, only these admitted instructions consume a
+ * frame's permutation or restore an argument binding from its base. The
+ * ordinary dispatcher sees all metadata initialized on entry from a bailout. */
+static unsigned recursive_owner_initialization(const rxvm_jit_recursive_procedure *procedure)
+{
+    const size_t argument_reg = procedure->frame.argument_reg;
+    const bin_code *canonical = procedure->frame.canonical;
+    unsigned init = 0;
+    for (size_t i = 0; i < procedure->general.count; ++i) {
+        const rxvm_jit_general_node *node = &procedure->general.nodes[i];
+        if (node->op == RXVM_JIT_G_UNSUPPORTED_OP) continue;
+        const int opcode = canonical[node->pc].instruction.opcode;
+        switch (opcode) {
+            case OP_SWAP_REG_REG:
+            case OP_SWAPN_REG_REG_REG_REG:
+            case OP_SWAPN_REG_REG_REG_REG_REG_REG:
+            case OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG:
+            case OP_SETTPSWAP_REG_INT_REG:
+            case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
+            case OP_SWAPSETTP_REG_REG_REG_INT:
+            case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
+            case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
+                init |= RXVM_JIT_OWNER_INIT_IDENTITIES | RXVM_JIT_OWNER_INIT_ARGUMENT_BASES;
+                break;
+        }
+
+        unsigned binding_operands = 0;
+        switch (node->op) {
+            case RXVM_JIT_G_LINKATTR:
+            case RXVM_JIT_G_MINLINKATTR:
+            case RXVM_JIT_G_LINKREF:
+            case RXVM_JIT_G_UNLINK:
+            case RXVM_JIT_G_UNLINKBR:
+                binding_operands = 1u << 0;
+                break;
+            case RXVM_JIT_G_UNLINK2:
+                binding_operands = (1u << 0) | (1u << 1);
+                break;
+            case RXVM_JIT_G_IGETUNLINK:
+                binding_operands = 1u << 1;
+                break;
+            case RXVM_JIT_G_ISETUNLINK2:
+                binding_operands = (1u << 0) | (1u << 2);
+                break;
+            case RXVM_JIT_G_ILOADSETUNLINK2:
+                binding_operands = (1u << 1) | (1u << 3);
+                break;
+            case RXVM_JIT_G_MKREF:
+                init |= RXVM_JIT_OWNER_INIT_ARGUMENT_BASES;
+                break;
+            default:
+                break;
+        }
+        for (size_t n = 0; n < node->operand_count; ++n)
+            if ((binding_operands & (1u << n)) && node->operands[n].value.reg >= argument_reg)
+                init |= RXVM_JIT_OWNER_INIT_ARGUMENT_BASES;
+    }
+    return init;
+}
+
 static void recursive_admit_support(recursive_builder *builder)
 {
     const char *names = builder->support_names;
@@ -287,9 +369,11 @@ static void recursive_bind_procedure(recursive_builder *builder, size_t index)
                 const rxvm_jit_general_frame *frame = &builder->procedures[target].frame;
                 const size_t arity = node->recursive_arity == SIZE_MAX ?
                     RXVM_JIT_RECURSIVE_MAX_ARGS : node->recursive_arity;
-                if (frame->locals_count - frame->argument_reg <= arity)
+                if (frame->locals_count - frame->argument_reg <= arity) {
                     node->recursive_callee = target;
-                else
+                    node->recursive_owner_frame = recursive_owner_edge(
+                            builder->sites->recursive_owner_frame_chain, procedure->frame.procedure, callee);
+                } else
                     reason = "callee-live-register-window";
             } else if (target != SIZE_MAX) {
                 reason = "unsupported-call-continuation";
@@ -381,6 +465,9 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
     recursive_admit_support(&builder);
     group->count = builder.count;
     for (size_t i = 0; i < builder.count; ++i) recursive_bind_procedure(&builder, i);
+    if (sites->recursive_owner_frame_chain)
+        for (size_t i = 0; i < builder.count; ++i)
+            builder.procedures[i].owner_frame_init = recursive_owner_initialization(&builder.procedures[i]);
     if (sites->recursive_direct_pair) group->direct_pair = recursive_direct_pair(group);
     if (!sites->recursive_direct_root && !recursive_has_root_cycle(&builder)) {
         record->refusal = "no-lowered-recursive-cycle";

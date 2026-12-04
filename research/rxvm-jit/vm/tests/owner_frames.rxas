@@ -1,0 +1,106 @@
+/* The leaf writes through a borrowed argument to the caller's global.
+   Its result register aliases that argument at the typed call. A returning
+   signal handler writes to the same cell through a persistent reference. */
+.globals=5
+main() .locals=4
+    sigcall on_range(),"OUT_OF_RANGE"
+    sigcall on_os(),"POSIX_USR1"
+    numsci 12,1,1
+    load g1,0
+    load g3,0
+    mkref g2,g0
+    load r2,4
+repeat:
+    load g0,8
+    call1 r0,llirssa.persistent.ownerlive(),g0
+    bne fail,r0,13
+    bne fail,g0,13
+    refvalid r3,g4
+    bne fail,r3,0
+    dec r2
+    bgt repeat,r2,0
+    load g0,8
+    load g1,1
+    call1 r0,llirssa.persistent.ownerlive(),g0
+    bne fail,r0,24
+    bne fail,g0,24
+    bne fail,g3,1
+    load g0,8
+    load g1,2
+    call1 r0,llirssa.persistent.ownerlive(),g0
+    bne fail,r0,25
+    bne fail,g0,25
+    bne fail,g3,2
+    getnumdgts r1
+    bne fail,r1,12
+    say "PASS: deferred frames preserve borrowed aliases and returning signals"
+    ret 0
+fail:
+    say "FAIL: owner frame state"
+    ret 1
+
+llirssa.persistent.ownerlive() .locals=5
+    load r0,1
+    swapcall r4,llirgraph.index.matchesstamp(),r0,r1,a1
+    ret r4
+
+llirgraph.index.matchesstamp() .locals=1
+    call1 r0,llirgraph.index.valid(),a1
+    ret r0
+
+llirgraph.index.valid() .locals=4
+    load r0,1
+    swap r1,a1
+    call1 r3,sibling(),r1
+    settpcall r1,llir.module.identity(),r0,r2,256
+    brtpandt typed,r2,256
+    ret -1
+typed:
+    ret r1
+
+llir.module.identity() .locals=1
+    numsci 23,1,1
+    mkref g4,r0
+    iadd a1,a1,1
+    bne next_update,g1,1
+    signal "OUT_OF_RANGE","first write committed"
+next_update:
+    iadd a1,a1,4
+    ret a1
+
+/* This child has an ordinary boxed frame below two selected calls. */
+sibling() .locals=1
+    bne quiet,g1,2
+    numsci 23,1,1
+    iadd a1,a1,1
+    signal "OUT_OF_RANGE","ordinary child"
+quiet:
+    ret 0
+
+on_range() .locals=4
+    getnumdgts r1
+    bne bad_event,r1,23
+    linkref r0,g2
+    bne bad_event,r0,9
+    load r0,20
+    inc g3
+    ret 0
+bad_event:
+    say "FAIL: signal handler state"
+    ret 1
+
+on_os() .locals=4
+    refvalid r1,g4
+    bne bad_os,r1,1
+    getnumdgts r1
+    bne bad_os,r1,23
+    linkref r0,g2
+    bne bad_os,r0,9
+    igetattr1 r3,3,a1
+    itos r3
+    sayx "OS origin="
+    say r3
+    ret 0
+bad_os:
+    say "FAIL: asynchronous handler state"
+    ret 1

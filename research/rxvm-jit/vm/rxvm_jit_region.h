@@ -189,6 +189,7 @@ typedef struct rxvm_jit_general_node {
     unsigned recursive_call_form;
     int recursive_entry, recursive_table_target;
     rxvm_jit_stack_helper stack_helper;
+    int recursive_owner_frame;
 } rxvm_jit_general_node;
 
 enum {
@@ -294,6 +295,11 @@ typedef struct rxvm_jit_recursive_stretch {
 
 /* One graph and native function per procedure, regardless of activation depth.
  * Descriptors are private to the current, generation-checked execution image. */
+enum {
+    RXVM_JIT_OWNER_INIT_IDENTITIES = 1,
+    RXVM_JIT_OWNER_INIT_ARGUMENT_BASES = 2
+};
+
 typedef struct rxvm_jit_recursive_procedure {
     rxvm_jit_general general;
     rxvm_jit_general_frame frame;
@@ -301,6 +307,7 @@ typedef struct rxvm_jit_recursive_procedure {
     rxvm_jit_recursive_node_counts *node_counts;
     rxvm_jit_recursive_body_counts body_counts;
     rxvm_jit_recursive_stretch *stretch;
+    unsigned owner_frame_init;
 } rxvm_jit_recursive_procedure;
 
 enum {
