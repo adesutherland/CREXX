@@ -68,5 +68,34 @@ if(report MATCHES "panel_procedure,\"profile_panel.fault\",binary_move_actual_by
     message(FATAL_ERROR "Failed binary move was counted as a successful transfer")
 endif()
 
-file(REMOVE "${input}" "${WORK}/panel-1.csv" "${WORK}/panel-2.csv"
-            "${WORK}/fault.csv" "${WORK}/invalid.csv")
+get_filename_component(source_dir "${SOURCE}" DIRECTORY)
+execute_process(COMMAND "${AS}" -n -o "${WORK}/duplicate" "${source_dir}/profile_panel_duplicate.rxas"
+    RESULT_VARIABLE duplicate_result OUTPUT_VARIABLE duplicate_output ERROR_VARIABLE duplicate_error)
+if(NOT duplicate_result EQUAL 0)
+    message(FATAL_ERROR "Profile panel duplicate binding fixture assembly failed\n${duplicate_output}${duplicate_error}")
+endif()
+
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=CREXX_PROFILE_LOOP
+    "${VM}" --profile=panel --profile-select=profile_panel.main,profile_panel.recur,profile_panel.leaf
+    "--profile-output=${WORK}/recursion.csv" "${input}" "${WORK}/duplicate.rxbin" -a recursion
+    RESULT_VARIABLE recursion_result OUTPUT_VARIABLE recursion_output ERROR_VARIABLE recursion_error)
+if(NOT recursion_result EQUAL 0 OR recursion_output OR recursion_error)
+    message(FATAL_ERROR "Profile panel changed recursion fixture behavior (${recursion_result})\n${recursion_output}${recursion_error}")
+endif()
+file(READ "${WORK}/recursion.csv" report)
+# The first call unwinds. The next call nests three instances. A signal
+# branch in main and eight serial leaf calls never re-enter their own frames.
+require_panel_row("panel_procedure,\"profile_panel.recur\",calls,4,4,[^\n]*,3,1,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.recur\",recursive_entries,0,2,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.recur\",max_simultaneous_activations,0,3,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.main\",recursive_entries,0,0,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.main\",max_simultaneous_activations,0,1,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.leaf\",calls,2,8,[^\n]*,8,0,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.leaf\",recursive_entries,0,0,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.leaf\",max_simultaneous_activations,0,1,[^\n]*,complete")
+# A second loaded body with identical callable metadata remains uncalled.
+require_panel_row("panel_procedure,\"profile_panel.leaf\",calls,0,0,[^\n]*,0,0,[^\n]*,complete")
+require_panel_row("panel_procedure,\"profile_panel.leaf\",max_simultaneous_activations,0,0,[^\n]*,complete")
+
+file(REMOVE "${input}" "${WORK}/duplicate.rxbin" "${WORK}/panel-1.csv" "${WORK}/panel-2.csv"
+            "${WORK}/fault.csv" "${WORK}/invalid.csv" "${WORK}/recursion.csv")

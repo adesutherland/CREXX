@@ -2843,6 +2843,14 @@ reconcile selected and remaining dispatches and frame activations.
 Compare complete rows and inspect partial or overflowed status before
 using counts.
 
+`panel_procedure` reports `recursive_entries` and `max_simultaneous_activations`
+in the `count` column. A recursive entry starts while an activation of the
+same loaded procedure is still live, including through an intervening callee.
+Return and unwind both retire activations. The maximum counts simultaneous
+instances of that procedure and includes its first activation. A procedure
+called serially can have many calls with zero recursive entries and a maximum
+of one. An uncalled procedure reports zero for both metrics.
+
 Entry depth starts at one. `panel_depth` and `panel_invocation` bucket
 depth and exclusive dispatches by `bit_length`. Bucket zero means zero
 and bucket `n` covers `2^(n-1)` through `2^n-1`. The invocation sample

@@ -26,6 +26,7 @@ typedef struct rxvm_panel_owner {
     rxvm_loop_owner loops;
     size_t module, start;
     uint64_t calls, completed, unwound, max_depth;
+    uint64_t active, recursive_entries, max_active;
     uint64_t depths[RXVM_PANEL_HISTOGRAM];
     uint64_t invocation_sizes[RXVM_PANEL_HISTOGRAM];
     rxvm_panel_sample tail[RXVM_PANEL_TAIL];
@@ -244,6 +245,9 @@ void rxvm_profile_panel_activate(rxvm_profile_state *state, const void *frame_pt
     if (!state->panel_selected) return;
     owner = &panel->owners[proc];
     rxvm_profile_increment(state, &owner->calls);
+    if (owner->active) rxvm_profile_increment(state, &owner->recursive_entries);
+    ++owner->active; /* Bounded by the number of tracked frames. */
+    if (owner->active > owner->max_active) owner->max_active = owner->active;
     if (depth > owner->max_depth) owner->max_depth = depth;
     rxvm_profile_increment(state, &owner->depths[rxvm_panel_bucket(depth)]);
     if (reason != RXVM_TRANSITION_EXTERNAL_ENTRY) {
@@ -316,6 +320,7 @@ void rxvm_profile_panel_frame_released(const void *frame_pointer) {
     }
     if (state->panel_selected) {
         rxvm_panel_owner *owner = &panel->owners[activation->proc];
+        --owner->active;
         if (owner->loops.map) rxvm_loop_close(&owner->loops, &activation->loops, activation->completed);
         rxvm_panel_add_metric(state, &activation->work, RXVM_PANEL_FRAME_RELEASE, 1, 0);
         rxvm_panel_merge_work(state, &owner->work, &activation->work);
@@ -514,6 +519,23 @@ static int rxvm_panel_matches(const char *selectors, const char *name, size_t le
     return matched;
 }
 
+static size_t rxvm_panel_procedure(rxvm_profile_state *state, const proc_runtime *runtime,
+                                   const char *name, const char *type, const char *args) {
+    const module *mod = runtime->binarySpace->module;
+    size_t id;
+    for (id = 0; id < state->panel->owner_count; ++id) {
+        const rxvm_panel_owner *owner = &state->panel->owners[id];
+        const rxvm_profile_procedure *procedure = &state->procedures[id];
+        if (owner->module == mod->module_number && owner->start == runtime->start &&
+                strcmp(procedure->name, name) == 0 &&
+                strcmp(procedure->return_type, type) == 0 &&
+                strcmp(procedure->args, args) == 0)
+            return id;
+    }
+    return rxvm_profile_append_procedure(state, mod->name, name, type, args, 0,
+                                          rxvm_profile_symbol_kind(state->context, name));
+}
+
 static void rxvm_panel_catalog(rxvm_profile_state *state, rxvm_context *context) {
     struct rxvm_profile_panel *panel = state->panel;
     const char *selectors = context->profile_select;
@@ -553,8 +575,7 @@ static void rxvm_panel_catalog(rxvm_profile_state *state, rxvm_context *context)
                 signature = rxvm_profile_copy_string(args->string, args->string_len);
                 id = SIZE_MAX;
                 if (name && return_type && signature)
-                    id = rxvm_profile_add_procedure(state, runtime->binarySpace->module->name,
-                            name, return_type, signature, 0, rxvm_profile_symbol_kind(context, name));
+                    id = rxvm_panel_procedure(state, runtime, name, return_type, signature);
                 free(name);
                 free(return_type);
                 free(signature);
@@ -685,6 +706,10 @@ static void rxvm_panel_report(FILE *out, const rxvm_profile_state *state, int re
         selected += owner->work.instructions;
         rxvm_panel_csv(out, state, "panel_procedure", key, "calls", owner->max_depth,
                        owner->calls, 0, owner->completed, owner->unwound);
+        rxvm_panel_csv(out, state, "panel_procedure", key, "recursive_entries", 0,
+                       owner->recursive_entries, 0, 0, 0);
+        rxvm_panel_csv(out, state, "panel_procedure", key, "max_simultaneous_activations", 0,
+                       owner->max_active, 0, 0, 0);
         rxvm_panel_csv(out, state, "panel_procedure",
                        (rxvm_panel_key){i, owner->module, owner->start, 0, 0, RXVM_PANEL_INCOMING},
                        "entry_coordinate", 0, 0, 0, 0, 0);

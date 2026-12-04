@@ -401,6 +401,11 @@ the caller module and canonical RXBIN word index. Branch rows identify actual
 source and target coordinates. The procedure and call-site views describe
 the same work. Run totals reconcile the selected and other dispatches.
 
+Use `recursive_entries` to count entries made while the same procedure was
+already active. `max_simultaneous_activations` is the largest number of live
+instances of that procedure on the measured stack. A frequently called leaf
+can have zero recursive entries and a maximum of one.
+
 Argument pointer bindings reuse existing payload storage. The panel separates return
 and external argument assignment from observed body copies. When it can link
 a recent caller-side copy to a particular argument slot, the staged-copy
