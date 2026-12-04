@@ -508,7 +508,7 @@ tiers. [Deegen](https://compilers.stanford.edu/software/deegen/) and
 
 On macOS and Linux, `CREXX_RXVM_JIT=call-region` selects a window in
 the linked image. Set `CREXX_RXVM_JIT_CALL_REGION` to
-`procedure:start:call:end` using canonical word indices from its
+`procedure:start:call:end[:depth]` using canonical word indices from its
 disassembly. The same LLVM lowering runs through ORC and exports a
 position-independent native object. Signals and native exits still go
 through the VM dispatcher. The generated function gets helper and frame
@@ -518,8 +518,13 @@ The caller window includes `start` and excludes `end`. The VM counts
 interpreted calls at `call` when the child reaches its method prologue.
 At `CREXX_RXVM_JIT_HOT_THRESHOLD` (default 32), it tries the selected
 window once and disarms call discovery. Only the prepared word at `start`
-changes. The compiler follows that call into the child and leaves other
-calls, including cold resource refusal, at their original VM instructions.
+changes. Depth defaults to one, which follows the selected call only.
+Depth two or three also follows eligible calls inside that child's graph,
+including calls repeated by its loops. Other calls in the original caller
+stay interpreted. The existing frame and instruction bounds apply. A reached
+call that exceeds a bound or re-enters a procedure on the active native path
+resumes in the VM at the canonical call instruction. A counted `CALL` with
+zero arguments uses the ordinary checked count window and callee `a0`.
 
 ```sh
 objects="$scratch/prebuilt"
@@ -545,8 +550,28 @@ artifact leaves execution in the interpreter. Setting
 `CREXX_RXVM_JIT_PREBUILT_DIR` skips loading the LLVM backend.
 
 Set `CREXX_RXVM_JIT_PROFILE` in both runs to check `native_source` and
-actual native entries. Export a separate unprofiled object for timings
-because the profiling choice affects the emitted code and its identity.
+actual native entries. `general_frame_counts` records committed calls and
+returns per static frame as `frame@caller-module:call-pc>callee-module:entry-pc=calls:returns`.
+The module numbers and word indices are canonical coordinates. A frame with
+more calls than returns was active on one or more exits. Export a separate
+unprofiled object for timings because profiling affects the emitted code and
+its identity.
+
+For the Level L assembler, select the window in `llirssa.persistent.project`
+around its call to `vcanonical`. Depth three covers `vcanonical`'s own
+canonicalization loop, its `reserve` calls, and `reserve`'s zero-argument
+read of the active advisory request in `lllimits.advisoryrequest`. Use the
+disassembly of the exact linked image to select the window. The VM resumes
+at the caller's `projectspace` call on the common path after the three
+frames return. The first warning and other paths that reach unsupported
+instructions continue through the dispatcher at the reported instruction.
+
+Use the VM's procedure and call-site panel to identify the upstream loops.
+`project` calls `projectbody` on a cache miss, and `projectbody` can call
+`project` again from its own loops. The selected window covers the loop
+inside `vcanonical`. Compare its committed `reserve` calls and returns
+with the `vcanonical` counts and use `general_exits_by_pc` to identify
+where each native entry rejoins the interpreter.
 
 ## Build and run the tests
 
@@ -576,6 +601,14 @@ ctest --test-dir "$build" -R '^rxvm_jit_' --output-on-failure
 `rxvm_jit_hot_signals` assembles each test image once. It compares the stock switch VM with the research VM disabled, enabled, and enabled with a threshold above the workload's heat. It checks caller-handler skip and unwind, the signal payload's integer and nested attribute, canonical origin, and the source location and process status of an unhandled signal. It requires the expected graph refusals, an unsupported loop and a compiled site whose aliased register prevents native entry. `rxvm_jit_native_exits` independently exercises generated code with deterministic pending-event polls at each instruction and checks overflow after earlier writes.
 
 On POSIX hosts, `rxvm_jit_async_signal` sends a real `SIGUSR1` from a parent process. A test-only rendezvous places delivery after the third increment and before the following branch. The OS handler publishes the pending bit. The VM's ordinary dispatcher invokes the Rexx handler with the address of the branch to resume. That branch then leads to an explicit Rexx `SIGNAL`, which carries the committed counter and identifies its own instruction. The test checks both origins, one delivery of each event, the final counter and the native interrupt exit. The timed executable omits the rendezvous.
+
+`rxvm_jit_call_region` exercises the one-call and three-deep selections on
+the same RXBIN. It checks a nested loop through a zero-argument call, the
+refusal write visible through the original alias, and each frame's native
+call and return counts. On POSIX hosts, `rxvm_jit_call_region_async` delivers
+`SIGUSR1` at the deepest return and verifies the committed local value and
+canonical origin. The prebuilt tests replay the nested path through the same
+entry point in a fresh process with no LLVM backend beside the executable.
 
 `rxvm_jit_attribute_prefix` writes through a reference to an externally bound attribute, grows the array through the interpreter, and verifies that an extra entry blocks compilation. `rxvm_jit_stock_bounce` runs the existing optimized Bounce image on the stock and research VMs. It checks the result, the number of native attribute selections, and the branch taken when each sweep finishes.
 

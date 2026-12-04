@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from call_region import EXPECTED, FAULT, SELECTOR
+from call_region import EXPECTED, NESTED_RETURN, SELECTOR
 from hot_signals import execute, require, same_execution
 
 
@@ -24,7 +24,7 @@ def main():
         profile = root / "sites.csv"
         detached = root / jit.name
         shutil.copy2(jit, detached)
-        settings = dict(clean, CREXX_RXVM_JIT="call-region", CREXX_RXVM_JIT_CALL_REGION=SELECTOR,
+        settings = dict(clean, CREXX_RXVM_JIT="call-region", CREXX_RXVM_JIT_CALL_REGION=f"{SELECTOR}:3",
                         CREXX_RXVM_JIT_HOT_THRESHOLD="1", CREXX_RXVM_JIT_PROFILE=str(profile))
 
         def assemble(text):
@@ -52,11 +52,13 @@ def main():
         # entries here can only have come from the linked object.
         loaded = run(detached, "CREXX_RXVM_JIT_PREBUILT_DIR", reference)
         require(loaded["native_source"] == "prebuilt" and loaded["entries"] == compiled["entries"], loaded)
+        require(loaded["general_nested_calls"] == loaded["general_nested_returns"] == "4", loaded)
+        require(loaded["general_frame_counts"] == compiled["general_frame_counts"], loaded)
         if asynchronous:
             from async_signal import with_signal
             options = dict(settings, CREXX_RXVM_JIT_PREBUILT_DIR=str(root))
-            interrupted = with_signal(detached, image, options, native=True, pc=FAULT, visits=1)
-            require(interrupted == (0, f"External origin={FAULT}\n{EXPECTED}", ""), interrupted)
+            interrupted = with_signal(detached, image, options, native=True, pc=NESTED_RETURN, visits=1)
+            require(interrupted == (0, f"External origin={NESTED_RETURN}\n{EXPECTED}", ""), interrupted)
             return
 
         # Keep the selected PCs and graph. Change a string outside the region

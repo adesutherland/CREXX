@@ -253,6 +253,7 @@ static int rxvm_jit_general_can_reset_stem(value *stem) {
     operation_(FNDNBLNK_REG_REG_REG, 3, RXVM_JIT_GENERAL_SCALAR_DESTINATION() &&   \
             RXVM_JIT_GENERAL_VALUE(3)->int_value >= 0)                           \
     operation_(SUBSTRING_REG_REG_REG_REG, 4, RXVM_JIT_GENERAL_SCALAR_DESTINATION()) \
+    operation_(NULL_REG, 0, rxvm_jit_general_can_zero(run->locals, instruction, 1)) \
     operation_(NULLN_REG_REG_REG, 0, rxvm_jit_general_can_zero(                   \
             run->locals, instruction, 3))                                       \
     operation_(NULLN_REG_REG_REG_REG, 0, rxvm_jit_general_can_zero(               \
@@ -635,6 +636,7 @@ static rxvm_jit_general_result_kind rxvm_jit_invoke_general(const rxvm_jit_site 
     rxvm_jit_state state = {
         .locals = root->locals, .pending = poll->pending, .general_opaque = &run,
         .general_nodes = general->nodes, .general_descriptors = general->frames,
+        .general_frame_counts = general->frame_counts,
     };
     if (cross) {
         if (root->decimal && !run.decimal_allowed) return RXVM_JIT_GENERAL_RETRY;

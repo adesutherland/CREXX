@@ -30,10 +30,11 @@ bool valid_general_node(const rxvm_jit_general &general, const rxvm_jit_general_
                     if (!target.frame || child.parent != node.frame || child.entry_pc != target.pc ||
                         child.call_node != static_cast<size_t>(&node - general.nodes))
                         return false;
-                    if (child.argument_count < 1 || child.argument_count > 4) return false;
+                    if (child.argument_count > 4) return false;
                     switch (child.call_form) {
                         case RXVM_JIT_FIXED_CALL:
-                            if (node.operand_count != child.argument_count + 1) return false;
+                            if (!child.argument_count || node.operand_count != child.argument_count + 1)
+                                return false;
                             break;
                         case RXVM_JIT_COUNTED_CALL:
                             if (node.operand_count != 2) return false;
@@ -210,6 +211,7 @@ struct GeneralIR : RegionIR {
     llvm::Value *helper_context = nullptr;
     llvm::Value *node_table = nullptr;
     llvm::Value *descriptor_table = nullptr;
+    llvm::Value *frame_counts = nullptr;
     llvm::Value *step = nullptr;
     llvm::Value *warm_call1 = nullptr;
     llvm::Value *direct = nullptr;
@@ -278,6 +280,8 @@ struct GeneralIR : RegionIR {
             node_table = load_state_pointer(offsetof(rxvm_jit_state, general_nodes));
         if (reusable && general.warm_call1)
             descriptor_table = load_state_pointer(offsetof(rxvm_jit_state, general_descriptors));
+        if (general.frame_counts)
+            frame_counts = load_state_pointer(offsetof(rxvm_jit_state, general_frame_counts));
         if (general.vm_step_nodes)
             step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
         if (general.warm_call1)
@@ -321,6 +325,7 @@ struct GeneralIR : RegionIR {
         if (step) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(step));
         if (warm_call1) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(warm_call1));
         if (frame_table) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(frame_table));
+        if (frame_counts) ready = ir.CreateAnd(ready, ir.CreateIsNotNull(frame_counts));
         auto *start = frame_table ? add_block("caller.frame") : blocks[0];
         ir.CreateCondBr(ready, start, stop("entry.guard", region.header_pc,
                                          RXVM_JIT_EXIT_GUARD, RXVM_JIT_G_LAYOUT));
@@ -339,6 +344,11 @@ struct GeneralIR : RegionIR {
 
     void increment(llvm::Value *slot) {
         if (slot) ir.CreateStore(ir.CreateAdd(ir.CreateLoad(integer, slot), ir.getInt64(1)), slot);
+    }
+
+    void increment_frame(size_t frame, size_t field_offset) {
+        if (frame_counts) increment(field(frame_counts,
+                frame * sizeof(rxvm_jit_general_frame_counts) + field_offset));
     }
 
     void store_counter(llvm::Value *slot, size_t offset) {
@@ -454,6 +464,7 @@ struct GeneralIR : RegionIR {
         step_at(node, RXVM_JIT_G_CALL_GUARD, frame);
         enter_frame(frame);
         increment(calls);
+        increment_frame(frame, offsetof(rxvm_jit_general_frame_counts, calls));
         if (node.frame) increment(nested_calls);
         ir.CreateBr(edge_target(node.edges[0]));
     }
@@ -481,12 +492,14 @@ struct GeneralIR : RegionIR {
             ir.CreateStore(ir.getInt32(frame.parent), state_field(offsetof(rxvm_jit_state, general_frame)));
             ir.CreateStore(locals_table(frame.parent), state_field(offsetof(rxvm_jit_state, locals)));
             increment(returns);
+            increment_frame(node.frame, offsetof(rxvm_jit_general_frame_counts, returns));
             if (frame.parent) increment(nested_returns);
             retire_branch(node, nullptr);
             ir.SetInsertPoint(slow);
         }
         step_at(node, RXVM_JIT_G_RETURN_GUARD);
         increment(returns);
+        increment_frame(node.frame, offsetof(rxvm_jit_general_frame_counts, returns));
         if (frame.parent) increment(nested_returns);
         ir.CreateBr(edge_target(node.edges[0]));
     }

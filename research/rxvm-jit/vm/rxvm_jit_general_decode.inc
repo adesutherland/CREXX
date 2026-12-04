@@ -394,7 +394,9 @@ static const char *general_inline_call(general_builder *builder, const module_si
 {
     rxvm_jit_general_node *call = &builder->nodes[call_index];
     const size_t frame_count = builder->region.frame_count;
-    if (depth == RXVM_JIT_GENERAL_MAX_DEPTH || frame_count == RXVM_JIT_GENERAL_MAX_FRAMES)
+    const size_t max_depth = builder->record->site.region.latch_pc == SIZE_MAX
+            ? builder->sites->call_region_depth : RXVM_JIT_GENERAL_MAX_DEPTH;
+    if (depth == max_depth || frame_count == RXVM_JIT_GENERAL_MAX_FRAMES)
         return "call-frame-budget";
     const proc_runtime *target = caller->execution ? caller->execution[call->pc + 2].handler : NULL;
     if (!target || !target->binarySpace || !target->binarySpace->module || target->locals < 0 ||
@@ -485,14 +487,14 @@ static size_t general_counted_arity(const general_graph *graph,
             case OP_LOADSETTP2_REG_INT_REG_INT:
             case OP_LOADSETTP_REG_INT_INT:
             case OP_LOAD_REG_INT:
-                if (producer[1].index == count_reg && producer[2].iconst >= 1 &&
+                if (producer[1].index == count_reg && producer[2].iconst >= 0 &&
                     producer[2].iconst <= 4) return (size_t)producer[2].iconst;
-                return 0;
+                return SIZE_MAX;
             default:
-                return 0;
+                return SIZE_MAX;
         }
     }
-    return 0;
+    return SIZE_MAX;
 }
 
 static const char *general_select_native(general_builder *builder, const module_sites *image,
@@ -521,7 +523,8 @@ static const char *general_select_native(general_builder *builder, const module_
         size_t locals_count = frame->locals_count;
         const int opcode = image->canonical[source->pc].instruction.opcode;
         if (selected_call && general_cross_ops[opcode] == RXVM_JIT_G_CALL &&
-            (frame_index || source->pc != builder->record->general_call_pc)) continue;
+            ((!frame_index && source->pc != builder->record->general_call_pc) ||
+             (frame_index && builder->sites->call_region_depth == 1))) continue;
         if (!general_decode_node(&image->owner->segment, source, locals, builder,
                                  &decoded, &locals_count)) {
             const rxvm_jit_general_op op = general_cross_ops[opcode];
@@ -548,19 +551,22 @@ static const char *general_select_native(general_builder *builder, const module_
                 call_form = RXVM_JIT_SWAPPED_CALL;
                 argument_count = 1;
             }
-            const size_t extent = count_reg + 1 + argument_count;
             const module *target_module = NULL;
             size_t target_pc = SIZE_MAX;
             const char *refusal = NULL;
-            if (!argument_count) {
+            if (argument_count == SIZE_MAX) {
                 refusal = "unknown-call-arity";
-            } else if (call_form != RXVM_JIT_FIXED_CALL && extent > locals) {
-                refusal = "unsupported-call-window";
             } else {
-                if (call_form != RXVM_JIT_FIXED_CALL && extent > locals_count) locals_count = extent;
-                refusal = general_inline_call(builder, image, frame_index, depth, native_index,
-                                              source->targets[0], argument_count, call_form,
-                                              &target_module, &target_pc);
+                const size_t extent = count_reg + 1 + argument_count;
+                if (call_form != RXVM_JIT_FIXED_CALL && extent > locals) {
+                    refusal = "unsupported-call-window";
+                } else {
+                    if (call_form != RXVM_JIT_FIXED_CALL && extent > locals_count)
+                        locals_count = extent;
+                    refusal = general_inline_call(builder, image, frame_index, depth, native_index,
+                                                  source->targets[0], argument_count, call_form,
+                                                  &target_module, &target_pc);
+                }
             }
             if (refusal) {
                 --region->count;
@@ -716,6 +722,7 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_STEMGET_REG_REG_REG:
         case OP_STEMSET_REG_REG_REG:
         case OP_STEMRESET_REG_REG:
+        case OP_NULL_REG:
         case OP_NULLN_REG_REG_REG:
         case OP_NULLN_REG_REG_REG_REG:
         case OP_SIGNAL_STRING_STRING:
@@ -966,7 +973,7 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
                     record->refusal = general_select_native(&builder, image, &graph, 0, 0, header,
                                                             latch, &record->blocked_target_pc);
                 }
-                if (selected_call && !record->refusal && builder.region.frame_count != 2) {
+                if (selected_call && !record->refusal && builder.region.frame_count < 2) {
                     record->refusal = "selected-call-not-lowered";
                     record->blocked_target_pc = record->general_call_pc;
                 }
@@ -1004,17 +1011,25 @@ static int compile_general(rxvm_jit_sites *sites, const module *mod,
     rxvm_jit_general *general = malloc(sizeof(*general));
     rxvm_jit_general_node *owned = malloc(decoded.count * sizeof(*owned));
     rxvm_jit_general_frame *frames = needs_frames ? malloc(decoded.frame_count * sizeof(*frames)) : NULL;
-    if (!general || !owned || (needs_frames && !frames)) {
+    const int count_frames = selected_call && sites->profile_path;
+    rxvm_jit_general_frame_counts *counts = count_frames ? calloc(decoded.frame_count, sizeof(*counts)) : NULL;
+    if (!general || !owned || (needs_frames && !frames) || (count_frames && !counts)) {
         free(general);
         free(owned);
         free(frames);
+        free(counts);
         record->refusal = "validation-unavailable";
         return 0;
     }
     memcpy(owned, builder.nodes, decoded.count * sizeof(*owned));
     if (frames) memcpy(frames, builder.frames, decoded.frame_count * sizeof(*frames));
+    for (size_t i = 0; counts && i < decoded.frame_count; ++i) {
+        const proc_runtime *procedure = frames[i].procedure;
+        counts[i].module_id = procedure->binarySpace->module->module_number;
+    }
     decoded.nodes = owned;
     decoded.frames = frames;
+    decoded.frame_counts = counts;
     decoded.profile = sites->profile_path != NULL;
 #ifdef CREXX_RXVM_JIT_ASYNC_TEST
     decoded.test_poll = 1;

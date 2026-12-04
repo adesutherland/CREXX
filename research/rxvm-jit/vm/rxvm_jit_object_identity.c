@@ -79,7 +79,8 @@ int rxvm_jit_reusable_identity(const module *mod, const rxvm_jit_region *region,
         general->locals_count, general->int_offset, general->reference_payload_offset,
         general->native_ops_offset, general->strlen_nodes, general->string_length_offset,
         general->string_chars_offset, general->status_offset, general->utf8_valid_count_mask,
-        (uint64_t)general->profile, (uint64_t)general->test_poll, (uint64_t)general->warm_call1
+        (uint64_t)general->profile, (uint64_t)general->test_poll, (uint64_t)general->warm_call1,
+        general->frame_counts != NULL
     };
     rx_sha256_context hash;
     rx_sha256_init(&hash);

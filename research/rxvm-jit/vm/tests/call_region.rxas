@@ -19,6 +19,8 @@ main() .locals=10
     load r9,"building"
     mkref r2,r0
     linkref r3,r2
+    call1 r8,failreserve(),r3
+    load r9,"building"
     load r4,5
     load r5,0
 head:
@@ -69,14 +71,26 @@ fault:
 done:
     ret 1
 refuse:
+    /* The refusal handler runs twice inside this call before returning. */
+    load r0,2
+refuse_next:
     call1 r5,failreserve(),a1
+    dec r0
+    bgt refuse_next,r0,0
     ret r5
 limited:
     ret 0
 
-failreserve() .locals=1
+failreserve() .locals=3
     linkattr1 r0,a1,3
     load r0,"limit"
+    load r1,0
+    call r2,refusal_result(),r1
+    ret r2
+
+refusal_result() .locals=2
+    null r1
+    load r1,"limit"
     ret 0
 
 on_range() .locals=3
@@ -95,7 +109,10 @@ wrong:
 on_external() .locals=3
     load r1,1
     metalinkpreg r0,r1
-    bne incorrect_external,r0,2
+    beq external_origin,r0,2
+    seq r2,r0,"limit"
+    brf incorrect_external,r2
+external_origin:
     linkattr1 r2,a1,3
     icopy r1,r2
     itos r1

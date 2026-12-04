@@ -157,6 +157,7 @@ struct rxvm_jit_sites {
     char *profile_path;
     const char *call_region_procedure;
     size_t call_region_name_length, call_region_start, call_region_call, call_region_end;
+    size_t call_region_depth;
     uint64_t threshold;
     int method_mode;
     int cache_method_calls;
@@ -224,16 +225,29 @@ static void parse_call_region(rxvm_jit_sites *sites, const char *text)
         char *end;
         errno = 0;
         uintmax_t number = strtoumax(field, &end, 10);
-        if (errno || number >= SIZE_MAX || *end != (i < 2 ? ':' : '\0')) return;
+        if (errno || number >= SIZE_MAX ||
+            (i < 2 ? *end != ':' : *end != ':' && *end != '\0')) return;
         pcs[i] = (size_t)number;
-        field = end + 1;
+        field = end;
+        if (i < 2) ++field;
     }
     if (pcs[0] > pcs[1] || pcs[1] >= pcs[2]) return;
+    size_t depth = 1;
+    if (*field == ':') {
+        ++field;
+        if (*field < '1' || *field > '9') return;
+        char *end;
+        errno = 0;
+        uintmax_t number = strtoumax(field, &end, 10);
+        if (errno || *end != '\0' || number > RXVM_JIT_CALL_REGION_MAX_DEPTH) return;
+        depth = (size_t)number;
+    }
     sites->call_region_procedure = text;
     sites->call_region_name_length = (size_t)(name_end - text);
     sites->call_region_start = pcs[0];
     sites->call_region_call = pcs[1];
     sites->call_region_end = pcs[2];
+    sites->call_region_depth = depth;
 }
 
 rxvm_jit_sites *rxvm_jit_sites_create(void)
@@ -1988,6 +2002,18 @@ static void write_general_call_profile(FILE *out, const site_record *record)
         else ++clean;
     }
     fprintf(out, ",%zu,%zu,%zu,%" PRIu64, clean, partial, full, record->general_warm_calls);
+    fputc(',', out);
+    separator = "";
+    for (size_t i = 1; general && general->frame_counts && i < general->frame_count; ++i) {
+        const rxvm_jit_general_frame *frame = &general->frames[i];
+        const rxvm_jit_general_frame_counts *counts = &general->frame_counts[i];
+        const size_t caller_module = general->frame_counts[frame->parent].module_id;
+        const size_t call_pc = general->nodes[frame->call_node].pc;
+        fprintf(out, "%s%zu@%zu:%zu>%zu:%zu=%" PRIu64 ":%" PRIu64, separator, i,
+                caller_module, call_pc, counts->module_id, frame->entry_pc,
+                counts->calls, counts->returns);
+        separator = "|";
+    }
 }
 
 static void write_profile(const rxvm_jit_sites *sites)
@@ -2023,7 +2049,8 @@ static void write_profile(const rxvm_jit_sites *sites)
           "general_call_guards,general_return_guards,general_call_refusals,"
           "general_call_refusals_by_pc,jit_compile_ns,general_budget_retry_pc,"
           "general_reactivation_clean_frames,general_reactivation_partial_frames,"
-          "general_reactivation_full_frames,general_warm_call1_hits,native_source\n", out);
+          "general_reactivation_full_frames,general_warm_call1_hits,general_frame_counts,"
+          "native_source\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {
         for (const site_record *record = image->sites; record; record = record->next) {
             const rxvm_jit_region *region = &record->site.region;
@@ -2145,6 +2172,7 @@ void rxvm_jit_sites_destroy(rxvm_jit_sites *sites)
             if (general) {
                 free((rxvm_jit_general_node *)general->nodes);
                 free((rxvm_jit_general_frame *)general->frames);
+                free(general->frame_counts);
             }
             free((rxvm_jit_general *)general);
             general_call_refusal *refusal = record->general_refusals;

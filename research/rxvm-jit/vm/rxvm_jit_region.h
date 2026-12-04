@@ -185,6 +185,7 @@ enum {
     RXVM_JIT_GENERAL_MAX_NODES = 320,
     RXVM_JIT_GENERAL_MAX_FRAMES = 16,
     RXVM_JIT_GENERAL_MAX_DEPTH = 2,
+    RXVM_JIT_CALL_REGION_MAX_DEPTH = 3,
     RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS = 16,
     RXVM_JIT_REFERENCE_DIRTY = 1u
 };
@@ -227,9 +228,15 @@ typedef struct rxvm_jit_general_live_frame {
     void *numeric;
 } rxvm_jit_general_live_frame;
 
+typedef struct rxvm_jit_general_frame_counts {
+    size_t module_id;
+    uint64_t calls, returns;
+} rxvm_jit_general_frame_counts;
+
 typedef struct rxvm_jit_general {
     const rxvm_jit_general_node *nodes; /* Header at index zero. */
     const rxvm_jit_general_frame *frames; /* Root at index zero; NULL in the control. */
+    rxvm_jit_general_frame_counts *frame_counts; /* Profiled selected regions only. */
     size_t count, direct_nodes, helper_nodes, exit_edges;
     size_t frame_count, vm_step_nodes;
     size_t locals_count;
@@ -352,6 +359,7 @@ typedef struct rxvm_jit_state {
     /* The reusable lowering addresses these live tables by canonical index. */
     const rxvm_jit_general_node *general_nodes;
     const rxvm_jit_general_frame *general_descriptors;
+    rxvm_jit_general_frame_counts *general_frame_counts;
 } rxvm_jit_state;
 
 typedef int (*rxvm_jit_poll_fn)(void *opaque, size_t canonical_pc);
