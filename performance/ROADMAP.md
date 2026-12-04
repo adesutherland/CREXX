@@ -629,9 +629,20 @@ with Adrian.
       native frame counts to verify how much of it a region covers. Keep
       this region opt-in. Both live compilation and prebuilt code cost
       whole-command time against the repaired interpreter on both inputs.
-      The next JIT experiment should enter at the PHI-input traversal and measure
-      child visits, recursive returns, signal exits and full command time.
-      Automatic selection of recursive call paths remains open.
+      **Recursive traversal implemented.** The optional call trigger finds
+      repeated procedures on the active stack. Both hosts returned every
+      records PHI child to its generated parent. Focused tests cover live
+      aliases, numeric state, depth fallback and nested VM and OS signals.
+      Compiling the detected groups took longer end to end than the repaired
+      interpreter on both workloads. Keep this tier experimental.
+      Restricting interpreter entry points to the observed cycle retains
+      direct native calls into supporting procedures and avoids repeated
+      exits in helpers such as `nativepair`. Before expanding coverage,
+      measure the cost of preparing and retiring real frames for short
+      callees, especially the advisory request getter. Use the discovery-only
+      control and measure LLVM startup and code generation independently
+      when deciding whether a candidate has enough remaining work to compile.
+      See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.
       The research switch can bind a bounded formatter at compile time.
