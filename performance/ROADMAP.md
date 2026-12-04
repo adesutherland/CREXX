@@ -637,15 +637,23 @@ with Adrian.
       interpreter on both workloads. Keep this tier experimental.
       Restricting interpreter entry points to the observed cycle retains
       direct native calls into supporting procedures and avoids repeated
-      exits in helpers such as `nativepair`. Before expanding coverage,
-      measure the cost of preparing and retiring real frames for short
-      callees, especially the advisory request getter. Use the discovery-only
-      control and measure LLVM startup and code generation independently
-      when deciding whether a candidate has enough remaining work to compile.
+      exits in helpers such as `nativepair`. The generated calls still
+      prepare and retire ordinary VM frames. Sampling their native return
+      addresses attributes this work to multiple callers. Optimizing the
+      advisory request getter alone has limited scope.
       Compare a single named attempt with and without installing its generated
       entries. Match the image, trigger call and heat, and emitted object.
       Park discovery in both runs at the decision and measure execution to
       the same VM boundary, with setup and retirement visible separately.
+      For the records workload, the two recursive traversals together cover
+      less than half the sampled interpreter CPU time on each host. Measure
+      their union across the live guest stack so nested visits count once.
+      A twofold whole-command improvement needs coverage beyond those
+      traversals. The remaining persistent analysis is the next broad target.
+      Test whether effectful callees can keep their locals in native code
+      and reconstruct the active VM frames at a signal or guard after a
+      visible write. Check the exact resume instruction, arguments, aliases
+      and charges before timing that path on the unchanged command.
       See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
    5. **Guarded integer formatting experiment.** The warm outer-loop
       profile attributes repeated work to integer-to-string formatting.

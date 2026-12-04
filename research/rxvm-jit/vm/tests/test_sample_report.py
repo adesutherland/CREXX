@@ -26,6 +26,7 @@ Sort by top of stack, same collapsed (when >= 5):
 """
 CODE_MAP = """1000 30 rxvm_method_pc_386_pid_42
 2000 20 rxvm_caller_pc_741_pid_42
+2020 18 rxvm_procedure_216.1_group_741_pid_42
 3000 18 rxvm_fused_pc_712_pid_42
 """
 
@@ -39,12 +40,13 @@ class SampleReportTest(unittest.TestCase):
         self.assertEqual(native, {
             "rxvm_method_pc_386_pid_42": 4,
             "rxvm_caller_pc_741_pid_42": 2,
+            "rxvm_procedure_216.1_group_741_pid_42": 1,
             "rxvm_fused_pc_712_pid_42": 0,
         })
         self.assertEqual(remaining, {
             "vm (in rxbvm_jit)": 2,
             "helper (in rxbvm_jit)": 2,
-            "??? (in <unknown binary>)": 2,
+            "??? (in <unknown binary>)": 1,
         })
         for sample, code_map, reason in (
             (SAMPLE, CODE_MAP.replace("pid_42", "pid_43"), "differs from sample PID"),

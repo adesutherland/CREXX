@@ -23,6 +23,7 @@
 #include <utility>
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+#include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"
 #include "llvm/ExecutionEngine/Orc/ObjectTransformLayer.h"
 #include "llvm/Object/SymbolSize.h"
 #include "llvm/Support/FileSystem.h"
@@ -1111,14 +1112,34 @@ void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
         llvm::errs() << "RXVM JIT object " << path << ": " << error.message() << '\n';
 }
 
-uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry) {
+struct NativeProcedureRange {
+    uint64_t start, size;
+    std::string name;
+};
+
+using NativeProcedureRanges = llvm::SmallVector<NativeProcedureRange,
+                                                RXVM_JIT_RECURSIVE_MAX_PROCEDURES>;
+
+struct RecursiveCodeRanges {
+    uint64_t wrapper_offset = 0, text_size = 0;
+    NativeProcedureRanges object, linked;
+};
+
+llvm::StringRef unprefixed_symbol_name(llvm::StringRef name, char prefix) {
+    if (prefix && !name.consume_front(llvm::StringRef(&prefix, 1))) return {};
+    return name;
+}
+
+uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry,
+                              char prefix, RecursiveCodeRanges *procedures) {
     auto object = llvm::object::ObjectFile::createObjectFile(bytes);
     if (!object) {
         llvm::consumeError(object.takeError());
         return 0;
     }
 
-    for (const auto &[symbol, size] : llvm::object::computeSymbolSizes(**object)) {
+    const auto symbols = llvm::object::computeSymbolSizes(**object);
+    for (const auto &[symbol, size] : symbols) {
         auto name = symbol.getName();
         if (!name) {
             llvm::consumeError(name.takeError());
@@ -1139,14 +1160,42 @@ uint64_t native_symbol_extent(llvm::MemoryBufferRef bytes, llvm::StringRef entry
         }
         const uint64_t base = (**section).getAddress();
         const uint64_t extent = (**section).getSize();
-        if (*start >= base && *start - base < extent && size <= extent - (*start - base))
-            return size;
+        if (*start < base || *start - base >= extent || size > extent - (*start - base)) return 0;
+        if (procedures && (*object)->isELF()) {
+            procedures->wrapper_offset = *start - base;
+            procedures->text_size = extent;
+            for (const auto &[member, member_size] : symbols) {
+                auto member_name = member.getName();
+                if (!member_name) {
+                    llvm::consumeError(member_name.takeError());
+                    continue;
+                }
+                const auto name = unprefixed_symbol_name(*member_name, prefix);
+                if (!name.starts_with("rxvm_procedure_") || !member_size) continue;
+                auto member_section = member.getSection();
+                if (!member_section) {
+                    llvm::consumeError(member_section.takeError());
+                    continue;
+                }
+                if (*member_section != *section) continue;
+                auto member_start = member.getAddress();
+                if (!member_start) {
+                    llvm::consumeError(member_start.takeError());
+                    continue;
+                }
+                if (*member_start >= base && *member_start - base < extent &&
+                        member_size <= extent - (*member_start - base))
+                    procedures->object.push_back({*member_start - base, member_size, name.str()});
+            }
+        }
+        return size;
     }
     return 0;
 }
 
 void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &region,
                               const std::shared_ptr<uint64_t> &size,
+                              const std::shared_ptr<RecursiveCodeRanges> &procedures,
                               const rxvm_jit_object_request *request) {
     std::string dump_path;
     if (region.kind == RXVM_JIT_METHOD_TRACE || region.kind == RXVM_JIT_CALLER_LOOP ||
@@ -1165,10 +1214,10 @@ void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &regi
     std::string symbol = prefix ? std::string(1, prefix) + entry_symbol : entry_symbol;
     jit.getObjTransformLayer().setTransform(
         [dump_path = std::move(dump_path), object_path = std::move(object_path),
-         symbol = std::move(symbol), size]
+         symbol = std::move(symbol), size, prefix, procedures]
         (std::unique_ptr<llvm::MemoryBuffer> object)
             -> llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> {
-            if (size) *size = native_symbol_extent(object->getMemBufferRef(), symbol);
+            if (size) *size = native_symbol_extent(object->getMemBufferRef(), symbol, prefix, procedures.get());
             if (!dump_path.empty()) dump_object(dump_path, object->getBuffer());
             if (!object_path.empty()) {
                 auto error = llvm::writeToOutput(object_path, [&](llvm::raw_ostream &out) {
@@ -1181,8 +1230,62 @@ void configure_object_capture(llvm::orc::LLJIT &jit, const rxvm_jit_region &regi
         });
 }
 
-void write_code_map(llvm::StringRef path, const rxvm_jit_region &region,
-                    uint64_t start, uint64_t size) {
+class RecursiveCodeMap final : public llvm::orc::LinkGraphLinkingLayer::Plugin {
+public:
+    RecursiveCodeMap(std::shared_ptr<RecursiveCodeRanges> ranges, char prefix)
+        : ranges(std::move(ranges)), prefix(prefix) {}
+
+    void modifyPassConfig(llvm::orc::MaterializationResponsibility &, llvm::jitlink::LinkGraph &,
+                          llvm::jitlink::PassConfiguration &config) override {
+        config.PostFixupPasses.push_back([this](llvm::jitlink::LinkGraph &graph) {
+            const llvm::jitlink::Symbol *wrapper = nullptr;
+            for (const auto *symbol : graph.defined_symbols()) {
+                if (!symbol->hasName() || !symbol->getSize()) continue;
+                const auto name = unprefixed_symbol_name(*symbol->getName(), prefix);
+                if (name == entry_symbol) wrapper = symbol;
+                if (name.starts_with("rxvm_procedure_"))
+                    ranges->linked.push_back({symbol->getAddress().getValue(), symbol->getSize(), name.str()});
+            }
+            // ELF JITLink can discard private symbol names. Relate the input
+            // offsets to runtime addresses only for the unchanged text block.
+            if (ranges->linked.empty() && wrapper && wrapper->getOffset() == ranges->wrapper_offset &&
+                    wrapper->getBlock().getSize() == ranges->text_size) {
+                const uint64_t base = wrapper->getBlock().getAddress().getValue();
+                for (const auto &procedure : ranges->object) {
+                    if (procedure.start <= UINT64_MAX - base)
+                        ranges->linked.push_back({base + procedure.start, procedure.size, procedure.name});
+                }
+            }
+            return llvm::Error::success();
+        });
+    }
+
+    llvm::Error notifyFailed(llvm::orc::MaterializationResponsibility &) override {
+        return llvm::Error::success();
+    }
+
+    llvm::Error notifyRemovingResources(llvm::orc::JITDylib &, llvm::orc::ResourceKey) override {
+        return llvm::Error::success();
+    }
+
+    void notifyTransferringResources(llvm::orc::JITDylib &, llvm::orc::ResourceKey,
+                                    llvm::orc::ResourceKey) override {}
+
+private:
+    std::shared_ptr<RecursiveCodeRanges> ranges;
+    char prefix;
+};
+
+std::shared_ptr<RecursiveCodeRanges> capture_recursive_ranges(llvm::orc::LLJIT &jit) {
+    auto *layer = llvm::dyn_cast<llvm::orc::ObjectLinkingLayer>(&jit.getObjLinkingLayer());
+    if (!layer) return {};
+    auto ranges = std::make_shared<RecursiveCodeRanges>();
+    layer->addPlugin(std::make_shared<RecursiveCodeMap>(ranges, jit.getDataLayout().getGlobalPrefix()));
+    return ranges;
+}
+
+void write_code_map(llvm::StringRef path, const rxvm_jit_region &region, uint64_t start,
+                    uint64_t size, llvm::ArrayRef<NativeProcedureRange> procedures) {
     if (!size || size > UINT64_MAX - start) {
         llvm::errs() << "RXVM JIT code map: no code extent at canonical PC "
                      << region.header_pc << '\n';
@@ -1201,9 +1304,16 @@ void write_code_map(llvm::StringRef path, const rxvm_jit_region &region,
     std::error_code error;
     llvm::raw_fd_ostream out(path, error, llvm::sys::fs::OF_Append);
     if (!error) {
+        const auto pid = llvm::sys::Process::getProcessId();
         out << llvm::format_hex_no_prefix(start, 1) << ' '
             << llvm::format_hex_no_prefix(size, 1) << " rxvm_" << kind
-            << "_pc_" << region.header_pc << "_pid_" << llvm::sys::Process::getProcessId() << '\n';
+            << "_pc_" << region.header_pc << "_pid_" << pid << '\n';
+        for (const auto &procedure : procedures) {
+            if (!procedure.start || procedure.size > UINT64_MAX - procedure.start) continue;
+            out << llvm::format_hex_no_prefix(procedure.start, 1) << ' '
+                << llvm::format_hex_no_prefix(procedure.size, 1) << ' ' << procedure.name
+                << "_group_" << region.header_pc << "_pid_" << pid << '\n';
+        }
         out.close();
         error = out.error();
         out.clear_error();
@@ -1251,7 +1361,8 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
     std::string map_path = scratch_path("CREXX_RXVM_JIT_CODE_MAP");
     auto code_size = map_path.empty() ? nullptr : std::make_shared<uint64_t>(0);
-    configure_object_capture(**jit, *region, code_size, object);
+    auto procedures = code_size && region->recursive ? capture_recursive_ranges(**jit) : nullptr;
+    configure_object_capture(**jit, *region, code_size, procedures, object);
 #endif
 
     auto context = std::make_unique<llvm::LLVMContext>();
@@ -1307,7 +1418,11 @@ int compile_backend(const rxvm_jit_region *region, rxvm_jit_program *program,
     program->entry = address->toPtr<rxvm_jit_entry_fn>();
     program->owner = jit->release();
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-    if (code_size) write_code_map(map_path, *region, address->getValue(), *code_size);
+    if (code_size) {
+        llvm::ArrayRef<NativeProcedureRange> ranges;
+        if (procedures) ranges = procedures->linked;
+        write_code_map(map_path, *region, address->getValue(), *code_size, ranges);
+    }
 #endif
     return 1;
 }

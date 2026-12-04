@@ -16,7 +16,8 @@ RAW_PC = re.compile(r"\?\?\?\s+\(in <unknown binary>\)\s+\[(0x[0-9a-fA-F]+)\]")
 SYMBOL = re.compile(r"(.+?)\s+\(in ([^)]+)\)")
 MAP_ROW = re.compile(
     r"([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+"
-    r"(rxvm_(?:method|caller|fused|general|attribute_prefix|signal_loop)_pc_[0-9]+_pid_([0-9]+))"
+    r"(rxvm_(?:(?:method|caller|fused|general|attribute_prefix|signal_loop)_pc_[0-9]+|"
+    r"procedure_[0-9]+(?:\.[A-Za-z0-9_]+)*_group_[0-9]+)_pid_([0-9]+))"
 )
 END_SECTIONS = ("Total number in stack", "Sort by top of stack", "Binary Images:")
 

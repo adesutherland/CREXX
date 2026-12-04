@@ -663,6 +663,19 @@ absolute path for each arm. Compare those objects' bytes to verify code
 generation separately from timing. Keep object dumping disabled in the timed
 runs.
 
+Use elapsed time for the complete command and report paired differences
+in `suffix_ns`. The suffix includes other interpreter work after the
+selected call. To size a proposed optimization, sample a separate stock
+run and attribute each CPU tick to the active guest call stack. For the
+records input, count time below either `project` or `projectbody` once,
+then count the union with `resolvestorage`. Storage queries can nest
+inside projection. The call that first reaches the heat threshold can also
+differ from the PHI child call that later dominates the call count.
+Given a fraction `f` of baseline time in the selected scopes, eliminating
+all of their work gives the ideal ceiling `1 / (1 - f)`, assuming equal
+time elsewhere. For a CPU-bound command, guest stack samples estimate
+this fraction. Check sampling overhead against a time-only control.
+
 ## Build and run the tests
 
 Use a CMake-configured LLVM installation with the native target, ORC and optimization passes. The executable uses the ordinary switch core and the selected handler panel. Its separate site profile requires a build with ordinary VM profiling disabled.
@@ -905,7 +918,12 @@ absolute scratch path. After linking each native region, the backend appends
 its actual start and object symbol extent in hexadecimal, followed by a label
 with the region kind, decimal canonical entry PC and process ID. For example,
 Bounce's method has label `rxvm_method_pc_386_pid_<pid>` and the caller
-continuation has `rxvm_caller_pc_741_pid_<pid>`. Fused Bounce uses `rxvm_fused_pc_712_pid_<pid>`. On macOS, start sampling
+continuation has `rxvm_caller_pc_741_pid_<pid>`. Fused Bounce uses `rxvm_fused_pc_712_pid_<pid>`.
+For recursive code the map also lists the linked procedure bodies, labelled
+`rxvm_procedure_<entry>_group_<root>_pid_<pid>`. LLVM can add a suffix to
+the procedure symbol. Match sampled return addresses in those bodies to
+the disassembly of the same generated object to attribute VM helper calls
+to their callers. On macOS, start sampling
 once the map contains the desired regions, then run the report from this
 directory.
 

@@ -63,6 +63,9 @@ def check_matched_suffix(vm, image, root, env, reference):
                 object_path = report.with_suffix(".o")
                 objects.append(object_path)
                 options["CREXX_RXVM_JIT_GENERAL_OBJECT"] = str(object_path)
+                if mode == "native":
+                    code_map = report.with_suffix(".map")
+                    options["CREXX_RXVM_JIT_CODE_MAP"] = str(code_map)
             same_execution(reference, execute([vm, image], options))
             with report.open(newline="") as stream:
                 rows = list(csv.DictReader(stream))
@@ -72,6 +75,8 @@ def check_matched_suffix(vm, image, root, env, reference):
                     and row["decision"] == "compiled" and row["compiled"] == "1"
                     and row["heat"] == row["threshold"] == "2" and row["members"] == "2"
                     and row["retired_early"] == row["rc"] == "0", row)
+            if "CREXX_RXVM_JIT_CODE_MAP" in options:
+                check_recursive_code_map(code_map, row)
             expected_native = mode == "native"
             require((int(row["patches"]) > 0) == expected_native
                     and row["entered"] == str(int(expected_native)), row)
@@ -91,6 +96,21 @@ def check_matched_suffix(vm, image, root, env, reference):
         if objects:
             first, second = (path.read_bytes() for path in objects)
             require(bool(first) and first == second, "matched recursive object changed between arms")
+
+
+def check_recursive_code_map(path, comparison):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from sample_report import read_code_map
+
+    contents = path.read_text(encoding="utf-8")
+    pid = int(contents.splitlines()[0].rsplit("_pid_", 1)[1])
+    group = comparison["procedure_pc"]
+    ranges = read_code_map(contents, pid)
+    # The two recursive procedures and their supported leaf are emitted as
+    # separate functions, including the member selected at the wrapper PC.
+    expected = {f"rxvm_general_pc_{group}_pid_{pid}"}
+    expected.update(f"rxvm_procedure_{pc}_group_{group}_pid_{pid}" for pc in (142, 148, 197))
+    require(len(ranges) == len(expected) and {label for _, _, label in ranges} == expected, ranges)
 
 
 def main():
