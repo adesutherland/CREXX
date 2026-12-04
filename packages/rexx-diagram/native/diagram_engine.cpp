@@ -140,20 +140,26 @@ public:
         }
     }
 
-    void solve(std::vector<Point> &points) const {
-        check_order("refine");
+    std::vector<std::size_t> solve(std::vector<Point> &points, const char *operation,
+                                   std::size_t selected = no_index) const {
+        check_order(operation);
         std::vector<bool> visited(input_.nodes.size());
         std::vector<std::size_t> parent(input_.nodes.size(), no_index);
         std::vector<long double> offset(input_.nodes.size());
+        std::vector<std::size_t> selected_component;
         for (std::size_t first = 0; first < input_.nodes.size(); ++first) {
             if (visited[first]) continue;
             if (incident_[first].empty()) {
                 if (input_.nodes[first].pinned) points[first] = input_.nodes[first].anchor;
+                if (selected == first) selected_component = {first};
                 continue;
             }
-            auto component = collect_component(first, visited, parent, offset);
-            place_component(component, parent, offset, points);
+            auto component = collect_component(first, visited, parent, offset, operation);
+            place_component(component, parent, offset, points, operation);
+            if (std::find(component.begin(), component.end(), selected) != component.end())
+                selected_component = std::move(component);
         }
+        return selected_component;
     }
 
 private:
@@ -214,7 +220,7 @@ private:
     }
 
     std::vector<std::size_t> collect_component(std::size_t first, std::vector<bool> &visited,
-        std::vector<std::size_t> &parent, std::vector<long double> &offset) const {
+        std::vector<std::size_t> &parent, std::vector<long double> &offset, const char *operation) const {
         std::vector<std::size_t> component{first};
         visited[first] = true;
         for (std::size_t at = 0; at < component.size(); ++at) {
@@ -224,7 +230,7 @@ private:
                 const long double distance = input_.nodes[relation.upper].height +
                                              static_cast<long double>(relation.gap);
                 if (distance > 2 * position_limit + geometry_epsilon)
-                    fail_constraints(input_.constraints, "refine", {link},
+                    fail_constraints(input_.constraints, operation, {link},
                         "edge gap between nodes '" + input_.nodes[relation.upper].id + "' and '" +
                         input_.nodes[relation.lower].id + "' exceeds the position bounds");
                 const auto next = other(node, link);
@@ -237,7 +243,7 @@ private:
                 } else if (std::abs(offset[next] - next_offset) > geometry_epsilon) {
                     auto involved = path_between(node, next, parent);
                     involved.push_back(link);
-                    fail_constraints(input_.constraints, "refine", std::move(involved),
+                    fail_constraints(input_.constraints, operation, std::move(involved),
                         "incompatible edge gaps between nodes '" + input_.nodes[node].id + "' and '" +
                         input_.nodes[next].id + "'");
                 }
@@ -259,7 +265,7 @@ private:
 
     void place_component(const std::vector<std::size_t> &component,
         const std::vector<std::size_t> &parent, const std::vector<long double> &offset,
-        std::vector<Point> &points) const {
+        std::vector<Point> &points, const char *operation) const {
         std::size_t pinned = no_index, terminal = no_index;
         bool unchanged = true;
         for (const auto index : component) {
@@ -284,12 +290,12 @@ private:
             const Point projected{origin.x + (reference_node.width - node.width) / 2,
                                   static_cast<double>(origin.y + (offset[index] - offset[reference]))};
             if (node.pinned && !near(projected, node.anchor))
-                fail_constraints(input_.constraints, "refine", path_between(index, reference, parent),
+                fail_constraints(input_.constraints, operation, path_between(index, reference, parent),
                     "incompatible pins on nodes '" + reference_node.id + "' and '" + node.id + "'");
             if (unchanged) continue;
             points[index] = node.pinned ? node.anchor : projected;
             if (!bounded(points[index]))
-                fail_constraints(input_.constraints, "refine", path_between(index, reference, parent),
+                fail_constraints(input_.constraints, operation, path_between(index, reference, parent),
                     "node '" + node.id + "' is outside the position bounds with reference node '" +
                     reference_node.id + "'");
         }
@@ -301,6 +307,79 @@ private:
         }
     }
 };
+
+struct Sweep {
+    long double entry = -std::numeric_limits<long double>::infinity();
+    long double exit = std::numeric_limits<long double>::infinity();
+};
+
+bool sweep_axis(Sweep &sweep, double origin, double extent, double fixed, double fixed_extent,
+                double delta) {
+    const long double separation = static_cast<long double>(fixed) - origin;
+    // The rectangles overlap on this axis only inside this open interval of displacements.
+    long double lower = separation - extent, upper = separation + fixed_extent;
+    if (lower < 0 && upper > 0) {
+        // Treat an initial intersection permitted by the geometry tolerance as contact.
+        if (origin + extent <= fixed + geometry_epsilon) lower = 0;
+        else if (fixed + fixed_extent <= origin + geometry_epsilon) upper = 0;
+    }
+    if (delta == 0) return lower < 0 && upper > 0;
+    if (delta < 0) std::swap(lower, upper);
+    sweep.entry = std::max(sweep.entry, lower / delta);
+    sweep.exit = std::min(sweep.exit, upper / delta);
+    return sweep.entry < sweep.exit;
+}
+
+double limit_at_world_bound(double origin, double delta, double fraction) {
+    if (delta == 0) return fraction;
+    const double distance = std::abs(std::copysign(position_limit, delta) - origin);
+    fraction = std::min(fraction, distance / std::abs(delta));
+    if (std::abs(std::fma(fraction, delta, origin)) <= position_limit) return fraction;
+    // Round both the available distance and its quotient inward if rounding crossed the bound.
+    return std::nextafter(std::nextafter(distance, 0.0) / std::abs(delta), 0.0);
+}
+
+void apply_preference(const std::vector<Node> &baseline, const std::vector<std::size_t> &component,
+                      std::size_t selected, const Preference &preference, std::vector<Point> &points) {
+    if (preference.weight == 0 || std::any_of(component.begin(), component.end(),
+        [&](std::size_t index) { return baseline[index].pinned; })) return;
+
+    const double mass = static_cast<double>(component.size());
+    const double weight = preference.weight;
+    const auto movement = [mass, weight](double distance) {
+        // Preserve small displacements without forming a subnormal fraction first.
+        return weight <= mass ? (distance * weight) / (mass + weight) : distance / (1 + mass / weight);
+    };
+    const Point origin = points[selected];
+    const Point delta{movement(preference.target.x - origin.x), movement(preference.target.y - origin.y)};
+    if (delta.x == 0 && delta.y == 0) return;
+
+    std::vector<bool> moving(baseline.size());
+    double fraction = 1;
+    for (const auto member : component) {
+        moving[member] = true;
+        fraction = limit_at_world_bound(points[member].x, delta.x, fraction);
+        fraction = limit_at_world_bound(points[member].y, delta.y, fraction);
+    }
+    for (const auto member : component) {
+        const auto &node = baseline[member];
+        for (std::size_t i = 0; i < baseline.size(); ++i) {
+            if (moving[i]) continue;
+            const auto &obstacle = baseline[i];
+            Sweep sweep;
+            if (sweep_axis(sweep, node.position.x, node.width, obstacle.position.x, obstacle.width, delta.x) &&
+                sweep_axis(sweep, node.position.y, node.height, obstacle.position.y, obstacle.height, delta.y) &&
+                sweep.exit > 0 && sweep.entry < fraction) {
+                fraction = static_cast<double>(std::max(0.0L, sweep.entry));
+            }
+        }
+    }
+    if (fraction == 0) return;
+    for (const auto member : component) {
+        points[member] = {std::fma(fraction, delta.x, points[member].x),
+                          std::fma(fraction, delta.y, points[member].y)};
+    }
+}
 
 int capture_graphviz(char *message) noexcept {
     try {
@@ -512,7 +591,7 @@ std::string_view connector_style_name(ConnectorStyle style) {
         if (value == style) return name;
     throw std::logic_error("invalid connector style");
 }
-void serialize(Snapshot &snapshot, ConnectorStyle style) {
+void serialize(Snapshot &snapshot, ConnectorStyle style, const std::optional<Preference> &preference) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
     auto bounds = [&](Point p) {
@@ -638,8 +717,16 @@ void serialize(Snapshot &snapshot, ConnectorStyle style) {
              << ",\"capabilities\":" << snapshot.capabilities << ",\"seed\":" << input.settings.seed
              << ",\"seed_used\":" << ((snapshot.capabilities & 8) ? "true" : "false")
              << ",\"use_previous\":" << (input.settings.use_previous ? "true" : "false")
-             << ",\"document_id\":" << json(document_id(input)) << ",\"revision\":" << input.revision
-             << ",\"metrics\":{\"bounds_area\":" << (right - left) * (bottom - top)
+             << ",\"document_id\":" << json(document_id(input)) << ",\"revision\":" << input.revision;
+    if (preference) {
+        const auto index = find_node(snapshot.nodes, preference->node, preferred_position_name);
+        const auto point = snapshot.nodes[index].position;
+        geometry << ",\"preference\":{\"node\":" << json(preference->node)
+                 << ",\"target\":[" << preference->target.x << ',' << preference->target.y << ']'
+                 << ",\"weight\":" << preference->weight << ",\"residual\":"
+                 << std::hypot(preference->target.x - point.x, preference->target.y - point.y) << '}';
+    }
+    geometry << ",\"metrics\":{\"bounds_area\":" << (right - left) * (bottom - top)
              << ",\"route_length\":" << route_length << ",\"bend_count\":" << bends
              << ",\"movement_available\":" << (input.has_previous ? "true" : "false")
              << ",\"movement_sum\":" << movement << "}}}";
@@ -823,6 +910,37 @@ std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, co
     } catch (const Error &error) { candidate->diagnostic = error.diagnostic; }
     return candidate;
 }
+void validate_preference(const Preference &preference) {
+    if (preference.node.empty() || !valid_text(preference.node, 256, false))
+        fail(-1, preferred_position_name, "", "invalid preference node ID");
+    if (!bounded(preference.target))
+        fail(-1, preferred_position_name, preference.node, "invalid or out-of-range preference target");
+    if (!std::isfinite(preference.weight) || preference.weight < 0)
+        fail(-1, preferred_position_name, preference.node, "preference weight must be finite and nonnegative");
+}
+std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
+                                              const Preference &preference) {
+    auto candidate = std::make_shared<Positions>(input, preferred_position_name, preferred_position_capabilities);
+    try {
+        validate_preference(preference);
+        if (!input->has_previous)
+            fail(-5, preferred_position_name, "", "previous positions are unavailable");
+        if (!input->settings.use_previous)
+            fail(-6, preferred_position_name, "", "positioner requires previous positions to be enabled");
+        const auto selected = find_node(input->nodes, preference.node, preferred_position_name);
+        for (std::size_t i = 0; i < input->nodes.size(); ++i)
+            candidate->points[i] = input->nodes[i].position;
+
+        const auto component = AboveRelations(*input).solve(candidate->points, preferred_position_name, selected);
+        auto baseline = input->nodes;
+        for (std::size_t i = 0; i < baseline.size(); ++i) baseline[i].position = candidate->points[i];
+        validate_nodes(baseline, true, preferred_position_name, input.get());
+        apply_preference(baseline, component, selected, preference, candidate->points);
+        std::fill(candidate->assigned.begin(), candidate->assigned.end(), true);
+        candidate->preference_ = preference;
+    } catch (const Error &error) { candidate->diagnostic = error.diagnostic; }
+    return candidate;
+}
 namespace {
 std::shared_ptr<const Snapshot> finish_result(const Document &document,
     std::shared_ptr<const LayoutInput> input, const Positions &positions, const char *operation) {
@@ -846,7 +964,7 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
     if (!input->constraints.empty()) AboveRelations(*input).validate(result->nodes, operation);
     result->diagnostic = positions.diagnostic;
     route(*result);
-    serialize(*result, document.connector_style());
+    serialize(*result, document.connector_style(), positions.preference());
     result->diagnostic.operation = operation;
     return result;
 }
@@ -881,7 +999,7 @@ std::shared_ptr<const Snapshot> refine(const Document &document) {
     for (std::size_t i = 0; i < input->nodes.size(); ++i) {
         candidate.points[i] = input->nodes[i].position; candidate.assigned[i] = true;
     }
-    AboveRelations(*input).solve(candidate.points);
+    AboveRelations(*input).solve(candidate.points, "refine");
     return finish_result(document, input, candidate, "refine");
 }
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic) {

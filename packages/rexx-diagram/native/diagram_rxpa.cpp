@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <optional>
 #include <utility>
 
 #ifndef DECL_ONLY
@@ -46,6 +47,8 @@ struct Value {
     std::shared_ptr<const diagram::LayoutInput> layout_input;
     std::shared_ptr<diagram::Positions> positions;
     std::string algorithm;
+    int positioner_flags = 0;
+    std::optional<diagram::Preference> preference;
     Value(Session *owner, std::shared_ptr<diagram::Document> data)
         : session(owner), kind(Kind::document), document(std::move(data)) { ++session->refs; }
     Value(Session *owner, std::shared_ptr<const diagram::Snapshot> data)
@@ -58,8 +61,11 @@ struct Value {
         : session(owner), kind(Kind::layout_input), layout_input(std::move(data)) { ++session->refs; }
     Value(Session *owner, std::shared_ptr<diagram::Positions> data)
         : session(owner), kind(Kind::positions), positions(std::move(data)) { ++session->refs; }
-    Value(Session *owner, std::string name)
-        : session(owner), kind(Kind::positioner), algorithm(std::move(name)) { ++session->refs; }
+    Value(Session *owner, std::string name, int flags)
+        : session(owner), kind(Kind::positioner), algorithm(std::move(name)), positioner_flags(flags) { ++session->refs; }
+    Value(Session *owner, diagram::Preference request)
+        : session(owner), kind(Kind::positioner), algorithm(diagram::preferred_position_name),
+          positioner_flags(diagram::preferred_position_capabilities), preference(std::move(request)) { ++session->refs; }
     ~Value() { document.reset(); result.reset(); layout_input.reset(); positions.reset(); release_session(session); }
 };
 void copy_value(void *, void *) noexcept;
@@ -142,7 +148,8 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
 
 enum class Operation { create, add_node, add_edge, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
-                       create_settings, create_dot, create_neato, create_positions, capture, reflow, reroute, refine,
+                       create_settings, create_dot, create_neato, create_preferred, create_positions,
+                       capture, reflow, reroute, refine,
                        move, pin, unpin, add_above, remove_constraint, set_connector_style,
                        positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
@@ -169,8 +176,16 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::create_neato: {
             const bool neato = operation == Operation::create_neato;
             clear_return(result);
-            publish(result, std::make_unique<Value>(current, std::string(neato ? "neato" : "dot")),
+            publish(result, std::make_unique<Value>(current, neato ? "neato" : "dot", neato ? 15 : 1),
                     neato ? "diagram.neato_positioner" : "diagram.dot_positioner");
+            break;
+        }
+        case Operation::create_preferred: {
+            clear_return(result);
+            diagram::Preference request{input(args[0], diagram::preferred_position_name, 256),
+                                        {GETFLOAT(args[1]), GETFLOAT(args[2])}, GETFLOAT(args[3])};
+            diagram::validate_preference(request);
+            publish(result, std::make_unique<Value>(current, std::move(request)), "diagram.preferred_positioner");
             break;
         }
         case Operation::create_positions: {
@@ -271,11 +286,14 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::positioner_name:
             text(result, resource(args[0], Kind::positioner).algorithm); break;
         case Operation::positioner_capabilities:
-            integer(result, resource(args[0], Kind::positioner).algorithm == "neato" ? 15 : 1); break;
+            integer(result, resource(args[0], Kind::positioner).positioner_flags); break;
         case Operation::position: {
-            const auto &algorithm = resource(args[0], Kind::positioner).algorithm;
+            const auto &positioner = resource(args[0], Kind::positioner);
             auto model = resource(args[1], Kind::layout_input).layout_input;
-            publish_positions(result, diagram::position(model, algorithm));
+            if (positioner.preference)
+                publish_positions(result, diagram::preferred_position(std::move(model), *positioner.preference));
+            else
+                publish_positions(result, diagram::position(std::move(model), positioner.algorithm));
             break;
         }
         case Operation::set_position:
@@ -383,6 +401,7 @@ PROCEDURE(make_document) { (void)_numargs; dispatch(Operation::create, _arg, _re
 DIAGRAM_FACTORY(make_settings, create_settings)
 DIAGRAM_FACTORY(make_dot, create_dot)
 DIAGRAM_FACTORY(make_neato, create_neato)
+DIAGRAM_FACTORY(make_preferred, create_preferred)
 DIAGRAM_FACTORY(make_positions, create_positions)
 #define DIAGRAM_METHOD(name, op) \
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal); }
@@ -477,17 +496,23 @@ ADDMETHOD("diagram.positioner", "capabilities", ".int", "");
 ADDMETHOD("diagram.positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDCLASS("diagram.dot_positioner"); ADDIMPLEMENTS("diagram.dot_positioner", "diagram.positioner");
 ADDCLASS("diagram.neato_positioner"); ADDIMPLEMENTS("diagram.neato_positioner", "diagram.positioner");
+ADDCLASS("diagram.preferred_positioner"); ADDIMPLEMENTS("diagram.preferred_positioner", "diagram.positioner");
 ADDFACTORYPROC(make_document, "diagram.document", ".diagram..document", "");
 ADDFACTORYPROC(make_settings, "diagram.layout_settings", ".diagram..layout_settings", "seed=.int,use_previous=.boolean");
 ADDFACTORYPROC(make_positions, "diagram.positions", ".diagram..positions", "input=.diagram..layout_input,algorithm=.string,capabilities=.int");
 ADDFACTORYPROC(make_dot, "diagram.dot_positioner", ".diagram..dot_positioner", "");
 ADDFACTORYPROC(make_neato, "diagram.neato_positioner", ".diagram..neato_positioner", "");
+ADDFACTORYPROC(make_preferred, "diagram.preferred_positioner", ".diagram..preferred_positioner",
+               "node=.string,x=.float,y=.float,weight=.float");
 ADDMETHODPROC(positioner_name, "diagram.dot_positioner", "name", ".string", "");
 ADDMETHODPROC(positioner_capabilities, "diagram.dot_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.dot_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(positioner_name, "diagram.neato_positioner", "name", ".string", "");
 ADDMETHODPROC(positioner_capabilities, "diagram.neato_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.neato_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
+ADDMETHODPROC(positioner_name, "diagram.preferred_positioner", "name", ".string", "");
+ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabilities", ".int", "");
+ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");

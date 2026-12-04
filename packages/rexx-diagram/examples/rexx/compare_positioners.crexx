@@ -2,6 +2,7 @@
  * Compare native and Rexx positioners, then move, pin, reroute and reflow.
  * Compare connector styles on the same dot positions before and after an edit.
  * Refine fresh and manually nudged dot positions with a named relation.
+ * Compare two weights for a soft placement preference on the same dot input.
  * @docType example
  */
 options levelb
@@ -74,6 +75,36 @@ compare_connectors: procedure = .void
   call require document.unpin("worker") = 0, "unpin worker after connector comparison"
   return
 
+/** @param document original dot placement with its pin and relation @param output_dir artifact directory */
+compare_preferences: procedure = .void
+  arg document = .diagram..document, output_dir = .string
+  prefix = output_dir || "/preference-"
+  input = document.capture(.diagram..layout_settings(17, 1))
+  ids = input.node_ids()
+  x = input.previous_x()
+  y = input.previous_y()
+  original = .diagram..positions(input, "original-dot", 7)
+  worker = 0
+  do node = 1 to ids[0]
+    call require original.set(ids[node], x[node], y[node]) = 0, "preserve original dot node position"
+    if ids[node] = "worker" then worker = node
+  end
+  call require worker > 0, "find Worker in the dot layout"
+  call write_result document.reflow(input, original), prefix || "original"
+
+  /* Both candidates use the original positions even after the first reflow. */
+  target_x = x[worker] + 30.0
+  target_y = y[worker]
+  weak = .diagram..preferred_positioner("worker", target_x, target_y, 1.0) as .diagram..positioner
+  strong = .diagram..preferred_positioner("worker", target_x, target_y, 8.0) as .diagram..positioner
+  call write_result document.reflow(input, weak.position(input)), prefix || "weak"
+  call write_result document.reflow(input, strong.position(input)), prefix || "strong"
+
+  /* The subsequent Cache nudge starts from the original placement. */
+  restored = document.reflow(input, original)
+  call require restored.status() = 0, restored.diagnostic().message()
+  return
+
 /** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
 compare_refinement: procedure = .void
   arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
@@ -98,6 +129,7 @@ compare_refinement: procedure = .void
   call require document.pin("api", x[api_index], y[api_index]) = 0, "pin API at its dot position"
   relation = "cache-above-worker"
   call require document.add_above(relation, "cache", "worker", 36.0) = 0, "require Cache above Worker"
+  call compare_preferences document, output_dir
   call write_result document.refine(), prefix || "dot-after"
 
   /* Publish a second starting layout with Cache displaced from the relation. */

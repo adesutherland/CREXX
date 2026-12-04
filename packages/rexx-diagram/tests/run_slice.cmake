@@ -68,6 +68,8 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
         "${OUTPUT_ROOT}/compare" RXDIAGRAM_COMPARE_OK "${positioners}")
     run("refinement comparison gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/refinement_gallery.py"
         "${OUTPUT_ROOT}/compare")
+    run("soft preference gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/preference_gallery.py"
+        "${OUTPUT_ROOT}/compare")
     configure_file("${SOURCE_ROOT}/examples/connector-styles.html"
         "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")

@@ -19,8 +19,7 @@ RELATION = {"id": "cache-above-worker", "kind": "above", "upper": "cache",
             "lower": "worker", "gap": 36}
 
 
-def load(directory, name):
-    stem = f"refine-{name}"
+def load(directory, stem):
     check_artifacts(directory, stem, NODES, EDGES)
     geometry = read_geometry(directory, stem)
     require(geometry["connector_style"] == "square", f"{stem}: common connector style")
@@ -59,15 +58,51 @@ def check_solution(before, after, original):
                  "total node movement")
 
 
+def check_preferences(directory, dot):
+    original = load(directory, "preference-original")
+    base = coordinates(original)
+    require(base == coordinates(dot) and paths(original) == paths(dot), "preferences start from dot")
+    require("preference" not in original["layout"], "original has no soft target")
+    require(original["constraints"] == [RELATION], "original has the exact Cache relation")
+    require({n["id"] for n in original["nodes"] if n["pinned"]} == {"api"}, "original API pin")
+    wx, wy = base["worker"]
+    previous_paths = paths(original)
+    for variant, weight, dx in (("weak", 1, 10), ("strong", 8, 24)):
+        stem = "preference-" + variant
+        geometry = load(directory, stem)
+        layout = geometry["layout"]
+        for key in ("document_id", "revision"):
+            require(layout[key] == original["layout"][key], f"{stem}: same model and hard constraints")
+        require(layout["algorithm"] == "preferred-position" and layout["use_previous"], f"{stem}: preference positioner")
+        pref = layout["preference"]
+        require(pref["node"] == "worker" and pref["weight"] == weight, f"{stem}: requested node and weight")
+        equal_point(pref["target"], (wx + 30, wy), f"{stem}: shared absolute target")
+        wanted = base.copy()
+        for node in ("worker", "cache"):
+            wanted[node] = (base[node][0] + dx, base[node][1])
+        expected_positions(geometry, wanted, f"{stem}: exact group displacement and stationary neighbours")
+        require(geometry["constraints"] == [RELATION], f"{stem}: above relation retained")
+        nodes = {n["id"]: n for n in geometry["nodes"]}
+        require({i for i, n in nodes.items() if n["pinned"]} == {"api"}, f"{stem}: pinned API only")
+        equal_point(nodes["api"]["pin"], base["api"], f"{stem}: original API anchor")
+        equal_number(nodes["worker"]["y"] - nodes["cache"]["y"] - nodes["cache"]["height"], 36, f"{stem}: edge gap")
+        equal_number(pref["residual"], 30 - dx, f"{stem}: Worker distance from target")
+        require(layout["metrics"]["movement_available"], f"{stem}: movement recorded")
+        equal_number(layout["metrics"]["movement_sum"], 2 * dx, f"{stem}: movement relative to original")
+        drawn = paths(geometry)
+        require({key for key in drawn if drawn[key] != previous_paths[key]} == set(EDGES) - {"client-api"},
+                f"{stem}: five routes follow the group and Client–API stays fixed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     directory = parser.parse_args().directory
     original = read_geometry(directory, "compare-dot")
-    baseline = load(directory, "dot-before")
-    solved = load(directory, "dot-after")
-    nudged = load(directory, "nudged-before")
-    restored = load(directory, "nudged-after")
+    baseline = load(directory, "refine-dot-before")
+    solved = load(directory, "refine-dot-after")
+    nudged = load(directory, "refine-nudged-before")
+    restored = load(directory, "refine-nudged-after")
     require(baseline["nodes"] == original["nodes"] and paths(baseline) == paths(original),
             "before is the unmodified dot example")
     require(baseline["constraints"] == nudged["constraints"] == [], "before snapshots precede the relation")
@@ -92,6 +127,7 @@ def main():
               "shared": [["M", 6, 5], ["L", 10, 5]],
               "touch": [["M", 8, 5], ["L", 8, 9]]}
     require(crossings(routes) == 1, "gallery counts only proper connector crossings")
+    check_preferences(directory, original)
     print("RXDIAGRAM_REFINEMENT_OK")
 
 

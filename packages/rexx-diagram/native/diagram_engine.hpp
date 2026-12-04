@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -11,6 +12,8 @@
 namespace diagram {
 inline constexpr double geometry_epsilon = 1e-6;
 inline constexpr double clearance = 8;
+inline constexpr char preferred_position_name[] = "preferred-position";
+inline constexpr int preferred_position_capabilities = 7;
 
 struct Diagnostic {
     int code = 0;
@@ -22,6 +25,7 @@ public:
     explicit Error(Diagnostic value);
 };
 struct Point { double x = 0, y = 0; };
+struct Preference { std::string node; Point target; double weight; };
 enum class ConnectorStyle { Square, Rounded, Flowing };
 struct PathCommand {
     char op;
@@ -66,6 +70,12 @@ struct Positions {
     Positions(std::shared_ptr<const LayoutInput> source, std::string name, int flags);
     void set(const std::string &id, Point point);
     void reject(std::string id, std::string message);
+    const std::optional<Preference> &preference() const noexcept { return preference_; }
+
+private:
+    std::optional<Preference> preference_;
+    friend std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
+        const Preference &preference);
 };
 struct Snapshot {
     Diagnostic diagnostic;
@@ -112,6 +122,9 @@ bool valid_text(const std::string &text, std::size_t limit, bool single_line);
 std::shared_ptr<const Snapshot> layout(const Document &document);
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic);
 std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, const std::string &algorithm);
+void validate_preference(const Preference &preference);
+std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
+    const Preference &preference);
 std::shared_ptr<const Snapshot> finish(const Document &document,
     std::shared_ptr<const LayoutInput> input, const Positions &positions);
 std::shared_ptr<const Snapshot> reroute(const Document &document);
