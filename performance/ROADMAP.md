@@ -734,7 +734,12 @@ with Adrian.
       `redirectable`. Extending the group reaches both, but execution in
       `indexvalues` frequently transfers to its callees and to the VM
       for `MINLINKATTR1`. Preserve the attribute-growth and binding duties
-      when investigating that path. Use the
+      when investigating that path. The narrow group recovered much of
+      the previous JIT's compilation cost. Neither it nor the deeper
+      group delivered a material whole-command gain against stock on
+      the two hosts. The deeper group's nine procedures contain neither
+      `STOI` nor `ITOS` in the frozen image. Keep the call experiment
+      separate from the conversion opportunity below. Use the
       [cold-command budget](../research/rxvm-jit/vm/README.md#measuring-one-compiled-traversal)
       to compare work saved after entry with compilation and total time.
       The `ownerlive` call to `matchesstamp` is a separate measured
@@ -747,6 +752,20 @@ with Adrian.
       Use the same-binary canonical-helper control, a cold-buffer fallback
       and the original stock executable. The production VM retains its
       existing formatting owner.
+      **Integer string conversions implemented.** Both `STOI` forms
+      can parse a signed decimal integer directly from the existing string,
+      with the original helper handling other forms and conversion errors.
+      The wider `ITOS` helper uses the active frame's precision and
+      preserves the scratch and result state. On both hosts the conversion
+      loops benefit from direct parsing and from formatting integers
+      beyond the small formatter's range. RexxCPS exercises only small
+      integers in its hot formatting loop. The wide formatter reuses the
+      small path there and improves throughput over canonical JIT formatting.
+      Individual runs finished both ahead of and behind stock on each host.
+      Use a parsing workload for `STOI` and a mix of integer magnitudes
+      and precisions when comparing formatters. The
+      [conversion modes](../research/rxvm-jit/vm/README.md#integer-string-conversions)
+      remain opt-in.
    6. **PERF-JIT-01-AOT — selected region implemented; whole image open.**
       The same LLVM caller region can execute through ORC or be exported,
       linked and loaded in a fresh process with the LLVM backend absent.

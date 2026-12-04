@@ -1,0 +1,114 @@
+/* Use separate register bindings for the rendered value and for the cells
+ * observing its unchanged integer, attribute and reference components. */
+main() .locals=3
+    load r0,4
+    load r1,0
+again:
+    call1 r2,formats(),r1
+    bne fail,r2,0
+    dec r0
+    bgt again,r0,0
+    say "PASS: ITOS integer limits, aliases and frame numeric context"
+    ret 0
+fail:
+    say "FAIL: integer formatting"
+    ret 1
+
+formats() .locals=6
+    numsci 18,1,1
+    load r0,"old UTF-8 é"
+    load r0,-9223372036854775808
+    setattrs r0,1
+    settp r0,256
+    link r1,r0
+    itos r1
+    seq r2,r0,"-9223372036854775808"
+    brf bad_full,r2
+    strlen r2,r0
+    bne bad_full,r2,20
+    getattrs r2,r0
+    bne bad_full,r2,1
+    getandtp r2,r0,256
+    bne bad_full,r2,256
+    bne bad_full,r0,-9223372036854775808
+
+    call1 r3,scientific(),r0
+    bne bad_full,r3,0
+    /* The child's exponent spelling must not escape its frame. */
+    itos r1
+    seq r2,r0,"-9223372036854775808"
+    brf bad_full,r2
+
+    load r4,9223372036854775807
+    itos r4
+    seq r2,r4,"9223372036854775807"
+    brf bad_full,r2
+    call1 r3,engineering(),r0
+    bne bad_full,r3,0
+    ret 0
+bad_full:
+    ret 1
+
+scientific() .locals=5
+    numsci 5,2,1
+    itos a1
+    seq r0,a1,"-9.223372036854775808E+18"
+    brf bad_sci,r0
+
+    load r1,"old"
+    load r1,99999
+    itos r1
+    seq r0,r1,"99999"
+    brf bad_sci,r0
+    load r1,100000
+    itos r1
+    seq r0,r1,"1.00000E+5"
+    brf bad_sci,r0
+    load r1,99
+    itos r1
+    seq r0,r1,"99"
+    brf bad_sci,r0
+    load r1,100
+    itos r1
+    seq r0,r1,"100"
+    brf bad_sci,r0
+    load r1,0
+    itos r1
+    seq r0,r1,"0"
+    brf bad_sci,r0
+
+    /* Reference creation retains the string allocation. ICOPY updates only
+     * the integer component of the same mixed value. */
+    load r2,"previous"
+    load r3,-32000
+    mkref r2,r3
+    icopy r2,r3
+    itos r2
+    seq r0,r2,"-32000"
+    brf bad_sci,r0
+    refvalid r4,r2
+    bne bad_sci,r4,1
+
+    numsci 17,2,1
+    load r1,-99999999999999999
+    itos r1
+    seq r0,r1,"-99999999999999999"
+    brf bad_sci,r0
+    load r1,100000000000000000
+    itos r1
+    seq r0,r1,"1.00000000000000000E+17"
+    brf bad_sci,r0
+    ret 0
+bad_sci:
+    ret 1
+
+engineering() .locals=2
+    numeng 5,1,1
+    load r0,"warm"
+    load r0,123456
+    itos r0
+    seq r1,r0,"123.456e+3"
+    brf bad_eng,r1
+    ret 0
+bad_eng:
+    ret 1

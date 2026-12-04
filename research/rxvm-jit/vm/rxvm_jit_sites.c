@@ -195,7 +195,9 @@ struct rxvm_jit_sites {
     int caller_mode;
     int fused_mode, fused_header_poll, general_mode, general_direct, general_calls, sweep_mode;
     int general_reactivate, general_warm_call1;
-    int general_nulln, general_small_itos;
+    int general_stoi, general_fast_stoi;
+    int general_nulln;
+    rxvm_jit_itos_mode general_itos_mode;
     int fused_fast_mkref, fused_fast_ret;
     unsigned sweep_direct;
     site_record **patch_slots;
@@ -374,7 +376,9 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
         const char *general_reactivate = getenv("CREXX_RXVM_JIT_GENERAL_REACTIVATE");
         const char *general_warm_call1 = getenv("CREXX_RXVM_JIT_GENERAL_WARM_CALL1");
         const char *general_nulln = getenv("CREXX_RXVM_JIT_GENERAL_NULLN");
+        const char *stoi = getenv("CREXX_RXVM_JIT_GENERAL_STOI");
         const char *small_itos = getenv("CREXX_RXVM_JIT_GENERAL_SMALL_ITOS");
+        const char *wide_itos = getenv("CREXX_RXVM_JIT_GENERAL_WIDE_ITOS");
         sites->threshold = hot_threshold();
         sites->cache_method_calls = mode && strcmp(mode, "methods") == 0;
         sites->method_mode = sites->cache_method_calls ||
@@ -415,6 +419,10 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
             prepare_recursive_comparison(sites, path, comparison);
         }
         sites->general_mode = call_region || recursive || (mode && strcmp(mode, "general") == 0);
+        if (sites->general_mode && stoi) {
+            sites->general_fast_stoi = strcmp(stoi, "fast") == 0;
+            sites->general_stoi = sites->general_fast_stoi || strcmp(stoi, "canonical") == 0;
+        }
         sites->general_direct = sites->general_mode && general_direct &&
                                 strcmp(general_direct, "1") == 0;
         sites->general_calls = sites->general_mode &&
@@ -425,8 +433,12 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
                                     (!general_warm_call1 || strcmp(general_warm_call1, "0") != 0);
         sites->general_nulln = sites->general_mode &&
                                (!general_nulln || strcmp(general_nulln, "0") != 0);
-        sites->general_small_itos = sites->general_mode && small_itos &&
-                                    strcmp(small_itos, "1") == 0;
+        if (sites->general_mode) {
+            if (wide_itos && strcmp(wide_itos, "1") == 0)
+                sites->general_itos_mode = RXVM_JIT_ITOS_WIDE;
+            else if (small_itos && strcmp(small_itos, "1") == 0)
+                sites->general_itos_mode = RXVM_JIT_ITOS_SMALL;
+        }
         sites->fused_header_poll = !sites->sweep_mode && poll && strcmp(poll, "header") == 0;
         sites->fused_fast_mkref = sites->fused_mode && fast_mkref && strcmp(fast_mkref, "1") == 0;
         sites->fused_fast_ret = sites->fused_mode && fast_ret && strcmp(fast_ret, "1") == 0;

@@ -242,6 +242,8 @@ static int rxvm_jit_execute_virtual_helper(rxvm_jit_general_run *, int opcode, s
     operation_(DCOPY_REG_REG, 2, 1)                                               \
     operation_(DTOS_REG, 1, rxvm_jit_general_enable_decimal(run))                 \
     operation_(STOD_REG, 1, rxvm_jit_general_enable_decimal(run))                 \
+    operation_(STOI_REG, 1, 1)                                                  \
+    operation_(STOI_REG_REG, 2, 1)                                              \
     operation_(ITOS_REG, 1, 1)                                                  \
     operation_(IEQ_REG_REG_INT, 2, !rxvm_value_native_ops(RXVM_JIT_GENERAL_VALUE(1))) \
     operation_(LOAD_REG_STRING, 1, RXVM_JIT_GENERAL_SCALAR_DESTINATION())         \
@@ -316,30 +318,16 @@ RX_INLINE void rxvm_jit_general_finish_itos(value *v, rxvm_string_metric length)
 #endif
 }
 
-static int rxvm_jit_general_small_itos(void *opaque, size_t canonical_pc) {
-    rxvm_jit_general_run *run = opaque;
-    RXVM_JIT_VIRTUAL_HELPER(run, OP_ITOS_REG, canonical_pc)
-    rxvm_jit_general_select_helper_frame(run);
-    const bin_code *instruction = run->image + canonical_pc;
-    value *result = RXVM_JIT_GENERAL_VALUE(1);
-    value *scratch = run->scratch;
-    const int digits = run->frame->num_context.digits;
-    if (!result || !scratch || digits < 2 || digits >= DIGITS_STRIKE_POINT ||
-        !result->string_value || !scratch->string_value ||
-        scratch->string_value == result->string_value ||
-        RXVM_VALUE_STRING_CAPACITY(scratch) < SMALLEST_STRING_BUFFER_LENGTH ||
-        result->int_value < -99 || result->int_value > 99)
-        return rxvm_jit_general_ITOS_REG(opaque, canonical_pc);
-
+RX_INLINE int rxvm_jit_general_write_small_itos(value *result, value *scratch, rxinteger integer) {
     /* Both significant digits fit, so the canonical formatter selects
      * plain notation. Preserve its normalized scratch and output fields. */
-    const unsigned sign = result->int_value < 0;
-    const unsigned magnitude = (unsigned)(sign ? -result->int_value : result->int_value);
+    const unsigned sign = integer < 0;
+    const unsigned magnitude = (unsigned)(sign ? -integer : integer);
     const unsigned exponent = magnitude >= 10;
     const rxvm_string_metric coefficient_length = sign + 1 + 2 * exponent;
     /* RexxDecimalFormat reserves coefficient length + exponent digits + 5. */
     if (RXVM_VALUE_STRING_CAPACITY(result) < coefficient_length + 6)
-        return rxvm_jit_general_ITOS_REG(opaque, canonical_pc);
+        return RXVM_JIT_GENERAL_HELPER_GUARD;
 
     char *out = result->string_value;
     char *coefficient = scratch->string_value;
@@ -361,6 +349,107 @@ static int rxvm_jit_general_small_itos(void *opaque, size_t canonical_pc) {
     return RXVM_JIT_GENERAL_HELPER_RETIRED;
 }
 
+/* Keep the digit buffer and conversion loop off the two-digit path. */
+static RXVM_HELPER_NOINLINE int rxvm_jit_general_write_wide_itos(
+        value *result, value *scratch, int digits, rxinteger integer) {
+    const unsigned sign = integer < 0;
+    uint64_t magnitude = (uint64_t)integer;
+    if (sign) magnitude = UINT64_C(0) - magnitude;
+    if (scratch) {
+        static const uint64_t decimal_limit[] = {
+            1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000,
+            UINT64_C(1000000000), UINT64_C(10000000000), UINT64_C(100000000000),
+            UINT64_C(1000000000000), UINT64_C(10000000000000), UINT64_C(100000000000000),
+            UINT64_C(1000000000000000), UINT64_C(10000000000000000), UINT64_C(100000000000000000),
+        };
+        _Static_assert(DIGITS_STRIKE_POINT <= sizeof(decimal_limit) / sizeof(decimal_limit[0]),
+                       "plain ITOS needs a decimal limit for every admitted precision");
+        if (magnitude >= decimal_limit[digits])
+            return RXVM_JIT_GENERAL_HELPER_GUARD;
+    }
+
+    /* Convert in pairs. Unsigned subtraction covers INT64_MIN without negating it. */
+    char decimal[20];
+    char *const end = decimal + sizeof(decimal);
+    char *first = end;
+    while (magnitude >= 100) {
+        const uint64_t quotient = magnitude / 100;
+        const unsigned pair = (unsigned)(magnitude - quotient * 100);
+        *--first = (char)('0' + pair % 10);
+        *--first = (char)('0' + pair / 10);
+        magnitude = quotient;
+    }
+    *--first = (char)('0' + magnitude % 10);
+    if (magnitude >= 10) *--first = (char)('0' + magnitude / 10);
+    const rxvm_string_metric count = (rxvm_string_metric)(end - first);
+    if (sign) *--first = '-';
+    const rxvm_string_metric length = count + sign;
+
+    if (scratch) {
+        /* With all digits in range, RexxDecimalFormat uses plain notation.
+         * Preserve the normalized coefficient and exponent in its scratch. */
+        const rxvm_string_metric exponent = count - 1;
+        const rxvm_string_metric coefficient_length = length + (exponent != 0);
+        const rxvm_string_metric capacity = coefficient_length + 6 + (exponent >= 10);
+        if (RXVM_VALUE_STRING_CAPACITY(result) < capacity)
+            return RXVM_JIT_GENERAL_HELPER_GUARD;
+        char *const coefficient = scratch->string_value;
+        const unsigned prefix = sign + 1;
+        memcpy(coefficient, first, prefix);
+        if (exponent) {
+            coefficient[prefix] = '.';
+            memcpy(coefficient + prefix + 1, first + prefix, exponent);
+        }
+        coefficient[coefficient_length] = '\0';
+        scratch->int_value = (rxinteger)exponent;
+        rxvm_jit_general_finish_itos(scratch, coefficient_length);
+    }
+
+    memcpy(result->string_value, first, length);
+    result->string_value[length] = '\0';
+    rxvm_jit_general_finish_itos(result, length);
+    return RXVM_JIT_GENERAL_HELPER_RETIRED;
+}
+
+RX_INLINE int rxvm_jit_general_format_itos(void *opaque, size_t canonical_pc, int wide) {
+    rxvm_jit_general_run *run = opaque;
+    RXVM_JIT_VIRTUAL_HELPER(run, OP_ITOS_REG, canonical_pc)
+    rxvm_jit_general_select_helper_frame(run);
+    const bin_code *instruction = run->image + canonical_pc;
+    value *result = RXVM_JIT_GENERAL_VALUE(1);
+    const int digits = run->frame->num_context.digits;
+    if (!result || !result->string_value || digits < (wide ? DIGITS_MINIMUM : 2))
+        return rxvm_jit_general_ITOS_REG(opaque, canonical_pc);
+
+    const rxinteger integer = result->int_value;
+    if (digits >= DIGITS_STRIKE_POINT) {
+        if (wide && RXVM_VALUE_STRING_CAPACITY(result) >= SMALLEST_STRING_BUFFER_LENGTH)
+            return rxvm_jit_general_write_wide_itos(result, NULL, digits, integer);
+    } else {
+        value *scratch = run->scratch;
+        if (scratch && scratch->string_value && scratch->string_value != result->string_value &&
+            RXVM_VALUE_STRING_CAPACITY(scratch) >= SMALLEST_STRING_BUFFER_LENGTH) {
+            if (digits >= 2 && integer >= -99 && integer <= 99) {
+                if (rxvm_jit_general_write_small_itos(result, scratch, integer))
+                    return RXVM_JIT_GENERAL_HELPER_RETIRED;
+            } else if (wide && rxvm_jit_general_write_wide_itos(result, scratch, digits, integer)) {
+                return RXVM_JIT_GENERAL_HELPER_RETIRED;
+            }
+        }
+    }
+    return rxvm_jit_general_ITOS_REG(opaque, canonical_pc);
+}
+
+static int rxvm_jit_general_small_itos(void *opaque, size_t canonical_pc) {
+    return rxvm_jit_general_format_itos(opaque, canonical_pc, 0);
+}
+
+static int rxvm_jit_general_wide_itos(void *opaque, size_t canonical_pc) {
+    return rxvm_jit_general_format_itos(opaque, canonical_pc, 1);
+}
+
+#include "rxvm_jit_stoi_vm.inc"
+
 static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
     rxvm_jit_general_run *run = opaque;
     RXVM_JIT_VIRTUAL_HELPER(run, OP_SWAP_REG_REG, canonical_pc)
@@ -381,8 +470,13 @@ static int rxvm_jit_general_swap(void *opaque, size_t canonical_pc) {
 #undef RXVM_JIT_GENERAL_SAVE_FAULT
 #undef RXVM_JIT_GENERAL_SET_PC
 
-rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode, int small_itos) {
-    if (small_itos && opcode == OP_ITOS_REG) return rxvm_jit_general_small_itos;
+rxvm_jit_general_helper rxvm_jit_general_helper_for(int opcode, rxvm_jit_itos_mode itos_mode, int fast_stoi) {
+    if (opcode == OP_ITOS_REG) {
+        if (itos_mode == RXVM_JIT_ITOS_WIDE) return rxvm_jit_general_wide_itos;
+        if (itos_mode == RXVM_JIT_ITOS_SMALL) return rxvm_jit_general_small_itos;
+    }
+    if (fast_stoi && opcode == OP_STOI_REG) return rxvm_jit_general_fast_STOI_REG;
+    if (fast_stoi && opcode == OP_STOI_REG_REG) return rxvm_jit_general_fast_STOI_REG_REG;
     switch (opcode) {
 #define RXVM_JIT_GENERAL_MATCH(name_, registers_, guard_)                        \
     case OP_##name_: return rxvm_jit_general_##name_;

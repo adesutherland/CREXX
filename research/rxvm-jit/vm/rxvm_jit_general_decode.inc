@@ -312,6 +312,8 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
     const int scoped_calls = recursive && sites->recursive_support;
     if (opcode == OP_LOADSETTP2_REG_INT_REG_INT &&
         !(recursive && sites->recursive_loadsettp2)) return 0;
+    if (!sites->general_stoi && (opcode == OP_STOI_REG || opcode == OP_STOI_REG_REG))
+        return 0;
     if (!sites->general_nulln &&
         (opcode == OP_NULLN_REG_REG || opcode == OP_NULLN_REG_REG_REG ||
          opcode == OP_NULLN_REG_REG_REG_REG)) return 0;
@@ -335,13 +337,14 @@ static int general_decode_node(const bin_space *image, const general_graph_node 
     rxvm_jit_general_helper helper = NULL;
     if (lower.op == RXVM_JIT_G_UNSUPPORTED_OP || lower.op == RXVM_JIT_G_HELPER) {
         if (layout->flow != FLOW_NEXT) return 0;
-        helper = rxvm_jit_general_helper_for(opcode, sites->general_small_itos);
+        helper = rxvm_jit_general_helper_for(opcode, sites->general_itos_mode,
+                                             sites->general_fast_stoi);
         if (!helper) return 0;
     }
 
     const int reference_compare = recursive && sites->recursive_reference_compare &&
                                   opcode == OP_IEQ_REG_REG_INT;
-    if (reference_compare) helper = rxvm_jit_general_helper_for(opcode, 0);
+    if (reference_compare) helper = rxvm_jit_general_helper_for(opcode, RXVM_JIT_ITOS_CANONICAL, 0);
     node->pc = source->pc;
     node->op = helper && !reference_compare ? RXVM_JIT_G_HELPER : lower.op;
     if (helper && sites->general_direct && opcode == OP_STRLEN_REG_REG)
@@ -732,6 +735,8 @@ static general_binding_effect general_frame_effect(const rxvm_jit_general_node *
         case OP_DCOPY_REG_REG:
         case OP_DTOS_REG:
         case OP_STOD_REG:
+        case OP_STOI_REG:
+        case OP_STOI_REG_REG:
         case OP_SCOPY_REG_REG:
         case OP_SGETATTR1_REG_INT_REG:
         case OP_LOAD_REG_STRING:

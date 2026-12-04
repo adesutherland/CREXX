@@ -402,6 +402,8 @@ iterations, completed calls and exact exits. The short inner loop can run
 as its own region before the enclosing loop becomes hot. Its subsequent
 work is counted inside the outer region.
 
+#### Integer string conversions
+
 Set `CREXX_RXVM_JIT_GENERAL_SMALL_ITOS=1` to bind a specialized C helper
 for integer-to-string conversions in a compiled region. It handles signed
 values from −99 through 99 when the active decimal precision can represent
@@ -411,6 +413,29 @@ string lengths and UTF cache state. Other cases call the ordinary handler.
 The generated code keeps the original instruction boundary and event poll.
 The default resolver binds the ordinary helper. Compare both settings on
 the same binary using canonical RexxCPS clauses per second.
+
+Set `CREXX_RXVM_JIT_GENERAL_WIDE_ITOS=1` to select the wider experiment.
+It formats the full signed 64-bit range at `NUMERIC DIGITS` of 18 or higher,
+matching the VM's full-integer path and leaving its scratch intact. At lower
+precision it writes exact plain notation and the normalized scratch only
+when every digit fits. It uses the two-digit formatter when its guards pass.
+Its warmed buffers retain the VM's string lengths,
+UTF flags and register aliases. Cold buffers and cases requiring exponential
+notation use the ordinary handler. Wide takes precedence when both switches
+are set. Compare canonical, small and wide on the same executable.
+
+Set `CREXX_RXVM_JIT_GENERAL_STOI=canonical` to run both forms of `STOI`
+through their ordinary handlers inside a compiled region. Set it to `fast`
+to parse one to nineteen ASCII digits with an optional leading sign directly
+from the counted string. The fast helper writes only the destination integer
+after validating every byte and the signed range. Other inputs use the ordinary
+handler, which supplies the original `CONVERSION_ERROR` origin and continuation.
+This includes whitespace, longer leading-zero forms and embedded NUL bytes.
+The current stock handler's C-string scan accepts some prefixes before an
+embedded NUL. The `STOI` reference describes a complete string parse, so this
+experiment follows the existing handler for those inputs.
+
+#### Measuring the retained assembler
 
 For a real compiler workload, run the retained Level L `llrxas` command
 image with its filesystem and RXBIN codec providers. Use `--opt-level 1`

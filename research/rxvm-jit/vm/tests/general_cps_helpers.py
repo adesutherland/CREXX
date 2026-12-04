@@ -21,11 +21,13 @@ def main():
         require((reference.returncode, reference.stdout, reference.stderr) == expected, reference)
         same_execution(reference, execute([jit, image], env))
 
-        # The negative two-digit value takes the variant once warmed. The
-        # three-digit value and the first write to r25 use canonical ITOS.
-        for small_itos in ("0", "1"):
-            profile = root / f"cps-helpers-{small_itos}.csv"
-            options = dict(settings(env, profile), CREXX_RXVM_JIT_GENERAL_SMALL_ITOS=small_itos)
+        # The two-digit arm still declines the three-digit value. Both fast
+        # arms leave the first write to the cold r25 buffer to canonical ITOS.
+        variants = {"canonical": {}, "small": {"CREXX_RXVM_JIT_GENERAL_SMALL_ITOS": "1"},
+                    "wide": {"CREXX_RXVM_JIT_GENERAL_WIDE_ITOS": "1"}}
+        for mode, variant in variants.items():
+            profile = root / f"cps-helpers-{mode}.csv"
+            options = dict(settings(env, profile), **variant)
             same_execution(reference, execute([jit, image], options))
             matches = [row for row in rows(profile) if row["region_kind"] == "general-loop"
                        and row["procedure"] == "main"]
