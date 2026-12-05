@@ -15,6 +15,7 @@ inline constexpr double position_limit = 100000000;
 inline constexpr double clearance = 8;
 inline constexpr char preferred_position_name[] = "preferred-position";
 inline constexpr int preferred_position_capabilities = 7;
+inline constexpr std::size_t node_drawing_path_limit = 4096;
 
 struct Diagnostic {
     int code = 0;
@@ -37,6 +38,16 @@ struct PathCommand {
     char op;
     Point end, control1, control2;
 };
+struct NodeDrawing {
+    std::string shape, fill, stroke;
+    std::vector<PathCommand> outline, detail;
+};
+enum class PortSide { West, East, North, South };
+struct Port {
+    std::string id;
+    PortSide side;
+    double fraction;
+};
 struct Node {
     std::string id, label;
     double width = 0, height = 0;
@@ -46,13 +57,9 @@ struct Node {
     std::optional<std::size_t> parent;
     unsigned axis_pins = 0;
     double movement_weight = 1;
+    std::shared_ptr<const NodeDrawing> drawing{};
+    std::vector<Port> ports{{"west", PortSide::West, 0.5}, {"east", PortSide::East, 0.5}};
     unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
-};
-enum class PortSide { West, East, North, South };
-struct Port {
-    std::string id;
-    PortSide side;
-    double fraction;
 };
 struct Container {
     std::string id, label;
@@ -130,6 +137,10 @@ struct Snapshot {
     std::string profile;
     int capabilities = 0;
 };
+struct Theme {
+    std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
+        connector = "#475569", text = "#0f172a";
+};
 struct Document {
     Document();
     bool closed = false;
@@ -142,8 +153,10 @@ struct Document {
     Diagnostic diagnostic;
     std::shared_ptr<const Snapshot> last_result;
     void add_node(std::string id, std::string label, double width, double height);
+    void set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
+        std::string_view detail, std::string fill, std::string stroke);
     void add_container(std::string id, std::string label, double padding);
-    void add_port(std::string frame, std::string name, std::string_view side, double fraction);
+    void add_port(const std::string &owner, std::string name, std::string_view side, double fraction);
     void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
@@ -163,12 +176,15 @@ struct Document {
     void set_connector_style(std::string_view style);
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
     void set_connector_spacing(std::string_view mode);
+    void set_theme(Theme value);
+    const Theme &theme() const noexcept { return theme_; }
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;
     void commit_result(std::shared_ptr<const Snapshot> result) noexcept;
 
 private:
+    Theme theme_;
     ConnectorStyle connector_style_ = ConnectorStyle::Square;
     ConnectorSpacing connector_spacing_ = ConnectorSpacing::Compact;
     std::vector<AboveConstraint> constraints_;

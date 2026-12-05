@@ -1,13 +1,14 @@
 # cREXX diagram generator
 
-**STEP03 and STEP04 are complete for the local macOS ARM64 Debug component.**
+**STEP03–STEP05 are complete for the local macOS ARM64 Debug component.**
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
 Rexx can request a weighted target for a node while preserving pins and named
 above relations, then route square, rounded or flowing connectors. Owned SVG/JSON include the
 drawn paths, placement provenance and routing metrics. Rexx authors can group
 nodes in nested frames, connect to a named frame port, refine positions using
-axis pins and weighted edge lengths, and replay edits by object ID. This README remains the
+axis pins and weighted edge lengths, and replay edits by object ID. Authors can register
+Rexx shapes, read a text diagram and render named ports with a selectable palette. This README remains the
 single scope and plan. Qualification is bounded to the contracts below and
 focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
 
@@ -40,9 +41,8 @@ delivery choices remain open.
 
 Start with external library reuse and focused modernization where needed,
 retaining provenance. A complete Graphviz fork or ELK port is not commissioned.
-The initial Rexx caller uses the native classes; later Rexx-authored shapes and
-diagram formats extend that working foundation. There is no standalone C
-example milestone before RXPA exposure.
+The initial Rexx caller uses the native classes. The STEP05 shapes and text
+format extend that foundation through the same public document API.
 
 The source assessment covers upstream tags 15.0.0 and
 [16.1.2](https://gitlab.com/graphviz/graphviz/-/releases/16.1.2). The latter remains
@@ -788,6 +788,77 @@ An unknown mode returns `-1`, and a closed document returns `-2`. Switching
 modes preserves captured positioning inputs and previously returned results.
 Each new geometry snapshot records its mode in `connector_spacing`.
 
+## STEP05 contract — Rexx authoring and appearance
+
+A Rexx shape registers its measured box, named attachment points and a drawing
+in local coordinates through the public document API. A separate Rexx reader
+turns a small line-oriented format into document operations. Both extensions
+run before placement. The existing dot, refinement and routing layers consume
+measured boxes and ports, and the renderer places each drawing in its resolved
+box. Rectangular bounds provide conservative routing obstacles.
+
+The [Service diagram](examples/service.diagram) keeps Worker and Cache inside
+Service. Its [cylinder](examples/rexx/service_shapes.crexx) declares two west
+ports at 25% and 75% of its height. The close-up compares both edges arriving
+at the midpoint with Cache entering the upper port and Worker entering the lower.
+The Daylight and Midnight renders use identical port assignments and coordinates.
+
+### Author a text diagram
+
+Start a UTF-8 file with `diagram 1`. Each declaration occupies one line. Blank
+lines and whole lines beginning with `//` are ignored. The reader accepts
+up to 1,024 lines with LF or CRLF endings. Names are case-sensitive.
+Declare a theme and its paint roles before using them. Labels occupy the rest
+of their line. The [reader](rexx/diagram_text.crexx) returns a laid-out document
+or reports the file, line and reason a declaration failed.
+
+```text
+diagram 1
+theme daylight #F8FAFC #EEF3F7 #8EA2B2 #38536A #152D40
+paint daylight box #FFFFFF #638197
+paint daylight storage #D6F1E9 #20796B
+routing rounded adaptive
+node cache rectangle box Cache
+node db cylinder storage Database
+edge cache-db cache east db from-cache
+```
+
+| Declaration | Meaning |
+| --- | --- |
+| `theme NAME CANVAS FRAME_FILL FRAME_STROKE CONNECTOR TEXT` | Set the five diagram colours. Lines and their arrowheads use the same ink. |
+| `paint THEME ROLE FILL STROKE` | Assign colours to a reusable node role, independently of shape. All colours use `#RRGGBB`. |
+| `routing STYLE SPACING` | Select square, rounded or flowing paths and compact or adaptive spacing. |
+| `node ID SHAPE ROLE LABEL…` | Ask the registered Rexx shape to add the measured node, drawing and ports. |
+| `container ID PADDING LABEL…`, `inside CHILD CONTAINER` | Declare a fitted frame and assign previously declared objects to it. |
+| `edge ID SOURCE PORT TARGET PORT [ALTERNATE_PORT]` | Route between declared ports. The optional last field selects an alternate target for a comparison. A single named target port is sufficient for ordinary use. |
+| `place ID X Y`, `pin ID X Y`, `above ID UPPER LOWER GAP` | Use dot placement when `place` is omitted. Supply one position per node to replay a placement. Coordinates are top-left world points. Pins and above constraints are independently checked. |
+
+### Register another shape or format
+
+Implement the [shape interface](rexx/diagram_shapes.crexx) in a Rexx class.
+`name()` supplies the token used by the reader. `add_to(document,id,label,fill,stroke)`
+adds the measured node, declares any ports, sets its drawing and returns the status.
+Register the instance with `shape_registry.add()`. The
+[Service consumer](examples/rexx/service_authoring.crexx) registers its cylinder
+alongside the library rectangle. A different Rexx format reader can use the
+same registry and document methods.
+
+- `document.add_port(owner,name,side,fraction)` attaches a named port to a node
+  or frame. Fractions run left to right along north/south sides and top to
+  bottom along west/east sides. Leaf nodes retain the built-in `west` and
+  `east` midpoints. Leaf port coordinates appear in `nodes[].ports[name]`.
+- `document.set_node_drawing(id,shape,outline,detail,fill,stroke)` accepts
+  space-separated absolute `M x y`, `L x y`, `C x1 y1 x2 y2 x y` and `Z`.
+  Each path accepts up to 4,096 bytes. Endpoints and control points use
+  unit-box decimal coordinates. The outline
+  is filled and stroked. The optional detail path is stroked. The shape author
+  places ports on a visible boundary that meets the measured box. The SVG and
+  JSON carry the shape identity and its drawing. Changing the drawing advances
+  the model revision and preserves working positions for rerouting.
+- `document.set_theme(canvas,frame_fill,frame_stroke,connector,text)` applies
+  diagram paint on the next render. Captured positions and published snapshots
+  remain valid. The ordinary document starts with its original appearance.
+
 ## Decisions for later increments
 
 - Select any Graphviz upgrades/extra plugins and associated dependency closure;
@@ -817,13 +888,13 @@ are complete, while AC02/STEP02 remain open for the wider unresolved choices.
 ## Proposed future layout
 
 The native component, Rexx positioner, examples and tests are present. Later
-Rexx-authored shapes and format extensions will extend these responsibilities:
+The library and its examples have the following responsibilities:
 
 ```text
 packages/rexx-diagram/
   README.md          scope, contracts, decisions and current plan
   native/            C/C++ engine integration and RXPA class provider
-  rexx/              Rexx positioners; later shape and format extensions
+  rexx/              Rexx positioners, shape registry and text reader
   examples/rexx/     first RXPA consumer and evolving iteration example
   tests/             fixtures/oracles, lifecycle checks and optional native harness
 ```
@@ -845,6 +916,7 @@ cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \
   -DREXX_DIAGRAM_VPSC_LIBRARY="$VPSC_LIBRARY"
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_example
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_compare
+cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_authoring
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_check
 ```
 
@@ -868,6 +940,20 @@ Its before and after SVG/JSON pairs use the same object IDs.
 Open `slice/compare/connector-spacing.svg` for a close-up of the Service
 outputs in compact and adaptive modes. Both columns use the same coordinates
 and scale. The second row moves Audit right by 48 points to widen the channel.
+Open `slice/authoring/service-authoring.svg` for the two-input cylinder
+comparison. Individual SVGs and matching JSON are in the same directory.
+To render another file using the shapes registered by the example, run the
+following from the package directory with an existing output directory.
+
+```sh
+build="$PWD/cmake-build-debug"
+CREXX_PROVIDER_PATH="$build/bin" "$CREXX_TOOLS/rxvm" "$build/slice/service_authoring-linked" \
+  -a "$build/slice/authoring" examples/service.diagram midnight
+```
+
+This writes `diagram.svg` and `diagram.json`. Omitting the palette selects
+`daylight`.
+
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
@@ -875,7 +961,7 @@ The default root build is unchanged; enable `BUILD_REXX_DIAGRAM` only when these
 dependencies are supplied. A package-private copy of `crexx_version.h` avoids
 putting broad repository/generated directories on C++ header search paths.
 
-The local component has measured boxes, two standard named ports, native dot,
+The local component has measured boxes, extensible named ports, native dot,
 neato and preferred-position implementations, and a Rexx DAG positioner.
 Refine enforces hard pins and named above relations on resolved positions.
 A weighted target can move a free group while preserving these constraints.
@@ -899,7 +985,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC04 | Done (local slice) | Automatic positioning and connector routing work with absolute anchors, relative anchors, nudges and adjustable forces. Maintained fixtures check these features, conflicts, explicit refusal of unsupported engine combinations and rerouting after edits against independent expected constraints. |
 | AC05 | Done (local slice) | Child objects, container coordinates, bounds and ports remain coherent through layout and edits. Fixtures check nesting, parent movement, boundary connections and invalid containment. |
 | AC06 | Done (local slice) | Render artifacts and geometry retain stable model identities through the inspect/edit/rerender loop. A human and a vision-capable LLM each inspect rendered output, make ID-based structured adjustments and rerender. Check deterministic edits and documented repeatability without an embedded LLM service or required GUI. |
-| AC07 | Open | Extend the reusable RXPA-backed cREXX library/example with independent Rexx-defined shapes and diagram formats, without changing the native layout algorithm. Exercise these extensions through the owning cREXX toolchain. |
+| AC07 | Done (local slice) | The reusable RXPA-backed library and Service consumer use a Rexx-defined text format and independently registered shapes without changing the native layout algorithm. The local cREXX toolchain exercises file parsing, shape dispatch, named ports, palette selection and owned SVG/JSON output. |
 | AC08 | Open | Same-content comparisons with Mermaid on the agreed corpus meet objective readability checks and Adrian's visual acceptance. Check label legibility, unintended overlaps, crossings, connector ambiguity and spacing; record remaining limits without a blanket superiority claim. |
 | AC09 | Open | Build/install instructions and the example work on the selected supported platforms, with dependency/license obligations and capability limits documented. Verify clean consumer use and the focused lifecycle/memory checks warranted by the native integration. |
 
@@ -969,9 +1055,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    the response. Measure actual parallel runs at identical node positions
    for each pair and preserve exact port attachments and obstacle clearance.
 
-5. **STEP05 — Open: extend Rexx authoring.** Depends on the relevant STEP04
-   contracts and STEP03 RXPA consumer. Add Rexx-authored shapes and graph/diagram
-   formats on that existing library/example foundation (AC07).
+5. **STEP05 — Done (local slice). Rexx authoring.** The text reader,
+   shape registry, Service cylinder and theme comparison use the STEP03–STEP04
+   library and geometry contracts (AC07).
 6. **STEP06 — Open: qualify the diagram outcome.** Depends on STEP04–STEP05.
    Complete the agreed visual corpus comparison and supported delivery checks;
    document capability limits and unresolved outcomes (AC08–AC09).

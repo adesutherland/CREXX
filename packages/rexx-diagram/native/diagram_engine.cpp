@@ -69,6 +69,88 @@ bool bounded(Point point) {
     return std::isfinite(point.x) && std::isfinite(point.y) &&
            std::abs(point.x) <= position_limit && std::abs(point.y) <= position_limit;
 }
+bool valid_paint(std::string_view color) {
+    constexpr std::string_view hex_digits = "0123456789ABCDEFabcdef";
+    return color.size() == 7 && color.front() == '#' &&
+        color.find_first_not_of(hex_digits, 1) == std::string_view::npos;
+}
+std::string_view take_drawing_token(std::string_view &path) {
+    const auto start = path.find_first_not_of(' ');
+    if (start == std::string_view::npos) {
+        path = {};
+        return {};
+    }
+    path.remove_prefix(start);
+    const auto token = path.substr(0, path.find(' '));
+    path.remove_prefix(token.size());
+    return token;
+}
+bool parse_drawing_coordinate(std::string_view token, double &coordinate) {
+    if (token.empty()) return false;
+    // Check the fixed decimal spelling before conversion, including values just above 1.
+    const auto maximum_digit = token.front() == '1' ? '0' : '9';
+    auto fraction = token;
+    if (fraction.front() == '0' || fraction.front() == '1') fraction.remove_prefix(1);
+    if (!fraction.empty() && (fraction.front() != '.' || fraction.size() == 1 ||
+        std::any_of(fraction.begin() + 1, fraction.end(), [maximum_digit](char digit) {
+            return digit < '0' || digit > maximum_digit;
+        }))) return false;
+    std::istringstream number{std::string(token)};
+    number.imbue(std::locale::classic());
+    return (number >> coordinate) && number.eof() && std::isfinite(coordinate) &&
+        coordinate >= 0 && coordinate <= 1;
+}
+std::vector<PathCommand> parse_node_path(std::string_view path, const std::string &id,
+                                        const char *part, bool optional) {
+    const auto invalid = [&](const char *message) {
+        fail(-1, "set_node_drawing", id, std::string(part) + " path " + message);
+    };
+    if (path.empty() && optional) return {};
+    if (path.size() > node_drawing_path_limit) invalid("exceeds 4096 bytes");
+    const auto next_point = [&]() {
+        Point point;
+        if (!parse_drawing_coordinate(take_drawing_token(path), point.x) ||
+            !parse_drawing_coordinate(take_drawing_token(path), point.y))
+            invalid("coordinates must be decimals in [0,1]");
+        return point;
+    };
+    enum class Subpath { NeedMove, NeedSegment, HaveSegment };
+    auto state = Subpath::NeedMove;
+    std::vector<PathCommand> commands;
+    while (!path.empty()) {
+        const auto token = take_drawing_token(path);
+        if (token.empty()) break;
+        const char op = token.front();
+        if (token.size() != 1 || std::string_view("MLCZ").find(op) == std::string_view::npos)
+            invalid("accepts only space-separated M, L, C and Z commands");
+        if (op == 'M') {
+            if (state == Subpath::NeedSegment) invalid("has a subpath with no segment");
+            state = Subpath::NeedSegment;
+        } else if (op == 'Z') {
+            if (state != Subpath::HaveSegment) invalid("can close only a subpath with a segment");
+            state = Subpath::NeedMove;
+        } else {
+            if (state == Subpath::NeedMove) invalid("must start each subpath with M");
+            state = Subpath::HaveSegment;
+        }
+        PathCommand command{op, {}, {}, {}};
+        if (op == 'C') {
+            command.control1 = next_point();
+            command.control2 = next_point();
+        }
+        if (op != 'Z') command.end = next_point();
+        commands.push_back(command);
+    }
+    if (commands.empty() || state == Subpath::NeedSegment) invalid("requires a subpath with a segment");
+    return commands;
+}
+bool same_node_path(const std::vector<PathCommand> &a, const std::vector<PathCommand> &b) {
+    const auto same_point = [](Point p, Point q) { return p.x == q.x && p.y == q.y; };
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const PathCommand &p, const PathCommand &q) {
+        return p.op == q.op && same_point(p.end, q.end) &&
+            same_point(p.control1, q.control1) && same_point(p.control2, q.control2);
+    });
+}
 template<typename A, typename B>
 bool overlaps(const A &a, Point ap, const B &b, Point bp) {
     return ap.x + a.width > bp.x + geometry_epsilon && bp.x + b.width > ap.x + geometry_epsilon &&
@@ -235,11 +317,6 @@ void check_capabilities(const LayoutInput &input, int flags) {
     if (!(flags & 4)) for (const auto &node : input.nodes)
         if (node.pin_mask()) fail(-6, "position", node.id, "positioner does not support hard pins");
 }
-bool port_name(const std::string &port) { return port == "west" || port == "east"; }
-Point port_position(const Node &node, const std::string &port) {
-    return {node.position.x + (port == "east" ? node.width : 0),
-            node.position.y + node.height / 2};
-}
 Point port_offset(const Port &port) {
     switch (port.side) {
     case PortSide::West: return {0, port.fraction};
@@ -249,9 +326,10 @@ Point port_offset(const Port &port) {
     }
     throw std::logic_error("invalid port side");
 }
-Point port_position(const Container &frame, const Port &port) {
+template<typename Rectangle>
+Point port_position(const Rectangle &owner, const Port &port) {
     const auto offset = port_offset(port);
-    return {frame.position.x + frame.width * offset.x, frame.position.y + frame.height * offset.y};
+    return {owner.position.x + owner.width * offset.x, owner.position.y + owner.height * offset.y};
 }
 PortSide opposite(PortSide side) {
     switch (side) {
@@ -742,15 +820,12 @@ struct Attachment {
 };
 Attachment attachment(const Snapshot &snapshot, const Endpoint &end,
                       std::optional<std::size_t> interior) {
-    if (!end.frame) {
-        const bool west = end.port == "west";
-        return {port_position(snapshot.nodes[end.index], end.port),
-                west ? PortSide::West : PortSide::East, west ? 1u : 2u};
-    }
-    const auto &frame = snapshot.containers[end.index];
-    const auto index = object_index(frame.ports, end.port).value();
-    const auto &port = frame.ports[index];
-    return {port_position(frame, port), interior == end.index ? opposite(port.side) : port.side,
+    const auto &ports = end.frame ? snapshot.containers[end.index].ports : snapshot.nodes[end.index].ports;
+    const auto index = object_index(ports, end.port).value();
+    const auto &port = ports[index];
+    const auto point = end.frame ? port_position(snapshot.containers[end.index], port)
+                                 : port_position(snapshot.nodes[end.index], port);
+    return {point, end.frame && interior == end.index ? opposite(port.side) : port.side,
             static_cast<unsigned>(index + 1)};
 }
 template<typename Rectangle>
@@ -829,9 +904,14 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
                                    Avoid::Point(position.x + width, position.y + height));
         return new Avoid::ShapeRef(&router, rectangle, id); // Router owns shapes, pins and connectors.
     };
-    const auto add_pin = [](Avoid::ShapeRef *shape, unsigned id, Point offset, PortSide side) {
-        auto *pin = new Avoid::ShapeConnectionPin(shape, id, offset.x, offset.y, true, 0, avoid_direction(side));
-        pin->setExclusive(false);
+    const auto add_pins = [](Avoid::ShapeRef *shape, const std::vector<Port> &ports) {
+        for (std::size_t i = 0; i < ports.size(); ++i) {
+            const auto &port = ports[i];
+            const auto offset = port_offset(port);
+            auto *pin = new Avoid::ShapeConnectionPin(shape, static_cast<unsigned>(i + 1),
+                offset.x, offset.y, true, 0, avoid_direction(port.side));
+            pin->setExclusive(false);
+        }
     };
     std::vector<Avoid::ShapeRef *> nodes(snapshot.nodes.size());
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
@@ -839,21 +919,15 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
         if (std::any_of(blocked.begin(), blocked.end(), [&](std::size_t frame) {
             return is_ancestor(snapshot.containers, frame, node.parent);
         })) continue;
-        auto *shape = add_shape(node.position, node.width, node.height, static_cast<unsigned>(i + 1));
-        nodes[i] = shape;
-        add_pin(shape, 1, {0, 0.5}, PortSide::West);
-        add_pin(shape, 2, {1, 0.5}, PortSide::East);
+        nodes[i] = add_shape(node.position, node.width, node.height, static_cast<unsigned>(i + 1));
+        add_pins(nodes[i], node.ports);
     }
     std::vector<Avoid::ShapeRef *> frames(snapshot.containers.size());
     for (const std::size_t frame : blocked) {
         const auto &container = snapshot.containers[frame];
-        auto *shape = add_shape(container.position, container.width, container.height,
-                                first_frame_id + static_cast<unsigned>(frame));
-        frames[frame] = shape;
-        for (std::size_t i = 0; i < container.ports.size(); ++i) {
-            const auto &port = container.ports[i];
-            add_pin(shape, static_cast<unsigned>(i + 1), port_offset(port), port.side);
-        }
+        frames[frame] = add_shape(container.position, container.width, container.height,
+                                  first_frame_id + static_cast<unsigned>(frame));
+        add_pins(frames[frame], container.ports);
     }
     const auto first_connector_id = first_frame_id + static_cast<unsigned>(snapshot.containers.size()) +
                                     (interior ? 4 : 0);
@@ -970,17 +1044,59 @@ void serialize_membership(std::ostream &geometry, const std::vector<Container> &
     } else geometry << "null";
     geometry << ",\"local\":[" << local.x << ',' << local.y << ']';
 }
-void draw_frame(std::ostream &svg, const Container &frame, std::size_t index) {
+void serialize_path(std::ostream &geometry, const std::vector<PathCommand> &path) {
+    geometry << '[';
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i) geometry << ',';
+        const auto &command = path[i];
+        geometry << "[\"" << command.op << '"';
+        if (command.op == 'C')
+            geometry << ',' << command.control1.x << ',' << command.control1.y
+                     << ',' << command.control2.x << ',' << command.control2.y;
+        if (command.op != 'Z') geometry << ',' << command.end.x << ',' << command.end.y;
+        geometry << ']';
+    }
+    geometry << ']';
+}
+void serialize_node_drawing(std::ostream &geometry, const NodeDrawing &drawing) {
+    geometry << ",\"shape\":" << json(drawing.shape) << ",\"drawing\":{\"outline\":";
+    serialize_path(geometry, drawing.outline);
+    geometry << ",\"detail\":";
+    serialize_path(geometry, drawing.detail);
+    geometry << ",\"fill\":" << json(drawing.fill) << ",\"stroke\":" << json(drawing.stroke) << '}';
+}
+void draw_node_path(std::ostream &svg, const Node &node, const std::vector<PathCommand> &path,
+    std::string_view part, std::string_view fill, std::string_view stroke) {
+    svg << "<path data-part=\"" << part << "\" d=\"";
+    const auto write_point = [&](Point point) {
+        svg << ' ' << node.position.x + point.x * node.width
+            << ' ' << node.position.y + point.y * node.height;
+    };
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i) svg << ' ';
+        const auto &command = path[i];
+        svg << command.op;
+        if (command.op == 'C') {
+            write_point(command.control1);
+            write_point(command.control2);
+        }
+        if (command.op != 'Z') write_point(command.end);
+    }
+    svg << "\" fill=\"" << fill << "\" stroke=\"" << stroke << "\"/>";
+}
+void draw_frame(std::ostream &svg, const Container &frame, std::size_t index, const Theme &theme) {
     const auto label = xml(frame.label);
     svg << "<g id=\"c" << index << "\" data-id=\"" << xml(frame.id)
         << "\"><title>" << label << "</title><rect x=\"" << frame.position.x
         << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width << "\" height=\"" << frame.height
-        << "\" fill=\"#f1f5f9\" stroke=\"#64748b\"/>"
+        << "\" fill=\"" << theme.frame_fill << "\" stroke=\"" << theme.frame_stroke << "\"/>"
         << "<svg x=\"" << frame.position.x << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width
         << "\" height=\"" << container_title_height << "\" overflow=\"hidden\">"
-        << "<text x=\"" << frame.width / 2 << "\" y=\"" << container_title_height / 2
-        << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"sans-serif\""
-        << " font-size=\"12\" fill=\"#0f172a\">" << label << "</text></svg></g>\n";
+        << "<text x=\"" << (theme.canvas.empty() ? frame.width / 2 : frame.padding)
+        << "\" y=\"" << container_title_height / 2 << "\" "
+        << (theme.canvas.empty() ? "text-anchor=\"middle\"" : "text-anchor=\"start\" font-weight=\"600\"")
+        << " dominant-baseline=\"middle\" font-family=\"" << (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif") << "\""
+        << " font-size=\"12\" fill=\"" << theme.text << "\">" << label << "</text></svg></g>\n";
 }
 void serialize_frame_ports(std::ostream &geometry, const Container &frame) {
     if (frame.ports.empty()) return;
@@ -995,16 +1111,16 @@ void serialize_frame_ports(std::ostream &geometry, const Container &frame) {
     }
     geometry << '}';
 }
-void draw_frame_ports(std::ostream &svg, const Container &frame) {
+void draw_frame_ports(std::ostream &svg, const Container &frame, const Theme &theme) {
     for (const auto &port : frame.ports) {
         const auto point = port_position(frame, port);
         const auto id = xml(port.id);
         svg << "<circle data-frame=\"" << xml(frame.id) << "\" data-port=\"" << id
             << "\" cx=\"" << point.x << "\" cy=\"" << point.y
-            << "\" r=\"3\" fill=\"#475569\"><title>" << id << "</title></circle>\n";
+            << "\" r=\"3\" fill=\"" << theme.connector << "\"><title>" << id << "</title></circle>\n";
     }
 }
-void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacing,
+void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacing, const Theme &theme,
                const std::optional<Preference> &preference) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
@@ -1043,11 +1159,18 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         << "pt\" height=\"" << bottom - top << "pt\">\n"
         << "<defs><marker id=\"arrow\" viewBox=\"0 0 8 8\" refX=\"8\" refY=\"4\" "
         << "markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
-        << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"#475569\"/></marker></defs>\n";
+        << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"" << theme.connector << "\"/></marker></defs>\n";
     geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
              << connector_style_name(style) << "\",\"connector_spacing\":\"" << spacing << "\",\"bounds\":["
              << left << ',' << top << ',' << right - left << ',' << bottom - top << ']';
     const bool has_containers = !snapshot.containers.empty();
+    if (!theme.canvas.empty()) {
+        svg << "<rect data-part=\"canvas\" x=\"" << left << "\" y=\"" << top << "\" width=\""
+            << right - left << "\" height=\"" << bottom - top << "\" fill=\"" << theme.canvas << "\"/>\n";
+        geometry << ",\"theme\":{\"canvas\":" << json(theme.canvas) << ",\"frame_fill\":" << json(theme.frame_fill)
+                 << ",\"frame_stroke\":" << json(theme.frame_stroke) << ",\"connector\":" << json(theme.connector)
+                 << ",\"text\":" << json(theme.text) << '}';
+    }
     if (has_containers) {
         std::vector<bool> drawn(snapshot.containers.size(), false);
         std::vector<std::size_t> ancestors;
@@ -1070,17 +1193,18 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             while (!ancestors.empty()) {
                 const auto index = ancestors.back();
                 ancestors.pop_back();
-                draw_frame(svg, snapshot.containers[index], index);
+                draw_frame(svg, snapshot.containers[index], index, theme);
             }
         }
         geometry << ']';
-        for (const auto &frame : snapshot.containers) draw_frame_ports(svg, frame);
+        for (const auto &frame : snapshot.containers) draw_frame_ports(svg, frame, theme);
     }
     geometry << ",\"nodes\":[";
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
         svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
-            << "\" fill=\"none\" stroke=\"#475569\" stroke-width=\"1.5\" marker-end=\"url(#arrow)\" d=\"";
+            << "\" fill=\"none\" stroke=\"" << theme.connector
+            << "\" stroke-width=\"1.5\" marker-end=\"url(#arrow)\" d=\"";
         for (const auto &command : paths[i]) {
             if (command.op != 'M') svg << ' ';
             svg << command.op;
@@ -1103,21 +1227,32 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         if (node.axis_pins) geometry << ",\"pin_axes\":" << node.axis_pins;
         if (node.movement_weight != 1) geometry << ",\"movement_weight\":" << node.movement_weight;
         geometry << ",\"ports\":{";
-        for (int p = 0; p < 2; ++p) {
-            const auto name = p == 0 ? "west" : "east";
-            const auto point = port_position(node, name);
+        for (std::size_t p = 0; p < node.ports.size(); ++p) {
+            const auto &port = node.ports[p];
+            const auto point = port_position(node, port);
             if (p) geometry << ',';
-            geometry << json(name) << ":[" << point.x << ',' << point.y << ']';
+            geometry << json(port.id) << ":[" << point.x << ',' << point.y << ']';
         }
         geometry << '}';
         if (has_containers) serialize_membership(geometry, snapshot.containers, node.parent, node.position);
+        if (node.drawing) serialize_node_drawing(geometry, *node.drawing);
         geometry << '}';
-        svg << "<g id=\"n" << i << "\" data-id=\"" << xml(node.id) << "\"><rect x=\""
-            << node.position.x << "\" y=\"" << node.position.y << "\" width=\"" << node.width
-            << "\" height=\"" << node.height << "\" fill=\"#eff6ff\" stroke=\"#2563eb\"/>"
-            << "<text x=\"" << node.position.x + node.width / 2 << "\" y=\""
+        svg << "<g id=\"n" << i << "\" data-id=\"" << xml(node.id) << '"';
+        if (const auto &drawing = node.drawing) {
+            svg << " data-shape=\"" << xml(drawing->shape) << "\">";
+            draw_node_path(svg, node, drawing->outline, "outline", drawing->fill, drawing->stroke);
+            if (!drawing->detail.empty()) draw_node_path(svg, node, drawing->detail, "detail", "none", drawing->stroke);
+        } else {
+            svg << "><rect x=\"" << node.position.x << "\" y=\"" << node.position.y << "\" width=\""
+                << node.width << "\" height=\"" << node.height << "\" fill=\""
+                << (theme.canvas.empty() ? "#eff6ff" : theme.canvas) << "\" stroke=\""
+                << (theme.canvas.empty() ? "#2563eb" : theme.frame_stroke) << "\"/>";
+        }
+        svg << "<text x=\"" << node.position.x + node.width / 2 << "\" y=\""
             << node.position.y + node.height / 2 << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" "
-            << "font-family=\"sans-serif\" font-size=\"12\" fill=\"#0f172a\">" << xml(node.label) << "</text></g>\n";
+            << (theme.canvas.empty() ? "font-family=\"sans-serif\" font-size=\"12\"" :
+                "font-family=\"system-ui,sans-serif\" font-size=\"13\" font-weight=\"500\"")
+            << " fill=\"" << theme.text << "\">" << xml(node.label) << "</text></g>\n";
     }
     geometry << "],\"edges\":[";
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
@@ -1131,17 +1266,9 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             if (p) geometry << ',';
             geometry << '[' << edge.points[p].x << ',' << edge.points[p].y << ']';
         }
-        geometry << "],\"path\":[";
-        for (std::size_t p = 0; p < paths[i].size(); ++p) {
-            if (p) geometry << ',';
-            const auto &command = paths[i][p];
-            geometry << "[\"" << command.op << "\",";
-            if (command.op == 'C')
-                geometry << command.control1.x << ',' << command.control1.y << ','
-                         << command.control2.x << ',' << command.control2.y << ',';
-            geometry << command.end.x << ',' << command.end.y << ']';
-        }
-        geometry << "]}";
+        geometry << "],\"path\":";
+        serialize_path(geometry, paths[i]);
+        geometry << '}';
     }
     double route_length = 0, movement = 0;
     std::size_t bends = 0;
@@ -1257,6 +1384,22 @@ void Document::add_node(std::string id, std::string label, double width, double 
     nodes.push_back({std::move(id), std::move(label), width, height, {}, false, {}, {}});
     has_positions = false;
 }
+void Document::set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
+    std::string_view detail, std::string fill, std::string stroke) {
+    constexpr auto operation = "set_node_drawing";
+    require_open(*this, operation);
+    auto &drawing = nodes[find_node(nodes, id, operation)].drawing;
+    if (shape.empty() || !valid_text(shape, 256, true)) fail(-1, operation, id, "invalid shape identifier");
+    if (!valid_paint(fill) || !valid_paint(stroke)) fail(-1, operation, id, "fill and stroke must be #RRGGBB colors");
+    auto outline_commands = parse_node_path(outline, id, "outline", false);
+    auto detail_commands = parse_node_path(detail, id, "detail", true);
+    if (drawing && drawing->shape == shape && drawing->fill == fill && drawing->stroke == stroke &&
+        same_node_path(drawing->outline, outline_commands) && same_node_path(drawing->detail, detail_commands)) return;
+    auto replacement = std::make_shared<const NodeDrawing>(NodeDrawing{std::move(shape), std::move(fill),
+        std::move(stroke), std::move(outline_commands), std::move(detail_commands)});
+    advance_revision(*this);
+    drawing = std::move(replacement);
+}
 void Document::add_container(std::string id, std::string label, double padding) {
     constexpr auto operation = "add_container";
     require_open(*this, operation);
@@ -1269,16 +1412,18 @@ void Document::add_container(std::string id, std::string label, double padding) 
     advance_revision(*this);
     containers.push_back({std::move(id), std::move(label), padding, {}, {}, 0, 0, {}});
 }
-void Document::add_port(std::string frame, std::string name, std::string_view side, double fraction) {
+void Document::add_port(const std::string &owner, std::string name, std::string_view side, double fraction) {
     constexpr auto operation = "add_port";
     require_open(*this, operation);
-    const auto index = object_index(containers, frame);
-    if (!index) fail(-1, operation, valid_text(frame, 256, false) ? frame : "", "unknown container ID");
-    if (name.empty() || !valid_text(name, 256, false)) fail(-1, operation, frame, "invalid port name");
+    const auto frame = object_index(containers, owner);
+    const auto node = object_index(nodes, owner);
+    if (!frame && !node)
+        fail(-1, operation, valid_text(owner, 256, false) ? owner : "", "unknown node or container ID");
+    if (name.empty() || !valid_text(name, 256, false)) fail(-1, operation, owner, "invalid port name");
     if (!std::isfinite(fraction) || fraction < 0 || fraction > 1)
-        fail(-1, operation, frame, "port fraction must be finite and in [0,1]");
-    auto &ports = containers[*index].ports;
-    if (object_index(ports, name)) fail(-1, operation, frame, "duplicate port name '" + name + "'");
+        fail(-1, operation, owner, "port fraction must be finite and in [0,1]");
+    auto &ports = frame ? containers[*frame].ports : nodes[*node].ports;
+    if (object_index(ports, name)) fail(-1, operation, owner, "duplicate port name '" + name + "'");
     for (const auto &[valid_side, value] : port_sides) {
         if (side == valid_side) {
             advance_revision(*this);
@@ -1286,7 +1431,7 @@ void Document::add_port(std::string frame, std::string name, std::string_view si
             return;
         }
     }
-    fail(-1, operation, frame, "unknown port side (use west, east, north or south)");
+    fail(-1, operation, owner, "unknown port side (use west, east, north or south)");
 }
 void Document::set_parent(const std::string &child, const std::string &parent_id) {
     constexpr auto operation = "set_parent";
@@ -1320,7 +1465,8 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
             return std::pair{*frame, true};
         }
         if (const auto node = object_index(nodes, owner)) {
-            if (!port_name(port)) fail(-1, "add_edge", id, "unknown port (use west or east)");
+            if (!object_index(nodes[*node].ports, port))
+                fail(-1, "add_edge", id, "unknown port on node '" + owner + "'");
             return std::pair{*node, false};
         }
         fail(-1, "add_edge", owner, "unknown node or container ID");
@@ -1514,6 +1660,14 @@ void Document::set_connector_style(std::string_view style) {
     }
     fail(-1, "set_connector_style", "", "unknown connector style (use square, rounded or flowing)");
 }
+void Document::set_theme(Theme value) {
+    constexpr auto operation = "set_theme";
+    require_open(*this, operation);
+    if (!valid_paint(value.canvas) || !valid_paint(value.frame_fill) || !valid_paint(value.frame_stroke) ||
+        !valid_paint(value.connector) || !valid_paint(value.text))
+        fail(-1, operation, "", "each theme colour must be #RRGGBB");
+    theme_ = std::move(value);
+}
 void Document::set_connector_spacing(std::string_view mode) {
     constexpr auto operation = "set_connector_spacing";
     require_open(*this, operation);
@@ -1656,7 +1810,7 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
     result->diagnostic = positions.diagnostic;
     const auto &spacing = connector_spacing_preset(document.connector_spacing());
     route(*result, spacing.ideal_distance);
-    serialize(*result, document.connector_style(), spacing.name, positions.preference());
+    serialize(*result, document.connector_style(), spacing.name, document.theme(), positions.preference());
     result->diagnostic.operation = operation;
     return result;
 }

@@ -146,12 +146,12 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, add_edge, layout, last_result, doc_diagnostic, close,
+enum class Operation { create, add_node, set_node_drawing, add_edge, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine,
                        move, pin, unpin, add_above, remove_constraint, add_container, set_parent,
-                       set_connector_style, set_connector_spacing,
+                       set_connector_style, set_connector_spacing, set_theme,
                        add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
                        positioner_name, positioner_capabilities, position,
                        set_position, reject_positions, positions_status, positions_diagnostic,
@@ -163,6 +163,11 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
     const auto id = [&](std::size_t index) { return input(args[index], name, 256); };
     switch (operation) {
     case Operation::add_node: doc.add_node(id(1), input(args[2], name, 4096), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
+    case Operation::set_node_drawing:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.set_node_drawing(id(1), id(2), input(args[3], name, diagram::node_drawing_path_limit),
+            input(args[4], name, diagram::node_drawing_path_limit), input(args[5], name, 7), input(args[6], name, 7));
+        break;
     case Operation::add_edge: doc.add_edge(id(1), id(2), id(3), id(4), id(5)); break;
     case Operation::add_container: doc.add_container(id(1), input(args[2], name, 4096), GETFLOAT(args[3])); break;
     case Operation::set_parent: doc.set_parent(id(1), id(2)); break;
@@ -224,6 +229,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             break;
         }
         case Operation::add_node:
+        case Operation::set_node_drawing:
         case Operation::add_edge:
         case Operation::move:
         case Operation::pin:
@@ -248,6 +254,24 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             const int status = diagnostic.code;
             integer(result, status);
             if (status == 0) document.commit_edit(candidate);
+            document.diagnostic = std::move(diagnostic);
+            break;
+        }
+        case Operation::set_theme: {
+            auto &document = *resource(args[0], Kind::document).document;
+            diagram::Diagnostic diagnostic{0, method, "", ""};
+            try {
+                diagram::Theme theme;
+                if (!document.closed) {
+                    const auto colour = [&](std::size_t i) { return input(args[i], method, 7); };
+                    theme = {colour(1), colour(2), colour(3), colour(4), colour(5)};
+                }
+                integer(result, 0);
+                document.set_theme(std::move(theme));
+            } catch (const diagram::Error &error) {
+                diagnostic = error.diagnostic;
+                integer(result, diagnostic.code);
+            }
             document.diagnostic = std::move(diagnostic);
             break;
         }
@@ -468,6 +492,7 @@ DIAGRAM_FACTORY(make_positions, create_positions)
 #define DIAGRAM_METHOD(name, op) \
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal, #op); }
 DIAGRAM_METHOD(add_node, add_node)
+DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
 DIAGRAM_METHOD(add_edge, add_edge)
 DIAGRAM_METHOD(add_port, add_port)
 DIAGRAM_METHOD(pin_axis, pin_axis)
@@ -507,6 +532,7 @@ DIAGRAM_METHOD(add_above, add_above)
 DIAGRAM_METHOD(remove_constraint, remove_constraint)
 DIAGRAM_METHOD(set_connector_style, set_connector_style)
 DIAGRAM_METHOD(set_connector_spacing, set_connector_spacing)
+DIAGRAM_METHOD(set_theme, set_theme)
 DIAGRAM_METHOD(positioner_name, positioner_name)
 DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
 DIAGRAM_METHOD(native_position, position)
@@ -596,6 +622,8 @@ ADDMETHODPROC(positioner_name, "diagram.preferred_positioner", "name", ".string"
 ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
+ADDMETHODPROC(set_node_drawing, "diagram.document", "set_node_drawing", ".int",
+    "id=.string,shape=.string,outline=.string,detail=.string,fill=.string,stroke=.string");
 ADDMETHODPROC(add_port, "diagram.document", "add_port", ".int", "frame=.string,name=.string,side=.string,fraction=.float");
 ADDMETHODPROC(pin_axis, "diagram.document", "pin_axis", ".int", "id=.string,axis=.string,value=.float");
 ADDMETHODPROC(unpin_axis, "diagram.document", "unpin_axis", ".int", "id=.string,axis=.string");
@@ -621,6 +649,7 @@ ADDMETHODPROC(add_above, "diagram.document", "add_above", ".int", "id=.string,up
 ADDMETHODPROC(remove_constraint, "diagram.document", "remove_constraint", ".int", "id=.string");
 ADDMETHODPROC(set_connector_style, "diagram.document", "set_connector_style", ".int", "style=.string");
 ADDMETHODPROC(set_connector_spacing, "diagram.document", "set_connector_spacing", ".int", "mode=.string");
+ADDMETHODPROC(set_theme, "diagram.document", "set_theme", ".int", "canvas=.string,frame_fill=.string,frame_stroke=.string,connector=.string,text=.string");
 ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_id=.string,message=.string");
 ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");

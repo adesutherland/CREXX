@@ -1,0 +1,268 @@
+/**
+ * A small text format layered on the measured document and shape interfaces.
+ * See the package README and examples/service.diagram for the format.
+ * @docType library
+ */
+options levelb
+namespace diagram_text expose read_diagram
+import diagram
+import diagram_shapes
+import rxfnsb
+
+/**
+ * @param path path to the UTF-8 diagram text
+ * @param shapes registry with the shape implementations named in the text
+ * @param palette name of the selected theme and paint declarations
+ * @param named_inputs 0 selects the primary port, 1 selects an alternate when given
+ * @param error receives a path and physical line number on input failure
+ * @return laid-out document, or an uninitialized document on input failure
+ */
+read_diagram: procedure = .diagram..document
+  arg path = .string, shapes = .diagram_shapes..shape_registry, palette = .string, named_inputs = .int, expose error = .string
+  failure = .diagram..document
+  error = ""
+  if path == "" | palette == "" | \initialized(shapes) | (named_inputs \= 0 & named_inputs \= 1) then do
+    error = path || ":1: expected a path, shape registry, palette and input option 0 or 1"
+    return failure
+  end
+
+  source = .string[]
+  line_number = 1
+  do
+    source = read_source(path, line_number)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line_number || ": " || problem.message()
+    return failure
+  end
+  if source[0] > 1024 then do
+    error = path || ":1025: diagram text exceeds 1024 lines"
+    return failure
+  end
+
+  document = .diagram..document()
+  line_number = 1
+  message = .string
+  do
+    message = read_model(source, document, shapes, palette, named_inputs, line_number)
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failure
+  end
+  if message == "" then return document
+  error = path || ":" || line_number || ": " || message
+  call document.close()
+  return failure
+
+read_source: procedure = .string[]
+  arg path = .string, expose line_number = .int
+  /* Close the file before decoding individual records, including invalid UTF-8. */
+  bytes = readbinary(path)
+  lf = "0a"x as .binary
+  total = binlength(bytes)
+  source = .string[]
+  start = 1
+  do while start <= total
+    next = binpos(lf, bytes, start)
+    if next = 0 then next = total + 1
+    count = next - start
+    if count > 0 then do
+      if binbyte(bytes, next - 1) = 13 then count = count - 1
+    end
+    source[line_number] = binsubstr(bytes, start, count) as .string
+    if line_number = 1025 then leave
+    line_number = line_number + 1
+    start = next + 1
+  end
+  return source
+
+read_model: procedure = .string
+  arg source = .string[], document = .diagram..document, shapes = .diagram_shapes..shape_registry, palette = .string, named_inputs = .int, expose line_number = .int
+  themes = .string[]
+  paint_keys = .string[]
+  fills = .string[]
+  strokes = .string[]
+  memberships = .string[]
+  place_lines = .int[]
+  constraint_lines = .int[]
+  header_line = 0
+  routing_seen = 0
+  chosen_theme = 0
+  status = .int
+
+  do record = 1 to source[0]
+    line_number = record
+    line = source[record]
+    count = words(line)
+    command = word(line, 1)
+    if count = 0 | left(command, 2) == "//" then iterate
+    if header_line = 0 then do
+      if command \== "diagram" | count \= 2 | word(line, 2) \== "1" then return "expected diagram 1"
+      header_line = record
+      iterate
+    end
+
+    id = word(line, 2)
+    status = 0
+    select
+      when command == "theme" then do
+        if count \= 7 then return "expected theme PALETTE CANVAS FRAME_FILL FRAME_STROKE CONNECTOR TEXT"
+        if key_index(themes, id) > 0 then return "duplicate theme '" || id || "'"
+        do colour = 3 to 7
+          if \is_color(word(line, colour)) then return "expected a theme color in #RRGGBB form"
+        end
+        themes[themes[0] + 1] = id
+        if id == palette then do
+          chosen_theme = 1
+          status = document.set_theme(word(line, 3), word(line, 4), word(line, 5), word(line, 6), word(line, 7))
+        end
+      end
+      when command == "paint" then do
+        if count \= 5 then return "expected paint PALETTE ROLE FILL STROKE"
+        if key_index(themes, id) = 0 then return "unknown theme '" || id || "'"
+        role = word(line, 3)
+        key = id || " " || role
+        if key_index(paint_keys, key) > 0 then return "duplicate paint role '" || role || "' for theme '" || id || "'"
+        fill = word(line, 4)
+        stroke = word(line, 5)
+        if \is_color(fill) | \is_color(stroke) then return "expected fill and stroke colors in #RRGGBB form"
+        slot = paint_keys[0] + 1
+        paint_keys[slot] = key
+        fills[slot] = fill
+        strokes[slot] = stroke
+      end
+      when command == "routing" then do
+        if count \= 3 then return "expected routing STYLE SPACING"
+        if routing_seen then return "duplicate routing declaration"
+        routing_seen = 1
+        status = document.set_connector_style(id)
+        if status = 0 then status = document.set_connector_spacing(word(line, 3))
+      end
+      when command == "container" then do
+        if count < 4 then return "expected container ID PADDING LABEL"
+        padding = word(line, 3)
+        if \is_number(padding) then return "invalid container padding '" || padding || "'"
+        status = document.add_container(id, subword(line, 4), padding as .float)
+      end
+      when command == "node" then do
+        if count < 5 then return "expected node ID SHAPE ROLE LABEL"
+        shape_name = word(line, 3)
+        role_name = word(line, 4)
+        implementation = shapes.find(shape_name)
+        if \initialized(implementation) then return "unknown shape '" || shape_name || "'"
+        if \chosen_theme then return "declare selected theme '" || palette || "' before nodes"
+        paint = key_index(paint_keys, palette || " " || role_name)
+        if paint = 0 then return "unknown paint role '" || role_name || "' for theme '" || palette || "'"
+        status = implementation.add_to(document, id, subword(line, 5), fills[paint], strokes[paint])
+      end
+      when command == "inside" then do
+        if count \= 3 then return "expected inside CHILD CONTAINER"
+        if key_index(memberships, id) > 0 then return "duplicate membership for '" || id || "'"
+        memberships[memberships[0] + 1] = id
+        status = document.set_parent(id, word(line, 3))
+      end
+      when command == "edge" then do
+        if count < 6 | count > 7 then return "expected edge ID SOURCE SOURCE_PORT TARGET PRIMARY_PORT [ALTERNATE_PORT]"
+        target_port = word(line, 6)
+        if named_inputs & count = 7 then target_port = word(line, 7)
+        status = document.add_edge(id, word(line, 3), word(line, 4), word(line, 5), target_port)
+      end
+      when command == "place" | command == "pin" then do
+        if count \= 4 then return "expected " || command || " ID X Y"
+        if \is_number(word(line, 3)) | \is_number(word(line, 4)) then return "invalid " || command || " coordinates"
+        if command == "place" then place_lines[place_lines[0] + 1] = record
+        else constraint_lines[constraint_lines[0] + 1] = record
+      end
+      when command == "above" then do
+        if count \= 5 then return "expected above ID UPPER LOWER GAP"
+        if \is_number(word(line, 5)) then return "invalid above gap"
+        constraint_lines[constraint_lines[0] + 1] = record
+      end
+      otherwise return "unknown declaration '" || command || "'"
+    end
+    if status \= 0 then return document_error(document, command, id, status)
+  end
+
+  line_number = 1
+  if header_line = 0 then return "expected diagram 1"
+  line_number = header_line
+  if \chosen_theme then return "unknown theme '" || palette || "'"
+  return place_model(source, document, place_lines, constraint_lines, line_number)
+
+place_model: procedure = .string
+  arg source = .string[], document = .diagram..document, place_lines = .int[], constraint_lines = .int[], expose line_number = .int
+  result = .diagram..result
+  if place_lines[0] = 0 then do
+    result = document.layout()
+    if result.status() \= 0 then return layout_error(result)
+    if constraint_lines[0] = 0 then return ""
+  end
+
+  pins = .string[]
+  status = .int
+  index = .int
+  do index = 1 to constraint_lines[0]
+    line_number = constraint_lines[index]
+    constraint = source[line_number]
+    command = word(constraint, 1)
+    id = word(constraint, 2)
+    if command == "pin" then do
+      if key_index(pins, id) > 0 then return "duplicate pin for '" || id || "'"
+      pins[pins[0] + 1] = id
+      status = document.pin(id, word(constraint, 3) as .float, word(constraint, 4) as .float)
+    end
+    else status = document.add_above(id, word(constraint, 3), word(constraint, 4), word(constraint, 5) as .float)
+    if status \= 0 then return document_error(document, command, id, status)
+  end
+
+  if place_lines[0] = 0 then result = document.refine()
+  else do
+    input = document.capture(.diagram..layout_settings(17, 0))
+    candidate = .diagram..positions(input, "diagram_text", 7)
+    do index = 1 to place_lines[0]
+      line_number = place_lines[index]
+      placement = source[line_number]
+      if candidate.set(word(placement, 2), word(placement, 3) as .float, word(placement, 4) as .float) \= 0 then
+        return candidate.diagnostic().message()
+    end
+    result = document.reflow(input, candidate)
+  end
+  if result.status() \= 0 then return layout_error(result)
+  return ""
+
+key_index: procedure = .int
+  arg keys = .string[], key = .string
+  do index = 1 to keys[0]
+    if keys[index] == key then return index
+  end
+  return 0
+
+is_color: procedure = .int
+  arg value = .string
+  if length(value) \= 7 | left(value, 1) \== "#" then return 0
+  return verify(substr(value, 2), "0123456789abcdefABCDEF") = 0
+
+is_number: procedure = .int
+  arg value = .string
+  if length(value) > 20 then return 0
+  first = left(value, 1)
+  magnitude = value
+  if first == "+" | first == "-" then magnitude = substr(value, 2)
+  if verify(magnitude, "0123456789.") \= 0 | verify(magnitude, ".") = 0 then return 0
+  dot = pos(".", magnitude)
+  if dot = 0 then return 1
+  return dot = lastpos(".", magnitude)
+
+document_error: procedure = .string
+  arg document = .diagram..document, command = .string, id = .string, status = .int
+  message = document.diagnostic().message()
+  if message == "" then message = "operation failed with status " || status
+  return command || " '" || id || "': " || message
+
+layout_error: procedure = .string
+  arg result = .diagram..result
+  diagnostic = result.diagnostic()
+  id = diagnostic.object_id()
+  message = diagnostic.message()
+  if id \== "" then return id || ": " || message
+  return message

@@ -1,0 +1,34 @@
+/**
+ * A Service example shape implemented through the public Rexx contract.
+ * @docType example
+ */
+options levelb
+namespace service_shapes expose cylinder
+import diagram
+import diagram_shapes
+
+/** A cylinder with a visible top rim and two named points on its west wall. */
+cylinder: class implements .diagram_shapes..shape
+  _width = .float
+  _height = .float
+
+  *: factory
+    arg width = .float, height = .float
+    _width = width
+    _height = height
+    return
+
+  name: method = .string
+    return "cylinder"
+
+  add_to: method = .int
+    arg document = .diagram..document, id = .string, label = .string, fill = .string, stroke = .string
+    status = document.add_node(id, label, _width, _height)
+    if status \= 0 then return status
+    status = document.add_port(id, "from-cache", "west", 0.25)
+    if status \= 0 then return status
+    status = document.add_port(id, "from-worker", "west", 0.75)
+    if status \= 0 then return status
+    outline = "M 0 0.18 C 0 0.08 0.224 0 0.5 0 C 0.776 0 1 0.08 1 0.18 L 1 0.82 C 1 0.92 0.776 1 0.5 1 C 0.224 1 0 0.92 0 0.82 Z"
+    rim = "M 0 0.18 C 0 0.28 0.224 0.36 0.5 0.36 C 0.776 0.36 1 0.28 1 0.18"
+    return document.set_node_drawing(id, name(), outline, rim, fill, stroke)

@@ -65,8 +65,7 @@ main: procedure = .int
   call require document.add_port("inner", "back", "west", 0.75) = 0, "inner west port"
 
   revision = document.capture(settings).revision()
-  call require document.add_port("leaf", "p", "west", 0.5) = -1, "only frames declare ports"
-  call require document.add_port("missing", "p", "west", 0.5) = -1, "unknown frame"
+  call require document.add_port("missing", "p", "west", 0.5) = -1, "unknown owner"
   call require document.add_port("outer", "top", "east", 0.2) = -1, "duplicate name in one frame"
   call require document.add_port("outer", "", "west", 0.5) = -1, "empty port name"
   call require document.add_port("outer", '00'x as .string, "west", 0.5) = -1, "forbidden character"
