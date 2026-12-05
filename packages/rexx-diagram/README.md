@@ -1341,6 +1341,40 @@ Rendering uses ordinary host
 fonts; no cross-platform font or identical-pixel guarantee has been qualified.
 Unverified acceptance criteria below remain open.
 
+### Iterating on a parcel dispatch diagram
+
+Which checks release an order? Which two events reach the ledger? The
+[parcel dispatch example](examples/rexx/parcel_iterations.crexx) draws the
+same twelve steps and fifteen transfers three times. Start with these two
+questions and switch between the drawings.
+
+1. **Automatic layout.** Dot lays out the workflow from left to right.
+   Three checks reach Release order through the same west port. Follow the
+   lines back from the single visible arrowhead to identify the checks.
+2. **Folded layout.** Rexx places picking, packing and dispatch on a return
+   row to fit a narrower page. The connectors still leave east and enter
+   west, so some double back and cross. The two ledger entries are
+   particularly hard to follow here.
+3. **Named ports.** Every node stays in place. The three check routes leave
+   Order intake and enter Release order at separate heights. The two ledger
+   entries now arrive from different sides. Compare the junction close-ups
+   to see the change at the ends of the connectors.
+
+From this directory, using the configured component build, run
+
+```sh
+cmake --build cmake-build-debug --target rexx_diagram_parcel
+```
+
+Open `cmake-build-debug/slice/parcel/parcel-iterations.html` to switch
+between layouts at a common scale. Select **Fit each layout to width** to
+compare how the drawings read on the same page. The adjacent
+`parcel-iterations.svg` shows all three at a common scale and magnifies the
+intake and release junctions. Each tab links to its native SVG and geometry
+JSON. Crossings and bends describe the orthogonal routes before corner
+rounding. The attachment counts use endpoints from the rendered paths, so
+three routes sharing an arrow tip count as one arrival point.
+
 ## Acceptance criteria
 
 IDs are stable. **Done (local slice)** is limited to reviewed development
@@ -1522,6 +1556,13 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    Blind readers agreed about the endpoints and differed on ease of
    tracing. A future edit can target the brief shared departures from
    API and Worker, while preserving the clear Database arrivals.
+
+   **STEP06.7 — Done for the local parcel dispatch example (AC06, AC08).**
+   The comparison preserves the business graph and paint across dot's
+   initial placement, a narrower folded layout, and a port edit that
+   separates branch departures and arrivals with all nodes fixed. The
+   gallery shows all three on a common scale with matched junction details.
+   This example extends the gallery beyond the accepted two-example visual corpus.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

@@ -147,6 +147,9 @@ if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
     add_custom_target(rexx_diagram_uml
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=uml -P "${_diagram_driver}"
         DEPENDS diagram_provider VERBATIM)
+    add_custom_target(rexx_diagram_parcel
+        COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=parcel -P "${_diagram_driver}"
+        DEPENDS diagram_provider VERBATIM)
     add_custom_target(rexx_diagram_check
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=all -P "${_diagram_driver}"
         DEPENDS diagram_provider VERBATIM)
