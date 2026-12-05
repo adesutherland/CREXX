@@ -337,7 +337,7 @@ request: class
       id = _dest.pool(source.bits(i))
     end
     do t = 1 to 13 while _dest.error() = ''
-      if wordpos(t,'1 2 5 8 9 10 12 13') = 0 then iterate
+      if t = 3 | t = 4 | t = 6 | t = 7 | t = 11 then iterate
       do row = 1 to source.count(t) while _dest.error() = ''
         if spend() = 0 then return
         id = _dest.add(t)

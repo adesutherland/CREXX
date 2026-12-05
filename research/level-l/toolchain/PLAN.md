@@ -117,6 +117,18 @@ scratch image is present or current. Do not create another plan or results archi
   hand candidate. The approximately 10x target is still unmet.
 - **Done — lightweight oracles:** the seeded-fault calibrations, fast
   differential panel and capped scaling baseline qualify RPERF-VERIFY01.
+  Production [`langtools/perf/`](../../../langtools/perf/README.md) (`rxbvm_audit`
+  and `llperf`) adds zero-overlay CPU sampling, deterministic bytecode/value-shape/memo
+  census, `.crexx`/`.rxas` anti-pattern scanning and subtree `alpha` scaling.
+  On branch `rxvm`, bottom-up repairs across `lib/rxfnsl/`, `langtools/` and
+  `research/level-l/toolchain/` (`expose` composite borrows, iterative `llirssa`
+  `project`/`storagebody` stacks, fast work ceilings, settled frozen-root guard
+  memoization, byte-scanned `llrxaslegacyproof`/`llrxas` descriptors, and removal
+  of inlined receiver deep-copies) reduced `records.rxas` (`--opt-level 1 --work 100000000`,
+  SHA-256 preserved) from `5.354 s` (`2.160B` bytecodes, `66.68M` calls) to
+  `2.279 s` (`775.5M` bytecodes, `20.00M` calls) on stock `rxbvm` and `1.363 s`
+  warm under `rxbvm_jit` (`CREXX_RXVM_JIT=auto`) on Mac `arm64`, without changing
+  public contracts or closing open E4 self-build criteria below.
 - **Paused — real-module diagnosis (E4):** RPERF-AC08 qualifies only the frozen
   66-module closure. RPERF-AC07 remains open: the last catalogue field-index
   change improved a generated worker against the preceding generated worker,

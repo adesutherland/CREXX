@@ -126,6 +126,9 @@ stream: class
   _workpolicywork = .int
   _workpolicybytes = .int
   _workpolicycut = .string
+  _workwarningrequest = .int
+  _bytewarningrequest = .int
+  _signatures = .string[]
   *: factory
     arg source = reference .llrxasrecords..module, work = 1000000, bytes = 67108864
     _source = source; _identity = nextidentity(); _revision = 1
@@ -147,7 +150,7 @@ stream: class
     assembler bresize _descriptorknown,count
     assembler bresize _coreknown,count
     extent = count * 64; assembler bresize _corefacts,extent
-    _descriptors[count] = ''
+    _descriptors[count] = ''; _signatures[count] = ''
     count = source.records()
     if spend(count * 3,count * 24) = 0 then return 0
     do i = 1 to count; _labels[i] = 0; _labelknown[i] = 0; _labelobserved[i] = 0; end
@@ -174,16 +177,42 @@ stream: class
     return 0
   spend: method = .int
     arg work = .int, bytes = 0
+    request = .int; active = .int; workcrossed = .int
     if (_status \== 'building' & _status \== 'ok') then return 0
     if _workpolicyactive then do
       if checkeffort(work,bytes) = 0 then return 0
       _workpolicywork = _workpolicywork + work; _workpolicybytes = _workpolicybytes + bytes
       return 1
     end
-    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
-      if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then do
-        if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
-        return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+    if _work < 0 | work < 0 | work > (9223372036854775807 - _work) then do
+      if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
+      return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+    end
+    workcrossed = _work + work > _worklimit
+    if workcrossed then do
+      request = lllimits..advisoryrequest()
+      if request = 0 | request <> _workwarningrequest then do
+        if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 then do
+          if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
+          return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+        end
+        active = lllimits..advisoryrequest()
+        if request = active then _workwarningrequest = active
+        request = active
+      end
+    end
+    if _bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) then do
+      if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
+      return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+    end
+    if _bytes + bytes > _bytelimit then do
+      if workcrossed = 0 then request = lllimits..advisoryrequest()
+      if request = 0 | request <> _bytewarningrequest then do
+        if lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then do
+          if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
+          return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+        end
+        if request <> 0 & request = lllimits..advisoryrequest() then _bytewarningrequest = request
       end
     end
     _work = _work + work; _bytes = _bytes + bytes
@@ -473,6 +502,9 @@ stream: class
       extent = _catalog.rowextent(opcode)
       if spend(extent * 3 + 1,extent * 3 + 32) = 0 then return absent
       _descriptors[opcode + 1] = _catalog.row(opcode)
+      sig = word(_descriptors[opcode + 1],2)
+      if sig == '-' then sig = ''
+      _signatures[opcode + 1] = sig
       <at..u8>(opcode) _descriptorknown = 1
     end
     return reference _descriptors[opcode + 1]
@@ -480,9 +512,7 @@ stream: class
     arg opcode = .int
     row_ref = descriptor(opcode)
     if <refvalid>(row_ref) = 0 then return ''
-    row = dereference row_ref; signature = word(row,2)
-    if signature = '-' then return ''
-    return signature
+    return _signatures[opcode + 1]
   signature: method = .string
     arg opcode = .int
     return opsignature(opcode)
@@ -502,7 +532,7 @@ stream: class
       end
       bits = word(row,12); mask = 0
       do i = 1 to length(bits)
-        if substr(bits,i,1) = '1' then mask = mask + 2 ** (i - 1)
+        if substr(bits,i,1) = '1' then mask = mask + (1 <shl> (i - 1))
       end
       <at..i32>(opcode * 64 + 56) _corefacts = mask
       <at..i32>(opcode * 64 + 60) _corefacts = _catalog.ignoredsuccessor(opcode)

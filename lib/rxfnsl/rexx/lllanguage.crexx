@@ -65,11 +65,11 @@ frozenstrings: procedure = .binary
 /* One generated-profile configuration predicate serves encoding and loading. */
 configuration: procedure = .int
   arg backend = .string, encoding = .string, eof = .int, sync = .int, hasparser = .int, root = .int, presence = .int
-  if backend = 'lr1' then do
+  if backend == 'lr1' then do
     if hasparser <> 1 then return 0
   end
-  else if backend <> 'none' | hasparser <> 0 then return 0
-  return wordpos(encoding,'utf8 utf8bytes bytes') > 0 & eof >= -1 & eof <= 255 & sync >= -1 & sync <= 255 & root = 0 & presence = 0
+  else if backend \== 'none' | hasparser <> 0 then return 0
+  return (encoding == 'utf8' | encoding == 'utf8bytes' | encoding == 'bytes') & eof >= -1 & eof <= 255 & sync >= -1 & sync <= 255 & root = 0 & presence = 0
 
 definition: class
   _frozen = .int

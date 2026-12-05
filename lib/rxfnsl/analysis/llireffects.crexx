@@ -1,7 +1,6 @@
 /* cREXX License (MIT). Structured effect premises and checked proof results. */
 options levelb
 namespace llireffects expose summary model proof
-import rxfnsb
 import llir
 import llirgraph
 
@@ -60,7 +59,7 @@ summary: class
     arg kind = .string, domain = .string
     i = .int
     if mutable() = 0 then return
-    if domain = '' | wordpos(kind,'read write observe allocate release') = 0 then do; _error = 'LL_IR_EFFECT: invalid domain or kind'; return; end
+    if domain == '' | (kind \== 'read' & kind \== 'write' & kind \== 'observe' & kind \== 'allocate' & kind \== 'release') then do; _error = 'LL_IR_EFFECT: invalid domain or kind'; return; end
     do i = 1 to _domains[0]
       if _kinds[i] = kind & _domains[i] = domain then return
     end
@@ -88,7 +87,7 @@ summary: class
   operand: method = .void
     arg i = .int, mode = .string
     if mutable() = 0 then return
-    if i < 1 | i > _inputs | wordpos(mode,'value borrow escape unknown') = 0 then do
+    if i < 1 | i > _inputs | (mode \== 'value' & mode \== 'borrow' & mode \== 'escape' & mode \== 'unknown') then do
       _error = 'LL_IR_EFFECT: invalid operand mode'; return
     end
     _operands[i] = mode
@@ -96,7 +95,7 @@ summary: class
   result: method = .void
     arg i = .int, availability = .string
     if mutable() = 0 then return
-    if i < 1 | i > _results | wordpos(availability,'normal conditional unknown') = 0 then do
+    if i < 1 | i > _results | (availability \== 'normal' & availability \== 'conditional' & availability \== 'unknown') then do
       _error = 'LL_IR_EFFECT: invalid result availability'; return
     end
     _availability[i] = availability
@@ -104,7 +103,7 @@ summary: class
   control: method = .void
     arg failure = 'unknown', transfer = 'unknown', resume = 'unknown'
     if mutable() = 0 then return
-    if wordpos(failure,'none possible unknown') = 0 | wordpos(transfer,'none possible unknown') = 0 | wordpos(resume,'none possible unknown') = 0 then do
+    if (failure \== 'none' & failure \== 'possible' & failure \== 'unknown') | (transfer \== 'none' & transfer \== 'possible' & transfer \== 'unknown') | (resume \== 'none' & resume \== 'possible' & resume \== 'unknown') then do
       _error = 'LL_IR_EFFECT: invalid control summary'; return
     end
     _failure = failure; _transfer = transfer; _resume = resume

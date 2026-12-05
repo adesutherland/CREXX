@@ -174,7 +174,8 @@ checked: class
     producer = .int; before = .int; after = .int; function = .int; name = .string
     op = .llir..opview
     do b = 1 to blocks
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       if _falseblocks[b] > 0 & _predecessors[b] = 1 then do
         p = store.get(3,_predops[b],2)
         if child[p] <> 0 | store.get(2,p,1) <> store.get(2,b,1) then return 0
@@ -182,21 +183,24 @@ checked: class
       end
     end
     do b = 1 to blocks
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       if parent[b] <> 0 then iterate
       current = b; depth = 0
       do while current > 0
-        if packetcharge() = 0 then return 0
+        if _packetremaining < 1 then return 0
+        _packetremaining = _packetremaining - 1
         if region[current] <> 0 then return 0
         depth = depth + 1; region[current] = b; rank[current] = depth
         opid = store.get(2,current,2)
         do while opid > 0
-          if packetcharge() = 0 then return 0
+          if _packetremaining < 1 then return 0
+          _packetremaining = _packetremaining - 1
           op = graph.operation(opid); name = op.name()
-          if name = 'core.store' | name = 'core.load' then do
+          if name == 'core.store' | name == 'core.load' then do
             slotid = store.get(3,opid,12)
             if store.get(5,slotid,2) = argumenttype then do
-              if name = 'core.store' then do; lastwrite[slotid] = opid; lastregion[slotid] = b; end
+              if name == 'core.store' then do; lastwrite[slotid] = opid; lastregion[slotid] = b; end
               else if lastregion[slotid] <> b then badslot[slotid] = 1
               else do; writer[opid] = lastwrite[slotid]; readers[lastwrite[slotid]] = readers[lastwrite[slotid]] + 1; end
             end
@@ -207,16 +211,19 @@ checked: class
       end
     end
     do b = 1 to blocks
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       if region[b] = 0 then return 0
     end
     /* Each A value has at most one producer dependency. Memoize every visit. */
     do value = 1 to values
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       if store.get(4,value,3) <> argumenttype | state[value] = 2 then iterate
       current = value; top = 0; root = 0
       do while current > 0
-        if packetcharge() = 0 then return 0
+        if _packetremaining < 1 then return 0
+        _packetremaining = _packetremaining - 1
         if state[current] = 2 then do; root = roots[current]; leave; end
         if state[current] = 1 then leave
         state[current] = 1; top = top + 1; stack[top] = current
@@ -224,9 +231,9 @@ checked: class
         if producer < 1 | producer > operations then leave
         op = graph.operation(producer); name = op.name()
         nextvalue = 0
-        if name = 'crexx.c.arguments.empty' then do; root = current; leave; end
-        if name = 'crexx.c.arguments.append' then nextvalue = op.input(1).id()
-        else if name = 'core.load' then do
+        if name == 'crexx.c.arguments.empty' then do; root = current; leave; end
+        if name == 'crexx.c.arguments.append' then nextvalue = op.input(1).id()
+        else if name == 'core.load' then do
           slotid = store.get(3,producer,12)
           if badslot[slotid] = 0 & writer[producer] > 0 then nextvalue = store.operand(writer[producer],1)
         end
@@ -240,10 +247,12 @@ checked: class
     end
     /* A coalesced slot has one root across every writer, even dead records. */
     do slotid = 1 to slots
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       if store.get(5,slotid,2) <> argumenttype then iterate
       do ordinal = 1 to index.slotwrites(slotid)
-        if packetcharge() = 0 then return 0
+        if _packetremaining < 1 then return 0
+        _packetremaining = _packetremaining - 1
         opid = index.slotwrite(slotid,ordinal); root = roots[store.operand(opid,1)]
         if root = 0 then badslot[slotid] = 1
         else if slotroot[slotid] = 0 then slotroot[slotid] = root
@@ -251,10 +260,12 @@ checked: class
       end
     end
     do opid = 1 to operations
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       op = graph.operation(opid); name = op.name(); after = index.opblock(opid)
       do ordinal = 1 to op.inputs()
-        if packetcharge() = 0 then return 0
+        if _packetremaining < 1 then return 0
+        _packetremaining = _packetremaining - 1
         value = op.input(ordinal).id(); root = roots[value]
         if root = 0 then iterate
         producer = index.definition(value); before = index.opblock(producer)
@@ -264,36 +275,40 @@ checked: class
           if index.opposition(producer) >= index.opposition(opid) then bad[root] = 1
         end
         else if region[before] <> region[after] | rank[before] >= rank[after] then bad[root] = 1
-        if name = 'core.store' & ordinal = 1 then do
+        if name == 'core.store' & ordinal = 1 then do
           slotid = store.get(3,opid,12)
           if badslot[slotid] then bad[root] = 1
           if badslot[slotid] = 0 & readers[opid] = 0 then do; dead[opid] = root; iterate; end
           if readers[opid] <> 1 then bad[root] = 1
         end
-        else if name = 'crexx.c.arguments.append' & ordinal = 1 then appends[opid] = root
-        else if ordinal = 1 & wordpos(name,'crexx.c.call crexx.c.call.external crexx.c.call.missing crexx.c.bif crexx.c.dynamic.call.owner crexx.c.dynamic.call.resolve') > 0 then terminals[root] = terminals[root] + 1
+        else if name == 'crexx.c.arguments.append' & ordinal = 1 then appends[opid] = root
+        else if ordinal = 1 & (name == 'crexx.c.call' | name == 'crexx.c.call.external' | name == 'crexx.c.call.missing' | name == 'crexx.c.bif' | name == 'crexx.c.dynamic.call.owner' | name == 'crexx.c.dynamic.call.resolve') then terminals[root] = terminals[root] + 1
         else bad[root] = 1
         semantic[value] = semantic[value] + 1
       end
     end
     do value = 1 to values
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       root = roots[value]
       if root > 0 then if semantic[value] <> 1 | terminals[root] <> 1 then bad[root] = 1
     end
     /* Publish only complete candidates after every use and budget check. */
     do value = 1 to values
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       root = roots[value]
       if root > 0 then if bad[root] = 0 then _packetroots[value] = root
     end
     do slotid = 1 to slots
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       root = slotroot[slotid]
       if root > 0 then if badslot[slotid] = 0 & bad[root] = 0 then _packetslots[slotid] = root
     end
     do opid = 1 to operations
-      if packetcharge() = 0 then return 0
+      if _packetremaining < 1 then return 0
+      _packetremaining = _packetremaining - 1
       root = dead[opid]
       if root > 0 then if bad[root] = 0 then _packettransports[opid] = root
       root = appends[opid]
@@ -462,7 +477,7 @@ checked: class
         if programorigin(terminal,op.origin().id()) = 0 then return
         _programneutral[opid] = opid; _programneutral[terminal] = opid; _programterminals[terminal] = opid
       end
-      if wordpos(name,'crexx.c.call crexx.c.call.external crexx.c.clause.complete crexx.c.dynamic.call.owner crexx.c.dynamic.call.resolve') = 0 then iterate
+      if name \== 'crexx.c.call' & name \== 'crexx.c.call.external' & name \== 'crexx.c.clause.complete' & name \== 'crexx.c.dynamic.call.owner' & name \== 'crexx.c.dynamic.call.resolve' then iterate
       /* Only Classic external continuations require this proof. Selection
        * later accepts a direct same-result return as its alternative tail.
        * Typed/process calls may use their result without a program query. */
@@ -721,8 +736,8 @@ checked: class
     end
     do opid = 1 to store.count(3)
       if charge() = 0 then return
-      op = graph.operation(opid)
-      if wordpos(op.name(),'crexx.c.call.external crexx.c.dynamic.call.owner crexx.c.dynamic.call.resolve') = 0 then iterate
+      op = graph.operation(opid); name = op.name()
+      if name \== 'crexx.c.call.external' & name \== 'crexx.c.dynamic.call.owner' & name \== 'crexx.c.dynamic.call.resolve' then iterate
       call argumentseed(op.input(1).id(),opid)
       if _error <> '' then return
     end
@@ -932,7 +947,7 @@ checked: class
       op = graph.operation(opid); name = op.name(); b = op.blockid(); fn = store.get(2,b,1)
       nextop = store.get(3,opid,3)
       if nextop > 0 then _previous[nextop] = opid
-      if wordpos(name,'crexx.c.call.external crexx.c.dynamic.call.owner crexx.c.dynamic.call.resolve') > 0 then _hasexternal = 1
+      if name == 'crexx.c.call.external' | name == 'crexx.c.dynamic.call.owner' | name == 'crexx.c.dynamic.call.resolve' then _hasexternal = 1
       if left(name,16) = 'crexx.c.dynamic.' then _dynamicfunctions[fn] = 1
       if name = 'crexx.c.dynamic.group.entry' then do
         if _groupentries[fn] > 0 | b <> store.get(1,fn,3) then do; call fail('LOWERING: group entry must be unique in canonical setup',opid); return; end
@@ -974,11 +989,11 @@ checked: class
           contextinput = 2; if name = 'crexx.c.return.empty' then contextinput = 1
           ignored = slot(op.input(contextinput),store.get(2,b,1),1); if _error <> '' then return
         end
-        if left(name,16) = 'crexx.c.dynamic.' then do
+        if left(name,16) == 'crexx.c.dynamic.' then do
           contextinput = 2
-          if wordpos(name,'crexx.c.dynamic.group.entry crexx.c.dynamic.expansion.begin') > 0 then contextinput = 1
+          if name == 'crexx.c.dynamic.group.entry' | name == 'crexx.c.dynamic.expansion.begin' then contextinput = 1
           ignored = slot(op.input(contextinput),store.get(2,b,1),1); if _error <> '' then return
-          if wordpos(name,'crexx.c.dynamic.group.entry crexx.c.dynamic.expansion.begin crexx.c.dynamic.interpret crexx.c.dynamic.owner.return crexx.c.dynamic.owner.signal crexx.c.dynamic.call.owner crexx.c.dynamic.call.resolve') = 0 then do; call fail('LOWERING: unknown dynamic execution operation',opid); return; end
+          if name \== 'crexx.c.dynamic.group.entry' & name \== 'crexx.c.dynamic.expansion.begin' & name \== 'crexx.c.dynamic.interpret' & name \== 'crexx.c.dynamic.owner.return' & name \== 'crexx.c.dynamic.owner.signal' & name \== 'crexx.c.dynamic.call.owner' & name \== 'crexx.c.dynamic.call.resolve' then do; call fail('LOWERING: unknown dynamic execution operation',opid); return; end
           if name = 'crexx.c.dynamic.call.owner' then do
             id = integer(op,'entry')
             if _error <> '' then return
@@ -997,10 +1012,10 @@ checked: class
         if name = 'crexx.c.signal.mark' | name = 'crexx.c.signal.name' | name = 'crexx.c.signal.invalid' then do
           ignored = slot(op.input(2),store.get(2,b,1),1); if _error <> '' then return
         end
-        if wordpos(name,'crexx.c.signal.policy crexx.c.call.policy crexx.c.clause.complete crexx.c.signal.capture crexx.c.signal.select') > 0 then do
+        if name == 'crexx.c.signal.policy' | name == 'crexx.c.call.policy' | name == 'crexx.c.clause.complete' | name == 'crexx.c.signal.capture' | name == 'crexx.c.signal.select' then do
           ignored = slot(op.input(2),store.get(2,b,1),1); if _error <> '' then return
         end
-        if wordpos(name,'crexx.c.signal.deliver crexx.c.signal.handler.invalid crexx.c.signal.relay') > 0 then do
+        if name == 'crexx.c.signal.deliver' | name == 'crexx.c.signal.handler.invalid' | name == 'crexx.c.signal.relay' then do
           ignored = slot(op.input(1),store.get(2,b,1),1); if _error <> '' then return
         end
         if name = 'crexx.c.procedure.enter' then group = opid
@@ -1218,7 +1233,7 @@ checked: class
                 call fail('LOWERING: fresh entry requires consume or PROCEDURE before semantic work (' || name || ', operation ' || opid || ')',opid); return
               end
             end
-            if wordpos(name,'core.return crexx.c.exit crexx.c.dynamic.owner.return crexx.c.dynamic.owner.signal') > 0 then do; divergent = 1; leave; end
+            if name == 'core.return' | name == 'crexx.c.exit' | name == 'crexx.c.dynamic.owner.return' | name == 'crexx.c.dynamic.owner.signal' then do; divergent = 1; leave; end
           end
         end
         opid = store.get(3,opid,3)

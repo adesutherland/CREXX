@@ -215,6 +215,7 @@ if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
 endif()
 
 if(NOT CREXX_LEVEL_L_STANDALONE)
+  add_subdirectory(perf)
   add_subdirectory(common)
   add_subdirectory(examples)
   add_subdirectory(tests)

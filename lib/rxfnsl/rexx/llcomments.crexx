@@ -774,8 +774,11 @@ processor: class
         call mask(at,at + take,keep); at = at + take
       end
       if _status = 0 & depth > 0 then do
-        _status = 1; _offset = origin; _openingend = origin + longest
-        _error = 'LL_COMMENT: unclosed ' || word('line block nested',formcode) || ' comment ' || _rules.name(selected) || '; opening bytes [' || origin || ',' || _openingend || ')'
+        _status = 1; _offset = origin; _openingend = origin + longest; formname = ''
+        if formcode = 1 then formname = 'line'
+        else if formcode = 2 then formname = 'block'
+        else if formcode = 3 then formname = 'nested'
+        _error = 'LL_COMMENT: unclosed ' || formname || ' comment ' || _rules.name(selected) || '; opening bytes [' || origin || ',' || _openingend || ')'
       end
       if _capture > 0 & _status < 2 then call recordregion(selected,origin,at,depth = 0)
     end

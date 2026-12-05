@@ -193,11 +193,28 @@ pack: procedure = .binary
   if store.canreserve(0,size) = 0 then return ''x as .binary
   if work.take(owner,size + fields[0]) = 0 then return ''x as .binary
   result = .binary; call binresize result,size
-  <at..u32>(0) result = fields[0]; at = 4
+  <at..u32>(0) result = fields[0]; at = 4; kindcode = .int; bankcode = .int; kstr = .string; bstr = .string
   do i = 1 to fields[0]
     item = fields[i] as .operand
-    <at..u32>(at) result = wordpos(item.kind(),'R I S L P F D C B')
-    <at..u32>(at + 4) result = wordpos(item.bank(),'r g a')
+    kstr = item.kind(); bstr = item.bank()
+    select
+      when kstr == 'R' then kindcode = 1
+      when kstr == 'I' then kindcode = 2
+      when kstr == 'S' then kindcode = 3
+      when kstr == 'L' then kindcode = 4
+      when kstr == 'P' then kindcode = 5
+      when kstr == 'F' then kindcode = 6
+      when kstr == 'D' then kindcode = 7
+      when kstr == 'C' then kindcode = 8
+      when kstr == 'B' then kindcode = 9
+      otherwise kindcode = 0
+    end
+    if bstr == 'r' then bankcode = 1
+    else if bstr == 'g' then bankcode = 2
+    else if bstr == 'a' then bankcode = 3
+    else bankcode = 0
+    <at..u32>(at) result = kindcode
+    <at..u32>(at + 4) result = bankcode
     <at..i64>(at + 8) result = item.index()
     <at..u32>(at + 16) result = item.procedureid()
     <at..u32>(at + 20) result = item.slotid()
@@ -232,10 +249,24 @@ unpack: procedure = .operand
    * checks the complete span before reading or allocating its result. */
   length = <at..u32>(at + 24) bits
   bytes = <at..binary>(at + 28,length) bits
-  kind = word('R I S L P F D C B',<at..u32>(at) bits)
+  kindid = <at..u32>(at) bits; kind = ''
+  select kindid
+    when 1 then kind = 'R'
+    when 2 then kind = 'I'
+    when 3 then kind = 'S'
+    when 4 then kind = 'L'
+    when 5 then kind = 'P'
+    when 6 then kind = 'F'
+    when 7 then kind = 'D'
+    when 8 then kind = 'C'
+    when 9 then kind = 'B'
+    otherwise kind = ''
+  end
   bank = ''; bankid = <at..u32>(at + 4) bits
   /* Zero is the declared nonregister bank sentinel, not a WORD ordinal. */
-  if bankid > 0 then bank = word('r g a',bankid)
+  if bankid = 1 then bank = 'r'
+  else if bankid = 2 then bank = 'g'
+  else if bankid = 3 then bank = 'a'
   return .operand.decoded(kind,bank,<at..i64>(at + 8) bits,bytes,owner,<at..u32>(at + 16) bits,<at..u32>(at + 20) bits)
 
 schema: procedure = .llir..contract

@@ -40,23 +40,25 @@ mappingadmitted: procedure = .int
 firstkind: procedure = .int
   arg kinds_ref = reference .string[], kind = .string
   if <refvalid>(kinds_ref) = 0 then return 0
-  kinds = dereference kinds_ref
+  kinds = dereference kinds_ref; target = lower(kind)
   do i = 1 to kinds[0]
-    if lower(kinds[i]) = lower(kind) then return i
+    if lower(kinds[i]) == target then return i
   end
   return 0
 findfield: procedure = .int
   arg owners_ref = reference .int[], fields_ref = reference .string[], owner = .int, name = .string
   if <refvalid>(owners_ref) = 0 | <refvalid>(fields_ref) = 0 then return 0
-  owners = dereference owners_ref; fields = dereference fields_ref
+  owners = dereference owners_ref; fields = dereference fields_ref; target = lower(name)
   do i = 1 to fields[0]
-    if owners[i] = owner & fields[i] = lower(name) then return i
+    if owners[i] = owner & fields[i] == target then return i
   end
   return 0
 fieldshape: procedure = .int
   arg owner = .int, name = .string, mode = .string, card = .string
-  if owner = 0 | name = '' | wordpos(mode,'text capture operand') = 0 | wordpos(card,'one optional many some') = 0 then return 0
-  if mode = 'text' & card <> 'one' then return -1
+  if owner = 0 | name == '' then return 0
+  if mode \== 'text' & mode \== 'capture' & mode \== 'operand' then return 0
+  if card \== 'one' & card \== 'optional' & card \== 'many' & card \== 'some' then return 0
+  if mode == 'text' & card \== 'one' then return -1
   return 1
 /* Bound cold case folding/comparison without changing public lookup loops. */
 schemawork: procedure = .int

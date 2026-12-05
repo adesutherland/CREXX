@@ -73,7 +73,7 @@ request: class
     else if _recordmode == 'compact' & format == 'graph' then do
       call fail('LL_USAGE: compact records require a generated language artifact'); _status = 2
     end
-    else if wordpos(_workers as .string,'0 1 2 4 8') = 0 then do
+    else if _workers <> 0 & _workers <> 1 & _workers <> 2 & _workers <> 4 & _workers <> 8 then do
       call fail('LL_USAGE: lexer workers must be 0, 1, 2, 4 or 8'); _status = 2
     end
     else _status = generate(source,format,filename,limits,rxl)
@@ -129,8 +129,9 @@ request: class
       call fail(filename || ': ' || llsource..diagnostic(source,checked.offset(),'LL_SPECIFICATION',checked.error())); return 1
     end
     doc = .llfront..document(source as .string,0,limits,rxl)
-    if doc.run() <> 0 then do
-      if doc.run() = 4 then call fail(filename || ': ' || doc.error())
+    dstatus = doc.run()
+    if dstatus <> 0 then do
+      if dstatus = 4 then call fail(filename || ': ' || doc.error())
       else call fail(filename || ': LL_GRAMMAR: ' || doc.error())
       return 1
     end
@@ -148,8 +149,9 @@ request: class
     if doc.units() <> 'tokens' then do
       call fail('LL_BACKEND: generated DFA/LR requires parser input tokens'); return 1
     end
-    if doc.root() > 0 & wordpos(doc.backend(),'lr1 ll1 packrat earley pratt') = 0 then do
-      call fail('LL_BACKEND: unknown or unavailable backend ' || doc.backend() || '; available: lr1, ll1, packrat, earley, pratt'); return 1
+    bname = doc.backend()
+    if doc.root() > 0 & bname \== 'lr1' & bname \== 'll1' & bname \== 'packrat' & bname \== 'earley' & bname \== 'pratt' then do
+      call fail('LL_BACKEND: unknown or unavailable backend ' || bname || '; available: lr1, ll1, packrat, earley, pratt'); return 1
     end
     if doc.regiontoken() >= 0 & doc.backend() <> 'lr1' then do
       call fail('LL_REGION_CAPABILITY: the initial regional provider requires an LR(1) outer parser'); return 1
@@ -852,17 +854,32 @@ request: class
     return
   asmquote: method = .string
     arg text = .string
+    /* Fast path: printable ASCII without backslash or double-quote needs no escaping. */
+    raw = text as .binary; rawlen = <blen>(raw); i = .int; ch = .int
+    needs_escape = 0; has_ctrl = 0
+    do i = 0 to rawlen - 1
+      ch = <at..u8>(i) raw
+      if ch < 32 | ch = 34 | ch = 92 | ch = 127 then do
+        needs_escape = 1
+        if (ch < 32 & ch <> 9 & ch <> 10 & ch <> 13) | ch = 127 then do
+          has_ctrl = 1; leave
+        end
+      end
+    end
+    if needs_escape = 0 then return '"' || text || '"'
     /* RXAS uses C-style escapes. Escape backslashes before quotes. */
     escaped = changestr('\',text,'\\')
     escaped = changestr('"',escaped,'\"')
     escaped = changestr('0a'x,escaped,'\n')
     escaped = changestr('0d'x,escaped,'\r')
     escaped = changestr('09'x,escaped,'\t')
-    do control = 0 to 31
-      if control = 9 | control = 10 | control = 13 then iterate
-      escaped = changestr(d2c(control),escaped,'\x' || right(d2x(control),2,'0'))
+    if has_ctrl then do
+      do control = 0 to 31
+        if control = 9 | control = 10 | control = 13 then iterate
+        escaped = changestr(d2c(control),escaped,'\x' || right(d2x(control),2,'0'))
+      end
+      escaped = changestr('7F'x,escaped,'\x7F')
     end
-    escaped = changestr('7F'x,escaped,'\x7F')
     return '"' || escaped || '"'
 
   /** Small typed facades; all lifecycle and algorithms live in the common runtime. */
@@ -979,7 +996,8 @@ request: class
         call asmcall(2,'llannotation.entry.§factory',2)
         call asmwrap(full || '_entry',2)
         do operation = 1 to 2
-          member = word('error size',operation); resulttype = word('.string .int',operation)
+          if operation = 1 then do; member = 'error'; resulttype = '.string'; end
+          else do; member = 'size'; resulttype = '.int'; end
           call asmheader(full || '.' || member,resulttype,'')
           call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
           call asmcall(0,'llannotation.store.' || member,1)
@@ -999,8 +1017,8 @@ request: class
           call asmcall(0,'llannotation.store.put',5)
           call line('  swap r5,r7'); call line('  unlink r5'); call line('  ret r0')
           do operation = 1 to 2
-            member = word('get has',operation); resulttype = '.int'
-            if operation = 1 then resulttype = shape.type(p)
+            if operation = 1 then do; member = 'get'; resulttype = shape.type(p); end
+            else do; member = 'has'; resulttype = '.int'; end
             call asmheader(full || '_entry.' || member || shape.name(p),resulttype,'')
             call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
             call asmload(8,p as .string)
@@ -1031,10 +1049,19 @@ request: class
         call line('  ret r0')
       end
     end
-    symbols = 'llannotation.contract.§factory llannotation.contract.add llannotation.store.§factory llannotation.store.finish llannotation.store.put llannotation.store.error llannotation.store.size llannotation.entry.§factory llannotation.entry.get llannotation.entry.has llflow.mapping.§factory llflow.mapping.add llflow.graph.§factory'
-    do i = 1 to words(symbols)
-      call asmimport(word(symbols,i))
-    end
+    call asmimport('llannotation.contract.§factory')
+    call asmimport('llannotation.contract.add')
+    call asmimport('llannotation.store.§factory')
+    call asmimport('llannotation.store.finish')
+    call asmimport('llannotation.store.put')
+    call asmimport('llannotation.store.error')
+    call asmimport('llannotation.store.size')
+    call asmimport('llannotation.entry.§factory')
+    call asmimport('llannotation.entry.get')
+    call asmimport('llannotation.entry.has')
+    call asmimport('llflow.mapping.§factory')
+    call asmimport('llflow.mapping.add')
+    call asmimport('llflow.graph.§factory')
     return
   asmclass: method = .void
     arg full = .string, member = .string, type = .string

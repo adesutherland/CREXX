@@ -24,6 +24,7 @@ on generator implementation and qualification details.
 | [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations and graph/effect proofs. |
 | [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records and register assignment. |
 | [IR execution](doc/execute-design.md) | Trusted runtime handlers, manifests, leases, frame lifetime and suspension. |
+| [Performance toolkit](perf/README.md) | `rxbvm_audit` VM sampler/census and `llperf` static Level L scanner, profiler and scaling probe. |
 
 Level L is reusable language-engineering infrastructure. RexxScript 1 is its
 first product consumer; the library has no dependency on RexxScript values,

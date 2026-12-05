@@ -61,6 +61,9 @@ session: class
   _failureguard = .int[]
   _edgeguard = .int[]
   _callactuals = .string[]
+  _callactualstart = .int[]
+  _callactualcount = .int[]
+  _callactualops = .int[]
   _callprefix = .string[]
   _callunsafe = .int[]
   _callcount = .int[]
@@ -216,57 +219,80 @@ session: class
     /* The stream owns the one canonical row. This synchronous borrow keeps
      * it shared; reserve extracted fragments and cells before their writes. */
     if charge(3 * extent + 65,extent + 576) = 0 then return 0
+    cols = .string[]; w = 0; wstart = 0; inword = 0; raw = text as .binary
+    pos = .int; ch = .int; acount = .int
+    do pos = 0 to extent - 1
+      ch = <at..u8>(pos) raw
+      if ch <= 32 then do
+        if inword then do
+          w = w + 1; cols[w] = substr(text,wstart,pos - wstart + 1); inword = 0
+        end
+      end
+      else if inword = 0 then do
+        wstart = pos + 1; inword = 1
+      end
+    end
+    if inword then do; w = w + 1; cols[w] = substr(text,wstart,extent - wstart + 1); end
+    do i = w + 1 to 133; cols[i] = ''; end
     n = _mnemonics[0] + 1; at = (n - 1) * 64 + 1
-    _mnemonics[n] = word(text,1); _signatures[n] = word(text,2)
-    if _signatures[n] = '-' then _signatures[n] = ''
+    _mnemonics[n] = cols[1]; _signatures[n] = cols[2]
+    if _signatures[n] == '-' then _signatures[n] = ''
     do i = 0 to 63; _descriptors[at + i] = 0; end
-    _descriptors[at] = word(text,4) as .int
-    _descriptors[at + 1] = word(text,3) as .int
-    _descriptors[at + 2] = word(text,7) as .int
-    _descriptors[at + 3] = word(text,5) as .int
-    _descriptors[at + 4] = word(text,6) as .int
-    _descriptors[at + 5] = word(text,132) as .int
-    _descriptors[at + 6] = word(text,133) as .int
-    _descriptors[at + 7] = word(text,33) as .int
-    _descriptors[at + 8] = word(text,34) as .int
-    _descriptors[at + 9] = word(text,35) as .int
-    _descriptors[at + 10] = word(text,36) as .int
-    _descriptors[at + 11] = word(text,37) as .int
-    _descriptors[at + 12] = word(text,68) as .int
-    _descriptors[at + 13] = word(text,69) as .int
-    _descriptors[at + 14] = word(text,70) as .int
-    _descriptors[at + 15] = word(text,71) as .int
-    _descriptors[at + 16] = word(text,103) as .int
-    _descriptors[at + 17] = word(text,107) as .int
-    _descriptors[at + 18] = word(text,32) as .int
-    _descriptors[at + 19] = word(text,46) as .int
-    _descriptors[at + 20] = word(text,30) as .int
-    _descriptors[at + 21] = word(text,65) as .int
-    _descriptors[at + 22] = word(text,108) as .int
-    _descriptors[at + 23] = word(text,23) as .int
-    _descriptors[at + 51] = word(text,15) as .int
-    _descriptors[at + 52] = word(text,16) as .int
-    recipe = word(text,53); if recipe = '-' then recipe = ''
+    _descriptors[at] = cols[4] as .int
+    _descriptors[at + 1] = cols[3] as .int
+    _descriptors[at + 2] = cols[7] as .int
+    _descriptors[at + 3] = cols[5] as .int
+    _descriptors[at + 4] = cols[6] as .int
+    _descriptors[at + 5] = cols[132] as .int
+    _descriptors[at + 6] = cols[133] as .int
+    _descriptors[at + 7] = cols[33] as .int
+    _descriptors[at + 8] = cols[34] as .int
+    _descriptors[at + 9] = cols[35] as .int
+    _descriptors[at + 10] = cols[36] as .int
+    _descriptors[at + 11] = cols[37] as .int
+    _descriptors[at + 12] = cols[68] as .int
+    _descriptors[at + 13] = cols[69] as .int
+    _descriptors[at + 14] = cols[70] as .int
+    _descriptors[at + 15] = cols[71] as .int
+    _descriptors[at + 16] = cols[103] as .int
+    _descriptors[at + 17] = cols[107] as .int
+    _descriptors[at + 18] = cols[32] as .int
+    _descriptors[at + 19] = cols[46] as .int
+    _descriptors[at + 20] = cols[30] as .int
+    _descriptors[at + 21] = cols[65] as .int
+    _descriptors[at + 22] = cols[108] as .int
+    _descriptors[at + 23] = cols[23] as .int
+    _descriptors[at + 51] = cols[15] as .int
+    _descriptors[at + 52] = cols[16] as .int
+    recipe = cols[53]; if recipe == '-' then recipe = ''
     _bindingtext[n] = recipe
-    _callactuals[n] = translate(word(text,49),' ',',')
-    if _callactuals[n] = '-' then _callactuals[n] = ''
-    _callprefix[n] = word(text,50); if _callprefix[n] = '-' then _callprefix[n] = ''
-    _descriptors[at + 53] = word(text,47) as .int
-    _descriptors[at + 54] = word(text,48) as .int
-    _descriptors[at + 55] = word(text,81) as .int
-    _descriptors[at + 56] = word(text,118) = 'known'
-    _descriptors[at + 57] = word(text,26) as .int
-    _descriptors[at + 58] = word(text,27) as .int
-    _descriptors[at + 59] = word(text,28) as .int
-    _descriptors[at + 60] = word(text,109) as .int
-    _signalnames[n] = word(text,19); if _signalnames[n] = '-' then _signalnames[n] = ''
-    _policynames[n] = word(text,29); if _policynames[n] = '-' then _policynames[n] = ''
-    readbits = word(text,9); writebits = word(text,10); knownbits = word(text,42)
-    reads = translate(word(text,13),' ',','); writes = translate(word(text,14),' ',','); clears = translate(word(text,31),' ',',')
+    _callactuals[n] = translate(cols[49],' ',',')
+    if _callactuals[n] == '-' then _callactuals[n] = ''
+    _callactualstart[n] = _callactualops[0] + 1; acount = 0
+    if _callactuals[n] \== '' then do
+      do i = 1 to words(_callactuals[n])
+        _callactualops[_callactualops[0] + 1] = word(_callactuals[n],i) as .int
+        acount = acount + 1
+      end
+    end
+    _callactualcount[n] = acount
+    _callprefix[n] = cols[50]; if _callprefix[n] == '-' then _callprefix[n] = ''
+    _descriptors[at + 53] = cols[47] as .int
+    _descriptors[at + 54] = cols[48] as .int
+    _descriptors[at + 55] = cols[81] as .int
+    _descriptors[at + 56] = cols[118] == 'known'
+    _descriptors[at + 57] = cols[26] as .int
+    _descriptors[at + 58] = cols[27] as .int
+    _descriptors[at + 59] = cols[28] as .int
+    _descriptors[at + 60] = cols[109] as .int
+    _signalnames[n] = cols[19]; if _signalnames[n] == '-' then _signalnames[n] = ''
+    _policynames[n] = cols[29]; if _policynames[n] == '-' then _policynames[n] = ''
+    readbits = cols[9]; writebits = cols[10]; knownbits = cols[42]
+    reads = translate(cols[13],' ',','); writes = translate(cols[14],' ',','); clears = translate(cols[31],' ',',')
     do i = 1 to length(_signatures[n])
       /* Component projections describe a type, not whether this operand
        * actually reads/writes it. The owning effect bits select the event. */
-      bit = 2 ** (i - 1)
+      bit = 1 <shl> (i - 1)
       if substr(readbits,i,1) = '1' then do
         _descriptors[at + 61] = _descriptors[at + 61] + bit
         _descriptors[at + 24 + (i - 1) * 3] = word(reads,i) as .int
@@ -837,7 +863,7 @@ session: class
       /* Mapping verbs change a pointer table, never its pointee. */
       if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'swap' | name == 'swapn') then iterate
       if name = 'load' & machine.fieldtype(rowid,1) = 'R' & machine.fieldtype(rowid,2) = 'R' then iterate
-      bit = 2 ** (i - 1)
+      bit = 1 <shl> (i - 1)
       /* A missing projection on a genuine unknown writer is not an empty
        * write. Known status-only and pointer-only operations keep their
        * published empty component set. */
@@ -882,8 +908,8 @@ session: class
     if versions.clobber(point,previous,0,0,0,'dynamic') = 0 then return 0
     if versions.clobber(point,previous,0,0,0,'external') = 0 then return 0
     n = (at - 1) <idiv> 64 + 1
-    do i = 1 to words(_callactuals[n])
-      ordinal = word(_callactuals[n],i) as .int; target = rowreg(rowid,ordinal)
+    do i = _callactualstart[n] to _callactualstart[n] + _callactualcount[n] - 1
+      ordinal = _callactualops[i]; target = rowreg(rowid,ordinal)
       if target = 0 then return havoc(point,previous,0)
       if versions.clobber(point,point,_reglocation[target],0,0,'target') = 0 then return 0
     end
@@ -1042,7 +1068,7 @@ session: class
               do i = 1 to machine.arity(rowid)
                 target = rowreg(rowid,i); if target = 0 then iterate
                 writes = _descriptors[at + 25 + (i - 1) * 3]
-                if writes = 0 & (_descriptors[at + 62] <and> (2 ** (i - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (i - 1))) = 0 then writes = 511
+                if writes = 0 & (_descriptors[at + 62] <and> (1 <shl> (i - 1))) <> 0 & (_descriptors[at + 63] <and> (1 <shl> (i - 1))) = 0 then writes = 511
                 if writes = 0 then iterate
                 bit = 1
                 do domain = 1 to 9
@@ -1420,9 +1446,9 @@ session: class
         if aggregatecallvisible(position,selected,guard,count) = 0 then iterate
         if aggregateexpose(position,selected,1) = 0 then return 0
       end
-      do i = 1 to words(_callactuals[n])
+      do i = _callactualstart[n] to _callactualstart[n] + _callactualcount[n] - 1
         if charge(1) = 0 then return 0
-        ordinal = word(_callactuals[n],i) as .int; selected = rowreg(rowid,ordinal)
+        ordinal = _callactualops[i]; selected = rowreg(rowid,ordinal)
         if selected > 0 then do; if aggregateexpose(position,selected,1) = 0 then return 0; end
       end
     end
@@ -1430,7 +1456,7 @@ session: class
       if charge(1) = 0 then return 0
       selected = rowreg(rowid,i); if selected = 0 then iterate
       if (_descriptors[at + 4] <and> 64) <> 0 then do
-        if (_descriptors[at + 61] <and> (2 ** (i - 1))) <> 0 then do
+        if (_descriptors[at + 61] <and> (1 <shl> (i - 1))) <> 0 then do
           if aggregateexpose(position,selected) = 0 then return 0
         end
       end
@@ -1535,10 +1561,10 @@ session: class
       else do
         at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
         mask = _descriptors[at + 25 + (ordinal - 1) * 3] <or> _descriptors[at + 26 + (ordinal - 1) * 3]
-        if mask = all & (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) = 0 then do
+        if mask = all & (_descriptors[at + 61] <and> (1 <shl> (ordinal - 1))) = 0 then do
           if _bindingtext[(at - 1) <idiv> 64 + 1] == '' then return position
         end
-        if (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) <> 0 then last = position
+        if (_descriptors[at + 61] <and> (1 <shl> (ordinal - 1))) <> 0 then last = position
       end
       entry = _agnext[entry]
     end
@@ -1842,7 +1868,7 @@ session: class
       if ordinal > 0 then do
         rowid = held.row(position); at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
         if _descriptors[at + 26 + (ordinal - 1) * 3] = all then do
-          if (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) = 0 then reset = position
+          if (_descriptors[at + 61] <and> (1 <shl> (ordinal - 1))) = 0 then reset = position
         end
       end
       entry = _agnext[entry]
@@ -1871,7 +1897,7 @@ session: class
       do j = 1 to machine.arity(rowid)
         ordinal = rowreg(rowid,j); if ordinal = 0 then iterate
         writes = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
-        unknownwrite = writes = 0 & (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0
+        unknownwrite = writes = 0 & (_descriptors[at + 62] <and> (1 <shl> (j - 1))) <> 0 & (_descriptors[at + 63] <and> (1 <shl> (j - 1))) = 0
         if writes = 0 & unknownwrite = 0 then iterate
         state = point(rowid); other = storage(state,_reglocation[ordinal])
         if other = 0 | tighten() = 0 then return 0
@@ -1907,7 +1933,7 @@ session: class
           at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
           recipe = _bindingtext[(at - 1) <idiv> 64 + 1]
           if pos('endlife:',recipe) <> 1 then do
-            if (_descriptors[at + 61] <and> (2 ** (ordinal - 1))) <> 0 then last = position
+            if (_descriptors[at + 61] <and> (1 <shl> (ordinal - 1))) <> 0 then last = position
           end
         end
       end
@@ -2083,10 +2109,10 @@ session: class
       flagrule = catalog.flagrule(opcode)
       do j = 1 to machine.arity(rowid)
         selected = session.rowreg(rowid,j); if selected = 0 then iterate
-        reads = (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0
+        reads = (_descriptors[at + 61] <and> (1 <shl> (j - 1))) <> 0
         writes = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
         flagwriter = catalog.flagtarget(opcode) = j & (flagrule == 'band-replace' | flagrule == 'or')
-        unknownwrite = writes = 0 & (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0
+        unknownwrite = writes = 0 & (_descriptors[at + 62] <and> (1 <shl> (j - 1))) <> 0 & (_descriptors[at + 63] <and> (1 <shl> (j - 1))) = 0
         selecteddepth = 0
         if _agstamp[selected] = _aggeneration then selecteddepth = _agview[selected]
         if selecteddepth > 0 then do
@@ -2275,18 +2301,19 @@ session: class
    * and its new destination value has a separate physical-use lifetime. */
   indexvalues: method = .int
     versionsref = reference _versions; versions = dereference versionsref
-    i = .int; n = .int; child = .int; link = .int; count = .int
+    i = .int; n = .int; child = .int; link = .int; count = .int; ordinal = .int
+    if tighten() = 0 then return 0
     do forever
       n = versions.metrics('values')
       if n <= _vindexed then leave
       if valuespace(n) = 0 then return 0
       i = _vindexed + 1
       do while i <= n
-        kind = versions.valuekind(i); if settle() = 0 then return 0
-        if kind = 'phi' then do
-          count = versions.inputs(i); if settle() = 0 then return 0
+        count = versions.phicount(i)
+        if count > 0 then do
+          if settle() = 0 then return 0
           do ordinal = 1 to count
-            child = versions.input(i,ordinal); if settle() = 0 then return 0
+            child = versions.phiinput(i,ordinal)
             if child = 0 then iterate
             if valuespace(versions.metrics('values')) = 0 then return 0
             if charge(1,16) = 0 then return 0
@@ -2295,6 +2322,7 @@ session: class
         end
         i = i + 1
       end
+      if settle() = 0 then return 0
       _vindexed = n
     end
     return 1
@@ -2308,7 +2336,7 @@ session: class
   read: method = .int
     arg state = .int, selected = .int, mask = .int, rowid = .int, domain = .int, ordinal = 0, kind = 0
     if selected < 1 then return 1
-    bit = 2 ** (domain - 1)
+    bit = 1 <shl> (domain - 1)
     if _wanted[domain] = 0 | (mask <and> bit) = 0 then return 1
     root = storage(state,_reglocation[selected])
     value = 0; if root > 0 then value = component(state,root,domain)
@@ -2338,7 +2366,7 @@ session: class
       do j = 1 to machine.arity(rowid)
         selected = rowreg(rowid,j); if selected = 0 then iterate
         mask = _descriptors[at + 24 + (j - 1) * 3]
-        if mask = 0 & (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0 then mask = 511
+        if mask = 0 & (_descriptors[at + 61] <and> (1 <shl> (j - 1))) <> 0 then mask = 511
         if (semantics <and> 64) <> 0 & mask <> 0 then _escape[selected] = 1
       end
     end
@@ -2351,7 +2379,7 @@ session: class
    * domain retains the original observation order and appends stable use IDs. */
   uses: method = .int
     arg domain = .int, required = 0
-    bit = 2 ** (domain - 1)
+    bit = 1 <shl> (domain - 1)
     i = .int
     if _zerousesready = 0 then do
       if prepareuses() = 0 then return 0
@@ -2402,7 +2430,7 @@ session: class
         selected = rowreg(rowid,j); if selected = 0 then iterate
         mask = _descriptors[at + 24 + (j - 1) * 3]
         readkind = 0
-        if mask = 0 & (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0 then do; mask = 511; readkind = 2; end
+        if mask = 0 & (_descriptors[at + 61] <and> (1 <shl> (j - 1))) <> 0 then do; mask = 511; readkind = 2; end
         if (semantics <and> 64) <> 0 & mask <> 0 then mask = 511
         if mask > 0 then do; if read(state,selected,mask,rowid,domain,j,readkind) = 0 then return 0; end
       end
@@ -2796,7 +2824,7 @@ session: class
     arg value = .int, destination = .int, source = .int, domain = .int, sourcevalue = .int, sourceplace = .int
     if selectuses(value,destination,domain) = 0 | _selectedcount = 0 then return 0
     machine = dereference _stream; held = dereference _epoch
-    bit = 2 ** (domain - 1)
+    bit = 1 <shl> (domain - 1)
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
       if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then return 0
@@ -2898,7 +2926,7 @@ session: class
         if charge(10) = 0 then return 0
         selected = rowreg(rowid,j); if selected = 0 then iterate
         mask = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
-        if (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0 then mask = 511
+        if (_descriptors[at + 62] <and> (1 <shl> (j - 1))) <> 0 & (_descriptors[at + 63] <and> (1 <shl> (j - 1))) = 0 then mask = 511
         bit = 1
         do d = 1 to 9
           if (mask <and> bit) <> 0 then writes[(selected - 1) * 9 + d] = i
@@ -2982,7 +3010,7 @@ session: class
       if temporary = 0 | destination = 0 | temporary = destination | rowreg(copied,2) <> temporary then iterate
       if _regbank[temporary] <> 0 | _regbank[destination] <> 0 then iterate
       domain = 1; if name = 'fcopy' then domain = 2
-      bit = 2 ** (domain - 1); if _descriptors[at + 25] <> bit then iterate
+      bit = 1 <shl> (domain - 1); if _descriptors[at + 25] <> bit then iterate
       before = point(producer); one = storage(before,_reglocation[temporary]); two = storage(before,_reglocation[destination])
       /* The destination coordinate is preserved, including named metadata;
        * only the unobserved temporary is retired by producer forwarding. */
@@ -3362,7 +3390,7 @@ session: class
       inputdomain = 1; if name = 'fcopy' then inputdomain = 2
       at = descriptor(machine.opcode(derived)); if at = 0 then return 0
       outputdomain = maskdomain(_descriptors[at + 25])
-      if _descriptors[at + 7] = 0 | outputdomain = 0 | outputdomain = inputdomain | _descriptors[at + 9] <> 2 ** (inputdomain - 1) then iterate
+      if _descriptors[at + 7] = 0 | outputdomain = 0 | outputdomain = inputdomain | _descriptors[at + 9] <> (1 <shl> (inputdomain - 1)) then iterate
       if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 11] <> 0 then iterate
       if _descriptors[at + 26] <> 0 then iterate
       copyat = descriptor(machine.opcode(copied)); if copyat = 0 then return 0
@@ -3394,7 +3422,7 @@ session: class
         if machine.kind(held.row(stop)) = 'instruction' then leave
         stop = stop + 1
       end
-      bit = 2 ** (outputdomain - 1)
+      bit = 1 <shl> (outputdomain - 1)
       do j = 1 to _selectedcount
         use = _selecteduses[j]; rowid = _userow[use]
         if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then do; valid = 0; iterate; end

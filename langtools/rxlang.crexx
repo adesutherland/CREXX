@@ -38,7 +38,7 @@ main: procedure = .int
       if workersoption then do; say 'LL_USAGE: repeated --lexer-workers'; return 2; end
       workersoption = 1; i = i + 1
       if i > argv[0] then do; say 'LL_USAGE: --lexer-workers requires 0, 1, 2, 4 or 8'; return 2; end
-      if wordpos(argv[i],'0 1 2 4 8') = 0 then do; say 'LL_USAGE: lexer workers must be 0, 1, 2, 4 or 8'; return 2; end
+      if argv[i] \== '0' & argv[i] \== '1' & argv[i] \== '2' & argv[i] \== '4' & argv[i] \== '8' then do; say 'LL_USAGE: lexer workers must be 0, 1, 2, 4 or 8'; return 2; end
       workers = argv[i] as .int
     end
     else if argv[i] = '--lexer-in' | argv[i] = '--lexer-out' then do

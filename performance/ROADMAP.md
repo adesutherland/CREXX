@@ -26,6 +26,33 @@ complete usable generated worker and matched execution comparison. Remaining
 opcode work supports concrete self-build blockers/costs; it must not replace
 that outcome with an exhaustive inventory or isolated tuning programme.
 
+**LEVEL-L-PERF-01 — packaged toolkit and bottom-up Level L optimisation (`rxvm` branch, 2026-12-05).**
+Production [`langtools/perf/`](../langtools/perf/README.md) packages zero-LLVM
+`rxbvm_audit` (statistical `ITIMER_PROF` CPU sampling, deterministic bytecode/call/value-shape/memoization
+census, and bounded `CREXX_RXVM_AUDIT_MAX_INSNS` / `CREXX_RXVM_AUDIT_WALL_SEC`
+stack dumps) alongside `llperf` (`scan`, `profile`, `report`, `scale`, including
+`.rxas` `inlined-self-copy` / `inlined-member-copy` detection for `rxc` AST-inliner
+receiver deep-copies) into `bin/` with no `research/` dependency. Guided by
+`llperf`, bottom-up repairs across `lib/rxfnsl/`, `langtools/`,
+`research/level-l/toolchain/` and `research/level-l/compilers/` replaced
+by-value composite argument clones with read-only `expose` borrows, quadratic
+`word()`/`words()`/`wordpos()` loops with single-pass byte/index scans and strict
+`==` tag checks, recursive `llirssa` projections (`project`, `storagebody`) with
+explicit frame stacks, per-step work-debit calls with fast integer ceilings, and
+inlined receiver deep-copy bombs (`llcprocedureprotocol.checked.preparepackets`,
+`llirssa.persistent`, `llbinmeta.catalog`, `lltfrontend.request`, and per-opcode
+`llrxas.program` catalogue queries). On Mac (`arm64`, exact SHA-256 output parity):
+- `rxlang` (`levell.levell --rxas`, `L1 == L2` bootstrap verified): `0.993 s` ->
+  `0.200 s` (`4.97×`), `709.1M` -> `70.3M` bytecodes (`10.08×` reduction).
+- `llrxas` (`records.rxas --opt-level 1 --work 100000000`): stock `rxbvm`
+  `5.354 s` -> `2.279 s` (`2.35×`), `2.160B` -> `775.5M` bytecodes (`2.78×`
+  fewer), `66.68M` -> `20.00M` calls (`3.33×` fewer); `1.363 s` warm on
+  `rxbvm_jit` (`CREXX_RXVM_JIT=auto`, `3.93×` vs baseline stock `rxbvm`).
+- `llrxc-c` (`classic_bench.rexx`): stock `rxbvm` `5.550 s` -> `1.817 s`
+  (`3.05×`), `1.572 s` warm on `rxbvm_jit` (`3.53×` vs baseline stock `rxbvm`).
+Wider platform/release qualification and E4 self-build gates remain open under
+their owning plans.
+
 **RPERF-ISA01 — approved, in progress.** The existing
 [Level L plan](../research/level-l/toolchain/PLAN.md#focused-sequence-and-decision-points)
 owns the measured hot-opcode simplification: integer component writes and ICOPY

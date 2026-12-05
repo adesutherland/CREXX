@@ -24,9 +24,10 @@ view: class
     if source.validate() = 0 | root < 1 | root > source.size() then do
       _error = 'invalid source tree'; return
     end
-    current = .int; top = .int; a = .int; b = .int
-    counts = .int[]; pending = .int[]; output = 0; entries = 0
-    do node = 1 to source.size()
+    current = .int; top = .int; a = .int; b = .int; kind = .int; kept = .int
+    counts = .int[]; pending = .int[]; keptnodes = .int[]; output = 0; entries = 0
+    totalnodes = source.size()
+    do node = 1 to totalnodes
       a = source.left(node); b = source.right(node); ca = 0; cb = 0
       if a > 0 then ca = counts[a]
       if b > 0 then cb = counts[b]
@@ -40,7 +41,10 @@ view: class
           _error = lllimits..describe('tree.entries',limit,limit + 1); return
         end
       end
-      kept = source.kind(node) = 5 | (source.kind(node) = 1 & left(source.label(node),7) <> 'symbol.')
+      kind = source.kind(node); kept = 0
+      if kind = 5 then kept = 1
+      else if kind = 1 then kept = left(source.label(node),7) \== 'symbol.'
+      keptnodes[node] = kept
       if kept then do
         if entries > 9223372036854775807 - output then do; _error = 'LL_REPRESENTATION_LIMIT: named tree entries'; return; end
         if ca + cb > 9223372036854775807 - entries - output - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: named tree entries'; return; end
@@ -66,8 +70,7 @@ view: class
         do while top > 0
           current = pending[top]; top = top - 1
           if counts[current] = 0 then iterate
-          named = source.kind(current) = 5 | (source.kind(current) = 1 & left(source.label(current),7) <> 'symbol.')
-          if named then do
+          if keptnodes[current] then do
             output = output + 1; _children[output] = current
           end
           else do
@@ -88,7 +91,7 @@ view: class
     else do
       current = root
       do forever
-        if source.kind(current) = 5 | (source.kind(current) = 1 & left(source.label(current),7) <> 'symbol.') then leave
+        if keptnodes[current] then leave
         a = source.left(current); b = source.right(current)
         if a > 0 then do
           if counts[a] > 0 then do
@@ -117,18 +120,19 @@ view: class
    * within the current named node, never borrowing a nested rule's field. */
   fieldcount: method = .int
     arg node = .int, name = .string
-    total = 0
+    total = 0; target = '@field.' || lower(name); base = _first[node]
     do i = 1 to _counts[node]
-      field = _children[_first[node] + i - 1]
-      if _source.label(field) = '@field.' || lower(name) then total = total + 1
+      field = _children[base + i - 1]
+      if _source.label(field) == target then total = total + 1
     end
     return total
   field: method = .int
     arg node = .int, name = .string, occurrence = 1
     if occurrence < 1 then return 0
+    target = '@field.' || lower(name); base = _first[node]
     do i = 1 to _counts[node]
-      field = _children[_first[node] + i - 1]
-      if _source.label(field) <> '@field.' || lower(name) then iterate
+      field = _children[base + i - 1]
+      if _source.label(field) \== target then iterate
       occurrence = occurrence - 1
       if occurrence = 0 then return field
     end

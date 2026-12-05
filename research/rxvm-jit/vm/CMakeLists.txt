@@ -57,18 +57,21 @@ function(crexx_add_jit_research_vm target)
 endfunction()
 crexx_add_jit_research_vm(rxbvm_jit)
 
-# Lightweight O(1) stock-dispatch sampler + instruction/redundancy census tool.
-add_executable(rxbvm_audit
-               "${CMAKE_SOURCE_DIR}/interpreter/rxvmmain.c"
-               "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
-               rxvm_jit_audit.c)
-crexx_apply_vm_compile_resource_pool(rxbvm_audit)
-target_compile_definitions(rxbvm_audit PRIVATE
-        $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>
-        "RXVM_INSTRUMENTATION_BACKEND=\"${CMAKE_CURRENT_SOURCE_DIR}/rxvm_jit_audit.h\"")
-target_include_directories(rxbvm_audit PRIVATE
-        $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
-target_link_libraries(rxbvm_audit PRIVATE rxbvml rxpashim)
+# rxbvm_audit is packaged in langtools/perf; define a fallback only for CREXX_LEVEL_L_STANDALONE.
+if(CREXX_LEVEL_L_STANDALONE AND NOT TARGET rxbvm_audit)
+    add_executable(rxbvm_audit
+                   "${CMAKE_SOURCE_DIR}/interpreter/rxvmmain.c"
+                   "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
+                   rxvm_jit_audit.c)
+    crexx_apply_vm_compile_resource_pool(rxbvm_audit)
+    target_compile_definitions(rxbvm_audit PRIVATE
+            $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>
+            "RXVM_INSTRUMENTATION_BACKEND=\"${CMAKE_CURRENT_SOURCE_DIR}/rxvm_jit_audit.h\"")
+    target_include_directories(rxbvm_audit PRIVATE
+            $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
+    target_link_libraries(rxbvm_audit rxvmref rxbin rxbvml rxpashim)
+    crexx_enable_vm_platform(rxbvm_audit)
+endif()
 
 option(CREXX_RXVM_JIT_DISPATCH_CONTROLS "Build RXVM JIT dispatch comparison executables" OFF)
 if(CREXX_RXVM_JIT_DISPATCH_CONTROLS)

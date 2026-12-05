@@ -1110,7 +1110,23 @@ arena: class
     return 0
   width: method = .int
     arg table = .int
-    return word('6 4 12 4 4 1 1 2 6 2 4 3 1',table) as .int
+    select table
+      when 1 then return 6
+      when 2 then return 4
+      when 3 then return 12
+      when 4 then return 4
+      when 5 then return 4
+      when 6 then return 1
+      when 7 then return 1
+      when 8 then return 2
+      when 9 then return 6
+      when 10 then return 2
+      when 11 then return 4
+      when 12 then return 3
+      when 13 then return 1
+      otherwise call bad('LL_IR_TABLE: unknown table')
+    end
+    return 0
   get: method = .int
     arg table = .int, row = .int, col = .int
     select table
@@ -1386,7 +1402,19 @@ arena: class
     return get(7,get(3,op,8) + index - 1,1)
   opname: method = .string
     arg opcode = .int
-    if opcode >= 1 & opcode <= 10 then return 'core.' || word('constant argument load store jump branch return hasarg optionalargument protect',opcode)
+    select opcode
+      when 1 then return 'core.constant'
+      when 2 then return 'core.argument'
+      when 3 then return 'core.load'
+      when 4 then return 'core.store'
+      when 5 then return 'core.jump'
+      when 6 then return 'core.branch'
+      when 7 then return 'core.return'
+      when 8 then return 'core.hasarg'
+      when 9 then return 'core.optionalargument'
+      when 10 then return 'core.protect'
+      otherwise nop
+    end
     schema = dereference _contract.data()
     if opcode > 16 & opcode <= schema.ops() + 16 then return schema.opname(opcode - 16)
     return '<unknown>'
@@ -1513,7 +1541,10 @@ arena: class
         if originid < 1 | originid > count(9) then call fail('LL_IR_ORIGIN: operation has no valid origin',op)
         if (opcode < 1 | opcode > 10) & (opcode <= 16 | opcode > schema.ops() + 16) then call fail('LL_IR_OPCODE: unknown operation',op)
         do k = 1 to 3
-          tableid = word('6 4 7',k) as .int; column = 2 + 2 * k
+          if k = 1 then tableid = 6
+          else if k = 2 then tableid = 4
+          else tableid = 7
+          column = 2 + 2 * k
           start = get(3,op,column); total = get(3,op,column + 1)
           if start < 1 | total > count(tableid) | start > count(tableid) - total + 1 then call fail('LL_IR_RANGE: invalid operand/result/edge range',op)
         end
@@ -1993,7 +2024,16 @@ origin: class
 
   kind: method = .string
     call require(); store = dereference _owner
-    return word('exact composite derived synthetic recovered',store.get(9,_id,4))
+    kindcode = store.get(9,_id,4)
+    select kindcode
+      when 1 then return 'exact'
+      when 2 then return 'composite'
+      when 3 then return 'derived'
+      when 4 then return 'synthetic'
+      when 5 then return 'recovered'
+      otherwise return ''
+    end
+    return ''
   filename: method = .string
     call require(); store = dereference _owner
     return store.text(store.get(10,store.get(9,_id,1),1))
@@ -2708,7 +2748,23 @@ loadbinary: procedure = .llir..module
 
 tablename: procedure = .string
   arg t = .int
-  return word('functions blocks operations values slots operands edges constants origins sources attributes arguments contributors',t)
+  select t
+    when 1 then return 'functions'
+    when 2 then return 'blocks'
+    when 3 then return 'operations'
+    when 4 then return 'values'
+    when 5 then return 'slots'
+    when 6 then return 'operands'
+    when 7 then return 'edges'
+    when 8 then return 'constants'
+    when 9 then return 'origins'
+    when 10 then return 'sources'
+    when 11 then return 'attributes'
+    when 12 then return 'arguments'
+    when 13 then return 'contributors'
+    otherwise return ''
+  end
+  return ''
 
 encodetext: procedure = .string
   arg input = reference .llir..arena

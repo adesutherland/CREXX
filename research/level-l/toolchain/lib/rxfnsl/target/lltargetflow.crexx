@@ -2864,14 +2864,22 @@ siteentryquery: class
     end
     return 1
   observations: method = .int
-    arg instruction = .lltargettransfer..instruction, rootop = .int, frames = .object[], functions = .int[], arguments = .string[], depth = .int, allpaths = .int
+    arg instruction = .lltargettransfer..instruction, rootop = .int, expose frames = .object[], expose functions = .int[], expose arguments = .string[], depth = .int, allpaths = .int
     owner = dereference _owner; profileref = owner.transfers(); profile = dereference profileref; cfgref = owner.cfg(); cfg = dereference cfgref
     action = .lltargettransfer..action; point = .actionpoint; item = instruction.record(); projected = .cell; edge = .lltargetcfg..edge
-    domain = .lltargettransfer..domain
+    domain = .lltargettransfer..domain; family = .string; dkind = .string
     delivery = .callbackfact; i = .int; e = .int; edgeid = .int; firstdomain = .int; lastdomain = .int; observationdomain = .int
     do i = 1 to 7
       if spend(1) = 0 then return 0
-      family = word('observations references effects components bindings order ownership',i)
+      select i
+        when 1 then family = 'observations'
+        when 2 then family = 'references'
+        when 3 then family = 'effects'
+        when 4 then family = 'components'
+        when 5 then family = 'bindings'
+        when 6 then family = 'order'
+        otherwise family = 'ownership'
+      end
       if instruction.complete(family) = 0 then return fail('unknown','target.flow.site.operation.' || family || '.unproved')
     end
     do e = 0 to cfg.outedges(item.id())
@@ -2903,9 +2911,9 @@ siteentryquery: class
         end
         else do
           if firstdomain = 0 then return fail('unknown','target.flow.site.observation.domain.unproved')
-          domain = profile.domain(firstdomain)
-          if wordpos(domain.kind(),'component flag') = 0 then return fail('unknown','target.flow.site.observation.domain.unproved')
-          if domain.kind() = 'flag' & instruction.complete('values') = 0 then return fail('unknown','target.flow.site.flag.observation.unproved')
+          domain = profile.domain(firstdomain); dkind = domain.kind()
+          if dkind \== 'component' & dkind \== 'flag' then return fail('unknown','target.flow.site.observation.domain.unproved')
+          if dkind == 'flag' & instruction.complete('values') = 0 then return fail('unknown','target.flow.site.flag.observation.unproved')
         end
         path = owner.actionplan(item.id(),edgeid)
         if flowcharge() = 0 then return 0
@@ -2937,7 +2945,7 @@ siteentryquery: class
     end
     return 1
   child: method = .int
-    arg instruction = .lltargettransfer..instruction, rootop = .int, frames = .object[], functions = .int[], arguments = .string[], depth = .int
+    arg instruction = .lltargettransfer..instruction, rootop = .int, expose frames = .object[], expose functions = .int[], expose arguments = .string[], depth = .int
     owner = dereference _owner; ownerref = owner.owner(); source = dereference ownerref; profileref = owner.transfers(); profile = dereference profileref
     i = .int; j = .int; action = .lltargettransfer..action
     if depth >= 32 then return fail('unknown','target.flow.site.call.depth.unproved')
@@ -2965,22 +2973,20 @@ siteentryquery: class
     if functionid < 2 | actuals = '?' | left(actuals,1) = '~' then return fail('unknown','target.flow.site.call.footprint.unproved')
     do i = 1 to depth; if functions[i] = functionid then return fail('unknown','target.flow.site.call.recursion.unproved'); end
     if spend(depth + words(actuals) + 1,160 + incoming.bytes() + depth * 24 + length(actuals)) = 0 then return 0
-    childframes = frames; childfunctions = functions; childarguments = arguments
-    childframes[depth + 1] = incoming as .object; childfunctions[depth + 1] = functionid; childarguments[depth + 1] = actuals
+    frames[depth + 1] = incoming as .object; functions[depth + 1] = functionid; arguments[depth + 1] = actuals
     body = source.body(functionid); cfgref = owner.cfg(); cfg = dereference cfgref
-    do i = 1 to source.records()
+    do i = 1 to source.bodyrecords(functionid)
       if spend(1) = 0 then return 0
-      item = source.record(i)
-      if item.procedureid() <> functionid | item.kind() = 'procedure' then iterate
+      item = source.bodyrecord(functionid,i)
       before = owner.sitebefore(item.id())
       if before.ready() = 0 then iterate
       described = profile.instruction(item.id())
       if item.kind() = 'instruction' then do
         if catalog.callinvokes(item.opcode()) then do
-          if child(described,rootop,childframes,childfunctions,childarguments,depth + 1) = 0 then return 0
+          if child(described,rootop,frames,functions,arguments,depth + 1) = 0 then return 0
         end
       end
-      if observations(described,rootop,childframes,childfunctions,childarguments,depth + 1,1) = 0 then return 0
+      if observations(described,rootop,frames,functions,arguments,depth + 1,1) = 0 then return 0
     end
     return 1
   run: method = .void
@@ -7565,7 +7571,7 @@ analysis: class
    * Private callee entry cells belong to that callee's normalization proof;
    * this projection identifies obligations on the root caller's owned cells. */
   projectobservation: method = .cell
-    arg value = .cell, domain = .int, frames = .object[], functions = .int[], arguments = .string[], depth = .int
+    arg value = .cell, domain = .int, expose frames = .object[], expose functions = .int[], expose arguments = .string[], depth = .int
     ownership_ref = reference self; ownership = dereference ownership_ref
     current = value; incoming = .state; combined = .cell; actual = .cell
     do level = depth to 1 by -1
@@ -7597,14 +7603,15 @@ analysis: class
     end
     return current
   walkobservations: method = .int
-    arg root = .lltargettransfer..instruction, callee = .lltarget..body, frames = .object[], functions = .int[], arguments = .string[], depth = .int
+    arg root = .lltargettransfer..instruction, callee = .lltarget..body, expose frames = .object[], expose functions = .int[], expose arguments = .string[], depth = .int
     profile = dereference _transfers; catalog = .llrxascatalog..catalog(); target = dereference _owner; cfg = dereference _cfg
     item = .lltarget..record; described = .lltargettransfer..instruction; action = .lltargettransfer..action
     before = .state; value = .cell; projected = .cell; observeddomain = .lltargettransfer..domain
     child = .lltarget..body; source = .int; storage = .int; reg = .int; origin = .int; edge = .lltargetcfg..edge
     firstdomain = .int; lastdomain = .int; observationdomain = .int
     j = .int; k = .int; d = .int; index = .int; familyindex = .int; actuals = .string
-    childframes = .object[]; childfunctions = .int[]; childarguments = .string[]; single = .int[]
+    family = .string; ek = .string; apath = .string; aphase = .string; dkind = .string
+    single = .int[]
     rootincoming = frames[1] as .state; calleeid = callee.functionid()
     if cfg.normalizationcomplete(calleeid) = 0 then return 0
     /* The checked owner's body inventory retains module order and excludes
@@ -7635,38 +7642,46 @@ analysis: class
         end
         actuals = callactuals(described,before,prepared)
         if spend(depth + words(actuals) + 1) = 0 | reserve(80 + depth * 24 + length(actuals)) = 0 then return 0
-        childframes = frames; childfunctions = functions; childarguments = arguments
-        childframes[depth + 1] = before as .object; childfunctions[depth + 1] = functionid; childarguments[depth + 1] = actuals
+        frames[depth + 1] = before as .object; functions[depth + 1] = functionid; arguments[depth + 1] = actuals
         child = target.body(functionid)
-        if walkobservations(root,child,childframes,childfunctions,childarguments,depth + 1) = 0 then return 0
+        if walkobservations(root,child,frames,functions,arguments,depth + 1) = 0 then return 0
         if _status <> 'building' then return 0
       end
       do familyindex = 1 to 7
-        family = word('observations references effects components bindings order ownership',familyindex)
+        select familyindex
+          when 1 then family = 'observations'
+          when 2 then family = 'references'
+          when 3 then family = 'effects'
+          when 4 then family = 'components'
+          when 5 then family = 'bindings'
+          when 6 then family = 'order'
+          otherwise family = 'ownership'
+        end
         if spend(1) = 0 then return 0
         if described.complete(family) = 0 then do; _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = described.unknownreason(family); return 0; end
       end
       changed = 0
       do k = 1 to described.actions()
-        action = described.action(k)
+        action = described.action(k); ek = action.effectkind()
         if spend(1 + described.references() + root.references()) = 0 then return 0
         deferred = 0
         if iscall then deferred = delegatedcall(described,action)
-        if action.effectkind() = 'unknown' | (action.effectkind() = 'external' & action.intrinsicfootprint() = 0 & deferred = 0) then do
+        if ek == 'unknown' | (ek == 'external' & action.intrinsicfootprint() = 0 & deferred = 0) then do
           _entrydemandcomplete[root.function()] = 0
           _entryreason[root.function()] = 'target.flow.call.observation.effect.unproved'; return 0
         end
-        if action.effectkind() <> 'observe' then do
-          if wordpos(action.effectkind(),'write clear transport derive flagwrite link unlink swap resize status callback unknown') > 0 then changed = 1
+        if ek \== 'observe' then do
+          if ek == 'write' | ek == 'clear' | ek == 'transport' | ek == 'derive' | ek == 'flagwrite' | ek == 'link' | ek == 'unlink' | ek == 'swap' | ek == 'resize' | ek == 'status' | ek == 'callback' | ek == 'unknown' then changed = 1
           iterate
         end
         firstdomain = action.domain(); lastdomain = firstdomain
-        if action.kind() = 'flagmask' then do; firstdomain = 1; lastdomain = profile.domains(); end
+        if action.kind() == 'flagmask' then do; firstdomain = 1; lastdomain = profile.domains(); end
         /* Ordinary observations precede writes. Calls have the checked
          * post-preparation snapshot; other changing intra-op phases stay
          * explicitly unproved until an action-point summary is available. */
         if changed & iscall = 0 then do; _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.phase.unproved'; return 0; end
-        if action.certainty() <> 'must' | wordpos(action.path(),'normal all') = 0 | wordpos(action.phase(),'none before after') = 0 then do
+        apath = action.path(); aphase = action.phase()
+        if action.certainty() \== 'must' | (apath \== 'normal' & apath \== 'all') | (aphase \== 'none' & aphase \== 'before' & aphase \== 'after') then do
           _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.phase.unproved'; return 0
         end
         storage = refstorage(described,action.subject(),before)
@@ -7680,8 +7695,8 @@ analysis: class
             _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0
             _entryreason[root.function()] = 'target.flow.call.observation.domain.unproved'; return 0
           end
-          observeddomain = profile.domain(observationdomain)
-          if wordpos(observeddomain.kind(),'component flag') = 0 then do
+          observeddomain = profile.domain(observationdomain); dkind = observeddomain.kind()
+          if dkind \== 'component' & dkind \== 'flag' then do
             _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.domain.unproved'; return 0
           end
           value = cellat(before,storage,observationdomain)

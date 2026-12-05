@@ -59,7 +59,15 @@ facts: class
     arg domain = .string, id = .int, key = .string, value = .binary
     if valid() = 0 then call fail(error())
     graph = dereference _owner; store = dereference graph.storage()
-    tableid = wordpos(domain,'function block operation value slot')
+    tableid = 0
+    select
+      when domain == 'function' then tableid = 1
+      when domain == 'block' then tableid = 2
+      when domain == 'operation' then tableid = 3
+      when domain == 'value' then tableid = 4
+      when domain == 'slot' then tableid = 5
+      otherwise tableid = 0
+    end
     if tableid = 0 | id < 1 | key = '' then do
       _error = 'LL_IR_FACT: invalid entity or key'; return
     end
@@ -366,8 +374,9 @@ dispatch: procedure = .llir..evaluation
   do
     evaluator = service as .llir..evaluator
     result = evaluator.evaluate(request)
-    if wordpos(result.status(),'constant keep invalid limit') = 0 then return .llir..evaluation('invalid','LL_IR_SERVICE: unknown evaluation outcome')
-    if result.status() <> 'constant' then do
+    rstatus = result.status()
+    if rstatus \== 'constant' & rstatus \== 'keep' & rstatus \== 'invalid' & rstatus \== 'limit' then return .llir..evaluation('invalid','LL_IR_SERVICE: unknown evaluation outcome')
+    if rstatus \== 'constant' then do
       if result.size() <> 0 then return .llir..evaluation('invalid','LL_IR_SERVICE: nonconstant outcome contains results')
       return result
     end
@@ -681,7 +690,7 @@ transform: procedure = .llirservices..change
       nextblock = nextblock + 1; blockmap[b] = nextblock
     end
     do t = 1 to 13 while dest.error() = ''
-      if wordpos(t,'1 2 5 8 9 10 12 13') = 0 then iterate
+      if t = 3 | t = 4 | t = 6 | t = 7 | t = 11 then iterate
       do row = 1 to source.count(t) while dest.error() = ''
         work = work + 1
         if work > budget then return .llirservices..change('limit','LL_RESOURCE_LIMIT: ir.transform.work budget exhausted',graph,empty,empty)
@@ -764,8 +773,9 @@ transform: procedure = .llirservices..change
             fragment = lowerer.lower(request)
             work = work + dest.count(3) - firstop + 1
             if work > budget then return .llirservices..change('limit','LL_RESOURCE_LIMIT: lowering exceeded ir.transform.work',graph,empty,empty)
-            if wordpos(fragment.status(),'ok keep invalid limit') = 0 then return .llirservices..change('invalid','LL_IR_SERVICE: unknown lowering outcome',graph,empty,empty)
-            if fragment.status() <> 'ok' then return .llirservices..change(fragment.status(),fragment.message(),graph,empty,empty)
+            fstatus = fragment.status()
+            if fstatus \== 'ok' & fstatus \== 'keep' & fstatus \== 'invalid' & fstatus \== 'limit' then return .llirservices..change('invalid','LL_IR_SERVICE: unknown lowering outcome',graph,empty,empty)
+            if fstatus \== 'ok' then return .llirservices..change(fstatus,fragment.message(),graph,empty,empty)
             if fragment.size() <> outputs[0] then return .llirservices..change('invalid','LL_IR_SERVICE: lowering result count mismatch',graph,empty,empty)
             do i = 1 to fragment.size()
               value = fragment.at(i)

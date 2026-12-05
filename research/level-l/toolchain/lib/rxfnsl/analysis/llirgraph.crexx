@@ -433,6 +433,9 @@ edgeprofile: class
   matches: method = .int
     arg owner = reference .llir..module
     return valid() & (_owner <refsame> owner)
+  matchessealed: method = .int
+    arg owner = reference .llir..module, profileid = .int
+    return _sealed & _status == 'ok' & _identity = profileid & (_owner <refsame> owner)
   status: method = .string
     if _status = 'ok' & ownerlive() = 0 then return 'invalid'
     return _status
@@ -866,17 +869,19 @@ index: class
     if _status = 'building' then call run()
     return _message
   valid: method = .int
-    if _status = 'building' then call run()
-    if _status <> 'ok' then return 0
+    if _status \== 'ok' then do
+      if _status == 'building' then call run()
+      if _status \== 'ok' then return 0
+    end
     if <refvalid>(_owner) = 0 then return 0
     graph = dereference _owner
-    if graph.identity() <> _revision | graph.error() <> '' then return 0
-    if _typed then do
-      if <refvalid>(_edgeprofile) = 0 then return 0
-      profile_ref = _edgeprofile; profile = dereference profile_ref
-      return profile.matches(_owner) & profile.identity() = _edgeprofileid
-    end
+    if graph.identity() <> _revision | graph.error() \== '' then return 0
+    if _typed then return typedvalid()
     return 1
+  typedvalid: method = .int
+    if <refvalid>(_edgeprofile) = 0 then return 0
+    profile = dereference _edgeprofile
+    return profile.matchessealed(_owner,_edgeprofileid)
   matches: method = .int
     arg owner = reference .llir..module
     return valid() & (_owner <refsame> owner)

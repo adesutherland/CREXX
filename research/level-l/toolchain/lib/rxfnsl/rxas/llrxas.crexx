@@ -219,39 +219,71 @@ instruction: class
     _kind = 'instruction'
     return
   parse: method = .void
-    arg catalog_ref = reference .llrxascatalog..catalog
-    catalog = dereference catalog_ref; mnemonic = _mnemonic; operands = _raw
-    if mnemonic = '' then do; _kind = 'metadata'; return; end
-    if right(mnemonic,2) = '()' then do; _kind = 'header'; return; end
-    if right(mnemonic,1) = ':' then do; _kind = 'label'; return; end
-    if left(mnemonic,1) = '.' then do
+    arg catalog_ref = reference .llrxascatalog..catalog, opcache_ref = reference .stem
+    catalog = dereference catalog_ref; opcache = dereference opcache_ref
+    mnemonic = _mnemonic; operands = _raw
+    mbytes = mnemonic as .binary; mlen = <blen>(mbytes)
+    if mlen = 0 then do; _kind = 'metadata'; return; end
+    lastb = <at..u8>(mlen - 1) mbytes
+    if lastb = 41 & mlen >= 2 then do
+      if <at..u8>(mlen - 2) mbytes = 40 then do; _kind = 'header'; return; end
+    end
+    if lastb = 58 then do; _kind = 'label'; return; end
+    if <at..u8>(0) mbytes = 46 then do
       _kind = 'metadata'
-      if mnemonic = '.traceevent' then _kind = 'trace'
-      else if wordpos(mnemonic,'.meta .srcstep .srcfile .srcline .const') = 0 then _kind = 'opaque'
+      if mnemonic == '.traceevent' then _kind = 'trace'
+      else if mnemonic \== '.meta' & mnemonic \== '.srcstep' & mnemonic \== '.srcfile' & mnemonic \== '.srcline' & mnemonic \== '.const' then _kind = 'opaque'
     end
-    if _kind = 'metadata' | _kind = 'opaque' then return
-    quoted = ''; escaped = 0; start = 1; i = .int; c = .string
-    do i = 1 to length(operands) + 1
-      c = substr(operands,i,1)
-      if quoted <> '' then do
-        if escaped then escaped = 0
-        else if c = '\' then escaped = 1
-        else if c = quoted then quoted = ''
-        iterate
+    if _kind == 'metadata' | _kind == 'opaque' then return
+    rawbytes = operands as .binary; oplen = <blen>(rawbytes)
+    istrace = _kind == 'trace'; isinst = _kind == 'instruction'
+    i = .int; start = 1; escaped = 0; delimiter = .int
+    if oplen = length(operands) then do
+      qbyte = 0; cb = .int
+      do i = 1 to oplen + 1
+        if i <= oplen then cb = <at..u8>(i - 1) rawbytes
+        else cb = 0
+        if qbyte <> 0 then do
+          if escaped then escaped = 0
+          else if cb = 92 then escaped = 1
+          else if cb = qbyte then qbyte = 0
+          iterate
+        end
+        if cb = 34 | cb = 39 then do; qbyte = cb; iterate; end
+        if istrace then delimiter = (cb = 32 | cb = 9)
+        else delimiter = (cb = 44)
+        if delimiter | i > oplen then do
+          if i > start then call tokenbytes(reference rawbytes,start,i - start)
+          else if isinst & oplen > 0 then _error = 'LL_RXAS_RECORD: empty operand'
+          start = i + 1
+        end
       end
-      if c = '"' | c = "'" then do; quoted = c; iterate; end
-      delimiter = c = ','
-      if _kind = 'trace' then delimiter = c = ' ' | c = '09'x
-      if delimiter | i > length(operands) then do
-        if i > start then call token(start,i - start)
-        else if _kind = 'instruction' & operands <> '' then _error = 'LL_RXAS_RECORD: empty operand'
-        start = i + 1
-      end
+      if qbyte <> 0 then _error = 'LL_RXAS_RECORD: unterminated quoted operand'
     end
-    if quoted <> '' then _error = 'LL_RXAS_RECORD: unterminated quoted operand'
-    if _kind = 'trace' then do
+    else do
+      quoted = ''; c = .string; charlen = length(operands)
+      do i = 1 to charlen + 1
+        c = substr(operands,i,1)
+        if quoted <> '' then do
+          if escaped then escaped = 0
+          else if c = '\' then escaped = 1
+          else if c = quoted then quoted = ''
+          iterate
+        end
+        if c = '"' | c = "'" then do; quoted = c; iterate; end
+        delimiter = c = ','
+        if istrace then delimiter = c = ' ' | c = '09'x
+        if delimiter | i > charlen then do
+          if i > start then call token(start,i - start)
+          else if isinst & operands <> '' then _error = 'LL_RXAS_RECORD: empty operand'
+          start = i + 1
+        end
+      end
+      if quoted <> '' then _error = 'LL_RXAS_RECORD: unterminated quoted operand'
+    end
+    if _kind == 'trace' then do
       if _parts[0] <> 11 then do; _error = 'LL_RXAS_RECORD: TRACE record arity'; return; end
-      if _parts[3] = '"R"' & (_parts[5] = '"o"' | _parts[5] = '"r"' | _parts[5] = '"R"') then do
+      if _parts[3] == '"R"' & (_parts[5] == '"o"' | _parts[5] == '"r"' | _parts[5] == '"R"') then do
         raw = _parts[6]
         if datatype(raw,'W') = 0 then do; _error = 'LL_RXAS_RECORD: TRACE local location'; return; end
         _kinds[6] = 'local'; _locals[6] = raw as .int
@@ -262,8 +294,75 @@ instruction: class
     do i = 1 to _parts[0]
       signature = signature || _kinds[i]
     end
-    _opcode = catalog.find(mnemonic,signature)
+    sigkey = mnemonic || '/' || signature
+    cached = opcache.get(sigkey)
+    if cached \== '' then _opcode = (cached as .int) - 2
+    else do
+      _opcode = catalog.find(mnemonic,signature)
+      call opcache.set(sigkey,(_opcode + 2) as .string)
+    end
     if _opcode < 0 then _error = 'LL_RXAS_RECORD: unknown instruction/operand signature ' || mnemonic || '/' || signature
+    return
+  tokenbytes: method = .void
+    arg raw_ref = reference .binary, start = .int, size = .int
+    raw = dereference raw_ref
+    b0 = .int; b1 = .int; blast = .int; k = .int; b = .int; val = .int; alldigits = .int; digstart = .int
+    do while size > 0
+      if <at..u8>(start - 1) raw <> 32 then leave
+      start = start + 1; size = size - 1
+    end
+    do while size > 0
+      if <at..u8>(start + size - 2) raw <> 32 then leave
+      size = size - 1
+    end
+    if size = 0 then return
+    text = (<at..binary>(start - 1,size) raw) as .string
+    n = _parts[0] + 1
+    _parts[n] = text; _starts[n] = start; _lengths[n] = size
+    _locals[n] = -1; _kinds[n] = 'L'
+    if _kind == 'trace' then return
+    b0 = <at..u8>(start - 1) raw
+    if b0 = 34 then do; _kinds[n] = 'S'; return; end
+    if b0 = 39 then do; _kinds[n] = 'C'; return; end
+    if (b0 = 114 | b0 = 97 | b0 = 103) & size >= 2 & size <= 18 then do
+      alldigits = 1; val = 0
+      do k = 1 to size - 1
+        b = <at..u8>(start - 1 + k) raw
+        if b < 48 | b > 57 then do; alldigits = 0; leave; end
+        val = val * 10 + (b - 48)
+      end
+      if alldigits then do
+        _kinds[n] = 'R'
+        if b0 = 114 then _locals[n] = val
+        return
+      end
+    end
+    blast = <at..u8>(start + size - 2) raw
+    if blast = 41 & size >= 2 then do
+      if <at..u8>(start + size - 3) raw = 40 then do; _kinds[n] = 'P'; return; end
+    end
+    if b0 = 48 & size >= 2 then do
+      if <at..u8>(start) raw = 120 then do; _kinds[n] = 'B'; return; end
+    end
+    if (b0 >= 65 & b0 <= 90) | (b0 >= 97 & b0 <= 122) | b0 = 95 | b0 = 36 then do
+      if b0 <> 114 & b0 <> 97 & b0 <> 103 then return
+      if size = 1 then return
+      b1 = <at..u8>(start) raw
+      if b1 <> 32 & b1 <> 43 & b1 <> 45 & b1 <> 46 & (b1 < 48 | b1 > 57) then return
+    end
+    if size <= 18 then do
+      digstart = 0
+      if b0 = 43 | b0 = 45 then digstart = 1
+      if size > digstart then do
+        alldigits = 1
+        do k = digstart to size - 1
+          b = <at..u8>(start - 1 + k) raw
+          if b < 48 | b > 57 then do; alldigits = 0; leave; end
+        end
+        if alldigits then do; _kinds[n] = 'I'; return; end
+      end
+    end
+    call classifytext(n,text)
     return
   token: method = .void
     arg start = .int, size = .int
@@ -277,7 +376,11 @@ instruction: class
     text = substr(_raw,start,size); n = _parts[0] + 1
     _parts[n] = text; _starts[n] = start; _lengths[n] = size
     _locals[n] = -1; _kinds[n] = 'L'
-    if _kind = 'trace' then return
+    if _kind == 'trace' then return
+    call classifytext(n,text)
+    return
+  classifytext: method = .void
+    arg n = .int, text = .string
     first = left(text,1); suffix = substr(text,2)
     select
       when (first = 'r' | first = 'a' | first = 'g') & datatype(suffix,'W') then do
@@ -917,13 +1020,57 @@ program: class
   _resets = .object[]
   _contextreads = .int
   _contextwrites = .int
+  _opcodes = .stem
+  _opcached = .int[]
+  _opctxreads = .int[]
+  _opctxwrites = .int[]
+  _opimplicit = .int[]
+  _opidentity = .int[]
+  _oppinbase = .int[]
+  _opreadmask = .int[]
+  _opwritemask = .int[]
+  _opkillmask = .int[]
+  _opbranchmask = .int[]
+  _opreadnonint = .int[]
+  _opwritenonint = .int[]
   *: factory
     arg virtualLocals = .int, registerBudget = .int, workBudget = 1000000
     _virtual = virtualLocals; _budget = registerBudget; _work = workBudget
-    _suffix = virtualLocals; _catalog = .llrxascatalog..catalog()
+    _suffix = virtualLocals; _catalog = .llrxascatalog..catalog(); _opcodes = .stem()
     if virtualLocals < 1 | registerBudget < 1 | workBudget < 1 then _error = 'LL_RXAS_LIMIT: positive target budgets required'
     if virtualLocals > workBudget then _error = 'LL_RXAS_LIMIT: target cells exceed work budget'
     _fixed[1] = 1
+    return
+  ensureopcode: method = .void
+    arg opcode = .int
+    op1 = opcode + 1
+    if _opcached[op1] then return
+    implicit = _catalog.field(opcode,5) as .int
+    sem = _catalog.field(opcode,6) as .int
+    _opctxreads[op1] = _catalog.contextreadmask(opcode)
+    _opctxwrites[op1] = _catalog.contextwritemask(opcode)
+    _opimplicit[op1] = implicit
+    _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | _catalog.field(opcode,26) <> '0' | _catalog.unbounded(opcode))
+    _oppinbase[op1] = (_catalog.field(opcode,4) <> '0' | _catalog.field(opcode,15) <> '0' | (sem <> 0 & sem <> 8))
+    siglen = length(_catalog.signature(opcode))
+    rmask = 0; wmask = 0; kmask = 0; bmask = 0; rnonint = 0; wnonint = 0
+    j = .int; bit = .int
+    do j = 1 to siglen
+      bit = 1 <shl> (j - 1)
+      if _catalog.reads(opcode,j) then do
+        rmask = rmask + bit
+        if _catalog.readcomponents(opcode,j) <> 1 then rnonint = rnonint + bit
+      end
+      if _catalog.writes(opcode,j) then do
+        wmask = wmask + bit
+        if _catalog.writecomponents(opcode,j) <> 1 then wnonint = wnonint + bit
+      end
+      if _catalog.kills(opcode,j) then kmask = kmask + bit
+      if _catalog.branch(opcode,j) then bmask = bmask + bit
+    end
+    _opreadmask[op1] = rmask; _opwritemask[op1] = wmask; _opkillmask[op1] = kmask
+    _opbranchmask[op1] = bmask; _opreadnonint[op1] = rnonint; _opwritenonint[op1] = wnonint
+    _opcached[op1] = 1
     return
   charge: method = .int
     arg cost = .int
@@ -982,46 +1129,48 @@ program: class
   record: method = .void
     arg mnemonic = .string, operands = '', origin = 0
     if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
-    if charge(length(mnemonic) + length(operands) + 1) = 0 then return
+    if _error \== '' then return
+    cost = length(mnemonic) + length(operands) + 1
+    if cost > _work then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
+    _work = _work - cost
     item = .instruction(mnemonic,operands,origin)
-    call item.parse(reference _catalog)
-    if item.error() <> '' then do; _error = item.error(); return; end
+    call item.parse(reference _catalog,reference _opcodes)
+    if item.error() \== '' then do; _error = item.error(); return; end
     n = _records[0] + 1; _records[n] = item as .object; _prepared = 0
     /* This legacy text view does not decode scoped .meta register bindings.
      * Retain identity rather than claiming their uses are absent. */
-    if item.kind() = 'opaque' | mnemonic = '.meta' then _identity = 1
-    opcode = item.opcode()
+    kind = item.kind()
+    if kind == 'opaque' | mnemonic == '.meta' then _identity = 1
+    opcode = item.opcode(); op1 = opcode + 1
     if opcode >= 0 then do
-      bits = _catalog.contextreadmask(opcode)
+      if _opcached[op1] = 0 then call ensureopcode(opcode)
+      bits = _opctxreads[op1]
       assembler ior _contextreads,_contextreads,bits
-      bits = _catalog.contextwritemask(opcode)
+      bits = _opctxwrites[op1]
       assembler ior _contextwrites,_contextwrites,bits
-      implicit = _catalog.field(opcode,5) as .int
-      /* Numeric addressing and policy changes may observe any frame cell. */
-      if implicit = 1 | implicit = 2 | _catalog.field(opcode,26) <> '0' | _catalog.unbounded(opcode) then _identity = 1
+      if _opidentity[op1] then _identity = 1
+      implicit = _opimplicit[op1]
       if implicit >= 3 & implicit <= 5 then call fixed(implicit - 3)
-      if implicit = 6 then _identity = 1
-      if implicit = 7 then do
+      else if implicit = 7 then do
         base = item.local(3)
         if base < 0 then _identity = 1
         else call window(base,_virtual - base)
       end
     end
-    do i = 1 to item.operands()
-      v = item.local(i)
-      if v < 0 then iterate
-      if v >= _virtual then do; _error = 'LL_RXAS_RECORD: local outside virtual frame'; return; end
+    opcount = item.operands()
+    if opcount > 0 then do
+      pinbase = 0; rnonint = 0; wnonint = 0; notnull = (mnemonic \== 'null')
       if opcode >= 0 then do
-        /* Cell identity, flags and failure-visible writes are never scalar kills. */
-        if _catalog.field(opcode,4) <> '0' | _catalog.field(opcode,15) <> '0' then call pin(v)
-        sem = _catalog.field(opcode,6) as .int
-        if sem <> 0 & sem <> 8 then call pin(v)
-        if _catalog.reads(opcode,i) then do
-          if _catalog.readcomponents(opcode,i) <> 1 then call pin(v)
-        end
-        if _catalog.writes(opcode,i) then do
-          component = _catalog.writecomponents(opcode,i)
-          if component <> 1 & item.mnemonic() <> 'null' then call pin(v)
+        pinbase = _oppinbase[op1]; rnonint = _opreadnonint[op1]; wnonint = _opwritenonint[op1]
+      end
+      do i = 1 to opcount
+        v = item.local(i)
+        if v < 0 then iterate
+        if v >= _virtual then do; _error = 'LL_RXAS_RECORD: local outside virtual frame'; return; end
+        if opcode >= 0 then do
+          bit = 1 <shl> (i - 1)
+          if pinbase | (rnonint <and> bit) <> 0 then call pin(v)
+          else if (wnonint <and> bit) <> 0 & notnull then call pin(v)
         end
       end
     end
@@ -1049,8 +1198,12 @@ program: class
     do i = 1 to _records[0]
       item = _records[i] as .instruction; opcode = item.opcode()
       if opcode < 0 then iterate
+      op1 = opcode + 1
+      if _opcached[op1] = 0 then call ensureopcode(opcode)
+      bmask = _opbranchmask[op1]
+      if bmask = 0 then iterate
       do j = 1 to item.operands()
-        if _catalog.branch(opcode,j) = 0 then iterate
+        if (bmask <and> (1 <shl> (j - 1))) = 0 then iterate
         label = item.operand(j) || ':'
         if charge(length(label) + 1) = 0 then return
         label = symbolkey(label)
@@ -1098,11 +1251,18 @@ program: class
         refs[refs[0] + 1] = v
         /* Aggregate all appearances of one local, including source=target. */
         read = 0; write = 0; kill = 0
+        rmask = 0; wmask = 0; kmask = 0
+        if opcode >= 0 then do
+          op1 = opcode + 1
+          if _opcached[op1] = 0 then call ensureopcode(opcode)
+          rmask = _opreadmask[op1]; wmask = _opwritemask[op1]; kmask = _opkillmask[op1]
+        end
         do k = 1 to item.operands()
           if _kernel.charge(1) = 0 then leave
           if item.local(k) <> v | opcode < 0 then iterate
-          read = read | _catalog.reads(opcode,k); write = write | _catalog.writes(opcode,k)
-          kill = kill | _catalog.kills(opcode,k)
+          bit = 1 <shl> (k - 1)
+          read = read | ((rmask <and> bit) <> 0); write = write | ((wmask <and> bit) <> 0)
+          kill = kill | ((kmask <and> bit) <> 0)
         end
         if _kernel.error() <> '' then leave
         if read then reads[reads[0] + 1] = v

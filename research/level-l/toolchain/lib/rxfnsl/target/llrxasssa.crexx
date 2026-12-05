@@ -1405,13 +1405,16 @@ analysis: class
       base = _zregbase[functionid]
       if base > 0 then do
         locals = _zreglocals[functionid]
-        select
+        if bank == 'r' & number >= 0 & number < locals then found = base + number
+        else if bank == 'g' & number >= 0 & number < _zregglobals then found = base + locals + number
+        else if bank == 'context' & number = 0 then found = base + locals + _zregglobals
+        else select
           when bank = 'r' & number >= 0 & number < locals then found = base + number
           when bank = 'g' & number >= 0 & number < _zregglobals then found = base + locals + number
           when bank = 'context' & number = 0 then found = base + locals + _zregglobals
           otherwise do
             stored = _zsparseregs.get(functionid || ':' || strip(bank,'T',' ') || ':' || number)
-            if stored <> '' then found = stored as .int
+            if stored \== '' then found = stored as .int
           end
         end
       end

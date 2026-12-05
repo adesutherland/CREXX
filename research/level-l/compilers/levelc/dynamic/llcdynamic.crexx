@@ -114,7 +114,7 @@ declaration: class
   *: factory
     arg callable = .string, alias = .string, kind = .string, result = .string, arguments = .string, provider = .string, projection = .string[]
     _ready = 0
-    if callable = '' | wordpos(kind,'typed classic process') = 0 then assembler signal 'INVALID_ARGUMENTS','Invalid immutable Classic declaration'
+    if callable == '' | (kind \== 'typed' & kind \== 'classic' & kind \== 'process') then assembler signal 'INVALID_ARGUMENTS','Invalid immutable Classic declaration'
     _callable = callable; _alias = alias; _kind = kind
     _bytes = 256
     _bytes = catalogueamount(_bytes,<blen>(callable as .binary),4)

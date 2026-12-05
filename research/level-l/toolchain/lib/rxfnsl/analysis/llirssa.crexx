@@ -977,12 +977,20 @@ persistent: class
   _yieldshortage = .int
   _workwarningrequest = .int
   _bytewarningrequest = .int
+  _ok = .int
+  _inquery = .int
+  _fastworkceiling = .int
+  _projectframes = .int[]
+  _projecttop = .int
+  _storageframes = .int[]
+  _storagetop = .int
   *: factory
     arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
     policy_guard1 = .int; policy_guard2 = .int
     i = .int
     _owner = owner; _profile = profile; _identity = nextidentity(); _status = 'building'
     _worklimit = work; _bytelimit = bytes; _depthlimit = 1024
+    _ok = 0; _inquery = 0; _fastworkceiling = 0; _projecttop = 0; _storagetop = 0
     if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent budgets'; return; end
     if <refvalid>(owner) = 0 | profile = '' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: owner/profile'; return; end
     index = dereference owner
@@ -1006,17 +1014,48 @@ persistent: class
         return
       end
     end
-    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 32 + 16
+    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 32 + 16; _ok = 1
+    if _bytes <= _bytelimit then _fastworkceiling = _worklimit
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
   fail: method = .int
     arg status = .string, message = .string
-    if (_status \== 'invalid' & _status \== 'limit') then do; _status = status; _message = message; end
+    if _ok then do
+      _status = status; _message = message; _ok = 0; _fastworkceiling = 0
+    end
     return 0
+  beginfastwork: method = .int
+    active = .int
+    if _inquery > 0 then return 0
+    _inquery = 1
+    if _ok & _bytes >= 0 then do
+      active = 0
+      if _bytes > _bytelimit | _work >= _worklimit then active = lllimits..advisoryrequest()
+      if _bytes <= _bytelimit | (active <> 0 & _bytewarningrequest = active) then do
+        if _work < _worklimit then _fastworkceiling = _worklimit
+        else if active <> 0 & _workwarningrequest = active then _fastworkceiling = 9223372036854775806
+        else _fastworkceiling = 0
+      end
+      else _fastworkceiling = 0
+    end
+    else _fastworkceiling = 0
+    return 1
+  endfastwork: method = .void
+    _inquery = 0
+    if _ok & _bytes >= 0 & _bytes <= _bytelimit then _fastworkceiling = _worklimit
+    else _fastworkceiling = 0
+    return
   reserve: method = .int
     arg work = .int, bytes = 0
     request = .int
-    if (_status == 'invalid' | _status == 'limit') then return 0
+    if _ok = 0 then return 0
+    if bytes = 0 & work >= 0 & _work >= 0 then do
+      if _work <= _fastworkceiling then do
+        if work <= _fastworkceiling - _work then do
+          _work = _work + work; return 1
+        end
+      end
+    end
 
     /* Work has the first warning/refusal even when the bytes charge is invalid. */
     if _work < 0 | work < 0 | work > 9223372036854775807 - _work then
@@ -1043,7 +1082,12 @@ persistent: class
         if request <> 0 & request = lllimits..advisoryrequest() then _bytewarningrequest = request
       end
     end
-    _work = _work + work; _bytes = _bytes + bytes; return 1
+    _work = _work + work; _bytes = _bytes + bytes
+    if _bytes > _bytelimit & (_inquery = 0 | _bytewarningrequest = 0) then _fastworkceiling = 0
+    else if _inquery & (_work > _worklimit | workcrossed) & _workwarningrequest <> 0 then _fastworkceiling = 9223372036854775806
+    else if _work <= _worklimit then _fastworkceiling = _worklimit
+    else _fastworkceiling = 0
+    return 1
   reservationrefused: method = .int
     arg work = .int, bytes = .int
     if _work >= 0 & _bytes >= 0 & work >= 0 & bytes >= 0 then do
@@ -1058,12 +1102,12 @@ persistent: class
     index = dereference _owner
     return index.matchesstamp(_indexid,_revision,_schema)
   require: method = .void
-    if ownerlive() = 0 | (_status == 'invalid' | _status == 'limit') then call bad('LL_IR_PERSISTENT: unavailable owner/result')
+    if _ok = 0 | ownerlive() = 0 then call bad('LL_IR_PERSISTENT: unavailable owner/result')
     return
   building: method = .int
     if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
     if _frozen then return fail('invalid','LL_IR_PERSISTENT: frozen state inventory')
-    return (_status \== 'invalid' & _status \== 'limit')
+    return _ok
   location: method = .int
     arg functionid = .int, external = 0
     if building() = 0 then return 0
@@ -1377,7 +1421,8 @@ persistent: class
     do i = 1 to _hn[0]; if _hg[i] < 0 | _hg[i] > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: clobber guard'); end
     _frozen = 1; _status = 'ok'; return 1
   descend: method = .int
-    if reserve(1) = 0 then return 0
+    if _work < _fastworkceiling then _work = _work + 1
+    else if reserve(1) = 0 then return 0
     if _depth = 9223372036854775807 then return fail('invalid','LL_REPRESENTATION_LIMIT: persistent resolution depth')
     if _depth >= _depthlimit then do
       if lllimits..admit('ir.persistent.depth',_depthlimit,_depth,1) = 0 then return fail('limit','LL_RESOURCE_LIMIT: persistent resolution depth')
@@ -1391,7 +1436,8 @@ persistent: class
   tcanonical: method = .int
     arg id = .int
     do while id > 0
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       if _tr[id] = id then return id
       id = _tr[id]
     end
@@ -1399,7 +1445,8 @@ persistent: class
   vcanonical: method = .int
     arg id = .int
     do while id > 0
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       if _vr[id] = id then return id
       id = _vr[id]
     end
@@ -1414,7 +1461,8 @@ persistent: class
     if kind = 1 then at = _sheads[bucket(kind,state,key,domain,_sheads[0])]
     else at = _vheads[bucket(kind,state,key,domain,_vheads[0])]
     do while at > 0
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       _cacheprobes = _cacheprobes + 1
       if _cs[at] = state & _cl[at] = key & _cd[at] = domain then return at
       at = _cn[at]
@@ -1504,92 +1552,215 @@ persistent: class
     _tk[id] = 4; _tr[id] = id; _tl[id] = _tl[owner]; _tj[id] = path; _tstart[id] = 0; _tcount[id] = 0
     return id
   /** Native storage cache: acyclic joins elide phis; recursive joins publish
-   * a provisional identity before following the backedge. */
+   * a provisional identity before following the backedge. Iterative stack. */
   resolvestorage: method = .int
     arg state = .int, location = .int
-    _storagerequests = _storagerequests + 1
-    /* No mapping can affect this location. Preserve JOIN support/guards,
-     * while avoiding unrelated TRANSFER rows and their cache entries. */
-    if _frozen & _lhasmap[location] = 0 then state = _sjoin[state]
-    if descend() = 0 then return 0
-    result = storagebody(state,location); _depth = _depth - 1; return result
+    entered = beginfastwork()
+    result = storagebody(state,location)
+    if entered then call endfastwork()
+    return result
   storagebody: method = .int
     arg state = .int, location = .int
-    at = .int; input = .int
-    row = findcache(1,state,location)
-    if row > 0 then do
-      _storagehits = _storagehits + 1
-      if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
-      if _cb[row] & _cr[row] = 0 & _sk[state] = 3 then _cr[row] = storagephi(state,location)
-      return tcanonical(_cr[row])
-    end
-    _storagemisses = _storagemisses + 1
-    result = location
-    if _sk[state] = 3 then result = 0
-    row = addcache(1,state,location,0,result); if row = 0 then return 0
-    if _sk[state] = 2 then do
-      update = _mhead[state]; found = 0
-      do while update > 0
-        if reserve(1) = 0 then return 0
-        if _mt[update] = location then do
-          guard = guardtruth(_mg[update])
-          if guard <> 0 then do
-            found = 1
-            if guard = 2 then result = 0
-            else select
-              when _mk[update] = 1 then result = location
-              when _mk[update] = 2 then result = _mv[update]
-              when _mk[update] = 3 then result = resolvestorage(_ms[update],_ml[update])
-              when _mk[update] = 5 then do
-                result = resolvestorage(_sp[state],location)
-                if storagewalk(result,2) then result = 0
-              end
-              when _mk[update] = 6 then do
-                path = _mv[update]
-                owner = resolvestorage(_ms[update],_ml[update])
-                count = resolvecomponent(_ms[update],owner,_attribute_countdomain[path])
-                effect = proofwalk(_attribute_effect[path],0,2)
-                result = internpath(owner,count,effect,_attribute_slot[path])
-              end
-              otherwise result = 0
+    row = .int; update = .int; found = .int; guard = .int; path = .int
+    owner = .int; count = .int; effect = .int; same = .int; have = .int
+    different = .int; phi = .int; ordinal = .int; at = .int; input = .int
+    tag = .int; childstate = .int; childloc = .int; top = .int; take = .int
+    savedres = .int; aux1 = .int; aux2 = .int; aux3 = .int; aux4 = .int
+    base = _storagetop; saveddepth = _depth; action = 1; result = 0
+    do while _ok
+      select
+        when action = 1 then do
+          _storagerequests = _storagerequests + 1
+          if _frozen & _lhasmap[location] = 0 then state = _sjoin[state]
+          if _depth < _highdepth & _depth < _depthlimit & _work < _fastworkceiling then do
+            _work = _work + 1; _depth = _depth + 1
+          end
+          else if descend() = 0 then do
+            result = 0; action = 2; iterate
+          end
+          row = findcache(1,state,location)
+          if _ok = 0 then leave
+          if row > 0 then do
+            _storagehits = _storagehits + 1
+            if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
+            if _cb[row] & _cr[row] = 0 & _sk[state] = 3 then _cr[row] = storagephi(state,location)
+            result = _cr[row]
+            if result > 0 then do
+              if _tr[result] = result & _work < _fastworkceiling then _work = _work + 1
+              else result = tcanonical(result)
             end
-            leave
+            _depth = _depth - 1; action = 2; iterate
+          end
+          _storagemisses = _storagemisses + 1
+          result = location
+          if _sk[state] = 3 then result = 0
+          row = addcache(1,state,location,0,result)
+          if row = 0 then do; result = 0; _depth = _depth - 1; action = 2; iterate; end
+          if _sk[state] = 2 then do
+            update = _mhead[state]; found = 0; action = 0
+            do while update > 0
+              if _work < _fastworkceiling then _work = _work + 1
+              else if reserve(1) = 0 then leave
+              if _mt[update] = location then do
+                guard = guardtruth(_mg[update])
+                if guard <> 0 then do
+                  found = 1
+                  if guard = 2 then result = 0
+                  else select
+                    when _mk[update] = 1 then result = location
+                    when _mk[update] = 2 then result = _mv[update]
+                    when _mk[update] = 3 then do
+                      tag = 1; aux1 = 0; aux2 = 0; aux3 = 0; aux4 = 0; phi = 0
+                      childstate = _ms[update]; childloc = _ml[update]; action = 3
+                    end
+                    when _mk[update] = 5 then do
+                      tag = 2; aux1 = 0; aux2 = 0; aux3 = 0; aux4 = 0; phi = 0
+                      childstate = _sp[state]; childloc = location; action = 3
+                    end
+                    when _mk[update] = 6 then do
+                      tag = 3; aux1 = _mv[update]; aux2 = _ms[update]; aux3 = 0; aux4 = 0; phi = 0
+                      childstate = _ms[update]; childloc = _ml[update]; action = 3
+                    end
+                    otherwise result = 0
+                  end
+                  leave
+                end
+              end
+              update = _mn[update]
+            end
+            if _ok = 0 then leave
+            if action = 0 then do
+              if found = 0 then do
+                _storageparents = _storageparents + 1
+                tag = 1; aux1 = 0; aux2 = 0; aux3 = 0; aux4 = 0; phi = 0
+                childstate = _sp[state]; childloc = location; action = 3
+              end
+              else do
+                result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+                _depth = _depth - 1; action = 2
+              end
+            end
+          end
+          else if _sk[state] = 3 then do
+            same = 0; have = 0; different = 0; phi = 0; ordinal = 1; action = 4
+          end
+          else do
+            result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+            _depth = _depth - 1; action = 2
           end
         end
-        update = _mn[update]
-      end
-      if found = 0 then do; _storageparents = _storageparents + 1; result = resolvestorage(_sp[state],location); end
-    end
-    else if _sk[state] = 3 then do
-      same = 0; have = 0; different = 0; phi = 0; i = .int
-      do i = 1 to _scount[state]
-        _storagejoinvisits = _storagejoinvisits + 1
-        at = _sstart[state] + i - 1
-        if _sguard[at] > 0 then do; if guardtruth(_sguard[at]) = 0 then iterate; end
-        input = resolvestorage(_sinput[_sstart[state] + i - 1],location)
-        input = tcanonical(input); phi = _cr[row]
-        if phi > 0 & input = phi then iterate
-        if have = 0 then do; same = input; have = 1; end
-        else if same <> input then different = 1
-      end
-      if have & different = 0 then result = same
-      else if have = 0 then result = 0
-      else do
-        if phi = 0 then do; phi = storagephi(state,location); _cr[row] = phi; end
-        result = phi
-      end
-      if phi > 0 then do
-        do i = 1 to _scount[state]
-          _storagejoinvisits = _storagejoinvisits + 1
-          at = _sstart[state] + i - 1; input = same
-          if _sguard[at] = 0 then input = resolvestorage(_sinput[at],location)
-          else if guardtruth(_sguard[at]) <> 0 then input = resolvestorage(_sinput[at],location)
-          _tinput[_tstart[phi] + i - 1] = input
+        when action = 4 then do
+          do while ordinal <= _scount[state] & action = 4
+            _storagejoinvisits = _storagejoinvisits + 1
+            at = _sstart[state] + ordinal - 1; take = 1
+            if _sguard[at] > 0 then do
+              if guardtruth(_sguard[at]) = 0 then take = 0
+            end
+            if _ok = 0 then leave
+            if take = 0 then ordinal = ordinal + 1
+            else do
+              tag = 4; aux1 = ordinal; aux2 = same; aux3 = have; aux4 = different
+              childstate = _sinput[at]; childloc = location; action = 3
+            end
+          end
+          if _ok = 0 then leave
+          if action = 4 then do
+            if have & different = 0 then result = same
+            else if have = 0 then result = 0
+            else do
+              if phi = 0 then do; phi = storagephi(state,location); _cr[row] = phi; end
+              result = phi
+            end
+            if _ok = 0 then leave
+            if phi > 0 then do
+              savedres = result; ordinal = 1; action = 5
+            end
+            else do
+              result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+              _depth = _depth - 1; action = 2
+            end
+          end
         end
-        if result <> phi then _tr[phi] = result
+        when action = 5 then do
+          do while ordinal <= _scount[state] & action = 5
+            _storagejoinvisits = _storagejoinvisits + 1
+            at = _sstart[state] + ordinal - 1; take = 0
+            if _sguard[at] = 0 then take = 1
+            else if guardtruth(_sguard[at]) <> 0 then take = 1
+            if _ok = 0 then leave
+            if take then do
+              tag = 5; aux1 = ordinal; aux2 = same; aux3 = savedres; aux4 = 0
+              childstate = _sinput[at]; childloc = location; action = 3
+            end
+            else do
+              _tinput[_tstart[phi] + ordinal - 1] = same
+              ordinal = ordinal + 1
+            end
+          end
+          if _ok = 0 then leave
+          if action = 5 then do
+            result = savedres
+            if result <> phi then _tr[phi] = result
+            result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+            _depth = _depth - 1; action = 2
+          end
+        end
+        when action = 2 then do
+          if _storagetop = base then leave
+          top = _storagetop - 8
+          tag = _storageframes[top]; state = _storageframes[top + 1]
+          location = _storageframes[top + 2]; row = _storageframes[top + 3]
+          aux1 = _storageframes[top + 4]; aux2 = _storageframes[top + 5]
+          aux3 = _storageframes[top + 6]; aux4 = _storageframes[top + 7]
+          phi = _storageframes[top + 8]
+          _storagetop = _storagetop - 9
+          if tag = 1 then do
+            result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+            _depth = _depth - 1; action = 2
+          end
+          else if tag = 2 then do
+            if storagewalk(result,2) then result = 0
+            result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+            _depth = _depth - 1; action = 2
+          end
+          else if tag = 3 then do
+            owner = result
+            count = resolvecomponent(aux2,owner,_attribute_countdomain[aux1])
+            effect = proofwalk(_attribute_effect[aux1],0,2)
+            result = internpath(owner,count,effect,_attribute_slot[aux1])
+            result = tcanonical(result); _cr[row] = result; _cb[row] = 0
+            _depth = _depth - 1; action = 2
+          end
+          else if tag = 4 then do
+            ordinal = aux1; same = aux2; have = aux3; different = aux4
+            input = tcanonical(result); phi = _cr[row]
+            if (phi > 0 & input = phi) = 0 then do
+              if have = 0 then do; same = input; have = 1; end
+              else if same <> input then different = 1
+            end
+            ordinal = ordinal + 1; action = 4
+          end
+          else do
+            ordinal = aux1; same = aux2; savedres = aux3
+            _tinput[_tstart[phi] + ordinal - 1] = result
+            ordinal = ordinal + 1; action = 5
+          end
+        end
+      end
+      if action = 3 then do
+        top = _storagetop + 1
+        _storageframes[top] = tag; _storageframes[top + 1] = state
+        _storageframes[top + 2] = location; _storageframes[top + 3] = row
+        _storageframes[top + 4] = aux1; _storageframes[top + 5] = aux2
+        _storageframes[top + 6] = aux3; _storageframes[top + 7] = aux4
+        _storageframes[top + 8] = phi
+        _storagetop = _storagetop + 9
+        state = childstate; location = childloc; action = 1
       end
     end
-    result = tcanonical(result); _cr[row] = result; _cb[row] = 0; return result
+    _storagetop = base; _depth = saveddepth
+    if _ok = 0 then return 0
+    return result
   valuephi: method = .int
     arg domain = .int, count = .int
     id = makevalue(8,domain); if id = 0 then return 0
@@ -1618,7 +1789,8 @@ persistent: class
     head = 1; tail = 1; root = 0
     _walkqueue[1] = storage; _walkmarks[storage] = _walkgeneration
     do while head <= tail
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       _storagewalkvisits = _storagewalkvisits + 1
       storage = _walkqueue[head]; head = head + 1
       if _tk[storage] = 1 then do
@@ -1678,7 +1850,8 @@ persistent: class
     arg state = .int, storage = .int, domain = .int
     update = _whead[state]
     do while update > 0
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       if _wd[update] = domain then do
         guard = guardtruth(_wg[update])
         if guard <> 0 then do
@@ -1698,7 +1871,8 @@ persistent: class
     arg state = .int, storage = .int, domain = .int
     update = _hhead[state]
     do while update > 0
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       if _hd[update] = 0 | _hd[update] = domain then do
         if guardtruth(_hg[update]) <> 0 then select
           when _hk[update] = 1 then return 1
@@ -1716,9 +1890,15 @@ persistent: class
     return 0
   resolvecomponent: method = .int
     arg state = .int, storage = .int, domain = .int
+    entered = beginfastwork()
     _valuerequests = _valuerequests + 1
-    if descend() = 0 then return 0
-    result = componentbody(state,storage,domain); _depth = _depth - 1; return result
+    if descend() = 0 then do
+      if entered then call endfastwork()
+      return 0
+    end
+    result = componentbody(state,storage,domain); _depth = _depth - 1
+    if entered then call endfastwork()
+    return result
   /** The native triple cache is authoritative. A depth-first continuation
    * keeps component-history edges off the native stack, with one invariant
    * domain per invocation. Actions are1ENTER,2RETURN,3JOIN-next,4MAY;5pushes
@@ -1731,7 +1911,7 @@ persistent: class
     same = .int; have = .int; different = .int; inputstorage = .int; input = .int; skipped = .int; at = .int
     tag = .int; childstate = .int; top = .int; growth = .int; j = .int
     base = _componenttop; initial = 1; action = 1; result = 0
-    do while _status = 'ok'
+    do while _ok
       select
         when action = 1 then do
           /* The wrapper counted/charged the first request. Internal ENTERs
@@ -1739,14 +1919,18 @@ persistent: class
           if initial then initial = 0
           else do
             _valuerequests = _valuerequests + 1
-            if reserve(1) = 0 then leave
+            if _work < _fastworkceiling then _work = _work + 1
+            else if reserve(1) = 0 then leave
           end
-          storage = tcanonical(storage)
-          if _status <> 'ok' then leave
+          if storage > 0 then do
+            if _tr[storage] = storage & _work < _fastworkceiling then _work = _work + 1
+            else storage = tcanonical(storage)
+          end
+          if _ok = 0 then leave
           phi = 0; ordinal = 0; same = 0; have = 0; different = 0; skipped = 0
           if storage = 0 then do
             row = findcache(2,0,0,domain)
-            if _status <> 'ok' then leave
+            if _ok = 0 then leave
             if row > 0 then do
               _valuehits = _valuehits + 1
               if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
@@ -1762,17 +1946,17 @@ persistent: class
           end
           else do
             row = findcache(2,state,storage,domain)
-            if _status <> 'ok' then leave
+            if _ok = 0 then leave
             if row > 0 then do
               _valuehits = _valuehits + 1
               if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
               update = 0
               if _sk[state] = 2 then do
                 update = componentupdate(state,storage,domain)
-                if _status <> 'ok' then leave
+                if _ok = 0 then leave
                 if update = 0 then do
                   if clobbers(state,storage,domain) then update = -1
-                  if _status <> 'ok' then leave
+                  if _ok = 0 then leave
                 end
               end
               if update < 0 then action = 4
@@ -1782,10 +1966,10 @@ persistent: class
               _valuemisses = _valuemisses + 1
               if _sk[state] = 2 then do
                 result = componentupdate(state,storage,domain)
-                if _status <> 'ok' then leave
+                if _ok = 0 then leave
                 if result = 0 then do
                   if clobbers(state,storage,domain) then result = -1
-                  if _status <> 'ok' then leave
+                  if _ok = 0 then leave
                 end
                 if result < 0 then action = 4
                 else if result = 0 then do
@@ -1821,18 +2005,19 @@ persistent: class
           same = _componentframes[top + 6]; have = _componentframes[top + 7]
           different = _componentframes[top + 8]; skipped = _componentframes[top + 9]
           _componenttop = _componenttop - 10
-          if reserve(1) = 0 then leave
+          if _work < _fastworkceiling then _work = _work + 1
+          else if reserve(1) = 0 then leave
           if tag = 1 then do
             if result = 0 then leave
             row = addcache(2,state,storage,domain,result); if row = 0 then leave
             _cb[row] = 0; result = vcanonical(result)
           end
           else if tag = 2 then do
-            input = vcanonical(result); if _status <> 'ok' then leave
+            input = vcanonical(result); if _ok = 0 then leave
             _vinput[_vstart[phi] + 1] = input; _cb[row] = 0; result = phi
           end
           else do
-            input = vcanonical(result); if _status <> 'ok' then leave
+            input = vcanonical(result); if _ok = 0 then leave
             _vinput[_vstart[phi] + ordinal - 1] = input
             if input <> phi then do
               if have = 0 then do; same = input; have = 1; end
@@ -1846,7 +2031,7 @@ persistent: class
             result = phi
             if have & different = 0 then result = same
             else if have = 0 then result = makevalue(1,domain)
-            if _status <> 'ok' then leave
+            if _ok = 0 then leave
             if skipped then do
               input = result; if have then input = same
               if reserve(_scount[state]) = 0 then leave
@@ -1855,15 +2040,16 @@ persistent: class
               end
             end
             if result <> phi then _vr[phi] = result
-            result = vcanonical(result); if _status <> 'ok' then leave
+            result = vcanonical(result); if _ok = 0 then leave
             _cr[row] = result; _cb[row] = 0; action = 2
           end
           else do
-            if reserve(1) = 0 then leave
+            if _work < _fastworkceiling then _work = _work + 1
+            else if reserve(1) = 0 then leave
             _valuejoinvisits = _valuejoinvisits + 1
             at = _sstart[state] + ordinal - 1; input = 1
             if _sguard[at] > 0 then input = guardtruth(_sguard[at])
-            if _status <> 'ok' then leave
+            if _ok = 0 then leave
             if input = 0 then do
               _vinput[_vstart[phi] + ordinal - 1] = 0; skipped = 1; ordinal = ordinal + 1
             end
@@ -1896,7 +2082,8 @@ persistent: class
         if top > _componentframes[0] then growth = top - _componentframes[0]
         /* One push grows by at most ten cells; all80 retained bytes and
          * its scheduling work are reserved before mutating the arena. */
-        if reserve(1,growth * 8) = 0 then leave
+        if growth = 0 & _work < _fastworkceiling then _work = _work + 1
+        else if reserve(1,growth * 8) = 0 then leave
         do j = _componentframes[0] + 1 to top; _componentframes[j] = 0; end
         top = _componenttop + 1
         _componentframes[top] = tag; _componentframes[top + 1] = state; _componentframes[top + 2] = storage
@@ -1909,7 +2096,7 @@ persistent: class
       end
     end
     _componenttop = base
-    if _status <> 'ok' then return 0
+    if _ok = 0 then return 0
     return result
   resolvesource: method = .int
     arg value = .int
@@ -1919,28 +2106,54 @@ persistent: class
     if _vsource[value] > 0 then return vcanonical(_vsource[value])
     storage = resolvestorage(_vs[value],_vl[value])
     result = resolvecomponent(_vs[value],storage,_vc[value])
-    if result > 0 then _vsource[value] = result
+    if result > 0 & (_guarddepth = 0 | _guarduncertain = 0) then _vsource[value] = result
     return vcanonical(result)
   guardtruth: method = .int
     arg guard = .int
+    key = .int
     if guard = 0 then return 1
+    if _frozen & _guarddepth = 0 & guard > 0 then do
+      key = (guard - 1) * 4 + 2
+      if key <= _projectmarks[0] then do
+        if _projectmarks[key] = -9223372036854775807 then do
+          if _work < _fastworkceiling then _work = _work + 1
+          else if reserve(1) = 0 then return 2
+          _projectionvisits = _projectionvisits + 1
+          return _projectanswers[key]
+        end
+      end
+    end
+    entered = beginfastwork()
     outer = _guarddepth = 0
     if outer then do
       _guarduncertain = 0
-      if projectbegin() = 0 then return 2
+      if projectbegin() = 0 then do
+        if entered then call endfastwork()
+        return 2
+      end
     end
     _guarddepth = _guarddepth + 1
     result = project(guard,2)
     _guarddepth = _guarddepth - 1
     if _guarduncertain | result < 0 | result > 2 then result = 2
+    else if outer & _frozen & _status == 'ok' & _storagetop = 0 & guard > 0 then do
+      key = (guard - 1) * 4 + 2
+      if key <= _projectmarks[0] then do
+        _projectanswers[key] = result
+        _projectmarks[key] = -9223372036854775807
+      end
+    end
     if outer then _guarduncertain = 0
+    if entered then call endfastwork()
     return result
   /** One generation belongs to the outer guard, including source resolution
    * and nested guards. Signed tags distinguish active from completed keys. */
   projectbegin: method = .int
     if _projectgeneration = 9223372036854775806 then do
       if reserve(_projectmarks[0]) = 0 then return 0
-      do i = 1 to _projectmarks[0]; _projectmarks[i] = 0; end
+      do i = 1 to _projectmarks[0]
+        if _projectmarks[i] <> -9223372036854775807 then _projectmarks[i] = 0
+      end
       _projectgeneration = 1
     end
     else _projectgeneration = _projectgeneration + 1
@@ -1958,99 +2171,195 @@ persistent: class
   /** Recursive guard projections reuse canonical(value,mode) only within one
    * root query. Any demanded active cycle or provisional cache exposure taints
    * that whole root, preventing completed-answer reads and publication.
-   * Modes1presence,2truth,3constant,4availability. */
+   * Modes1presence,2truth,3constant,4availability. Iterative continuation stack. */
   project: method = .int
     arg value = .int, mode = .int
-    _projectionvisits = _projectionvisits + 1
-    if _guarduncertain then return projectionunknown(mode)
-    if descend() = 0 then return projectionunknown(mode)
-    value = vcanonical(value)
-    result = projectionunknown(mode)
-    if value > 0 then do
-      if projectspace() then do
-        key = (value - 1) * 4 + mode
-        if _projectmarks[key] = _projectgeneration then _guarduncertain = 1
-        else if _projectmarks[key] = 0 - _projectgeneration then result = _projectanswers[key]
-        else do
+    tag = .int; curval = .int; curmode = .int; key = .int; idx = .int; answer = .int
+    childval = .int; childmode = .int; kind = .int; scalar = .int; part = .int
+    storage = .int; broot = .int; top = .int; doneframe = .int; src = .int
+    base = _projecttop; saveddepth = _depth; action = 1; result = projectionunknown(mode)
+    do forever
+      select
+        when action = 1 then do
+          _projectionvisits = _projectionvisits + 1
+          if _guarduncertain then do
+            result = projectionunknown(mode); action = 2; iterate
+          end
+          if _depth < _highdepth & _depth < _depthlimit & _work < _fastworkceiling then do
+            _work = _work + 1; _depth = _depth + 1
+          end
+          else if descend() = 0 then do
+            result = projectionunknown(mode); action = 2; iterate
+          end
+          if value > 0 then do
+            if _vr[value] = value & _work < _fastworkceiling then _work = _work + 1
+            else value = vcanonical(value)
+          end
+          else value = 0
+          result = projectionunknown(mode)
+          if value <= 0 then do
+            _depth = _depth - 1; action = 2; iterate
+          end
+          if _vk[0] * 4 > _projectmarks[0] then do
+            if projectspace() = 0 then do
+              _depth = _depth - 1; action = 2; iterate
+            end
+          end
+          key = (value - 1) * 4 + mode
+          if _projectmarks[key] = _projectgeneration then do
+            _guarduncertain = 1; _depth = _depth - 1; action = 2; iterate
+          end
+          if _projectmarks[key] = 0 - _projectgeneration | _projectmarks[key] = -9223372036854775807 then do
+            result = _projectanswers[key]; _depth = _depth - 1; action = 2; iterate
+          end
           _projectmarks[key] = _projectgeneration
-          result = projectbody(value,mode)
-          if _guarduncertain then result = projectionunknown(mode)
-          else if _status = 'ok' then do
-            _projectanswers[key] = result; _projectmarks[key] = 0 - _projectgeneration
+          kind = _vk[value]; doneframe = 1
+          if kind = 6 | (kind = 7 & mode = 4) then do
+            src = resolvesource(value)
+            tag = 1; curval = value; curmode = mode; idx = 0; answer = 0
+            childval = src; childmode = mode; doneframe = 0; action = 3
+          end
+          else if kind = 8 then do
+            if _vcount[value] = 0 then result = -1
+            else do
+              tag = 2; curval = value; curmode = mode; idx = 1; answer = -1
+              childval = _vinput[_vstart[value]]; childmode = mode; doneframe = 0; action = 3
+            end
+          end
+          else if kind >= 9 then do
+            if mode = 1 | mode = 4 then result = 1
+            else if mode = 3 then result = 0
+            else if kind = 14 then do
+              tag = 3; curval = value; curmode = mode; idx = 0; answer = 2
+              childval = _vsource[value]; childmode = 2; doneframe = 0; action = 3
+            end
+            else if kind = 12 then do
+              tag = 4; curval = value; curmode = mode; idx = 0; answer = 2
+              childval = _vsource[value]; childmode = 3; doneframe = 0; action = 3
+            end
+            else if kind = 13 then do
+              result = 2
+              storage = resolvestorage(_vs[value],_vl[value]); broot = storagewalk(storage,1)
+              if broot > 0 then result = _lexternal[_tl[broot]]
+            end
+            else if kind = 11 then do
+              if _vcount[value] = 0 then result = 0
+              else do
+                tag = 5; curval = value; curmode = mode; idx = 1; answer = 0
+                childval = _vinput[_vstart[value]]; childmode = 2; doneframe = 0; action = 3
+              end
+            end
+            else do
+              tag = 6; curval = value; curmode = mode; idx = 0; answer = 2
+              childval = _vsource[value]; childmode = 1; doneframe = 0; action = 3
+            end
+          end
+          else do
+            if mode = 1 then result = _vp[value]
+            else if mode = 2 then result = _vtruth[value]
+            else if mode = 3 then do
+              if kind = 4 then result = _vt[value]
+              else result = 0
+            end
+            else if kind = 2 then result = 0
+            else if kind = 1 then result = 3
+            else result = 1
+          end
+          if doneframe then do
+            if _guarduncertain then result = projectionunknown(mode)
+            else if _status == 'ok' then do
+              _projectanswers[key] = result; _projectmarks[key] = 0 - _projectgeneration
+            end
+            _depth = _depth - 1; action = 2
+          end
+        end
+        when action = 2 then do
+          if _projecttop = base then leave
+          top = _projecttop - 5
+          tag = _projectframes[top]; curval = _projectframes[top + 1]
+          curmode = _projectframes[top + 2]; key = _projectframes[top + 3]
+          idx = _projectframes[top + 4]; answer = _projectframes[top + 5]
+          _projecttop = _projecttop - 6
+          part = result; doneframe = 1
+          select tag
+            when 1 then result = part
+            when 2 then do
+              if part <> -1 then do
+                if answer = -1 then answer = part
+                else if answer <> part then do
+                  if curmode = 4 then answer = 2
+                  else answer = projectionunknown(curmode)
+                end
+              end
+              if idx < _vcount[curval] then do
+                idx = idx + 1; childval = _vinput[_vstart[curval] + idx - 1]; childmode = curmode
+                doneframe = 0; action = 3
+              end
+              else result = answer
+            end
+            when 3 then do
+              result = 2
+              if part = 0 then result = 1
+              else if part = 1 then result = 0
+            end
+            when 4 then do
+              result = 2
+              if lookupinteger(part,scalar) then do
+                if scalar >= 0 then result = scalar >= _vt[curval]
+              end
+            end
+            when 5 then do
+              if part = 1 then result = 1
+              else do
+                if part <> 0 then answer = 2
+                if idx < _vcount[curval] then do
+                  idx = idx + 1; childval = _vinput[_vstart[curval] + idx - 1]; childmode = 2
+                  doneframe = 0; action = 3
+                end
+                else result = answer
+              end
+            end
+            when 6 then do
+              answer = 2
+              if part = 0 then answer = 0
+              else if part = 1 then answer = 1
+              if _vk[curval] = 10 then do
+                tag = 7; childval = _vsource[curval]; childmode = 2
+                doneframe = 0; action = 3
+              end
+              else result = answer
+            end
+            otherwise do
+              if part = 0 then answer = 0
+              else if part <> 1 & answer <> 0 then answer = 2
+              result = answer
+            end
+          end
+          if doneframe then do
+            if _guarduncertain then result = projectionunknown(curmode)
+            else if _status == 'ok' then do
+              _projectanswers[key] = result; _projectmarks[key] = 0 - _projectgeneration
+            end
+            _depth = _depth - 1; action = 2
           end
         end
       end
+      if action = 3 then do
+        top = _projecttop + 1
+        _projectframes[top] = tag; _projectframes[top + 1] = curval
+        _projectframes[top + 2] = curmode; _projectframes[top + 3] = key
+        _projectframes[top + 4] = idx; _projectframes[top + 5] = answer
+        _projecttop = _projecttop + 6
+        value = childval; mode = childmode; action = 1
+      end
     end
-    _depth = _depth - 1; return result
+    _projecttop = base; _depth = saveddepth
+    return result
   projectionunknown: method = .int
     arg mode = .int
     if mode = 3 then return 0
     if mode = 4 then return 3
     return 2
-  projectbody: method = .int
-    arg value = .int, mode = .int
-    i = .int; answer = .int; part = .int; scalar = .int
-    kind = _vk[value]
-    if kind = 6 then return project(resolvesource(value),mode)
-    if kind = 8 then do
-      answer = -1
-      do i = 1 to _vcount[value]
-        part = project(_vinput[_vstart[value] + i - 1],mode)
-        if part = -1 then iterate
-        if answer = -1 then answer = part
-        else if answer <> part then do
-          if mode = 4 then answer = 2
-          else answer = projectionunknown(mode)
-        end
-      end
-      return answer
-    end
-    if kind >= 9 then do
-      if mode = 1 | mode = 4 then return 1
-      if mode = 3 then return 0
-      answer = 2
-      if kind = 14 then do
-        part = project(_vsource[value],2)
-        if part = 0 then answer = 1
-        else if part = 1 then answer = 0
-      end
-      else if kind = 12 then do
-        token = project(_vsource[value],3)
-        if lookupinteger(token,scalar) then do
-          if scalar >= 0 then answer = scalar >= _vt[value]
-        end
-      end
-      else if kind = 13 then do
-        storage = resolvestorage(_vs[value],_vl[value]); base = storagewalk(storage,1)
-        if base > 0 then answer = _lexternal[_tl[base]]
-      end
-      else if kind = 11 then do
-        answer = 0
-        do i = 1 to _vcount[value]
-          part = project(_vinput[_vstart[value] + i - 1],2)
-          if part = 1 then do; answer = 1; leave; end
-          if part <> 0 then answer = 2
-        end
-      end
-      else do
-        present = project(_vsource[value],1)
-        if present = 0 then answer = 0
-        else if present = 1 then answer = 1
-        if kind = 10 then do
-          active = project(_vsource[value],2)
-          if active = 0 then answer = 0
-          else if active <> 1 & answer <> 0 then answer = 2
-        end
-      end
-      return answer
-    end
-    if mode = 1 then return _vp[value]
-    if mode = 2 then return _vtruth[value]
-    if mode = 3 then do; if kind = 4 then return _vt[value]; return 0; end
-    if kind = 2 then return 0
-    if kind = 1 then return 3
-    if kind = 7 then return project(resolvesource(value),mode)
-    return 1
   proofspace: method = .int
     count = _vk[0]; old = _proofmarks[0]
     if count > old then do
@@ -2066,15 +2375,25 @@ persistent: class
   proofwalk: method = .int
     arg value = .int, target = .int, mode = .int
     marks = .int[]; frontier = .int[]; generation = .int
+    entered = beginfastwork()
     nested = _proofactive
     /* Resolving a COPY source may demand an attribute path, whose captured
      * reference-effect leaf uses this same walk. Only that nested route owns
      * a paid scratch snapshot; ordinary queries retain the reused vectors. */
     if nested then do
-      if _proofqueue[0] > 9223372036854775807 - _proofmarks[0] then return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
+      if _proofqueue[0] > 9223372036854775807 - _proofmarks[0] then do
+        if entered then call endfastwork()
+        return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
+      end
       count = _proofmarks[0] + _proofqueue[0]
-      if count > 576460752303423487 then return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
-      if reserve(count * 2,count * 16) = 0 then return 0
+      if count > 576460752303423487 then do
+        if entered then call endfastwork()
+        return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
+      end
+      if reserve(count * 2,count * 16) = 0 then do
+        if entered then call endfastwork()
+        return 0
+      end
       marks = _proofmarks; frontier = _proofqueue; generation = _proofgeneration
     end
     _proofactive = 1
@@ -2083,6 +2402,7 @@ persistent: class
     if nested then do
       _proofmarks = marks; _proofqueue = frontier; _proofgeneration = generation
     end
+    if entered then call endfastwork()
     return result
   proofwalkbody: method = .int
     arg value = .int, target = .int, mode = .int
@@ -2104,10 +2424,15 @@ persistent: class
     if mode = 4 | mode = 5 then leaf = -1
     _proofqueue[1] = value; _proofmarks[value] = _proofgeneration
     do while head <= tail
-      if reserve(1) = 0 then return 0
+      if _work < _fastworkceiling then _work = _work + 1
+      else if reserve(1) = 0 then return 0
       if mode < 4 then _proofvisits = _proofvisits + 1
       else _projectionvisits = _projectionvisits + 1
-      value = vcanonical(_proofqueue[head]); head = head + 1
+      value = _proofqueue[head]; head = head + 1
+      if value > 0 then do
+        if _vr[value] = value & _work < _fastworkceiling then _work = _work + 1
+        else value = vcanonical(value)
+      end
       if mode = 1 & value = target then do; sawtarget = 1; iterate; end
       kind = _vk[value]; count = 0; source = 0
       if kind = 6 | (mode = 5 & kind = 7) then do
@@ -2165,24 +2490,25 @@ persistent: class
   query: method = .int
     if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
     if _frozen = 0 then return fail('invalid','LL_IR_PERSISTENT: state inventory is not frozen')
-    return (_status \== 'invalid' & _status \== 'limit')
-  publish: method = .int
-    arg result = .int
-    if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: owner changed during query')
-    if _status <> 'ok' then return 0
-    return result
+    return _ok
   storage: method = .int
     arg state = .int, location = .int
+    answer = .int
     if query() = 0 then return 0
     if state < 1 | state > _sk[0] | location < 1 | location > _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: storage query')
     if _sf[state] <> _lfunction[location] then return fail('invalid','LL_IR_PERSISTENT: foreign storage query')
-    return publish(resolvestorage(state,location))
+    answer = resolvestorage(state,location)
+    if _ok = 0 then return 0
+    return answer
   component: method = .int
     arg state = .int, storage = .int, domain = .int
+    answer = .int
     if query() = 0 then return 0
     if state < 1 | state > _sk[0] | storage < 0 | storage > _tk[0] | domain < 1 then return fail('invalid','LL_IR_PERSISTENT: component query')
     if storage > 0 then do; if _sf[state] <> _lfunction[_tl[storage]] then return fail('invalid','LL_IR_PERSISTENT: foreign component query'); end
-    return publish(resolvecomponent(state,storage,domain))
+    answer = resolvecomponent(state,storage,domain)
+    if _ok = 0 then return 0
+    return answer
   /** Resolve one synchronous, VALUE-captured packed request packet.
    * Four host-native integer fields per row: kind, state, key, domain.
    * Kind1 is storage(location,domain0); kind2 is component(storage,domain).
@@ -2257,9 +2583,12 @@ persistent: class
     return reply
   canonical: method = .int
     arg value = .int
+    answer = .int
     if query() = 0 then return 0
     if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: value ID')
-    return publish(vcanonical(value))
+    answer = vcanonical(value)
+    if _ok = 0 then return 0
+    return answer
   equivalent: method = .int
     arg left = .int, right = .int
     if query() = 0 then return 0
@@ -2271,7 +2600,8 @@ persistent: class
       leaf = proofwalk(left,0,2)
       if leaf > 0 then result = leaf = proofwalk(right,0,2)
     end
-    return publish(result)
+    if _ok = 0 then return 0
+    return result
   /** Select one non-UNKNOWN leaf through the existing COPY/PHI proof walk.
    * A cycle without a leaf or genuinely differing leaves returns zero.
    * @param value Exact-owner component/effect value ID.
@@ -2279,14 +2609,20 @@ persistent: class
    */
   uniquevalue: method = .int
     arg value = .int
+    answer = .int
     if query() = 0 then return 0
     if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: unique value')
-    return publish(proofwalk(value,0,2))
+    answer = proofwalk(value,0,2)
+    if _ok = 0 then return 0
+    return answer
   source: method = .int
     arg value = .int
+    answer = .int
     if query() = 0 then return 0
     if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: source value')
-    return publish(resolvesource(value))
+    answer = resolvesource(value)
+    if _ok = 0 then return 0
+    return answer
   projection: method = .int
     arg value = .int, mode = .int
     ignored = .int; result = .int
@@ -2297,8 +2633,7 @@ persistent: class
     else if mode = 1 then result = proofwalk(value,0,4)
     else result = proofwalk(value,0,5)
     if result < 0 then result = projectionunknown(mode)
-    if ownerlive() = 0 then ignored = fail('invalid','LL_IR_PERSISTENT: owner changed during projection')
-    if _status <> 'ok' then return projectionunknown(mode)
+    if _status \== 'ok' then return projectionunknown(mode)
     return result
   presence: method = .int
     arg value = .int
@@ -2317,8 +2652,25 @@ persistent: class
     if query() = 0 then return ''
     if value < 1 | value > _vk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: value view'); return ''; end
     value = vcanonical(value)
-    if publish(value) = 0 then return ''
-    return word('unknown entry absent constant write copy derived phi presence active-tree any integer-atleast nonlocal-base not',_vk[value])
+    if _ok = 0 | value = 0 then return ''
+    select _vk[value]
+      when 1 then return 'unknown'
+      when 2 then return 'entry'
+      when 3 then return 'absent'
+      when 4 then return 'constant'
+      when 5 then return 'write'
+      when 6 then return 'copy'
+      when 7 then return 'derived'
+      when 8 then return 'phi'
+      when 9 then return 'presence'
+      when 10 then return 'active-tree'
+      when 11 then return 'any'
+      when 12 then return 'integer-atleast'
+      when 13 then return 'nonlocal-base'
+      when 14 then return 'not'
+      otherwise return ''
+    end
+    return ''
   valuetoken: method = .int
     arg value = .int
     value = canonical(value); if value = 0 then return 0
@@ -2344,15 +2696,39 @@ persistent: class
     value = canonical(value); if value = 0 then return 0
     if ordinal < 1 | ordinal > _vcount[value] then return fail('invalid','LL_IR_PERSISTENT: value input')
     return _vinput[_vstart[value] + ordinal - 1]
+  phicount: method = .int
+    arg value = .int
+    if _ok = 0 | _frozen = 0 then return 0
+    if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: value view')
+    if _vr[value] = value & _work < _fastworkceiling then _work = _work + 1
+    else value = vcanonical(value)
+    if _ok = 0 | value = 0 then return 0
+    if _vk[value] <> 8 then return 0
+    return _vcount[value]
+  phiinput: method = .int
+    arg value = .int, ordinal = .int
+    if _ok = 0 | _frozen = 0 then return 0
+    if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: value view')
+    if _vr[value] = value & _work < _fastworkceiling then _work = _work + 1
+    else value = vcanonical(value)
+    if _ok = 0 | value = 0 then return 0
+    if ordinal < 1 | ordinal > _vcount[value] then return fail('invalid','LL_IR_PERSISTENT: value input')
+    return _vinput[_vstart[value] + ordinal - 1]
   storagekind: method = .string
     arg storage = .int
     if query() = 0 then return ''
     if storage < 0 | storage > _tk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: storage view'); return ''; end
     storage = tcanonical(storage)
-    if _status <> 'ok' then return ''
+    if _ok = 0 then return ''
     if storage = 0 then return 'unknown'
-    if publish(storage) = 0 then return ''
-    return word('base site phi attribute',_tk[storage])
+    select _tk[storage]
+      when 1 then return 'base'
+      when 2 then return 'site'
+      when 3 then return 'phi'
+      when 4 then return 'attribute'
+      otherwise return ''
+    end
+    return ''
   /** Attribute tuple fields are opaque IDs in this exact persistent owner.
    * Non-attribute storage returns zero; no tuple query resolves new facts. */
   pathfield: method = .int
@@ -2383,30 +2759,39 @@ persistent: class
     arg storage = .int
     if query() = 0 then return 0
     if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage view')
-    storage = tcanonical(storage); if publish(storage) = 0 then return 0
+    storage = tcanonical(storage); if _ok = 0 | storage = 0 then return 0
     return _tl[storage]
   /** Return the sole BASE selected through a cyclic storage phi, or zero
    * for multiple/dynamic/unknown bases. This alone proves no frame isolation,
    * ownership, generation stability or absence of external exposure. */
   uniquebase: method = .int
     arg storage = .int
+    answer = .int
     if query() = 0 then return 0
     if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: unique-base storage')
-    return publish(storagewalk(storage,1))
+    answer = storagewalk(storage,1)
+    if _ok = 0 then return 0
+    return answer
   /** Checked exact identity/equal-BASE-phi relation. Opaque dynamic sites
    * remain distinct; this grants no ownership, lifetime or uniqueness fact. */
   storageequivalent: method = .int
     arg left = .int, right = .int
+    answer = .int
     if query() = 0 then return 0
     if left < 0 | right < 0 | left > _tk[0] | right > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage equivalence')
-    return publish(samebase(left,right))
+    answer = samebase(left,right)
+    if _ok = 0 then return 0
+    return answer
   /** Checked MAY alias relation used by scoped updates. Unknown storage
    * aliases every storage; unrelated exact local bases do not alias. */
   storagealiases: method = .int
     arg left = .int, right = .int
+    answer = .int
     if query() = 0 then return 0
     if left < 0 | right < 0 | left > _tk[0] | right > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage aliases')
-    return publish(mayalias(left,right))
+    answer = mayalias(left,right)
+    if _ok = 0 then return 0
+    return answer
   /** Captured path ancestry, independent of current physical heap ownership.
    * ATTR tuples follow their captured owner; PHIs join possible alternatives.
    * No range, binding stability, escape or owned-topology fact is implied.
@@ -2424,14 +2809,15 @@ persistent: class
     accepted = kernel.query(); if accepted = 0 then return 0
     if child < 0 | ancestor < 0 | child > _tk[0] | ancestor > _tk[0] then return kernel.fail('invalid','LL_IR_PERSISTENT: captured path ancestry')
     child = kernel.tcanonical(child); ancestor = kernel.tcanonical(ancestor)
-    if _status \== 'ok' then return 0
-    if child = 0 | ancestor = 0 then return kernel.publish(2)
+    if _ok = 0 then return 0
+    if child = 0 | ancestor = 0 then return 2
     equal = kernel.samebase(child,ancestor)
-    if _status \== 'ok' then return 0
-    if equal then return kernel.publish(1)
+    if _ok = 0 then return 0
+    if equal then return 1
     if _tk[ancestor] = 3 then do
       ancestor = kernel.storagewalk(ancestor,1)
-      if ancestor = 0 then return kernel.publish(2)
+      if _ok = 0 then return 0
+      if ancestor = 0 then return 2
     end
     root = kernel.storagewalk(ancestor,4)
     if _status \== 'ok' then return 0
@@ -2480,15 +2866,16 @@ persistent: class
         end
         otherwise part = 2
       end
-      if _status \== 'ok' then return 0
+      if _ok = 0 then return 0
       if part >= 0 then do
-        if part = 2 then return kernel.publish(2)
+        if part = 2 then return 2
         if leaf < 0 then leaf = part
-        else if leaf <> part then return kernel.publish(2)
+        else if leaf <> part then return 2
       end
     end
     if leaf < 0 then leaf = 2
-    return kernel.publish(leaf)
+    if _ok = 0 then return 0
+    return leaf
   /** Conservative overlap of captured paths, not physical heap disjointness.
    * Sibling slots and borrowed/unknown roots stay unknown. A zero result needs
    * separate current-execution owned topology before licensing write independence.
@@ -2567,10 +2954,12 @@ persistent: class
     return _bytes
   tighten: method = .int
     arg work = .int, bytes = .int
-    if (_status == 'invalid' | _status == 'limit') then return 0
+    if _ok = 0 then return 0
     if work < 0 | bytes < 0 then do; if lllimits..advisory() = 0 then return 0; end
     if work < lllimits..remaining(_worklimit,_work) then _worklimit = _work + work
     if bytes < lllimits..remaining(_bytelimit,_bytes) then _bytelimit = _bytes + bytes
+    if _bytes >= 0 & _bytes <= _bytelimit then _fastworkceiling = _worklimit
+    else _fastworkceiling = 0
     return 1
   limitremaining: method = .int
     arg work = .int, bytes = .int
