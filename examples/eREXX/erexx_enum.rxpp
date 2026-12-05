@@ -1,0 +1,14 @@
+/* eREXX enum experiment. */
+options levelb
+import rxfnsb
+##cflags noscrmap
+
+enum Color RED, GREEN, BLUE
+
+say 'enum.RED=' RED
+say 'enum.GREEN=' GREEN
+say 'enum.BLUE=' BLUE
+
+if RED <> 1 | GREEN <> 2 | BLUE <> 3 then return 1
+say 'PASS: eREXX enum'
+return 0

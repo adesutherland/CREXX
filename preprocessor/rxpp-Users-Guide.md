@@ -349,7 +349,15 @@ In this form, each variable is expanded as a global array rather than a scalar v
 As with `##ARRAY`, `##GLOBAL` is resolved entirely during preprocessing. It exists to improve readability and maintainability of Rexx programs by grouping related declarations, not to introduce new runtime semantics.
 ```
 
-### 3.5 OO syntax
+### 3.5 Typed eREXX matrices
+
+RXPP supports a family of direct eREXX source transforms in ordinary `.rxpp`
+files, including typed matrices, enums, constants, compound assignments,
+formatted strings, and runtime assertions. See the dedicated
+[eREXX Source Extensions chapter](erexx.md) for syntax, lowering rules, and
+current limitations.
+
+### 3.6 OO syntax
 
 This topic is included because older RXPP code sometimes used preprocessing
 to simulate object-oriented operations or generate procedural equivalents.
@@ -360,7 +368,7 @@ expressions through to the compiler; it does not translate them into
 procedural calls.
 
 
-## 3.6 Stems and arrays
+## 3.7 Stems and arrays
 
 Stems are mentioned for the same historical reason: older RXPP-based code
 could use generated source to approximate stem-like operations. That approach
@@ -631,7 +639,9 @@ The most commonly used flags are:
 - `1buf`, `2buf`, `3buf`, `4buf`: display successive RXPP buffers.
 - `format`: apply the indentation-only output formatter.
 - `vars`, `maclist`, `includes`: display preprocessing state.
-- `nosrcmap`: disable source-map emission.
+- `nosrcmap`: disable source-map emission. `no-srcmap` and the historical
+  spelling `noscrmap` are also accepted. Both `##CFLAG` and `##CFLAGS` are
+  accepted as directive spellings.
 - `maclog`, `macrotrace`, `iftrace`, `includetrace`, `timing`: enable
   diagnostics.
 - `flow`: emit structured `RXPP-FLOW` records for the major preprocessing
@@ -802,6 +812,29 @@ The keyword does not change the callback semantics; it provides a more descripti
 
 `##DALIAS` defines application-specific directive names that use the `##DATA` block syntax and semantics. Alias names are registered for subsequent input, are matched without regard to case, and may be separated by commas or blanks.
 
+The `FORTRAN` alias is also available for an inline compiler block:
+
+```rexx
+##DALIAS FORTRAN
+
+fortran
+  INTEGER I,SUM
+  SUM = 0
+  DO 100 I = 1,10
+    SUM = SUM + I
+100 CONTINUE
+end fortran
+```
+
+RXPP passes the collected block to the Level-L `fortran4` grammar/compiler
+service during preprocessing and inserts the resulting ordinary cREXX
+statements into the generated member. This is distinct from
+`FORTRAN RUN`, which retains the existing interpreter-based behavior. The
+first inline subset supports declarations, assignments, `PRINT`/basic
+`WRITE`, and simple numbered `DO` loops; `GOTO`, `IF`, and `STOP` are rejected
+with an RXPP diagnostic. The embedded block shares the surrounding cREXX
+scope and does not create a FORTRAN module or use `C$RX BIND`/`EXPORT`.
+
 For example, an application that processes configuration entries could define a more descriptive directive name:
 
 ```rexx
@@ -824,7 +857,13 @@ The alias declaration must appear before the aliased directive.
 
 `##DALIAS` aliases the **directive name**. It does not define an alias for the generated stem or its contents.
 
-##### Planned bare-block aliases
+##### Bare-block aliases
+
+The FORTRAN alias is a built-in special case and supports the bare form shown
+above. Generic bare-block aliases remain planned; existing generic aliases
+continue to use the `##ALIAS ... ##END` form.
+
+##### Planned generic bare-block aliases
 
 The current `##DALIAS` form requires the `##` prefix when the alias is used.
 RXPP is planned to support an opt-in bare-block form with an alias-specific

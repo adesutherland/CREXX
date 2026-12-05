@@ -411,7 +411,14 @@ before the run action. Using the same path for both is therefore deliberate.
 by the presence of a file named after the target. `ARGUMENT = "name" "value"`
 supplies one VM option/value pair before runtime arguments. Each repeatable
 `RUNTIME_ARGUMENT = "path"` is appended as an additional argument after the
-program path.
+program path. Values beginning with `-` are passed through as literal runtime
+options; other values are resolved relative to the project root.
+
+The output of a `RUN` target is grouped in the build log. The runner prints
+`RXBUILD PROGRAM STDOUT:` before captured standard output and
+`RXBUILD PROGRAM STDERR:` before captured error output. Each line is indented
+so program output can be distinguished from `RXBUILD` status messages without
+changing the program's text.
 
 ## Current behavior
 

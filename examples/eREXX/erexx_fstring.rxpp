@@ -1,0 +1,105 @@
+/* eREXX f-string demonstration. */
+options levelb
+import rxfnsb
+##cflags noscrmap
+
+name = 'Harry'
+activity = 'Matrix multiplication'
+score = 87
+bonus = 11
+matrix int A[2,3]
+A[1,2] = 123
+values = .int[]
+values[2] = 77
+i=1; j=2
+say f"Cell: {A[i,j]}"
+say '========================================'
+say '  eREXX SCORE REPORT'
+say '========================================'
+say ''
+
+/* Several variables in f-strings. */
+message = f"Hello {name}!"
+say message
+
+message = f"Activity: {activity}"
+say message
+
+message = f"Initial score: {score}"
+say message
+
+message = f"Bonus: {bonus}"
+say message
+
+/* Change a value and use it in another f-string. */
+score = score + bonus
+
+say ''
+message = f"{name}, your final score is {score}."
+say message
+
+say f"Next score, calculated: {score + bonus}"
+/* The same variable appears twice. */
+message = f"{name} says: Ready for the next test, {name}?"
+say message
+
+/* Doubled braces remain literal braces. */
+message = f"Literal braces: {{name}}; value: {name}."
+say message
+
+message = f"Elements: {A[1,2]} / {values[2]}"
+say message
+
+message = f"Next score, calculated: {score + bonus}"
+say message
+
+/* A normal string remains unchanged. */
+normal = 'The text {name} remains unchanged.'
+say ''
+say normal
+
+/* Check the generated strings. */
+message = f"Hello {name}!"
+if message <> 'Hello Harry!' then do
+  say 'FAIL: greeting'
+  return 1
+end
+
+message = f"{name}, your final score is {score}."
+if message <> 'Harry, your final score is 98.' then do
+  say 'FAIL: final score'
+  return 2
+end
+
+message = f"{name} says: Ready for the next test, {name}?"
+if message <> 'Harry says: Ready for the next test, Harry?' then do
+  say 'FAIL: repeated variable'
+  return 3
+end
+
+message = f"Literal braces: {{name}}; value: {name}."
+if message <> 'Literal braces: {name}; value: Harry.' then do
+  say 'FAIL: escaped braces'
+  return 5
+end
+
+message = f"Elements: {A[1,2]} / {values[2]}"
+if message <> 'Elements: 123 / 77' then do
+  say 'FAIL: array element interpolation'
+  return 6
+end
+
+message = f"Next score, calculated: {score + bonus}"
+if message <> 'Next score, calculated: 109' then do
+  say 'FAIL: expression interpolation'
+  return 7
+end
+
+if normal <> 'The text {name} remains unchanged.' then do
+  say 'FAIL: normal string was changed'
+  return 4
+end
+
+say ''
+say 'PASS: eREXX f-string demonstration'
+return 0
