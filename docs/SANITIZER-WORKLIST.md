@@ -18,6 +18,34 @@ findings used focused or selected commands. This establishes value for explicit
 broad qualification, but does not establish that every functional permutation must
 run under ASan each night, or what a different targeted panel would have found.
 
+## SAN-016 — VM allocation lookup branches on undefined slab bytes
+
+Status: **open**. Owner: RXVM allocator maintainer. First observed with
+Valgrind Memcheck 3.26 on Ubuntu 26.04 ARM64, normal Debug `rxtvm`, revision
+`b28a8fad0`. The Stage 6 diagram installation exposed the diagnostic.
+A provider-free program also reproduces it.
+
+Compile, assemble and link an ordinary Level B program containing
+`options levelb` and `say "VM_BASELINE_OK"` on separate lines. Run that
+linked program with `valgrind --tool=memcheck --track-origins=yes
+--error-exitcode=1 rxvm PROGRAM-linked`. Memcheck reports a conditional
+branch on an undefined value in `rxvm_memory_find_extent` at
+`interpreter/rxvmmemory.c:713`. On an ordinary slab allocation the lookup
+examines the presumed extent magic before classifying the pointer as a
+slab slot. Origins trace to slab storage allocated by
+`rxvm_memory_system_slab_allocate`. There was no invalid read/write or
+definitely lost allocation in the focused runs. Memcheck also classifies
+some VM catalogue allocations as possibly lost in both consumers. This is
+a separate observation awaiting ownership classification.
+
+Repair the allocation discriminator so it consults defined owner metadata.
+Preserve ordinary and oversized allocation ownership, detach, resize and
+release. Cover both representations in the allocator regression. Repeat
+the minimal Linux Memcheck run, the installed diagram lifecycle consumer
+and the applicable normal and maintained sanitizer checks under the
+repository closure rules. Memcheck supplied this diagnostic. No ASan or
+LSan finding is asserted.
+
 ## SAN-014 — recv390 maximum directory user data overflows display buffer
 
 Status: **open**. Owner: Codex, approved develop baseline qualification.
