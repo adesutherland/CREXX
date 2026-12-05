@@ -8,8 +8,8 @@ import lltargetcfg
 import lltargetflow
 import lltargetbodyview
 import lltargetnormalize
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 import llrxascatalog
 
 check: procedure = .int
@@ -137,7 +137,7 @@ bindingfixture: procedure = .lltarget..module
   text = text || 'isetunlink a1,a1' || nl || 'iloadsetunlink a2,11' || nl || 'isetunlinkn a1,r0,g0' || nl
   text = text || 'unlinkbr a1,finish' || nl || 'load r1,99' || nl || 'finish:' || nl || 'ret a1' || nl
   text = text || 'unrelated() .locals=2' || nl || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl || 'ret 0' || nl
-  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'binding-normalization.rxas','fixture:binding.normalization')
+  reader = .rrxasinput..reader(); parsed = reader.parse(text as .binary,'binding-normalization.rxas','fixture:binding.normalization')
   if parsed.status() <> 0 then do
     diagnostic = parsed.diagnostic()
     assembler signal "ERROR",diagnostic
@@ -203,7 +203,7 @@ bindingforms: procedure = .int
    * In particular, do not change a catchable fused attribute continuation. */
   nl = '0a'x
   text = '.globals=0' || nl || 'main() .locals=4' || nl || 'setlinkiload r0,r1,1,r2,r3,7' || nl || 'igetunlink r0,a0' || nl || 'ret 0' || nl
-  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'unchanged-binding.rxas','fixture:binding.unchanged')
+  reader = .rrxasinput..reader(); parsed = reader.parse(text as .binary,'unchanged-binding.rxas','fixture:binding.unchanged')
   failures = failures + check(parsed.status() = 0,'unrelated compound control parses')
   if parsed.status() = 0 then do
     unchanged = parsed.result(); retained = lltargetnormalize..bindings(reference unchanged)
@@ -231,7 +231,7 @@ scratchfixture: procedure = .lltarget..module
   text = text || 'load r0,4' || nl || 'inc0' || nl || 'link g0,r0' || nl
   text = text || '.srcstep 1 1 0 "scratch-normalization.rxas" 1 0 16 "igetunlink g0,g0"' || nl || 'igetunlink g0,g0' || nl
   text = text || 'icopy r1,g0' || nl || 'itos r1' || nl || 'say r1' || nl || 'strlen r1,g0' || nl || 'itos r1' || nl || 'say r1' || nl || 'ret 0' || nl
-  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'scratch-normalization.rxas','fixture:binding.scratch')
+  reader = .rrxasinput..reader(); parsed = reader.parse(text as .binary,'scratch-normalization.rxas','fixture:binding.scratch')
   if parsed.status() <> 0 then do
     diagnostic = parsed.diagnostic()
     assembler signal "ERROR",diagnostic
@@ -283,7 +283,7 @@ placementforms: procedure = .int
   text = text || 'mutate() .locals=1' || nl || 'null r0' || nl || 'load r0,73' || nl || 'igetunlink a1,a1' || nl
   text = text || 'sigcall observe(),"OTHER"' || nl || 'signal "OTHER","x"' || nl || 'ret a1' || nl
   text = text || 'observe() .locals=2' || nl || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret' || nl
-  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'policy-placement.rxas','fixture:placement.policy')
+  reader = .rrxasinput..reader(); parsed = reader.parse(text as .binary,'policy-placement.rxas','fixture:placement.policy')
   failures = failures + check(parsed.status() = 0,'policy handler parent-observation witness parses')
   if parsed.status() <> 0 then return failures
   observed = parsed.result(); refused = lltargetnormalize..bindings(reference observed)
@@ -377,7 +377,7 @@ refvalidcontract: procedure = .int
   failures = failures + check(catalog.writecomponents(code,1) = catalog.componentmask('I') & catalog.readcomponents(code,2) = catalog.componentmask('reference'),'descriptor test reads reference state and defines its integer result')
   nl = '0a'x
   text = '.globals=0' || nl || 'main() .locals=2 .entry=program-default' || nl || 'null r0' || nl || 'null r1' || nl || 'refvalid r0,r1' || nl || 'call leaf()' || nl || 'ret 0' || nl || 'leaf() .locals=0' || nl || 'ret 0' || nl
-  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'reference-policy.rxas','fixture:reference.policy')
+  reader = .rrxasinput..reader(); parsed = reader.parse(text as .binary,'reference-policy.rxas','fixture:reference.policy')
   failures = failures + check(parsed.status() = 0,'reference validity default-entry control parses')
   if parsed.status() <> 0 then return failures
   source = parsed.result(); profile = .lltargettransfer..profile(reference source)
@@ -400,7 +400,7 @@ codeviewforms: procedure = .int
   failures = failures + check(overlap <> 0,'caller return-PC offset also observes executable stream layout')
   text = '.globals=1' || nl || 'main() .locals=3 .entry=program-default' || nl || 'null g0' || nl || 'load g0,5' || nl || 'isetunlink g0,g0' || nl
   text = text || 'load r0,1' || nl || 'load r1,5' || nl || 'metaloadinst r2,r0,r1' || nl || 'itos r2' || nl || 'say r2' || nl || 'ret 0' || nl
-  reader = .llrxasinput..reader(); parsed = reader.parse(text as .binary,'code-observer.rxas','fixture:binding.code.observer')
+  reader = .rrxasinput..reader(); parsed = reader.parse(text as .binary,'code-observer.rxas','fixture:binding.code.observer')
   failures = failures + check(parsed.status() = 0,'absolute executable-cell observer witness parses')
   if parsed.status() <> 0 then return failures
   observed = parsed.result(); graph = dereference observed.ir(); saved = graph.binary()
@@ -517,7 +517,7 @@ privateforms: procedure = .int
   arg mode = .int
   failures = 0; i = .int; declared = 0; traced = 0
   item = .lltarget..record; instruction = .lltargettransfer..instruction
-  nl = '0a'x; reader = .llrxasinput..reader()
+  nl = '0a'x; reader = .rrxasinput..reader()
   text = '.globals=1' || nl || 'main() .locals=2 .entry=program-default' || nl || '.inlinedprivate r1,"self",g0' || nl
   if mode = 1 then text = text || '.traceevent "V" 4 "R" "I" "r" 1 0 0 0 "borrowed" ""' || nl
   if mode = 2 then text = text || '.traceevent "V" 4 "R" "I" "r" 0 0 0 0 "owned" ""' || nl
@@ -552,7 +552,7 @@ callbackforms: procedure = .int
   failures = 0; i = .int; produced = 0; own = 0; dead = 0; live = 0; intrinsic = 0; ambient = 0; propagated = 0; dirty = 0; callbackpossible = 0; dynamic = 0
   item = .lltarget..record; edge = .lltargetcfg..edge
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
-  nl = '0a'x; reader = .llrxasinput..reader()
+  nl = '0a'x; reader = .rrxasinput..reader()
   text = '.globals=0' || nl || 'main() .locals=3 .entry=program-default' || nl
   if mode = 3 then text = text || 'dcall r2,a1,a0' || nl
   text = text || 'null r0' || nl || 'load r0,5' || nl
@@ -688,7 +688,7 @@ main: procedure = .int
     if arguments[1] = '--emit-scratch-bindings' then do
       scratchchange = lltargetnormalize..bindings(reference scratchinput); scratchoutput = scratchchange.result()
     end
-    scratchrender = llrxasoutput..render(reference scratchoutput); scratchtextoutput = scratchrender.output()
+    scratchrender = rrxasoutput..render(reference scratchoutput); scratchtextoutput = scratchrender.output()
     if scratchrender.error() <> '' then do; say scratchrender.error(); return 1; end
     say scratchtextoutput.text(); return 0
   end
@@ -698,14 +698,14 @@ main: procedure = .int
     if arguments[1] = '--emit-bindings' then do
       bindingchange = lltargetnormalize..bindings(reference bindinginput); bindingoutput = bindingchange.result()
     end
-    bindingrender = llrxasoutput..render(reference bindingoutput); bindingtextoutput = bindingrender.output()
+    bindingrender = rrxasoutput..render(reference bindingoutput); bindingtextoutput = bindingrender.output()
     if bindingrender.error() <> '' then do; say bindingrender.error(); return 1; end
     say bindingtextoutput.text(); return 0
   end
   /* The copied but unobserved integer is diagnosed only at the later IADD.
    * Its original owner r0 is cleared; r1's value transport remains intact. */
   text = '.globals=1' || nl || 'main() .locals=3' || nl || 'again:' || nl || 'load r0,"kept"' || nl || 'copy r1,r0' || nl || 'iadd r2,r1,0' || nl || 'iadd r2,r1,0' || nl || 'say r0' || nl || 'ret r2' || nl || 'borrowed() .locals=1' || nl || 'iadd r0,a1,0' || nl || 'iadd r0,g0,0' || nl || 'ret r0' || nl || 'transportonly() .locals=2' || nl || 'copy r1,r0' || nl || 'ret 0' || nl
-  frontend = .llrxasinput..reader(); parsed = frontend.parse(text as .binary,'foundation-normalize.rxas','fixture:normalization')
+  frontend = .rrxasinput..reader(); parsed = frontend.parse(text as .binary,'foundation-normalize.rxas','fixture:normalization')
   failures = failures + check(parsed.status() = 0,'handwritten ordinary RXAS parses')
   if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
   source = parsed.result(); graphref = source.ir(); graph = dereference graphref; saved = graph.binary()
@@ -755,7 +755,7 @@ main: procedure = .int
   failures = failures + check(refused.complete(source.procedureid('borrowed')) & refused.complete(source.procedureid('transportonly')),'unrelated procedures retain their complete entry certificates')
   if arguments[0] > 0 then if arguments[1] = '--emit-rxas' then do
     if failures > 0 then return failures
-    emitted = llrxasoutput..render(reference normalized); output = emitted.output()
+    emitted = rrxasoutput..render(reference normalized); output = emitted.output()
     if emitted.error() <> '' then do; say emitted.error(); return 1; end
     say output.text(); return 0
   end

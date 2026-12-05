@@ -235,6 +235,7 @@ static void audit_sigalrm_handler(int sig) {
 
 void rxvm_audit_vm_begin(struct rxvm_context *ctx) {
     const char *out = getenv("CREXX_RXVM_AUDIT");
+    if (!out || !*out) out = getenv("CREXX_RXVM_AUDIT_JSON");
     if (!out || !*out || g_audit) return;
     g_audit = (audit_state *)calloc(1, sizeof(*g_audit));
     if (!g_audit) return;

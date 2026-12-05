@@ -1,7 +1,7 @@
 # Native RXIR research boundary
 
 The [toolchain plan](../toolchain/PLAN.md#active-strategy) owns the comparative
-Rexx/native/LLVM strategy, acceptance and integration order. Its llrxas
+Rexx/native/LLVM strategy, acceptance and integration order. Its rrxas
 comparative/self-build stream is paused. This directory retains the separate
 LLVM prototype and open optional-provider outcome; kernel boundary selection
 precedes provider packaging. Its

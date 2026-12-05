@@ -21,7 +21,7 @@ owns focused Rexx/native/LLVM algorithm research and optional RXPA delivery. The
 is the sole account of the former interpreted performance programme.
 Compiler language scope, implemented shared APIs and runtime contracts remain
 owned by their existing guides; this roadmap adds no Level L continuation queue.
-The primary next phase is E4's systematic **llrxas building llrxas**, through a
+The primary next phase is E4's systematic **rrxas building rrxas**, through a
 complete usable generated worker and matched execution comparison. Remaining
 opcode work supports concrete self-build blockers/costs; it must not replace
 that outcome with an exhaustive inventory or isolated tuning programme.
@@ -44,13 +44,23 @@ inlined receiver deep-copy bombs (`llcprocedureprotocol.checked.preparepackets`,
 `llrxas.program` catalogue queries). On Mac (`arm64`, exact SHA-256 output parity):
 - `rxlang` (`levell.levell --rxas`, `L1 == L2` bootstrap verified): `0.993 s` ->
   `0.200 s` (`4.97×`), `709.1M` -> `70.3M` bytecodes (`10.08×` reduction).
-- `llrxas` (`records.rxas --opt-level 1 --work 100000000`): stock `rxbvm`
+- `rrxas` (`records.rxas --opt-level 1 --work 100000000`): stock `rxbvm`
   `5.354 s` -> `2.279 s` (`2.35×`), `2.160B` -> `775.5M` bytecodes (`2.78×`
   fewer), `66.68M` -> `20.00M` calls (`3.33×` fewer); `1.363 s` warm on
   `rxbvm_jit` (`CREXX_RXVM_JIT=auto`, `3.93×` vs baseline stock `rxbvm`).
 - `llrxc-c` (`classic_bench.rexx`): stock `rxbvm` `5.550 s` -> `1.817 s`
   (`3.05×`), `1.572 s` warm on `rxbvm_jit` (`3.53×` vs baseline stock `rxbvm`).
-Wider platform/release qualification and E4 self-build gates remain open under
+- `rrxas` 66-module `--capabilities all` self-build (`G0 -> G1 -> G2` on
+  `rxbvm_jit`, Mac `arm64`): Generalized `lib/rxfnsl/` reference borrows and
+  hash-bucketed `lllr` state/core dedup, `rxbvm_jit` `O(1)` `MKREF` attribute
+  checks + per-register `LINKREF` elision, and `lltargetcleanup` `ownedcopies()`
+  (`+1,648` `settp 768` `REGTP_NOTSYM` call-actual swap handoffs, `+64`
+  `copy -> move` rewrites, `.rxbin` `18.17 MB -> 11.92 MB`) converge byte-exact
+  and ledger-exact (`G1 == G2`) across all 66 modules, 6 packages and 3 commands
+  in `1,105.0 s` (`G1`) / `1,102.5 s` (`G2`) with near-linear scaling
+  (`alpha_wall = 1.03`, `alpha_shared = 1.08`; `rrxasgrammar` `2.02 s`,
+  `lltargetflow` `243.2 s`).
+Wider platform/release qualification and E4 feasibility gates remain open under
 their owning plans.
 
 **RPERF-ISA01 — approved, in progress.** The existing
@@ -590,7 +600,7 @@ with Adrian.
    In this increment deliver JIT requests from their originating transitions,
    map the complete common path of the RexxCPS 14-trip loop, and qualify its
    native iterations, precise exits and helper cost against canonical stock
-   throughput. Include the research Level L assembler (`llrxas`) as a real
+   throughput. Include the research Level L assembler (`rrxas`) as a real
    toolchain workload using the retained sources from current `develop`. Use
    a maintained input and check the emitted artifact
    as well as stock/off/on end-to-end time and region coverage on both hosts.
@@ -740,7 +750,7 @@ with Adrian.
       the stack. Their union with `resolvestorage` covers only about half
       of process CPU time. Even an extremely fast combined implementation
       would leave little budget for compilation on a fresh command.
-      The enclosing `llrxaslegacy.runner.runentry`, including its
+      The enclosing `rrxaslegacy.runner.runentry`, including its
       descendants, covers over nine tenths on both hosts. Selecting this
       root at either the first or the thirty-second call filled the
       sixteen-procedure group. Both whole commands still took longer
@@ -818,14 +828,14 @@ with Adrian.
       gain. See [recursive calls](../research/rxvm-jit/vm/README.md#recursive-calls).
       **Audit profiler and automatic batch JIT (`CREXX_RXVM_JIT=auto`) —
       implemented in research.** `rxbvm_audit` + `audit_report.py` established
-      that `llrxas` (`records.rxas`) executes `2.161B` bytecodes and `66.68M`
+      that `rrxas` (`records.rxas`) executes `2.161B` bytecodes and `66.68M`
       calls (`85.8%` under `session.semantic`, `97.2%` scalar-int returns). The
       general-purpose automatic tier (`CREXX_RXVM_JIT=auto`) compiles hot
       procedures and loops across modules in one persistent `LLJIT` session with
       unboxed `i64` SSA locals, a 7-register call ABI, frame-free leaf execution,
       entry/backedge `Monotonic` interrupt polls (zero `ldapr` barriers), and
       lazy shadow-stack reconstruction on deopt/signal. On the unchanged cold
-      `llrxas` records command (including ORC compilation and bit-exact `.rxbin`
+      `rrxas` records command (including ORC compilation and bit-exact `.rxbin`
       output), `CREXX_RXVM_JIT=auto` reached `2.225×` stock on Mac (`5.340 s` ->
       `2.400 s`, `632 ms` compile, `3.02×` post-compile execution) and `1.978×`
       stock on Linux (`5.992 s` -> `3.030 s`, `1,060 ms` compile, `3.04×`
@@ -833,21 +843,21 @@ with Adrian.
       (`3,000` iterations). See [automatic batch compilation](../research/rxvm-jit/vm/README.md#automatic-batch-compilation).
       **Candidate baseline (`CREXX_RXVM_JIT=auto` with background ORC worker,
       per-procedure `.o` cache, synchronous `JIT -> cold -> JIT` trampoline, and
-      bytecode-proved memoization) — measured across `llrxas` and the 14-benchmark
+      bytecode-proved memoization) — measured across `rrxas` and the 14-benchmark
       RXVM suite, 2026-12-05.** Pre-registering procedures in deterministic module
       order and caching ASLR-independent per-procedure `.o` objects (`954 KB` Mac /
-      `1,018 KB` Linux for `155` procedures on `llrxas` `records.rxas`) raised
+      `1,018 KB` Linux for `155` procedures on `rrxas` `records.rxas`) raised
       warm-cache hits to `155/155` (`100%`, `14.2 ms` Mac / `11.9 ms` Linux load)
       while background compilation overlapped cold codegen (`44 ms` Mac / `34 ms`
       Linux main-thread stall) and synchronous cold sub-invocations (`343,999`
       `sync_cold` calls, `0` cold-call unwinds) kept active JIT frames live. In
       5-round rotated, SHA-256-verified Release panels:
-      - `llrxas` (`records.rxas`, `--opt-level 1 --work 100000000`): Mac `5.331 s`
+      - `rrxas` (`records.rxas`, `--opt-level 1 --work 100000000`): Mac `5.331 s`
         stock -> `2.701 s` cold (`1.974×`, min `2.288 s` = `2.330×`; `ASYNC=0`
         `3.293 s` = `1.619×`) -> `1.777 s` warm (`3.000×`, RSS `+4.9%`); Linux
         `6.030 s` stock -> `3.520 s` cold (`1.713×`; `ASYNC=0` `4.141 s` = `1.456×`)
         -> `1.936 s` warm (`3.115×`, RSS `+6.0%`).
-      - Short `llrxas` (`awfy_sieve_opt.rxas`, 669-prime execution oracle): Mac
+      - Short `rrxas` (`awfy_sieve_opt.rxas`, 669-prime execution oracle): Mac
         `0.192 s` stock vs `0.199 s` warm (`0.963×`, `0.378 s` cold seeding cache);
         Linux `0.197 s` stock vs `0.198 s` warm (`0.991×`, `0.479 s` cold).
       - Wider 14-benchmark RXVM suite (Bounce 3200 & 100, Sieve, Permute, Queens,
@@ -998,7 +1008,7 @@ are recorded here or appeared in the completed programme ledger:
   recorded 6 November 2026): the [timing/count census](../docs/ai-context/RXVM_INTERPRETER.md#timingcount-profiling)
   performs linear branch/call-row lookup and allocates activation trace and
   call-window scratch storage. This bookkeeping can dominate instrumented
-  timings and is included in procedure self time. The selected llrxas diagnostic
+  timings and is included in procedure self time. The selected rrxas diagnostic
   also repeatedly refreshes the catalogue at initializer boundaries; native
   sampling attributes substantial instrumented startup to that refresh. This
   perturbs the diagnostic and does not attribute ordinary assembler cost.
@@ -1032,7 +1042,7 @@ are recorded here or appeared in the completed programme ledger:
   8-bucket attribute-epoch + `ENDLIFE` invalidation, and a `< 32 / 256`
   miss-rate auto-disable gate. On `pure_fib(28) × 50` (Mac), `MEMO=1` reduced
   elapsed time from `160.5 ms` (`MEMO=0`, `9.1×` stock) to `17.7 ms` cold /
-  `11.1 ms` warm (`82.7×` / `131.7×` stock); on `llrxas` (`records.rxas`), three
+  `11.1 ms` warm (`82.7×` / `131.7×` stock); on `rrxas` (`records.rxas`), three
   `edgeprofile` predicates proved `PURE_READONLY` (`9.1 KB`), observed `0/256`
   hits due to caller-loop `ENDLIFE_REG` epoch bumps, and auto-disabled at zero
   steady-state cost (`1.713×` `MEMO=1` vs `1.712×` `MEMO=0` Linux). Product

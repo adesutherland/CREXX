@@ -279,6 +279,7 @@ graph: class
   _ir = .llir..module
   _edges = .llirgraph..edgeprofile
   _index = .llirgraph..index
+  _indexid = .int
   _status = .string
   _message = .string
   _phase = .string
@@ -353,7 +354,7 @@ graph: class
   stage: method = .void
     arg source = .int, target = .int, role = .string, phase = 'none', boundary = '', boundaryid = '', signalname = '', complete = 1, reason = '', exposure = 'local', asynchronous = 0, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0, continuations = -1
     catalog = .llrxascatalog..catalog
-    if wordpos(role,'normal table skip handler resumed async unwind terminal unknown') = 0 | wordpos(phase,'none before partial after unknown') = 0 | (target = 0 & boundary = '') | (target > 0 & boundary <> '') | (complete = 0 & reason = '') then do
+    if (role \== 'normal' & role \== 'table' & role \== 'skip' & role \== 'handler' & role \== 'resumed' & role \== 'async' & role \== 'unwind' & role \== 'terminal' & role \== 'unknown') | (phase \== 'none' & phase \== 'before' & phase \== 'partial' & phase \== 'after' & phase \== 'unknown') | (target = 0 & boundary = '') | (target > 0 & boundary <> '') | (complete = 0 & reason = '') then do
       call reject('invalid','LL_TARGET_CFG: edge shape'); return
     end
     if callbackorigin <> 0 & callbackorigin <> 1 then do; call reject('invalid','LL_TARGET_CFG: callback edge origin'); return; end
@@ -438,8 +439,8 @@ graph: class
     end
     return '*'
   edgerow: method = .lltargetcfg..edge
-    arg row = .int, projected = .int, ordinal = .int, destblock = .int
-    target = dereference _owner; id = _from[row]; destination = _to[row]; item = target.at(id)
+    arg row = .int, projected = .int, ordinal = .int, destblock = .int, procid = .int
+    target = dereference _owner; id = _from[row]; destination = _to[row]
     regionexits = ''; regionreason = ''; regioncomplete = 1; coldactions = .lltarget..record[]
     fromregion = target.regionat(id); toregion = 0
     if destination > 0 then toregion = target.regionat(destination)
@@ -473,7 +474,7 @@ graph: class
       regioncomplete = 0; regionreason = 'target.cfg.region.destination.unknown'
     end
     if regioncomplete = 0 then do; regionexits = ''; assembler setattrs coldactions,0; end
-    return .lltargetcfg..edge(row,id,projected,_block[id],item.procedureid(),_roles[row],ordinal,destblock,_bounds[row],_boundids[row],_signals[row],_phases[row],_known[row],_reasons[row],_exposures[row],destination,_asynchronous[row],strip(regionexits),regioncomplete,regionreason,coldactions,_edgeinstall[row],_edgecallbacks[row],_edgecallcauses[row])
+    return .lltargetcfg..edge(row,id,projected,_block[id],procid,_roles[row],ordinal,destblock,_bounds[row],_boundids[row],_signals[row],_phases[row],_known[row],_reasons[row],_exposures[row],destination,_asynchronous[row],strip(regionexits),regioncomplete,regionreason,coldactions,_edgeinstall[row],_edgecallbacks[row],_edgecallcauses[row])
   run: method = .void
     if _status <> 'building' then return
     i = .int; j = .int; n = .int; id = .int; f = .int; row = .int; ordinal = .int; dest = .int; code = .int
@@ -481,7 +482,6 @@ graph: class
     value = .lltarget..operand; normalrole = .string
     phase = .string; signalname = .string; role = .string; reason = .string; known = .int
     body = .lltarget..body; item = .lltarget..record; field = .lltarget..operand
-    action = .lltargettransfer..action; ref = .lltargettransfer..refview
     fn = .llir..function; point = .llir..opdraft; result = .llir..opview
     blocks = .llir..block[]; functions = .llir..function[]; first = .int[]; last = .int[]
     if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg budgets'); return; end
@@ -604,14 +604,14 @@ graph: class
         end
         do a = 1 to view.actions()
           if reserve(0,1) = 0 then return
-          action = view.action(a)
+          act_ref = view.actionref(a); action = dereference act_ref
           if action.kind() <> 'edge' & action.kind() <> 'raise' then iterate
           role = action.detail(); phase = action.phase(); signalname = ''; field = action.literal()
           if action.sourcekind() = 'literal' & field.kind() = 'S' then signalname = field.text()
-          if wordpos(role,'normal table skip handler resumed async unwind terminal unknown') = 0 then role = 'unknown'
+          if role \== 'normal' & role \== 'table' & role \== 'skip' & role \== 'handler' & role \== 'resumed' & role \== 'async' & role \== 'unwind' & role \== 'terminal' & role \== 'unknown' then role = 'unknown'
           dest = 0
           if action.subject() > 0 then do
-            ref = profile.ref(action.subject()); field = ref.operand()
+            ref_r = profile.refref(action.subject()); ref = dereference ref_r; field = ref.operand()
             if ref.kind() <> 'label' then do; call reject('invalid','LL_TARGET_CFG: edge subject is not label'); return; end
             dest = resolveblock(target.labelblock(f,field.text()))
             if dest = 0 then do; call reject('invalid','LL_TARGET_CFG: unresolved operational edge'); return; end
@@ -627,10 +627,13 @@ graph: class
       end
     end
     _phase = 'point-materialization'
+    procids = .int[]
+    do i = 1 to source.operations(); procids[i] = 0; end
     do n = 1 to target.records()
-      item = target.record(n); id = item.id(); f = item.procedureid()
+      item = target.record(n); id = item.id(); f = item.procedureid(); procids[id] = f
       if f < 2 | item.kind() = 'procedure' then iterate
-      point = blocks[id].operation(schema.operation('rxas.target.analysis.point'),origin)
+      blk_ref = reference blocks[id]; blk = dereference blk_ref
+      point = blk.operation(schema.operation('rxas.target.analysis.point'),origin)
       call point.attribute('source',bits(id))
       row = _stagefirst[id]
       do while row > 0
@@ -642,51 +645,55 @@ graph: class
     end
     if builder.error() <> '' then do; call reject('invalid',builder.error()); return; end
     _ir = builder.finish()
-    if _ir.error() <> '' then do; call reject('invalid',_ir.error()); return; end
+    ir_ref = reference _ir; ir = dereference ir_ref
+    if ir.error() <> '' then do; call reject('invalid',ir.error()); return; end
     _phase = 'edge-projection'
-    _edges = .llirgraph..edgeprofile(reference _ir,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
-    ordinals = .int[]
-    do b = 1 to _ir.blocks(); _coldblocks[b] = 0; end
+    _edges = .llirgraph..edgeprofile(ir_ref,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    edges_ref = reference _edges; edges = dereference edges_ref
+    ordinals = .int[]; irblocks = ir.blocks(); irops = ir.operations()
+    do b = 1 to irblocks; _coldblocks[b] = 0; end
     do cold = 1 to _coldentries[0]
-      b = _block[_coldentries[cold]]; call _edges.putroot(b); _coldblocks[b] = 1
+      b = _block[_coldentries[cold]]; call edges.putroot(b); _coldblocks[b] = 1
     end
-    do i = 1 to _ir.operations(); ordinals[i] = 0; end
+    do i = 1 to irops; ordinals[i] = 0; end
     do row = 1 to _from[0]
       id = _from[row]; projected = _projected[id]; ordinal = 0; dest = 0
       if _to[row] > 0 then do
         ordinal = ordinals[projected] + 1; ordinals[projected] = ordinal; dest = _block[_to[row]]
-        call _edges.put(projected,ordinal,_roles[row],_phases[row],_signals[row])
+        call edges.put(projected,ordinal,_roles[row],_phases[row],_signals[row])
       end
-      else call _edges.boundary(projected,_roles[row],_phases[row],_bounds[row],_boundids[row],_signals[row],_known[row],_reasons[row])
-      item = target.at(id)
-      _rows[row] = edgerow(row,projected,ordinal,dest)
+      else call edges.boundary(projected,_roles[row],_phases[row],_bounds[row],_boundids[row],_signals[row],_known[row],_reasons[row])
+      _rows[row] = edgerow(row,projected,ordinal,dest,procids[id])
       if _status <> 'building' then return
       call indexrow(id,row)
     end
     /* Synthetic catalogue/empty blocks have no actual successors. Their
      * terminal boundaries are visible too, with source operation zero. */
-    projectionstore_ref = _ir.storage(); projectionstore = dereference projectionstore_ref
-    do b = 1 to _ir.blocks()
+    projectionstore_ref = ir.storage(); projectionstore = dereference projectionstore_ref
+    do b = 1 to irblocks
       lastop = projectionstore.get(2,b,3)
       if lastop <= _source[0] then do; if _source[lastop] > 0 then iterate; end
       if reserve(160,1) = 0 then return
       row = _rows[0] + 1; f = projectionstore.get(2,b,1)
-      call _edges.boundary(lastop,'terminal','none','synthetic-end',b as .string)
+      call edges.boundary(lastop,'terminal','none','synthetic-end',b as .string)
       _rows[row] = .lltargetcfg..edge(row,0,lastop,b,f,'terminal',0,0,'synthetic-end',b as .string,'','none',1,'','local',0)
       call indexrow(0,row)
     end
-    if _edges.seal() = 0 then do; call reject(_edges.status(),_edges.message()); return; end
-    _work = _work + _edges.usedwork(); _bytes = _bytes + _edges.usedbytes()
+    if edges.seal() = 0 then do; call reject(edges.status(),edges.message()); return; end
+    _work = _work + edges.usedwork(); _bytes = _bytes + edges.usedbytes()
     _phase = 'graph-index'
-    _index = .llirgraph..index.typed(reference _ir,reference _edges,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
-    if _index.status() <> 'ok' then do; call reject(_index.status(),_index.message()); return; end
-    _work = _work + _index.usedwork(); _bytes = _bytes + _index.usedbytes(); _status = 'ok'
+    _index = .llirgraph..index.typed(reference _ir,edges_ref,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    index_ref = reference _index; idx = dereference index_ref
+    if idx.status() <> 'ok' then do; call reject(idx.status(),idx.message()); return; end
+    _indexid = idx.identity()
+    _work = _work + idx.usedwork(); _bytes = _bytes + idx.usedbytes(); _status = 'ok'
     return
   valid: method = .int
-    call run()
+    if _status = 'building' then call run()
     if _status <> 'ok' | <refvalid>(_owner) = 0 | <refvalid>(_profile) = 0 then return 0
     target = dereference _owner; profile = dereference _profile
-    return target.valid() & target.identity() = _revision & profile.matches(_owner) & profile.identity() = _profileid & _index.valid()
+    index_ref = reference _index; idx = dereference index_ref
+    return target.valid() & target.identity() = _revision & profile.matches(_owner) & profile.identity() = _profileid & idx.valid()
   matches: method = .int
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile
     return valid() & (_owner <refsame> owner) & (_profile <refsame> profile)
@@ -703,7 +710,7 @@ graph: class
   identity: method = .int
     call run()
     if _status <> 'ok' then return 0
-    return _index.identity()
+    return _indexid
   /** A non-solving wrapper stamp, distinct from the eventual graph/index ID. */
   pendingidentity: method = .int
     return _construction

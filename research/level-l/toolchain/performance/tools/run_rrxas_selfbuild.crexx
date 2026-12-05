@@ -89,12 +89,12 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
   summary = .string[]; summary[1] = 'generation,modules,changed_modules,whole_generation_elapsed_us,sum_worker_process_seconds,sum_user_seconds,sum_system_seconds,peak_worker_rss_bytes,worst_module,worst_process_seconds'
   worst_id = 0; worst_seconds = 0.0
   do generation = 1 to 2
-    say 'LLRXAS_SELFBUILD|generation=' || generation || '|modules=' || names[0] || '|starting'
+    say 'RRXAS_SELFBUILD|generation=' || generation || '|modules=' || names[0] || '|starting'
     started = time('us'); total_real = 0.0; total_user = 0.0; total_system = 0.0; peak = 0
     generation_worst = 0.0; generation_worst_id = 0; changed_modules = 0
     if make_directory(work || '/G' || generation || '/modules') <> 0 then return 1
     do id = 1 to names[0]
-      say 'LLRXAS_SELFBUILD|generation=' || generation || '|module=' || id || '/' || names[0] || '|' || names[id]
+      say 'RRXAS_SELFBUILD|generation=' || generation || '|module=' || id || '/' || names[0] || '|' || names[id]
       command = worker_command(generation - 1,id,work || '/G' || generation || '/modules/' || names[id] || '.rxbin')
       cell = work || '/samples/G' || generation || '-' || names[id]
       capture_status = capture_job('G' || generation || '-' || names[id],command,cell)
@@ -134,15 +134,15 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
     summary[summary[0]+1] = generation || ',' || names[0] || ',' || changed_modules || ',' || elapsed || ',' || total_real || ',' || total_user || ',' || total_system || ',' || peak || ',' || names[generation_worst_id] || ',' || generation_worst
     if write_lines(work || '/generations.csv',summary) <> 0 then return 1
     if generation == 1 then do; worst_id = generation_worst_id; worst_seconds = generation_worst; end
-    say 'LLRXAS_SELFBUILD|generation=' || generation || '|PASS|elapsed_us=' || elapsed || '|worst=' || names[generation_worst_id]
+    say 'RRXAS_SELFBUILD|generation=' || generation || '|PASS|elapsed_us=' || elapsed || '|worst=' || names[generation_worst_id]
   end
-  say 'LLRXAS_SELFBUILD|counts_profile|module=' || names[worst_id] || '|G1_process_seconds=' || worst_seconds || '|starting'
+  say 'RRXAS_SELFBUILD|counts_profile|module=' || names[worst_id] || '|G1_process_seconds=' || worst_seconds || '|starting'
   if profile_module(worst_id) <> 0 then return 1
-  say 'LLRXAS_SELFBUILD|PASS|modules=' || names[0] || '|generations=2|work=' || work
+  say 'RRXAS_SELFBUILD|PASS|modules=' || names[0] || '|generations=2|work=' || work
   return 0
 
 usage: procedure = .void
-  say 'Usage: run_llrxas_selfbuild --source ABS --build ReleaseOFF --tools PREPARED --profile-build ReleaseON --work NEW_ABS'
+  say 'Usage: run_rrxas_selfbuild --source ABS --build ReleaseOFF --tools PREPARED --profile-build ReleaseON --work NEW_ABS'
   say '  [--capabilities GROUPS] [--rich-work N] [--rich-bytes N] [--prepare-work N]'
   say 'Defaults: layout dead copies assign; advisory 1T rich/preparation work and 1GiB logical-byte thresholds.'
   say 'Workers continue complete validated work; structured resource warnings are forwarded to stderr. No automatic retry.'
@@ -181,8 +181,8 @@ inventory: procedure = .int expose tools work names paths sizes packages inputs 
   end
   common_ids[1] = add_module('langtools/common/llrxastext'); common_ids[2] = add_module('langtools/common/llfileoutput')
   command_ids[1] = add_module('langtools/rxas/self-assemble')
-  command_ids[2] = add_module('langtools/rxas/llrxas-command')
-  command_ids[3] = add_module('langtools/rxas/llrxasopt-command')
+  command_ids[2] = add_module('langtools/rxas/rrxas-command')
+  command_ids[3] = add_module('langtools/rxas/rrxasopt-command')
   do i = 1 to common_ids[0]; if common_ids[i] == 0 then return 1; end
   do i = 1 to command_ids[0]; if command_ids[i] == 0 then return 1; end
   rows = .string[]; rows[1] = 'module,prepared_stem,source_bytes'
@@ -242,7 +242,7 @@ link_generation: procedure = .int expose tools work names packages inputs includ
     /* Match langtools/rxas/CMakeLists.txt: the physical commands prepend
      * the assembler package to the common, most-dependent-first packages. */
     first = packages[0]
-    if names[command_ids[id]] == 'llrxasopt-command' then first = first - 1
+    if names[command_ids[id]] == 'rrxasopt-command' then first = first - 1
     do p = first to 1 by -1
       command[command[0]+1] = root || '/packages/' || packages[p] || '.rxbin'
     end
@@ -270,7 +270,7 @@ worker_command: procedure = .string[] expose tools work vm codec capabilities ri
 capture_job: procedure = .int expose vm capture timer_kind
   arg label = .string, child = .string[], cell = .string
   command = .string[]
-  command[1] = vm; command[2] = capture; command[3] = '-a'; command[4] = '--workload'; command[5] = 'llrxas-selfbuild'
+  command[1] = vm; command[2] = capture; command[3] = '-a'; command[4] = '--workload'; command[5] = 'rrxas-selfbuild'
   command[6] = '--runtime'; command[7] = 'rxbvm'; command[8] = '--variant'; command[9] = label
   command[10] = '--warmups'; command[11] = '0'; command[12] = '--runs'; command[13] = '1'
   command[14] = '--expect'; command[15] = 'SELFASSEMBLE|PASS'; command[16] = '--output-dir'; command[17] = cell
@@ -483,7 +483,7 @@ append_ranks: procedure = .void
   arg expose rows = .string[], category = .string, labels = .string[], counts = .int[]
   do i = 1 to counts[0]
     rows[rows[0]+1] = category || ',' || i || ',' || counts[i] || ',' || csv_field(labels[i])
-    say 'LLRXAS_SELFBUILD_PROFILE|category=' || category || '|rank=' || i || '|count=' || counts[i] || '|' || labels[i]
+    say 'RRXAS_SELFBUILD_PROFILE|category=' || category || '|rank=' || i || '|count=' || counts[i] || '|' || labels[i]
   end
   return
 
@@ -774,15 +774,15 @@ self_test: procedure = .int expose tools work vm codec names capabilities richwo
   call rank_count labels,counts,'high',10
   call rank_count labels,counts,'middle',5
   if counts[0] <> 3 | counts[1] <> 10 | counts[2] <> 5 | labels[3] \== 'low' then return 1
-  say 'LLRXAS_SELFBUILD_CONTRACT|PASS'
+  say 'RRXAS_SELFBUILD_CONTRACT|PASS'
   return 0
 
 argument_error: procedure = .int
   arg message = .string
-  say 'LLRXAS_SELFBUILD_ARGUMENT: ' || message
+  say 'RRXAS_SELFBUILD_ARGUMENT: ' || message
   return 2
 
 execution_error: procedure = .int
   arg message = .string
-  say 'LLRXAS_SELFBUILD_ERROR: ' || message
+  say 'RRXAS_SELFBUILD_ERROR: ' || message
   return 1

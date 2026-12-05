@@ -274,6 +274,23 @@ result: class
       assembler move _textfinishes,textfinishes
     end
     return
+  adopt: method = .void
+    arg status = .int, message = .string, offset = .int, work = .int, bytes = .int, source = .binary, root = .int, expose kinds = .int[], expose starts = .int[], expose finishes = .int[], expose first = .int[], expose width = .int[], expose counts = .int[], expose values = .int[], expose children = .int[], expose textstarts = .int[], expose textfinishes = .int[]
+    _status = status; _error = message; _offset = offset; _work = work; _bytes = bytes
+    if status = 0 then do
+      _source = source; _root = root
+      assembler move _kinds,kinds
+      assembler move _starts,starts
+      assembler move _finishes,finishes
+      assembler move _first,first
+      assembler move _width,width
+      assembler move _counts,counts
+      assembler move _values,values
+      assembler move _children,children
+      assembler move _textstarts,textstarts
+      assembler move _textfinishes,textfinishes
+    end
+    return
   valid: method = .int
     return _status = 0 & _root > 0
   status: method = .int
@@ -309,27 +326,40 @@ result: class
     return _counts[_first[row] + field - 1]
   valueindex: method = .int
     arg row = .int, field = .int, occurrence = .int
-    if occurrence < 1 | occurrence > count(row,field) then return 0
-    return _values[_first[row] + field - 1] + occurrence - 1
+    if row < 1 | row > _kinds[0] then return 0
+    if field < 1 | field > _width[row] then return 0
+    slot = _first[row] + field - 1
+    if occurrence < 1 | occurrence > _counts[slot] then return 0
+    return _values[slot] + occurrence - 1
   child: method = .int
     arg row = .int, field = .int, occurrence = 1
-    at = valueindex(row,field,occurrence)
-    if at = 0 then return 0
-    return _children[at]
+    if row < 1 | row > _kinds[0] then return 0
+    if field < 1 | field > _width[row] then return 0
+    slot = _first[row] + field - 1
+    if occurrence < 1 | occurrence > _counts[slot] then return 0
+    return _children[_values[slot] + occurrence - 1]
   fieldstart: method = .int
     arg row = .int, field = .int, occurrence = 1
-    at = valueindex(row,field,occurrence)
-    if at = 0 then return 0
-    return _textstarts[at]
+    if row < 1 | row > _kinds[0] then return 0
+    if field < 1 | field > _width[row] then return 0
+    slot = _first[row] + field - 1
+    if occurrence < 1 | occurrence > _counts[slot] then return 0
+    return _textstarts[_values[slot] + occurrence - 1]
   fieldfinish: method = .int
     arg row = .int, field = .int, occurrence = 1
-    at = valueindex(row,field,occurrence)
-    if at = 0 then return 0
-    return _textfinishes[at]
+    if row < 1 | row > _kinds[0] then return 0
+    if field < 1 | field > _width[row] then return 0
+    slot = _first[row] + field - 1
+    if occurrence < 1 | occurrence > _counts[slot] then return 0
+    return _textfinishes[_values[slot] + occurrence - 1]
   text: method = .string
     arg row = .int, field = .int, occurrence = 1
-    spanstart = .int; spanfinish = .int; spanbytes = .int
-    at = valueindex(row,field,occurrence)
+    spanstart = .int; spanfinish = .int; spanbytes = .int; slot = .int; at = .int
+    if row < 1 | row > _kinds[0] then return ''
+    if field < 1 | field > _width[row] then return ''
+    slot = _first[row] + field - 1
+    if occurrence < 1 | occurrence > _counts[slot] then return ''
+    at = _values[slot] + occurrence - 1
     if at = 0 then return ''
     /* These immutable source spans need only an owned slice, not a VALUE
      * snapshot of the complete input. Keep unchecked factory data on the

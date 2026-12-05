@@ -167,7 +167,7 @@ def main():
     tools = build / 'bin'
     native_tools = args.native_tools.resolve() if args.native_tools else tools
     suffix = '.exe' if os.name == 'nt' else ''
-    command = (args.installed.resolve() / 'bin' if args.installed else tools) / ('llrxas' + suffix)
+    command = (args.installed.resolve() / 'bin' if args.installed else tools) / ('rrxas' + suffix)
     args.work.mkdir(parents=True, exist_ok=True)
     selected = set(args.case)
     seen = set()

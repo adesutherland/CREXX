@@ -37,17 +37,17 @@ function(_once old new)
   string(REPLACE "${old}" "${new}" _result "${_code}")
   set(_code "${_result}" PARENT_SCOPE)
 endfunction()
-string(FIND "${_post}" "optimise: procedure = .llrxasopt..result\n" _begin)
+string(FIND "${_post}" "optimise: procedure = .rrxasopt..result\n" _begin)
 string(FIND "${_post}" "splitrow: procedure = .string[]\n" _end)
 if(_begin LESS 0 OR _end LESS _begin)
   message(FATAL_ERROR "postlink cost composition boundaries missing")
 endif()
 math(EXPR _length "${_end} - ${_begin}")
 string(SUBSTRING "${_post}" ${_begin} ${_length} _code)
-_once("optimise: procedure = .llrxasopt..result" "postoptimise: procedure = .llrxasopt..result")
+_once("optimise: procedure = .rrxasopt..result" "postoptimise: procedure = .rrxasopt..result")
 _once("  arg helper = .string, image = .string, directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'\n"
 "  arg helper = .string, image = .string, directory = .string, affected = .string[], work = .int, bytes = .int, preparationwork = .int, capabilities = .string, ticks = .int, observe = .int, expose phases = .int[], expose diagnostics = .string[]\n")
-_once("  reader = .llrxasinput..reader()" "  started = posttick(ticks)\n  reader = .llrxasinput..reader()")
+_once("  reader = .rrxasinput..reader()" "  started = posttick(ticks)\n  reader = .rrxasinput..reader()")
 # Explicit STEP02-D reader allowances for reviewed graph members.
 # Omission leaves the generated baseline byte-for-byte unchanged. Other limits
 # keep their defaults.
@@ -56,7 +56,7 @@ if(DEFINED SOURCE_BYTES)
     message(FATAL_ERROR "postlink cost SOURCE_BYTES must be reviewed 2097152 or 4194304")
   endif()
   _once("  parsed = reader.parse(source,'linked-root','linked:root',,1000000,bytes,preparationwork)\n"
-    "  sourcepolicy = .lllimits..policy()\n  if sourcepolicy.set('source.bytes',${SOURCE_BYTES}) = 0 then return .llrxasopt..result('invalid',sourcepolicy.error(),'linked-root','current',0,0)\n  parsed = reader.parse(source,'linked-root','linked:root',sourcepolicy,1000000,bytes,preparationwork)\n")
+    "  sourcepolicy = .lllimits..policy()\n  if sourcepolicy.set('source.bytes',${SOURCE_BYTES}) = 0 then return .rrxasopt..result('invalid',sourcepolicy.error(),'linked-root','current',0,0)\n  parsed = reader.parse(source,'linked-root','linked:root',sourcepolicy,1000000,bytes,preparationwork)\n")
 endif()
 _once("  root = parsed.result()\n" "  root = parsed.result()\n  phases[1] = posttick(ticks) - started; started = posttick(ticks)\n")
 _once("  cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,,,,capabilities,facade,0)\n" [=[  phases[2] = posttick(ticks) - started; started = posttick(ticks)
@@ -87,9 +87,9 @@ _once("  if rendered.usedwork() < 0 |" "  phases[4] = posttick(ticks) - started\
 set(_composition "${_code}")
 set(_code "${_cli}")
 _once("import llfileoutput\n" [=[import llfileoutput
-import llrxasinput
-import llrxasoutput
-import llrxasopt
+import rrxasinput
+import rrxasoutput
+import rrxasopt
 import lltarget
 import lltargettransfer
 import lltargetcleanup
@@ -122,7 +122,7 @@ _once("  return outcome\n" [=[  elapsed = (time('US') as .int) - batchstarted; i
   return outcome
 ]=])
 _once("preparationwork = .int, affected = .string[]\n" "preparationwork = .int, affected = .string[], ticks = .int, observe = .int, expose phases = .int[], expose diagnostics = .string[]\n")
-_once("  result = llrxaspost..optimise(helper,image,directory,affected,work,bytes,preparationwork,capabilities)"
+_once("  result = rrxaspost..optimise(helper,image,directory,affected,work,bytes,preparationwork,capabilities)"
 "  result = postoptimise(helper,image,directory,affected,work,bytes,preparationwork,capabilities,ticks,observe,phases,diagnostics)")
 _once("  say result.diagnostic()\n" [=[  say result.diagnostic()
   diagnostics[diagnostics[0] + 1] = 'POSTLINK_COST_LEDGER|status=' || result.status() || '|message=' || result.message() || '|work=' || result.usedwork() || '|bytes=' || result.usedbytes()

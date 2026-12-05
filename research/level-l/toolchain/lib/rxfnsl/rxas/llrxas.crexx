@@ -452,10 +452,13 @@ allocation: class
   _locals = .int
   _error = .string
   *: factory
-    arg texts = .string[], origins = .int[], mapping = .int[], locals = .int, error = .string
+    arg expose texts = .string[], expose origins = .int[], expose mapping = .int[], locals = .int, error = .string
     _error = error
     if error = '' then do
-      _texts = texts; _origins = origins; _mapping = mapping; _locals = locals
+      assembler move _texts,texts
+      assembler move _origins,origins
+      assembler move _mapping,mapping
+      _locals = locals
     end
     return
   valid: method = .int
@@ -1045,28 +1048,29 @@ program: class
     arg opcode = .int
     op1 = opcode + 1
     if _opcached[op1] then return
-    implicit = _catalog.field(opcode,5) as .int
-    sem = _catalog.field(opcode,6) as .int
-    _opctxreads[op1] = _catalog.contextreadmask(opcode)
-    _opctxwrites[op1] = _catalog.contextwritemask(opcode)
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    implicit = cat.field(opcode,5) as .int
+    sem = cat.field(opcode,6) as .int
+    _opctxreads[op1] = cat.contextreadmask(opcode)
+    _opctxwrites[op1] = cat.contextwritemask(opcode)
     _opimplicit[op1] = implicit
-    _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | _catalog.field(opcode,26) <> '0' | _catalog.unbounded(opcode))
-    _oppinbase[op1] = (_catalog.field(opcode,4) <> '0' | _catalog.field(opcode,15) <> '0' | (sem <> 0 & sem <> 8))
-    siglen = length(_catalog.signature(opcode))
+    _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | cat.field(opcode,26) <> '0' | cat.unbounded(opcode))
+    _oppinbase[op1] = (cat.field(opcode,4) <> '0' | cat.field(opcode,15) <> '0' | (sem <> 0 & sem <> 8))
+    siglen = length(cat.signature(opcode))
     rmask = 0; wmask = 0; kmask = 0; bmask = 0; rnonint = 0; wnonint = 0
     j = .int; bit = .int
     do j = 1 to siglen
       bit = 1 <shl> (j - 1)
-      if _catalog.reads(opcode,j) then do
+      if cat.reads(opcode,j) then do
         rmask = rmask + bit
-        if _catalog.readcomponents(opcode,j) <> 1 then rnonint = rnonint + bit
+        if cat.readcomponents(opcode,j) <> 1 then rnonint = rnonint + bit
       end
-      if _catalog.writes(opcode,j) then do
+      if cat.writes(opcode,j) then do
         wmask = wmask + bit
-        if _catalog.writecomponents(opcode,j) <> 1 then wnonint = wnonint + bit
+        if cat.writecomponents(opcode,j) <> 1 then wnonint = wnonint + bit
       end
-      if _catalog.kills(opcode,j) then kmask = kmask + bit
-      if _catalog.branch(opcode,j) then bmask = bmask + bit
+      if cat.kills(opcode,j) then kmask = kmask + bit
+      if cat.branch(opcode,j) then bmask = bmask + bit
     end
     _opreadmask[op1] = rmask; _opwritemask[op1] = wmask; _opkillmask[op1] = kmask
     _opbranchmask[op1] = bmask; _opreadnonint[op1] = rnonint; _opwritenonint[op1] = wnonint
@@ -1220,34 +1224,35 @@ program: class
     if _work > 9007199254740991 then bytebudget = 9223372036854775807
     else bytebudget = max(67108864,_work * 1024)
     _kernel = .assignment(_virtual,reference ids,_budget,_work,bytebudget)
+    kr_ref = reference _kernel; kr = dereference kr_ref
     do v = 0 to _virtual - 1
-      if _candidates[v + 1] then call _kernel.candidate(v)
-      if _pinned[v + 1] then call _kernel.pin(v)
+      if _candidates[v + 1] then call kr.candidate(v)
+      if _pinned[v + 1] then call kr.pin(v)
       if _fixed[v + 1] then do
-        call _kernel.fixed(v)
+        call kr.fixed(v)
         if v >= _suffix then _identity = 1
       end
     end
-    if _suffix < _virtual then call _kernel.window(_suffix,_virtual - _suffix)
-    do i = 1 to locations[0]; call _kernel.boundary(locations[i]); end
-    do i = 1 to loopstarts[0]; call _kernel.protect(loopstarts[i],loopends[i]); end
+    if _suffix < _virtual then call kr.window(_suffix,_virtual - _suffix)
+    do i = 1 to locations[0]; call kr.boundary(locations[i]); end
+    do i = 1 to loopstarts[0]; call kr.protect(loopstarts[i],loopends[i]); end
     empty = .int[]; refs = .int[]; reads = .int[]; writes = .int[]; kills = .int[]; observations = .int[]
     do i = 1 to _records[0]
       item = _records[i] as .instruction; opcode = item.opcode()
       refs = empty; reads = empty; writes = empty; kills = empty; observations = empty
       /* Diagnostic values retain their source row, never a cell dependency. */
       if item.kind() <> 'trace' then do j = 1 to item.operands()
-        if _kernel.charge(1) = 0 then leave
+        if kr.charge(1) = 0 then leave
         v = item.local(j)
         if v < 0 then iterate
         found = 0
         do k = 1 to refs[0]
-          if _kernel.charge(1) = 0 then leave
+          if kr.charge(1) = 0 then leave
           if refs[k] = v then found = 1
         end
-        if _kernel.error() <> '' then leave
+        if kr.error() <> '' then leave
         if found then iterate
-        if _kernel.reserve(1,40) = 0 then leave
+        if kr.reserve(1,40) = 0 then leave
         refs[refs[0] + 1] = v
         /* Aggregate all appearances of one local, including source=target. */
         read = 0; write = 0; kill = 0
@@ -1258,21 +1263,21 @@ program: class
           rmask = _opreadmask[op1]; wmask = _opwritemask[op1]; kmask = _opkillmask[op1]
         end
         do k = 1 to item.operands()
-          if _kernel.charge(1) = 0 then leave
+          if kr.charge(1) = 0 then leave
           if item.local(k) <> v | opcode < 0 then iterate
           bit = 1 <shl> (k - 1)
           read = read | ((rmask <and> bit) <> 0); write = write | ((wmask <and> bit) <> 0)
           kill = kill | ((kmask <and> bit) <> 0)
         end
-        if _kernel.error() <> '' then leave
+        if kr.error() <> '' then leave
         if read then reads[reads[0] + 1] = v
         if write then writes[writes[0] + 1] = v
         if kill then kills[kills[0] + 1] = v
       end
-      call _kernel.row(i,reference refs,reference reads,reference writes,reference kills,reference observations,item.origin())
-      if _kernel.error() <> '' then leave
+      call kr.row(i,reference refs,reference reads,reference writes,reference kills,reference observations,item.origin())
+      if kr.error() <> '' then leave
     end
-    _work = _kernel.remaining(); _error = _kernel.error(); _prepared = 1
+    _work = kr.remaining(); _error = kr.error(); _prepared = 1
     return
   /** Independent checking delegates to the same typed source-row owner. It
    * reconstructs intervals and reset requirements, not allocator endpoints. */
@@ -1280,8 +1285,9 @@ program: class
     arg mapping_ref = reference .int[], locals = .int
     call prepare()
     if _error <> '' then return _error
-    message = _kernel.validate(mapping_ref,locals,reference _resets)
-    _work = _kernel.remaining()
+    kr_ref = reference _kernel; kr = dereference kr_ref
+    message = kr.validate(mapping_ref,locals,reference _resets)
+    _work = kr.remaining()
     return message
   finish: method = .llrxas..allocation
     arg reuse = 1
@@ -1293,7 +1299,8 @@ program: class
     if _error <> '' then return .allocation(texts,origins,mapping,0,_error)
     mode = 'reuse'
     if reuse = 0 | _identity then mode = 'identity'
-    assigned = _kernel.finish(mode); _work = _kernel.remaining()
+    kr_ref = reference _kernel; kr = dereference kr_ref
+    assigned = kr.finish(mode); _work = kr.remaining()
     if assigned.valid() = 0 then return .allocation(texts,origins,mapping,0,assigned.error())
     do v = 0 to _virtual - 1; mapping[v + 1] = assigned.assigned(v); end
     do i = 1 to assigned.resets(); _resets[i] = assigned.reset(i) as .object; end

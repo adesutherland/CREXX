@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Demand-loaded exact linked-program input. */
 options levelb
-namespace llrxaspost expose cohort providers optimise
+namespace rrxaspost expose cohort providers optimise
 import rxfnsb
 import lllimits
 import llir
@@ -8,16 +8,16 @@ import llrxas
 import lltarget
 import lltargettransfer
 import lltargetcleanup
-import llrxasinput
-import llrxasoutput
-import llrxasopt
+import rrxasinput
+import rrxasoutput
+import rrxasopt
 
 /** A small forwarding value keeps the cohort in its surviving owner. Passing
  * this interface does not snapshot the cohort's immutable source trees. */
 providers: class implements .lltargettransfer..linkedproviders
-  _owner = reference .llrxaspost..cohort
+  _owner = reference .rrxaspost..cohort
   *: factory
-    arg owner = reference .llrxaspost..cohort
+    arg owner = reference .rrxaspost..cohort
     _owner = owner
     return
   valid: method = .int
@@ -134,9 +134,9 @@ cohort: class
   _ordinal = .int[]
   _canonical = .int[]
   _snapshot = .string[]
-  _units = .llrxaspost..unit[]
+  _units = .rrxaspost..unit[]
   _loaded = .int[]
-  _reader = .llrxasinput..reader
+  _reader = .rrxasinput..reader
   /* Sparse successful-publication index; the canonical state map stays dense. */
   _zzreadyunits = .int[]
   *: factory
@@ -144,7 +144,7 @@ cohort: class
     _helper = helper; _image = image; _directory = directory
     _preparationlimit = preparationwork; _bytelimit = bytes
     _status = 'building'; _targets = .stem(); _procedures = .stem()
-    _reader = .llrxasinput..reader()
+    _reader = .rrxasinput..reader()
     return
   prepare: method = .int
     arg root = reference .lltarget..module, usedwork = .int, usedbytes = .int
@@ -307,9 +307,9 @@ cohort: class
         return 0
       end
       body = parsed.result()
-      _units[found] = .llrxaspost..unit(body)
+      _units[found] = .rrxaspost..unit(body)
       unit_ref = reference _units[found]; selected = dereference unit_ref
-      facade = .llrxaspost..providers(reference self) as .lltargettransfer..linkedproviders
+      facade = .rrxaspost..providers(reference self) as .lltargettransfer..linkedproviders
       if selected.prepare(facade,_member[found],budget) = 0 then do; _loaded[found] = 3; return 0; end
       /* Charge before publication: an advisory callback still sees state1.
        * Index first, then publish state2 without an intervening callback. */
@@ -345,32 +345,32 @@ cohort: class
  * caller owns export and replacement publication. Parsing has one cumulative
  * preparation allowance; all provider profiles/effects share cleanup's cap.
  * Capabilities use the existing cleanup groups, with its unchanged all default. */
-optimise: procedure = .llrxasopt..result
+optimise: procedure = .rrxasopt..result
   arg helper = .string, image = .string, directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'
-  reader = .llrxasinput..reader()
+  reader = .rrxasinput..reader()
   source = readbinary(directory || '/member-0.rxas')
   parsed = reader.parse(source,'linked-root','linked:root',,1000000,bytes,preparationwork)
   if parsed.status() <> 0 then do
     state = 'invalid'; if parsed.status() = 2 then state = 'limit'
-    return .llrxasopt..result(state,parsed.diagnostic(),'linked-root','current',parsed.usedwork(),parsed.usedbytes())
+    return .rrxasopt..result(state,parsed.diagnostic(),'linked-root','current',parsed.usedwork(),parsed.usedbytes())
   end
   root = parsed.result()
-  context = .llrxaspost..cohort(helper,image,directory,preparationwork,bytes)
-  if context.prepare(reference root,parsed.usedwork(),parsed.usedbytes()) = 0 then return .llrxasopt..result(context.status(),context.message(),'linked-root','current',context.usedwork(),context.usedbytes())
-  facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+  context = .rrxaspost..cohort(helper,image,directory,preparationwork,bytes)
+  if context.prepare(reference root,parsed.usedwork(),parsed.usedbytes()) = 0 then return .rrxasopt..result(context.status(),context.message(),'linked-root','current',context.usedwork(),context.usedbytes())
+  facade = .rrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
   cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,,,,capabilities,facade,0)
   usedwork = context.usedwork(); usedbytes = context.usedbytes()
-  if cleaned.usedwork() < 0 | cleaned.usedbytes() < 0 then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: negative cleanup usage','linked-root','current',usedwork,usedbytes)
-  if cleaned.usedwork() > 9223372036854775807 - usedwork | cleaned.usedbytes() > 9223372036854775807 - usedbytes then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: linked result ledger overflow','linked-root','current',usedwork,usedbytes)
+  if cleaned.usedwork() < 0 | cleaned.usedbytes() < 0 then return .rrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: negative cleanup usage','linked-root','current',usedwork,usedbytes)
+  if cleaned.usedwork() > 9223372036854775807 - usedwork | cleaned.usedbytes() > 9223372036854775807 - usedbytes then return .rrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: linked result ledger overflow','linked-root','current',usedwork,usedbytes)
   usedwork = usedwork + cleaned.usedwork(); usedbytes = usedbytes + cleaned.usedbytes()
-  if context.status() <> 'ok' then return .llrxasopt..result(context.status(),context.message(),'linked-root','current',usedwork,usedbytes)
-  if cleaned.status() <> 'changed' & cleaned.status() <> 'keep' then return .llrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes)
-  candidate = cleaned.result(); rendered = llrxasoutput..render(reference candidate,bytes,work)
-  if rendered.usedwork() < 0 | rendered.usedbytes() < 0 then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: negative render usage','linked-root','current',usedwork,usedbytes)
-  if rendered.usedwork() > 9223372036854775807 - usedwork | rendered.usedbytes() > 9223372036854775807 - usedbytes then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: linked result ledger overflow','linked-root','current',usedwork,usedbytes)
+  if context.status() <> 'ok' then return .rrxasopt..result(context.status(),context.message(),'linked-root','current',usedwork,usedbytes)
+  if cleaned.status() <> 'changed' & cleaned.status() <> 'keep' then return .rrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes)
+  candidate = cleaned.result(); rendered = rrxasoutput..render(reference candidate,bytes,work)
+  if rendered.usedwork() < 0 | rendered.usedbytes() < 0 then return .rrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: negative render usage','linked-root','current',usedwork,usedbytes)
+  if rendered.usedwork() > 9223372036854775807 - usedwork | rendered.usedbytes() > 9223372036854775807 - usedbytes then return .rrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: linked result ledger overflow','linked-root','current',usedwork,usedbytes)
   usedwork = usedwork + rendered.usedwork(); usedbytes = usedbytes + rendered.usedbytes()
-  if rendered.error() <> '' then return .llrxasopt..result('invalid',rendered.error(),'linked-root','current',usedwork,usedbytes)
-  return .llrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes,candidate,rendered.output())
+  if rendered.error() <> '' then return .rrxasopt..result('invalid',rendered.error(),'linked-root','current',usedwork,usedbytes)
+  return .rrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes,candidate,rendered.output())
 
 splitrow: procedure = .string[]
   arg row = .string

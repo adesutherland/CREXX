@@ -437,7 +437,7 @@ experiment follows the existing handler for those inputs.
 
 #### Measuring the retained assembler
 
-For a real compiler workload, run the retained Level L `llrxas` command
+For a real compiler workload, run the retained Level L `rrxas` command
 image with its filesystem and RXBIN codec providers. Use `--opt-level 1`
 to enable the legacy optimizer. Supply identical source bytes, input name,
 options and providers to stock, research-off and research-on. Check the
@@ -461,12 +461,12 @@ three build-manifest substitutions keep the production checkout intact.
    `research/level-l/toolchain/langtools/rxas` with binary directory
    `langtools/research-rxas`. Configure Release with
    `CREXX_BUILD_TARGET_IO=ON`, `ENABLE_PARSER_MODE=OFF` and
-   `BUILD_TESTING=OFF`, then build `llrxas_bytecode`. The native
+   `BUILD_TESTING=OFF`, then build `rrxas_bytecode`. The native
    `rxllbincodec` and `rxfs` providers must match the execution host.
    The linked command image can be shared across the two ARM64 hosts.
 
 Run the Sieve RXAS from `tests/benchmarks/awfy_sieve.crexx` or the generated
-`lib/rxfnsl/target/io/llrxasrecords.rxas` through the actual command.
+`lib/rxfnsl/target/io/rrxasrecords.rxas` through the actual command.
 For the records module, the command accepts `--work 100000000`. Keep
 the logical input filename constant across comparisons.
 
@@ -500,7 +500,7 @@ The [prebuilt experiment](#reuse-a-selected-caller-region-in-a-fresh-process) lo
 code in a later process.
 
 Another repeated refusal
-occurs at the two-argument `SWAPCALL` in `llrxaslegacy.runner.local`.
+occurs at the two-argument `SWAPCALL` in `rrxaslegacy.runner.local`.
 Qualify the count, swap, aliases and interrupted frame before admitting
 that call family. Modules with an unenumerated ACPH jump table still need a
 complete target set before the decoder can prove single-entry loops.
@@ -642,7 +642,7 @@ A cold or refused row describes the attempt to compile that procedure as
 a root. Another compiled group can include the same procedure. To check
 coverage of a tree walk, compare the exact child site's native returns to
 its incoming call count from the ordinary VM's selected-procedure panel.
-For `llrxas`, locate the call to `project` in `projectbody`'s PHI-input
+For `rrxas`, locate the call to `project` in `projectbody`'s PHI-input
 loop in the disassembly of the current image.
 
 #### Measuring one compiled traversal
@@ -710,7 +710,7 @@ individual share, or all combinations containing any selected bit for
 the union. Keep samples outside active Rexx frames in the denominator,
 including VM startup and retirement. Time the complete process separately.
 Identify procedures by linked module and canonical PC. The enclosing
-per-procedure optimizer, `llrxaslegacy.runner.runentry`, belongs to a
+per-procedure optimizer, `rrxaslegacy.runner.runentry`, belongs to a
 different module from the three persistent-analysis methods.
 
 For a cold command, let `W` be stock elapsed seconds, `G` the estimated
@@ -1007,12 +1007,12 @@ destinations use the direct comparison. Destinations with native payloads
 still return to the VM for their cleanup.
 
 On the frozen records workload, the dominant call out of `runentry` is
-the typed call to `llrxaslegacyproof.session.semantic`. To reproduce the
-narrow experiment, nominate `llrxaslegacy.runner.runentry` as a direct
+the typed call to `rrxaslegacyproof.session.semantic`. To reproduce the
+narrow experiment, nominate `rrxaslegacy.runner.runentry` as a direct
 root at threshold one. Enable the fused load and reference comparison
 options above, leave the entry policy at its default and set
 `CREXX_RXVM_JIT_RECURSIVE_SUPPORT` to
-`llrxaslegacyproof.session.semantic,llrxaslegacyproof.session.completion`.
+`rrxaslegacyproof.session.semantic,rrxaslegacyproof.session.completion`.
 The caller's integer comparison can replace a reference left in its
 destination by an earlier call setup. After `semantic` returns, the caller
 must execute its original register swap. Compare the call-site, body and
@@ -1089,7 +1089,7 @@ kernel and application workloads.
 
 #### Continuous calls in `indexvalues`
 
-Use the frozen records command with `llrxaslegacyproof.session.indexvalues`
+Use the frozen records command with `rrxaslegacyproof.session.indexvalues`
 as the direct root. The selected stretch starts at `settle`, continues
 through `metrics`, `valuespace` and `charge`, and ends immediately after
 `MINLINKATTR1`. The support list includes the ledger, live-owner and stamp
@@ -1097,12 +1097,12 @@ checks those calls make. Install entries only in the selected root to avoid
 patching unrelated interpreter calls into shared helpers.
 
 ```sh
-support=llrxaslegacyproof.session.settle,llrxaslegacyproof.session.valuespace
-support=$support,llrxaslegacyproof.session.charge,llrxaslegacyproof.session.inputvalid
+support=rrxaslegacyproof.session.settle,rrxaslegacyproof.session.valuespace
+support=$support,rrxaslegacyproof.session.charge,rrxaslegacyproof.session.inputvalid
 support=$support,llirssa.persistent.metrics,llirssa.persistent.status,llirssa.persistent.ownerlive
 support=$support,llirssa.persistent.limitremaining,llirssa.persistent.tighten
-support=$support,llrxasmachine.stream.settlechild,llrxasmachine.stream.spend
-support=$support,llrxasmachine.stream.valid,llrxasmachine.stream.live,llrxasmachine.epoch.valid
+support=$support,rrxasmachine.stream.settlechild,rrxasmachine.stream.spend
+support=$support,rrxasmachine.stream.valid,rrxasmachine.stream.live,rrxasmachine.epoch.valid
 support=$support,llirgraph.index.matchesstamp,llirgraph.index.valid
 support=$support,llirgraph.edgeprofile.matches,llirgraph.edgeprofile.identity
 support=$support,llirgraph.edgeprofile.ownerlive,llirgraph.edgeprofile.valid
@@ -1112,7 +1112,7 @@ export CREXX_RXVM_JIT=recursive CREXX_RXVM_JIT_HOT_THRESHOLD=1
 export CREXX_RXVM_JIT_RECURSIVE_DIRECT_ROOT=1 CREXX_RXVM_JIT_RECURSIVE_ENTRIES=cycle
 export CREXX_RXVM_JIT_RECURSIVE_STACK=0 CREXX_RXVM_JIT_RECURSIVE_DIRECT_PAIR=0
 export CREXX_RXVM_JIT_RECURSIVE_BACKEDGES=0
-export CREXX_RXVM_JIT_RECURSIVE_PROCEDURE=llrxaslegacyproof.session.indexvalues
+export CREXX_RXVM_JIT_RECURSIVE_PROCEDURE=rrxaslegacyproof.session.indexvalues
 export CREXX_RXVM_JIT_RECURSIVE_SUPPORT="$support"
 export CREXX_RXVM_JIT_RECURSIVE_LOADSETTP2=1 CREXX_RXVM_JIT_RECURSIVE_REFERENCE_COMPARE=1
 export CREXX_RXVM_JIT_RECURSIVE_EXTENDED_GROUP=1 CREXX_RXVM_JIT_RECURSIVE_OWNER_CHECKS=1
@@ -1563,7 +1563,11 @@ CREXX_RXVM_JIT=auto "$build/bin/rxbvm_jit" "$image" ...
   data pointers), and dead-local `MKREF -> LINKREF` pairs elide
   reference-identity creation. Procedures without boxed owned locals execute
   frame-free; others borrow pre-initialized per-depth `warm_frames` slots and
-  only trigger reference-lifetime walks when `MKREF` cells are live.
+  only trigger reference-lifetime walks when `MKREF` cells are live. Both
+  `AUTO_OP_ELIDED_LINKREF` (scoped per candidate local rather than vetoed by
+  unrelated procedure `SWAP`s) and `OP_MKREF_REG_REG` (`O(1)` direct
+  `unlinked_attributes[imm - 1]` check before fallback scan) avoid linear
+  attribute scans on wide composite objects (`schema_ver = 9`).
 - **Synchronous cold-call trampoline, signals and deoptimization**: Calls from
   compiled code to uncompiled procedures execute synchronously inside a bounded
   re-entrant interpreter sub-invocation (`JIT -> cold -> JIT`, depth up to 128)
@@ -1593,7 +1597,7 @@ CREXX_RXVM_JIT=auto "$build/bin/rxbvm_jit" "$image" ...
   delivery.
 - **Baseline status and open items**: On 5-round rotated Release panels across
   macOS (`arm64`) and Linux (`aarch64`), `CREXX_RXVM_JIT=auto` achieves
-  `3.000×` Mac / `3.115×` Linux warm (`1.974×` / `1.713×` cold) on `llrxas`
+  `3.000×` Mac / `3.115×` Linux warm (`1.974×` / `1.713×` cold) on `rrxas`
   (`records.rxas`) and `1.352×` Mac / `1.433×` Linux warm geometric mean across
   the 14-benchmark RXVM suite (`1.191×` / `1.244×` cold, up to `3.912×` /
   `4.221×` on Queens), with all 56 `rxvm_jit` CTests passing. Remaining JIT-side

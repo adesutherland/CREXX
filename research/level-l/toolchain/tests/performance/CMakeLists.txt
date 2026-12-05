@@ -50,50 +50,50 @@ endif()
 
 # Manual actual-tool job. Ordinary CTest covers only finite runner contracts;
 # preparing this target never launches corpus assembly or profiling.
-set(_selfbuild_runner_dir "${CMAKE_CURRENT_BINARY_DIR}/llrxas-selfbuild")
+set(_selfbuild_runner_dir "${CMAKE_CURRENT_BINARY_DIR}/rrxas-selfbuild")
 file(MAKE_DIRECTORY "${_selfbuild_runner_dir}")
-set(_selfbuild_runner "${_selfbuild_runner_dir}/run_llrxas_selfbuild")
+set(_selfbuild_runner "${_selfbuild_runner_dir}/run_rrxas_selfbuild")
 crexx_add_fixture_command(OUTPUT "${_selfbuild_runner}-linked.rxbin"
     BYPRODUCTS "${_selfbuild_runner}.rxas" "${_selfbuild_runner}.rxbin"
     COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
-        -o "${_selfbuild_runner}" "${CMAKE_SOURCE_DIR}/performance/tools/run_llrxas_selfbuild.crexx"
+        -o "${_selfbuild_runner}" "${CMAKE_SOURCE_DIR}/performance/tools/run_rrxas_selfbuild.crexx"
     COMMAND $<TARGET_FILE:rxas> "${_selfbuild_runner}"
     COMMAND $<TARGET_FILE:rxlink> -o "${_selfbuild_runner}-linked"
         "${_selfbuild_runner}.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
     DEPENDS rxc rxas rxlink library compiler_exit_bin
         "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-        "${CMAKE_SOURCE_DIR}/performance/tools/run_llrxas_selfbuild.crexx"
+        "${CMAKE_SOURCE_DIR}/performance/tools/run_rrxas_selfbuild.crexx"
     VERBATIM)
-add_custom_target(performance_llrxas_selfbuild_runner
+add_custom_target(performance_rrxas_selfbuild_runner
     DEPENDS "${_selfbuild_runner}-linked.rxbin"
         "${_prepared_runner_dir}/run_cross_runtime-linked.rxbin")
-if(TARGET llrxas_self_assemble AND TARGET llcompiler_llrxc-g_opt)
-    add_custom_target(performance_llrxas_selfbuild_preparation)
-    add_dependencies(performance_llrxas_selfbuild_preparation
-        performance_llrxas_selfbuild_runner llrxas_self_assemble
-        llrxas_bytecode llrxasopt_bytecode llcompiler_llrxc-g_opt
+if(TARGET rrxas_self_assemble AND TARGET llcompiler_llrxc-g_opt)
+    add_custom_target(performance_rrxas_selfbuild_preparation)
+    add_dependencies(performance_rrxas_selfbuild_preparation
+        performance_rrxas_selfbuild_runner rrxas_self_assemble
+        rrxas_bytecode rrxasopt_bytecode llcompiler_llrxc-g_opt
         rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_target rxfnsl_target_io
         rxfnsl_rxas_assemble llrxastext llfileoutput library llrxbin_codec
         rxas rxlink rxbvm)
 endif()
 if(TARGET rxbvm)
-    add_test(NAME llrxas_selfbuild_runner_contract
+    add_test(NAME rrxas_selfbuild_runner_contract
         COMMAND $<TARGET_FILE:rxbvm> "${_selfbuild_runner}-linked.rxbin" -a --self-test)
-    set_tests_properties(llrxas_selfbuild_runner_contract PROPERTIES
-        PASS_REGULAR_EXPRESSION "LLRXAS_SELFBUILD_CONTRACT[|]PASS"
+    set_tests_properties(rrxas_selfbuild_runner_contract PROPERTIES
+        PASS_REGULAR_EXPRESSION "RRXAS_SELFBUILD_CONTRACT[|]PASS"
         TIMEOUT 60 LABELS "performance;qualification;qa-fixture")
-    add_test(NAME llrxas_selfbuild_runner_missing_argument
+    add_test(NAME rrxas_selfbuild_runner_missing_argument
         COMMAND $<TARGET_FILE:rxbvm> "${_selfbuild_runner}-linked.rxbin" -a --build)
-    add_test(NAME llrxas_selfbuild_runner_existing_work
+    add_test(NAME rrxas_selfbuild_runner_existing_work
         COMMAND $<TARGET_FILE:rxbvm> "${_selfbuild_runner}-linked.rxbin" -a
             --source "${CMAKE_SOURCE_DIR}" --build "${CMAKE_BINARY_DIR}"
             --profile-build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}")
-    set_tests_properties(llrxas_selfbuild_runner_missing_argument
-        llrxas_selfbuild_runner_existing_work PROPERTIES
+    set_tests_properties(rrxas_selfbuild_runner_missing_argument
+        rrxas_selfbuild_runner_existing_work PROPERTIES
         WILL_FAIL TRUE TIMEOUT 30 LABELS "performance;qualification;qa-fixture")
-    crexx_register_test_prep_targets(TESTS llrxas_selfbuild_runner_contract
-        llrxas_selfbuild_runner_missing_argument llrxas_selfbuild_runner_existing_work
-        TARGETS performance_llrxas_selfbuild_runner rxbvm)
+    crexx_register_test_prep_targets(TESTS rrxas_selfbuild_runner_contract
+        rrxas_selfbuild_runner_missing_argument rrxas_selfbuild_runner_existing_work
+        TARGETS performance_rrxas_selfbuild_runner rxbvm)
 endif()
 
 # One pure fixture-oracle owner, shared by the workload guards and tiny

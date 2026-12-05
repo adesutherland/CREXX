@@ -2,7 +2,7 @@
 
 ## 1. Repository & Pipeline Map:
 
-This is binding engineering policy for optimizer scaling and llrxas self-build.
+This is binding engineering policy for optimizer scaling and rrxas self-build.
 Future agents MUST read it with `AGENTS.md` and the sole implementation/acceptance
 plan, `research/level-l/toolchain/PLAN.md`. MUST, MUST NOT and OFF-LIMITS are
 requirements. Only explicit user direction can relax them. Earlier tactical
@@ -11,11 +11,11 @@ Use the existing checkout/branch selected by the plan; preserve unrelated work. 
 records requirements, not a claim that current passes or bootstrap satisfy them.
 
 Level L is authored as `options levell`; its implementation below is Level B
-(`options levelb`) compiled by native `rxc`. llrxas self-assembly is distinct
+(`options levelb`) compiled by native `rxc`. rrxas self-assembly is distinct
 from replacing the Level B source compiler or bootstrapping the grammar reader.
 Production compiler, assembler, VM and linker paths below are repository-relative.
 Research-only paths beginning with `lib/rxfnsl/target`, `langtools/rxas`,
-`tools/opt_verify` or `performance/tools/run_llrxas_selfbuild` are relative
+`tools/opt_verify` or `performance/tools/run_rrxas_selfbuild` are relative
 to this directory, as are the experimental `lib/rxfnsl/analysis` modules.
 Historical build paths describe a prepared cohort. The full target build
 is parked; the standard SDK and native tools do not prepare it.
@@ -31,9 +31,9 @@ is parked; the standard SDK and native tools do not prepare it.
 | RXAS selection/register assignment | `lib/rxfnsl/rxas/llrxas.crexx`: `program.finish`, `assignment.finish`. |
 | Typed target construction/control | `lib/rxfnsl/target/lltarget.crexx`: `draft.finish`; `lib/rxfnsl/target/lltargetcfg.crexx`: `graph.run`; `lib/rxfnsl/target/lltargetflow.crexx`: `analyse`, `analysis.solve`. |
 | Shared target transformations | `lib/rxfnsl/target/lltargetcleanup.crexx`: `cleanup`; `lib/rxfnsl/target/lltargetnormalize.crexx`: `normalize`, `explicit`, `bindings`, `placement`, `codeview`. |
-| Target proofs and effects | `lib/rxfnsl/target/lltargettransfer.crexx`; `lib/rxfnsl/target/lltargetsummary.crexx`; `lib/rxfnsl/target/llrxasssa.crexx`. |
-| Rich text / linked-image optimization | `langtools/rxas/llrxasopt-cli.crexx` → `lib/rxfnsl/target/io/llrxasopt.crexx`: `service.optimise`; `langtools/rxas/llrxaspost-cli.crexx` → `lib/rxfnsl/target/io/llrxaspost.crexx`: `optimise`. |
-| Level L physical assembly | `langtools/rxas/llrxas-cli.crexx` → `lib/rxfnsl/target/io/llrxasassemble.crexx`: `service`; machine binding in `lib/rxfnsl/target/io/llrxasmachine.crexx`. |
+| Target proofs and effects | `lib/rxfnsl/target/lltargettransfer.crexx`; `lib/rxfnsl/target/lltargetsummary.crexx`; `lib/rxfnsl/target/rrxasssa.crexx`. |
+| Rich text / linked-image optimization | `langtools/rxas/rrxasopt-cli.crexx` → `lib/rxfnsl/target/io/rrxasopt.crexx`: `service.optimise`; `langtools/rxas/rrxaspost-cli.crexx` → `lib/rxfnsl/target/io/rrxaspost.crexx`: `optimise`. |
+| Level L physical assembly | `langtools/rxas/rrxas-cli.crexx` → `lib/rxfnsl/target/io/rrxasassemble.crexx`: `service`; machine binding in `lib/rxfnsl/target/io/rrxasmachine.crexx`. |
 | Native assembler passes | `assembler/rxasmain.c`: `main`; `assembler/rxas_opt.c`: `rxasquev`, `optimise`, `flushopt`; `assembler/rxas_flow.c`: `rxas_flow_optimise`; `assembler/rxas_flow_pass.c`: pass routing; `assembler/rxasassm.c`: `backptch`. |
 | Native graph/proof/rewrite | `assembler/rxas_flow_graph.c`, `assembler/rxas_flow_analysis.c`, `assembler/rxas_flow_signal.c`, `assembler/rxas_flow_ssa.c`, `assembler/rxas_flow_use.c`, `assembler/rxas_flow_proof.c`, `assembler/rxas_flow_rewrite.c`. |
 | Linker and VM | `linker/rxlinkmain.c`: `main`; `interpreter/rxvmmain.c`: `main`; `interpreter/rxvmintp.c`: execution core; `interpreter/CMakeLists.txt`: concrete `rxbvm`/`rxtvm`, product `rxvm`. |
@@ -42,14 +42,14 @@ Bootstrap and existing controls MUST be reused, not reinvented:
 
 - `langtools/CMakeLists.txt` owns `rxlang_bootstrap`; native tools and the B
   library build L0 from `langtools/bootstrap/seed-reader.inc`, then generated
-  L1/L2 readers. It compares **L1/L2 `llsyntax.rxas`**, not llrxas worker RXBIN.
+  L1/L2 readers. It compares **L1/L2 `llsyntax.rxas`**, not rrxas worker RXBIN.
   `langtools/doc/bootstrap.md`, `langtools/bootstrap/CMakeLists.txt` and
   `langtools/bootstrap/build-local.sh opt|noopt` own standalone preparation.
   `CREXX_LEVEL_L_NOOPT=ON` controls compiler/assembler optimization there.
-- `langtools/rxas/CMakeLists.txt` owns `llrxas_bytecode` and
-  `llrxas_self_assemble`; `langtools/rxas/tests/self-assemble.crexx` is the
+- `langtools/rxas/CMakeLists.txt` owns `rrxas_bytecode` and
+  `rrxas_self_assemble`; `langtools/rxas/tests/self-assemble.crexx` is the
   one-module client. Preparing this target does not launch a corpus build.
-- `performance/tools/run_llrxas_selfbuild.crexx` freezes native-produced RXAS,
+- `performance/tools/run_rrxas_selfbuild.crexx` freezes native-produced RXAS,
   assembles G0→G1→G2, links workers and compares module bytes/public ledgers.
   Its default omits two groups: explicitly select `--capabilities all`.
   Explicitly authorized E4 sessions MAY reuse these mechanisms as bounded
@@ -59,7 +59,7 @@ Bootstrap and existing controls MUST be reused, not reinvented:
   The owning Level L toolchain plan records the qualified generation scope.
 - Rich optimization groups are **values, control, layout, dead, copies, assign**.
   `all` enables all six; this does not imply a generic call-inlining pass.
-  `llrxasopt --engine none|current|ssa` and `llrxas --opt-level 0|1|2` are
+  `rrxasopt --engine none|current|ssa` and `rrxas --opt-level 0|1|2` are
   distinct controls. Native `rxc -n` and `rxas -n` independently disable their
   optional optimization. `rxc -n` still performs mandatory lowering/analysis.
 - Reuse `tests/rxas_optimizer/check_optimizer.cmake`,
@@ -76,8 +76,8 @@ Bootstrap and existing controls MUST be reused, not reinvented:
 - Passive causal observer: `lib/rxfnsl/analysis/llgraphobserve.crexx`, documented
   in `langtools/doc/ir-design.md`; `langtools/rxas/tests/aggregate-observe.crexx`
   is the bounded census client. No observation may demand additional proofs.
-- Structural warning tool: `langtools/rxas/llrxaswarn-cli.crexx`, target
-  `llrxaswarn_bytecode`, JSONL/text and structured help. Check completion and
+- Structural warning tool: `langtools/rxas/rrxaswarn-cli.crexx`, target
+  `rrxaswarn_bytecode`, JSONL/text and structured help. Check completion and
   truncation; a clean scan proves neither correctness nor absence of costly
   copies/literals. TRACE is a semantic/debug facility, not a timing substitute.
   `debugger/rxdb.crexx`, `debugger/rxdb_gui.crexx` and
@@ -193,19 +193,19 @@ Every pass exit MUST preserve these invariants; no speed result waives them:
   Preserve independent handwritten quality/positive-rewrite oracles. The accepted
   descriptive TRACE/address/introspection SHRUGs still apply; executable TRACE
   and SIGNAL semantics remain binding. Identical instruction layout is not required.
-- **Explicitly authorized bounded llrxas self-build is permitted as a benchmark/
+- **Explicitly authorized bounded rrxas self-build is permitted as a benchmark/
   debug workload outside the lightweight oracle wrappers.** E4 qualified the
   frozen 66-module closure after earlier full runs stopped incomplete. Each
   newly selected cohort still requires a strict finite overall timeout and
   module/step cap before each run; terminate owned workers at the cap and report
   incomplete work. Do not blindly replay a full run or treat a cap as a repair.
-  A session MAY start with `llrxas_self_assemble` or a named small subset before
+  A session MAY start with `rrxas_self_assemble` or a named small subset before
   attempting the full closure; identify generated modules and unchanged seed inputs.
 - **Convergence target: `Stage2.rxbin == Stage3.rxbin`.** Stage1/native-built G0
   processes frozen original RXAS into Stage2/G1; G1 processes the SAME RXAS into
   Stage3/G2. Use `--capabilities all`, matching ordered inputs, metadata policy,
   settings, VM and providers; no native optimizer fallback may supply work
-  claimed as llrxas self-application. Compare completed matching G1/G2 modules
+  claimed as rrxas self-application. Compare completed matching G1/G2 modules
   and linked workers byte-for-byte with `cmp`, without stripping/normalization.
   Keep preparation cost separate from optimizer/generated-worker execution.
 - A completed module/subset comparison qualifies only that scope. Full closure,

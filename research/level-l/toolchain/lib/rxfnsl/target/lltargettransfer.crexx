@@ -27,29 +27,42 @@ bad: procedure = .void
   arg message = .string
   assembler signal "ERROR",message
   return
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
 
 /** Pure signature lookup also used during construction, before a receiver
  * exists. Letters describe typed operand fields, not opcode names. */
 bindingform: procedure = .string
   arg kind = .string, arity = .int
   select
-    when wordpos(kind,'link swap icopy reference parent') > 0 then return 'RR'
-    when wordpos(kind,'unlink endlife clear captureint putint minattrscaptured') > 0 then return 'R'
-    when kind = 'branch' then return 'L'
-    when kind = 'linkindex' then return 'II'
-    when kind = 'linkindexreg' then return 'IR'
-    when kind = 'argument' then return 'RQ'
-    when kind = 'argumentadd' then return 'RQI'
-    when wordpos(kind,'attribute attribute1') > 0 then return 'RRQ'
-    when wordpos(kind,'linktoattribute linktoattribute1') > 0 then return 'QRR'
-    when wordpos(kind,'unlinkattribute unlinkattribute1') > 0 then return 'QR'
-    when wordpos(kind,'flags setint setattrs minattrs') > 0 then return 'RI'
-    when kind = 'captureindex' then return 'QI'
-    when kind = 'attribute1add' then return 'RRQI'
-    when kind = 'attribute1captured' then return 'RR'
+    when kind == 'link' | kind == 'swap' | kind == 'icopy' | kind == 'reference' | kind == 'parent' | kind == 'attribute1captured' then return 'RR'
+    when kind == 'unlink' | kind == 'endlife' | kind == 'clear' | kind == 'captureint' | kind == 'putint' | kind == 'minattrscaptured' then return 'R'
+    when kind == 'branch' then return 'L'
+    when kind == 'linkindex' then return 'II'
+    when kind == 'linkindexreg' then return 'IR'
+    when kind == 'argument' then return 'RQ'
+    when kind == 'argumentadd' then return 'RQI'
+    when kind == 'attribute' | kind == 'attribute1' then return 'RRQ'
+    when kind == 'linktoattribute' | kind == 'linktoattribute1' then return 'QRR'
+    when kind == 'unlinkattribute' | kind == 'unlinkattribute1' then return 'QR'
+    when kind == 'flags' | kind == 'setint' | kind == 'setattrs' | kind == 'minattrs' then return 'RI'
+    when kind == 'captureindex' then return 'QI'
+    when kind == 'attribute1add' then return 'RRQI'
     otherwise return '?'
   end
   return '?'
+
+isknownfamily: procedure = .int
+  arg expose family = .string
+  if family == 'effects' | family == 'bindings' | family == 'values' | family == 'references' | family == 'components' | family == 'signals' | family == 'order' then return 1
+  if family == 'flags' | family == 'numeric' | family == 'control' | family == 'observations' | family == 'ownership' | family == 'failure' | family == 'calls' | family == 'relocation' then return 1
+  return 0
 
 /** A domain names one published component/flag/context bit. Native bit values
  * are opaque selectors extracted from the catalogue, not a copied flag ABI.
@@ -377,8 +390,8 @@ ownershipfact: class
    * Zero is proved absence, one a direct duty, two an unresolved duty. */
   fixedrootordinal: method = .int
     arg bank = .string, index = .int
-    if bank = 'a' & index = 0 then return 1
-    if bank = 'r' & index >= 0 & index < _ownedlocals then return index + 2
+    if bank == 'r' & index >= 0 & index < _ownedlocals then return index + 2
+    if bank == 'a' & index = 0 then return 1
     return 0
   appendroot: method = .int
     arg bank = .string, index = .int, owned = .int
@@ -401,7 +414,9 @@ ownershipfact: class
     end
     do i = _ownedlocals + 2 to _rootbanks[0]
       if charge(1) = 0 then return 0
-      if _rootbanks[i] = bank & _rootindices[i] = index then return i
+      if _rootindices[i] = index then do
+        if _rootbanks[i] == bank then return i
+      end
     end
     return appendroot(bank,index,0)
   rootedge: method = .void
@@ -424,14 +439,15 @@ ownershipfact: class
     arg referenceid = .int
     if referenceid = 0 | _status <> 'building' then return 0
     if charge(1) = 0 then return 0
-    profile = dereference _owner; view = profile.ref(referenceid)
+    profile = dereference _owner; view_r = profile.refref(referenceid); view = dereference view_r
     if view.kind() <> 'address' then do
       if view.bank() = '' then return 0
       return rootnode(view.bank(),view.index())
     end
-    if wordpos(view.addresskind(),'attribute attribute1') > 0 then return rootref(view.baseid())
-    if view.addresskind() = 'reference' then return rootnode('exposed',0)
-    if view.addresskind() = 'parent' then return rootnode('external',0)
+    akind = view.addresskind()
+    if akind == 'attribute' | akind == 'attribute1' then return rootref(view.baseid())
+    if akind == 'reference' then return rootnode('exposed',0)
+    if akind == 'parent' then return rootnode('external',0)
     if view.selectorkind() = 'literal' then do
       selected = view.selectorvalue(); number = selected.index()
       /* A nonnegative addition is the published selector convention. An
@@ -439,12 +455,12 @@ ownershipfact: class
       if view.selectoroffset() >= 0 & number <= 9223372036854775807 - view.selectoroffset() then do
         number = number + view.selectoroffset()
         if number >= 0 then do
-          if view.addresskind() = 'argument' then return rootnode('a',number)
-          if view.addresskind() = 'localindex' then return rootpacked(number)
+          if akind == 'argument' then return rootnode('a',number)
+          if akind == 'localindex' then return rootpacked(number)
         end
       end
     end
-    if view.addresskind() = 'argument' then return rootnode('arguments',0)
+    if akind == 'argument' then return rootnode('arguments',0)
     return rootnode('locals',0)
   rootpacked: method = .int
     arg number = .int
@@ -512,10 +528,11 @@ ownershipfact: class
      * local/global/argument order used by the published call convention. */
     do j = 1 to count
       if charge(1) = 0 then return
-      if wordpos(_rootbanks[j],'r g a') = 0 then iterate
+      rb = _rootbanks[j]
+      if rb \== 'r' & rb \== 'g' & rb \== 'a' then iterate
       packed = _rootindices[j]
-      if _rootbanks[j] = 'g' then packed = packed + body.locals()
-      else if _rootbanks[j] = 'a' then packed = packed + body.locals() + owner.globals()
+      if rb == 'g' then packed = packed + body.locals()
+      else if rb == 'a' then packed = packed + body.locals() + owner.globals()
       if packed <= start then iterate
       if flags % 2 then _rootpayload[j] = 2
       if (flags <idiv> 32) % 2 then _copywrites[j] = 2
@@ -529,8 +546,7 @@ ownershipfact: class
     destination = .int; source = .int; resources = .int; overlap = .int; bit = .int; copyresources = .int
     changed = .int; value = .int; reflected = .int; ignored = .int
     prefix = 1; copyoverlap = .int
-    item = .lltarget..record; instruction = .lltargettransfer..instruction; domain = .lltargettransfer..domain
-    view = .lltargettransfer..refview
+    item = .lltarget..record; instruction = .lltargettransfer..instruction
     /* a0 is owned count storage too; a1+ and globals are borrowed inputs. */
     ignored = appendroot('a',0,1)
     if ignored = 0 then return
@@ -559,12 +575,12 @@ ownershipfact: class
        * Later may-ingress is tracked separately, so this is no value solve. */
       do j = 1 to instruction.references()
         if charge(1) = 0 then return
-        view = instruction.ref(j)
-        if view.kind() <> 'explicit' | view.operandordinal() < 1 then iterate
-        node = rootref(view.id()); if node = 0 then iterate
-        bit = catalog.clearcomponents(item.opcode(),view.operandordinal()); assembler iand overlap,bit,copyresources
+        vr1 = instruction.refref(j); view1 = dereference vr1
+        if view1.kind() <> 'explicit' | view1.operandordinal() < 1 then iterate
+        node = rootref(view1.id()); if node = 0 then iterate
+        bit = catalog.clearcomponents(item.opcode(),view1.operandordinal()); assembler iand overlap,bit,copyresources
         if prefix & _rootowned[node] & _copyseen[node] = 0 & overlap = copyresources & catalog.binding(item.opcode()) = 0 & catalog.signalstate(item.opcode()) = 0 & catalog.callbackobligations(item.opcode()) = 0 then _copyvalues[node] = 0
-        if catalog.reads(item.opcode(),view.operandordinal()) | catalog.binding(item.opcode()) <> 0 then _copyseen[node] = 1
+        if catalog.reads(item.opcode(),view1.operandordinal()) | catalog.binding(item.opcode()) <> 0 then _copyseen[node] = 1
       end
       /* -1 is the catalogue's ordinary next-instruction shape. Labels do
        * not add an entry before any transfer/handler installation occurs. */
@@ -583,73 +599,73 @@ ownershipfact: class
        * than treating a frame-wide reference bit as all-root exposure. */
       if (catalog.semantics(item.opcode()) <idiv> 64) % 2 then do j = 1 to instruction.references()
         if charge(1) = 0 then return
-        view = instruction.ref(j)
-        if view.operandordinal() < 1 then iterate
-        if catalog.writes(item.opcode(),view.operandordinal()) then do
-          node = rootref(view.id()); if node > 0 then _rootpayload[node] = max(1,_rootpayload[node])
+        vr2 = instruction.refref(j); view2 = dereference vr2
+        if view2.operandordinal() < 1 then iterate
+        if catalog.writes(item.opcode(),view2.operandordinal()) then do
+          node = rootref(view2.id()); if node > 0 then _rootpayload[node] = imax(1,_rootpayload[node])
         end
-        if catalog.reads(item.opcode(),view.operandordinal()) = 0 then iterate
-        node = rootref(view.id()); if node > 0 then _rootidentity[node] = max(1,_rootidentity[node])
+        if catalog.reads(item.opcode(),view2.operandordinal()) = 0 then iterate
+        node = rootref(view2.id()); if node > 0 then _rootidentity[node] = imax(1,_rootidentity[node])
       end
       if instruction.complete('bindings') = 0 then do j = 1 to instruction.references()
         if charge(1) = 0 then return
-        view = instruction.ref(j)
-        if view.operandordinal() > 0 then do
-          if catalog.writes(item.opcode(),view.operandordinal()) = 0 then iterate
+        vr3 = instruction.refref(j); view3 = dereference vr3
+        if view3.operandordinal() > 0 then do
+          if catalog.writes(item.opcode(),view3.operandordinal()) = 0 then iterate
         end
-        node = rootref(view.id())
+        node = rootref(view3.id())
         if node > 0 then do; _rootidentity[node] = 2; _rootpayload[node] = 2; _copywrites[node] = 2; end
       end
       do j = 1 to instruction.actions()
         if charge(1) = 0 then return
-        ownedaction = instruction.action(j); action_ref = reference ownedaction; action = dereference action_ref
-        kind = action.kind()
-        if wordpos(kind,'link swap write transport derive policy resize') = 0 then iterate
-        if wordpos(kind,'write transport derive') > 0 & action.domain() > 0 then do
-          domain = profile.domain(action.domain())
-          if domain.kind() <> 'component' & domain.kind() <> 'whole' then iterate
-          bit = domain.nativebit(); assembler ior overlap,resources,copyresources
-          assembler iand overlap,overlap,bit
-          if domain.kind() <> 'whole' & overlap = 0 then iterate
+        action_ref = instruction.actionref(j); action = dereference action_ref
+        kind = action.kind(); domid = action.domain(); domkind = ''; dombit = 0
+        if kind \== 'link' & kind \== 'swap' & kind \== 'write' & kind \== 'transport' & kind \== 'derive' & kind \== 'policy' & kind \== 'resize' then iterate
+        if domid > 0 & (kind == 'write' | kind == 'transport' | kind == 'derive') then do
+          dr1 = profile.domainref(domid); dom1 = dereference dr1
+          domkind = dom1.kind(); dombit = dom1.nativebit()
+          if domkind \== 'component' & domkind \== 'whole' then iterate
+          assembler ior overlap,resources,copyresources
+          assembler iand overlap,overlap,dombit
+          if domkind \== 'whole' & overlap = 0 then iterate
         end
         destination = rootref(action.subject())
         /* Installing an event slot defers its write to delivery, but the
          * retained event may carry reference payload in that owned tree. */
-        if kind = 'policy' | kind = 'resize' then do
+        if kind == 'policy' | kind == 'resize' then do
           if destination > 0 then do; _rootpayload[destination] = 2; _copywrites[destination] = 2; end
           iterate
         end
-        if wordpos(kind,'link swap') > 0 then do
+        if kind == 'link' | kind == 'swap' then do
           source = rootref(action.sourceid()); call rootedge(destination,source)
-          if kind = 'swap' then call rootedge(source,destination)
+          if kind == 'swap' then call rootedge(source,destination)
           iterate
         end
-        if destination = 0 | wordpos(kind,'write transport derive') = 0 then iterate
+        if destination = 0 | (kind \== 'write' & kind \== 'transport' & kind \== 'derive') then iterate
         copyoverlap = copyresources
-        if action.domain() > 0 then do
-          domain = profile.domain(action.domain())
-          if domain.kind() <> 'component' & domain.kind() <> 'whole' then iterate
-          bit = domain.nativebit(); assembler iand overlap,resources,bit
-          assembler iand copyoverlap,copyresources,bit
-          if domain.kind() <> 'whole' & overlap = 0 & copyoverlap = 0 then iterate
+        if domid > 0 then do
+          if domkind \== 'component' & domkind \== 'whole' then iterate
+          assembler iand overlap,resources,dombit
+          assembler iand copyoverlap,copyresources,dombit
+          if domkind \== 'whole' & overlap = 0 & copyoverlap = 0 then iterate
         end
         if copyoverlap > 0 then do
-          if kind = 'transport' & action.sourcekind() = 'reference' then do
+          if kind == 'transport' & action.sourcekind() == 'reference' then do
             source = rootref(action.sourceid()); call rootedge(destination,source,2)
           end
           else _copywrites[destination] = 2
         end
-        if action.domain() > 0 then do
-          bit = domain.nativebit(); assembler iand overlap,resources,bit
-          if domain.kind() <> 'whole' & overlap = 0 then iterate
+        if domid > 0 then do
+          assembler iand overlap,resources,dombit
+          if domkind \== 'whole' & overlap = 0 then iterate
         end
-        if kind = 'transport' & action.sourcekind() = 'reference' then do
+        if kind == 'transport' & action.sourcekind() == 'reference' then do
           source = rootref(action.sourceid()); call rootedge(destination,source,1)
         end
         else do
           value = 2
           if (catalog.semantics(item.opcode()) <idiv> 64) % 2 then value = 1
-          _rootpayload[destination] = max(value,_rootpayload[destination])
+          _rootpayload[destination] = imax(value,_rootpayload[destination])
         end
       end
       if catalog.callinvokes(item.opcode()) then do
@@ -681,11 +697,13 @@ ownershipfact: class
     /* Address uncertainty is a finite selector, not a new value domain. */
     n = _rootbanks[0]
     do i = 1 to n
-      if wordpos(_rootbanks[i],'locals arguments') = 0 then iterate
+      rbi = _rootbanks[i]
+      if rbi \== 'locals' & rbi \== 'arguments' then iterate
       do j = 1 to n
         if charge(1) = 0 then return
-        if _rootbanks[i] = 'locals' & wordpos(_rootbanks[j],'r g a') > 0 then call rootedge(i,j)
-        if _rootbanks[i] = 'arguments' & _rootbanks[j] = 'a' then call rootedge(i,j)
+        rbj = _rootbanks[j]
+        if rbi == 'locals' & (rbj == 'r' | rbj == 'g' | rbj == 'a') then call rootedge(i,j)
+        if rbi == 'arguments' & rbj == 'a' then call rootedge(i,j)
       end
     end
     changed = 1
@@ -694,15 +712,15 @@ ownershipfact: class
       do i = 1 to _aliasfrom[0]
         if charge(3) = 0 then return
         destination = _aliasfrom[i]; source = _aliasto[i]
-        value = max(_rootidentity[destination],_rootidentity[source])
+        value = imax(_rootidentity[destination],_rootidentity[source])
         if value <> _rootidentity[source] then do; _rootidentity[source] = value; changed = 1; end
-        value = max(_rootpayload[destination],_rootpayload[source])
+        value = imax(_rootpayload[destination],_rootpayload[source])
         if value <> _rootpayload[source] then do; _rootpayload[source] = value; changed = 1; end
-        value = max(_rootvalues[destination],max(_rootvalues[source],_rootpayload[source]))
+        value = imax(_rootvalues[destination],imax(_rootvalues[source],_rootpayload[source]))
         if value <> _rootvalues[destination] then do; _rootvalues[destination] = value; changed = 1; end
-        value = max(_copywrites[destination],_copywrites[source])
+        value = imax(_copywrites[destination],_copywrites[source])
         if value <> _copywrites[source] then do; _copywrites[source] = value; changed = 1; end
-        value = max(_copyvalues[destination],max(_copyvalues[source],_copywrites[source]))
+        value = imax(_copyvalues[destination],imax(_copyvalues[source],_copywrites[source]))
         if value <> _copyvalues[destination] then do; _copyvalues[destination] = value; changed = 1; end
       end
       do i = 1 to _rootbanks[0]
@@ -713,28 +731,28 @@ ownershipfact: class
         do j = 1 to _rootbanks[0]
           if charge(1) = 0 then return
           if _rootowned[j] = 0 | _rootidentity[j] = 0 then iterate
-          value = max(_rootidentity[i],_rootidentity[j])
+          value = imax(_rootidentity[i],_rootidentity[j])
           if value <> _rootidentity[j] then do; _rootidentity[j] = value; changed = 1; end
-          value = max(_rootpayload[i],_rootpayload[j])
+          value = imax(_rootpayload[i],_rootpayload[j])
           if value <> _rootpayload[j] then do; _rootpayload[j] = value; changed = 1; end
-          value = max(_rootvalues[i],_rootvalues[j])
+          value = imax(_rootvalues[i],_rootvalues[j])
           if value <> _rootvalues[i] then do; _rootvalues[i] = value; changed = 1; end
-          value = max(_copywrites[i],_copywrites[j])
+          value = imax(_copywrites[i],_copywrites[j])
           if value <> _copywrites[j] then do; _copywrites[j] = value; changed = 1; end
-          value = max(_copyvalues[i],_copyvalues[j])
+          value = imax(_copyvalues[i],_copyvalues[j])
           if value <> _copyvalues[i] then do; _copyvalues[i] = value; changed = 1; end
         end
       end
       do i = 1 to _payloadfrom[0]
         if charge(1) = 0 then return
         source = _payloadfrom[i]; destination = _payloadto[i]
-        value = max(_rootvalues[source],_rootpayload[destination])
+        value = imax(_rootvalues[source],_rootpayload[destination])
         if value <> _rootpayload[destination] then do; _rootpayload[destination] = value; changed = 1; end
       end
       do i = 1 to _copyfrom[0]
         if charge(1) = 0 then return
         source = _copyfrom[i]; destination = _copyto[i]
-        value = max(_copyvalues[source],_copywrites[destination])
+        value = imax(_copyvalues[source],_copywrites[destination])
         if value <> _copywrites[destination] then do; _copywrites[destination] = value; changed = 1; end
       end
     end
@@ -743,8 +761,8 @@ ownershipfact: class
       node = _returnnodes[i]
       if node = 0 then do; _returnpayload = 2; _returncopy = 2; end
       else do
-        _returnpayload = max(_returnpayload,_rootvalues[node])
-        _returncopy = max(_returncopy,_copyvalues[node])
+        _returnpayload = imax(_returnpayload,_rootvalues[node])
+        _returncopy = imax(_returncopy,_copyvalues[node])
       end
     end
     do i = 1 to _rootbanks[0]
@@ -903,8 +921,7 @@ ownershipfact: class
   residualreason: method = .string
     arg item = .lltarget..record
     profile = dereference _owner; catalog = .llrxascatalog..catalog()
-    instruction = profile.instruction(item.id()); action = .lltargettransfer..action
-    domain = .lltargettransfer..domain; view = .lltargettransfer..refview
+    instruction = profile.instruction(item.id())
     i = .int; bit = .int; mask = .int; overlap = .int; resources = .int; cleared = .int
     reason = ''; kind = .string; returnkind = .int
     if profile.premise() <> 'canonical' then do
@@ -922,45 +939,56 @@ ownershipfact: class
     end
     if catalog.observations(item.opcode()) <> 0 & reason = '' then reason = 'target.ownedtree.control.unproved'
     mask = catalog.framecontrolmask(item.opcode())
-    do i = 1 to 5
-      bit = catalog.framecontrolmasknamed(word('references unknown policy handlers scope',i)); assembler iand overlap,mask,bit
-      if overlap = 0 then iterate
-      if i <= 2 then _identityfree = 0
-      if reason = '' then reason = 'target.ownedtree.identity.effect.unproved'
+    if mask <> 0 then do
+      bit = catalog.framecontrolmasknamed('references'); assembler iand overlap,mask,bit
+      if overlap <> 0 then do; _identityfree = 0; if reason = '' then reason = 'target.ownedtree.identity.effect.unproved'; end
+      bit = catalog.framecontrolmasknamed('unknown'); assembler iand overlap,mask,bit
+      if overlap <> 0 then do; _identityfree = 0; if reason = '' then reason = 'target.ownedtree.identity.effect.unproved'; end
+      bit = catalog.framecontrolmasknamed('policy'); assembler iand overlap,mask,bit
+      if overlap <> 0 & reason = '' then reason = 'target.ownedtree.identity.effect.unproved'
+      bit = catalog.framecontrolmasknamed('handlers'); assembler iand overlap,mask,bit
+      if overlap <> 0 & reason = '' then reason = 'target.ownedtree.identity.effect.unproved'
+      bit = catalog.framecontrolmasknamed('scope'); assembler iand overlap,mask,bit
+      if overlap <> 0 & reason = '' then reason = 'target.ownedtree.identity.effect.unproved'
     end
-    do i = 1 to 5
-      if charge(1) = 0 then return ''
-      if instruction.complete(word('references effects components bindings order',i)) then iterate
-      _identityfree = 0; _ingressfree = 0
-      if reason = '' then reason = 'target.ownedtree.transfer.unproved'
-    end
+    if charge(1) = 0 then return ''
+    if instruction.complete('references') = 0 then do; _identityfree = 0; _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.transfer.unproved'; end
+    if charge(1) = 0 then return ''
+    if instruction.complete('effects') = 0 then do; _identityfree = 0; _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.transfer.unproved'; end
+    if charge(1) = 0 then return ''
+    if instruction.complete('components') = 0 then do; _identityfree = 0; _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.transfer.unproved'; end
+    if charge(1) = 0 then return ''
+    if instruction.complete('bindings') = 0 then do; _identityfree = 0; _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.transfer.unproved'; end
+    if charge(1) = 0 then return ''
+    if instruction.complete('order') = 0 then do; _identityfree = 0; _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.transfer.unproved'; end
     if returnkind > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' & reason = '' then reason = 'target.ownedtree.return.numeric.callback.unproved'
     resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
     do i = 1 to instruction.actions()
       if charge(1) = 0 then return ''
-      action = instruction.action(i); kind = action.kind()
-      if wordpos(kind,'link unlink swap') > 0 then _bindings = _bindings + 1
-      if kind = 'unknown' | (kind = 'external' & action.intrinsicfootprint() = 0) then do
+      act_r = instruction.actionref(i); action = dereference act_r; kind = action.kind()
+      if kind == 'link' | kind == 'unlink' | kind == 'swap' then _bindings = _bindings + 1
+      if kind == 'unknown' | (kind == 'external' & action.intrinsicfootprint() = 0) then do
         _identityfree = 0; _ingressfree = 0
       end
-      if wordpos(kind,'unknown call resize lifetime select') > 0 & reason = '' then reason = 'target.ownedtree.indirect.effect.unproved'
-      if kind = 'external' & action.intrinsicfootprint() = 0 & reason = '' then reason = 'target.ownedtree.external.effect.unproved'
-      if kind = 'callback' then do
-        if returnkind > 0 & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
+      if (kind == 'unknown' | kind == 'call' | kind == 'resize' | kind == 'lifetime' | kind == 'select') & reason = '' then reason = 'target.ownedtree.indirect.effect.unproved'
+      if kind == 'external' & action.intrinsicfootprint() = 0 & reason = '' then reason = 'target.ownedtree.external.effect.unproved'
+      if kind == 'callback' then do
+        det = action.detail()
+        if returnkind > 0 & (det == 'catalog.callback.abi' | det == 'catalog.callback.departure') then iterate
         if reason = '' then reason = 'target.ownedtree.callback.unproved'
       end
-      if wordpos(kind,'write transport derive') = 0 then iterate
+      if kind \== 'write' & kind \== 'transport' & kind \== 'derive' then iterate
       if action.domain() < 1 then do
         _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.write.domain.unproved'
         iterate
       end
-      domain = profile.domain(action.domain())
-      if domain.kind() <> 'component' then iterate
+      dom_r = profile.domainref(action.domain()); domain = dereference dom_r
+      if domain.kind() \== 'component' then iterate
       bit = domain.nativebit(); assembler iand overlap,resources,bit
       if overlap = 0 then iterate
-      view = profile.ref(action.subject()); cleared = catalog.clearcomponents(item.opcode(),view.operandordinal())
+      view_r = profile.refref(action.subject()); view = dereference view_r; cleared = catalog.clearcomponents(item.opcode(),view.operandordinal())
       assembler iand overlap,cleared,bit
-      if kind = 'write' & overlap = bit then iterate
+      if kind == 'write' & overlap = bit then iterate
       _ingressfree = 0
       if reason = '' then reason = 'target.ownedtree.descriptor.ingress.unproved'
     end
@@ -970,7 +998,7 @@ ownershipfact: class
     return reason
   valid: method = .int
     call build()
-    if wordpos(_status,'proved unknown') = 0 | <refvalid>(_owner) = 0 then return 0
+    if (_status \== 'proved' & _status \== 'unknown') | <refvalid>(_owner) = 0 then return 0
     profile = dereference _owner
     return profile.ownershipvalid() & profile.identity() = _identity
   /** Reuse requires the already prepared fact for this exact profile and
@@ -1019,6 +1047,15 @@ ownershipfact: class
     ordinal = rootordinal(bank,index)
     if ordinal = 0 then return 0
     return _rootowned[ordinal] & _layoutobserved = 0 & _rootidentity[ordinal] = 0 & _rootbindings[ordinal] = 0
+  /** Owned backing with no observed reference identity or frame-layout
+   * inspection. Internal attribute links or call-window swaps do not create a
+   * reference cell, so dying whole-value moves and NOTSYM handoffs remain sound
+   * once no child view stays open across the handoff. */
+  rootidentityfree: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 0
+    return _rootowned[ordinal] & _layoutobserved = 0 & _rootidentity[ordinal] = 0
   /** Exact direct owned slot, with no pointer binding incidence or observed
    * identity/descriptor. This proves slot isolation, not a scalar value or
    * native-payload absence. */
@@ -1202,6 +1239,10 @@ instruction: class
     arg ordinal = .int
     view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
     return view.referenceat(_op,ordinal)
+  refref: method = reference .lltargettransfer..refview
+    arg ordinal = .int
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.referenceatref(_op,ordinal)
   actions: method = .int
     view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
     return view.actions(_op)
@@ -1209,6 +1250,10 @@ instruction: class
     arg ordinal = .int
     view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
     return view.actionat(_op,ordinal)
+  actionref: method = reference .lltargettransfer..action
+    arg ordinal = .int
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.actionatref(_op,ordinal)
   complete: method = .int
     arg family = .string
     view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
@@ -1507,7 +1552,7 @@ handlerfact: class
     arg refid = .int, reads = .int, writes = .int, readflags = .int, writeflags = .int, local = .int, parent = .int, lifetime = 0, returning = 1, external = 0
     if returning = 0 then do; writes = 0; writeflags = 0; lifetime = 0; end
     if refid < 1 then return
-    profile = dereference _owner; view = profile.ref(refid)
+    profile = dereference _owner; view_r = profile.refref(refid); view = dereference view_r
     reading = reads <> 0 | readflags <> 0; writing = writes <> 0 | writeflags <> 0
     if view.kind() == 'address' then do
       if view.addresskind() == 'parent' then call unknown('r',reading,writing)
@@ -1532,9 +1577,8 @@ handlerfact: class
   instructioneffects: method = .void
     arg operation = .int, local = .int, parent = .int, returning = 1, external = 0
     profile = dereference _owner; instruction = profile.instruction(operation); catalog = .llrxascatalog..catalog()
-    action = .lltargettransfer..action; domain = .lltargettransfer..domain
     reads = .int; writes = .int; readflags = .int; writeflags = .int; mask = .int; bit = .int
-    sourceid = .int; view = .lltargettransfer..refview
+    sourceid = .int; dkind = .string; dbit = .int
     if instruction.complete('effects') = 0 | instruction.complete('references') = 0 then do
       call unknown('g',1,returning); call unknown('a',1,returning)
       if local | parent then call unknown('r',1,returning)
@@ -1545,7 +1589,7 @@ handlerfact: class
     end
     do i = 1 to instruction.actions()
       if charge() = 0 then return
-      action = instruction.action(i); kind = action.effectkind()
+      act_r = instruction.actionref(i); action = dereference act_r; kind = action.effectkind()
       if kind == 'link' | kind == 'swap' | kind == 'unlink' then do
         /* Known procedure-handler bindings, including its g views, live
          * in the handler frame's pointer table. Actual pointee effects below
@@ -1553,8 +1597,8 @@ handlerfact: class
         if local then do; call unknown('r',1,returning); if returning then _bindings[1] = 1; end
         sourceid = action.sourceid()
         if action.sourcekind() == 'reference' & sourceid > 0 then do
-          view = profile.ref(sourceid)
-          if view.bank() == 'g' | view.bank() == 'a' | view.kind() == 'address' then do
+          vr = profile.refref(sourceid); sview = dereference vr
+          if sview.bank() == 'g' | sview.bank() == 'a' | sview.kind() == 'address' then do
             call unknown('g',1,0); call unknown('a',1,0)
             if returning & local then do; _bindings[2] = 1; _bindings[3] = 1; end
           end
@@ -1567,21 +1611,22 @@ handlerfact: class
         iterate
       end
       if kind <> 'read' & kind <> 'observe' & kind <> 'transport' & kind <> 'write' & kind <> 'clear' & kind <> 'derive' & kind <> 'flagwrite' & kind <> 'lifetime' & kind <> 'resize' & kind <> 'status' & kind <> 'context' then iterate
-      reads = 0; writes = 0; readflags = 0; writeflags = 0; mask = catalog.componentmask('all')
+      reads = 0; writes = 0; readflags = 0; writeflags = 0; mask = catalog.componentmask('all'); dkind = ''; dbit = 0
       if action.kind() == 'flagmask' then mask = 0
       if action.domain() > 0 then do
-        domain = profile.domain(action.domain())
-        if domain.kind() == 'context' then do
+        dr = profile.domainref(action.domain()); dom = dereference dr
+        dkind = dom.kind(); dbit = dom.nativebit()
+        if dkind == 'context' then do
           /* Returning procedure handlers restore their numeric context in
            * the VM; a local branch handler retains this physical frame. */
           if local then do
-            if kind == 'read' | kind == 'observe' then call add('context',0,domain.nativebit(),0,0,0)
-            else if returning then call add('context',0,0,domain.nativebit(),0,0)
+            if kind == 'read' | kind == 'observe' then call add('context',0,dbit,0,0,0)
+            else if returning then call add('context',0,0,dbit,0,0)
           end
           iterate
         end
-        if domain.kind() == 'component' then mask = domain.nativebit()
-        else if domain.kind() == 'flag' then mask = 0
+        if dkind == 'component' then mask = dbit
+        else if dkind == 'flag' then mask = 0
       end
       if kind == 'lifetime' | kind == 'resize' then do
         reads = mask; writes = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior writes,writes,bit
@@ -1590,12 +1635,12 @@ handlerfact: class
       else if kind == 'read' | kind == 'observe' then do
         reads = mask
         if action.kind() == 'flagmask' then readflags = action.flagmask()
-        else if action.domain() > 0 then do; if domain.kind() == 'flag' then readflags = domain.nativebit(); end
+        else if action.domain() > 0 then do; if dkind == 'flag' then readflags = dbit; end
       end
       else do
         writes = mask
         if action.kind() == 'flagmask' then writeflags = action.flagmask()
-        else if action.domain() > 0 then do; if domain.kind() == 'flag' then writeflags = domain.nativebit(); end
+        else if action.domain() > 0 then do; if dkind == 'flag' then writeflags = dbit; end
         if kind == 'status' then do; reads = writes; readflags = writeflags; end
       end
       call referenceeffect(action.subject(),reads,writes,readflags,writeflags,local,parent,kind == 'lifetime' | kind == 'resize',returning,external)
@@ -1701,12 +1746,12 @@ handlerfact: class
         instruction = profile.instruction(item.id())
         do actionordinal = 1 to instruction.actions()
           if charge() = 0 then return
-          action = instruction.action(actionordinal)
-          if action.effectkind() <> 'link' & action.effectkind() <> 'swap' then iterate
-          if action.sourcekind() <> 'reference' | action.sourceid() < 1 then iterate
-          selector = profile.ref(action.sourceid())
-          if selector.bank() == 'g' | selector.bank() == 'a' then external = 1
-          if selector.kind() == 'address' & selector.addresskind() <> 'parent' then external = 1
+          ar2 = instruction.actionref(actionordinal); act2 = dereference ar2
+          if act2.effectkind() <> 'link' & act2.effectkind() <> 'swap' then iterate
+          if act2.sourcekind() <> 'reference' | act2.sourceid() < 1 then iterate
+          sr2 = profile.refref(act2.sourceid()); sel2 = dereference sr2
+          if sel2.bank() == 'g' | sel2.bank() == 'a' then external = 1
+          if sel2.kind() == 'address' & sel2.addresskind() <> 'parent' then external = 1
         end
       end
       do i = 1 to body.records()
@@ -1866,6 +1911,10 @@ profile: class
   _unknownreason = .string[]
   /* Appended cache: zero unbuilt, one absent, two physically observable. */
   _zzdirectparentstorage = .int[]
+  _zzopproc = .int[]
+  _zzownedchildren = .lltargettransfer..ownershipfact[]
+  _zzownedchildsz = .int[]
+  _zzownedchildtotal = .int
   *: factory
     arg owner = reference .lltarget..module, work = 1000000, bytes = 67108864
     _identity = nextidentity(); _owner = owner; _premise = 'canonical'
@@ -1947,7 +1996,7 @@ profile: class
     if ?providerprofile then proof = .selectionbinding(_owner,operation,provider,procedureid,capability,typeoperation,providerprofile)
     else proof = .selectionbinding(_owner,operation,provider,procedureid,capability,typeoperation)
     if proof.valid() = 0 then return 0
-    growth = max(0,operation - _nativepresent[0])
+    growth = imax(0,operation - _nativepresent[0])
     if reserve(growth * 24 + 192,growth + 1) = 0 then return 0
     do i = 1 to growth; _nativepresent[_nativepresent[0] + 1] = 0; end
     if _nativepresent[operation] = 0 then do; _nativebindings[operation] = .bindingbucket(); _nativepresent[operation] = 1; end
@@ -2004,7 +2053,7 @@ profile: class
     end
     _initializerfree = 1
     do i = 1 to graph.operations()
-      _declared[i] = 0; _rfirst[i] = 0; _rlast[i] = 0; _rcount[i] = 0
+      _declared[i] = 0; _zzopproc[i] = 0; _rfirst[i] = 0; _rlast[i] = 0; _rcount[i] = 0
       _relocationknown[i] = 0; _numericisolatedcalls[i] = 0
       _afirst[i] = 0; _alast[i] = 0; _acount[i] = 0
       _unknownfirst[i] = 0
@@ -2187,28 +2236,34 @@ profile: class
     return
   operation: method = .int
     arg opid = .int
-    call ensureprepared()
+    if _prepared = 0 then call ensureprepared()
     if _status <> 'building' then return 0
+    if opid >= 1 & opid <= _declared[0] then do
+      if _declared[opid] then do
+        if reserve(0,1) = 0 then return 0
+        return 1
+      end
+    end
     graph = dereference _graph
     if opid < 1 | opid > graph.operations() then do; call reject('invalid','LL_TARGET_TRANSFER: operation identity'); return 0; end
     item = .lltarget..record(_graph,opid)
     if item.valid() = 0 then do; call reject('invalid','LL_TARGET_TRANSFER: operation is not a source record'); return 0; end
     if reserve(0,1) = 0 then return 0
-    _declared[opid] = 1
+    _declared[opid] = 1; _zzopproc[opid] = item.procedureid()
     return 1
   adddomain: method = .int
     arg kind = .string, key = .string, nativebit = 0
-    call ensureprepared()
-    value = .lltargettransfer..domain; indexed = .string; id = .int; indexbytes = .int; maskbit = .int
-    if wordpos(kind,'component flag context whole') = 0 | key = '' | nativebit < 0 then do
+    if _prepared = 0 then call ensureprepared()
+    indexed = .string; id = .int; indexbytes = .int; maskbit = .int
+    if (kind \== 'component' & kind \== 'flag' & kind \== 'context' & kind \== 'whole') | key = '' | nativebit < 0 then do
       call reject('invalid','LL_TARGET_TRANSFER: domain shape'); return 0
     end
     if _premise = 'canonical' then do
       if reserve(0,1) = 0 then return 0
       indexed = _domainindex.get(key)
       if indexed <> '' then do
-        id = indexed as .int; value = _domains[id]
-        if value.kind() <> kind | value.nativebit() <> nativebit then call reject('invalid','LL_TARGET_TRANSFER: conflicting domain')
+        id = indexed as .int; vd_r = reference _domains[id]; vd = dereference vd_r
+        if vd.kind() <> kind | vd.nativebit() <> nativebit then call reject('invalid','LL_TARGET_TRANSFER: conflicting domain')
         return id
       end
     end
@@ -2216,28 +2271,28 @@ profile: class
      * Independent drafts always use this original admission path. */
     do i = 1 to _domains[0]
       if reserve(0,1) = 0 then return 0
-      value = _domains[i]
-      if value.key() = key then do
-        if value.kind() <> kind | value.nativebit() <> nativebit then call reject('invalid','LL_TARGET_TRANSFER: conflicting domain')
+      vdi_r = reference _domains[i]; vdi = dereference vdi_r
+      if vdi.key() = key then do
+        if vdi.kind() <> kind | vdi.nativebit() <> nativebit then call reject('invalid','LL_TARGET_TRANSFER: conflicting domain')
         return i
       end
     end
     id = _domains[0] + 1; indexbytes = 0
     if _premise = 'canonical' then indexbytes = 128 + length(key) + length(id as .string)
     if reserve(72 + length(kind) + length(key) + indexbytes,1 + (_premise = 'canonical')) = 0 then return 0
-    value = .lltargettransfer..domain(id,kind,key,nativebit)
-    _domains[id] = value
+    _domains[id] = .lltargettransfer..domain(id,kind,key,nativebit)
     if _premise = 'canonical' then call _domainindex.set(key,id as .string)
-    maskbit = value.maskbit(); assembler ior _declaredflagmask,_declaredflagmask,maskbit
+    vnew_r = reference _domains[id]; vnew = dereference vnew_r
+    maskbit = vnew.maskbit(); assembler ior _declaredflagmask,_declaredflagmask,maskbit
     return id
   addref: method = .int
     arg opid = .int, ordinal = .int, kind = 'explicit', anchor = 'active', extentknown = 1, extent = 1
     if operation(opid) = 0 then return 0
     item = .lltarget..record(_graph,opid); value = .lltarget..operand
-    if wordpos(kind,'explicit window metadata label procedure source clause module') = 0 | wordpos(anchor,'active base entry slot symbolic') = 0 then do
+    if (kind \== 'explicit' & kind \== 'window' & kind \== 'metadata' & kind \== 'label' & kind \== 'procedure' & kind \== 'source' & kind \== 'clause' & kind \== 'module') | (anchor \== 'active' & anchor \== 'base' & anchor \== 'entry' & anchor \== 'slot' & anchor \== 'symbolic') then do
       call reject('invalid','LL_TARGET_TRANSFER: reference kind/anchor'); return 0
     end
-    if ordinal < 0 | ordinal > item.operands() | wordpos(extentknown,'0 1') = 0 | extent < 0 then do
+    if ordinal < 0 | ordinal > item.operands() | (extentknown <> 0 & extentknown <> 1) | extent < 0 then do
       call reject('invalid','LL_TARGET_TRANSFER: reference selector'); return 0
     end
     role = ''; roleordinal = 0
@@ -2246,12 +2301,13 @@ profile: class
       value = item.registerref(item.registerrefs())
     end
     else value = item.operand(ordinal)
-    if wordpos(kind,'explicit window metadata') > 0 & value.kind() <> 'R' then do
+    vkind = value.kind()
+    if (kind == 'explicit' | kind == 'window' | kind == 'metadata') & vkind \== 'R' then do
       call reject('invalid','LL_TARGET_TRANSFER: register selector expected'); return 0
     end
-    if kind = 'label' & value.kind() <> 'L' then do; call reject('invalid','LL_TARGET_TRANSFER: label selector expected'); return 0; end
-    if kind = 'procedure' & value.kind() <> 'P' then do; call reject('invalid','LL_TARGET_TRANSFER: procedure selector expected'); return 0; end
-    if wordpos(kind,'source clause') > 0 & value.kind() <> 'I' then do; call reject('invalid','LL_TARGET_TRANSFER: source/clause identity expected'); return 0; end
+    if kind == 'label' & vkind \== 'L' then do; call reject('invalid','LL_TARGET_TRANSFER: label selector expected'); return 0; end
+    if kind == 'procedure' & vkind \== 'P' then do; call reject('invalid','LL_TARGET_TRANSFER: procedure selector expected'); return 0; end
+    if (kind == 'source' | kind == 'clause') & vkind \== 'I' then do; call reject('invalid','LL_TARGET_TRANSFER: source/clause identity expected'); return 0; end
     if reserve(112 + value.length(),1) = 0 then return 0
     id = _refs[0] + 1; _refs[id] = .lltargettransfer..refview(id,opid,ordinal,kind,anchor,value,extentknown,extent,role,roleordinal)
     _rnext[id] = 0
@@ -2264,22 +2320,22 @@ profile: class
   address: method = .int
     arg opid = .int, addresskind = .string, baseid = .int, selectorkind = .string, selectorid = .int, selectorvalue = .lltarget..operand, offset = 0, targetbank = '', targetanchor = 'active', ?qualifier = .lltarget..operand
     if operation(opid) = 0 then return 0
-    if wordpos(addresskind,'localindex argument reference attribute attribute1 parent') = 0 | wordpos(selectorkind,'none literal reference captured') = 0 | wordpos(targetanchor,'active base entry slot') = 0 then do
+    if (addresskind \== 'localindex' & addresskind \== 'argument' & addresskind \== 'reference' & addresskind \== 'attribute' & addresskind \== 'attribute1' & addresskind \== 'parent') | (selectorkind \== 'none' & selectorkind \== 'literal' & selectorkind \== 'reference' & selectorkind \== 'captured') | (targetanchor \== 'active' & targetanchor \== 'base' & targetanchor \== 'entry' & targetanchor \== 'slot') then do
       call reject('invalid','LL_TARGET_TRANSFER: address selector tags'); return 0
     end
     if baseid < 0 | baseid > _refs[0] | selectorid < 0 then do; call reject('invalid','LL_TARGET_TRANSFER: address reference'); return 0; end
     if baseid > 0 then do
-      base = _refs[baseid]
+      base_r = reference _refs[baseid]; base = dereference base_r
       if base.opid() <> opid then do; call reject('invalid','LL_TARGET_TRANSFER: foreign address base'); return 0; end
     end
     if selectorkind = 'reference' then do
       if selectorid < 1 | selectorid > _refs[0] then do; call reject('invalid','LL_TARGET_TRANSFER: address selector reference'); return 0; end
-      selected = _refs[selectorid]
+      sel_r = reference _refs[selectorid]; selected = dereference sel_r
       if selected.opid() <> opid then do; call reject('invalid','LL_TARGET_TRANSFER: foreign address selector'); return 0; end
     end
     else if selectorkind = 'captured' then do
       if selectorid < 1 | selectorid > _acts[0] then do; call reject('invalid','LL_TARGET_TRANSFER: address capture'); return 0; end
-      captured = _acts[selectorid]
+      cap_r = reference _acts[selectorid]; captured = dereference cap_r
       if captured.opid() <> opid | captured.kind() <> 'capture' then do; call reject('invalid','LL_TARGET_TRANSFER: foreign address capture'); return 0; end
     end
     else if selectorid <> 0 then do; call reject('invalid','LL_TARGET_TRANSFER: unexpected address selector identity'); return 0; end
@@ -2298,39 +2354,43 @@ profile: class
     return id
   event: method = .int
     arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0, flagoperation = '', flagmask = 0
-    ref = .lltargettransfer..refview; referenced = .lltarget..record; described = .lltargettransfer..domain
     catalog = .llrxascatalog..catalog
     if operation(opid) = 0 then return 0
-    if wordpos(kind,'read observe transport write clear derive flagwrite flagmask link unlink swap context policy call callcapture capture resize status select external callback return lifetime edge raise unknown') = 0 | wordpos(sourcekind,'none reference captured literal unknown') = 0 | wordpos(certainty,'must may unknown') = 0 | wordpos(path,'normal failure all') = 0 | wordpos(phase,'none before partial after unknown') = 0 then do
+    opproc = _zzopproc[opid]
+    isstoragekind = (kind == 'read' | kind == 'observe' | kind == 'transport' | kind == 'write' | kind == 'clear' | kind == 'derive' | kind == 'flagwrite' | kind == 'flagmask' | kind == 'link' | kind == 'unlink' | kind == 'swap' | kind == 'lifetime' | kind == 'resize' | kind == 'status' | kind == 'select')
+    isknownkind = isstoragekind | kind == 'context' | kind == 'policy' | kind == 'call' | kind == 'callcapture' | kind == 'capture' | kind == 'external' | kind == 'callback' | kind == 'return' | kind == 'edge' | kind == 'raise' | kind == 'unknown'
+    if isknownkind = 0 | (sourcekind \== 'none' & sourcekind \== 'reference' & sourcekind \== 'captured' & sourcekind \== 'literal' & sourcekind \== 'unknown') | (certainty \== 'must' & certainty \== 'may' & certainty \== 'unknown') | (path \== 'normal' & path \== 'failure' & path \== 'all') | (phase \== 'none' & phase \== 'before' & phase \== 'partial' & phase \== 'after' & phase \== 'unknown') then do
       call reject('invalid','LL_TARGET_TRANSFER: event tags'); return 0
     end
     if subject < 0 | subject > _refs[0] | domainid < 0 | domainid > _domains[0] | sourceid < 0 then do
       call reject('invalid','LL_TARGET_TRANSFER: event reference/domain'); return 0
     end
-    if wordpos(observation,'component physical unknown') = 0 | (kind <> 'callback' & observation <> 'unknown') then do
+    if (observation \== 'component' & observation \== 'physical' & observation \== 'unknown') | (kind \== 'callback' & observation \== 'unknown') then do
       call reject('invalid','LL_TARGET_TRANSFER: callback observation kind'); return 0
     end
-    if (intrinsicfootprint <> 0 & intrinsicfootprint <> 1) | (kind <> 'external' & intrinsicfootprint <> 0) then do
+    if (intrinsicfootprint <> 0 & intrinsicfootprint <> 1) | (kind \== 'external' & intrinsicfootprint <> 0) then do
       call reject('invalid','LL_TARGET_TRANSFER: external intrinsic footprint'); return 0
     end
-    if observation = 'component' then do
+    if observation == 'component' then do
       if subject = 0 | domainid = 0 then do; call reject('invalid','LL_TARGET_TRANSFER: callback component selector'); return 0; end
-      observed = _domains[domainid]; selector = _refs[subject]
-      if wordpos(observed.kind(),'component flag') = 0 | selector.kind() = 'address' | selector.extentknown() = 0 | selector.extent() <> 1 | wordpos(selector.anchor(),'active base entry') = 0 then do
+      obs_r = reference _domains[domainid]; observed = dereference obs_r
+      sel_r = reference _refs[subject]; selector = dereference sel_r
+      okind = observed.kind(); sanchor = selector.anchor()
+      if (okind \== 'component' & okind \== 'flag') | selector.kind() == 'address' | selector.extentknown() = 0 | selector.extent() <> 1 | (sanchor \== 'active' & sanchor \== 'base' & sanchor \== 'entry') then do
         call reject('invalid','LL_TARGET_TRANSFER: callback component footprint'); return 0
       end
     end
-    if wordpos(kind,'read observe transport write clear derive flagwrite flagmask link unlink swap lifetime resize status select') > 0 & subject = 0 then do
+    if isstoragekind & subject = 0 then do
       ambient = 0
-      if kind = 'read' & domainid > 0 then do; described = _domains[domainid]; ambient = described.kind() = 'context'; end
+      if kind == 'read' & domainid > 0 then do; d0_r = reference _domains[domainid]; d0 = dereference d0_r; ambient = d0.kind() == 'context'; end
       if ambient = 0 then do
         source = .lltarget..record(_graph,opid)
         call reject('invalid','LL_TARGET_TRANSFER: storage event requires a subject [operation=' || opid || '; mnemonic=' || source.mnemonic() || '; event=' || kind || '; subject=' || subject || ']'); return 0
       end
     end
     if ?literal = 0 then literal = .lltarget..operand()
-    if kind = 'flagmask' then do
-      if domainid <> 0 | flagmask < 1 | flagmask > 4294967295 | wordpos(flagoperation,'read observe flagwrite') = 0 | wordpos(sourcekind,'none literal') = 0 then do
+    if kind == 'flagmask' then do
+      if domainid <> 0 | flagmask < 1 | flagmask > 4294967295 | (flagoperation \== 'read' & flagoperation \== 'observe' & flagoperation \== 'flagwrite') | (sourcekind \== 'none' & sourcekind \== 'literal') then do
         call reject('invalid','LL_TARGET_TRANSFER: masked flag shape'); return 0
       end
       if flagoperation <> 'flagwrite' & sourcekind <> 'none' then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag read source'); return 0; end
@@ -2346,48 +2406,49 @@ profile: class
     end
     else if flagoperation <> '' | flagmask <> 0 then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag fields'); return 0; end
     if domainid > 0 then do
-      described = _domains[domainid]
-      if kind = 'flagwrite' & described.kind() <> 'flag' then do; call reject('invalid','LL_TARGET_TRANSFER: flag domain expected'); return 0; end
-      if kind = 'context' & described.kind() <> 'context' then do; call reject('invalid','LL_TARGET_TRANSFER: context domain expected'); return 0; end
+      d1_r = reference _domains[domainid]; d1 = dereference d1_r
+      if kind == 'flagwrite' & d1.kind() <> 'flag' then do; call reject('invalid','LL_TARGET_TRANSFER: flag domain expected'); return 0; end
+      if kind == 'context' & d1.kind() <> 'context' then do; call reject('invalid','LL_TARGET_TRANSFER: context domain expected'); return 0; end
     end
-    item = .lltarget..record(_graph,opid)
     if subject > 0 then do
-      ref = _refs[subject]; referenced = .lltarget..record(_graph,ref.opid())
-      if referenced.procedureid() <> item.procedureid() then do; call reject('invalid','LL_TARGET_TRANSFER: foreign subject'); return 0; end
+      r1_r = reference _refs[subject]; r1 = dereference r1_r
+      if _zzopproc[r1.opid()] <> opproc then do; call reject('invalid','LL_TARGET_TRANSFER: foreign subject'); return 0; end
     end
-    if sourcekind = 'reference' then do
+    if sourcekind == 'reference' then do
       if sourceid = 0 | sourceid > _refs[0] then do; call reject('invalid','LL_TARGET_TRANSFER: missing source reference'); return 0; end
-      ref = _refs[sourceid]; referenced = .lltarget..record(_graph,ref.opid())
-      if referenced.procedureid() <> item.procedureid() then do; call reject('invalid','LL_TARGET_TRANSFER: foreign source'); return 0; end
-      if kind = 'capture' & ref.opid() <> opid then do; call reject('invalid','LL_TARGET_TRANSFER: capture source must belong to same operation'); return 0; end
+      r2_r = reference _refs[sourceid]; r2 = dereference r2_r
+      if _zzopproc[r2.opid()] <> opproc then do; call reject('invalid','LL_TARGET_TRANSFER: foreign source'); return 0; end
+      if kind == 'capture' & r2.opid() <> opid then do; call reject('invalid','LL_TARGET_TRANSFER: capture source must belong to same operation'); return 0; end
     end
-    else if sourcekind = 'captured' then do
+    else if sourcekind == 'captured' then do
       if sourceid < 1 | sourceid > _acts[0] then do; call reject('invalid','LL_TARGET_TRANSFER: missing captured source'); return 0; end
-      capture = _acts[sourceid]
-      if capture.opid() <> opid | capture.kind() <> 'capture' then do; call reject('invalid','LL_TARGET_TRANSFER: capture must precede consumer in same operation'); return 0; end
+      c1_r = reference _acts[sourceid]; c1 = dereference c1_r
+      if c1.opid() <> opid | c1.kind() <> 'capture' then do; call reject('invalid','LL_TARGET_TRANSFER: capture must precede consumer in same operation'); return 0; end
     end
     else if sourceid <> 0 then do; call reject('invalid','LL_TARGET_TRANSFER: unexpected source reference'); return 0; end
-    if detail = 'catalog.flags.masked' then do
+    if detail == 'catalog.flags.masked' then do
       catalog = .llrxascatalog..catalog()
       if kind <> 'capture' | sourcekind <> 'reference' | domainid = 0 | certainty <> 'must' | offset < 0 | offset > catalog.flagmask('readable') then do
         call reject('invalid','LL_TARGET_TRANSFER: masked flag capture'); return 0
       end
-      described = _domains[domainid]
-      if described.kind() <> 'component' | described.nativebit() <> catalog.componentmask('I') then do
+      d2_r = reference _domains[domainid]; d2 = dereference d2_r
+      if d2.kind() <> 'component' | d2.nativebit() <> catalog.componentmask('I') then do
         call reject('invalid','LL_TARGET_TRANSFER: masked flag integer destination'); return 0
       end
     end
-    if sourcekind = 'literal' then do
+    if sourcekind == 'literal' then do
       if literal.kind() = '' | literal.kind() = 'R' then do; call reject('invalid','LL_TARGET_TRANSFER: typed literal expected'); return 0; end
     end
     else if literal.kind() <> '' then do; call reject('invalid','LL_TARGET_TRANSFER: unexpected literal'); return 0; end
-    if kind = 'select' then do
-      catalog = .llrxascatalog..catalog(); selection = catalog.selectionkind(item.opcode())
+    if kind == 'select' then do
+      item = .lltarget..record(_graph,opid); catalog = .llrxascatalog..catalog(); selection = catalog.selectionkind(item.opcode())
       if selection = 0 | sourcekind <> 'literal' | literal.kind() <> 'S' | path <> 'normal' | certainty <> 'must' | phase <> 'none' | domainid = 0 then do
         call reject('invalid','LL_TARGET_TRANSFER: typed selection event'); return 0
       end
-      ref = _refs[subject]; described = _domains[domainid]; descriptor = item.operand(catalog.selectiondescriptor(item.opcode()))
-      if ref.opid() <> opid | ref.operandordinal() <> catalog.selectionresult(item.opcode()) | described.kind() <> 'component' | described.nativebit() <> catalog.componentmask('I') | bin2x(literal.bytes()) <> bin2x(descriptor.bytes()) then do
+      r3_r = reference _refs[subject]; r3 = dereference r3_r
+      d3_r = reference _domains[domainid]; d3 = dereference d3_r
+      descriptor = item.operand(catalog.selectiondescriptor(item.opcode()))
+      if r3.opid() <> opid | r3.operandordinal() <> catalog.selectionresult(item.opcode()) | d3.kind() <> 'component' | d3.nativebit() <> catalog.componentmask('I') | bin2x(literal.bytes()) <> bin2x(descriptor.bytes()) then do
         call reject('invalid','LL_TARGET_TRANSFER: selection role/domain/descriptor'); return 0
       end
     end
@@ -2395,17 +2456,17 @@ profile: class
       call reject('invalid','LL_TARGET_TRANSFER: derivation selector'); return 0
     end
     if sourcedomain > 0 | derivation > 0 | contextmask > 0 then do
-      if kind <> 'derive' | sourcedomain = 0 | derivation = 0 | wordpos(sourcekind,'reference captured') = 0 then do
+      if kind <> 'derive' | sourcedomain = 0 | derivation = 0 | (sourcekind \== 'reference' & sourcekind \== 'captured') then do
         call reject('invalid','LL_TARGET_TRANSFER: incomplete derivation relation'); return 0
       end
-      described = _domains[sourcedomain]
-      if described.kind() <> 'component' then do; call reject('invalid','LL_TARGET_TRANSFER: derivation source component'); return 0; end
+      d4_r = reference _domains[sourcedomain]; d4 = dereference d4_r
+      if d4.kind() <> 'component' then do; call reject('invalid','LL_TARGET_TRANSFER: derivation source component'); return 0; end
       if domainid = 0 then do; call reject('invalid','LL_TARGET_TRANSFER: derivation destination component'); return 0; end
-      described = _domains[domainid]
-      if described.kind() <> 'component' then do; call reject('invalid','LL_TARGET_TRANSFER: derivation destination component'); return 0; end
-      if sourcekind = 'captured' then do
-        captured = _acts[sourceid]
-        if captured.domain() <> sourcedomain then do; call reject('invalid','LL_TARGET_TRANSFER: derivation capture component mismatch'); return 0; end
+      d5_r = reference _domains[domainid]; d5 = dereference d5_r
+      if d5.kind() <> 'component' then do; call reject('invalid','LL_TARGET_TRANSFER: derivation destination component'); return 0; end
+      if sourcekind == 'captured' then do
+        c2_r = reference _acts[sourceid]; c2 = dereference c2_r
+        if c2.domain() <> sourcedomain then do; call reject('invalid','LL_TARGET_TRANSFER: derivation capture component mismatch'); return 0; end
       end
     end
     if reserve(208 + literal.length() + length(detail) + length(flagoperation),1) = 0 then return 0
@@ -2419,7 +2480,7 @@ profile: class
   unknown: method = .void
     arg opid = .int, family = .string, reason = .string
     if _status <> 'building' then return
-    if wordpos(family,'references components flags numeric signals order control values observations ownership effects bindings failure calls relocation') = 0 | reason = '' then do
+    if isknownfamily(family) = 0 | reason = '' then do
       call reject('invalid','LL_TARGET_TRANSFER: unknown family/reason'); return
     end
     if operation(opid) = 0 then return
@@ -2464,7 +2525,7 @@ profile: class
         call reject('invalid','LL_TARGET_TRANSFER: duplicate physical-boundary observation inventory'); return 0
       end
     end
-    if reserve(max(0,functionid - _boundaryobservations[0]) * 24 + length(observation),max(0,functionid - _boundaryobservations[0]) + 1) = 0 then return 0
+    if reserve(imax(0,functionid - _boundaryobservations[0]) * 24 + length(observation),imax(0,functionid - _boundaryobservations[0]) + 1) = 0 then return 0
     _boundaryobservations[functionid] = observation
     return 1
   boundaryobservation: method = .string
@@ -2996,7 +3057,7 @@ profile: class
     return captures
   callbackevents: method = .void
     arg opid = .int, captures = .int[]
-    capture = .lltargettransfer..action; domain = .lltargettransfer..domain; ignored = .int
+    ignored = .int
     catalog = .llrxascatalog..catalog(); item = .lltarget..record(_graph,opid); code = item.opcode()
     covered = 0; mask = .int; bit = .int; overlap = .int
     if deferredlocalcall(opid) then do
@@ -3016,7 +3077,8 @@ profile: class
         bit = catalog.callbackmask('capacity'); assembler ior mask,mask,bit
       end
       else do
-        capture = _acts[captures[i]]; domain = _domains[capture.domain()]
+        cap_r = reference _acts[captures[i]]; capture = dereference cap_r
+        dom_r = reference _domains[capture.domain()]; domain = dereference dom_r
         detail = 'catalog.callback.payload'
         if domain.nativebit() = catalog.componentmask('attribute-count') then detail = 'catalog.callback.active-tree'
         ignored = event(opid,'callback',capture.sourceid(),capture.domain(),'captured',capture.id(),.lltarget..operand(),'may','all','unknown',detail)
@@ -3310,16 +3372,16 @@ profile: class
     if _status = 'ok' & valid() = 0 then return 'LL_TARGET_OWNER: stale transfer owner'
     return _message
   valid: method = .int
-    call run()
+    if _status = 'building' then call run()
     if _sealed = 0 | _status <> 'ok' | <refvalid>(_owner) = 0 | <refvalid>(_graph) = 0 then return 0
-    target = dereference _owner; graph = dereference _graph; catalog = .llrxascatalog..catalog()
-    if target.valid() = 0 | graph.error() <> '' | graph.identity() <> _revision | catalog.fingerprint() <> _catalog then return 0
+    target = dereference _owner
+    if target.validir(_revision,_graph) = 0 then return 0
     if _linked then do
       if initialized(_linkedproviders) = 0 then return 0
       providers = _linkedproviders
       if providers.valid() = 0 then return 0
     end
-    other = target.ir(); return other <refsame> _graph
+    return 1
   matches: method = .int
     arg owner = reference .lltarget..module
     return valid() & (_owner <refsame> owner)
@@ -3392,8 +3454,16 @@ profile: class
     return _bytes
   instruction: method = .lltargettransfer..instruction
     arg opid = .int
-    call require(); item = .lltarget..record(_graph,opid)
-    if item.valid() = 0 then call bad('LL_TARGET_TRANSFER: not a source operation')
+    item = .lltarget..record
+    call require()
+    if opid < 1 | opid > _declared[0] then do
+      item = .lltarget..record(_graph,opid)
+      if item.valid() = 0 then call bad('LL_TARGET_TRANSFER: not a source operation')
+    end
+    else if _declared[opid] = 0 then do
+      item = .lltarget..record(_graph,opid)
+      if item.valid() = 0 then call bad('LL_TARGET_TRANSFER: not a source operation')
+    end
     return .lltargettransfer..instruction(reference self,opid)
   /** Coarse child clauses over canonical actions. No point values, signal
    * routes or type-compliance proof is needed: bit1 may retain/write a
@@ -3419,7 +3489,7 @@ profile: class
         return _childflags[functionid]
       end
     end
-    if account.charge(1,max(0,functionid - _childready[0]) * 24) = 0 then return 63
+    if account.charge(1,imax(0,functionid - _childready[0]) * 24) = 0 then return 63
     if depth < 1 then do
       call account.markprovisional()
       _childflags[functionid] = 63; _childstable[functionid] = 0; _childready[functionid] = 2
@@ -3433,7 +3503,7 @@ profile: class
     profile_ref = reference self; profile = dereference profile_ref
     body = owner.body(functionid); catalog = .llrxascatalog..catalog(); result = 0
     i = .int; j = .int; bit = .int; overlap = .int; resources = .int; copyresources = .int; flags = .int
-    item = .lltarget..record; instruction = .lltargettransfer..instruction; domain = .lltargettransfer..domain
+    item = .lltarget..record; instruction = .lltargettransfer..instruction
     resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
     copyresources = catalog.componentmask('native-payload'); assembler ior copyresources,copyresources,bit
     do i = 1 to body.records()
@@ -3448,19 +3518,21 @@ profile: class
       if instruction.complete('effects') = 0 then assembler ior result,result,35
       do j = 1 to instruction.actions()
         if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
-        childaction = instruction.action(j); childaction_ref = reference childaction; action = dereference childaction_ref
+        childaction_ref = instruction.actionref(j); action = dereference childaction_ref
+        akind = action.kind()
         /* An external/opaque observation or possible signal is not itself
          * a reference write. Actual writes and unknown effects are separate. */
-        if action.kind() = 'unknown' then assembler ior result,result,35
-        if (action.kind() = 'policy' & action.subject() > 0) | action.kind() = 'resize' then assembler ior result,result,33
-        if wordpos(action.kind(),'write transport derive') = 0 then iterate
+        if akind == 'unknown' then assembler ior result,result,35
+        if (akind == 'policy' & action.subject() > 0) | akind == 'resize' then assembler ior result,result,33
+        if akind \== 'write' & akind \== 'transport' & akind \== 'derive' then iterate
         if action.domain() = 0 then do; assembler ior result,result,33; iterate; end
-        domain = profile.domain(action.domain())
-        if domain.kind() <> 'component' & domain.kind() <> 'whole' then iterate
+        dom_r = profile.domainref(action.domain()); domain = dereference dom_r
+        dkind = domain.kind()
+        if dkind \== 'component' & dkind \== 'whole' then iterate
         bit = domain.nativebit(); assembler iand overlap,resources,bit
-        if domain.kind() = 'whole' | overlap > 0 then assembler ior result,result,1
+        if dkind == 'whole' | overlap > 0 then assembler ior result,result,1
         assembler iand overlap,copyresources,bit
-        if domain.kind() = 'whole' | overlap > 0 then assembler ior result,result,32
+        if dkind == 'whole' | overlap > 0 then assembler ior result,result,32
       end
       if catalog.callinvokes(item.opcode()) then do
         flags = ownershipcallflags(item.id(),budget,depth - 1)
@@ -3655,7 +3727,7 @@ profile: class
     if functionid <= _zzdirectparentstorage[0] then do
       if _zzdirectparentstorage[functionid] > 0 then return _zzdirectparentstorage[functionid] - 1
     end
-    if account.charge(1,max(0,functionid - _zzdirectparentstorage[0]) * 8) = 0 then return -1
+    if account.charge(1,imax(0,functionid - _zzdirectparentstorage[0]) * 8) = 0 then return -1
     /* Materialize charged growth even if a later scan charge refuses. Zero
      * remains unbuilt, so a partial scan never supplies an absence premise. */
     _zzdirectparentstorage[functionid] = 0
@@ -3685,7 +3757,7 @@ profile: class
       if _observationready[functionid] = 1 then return -1
       if _observationready[functionid] = 2 then return _observationmask[functionid]
     end
-    if account.charge(1,max(0,functionid - _observationready[0]) * 16) = 0 then return -1
+    if account.charge(1,imax(0,functionid - _observationready[0]) * 16) = 0 then return -1
     _observationready[functionid] = 1
     body = source.body(functionid); catalog = .llrxascatalog..catalog(); observes = 0; i = .int; j = .int; mask = .int
     do i = 1 to body.records()
@@ -3758,12 +3830,19 @@ profile: class
   reuseownership: method = .int
     arg functionid = .int, destination = reference .lltargettransfer..ownershipfact
     if _sealed = 0 | _status <> 'ok' | _contextchecking then return 0
-    if _ownedchildfunction <> functionid | _ownedchildbytes < 1 then return 0
     if <refvalid>(destination) = 0 then return 0
-    cached_ref = reference _ownedchild; cached = dereference cached_ref
-    if cached.matches(reference self,functionid) = 0 then return 0
     receiving = dereference destination
-    return receiving.copysnapshot(cached_ref)
+    if _ownedchildfunction = functionid & _ownedchildbytes >= 1 then do
+      cached_ref = reference _ownedchild; cached = dereference cached_ref
+      if cached.matches(reference self,functionid) then return receiving.copysnapshot(cached_ref)
+    end
+    if functionid >= 2 & functionid <= _zzownedchildsz[0] then do
+      if _zzownedchildsz[functionid] >= 1 then do
+        cached2_ref = reference _zzownedchildren[functionid]; cached2 = dereference cached2_ref
+        if cached2.matches(reference self,functionid) then return receiving.copysnapshot(cached2_ref)
+      end
+    end
+    return 0
   /** Consume the private local only after all semantic facets were read.
    * Construction paid for its payload already. Prospective checks debit only
    * new extent/slot work and fixed slot metadata; insufficient grants skip
@@ -3786,6 +3865,15 @@ profile: class
     if room < 256 then return 0
     if size > room - 256 then return 0
     if account.charge(1,256) = 0 then return 0
+    if room - 256 >= _zzownedchildtotal + size & functionid >= 2 then do
+      if functionid <= _zzownedchildsz[0] then do
+        if _zzownedchildsz[functionid] > 0 then _zzownedchildtotal = _zzownedchildtotal - _zzownedchildsz[functionid]
+      end
+      assembler move _zzownedchildren[functionid],fact
+      _zzownedchildsz[functionid] = size
+      _zzownedchildtotal = _zzownedchildtotal + size
+      return 1
+    end
     _ownedchildfunction = 0
     assembler move _ownedchild,fact
     _ownedchildbytes = size; _ownedchildfunction = functionid
@@ -4139,7 +4227,7 @@ profile: class
   unknownreason: method = .string
     arg opid = .int, family = .string
     call require()
-    if wordpos(family,'references components flags numeric signals order control values observations ownership effects bindings failure calls relocation') = 0 then return 'transfer.family.unknown'
+    if isknownfamily(family) = 0 then return 'transfer.family.unknown'
     if opid < 1 | opid > _declared[0] then return 'transfer.operation.unavailable'
     if _declared[opid] = 0 then return 'transfer.operation.undeclared'
     i = _unknownfirst[opid]
@@ -4162,6 +4250,11 @@ profile: class
     call require()
     if id < 1 | id > _domains[0] then call bad('LL_TARGET_TRANSFER: domain ordinal')
     return _domains[id]
+  domainref: method = reference .lltargettransfer..domain
+    arg id = .int
+    call require()
+    if id < 1 | id > _domains[0] then call bad('LL_TARGET_TRANSFER: domain ordinal')
+    return reference _domains[id]
   references: method = .int
     arg opid = .int
     call checkop(opid); return _rcount[opid]
@@ -4175,6 +4268,11 @@ profile: class
     call require()
     if id < 1 | id > _refs[0] then call bad('LL_TARGET_TRANSFER: reference ordinal')
     return _refs[id]
+  refref: method = reference .lltargettransfer..refview
+    arg id = .int
+    call require()
+    if id < 1 | id > _refs[0] then call bad('LL_TARGET_TRANSFER: reference ordinal')
+    return reference _refs[id]
   referenceat: method = .lltargettransfer..refview
     arg opid = .int, ordinal = .int
     call checkop(opid)
@@ -4184,6 +4282,14 @@ profile: class
     if (_rlast[opid] - id + 1) = _rcount[opid] then id = id + (ordinal - 1)
     else do i = 2 to ordinal; id = _rnext[id]; end
     return _refs[id]
+  referenceatref: method = reference .lltargettransfer..refview
+    arg opid = .int, ordinal = .int
+    call checkop(opid)
+    if ordinal < 1 | ordinal > _rcount[opid] then call bad('LL_TARGET_TRANSFER: instruction reference ordinal')
+    id = _rfirst[opid]
+    if (_rlast[opid] - id + 1) = _rcount[opid] then id = id + (ordinal - 1)
+    else do i = 2 to ordinal; id = _rnext[id]; end
+    return reference _refs[id]
   actions: method = .int
     arg opid = .int
     call checkop(opid); return _acount[opid]
@@ -4192,6 +4298,11 @@ profile: class
     call require()
     if id < 1 | id > _acts[0] then call bad('LL_TARGET_TRANSFER: action ordinal')
     return _acts[id]
+  actionref: method = reference .lltargettransfer..action
+    arg id = .int
+    call require()
+    if id < 1 | id > _acts[0] then call bad('LL_TARGET_TRANSFER: action ordinal')
+    return reference _acts[id]
   actionat: method = .lltargettransfer..action
     arg opid = .int, ordinal = .int
     call checkop(opid)
@@ -4200,6 +4311,14 @@ profile: class
     if (_alast[opid] - id + 1) = _acount[opid] then id = id + (ordinal - 1)
     else do i = 2 to ordinal; id = _anext[id]; end
     return _acts[id]
+  actionatref: method = reference .lltargettransfer..action
+    arg opid = .int, ordinal = .int
+    call checkop(opid)
+    if ordinal < 1 | ordinal > _acount[opid] then call bad('LL_TARGET_TRANSFER: instruction action ordinal')
+    id = _afirst[opid]
+    if (_alast[opid] - id + 1) = _acount[opid] then id = id + (ordinal - 1)
+    else do i = 2 to ordinal; id = _anext[id]; end
+    return reference _acts[id]
 
 /** Construction accepts operational events, never claimed values, purity,
  * restoration or summary conclusions. Unmentioned operations stay unknown. */
@@ -4211,39 +4330,50 @@ profiledraft: class
     return
   operation: method = .int
     arg opid = .int
-    return _profile.operation(opid)
+    p_r = reference _profile; p = dereference p_r
+    return p.operation(opid)
   /** Declare the complete activation-relative observation set for one source
    * operation. 'none' is an empty operational set, never an inline proof. */
   relocation: method = .int
     arg opid = .int, observation = 'none'
-    return _profile.relocation(opid,observation)
+    p_r = reference _profile; p = dereference p_r
+    return p.relocation(opid,observation)
   /** Describe the complete physical cleanup observation set for a procedure.
    * Omission remains unknown. This never asserts a preserved/absent hook. */
   boundary: method = .int
     arg functionid = .int, observation = .string
-    return _profile.boundary(functionid,observation)
+    p_r = reference _profile; p = dereference p_r
+    return p.boundary(functionid,observation)
   domain: method = .int
     arg kind = .string, key = .string, nativebit = 0
-    return _profile.adddomain(kind,key,nativebit)
+    p_r = reference _profile; p = dereference p_r
+    return p.adddomain(kind,key,nativebit)
   ref: method = .int
     arg opid = .int, ordinal = .int, kind = 'explicit', anchor = 'active', extentknown = 1, extent = 1
-    return _profile.addref(opid,ordinal,kind,anchor,extentknown,extent)
+    p_r = reference _profile; p = dereference p_r
+    return p.addref(opid,ordinal,kind,anchor,extentknown,extent)
   event: method = .int
     arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0, flagoperation = '', flagmask = 0
     if ?literal = 0 then literal = .lltarget..operand()
-    return _profile.event(opid,kind,subject,domainid,sourcekind,sourceid,literal,certainty,path,phase,detail,offset,observation,intrinsicfootprint,sourcedomain,derivation,contextmask,flagoperation,flagmask)
+    p_r = reference _profile; p = dereference p_r
+    return p.event(opid,kind,subject,domainid,sourcekind,sourceid,literal,certainty,path,phase,detail,offset,observation,intrinsicfootprint,sourcedomain,derivation,contextmask,flagoperation,flagmask)
   /** Interpret independently supplied operational recipe text with the same
    * checked decoder used by the canonical catalogue adapter. */
   binding: method = .int
     arg opid = .int, recipe = .string
-    return _profile.binding(opid,recipe)
+    p_r = reference _profile; p = dereference p_r
+    return p.binding(opid,recipe)
   unknown: method = .void
     arg opid = .int, family = .string, reason = .string
-    call _profile.unknown(opid,family,reason)
+    p_r = reference _profile; p = dereference p_r
+    call p.unknown(opid,family,reason)
     return
   status: method = .string
-    return _profile.status()
+    p_r = reference _profile; p = dereference p_r
+    return p.status()
   message: method = .string
-    return _profile.message()
+    p_r = reference _profile; p = dereference p_r
+    return p.message()
   finish: method = .lltargettransfer..profile
-    ignored = _profile.seal(); return _profile
+    p_r = reference _profile; p = dereference p_r
+    ignored = p.seal(); return _profile

@@ -7750,14 +7750,14 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         if (!v1 || !v2 || v1->int_value < 0 || v1->int_value > 0x10ffff) return -1;
     }
 
-    value *tmp_locals[512];
+    value *tmp_locals[1024];
     const char *fmt = meta_map[opcode].format;
     value *vals[4] = {v0, v1, v2, v3};
     size_t r_ord = 0;
     for (size_t k = 0; fmt && fmt[k] && r_ord < 4; ++k) {
         if (fmt[k] == 'R') {
             size_t ridx = inst[k + 1u].index;
-            if (ridx >= 512 || !vals[r_ord]) return -1;
+            if (ridx >= 1024 || !vals[r_ord]) return -1;
             tmp_locals[ridx] = vals[r_ord++];
         }
     }
@@ -7775,7 +7775,7 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
     dummy_frame.procedure = proc;
     dummy_frame.locals = tmp_locals;
     dummy_frame.baselocals = tmp_locals;
-    dummy_frame.number_locals = 512;
+    dummy_frame.number_locals = 1024;
     stack_frame *frame_ptr = &dummy_frame;
     volatile sig_atomic_t dummy_pending = 0;
     rxvm_jit_general_fault fault = {0};

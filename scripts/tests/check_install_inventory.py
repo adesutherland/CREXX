@@ -40,7 +40,8 @@ try:
             assert not any(name in p for p in inventory), 'stale artifact installed'
             assert not any(Path(p).name.startswith(('test_', 'rxbvm_instrumented', 'rxtvm_instrumented'))
                            for p in inventory if p.startswith('bin/')), 'test harness installed'
-            research_products = {'llrxas', 'llrxasopt', 'llrxaspost', 'llrxaspost-image',
+            research_products = {'rrxas', 'rrxasopt', 'rrxaspost', 'rrxaspost-image',
+                                 'llrxas', 'llrxasopt', 'llrxaspost', 'llrxaspost-image',
                                  'rxfnsl-target.rxbin', 'rxfnsl-target-io.rxbin',
                                  'rxfnsl-rxas-assemble.rxbin'}
             assert not any(Path(p).name.removesuffix('.exe') in research_products

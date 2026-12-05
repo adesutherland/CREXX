@@ -11,6 +11,7 @@
 
 struct AutoJitSession {
     std::unique_ptr<llvm::TargetMachine> tm{};
+    std::unique_ptr<llvm::TargetMachine> tm_fast{};
     std::unique_ptr<llvm::orc::LLJIT> jit{};
     uint64_t next_batch_id = 0;
     int cg_opt = 1;
@@ -110,6 +111,17 @@ static void hash_proc_desc(AutoHash128 &h,
             h.update(jt.target_insts, jt.count * sizeof(uint32_t));
             h.update(jt.target_pcs, jt.count * sizeof(uint32_t));
         }
+        h.pod(jt.is_int_switch);
+        if (jt.is_int_switch) {
+            h.pod(jt.default_inst);
+            h.pod(jt.default_pc);
+            h.pod(jt.case_count);
+            if (jt.case_count) {
+                h.update(jt.case_keys, jt.case_count * sizeof(int64_t));
+                h.update(jt.case_target_insts, jt.case_count * sizeof(uint32_t));
+                h.update(jt.case_target_pcs, jt.case_count * sizeof(uint32_t));
+            }
+        }
     }
 }
 
@@ -117,17 +129,20 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            const rxvm_auto_batch &batch,
                                            const rxvm_auto_proc_desc &d,
                                            const std::vector<const rxvm_auto_proc_desc *> &leaves,
-                                           const std::vector<uint8_t> &direct_callee_ok) {
+                                           const std::vector<uint8_t> &direct_callee_ok,
+                                           bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 4u;
+    const uint32_t schema_ver = 9u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
     h.str(session.tm->getTargetCPU());
     h.str(session.tm->getTargetFeatureString());
-    h.pod(session.cg_opt);
-    h.pod(batch.opt_level);
+    const int eff_cg_opt = use_fast_cg ? 0 : session.cg_opt;
+    const int eff_ir_opt = use_fast_cg ? (batch.opt_level > 0 ? 1 : 0) : batch.opt_level;
+    h.pod(eff_cg_opt);
+    h.pod(eff_ir_opt);
     h.update(batch.layout, sizeof(rxvm_auto_layout));
     hash_proc_desc(h, d, direct_callee_ok);
     const uint32_t leaf_cnt = static_cast<uint32_t>(leaves.size());
@@ -602,6 +617,22 @@ struct AutoProcLower {
             case AUTO_ALU_AND: return ir.CreateAnd(lhs, rhs);
             case AUTO_ALU_OR:  return ir.CreateOr(lhs, rhs);
             case AUTO_ALU_XOR: return ir.CreateXor(lhs, rhs);
+            case AUTO_ALU_SHL:
+                guard_true(ir.CreateICmpULT(rhs, ir.getInt64(64)), pc);
+                return ir.CreateShl(lhs, rhs);
+            case AUTO_ALU_SHR:
+                guard_true(ir.CreateICmpULT(rhs, ir.getInt64(64)), pc);
+                return ir.CreateAShr(lhs, rhs);
+            case AUTO_ALU_LAND: {
+                auto *b = ir.CreateAnd(ir.CreateICmpNE(lhs, ir.getInt64(0)),
+                                       ir.CreateICmpNE(rhs, ir.getInt64(0)));
+                return ir.CreateZExt(b, i64);
+            }
+            case AUTO_ALU_LOR: {
+                auto *b = ir.CreateOr(ir.CreateICmpNE(lhs, ir.getInt64(0)),
+                                      ir.CreateICmpNE(rhs, ir.getInt64(0)));
+                return ir.CreateZExt(b, i64);
+            }
         }
         return ir.getInt64(0);
     }
@@ -666,7 +697,7 @@ struct AutoProcLower {
             if (ins.op == AUTO_OP_NUMSCI) proc_has_numsci = true;
             if (ins.op == AUTO_OP_LOAD_STR || ins.op == AUTO_OP_RET_STR ||
                 (ins.op == AUTO_OP_SEQ_CONST && ins.str_len > 8) ||
-                ins.op == AUTO_OP_REQ_FAST_CONST) {
+                ins.op == AUTO_OP_REQ_FAST_CONST || ins.op == AUTO_OP_BGET_CONST) {
                 proc_needs_cpool = true;
             }
             switch (static_cast<rxvm_auto_op>(ins.op)) {
@@ -1178,6 +1209,39 @@ struct AutoProcLower {
                     break;
                 }
                 case AUTO_OP_JUMP_TABLE: {
+                    const auto &jt = desc.jump_tables[ins.aux];
+                    if (jt.is_int_switch) {
+                        auto *key_v = read_int(ins.r0, ins.pc);
+                        llvm::BasicBlock *def_dest = inst_blocks[jt.default_inst];
+                        if (jt.default_inst <= i) {
+                            auto *lt = add_bb("jt.def.back");
+                            auto *cur = ir.GetInsertBlock();
+                            ir.SetInsertPoint(lt);
+                            emit_poll(jt.default_pc);
+                            ir.CreateBr(def_dest);
+                            def_dest = lt;
+                            ir.SetInsertPoint(cur);
+                        }
+                        auto *sw = ir.CreateSwitch(key_v, def_dest, jt.case_count);
+                        for (uint32_t k = 0; k < jt.case_count; ++k) {
+                            uint32_t tidx = jt.case_target_insts[k];
+                            uint32_t tpc = jt.case_target_pcs[k];
+                            llvm::BasicBlock *dest = inst_blocks[tidx];
+                            if (tidx <= i) {
+                                auto *lt = add_bb("jt.back");
+                                auto *cur = ir.GetInsertBlock();
+                                ir.SetInsertPoint(lt);
+                                emit_poll(tpc);
+                                ir.CreateBr(dest);
+                                dest = lt;
+                                ir.SetInsertPoint(cur);
+                            }
+                            sw->addCase(ir.getInt64(jt.case_keys[k]), dest);
+                        }
+                        ir.ClearInsertionPoint();
+                        open = false;
+                        break;
+                    }
                     auto *v0 = is_unboxed(ins.r0) ? llvm::ConstantPointerNull::get(ptr) : read_ptr(ins.r0, ins.pc, true);
                     llvm::Value *iv = is_unboxed(ins.r0) ? read_int(ins.r0, ins.pc) : ir.getInt64(0);
                     auto *hlp_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i64}, false);
@@ -1186,7 +1250,6 @@ struct AutoProcLower {
                         {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(ins.r1),
                          v0, nullp, nullp, nullp, iv});
                     auto *deopt_sw = deopt_bb_for_pc(ins.pc);
-                    const auto &jt = desc.jump_tables[ins.aux];
                     auto *sw = ir.CreateSwitch(res_pc, deopt_sw, jt.count);
                     for (uint32_t k = 0; k < jt.count; ++k) {
                         uint32_t tidx = jt.target_insts[k];
@@ -1379,9 +1442,19 @@ struct AutoProcLower {
                 }
                 case AUTO_OP_ICHKRNG: {
                     auto *v = read_int(ins.r0, ins.pc);
-                    auto *hi = read_int(ins.r2, ins.pc);
-                    auto *ok = ir.CreateAnd(ir.CreateICmpSGE(v, ir.getInt64(ins.imm)),
-                                            ir.CreateICmpSLE(v, hi));
+                    llvm::Value *lo = nullptr;
+                    llvm::Value *hi = nullptr;
+                    if (ins.flags == 1u) {
+                        lo = ir.getInt64(static_cast<int64_t>(static_cast<int32_t>(ins.r1)));
+                        hi = ir.getInt64(ins.imm);
+                    } else if (ins.flags == 2u) {
+                        lo = read_int(ins.r1, ins.pc);
+                        hi = read_int(ins.r2, ins.pc);
+                    } else {
+                        lo = ir.getInt64(ins.imm);
+                        hi = read_int(ins.r2, ins.pc);
+                    }
+                    auto *ok = ir.CreateAnd(ir.CreateICmpSGE(v, lo), ir.CreateICmpSLE(v, hi));
                     guard_true(ok, ins.pc);
                     break;
                 }
@@ -1525,15 +1598,37 @@ struct AutoProcLower {
                     break;
                 case AUTO_OP_ISETATTR1: {
                     auto *root = read_ptr(ins.r0, ins.pc, true);
-                    auto *val = read_int(ins.r2, ins.pc);
-                    auto *tgt = select_attr(root, ir.getInt64(ins.imm), ins.pc);
+                    llvm::Value *one_based = nullptr;
+                    llvm::Value *val = nullptr;
+                    if (ins.flags == 1u) {
+                        one_based = read_int(ins.r1, ins.pc);
+                        val = read_int(ins.r2, ins.pc);
+                    } else if (ins.flags == 2u) {
+                        one_based = ir.getInt64(static_cast<int64_t>(ins.r1));
+                        val = ir.getInt64(ins.imm);
+                    } else if (ins.flags == 3u) {
+                        one_based = read_int(ins.r1, ins.pc);
+                        val = ir.getInt64(ins.imm);
+                    } else {
+                        one_based = ir.getInt64(ins.imm);
+                        val = read_int(ins.r2, ins.pc);
+                    }
+                    auto *tgt = select_attr(root, one_based, ins.pc);
                     ir.CreateStore(val, byte_gep(tgt, lay.int_offset));
-                    if (ins.imm >= 1) emit_attr_bucket_bump(static_cast<uint32_t>(ins.imm - 1));
+                    if (ins.flags == 0u && ins.imm >= 1) {
+                        emit_attr_bucket_bump(static_cast<uint32_t>(ins.imm - 1));
+                    } else if (ins.flags == 2u && ins.r1 >= 1u) {
+                        emit_attr_bucket_bump(ins.r1 - 1u);
+                    } else {
+                        emit_global_epoch_bump();
+                    }
                     break;
                 }
                 case AUTO_OP_IGETATTR1: {
                     auto *root = read_ptr(ins.r2, ins.pc, true);
-                    auto *tgt = select_attr(root, ir.getInt64(ins.imm), ins.pc);
+                    llvm::Value *one_based = (ins.flags == 1u)
+                        ? read_int(ins.r1, ins.pc) : static_cast<llvm::Value *>(ir.getInt64(ins.imm));
+                    auto *tgt = select_attr(root, one_based, ins.pc);
                     auto *val = ir.CreateLoad(i64, byte_gep(tgt, lay.int_offset));
                     write_int_raw(ins.r0, val, ins.pc, false);
                     break;
@@ -1772,6 +1867,10 @@ struct AutoProcLower {
                     if (w == 1) {
                         auto *ld = ir.CreateLoad(i8, addr);
                         res = (ins.flags & 1u) ? ir.CreateSExt(ld, i64) : ir.CreateZExt(ld, i64);
+                    } else if (w == 2) {
+                        auto *ld = ir.CreateLoad(ir.getInt16Ty(), addr);
+                        ld->setAlignment(llvm::Align(1));
+                        res = (ins.flags & 1u) ? ir.CreateSExt(ld, i64) : ir.CreateZExt(ld, i64);
                     } else if (w == 4) {
                         auto *ld = ir.CreateLoad(i32, addr);
                         ld->setAlignment(llvm::Align(1));
@@ -1782,6 +1881,121 @@ struct AutoProcLower {
                         res = ld;
                     }
                     write_int_raw(ins.r0, res, ins.pc, true);
+                    break;
+                }
+                case AUTO_OP_BGET_CONST: {
+                    auto *off = read_int(ins.r1, ins.pc);
+                    auto *bl = ir.getInt64(ins.str_len);
+                    auto *bp = cpool_ptr_at(ins.cpool_off);
+                    const uint32_t w = ins.subop;
+                    auto *in_rng = ir.CreateAnd(
+                        ir.CreateICmpSGE(off, ir.getInt64(0)),
+                        ir.CreateAnd(ir.CreateICmpUGE(bl, ir.getInt64(w)),
+                                     ir.CreateICmpULE(off, ir.CreateSub(bl, ir.getInt64(w)))));
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
+                    auto *addr = ir.CreateGEP(i8, bp, off);
+                    llvm::Value *res = nullptr;
+                    if (w == 1) {
+                        auto *ld = ir.CreateLoad(i8, addr);
+                        res = (ins.flags & 1u) ? ir.CreateSExt(ld, i64) : ir.CreateZExt(ld, i64);
+                    } else if (w == 2) {
+                        auto *ld = ir.CreateLoad(ir.getInt16Ty(), addr);
+                        ld->setAlignment(llvm::Align(1));
+                        res = (ins.flags & 1u) ? ir.CreateSExt(ld, i64) : ir.CreateZExt(ld, i64);
+                    } else if (w == 4) {
+                        auto *ld = ir.CreateLoad(i32, addr);
+                        ld->setAlignment(llvm::Align(1));
+                        res = (ins.flags & 1u) ? ir.CreateSExt(ld, i64) : ir.CreateZExt(ld, i64);
+                    } else {
+                        auto *ld = ir.CreateLoad(i64, addr);
+                        ld->setAlignment(llvm::Align(1));
+                        res = ld;
+                    }
+                    write_int_raw(ins.r0, res, ins.pc, true);
+                    break;
+                }
+                case AUTO_OP_BSET: {
+                    emit_global_epoch_bump();
+                    auto *dst = read_ptr(ins.r0, ins.pc, true);
+                    auto *off = read_int(ins.r1, ins.pc);
+                    auto *val = read_int(ins.r2, ins.pc);
+                    auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
+                    auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
+                    auto *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+                    auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
+                    const uint32_t w = ins.subop;
+                    const bool is_signed = (ins.flags & 1u) != 0u;
+                    auto *in_rng = ir.CreateAnd(
+                        ir.CreateICmpSGE(off, ir.getInt64(0)),
+                        ir.CreateAnd(ir.CreateICmpUGE(bl, ir.getInt64(w)),
+                                     ir.CreateICmpULE(off, ir.CreateSub(bl, ir.getInt64(w)))));
+                    llvm::Value *val_ok = ir.getTrue();
+                    if (w == 1) {
+                        val_ok = is_signed
+                            ? ir.CreateAnd(ir.CreateICmpSGE(val, ir.getInt64(-128)), ir.CreateICmpSLE(val, ir.getInt64(127)))
+                            : ir.CreateICmpULE(val, ir.getInt64(255));
+                    } else if (w == 2) {
+                        val_ok = is_signed
+                            ? ir.CreateAnd(ir.CreateICmpSGE(val, ir.getInt64(-32768)), ir.CreateICmpSLE(val, ir.getInt64(32767)))
+                            : ir.CreateICmpULE(val, ir.getInt64(65535));
+                    } else if (w == 4) {
+                        val_ok = is_signed
+                            ? ir.CreateAnd(ir.CreateICmpSGE(val, ir.getInt64(-2147483648LL)), ir.CreateICmpSLE(val, ir.getInt64(2147483647LL)))
+                            : ir.CreateICmpULE(val, ir.getInt64(4294967295ULL));
+                    }
+                    guard_true(ir.CreateAnd(ir.CreateAnd(in_rng, val_ok),
+                                            ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    auto *addr = ir.CreateGEP(i8, bp, off);
+                    if (w == 1) {
+                        ir.CreateStore(ir.CreateTrunc(val, i8), addr);
+                    } else if (w == 2) {
+                        auto *st = ir.CreateStore(ir.CreateTrunc(val, ir.getInt16Ty()), addr);
+                        st->setAlignment(llvm::Align(1));
+                    } else if (w == 4) {
+                        auto *st = ir.CreateStore(ir.CreateTrunc(val, i32), addr);
+                        st->setAlignment(llvm::Align(1));
+                    } else {
+                        auto *st = ir.CreateStore(val, addr);
+                        st->setAlignment(llvm::Align(1));
+                    }
+                    if (lay.flag_private_mask) {
+                        auto *st_fl = ir.CreateLoad(i32, byte_gep(dst, lay.status_offset));
+                        ir.CreateStore(ir.CreateAnd(st_fl, ir.getInt32(~lay.flag_private_mask)),
+                                       byte_gep(dst, lay.status_offset));
+                    }
+                    break;
+                }
+                case AUTO_OP_PGETI: {
+                    auto *src = read_ptr(ins.r1, ins.pc, true);
+                    auto *idx = read_int(ins.r2, ins.pc);
+                    auto *bl_w = ir.CreateLoad(word, byte_gep(src, lay.binary_length_offset));
+                    auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
+                    auto *bp = ir.CreateLoad(ptr, byte_gep(src, lay.binary_value_offset));
+                    auto *nat = ir.CreateLoad(ptr, byte_gep(src, lay.native_ops_offset));
+                    auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
+                                                ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
+                    auto *ld = ir.CreateLoad(i64, addr);
+                    ld->setAlignment(llvm::Align(1));
+                    write_int_raw(ins.r0, ld, ins.pc, true);
+                    break;
+                }
+                case AUTO_OP_PSETI: {
+                    emit_global_epoch_bump();
+                    auto *dst = read_ptr(ins.r0, ins.pc, true);
+                    auto *idx = read_int(ins.r1, ins.pc);
+                    auto *val = read_int(ins.r2, ins.pc);
+                    auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
+                    auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
+                    auto *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+                    auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
+                    auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
+                                                ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
+                    auto *st = ir.CreateStore(val, addr);
+                    st->setAlignment(llvm::Align(1));
                     break;
                 }
                 case AUTO_OP_CALL_DIRECT: {
@@ -1934,10 +2148,12 @@ struct AutoProcLower {
                     auto *v0 = get_v(ins.r0);
                     auto *v1 = get_v(ins.r1);
                     auto *v2 = get_v(ins.r2);
-                    auto *v3 = get_v(ins.r3);
+                    auto *v3 = (ins.flags & 32u) ? llvm::ConstantPointerNull::get(ptr) : get_v(ins.r3);
                     llvm::Value *imm_arg = ir.getInt64(ins.imm);
                     if (ins.flags & 2u) {
                         imm_arg = read_int(ins.r2, ins.pc);
+                    } else if (ins.flags & 32u) {
+                        imm_arg = ir.CreateAdd(read_int(ins.r3, ins.pc), ir.getInt64(ins.imm));
                     } else if ((ins.flags & 8u) && proc_has_numsci) {
                         auto *nd = ir.CreateZExt(ir.CreateLoad(i32, num_digits), i64);
                         auto *nc = ir.CreateShl(ir.CreateZExt(ir.CreateLoad(i32, num_case), i64), 32);
@@ -2131,6 +2347,13 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
         : cg_opt == 1 ? llvm::CodeGenOptLevel::Less
         : llvm::CodeGenOptLevel::Default);
     builder->setRelocationModel(llvm::Reloc::PIC_);
+    auto fast_builder = *builder;
+    fast_builder.setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
+    auto tm_fast = fast_builder.createTargetMachine();
+    if (!tm_fast) {
+        llvm::consumeError(tm_fast.takeError());
+        return nullptr;
+    }
     auto tm = builder->createTargetMachine();
     if (!tm) {
         llvm::consumeError(tm.takeError());
@@ -2183,6 +2406,7 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
 
     auto session = std::make_unique<AutoJitSession>();
     session->tm = std::move(*tm);
+    session->tm_fast = std::move(*tm_fast);
     session->jit = std::move(*jit);
     session->cg_opt = cg_opt;
     return session.release();
@@ -2235,6 +2459,7 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
     bool dumped_first_obj = false;
 
     llvm::orc::SimpleCompiler compiler(*session->tm);
+    llvm::orc::SimpleCompiler fast_compiler(*(session->tm_fast ? session->tm_fast : session->tm));
     std::vector<uint8_t> local_direct_ok(RXVM_AUTO_MAX_PROCS, 0);
     std::vector<llvm::Function *> local_fns(RXVM_AUTO_MAX_PROCS, nullptr);
 
@@ -2257,7 +2482,13 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
         local_direct_ok[d.proc_id] = d.has_explicit_deopt ? 0u : 1u;
         for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 1u;
 
-        const std::string cache_file = compute_proc_cache_file(*session, *batch, d, leaves, local_direct_ok);
+        const uint64_t complexity = static_cast<uint64_t>(d.inst_count) *
+                                    static_cast<uint64_t>(d.owned_locals + 4u);
+        const bool use_fast_cg = (d.inst_count > 900u || complexity > 140000u) &&
+                                 session->tm_fast != nullptr;
+
+        const std::string cache_file = compute_proc_cache_file(
+            *session, *batch, d, leaves, local_direct_ok, use_fast_cg);
         bool loaded_from_cache = false;
         if (!cache_file.empty()) {
             auto cached_buf = llvm::MemoryBuffer::getFile(cache_file);
@@ -2319,10 +2550,15 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
                 for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 0u;
                 return 0;
             }
-            optimize_auto_module(*module, session->tm.get(), batch->opt_level);
+            if (use_fast_cg) {
+                optimize_auto_module(*module, session->tm_fast.get(), batch->opt_level > 0 ? 1 : 0);
+            } else {
+                optimize_auto_module(*module, session->tm.get(), batch->opt_level);
+            }
             const auto tl2 = std::chrono::steady_clock::now();
 
-            std::unique_ptr<llvm::MemoryBuffer> obj_buf = unwrap_compiled_obj(compiler(*module));
+            std::unique_ptr<llvm::MemoryBuffer> obj_buf =
+                unwrap_compiled_obj(use_fast_cg ? fast_compiler(*module) : compiler(*module));
             if (!obj_buf || obj_buf->getBufferSize() == 0) {
                 local_direct_ok[d.proc_id] = 0u;
                 for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 0u;

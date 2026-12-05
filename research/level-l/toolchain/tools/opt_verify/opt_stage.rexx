@@ -5,8 +5,8 @@ import llir
 import llirgraph
 import lltarget
 import lltargetcleanup
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 
 main: procedure = .int
   arg argv = .string[]
@@ -16,7 +16,7 @@ main: procedure = .int
   end
   mode = argv[3]
   if mode \== 'none' & mode \== 'all' & mode \== 'check' & mode \== 'values' & mode \== 'control' & mode \== 'layout' & mode \== 'dead' & mode \== 'copies' & mode \== 'assign' then return 2
-  reader = .llrxasinput..reader()
+  reader = .rrxasinput..reader()
   source = readbinary(argv[1])
   parsed = reader.parse(source,basename(argv[1]),'opt_verify:input')
   if parsed.status() <> 0 then return failure('typed-input',parsed.diagnostic())
@@ -35,12 +35,12 @@ main: procedure = .int
   end
   else candidate = original
   if checkmodel(candidate,'output') <> 0 then return 1
-  rendered = llrxasoutput..render(reference candidate)
+  rendered = rrxasoutput..render(reference candidate)
   if rendered.error() \== '' then return failure('render',rendered.error())
   text = rendered.output().text()
   /* Validate the actual serialization in this same invocation. This retains
    * the post-render boundary without spawning separate check-only VMs. */
-  serializedreader = .llrxasinput..reader()
+  serializedreader = .rrxasinput..reader()
   serialized = serializedreader.parse(text as .binary,basename(argv[1]),'opt_verify:serialized')
   if serialized.status() <> 0 then return failure('serialized-input',serialized.diagnostic())
   serializedmodel = serialized.result()

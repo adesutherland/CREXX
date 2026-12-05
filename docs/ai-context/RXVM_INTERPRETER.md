@@ -2809,13 +2809,13 @@ shape.
 
 Use `--profile=panel` with exact callable names from runtime `META_FUNC` and
 a CSV output path. A comma-separated filter accepts up to 32 names. Use
-the metadata symbol as written, for example `llrxasssa.analysis.reg`.
+the metadata symbol as written, for example `rrxasssa.analysis.reg`.
 The corresponding disassembly may put a section sign before the symbol.
 Selection is resolved in the loaded image. A missing name or non-bytecode
 match fails before the program root executes.
 
 ```sh
-rxbvm --profile=panel --profile-select=llrxasssa.analysis.reg \
+rxbvm --profile=panel --profile-select=rrxasssa.analysis.reg \
   --profile-output=work.csv program.rxbin
 ```
 

@@ -3,8 +3,8 @@
 options levelb
 import rxfnsb
 import lltargetcleanup
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 
 main: procedure = .int
   arg arguments = .string[]
@@ -17,13 +17,13 @@ main: procedure = .int
   source = source || 'brtpandt FLAG.YES,r0,256' || nl || 'say "BADFLAG"' || nl || 'ret 1' || nl
   source = source || 'Flag.Yes:' || nl || 'beq CoNsTaNt.YeS,r0,42' || nl || 'say "BADCONST"' || nl || 'ret 2' || nl
   source = source || 'constant.yes:' || nl || 'say "42"' || nl || 'ret 0' || nl
-  frontend = .llrxasinput..reader()
+  frontend = .rrxasinput..reader()
   parsed = frontend.parse(source as .binary,'installed-client.rxas','fixture:installed-client')
   if parsed.status() <> 0 then do; say 'FAIL:' parsed.diagnostic(); return 1; end
   module = parsed.result(); affected = .string[]; affected[1] = 'main'
   cleaned = lltargetcleanup..cleanup(reference module,affected,1000000,67108864,1000000,,0,engine)
   if wordpos(cleaned.status(),'changed keep') = 0 then do; say 'FAIL:' cleaned.status() cleaned.message(); return 1; end
-  result = cleaned.result(); emitted = llrxasoutput..render(reference result)
+  result = cleaned.result(); emitted = rrxasoutput..render(reference result)
   if emitted.error() <> '' then do; say 'FAIL:' emitted.error(); return 1; end
   output = emitted.output()
   say output.text()

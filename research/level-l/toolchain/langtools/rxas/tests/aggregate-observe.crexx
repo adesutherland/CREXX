@@ -6,7 +6,7 @@ options levelb
 import rxfnsb
 import llir
 import lllimits
-import llrxasassemble
+import rrxasassemble
 import llfileoutput
 import llgraphobserve
 
@@ -37,7 +37,7 @@ main: procedure = .int
   recorder = .llgraphobserve..session(filter,128,262144,65536,2,128)
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
-    assembler_service = .llrxasassemble..service()
+    assembler_service = .rrxasassemble..service()
     say 'AGGREGATE_OBSERVE_INPUT|module=' || name || '|input_bytes=' || <blen>(source) || '|level=' || level
     assembled = assembler_service.assemble(source,name,'selfassemble:' || name,work,bytes,limits,level,optwork,optbytes,reference recorder)
     /* Never sum independently bounded owners at maximum signed64 requests. */

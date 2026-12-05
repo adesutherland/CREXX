@@ -2,7 +2,7 @@
 options levelb
 import rxfnsb
 import lllimits
-import llrxasopt
+import rrxasopt
 import llfileoutput
 
 main: procedure = .int
@@ -60,12 +60,12 @@ main: procedure = .int
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
   arg sourcefile = .string, destination = .string, engine = .string, capabilities = .string, affected = .string[], preparationwork = .int, work = .int, bytes = .int
-  transformed = .llrxasopt..result
+  transformed = .rrxasopt..result
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
-    optimizer = .llrxasopt..service()
-    if affected[0] then transformed = optimizer.optimise(source,name,'llrxasopt:' || name,affected,engine,work,bytes,,,preparationwork,capabilities)
-    else transformed = optimizer.optimise(source,name,'llrxasopt:' || name,,engine,work,bytes,,,preparationwork,capabilities)
+    optimizer = .rrxasopt..service()
+    if affected[0] then transformed = optimizer.optimise(source,name,'rrxasopt:' || name,affected,engine,work,bytes,,,preparationwork,capabilities)
+    else transformed = optimizer.optimise(source,name,'rrxasopt:' || name,,engine,work,bytes,,,preparationwork,capabilities)
     say transformed.diagnostic()
     if transformed.status() \== 'changed' & transformed.status() \== 'keep' then return 1
     message = llfileoutput..publish(transformed.output(),destination)
@@ -97,7 +97,7 @@ basename: procedure = .string
   return path
 
 usage: procedure = .void
-  say 'Usage: llrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+  say 'Usage: rrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
   say 'Work/byte options are advisory thresholds: deduplicated stderr warnings continue complete proof, validation and publication.'
   say 'Invalid input, stale owners, incomplete proofs, representation overflow and publication failures still fail.'
   say 'Direct library requests remain strict outside an explicit advisory policy scope.'

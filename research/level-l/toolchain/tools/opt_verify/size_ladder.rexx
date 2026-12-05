@@ -2,7 +2,7 @@
  * INTRA scales live register pressure, arithmetic, diamonds and small loops
  * in one procedure. INTER scales the number of called fixed-size procedures.
  * Operands derive from unknown formal input, keeping useful optimizer work.
- * This is a synthetic scaling family, not an llrxas self-build substitute. */
+ * This is a synthetic scaling family, not a rrxas self-build substitute. */
 options levelb
 namespace size_ladder expose rxas bsource
 import rxfnsb

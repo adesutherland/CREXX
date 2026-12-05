@@ -45,7 +45,7 @@ def main():
     args = parser.parse_args()
     build = args.build.resolve()
     tools = build / 'bin'
-    optimizer = (args.installed.resolve() / 'bin' if args.installed else tools) / ('llrxasopt.exe' if os.name == 'nt' else 'llrxasopt')
+    optimizer = (args.installed.resolve() / 'bin' if args.installed else tools) / ('rrxasopt.exe' if os.name == 'nt' else 'rrxasopt')
     root = Path(__file__).resolve().parents[3]
     fixtures = root / 'research/level-l/compilers/tests/inlining'
     compiler = build / 'research/level-l/compilers/backend/opt/llrxc-g-linked.rxbin'

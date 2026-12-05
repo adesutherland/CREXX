@@ -4,8 +4,8 @@
 options levelb
 import rxfnsb
 import lltarget
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 import lltargetcleanup
 import opt_meter
 import size_ladder
@@ -48,7 +48,7 @@ cell: procedure = .int
   selected = .string[]
   do
     call opt_meter..beginpass(8)
-    reader = .llrxasinput..reader()
+    reader = .rrxasinput..reader()
     parsed = reader.parseforoptimisation(source,name,'optverify:' || name,,1000000,1073741824,9223372036854775807)
     call opt_meter..endpass(8)
     if parsed.status() <> 0 then do
@@ -59,7 +59,7 @@ cell: procedure = .int
     if id = 8 then return finishcell(mode,size,id,started)
     if id = 9 then do
       call opt_meter..beginpass(9)
-      rendered = llrxasoutput..render(reference model,1073741824,9223372036854775807)
+      rendered = rrxasoutput..render(reference model,1073741824,9223372036854775807)
       call opt_meter..endpass(9)
       if rendered.error() \== '' then do
         say 'SCALE_INCOMPLETE|' || mode || '|' || size || '|' || selectedpass || '|' || rendered.error()

@@ -225,27 +225,36 @@ rules: class
    * materializing it. The existing public getters remain the value owners. */
   markerextent: method = .int
     arg entry = .int, closing = 0
-    if entry < 1 | entry > size() then return 0
-    if <blen>(_packed) > 0 then return <at..u32>(32 + (entry - 1) * 72 + 20 + closing * 8) _packed
+    if <blen>(_packed) > 0 then do
+      if entry < 1 | entry > _size then return 0
+      return <at..u32>(32 + (entry - 1) * 72 + 20 + closing * 8) _packed
+    end
+    if entry < 1 | entry > _names[0] then return 0
     if closing then return <blen>(_close[entry])
     return <blen>(_open[entry])
   /** Internal bounded canonical export for one validated outside DFA. */
   shieldextent: method = .int
     arg entry = .int
-    if entry < 1 | entry > size() then return 0
-    if custom(entry) = 0 then return 0
-    if <blen>(_packed) > 0 then return <at..u32>(32 + (entry - 1) * 72 + 68) _packed
+    if <blen>(_packed) > 0 then do
+      if entry < 1 | entry > _size then return 0
+      if <at..i64>(32 + (entry - 1) * 72 + 56) _packed = 0 then return 0
+      return <at..u32>(32 + (entry - 1) * 72 + 68) _packed
+    end
+    if entry < 1 | entry > _names[0] then return 0
+    if _custom[entry] = 0 then return 0
     return _shield[entry].imageextent()
   shieldimage: method = .binary
     arg entry = .int
     empty = .binary
-    if entry < 1 | entry > size() then return empty
-    if custom(entry) = 0 then return empty
     if <blen>(_packed) > 0 then do
+      if entry < 1 | entry > _size then return empty
       at = 32 + (entry - 1) * 72
+      if <at..i64>(at + 56) _packed = 0 then return empty
       first = <at..u32>(at + 64) _packed; extent = <at..u32>(at + 68) _packed
       return llprepared..packedbytes(reference _packed,first,extent)
     end
+    if entry < 1 | entry > _names[0] then return empty
+    if _custom[entry] = 0 then return empty
     return _shield[entry].image()
 
   /** A snapshot preserves whether public validation already froze the rules. */
@@ -518,9 +527,10 @@ processor: class
   _groupstarts = .binary
   _startunion = .binary
   _groupextents = .int[]
+  _hasmask = .int
   *: factory
     arg input = .binary, policies = .rules, fuel = 10000000, capture = 0
-    _input = input; _masked = input; _rules = policies; _fuel = fuel
+    _input = input; _hasmask = 0; _rules = policies; _fuel = fuel
     _work = 0; _status = 0; _offset = 0; _openingend = 0; _error = ''; _ran = 0
     _capture = capture
     if capture < 0 then do
@@ -654,7 +664,10 @@ processor: class
     do i = first to last - 1 while _status = 0
       if tick(i) = 0 then return
       c = <at..u8>(i) _input
-      if keep = 0 | (c <> 10 & c <> 13) then <at..u8>(i) _masked = 32
+      if keep = 0 | (c <> 10 & c <> 13) then do
+        if _hasmask = 0 then do; _masked = _input; _hasmask = 1; end
+        <at..u8>(i) _masked = 32
+      end
     end
     return
   shieldend: method = .int
@@ -728,7 +741,8 @@ processor: class
         end
         if _status <> 0 then return _status
         if at < ends[group] then do
-          protected = protected + 1; protectedend = min(protectedend,ends[group])
+          protected = protected + 1
+          if ends[group] < protectedend then protectedend = ends[group]
         end
       end
       /* Only unanimous protection permits skipping. Different outside
@@ -791,8 +805,11 @@ processor: class
   trivia: method = .regions
     if _capture <= 0 then return .regions(0)
     return _regions
+  hasmasked: method = .int
+    return _hasmask
   bytes: method = .binary
-    return _masked
+    if _hasmask then return _masked
+    return _input
   offset: method = .int
     return _offset
   openingend: method = .int

@@ -262,10 +262,13 @@ allocation: class
   _locals = .int
   _error = .string
   *: factory
-    arg texts = .string[], origins = .int[], mapping = .int[], locals = .int, error = .string
+    arg expose texts = .string[], expose origins = .int[], expose mapping = .int[], locals = .int, error = .string
     _error = error
     if error = '' then do
-      _texts = texts; _origins = origins; _mapping = mapping; _locals = locals
+      assembler move _texts,texts
+      assembler move _origins,origins
+      assembler move _mapping,mapping
+      _locals = locals
     end
     return
   valid: method = .int
@@ -329,26 +332,27 @@ program: class
     arg opcode = .int
     op1 = opcode + 1
     if _opcached[op1] then return
-    implicit = _catalog.field(opcode,5) as .int
-    sem = _catalog.field(opcode,6) as .int
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    implicit = cat.field(opcode,5) as .int
+    sem = cat.field(opcode,6) as .int
     _opimplicit[op1] = implicit
-    _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | _catalog.field(opcode,26) <> '0' | _catalog.unbounded(opcode))
-    _oppinbase[op1] = (_catalog.field(opcode,4) <> '0' | _catalog.field(opcode,15) <> '0' | (sem <> 0 & sem <> 8))
-    siglen = length(_catalog.signature(opcode))
+    _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | cat.field(opcode,26) <> '0' | cat.unbounded(opcode))
+    _oppinbase[op1] = (cat.field(opcode,4) <> '0' | cat.field(opcode,15) <> '0' | (sem <> 0 & sem <> 8))
+    siglen = length(cat.signature(opcode))
     rmask = 0; wmask = 0; kmask = 0; bmask = 0; rnonint = 0; wnonint = 0
     j = .int; bit = .int
     do j = 1 to siglen
       bit = 1 <shl> (j - 1)
-      if _catalog.reads(opcode,j) then do
+      if cat.reads(opcode,j) then do
         rmask = rmask + bit
-        if _catalog.readcomponents(opcode,j) <> 1 then rnonint = rnonint + bit
+        if cat.readcomponents(opcode,j) <> 1 then rnonint = rnonint + bit
       end
-      if _catalog.writes(opcode,j) then do
+      if cat.writes(opcode,j) then do
         wmask = wmask + bit
-        if _catalog.writecomponents(opcode,j) <> 1 then wnonint = wnonint + bit
+        if cat.writecomponents(opcode,j) <> 1 then wnonint = wnonint + bit
       end
-      if _catalog.kills(opcode,j) then kmask = kmask + bit
-      if _catalog.branch(opcode,j) then bmask = bmask + bit
+      if cat.kills(opcode,j) then kmask = kmask + bit
+      if cat.branch(opcode,j) then bmask = bmask + bit
     end
     _opreadmask[op1] = rmask; _opwritemask[op1] = wmask; _opkillmask[op1] = kmask
     _opbranchmask[op1] = bmask; _opreadnonint[op1] = rnonint; _opwritenonint[op1] = wnonint

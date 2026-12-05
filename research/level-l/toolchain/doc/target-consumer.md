@@ -2,7 +2,7 @@
 
 These contracts describe the frozen assembler sources. Standard builds exclude them. The [plan](../PLAN.md) records their status and the independently runnable controls. Source paths for the experimental target and commands are relative to the research toolchain directory.
 
-The retained optional research command `llrxas` implements the current public
+The retained optional research command `rrxas` implements the current public
 RXAS syntax, defaulting to optimization OFF. It uses the prepared Level L grammar and
 generated opcode catalogue, preserves physical procedures/aliases/fallthrough,
 and owns operand binding, constants, metadata, layout and fixups in Level B.

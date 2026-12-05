@@ -16,7 +16,7 @@ enum {
     RXVM_AUTO_HELPER_DEOPT = -1,
     RXVM_AUTO_MAX_PROCS = 16384,
     RXVM_AUTO_MAX_DEPTH = 128,
-    RXVM_AUTO_MAX_ARGS = 16,
+    RXVM_AUTO_MAX_ARGS = 32,
     RXVM_AUTO_MEMO_SLOTS = 64,
     RXVM_AUTO_REG_UNBOXED = 1u << 0,
     RXVM_AUTO_REG_USED = 1u << 1,
@@ -135,6 +135,10 @@ typedef enum rxvm_auto_op {
     AUTO_OP_STRLEN,
     AUTO_OP_BLEN_REG,
     AUTO_OP_BGET,
+    AUTO_OP_BGET_CONST,
+    AUTO_OP_BSET,
+    AUTO_OP_PGETI,
+    AUTO_OP_PSETI,
     /* Direct call, VM helper, and cold deopt */
     AUTO_OP_CALL_DIRECT,
     AUTO_OP_VM_HELPER,
@@ -149,7 +153,11 @@ typedef enum rxvm_auto_alu {
     AUTO_ALU_MOD,
     AUTO_ALU_AND,
     AUTO_ALU_OR,
-    AUTO_ALU_XOR
+    AUTO_ALU_XOR,
+    AUTO_ALU_SHL,
+    AUTO_ALU_SHR,
+    AUTO_ALU_LAND,
+    AUTO_ALU_LOR
 } rxvm_auto_alu;
 
 typedef enum rxvm_auto_cmp {
@@ -187,6 +195,13 @@ typedef struct rxvm_auto_jump_table {
     uint32_t count;
     const uint32_t *target_insts;
     const uint32_t *target_pcs;
+    uint8_t is_int_switch;
+    uint32_t default_inst;
+    uint32_t default_pc;
+    uint32_t case_count;
+    const int64_t *case_keys;
+    const uint32_t *case_target_insts;
+    const uint32_t *case_target_pcs;
 } rxvm_auto_jump_table;
 
 typedef struct rxvm_auto_proc_desc {
@@ -283,6 +298,7 @@ typedef struct rxvm_auto_layout {
     uint32_t flag_obj_uninit;
     uint32_t flag_public_mask;
     uint32_t flag_readable_mask;
+    uint32_t flag_private_mask;
     uint32_t utf8_valid_count_mask;
 } rxvm_auto_layout;
 

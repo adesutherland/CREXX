@@ -1111,10 +1111,12 @@ request: class
     if _borrowed & _admitted = 0 then return _status
     if _lexed then return _status
     _lexed = 1
+    lim_ref = reference _limits; lim = dereference lim_ref
+    tok_ref = reference _tokens; tok = dereference tok_ref
     comments = .llcomments..rules
     if _borrowed then comments = _comments
     else comments = language.comments()
-    prepared = .llsource..prepared(_source,language.encoding(),'','',_limits.limit('source.bytes'),0,comments,_limits.limit('scan.work'),_trivialimit)
+    prepared = .llsource..prepared(_source,language.encoding(),'','',lim.limit('source.bytes'),0,comments,lim.limit('scan.work'),_trivialimit)
     _status = prepared.status()
     if _trivialimit > 0 then _trivia = prepared.trivia()
     if _status <> 0 then do
@@ -1123,14 +1125,14 @@ request: class
       return _status
     end
     scan = .llmunch..scanner
-    if _borrowed then scan = language.borrowedscanner(prepared.bytes(),'munch',_limits.limit('scan.work'))
-    else scan = .llmunch..scanner(language.automaton(),prepared.bytes(),'munch',_limits.limit('scan.work'))
+    if _borrowed then scan = language.borrowedscanner(prepared.bytes(),'munch',lim.limit('scan.work'))
+    else scan = .llmunch..scanner(language.automaton(),prepared.bytes(),'munch',lim.limit('scan.work'))
     _status = scan.run()
     /* Preserve already accepted lexical tokens for inspection/ABI adapters.
      * A nonzero status still prevents parsing or execution of this request. */
     masked = scan.tokens()
     do i = 0 to masked.size() - 1
-      ok = _tokens.append(masked.symbol(i),masked.start(i),masked.finish(i + 1))
+      ok = tok.append(masked.symbol(i),masked.start(i),masked.finish(i + 1))
     end
     if _status <> 0 then do
       _error = scan.error(); _offset = scan.offset()
@@ -1325,7 +1327,8 @@ request: class
     end
     language = dereference ownerref
     if _borrowed & _admitted = 0 then return _status
-    if _limits.error() <> '' then do; _status = 3; _error = _limits.error(); return _status; end
+    lim_ref = reference _limits; lim = dereference lim_ref
+    if lim.error() <> '' then do; _status = 3; _error = lim.error(); return _status; end
     if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
     if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
     if <refvalid>(plan) = 0 | <refvalid>(canonicalplan) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: both prepared record plans required'; return _status; end
@@ -1343,7 +1346,7 @@ request: class
     if language.recordidentity(1) < 1 | selected.identity() <> language.recordidentity(1) | original.identity() <> language.recordidentity() then do
       _status = 3; _error = 'LL_RECORD_OWNER: compact/canonical plan snapshot differs'; return _status
     end
-    _tokens = tokens; workcap = _limits.limit('parse.work'); entrycap = _limits.limit('tree.entries')
+    _tokens = tokens; workcap = lim.limit('parse.work'); entrycap = lim.limit('tree.entries')
     parser = language.borrowedcompactrecordparser(tokens,plan,workcap,entrycap)
     _status = parser.run(); _offset = parser.offset(); _error = parser.error()
     if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()

@@ -1,12 +1,12 @@
 /* cREXX License (MIT). Private resolved RXAS queue and exact rewrite epochs. */
 options levelb
-namespace llrxasmachine expose stream epoch edits result
+namespace rrxasmachine expose stream epoch edits result
 import rxfnsb
 import lllimits
 import llir
 import llirgraph
 import llrxascatalog
-import llrxasrecords
+import rrxasrecords
 import llgraphobserve
 
 boot: initialiser expose serial
@@ -20,6 +20,14 @@ bad: procedure = .void
   arg message = .string
   assembler signal "ERROR",message
   return
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
 
 /** Scalar completion report. The caller retains the one private queue; no
  * whole instruction/source owner is returned merely to report a status. */
@@ -52,7 +60,7 @@ result: class
  * @param bytes Cumulative logical optimizer reservations, not process RSS.
  */
 stream: class
-  _source = reference .llrxasrecords..module
+  _source = reference .rrxasrecords..module
   _sourceid = .int
   _identity = .int
   _revision = .int
@@ -130,7 +138,7 @@ stream: class
   _bytewarningrequest = .int
   _signatures = .string[]
   *: factory
-    arg source = reference .llrxasrecords..module, work = 1000000, bytes = 67108864
+    arg source = reference .rrxasrecords..module, work = 1000000, bytes = 67108864
     _source = source; _identity = nextidentity(); _revision = 1
     _status = 'building'; _worklimit = work; _bytelimit = bytes
     _counters = .stem()
@@ -142,10 +150,11 @@ stream: class
     if <refvalid>(_source) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source expired')
     source = dereference _source
     if initialized(source) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source uninitialized')
-    if (source is .llrxasrecords..module) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source is not a physical module')
+    if (source is .rrxasrecords..module) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source is not a physical module')
     if source.valid() = 0 then return fail('invalid',source.error())
     _sourceid = source.identity(); _catalog = .llrxascatalog..catalog()
-    count = _catalog.count()
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    count = cat.count()
     if spend(count * 66 + 1,256 + count * 74) = 0 then return 0
     assembler bresize _descriptorknown,count
     assembler bresize _coreknown,count
@@ -159,7 +168,7 @@ stream: class
     if _ready = 0 | <refvalid>(_source) = 0 then return 0
     source = dereference _source
     if initialized(source) = 0 then return 0
-    if (source is .llrxasrecords..module) = 0 then return 0
+    if (source is .rrxasrecords..module) = 0 then return 0
     return source.valid() & source.identity() = _sourceid
   valid: method = .int
     return (_status == 'building' | _status == 'ok' | _status == 'effort') & live()
@@ -192,7 +201,7 @@ stream: class
     if workcrossed then do
       request = lllimits..advisoryrequest()
       if request = 0 | request <> _workwarningrequest then do
-        if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 then do
+        if lllimits..admit('rrxasmachine.work',_worklimit,_work,work) = 0 then do
           if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
           return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
         end
@@ -208,7 +217,7 @@ stream: class
     if _bytes + bytes > _bytelimit then do
       if workcrossed = 0 then request = lllimits..advisoryrequest()
       if request = 0 | request <> _bytewarningrequest then do
-        if lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        if lllimits..admit('rrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then do
           if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
           return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
         end
@@ -229,11 +238,11 @@ stream: class
   remainingbytes: method = .int
     if _workpolicyactive then return _workpolicybytelimit - _workpolicybytes
     return lllimits..remaining(_bytelimit,_bytes)
-  source: method = reference .llrxasrecords..module
+  source: method = reference .rrxasrecords..module
     return _source
   growrows: method = .int
     arg count = .int
-    extent = <blen>(_rows); capacity = max(256,extent)
+    extent = <blen>(_rows); capacity = imax(256,extent)
     if count < 0 | count > 33554431 then return fail('limit','LL_RESOURCE_LIMIT: optimizer row extent')
     needed = count * 64
     if needed <= extent then return 1
@@ -246,7 +255,7 @@ stream: class
     return 1
   growfields: method = .int
     arg count = .int
-    extent = <blen>(_fields); capacity = max(256,extent)
+    extent = <blen>(_fields); capacity = imax(256,extent)
     if count < 0 | count > 89478485 then return fail('limit','LL_RESOURCE_LIMIT: optimizer field extent')
     needed = count * 24
     if needed <= extent then return 1
@@ -291,7 +300,8 @@ stream: class
     source = dereference _source
     if original < 1 | original > source.records() | procedureid < 0 then return fail('invalid','LL_RXAS_MACHINE: source row coordinates')
     if code = 1 then do
-      if opcode < 0 | opcode >= _catalog.count() then return fail('invalid','LL_RXAS_MACHINE: unresolved opcode')
+      cat_ref = reference _catalog; cat = dereference cat_ref
+      if opcode < 0 | opcode >= cat.count() then return fail('invalid','LL_RXAS_MACHINE: unresolved opcode')
       if opsignature(opcode) <> signature then return fail('invalid','LL_RXAS_MACHINE: opcode signature mismatch')
     end
     if spend(count * 3 + 1,16) = 0 then return 0
@@ -350,14 +360,14 @@ stream: class
     return _rowcount
   procedure: method = .int
     arg id = .int, header = .int, locals = .int, owned = .int, entry = .int
-    if _sealed | id < 1 | header < 1 | header > _rowcount | owned < 0 | owned > max(0,locals) then return fail('invalid','LL_RXAS_MACHINE: procedure declaration')
+    if _sealed | id < 1 | header < 1 | header > _rowcount | owned < 0 | owned > imax(0,locals) then return fail('invalid','LL_RXAS_MACHINE: procedure declaration')
     if spend(14,112) = 0 then return 0
     _headers[id] = header; _locals[id] = locals; _owned[id] = owned; _entry[id] = entry; _leader[id] = id; _procordinal[id] = 0; _proctotal[id] = 0
     _inputlocals[id] = locals; _minlocals[id] = locals; _maxlocals[id] = locals; _framefixed[id] = 0
     _minowned[id] = owned
     _growth[id] = 0
     _entrycommon[id] = entry
-    _procedures = max(_procedures,id)
+    _procedures = imax(_procedures,id)
     return 1
   pool: method = .int
     arg kinds = reference .int[], payloads = reference .binary[]
@@ -421,8 +431,8 @@ stream: class
     do i = 1 to _procedures
       group = _leader[i]
       if _inputlocals[i] < 0 then iterate
-      _minlocals[group] = min(_minlocals[group],_inputlocals[i]); _maxlocals[group] = max(_maxlocals[group],_inputlocals[i])
-      _minowned[group] = min(_minowned[group],_owned[i])
+      _minlocals[group] = imin(_minlocals[group],_inputlocals[i]); _maxlocals[group] = imax(_maxlocals[group],_inputlocals[i])
+      _minowned[group] = imin(_minowned[group],_owned[i])
       if _entry[i] = 0 then _entrycommon[group] = 0
     end
     _sealed = 1; _status = 'ok'
@@ -474,7 +484,29 @@ stream: class
     arg row = .int
     if row < 1 | row > _rowcount then return ''
     data_ref = reference _rows; data = dereference data_ref
-    return word('instruction label procedure import globalexpose .const .meta .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate .jtable .jcase globals',<at..u32>((row - 1) * 64) data)
+    code = <at..u32>((row - 1) * 64) data
+    select code
+      when 1 then return 'instruction'
+      when 2 then return 'label'
+      when 3 then return 'procedure'
+      when 4 then return 'import'
+      when 5 then return 'globalexpose'
+      when 6 then return '.const'
+      when 7 then return '.meta'
+      when 8 then return '.srcstep'
+      when 9 then return '.traceevent'
+      when 10 then return '.inlineframe'
+      when 11 then return '.inlinemap'
+      when 12 then return '.inlineregion'
+      when 13 then return '.inlinerange'
+      when 14 then return '.inlineexit'
+      when 15 then return '.inlinedprivate'
+      when 16 then return '.jtable'
+      when 17 then return '.jcase'
+      when 18 then return 'globals'
+      otherwise return ''
+    end
+    return ''
   original: method = .int
     arg row = .int
     if row < 1 | row > _rowcount then return 0
@@ -495,13 +527,14 @@ stream: class
   descriptor: method = reference .string
     arg opcode = .int
     absent = reference .string
-    if opcode < 0 | opcode >= _catalog.count() then do
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    if opcode < 0 | opcode >= cat.count() then do
       ignored = fail('invalid','LL_RXAS_MACHINE: descriptor opcode'); return absent
     end
     if (<at..u8>(opcode) _descriptorknown) = 0 then do
-      extent = _catalog.rowextent(opcode)
+      extent = cat.rowextent(opcode)
       if spend(extent * 3 + 1,extent * 3 + 32) = 0 then return absent
-      _descriptors[opcode + 1] = _catalog.row(opcode)
+      _descriptors[opcode + 1] = cat.row(opcode)
       sig = word(_descriptors[opcode + 1],2)
       if sig == '-' then sig = ''
       _signatures[opcode + 1] = sig
@@ -521,7 +554,8 @@ stream: class
   corefact: method = .int
     arg opcode = .int, slot = .int
     i = .int; column = .int; mask = .int; bits = .string
-    if opcode < 0 | opcode >= _catalog.count() | slot < 0 | slot > 15 then return 0
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    if opcode < 0 | opcode >= cat.count() | slot < 0 | slot > 15 then return 0
     if (<at..u8>(opcode) _coreknown) = 0 then do
       row_ref = descriptor(opcode); if <refvalid>(row_ref) = 0 then return 0
       row = dereference row_ref
@@ -535,7 +569,7 @@ stream: class
         if substr(bits,i,1) = '1' then mask = mask + (1 <shl> (i - 1))
       end
       <at..i32>(opcode * 64 + 56) _corefacts = mask
-      <at..i32>(opcode * 64 + 60) _corefacts = _catalog.ignoredsuccessor(opcode)
+      <at..i32>(opcode * 64 + 60) _corefacts = cat.ignoredsuccessor(opcode)
       <at..u8>(opcode) _coreknown = 1
     end
     data_ref = reference _corefacts; data = dereference data_ref
@@ -973,7 +1007,7 @@ stream: class
     return 1
   changes: method = .int
     return _changes
-  completion: method = .llrxasmachine..result
+  completion: method = .rrxasmachine..result
     status = _status; message = _message
     if status = 'building' then do; status = 'invalid'; message = 'LL_RXAS_MACHINE: queue was not sealed'; end
     if status = 'ok' then do
@@ -983,7 +1017,7 @@ stream: class
     if status = 'ok' then do
       status = 'keep'; if _changes then status = 'changed'
     end
-    return .llrxasmachine..result(status,message,_work,_bytes,_changes)
+    return .rrxasmachine..result(status,message,_work,_bytes,_changes)
 
   /** Bounded requests use the existing mandatory queue allowance and spend
    * the independent optional grant only within a checked optimization phase. */
@@ -1046,8 +1080,8 @@ stream: class
 /** Sparse plans retain exact epoch coordinates. Consumers can inspect only
  * original rows until the scheduler validates and commits the complete batch. */
 edits: class
-  _epoch = reference .llrxasmachine..epoch
-  _stream = reference .llrxasmachine..stream
+  _epoch = reference .rrxasmachine..epoch
+  _stream = reference .rrxasmachine..stream
   _revision = .int
   _kind = .int[]
   _row = .int[]
@@ -1066,7 +1100,7 @@ edits: class
   _committed = .int
   _ready = .int
   *: factory
-    arg owner = reference .llrxasmachine..epoch
+    arg owner = reference .rrxasmachine..epoch
     _epoch = owner
     return
   prepare: method = .int
@@ -1076,7 +1110,7 @@ edits: class
     if <refvalid>(_epoch) = 0 then return 0
     epoch = dereference _epoch
     if initialized(epoch) = 0 then return 0
-    if (epoch is .llrxasmachine..epoch) = 0 then return 0
+    if (epoch is .rrxasmachine..epoch) = 0 then return 0
     if epoch.valid() = 0 then return 0
     _stream = epoch.streamref(); source = dereference _stream; _revision = source.revision()
     if source.spend(epoch.rows(),epoch.rows() * 8 + 128) = 0 then return 0
@@ -1086,7 +1120,7 @@ edits: class
     if _ready = 0 | _committed | <refvalid>(_epoch) = 0 | <refvalid>(_stream) = 0 then return 0
     epoch = dereference _epoch; source = dereference _stream
     if initialized(epoch) = 0 | initialized(source) = 0 then return 0
-    if (epoch is .llrxasmachine..epoch) = 0 | (source is .llrxasmachine..stream) = 0 then return 0
+    if (epoch is .rrxasmachine..epoch) = 0 | (source is .rrxasmachine..stream) = 0 then return 0
     return epoch.valid() & source.valid() & source.revision() = _revision
   status: method = .string
     if <refvalid>(_stream) = 0 then return 'invalid'
@@ -1257,7 +1291,7 @@ edits: class
  * and provenance only; RXAS operands/effects stay in the single numeric queue.
  * Generic graph and persistent-SSA owners never import RXAS syntax. */
 epoch: class
-  _stream = reference .llrxasmachine..stream
+  _stream = reference .rrxasmachine..stream
   _streamid = .int
   _identity = .int
   _revision = .int
@@ -1295,7 +1329,7 @@ epoch: class
   _indirect = .int
   _fallthrough = .int
   *: factory
-    arg owner = reference .llrxasmachine..stream, procedureid = .int
+    arg owner = reference .rrxasmachine..stream, procedureid = .int
     _stream = owner; _procedure = procedureid; _identity = nextidentity(); _complete = 1
     _registerkeys = .stem()
     return
@@ -1306,7 +1340,7 @@ epoch: class
     if <refvalid>(_stream) = 0 then return 0
     source = dereference _stream
     if initialized(source) = 0 then return 0
-    if (source is .llrxasmachine..stream) = 0 then return 0
+    if (source is .rrxasmachine..stream) = 0 then return 0
     if source.valid() = 0 then return source.fail('invalid','LL_RXAS_MACHINE_OWNER: epoch source expired or replaced')
     if _ready then do
       if valid() = 0 then return source.fail('invalid','LL_RXAS_MACHINE_OWNER: replaced epoch')
@@ -1356,7 +1390,7 @@ epoch: class
     if _ready = 0 | <refvalid>(_stream) = 0 then return 0
     source = dereference _stream
     if initialized(source) = 0 then return 0
-    if (source is .llrxasmachine..stream) = 0 then return 0
+    if (source is .rrxasmachine..stream) = 0 then return 0
     return source.valid() & source.identity() = _streamid & source.revision() = _revision
   identity: method = .int
     return _identity
@@ -1366,7 +1400,7 @@ epoch: class
     return _procedure
   functionid: method = .int
     return 1
-  streamref: method = reference .llrxasmachine..stream
+  streamref: method = reference .rrxasmachine..stream
     return _stream
   indexref: method = reference .llirgraph..index
     absent = reference .llirgraph..index
@@ -1499,7 +1533,7 @@ epoch: class
       end
     end
     physical_ref = source.source(); physical = dereference physical_ref
-    item = .llrxasrecords..record; field = .llrxasrecords..operand
+    item = .rrxasrecords..record; field = .rrxasrecords..operand
     do i = 1 to _rows[0]
       row = _rows[i]
       rowkind = source.kind(row)

@@ -5,7 +5,7 @@
 options levelb
 import rxfnsb
 import llir
-import llrxasassemble
+import rrxasassemble
 import llfileoutput
 
 main: procedure = .int
@@ -30,8 +30,8 @@ main: procedure = .int
   sourcefile = argv[1]; destination = argv[2]
   if sourcefile == '' | destination == '' then do; call usage(); return 2; end
   source = .binary; sourcebytes = .int; name = .string
-  assembler_service = .llrxasassemble..service
-  assembled = .llrxasassemble..result; output = .llir..output
+  assembler_service = .rrxasassemble..service
+  assembled = .rrxasassemble..result; output = .llir..output
   started = .int; ended = .int; read_us = .int; prepare_us = .int
   assembly_us = .int; publish_us = .int; iteration = .int
   part = .binary; magic = .binary; same = .int; message = .string
@@ -43,7 +43,7 @@ main: procedure = .int
     if read_us < 0 then read_us = read_us + 86400000000
     sourcebytes = <blen>(source); name = basename(sourcefile)
     started = time('us')
-    assembler_service = .llrxasassemble..service()
+    assembler_service = .rrxasassemble..service()
     ended = time('us'); prepare_us = ended - started
     if prepare_us < 0 then prepare_us = prepare_us + 86400000000
     say 'RXAS_SERVICE_PREP|input_bytes=' || sourcebytes || '|read_us=' || read_us || '|prepare_us=' || prepare_us || '|repeats=' || repeats || '|work_cap=1000000|byte_cap=67108864'

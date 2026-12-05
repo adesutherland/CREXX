@@ -9,16 +9,16 @@ See the [research boundary](../../PLAN.md) and the
 
 ### Assemble RXAS with optimization OFF
 
-With `CREXX_BUILD_TARGET_IO=ON`, build the `llrxas` target or use the installed
+With `CREXX_BUILD_TARGET_IO=ON`, build the `rrxas` target or use the installed
 command:
 
 ```sh
-llrxas -n -o program.rxbin program.rxas
+rrxas -n -o program.rxbin program.rxas
 rxlink -o application program.rxbin
 rxvm application.rxbin
 ```
 
-`llrxas` defaults to optimization OFF, so `-n` is optional. The output filename
+`rrxas` defaults to optimization OFF, so `-n` is optional. The output filename
 is required and used exactly. The command accepts the current public RXAS
 syntax, preserving physical procedure aliases/fallthrough, registers,
 instructions, literal bits and metadata. No native assembler, optimizer,
@@ -89,11 +89,11 @@ Reported logical work and bytes are not whole-process CPU or memory measurements
 Invalid input, limits and publication failure return nonzero and preserve an
 existing destination. A successful result is a complete RXBIN 007 file.
 
-For a library request, import `llrxasassemble`, use its
+For a library request, import `rrxasassemble`, use its
 [`service.assemble` contract](rxas-design.md#assemble-physical-rxas-with-optimization-off)
 and link the selected assembler image plus its documented dependency closure.
 The installed library client can select the installed `bin/providers`
-directory with the VM's `--provider-path`; the packed `llrxas` command already
+directory with the VM's `--provider-path`; the packed `rrxas` command already
 contains its providers.
 OFF, level 1 and level 2 have distinct contracts and qualification scopes.
 Rebuild changed private library layouts, import metadata
@@ -106,11 +106,11 @@ remain separate future work.
 ### RXAS cleanup and analysis strategies
 
 For an opt-in file route, enable `CREXX_BUILD_TARGET_IO=ON` and build the
-`llrxasopt` target. The existing optional target-I/O installation includes the
+`rrxasopt` target. The existing optional target-I/O installation includes the
 command and its library closure:
 
 ```sh
-llrxasopt --engine none -o optimized.rxas input.rxas
+rrxasopt --engine none -o optimized.rxas input.rxas
 rxas -n optimized.rxas
 ```
 
@@ -124,7 +124,7 @@ when no engine option is present.
 `--capabilities "layout dead copies assign"` requests structural branches,
 component/COPY cleanup and assignment without runtime predicate solving.
 `all` remains the default; `control` also enables structural layout. This rich
-text route can feed `llrxas -n -o program.rxbin optimized.rxas`, using Level L
+text route can feed `rrxas -n -o program.rxbin optimized.rxas`, using Level L
 assembly OFF. It is separate from numeric O1/O2; those selectors do not imply
 that rich target cleanup ran.
 Input preparation has a separate 5M-work threshold. `--prepare-work N` selects
@@ -241,7 +241,7 @@ Choose the service for the question your application needs answered:
 | `lltargetflow.analysis.projected` | Retained point-flow solver restricted to selected roots and fact families. |
 | `lltargetflow.analysis.contracts` | Structural construction/ownership contracts; no scalar point solve. |
 | `lltargetflow.analysis.relational` | Compatibility alias for the current mode; it adds no relational refinement. |
-| `llrxasssa.analysis` | Explicit RXAS endpoint requests over the native-derived persistent SSA kernel. |
+| `rrxasssa.analysis` | Explicit RXAS endpoint requests over the native-derived persistent SSA kernel. |
 | `llirssa.graph` / `.persistent` | Generic def/use graph and persistent storage/version kernel, respectively. |
 | `llirssair.analysis` / `.persistentanalysis` | Typed-IR adapters to those separate generic services. |
 
@@ -256,11 +256,11 @@ strategy heuristic or coverage router.
 This fragment assumes `source` is RXAS text and demonstrates the public selector:
 
 ```rexx
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 import lltargetcleanup
 
-frontend = .llrxasinput..reader()
+frontend = .rrxasinput..reader()
 parsed = frontend.parse(source as .binary,'client.rxas','client:target')
 if parsed.status() <> 0 then say parsed.diagnostic()
 else do
@@ -270,7 +270,7 @@ else do
   cleaned = lltargetcleanup..cleanup(reference module,affected,1000000,67108864,1000000,,0,engine)
   say cleaned.status() cleaned.message()
   result = cleaned.result()
-  emitted = llrxasoutput..render(reference result)
+  emitted = rrxasoutput..render(reference result)
 end
 ```
 
@@ -293,7 +293,7 @@ native assembler optimization.
 
 ### Inspect RXAS performance shapes without optimization
 
-The build-only `llrxaswarn` command gives advisory hints for LLMs and humans.
+The build-only `rrxaswarn` command gives advisory hints for LLMs and humans.
 It reads **RXAS**, not B/G/C source or RXBIN, through the existing shared
 UTF8/comment lexer. A small newline/token-shape recognizer selects structural
 hints; it constructs no LR parse, physical records, AST, target model, CFG or
@@ -304,22 +304,22 @@ changing VALUE semantics or ignoring aliases, lifetimes or required errors.
 With the toolchain packages already prepared:
 
 ```sh
-cmake --build cmake-build-debug --target llrxaswarn_bytecode
+cmake --build cmake-build-debug --target rrxaswarn_bytecode
 cmake-build-debug/bin/rxbvm --no-autoload \
-  cmake-build-debug/langtools/rxas/llrxaswarn-command-linked.rxbin -a input.rxas
+  cmake-build-debug/langtools/rxas/rrxaswarn-command-linked.rxbin -a input.rxas
 ```
 
 The VM's `-a` separates application arguments. Use `-a --format text input.rxas`
 for human text, `-a --help` for readable usage, or `-a --help-json` for structured
 help. No installed launcher or extra native provider is introduced.
 
-Default output is deterministic JSONL with schema `llrxaswarn.v1`: `header`,
+Default output is deterministic JSONL with schema `rrxaswarn.v1`: `header`,
 `warning` and `summary` records; a failure supplies `error`. Every record names
 `analysis: "structural"` and `proof: "not_requested"`. Findings contain a stable
 rule code, reason, suggestion, source positions, procedure and explicit evidence.
 Unknown sizes/counts/costs are `null`, not zero; `runtime_cost` and
 `elimination_safe` are always `null`. Existing observer/proof conclusions are
-not consumed. Structured help uses `llrxaswarn.help.v1` and includes each option's
+not consumed. Structured help uses `rrxaswarn.help.v1` and includes each option's
 name, type, default, bounds and purpose, the rules, evidence and output schema.
 
 The three initial rules are deliberately narrow:

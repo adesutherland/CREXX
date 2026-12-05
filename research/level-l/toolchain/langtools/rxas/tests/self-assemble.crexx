@@ -9,9 +9,9 @@ options levelb
 import rxfnsb
 import llir
 import lllimits
-import llrxasassemble
-import llrxasopt
-import llrxasoutput
+import rrxasassemble
+import rrxasopt
+import rrxasoutput
 import llfileoutput
 
 main: procedure = .int
@@ -70,18 +70,18 @@ process: procedure = .int
   arg sourcefile = .string, destination = .string, shared = .int, bounded = .int, capabilities = .string, richwork = .int, richbytes = .int, preparework = .int, level = .int, work = .int, bytes = .int, optwork = .int, optbytes = .int, limits = .lllimits..policy, checkpoint = .string
   encoding_started = .int; checkpoint_message = .string
   remainingwork = optwork; remainingbytes = optbytes
-  assembled = .llrxasassemble..result
-  rich = .llrxasopt..effortresult; encodedsource = .binary
+  assembled = .rrxasassemble..result
+  rich = .rrxasopt..effortresult; encodedsource = .binary
   state = .string; joint = .string
-  optimizer = .llrxasopt..service; started = .int; elapsed = .int
+  optimizer = .rrxasopt..service; started = .int; elapsed = .int
   do
     source = readbinary(sourcefile); sourcebytes = <blen>(source); name = basename(sourcefile)
-    assembler_service = .llrxasassemble..service()
+    assembler_service = .rrxasassemble..service()
     say 'SELFASSEMBLE_INPUT|module=' || name || '|input_bytes=' || sourcebytes || '|level=' || level
     say 'SELFASSEMBLE_LIMITS|source.bytes=2147483647|scan.work=2147483647|parse.work=2147483647|tree.entries=2147483647|assembly.work=' || work || '|assembly.bytes=' || bytes || '|optimization.work=' || optwork || '|optimization.bytes=' || optbytes
     if bounded then do
       say 'SELFASSEMBLE_EFFORT_LIMITS|total.work=' || optwork || '|total.bytes=' || optbytes || '|rich.work=' || richwork || '|rich.bytes=' || richbytes || '|preparation.work=' || preparework || '|queue.work=' || work || '|queue.bytes=' || bytes
-      optimizer = .llrxasopt..service()
+      optimizer = .rrxasopt..service()
       started = time('us')
       rich = optimizer.optimisebounded(reference source,name,'selfassemble:' || name,encodedsource,richwork,richbytes,work,bytes,2147483647,limits,preparework)
       elapsed = time('us') - started; if elapsed < 0 then elapsed = elapsed + 86400000000
@@ -95,7 +95,7 @@ process: procedure = .int
     end
     else if shared then do
       say 'SELFASSEMBLE_SHARED_LIMITS|engine=current|capabilities=' || capabilities || '|work=' || richwork || '|bytes=' || richbytes || '|preparation.work=' || preparework || '|entries=2147483647|encoding.level=' || level
-      optimizer = .llrxasopt..service()
+      optimizer = .rrxasopt..service()
       started = time('us')
       transformed = optimizer.optimise(source,name,'selfassemble:' || name,,'current',richwork,richbytes,2147483647,limits,preparework,capabilities)
       state = transformed.status()
@@ -108,7 +108,7 @@ process: procedure = .int
         if checkpoint_message \== '' then do; say 'FAIL|checkpoint|' || checkpoint_message; return 1; end
       end
       materialize_started = time('us')
-      source = llrxasoutput..materialize(reference rendered)
+      source = rrxasoutput..materialize(reference rendered)
       materialize_us = time('us') - materialize_started; if materialize_us < 0 then materialize_us = materialize_us + 86400000000
       say 'SELFASSEMBLE_SHARED_TIMING|parse_cleanup_render_receive_us=' || elapsed || '|materialize_us=' || materialize_us
     end

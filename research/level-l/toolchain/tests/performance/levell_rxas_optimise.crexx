@@ -7,8 +7,8 @@ import llir
 import lltarget
 import llrxascatalog
 import lltargetcleanup
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 import llfileoutput
 
 main: procedure = .int
@@ -31,9 +31,9 @@ main: procedure = .int
   if repeats < 1 | repeats > 32 then do; call usage(); return 2; end
   workcap = 1000000000000; bytecap = 268435456; entrycap = 1000000; preparecap = 5000000
   source = .binary; name = .string; message = .string; status = .string; reason = .string
-  frontend = .llrxasinput..reader; parsed = .llrxasinput..parsed
+  frontend = .rrxasinput..reader; parsed = .rrxasinput..parsed
   original = .lltarget..module; candidate = .lltarget..module; bodyvalue = .lltarget..body
-  cleaned = .lltargetcleanup..result; rendered = .llrxasoutput..emission; output = .llir..output
+  cleaned = .lltargetcleanup..result; rendered = .rrxasoutput..emission; output = .llir..output
   affected = .string[]
   started = .int; ended = .int; read_us = .int; prepare_us = .int; parse_us = .int; selection_us = .int
   cleanup_us = .int; render_us = .int; publish_us = .int; iteration = .int; i = .int; valid = .int
@@ -42,7 +42,7 @@ main: procedure = .int
     started = time('us'); source = readbinary(sourcefile); ended = time('us')
     read_us = ended - started; if read_us < 0 then read_us = read_us + 86400000000
     name = basename(sourcefile)
-    started = time('us'); frontend = .llrxasinput..reader(); ended = time('us')
+    started = time('us'); frontend = .rrxasinput..reader(); ended = time('us')
     prepare_us = ended - started; if prepare_us < 0 then prepare_us = prepare_us + 86400000000
     started = time('us')
     parsed = frontend.parse(source,name,'optimization-capabilities:' || name,,entrycap,bytecap,preparecap)
@@ -82,8 +82,8 @@ main: procedure = .int
       end
       else say 'OPT_CAP_CLEANUP|iteration=' || iteration || '|engine=none|capabilities=all|inclusive_us=0|status=keep|work=0|bytes=0|message=cleanup.disabled'
       started = time('us')
-      if engine = 'none' then rendered = llrxasoutput..render(reference original,bytecap,workcap)
-      else rendered = llrxasoutput..render(reference candidate,bytecap,workcap)
+      if engine = 'none' then rendered = rrxasoutput..render(reference original,bytecap,workcap)
+      else rendered = rrxasoutput..render(reference candidate,bytecap,workcap)
       message = rendered.error(); output = rendered.output()
       ended = time('us'); render_us = ended - started; if render_us < 0 then render_us = render_us + 86400000000
       say 'OPT_CAP_RENDER|iteration=' || iteration || '|inclusive_us=' || render_us || '|work=' || rendered.usedwork() || '|bytes=' || rendered.usedbytes() || '|output_bytes=' || output.bytes()

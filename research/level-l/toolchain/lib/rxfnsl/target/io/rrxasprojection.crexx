@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Numeric projection of shared parser records to RXAS. */
 options levelb
-namespace llrxasprojection expose layout
+namespace rrxasprojection expose layout
 import rxfnsb
 import llrecords
 

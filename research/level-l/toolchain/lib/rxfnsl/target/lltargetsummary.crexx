@@ -20,6 +20,14 @@ nextidentity: procedure = .int expose serial
   if serial = 9223372036854775807 then assembler signal "ERROR","LL_TARGET_SUMMARY: identities exhausted"
   serial = serial + 1
   return serial
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
 
 /** The enforced decimal ABI makes value-only synchronization nonobserving.
  * Other callback bits remain obligations of the existing storage/ABI owners. */
@@ -110,7 +118,7 @@ row: class
     end
     if owner.spend(8) = 0 | owner.reserve(128 + keybytes) = 0 then return 0
     if _family[0] >= capacity then do
-      capacity = max(31,capacity * 2 + 1)
+      capacity = imax(31,capacity * 2 + 1)
       if capacity > 9223372036854775807 <idiv> 8 then return owner.fail('limit','target.summary.bytes')
       if owner.spend(capacity + _family[0] * 2 + 1) = 0 | owner.reserve(capacity * 8) = 0 then return 0
       heads = .int[]; heads[capacity] = 0
@@ -248,7 +256,7 @@ siteproof: class
     if <refvalid>(_owner) = 0 then return 0
     parent = dereference _owner
     if parent.valid() = 0 | parent.identity() <> _identity then return 0
-    if _hasbodyview then return _bodyview.valid()
+    if _hasbodyview then do; bv_ref = reference _bodyview; bv = dereference bv_ref; return bv.valid(); end
     return 1
   status: method = .string
     if <refvalid>(_owner) = 0 then return 'invalid'
@@ -274,18 +282,20 @@ discardfact: class
     _proof = proof; _safe = safe; _outputs = outputs
     return
   valid: method = .int
-    return _proof.valid()
+    prf_ref = reference _proof; prf = dereference prf_ref; return prf.valid()
   status: method = .string
-    return _proof.status()
+    prf_ref = reference _proof; prf = dereference prf_ref; return prf.status()
   reason: method = .string
-    return _proof.reason()
+    prf_ref = reference _proof; prf = dereference prf_ref; return prf.reason()
   safeifdead: method = .int
     return valid() & status() = 'proved' & _safe
   outputs: method = .int
-    call _proof.require(); return _outputs[0]
+    prf_ref = reference _proof; prf = dereference prf_ref
+    call prf.require(); return _outputs[0]
   outputdomain: method = .int
     arg ordinal = .int
-    call _proof.require()
+    prf_ref = reference _proof; prf = dereference prf_ref
+    call prf.require()
     if ordinal < 1 | ordinal > _outputs[0] then assembler signal "ERROR","LL_TARGET_SITE: output domain ordinal"
     return _outputs[ordinal]
 
@@ -313,17 +323,21 @@ rolefact: class
     _binding = points.unprovedstorage('target.footprint.abi.resource.checkpoint')
     return
   valid: method = .int
-    if _proof.valid() = 0 | _binding.valid() = 0 then return 0
-    if _hasresource then return _resource.valid()
+    prf_ref = reference _proof; prf = dereference prf_ref
+    bnd_ref = reference _binding; bnd = dereference bnd_ref
+    if prf.valid() = 0 | bnd.valid() = 0 then return 0
+    if _hasresource then do; res_ref = reference _resource; res = dereference res_ref; return res.valid(); end
     return 1
   status: method = .string
-    if _proof.status() = 'limit' then return 'limit'
+    prf_ref = reference _proof; prf = dereference prf_ref
+    if prf.status() = 'limit' then return 'limit'
     if valid() = 0 then return 'invalid'
-    return _proof.status()
+    return prf.status()
   reason: method = .string
-    if _proof.status() = 'limit' then return _proof.reason()
+    prf_ref = reference _proof; prf = dereference prf_ref
+    if prf.status() = 'limit' then return prf.reason()
     if valid() = 0 then return 'target.footprint.resource.expired.or.replaced'
-    return _proof.reason()
+    return prf.reason()
   require: method = .void
     if status() <> 'proved' then assembler signal "ERROR","LL_TARGET_SITE: unavailable footprint role"
     return
@@ -361,20 +375,20 @@ constraintfact: class
     _proof = proof; _kind = kind; _bank = bank; _first = first; _width = width; _members = members
     return
   valid: method = .int
-    return _proof.valid()
+    prf_ref = reference _proof; prf = dereference prf_ref; return prf.valid()
   kind: method = .string
-    call _proof.require(); return _kind
+    prf_ref = reference _proof; prf = dereference prf_ref; call prf.require(); return _kind
   bank: method = .string
-    call _proof.require(); return _bank
+    prf_ref = reference _proof; prf = dereference prf_ref; call prf.require(); return _bank
   first: method = .int
-    call _proof.require(); return _first
+    prf_ref = reference _proof; prf = dereference prf_ref; call prf.require(); return _first
   width: method = .int
-    call _proof.require(); return _width
+    prf_ref = reference _proof; prf = dereference prf_ref; call prf.require(); return _width
   roles: method = .int
-    call _proof.require(); return _members[0]
+    prf_ref = reference _proof; prf = dereference prf_ref; call prf.require(); return _members[0]
   role: method = .int
     arg ordinal = .int
-    call _proof.require()
+    prf_ref = reference _proof; prf = dereference prf_ref; call prf.require()
     if ordinal < 1 | ordinal > _members[0] then assembler signal "ERROR","LL_TARGET_SITE: constraint member ordinal"
     return _members[ordinal]
 
@@ -392,17 +406,20 @@ footprintfact: class
     _proof = proof; _roles = roles; _constraints = constraints; _abi = abi
     return
   valid: method = .int
-    if _proof.valid() = 0 then return 0
-    do i = 1 to _abi[0]; if _abi[i].valid() = 0 then return 0; end
+    prf_ref = reference _proof; prf = dereference prf_ref
+    if prf.valid() = 0 then return 0
+    do i = 1 to _abi[0]; abi_ref = reference _abi[i]; abi_item = dereference abi_ref; if abi_item.valid() = 0 then return 0; end
     return 1
   status: method = .string
-    if _proof.status() = 'limit' then return 'limit'
+    prf_ref = reference _proof; prf = dereference prf_ref
+    if prf.status() = 'limit' then return 'limit'
     if valid() = 0 then return 'invalid'
-    return _proof.status()
+    return prf.status()
   reason: method = .string
-    if _proof.status() = 'limit' then return _proof.reason()
+    prf_ref = reference _proof; prf = dereference prf_ref
+    if prf.status() = 'limit' then return prf.reason()
     if valid() = 0 then return 'target.footprint.abi.owner.expired.or.replaced'
-    return _proof.reason()
+    return prf.reason()
   require: method = .void
     if status() <> 'proved' then assembler signal "ERROR","LL_TARGET_SITE: unavailable footprint enumeration"
     return
@@ -823,7 +840,9 @@ analysis: class
     return 0
   abiaction: method = .int
     arg action = .lltargettransfer..action
-    return action.effectkind() = 'callback' & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0
+    if action.effectkind() \== 'callback' then return 0
+    det = action.detail()
+    return det == 'catalog.callback.abi' | det == 'catalog.callback.departure'
   abiedge: method = .int
     arg edge = .lltargetcfg..edge, cfg = .lltargetcfg..graph
     if edge.regioncomplete() = 0 then return 1
@@ -832,7 +851,8 @@ analysis: class
     profile_ref = cfg.profile(); profile = dereference profile_ref
     if profile.premise() <> 'canonical' then return 0
     /* Empty logical region exits do not prove absent physical-frame cleanup. */
-    if wordpos(edge.role(),'terminal unwind') > 0 then return 1
+    erole = edge.role()
+    if erole == 'terminal' | erole == 'unwind' then return 1
     if edge.targetblock() = 0 & edge.boundarykind() <> '' then return 1
     return 0
   /** Physical departure effects remain separate from local transformations. */
@@ -1091,14 +1111,14 @@ analysis: class
         key = domain.key()
       end
       ignored = rowadd(result,family,operation,key,instruction.opid(),definite)
-      if kind = 'observe' then ignored = rowadd(result,observedfamily,'read',key,instruction.opid(),definite)
-      if whole & wordpos(kind,'read observe transport write clear derive') > 0 then do
+      if kind == 'observe' then ignored = rowadd(result,observedfamily,'read',key,instruction.opid(),definite)
+      if whole & (kind == 'read' | kind == 'observe' | kind == 'transport' | kind == 'write' | kind == 'clear' | kind == 'derive') then do
         ignored = rowadd(result,'flags',operation,'*',instruction.opid(),definite)
-        if kind = 'transport' & action.sourcekind() = 'reference' then ignored = rowadd(result,'flags','read','*',instruction.opid(),0)
+        if kind == 'transport' & action.sourcekind() == 'reference' then ignored = rowadd(result,'flags','read','*',instruction.opid(),0)
       end
-      if action.certainty() = 'unknown' then ignored = rowunknown(result,family)
+      if action.certainty() == 'unknown' then ignored = rowunknown(result,family)
       call symboliceffect(result,instruction,action.subject(),operation,key,profile,action.ordinal())
-      if action.sourcekind() = 'reference' & wordpos(kind,'transport derive write flagwrite capture status resize') > 0 then do
+      if action.sourcekind() == 'reference' & (kind == 'transport' | kind == 'derive' | kind == 'write' | kind == 'flagwrite' | kind == 'capture' | kind == 'status' | kind == 'resize') then do
         ignored = rowadd(result,family,'read',key,instruction.opid(),0)
         call symboliceffect(result,instruction,action.sourceid(),'read',key,profile,action.ordinal())
       end
@@ -1149,13 +1169,13 @@ analysis: class
       end
       return
     end
-    if wordpos(kind,'write transport derive clear resize lifetime link swap') = 0 then return
+    if kind \== 'write' & kind \== 'transport' & kind \== 'derive' & kind \== 'clear' & kind \== 'resize' & kind \== 'lifetime' & kind \== 'link' & kind \== 'swap' then return
     if effect.subject() = 0 then do; ignored = rowunknown(result,'arguments'); return; end
     view = transfers.ref(effect.subject())
-    if view.kind() = 'address' | view.bank() <> 'a' then do; ignored = rowunknown(result,'arguments'); return; end
+    if view.kind() == 'address' | view.bank() \== 'a' then do; ignored = rowunknown(result,'arguments'); return; end
     if view.index() < 1 then return
     ignored = rowadd(result,'arguments','write','argument.' || view.index(),executing.opid(),0)
-    if wordpos(kind,'write transport derive resize') > 0 then ignored = rowadd(result,'arguments','retain','argument.' || view.index(),executing.opid(),0)
+    if kind == 'write' | kind == 'transport' | kind == 'derive' | kind == 'resize' then ignored = rowadd(result,'arguments','retain','argument.' || view.index(),executing.opid(),0)
     return
   /** Cold exit metadata is executable only on its edge, not at the
    * declaration. Summaries expose those writes and saved-base reads through
@@ -1238,10 +1258,18 @@ analysis: class
         instruction = profile.instruction(record.id()); direct = _direct[f] as .row
         if cfg.projectedop(record.id()) = 0 then do; ignored = rowunknown(direct,'control'); _returnunknown[f] = 1; _direct[f] = direct as .object; iterate; end
         if flow.reached(record.id()) = 0 then do; _direct[f] = direct as .object; iterate; end
-        do familyordinal = 1 to 12
-          family = word('effects references components flags numeric signals order control values observations ownership calls',familyordinal)
-          if instruction.complete(family) = 0 then ignored = rowunknown(direct,family)
-        end
+        if instruction.complete('effects') = 0 then ignored = rowunknown(direct,'effects')
+        if instruction.complete('references') = 0 then ignored = rowunknown(direct,'references')
+        if instruction.complete('components') = 0 then ignored = rowunknown(direct,'components')
+        if instruction.complete('flags') = 0 then ignored = rowunknown(direct,'flags')
+        if instruction.complete('numeric') = 0 then ignored = rowunknown(direct,'numeric')
+        if instruction.complete('signals') = 0 then ignored = rowunknown(direct,'signals')
+        if instruction.complete('order') = 0 then ignored = rowunknown(direct,'order')
+        if instruction.complete('control') = 0 then ignored = rowunknown(direct,'control')
+        if instruction.complete('values') = 0 then ignored = rowunknown(direct,'values')
+        if instruction.complete('observations') = 0 then ignored = rowunknown(direct,'observations')
+        if instruction.complete('ownership') = 0 then ignored = rowunknown(direct,'ownership')
+        if instruction.complete('calls') = 0 then ignored = rowunknown(direct,'calls')
         if record.kind() = 'instruction' then do
           if spend(1) = 0 then return
           if catalog.framecontrolstate(record.opcode()) <> 'known' then ignored = rowunknown(direct,'framecontrol')
@@ -1448,7 +1476,7 @@ analysis: class
         countkind = 'captured'; phase = 'after-initializer'
         value = item.operand(countordinal); counter = flow.captureat(sourceop,value.bank(),value.index())
         if counter.active() = 0 then counter = flow.storageat(sourceop,value.bank(),value.index())
-        value = item.operand(catalog.callwindow(item.opcode())); bank = value.bank(); first = value.index(); span = max(0,count + 1)
+        value = item.operand(catalog.callwindow(item.opcode())); bank = value.bank(); first = value.index(); span = imax(0,count + 1)
         target = flow.targetat(sourceop)
         if target.status() <> 'proved' then do; state = 'unknown'; if reason = '' then reason = 'target.layout.ingress.unproved'; end
         else do
@@ -1467,7 +1495,7 @@ analysis: class
     if countkind = 'captured' then do
       if counter.active() = 0 then do; state = 'unknown'; if reason = '' then reason = 'target.layout.count.binding.unproved'; end
     end
-    if sitespend(max(0,count) + max(0,sourceop - _layoutpresent[0]) + 1) = 0 | sitereserve(max(0,count) * 64 + max(0,sourceop - _layoutpresent[0]) * 24 + 192) = 0 then return .layoutfact(.siteproof(reference self,'limit',_sitefailure))
+    if sitespend(imax(0,count) + imax(0,sourceop - _layoutpresent[0]) + 1) = 0 | sitereserve(imax(0,count) * 64 + imax(0,sourceop - _layoutpresent[0]) * 24 + 192) = 0 then return .layoutfact(.siteproof(reference self,'limit',_sitefailure))
     do i = 1 to count
       actuals[i] = flow.captureargument(sourceop,i)
       selectedbinding = actuals[i]
@@ -1490,10 +1518,13 @@ analysis: class
     state = 'proved'; reason = ''; safe = 1; ownershipproved = 1
     if item.kind() <> 'instruction' then do; state = 'unknown'; reason = 'target.discard.not.instruction'; safe = 0; end
     else do
-      do i = 1 to 7
-        family = word('effects references components observations ownership bindings order',i)
-        if instruction.complete(family) = 0 then do; state = 'unknown'; reason = instruction.unknownreason(family); safe = 0; end
-      end
+      if instruction.complete('effects') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('effects'); safe = 0; end
+      if instruction.complete('references') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('references'); safe = 0; end
+      if instruction.complete('components') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('components'); safe = 0; end
+      if instruction.complete('observations') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('observations'); safe = 0; end
+      if instruction.complete('ownership') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('ownership'); safe = 0; end
+      if instruction.complete('bindings') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('bindings'); safe = 0; end
+      if instruction.complete('order') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('order'); safe = 0; end
       if catalog.flow(item.opcode()) <> 0 | catalog.callinvokes(item.opcode()) | catalog.selectionkind(item.opcode()) <> 0 then do; state = 'unknown'; reason = 'target.discard.control.or.selection'; safe = 0; end
       if llrxas..localeffecteligible(item.opcode()) = 0 then do; state = 'unknown'; reason = 'target.discard.external.observable'; safe = 0; end
     end
@@ -1507,8 +1538,8 @@ analysis: class
         if _sitefailure <> '' then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
         state = 'unknown'; reason = 'target.discard.callback.unproved'; safe = 0; iterate
       end
-      if wordpos(kind,'read observe write clear transport derive flagwrite capture status') = 0 then do; state = 'unknown'; reason = 'target.discard.residual.' || kind; safe = 0; end
-      if action.subject() > 0 & wordpos(kind,'write clear transport derive') > 0 then do
+      if kind \== 'read' & kind \== 'observe' & kind \== 'write' & kind \== 'clear' & kind \== 'transport' & kind \== 'derive' & kind \== 'flagwrite' & kind \== 'capture' & kind \== 'status' then do; state = 'unknown'; reason = 'target.discard.residual.' || kind; safe = 0; end
+      if action.subject() > 0 & (kind == 'write' | kind == 'clear' | kind == 'transport' | kind == 'derive') then do
         do d = 1 to profile.domains()
           if sitespend(1) = 0 then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
           domain = profile.domain(d)
@@ -1564,7 +1595,7 @@ analysis: class
         end
       end
     end
-    if sitespend(max(0,sourceop - _discardpresent[0]) + 1) = 0 | sitereserve(max(0,sourceop - _discardpresent[0]) * 24 + 128) = 0 then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
+    if sitespend(imax(0,sourceop - _discardpresent[0]) + 1) = 0 | sitereserve(imax(0,sourceop - _discardpresent[0]) * 24 + 128) = 0 then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
     result = .discardfact(.siteproof(reference self,state,reason),safe,outputs)
     _discardfacts[sourceop] = result; _discardpresent[sourceop] = 1
     return result
@@ -1582,11 +1613,10 @@ analysis: class
     binding = .lltargetflow..storagefact; view = .lltargettransfer..refview; action = .lltargettransfer..action
     value = .lltarget..operand; field = .lltarget..operand; layout = .layoutfact
     proof = .siteproof(reference self,'proved')
-    do i = 1 to 3
-      family = word('references bindings order',i)
-      if instruction.complete(family) = 0 then do; state = 'unknown'; reason = instruction.unknownreason(family); end
-    end
-    if sitespend(item.registerrefs() * (instruction.references() + instruction.actions() + 1) + max(0,sourceop - _footprintpresent[0]) + 1) = 0 | sitereserve(item.registerrefs() * 192 + max(0,sourceop - _footprintpresent[0]) * 24 + 128) = 0 then return .footprintfact(.siteproof(reference self,'limit',_sitefailure),roles,constraints)
+    if instruction.complete('references') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('references'); end
+    if instruction.complete('bindings') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('bindings'); end
+    if instruction.complete('order') = 0 then do; state = 'unknown'; reason = instruction.unknownreason('order'); end
+    if sitespend(item.registerrefs() * (instruction.references() + instruction.actions() + 1) + imax(0,sourceop - _footprintpresent[0]) + 1) = 0 | sitereserve(item.registerrefs() * 192 + imax(0,sourceop - _footprintpresent[0]) * 24 + 128) = 0 then return .footprintfact(.siteproof(reference self,'limit',_sitefailure),roles,constraints)
     do i = 1 to instruction.actions()
       if sitespend(1) = 0 then return .footprintfact(.siteproof(reference self,'limit',_sitefailure),roles,constraints)
       action = instruction.action(i)
@@ -1618,7 +1648,8 @@ analysis: class
           if view.bank() <> value.bank() | view.index() <> value.index() then iterate
           do k = 1 to instruction.actions()
             action = instruction.action(k)
-            if wordpos(action.effectkind(),'link unlink swap') > 0 then fixed = 1
+            ek = action.effectkind()
+            if ek == 'link' | ek == 'unlink' | ek == 'swap' then fixed = 1
             if found then iterate
             used = action.subject() = view.id()
             if action.sourcekind() = 'reference' & action.sourceid() = view.id() then used = 1
@@ -1805,7 +1836,7 @@ analysis: class
     bodyflow = view.points(); flow = dereference bodyflow; source = dereference provider_ref
     profile_ref = view.transfers(); profile = dereference profile_ref; cfg_ref = view.cfg(); cfg = dereference cfg_ref
     body = view.body()
-    if sitespend(body.records() * 8 + max(0,sourceop - _restorepresent[0]) + 1) = 0 | sitereserve(body.records() * 24 + max(0,sourceop - _restorepresent[0]) * 24 + 192) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+    if sitespend(body.records() * 8 + imax(0,sourceop - _restorepresent[0]) + 1) = 0 | sitereserve(body.records() * 24 + imax(0,sourceop - _restorepresent[0]) * 24 + 192) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
     do i = 1 to body.records()
       item = body.record(i)
       /* Numeric delta needs a may-write bound, not a selected exit path.
@@ -2006,7 +2037,7 @@ analysis: class
     if depth = 0 then return .effectfact(reference self,may,0,1,'target.summary.must.depth',1)
     /* Each recursive step receives its own active vector. Preflight their
      * worst permitted logical extent before the first vector is allocated. */
-    levels = min(depth,max(1,_direct[0])) + 2
+    levels = imin(depth,imax(1,_direct[0])) + 2
     if (_bytes < 0 | (_direct[0]) < 0 | (8 * levels) < 1 | (_direct[0]) > (9223372036854775807 - _bytes) <idiv> (8 * levels) | _bytes + (_direct[0]) * (8 * levels) > (lllimits..remaining(_bytelimit,_sitebytes))) then do
       if lllimits..admit('target.summary.must.bytes',lllimits..remaining(_bytelimit,_sitebytes),_bytes,_direct[0],8 * levels) = 0 then return .effectfact(reference self,may,0,1,'target.summary.must.bytes',1)
     end

@@ -2,7 +2,7 @@
 options levelb
 import rxfnsb
 import lllimits
-import llrxasassemble
+import rrxasassemble
 import llfileoutput
 import llsource
 
@@ -72,8 +72,8 @@ process: procedure = .int
   arg sourcefile = .string, destination = .string, work = .int, bytes = .int, level = .int, optwork = .int, optbytes = .int
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
-    assembler_service = .llrxasassemble..service()
-    assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes,,level,optwork,optbytes)
+    assembler_service = .rrxasassemble..service()
+    assembled = assembler_service.assemble(source,name,'rrxas:' || name,work,bytes,,level,optwork,optbytes)
     say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
     say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
     if assembled.status() <> 'ok' then do
@@ -89,9 +89,9 @@ process: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: llrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
+  say 'Usage: rrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
   say 'Research RXAS levels. 0 disables optimization (default). 1 runs compact legacy optimization. 2 adds aggregate views and widens guarded byte-copy loops.'
-  say 'Current/SSA analysis strategies remain separate explicit llrxasopt choices.'
+  say 'Current/SSA analysis strategies remain separate explicit rrxasopt choices.'
   say 'Work/byte options are advisory thresholds: a deduplicated stderr warning continues complete validation and publication.'
   say 'Invalid input, representation overflow and publication failures still fail; direct library requests remain strict by default.'
   return

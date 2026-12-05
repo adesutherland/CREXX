@@ -2,10 +2,10 @@
 options levelb
 import rxfnsb
 import rxjson
-import llrxasgrammar
+import rrxasgrammar
 import lllanguage
 import llcore
-import llrxasrecords
+import rrxasrecords
 import llsource
 import llrxas
 
@@ -56,7 +56,7 @@ main: procedure = .int
     if <blen>(source) > readbytes then do
       call failure format,'limit','source byte limit'; return 1
     end
-    language = llrxasgrammar..language()
+    language = rrxasgrammar..language()
     comments = language.comments()
     prepared = .llsource..prepared(source,language.encoding(),'','',readbytes,0,comments,readwork,0)
     status = prepared.status()
@@ -410,9 +410,9 @@ warner: class
     source = dereference _source
     token = (<at..binary>(first,extent) source)
     do
-      count = llrxasrecords..stringlength(token)
+      count = rrxasrecords..stringlength(token)
       if count >= 0 & count <= 1024 then do
-        text = llrxasrecords..stringbytes(token,count) as .string
+        text = rrxasrecords..stringbytes(token,count) as .string
         _sourcefiles[row] = clip(text); _sourcecut[row] = length(text) > 256
         _sourcestep[row] = 1
         return
@@ -428,10 +428,10 @@ warner: class
     return 1
   header: method = .void
     if _format == 'text' then do
-      say 'llrxaswarn: structural RXAS advisories; no optimizer or proofs requested.'
+      say 'rrxaswarn: structural RXAS advisories; no optimizer or proofs requested.'
       say 'Input:' _input '| lexical inspection does not establish syntax or assembly validity; display_truncated=' || boolean(_inputcut)
     end
-    else say '{"schema":"llrxaswarn.v1","type":"header","analysis":"structural","proof":"not_requested","advisory":true,"input":' || rxjson..jsonquote(_input) || ',"ingress":"shared_lexer_spans","syntax_validity":"not_checked","assembly_validity":"not_checked","display_truncated":' || boolean(_inputcut) || '}'
+    else say '{"schema":"rrxaswarn.v1","type":"header","analysis":"structural","proof":"not_requested","advisory":true,"input":' || rxjson..jsonquote(_input) || ',"ingress":"shared_lexer_spans","syntax_validity":"not_checked","assembly_validity":"not_checked","display_truncated":' || boolean(_inputcut) || '}'
     return
   location: method = .string
     arg row = .int
@@ -483,19 +483,19 @@ warner: class
       say '  evidence=' || evidence
       say '  suggestion=' || suggestion || ' runtime_cost=unknown; elimination_safe=unknown; display_truncated=' || boolean(cut)
     end
-    else say '{"schema":"llrxaswarn.v1","type":"warning","rule":' || rxjson..jsonquote(code) || ',"analysis":"structural","proof":"not_requested","advisory":true,"location":' || location(row) || ',"procedure":' || rxjson..jsonquote(_procnames[_procedure[row] + 1]) || ',"reason":' || rxjson..jsonquote(message) || ',"suggestion":' || rxjson..jsonquote(suggestion) || ',"evidence":' || evidence || ',"runtime_cost":null,"elimination_safe":null,"display_truncated":' || boolean(cut) || '}'
+    else say '{"schema":"rrxaswarn.v1","type":"warning","rule":' || rxjson..jsonquote(code) || ',"analysis":"structural","proof":"not_requested","advisory":true,"location":' || location(row) || ',"procedure":' || rxjson..jsonquote(_procnames[_procedure[row] + 1]) || ',"reason":' || rxjson..jsonquote(message) || ',"suggestion":' || rxjson..jsonquote(suggestion) || ',"evidence":' || evidence || ',"runtime_cost":null,"elimination_safe":null,"display_truncated":' || boolean(cut) || '}'
     return
   summary: method = .void
     arg status = .string
     if _format == 'text' then say 'summary status=' || status || ' scan_complete=' || boolean(_complete) || ' warnings_matched=' || _matched || ' warnings_reported=' || _reported || ' output_truncated=' || boolean(_matched > _reported) || ' records=' || _records || ' records_scanned=' || _records || ' sparse_events=' || _events || ' tokens=' || _tokenlimit || ' tokens_scanned=' || _visited || ' skipped_directives=' || _skipped || ' unrecognized_shapes=' || _unrecognized || ' scan_work=' || (_initial - _remaining) || ' reader_work=unknown reader_bytes=unknown'
-    else say '{"schema":"llrxaswarn.v1","type":"summary","status":' || rxjson..jsonquote(status) || ',"analysis":"structural","proof":"not_requested","lexical_complete":true,"scan_complete":' || boolean(_complete) || ',"warnings_matched":' || _matched || ',"warnings_reported":' || _reported || ',"output_truncated":' || boolean(_matched > _reported) || ',"display_truncated":' || boolean(_displaycut) || ',"source_bytes":' || _sourcebytes || ',"records":' || _records || ',"records_scanned":' || _records || ',"sparse_events":' || _events || ',"tokens":' || _tokenlimit || ',"tokens_scanned":' || _visited || ',"skipped_directives":' || _skipped || ',"unrecognized_shapes":' || _unrecognized || ',"scan_work":' || (_initial - _remaining) || ',"reader_work":null,"reader_bytes":null}'
+    else say '{"schema":"rrxaswarn.v1","type":"summary","status":' || rxjson..jsonquote(status) || ',"analysis":"structural","proof":"not_requested","lexical_complete":true,"scan_complete":' || boolean(_complete) || ',"warnings_matched":' || _matched || ',"warnings_reported":' || _reported || ',"output_truncated":' || boolean(_matched > _reported) || ',"display_truncated":' || boolean(_displaycut) || ',"source_bytes":' || _sourcebytes || ',"records":' || _records || ',"records_scanned":' || _records || ',"sparse_events":' || _events || ',"tokens":' || _tokenlimit || ',"tokens_scanned":' || _visited || ',"skipped_directives":' || _skipped || ',"unrecognized_shapes":' || _unrecognized || ',"scan_work":' || (_initial - _remaining) || ',"reader_work":null,"reader_bytes":null}'
     return
 
 /** Text is never used to quote JSON: rxjson owns escaping, including controls. */
 failure: procedure = .void
   arg format = .string, status = .string, reason = .string, offset = -1
-  if format == 'text' then say 'llrxaswarn: ' || status || ': ' || clip(reason) || ' scan_complete=false display_truncated=' || boolean(length(reason) > 256)
-  else say '{"schema":"llrxaswarn.v1","type":"error","analysis":"structural","proof":"not_requested","status":' || rxjson..jsonquote(status) || ',"reason":' || rxjson..jsonquote(clip(reason)) || ',"rxas_offset":' || nullable(offset) || ',"scan_complete":false,"display_truncated":' || boolean(length(reason) > 256) || '}'
+  if format == 'text' then say 'rrxaswarn: ' || status || ': ' || clip(reason) || ' scan_complete=false display_truncated=' || boolean(length(reason) > 256)
+  else say '{"schema":"rrxaswarn.v1","type":"error","analysis":"structural","proof":"not_requested","status":' || rxjson..jsonquote(status) || ',"reason":' || rxjson..jsonquote(clip(reason)) || ',"rxas_offset":' || nullable(offset) || ',"scan_complete":false,"display_truncated":' || boolean(length(reason) > 256) || '}'
   return
 
 nullable: procedure = .string
@@ -548,7 +548,7 @@ optionhelp: procedure = .string
     when '--max-warnings' then return '{"name":"--max-warnings","type":"integer","default":200,"minimum":0,"maximum":9223372036854775807,"purpose":"Maximum displayed warnings; zero requests only the complete census."}'
     when '--large-bytes' then return '{"name":"--large-bytes","type":"integer","default":65536,"minimum":1,"maximum":9223372036854775807,"purpose":"PW003 threshold: decoded B bytes or raw S source-spelling bytes, including quotes/escapes."}'
     when '--help' then return '{"name":"--help","alias":"-h","type":"flag","default":false,"purpose":"Show readable usage, options, rules and limits without reading input."}'
-    when '--help-json' then return '{"name":"--help-json","type":"flag","default":false,"purpose":"Show llrxaswarn.help.v1 structured options, rules, evidence and field schemas without reading input."}'
+    when '--help-json' then return '{"name":"--help-json","type":"flag","default":false,"purpose":"Show rrxaswarn.help.v1 structured options, rules, evidence and field schemas without reading input."}'
   end
   return '{}'
 showhelp: procedure = .void
@@ -556,19 +556,19 @@ showhelp: procedure = .void
   purpose = 'Inspect RXAS lexical/structural shapes without running the optimizer, target binder, CFG, solver or program. False positives are intentional; warnings never authorize transformations. Lexical inspection does not establish assembly validity or syntax validity.'
   limits = 'Shared lexer/source work and source bytes are logical allowances, not CPU/RSS or whole-process memory caps. Advisory scan work counts token/record/operand/key/event visits and bounded filename decoding. No retries, cap resets or proof requests. max-records counts nonempty logical records, including ignored directives and each leading label, not tokens. max-warnings=0 still completes the census.'
   locations = 'RXAS byte spans are exact zero-based half-open source positions. Authored/generated coordinates are a last same-procedure .srcstep association, not execution positions. Decode only a displayed filename token of at most 1024 source bytes; otherwise fall back to RXAS span. No source file is opened through metadata. Display fields are capped at 256 Unicode characters with a flag; literal contents are never printed.'
-  schema = 'Default JSONL schema llrxaswarn.v1: header, warning, summary; failures use error. All records say analysis=structural and proof=not_requested. Header has syntax_validity=not_checked and assembly_validity=not_checked. Warning runtime_cost=null and elimination_safe=null mean unknown, not zero. Summary separates lexical_complete, scan_complete and output_truncated. --format text shows the same findings. --help-json uses llrxaswarn.help.v1.'
+  schema = 'Default JSONL schema rrxaswarn.v1: header, warning, summary; failures use error. All records say analysis=structural and proof=not_requested. Header has syntax_validity=not_checked and assembly_validity=not_checked. Warning runtime_cost=null and elimination_safe=null mean unknown, not zero. Summary separates lexical_complete, scan_complete and output_truncated. --format text shows the same findings. --help-json uses rrxaswarn.help.v1.'
   fields = '{"header":{"input":"string","ingress":"shared_lexer_spans","syntax_validity":"not_checked","assembly_validity":"not_checked","display_truncated":"boolean"},"warning":{"rule":"PW001|PW002|PW003","advisory":"true","location":"location object","procedure":"string","reason":"string","suggestion":"string","evidence":"rule-specific object","runtime_cost":"null","elimination_safe":"null","display_truncated":"boolean"},"location":{"input":"logical RXAS basename","rxas_start":"zero-based byte offset","rxas_finish":"exclusive byte offset","source_file":"string|null","source_line":"integer|null","source_column":"integer|null","association":"rxas_span|last_srcstep_same_procedure"},"evidence":{"PW001":{"copy_form":"whole-value|string|whole-binary","lexical_interval_depth":"positive integer","operand_bytes":"known binary bytes|null","iterations":"null"},"PW002":{"helper":"rxfnsb.binsubstr|rxfnsb.substr","reference_kind":"P","executed_call":"null","input_bytes":"null","result_bytes":"null","iterations":"null"},"PW003":{"literal":"bounded name","kind":"S|B","operand_extent_kind":"source_spelling","operand_bytes":"raw token source bytes","decoded_bytes":"binary bytes|null for S","static_references":"integer","large_threshold":"integer","first_use":"location object","allocation_bytes_per_execution":"null"}},"summary":{"status":"ok|limit","lexical_complete":"true","scan_complete":"boolean","warnings_matched":"integer","warnings_reported":"integer","output_truncated":"boolean","display_truncated":"boolean","source_bytes":"integer","records":"logical records seen","records_scanned":"logical records seen","sparse_events":"retained scalar events","tokens":"shared lexer token count","tokens_scanned":"advisory token visits","skipped_directives":"ignored directives","unrecognized_shapes":"unrecognized record/operand shapes","scan_work":"advisory visit/key accounting","reader_work":"null: shared lexer does not expose settled work","reader_bytes":"null: shared lexer does not expose settled bytes"},"error":{"status":"options|input|limit","reason":"string","rxas_offset":"integer|null","scan_complete":"false","display_truncated":"boolean"}}'
-  examples = 'Build: cmake --build cmake-build-debug --target llrxaswarn_bytecode. Run: cmake-build-debug/bin/rxbvm --no-autoload cmake-build-debug/langtools/rxas/llrxaswarn-command-linked.rxbin -a input.rxas. Human: use -a --format text input.rxas. Structured help: use -a --help-json. VM application arguments require -a.'
+  examples = 'Build: cmake --build cmake-build-debug --target rrxaswarn_bytecode. Run: cmake-build-debug/bin/rxbvm --no-autoload cmake-build-debug/langtools/rxas/rrxaswarn-command-linked.rxbin -a input.rxas. Human: use -a --format text input.rxas. Structured help: use -a --help-json. VM application arguments require -a.'
   costs = 'Existing source preparation supplies UTF8 checks and byte-preserving comment masking; a borrowed shared scanner supplies one owned token snapshot without the request layer recopy. No LR parser, physical records, AST or target model is built. Later passes retain sparse scalars, positions and bounded names; no literal content is decoded or compared. Metadata payloads are skipped. Existing observer/proof conclusions are not ingested in v1. Measurements are still needed to establish runtime cost.'
   misses = 'This is a newline/token-shape recognizer, not a second syntax validator. It recognizes leading function/label tokens, selected .const/.srcstep shapes and single-token comma-separated instruction operands. Other shapes are counted and skipped. Symbolic tokens above 1024 source bytes are not matched. Forward/ambiguous aliases, conditional/dynamic edges, indirect helpers and unknown syntax may be missed. Failed lexing refuses; lexically valid malformed RXAS may complete and may warn. Raw S spelling is not decoded size.'
   exits = 'Exit 0: help or completed advisory scan, including warnings/output truncation. Exit 2: malformed options. Exit 1: input/lexical/resource failure, scan_complete=false. Unknown/ambiguous labels do not establish PW001 intervals. No input, optimized output or generation artifacts are modified.'
   if structured then do
     optionrows = '[' || optionhelp('--format') || ',' || optionhelp('--read-work') || ',' || optionhelp('--read-bytes') || ',' || optionhelp('--scan-work') || ',' || optionhelp('--max-records') || ',' || optionhelp('--max-warnings') || ',' || optionhelp('--large-bytes') || ',' || optionhelp('--help') || ',' || optionhelp('--help-json') || ']'
-    say '{"schema":"llrxaswarn.help.v1","type":"help","analysis":"structural","proof":"not_requested","usage":"llrxaswarn [--format jsonl|text] [LIMIT OPTIONS] input.rxas","purpose":' || rxjson..jsonquote(purpose) || ',"options":' || optionrows || ',"input":{"name":"input.rxas","type":"path","required":true,"format":"RXAS source bytes"},"rules":[{"code":"PW001","description":' || rxjson..jsonquote(rulehelp('PW001')) || '},{"code":"PW002","description":' || rxjson..jsonquote(rulehelp('PW002')) || '},{"code":"PW003","description":' || rxjson..jsonquote(rulehelp('PW003')) || '}],"limits":' || rxjson..jsonquote(limits) || ',"locations":' || rxjson..jsonquote(locations) || ',"output":' || rxjson..jsonquote(schema) || ',"field_schema":' || fields || ',"examples":' || rxjson..jsonquote(examples) || ',"costs":' || rxjson..jsonquote(costs) || ',"misses":' || rxjson..jsonquote(misses) || ',"exit_codes":' || rxjson..jsonquote(exits) || '}'
+    say '{"schema":"rrxaswarn.help.v1","type":"help","analysis":"structural","proof":"not_requested","usage":"rrxaswarn [--format jsonl|text] [LIMIT OPTIONS] input.rxas","purpose":' || rxjson..jsonquote(purpose) || ',"options":' || optionrows || ',"input":{"name":"input.rxas","type":"path","required":true,"format":"RXAS source bytes"},"rules":[{"code":"PW001","description":' || rxjson..jsonquote(rulehelp('PW001')) || '},{"code":"PW002","description":' || rxjson..jsonquote(rulehelp('PW002')) || '},{"code":"PW003","description":' || rxjson..jsonquote(rulehelp('PW003')) || '}],"limits":' || rxjson..jsonquote(limits) || ',"locations":' || rxjson..jsonquote(locations) || ',"output":' || rxjson..jsonquote(schema) || ',"field_schema":' || fields || ',"examples":' || rxjson..jsonquote(examples) || ',"costs":' || rxjson..jsonquote(costs) || ',"misses":' || rxjson..jsonquote(misses) || ',"exit_codes":' || rxjson..jsonquote(exits) || '}'
   end
   else do
-    say 'Usage: llrxaswarn [--format jsonl|text] [LIMIT OPTIONS] input.rxas'
-    say '       llrxaswarn --help | --help-json'
+    say 'Usage: rrxaswarn [--format jsonl|text] [LIMIT OPTIONS] input.rxas'
+    say '       rrxaswarn --help | --help-json'
     say purpose
     say 'Options:'
     say '  --format jsonl|text    Output mode (default jsonl).'

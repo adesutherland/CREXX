@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Shared ordinary RXAS syntax, not an assembler backend. */
 options levell
-namespace llrxasgrammar
+namespace rrxasgrammar
 
 identifier: token
 function: token

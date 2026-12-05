@@ -603,10 +603,11 @@ storage: class
     if origin = 'synthetic' & start <> finish then do
       call fail('LL_AST_ORIGIN: synthetic nodes require a zero-width anchor'); return 0
     end
-    if origin = 'recovered' & _damage.size() = 0 then do
+    dmg_ref = reference _damage; dmg = dereference dmg_ref
+    if origin = 'recovered' & dmg.size() = 0 then do
       call fail('LL_AST_ORIGIN: recovered nodes require recovery records'); return 0
     end
-    if _damage.affects(start,finish) then origin = 'recovered'
+    if dmg.affects(start,finish) then origin = 'recovered'
     fields = contract.frozenfieldcount(rule); packedfields = fields >= 0
     if packedfields = 0 then do
       fields = 0
@@ -635,8 +636,10 @@ storage: class
   field: method = .int
     arg id = .int, name = .string
     if valid(id) = 0 then return 0
+    sch_ref = reference _schema; sch = dereference sch_ref
+    target = lower(name)
     do f = _first[id] to _last[id]
-      if _schema.name(_declaration[f]) = lower(name) then return f
+      if sch.name(_declaration[f]) == target then return f
     end
     return 0
   generation: method = .int
@@ -665,7 +668,8 @@ storage: class
     if f = 0 then do
       call fail('LL_AST_FIELD: unknown field ' || name); return 0
     end
-    if _schema.mode(_declaration[f]) <> 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) <> 'text' then do
       call fail('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
     _text[f] = value; _textstart[f] = -1; _textfinish[f] = 0; _set[f] = 1
@@ -686,7 +690,8 @@ storage: class
     if f = 0 then do
       call fail('LL_AST_FIELD: unknown field ' || name); return 0
     end
-    if _schema.mode(_declaration[f]) <> 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) <> 'text' then do
       call fail('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
     if first >= 0 & last >= first & last <= <blen>(_source) then do
@@ -716,7 +721,8 @@ storage: class
     if f = 0 then do
       call fail('LL_AST_FIELD: unknown field ' || name); return 0
     end
-    if _schema.mode(_declaration[f]) <> 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) <> 'text' then do
       call fail('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
     input = dereference input_ref
@@ -740,7 +746,8 @@ storage: class
     if f = 0 then do
       call fail('LL_AST_FIELD: unknown field ' || name); return 0
     end
-    if _schema.mode(_declaration[f]) = 'text' | child < 1 | child >= id then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) = 'text' | child < 1 | child >= id then do
       call fail('LL_AST_CHILD: child must belong to this result and precede its parent'); return 0
     end
     if reserve(1) = 0 then return 0
@@ -754,11 +761,12 @@ storage: class
     if valid(id) = 0 then do
       call fail('LL_AST_NODE: invalid node handle'); return 0
     end
+    sch_ref = reference _schema; sch = dereference sch_ref
     do f = _first[id] to _last[id]
-      decl = _declaration[f]; count = _count[f]; card = _schema.card(decl)
-      if _schema.mode(decl) = 'text' then count = _set[f]
+      decl = _declaration[f]; count = _count[f]; card = sch.card(decl)
+      if sch.mode(decl) = 'text' then count = _set[f]
       if (card = 'one' & count <> 1) | (card = 'optional' & count > 1) | (card = 'some' & count < 1) then do
-        call fail('LL_AST_CARDINALITY: ' || kind(id) || '.' || _schema.name(decl) || ' requires ' || card || '; found ' || count || ' at byte ' || _start[id]); return 0
+        call fail('LL_AST_CARDINALITY: ' || kind(id) || '.' || sch.name(decl) || ' requires ' || card || '; found ' || count || ' at byte ' || _start[id]); return 0
       end
     end
     return _error = ''
@@ -794,14 +802,16 @@ storage: class
   kind: method = .string
     arg id = .int
     if valid(id) = 0 then return ''
-    return _schema.kind(_rule[id])
+    sch_ref = reference _schema; sch = dereference sch_ref
+    return sch.kind(_rule[id])
   text: method = .string
     arg id = .int, name = .string
     f = field(id,name)
     if f = 0 then do
       call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return 0
     end
-    if _schema.mode(_declaration[f]) <> 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) <> 'text' then do
       call badfield('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
     first = _textstart[f]
@@ -818,7 +828,8 @@ storage: class
     if f = 0 then do
       call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return -2
     end
-    if _schema.mode(_declaration[f]) <> 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) <> 'text' then do
       call badfield('LL_AST_FIELD: ' || name || ' is a child field'); return -2
     end
     if _set[f] = 0 then return -2
@@ -830,7 +841,8 @@ storage: class
     if f = 0 then do
       call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return 0
     end
-    if _schema.mode(_declaration[f]) <> 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) <> 'text' then do
       call badfield('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
     return _textfinish[f]
@@ -840,7 +852,8 @@ storage: class
     if f = 0 then do
       call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return 0
     end
-    if _schema.mode(_declaration[f]) = 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) = 'text' then do
       call badfield('LL_AST_FIELD: ' || name || ' is a text field'); return 0
     end
     return _count[f]
@@ -850,7 +863,8 @@ storage: class
     if f = 0 then do
       call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return 0
     end
-    if _schema.mode(_declaration[f]) = 'text' then do
+    sch_ref = reference _schema; sch = dereference sch_ref
+    if sch.mode(_declaration[f]) = 'text' then do
       call badfield('LL_AST_FIELD: ' || name || ' is a text field'); return 0
     end
     if occurrence < 1 then return 0
@@ -1340,8 +1354,8 @@ tree: class
     _store = project(source,root,contract,limit,damage)
     return
   loaded: factory
-    arg store = .llast..storage
-    _store = store
+    arg expose store = .llast..storage
+    assembler move _store,store
     return
   failed: factory
     arg message = .string
@@ -1461,26 +1475,27 @@ rewrite: class
     return
   next: method = .int
     output_ref = reference _output; output = dereference output_ref
+    walk_ref = reference _walk; wlk = dereference walk_ref
     if _finished | _done | output.error() <> '' then return 0
-    call _output.advance()
-    if _walk.next() = 0 then do
+    call output.advance()
+    if wlk.next() = 0 then do
       _done = 1
-      if _walk.error() <> '' then call _output.fail(_walk.error())
+      if wlk.error() <> '' then call output.fail(wlk.error())
       return 0
     end
-    original = _walk.node(); _raw = original.id()
+    original = wlk.node(); _raw = original.id()
     owner = dereference _input; contract = dereference owner.contract()
-    _current = _output.add(owner.rule(_raw),owner.start(_raw),owner.finish(_raw),owner.origin(_raw))
+    _current = output.add(owner.rule(_raw),owner.start(_raw),owner.finish(_raw),owner.origin(_raw))
     if _current = 0 then return 0
-    ok = _output.locate(_current,owner.offset(_raw))
+    ok = output.locate(_current,owner.offset(_raw))
     do f = owner.firstfield(_raw) to owner.lastfield(_raw) while output.error() = ''
       decl = owner.declaration(f); name = contract.name(decl)
-      if contract.mode(decl) = 'text' then ok = _output.carrytext(_current,name,_input,_raw)
+      if contract.mode(decl) = 'text' then ok = output.carrytext(_current,name,_input,_raw)
       else do
         edge = owner.firstedge(f)
         do while edge > 0 & output.error() = ''
           child = owner.edgechild(edge)
-          ok = _output.append(_current,name,_mapped[child]); edge = owner.nextedge(edge)
+          ok = output.append(_current,name,_mapped[child]); edge = owner.nextedge(edge)
         end
       end
     end
@@ -1536,7 +1551,10 @@ rewrite: class
     if owner.identity() <> _identity then return .llast..tree.failed('LL_AST_OWNER: rewrite input replaced')
     ok = _output.freeze(_mapped[owner.root()])
     if ok = 0 then return .llast..tree.failed(output.error())
-    return .llast..tree.loaded(_output)
+    published = .llast..storage
+    assembler move published,_output
+    _output = .llast..storage(''x as .binary,.llast..schema(),0)
+    return .llast..tree.loaded(published)
   error: method = .string
     output_ref = reference _output; output = dereference output_ref
     return output.error()
@@ -1695,7 +1713,10 @@ lowering: class
     if error() <> '' then return .llast..tree.failed(output.error())
     owner = dereference _input
     if _output.freeze(_mapped[owner.root()]) = 0 then return .llast..tree.failed(output.error())
-    return .llast..tree.loaded(_output)
+    published = .llast..storage
+    assembler move published,_output
+    _output = .llast..storage(''x as .binary,.llast..schema(),0)
+    return .llast..tree.loaded(published)
 
 /** A completed table of application-defined node results. Values are objects;
  * the language application owns their types and meaning. The table borrows its

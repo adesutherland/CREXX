@@ -7,9 +7,9 @@ import lltargetcfg
 import lltargetflow
 import lltargetcleanup
 import llrxascatalog
-import llrxasinput
-import llrxasoutput
-import llrxaspost
+import rrxasinput
+import rrxasoutput
+import rrxaspost
 import llgraphobserve
 
 check: procedure = .int
@@ -23,11 +23,11 @@ check: procedure = .int
 quietpanel: procedure = .int
   arg helper = .string, image = .string, directory = .string, root = reference .lltarget..module, capabilities = .string, expectwindow = -1
   failures = 0; affected = .string[]; affected[1] = 'main'; i = .int; same = .int
-  firstcontext = .llrxaspost..cohort(helper,image,directory)
-  secondcontext = .llrxaspost..cohort(helper,image,directory)
+  firstcontext = .rrxaspost..cohort(helper,image,directory)
+  secondcontext = .rrxaspost..cohort(helper,image,directory)
   if firstcontext.prepare(root,0,0) = 0 | secondcontext.prepare(root,0,0) = 0 then return check(0,'independent quiet comparison cohorts prepare')
-  firstfacade = .llrxaspost..providers(reference firstcontext) as .lltargettransfer..linkedproviders
-  secondfacade = .llrxaspost..providers(reference secondcontext) as .lltargettransfer..linkedproviders
+  firstfacade = .rrxaspost..providers(reference firstcontext) as .lltargettransfer..linkedproviders
+  secondfacade = .rrxaspost..providers(reference secondcontext) as .lltargettransfer..linkedproviders
   focus = .llgraphobserve..focus('','cleanup.','cost-only')
   recorder = .llgraphobserve..session(focus,4096,8388608,1048576,8,128)
   plain = lltargetcleanup..cleanup(root,affected,1000000,67108864,1000000,,0,'current',capabilities,firstfacade,0)
@@ -44,7 +44,7 @@ quietpanel: procedure = .int
     failures = failures + check(recorder.interested('ir.ssa','cleanup.window') & recorder.dropped() = 0 & recorder.truncated() = 0 & windowseen = 0,'initializer-rejected windows produce no sparse count analysis')
   end
   first = plain.result(); second = observed.result()
-  firstrender = llrxasoutput..render(reference first); secondrender = llrxasoutput..render(reference second)
+  firstrender = rrxasoutput..render(reference first); secondrender = rrxasoutput..render(reference second)
   failures = failures + check(firstrender.error() = '' & secondrender.error() = '','quiet comparison results render')
   if firstrender.error() <> '' | secondrender.error() <> '' then return failures
   firstoutput = firstrender.output(); secondoutput = secondrender.output()
@@ -67,12 +67,12 @@ main: procedure = .int
   arg argv = .string[]
   if argv[0] < 4 | argv[0] > 6 then do; say 'Usage: cohort-owner HELPER IMAGE EXPORTED_DIRECTORY quiet|frame|code|initializer-quiet|initializer-frame|observe [PROCEDURE [CAPABILITIES]]'; return 2; end
   helper = argv[1]; image = argv[2]; directory = argv[3]; kind = argv[4]
-  failures = 0; reader = .llrxasinput..reader()
+  failures = 0; reader = .rrxasinput..reader()
   parsed = reader.parse(readbinary(directory || '/member-0.rxas'),'postlink-owner','fixture:postlink-owner')
   failures = failures + check(parsed.status() = 0,'independent root parses')
   if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
   root = parsed.result(); original = root.identity(); functionid = root.procedureid('main')
-  context = .llrxaspost..cohort(helper,image,directory)
+  context = .rrxaspost..cohort(helper,image,directory)
   prepared = context.prepare(reference root,parsed.usedwork(),parsed.usedbytes())
   failures = failures + check(prepared & context.valid(),'exact exported root cohort binds')
   if prepared = 0 then do; say context.message(); return failures; end
@@ -81,7 +81,7 @@ main: procedure = .int
     affected[1] = 'llf1'
     if argv[0] >= 5 then affected[1] = argv[5]
     capabilities = 'all'; if argv[0] = 6 then capabilities = argv[6]
-    facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+    facade = .rrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
     /* Coarse interest enables existing aggregate counters. Focused ancestry
      * may remain in the bounded observer; it is not execution evidence. */
     focus = .llgraphobserve..focus('','cleanup.','cost-only')
@@ -95,7 +95,7 @@ main: procedure = .int
     return 0
   end
   failures = failures + check(context.selected(0,'probe'),'actual foreign graph callable is selected')
-  facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+  facade = .rrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
   profile = .lltargettransfer..profile.linked(reference root,facade,0)
   failures = failures + check(profile.status() = 'ok','linked canonical profile builds')
   if profile.status() <> 'ok' then do; say profile.message(); return failures; end
@@ -150,7 +150,7 @@ main: procedure = .int
   end
   affected[1] = 'main'
   if kind = 'quiet' | kind = 'initializer-quiet' then do
-    failedcontext = .llrxaspost..cohort(helper,directory || '/missing-provider-image.rxbin',directory)
+    failedcontext = .rrxaspost..cohort(helper,directory || '/missing-provider-image.rxbin',directory)
     failedprepared = failedcontext.prepare(reference root,0,0)
     failures = failures + check(failedprepared,'failed-provider control retains an independent valid manifest')
     if failedprepared then do

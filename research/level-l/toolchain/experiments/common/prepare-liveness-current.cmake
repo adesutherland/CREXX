@@ -22,7 +22,7 @@ set(_relative
   lib/rxfnsl/target/lltargetflow.crexx
   lib/rxfnsl/analysis/llirgraph.crexx
   lib/rxfnsl/target/lltargetcleanup.crexx
-  lib/rxfnsl/target/io/llrxaspost.crexx)
+  lib/rxfnsl/target/io/rrxaspost.crexx)
 set(_hashes
   b46bcb6fe43d4c73cb46c7dfd25a5a4667859783a34c892709d15cd31dcac06b
   9a7ef3d09ec538830a4a2fb06d5f35d05e13983f38862b76e32b8f3bf91999cc
@@ -318,7 +318,7 @@ if(LIVENESS_SOLVER_COUNTS)
   string(REPLACE "namespace livenesscapture expose packet layout\n" "namespace livenesscapture expose packet layout counterbegin counternote counterend\n" _helper "${_helper}")
   string(APPEND _helper "${_counter_helper}")
 endif()
-foreach(_stem llir lllimits lltarget lltargettransfer lltargetcfg lltargetflow llirgraph llrxascatalog llrxaspost)
+foreach(_stem llir lllimits lltarget lltargettransfer lltargetcfg lltargetflow llirgraph llrxascatalog rrxaspost)
   set(_text "${_source_${_stem}}")
   string(REGEX MATCHALL "(^|\n)namespace [^\n]+\n" _namespaces "${_text}")
   list(LENGTH _namespaces _namespace_count)
@@ -334,6 +334,6 @@ file(WRITE "${CAPTURE_DIRECTORY}/livenesscapture.crexx" "${_helper}")
 if(LIVENESS_SOLVER)
   file(WRITE "${CAPTURE_DIRECTORY}/livenessprepared.crexx" "${_solver_helper}")
 endif()
-foreach(_stem llir lllimits lltarget lltargettransfer lltargetcfg lltargetflow llirgraph llrxascatalog llrxaspost)
+foreach(_stem llir lllimits lltarget lltargettransfer lltargetcfg lltargetflow llirgraph llrxascatalog rrxaspost)
   file(WRITE "${CAPTURE_DIRECTORY}/${_stem}.crexx" "${_source_${_stem}}")
 endforeach()

@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Sparse component relations for optional RXAS cleanup. */
 options levelb
-namespace llrxasssa expose analysis value storage resource
+namespace rrxasssa expose analysis value storage resource
 import rxfnsb
 import lllimits
 import llir
@@ -21,10 +21,18 @@ nextidentity: procedure = .int expose serial
   if serial = 9223372036854775807 then assembler signal "ERROR","RXAS_SSA: identity exhausted"
   serial = serial + 1
   return serial
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
 
 /** Provider-local immutable value. A token is not a runtime value identity. */
 value: class
-  _owner = reference .llrxasssa..analysis
+  _owner = reference .rrxasssa..analysis
   _sourceowner = reference .lltarget..module
   _sourceid = .int
   _legacy = .int
@@ -35,7 +43,7 @@ value: class
   _storage = .int
   _definition = .int
   *: factory
-    arg owner = reference .llrxasssa..analysis, cell = .lltargetflow..cell, storage = 0, reason = '', definition = 0
+    arg owner = reference .rrxasssa..analysis, cell = .lltargetflow..cell, storage = 0, reason = '', definition = 0
     _reason = reason
     _owner = owner; original = dereference owner; _identity = original.identity()
     _cell = cell; _storage = storage; _definition = definition
@@ -48,7 +56,7 @@ value: class
   /** Native-derived versions retain only scalar IDs here. Literal/presence
    * projection is demanded lazily from the exact surviving producer. */
   native: factory
-    arg owner = reference .llrxasssa..analysis, definition = .int, storage = 0, reason = ''
+    arg owner = reference .rrxasssa..analysis, definition = .int, storage = 0, reason = ''
     _owner = owner; _native = 1; _definition = definition; _storage = storage; _reason = reason
     original = dereference owner; _identity = original.identity()
     return
@@ -109,7 +117,7 @@ value: class
     return 'unknown'
 
 storage: class
-  _owner = reference .llrxasssa..analysis
+  _owner = reference .rrxasssa..analysis
   _sourceowner = reference .lltarget..module
   _sourceid = .int
   _legacy = .int
@@ -120,7 +128,7 @@ storage: class
   _entry = .int
   _slot = .int
   *: factory
-    arg owner = reference .llrxasssa..analysis, active = .int, base = .int, entry = .int, slot = .int, reason = ''
+    arg owner = reference .rrxasssa..analysis, active = .int, base = .int, entry = .int, slot = .int, reason = ''
     _reason = reason
     _owner = owner; original = dereference owner; _identity = original.identity()
     _active = active; _base = base; _entry = entry; _slot = slot
@@ -156,7 +164,7 @@ storage: class
     return 0
 
 resource: class
-  _owner = reference .llrxasssa..analysis
+  _owner = reference .rrxasssa..analysis
   _sourceowner = reference .lltarget..module
   _sourceid = .int
   _legacy = .int
@@ -167,7 +175,7 @@ resource: class
   _live = .int
   _mask = .int
   *: factory
-    arg owner = reference .llrxasssa..analysis, storage = .int, generation = .int, live = .int, mask = .int, reason = ''
+    arg owner = reference .rrxasssa..analysis, storage = .int, generation = .int, live = .int, mask = .int, reason = ''
     _reason = reason
     _owner = owner; original = dereference owner; _identity = original.identity()
     _storage = storage; _generation = generation; _live = live; _mask = mask
@@ -300,6 +308,12 @@ analysis: class
   _targettop = .int[]
   _functionfirst = .int[]
   _functionnext = .int[]
+  _zzreghead = .int[]
+  _zzregtail = .int[]
+  _zzregnext = .int[]
+  _zznativedomainfirst = .int[]
+  _zznativedomaintail = .int[]
+  _zznativedomainnext = .int[]
   _foreignentry = .int[]
   _integer = .int
   _reference = .int
@@ -441,7 +455,7 @@ analysis: class
     accepted = requestvalue(operation,value.bank(),value.index(),integer) & requeststorage(operation,value.bank(),value.index()) & requeststorage(operation,value.bank(),value.index(),1)
     _windowrequesting = 0
     if accepted = 0 then return 0
-    growth = max(0,operation - _windowrequested[0])
+    growth = imax(0,operation - _windowrequested[0])
     if charge(growth + 1,growth * 8) = 0 then return 0
     if _windowrequested[operation] = 0 then _windowrequests = _windowrequests + 1
     _windowrequested[operation] = 1; return 1
@@ -525,7 +539,7 @@ analysis: class
     if _observing = 0 | <refvalid>(_observer) = 0 then return
     observer_ref = _observer; recorder = dereference observer_ref
     if recorder.interested('ir.ssa',_observerscope) = 0 then return
-    handle = recorder.reserve('result',0,'ir.ssa',_observerscope,'ssa-copy',_ownerid,_ownerid,_identity,'llrxasssa.copywitness',operation,0,0,node,related,1,'',0,0,edge)
+    handle = recorder.reserve('result',0,'ir.ssa',_observerscope,'ssa-copy',_ownerid,_ownerid,_identity,'rrxasssa.copywitness',operation,0,0,node,related,1,'',0,0,edge)
     if handle = 0 then return
     callbackoperation = 0; callbackordinal = 0
     if guard > 0 then do i = 1 to _callbacknodes[0]
@@ -601,6 +615,13 @@ analysis: class
     if charge(1,32 + length(name)) = 0 then return 0
     call _nativewanted.set(name,'1')
     n = _nativedomains[0] + 1; _nativedomains[n] = domain; _nativedomainfunctions[n] = functionid
+    _zznativedomainnext[n] = 0
+    if functionid <= _zznativedomaintail[0] then do
+      if _zznativedomaintail[functionid] > 0 then _zznativedomainnext[_zznativedomaintail[functionid]] = n
+      else _zznativedomainfirst[functionid] = n
+    end
+    else _zznativedomainfirst[functionid] = n
+    _zznativedomaintail[functionid] = n
     return 1
   /** Positive native domain IDs include the two independent L resource
    * dimensions; their sign in the public adapter is not a kernel enum. */
@@ -639,11 +660,12 @@ analysis: class
    * transfer or point-wrapper node in the persistent version graph. */
   nativevalue: method = .int
     arg expose action = .lltargettransfer..action, domain = .int, previous = .int, edge = 0, derived = 0
+    act_ref = reference action; act = dereference act_ref
     selectedid = .int; sourceState = .int; sourceDomain = .int; sourceLoc = .int; steps = .int; offset = .int; mask = .int; masked = .int; node = .int; t = .int; valuekind = .string
     described = .lltargettransfer..domain; literal = .lltarget..operand; shifted = .lltargetflow..cell
     versions_ref = reference _versions; versions = dereference versions_ref
     profile = dereference _profile
-    origin = action.opid(); kind = action.effectkind(); selectedid = action.id(); sourceState = previous; sourceDomain = domain; offset = 0; mask = 0; masked = 0; steps = 0; _nativecapturetransformcount = 0
+    origin = act.opid(); kind = act.effectkind(); selectedid = act.id(); sourceState = previous; sourceDomain = domain; offset = 0; mask = 0; masked = 0; steps = 0; _nativecapturetransformcount = 0
     /* Only ordered definite captures may supply source/presence facts. The
      * capture's source state is retained independently of later preclears. */
     do forever
@@ -671,15 +693,15 @@ analysis: class
       if described.kind() <> 'whole' then sourceDomain = selected.domain()
     end
     if selected.sourcedomain() > 0 then sourceDomain = selected.sourcedomain()
-    if action.sourcedomain() > 0 then sourceDomain = action.sourcedomain()
-    if action.certainty() = 'unknown' | selected.certainty() = 'unknown' then return versions.value('unknown',nativedomainid(domain),0,0,0,0,origin)
+    if act.sourcedomain() > 0 then sourceDomain = act.sourcedomain()
+    if act.certainty() = 'unknown' | selected.certainty() = 'unknown' then return versions.value('unknown',nativedomainid(domain),0,0,0,0,origin)
     if kind = 'clear' then do
-      if action.kind() = 'flagmask' then return versions.value('write',nativedomainid(domain),0,0,0,0,origin)
+      if act.kind() = 'flagmask' then return versions.value('write',nativedomainid(domain),0,0,0,0,origin)
       return versions.value('absent',nativedomainid(domain),0,0,0,0,origin,0,0)
     end
     if selected.sourcekind() = 'literal' then do
       literal = selected.literal()
-      if action.kind() = 'flagmask' then do; described = profile.domain(domain); literal = .lltarget..operand.integer((literal.index() <idiv> described.maskbit()) % 2); end
+      if act.kind() = 'flagmask' then do; described = profile.domain(domain); literal = .lltarget..operand.integer((literal.index() <idiv> described.maskbit()) % 2); end
       node = nativeconstant(literal,domain,origin)
       if selected.effectkind() = 'capture' then node = nativeoffset(node,selected.offset(),domain,origin)
       do t = _nativecapturetransformcount to 1 by -1; node = nativeoffset(node,_nativecapturetransforms[t],domain,origin); end
@@ -786,25 +808,27 @@ analysis: class
     return answer
   nativecallback: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action, previous = .int, edge = 0
-    name = instruction.opid() || ':' || action.ordinal() || ':' || edge
+    inst_ref = reference instruction; inst = dereference inst_ref
+    act_ref = reference action; act = dereference act_ref
+    name = inst.opid() || ':' || act.ordinal() || ':' || edge
     found = _callbackmap.get(name); if found <> '' then return found as .int
     versions_ref = reference _versions; versions = dereference versions_ref
     profile = dereference _profile; catalog = .llrxascatalog..catalog()
-    node = nativeconstant(.lltarget..operand.integer(1),_integer,instruction.opid())
-    if action.sourcekind() = 'captured' & action.domain() > 0 then do
-      capture_ref = reference _nativeactions[action.sourceid()]; capture = dereference capture_ref
-      if capture.effectkind() = 'capture' & capture.domain() = action.domain() & capture.sourcekind() = 'reference' & capture.sourceid() = action.subject() then do
-        captured = nativevalue(action,action.domain(),previous,edge)
-        domain = profile.domain(action.domain()); predicate = 'presence'
-        if action.detail() = 'catalog.callback.active-tree' then predicate = 'active-tree'
-        if action.detail() = 'catalog.callback.payload' then do
+    node = nativeconstant(.lltarget..operand.integer(1),_integer,inst.opid())
+    if act.sourcekind() = 'captured' & act.domain() > 0 then do
+      capture_ref = reference _nativeactions[act.sourceid()]; capture = dereference capture_ref
+      if capture.effectkind() = 'capture' & capture.domain() = act.domain() & capture.sourcekind() = 'reference' & capture.sourceid() = act.subject() then do
+        captured = nativevalue(act,act.domain(),previous,edge)
+        domain = profile.domain(act.domain()); predicate = 'presence'
+        if act.detail() = 'catalog.callback.active-tree' then predicate = 'active-tree'
+        if act.detail() = 'catalog.callback.payload' then do
           if domain.nativebit() <> catalog.componentmask('reference') & domain.nativebit() <> catalog.componentmask('native-payload') then captured = 0
         end
         if captured > 0 then node = versions.predicate(predicate,captured)
       end
     end
     if charge(1,64 + length(name)) = 0 then return 0
-    at = _callbacknodes[0] + 1; _callbacknodes[at] = node; _callbacksources[at] = instruction.opid(); _callbackordinals[at] = action.ordinal(); _callbackedges[at] = edge
+    at = _callbacknodes[0] + 1; _callbacknodes[at] = node; _callbacksources[at] = inst.opid(); _callbackordinals[at] = act.ordinal(); _callbackedges[at] = edge
     call _callbackmap.set(name,node as .string)
     return node
   nativeobservation: method = .int
@@ -822,12 +846,13 @@ analysis: class
     if globalsonly = 0 & calloperation = 0 then do
       if versions.clobber(state,previous,0,0,guard,'all') = 0 then return 0
     end
-    do r = 1 to _regfunction[0]
+    r = 0
+    if functionid >= 1 & functionid <= _zzreghead[0] then r = _zzreghead[functionid]
+    do while r > 0
       if charge(1) = 0 then return 0
-      if _regfunction[r] <> functionid then iterate
-      if globalsonly & _regbank[r] <> 'g' then iterate
+      if globalsonly & _regbank[r] <> 'g' then do; r = _zzregnext[r]; iterate; end
       if calloperation > 0 then do
-        if callaffected(instruction,r) = 0 then iterate
+        if callaffected(instruction,r) = 0 then do; r = _zzregnext[r]; iterate; end
       end
       if globalsonly | calloperation > 0 then do
         if versions.clobber(state,previous,_activelocations[r],0,guard,'target') = 0 then return 0
@@ -837,34 +862,37 @@ analysis: class
         if versions.map(state,_baselocations[r],'unknown',0,0,0,guard) = 0 then return 0
         if versions.map(state,_slotlocations[r],'unknown',0,0,0,guard) = 0 then return 0
       end
+      r = _zzregnext[r]
     end
     return 1
   /** Translate one ordered effect once. The persistent kernel later scans
    * these deltas, never the catalogue or a per-query action interpreter. */
   nativeaction: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action, previous = .int, state = .int, applicable = .int, edge = 0
+    inst_ref = reference instruction; inst = dereference inst_ref
+    act_ref = reference action; act = dereference act_ref
     i = .int; r = .int; other = .int; loc = .int; sourceLoc = .int; d = .int; value = .int; guard = .int; resultref = .int; derived = .int; matches = .int
     domain = .lltargettransfer..domain; selecteddomain = .lltargettransfer..domain; literal = .lltarget..operand; record = .lltarget..record
     functionid = .int; opcode = .int; actiondomain = .int; selectedwhole = .int
     versions_ref = reference _versions; versions = dereference versions_ref
     profile = dereference _profile; catalog = .llrxascatalog..catalog()
-    functionid = instruction.function()
-    kind = action.effectkind(); definite = applicable = 1 & action.certainty() = 'must'
+    functionid = inst.function()
+    kind = act.effectkind(); definite = applicable = 1 & act.certainty() = 'must'
     if kind = 'callback' then do
-      record = instruction.record(); opcode = record.opcode()
-      guard = nativecallback(instruction,action,previous,edge)
-      if nativeobservation(previous,instruction.opid(),action.ordinal(),edge,guard) = 0 then return 0
-      if departuresink(instruction.opid()) | invocationowned(instruction,action) then return 1
+      record = inst.record(); opcode = record.opcode()
+      guard = nativecallback(inst,act,previous,edge)
+      if nativeobservation(previous,inst.opid(),act.ordinal(),edge,guard) = 0 then return 0
+      if departuresink(inst.opid()) | invocationowned(inst,act) then return 1
       preserve = 0
       if profile.premise() = 'canonical' then preserve = catalog.callbacknormalpreservesframe(opcode)
       return nativehavoc(state,previous,functionid,guard,preserve = 0)
     end
-    if kind = 'read' | kind = 'observe' | kind = 'callcapture' then return nativeobservation(previous,instruction.opid(),action.ordinal(),edge)
-    if wordpos(kind,'return edge raise external policy select capture') > 0 then return 1
-    if wordpos(kind,'link unlink swap') > 0 then do
-      r = refregister(instruction,action.subject()); other = refregister(instruction,action.sourceid())
-      if r = 0 | action.certainty() = 'unknown' then return nativehavoc(state,previous,functionid,0,1)
-      if nativeobservation(previous,instruction.opid(),action.ordinal(),edge) = 0 then return 0
+    if kind == 'read' | kind == 'observe' | kind == 'callcapture' then return nativeobservation(previous,inst.opid(),act.ordinal(),edge)
+    if kind == 'return' | kind == 'edge' | kind == 'raise' | kind == 'external' | kind == 'policy' | kind == 'select' | kind == 'capture' then return 1
+    if kind == 'link' | kind == 'unlink' | kind == 'swap' then do
+      r = refregister(inst,act.subject()); other = refregister(inst,act.sourceid())
+      if r = 0 | act.certainty() = 'unknown' then return nativehavoc(state,previous,functionid,0,1)
+      if nativeobservation(previous,inst.opid(),act.ordinal(),edge) = 0 then return 0
       if kind = 'swap' then do
         if other = 0 | definite = 0 then return nativehavoc(state,previous,functionid,0,1)
         if versions.map(state,_activelocations[r],'copy',previous,_activelocations[other]) = 0 then return 0
@@ -873,43 +901,45 @@ analysis: class
         return versions.map(state,_slotlocations[other],'copy',previous,_slotlocations[r])
       end
       sourceLoc = _baselocations[r]
-      if kind = 'link' then sourceLoc = nativeref(instruction,action.sourceid())
+      if kind = 'link' then sourceLoc = nativeref(inst,act.sourceid())
       if sourceLoc = 0 | definite = 0 then return versions.map(state,_activelocations[r],'unknown')
       if versions.map(state,_activelocations[r],'copy',previous,sourceLoc) = 0 then return 0
-      if kind = 'link' & action.detail() = 'active-base' then return versions.map(state,_baselocations[r],'copy',previous,sourceLoc)
+      if kind = 'link' & act.detail() = 'active-base' then return versions.map(state,_baselocations[r],'copy',previous,sourceLoc)
       return 1
     end
     if kind = 'call' then do
-      record = instruction.record(); opcode = record.opcode()
-      if nativeobservation(previous,instruction.opid(),action.ordinal(),edge) = 0 then return 0
-      child = profile.localdependency(instruction.opid())
-      if invocationowned(instruction,action) = 0 | child < 2 then do
-        if nativehavoc(state,previous,functionid,0,1,0,instruction.opid()) = 0 then return 0
+      record = inst.record(); opcode = record.opcode()
+      if nativeobservation(previous,inst.opid(),act.ordinal(),edge) = 0 then return 0
+      child = profile.localdependency(inst.opid())
+      if invocationowned(inst,act) = 0 | child < 2 then do
+        if nativehavoc(state,previous,functionid,0,1,0,inst.opid()) = 0 then return 0
       end
       else if _callunknown[child] then do
-        if nativehavoc(state,previous,functionid,0,1,0,instruction.opid()) = 0 then return 0
+        if nativehavoc(state,previous,functionid,0,1,0,inst.opid()) = 0 then return 0
       end
       else if _callglobal[child] then do
         if nativehavoc(state,previous,functionid,0,0,1) = 0 then return 0
       end
       resultref = 0; resultordinal = catalog.callresult(opcode)
-      do i = 1 to instruction.references()
-        view = instruction.ref(i)
+      do i = 1 to inst.references()
+        view = inst.ref(i)
         if view.operandordinal() = resultordinal & resultordinal > 0 then do; resultref = view.id(); leave; end
       end
       if resultref > 0 then do
-        loc = nativeref(instruction,resultref)
+        loc = nativeref(inst,resultref)
         if loc = 0 then return nativehavoc(state,previous,functionid)
-        do i = 1 to _nativedomains[0]
-          if _nativedomainfunctions[i] <> functionid then iterate
+        i = 0
+        if functionid >= 1 & functionid <= _zznativedomainfirst[0] then i = _zznativedomainfirst[functionid]
+        do while i > 0
           d = _nativedomains[i]
           if d > 0 then do
             domain = profile.domain(d)
-            if wordpos(domain.kind(),'component flag') = 0 then iterate
+            if domain.kind() \== 'component' & domain.kind() \== 'flag' then do; i = _zznativedomainnext[i]; iterate; end
           end
-          else if d <> -2 then iterate
+          else if d <> -2 then do; i = _zznativedomainnext[i]; iterate; end
           value = versions.value('unknown',nativedomainid(d),0,0,0,0,instruction.opid())
           if versions.write(state,previous,loc,nativedomainid(d),value,1) = 0 then return 0
+          i = _zznativedomainnext[i]
         end
       end
       return 1
@@ -934,9 +964,10 @@ analysis: class
     if kind = 'context' then do
       r = reg(functionid,'context',0); if r > 0 then loc = _activelocations[r]
     end
-    do i = 1 to _nativedomains[0]
-      if _nativedomainfunctions[i] <> functionid then iterate
-      d = _nativedomains[i]; if d < 1 then iterate
+    i = 0
+    if functionid >= 1 & functionid <= _zznativedomainfirst[0] then i = _zznativedomainfirst[functionid]
+    do while i > 0
+      d = _nativedomains[i]; if d < 1 then do; i = _zznativedomainnext[i]; iterate; end
       if charge(1) = 0 then return 0
       domain = profile.domain(d); matches = 1
       if action.kind() = 'flagmask' then matches = action.selectsflag(domain)
@@ -945,15 +976,16 @@ analysis: class
       end
       if actiondomain = 0 & domain.kind() = 'context' then matches = 0
       if kind = 'status' & domain.kind() <> 'flag' then matches = 0
-      if matches = 0 then iterate
+      if matches = 0 then do; i = _zznativedomainnext[i]; iterate; end
       if loc = 0 then do
         if versions.clobber(state,previous,0,nativedomainid(d),0,'all') = 0 then return 0
-        iterate
+        i = _zznativedomainnext[i]; iterate
       end
       derived = kind = 'derive' | (kind <> 'transport' & action.sourcekind() = 'reference')
       value = nativevalue(action,d,previous,edge,derived)
       if value = 0 then return 0
       if versions.write(state,previous,loc,nativedomainid(d),value,definite = 0) = 0 then return 0
+      i = _zznativedomainnext[i]
     end
     return 1
   /** Prepare immutable action descriptions once. Domain closure follows
@@ -1076,22 +1108,26 @@ analysis: class
     return 1
   nativeeffectneeded: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action
-    kind = action.effectkind()
-    if wordpos(kind,'write transport derive clear flagwrite context status lifetime') = 0 then return 1
+    inst_ref = reference instruction; inst = dereference inst_ref
+    act_ref = reference action; act = dereference act_ref
+    kind = act.effectkind()
+    if kind \== 'write' & kind \== 'transport' & kind \== 'derive' & kind \== 'clear' & kind \== 'flagwrite' & kind \== 'context' & kind \== 'status' & kind \== 'lifetime' then return 1
     profile = dereference _profile
-    functionid = instruction.function(); actiondomain = action.domain(); whole = 0
+    functionid = inst.function(); actiondomain = act.domain(); whole = 0
     if actiondomain > 0 then do; selecteddomain = profile.domain(actiondomain); whole = selecteddomain.kind() = 'whole'; end
-    do i = 1 to _nativedomains[0]
+    i = 0
+    if functionid >= 1 & functionid <= _zznativedomainfirst[0] then i = _zznativedomainfirst[functionid]
+    do while i > 0
       if charge(1) = 0 then return 0
-      if _nativedomainfunctions[i] <> functionid then iterate
       d = _nativedomains[i]
-      if kind = 'lifetime' then do; if d = -1 then return 1; iterate; end
-      if d < 1 then iterate
+      if kind = 'lifetime' then do; if d = -1 then return 1; i = _zznativedomainnext[i]; iterate; end
+      if d < 1 then do; i = _zznativedomainnext[i]; iterate; end
       domain = profile.domain(d)
-      if kind = 'status' & domain.kind() <> 'flag' then iterate
-      if action.kind() = 'flagmask' then do; if action.selectsflag(domain) then return 1; iterate; end
-      if actiondomain = 0 then do; if domain.kind() <> 'context' then return 1; iterate; end
+      if kind = 'status' & domain.kind() <> 'flag' then do; i = _zznativedomainnext[i]; iterate; end
+      if act.kind() = 'flagmask' then do; if act.selectsflag(domain) then return 1; i = _zznativedomainnext[i]; iterate; end
+      if actiondomain = 0 then do; if domain.kind() <> 'context' then return 1; i = _zznativedomainnext[i]; iterate; end
       if whole | actiondomain = d then return 1
+      i = _zznativedomainnext[i]
     end
     return 0
   /** Read/observe/capture-only checkpoints alias the same persistent state.
@@ -1131,12 +1167,12 @@ analysis: class
         state = 0; parent = previous
         iterate
       end
-      if wordpos(kind,'read observe callcapture') > 0 then do
+      if kind == 'read' | kind == 'observe' | kind == 'callcapture' then do
         if nativeobservation(previous,operation,effect.ordinal(),edge) = 0 then return 0
         state = 0; parent = previous
         iterate
       end
-      if wordpos(kind,'return edge raise external policy select') > 0 then iterate
+      if kind == 'return' | kind == 'edge' | kind == 'raise' | kind == 'external' | kind == 'policy' | kind == 'select' then iterate
       if kind = 'callback' then do
         if departuresink(operation) | invocationowned(instruction,effect) then do
           ignored = nativecallback(instruction,effect,previous,edge)
@@ -1154,7 +1190,7 @@ analysis: class
       end
       if nativeaction(instruction,effect,parent,state,applicable,edge) = 0 then return 0
       previous = versions.finishtransfer(state)
-      if kind = 'callback' | wordpos(kind,'link unlink swap call unknown resize lifetime') > 0 then state = 0
+      if kind == 'callback' | kind == 'link' | kind == 'unlink' | kind == 'swap' | kind == 'call' | kind == 'unknown' | kind == 'resize' | kind == 'lifetime' then state = 0
     end
     if departuresink(operation) = 0 then do
       incomplete = instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('references') = 0
@@ -1173,9 +1209,11 @@ analysis: class
     return previous
   normalreuse: method = .int
     arg expose edge = .lltargetcfg..edge
-    foreign = wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async event-binding event-binding-async') > 0
-    committed = edge.phase() = 'none' | edge.role() = 'normal' | edge.role() = 'table' | right(edge.exposure(),6) = '-async'
-    return committed & foreign = 0 & edge.coldactions() = 0 & edge.regioncomplete()
+    edge_ref = reference edge; e = dereference edge_ref
+    exp = e.exposure()
+    foreign = exp == 'inherited' | exp == 'inherited-async' | exp == 'handler-call' | exp == 'handler-call-async' | exp == 'event-binding' | exp == 'event-binding-async'
+    committed = e.phase() = 'none' | e.role() = 'normal' | e.role() = 'table' | right(exp,6) = '-async'
+    return committed & foreign = 0 & e.coldactions() = 0 & e.regioncomplete()
   nativeedgeguard: method = .int
     arg edgeid = .int
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
@@ -1354,12 +1392,12 @@ analysis: class
     arg work = .int, bytes = .int
     if (_status <> 'building' & _status <> 'ok') | inputvalid() = 0 | (work < 0 & lllimits..advisory() = 0) | (bytes < 0 & lllimits..advisory() = 0) then return 0
     if work > 0 then do
-      if usedwork() > 9223372036854775807 - work then return fail('invalid','LL_REPRESENTATION_LIMIT: llrxasssa work allowance overflow')
+      if usedwork() > 9223372036854775807 - work then return fail('invalid','LL_REPRESENTATION_LIMIT: rrxasssa work allowance overflow')
     end
     if bytes > 0 then do
-      if usedbytes() > 9223372036854775807 - bytes then return fail('invalid','LL_REPRESENTATION_LIMIT: llrxasssa byte allowance overflow')
+      if usedbytes() > 9223372036854775807 - bytes then return fail('invalid','LL_REPRESENTATION_LIMIT: rrxasssa byte allowance overflow')
     end
-    _worklimit = min(_worklimit,usedwork() + work); _bytelimit = min(_bytelimit,usedbytes() + bytes)
+    _worklimit = imin(_worklimit,usedwork() + work); _bytelimit = imin(_bytelimit,usedbytes() + bytes)
     if _graphready then do
       ownedgraph_ref = reference _versions; ownedgraph = dereference ownedgraph_ref
       if ownedgraph.limitremaining(work,bytes) = 0 then return fail(ownedgraph.status(),ownedgraph.message())
@@ -1382,7 +1420,7 @@ analysis: class
     currentwork = _work
     if _graphready then currentwork = usedwork()
     prefix = 0
-    if _worklimit > currentwork then prefix = min(work,_worklimit - currentwork)
+    if _worklimit > currentwork then prefix = imin(work,_worklimit - currentwork)
     if prefix = work then return charge(work)
     if prefix > 0 then do; if charge(prefix) = 0 then return 0; end
     if charge(1) = 0 then return 0
@@ -1547,7 +1585,7 @@ analysis: class
     if left = 0 | right = 0 then return 1
     a = targetroot(left); b = targetroot(right)
     if a = 0 | b = 0 then return 0
-    if a <> b then _targetparent[max(a,b)] = min(a,b)
+    if a <> b then _targetparent[imax(a,b)] = imin(a,b)
     return 1
   bindingtargets: method = .int
     source = dereference _owner; profile = dereference _profile
@@ -1557,6 +1595,13 @@ analysis: class
     do r = 1 to _regfunction[0]
       _targetparent[r] = r; _targetfirst[r] = 0; _targetnext[r] = 0; _targetopaque[r] = 0
       f = _regfunction[r]; _functionnext[r] = _functionfirst[f]; _functionfirst[f] = r
+      _zzregnext[r] = 0
+      if f <= _zzregtail[0] then do
+        if _zzregtail[f] > 0 then _zzregnext[_zzregtail[f]] = r
+        else _zzreghead[f] = r
+      end
+      else _zzreghead[f] = r
+      _zzregtail[f] = r
     end
     do i = 1 to source.records()
       if charge(1) = 0 then return 0
@@ -1860,26 +1905,31 @@ analysis: class
       if charge(1) = 0 then return 0
       if _scope[f] = 0 then iterate
       state = versions.entry(f); initial = versions.transfer(state,index.functionentry(f)); _entrystates[f] = initial
-      do r = 1 to _regfunction[0]
+      ownedlocals_f = -1
+      if profile.premise() = 'canonical' then do; body = source.body(f); ownedlocals_f = body.ownedlocals(); end
+      r = 0
+      if f <= _zzreghead[0] then r = _zzreghead[f]
+      do while r > 0
         if charge(1) = 0 then return 0
-        if _regfunction[r] <> f then iterate
         if versions.map(initial,_baselocations[r],'set',0,0,_activelocations[r]) = 0 | versions.map(initial,_slotlocations[r],'set',0,0,_activelocations[r]) = 0 | versions.map(initial,_entrylocations[r],'set',0,0,_activelocations[r]) = 0 then return 0
-        do i = 1 to _nativedomains[0]
+        i = 0
+        if f <= _zznativedomainfirst[0] then i = _zznativedomainfirst[f]
+        do while i > 0
           if charge(1) = 0 then return 0
-          if _nativedomainfunctions[i] <> f then iterate
           d = _nativedomains[i]; value = 0
           if d = -1 then value = nativeconstant(.lltarget..operand.integer(r),d)
           if d > 0 then do
             domain = profile.domain(d)
-            if (_regbank[r] = 'context') <> (domain.kind() = 'context') then iterate
+            if (_regbank[r] = 'context') <> (domain.kind() = 'context') then do; i = _zznativedomainnext[i]; iterate; end
             if profile.premise() = 'canonical' & d = _reference & _regbank[r] = 'r' then do
-              body = source.body(f)
-              if _regindex[r] < body.ownedlocals() then value = versions.value('absent',nativedomainid(d),0,0,0,0,0,0)
+              if _regindex[r] < ownedlocals_f then value = versions.value('absent',nativedomainid(d),0,0,0,0,0,0)
             end
             if domain.kind() = 'context' & profile.premise() = 'canonical' then value = versions.value('write',nativedomainid(d),0,0,0,0,0,1)
           end
           if value > 0 then do; if versions.write(initial,state,_activelocations[r],nativedomainid(d),value) = 0 then return 0; end
+          i = _zznativedomainnext[i]
         end
+        r = _zzregnext[r]
       end
     end
     do i = 1 to cfg.edges()
@@ -2127,26 +2177,28 @@ analysis: class
    * it does not request facts for every cell in the frame. */
   observeskey: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action, regid = .int, domainid = .int, actionordinal = .int
-    profile = dereference _profile; catalog = .llrxascatalog..catalog(); referenceid = action.subject()
-    if action.sourcekind() = 'reference' then referenceid = action.sourceid()
+    inst_ref = reference instruction; inst = dereference inst_ref
+    act_ref = reference action; act = dereference act_ref
+    profile = dereference _profile; catalog = .llrxascatalog..catalog(); referenceid = act.subject()
+    if act.sourcekind() = 'reference' then referenceid = act.sourceid()
     if referenceid < 1 then return 0
-    if action.domain() > 0 then do
-      selected = profile.domain(action.domain())
-      if selected.kind() <> 'whole' & action.domain() <> domainid then return 0
+    if act.domain() > 0 then do
+      selected = profile.domain(act.domain())
+      if selected.kind() <> 'whole' & act.domain() <> domainid then return 0
     end
     view = profile.ref(referenceid)
-    if view.opid() <> instruction.opid() then return 1
+    if view.opid() <> inst.opid() then return 1
     if view.kind() = 'window' then return possiblewindow(regid,view.bank(),view.index(),view.extentknown(),view.extent())
     if view.kind() = 'explicit' then do
-      direct = refregister(instruction,referenceid)
+      direct = refregister(inst,referenceid)
       if direct = regid then do
         if view.anchor() <> 'active' | view.extentknown() = 0 | view.extent() <> 1 then return 1
         do previous = 1 to actionordinal - 1
           if charge(1) = 0 then return 1
-          earlier = instruction.action(previous)
-          if wordpos(earlier.effectkind(),'read observe capture') = 0 then return 1
+          earlier = inst.action(previous); ekind = earlier.effectkind()
+          if ekind \== 'read' & ekind \== 'observe' & ekind \== 'capture' then return 1
         end
-        ordinal = view.operandordinal(); item = instruction.record(); domain = profile.domain(domainid)
+        ordinal = view.operandordinal(); item = inst.record(); domain = profile.domain(domainid)
         if item.kind() = 'instruction' & ordinal > 0 then do
           if catalog.reads(item.opcode(),ordinal) & catalog.writes(item.opcode(),ordinal) = 0 & catalog.readcomponents(item.opcode(),ordinal) = domain.nativebit() & catalog.observedflags(item.opcode(),ordinal) = 0 then return 0
         end
@@ -2155,21 +2207,22 @@ analysis: class
       if direct > 0 then do
         if _rebound[direct] = 0 & _rebound[regid] = 0 then return 0
       end
-      possible = firsttarget(direct,instruction.function())
+      possible = firsttarget(direct,inst.function())
       do while possible > 0
         if charge(1) = 0 then return 1
         if possible = regid then return 1
-        possible = nexttarget(possible,direct,instruction.function())
+        possible = nexttarget(possible,direct,inst.function())
       end
       return 0
     end
     if view.kind() = 'address' then do
-      if wordpos(view.addresskind(),'localindex argument') > 0 then do
-        bank = 'r'; if view.addresskind() = 'argument' then bank = 'a'
+      akind = view.addresskind()
+      if akind == 'localindex' | akind == 'argument' then do
+        bank = 'r'; if akind = 'argument' then bank = 'a'
         if view.selectorkind() = 'literal' & view.selectoroffset() = 0 then do
           selector = view.selectorvalue()
           if selector.kind() = 'I' then do
-            other = reg(instruction.function(),bank,selector.index())
+            other = reg(inst.function(),bank,selector.index())
             return possiblebinding(regid,other)
           end
         end
@@ -2264,9 +2317,11 @@ analysis: class
    * that the selected child's conservative footprint is empty. */
   invocationowned: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action
+    inst_ref = reference instruction; inst = dereference inst_ref
+    act_ref = reference action; act = dereference act_ref
     profile = dereference _profile
     if charge(8) = 0 then return 0
-    return profile.invocationeffectowned(instruction.opid(),action.ordinal())
+    return profile.invocationeffectowned(inst.opid(),act.ordinal())
   /** No public after-state or local continuation consumes the post-retirement
    * state. Incoming captures and callback predicates remain real demands. */
   departuresink: method = .int
@@ -2393,105 +2448,108 @@ analysis: class
   /** One ordered catalogue action, reduced for one demanded key. The action
    * catalogue and common immutable reducers retain all semantic ownership. */
   run: method = .void
-    f = .int; r = .int; op = .int; operation = .int; child = .int; uncertain = .int; ignored = .int; foreign = .int; committed = .int; instruction = .lltargettransfer..instruction; item = .lltarget..record; action = .lltargettransfer..action; edge = .lltargetcfg..edge
+    ignored = .int
     if _status <> 'building' then return
-    i = .int; j = .int; b = .int; row = .int; edgeid = .int; genericedge = .int; node = .int; key = .int; actioncount = .int
     do
-      if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; ignored = fail('limit','rxas.ssa.budgets'); return; end
-      if inputvalid() = 0 then do; ignored = fail('invalid','rxas.ssa.inputs'); return; end
-      source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg
-      _ownerid = source.identity(); _profileid = profile.identity(); _cfgid = cfg.identity(); _index = cfg.index()
-      index = dereference _index
-      if inventory() = 0 | footprint() = 0 | bindingtargets() = 0 then return
-      /* A genuinely unknown binding writer prevents a direct-base shortcut.
-       * This is structural loss of authority, not a point-state prepass. */
-      if charge(source.records()) = 0 then return
-      do i = 1 to source.records()
-        item = source.record(i); f = item.procedureid()
-        if f < 2 | _scope[f] = 0 then iterate
-        if cfg.projectedop(item.id()) = 0 then iterate
-        instruction = profile.instruction(item.id()); uncertain = instruction.complete('bindings') = 0
-        actioncount = instruction.actions(); if charge(actioncount) = 0 then return
-        do j = 1 to actioncount
-          action = instruction.action(j)
-          if action.effectkind() = 'unknown' then uncertain = 1
-          if wordpos(action.effectkind(),'link unlink swap') > 0 then do
-            if action.certainty() = 'unknown' | refregister(instruction,action.subject()) = 0 then uncertain = 1
-            if action.effectkind() = 'swap' then do; if refregister(instruction,action.sourceid()) = 0 then uncertain = 1; end
+      call runbody()
+      on signal as problem
+        if _graphready then do
+          failedgraph_ref = reference _versions; failedgraph = dereference failedgraph_ref
+          fstatus = failedgraph.status()
+          if fstatus == 'limit' | fstatus == 'invalid' then do; ignored = fail(fstatus,failedgraph.message()); return; end
+        end
+        ignored = fail('invalid','rxas.ssa.' || problem.name() || ':' || problem.message())
+    end
+    return
+  runbody: method = .void
+    f = .int; r = .int; op = .int; operation = .int; child = .int; uncertain = .int; ignored = .int; foreign = .int; committed = .int; instruction = .lltargettransfer..instruction; item = .lltarget..record; action = .lltargettransfer..action; edge = .lltargetcfg..edge
+    i = .int; j = .int; b = .int; row = .int; edgeid = .int; genericedge = .int; node = .int; key = .int; actioncount = .int
+    if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; ignored = fail('limit','rxas.ssa.budgets'); return; end
+    if inputvalid() = 0 then do; ignored = fail('invalid','rxas.ssa.inputs'); return; end
+    source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg
+    _ownerid = source.identity(); _profileid = profile.identity(); _cfgid = cfg.identity(); _index = cfg.index()
+    index = dereference _index
+    if inventory() = 0 | footprint() = 0 | bindingtargets() = 0 then return
+    /* A genuinely unknown binding writer prevents a direct-base shortcut.
+     * This is structural loss of authority, not a point-state prepass. */
+    if charge(source.records()) = 0 then return
+    do i = 1 to source.records()
+      item = source.record(i); f = item.procedureid()
+      if f < 2 | _scope[f] = 0 then iterate
+      if cfg.projectedop(item.id()) = 0 then iterate
+      instruction = profile.instruction(item.id()); uncertain = instruction.complete('bindings') = 0
+      actioncount = instruction.actions(); if charge(actioncount) = 0 then return
+      do j = 1 to actioncount
+        action = instruction.action(j); akind = action.effectkind()
+        if akind = 'unknown' then uncertain = 1
+        if akind == 'link' | akind == 'unlink' | akind == 'swap' then do
+          if action.certainty() = 'unknown' | refregister(instruction,action.subject()) = 0 then uncertain = 1
+          if akind = 'swap' then do; if refregister(instruction,action.sourceid()) = 0 then uncertain = 1; end
+        end
+        if akind = 'callback' & item.kind() = 'instruction' then do
+          catalog = .llrxascatalog..catalog()
+          if departuresink(item.id()) = 0 & invocationowned(instruction,action) = 0 then do
+            if profile.premise() <> 'canonical' | catalog.callbacknormalpreservesframe(item.opcode()) = 0 then uncertain = 1
           end
-          if action.effectkind() = 'callback' & item.kind() = 'instruction' then do
-            catalog = .llrxascatalog..catalog()
-            if departuresink(item.id()) = 0 & invocationowned(instruction,action) = 0 then do
-              if profile.premise() <> 'canonical' | catalog.callbacknormalpreservesframe(item.opcode()) = 0 then uncertain = 1
-            end
-          end
-          if action.effectkind() = 'call' then do
-            child = profile.localdependency(item.id()); callunknown = invocationowned(instruction,action) = 0 | child < 2
-            if child > 1 then callunknown = callunknown | _callunknown[child]
-            if callunknown then do
-              if charge(_regfunction[0]) = 0 then return
-              do r = 1 to _regfunction[0]
-                if _regfunction[r] <> f then iterate
-                if callaffected(instruction,r) then do
-                  _rebound[r] = 1; root = targetroot(r)
-                  if root > 0 then _targetcallopaque[root] = 1
-                end
+        end
+        if akind = 'call' then do
+          child = profile.localdependency(item.id()); callunknown = invocationowned(instruction,action) = 0 | child < 2
+          if child > 1 then callunknown = callunknown | _callunknown[child]
+          if callunknown then do
+            if charge(_regfunction[0]) = 0 then return
+            do r = 1 to _regfunction[0]
+              if _regfunction[r] <> f then iterate
+              if callaffected(instruction,r) then do
+                _rebound[r] = 1; root = targetroot(r)
+                if root > 0 then _targetcallopaque[root] = 1
               end
             end
           end
         end
-        if uncertain then do
-          if departuresink(item.id()) = 0 then do
-            _targettop[f] = 1
-            /* The charged final register pass applies this top marker before
-             * any state construction. Binding/window queries already test top. */
-          end
+      end
+      if uncertain then do
+        if departuresink(item.id()) = 0 then do
+          _targettop[f] = 1
         end
       end
-      /* Every full binding havoc is inventoried before direct-base and slot
-       * shortcuts are wired. Edge delivery is not ordinary scalar transfer. */
-      do i = 1 to cfg.edges()
-        if charge(1) = 0 then return
-        if cfg.edgefeasible(i) = 0 then iterate
-        edge = cfg.edge(i); f = edge.function()
-        if f < 2 | _scope[f] = 0 | edge.targetblock() = 0 then iterate
-        foreign = wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async event-binding event-binding-async') > 0
-        if foreign | edge.coldactions() > 0 | edge.regioncomplete() = 0 then _targettop[f] = 1
-      end
-      do r = 1 to _regfunction[0]
-        if charge(1) = 0 then return
-        f = _regfunction[r]
-        if _targettop[f] | _foreignentry[f] then do; _rebound[r] = 1; _targettop[f] = 1; end
-      end
-      if handlerinventory() = 0 | nativecollect() = 0 | preparewindowcone() = 0 then return
-      _versions = .llirssa..persistent(_index,'rxas.persistent.v1',lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)); _graphready = 1
-      versions_ref = reference _versions; versions = dereference versions_ref
-      if declarestates() = 0 | seedrequests() = 0 then return
-      do edgeid = 1 to cfg.edges()
-        edge = cfg.edge(edgeid)
-        if _scope[edge.function()] = 0 | edge.targetblock() = 0 then iterate
-        if _windowconeactive then do
-          if _windowcone[edge.sourceblock()] = 0 | _windowcone[edge.targetblock()] = 0 then iterate
-        end
-        ignored = edgestate(edgeid); ignored = nativeedgeguard(edgeid)
-      end
-      if versions.freeze() = 0 then do; ignored = fail(versions.status(),versions.message()); return; end
-      if nativereach() = 0 then return
-      if _windowconeactive = 0 then do
-        if nativeuses() = 0 | seedcopyobservations() = 0 | indexuses() = 0 then return
-      end
-      if versions.status() <> 'ok' then do; ignored = fail(versions.status(),versions.message()); return; end
-      if inputvalid() = 0 then do; ignored = fail('invalid','rxas.ssa.inputs.changed'); return; end
-      _status = 'ok'
-      if _observing then call report()
-      return
-      on signal as problem
-        if _graphready then do
-          failedgraph_ref = reference _versions; failedgraph = dereference failedgraph_ref
-          if wordpos(failedgraph.status(),'limit invalid') > 0 then do; ignored = fail(failedgraph.status(),failedgraph.message()); return; end
-        end
-        ignored = fail('invalid','rxas.ssa.' || problem.name() || ':' || problem.message())
     end
+    /* Every full binding havoc is inventoried before direct-base and slot
+     * shortcuts are wired. Edge delivery is not ordinary scalar transfer. */
+    do i = 1 to cfg.edges()
+      if charge(1) = 0 then return
+      if cfg.edgefeasible(i) = 0 then iterate
+      edge = cfg.edge(i); f = edge.function()
+      if f < 2 | _scope[f] = 0 | edge.targetblock() = 0 then iterate
+      exp = edge.exposure()
+      foreign = exp == 'inherited' | exp == 'inherited-async' | exp == 'handler-call' | exp == 'handler-call-async' | exp == 'event-binding' | exp == 'event-binding-async'
+      if foreign | edge.coldactions() > 0 | edge.regioncomplete() = 0 then _targettop[f] = 1
+    end
+    do r = 1 to _regfunction[0]
+      if charge(1) = 0 then return
+      f = _regfunction[r]
+      if _targettop[f] | _foreignentry[f] then do; _rebound[r] = 1; _targettop[f] = 1; end
+    end
+    if handlerinventory() = 0 | nativecollect() = 0 | preparewindowcone() = 0 then return
+    _versions = .llirssa..persistent(_index,'rxas.persistent.v1',lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)); _graphready = 1
+    versions_ref = reference _versions; versions = dereference versions_ref
+    if declarestates() = 0 | seedrequests() = 0 then return
+    do edgeid = 1 to cfg.edges()
+      edge = cfg.edge(edgeid)
+      if _scope[edge.function()] = 0 | edge.targetblock() = 0 then iterate
+      if _windowconeactive then do
+        if _windowcone[edge.sourceblock()] = 0 | _windowcone[edge.targetblock()] = 0 then iterate
+      end
+      ignored = edgestate(edgeid); ignored = nativeedgeguard(edgeid)
+    end
+    if versions.freeze() = 0 then do; ignored = fail(versions.status(),versions.message()); return; end
+    if nativereach() = 0 then return
+    if _windowconeactive = 0 then do
+      if nativeuses() = 0 | seedcopyobservations() = 0 | indexuses() = 0 then return
+    end
+    if versions.status() <> 'ok' then do; ignored = fail(versions.status(),versions.message()); return; end
+    if inputvalid() = 0 then do; ignored = fail('invalid','rxas.ssa.inputs.changed'); return; end
+    _status = 'ok'
+    if _observing then call report()
     return
   /** Build canonical reverse endpoint indexes once. Later copy traversals
    * pay only for their actual SSA dependents and attached observations. */

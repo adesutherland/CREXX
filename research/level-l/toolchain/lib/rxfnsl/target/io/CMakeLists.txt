@@ -23,7 +23,7 @@ if(NOT CREXX_RXAS_GRAMMAR_LEXER_WORKERS MATCHES "^(0|1|2|4|8)$")
 endif()
 
 # The prepared L grammar is build input; no parsing request invokes a tool.
-set(_grammar "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxas")
+set(_grammar "${CMAKE_CURRENT_BINARY_DIR}/rrxasgrammar.rxas")
 set(_grammar_stamp "${_grammar}.generation.stamp")
 set(_records_profile compact)
 set(_records_profile_file "${_grammar}.records-profile")
@@ -49,21 +49,21 @@ add_custom_command(OUTPUT "${_grammar_stamp}" BYPRODUCTS "${_grammar}"
   DEPENDS rxlang rxlanglib "${_generator_identity}" "${_records_profile_file}" "${CMAKE_CURRENT_SOURCE_DIR}/rxas.rxl"
     "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake" VERBATIM)
 if(CMAKE_GENERATOR MATCHES "^Ninja")
-  add_custom_target(llrxasgrammar_source DEPENDS "${_grammar_stamp}")
+  add_custom_target(rrxasgrammar_source DEPENDS "${_grammar_stamp}")
 else()
   # Make-style generators do not rebuild a missing BYPRODUCT when its success
   # stamp remains. The guard is cheap on no-op builds and uses the same owner.
-  add_custom_target(llrxasgrammar_source
+  add_custom_target(rrxasgrammar_source
     COMMAND ${CMAKE_COMMAND} ${_generate_args}
       -P "${CMAKE_SOURCE_DIR}/langtools/cmake/ensure-generated.cmake"
     DEPENDS "${_grammar_stamp}" VERBATIM)
 endif()
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin"
-  COMMAND $<TARGET_FILE:rxas> "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar"
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rrxasgrammar.rxbin"
+  COMMAND $<TARGET_FILE:rxas> "${CMAKE_CURRENT_BINARY_DIR}/rrxasgrammar"
   DEPENDS rxas "${_grammar}" VERBATIM)
-add_custom_target(llrxasgrammar
-  DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
-add_dependencies(llrxasgrammar llrxasgrammar_source)
+add_custom_target(rrxasgrammar
+  DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rrxasgrammar.rxbin")
+add_dependencies(rrxasgrammar rrxasgrammar_source)
 
 crexx_add_import_root(rxfnsl_target_io_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports" OUTPUT_VARIABLE _imports
@@ -78,38 +78,38 @@ set(_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
-set(_bins "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
-set(_modules llrxasrecords llrxasprojection llrxasinput llrxasoutput llrxasopt llrxaspost)
+set(_bins "${CMAKE_CURRENT_BINARY_DIR}/rrxasgrammar.rxbin")
+set(_modules rrxasrecords rrxasprojection rrxasinput rrxasoutput rrxasopt rrxaspost)
 foreach(_module IN LISTS _modules)
   set(_deps)
   set(_exit_flag -x)
   set(_module_import_path "${CMAKE_CURRENT_BINARY_DIR}/imports;${CMAKE_CURRENT_BINARY_DIR}")
-  if(NOT _module STREQUAL "llrxasrecords" AND NOT _module STREQUAL "llrxasprojection")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin")
+  if(NOT _module STREQUAL "rrxasrecords" AND NOT _module STREQUAL "rrxasprojection")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/rrxasrecords.rxbin")
   endif()
-  if(_module STREQUAL "llrxasinput")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasprojection.rxbin")
+  if(_module STREQUAL "rrxasinput")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/rrxasprojection.rxbin")
   endif()
-  if(_module STREQUAL "llrxasopt")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin")
+  if(_module STREQUAL "rrxasopt")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/rrxasinput.rxbin")
   endif()
-  if(_module STREQUAL "llrxasopt")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin")
+  if(_module STREQUAL "rrxasopt")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/rrxasoutput.rxbin")
   endif()
-  if(_module STREQUAL "llrxaspost")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/llrxasopt.rxbin"
+  if(_module STREQUAL "rrxaspost")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/rrxasinput.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/rrxasoutput.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/rrxasopt.rxbin"
       compiler_exit_bin "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
     # Only this explicit orchestration adapter uses the certified ADDRESS exit.
     # All other target-I/O modules retain their exit-free owning build.
     set(_exit_flag)
     set(_post_import_root "${CMAKE_CURRENT_BINARY_DIR}/postlink-imports")
-    crexx_add_import_root(llrxaspost_module_imports
+    crexx_add_import_root(rrxaspost_module_imports
       DIRECTORY "${_post_import_root}" OUTPUT_VARIABLE _post_import_files
       FILES ${_imports} ${_bins} "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
       DEPENDS rxfnsl_target_io_imports compiler_exit_bin ${_deps})
-    list(APPEND _deps llrxaspost_module_imports ${_post_import_files})
+    list(APPEND _deps rrxaspost_module_imports ${_post_import_files})
     set(_module_import_path "${_post_import_root}")
   endif()
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
@@ -118,7 +118,7 @@ foreach(_module IN LISTS _modules)
       -o "${CMAKE_CURRENT_BINARY_DIR}/${_module}"
       "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${CMAKE_CURRENT_BINARY_DIR}/${_module}"
-    DEPENDS rxc rxas rxfnsl_target_io_imports ${_imports} llrxasgrammar ${_deps}
+    DEPENDS rxc rxas rxfnsl_target_io_imports ${_imports} rrxasgrammar ${_deps}
       "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" VERBATIM)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
 endforeach()
@@ -127,11 +127,11 @@ set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-target-io.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-target-io.rxbin")
 set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-target-io.rxbin.tmp")
-set(_control_text "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin\n")
+set(_control_text "INPUT ${CMAKE_CURRENT_BINARY_DIR}/rrxasgrammar.rxbin\n")
 foreach(_module IN LISTS _modules)
   string(APPEND _control_text "INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin\n")
 endforeach()
-string(APPEND _control_text "INCLUDE llrxasgrammar\n")
+string(APPEND _control_text "INCLUDE rrxasgrammar\n")
 foreach(_module IN LISTS _modules)
   string(APPEND _control_text "INCLUDE ${_module}\n")
 endforeach()
@@ -153,13 +153,13 @@ crexx_install_bytecode(rxfnsl_target_io "${_publish_image}")
 # Keep the assembler/native-codec boundary out of the existing typed-reader and
 # text-optimizer runtime closure. Both images are selected by TARGET_IO, but
 # only an assembler consumer imports this separate composition image.
-crexx_add_import_root(llrxasassemble_imports
+crexx_add_import_root(rrxasassemble_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports"
   OUTPUT_VARIABLE _assembler_imports
   FILES ${_imports} "${_publish_image}"
     "${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin"
   DEPENDS rxfnsl_target_io rxfnsl_target_io_imports llrxbin_codec)
-set(_assembler_modules llrxasmachine llrxaslegacyproof llrxaslegacy llrxasassemble)
+set(_assembler_modules rrxasmachine rrxaslegacyproof rrxaslegacy rrxasassemble)
 set(_assembler_bins)
 foreach(_module IN LISTS _assembler_modules)
   set(_stem "${CMAKE_CURRENT_BINARY_DIR}/${_module}")
@@ -169,7 +169,7 @@ foreach(_module IN LISTS _assembler_modules)
       -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports;${CMAKE_CURRENT_BINARY_DIR}"
       -o "${_stem}" "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${_stem}"
-    DEPENDS rxc rxas llrxasassemble_imports ${_assembler_imports} ${_assembler_bins}
+    DEPENDS rxc rxas rrxasassemble_imports ${_assembler_imports} ${_assembler_bins}
       "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" VERBATIM)
   list(APPEND _assembler_bins "${_stem}.rxbin")
 endforeach()

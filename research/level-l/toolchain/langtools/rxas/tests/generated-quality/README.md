@@ -1,6 +1,6 @@
 # Paired generated-code quality control
 
-`llrxas_generated_quality_rxbvm` sends both programs through the maintained
+`rrxas_generated_quality_rxbvm` sends both programs through the maintained
 worker with `shared all`, then links the physical level-0 images and checks
 their complete output. The two-target branch in the hand program skips the
 extra branch on both Boolean outcomes and preserves the alternate ingress.

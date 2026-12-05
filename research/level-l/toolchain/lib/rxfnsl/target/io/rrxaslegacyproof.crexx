@@ -1,8 +1,8 @@
 /* cREXX License (MIT). Native-family consumers of shared persistent facts. */
 options levelb
-namespace llrxaslegacyproof expose session
+namespace rrxaslegacyproof expose session
 import rxfnsb
-import llrxasmachine
+import rrxasmachine
 import llrxascatalog
 import llirgraph
 import llirssa
@@ -18,8 +18,8 @@ import llgraphobserve
  * @param epoch Stable receiving epoch, already prepared by its owner.
  */
 session: class
-  _epoch = reference .llrxasmachine..epoch
-  _stream = reference .llrxasmachine..stream
+  _epoch = reference .rrxasmachine..epoch
+  _stream = reference .rrxasmachine..stream
   _index = reference .llirgraph..index
   _identity = .int
   _revision = .int
@@ -153,14 +153,14 @@ session: class
   _footprintbase = .int
   _mentions = .int[]
   *: factory
-    arg epoch = reference .llrxasmachine..epoch
+    arg epoch = reference .rrxasmachine..epoch
     _epoch = epoch; _status = 'building'; _message = ''
     return
   inputvalid: method = .int
     if <refvalid>(_epoch) = 0 then return 0
     heldref = _epoch; held = dereference heldref
     if initialized(held) = 0 then return 0
-    if (held is .llrxasmachine..epoch) = 0 then return 0
+    if (held is .rrxasmachine..epoch) = 0 then return 0
     if held.valid() = 0 then return 0
     if _ready then return held.identity() = _identity & held.revision() = _revision
     return 1
@@ -204,10 +204,11 @@ session: class
    * hold the nine read/write/clear component masks in operand order. */
   descriptor: method = .int
     arg opcode = .int
-    if opcode < 0 | opcode >= _catalog.count() then do; ignored = fail('invalid','LL_RXAS_LEGACY_PROOF: opcode'); return 0; end
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    if opcode < 0 | opcode >= cat.count() then do; ignored = fail('invalid','LL_RXAS_LEGACY_PROOF: opcode'); return 0; end
     i = .int; n = .int; at = .int
     if _opcodecache[0] = 0 then do
-      count = _catalog.count()
+      count = cat.count()
       if charge(count,count * 8) = 0 then return 0
       do i = 1 to count; _opcodecache[i] = 0; end
     end
@@ -788,16 +789,17 @@ session: class
     /* A typed access preserves pointer mappings. Until this adapter resolves
      * its child selector, stores invalidate only the affected value domain
      * across possible aliases; string certificates use the status domain. */
-    attribute = _catalog.attributekind(machine.opcode(rowid))
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    attribute = cat.attributekind(machine.opcode(rowid))
     if attribute = 2 then do
-      selectedcomponent = maskdomain(_catalog.attributecomponent(machine.opcode(rowid)))
+      selectedcomponent = maskdomain(cat.attributecomponent(machine.opcode(rowid)))
       if versions.clobber(point,previous,0,selectedcomponent,0,'all') = 0 then return 0
-      if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then do
+      if cat.attributeflags(machine.opcode(rowid)) <> 0 then do
         if versions.clobber(point,previous,0,6,0,'all') = 0 then return 0
       end
     end
-    else if attribute = 1 & _catalog.attributeflags(machine.opcode(rowid)) <> 0 then do
-      destination = rowreg(rowid,_catalog.attributevalue(machine.opcode(rowid)))
+    else if attribute = 1 & cat.attributeflags(machine.opcode(rowid)) <> 0 then do
+      destination = rowreg(rowid,cat.attributevalue(machine.opcode(rowid)))
       if destination > 0 then do
         if versions.clobber(point,previous,_reglocation[destination],6,0,'target') = 0 then return 0
       end
@@ -1136,7 +1138,8 @@ session: class
       if _policywords == '' then leave
       kind = 'unknown'; token = 0
       if machine.entrykind(_body) = 1 then do
-        response = _catalog.programdefaultresponse(word(_policywords,i))
+        cat_ref = reference _catalog; cat = dereference cat_ref
+        response = cat.programdefaultresponse(word(_policywords,i))
         if response = 'HALT' then do; kind = 'constant'; token = 5; end
         else if response = 'SILENT_HALT' then do; kind = 'constant'; token = 6; end
         else if response = 'IGNORE' then do; kind = 'constant'; token = 4; end
@@ -2035,7 +2038,7 @@ session: class
    * as two renderings. The immutable session and use index are shared by every
    * candidate; compatible non-overlapping windows commit together. */
   aggregatecandidate: method = .int
-    arg capture = .int, edits_ref = reference .llrxasmachine..edits
+    arg capture = .int, edits_ref = reference .rrxasmachine..edits
     session_ref = reference self; session = dereference session_ref
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     catalog_ref = reference _catalog; catalog = dereference catalog_ref
@@ -2213,7 +2216,7 @@ session: class
    * @param edits_ref Atomic sparse edit owner for this exact epoch.
    * @return Number of admitted snapshot windows; refusal publishes no edit. */
   aggregate: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     session_ref = reference self; session = dereference session_ref
     held = dereference _epoch; machine = dereference _stream
     catalog_ref = reference _catalog; catalog = dereference catalog_ref
@@ -2419,9 +2422,10 @@ session: class
       /* An unresolved selected child may be any currently tracked pointee.
        * Preserve its typed read with the existing opaque-use kind, without
        * manufacturing a root component read or demanding a path solver. */
-      if _catalog.attributekind(machine.opcode(rowid)) = 1 then do
-        mask = _catalog.attributecomponent(machine.opcode(rowid))
-        if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
+      cat1_r = reference _catalog; cat1 = dereference cat1_r
+      if cat1.attributekind(machine.opcode(rowid)) = 1 then do
+        mask = cat1.attributecomponent(machine.opcode(rowid))
+        if cat1.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
         do selected = 1 to _regbank[0]
           if read(state,selected,mask,rowid,domain,0,2) = 0 then return 0
         end
@@ -2511,7 +2515,7 @@ session: class
     block = held.block(rowid); if block < 1 then return 0
     return graph.reachable(block)
   remove: method = .int
-    arg edits_ref = reference .llrxasmachine..edits, rowid = .int, family = .string
+    arg edits_ref = reference .rrxasmachine..edits, rowid = .int, family = .string
     plans = dereference edits_ref; machine = dereference _stream
     if _touched[rowid] then return 0
     accepted = plans.remove(rowid)
@@ -2523,7 +2527,7 @@ session: class
   /** K01 is a sparse mapping proof. The interval must neither observe either
    * pointer coordinate nor change its mapping; unrelated scalar writes stay. */
   permutations: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if scan() = 0 | _semanticadmitted = 0 | _candidate[20] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream
@@ -2605,7 +2609,8 @@ session: class
       end
       if machine.protected(rowid) then return 0
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
-      if _catalog.attributekind(machine.opcode(rowid)) <> 0 then return 0
+      cat2_r = reference _catalog; cat2 = dereference cat2_r
+      if cat2.attributekind(machine.opcode(rowid)) <> 0 then return 0
       if _descriptors[at + 1] <> 0 | _descriptors[at + 2] <> 0 | machine.corefact(machine.opcode(rowid),14) <> 0 then return 0
       do j = 1 to machine.arity(rowid)
         if rowreg(rowid,j) = left | rowreg(rowid,j) = right then return 0
@@ -2627,7 +2632,7 @@ session: class
   /** Native write-once local-copy floor remains available even when the
    * procedure exceeds the optional component-state product bound. */
   localcopies: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     opname = .string
     if _candidate[15] = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
@@ -2693,7 +2698,7 @@ session: class
     end
     return changed
   selfcopies: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[14] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
@@ -2709,7 +2714,7 @@ session: class
     end
     return changed
   constants: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     fieldtag = .string
     if _candidate[12] = 0 then return 0
     if histories() = 0 then return 0
@@ -2731,7 +2736,7 @@ session: class
     end
     return changed
   nulls: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[13] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
@@ -2799,7 +2804,7 @@ session: class
     end
     return leaves > 0
   derivations: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[11] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
@@ -2838,7 +2843,7 @@ session: class
     end
     return 1
   redirect: method = .int
-    arg edits_ref = reference .llrxasmachine..edits, source = .int
+    arg edits_ref = reference .rrxasmachine..edits, source = .int
     plans = dereference edits_ref; machine = dereference _stream
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
@@ -2921,7 +2926,8 @@ session: class
       if _descriptors[at + 55] then called = i
       /* 12160 groups reference access/retirement, lifetime, indirect writes
        * and opaque effects. These preserve the old route when unsupported. */
-      if _descriptors[at] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 3] <> 0 | _catalog.attributekind(machine.opcode(rowid)) <> 0 | (_descriptors[at + 4] <and> 12160) <> 0 then barrier = i
+      cat3_r = reference _catalog; cat3 = dereference cat3_r
+      if _descriptors[at] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 3] <> 0 | cat3.attributekind(machine.opcode(rowid)) <> 0 | (_descriptors[at + 4] <and> 12160) <> 0 then barrier = i
       do j = 1 to machine.arity(rowid)
         if charge(10) = 0 then return 0
         selected = rowreg(rowid,j); if selected = 0 then iterate
@@ -2959,7 +2965,7 @@ session: class
     if _status <> 'ok' then return 0
     return aggregatecallvisible(called,destination,guard,count)
   typedcopies: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     /* Public consumers may revisit one session with more staged rows. */
     _copycallsready = 0
     if _candidate[15] = 0 then return 0
@@ -2995,7 +3001,7 @@ session: class
   /** M06 keeps physical adjacency. A total producer may write the copy's
    * destination directly only when its temporary has no other observation. */
   producers: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[16] = 0 then return 0
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
@@ -3073,9 +3079,10 @@ session: class
         if selected = 0 then _footprintmask = 511
         else _mentions[selected] = _mentions[selected] + 1
       end
-      if _catalog.attributekind(machine.opcode(rowid)) = 1 then do
-        mask = _catalog.attributecomponent(machine.opcode(rowid))
-        if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
+      cat4_r = reference _catalog; cat4 = dereference cat4_r
+      if cat4.attributekind(machine.opcode(rowid)) = 1 then do
+        mask = cat4.attributecomponent(machine.opcode(rowid))
+        if cat4.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
         _footprintmask = _footprintmask <or> mask
       end
       if knowncall & _descriptors[at + 54] > 0 then do
@@ -3097,7 +3104,7 @@ session: class
     if (_footprintmask <and> 1) <> 0 | _regbank[selected] <> 0 then return 0
     return _mentions[selected] = 2 & _regnumber[selected] <= _footprintbase
   comparebranches: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     _footprintready = 0
     if _candidate[22] = 0 then return 0
     if prepareuses() = 0 then return 0
@@ -3116,10 +3123,11 @@ session: class
       end
       if j > held.rows() then iterate
       branch = held.row(j); if editable(branch) = 0 then iterate
-      fused = _catalog.comparebranch(machine.opcode(compare),machine.opcode(branch),0)
+      cat5_r = reference _catalog; cat5 = dereference cat5_r
+      fused = cat5.comparebranch(machine.opcode(compare),machine.opcode(branch),0)
       if fused < 0 then iterate
-      left = _catalog.comparebranch(machine.opcode(compare),machine.opcode(branch),1)
-      right = _catalog.comparebranch(machine.opcode(compare),machine.opcode(branch),2)
+      left = cat5.comparebranch(machine.opcode(compare),machine.opcode(branch),1)
+      right = cat5.comparebranch(machine.opcode(compare),machine.opcode(branch),2)
       destination = rowreg(compare,1)
       if destination = 0 | rowreg(branch,2) <> destination then iterate
       at = descriptor(machine.opcode(compare)); if at = 0 then return 0
@@ -3219,7 +3227,7 @@ session: class
     end
     return leaves > 0
   guards: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[26] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
@@ -3285,7 +3293,7 @@ session: class
   /** K02/K03 match only complete authored link/copy/unlink triples. Exact
    * attribute paths already contain owner/count/reference/slot identities. */
   linkedreads: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[21] < 2 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
@@ -3377,7 +3385,7 @@ session: class
    * source's previous result component must have no later consumer, and every
    * redirected result must still select that untouched source storage. */
   placements: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[17] = 0 then return 0
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
@@ -3482,7 +3490,7 @@ session: class
     end
     return 1
   stringredirect: method = .int
-    arg edits_ref = reference .llrxasmachine..edits, index = .int
+    arg edits_ref = reference .rrxasmachine..edits, index = .int
     plans = dereference edits_ref; machine = dereference _stream
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
@@ -3494,7 +3502,7 @@ session: class
    * is hoisted. A fresh cache is provisioned only when the compiler temporary
    * was reused, and aliases grow through the model's one common delta. */
   joinedkeys: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     useop = .string
     if _candidate[24] < 2 then return 0
     if prepareuses() = 0 then return 0
@@ -3603,7 +3611,7 @@ session: class
     end
     return 1
   stringliterals: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if _candidate[25] < 2 then return 0
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
@@ -3633,7 +3641,8 @@ session: class
           if isolated(point(candidate),destination,root,1) = 0 | isolated(point(candidate),source,seedroot,1) = 0 then iterate
           if allabsent(point(candidate),seedroot,507) = 0 | allabsent(point(candidate),root,507) = 0 then iterate
           if aliaslifetime(candidate,source,destination) = 0 then iterate
-          opcode = _catalog.find('link','RR'); banks[1] = 0; banks[2] = 0
+          cat6_r = reference _catalog; cat6 = dereference cat6_r
+          opcode = cat6.find('link','RR'); banks[1] = 0; banks[2] = 0
           values[1] = _regnumber[destination]; values[2] = _regnumber[source]
           if plans.replace(candidate,opcode,'RR',banks,values) = 0 then return 0
           _touched[candidate] = 1; call machine.counter('proved.H02.link')
@@ -3651,7 +3660,7 @@ session: class
   /** Native consumer order over one immutable epoch. The scheduler, and
    * only the scheduler, commits the resulting complete sparse transaction. */
   semantic: method = .int
-    arg edits_ref = reference .llrxasmachine..edits
+    arg edits_ref = reference .rrxasmachine..edits
     if scan() = 0 then return 0
     changed = localcopies(edits_ref); if _status <> 'ok' then return completion(changed)
     if _semanticadmitted = 0 then return completion(changed)
@@ -3678,7 +3687,7 @@ session: class
     recorder = dereference _observer
     if recorder.identity() <> _observersession then return
     _reported = 1; machine = dereference _stream
-    handle = recorder.reserve('phase',0,'rxas.legacy',_scope,'proof-summary',_identity,_revision,0,'llrxaslegacyproof.session')
+    handle = recorder.reserve('phase',0,'rxas.legacy',_scope,'proof-summary',_identity,_revision,0,'rrxaslegacyproof.session')
     if handle < 1 then return
     call recorder.detail(handle,'query.count',_queries as .string)
     call recorder.detail(handle,'storage.queries',_storagequeries as .string)

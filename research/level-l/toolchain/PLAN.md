@@ -4,7 +4,7 @@
 
 ## Retained strategy and stream status
 
-**The llrxas comparative/self-build stream is paused.** Retain its shared
+**The rrxas comparative/self-build stream is paused.** Retain its shared
 repairs, portable diagnostic tools and independent controls. No further module
 build, comparison or experimental promotion is scheduled by this plan. The
 open outcomes below remain open; pausing does not establish feasibility,
@@ -26,7 +26,7 @@ On explicit resumption, the [Optimizer Scaling Constitution](OPTIMIZER_RULES.md)
 remains binding: inspect per-pass scaling before selecting a repair and preserve
 its thresholds, two-attempt limit and rollback protocol. This plan remains the
 sole scope, acceptance and continuation owner. The sequences below retain
-llrxas contracts and possible next work; they do not direct execution while paused.
+rrxas contracts and possible next work; they do not direct execution while paused.
 
 The goal is useful, practical optimisation with Rexx retaining language and
 optimisation policy, and optional native capabilities accelerating measured work.
@@ -39,7 +39,7 @@ research feasibility target; kernel ratios alone do not establish it. Rexx remai
 an active candidate, and LLVM/MLIR remains an independently assessable capability.
 Full backend parity is not an assumed requirement.
 
-**E4's retained method uses real llrxas modules and all six optimisation groups.**
+**E4's retained method uses real rrxas modules and all six optimisation groups.**
 The completed RPERF-VERIFY01 oracles remain reusable. Exact generation convergence
 was qualified on one frozen 66-module closure, including its six packages and
 three commands. That evidence does not qualify the current or a widened closure.
@@ -123,12 +123,31 @@ scratch image is present or current. Do not create another plan or results archi
   On branch `rxvm`, bottom-up repairs across `lib/rxfnsl/`, `langtools/` and
   `research/level-l/toolchain/` (`expose` composite borrows, iterative `llirssa`
   `project`/`storagebody` stacks, fast work ceilings, settled frozen-root guard
-  memoization, byte-scanned `llrxaslegacyproof`/`llrxas` descriptors, and removal
+  memoization, byte-scanned `rrxaslegacyproof`/`llrxas` descriptors, and removal
   of inlined receiver deep-copies) reduced `records.rxas` (`--opt-level 1 --work 100000000`,
   SHA-256 preserved) from `5.354 s` (`2.160B` bytecodes, `66.68M` calls) to
   `2.279 s` (`775.5M` bytecodes, `20.00M` calls) on stock `rxbvm` and `1.363 s`
   warm under `rxbvm_jit` (`CREXX_RXVM_JIT=auto`) on Mac `arm64`, without changing
   public contracts or closing open E4 self-build criteria below.
+- **Done — `llrxas -> rrxas` naming separation, generalized SDK/target copy elision, and 66-module `G1 == G2` self-build (`rxvm` branch):**
+  research assembler commands and modules (`rrxas`, `rrxasopt`, `rrxaspost`,
+  `rrxaswarn`, `rrxasssa`, `rrxasinput`/`output`/`assemble`/`machine`/`legacy*`,
+  `run_rrxas_selfbuild`) are renamed to `rrxas*`, keeping `ll*` reserved for
+  production Level L SDK assets (`lib/rxfnsl/`, `langtools/`). Generalized
+  reference-borrow, hash-bucketed `lllr` state/core dedup, single-pass string
+  scanning across `lib/rxfnsl/` (`176/176` `level-l` CTests green), target-flow
+  borrow helpers, `rxbvm_jit` `O(1)` `OP_MKREF_REG_REG` attribute checks +
+  per-register `AUTO_OP_ELIDED_LINKREF` elision, and the general `ownedcopies()`
+  pass in `lltargetcleanup.crexx` (read-only snapshot & `copy+ret` elision,
+  dying-owned `copy -> move`, and dead-actual `settp 256 -> 768` `REGTP_NOTSYM`
+  swap promotion over coalesced projected blocks) complete the current 66-module,
+  6-package, 3-command `--capabilities all` self-build (`G0 -> G1 -> G2` under
+  `rxbvm_jit` on Mac `arm64`) in `1,105.0 s` (`G1`) and `1,102.5 s` (`G2`) with
+  byte-exact and ledger-exact `G1 == G2` convergence across all 66 modules
+  (`alpha_wall = 1.03`, `alpha_shared = 1.08`, worst module `lltargetflow = 243.2 s`,
+  `+1,648` `settp 768` swap handoffs, `+64` `copy -> move` rewrites, aggregate
+  module `.rxbin` `18.17 MB -> 11.92 MB`). Wider ~10x native feasibility and
+  delivery criteria remain open below.
 - **Paused — real-module diagnosis (E4):** RPERF-AC08 qualifies only the frozen
   66-module closure. RPERF-AC07 remains open: the last catalogue field-index
   change improved a generated worker against the preceding generated worker,
@@ -205,7 +224,7 @@ or an archive to restore.
   current inventory or standing convergence claim.
 - LLVM/RXIR provider delivery and the C compiler's research closure remain
   separate streams with their own open criteria. Keeping their sources and
-  optional targets does not promote an llrxas experiment or restart this stream.
+  optional targets does not promote a rrxas experiment or restart this stream.
 
 <a id="selected-increment--native-rxir-end-to-end-poc"></a>
 
@@ -632,7 +651,7 @@ it must not replace the measured execution work with an expanding proof project.
   intervening metadata can retain a copy; wider forwarding remains open.
   Existing small hand-arm arithmetic/field changes alone did not establish a
   material saving. Require useful emitted code and measure the resulting worker.
-- **E4 — real-module diagnosis and llrxas self-build: paused.**
+- **E4 — real-module diagnosis and rrxas self-build: paused.**
   Use the maintained worker on named real RXAS modules with all six groups.
   Freeze the ordered RXAS, link recipes, metadata policy, worker, VM, providers
   and settings. Give each run a finite overall timeout and module or step cap.
@@ -736,7 +755,7 @@ it must not replace the measured execution work with an expanding proof project.
   go through rich `all` and physical level 0. Check the final linked code and
   both branch outcomes. The optional manifest feeds the existing Level B
   evidence runner. Measure actual dispatches and ordinary elapsed time separately.
-  Frozen `llrxasmachine.stream.fieldoffset` has the same extra branch. The
+  Frozen `rrxasmachine.stream.fieldoffset` has the same extra branch. The
   Level L physical level-1 route fuses the guard on the matched small witness.
   Qualify that routing choice separately from timing the rich level-0 cohort.
 
@@ -919,7 +938,7 @@ it must not replace the measured execution work with an expanding proof project.
   case where the stronger analysis earns its cost. A language-overhead
   comparison requires matched work and checked results.
 
-  The shared llrxas optimiser owns VALUE-copy elision for simple producers.
+  The shared rrxas optimiser owns VALUE-copy elision for simple producers.
   Use explicit source borrowing as a cost control. Check unchanged producer
   output after inlining and at surviving known calls. Preserve the value
   captured at argument evaluation through its last observable use, including
@@ -1341,7 +1360,7 @@ to re-establish this causal chain.
 The generated catalogue now reads the selected column by checked 16-bit
 row-relative offsets. The generator checks the schema, delimiters and bounds
 before publishing. Full-catalogue checks covered values and invalid access.
-The frozen all-six `llrxasmachine` comparison verified the whole-worker
+The frozen all-six `rrxasmachine` comparison verified the whole-worker
 saving, output and accounting against the preceding generated worker. Retain
 this catalogue change. This tactical comparison is not a native-built G0 versus
 generated G1 benefit result and does not close RPERF-AC07.
@@ -1369,7 +1388,7 @@ reproduce the first block's saving. The count-reuse candidate is withdrawn;
 keep the current inventory implementation. Reopen only with evidence that
 separates the incremental benefit from whole-worker timing variation on the
 selected workload.
-The same-profile `llrxasmachine.epoch.buildgraph` experiment published a
+The same-profile `rrxasmachine.epoch.buildgraph` experiment published a
 completed child ownership fact on its later direct request. An independent
 slot kept its original profile and procedure identity. Replaying the historical
 receipt passed both real revisions and the tested strict refusal boundaries.
@@ -1557,7 +1576,7 @@ whole-object copy opportunity under investigation.
 
 Preserve that qualified baseline. From the measured hot procedures, select one
 representative, independently executable optimisation-tool slice and its required
-closure. Estimate the improved llrxas preparation cost on this bounded input,
+closure. Estimate the improved rrxas preparation cost on this bounded input,
 then compare the original and self-optimised code on the same consumer, with all
 optimisation groups, complete facts/accounting and handwritten-quality targets
 preserved. Inspect the changed calls, copies, attribute accesses and arithmetic;
@@ -1782,7 +1801,7 @@ percentage of all possible optimisation. This is distinct from required validati
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **One-shot boundary and refusal checks done; retained lifetime and real-consumer viability open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
-| **RPERF-AC07 — llrxas self-build and generated-worker benefit** | The current llrxas module closure is processed by llrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Closure and controls checked on the frozen E4 cohort. Open for generated-worker benefit against G0 on the representative job; later tactical generated-worker improvements do not close it. Paused.** |
+| **RPERF-AC07 — rrxas self-build and generated-worker benefit** | The current rrxas module closure is processed by rrxas with all six groups, links to a usable generated worker and passes the selected independent correctness/accounting/code-quality controls. Compare baseline and genuinely generated workers on the same frozen representative input with matching VM/providers/settings; report complete preparation/build cost separately from execution benefit. A neutral or negative comparison does not close the generated-worker benefit objective. No timeout, selected-procedure success or microbenchmark substitutes for closure completion. Existing feasibility and wider delivery criteria remain binding. **Closure and controls checked on the frozen E4 cohort. Open for generated-worker benefit against G0 on the representative job; later tactical generated-worker improvements do not close it. Paused.** |
 | **RPERF-AC08 — exact self-build convergence** | Under the constitution, Stage1/native-built G0 processes the frozen module RXAS to Stage2/G1; Stage2 processes the identical inputs to Stage3/G2. Preserve all six groups, identical ordered closure, metadata, settings, VM and providers. Every generated module and the final linked worker must compare byte-for-byte (`Stage2.rxbin == Stage3.rxbin`) without post-hoc normalization or native optimizer substitution. Retain independent semantic/accounting/handwritten-quality controls. Reader L1/L2 RXAS agreement is separate evidence. **Qualified only on the frozen 66-module E4 closure, including all six linked packages and three commands; current or widened cohorts remain unverified.** |
 
 ### Research stream organization

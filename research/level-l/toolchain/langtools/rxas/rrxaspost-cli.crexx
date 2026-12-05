@@ -3,7 +3,7 @@ options levelb
 import rxfnsb
 import lllimits
 import llir
-import llrxaspost
+import rrxaspost
 import llfileoutput
 
 main: procedure = .int
@@ -52,7 +52,7 @@ process: procedure = .int
   manifest = readlines(directory || '/manifest.tsv')
   if manifest[0] < 2 | left(manifest[2],6) <> 'image' || '09'x then return usage('linked image identity missing')
   imagehash = substr(manifest[2],7)
-  result = llrxaspost..optimise(helper,image,directory,affected,work,bytes,preparationwork,capabilities)
+  result = rrxaspost..optimise(helper,image,directory,affected,work,bytes,preparationwork,capabilities)
   say result.diagnostic()
   if result.status() <> 'changed' & result.status() <> 'keep' then return 1
   source = directory || '/cleaned-root.rxas'; object = directory || '/cleaned-root.rxbin'
@@ -84,7 +84,7 @@ invoke: procedure = .int
 usage: procedure = .int
   arg message = .string
   say 'LL_RXAS_POST_OPTIONS: ' || message
-  say 'Usage: llrxaspost --helper PATH --rxas PATH --image INPUT --scratch DIRECTORY --procedure NAME ... [--work N] [--bytes N] [--prepare-work N] [--capabilities GROUPS] -o OUTPUT'
+  say 'Usage: rrxaspost --helper PATH --rxas PATH --image INPUT --scratch DIRECTORY --procedure NAME ... [--work N] [--bytes N] [--prepare-work N] [--capabilities GROUPS] -o OUTPUT'
   say 'Work/byte options are advisory thresholds; warnings continue complete validation and publication. Genuine errors still fail.'
   return 2
 

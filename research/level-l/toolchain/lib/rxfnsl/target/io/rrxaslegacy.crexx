@@ -1,10 +1,10 @@
 /* cREXX License (MIT). Native-family Level L RXAS optimization. */
 options levelb
-namespace llrxaslegacy expose optimise
+namespace rrxaslegacy expose optimise
 import rxfnsb
 import llrxascatalog
-import llrxasmachine
-import llrxaslegacyproof
+import rrxasmachine
+import rrxaslegacyproof
 
 /** Optimize one received numeric queue. The source, literals and final code
  * layout remain owned by the binding service. There is one cumulative
@@ -13,8 +13,8 @@ import llrxaslegacyproof
  * @param level Level 1 compact legacy family; level 2 adds aggregate views
  * and guarded widening of proved byte-copy loops.
  * @return Scalar completion; no queue/source snapshot is returned. */
-optimise: procedure = .llrxasmachine..result
-  arg expose stream = .llrxasmachine..stream, level = 1
+optimise: procedure = .rrxasmachine..result
+  arg expose stream = .rrxasmachine..stream, level = 1
   ignored = .int
   worker = .runner(reference stream)
   completed = worker.run()
@@ -34,7 +34,7 @@ optimise: procedure = .llrxasmachine..result
 /* The mechanical matcher consumes the same declarative patterns as native
  * RXAS. Only its algorithm is B: no native optimizer service is invoked. */
 runner: class
-  _stream = reference .llrxasmachine..stream
+  _stream = reference .rrxasmachine..stream
   _catalog = .llrxascatalog..catalog
   _program = .binary
   _base = .int
@@ -65,7 +65,7 @@ runner: class
   _byteopen = .int[]
   _byteunknown = .int
   *: factory
-    arg stream = reference .llrxasmachine..stream
+    arg stream = reference .rrxasmachine..stream
     _stream = stream
     return
   prepare: method = .int
@@ -73,14 +73,16 @@ runner: class
     if _ready | <refvalid>(_stream) = 0 then return 0
     source = dereference _stream
     if initialized(source) = 0 then return 0
-    if (source is .llrxasmachine..stream) = 0 then return 0
+    if (source is .rrxasmachine..stream) = 0 then return 0
     if source.valid() = 0 | source.status() <> 'ok' then return source.fail('invalid','LL_RXAS_LEGACY: requires a sealed live stream')
-    _catalog = .llrxascatalog..catalog(); extent = _catalog.localprogramextent()
-    if source.spend(extent + _catalog.count() + 512,extent + _catalog.count() * 8 + 8192) = 0 then return 0
-    _program = _catalog.localprogram(); _rules = <at..u32>(0) _program
+    _catalog = .llrxascatalog..catalog()
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    extent = cat.localprogramextent(); catcount = cat.count()
+    if source.spend(extent + catcount + 512,extent + catcount * 8 + 8192) = 0 then return 0
+    _program = cat.localprogram(); _rules = <at..u32>(0) _program
     steps = <at..u32>(4) _program; _base = 8 + _rules * 8
     if extent <> _base + steps * 256 | _rules < 1 then return source.fail('invalid','LL_RXAS_LEGACY: local pattern extent')
-    do i = 1 to _catalog.count(); _present[i] = 0; end
+    do i = 1 to catcount; _present[i] = 0; end
     do i = 1 to _rules
       at = 8 + (i - 1) * 8; first = <at..u32>(at) _program; count = <at..u32>(at + 4) _program
       if count < 1 | first > steps - count then return source.fail('invalid','LL_RXAS_LEGACY: local pattern range')
@@ -95,8 +97,8 @@ runner: class
       end
     end
     do i = 1 to 12; _capturetype[i] = 0; _capturebank[i] = 0; _capturevalue[i] = 0; end
-    _br = _catalog.find('br','L'); _brt = _catalog.find('brt','LR')
-    _brf = _catalog.find('brf','LR'); _brtf = _catalog.find('brtf','LLR')
+    _br = cat.find('br','L'); _brt = cat.find('brt','LR')
+    _brf = cat.find('brf','LR'); _brtf = cat.find('brtf','LLR')
     _ready = 1
     return 1
   pattern: method = .int
@@ -209,7 +211,8 @@ runner: class
     op = source.opcode(row)
     if source.corefact(op,0) <> 0 | source.corefact(op,4) <> 0 then return 1
     /* The selected child is not an explicit register operand. */
-    if _catalog.attributekind(op) <> 0 then return 1
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    if cat.attributekind(op) <> 0 then return 1
     do i = 1 to source.arity(row)
       fieldtag = source.fieldtype(row,i)
       if (fieldtag == 'L' | fieldtag == 'P') then return 1
@@ -312,8 +315,10 @@ runner: class
     rowkind = .string
     row = .int; next = .int; i = .int; rule = .int; changed = .int; op = .int; start = .int
     source = dereference _stream; _procedure = procedureid; _windowcount = 0
-    if source.spend(_catalog.count()) = 0 then return 0
-    do i = 1 to _catalog.count(); _present[i] = 0; end
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    catcount = cat.count(); qbound = cat.localqueuebound()
+    if source.spend(catcount) = 0 then return 0
+    do i = 1 to catcount; _present[i] = 0; end
     row = source.firstrow(procedureid)
     do while row > 0
       next = source.nextrow(row); i = source.procedureid(row)
@@ -324,7 +329,7 @@ runner: class
         rowkind = source.kind(row)
         if (rowkind \== 'procedure' & rowkind \== 'import' & rowkind \== 'globals' & rowkind \== '.jtable' & rowkind \== '.jcase') then do
           if source.spend(1) = 0 then return 0
-          if _windowcount >= _catalog.localqueuebound() then do
+          if _windowcount >= qbound then do
             if source.spend(_windowcount) = 0 then return 0
             rowop = source.opcode(_window[1])
             if rowop >= 0 then _present[rowop + 1] = _present[rowop + 1] - 1
@@ -358,7 +363,7 @@ runner: class
   /** M00 deletes executable and address-bound diagnostic rows only. Cold
    * boundaries and unrelated declarations remain physical source records. */
   unreachable: method = .int
-    arg epoch_ref = reference .llrxasmachine..epoch, edits_ref = reference .llrxasmachine..edits
+    arg epoch_ref = reference .rrxasmachine..epoch, edits_ref = reference .rrxasmachine..edits
     i = .int; row = .int; block = .int; ignored = .int
     epoch = dereference epoch_ref; plans = dereference edits_ref; source = dereference _stream
     index_ref = epoch.indexref(); graph = dereference index_ref
@@ -378,7 +383,7 @@ runner: class
   /** K05 uses only the frozen control graph and original operands. All
    * compatible source edits and fresh fallthrough labels commit together. */
   threads: method = .int
-    arg epoch_ref = reference .llrxasmachine..epoch, edits_ref = reference .llrxasmachine..edits
+    arg epoch_ref = reference .rrxasmachine..epoch, edits_ref = reference .rrxasmachine..edits
     i = .int; j = .int; row = .int; op = .int; label = .int; target = .int; targetop = .int
     block = .int; continuation = .int; next = .int; ordinal = .int; ignored = .int
     banks = .int[]; values = .int[]; falllabels = .int[]; replacement = .int; sig = .string
@@ -605,16 +610,17 @@ runner: class
     if source.spend(count,count * 8) = 0 then return 0
     _byteopen[count] = 0
     row = source.firstrow(); prior = 0; priorop = -1; fields = .string; tag = .string
-    frameobserver = _catalog.find('metalinkpreg','RR')
-    callerobserver = _catalog.find('metaloadcalleraddr','R')
-    breakpoint = _catalog.find('bpon','P'); resumeprobe = _catalog.find('bpon','')
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    frameobserver = cat.find('metalinkpreg','RR')
+    callerobserver = cat.find('metaloadcalleraddr','R')
+    breakpoint = cat.find('bpon','P'); resumeprobe = cat.find('bpon','')
     do while row > 0
       if source.spend(1) = 0 then return 0
       if source.alive(row) & source.kind(row) == 'instruction' then do
         owner = source.leader(source.procedureid(row)); op = source.opcode(row)
         if owner = 0 | op = frameobserver | op = callerobserver | op = breakpoint | op = resumeprobe then do; _byteunknown = 1; leave; end
         if prior > 0 & prior <> owner then do
-          if source.corefact(priorop,13) | _catalog.normalsuccessors(priorop) < 0 then do
+          if source.corefact(priorop,13) | cat.normalsuccessors(priorop) < 0 then do
             _byteopen[prior] = 1; _byteopen[owner] = 1
           end
         end
@@ -655,8 +661,9 @@ runner: class
     headerrow = source.labelrow(header); head = source.ordinal(headerrow)
     if head <= before | head >= after | source.observedlabel(header) then return 0
     row = source.firstrow(procedureid); owner = source.leader(procedureid)
-    swap = _catalog.find('swap','RR'); numsci = _catalog.find('numsci','III')
-    signalop = _catalog.find('signal','SR'); setattrs = _catalog.find('setattrs','RI')
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    swap = cat.find('swap','RR'); numsci = cat.find('numsci','III')
+    signalop = cat.find('signal','SR'); setattrs = cat.find('setattrs','RI')
     do i = 1 to 512 while row > 0
       if source.spend(1) = 0 then return 0
       id = source.procedureid(row)
@@ -700,13 +707,14 @@ runner: class
     end
     return row = 0
   byteinsert: method = .int
-    arg expose edits = .llrxasmachine..edits, before = .int, name = .string, shape = .string, a = .int, b = .int, c = 0
+    arg expose edits = .rrxasmachine..edits, before = .int, name = .string, shape = .string, a = .int, b = .int, c = 0
     banks = .int[]; values = .int[]
     count = length(shape)
     banks[1] = 0; values[1] = a
     if count >= 2 then do; banks[2] = 0; values[2] = b; end
     if count >= 3 then do; banks[3] = 0; values[3] = c; end
-    return edits.insert(before,before,_catalog.find(name,shape),shape,banks,values)
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    return edits.insert(before,before,cat.find(name,shape),shape,banks,values)
   /** Match the complete counted byte copy and guard its wide body at the
    * first iteration. Keep the original scalar body, tail and live outputs. */
   bytecopy: method = .int
@@ -719,11 +727,12 @@ runner: class
     boundrow = byteprevious(compare,1); init = byteprevious(boundrow)
     measure = byteprevious(init); resize = byteprevious(measure)
     if resize = 0 then return 0
-    if source.opcode(write) <> _catalog.find('bsetu8','RRR') | source.opcode(read) <> _catalog.find('bgetu8','RRR') then return 0
-    if source.opcode(addressrow) <> _catalog.find('iadd','RRR') | source.opcode(start) <> _catalog.find('iadd','RRI') then return 0
-    if source.opcode(test) <> _brt | source.opcode(compare) <> _catalog.find('igt','RRR') then return 0
-    if source.opcode(boundrow) <> _catalog.find('isub','RRI') | source.opcode(init) <> _catalog.find('load','RI') then return 0
-    if source.opcode(measure) <> _catalog.find('blen','RR') | source.opcode(resize) <> _catalog.find('bresize','RR') then return 0
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    if source.opcode(write) <> cat.find('bsetu8','RRR') | source.opcode(read) <> cat.find('bgetu8','RRR') then return 0
+    if source.opcode(addressrow) <> cat.find('iadd','RRR') | source.opcode(start) <> cat.find('iadd','RRI') then return 0
+    if source.opcode(test) <> _brt | source.opcode(compare) <> cat.find('igt','RRR') then return 0
+    if source.opcode(boundrow) <> cat.find('isub','RRI') | source.opcode(init) <> cat.find('load','RI') then return 0
+    if source.opcode(measure) <> cat.find('blen','RR') | source.opcode(resize) <> cat.find('bresize','RR') then return 0
     header = source.value(tail,1); h = source.labelrow(header)
     if h = 0 then return 0
     do while h <> compare
@@ -768,9 +777,9 @@ runner: class
     end
     if row = 0 | byteentry(procedureid,resize,header,tail,input) = 0 then return 0
     if byteframes(procedureid) = 0 then return 0
-    epoch = .llrxasmachine..epoch(_stream,procedureid)
+    epoch = .rrxasmachine..epoch(_stream,procedureid)
     if epoch.prepare(0) = 0 then return 0
-    edits = .llrxasmachine..edits(reference epoch)
+    edits = .rrxasmachine..edits(reference epoch)
     if edits.prepare() = 0 then return 0
     slow = source.newlabel(); restore = source.newlabel(); wide = source.newlabel()
     if slow = 0 | restore = 0 | wide = 0 then return 0
@@ -831,7 +840,7 @@ runner: class
     byteget = catalog.find('bgetu8','RRR'); byteset = catalog.find('bsetu8','RRR'); bytenext = catalog.find('bctp','LR')
     bytewrite = .int
     changed = .int; ignored = .int; opcode = .int; recipe = .string; work = .int
-    epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
+    epoch = .rrxasmachine..epoch; plans = .rrxasmachine..edits; proof = .rrxaslegacyproof..session
     properties = .int[]; count = catalog.count(); first = .int; last = .int
     do entry = 1 to source.entries()
       procedureid = source.entryprocedure(entry); hascopy = 0; hasattribute = 0; bytewrite = 0
@@ -872,12 +881,12 @@ runner: class
       if eligible = 0 then do; call source.counter('agcopy.skipped.no-view-window'); iterate; end
       call source.counter('agcopy.procedures')
       work = source.usedwork()
-      epoch = .llrxasmachine..epoch(_stream,procedureid)
+      epoch = .rrxasmachine..epoch(_stream,procedureid)
       if epoch.prepare() = 0 then return 0
       if epoch.complete() = 0 then do; call source.counter('agcopy.skipped.incomplete-control'); iterate; end
-      plans = .llrxasmachine..edits(reference epoch)
+      plans = .rrxasmachine..edits(reference epoch)
       if plans.prepare() = 0 then return 0
-      proof = .llrxaslegacyproof..session(reference epoch)
+      proof = .rrxaslegacyproof..session(reference epoch)
       if source.observing() then ignored = proof.observe(source.observerref(),source.observerscope())
       if proof.prepare() = 0 then return 0
       call source.counter('agcopy.epoch.work',source.usedwork() - work)
@@ -892,7 +901,7 @@ runner: class
   run: method = .int
     source = dereference _stream
     bounded = source.bounded(); completed = .int
-    epoch = .llrxasmachine..epoch
+    epoch = .rrxasmachine..epoch
     if bounded then do; if source.startoptional() = 0 then return 0; end
     completed = prepare()
     if bounded then do
@@ -902,7 +911,7 @@ runner: class
     else if completed = 0 then return 0
     do entry = 1 to source.entries()
       procedureid = source.entryprocedure(entry)
-      epoch = .llrxasmachine..epoch(_stream,procedureid)
+      epoch = .rrxasmachine..epoch(_stream,procedureid)
       if epoch.prepare(0) = 0 then return 0
       if bounded then do
         /* Even after a cut, every procedure completes initial validation. */
@@ -924,14 +933,14 @@ runner: class
     return completed | (source.effort() \== 'complete')
 
   runentry: method = .int
-    arg initial = reference .llrxasmachine..epoch, procedureid = .int
+    arg initial = reference .rrxasmachine..epoch, procedureid = .int
     i = .int; row = .int; before = .int; iteration = .int; changed = .int
     admitted = .int; registers = .int; words = .int; ignored = .int
-    epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
+    epoch = .rrxasmachine..epoch; plans = .rrxasmachine..edits; proof = .rrxaslegacyproof..session
     admittedepoch = dereference initial; source = dereference _stream; _procedure = procedureid
     /* Admission precedes diagnostic omission. Use the existing atomic edit
      * owner; TRACE values never enter local or procedure proof passes. */
-    plans = .llrxasmachine..edits(initial)
+    plans = .rrxasmachine..edits(initial)
     if plans.prepare() = 0 then return 0
     do i = 1 to admittedepoch.rows()
       if source.spend(1,0) = 0 then return 0
@@ -956,10 +965,10 @@ runner: class
     end
     iteration = 0
     do forever
-      epoch = .llrxasmachine..epoch(_stream,procedureid)
+      epoch = .rrxasmachine..epoch(_stream,procedureid)
       if epoch.prepare() = 0 then return 0
       if epoch.complete() = 0 then do; call source.counter('skipped.incomplete-control'); leave; end
-      plans = .llrxasmachine..edits(reference epoch)
+      plans = .rrxasmachine..edits(reference epoch)
       if plans.prepare() = 0 then return 0
       changed = unreachable(reference epoch,reference plans)
       if source.status() <> 'ok' then return 0
@@ -973,7 +982,7 @@ runner: class
           end
         end
         if admitted = 0 then call source.counter('skipped.native-semantic-bound')
-        proof = .llrxaslegacyproof..session(reference epoch)
+        proof = .rrxaslegacyproof..session(reference epoch)
         if source.observing() then ignored = proof.observe(source.observerref(),source.observerscope())
         if proof.prepare() = 0 then return 0
         if admitted then changed = proof.permutations(reference plans)

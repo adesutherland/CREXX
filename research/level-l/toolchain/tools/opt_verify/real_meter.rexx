@@ -2,7 +2,7 @@
 options levelb
 import rxfnsb
 import lllimits
-import llrxasopt
+import rrxasopt
 import llfileoutput
 
 main: procedure = .int
@@ -24,7 +24,7 @@ process: procedure = .int
     source = readbinary(input)
     name = basename(input)
     say 'REAL_METER_INPUT|module=' || name || '|input_bytes=' || <blen>(source)
-    optimizer = .llrxasopt..service()
+    optimizer = .rrxasopt..service()
     transformed = optimizer.optimise(source,name,'selfassemble:' || name,,'current',1000000000000,1073741824,2147483647,limits,1000000000000,'all')
     state = transformed.status()
     say 'SELFASSEMBLE_SHARED_RESULT|module=' || name || '|status=' || state || '|work=' || transformed.usedwork() || '|bytes=' || transformed.usedbytes() || '|reason=' || transformed.message()

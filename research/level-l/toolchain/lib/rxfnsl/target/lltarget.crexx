@@ -12,6 +12,14 @@ bad: procedure = .void
   arg message = .string
   assembler signal "ERROR",message
   return
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
 
 /** Request work is shared by drafts through a reference, not copied per body. */
 fuel: class
@@ -138,15 +146,21 @@ operandcodec: class implements .llir..typecodec
 
 literalerror: procedure = .string
   arg kind = .string, spelling = .binary
-  i = .int
-  text = spelling as .string
+  i = .int; bsize = .int; c = .int
   if kind = 'B' then do
-    if left(lower(text),2) <> '0x' | (length(text) - 2) % 2 <> 0 then return 'binary spelling'
-    /* VERIFY borrows text for one sequential character walk. */
-    hexchars = '0123456789ABCDEFabcdef'
-    if verify(text,hexchars,'N',3) <> 0 then return 'binary digits'
+    bsize = <blen>(spelling)
+    if bsize < 2 | (bsize - 2) % 2 <> 0 then return 'binary spelling'
+    if (<at..u8>(0) spelling) <> 48 then return 'binary spelling'
+    c = <at..u8>(1) spelling
+    if c <> 120 & c <> 88 then return 'binary spelling'
+    do i = 2 to bsize - 1
+      c = <at..u8>(i) spelling
+      if (c >= 48 & c <= 57) | (c >= 65 & c <= 70) | (c >= 97 & c <= 102) then iterate
+      return 'binary digits'
+    end
     return ''
   end
+  text = spelling as .string
   if kind = 'C' then do
     if left(text,1) <> "'" | right(text,1) <> "'" then return 'character quoting'
     middle = substr(text,2,length(text) - 2)
@@ -295,7 +309,7 @@ schema: procedure = .llir..contract
  * belong to source enumeration or rendering. */
 isrecord: procedure = .int
   arg name = .string
-  return name = 'rxas.target.record' | name = 'rxas.target.control'
+  return name == 'rxas.target.record' | name == 'rxas.target.control'
 
 /** -1 is ordinary fallthrough, -2 is an unrepresented normal transfer.
  * The canonical normal-flow contract is independent of effect precision:
@@ -601,7 +615,7 @@ attributeconstants: class
   number: method = .int
     arg value = .int
     store = dereference _owner
-    if value < -1 | value > max(_opcodeceiling,store.count(1)) then do; call store.fail('LL_TARGET_ATTRIBUTE: scalar cache key out of range'); return 0; end
+    if value < -1 | value > imax(_opcodeceiling,store.count(1)) then do; call store.fail('LL_TARGET_ATTRIBUTE: scalar cache key out of range'); return 0; end
     return cachedconstant(_owner,_fuel,reference _numbers,value + 2,_integer,value,'',1)
   rawbody: method = .void
     _rawbody = 1
@@ -941,37 +955,44 @@ draft: class
     contract = schema(); _store = .llir..arena(contract,entries,bytes,1); _fuel = .fuel(work)
     _constants = .attributeconstants()
     _globals = globals; _name = logicalModule; _artifact = artifact
-    if logicalModule = '' | artifact = '' | globals < 0 | lllimits..allowance(work) = 0 then call _store.fail('LL_TARGET_MODULE: invalid identity, globals or work budget')
+    if logicalModule = '' | artifact = '' | globals < 0 | lllimits..allowance(work) = 0 then do
+      st0_r = reference _store; st0 = dereference st0_r
+      call st0.fail('LL_TARGET_MODULE: invalid identity, globals or work budget')
+    end
     return
   /** Factories return owned values by COPY. Interior handles are established
    * only on the receiving draft and rebound after an owning-value copy. */
   prepare: method = .void
-    if _store.error() <> '' then return
+    store_ref = reference _store; store = dereference store_ref
+    if store.error() <> '' then return
     if _catalogueid > 0 then do
-      if _catalogue.belongs(reference _store) then return
-      call _constants.bind(reference _store,reference _fuel)
-      _catalogue = .llir..block(reference _store,_catalogueid)
+      cat_ref = reference _catalogue; cat = dereference cat_ref
+      if cat.belongs(store_ref) then return
+      cst_r1 = reference _constants; cst1 = dereference cst_r1
+      call cst1.bind(store_ref,reference _fuel)
+      _catalogue = .llir..block(store_ref,_catalogueid)
       do i = 1 to _cursors[0]
         cursor_ref = reference _cursors[i]; cursor = dereference cursor_ref
-        call cursor.rebind(reference _store,reference _fuel)
+        call cursor.rebind(store_ref,reference _fuel)
       end
       return
     end
-    call _constants.bind(reference _store,reference _fuel)
-    if _store.error() <> '' then return
-    contract = dereference _store.contract()
-    functionid = _store.function('$target.catalogue',contract.voidtype())
-    if _store.error() <> '' then return
-    fn = .llir..function(reference _store,functionid)
+    cst_r2 = reference _constants; cst2 = dereference cst_r2
+    call cst2.bind(store_ref,reference _fuel)
+    if store.error() <> '' then return
+    contract = dereference store.contract()
+    functionid = store.function('$target.catalogue',contract.voidtype())
+    if store.error() <> '' then return
+    fn = .llir..function(store_ref,functionid)
     _catalogue = fn.block('records'); _catalogueid = _catalogue.id()
-    if _store.error() <> '' then return
-    sourceid = _store.source('target module',''x as .binary)
-    if _store.error() <> '' then return
-    originid = _store.origin(sourceid,0,0,4)
-    if _store.error() <> '' then return
-    origin = .llir..origin(reference _store,originid)
+    if store.error() <> '' then return
+    sourceid = store.source('target module',''x as .binary)
+    if store.error() <> '' then return
+    originid = store.origin(sourceid,0,0,4)
+    if store.error() <> '' then return
+    origin = .llir..origin(store_ref,originid)
     op = _catalogue.operation(contract.operation('rxas.target.module'),origin)
-    if _store.error() <> '' then return
+    if store.error() <> '' then return
     catalog = .llrxascatalog..catalog()
     call op.attribute('name',_name as .binary); call op.attribute('artifact',_artifact as .binary)
     call op.attribute('globals',integerbits(_globals)); call op.attribute('catalog',catalog.fingerprint() as .binary)
@@ -986,13 +1007,16 @@ draft: class
   preflight: method = .int
     arg work = .int, bytes = .int
     call prepare()
-    if _fuel.take(reference _store,work) = 0 then return 0
-    return _store.canreserve(0,bytes)
+    store_ref = reference _store; store = dereference store_ref
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    if fuel.take(store_ref,work) = 0 then return 0
+    return store.canreserve(0,bytes)
   source: method = .llir..sourcefile
     arg name = .string, bytes = .binary
     call prepare()
-    id = _store.source(name,bytes)
-    return .llir..sourcefile(reference _store,id)
+    store_ref = reference _store; store = dereference store_ref
+    id = store.source(name,bytes)
+    return .llir..sourcefile(store_ref,id)
   synthetic: method = .llir..origin
     arg description = .string
     call prepare()
@@ -1002,28 +1026,40 @@ draft: class
   origin: method = .llir..origin
     arg file = .llir..sourcefile, first = .int, last = .int, kind = 'exact', ?parent = .llir..origin
     call prepare()
+    store_ref = reference _store; store = dereference store_ref
     parentid = 0
-    if file.belongs(reference _store) = 0 then call _store.fail('LL_TARGET_OWNER: foreign source file')
+    if file.belongs(store_ref) = 0 then call store.fail('LL_TARGET_OWNER: foreign source file')
     if ?parent then do
-      if parent.belongs(reference _store) = 0 then call _store.fail('LL_TARGET_OWNER: foreign origin parent')
+      if parent.belongs(store_ref) = 0 then call store.fail('LL_TARGET_OWNER: foreign origin parent')
       else parentid = parent.id()
     end
-    id = _store.origin(file.id(),first,last,wordpos(kind,'exact composite derived synthetic recovered'),parentid)
-    return .llir..origin(reference _store,id)
+    kindcode = 0
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.origin(file.id(),first,last,kindcode,parentid)
+    return .llir..origin(store_ref,id)
   contributingorigin: method = .llir..origin
     arg file = .llir..sourcefile, first = .int, last = .int, kind = .string, parents = .object[]
     call prepare()
-    if file.belongs(reference _store) = 0 then do
-      call _store.fail('LL_TARGET_OWNER: foreign source file'); return .llir..origin(reference _store,0)
+    store_ref = reference _store; store = dereference store_ref
+    if file.belongs(store_ref) = 0 then do
+      call store.fail('LL_TARGET_OWNER: foreign source file'); return .llir..origin(store_ref,0)
     end
-    if preflight(parents[0] + 1,0) = 0 then return .llir..origin(reference _store,0)
+    if preflight(parents[0] + 1,0) = 0 then return .llir..origin(store_ref,0)
     return file.contributingorigin(first,last,kind,parents)
   procedure: method = .lltarget..bodydraft
     arg name = .string, locals = .int, at = .llir..origin, exposed = '', entrykind = 0
     call prepare()
     /* Older compiled storage() call sites can borrow the arena directly. */
-    call _constants.rawbody()
-    return constructbody(reference _store,reference _fuel,reference _constants,_catalogue,_globals,_functions,_cursors,name,locals,at,exposed,entrykind)
+    cst_r = reference _constants; cst = dereference cst_r
+    call cst.rawbody()
+    return constructbody(reference _store,reference _fuel,cst_r,_catalogue,_globals,_functions,_cursors,name,locals,at,exposed,entrykind)
   /** Construct a body that exposes only checked target operations. */
   managedprocedure: method = .lltarget..managedbody
     arg name = .string, locals = .int, at = .llir..origin, exposed = '', entrykind = 0
@@ -1036,65 +1072,69 @@ draft: class
     return appendrecord(reference _store,reference _fuel,_catalogue,0,kind,-1,fields,at,,reference _constants)
   finishrefused: method = .int
     arg term = .string, namespaceid = .int, rows = .int, count = .int, width = .int, remaining = .int
-    call _store.fail('LL_RESOURCE_LIMIT: target.finish.work|term=' || term || '|namespace=' || namespaceid || '|rows=' || rows || '|count=' || count || '|width=' || width || '|remaining=' || remaining)
+    store_ref = reference _store; store = dereference store_ref
+    call store.fail('LL_RESOURCE_LIMIT: target.finish.work|term=' || term || '|namespace=' || namespaceid || '|rows=' || rows || '|count=' || count || '|width=' || width || '|remaining=' || remaining)
     return 0
   finishfee: method = .int
     arg count = .int, width = .int, term = 'rows', namespaceid = 0
-    remaining = .int
-    if count < 0 | width < 0 then return finishrefused(term,namespaceid,1,count,width,_fuel.remaining())
-    if width = 0 then return _fuel.take(reference _store,0)
-    remaining = _fuel.remaining()
+    remaining = .int; fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    if count < 0 | width < 0 then return finishrefused(term,namespaceid,1,count,width,fuel.remaining())
+    if width = 0 then return fuel.take(reference _store,0)
+    remaining = fuel.remaining()
     if (count < 0 | width < 1 | count > 9223372036854775807 <idiv> width | count * width > remaining) then do
       if lllimits..admit('target.finish.work.' || term,remaining,0,count,width) = 0 then return finishrefused(term,namespaceid,1,count,width,remaining)
     end
-    return _fuel.take(reference _store,count * width)
+    return fuel.take(reference _store,count * width)
   finishproduct: method = .int
     arg rows = .int, count = .int, width = .int, term = 'product', namespaceid = 0
-    if rows < 0 | count < 0 | width < 1 then return finishrefused(term,namespaceid,rows,count,width,_fuel.remaining())
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    if rows < 0 | count < 0 | width < 1 then return finishrefused(term,namespaceid,rows,count,width,fuel.remaining())
     if rows = 0 | count = 0 then return 1
-    remaining = _fuel.remaining()
+    remaining = fuel.remaining()
     if (count < 0 | width < 1 | count > 9223372036854775807 <idiv> width) then do
       if lllimits..admit('target.finish.work.' || term,9223372036854775807,0,count,width) = 0 then return finishrefused(term,namespaceid,rows,count,width,remaining)
     end
     if (rows < 0 | (count * width) < 1 | rows > 9223372036854775807 <idiv> (count * width) | rows * (count * width) > remaining) then do
       if lllimits..admit('target.finish.work.' || term,remaining,0,rows,count * width) = 0 then return finishrefused(term,namespaceid,rows,count,width,remaining)
     end
-    return _fuel.take(reference _store,rows * count * width)
+    return fuel.take(reference _store,rows * count * width)
   finishbytes: method = .int
     arg count = .int, width = .int
-    if count < 0 | width < 1 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
-    if (_store.capacity() < 0 | _validationbytes < 0 | _validationbytes > (9223372036854775807 - _store.capacity())) then do; call _store.fail('LL_REPRESENTATION_LIMIT: target finish capacity'); return 0; end
-    if (_validationbytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _validationbytes) <idiv> width | _validationbytes + count * width > 9223372036854775807 - _store.capacity()) then do; call _store.fail('LL_REPRESENTATION_LIMIT: target finish capacity'); return 0; end
-    available = lllimits..remaining(_bytelimit,_store.capacity())
+    store_ref = reference _store; store = dereference store_ref; cap = store.capacity()
+    if count < 0 | width < 1 then do; call store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
+    if (cap < 0 | _validationbytes < 0 | _validationbytes > (9223372036854775807 - cap)) then do; call store.fail('LL_REPRESENTATION_LIMIT: target finish capacity'); return 0; end
+    if (_validationbytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _validationbytes) <idiv> width | _validationbytes + count * width > 9223372036854775807 - cap) then do; call store.fail('LL_REPRESENTATION_LIMIT: target finish capacity'); return 0; end
+    available = lllimits..remaining(_bytelimit,cap)
     if (_validationbytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _validationbytes) <idiv> width | _validationbytes + count * width > available) then do
-      if lllimits..admit('target.finish.bytes',available,_validationbytes,count,width) = 0 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
+      if lllimits..admit('target.finish.bytes',available,_validationbytes,count,width) = 0 then do; call store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
     end
     _validationbytes = _validationbytes + count * width; return 1
   preparefinish: method = .int
     table = .int; source = .int; column = .int; maximum = .int; width = .int; count = .int
     strict = .int; levels = .int; extent = .int; row = .int; payload = .int
+    store_ref = reference _store; store = dereference store_ref
     /* The target schema has fixed codecs and no semantic verifier callback.
      * Charge its generic IR verification by actual rows/payload, including
      * the name verifier. Bulk admission defers cross-row name scans to this
      * mandatory verification; no quadratic constructor pass remains. */
     do table = 1 to 13
-      if finishfee(_store.count(table),32,'rows',table) = 0 then return 0
+      if finishfee(store.count(table),32,'rows',table) = 0 then return 0
     end
     /* Generic verification reads constant codec payloads and source identity
      * text. Source contents supply only a checked extent; arena.bytes() also
      * includes table storage already paid by the row envelope above. Obtain
      * payload extents without making an uncharged owned byte copy. The fixed
      * target schema has no arbitrary semantic verification callback. */
-    if finishfee(_store.count(8) + _store.count(10),4,'payload.inventory') = 0 then return 0
+    if finishfee(store.count(8) + store.count(10),4,'payload.inventory') = 0 then return 0
     payload = 0
-    do row = 1 to _store.count(8)
-      extent = _store.poolextent(_store.get(8,row,2))
-      if extent > 9223372036854775807 - payload then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.payload extent'); return 0; end
+    do row = 1 to store.count(8)
+      extent = store.poolextent(store.get(8,row,2))
+      if extent > 9223372036854775807 - payload then do; call store.fail('LL_RESOURCE_LIMIT: target.finish.payload extent'); return 0; end
       payload = payload + extent
     end
-    do row = 1 to _store.count(10)
-      extent = _store.poolextent(_store.get(10,row,1))
-      if extent > 9223372036854775807 - payload then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.payload extent'); return 0; end
+    do row = 1 to store.count(10)
+      extent = store.poolextent(store.get(10,row,1))
+      if extent > 9223372036854775807 - payload then do; call store.fail('LL_RESOURCE_LIMIT: target.finish.payload extent'); return 0; end
       payload = payload + extent
     end
     if finishfee(payload,4,'payload') = 0 then return 0
@@ -1104,9 +1144,9 @@ draft: class
       if table = 2 then column = 4
       if table = 3 then do; source = 5; column = 3; end
       if table = 4 then do; column = 6; strict = 1; end
-      if finishfee(_store.count(source),4,'names.bounds',table) = 0 then return 0
-      bounds = _store.namebounds(source,column,strict); count = bounds[1]; maximum = bounds[2]
-      if maximum > (9223372036854775807 - 16) <idiv> 2 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.names'); return 0; end
+      if finishfee(store.count(source),4,'names.bounds',table) = 0 then return 0
+      bounds = store.namebounds(source,column,strict); count = bounds[1]; maximum = bounds[2]
+      if maximum > (9223372036854775807 - 16) <idiv> 2 then do; call store.fail('LL_RESOURCE_LIMIT: target.finish.names'); return 0; end
       width = maximum * 2 + 8
       levels = 0; extent = count
       do while extent > 1; extent = (extent + 1) <idiv> 2; levels = levels + 1; end
@@ -1115,55 +1155,60 @@ draft: class
     end
     /* Additional declared-table retained/index scratch is charged by actual
      * source rows; raw packed data is never decoded into a fabricated index. */
-    if finishfee(_store.count(3),1,'table.index.inventory') = 0 then return 0
-    do row = 1 to _store.count(3)
-      if isrecord(_store.opname(_store.get(3,row,1))) = 0 then iterate
-      tablerecord = .llir..opview(reference _store,row)
-      tablekind = tablerecord.attribute('kind') as .string
-      if tablekind = '.jtable' | tablekind = '.jcase' then do
+    nops = store.count(3)
+    if finishfee(nops,1,'table.index.inventory') = 0 then return 0
+    do row = 1 to nops
+      if isrecord(store.opname(store.get(3,row,1))) = 0 then iterate
+      tablekind = store.attributetext(row,'kind')
+      if tablekind == '.jtable' | tablekind == '.jcase' then do
         if finishbytes(1,256) = 0 then return 0
       end
     end
     /* Logical capacity + a checked envelope for target indexes, sorting and
      * verification vectors/codec scratch; this is not an RSS measurement. */
-    if finishbytes(1,4096) = 0 | finishbytes(_store.count(3),512) = 0 then return 0
-    if finishbytes(_store.count(2),256) = 0 | finishbytes(_store.count(1),128) = 0 then return 0
-    if finishbytes(_store.bytes(),16) = 0 then return 0
+    if finishbytes(1,4096) = 0 | finishbytes(nops,512) = 0 then return 0
+    if finishbytes(store.count(2),256) = 0 | finishbytes(store.count(1),128) = 0 then return 0
+    if finishbytes(store.bytes(),16) = 0 then return 0
     return 1
   usedwork: method = .int
     call prepare()
-    if _finishedok = 0 then return max(0,_worklimit)
-    remaining = _fuel.remaining()
+    if _finishedok = 0 then return imax(0,_worklimit)
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    remaining = fuel.remaining()
     if remaining < 0 then do
-      if _worklimit > 9223372036854775807 + remaining then do; call _store.fail('LL_REPRESENTATION_LIMIT: target work usage'); return 0; end
+      store_ref = reference _store; store = dereference store_ref
+      if _worklimit > 9223372036854775807 + remaining then do; call store.fail('LL_REPRESENTATION_LIMIT: target work usage'); return 0; end
     end
     return _worklimit - remaining
   usedbytes: method = .int
     call prepare()
-    if _finishedok = 0 then return max(0,_bytelimit)
-    return _store.capacity() + _validationbytes
+    if _finishedok = 0 then return imax(0,_bytelimit)
+    store_ref = reference _store; store = dereference store_ref
+    return store.capacity() + _validationbytes
   finish: method = .lltarget..module
     call prepare()
     if _sealed then do
       call bad('LL_TARGET_STATE: draft already finished'); return .lltarget..module(.llir..module(_store),0)
     end
     _sealed = 1
-    if _store.error() <> '' then return .lltarget..module(.llir..module(_store),_globals)
-    origin = syntheticorigin(reference _store,'target structural sentinel')
+    store_ref = reference _store; store = dereference store_ref
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    if store.error() <> '' then return .lltarget..module(.llir..module(_store),_globals)
+    origin = syntheticorigin(store_ref,'target structural sentinel')
     do i = 1 to _cursors[0]
       cursor_ref = reference _cursors[i]; cursor = dereference cursor_ref
       call cursor.finish(origin)
     end
     call _catalogue.returnvoid(origin)
     if preparefinish() = 0 then return .lltarget..module(.llir..module(_store),0)
-    ok = _store.freeze(); graph = .llir..module(_store)
-    result = .lltarget..module(graph,_fuel.remaining())
+    ok = store.freeze(); graph = .llir..module(_store)
+    result = .lltarget..module(graph,fuel.remaining())
     if result.valid() then do
-      if _fuel.take(reference _store,result.validationwork()) then _finishedok = 1
+      if fuel.take(store_ref,result.validationwork()) then _finishedok = 1
     end
     if _finishedok then do
       completedwork = usedwork()
-      if _store.error() <> '' then return .lltarget..module(.llir..module(_store),0)
+      if store.error() <> '' then return .lltarget..module(.llir..module(_store),0)
     end
     return result
 
@@ -1200,22 +1245,28 @@ managedbody: class
     _body = body
     return
   locals: method = .int
-    return _body.locals()
+    bd_ref = reference _body; bd = dereference bd_ref
+    return bd.locals()
   reg: method = .lltarget..operand
     arg bank = .string, index = .int
-    return _body.reg(bank,index)
+    bd_ref = reference _body; bd = dereference bd_ref
+    return bd.reg(bank,index)
   emit: method = .int
     arg mnemonic = .string, expose fields = .object[], at = .llir..origin
-    return _body.emitchecked(mnemonic,fields,at)
+    bd_ref = reference _body; bd = dereference bd_ref
+    return bd.emitchecked(mnemonic,fields,at)
   record: method = .int
     arg kind = .string, expose fields = .object[], at = .llir..origin
-    return _body.record(kind,fields,at)
+    bd_ref = reference _body; bd = dereference bd_ref
+    return bd.record(kind,fields,at)
   declaretable: method = .int
     arg name = .string, expose targets = .string[]
-    return _body.declaretable(name,targets)
+    bd_ref = reference _body; bd = dereference bd_ref
+    return bd.declaretable(name,targets)
   copytables: method = .int
     arg owner = reference .lltarget..module, functionid = .int
-    return _body.copytables(owner,functionid)
+    bd_ref = reference _body; bd = dereference bd_ref
+    return bd.copytables(owner,functionid)
 
 bodydraft: class
   _owner = reference .llir..arena
@@ -1252,7 +1303,7 @@ bodydraft: class
     store = dereference _owner; work = dereference _fuel
     if store.error() <> '' then return .operand()
     if work.take(_owner,1) = 0 then return .operand()
-    if wordpos(bank,'r g a') = 0 | index < 0 | (bank = 'r' & index >= _locals) | (bank = 'g' & index >= _globals) then do
+    if (bank \== 'r' & bank \== 'g' & bank \== 'a') | index < 0 | (bank == 'r' & index >= _locals) | (bank == 'g' & index >= _globals) then do
       call store.fail('LL_TARGET_REGISTER: bank/index outside declaration'); return .operand()
     end
     slotid = 0; indexed = 0; offset = .int; slots_ref = reference .binary; name = .string
@@ -1428,33 +1479,34 @@ bodydraft: class
 /** Views borrow the exact published L owner. No arena copies on scalar queries. */
 record: class
   _owner = reference .llir..module
+  _store = reference .llir..arena
   _identity = .int
   _id = .int
+  _opok = .int
   *: factory
     arg owner = reference .llir..module, id = .int
-    _owner = owner; graph = dereference owner; _identity = graph.identity(); _id = id
+    _owner = owner; graph = dereference owner; _identity = graph.identity(); _id = id; _opok = 0
+    _store = graph.storage(); store = dereference _store
+    if id >= 1 & id <= store.count(3) & store.error() == '' then _opok = isrecord(store.opname(store.get(3,id,1)))
     return
   valid: method = .int
-    if <refvalid>(_owner) = 0 then return 0
-    graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    if store.identity() <> _identity | store.error() <> '' | _id < 1 | _id > store.count(3) then return 0
-    return isrecord(store.opname(store.get(3,_id,1)))
+    if _opok = 0 | <refvalid>(_owner) = 0 | <refvalid>(_store) = 0 then return 0
+    store = dereference _store
+    return store.identity() = _identity & store.error() == ''
   require: method = .void
     if valid() = 0 then call bad('LL_TARGET_OWNER: stale or foreign record')
     return
   id: method = .int
     call require(); return _id
   blockid: method = .int
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
+    call require(); store = dereference _store
     return store.get(3,_id,2)
   /** A logical instruction anchor, not an encoded address. Zero denotes the
    * body's end address, including preserved trailing metadata. */
   addressid: method = .int
     i = .int; candidate = .lltarget..record
     call require()
-    if kind() = 'instruction' then return _id
+    if kind() == 'instruction' then return _id
     fn = procedureid()
     if fn < 2 then return 0
     graph = dereference _owner
@@ -1462,34 +1514,29 @@ record: class
       op = graph.operation(i)
       if isrecord(op.name()) = 0 then iterate
       candidate = .record(_owner,i)
-      if candidate.procedureid() = fn & candidate.kind() = 'instruction' then return i
+      if candidate.procedureid() = fn & candidate.kind() == 'instruction' then return i
     end
     return 0
   kind: method = .string
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    return store.attribute(_id,'kind') as .string
+    call require(); store = dereference _store
+    return store.attributetextslot(_id,1,'kind')
   procedureid: method = .int
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    bits = store.attribute(_id,'body'); return <at..i64>(0) bits
+    call require(); store = dereference _store
+    return store.attributei64slot(_id,2,'body')
   opcode: method = .int
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    bits = store.attribute(_id,'opcode'); return <at..i64>(0) bits
+    call require(); store = dereference _store
+    return store.attributei64slot(_id,3,'opcode')
   mnemonic: method = .string
-    if kind() <> 'instruction' then return ''
+    if kind() \== 'instruction' then return ''
     catalog = .llrxascatalog..catalog(); return catalog.field(opcode(),1)
   operands: method = .int
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    bits = store.attribute(_id,'operands'); return <at..u32>(0) bits
+    call require(); store = dereference _store
+    return store.attributeu32slot(_id,4,'operands')
   operand: method = .lltarget..operand
     arg ordinal = .int
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    vector = store.attribute(_id,'operands')
-    return unpack(reference vector,ordinal,_identity)
+    call require(); store = dereference _store
+    vec_ref = store.attributerefslot(_id,4,'operands')
+    return unpack(vec_ref,ordinal,_identity)
   /** Enumerate spelled register operands and typed TRACE bank/index pairs.
    * Implicit call windows/addressed registers still require the canonical
    * operation contract plus call-site facts; this is not a completeness proof. */
@@ -1497,11 +1544,11 @@ record: class
     total = 0; field = .operand; i = .int
     do i = 1 to operands()
       field = operand(i)
-      if field.kind() = 'R' then total = total + 1
+      if field.kind() == 'R' then total = total + 1
     end
-    if kind() = '.traceevent' then do
+    if kind() == '.traceevent' then do
       source = operand(3); bank = operand(5); number = operand(6)
-      if source.text() = 'R' & number.index() >= 0 & wordpos(lower(bank.text()),'r g a') > 0 then total = total + 1
+      if source.text() == 'R' & number.index() >= 0 & wordpos(lower(bank.text()),'r g a') > 0 then total = total + 1
     end
     return total
   registerref: method = .lltarget..operand
@@ -1511,16 +1558,16 @@ record: class
     total = 0; field = .operand; slotid = .int; i = .int
     do i = 1 to operands()
       field = operand(i)
-      if field.kind() <> 'R' then iterate
+      if field.kind() \== 'R' then iterate
       total = total + 1
       if total = ordinal then return field
     end
-    if kind() = '.traceevent' then do
+    if kind() == '.traceevent' then do
       source = operand(3); bank = operand(5); number = operand(6)
-      if source.text() = 'R' & number.index() >= 0 & wordpos(lower(bank.text()),'r g a') > 0 & ordinal = total + 1 then do
+      if source.text() == 'R' & number.index() >= 0 & wordpos(lower(bank.text()),'r g a') > 0 & ordinal = total + 1 then do
         slotid = 0
         do i = 1 to store.count(5)
-          if store.get(5,i,1) = procedureid() & store.text(store.get(5,i,3)) = (lower(bank.text()) || number.index()) then slotid = i
+          if store.get(5,i,1) = procedureid() & store.text(store.get(5,i,3)) == (lower(bank.text()) || number.index()) then slotid = i
         end
         if slotid = 0 then call bad('LL_TARGET_METADATA: TRACE register has no storage descriptor')
         return .operand.bound(_identity,procedureid(),slotid,lower(bank.text()),number.index())
@@ -1530,19 +1577,18 @@ record: class
     return .operand()
   regionid: method = .int
     recordkind = kind(); value = .operand
-    if recordkind = '.inlineregion' | recordkind = '.inlineexit' then do; value = operand(1); return value.index(); end
-    if recordkind = '.inlinerange' then do; value = operand(3); return value.index(); end
+    if recordkind == '.inlineregion' | recordkind == '.inlineexit' then do; value = operand(1); return value.index(); end
+    if recordkind == '.inlinerange' then do; value = operand(3); return value.index(); end
     call bad('LL_TARGET_REGION: record has no executable region identity'); return 0
   parentregion: method = .int
-    if kind() <> '.inlineregion' then do; call bad('LL_TARGET_REGION: record is not a region'); return 0; end
+    if kind() \== '.inlineregion' then do; call bad('LL_TARGET_REGION: record is not a region'); return 0; end
     value = operand(2); return value.index()
   action: method = .string
-    if kind() <> '.inlineexit' then do; call bad('LL_TARGET_REGION: record is not a cold action'); return ''; end
+    if kind() \== '.inlineexit' then do; call bad('LL_TARGET_REGION: record is not a cold action'); return ''; end
     value = operand(5); return value.text()
   origin: method = .llir..origin
-    call require(); graph = dereference _owner
-    store_ref = graph.storage(); store = dereference store_ref
-    return .llir..origin(store_ref,store.get(3,_id,11))
+    call require(); store = dereference _store
+    return .llir..origin(_store,store.get(3,_id,11))
 
 /** Rebind typed references into another body. The receiving builder checks
  * exact storage ownership; no source text or physical-number substitution is
@@ -1818,7 +1864,7 @@ cfgcheck: class
           if op.name() <> 'rxas.target.record' | op.successors() <> 0 then do; _error = 'LL_TARGET_CFG: fallthrough instruction edges'; return; end
         end
         else do
-          if op.name() <> 'rxas.target.control' | op.successors() <> max(0,arity) then do; _error = 'LL_TARGET_CFG: canonical control arity'; return; end
+          if op.name() <> 'rxas.target.control' | op.successors() <> imax(0,arity) then do; _error = 'LL_TARGET_CFG: canonical control arity'; return; end
           if store.get(2,b,3) <> id then do; _error = 'LL_TARGET_CFG: control instruction is not last in its block'; return; end
           if arity = -2 then _complete[f] = 0
         end
@@ -2303,7 +2349,7 @@ inlineindex: class
       if rowkind = '.inlinerange' | rowkind = '.inlineexit' then coldrecords[coldrecords[0] + 1] = item.id()
     end
     if frames[0] = 0 & maprecords[0] = 0 & coldrecords[0] = 0 then return
-    levels = 1; n = max(1,records[0]); do while n > 1; n = n <idiv> 2; levels = levels + 1; end
+    levels = 1; n = imax(1,records[0]); do while n > 1; n = n <idiv> 2; levels = levels + 1; end
     if spend(records[0] * (levels * 4 + 12)) = 0 then return
     ignored = arraysort(frames)
     do i = 1 to frames[0]
@@ -2578,7 +2624,8 @@ coldindex: class
     arg owner = reference .llir..module, records_ref = reference .int[]
     if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
     graph = dereference owner
-    return _identity = graph.identity() & (_owner <refsame> owner) & (_recordsref <refsame> records_ref) & _inline.matches(owner,records_ref)
+    inl_r = reference _inline; inl = dereference inl_r
+    return _identity = graph.identity() & (_owner <refsame> owner) & (_recordsref <refsame> records_ref) & inl.matches(owner,records_ref)
   boundrevision: method = .int
     arg owner = reference .llir..module, records_ref = reference .int[], revision = .int
     if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
@@ -2591,7 +2638,8 @@ coldindex: class
     if _prepared = 0 | _error <> '' | <refvalid>(owner) = 0 | <refvalid>(records_ref) = 0 then return 0
     graph = dereference owner
     if graph.error() <> '' | _identity <> graph.identity() then return 0
-    if _inline.rebind(owner,records_ref) = 0 then return 0
+    inl_r = reference _inline; inl = dereference inl_r
+    if inl.rebind(owner,records_ref) = 0 then return 0
     _owner = owner; _recordsref = records_ref
     return 1
   /** Keep cold VALUE scratch out of repeated prepared-query activations.
@@ -2624,7 +2672,7 @@ coldindex: class
       if rowkind = 'instruction' then do; seen[f] = 1; finish = at + 1 + item.operands(); end
       if rowkind = '.inlinedprivate' then do
         if seen[f] then do; _error = 'LL_TARGET_PRIVATE: declaration follows executable code'; return; end
-        value = item.operand(1); _ownedlocals[f] = min(_ownedlocals[f],value.index())
+        value = item.operand(1); _ownedlocals[f] = imin(_ownedlocals[f],value.index())
         _privatecounts[f] = _privatecounts[f] + 1
         bindings[bindings[0] + 1] = right(f as .string,10,'0') || ':' || right(value.index() as .string,10,'0')
       end
@@ -2636,7 +2684,7 @@ coldindex: class
     do f = 2 to graph.functions()
       if _privatecounts[f] <> locals[f] - _ownedlocals[f] then do; _error = 'LL_TARGET_PRIVATE: incomplete borrowed local suffix'; return; end
     end
-    levels = 1; count = max(1,records[0]); do while count > 1; count = count <idiv> 2; levels = levels + 1; end
+    levels = 1; count = imax(1,records[0]); do while count > 1; count = count <idiv> 2; levels = levels + 1; end
     _lookuplevels = levels
     if spend(records[0] * (levels * 4 + 4)) = 0 then return
     ignored = arraysort(bindings); previous = ''
@@ -2796,7 +2844,8 @@ coldindex: class
   regionat: method = .int
     arg operation = .int
     call prepare()
-    at = _inline.addressat(operation)
+    inl_r = reference _inline; inl = dereference inl_r
+    at = inl.addressat(operation)
     if at < 0 then return -1
     source = .record(_owner,operation)
     if source.valid() = 0 then return -1
@@ -2826,7 +2875,8 @@ coldindex: class
   actionids: method = .int[]
     arg id = .int, operation = .int, work = .int, bytes = .int
     call prepare()
-    result = .int[]; region = index(id); at = _inline.addressat(operation)
+    inl_r = reference _inline; inl = dereference inl_r
+    result = .int[]; region = index(id); at = inl.addressat(operation)
     if at < 0 | (id <> 0 & region = 0) then do; call bad('LL_TARGET_REGION: invalid cold action phase'); return result; end
     required = actionwork(id)
     if (required < 0 | required > 9223372036854775807 | required > work) | (1 > bytes) then do
@@ -2847,7 +2897,8 @@ coldindex: class
   activeactions: method = .int
     arg id = .int, operation = .int, ordinal = 0
     call prepare()
-    region = index(id); at = _inline.addressat(operation); count = 0
+    inl_r = reference _inline; inl = dereference inl_r
+    region = index(id); at = inl.addressat(operation); count = 0
     if at < 0 then return -1
     if id = 0 then return 0
     if region = 0 then return -1
@@ -2925,11 +2976,17 @@ preparemodule: procedure = .void
   if catalogue.name() <> '$target.catalogue' then do; _error = 'LL_TARGET_SCHEMA: catalogue identity'; return; end
   descriptor = 0
   slotfn = .int[]; slotbank = .string[]; slotindex = .int[]
+  slothashcap = imax(63,store.count(5) * 2 + 1)
+  slothashheads = .int[]; slothashnext = .int[]; bkt = .int; bankcode = .int
+  if store.count(5) > 0 then do
+    assembler setattrs slothashheads,slothashcap
+    do k = 1 to slothashcap; slothashheads[k] = 0; end
+  end
   headerfn = .int[]; localcount = .int[]; type = contract.type('rxas.target.cell')
   importrows = .int[]; bindingready = 0
   namebytes = 0; namewidth = 0; namedepth = 0
   localnamebytes = 0; localnamewidth = 0
-  width = .int
+  width = .int; codec = .operandcodec()
   kind = .string; operandkind = .string; spelling = .string; qualified = .int
   do i = 1 to _graph.operations()
     resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
@@ -2937,38 +2994,41 @@ preparemodule: procedure = .void
       if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
     end
     op = _graph.operation(i); opname = op.name(); source_record = isrecord(opname)
-    if opname = 'rxas.target.module' then do
+    if opname == 'rxas.target.module' then do
       descriptor = descriptor + 1
-      _name = op.attribute('name') as .string; _artifact = op.attribute('artifact') as .string
-      bits = op.attribute('globals'); _globals = <at..i64>(0) bits
-      if op.attribute('catalog') as .string <> catalog.fingerprint() then _error = 'LL_TARGET_SCHEMA: stale opcode catalog'
-      else if _name = '' | _artifact = '' | _globals < 0 then _error = 'LL_TARGET_MODULE: invalid descriptor'
+      _name = store.attributetext(i,'name'); _artifact = store.attributetext(i,'artifact')
+      _globals = store.attributei64(i,'globals')
+      if store.attributetext(i,'catalog') \== catalog.fingerprint() then _error = 'LL_TARGET_SCHEMA: stale opcode catalog'
+      else if _name == '' | _artifact == '' | _globals < 0 then _error = 'LL_TARGET_MODULE: invalid descriptor'
       else if store.get(2,op.blockid(),1) <> 1 then _error = 'LL_TARGET_OWNER: module outside catalogue'
       if _error <> '' then return
     end
-    else if opname = 'rxas.target.register' then do
-      bits = op.attribute('body'); fn = <at..i64>(0) bits
-      bits = op.attribute('slot'); slot = <at..i64>(0) bits
-      bank = op.attribute('bank') as .string; bits = op.attribute('index'); index = <at..i64>(0) bits
-      if slot < 1 | slot > store.count(5) | fn < 2 | fn > _graph.functions() | wordpos(bank,'r g a') = 0 | index < 0 then do
+    else if opname == 'rxas.target.register' then do
+      fn = store.attributei64(i,'body')
+      slot = store.attributei64(i,'slot')
+      bank = store.attributetext(i,'bank'); index = store.attributei64(i,'index')
+      if slot < 1 | slot > store.count(5) | fn < 2 | fn > _graph.functions() | (bank \== 'r' & bank \== 'g' & bank \== 'a') | index < 0 then do
         _error = 'LL_TARGET_REGISTER: invalid descriptor'; return
       end
-      if slotfn[slot] <> 0 | store.get(5,slot,1) <> fn | store.get(5,slot,2) <> type.id() | store.text(store.get(5,slot,3)) <> (bank || index) then do
+      if slotfn[slot] <> 0 | store.get(5,slot,1) <> fn | store.get(5,slot,2) <> type.id() | store.text(store.get(5,slot,3)) \== (bank || index) then do
         _error = 'LL_TARGET_REGISTER: descriptor/slot mismatch'; return
       end
       if store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: register outside catalogue'; return; end
       slotfn[slot] = fn; slotbank[slot] = bank; slotindex[slot] = index
+      bankcode = 3; if bank == 'r' then bankcode = 1; else if bank == 'g' then bankcode = 2
+      bkt = (((fn * 1315423 + bankcode * 2654435 + (index % 2147483647)) % 2147483647 + 2147483647) % 2147483647) % slothashcap + 1
+      slothashnext[slot] = slothashheads[bkt]; slothashheads[bkt] = slot
     end
     else if source_record = 0 & store.get(3,i,1) <> 7 & store.get(3,i,1) <> 5 then do
       _error = 'LL_TARGET_SCHEMA: unexpected executable IR operation'; return
     end
     if source_record = 0 then iterate
     _records[_records[0] + 1] = i
-    vector = op.attribute('operands'); codec = .operandcodec()
-    if codec.check(vector) <> '' then do; _error = 'LL_TARGET_OPERAND: invalid encoded vector'; return; end
-    n = <at..u32>(0) vector; size = <blen>(vector)
-    if (n < 0 | (max(1,n)) < 1 | n > 9223372036854775807 <idiv> (max(1,n)) | n * (max(1,n)) > work) | (size < 0 | size > 9223372036854775807 | size > work) then do
-      if lllimits..admit('target.validation.work',work,0,n,max(1,n)) = 0 | lllimits..admit('target.validation.work',work,0,size) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    vec1_ref = store.attributerefslot(i,4,'operands'); vec1 = dereference vec1_ref
+    if codec.check(vec1) \== '' then do; _error = 'LL_TARGET_OPERAND: invalid encoded vector'; return; end
+    n = <at..u32>(0) vec1; size = <blen>(vec1)
+    if (n < 0 | (imax(1,n)) < 1 | n > 9223372036854775807 <idiv> (imax(1,n)) | n * (imax(1,n)) > work) | (size < 0 | size > 9223372036854775807 | size > work) then do
+      if lllimits..admit('target.validation.work',work,0,n,imax(1,n)) = 0 | lllimits..admit('target.validation.work',work,0,size) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
     end
     cost = n * n
     if (size < 0 | cost < 0 | cost > (9223372036854775807 - size) | size + cost > work) then do
@@ -2980,13 +3040,13 @@ preparemodule: procedure = .void
      * validator; B remains arbitrary binary spelling. */
     position = 4
     do j = 1 to n
-      payloadbytes = <at..u32>(position + 24) vector
-      if (<at..u32>(position) vector) = 3 then do
+      payloadbytes = <at..u32>(position + 24) vec1
+      if (<at..u32>(position) vec1) = 3 then do
         if (payloadbytes < 0 | payloadbytes > work) then do
           if lllimits..admit('lltarget.work',work,payloadbytes,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.string work'; return; end
         end
         resource_debit = payloadbytes; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-        encoding = .llsource..prepared((<at..binary>(position + 28,payloadbytes) vector))
+        encoding = .llsource..prepared((<at..binary>(position + 28,payloadbytes) vec1))
         call encoding.utf8()
         if encoding.error() <> '' then do
           _error = 'LL_TARGET_STRING: ' || encoding.error() || ' at byte ' || encoding.offset(); return
@@ -2994,10 +3054,10 @@ preparemodule: procedure = .void
       end
       position = position + 28 + payloadbytes
     end
-    kind = op.attribute('kind') as .string
-    if kind = '.meta' & n = 3 then do
-      transportoption = unpack(vector_ref,2,ownerid); transportvalue = unpack(vector_ref,3,ownerid)
-      if left(transportoption.text(),1) = '.' then do
+    kind = store.attributetextslot(i,1,'kind')
+    if kind == '.meta' & n = 3 then do
+      transportoption = unpack(vec1_ref,2,ownerid); transportvalue = unpack(vec1_ref,3,ownerid)
+      if left(transportoption.text(),1) == '.' then do
         cost = transportvalue.length() * 2 + transportoption.length() + 1
         if (cost < 0 | cost > work) then do
           if lllimits..admit('lltarget.work',work,cost,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata.transport work'; return; end
@@ -3005,28 +3065,28 @@ preparemodule: procedure = .void
         resource_debit = cost; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
       end
     end
-    bits = op.attribute('body'); fn = <at..i64>(0) bits
-    shape = recordshape(kind,fn,vector_ref,ownerid)
-    if shape <> '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
+    fn = store.attributei64slot(i,2,'body')
+    shape = recordshape(kind,fn,vec1_ref,ownerid)
+    if shape \== '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
     if kind == 'procedure' then do
       if fn > _graph.functions() | headerfn[fn] <> 0 then do; _error = 'LL_TARGET_OWNER: procedure/header mismatch'; return; end
-      name = unpack(vector_ref,1,ownerid); number = unpack(vector_ref,2,ownerid); function_view = _graph.function(fn)
-      if name.text() <> function_view.name() | store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: procedure identity'; return; end
+      name = unpack(vec1_ref,1,ownerid); number = unpack(vec1_ref,2,ownerid); function_view = _graph.function(fn)
+      if name.text() \== function_view.name() | store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: procedure identity'; return; end
       _headers[_headers[0] + 1] = i; headerfn[fn] = i; localcount[fn] = number.index()
     end
-    else if store.get(2,op.blockid(),1) <> max(1,fn) then do
+    else if store.get(2,op.blockid(),1) <> imax(1,fn) then do
       _error = 'LL_TARGET_OWNER: record/function mismatch'; return
     end
     else if fn > 1 then _bodycounts[fn] = _bodycounts[fn] + 1
     if kind == 'procedure' | kind == '.import' then do
       /* The checked PL/PIL/PILI shape has a first operand. Account its
        * encoded key length without decoding import names out of order. */
-      size = <at..u32>(28) vector
+      size = <at..u32>(28) vec1
       if size > 9223372036854775807 - namebytes then do; _error = 'LL_REPRESENTATION_LIMIT: target binding names'; return; end
-      namebytes = namebytes + size; namewidth = max(namewidth,size)
+      namebytes = namebytes + size; namewidth = imax(namewidth,size)
       if kind == '.import' then importrows[importrows[0] + 1] = i
       else do
-        localnamebytes = localnamebytes + size; localnamewidth = max(localnamewidth,size)
+        localnamebytes = localnamebytes + size; localnamewidth = imax(localnamewidth,size)
       end
     end
   end
@@ -3056,23 +3116,23 @@ preparemodule: procedure = .void
       if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
     end
     id = _records[i]
-    kind = store.attribute(id,'kind') as .string
-    bits = store.attribute(id,'body'); fn = <at..i64>(0) bits
+    kind = store.attributetextslot(id,1,'kind')
+    fn = store.attributei64slot(id,2,'body')
     signature = ''
     if fn > 1 & headerfn[fn] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
-    if fn > 1 & kind <> 'procedure' then do
+    if fn > 1 & kind \== 'procedure' then do
       _bodycounts[fn] = _bodycounts[fn] + 1
       _bodyrecords[_bodyoffsets[fn] + _bodycounts[fn]] = id
     end
-    vector = store.attribute(id,'operands')
-    if kind = '.globalexpose' then do
-      global = unpack(vector_ref,1,ownerid)
+    vec2_ref = store.attributerefslot(id,4,'operands'); vec2 = dereference vec2_ref
+    if kind == '.globalexpose' then do
+      global = unpack(vec2_ref,1,ownerid)
       if global.index() < 0 | global.index() >= _globals then do; _error = 'LL_TARGET_REGISTER: exposed global outside module'; return; end
     end
-    if kind = '.traceevent' then do
+    if kind == '.traceevent' then do
       do k = 1 to 5
         if k = 2 then iterate
-        field = unpack(vector_ref,k,ownerid)
+        field = unpack(vec2_ref,k,ownerid)
         if field.length() > 1 then do; _error = 'LL_TARGET_METADATA: TRACE code must be empty or one byte'; return; end
         /* TRACE codes use raw quoted bytes. Admit literal ASCII controls
          * and DEL, while naming the remaining native text boundaries. */
@@ -3089,22 +3149,37 @@ preparemodule: procedure = .void
           end
         end
       end
-      trace_source = unpack(vector_ref,3,ownerid); trace_bank = unpack(vector_ref,5,ownerid); trace_value = unpack(vector_ref,6,ownerid)
-      if trace_source.text() = 'K' & trace_value.index() >= 0 then do
+      trace_source = unpack(vec2_ref,3,ownerid); trace_bank = unpack(vec2_ref,5,ownerid); trace_value = unpack(vec2_ref,6,ownerid)
+      if trace_source.text() == 'K' & trace_value.index() >= 0 then do
         _error = 'LL_TARGET_PROFILE: TRACE constant-pool offset needs relocatable binding'; return
       end
-      if trace_source.text() = 'R' & trace_value.index() >= 0 then do
+      if trace_source.text() == 'R' & trace_value.index() >= 0 then do
         if wordpos(lower(trace_bank.text()),'r g a') = 0 then do
           _error = 'LL_TARGET_PROFILE: unsupported logical TRACE register bank'; return
         end
         bank = lower(trace_bank.text()); index = trace_value.index(); found = 0
-        if (bank = 'r' & index >= localcount[fn]) | (bank = 'g' & index >= _globals) then do; _error = 'LL_TARGET_METADATA: TRACE register bank bounds'; return; end
-        do k = 1 to store.count(5)
-          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-          if (0 > work) then do
-            if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
+        if (bank == 'r' & index >= localcount[fn]) | (bank == 'g' & index >= _globals) then do; _error = 'LL_TARGET_METADATA: TRACE register bank bounds'; return; end
+        k = 0
+        if store.count(5) > 0 then do
+          bankcode = 3; if bank == 'r' then bankcode = 1; else if bank == 'g' then bankcode = 2
+          bkt = (((fn * 1315423 + bankcode * 2654435 + (index % 2147483647)) % 2147483647 + 2147483647) % 2147483647) % slothashcap + 1
+          k = slothashheads[bkt]
+        end
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+        if (0 > work) then do
+          if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
+        end
+        do while k > 0
+          if slotfn[k] = fn & slotindex[k] = index then do
+            if slotbank[k] == bank then do; found = 1; leave; end
           end
-          if slotfn[k] = fn & slotbank[k] = bank & slotindex[k] = index then found = 1
+          k = slothashnext[k]
+          if k > 0 then do
+            resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+            if (0 > work) then do
+              if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
+            end
+          end
         end
         if found = 0 then do; _error = 'LL_TARGET_METADATA: TRACE register has no storage descriptor'; return; end
       end
@@ -3112,22 +3187,22 @@ preparemodule: procedure = .void
     /* The first pass checked this exact immutable vector. Keep operand
      * order and read scalar headers without decoding unused payloads. */
     position = 4
-    do j = 1 to (<at..u32>(0) vector)
+    do j = 1 to (<at..u32>(0) vec2)
       resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
       if (0 > work) then do
         if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
       end
-      tag = <at..u32>(position) vector
-      payloadbytes = <at..u32>(position + 24) vector
+      tag = <at..u32>(position) vec2
+      payloadbytes = <at..u32>(position + 24) vec2
       payloadstart = position + 28
-      if kind = 'instruction' then signature = signature || substr('RISLPFDCB',tag,1)
+      if kind == 'instruction' then signature = signature || substr('RISLPFDCB',tag,1)
       if tag = 1 then do
-        slot = <at..u32>(position + 20) vector
-        fieldbank = substr('rga',(<at..u32>(position + 4) vector),1)
-        fieldindex = <at..i64>(position + 8) vector
+        slot = <at..u32>(position + 20) vec2
+        fieldbank = substr('rga',(<at..u32>(position + 4) vec2),1)
+        fieldindex = <at..i64>(position + 8) vec2
         if slot < 1 | slot > store.count(5) then _error = 'LL_TARGET_REGISTER: invalid L slot'
-        else if slotfn[slot] <> fn | (<at..u32>(position + 16) vector) <> fn | slotbank[slot] <> fieldbank | slotindex[slot] <> fieldindex then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
-        else if (fieldbank = 'r' & fieldindex >= localcount[fn]) | (fieldbank = 'g' & fieldindex >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
+        else if slotfn[slot] <> fn | (<at..u32>(position + 16) vec2) <> fn | slotbank[slot] \== fieldbank | slotindex[slot] <> fieldindex then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
+        else if (fieldbank == 'r' & fieldindex >= localcount[fn]) | (fieldbank == 'g' & fieldindex >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
         if _error <> '' then return
       end
       position = payloadstart + payloadbytes
@@ -3136,7 +3211,7 @@ preparemodule: procedure = .void
          * executable labels or procedure identifiers. recordshape already
          * checked their exact form/marker against the shared owner. */
         if tag = 4 & kind == '.meta' then iterate
-        spelling = (<at..binary>(payloadstart,payloadbytes) vector) as .string; qualified = 0
+        spelling = (<at..binary>(payloadstart,payloadbytes) vec2) as .string; qualified = 0
         if tag = 5 & kind == 'instruction' then qualified = qualifiedprocedure(spelling)
         if qualified = 0 then do
           if namesafe(spelling,kind == 'procedure' & j = 3) = 0 then do; _error = 'LL_TARGET_NAME: unsupported identifier spelling'; return; end
@@ -3148,7 +3223,7 @@ preparemodule: procedure = .void
             end
             /* Bound the strict comparison and unpacking of one selected
              * key as well as the lookup's bounded number of probes. */
-            width = (max(namewidth,payloadbytes) + 12) * 3
+            width = (imax(namewidth,payloadbytes) + 12) * 3
             if lllimits..admit('target.binding.work',work,0,namedepth,width) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target binding work'; return; end
             work = lllimits..remaining(work,namedepth * width)
             if bindingrow(reference _verifiedbindings,spelling) = 0 then do
@@ -3163,12 +3238,12 @@ preparemodule: procedure = .void
           if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
         end
         operandkind = substr('RISLPFDCB',tag,1)
-        if literalerror(operandkind,(<at..binary>(payloadstart,payloadbytes) vector)) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
+        if literalerror(operandkind,(<at..binary>(payloadstart,payloadbytes) vec2)) \== '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
         if _error <> '' then return
       end
     end
-    if kind = 'instruction' then do
-      bits = store.attribute(id,'opcode'); opcode = <at..i64>(0) bits
+    if kind == 'instruction' then do
+      opcode = store.attributei64slot(id,3,'opcode')
       if opcode < 0 | opcode >= catalog.count() then _error = 'LL_TARGET_OPCODE: outside canonical catalog'
       else if catalog.find(catalog.field(opcode,1),signature) <> opcode then do
         if catalog.tablevariant(catalog.field(opcode,1),signature) <> opcode then _error = 'LL_TARGET_OPCODE: canonical signature mismatch'
@@ -3177,16 +3252,19 @@ preparemodule: procedure = .void
     if _error <> '' then return
   end
   _inline = .inlineindex(graph_ref,records_ref,work)
-  if _inline.error() <> '' then do; _error = _inline.error(); return; end
-  work = lllimits..remaining(work,_inline.usedwork())
+  inl_p_ref = reference _inline; inl_p = dereference inl_p_ref
+  if inl_p.error() <> '' then do; _error = inl_p.error(); return; end
+  work = lllimits..remaining(work,inl_p.usedwork())
   _cold = .coldindex(graph_ref,records_ref,_inline,_globals,work)
-  if _cold.error() <> '' then do; _error = _cold.error(); return; end
-  work = lllimits..remaining(work,_cold.usedwork())
+  cld_p_ref = reference _cold; cld_p = dereference cld_p_ref
+  if cld_p.error() <> '' then do; _error = cld_p.error(); return; end
+  work = lllimits..remaining(work,cld_p.usedwork())
   _cfg = .cfgcheck()
-  call _cfg.prepare(graph_ref,records_ref,work,_inline)
-  if _cfg.error() <> '' then _error = _cfg.error()
+  cfg_p_ref = reference _cfg; cfg_p = dereference cfg_p_ref
+  call cfg_p.prepare(graph_ref,records_ref,work,_inline)
+  if cfg_p.error() <> '' then _error = cfg_p.error()
   else do
-    cfgwork = _cfg.usedwork()
+    cfgwork = cfg_p.usedwork()
     if bindingready = 0 & _headers[0] > 0 then do
       work = lllimits..remaining(work,cfgwork)
       noimports = .int[]
@@ -3254,7 +3332,7 @@ module: class
     return 'invalid'
   validationwork: method = .int
     call prepare()
-    if _error <> '' then return max(0,_validationwork)
+    if _error <> '' then return imax(0,_validationwork)
     return _validationwork
   identity: method = .int
     call prepare()
@@ -3268,6 +3346,13 @@ module: class
   ir: method = reference .llir..module
     call prepare()
     return reference _graph
+  validir: method = .int
+    arg expectedrev = .int, candidate = reference .llir..module
+    call prepare()
+    if _error \== '' | _revision <> expectedrev then return 0
+    graph_ref = reference _graph; graph = dereference graph_ref
+    if graph.error() \== '' | graph.identity() <> expectedrev then return 0
+    return graph_ref <refsame> candidate
   name: method = .string
     call prepare()
     return _name
@@ -3280,34 +3365,40 @@ module: class
   ownedlocals: method = .int
     arg functionid = .int
     call prepare()
+    graph_ref = reference _graph; graph = dereference graph_ref
     if _error = '' then do
-      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+      if bindcold(graph_ref,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | functionid < 2 | functionid > _graph.functions() then do; call bad('LL_TARGET_OWNER: invalid owned-local query'); return 0; end
-    return _cold.ownedlocals(functionid)
+    if _error <> '' | functionid < 2 | functionid > graph.functions() then do; call bad('LL_TARGET_OWNER: invalid owned-local query'); return 0; end
+    cold_ref = reference _cold; cold = dereference cold_ref
+    return cold.ownedlocals(functionid)
   privatebindings: method = .int
     arg functionid = .int
     call prepare()
+    graph_ref = reference _graph; graph = dereference graph_ref
     if _error = '' then do
-      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+      if bindcold(graph_ref,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | functionid < 2 | functionid > _graph.functions() then return 0
-    return _cold.privatebindings(functionid)
+    if _error <> '' | functionid < 2 | functionid > graph.functions() then return 0
+    cold_ref = reference _cold; cold = dereference cold_ref
+    return cold.privatebindings(functionid)
   regions: method = .int
     call prepare()
     if _error = '' then do
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return 0
-    return _cold.regions()
+    cold_ref = reference _cold; cold = dereference cold_ref
+    return cold.regions()
   regionid: method = .int
     arg ordinal = .int
     call prepare()
     if _error = '' then do
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | ordinal < 1 | ordinal > _cold.regions() then do; call bad('LL_TARGET_REGION: invalid region ordinal'); return 0; end
-    return _cold.regionid(ordinal)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    if _error <> '' | ordinal < 1 | ordinal > cold.regions() then do; call bad('LL_TARGET_REGION: invalid region ordinal'); return 0; end
+    return cold.regionid(ordinal)
   region: method = .lltarget..record
     arg id = .int
     call prepare()
@@ -3315,7 +3406,8 @@ module: class
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then do; call bad('LL_TARGET_REGION: missing region identity'); return .record(reference _graph,0); end
-    operation = _cold.regionop(id)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    operation = cold.regionop(id)
     if _error <> '' | operation = 0 then call bad('LL_TARGET_REGION: missing region identity')
     return .record(reference _graph,operation)
   regionat: method = .int
@@ -3325,7 +3417,8 @@ module: class
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return -1
-    return _cold.regionat(operation)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    return cold.regionat(operation)
   exitactionwork: method = .int
     arg regionid = .int
     call prepare()
@@ -3333,7 +3426,8 @@ module: class
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid target module'); return 0; end
-    return _cold.actionwork(regionid)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    return cold.actionwork(regionid)
   exitactionids: method = .int[]
     arg regionid = .int, operation = .int, work = 1000000, bytes = 67108864
     call prepare()
@@ -3342,7 +3436,8 @@ module: class
     end
     empty = .int[]
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid target module'); return empty; end
-    return _cold.actionids(regionid,operation,work,bytes)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    return cold.actionids(regionid,operation,work,bytes)
   exitactions: method = .int
     arg regionid = .int, operation = .int
     call prepare()
@@ -3350,7 +3445,8 @@ module: class
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid target module'); return 0; end
-    count = _cold.activeactions(regionid,operation)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    count = cold.activeactions(regionid,operation)
     if count < 0 then do; call bad('LL_TARGET_REGION: foreign or invalid phase query'); return 0; end
     return count
   exitaction: method = .lltarget..record
@@ -3360,7 +3456,8 @@ module: class
       if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid active action ordinal'); return .record(reference _graph,0); end
-    selected = _cold.activeactions(regionid,operation,ordinal)
+    cold_ref = reference _cold; cold = dereference cold_ref
+    selected = cold.activeactions(regionid,operation,ordinal)
     if _error <> '' | ordinal < 1 | selected = 0 then call bad('LL_TARGET_REGION: invalid active action ordinal')
     return .record(reference _graph,selected)
   /** These are validated diagnostic labels only. Their presence grants no
@@ -3371,15 +3468,17 @@ module: class
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return 0
-    return _inline.frames()
+    inl_ref = reference _inline; inl = dereference inl_ref
+    return inl.frames()
   inlineframe: method = .lltarget..record
     arg ordinal = .int
     call prepare()
     if _error = '' then do
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | ordinal < 1 | ordinal > _inline.frames() then call bad('LL_TARGET_INLINE: invalid frame ordinal')
-    return .record(reference _graph,_inline.frame(ordinal))
+    inl_ref = reference _inline; inl = dereference inl_ref
+    if _error <> '' | ordinal < 1 | ordinal > inl.frames() then call bad('LL_TARGET_INLINE: invalid frame ordinal')
+    return .record(reference _graph,inl.frame(ordinal))
   inlineframeindex: method = .int
     arg id = .int
     call prepare()
@@ -3387,38 +3486,43 @@ module: class
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return 0
-    return _inline.frameindex(id)
+    inl_ref = reference _inline; inl = dereference inl_ref
+    return inl.frameindex(id)
   inlinemaps: method = .int
     call prepare()
     if _error = '' then do
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return 0
-    return _inline.maps()
+    inl_ref = reference _inline; inl = dereference inl_ref
+    return inl.maps()
   inlinemap: method = .lltarget..record
     arg ordinal = .int
     call prepare()
     if _error = '' then do
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | ordinal < 1 | ordinal > _inline.maps() then call bad('LL_TARGET_INLINE: invalid map ordinal')
-    return .record(reference _graph,_inline.map(ordinal))
+    inl_ref = reference _inline; inl = dereference inl_ref
+    if _error <> '' | ordinal < 1 | ordinal > inl.maps() then call bad('LL_TARGET_INLINE: invalid map ordinal')
+    return .record(reference _graph,inl.map(ordinal))
   inlinemapstart: method = .int
     arg ordinal = .int
     call prepare()
     if _error = '' then do
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | ordinal < 1 | ordinal > _inline.maps() then return -1
-    return _inline.mapstart(ordinal)
+    inl_ref = reference _inline; inl = dereference inl_ref
+    if _error <> '' | ordinal < 1 | ordinal > inl.maps() then return -1
+    return inl.mapstart(ordinal)
   inlinemapend: method = .int
     arg ordinal = .int
     call prepare()
     if _error = '' then do
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
-    if _error <> '' | ordinal < 1 | ordinal > _inline.maps() then return -1
-    return _inline.mapend(ordinal)
+    inl_ref = reference _inline; inl = dereference inl_ref
+    if _error <> '' | ordinal < 1 | ordinal > inl.maps() then return -1
+    return inl.mapend(ordinal)
   inlineaddress: method = .int
     arg operation = .int
     call prepare()
@@ -3426,7 +3530,8 @@ module: class
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return -1
-    return _inline.addressat(operation)
+    inl_ref = reference _inline; inl = dereference inl_ref
+    return inl.addressat(operation)
   inlineframeat: method = .int
     arg operation = .int
     call prepare()
@@ -3434,7 +3539,8 @@ module: class
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' then return -1
-    return _inline.frameat(operation)
+    inl_ref = reference _inline; inl = dereference inl_ref
+    return inl.frameat(operation)
   inlinesourceid: method = .int
     arg step = .int
     call prepare()
@@ -3442,65 +3548,81 @@ module: class
       if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
     end
     if _error <> '' | step < 1 then return 0
-    return _inline.sourcerecord(step)
+    inl_ref = reference _inline; inl = dereference inl_ref
+    return inl.sourcerecord(step)
   /** Procedure-local declaration inventory from the same frozen case index.
    * Case getters accept either a declared dispatch or its declaration ID. */
   bodytables: method = .int
     arg functionid = .int
     call prepare
-    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
-    return _cfg.bodytables(functionid)
+    graph_ref = reference _graph; graph = dereference graph_ref
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if _error <> '' | cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return cfg.bodytables(functionid)
   bodytable: method = .int
     arg functionid = .int, ordinal = .int
     call prepare
-    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
-    return _cfg.bodytable(functionid,ordinal)
+    graph_ref = reference _graph; graph = dereference graph_ref
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if _error <> '' | cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return cfg.bodytable(functionid,ordinal)
   /** Return a declared dispatch's .jtable record ID, or zero for raw/non-table
    * input. A declaration ID itself is also a supported case-query key. */
   tablesite: method = .int
     arg operation = .int
     call prepare
-    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
-    return _cfg.tablesite(operation)
+    graph_ref = reference _graph; graph = dereference graph_ref
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if _error <> '' | cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return cfg.tablesite(operation)
   tablecases: method = .int
     arg operation = .int
     call prepare
-    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
-    return _cfg.tablecases(operation)
+    graph_ref = reference _graph; graph = dereference graph_ref
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if _error <> '' | cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return cfg.tablecases(operation)
   /** Source-ordered case LABEL record ID; the mandatory miss is the final
    * successor of the dispatch operation, not an invented source case. */
   tabletarget: method = .int
     arg operation = .int, ordinal = .int
     call prepare
-    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
-    return _cfg.tabletarget(operation,ordinal)
+    graph_ref = reference _graph; graph = dereference graph_ref
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if _error <> '' | cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return cfg.tabletarget(operation,ordinal)
   /** Packed table addresses are module-absolute. Their presence prevents
    * executable layout edits until a relocation owner is available. */
   rawtables: method = .int
     call prepare
-    if _error <> '' | _cfg.identity() <> _graph.identity() then return 1
-    return _cfg.rawtables()
+    graph_ref = reference _graph; graph = dereference graph_ref
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if _error <> '' | cfg.identity() <> graph.identity() then return 1
+    return cfg.rawtables()
   normalcfgcomplete: method = .int
     arg functionid = .int
     call prepare()
     if _error <> '' then return 0
     graph_ref = reference _graph; graph = dereference graph_ref
-    if _cfg.identity() <> graph.identity() then return 0
-    return _cfg.complete(functionid)
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if cfg.identity() <> graph.identity() then return 0
+    return cfg.complete(functionid)
   endobservations: method = .int
     arg functionid = .int
     call prepare()
     if _error <> '' then return 1
     graph_ref = reference _graph; graph = dereference graph_ref
-    if _cfg.identity() <> graph.identity() then return 1
-    return _cfg.endobservations(functionid)
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if cfg.identity() <> graph.identity() then return 1
+    return cfg.endobservations(functionid)
   labelblock: method = .int
     arg functionid = .int, name = .string
     call prepare()
     if _error <> '' then do; call bad('LL_TARGET_CFG: invalid target module'); return 0; end
     graph_ref = reference _graph; graph = dereference graph_ref
-    if _cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: replaced CFG evidence'); return 0; end
-    return _cfg.labelblock(functionid,name)
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    if cfg.identity() <> graph.identity() then do; call bad('LL_TARGET_OWNER: replaced CFG evidence'); return 0; end
+    return cfg.labelblock(functionid,name)
   records: method = .int
     call prepare()
     if _error <> '' then return 0
@@ -3510,20 +3632,22 @@ module: class
   bodyrecords: method = .int
     arg functionid = .int
     call prepare()
-    if _error <> '' | functionid < 2 | functionid > _graph.functions() then do
+    graph_ref = reference _graph; graph = dereference graph_ref
+    if _error <> '' | functionid < 2 | functionid > graph.functions() then do
       call bad('LL_TARGET_OWNER: invalid body inventory'); return 0
     end
     return _bodycounts[functionid]
   bodyrecord: method = .lltarget..record
     arg functionid = .int, ordinal = .int
     call prepare()
-    if _error <> '' | functionid < 2 | functionid > _graph.functions() then do
-      call bad('LL_TARGET_OWNER: invalid body inventory'); return .record(reference _graph,0)
+    graph_ref = reference _graph; graph = dereference graph_ref
+    if _error <> '' | functionid < 2 | functionid > graph.functions() then do
+      call bad('LL_TARGET_OWNER: invalid body inventory'); return .record(graph_ref,0)
     end
     if ordinal < 1 | ordinal > _bodycounts[functionid] then do
-      call bad('LL_TARGET_RECORD: body ordinal outside records'); return .record(reference _graph,0)
+      call bad('LL_TARGET_RECORD: body ordinal outside records'); return .record(graph_ref,0)
     end
-    return .record(reference _graph,_bodyrecords[_bodyoffsets[functionid] + ordinal])
+    return .record(graph_ref,_bodyrecords[_bodyoffsets[functionid] + ordinal])
   record: method = .lltarget..record
     arg ordinal = .int
     call prepare()
@@ -3554,6 +3678,10 @@ module: class
   body: method = .lltarget..body
     arg functionid = .int
     call prepare()
+    if functionid >= 2 & functionid - 1 <= _headers[0] then do
+      header = .record(reference _graph,_headers[functionid - 1])
+      if header.procedureid() = functionid then return .body(reference _graph,functionid,header.id(),reference self)
+    end
     do i = 1 to _headers[0]
       header = .record(reference _graph,_headers[i])
       if header.procedureid() = functionid then return .body(reference _graph,functionid,header.id(),reference self)
