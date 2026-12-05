@@ -1160,6 +1160,33 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    Complete the agreed visual corpus comparison and supported delivery checks;
    document capability limits and unresolved outcomes (AC08–AC09).
 
+   **STEP06.1 — Proposed pilot. Reading and inspecting diagrams (AC08).**
+   Start with the Service routes into Database and the cache-miss sequence.
+   Record a few reading questions and their answers from the source, including
+   which connector reaches each Database port and which API execution writes
+   to Cache. Present each render on its own at its intended display size.
+   A vision model answers from the image before it sees source, geometry or
+   the other rendering. Check answers against the source and allow uncertainty.
+
+   Give the reviewer a second pass with a read-only inspector over SVG and
+   geometry. Count graph edges, messages, lifelines and activations separately.
+   Return local findings with object IDs, bounds and units so the reviewer can
+   zoom to a cramped run, identify a clipped label or check an endpoint.
+   Measure drawn paths and rendered text at the review size. Distinguish shared
+   ports, guide crossings and intentionally overlapping activation bars from
+   collisions. Report parallel clearance together with the length over which
+   it persists. Judge alignment against a declared rank, group or lifeline.
+   Record text size after fitting to the viewport and space available for labels.
+
+   Try the inspector on the existing compact/adaptive routing variants first.
+   For the external comparison, pin Mermaid's version and configuration, match
+   semantic content and use the same display budget. Record unsupported
+   notation explicitly. Compare anonymous A/B renders in both orders, allow a
+   tie, and collect Adrian's independent preference. Compare readability and
+   appearance separately. Use common rendered measurements for both systems;
+   cREXX-specific diagnostics can then explain a finding and guide one edit.
+   Full corpus selection, visual acceptance and delivery qualification stay open.
+
 Each implementation increment selects small checks for its changed mechanism.
 Broader product integration and visual acceptance belong to STEP06; this plan
 does not commission whole-repository QA. Release and publication are outside
