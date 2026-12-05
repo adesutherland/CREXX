@@ -1,6 +1,8 @@
 # cREXX diagram generator
 
-**STEP03–STEP05 are complete for the local macOS ARM64 Debug component.**
+**Stage 6 qualifies the first visual corpus. The installed Service example
+runs on macOS ARM64 and Ubuntu ARM64.** Linux memory qualification is
+open on [SAN-016](../../docs/SANITIZER-WORKLIST.md#san-016--vm-allocation-lookup-branches-on-undefined-slab-bytes).
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
 Rexx can request a weighted target for a node while preserving pins and named
@@ -9,8 +11,8 @@ drawn paths, placement provenance and routing metrics. Rexx authors can group
 nodes in nested frames, connect to a named frame port, refine positions using
 axis pins and weighted edge lengths, and replay edits by object ID. Authors can register
 Rexx shapes, read a text diagram and render named ports with a selectable palette. This README remains the
-single scope and plan. Qualification is bounded to the contracts below and
-focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
+single scope and plan. The acceptance table states the scope of the
+development, visual and installation checks.
 
 ## Intended outcome
 
@@ -27,8 +29,9 @@ forces → render again**. Humans and LLMs should be able to improve a diagram
 without losing its content, identities or earlier constraints.
 
 The quality goal is better-looking diagrams than Mermaid on an agreed
-representative corpus. This requires visual comparison and Adrian's judgement;
-it is an open outcome, not a claim of superiority for every diagram.
+representative corpus. Adrian accepted the Service flowchart and the
+cache-miss sequence as the first corpus and preferred the cREXX renderings
+for tracing and documentation appearance in both blind comparisons.
 
 ## Staged approach: RXPA first
 
@@ -379,8 +382,8 @@ qualification targets the available macOS ARM64 host only. Record the evaluated
 configuration with Graphviz 15.0.0 (`libgvc` pkg-config) and libavoid/VPSC source
 commit `840ebcff20dbba36ad03a2160edf7cbaf9859984`. Accept explicit local include
 and library inputs for libavoid/VPSC; do not require a global install or libavoid
-pkg-config file. Installation, other platforms and release qualification remain
-open in AC09.
+pkg-config file. STEP06.5 covers local source installation on the first two
+platforms. Binary redistribution and release qualification have separate gates.
 
 The execution worker owns one normal component build and one VM's end-to-end
 `rxc`/`rxas`/`rxlink`/`rxvm` consumer. Maintained checks cover independent documents,
@@ -958,11 +961,16 @@ The public document methods used here are:
 - Review the proposed points/origin convention; choose ranges, tolerances,
   transforms, limits, child/port/label contracts and repeatability assumptions.
   Define model persistence, artifact formats and Rexx extension grammar.
-- Before delivery, select the supported platform matrix, build/install packaging,
-  dependency policy and first-party license policy. No support matrix is fixed
-  by this proposal.
-- Agree the same-content corpus, pinned Mermaid baseline/configuration,
-  readability checks and Adrian's visual acceptance method.
+- The first installation targets are macOS ARM64 and Linux. Exercise the
+  installed RXPA provider, Rexx modules and example from a separate consumer
+  directory. Document the Linux architecture and the dependency versions
+  used for each check. Source installation and binary redistribution have
+  separate dependency and licensing requirements.
+- The agreed first visual corpus is the Service dependency graph and
+  cache-miss sequence. Use the pinned Mermaid configurations, a common
+  display width, blind reading tasks and Adrian's separate preferences for
+  tracing and documentation appearance. Additional notations need their
+  own comparison.
 
 Record further decisions here as STEP04–STEP06 develop. Initial slice contracts
 are complete, while AC02/STEP02 remain open for the wider unresolved choices.
@@ -986,8 +994,9 @@ packages/rexx-diagram/
 Use prepared owning cREXX tools/libraries and the selected external dependencies.
 Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagrams
 `cola` include root, and `AVOID_LIBRARY`/`VPSC_LIBRARY` to prepared archives.
-Graphviz 15.0.0 must be discoverable through `libgvc` pkg-config. No dependencies
-are fetched or globally installed by this package.
+Graphviz must be discoverable through `libgvc` pkg-config. The component uses
+15.0.0 on macOS ARM64 and has also been built with Ubuntu 26.04's 14.1.2
+packages on Linux ARM64. Supply the graph layout plugins at runtime.
 
 ```sh
 cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \
@@ -1041,6 +1050,44 @@ The UML target writes `slice/uml/objects.svg`, `slice/uml/sequence.svg` and
 their geometry JSON. To try edits, run `object_example-linked` or
 `sequence_example-linked` from `slice/` with `rxvm` and the same provider path
 as above. Pass an existing output directory and the edited input file after `-a`.
+
+### Installing the dynamic provider and using the Service example
+
+Start with the configured component build above and a matching prepared
+cREXX compiler, assembler, linker, VM and standard bytecode libraries.
+Build the four Rexx modules before installing the named component. From
+the repository root, a clean consumer can use separate directories for
+the diagram installation and its own working files:
+
+```sh
+diagram_build=packages/rexx-diagram/cmake-build-debug
+diagram_prefix=$(mktemp -d)
+consumer=$(mktemp -d)
+cmake --build "$diagram_build" --target rexx_diagram_install_artifacts
+cmake --install "$diagram_build" --prefix "$diagram_prefix" --component rexx-diagram
+cmake -DTOOLS="$CREXX_TOOLS" -DOUTPUT_ROOT="$consumer" \
+  -P "$diagram_prefix/share/crexx/diagram/examples/run_installed_service.cmake"
+```
+
+The first installation checks use macOS ARM64 with Graphviz 15.0.0 and
+Ubuntu 26.04 ARM64 with Graphviz 14.1.2, both with the same Adaptagrams
+revision. Host libraries and matching cREXX tools must remain available.
+The prefix supplies the RXPA provider, compiled modules, a Rexx-defined
+cylinder and the Service input. The consumer compiles, assembles, links and
+runs the installed example. Open `service-daylight.svg` and
+`service-midnight.svg` in the consumer directory. Each has a matching
+geometry JSON with separate Database inputs for Cache and Worker.
+
+The source build uses the host's Graphviz libraries and layout plugins.
+Build libavoid and libvpsc from the selected Adaptagrams revision with
+position-independent code when supplying static archives. The provider
+then contains code from those archives. Binary redistribution needs to
+account for the linked code, upstream notices, applicable source and
+relinking terms, and Graphviz plugin dependencies. The local installation
+procedure covers installing a provider built by its user.
+[Graphviz licence](https://graphviz.org/license/) ·
+[Adaptagrams source and build instructions](https://github.com/mjwybrow/adaptagrams/tree/840ebcff20dbba36ad03a2160edf7cbaf9859984) ·
+[libavoid licence](https://github.com/mjwybrow/adaptagrams/blob/840ebcff20dbba36ad03a2160edf7cbaf9859984/cola/libavoid/LICENSE.LGPL).
 
 ### Published measures for diagram quality
 
@@ -1194,6 +1241,88 @@ Database with one input port. Daylight and midnight use the same cylinder and
 separate ports, with identical paths. The comparison verifies the expected
 invariants before it renders the scorecard.
 
+For a controlled authoring edit, compare `slice/authoring/service-shared`
+with `slice/authoring/service-daylight`. Both are daylight drawings from
+`service.diagram`. The first uses the same west input for both incoming
+routes. The second selects the authored `from-cache` and `from-worker`
+ports. Use the same public scorecard command above on each SVG/JSON pair.
+Read their unannotated drawings first and compare the reported arrivals
+and stroke clearances afterwards.
+
+### Comparing the cache-miss sequence with Mermaid
+
+The review pairs [the Rexx sequence](examples/service.sequence) with
+[the Mermaid input](examples/mermaid/service.mmd). The latter uses the
+built-in neutral theme, classic rendering and a single row of participant
+headers. Calls open the receiver's activation, including the API self-call.
+Each dashed reply closes its sender's current activation. Keep each
+renderer’s ordinary arrowheads, activation boxes, spacing and text placement.
+
+Use the `rexx_diagram_uml` build target above to create the native sequence
+SVG. The external baseline uses Mermaid 12.4.1, Mermaid CLI 12.2.0 and
+Puppeteer 25.19.0 with an explicitly supplied Chrome executable. These are
+optional comparison tools. From the package directory, set `CHROME` to that
+executable and run:
+
+```sh
+review=cmake-build-debug/sequence-review
+mkdir -p "$review"
+blind=$(mktemp -d "$review/reading.XXXXXX")
+review_tools=$(mktemp -d)
+PUPPETEER_SKIP_DOWNLOAD=true npm install --prefix "$review_tools" --ignore-scripts \
+  --no-audit --no-fund @mermaid-js/mermaid-cli@12.2.0 mermaid@12.4.1 puppeteer@25.19.0
+node -e 'console.log(JSON.stringify({executablePath:process.argv[1],headless:true}))' \
+  "$CHROME" > "$review_tools/browser.json"
+"$review_tools/node_modules/.bin/mmdc" -p "$review_tools/browser.json" -s 1 \
+  -i examples/mermaid/service.mmd -c examples/mermaid/sequence-config.json \
+  -b white -o "$review/mermaid-sequence.svg"
+node examples/mermaid/render-review.mjs "$review_tools" "$CHROME" \
+  cmake-build-debug/slice/uml/sequence.svg "$review/mermaid-sequence.svg" \
+  examples/service.sequence "$review" "$blind"
+```
+
+The review renders both images in the same browser at 920 CSS pixels wide
+and device scale 1. Each keeps its own aspect ratio. The check compares
+ordered messages, their directions and activation marks in the two sources,
+then checks the visible labels, their minimum displayed size and whether
+their boxes fit the SVG viewport. Give a reader one anonymous PNG from the
+fresh reading directory at a time. Ask who requested
+the lookup, which API execution writes to Cache and when Client receives its
+reply. Obtain the reading before showing the second image, and reverse the
+order for the other reader. Record tracing and appearance preferences
+separately. Font and browser changes can affect the measurements.
+
+### Comparing the two Service flowcharts
+
+The [Mermaid flowchart](examples/mermaid/service-flowchart.mmd) uses ELK
+with the neutral theme. The graph has the same nodes, directed edges,
+Service membership and Database cylinder as the cREXX daylight example.
+The baseline gives ELK the layout decisions. The cREXX author also
+specifies positions, a pin and named upper and lower Database inputs.
+Compare which **owners** feed Database across diagrams. The arrival
+order in each rendering is an observation.
+
+Reuse the tools and browser configuration from the sequence comparison:
+
+```sh
+review=cmake-build-debug/service-review
+mkdir -p "$review"
+blind=$(mktemp -d "$review/reading.XXXXXX")
+"$review_tools/node_modules/.bin/mmdc" -p "$review_tools/browser.json" -s 1 \
+  -i examples/mermaid/service-flowchart.mmd -c examples/mermaid/flowchart-config.json \
+  -b white -o "$review/mermaid-flowchart.svg"
+node examples/mermaid/render-review.mjs "$review_tools" "$CHROME" \
+  cmake-build-debug/slice/authoring/service-daylight.svg "$review/mermaid-flowchart.svg" \
+  examples/service.diagram "$review" "$blind"
+```
+
+The check compares directed links, storage shape, node labels and frame
+membership. At review size it counts the six graph connectors separately
+from sequence messages, lifelines and activation bars. Ask each reader
+which nodes feed Database and Audit, which line enters Database higher up
+and where they first hesitated. The public cREXX inspector can then explain
+a particular routing choice at the zoomed scale shown above.
+
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
@@ -1226,8 +1355,8 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC05 | Done (local slice) | Child objects, container coordinates, bounds and ports remain coherent through layout and edits. Fixtures check nesting, parent movement, boundary connections and invalid containment. |
 | AC06 | Done (local slice) | Render artifacts and geometry retain stable model identities through the inspect/edit/rerender loop. A human and a vision-capable LLM each inspect rendered output, make ID-based structured adjustments and rerender. Check deterministic edits and documented repeatability without an embedded LLM service or required GUI. |
 | AC07 | Done (local slice) | The reusable RXPA-backed library and Service consumer use a Rexx-defined text format and independently registered shapes without changing the native layout algorithm. The local cREXX toolchain exercises file parsing, shape dispatch, named ports, palette selection and owned SVG/JSON output. |
-| AC08 | Open | Same-content comparisons with Mermaid on the agreed corpus meet objective readability checks and Adrian's visual acceptance. Check label legibility, unintended overlaps, crossings, connector ambiguity and spacing; record remaining limits without a blanket superiority claim. |
-| AC09 | Open | Build/install instructions and the example work on the selected supported platforms, with dependency/license obligations and capability limits documented. Verify clean consumer use and the focused lifecycle/memory checks warranted by the native integration. |
+| AC08 | Done for the agreed two-example corpus | Same-content comparisons with Mermaid on the agreed corpus meet objective readability checks and Adrian's visual acceptance. Check label legibility, unintended overlaps, crossings, connector ambiguity and spacing; record remaining limits without a blanket superiority claim. |
+| AC09 | Open on SAN-016 | The installed example passes clean four-tool consumption on macOS ARM64 and Ubuntu ARM64. The Linux dot and snapshot-lifetime fixture passes. Memcheck reproduces an undefined read in the shared VM allocator with and without the provider. Close the memory gate after the allocator repair and focused rerun. The install section documents dependencies, licences and limits. |
 
 ## Implementation steps
 
@@ -1308,13 +1437,14 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    Node-relative rectangles and rightward loop spans carry the drawing through
    RXPA into SVG and geometry JSON. The package checks cover nesting, movement
    with the owning node, invalid call stacks and existing sequence files.
-6. **STEP06 — Open: qualify the diagram outcome.** Depends on STEP04–STEP05.
-   Complete the agreed visual corpus comparison and supported delivery checks;
-   document capability limits and unresolved outcomes (AC08–AC09).
+6. **STEP06 — Visual corpus qualified, delivery memory gate open.** Depends on
+   STEP04–STEP05. AC08 covers the Service flowchart and cache-miss sequence.
+   The dynamic source install and functional checks pass on both selected
+   systems. AC09 retains the Linux memory gate on SAN-016.
 
-   **STEP06.1 — In progress. Reading and inspecting diagrams (AC08).**
-   The compact/adaptive Service inspection is implemented. The cache-miss
-   reading and pinned Mermaid comparison remain open.
+   **STEP06.1 — Done for the agreed corpus. Reading and inspecting diagrams (AC08).**
+   The compact/adaptive Service inspection is implemented. STEP06.4 covers
+   the cache-miss sequence and STEP06.6 covers the Service flowchart.
    Record a few reading questions and their answers from the source, including
    which connector reaches each Database port and which API execution writes
    to Cache. Present each render on its own at its intended display size.
@@ -1338,7 +1468,8 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    tie, and collect Adrian's independent preference. Compare readability and
    appearance separately. Use common rendered measurements for both systems;
    cREXX-specific diagnostics can then explain a finding and guide one edit.
-   Full corpus selection, visual acceptance and delivery qualification stay open.
+   STEP06.4 and STEP06.6 record the visual choices on the two example pairs.
+   Qualifying any larger corpus requires its own comparison.
 
    **STEP06.2 — Done for the first local Service scorecard (AC08).** A
    versioned, executable Rexx profile declares the Service identities, paint
@@ -1348,10 +1479,12 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    measurement stays visible in the denominator. The maintained examples
    compare compact with adaptive on identical nodes, and daylight with
    midnight on identical paths. The checks cover reproducibility, changed
-   policy, a lost pin and a deliberately degraded label. At the corpus stage,
-   score the untouched first render and a specific authored edit separately.
-   Record what was edited and repeat the blind reading. Adrian's appearance
-   preference and the Mermaid comparison remain open acceptance evidence.
+   policy, a lost pin and a deliberately degraded label. The controlled
+   edit scores the shared-port and named-port daylight drawings separately.
+   In the blind reread, the two arrowheads became individually traceable
+   after selecting the named ports. The four other edge paths and all node
+   coordinates are identical. STEP06.4 and STEP06.6 cover the paired
+   Mermaid comparisons and Adrian's choices.
 
    **STEP06.3 — Done for the local rounded Service example (AC08).** The
    existing clearance rules measure the trimmed parallel segments of the
@@ -1360,15 +1493,36 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    Checks cover independently calculated stroke gaps, interior Bézier
    witnesses, display coordinates and the minimum qualifying run length.
 
-   **STEP06.4 — In progress. Blind cache-miss sequence comparison (AC08).**
+   **STEP06.4 — Done for the cache-miss sequence pair (AC08).**
    Use the existing four participants, ten messages and nested API activation
    as the first sequence pair. Match the messages, activation ownership and
    display width on a pinned Mermaid render. Read each anonymised rendering
    before comparing the pair in both orders. Check answers against
-   `examples/service.sequence` and ask Adrian about tracing and appearance.
-   Retain the comparison inputs and reproduction instructions with the example.
+   `examples/service.sequence`. Adrian preferred the cREXX rendering for
+   tracing the nested Cache write and for documentation appearance. Keep
+   the matched inputs and reproduction instructions with the example.
+   Readers can distinguish the parent and child executions at the ends
+   of the cREXX self-call and self-return. The review tool also reports
+   which message-label bounds intersect an activation rectangle.
 
-Each implementation increment selects small checks for its changed mechanism.
-Broader product integration and visual acceptance belong to STEP06; this plan
-does not commission whole-repository QA. Release and publication are outside
-the current authorization.
+   **STEP06.5 — Functional installation done, memory gate open (AC09).**
+   The component installs the dynamic provider, four Rexx modules and the
+   runnable Service example. A separate consumer uses the installed files
+   to produce and check both Service themes on macOS ARM64 and Ubuntu
+   ARM64. Linux also runs the automatic dot and snapshot-lifetime fixture.
+   The provider-free control reproduces the Linux Memcheck finding in the
+   VM allocator. The RXVM owner and closure checks are in SAN-016.
+
+   **STEP06.6 — Done for the paired Service flowcharts (AC08).** The daylight
+   example and the pinned Mermaid ELK baseline match on the six labelled
+   nodes, six directed edges, Service membership and storage cylinder.
+   The baseline leaves incoming port order to its layout. Both complete
+   drawings use the same display width. Adrian preferred cREXX for tracing
+   the Database and Audit inputs and for documentation appearance.
+   Blind readers agreed about the endpoints and differed on ease of
+   tracing. A future edit can target the brief shared departures from
+   API and Worker, while preserving the clear Database arrivals.
+
+Each implementation increment selects checks for its changed mechanism.
+STEP06 records the agreed visual and source-installation boundaries. Release,
+binary redistribution and further platform or notation claims have separate gates.
