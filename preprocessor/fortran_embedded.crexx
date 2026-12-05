@@ -1,0 +1,238 @@
+/* Level-L FORTRAN embedded-block compiler used by RXPP. */
+options levelb
+import rxfnsb
+import lllanguage
+import llsource
+import lltree
+import fortran4grammar
+namespace fortran_embedded expose compile
+
+state: initialiser expose output array_name array_dim1 array_dim2 array_dim3 array_count
+  output = .string[]
+  array_name = .string[]
+  array_dim1 = .string[]
+  array_dim2 = .string[]
+  array_dim3 = .string[]
+  array_count = 0
+
+compile: procedure = .string[] expose output array_name array_dim1 array_dim2 array_dim3 array_count
+  arg lines = .string[]
+  output = .string[]
+  array_name = .string[]
+  array_dim1 = .string[]
+  array_dim2 = .string[]
+  array_dim3 = .string[]
+  array_count = 0
+  source = normalize(lines)
+  request = .lllanguage..request(fortran4grammar..language(),source)
+  if request.parse() <> 0 then do
+    say 'FORTRAN_L_INLINE: ' || llsource..diagnostic(source,request.offset(),'FORTRAN_L_INLINE',request.error())
+    return output
+  end
+  tree = .lltree..view(request.tree(),request.root())
+  if tree.error() <> '' then do
+    say 'FORTRAN_L_INLINE: ' || tree.error()
+    return output
+  end
+  root = tree.root()
+  call collect_declarations tree,root
+  active_labels = .string[]
+  active_count = 0
+  do i = 1 to tree.count(root)
+    line = tree.child(root,i)
+    if tree.name(line) <> 'line' then iterate
+    label_node = child_named(tree,line,'label')
+    label = ''
+    if label_node > 0 then do
+      label = strip(tree.text(label_node))
+      if right(label,1) = ':' then label = left(label,length(label)-1)
+    end
+    statement = child_named(tree,line,'statement')
+    if statement = 0 then iterate
+    if tree.name(statement) = 'statement' then statement = tree.child(statement,1)
+    name = tree.name(statement)
+    if active_count > 0 & label = active_labels[active_count] then do
+      call emit '  end'
+      active_count = active_count - 1
+    end
+    if label <> '' then do
+      if name = 'continue.statement' then iterate
+      call error i,'only a numbered DO termination label is supported'
+      output = .string[]
+      return output
+    end
+    select
+      when name = 'programword' | name = 'end.statement' then nop
+      when name = 'declaration' then call emit_declaration tree,statement
+      when name = 'assignment' then call emit '  ' || emit_variable(tree,tree.child(statement,1)) || ' = ' || emit_expression(tree,tree.child(statement,3))
+      when name = 'do.statement' then do
+        target = tree.text(tree.child(statement,2))
+        variable = translate(tree.text(tree.child(statement,3)))
+        line_text = '  do ' || variable || ' = ' || emit_expression(tree,tree.child(statement,5)) || ' to ' || emit_expression(tree,tree.child(statement,7))
+        if tree.count(statement) >= 9 then line_text = line_text || ' by ' || emit_expression(tree,tree.child(statement,9))
+        call emit line_text
+        active_count = active_count + 1
+        active_labels[active_count] = target
+      end
+      when name = 'continue.statement' then nop
+      when name = 'rexx.statement' then call emit '  ' || strip(substr(tree.text(statement),6))
+      when name = 'print.statement' then call emit_print tree,statement
+      when name = 'write.statement' then call emit_write tree,statement
+      otherwise do
+        call error i,'unsupported embedded statement: ' || name
+        output = .string[]
+        return output
+      end
+    end
+  end
+  if active_count > 0 then do
+    call error tree.count(root),'missing DO termination label ' || active_labels[active_count]
+    output = .string[]
+    return output
+  end
+  return output
+
+normalize: procedure = .binary
+  arg lines = .string[]
+  result = ''
+  do i = 1 to lines[0]
+    line = strip(lines[i])
+    if line = '' then iterate
+    first = left(line,1)
+    if first = '!' | first = '*' then iterate
+    if (first = 'C' | first = 'c') & length(line) > 1 & substr(line,2,1) = ' ' then iterate
+    if upper(left(line,5)) = 'REXX:' then line = 'REXX ' || strip(substr(line,6))
+    label = ''
+    first_word = word(line,1)
+    if datatype(first_word,'N') = 1 & words(line) >= 2 then do
+      label = first_word
+      line = strip(substr(line,length(first_word) + 1))
+    end
+    if upper(line) = 'END FORTRAN' then iterate
+    if label <> '' then result = result || label || ':' || line || '0a'x
+    else result = result || line || '0a'x
+  end
+  return result as .binary
+
+collect_declarations: procedure expose array_name array_dim1 array_dim2 array_dim3 array_count
+  arg tree = .lltree..view, root = .int
+  do i = 1 to tree.count(root)
+    line = tree.child(root,i)
+    statement = child_named(tree,line,'statement')
+    if statement = 0 then iterate
+    if tree.name(statement) = 'statement' then statement = tree.child(statement,1)
+    if tree.name(statement) <> 'declaration' then iterate
+    list = tree.child(statement,2)
+    do j = 1 to tree.count(list)
+      variable = tree.child(list,j)
+      if tree.name(variable) <> 'variable' then iterate
+      if tree.count(variable) < 3 then iterate
+      array_count = array_count + 1
+      array_name[array_count] = translate(tree.text(tree.child(variable,1)))
+      args = tree.child(variable,3)
+      array_dim1[array_count] = tree.text(tree.child(args,1))
+      if tree.count(args) >= 3 then array_dim2[array_count] = tree.text(tree.child(args,3))
+      else array_dim2[array_count] = 0
+      if tree.count(args) >= 5 then array_dim3[array_count] = tree.text(tree.child(args,5))
+      else array_dim3[array_count] = ''
+    end
+  end
+  return
+
+emit_declaration: procedure expose output
+  arg tree = .lltree..view, statement = .int
+  kind = tree.name(tree.child(statement,1))
+  type = '.int'
+  if kind = 'realword' then type = '.float'
+  list = tree.child(statement,2)
+  do i = 1 to tree.count(list)
+    variable = tree.child(list,i)
+    if tree.name(variable) <> 'variable' then iterate
+    name = translate(tree.text(tree.child(variable,1)))
+    if tree.count(variable) < 3 then call emit '  ' || name || ' = ' || type
+    else call emit '  ' || name || ' = ' || type || '[]'
+  end
+  return
+
+emit_print: procedure expose output
+  arg tree = .lltree..view, statement = .int
+  items = child_named(tree,statement,'write.items')
+  do i = 1 to tree.count(items)
+    item = tree.child(items,i)
+    if tree.name(item) = 'expression' then call emit '  say ' || emit_expression(tree,item)
+  end
+  return
+
+emit_write: procedure expose output
+  arg tree = .lltree..view, statement = .int
+  items = child_named(tree,statement,'write.items')
+  do i = 1 to tree.count(items)
+    item = tree.child(items,i)
+    if tree.name(item) = 'expression' then call emit '  say ' || emit_expression(tree,item)
+  end
+  return
+
+emit_expression: procedure = .string expose array_name array_dim1 array_dim2 array_dim3 array_count
+  arg tree = .lltree..view, node = .int
+  name = tree.name(node)
+  if name = 'integer' | name = 'real' | name = 'string' then return tree.text(node)
+  if name = 'variable' then return emit_variable(tree,node)
+  if name = 'primary' | name = 'expression' | name = 'additive' | name = 'multiplicative' then do
+    result = ''
+    do i = 1 to tree.count(node)
+      child = tree.child(node,i)
+      child_name = tree.name(child)
+      if child_name = 'plus' then result = result || ' + '
+      else if child_name = 'minus' then result = result || ' - '
+      else if child_name = 'multiply' then result = result || ' * '
+      else if child_name = 'slash' then result = result || ' / '
+      else if child_name = 'lparen' then result = result || '('
+      else if child_name = 'rparen' then result = result || ')'
+      else result = result || emit_expression(tree,child)
+    end
+    return result
+  end
+  if tree.count(node) = 1 then return emit_expression(tree,tree.child(node,1))
+  return ''
+
+emit_variable: procedure = .string expose array_name array_dim1 array_dim2 array_dim3 array_count
+  arg tree = .lltree..view, node = .int
+  i = .int
+  name = translate(tree.text(tree.child(node,1)))
+  if tree.count(node) < 3 then return name
+  args = tree.child(node,3)
+  index = .string[]
+  do i = 1 to tree.count(args)
+    child = tree.child(args,i)
+     if tree.name(child) = 'expression' then index[index[0] + 1] = emit_expression(tree,child)
+  end
+  array_no = 0
+  do i = 1 to array_count
+     if array_name[i] = name then do
+        array_no = i
+        leave
+     end
+  end
+  if array_no = 0 | index[0] < 2 then return name || '[' || index[1] || ']'
+  linear = '1 + (' || index[1] || ' - 1)'
+  linear = linear || ' + (' || array_dim1[array_no] || ') * (' || index[2] || ' - 1)'
+  if index[0] >= 3 then linear = linear || ' + (' || array_dim1[array_no] || ') * (' || array_dim2[array_no] || ') * (' || index[3] || ' - 1)'
+  return name || '[' || linear || ']'
+
+child_named: procedure = .int
+  arg tree = .lltree..view, node = .int, wanted = .string
+  do i = 1 to tree.count(node)
+    child = tree.child(node,i)
+    if tree.name(child) = wanted then return child
+  end
+  return 0
+
+emit: procedure expose output
+  arg line = .string
+  output[output[0] + 1] = line
+  return
+
+error: procedure
+  arg line = .int, message = .string
+  say 'FORTRAN_L_INLINE: line ' || line || ': ' || message
+  return
