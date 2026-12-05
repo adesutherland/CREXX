@@ -22,7 +22,8 @@ RX_INLINE void rxvm_jit_recursive_activate(rxvm_jit_general_run *run,
 
 static int rxvm_jit_recursive_call(rxvm_jit_general_run *run, rxvm_jit_state *state,
         const rxvm_jit_recursive_procedure *caller, const rxvm_jit_general_node *node, int stack_only) {
-    if (state->recursive_depth >= RXVM_JIT_RECURSIVE_MAX_DEPTH) {
+    rxvm_jit_owner_inline *inlined = run->recursive_group->owner_inline;
+    if (state->recursive_depth + (inlined ? inlined->depth : 0) >= RXVM_JIT_RECURSIVE_MAX_DEPTH) {
         ++state->recursive_depth_bailouts;
         return RXVM_JIT_GENERAL_HELPER_GUARD;
     }
@@ -155,6 +156,8 @@ static int rxvm_jit_virtual_return(rxvm_jit_general_run *run, rxvm_jit_state *st
     return RXVM_JIT_GENERAL_HELPER_RETIRED;
 }
 
+static void rxvm_jit_inline_mark(rxvm_jit_owner_inline *, size_t);
+
 static int rxvm_jit_recursive_return(rxvm_jit_general_run *run, rxvm_jit_state *state,
         const rxvm_jit_general_node *node) {
     if (run->virtual_depth) return rxvm_jit_virtual_return(run, state, node);
@@ -171,6 +174,8 @@ static int rxvm_jit_recursive_return(rxvm_jit_general_run *run, rxvm_jit_state *
         (rxvm_native_payload_scan_required() && !rxvm_jit_fused_can_discard(frame->baselocals[a0])))
         return RXVM_JIT_GENERAL_HELPER_GUARD;
 
+    rxvm_jit_owner_inline *inlined = run->recursive_group->owner_inline;
+    int mark_inline = (frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_CHAIN_COVERED) != 0;
     value *destination = deferred ? deferred->return_reg : frame->return_reg;
     if (destination && node->operand_count) {
         if (node->operands[0].kind == 'I') {
@@ -184,9 +189,14 @@ static int rxvm_jit_recursive_return(rxvm_jit_general_run *run, rxvm_jit_state *
             const int reference_result = (frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY) ||
                     source->reference_payload || source->reference_identity || source->num_attributes;
             copy_value(destination, source);
-            if (reference_result) rxvm_mark_reference_lifetime_ancestors(parent);
+            if (reference_result) {
+                rxvm_mark_reference_lifetime_ancestors(parent);
+                mark_inline = 1;
+            }
         }
     }
+    if (mark_inline && inlined && inlined->depth)
+        rxvm_jit_inline_mark(inlined, inlined->depth);
     if (state->recursive_depth) --state->recursive_depth;
     else run->recursive_return_pc = frame->return_pc;
 
@@ -216,6 +226,7 @@ static int rxvm_jit_step_recursive(void *opaque, rxvm_jit_state *state, uint32_t
     }
 }
 
+#include "rxvm_jit_owner_inline_vm.inc"
 #include "rxvm_jit_native_stack_vm.inc"
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 #include "rxvm_jit_call_entry_vm.inc"
@@ -241,7 +252,7 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
     rxvm_jit_prepare_general(&run, vm, poll->pending, interrupt_object, diagnostic_owners);
     rxvm_jit_state state = {
         .pending = poll->pending, .general_opaque = &run, .general_step = rxvm_jit_step_recursive,
-        .stack_control = group->direct_pair || (run.virtual_bank && run.virtual_bank->stack_mode)
+        .stack_control = group->direct_pair || group->owner_inline || (run.virtual_bank && run.virtual_bank->stack_mode)
             ? rxvm_jit_stack_control : NULL,
         .stack_empty_status = run.virtual_bank ? run.virtual_bank->empty_status : 0,
         .recursive_procedures = group->procedures, .recursive_procedure = site->recursive_procedure,
@@ -249,6 +260,10 @@ static RXVM_HELPER_NOINLINE rxvm_jit_general_result_kind rxvm_jit_execute_recurs
     };
     rxvm_jit_recursive_activate(&run, &state, root);
     const uint32_t outcome = site->program.entry(&state, rxvm_jit_poll_pending, poll);
+    if (group->owner_inline && group->owner_inline->depth && !rxvm_jit_inline_publish(&run, &state)) {
+        result->frame = run.recursive_frame;
+        return RXVM_JIT_GENERAL_INVALID;
+    }
     if (run.owner_frame_depth && !rxvm_jit_owner_publish(&run)) {
         result->frame = run.recursive_frame;
         return RXVM_JIT_GENERAL_INVALID;

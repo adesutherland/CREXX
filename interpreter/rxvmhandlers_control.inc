@@ -2351,6 +2351,7 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                                        "Module initialization failed")
                         DISPATCH;
                     }
+                    RXVM_AUTO_CALL_ENTRY(called_function, op1R, 0, NULL, UINT32_MAX, RXVM_JIT_FIXED_CALL);
                     temp_frame = frame_f(called_function, 0, current_frame, next_pc, op1R);
                     if (!temp_frame) {
                         RXVM_INSTRUMENTATION_CALL(
@@ -2429,6 +2430,9 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                                    "Module initialization failed");            \
                     DISPATCH;                                                   \
                 }                                                               \
+                RXVM_AUTO_CALL_ENTRY(mapped_called__, mapped_result__,          \
+                                     mapped_arg_count__, NULL,                  \
+                                     mapped_arg_base__, RXVM_JIT_COUNTED_CALL); \
                 temp_frame = frame_f(mapped_called__, mapped_arg_count__,       \
                                      current_frame, next_pc, mapped_result__);   \
                 if (!temp_frame) {                                              \
@@ -2701,6 +2705,7 @@ RXVM_HANDLER(RET,
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
                 VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
@@ -2774,6 +2779,7 @@ RXVM_HANDLER(RET_REG,
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
                 VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
                 RXVM_CALLER_LOOP_SAFEPOINT();
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
@@ -2824,6 +2830,7 @@ RXVM_HANDLER(RET_FLOAT,
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
                 VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
@@ -2876,6 +2883,7 @@ RXVM_HANDLER(RET_STRING,
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
                 VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */

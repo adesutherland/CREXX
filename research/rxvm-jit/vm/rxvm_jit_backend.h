@@ -22,8 +22,8 @@ typedef struct rxvm_jit_object_request {
 #define RXVM_JIT_ENTRY_SYMBOL "rxvm_hot_region"
 #define RXVM_JIT_OBJECT_IDENTITY_SYMBOL "rxvm_jit_prebuilt_identity_v1"
 
-/* V9 adds scoped deferred owner-frame descriptors to recursive groups. */
-typedef struct rxvm_jit_backend_v9 {
+/* V10 adds the owner-chain inline plan and mixed-frame recovery. */
+typedef struct rxvm_jit_backend_v10 {
     size_t region_size;
     size_t method_size;
     size_t state_size;
@@ -36,12 +36,12 @@ typedef struct rxvm_jit_backend_v9 {
     int (*compile)(const rxvm_jit_region *region, rxvm_jit_program *program,
                    int reusable, const rxvm_jit_object_request *object);
     void (*dispose)(rxvm_jit_program *program);
-} rxvm_jit_backend_v9;
+} rxvm_jit_backend_v10;
 
-#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v9"
-typedef const rxvm_jit_backend_v9 *(*rxvm_jit_get_backend_fn)(void);
+#define RXVM_JIT_BACKEND_SYMBOL "rxvm_jit_get_backend_v10"
+typedef const rxvm_jit_backend_v10 *(*rxvm_jit_get_backend_fn)(void);
 
-const rxvm_jit_backend_v9 *rxvm_jit_get_backend_v9(void);
+const rxvm_jit_backend_v10 *rxvm_jit_get_backend_v10(void);
 
 #ifdef __cplusplus
 }

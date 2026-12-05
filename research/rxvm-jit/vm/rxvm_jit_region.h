@@ -327,7 +327,10 @@ typedef struct rxvm_jit_direct_pair_spill {
     int64_t integers[RXVM_JIT_DIRECT_PAIR_LOCALS];
 } rxvm_jit_direct_pair_spill;
 
+struct rxvm_jit_owner_inline;
+
 typedef struct rxvm_jit_recursive {
+    struct rxvm_jit_owner_inline *owner_inline;
     const rxvm_jit_recursive_procedure *procedures;
     size_t count, root_node, cycle_count;
     int stack_mode;
@@ -343,7 +346,9 @@ typedef enum rxvm_jit_stack_action {
     RXVM_JIT_STACK_RETURN,
     RXVM_JIT_STACK_MATERIALIZE,
     RXVM_JIT_DIRECT_PAIR_GUARD,
-    RXVM_JIT_DIRECT_PAIR_RESUME
+    RXVM_JIT_DIRECT_PAIR_RESUME,
+    RXVM_JIT_INLINE_BEGIN, RXVM_JIT_INLINE_OPCODE, RXVM_JIT_INLINE_COPY,
+    RXVM_JIT_INLINE_CLEAR, RXVM_JIT_INLINE_SWAP
 } rxvm_jit_stack_action;
 
 typedef struct rxvm_jit_stack_spill {

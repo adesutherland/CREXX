@@ -110,6 +110,7 @@
 #define RXVM_JIT_TRANSITION_REQUEST 1
 #endif
 #include "../research/rxvm-jit/vm/rxvm_jit_sites.h"
+#include "../research/rxvm-jit/vm/rxvm_jit_auto.h"
 #endif
 
 #ifndef CREXX_VM_NO_CLOCK
@@ -6159,6 +6160,8 @@ typedef enum rxvm_handler_result {
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 #define RXVM_NATIVE_CALL_ENTRY(...) ((void)0)
+#define RXVM_AUTO_CALL_ENTRY(...) ((void)0)
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() ((void)0)
 
 #ifdef RXVM_JIT_TRANSITION_REQUEST
 /* Local to one handler invocation. Only request-producing transitions set
@@ -6221,6 +6224,30 @@ typedef struct {
     const bin_code *native_call_filter;
 } rxvm_jit_call_boundary;
 
+#define RXVM_JIT_AUTO_TRY_CALL(auto_, target_, result_, count_, args_, base_, form_) \
+    do {                                                                        \
+        rxvm_jit_auto_state *auto__ = (auto_);                                  \
+        if (__builtin_expect(auto__ != NULL, 0)) {                              \
+            stack_frame *ares_frame__ = NULL;                                   \
+            bin_code *ares_pc__ = NULL;                                         \
+            int ataken__ = rxvm_jit_auto_try_call(auto__, context,              \
+                    current_frame, (target_), pc, next_pc, (result_),           \
+                    (int64_t)(count_), (args_), (size_t)(base_), (form_),       \
+                    &ares_frame__, &ares_pc__);                                 \
+            if (ataken__) {                                                     \
+                if (ataken__ < 0) {                                             \
+                    fprintf(stderr, "PANIC - Invalid auto JIT continuation\n"); \
+                    rc = RXSIGNAL_FAILURE;                                      \
+                    RXVM_HANDLER_FINISH();                                      \
+                }                                                               \
+                if (ares_frame__ && ares_frame__ != current_frame)              \
+                    VM_ACTIVATE_FRAME(ares_frame__, RXVM_TRANSITION_CALL);      \
+                VM_SELECT_POINTER(ares_pc__, RXVM_TRANSITION_SEQUENTIAL);       \
+                DISPATCH;                                                       \
+            }                                                                   \
+        }                                                                       \
+    } while (0)
+
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 typedef struct {
     stack_frame *frame;
@@ -6233,8 +6260,9 @@ static RXVM_HELPER_NOINLINE int rxvm_jit_enter_native_call(
         value *const *, size_t, unsigned, volatile sig_atomic_t *,
         rxvm_jit_call_resume *);
 
-#define RXVM_JIT_NATIVE_CALL(boundary_, target_, result_, count_, args_, base_, form_) \
+#define RXVM_JIT_NATIVE_CALL(auto_, boundary_, target_, result_, count_, args_, base_, form_) \
     do {                                                                        \
+        RXVM_JIT_AUTO_TRY_CALL((auto_), (target_), (result_), (count_), (args_), (base_), (form_)); \
         rxvm_jit_call_boundary *boundary__ = (boundary_);                       \
         if (boundary__ && (!boundary__->native_call_filter || pc == boundary__->native_call_filter) && \
             boundary__->native_entries->published &&                            \
@@ -6294,8 +6322,17 @@ RX_INLINE rxvm_jit_recursive_probe *rxvm_jit_recursive_probe_slot(
 /* Expanded only at interpreted transition selection. Use address arithmetic
  * before recording coordinates so unrelated code pointers are never ordered
  * or subtracted as C pointers. The graph owns canonical branch validation. */
-#define RXVM_JIT_SELECT_BACKEDGE(edge_, target_, reason_)                     \
+#define RXVM_JIT_SELECT_BACKEDGE(auto_, edge_, target_, reason_)              \
     do {                                                                      \
+        if ((reason_) == RXVM_TRANSITION_BRANCH &&                            \
+            __builtin_expect((auto_) != NULL, 0)) {                           \
+            const bin_code *asel__ = (target_);                               \
+            if ((uintptr_t)asel__ <= (uintptr_t)pc &&                         \
+                (uintptr_t)asel__ >= (uintptr_t)current_execution_base) {     \
+                rxvm_jit_auto_on_backedge((auto_), context,                   \
+                                          current_frame->procedure);          \
+            }                                                                 \
+        }                                                                     \
         if ((reason_) == RXVM_TRANSITION_CALL && (edge_) &&                   \
             (edge_)->recursive_probes && current_frame->parent &&            \
             (target_) == current_execution_base + current_frame->procedure->start && \
@@ -6432,6 +6469,7 @@ typedef struct rxvm_handler_state {
     rxvm_jit_call_boundary *jit_caller_loop;
     rxvm_jit_call_boundary *jit_native_call_entry;
     rxvm_jit_general_fault *jit_general_fault;
+    rxvm_jit_auto_state *jit_auto;
 #endif
     const void *const *address_map;
     void *private_r2_handler;
@@ -6485,6 +6523,7 @@ typedef struct rxvm_handler_state {
     rxvm_jit_call_boundary *jit_caller_loop;
     rxvm_jit_call_boundary *jit_native_call_entry;
     rxvm_jit_general_fault *jit_general_fault;
+    rxvm_jit_auto_state *jit_auto;
 #endif
     const void *const *address_map;
     void *private_r2_handler;
@@ -6870,7 +6909,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #ifndef CREXX_RXVM_JIT_NO_BACKEDGE
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
-    RXVM_JIT_SELECT_BACKEDGE(rxvm_state->jit_backedge, target_, reason_)
+    RXVM_JIT_SELECT_BACKEDGE(rxvm_state->jit_auto, rxvm_state->jit_backedge, target_, reason_)
 #endif
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT()                                        \
@@ -6879,9 +6918,13 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() RXVM_JIT_TRY_CALL1_HANDOFF(rxvm_state->jit_call_handoff)
 #undef RXVM_CALLER_LOOP_SAFEPOINT
 #define RXVM_CALLER_LOOP_SAFEPOINT() RXVM_JIT_TRY_CALLER_LOOP(rxvm_state->jit_caller_loop)
+#undef RXVM_AUTO_CALL_ENTRY
+#define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(rxvm_state->jit_auto, __VA_ARGS__)
+#undef RXVM_AUTO_SUBCALL_RETURN_CHECK
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) RXVM_HANDLER_FINISH(); } while (0)
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 #undef RXVM_NATIVE_CALL_ENTRY
-#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(rxvm_state->jit_native_call_entry, __VA_ARGS__)
+#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(rxvm_state->jit_auto, rxvm_state->jit_native_call_entry, __VA_ARGS__)
 #endif
 #endif
 
@@ -6907,6 +6950,10 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) ((void)0)
+#undef RXVM_AUTO_CALL_ENTRY
+#define RXVM_AUTO_CALL_ENTRY(...) ((void)0)
+#undef RXVM_AUTO_SUBCALL_RETURN_CHECK
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER
@@ -7642,6 +7689,249 @@ static stack_frame *rxvm_jit_fused_reserve(rxvm_context *vm, stack_frame *caller
 }
 
 #include "../research/rxvm-jit/vm/rxvm_jit_general_vm.inc"
+
+static stack_frame *rxvm_auto_hook_alloc_frame(proc_runtime *proc, int argc,
+                                               stack_frame *parent) {
+    return frame_f_prepare(proc, argc, parent, NULL, NULL, 0);
+}
+
+static void rxvm_auto_hook_free_frame(stack_frame *frame) {
+    if (frame) free_frame(frame);
+}
+
+static void rxvm_auto_hook_clean_warm_frame(stack_frame *frame) {
+    if (!frame) return;
+    rxvm_release_frame_reference_lifetimes(frame);
+    if (rxvm_native_payload_scan_required() && frame->procedure) {
+        size_t owned = (size_t)rxvm_owned_local_count(frame->procedure);
+        for (size_t i = 0; i < owned; ++i) {
+            finalize_retired_native_payloads(frame->baselocals[i]);
+        }
+    }
+    frame->reference_lifetime_flags = 0;
+}
+
+static void rxvm_auto_hook_mark_ref_ancestors(stack_frame *frame) {
+    if (frame) rxvm_mark_reference_lifetime_ancestors(frame);
+}
+
+static int rxvm_auto_hook_string2float_check(const char *s, size_t len) {
+    double dummy = 0.0;
+    return rxvm_loose_string2float(&dummy, s, len);
+}
+
+static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
+                                     proc_runtime *proc, uint32_t pc_idx,
+                                     uint32_t opcode, value *v0, value *v1,
+                                     value *v2, value *v3) {
+    if (!ctx || !mod || !proc || !mod->execution_image || pc_idx >= mod->segment.inst_size)
+        return -1;
+    bin_code *inst = mod->execution_image + pc_idx;
+    if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
+        opcode != OP_ASSERTTYPE_REG_STRING && opcode != OP_SETOBJUNINIT_REG_STRING &&
+        opcode != OP_INSATTRS1_REG_REG_REG && opcode != OP_INSATTRS1_REG_REG_INT &&
+        opcode != OP_DELATTRS_REG_REG_REG && opcode != OP_DELATTRS_REG_REG_INT &&
+        opcode != OP_DELATTRS1_REG_REG_REG && opcode != OP_DELATTRS1_REG_REG_INT) {
+        if (!v0 || !rxvm_jit_general_can_replace(v0)) return -1;
+    }
+    if (opcode == OP_ISTYPE_REG_REG_STRING) {
+        if (!v0 || !v1 || v0 == v1 || v0->num_attributes) return -1;
+    } else if (opcode == OP_SETOBJTYPE_REG_STRING || opcode == OP_ASSERTTYPE_REG_STRING ||
+               opcode == OP_SETOBJUNINIT_REG_STRING || opcode == OP_INSATTRS1_REG_REG_REG ||
+               opcode == OP_INSATTRS1_REG_REG_INT || opcode == OP_DELATTRS_REG_REG_REG ||
+               opcode == OP_DELATTRS_REG_REG_INT || opcode == OP_DELATTRS1_REG_REG_REG ||
+               opcode == OP_DELATTRS1_REG_REG_INT) {
+        if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return -1;
+    } else if (opcode == OP_STEMSET_REG_REG_REG) {
+        if (!v1 || !v2 || !rxvm_jit_general_can_set_stem(v0, v1)) return -1;
+    } else if (opcode == OP_STEMGET_REG_REG_REG) {
+        if (!v1 || !v2 || !v1->binary_length || !rxvm_jit_general_can_replace(v1)) return -1;
+    } else if (opcode == OP_PADSTR_REG_REG_REG) {
+        if (!v1 || !v2 || v1->int_value < 0 || v1->int_value > 0x10ffff) return -1;
+    }
+
+    value *tmp_locals[512];
+    const char *fmt = meta_map[opcode].format;
+    value *vals[4] = {v0, v1, v2, v3};
+    size_t r_ord = 0;
+    for (size_t k = 0; fmt && fmt[k] && r_ord < 4; ++k) {
+        if (fmt[k] == 'R') {
+            size_t ridx = inst[k + 1u].index;
+            if (ridx >= 512 || !vals[r_ord]) return -1;
+            tmp_locals[ridx] = vals[r_ord++];
+        }
+    }
+
+    bin_space *space = proc->binarySpace;
+    bin_code *image = mod->execution_image;
+    bin_code *canonical = space->binary;
+    unsigned char *cpool = space->const_pool;
+    value **locals_ptr = tmp_locals;
+    bin_code *pc_var = inst;
+    bin_code *next_pc_var = inst;
+    bin_code *fault_pc_var = NULL;
+    value *scratch_var = NULL;
+    stack_frame dummy_frame = {0};
+    dummy_frame.procedure = proc;
+    dummy_frame.locals = tmp_locals;
+    dummy_frame.baselocals = tmp_locals;
+    dummy_frame.number_locals = 512;
+    stack_frame *frame_ptr = &dummy_frame;
+    volatile sig_atomic_t dummy_pending = 0;
+    rxvm_jit_general_fault fault = {0};
+
+    rxvm_handler_state hs = {
+#if RXVM_HANDLER_USE_POINTER_FACADE
+        .pc = &pc_var, .next_pc = &next_pc_var, .interrupted_pc = &fault_pc_var,
+        .current_binary_space = &space, .current_execution_base = &image,
+        .current_frame = &frame_ptr, .current_canonical_base = &canonical,
+        .current_module = &mod, .current_locals = &locals_ptr,
+        .current_const_pool = &cpool, .work1 = &scratch_var,
+#else
+        .pc = pc_var, .next_pc = next_pc_var, .interrupted_pc = NULL,
+        .current_binary_space = space, .current_execution_base = image,
+        .current_frame = frame_ptr, .current_canonical_base = canonical,
+        .current_module = mod, .current_locals = locals_ptr,
+        .current_const_pool = cpool, .work1 = NULL,
+#endif
+        .context = ctx, .pending_interrupts = &dummy_pending,
+        .jit_general_fault = &fault,
+    };
+
+    switch ((instructions)opcode) {
+        case OP_STRLEN_REG_REG: rxvm_handler_STRLEN_REG_REG(&hs); break;
+        case OP_FNDBLNK_REG_REG_REG: rxvm_handler_FNDBLNK_REG_REG_REG(&hs); break;
+        case OP_FNDNBLNK_REG_REG_REG: rxvm_handler_FNDNBLNK_REG_REG_REG(&hs); break;
+        case OP_SUBSTRING_REG_REG_REG_REG: rxvm_handler_SUBSTRING_REG_REG_REG_REG(&hs); break;
+        case OP_STRCHAR_REG_REG_REG: rxvm_handler_STRCHAR_REG_REG_REG(&hs); break;
+        case OP_POSCHAR_REG_REG_REG: rxvm_handler_POSCHAR_REG_REG_REG(&hs); break;
+        case OP_STRPOS_REG_REG_REG: rxvm_handler_STRPOS_REG_REG_REG(&hs); break;
+        case OP_PADSTR_REG_REG_REG: rxvm_handler_PADSTR_REG_REG_REG(&hs); break;
+        case OP_APPENDCHAR_REG_REG: rxvm_handler_APPENDCHAR_REG_REG(&hs); break;
+        case OP_APPEND_REG_REG: rxvm_handler_APPEND_REG_REG(&hs); break;
+        case OP_CONCAT_REG_REG_STRING: rxvm_handler_CONCAT_REG_REG_STRING(&hs); break;
+        case OP_CONCAT_REG_REG_REG: rxvm_handler_CONCAT_REG_REG_REG(&hs); break;
+        case OP_CONCAT_REG_STRING_REG: rxvm_handler_CONCAT_REG_STRING_REG(&hs); break;
+        case OP_STRLOWER_REG_REG: rxvm_handler_STRLOWER_REG_REG(&hs); break;
+        case OP_STRUPPER_REG_REG: rxvm_handler_STRUPPER_REG_REG(&hs); break;
+        case OP_BRESIZE_REG_REG: rxvm_handler_BRESIZE_REG_REG(&hs); break;
+        case OP_BCOPY_REG_BINARY_REG: rxvm_handler_BCOPY_REG_BINARY_REG(&hs); break;
+        case OP_BCOPY_REG_REG_REG: rxvm_handler_BCOPY_REG_REG_REG(&hs); break;
+        case OP_BSLICE_REG_REG_REG_REG: rxvm_handler_BSLICE_REG_REG_REG_REG(&hs); break;
+        case OP_BUPDATE_REG_REG_REG: rxvm_handler_BUPDATE_REG_REG_REG(&hs); break;
+        case OP_BINTOS_REG: rxvm_handler_BINTOS_REG(&hs); break;
+        case OP_STOBIN_REG: rxvm_handler_STOBIN_REG(&hs); break;
+        case OP_BCHECKRANGE_REG_REG_REG: rxvm_handler_BCHECKRANGE_REG_REG_REG(&hs); break;
+        case OP_BINEQ_REG_REG_REG: rxvm_handler_BINEQ_REG_REG_REG(&hs); break;
+        case OP_BINNE_REG_REG_REG: rxvm_handler_BINNE_REG_REG_REG(&hs); break;
+        case OP_BGETU16_REG_BINARY_REG: rxvm_handler_BGETU16_REG_BINARY_REG(&hs); break;
+        case OP_BGETU32_REG_BINARY_REG: rxvm_handler_BGETU32_REG_BINARY_REG(&hs); break;
+        case OP_BGETI32_REG_BINARY_REG: rxvm_handler_BGETI32_REG_BINARY_REG(&hs); break;
+        case OP_BSETU8_REG_REG_REG: rxvm_handler_BSETU8_REG_REG_REG(&hs); break;
+        case OP_BSETU16_REG_REG_REG: rxvm_handler_BSETU16_REG_REG_REG(&hs); break;
+        case OP_BSETU32_REG_REG_REG: rxvm_handler_BSETU32_REG_REG_REG(&hs); break;
+        case OP_BSETI32_REG_REG_REG: rxvm_handler_BSETI32_REG_REG_REG(&hs); break;
+        case OP_BSETI64_REG_REG_REG: rxvm_handler_BSETI64_REG_REG_REG(&hs); break;
+        case OP_STEMGET_REG_REG_REG: rxvm_handler_STEMGET_REG_REG_REG(&hs); break;
+        case OP_STEMSET_REG_REG_REG: rxvm_handler_STEMSET_REG_REG_REG(&hs); break;
+        case OP_ISTYPE_REG_REG_STRING: rxvm_handler_ISTYPE_REG_REG_STRING(&hs); break;
+        case OP_SETOBJTYPE_REG_STRING: rxvm_handler_SETOBJTYPE_REG_STRING(&hs); break;
+        case OP_SETOBJUNINIT_REG_STRING: rxvm_handler_SETOBJUNINIT_REG_STRING(&hs); break;
+        case OP_ASSERTTYPE_REG_STRING: rxvm_handler_ASSERTTYPE_REG_STRING(&hs); break;
+        case OP_INSATTRS1_REG_REG_REG: rxvm_handler_INSATTRS1_REG_REG_REG(&hs); break;
+        case OP_INSATTRS1_REG_REG_INT: rxvm_handler_INSATTRS1_REG_REG_INT(&hs); break;
+        case OP_DELATTRS_REG_REG_REG: rxvm_handler_DELATTRS_REG_REG_REG(&hs); break;
+        case OP_DELATTRS_REG_REG_INT: rxvm_handler_DELATTRS_REG_REG_INT(&hs); break;
+        case OP_DELATTRS1_REG_REG_REG: rxvm_handler_DELATTRS1_REG_REG_REG(&hs); break;
+        case OP_DELATTRS1_REG_REG_INT: rxvm_handler_DELATTRS1_REG_REG_INT(&hs); break;
+        default: return -1;
+    }
+
+#if RXVM_HANDLER_USE_POINTER_FACADE
+    int had_fault = (fault.code != 0 || fault_pc_var != NULL);
+#else
+    int had_fault = (fault.code != 0 || hs.interrupted_pc != NULL);
+#endif
+    clear_value(&fault.payload);
+    return had_fault ? -1 : 0;
+}
+
+typedef struct rxvm_auto_host_env {
+    rxvm_context *context;
+    rxvm_jit_auto_state *jit_auto;
+    volatile sig_atomic_t *active_pending;
+    value **interrupt_object;
+    rxinteger *last_interrupted_address;
+    rxinteger *last_interrupted_module;
+    unsigned char *origin_override;
+    value *diagnostic_owners;
+    unsigned int *initSeed;
+    char *hasSeed;
+    uint32_t subcall_depth;
+    value *scratch_pool[128][6];
+} rxvm_auto_host_env;
+
+typedef struct rxvm_auto_subcall {
+    rxvm_auto_host_env *env;
+    stack_frame *child_frame;
+    stack_frame *sentinel_parent;
+    stack_frame *unwound_bottom;
+    bin_code *unwound_pc;
+    int needs_deopt;
+} rxvm_auto_subcall;
+
+static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
+        rxvm_context *context, int argc, char *argv[],
+        rxvm_jit_recursive_comparison *jit_recursive_comparison,
+        rxvm_auto_subcall *auto_subcall);
+
+static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame,
+                                         stack_frame *sentinel_parent,
+                                         stack_frame **out_bottom, bin_code **out_pc) {
+    rxvm_auto_host_env *env = (rxvm_auto_host_env *)raw_env;
+    if (!env || !child_frame || !sentinel_parent || env->subcall_depth >= 128u)
+        return -1;
+    uint32_t d = env->subcall_depth;
+    if (!env->scratch_pool[d][0]) {
+        for (int k = 0; k < 6; ++k) {
+            env->scratch_pool[d][k] = value_f();
+            if (!env->scratch_pool[d][k]) return -1;
+        }
+    }
+    rxvm_jit_recursive_comparison dummy_cmp = {0};
+    rxvm_auto_subcall sub = {
+        .env = env,
+        .child_frame = child_frame,
+        .sentinel_parent = sentinel_parent,
+        .unwound_bottom = NULL,
+        .unwound_pc = NULL,
+        .needs_deopt = 0,
+    };
+    volatile sig_atomic_t *prev_pending = env->active_pending;
+    env->subcall_depth = d + 1u;
+    (void)rxvm_run_owned_core(env->context, 0, NULL, &dummy_cmp, &sub);
+    env->subcall_depth = d;
+    env->active_pending = prev_pending;
+    rxvm_jit_auto_set_host_env(env->jit_auto, env, prev_pending);
+    if (sub.needs_deopt) {
+        if (out_bottom) *out_bottom = sub.unwound_bottom;
+        if (out_pc) *out_pc = sub.unwound_pc;
+        return 1;
+    }
+    return 0;
+}
+
+static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
+    .alloc_frame = rxvm_auto_hook_alloc_frame,
+    .free_frame_fn = rxvm_auto_hook_free_frame,
+    .clean_warm_frame = rxvm_auto_hook_clean_warm_frame,
+    .mark_ref_ancestors = rxvm_auto_hook_mark_ref_ancestors,
+    .loose_cmp_text = rxvm_loose_compare_text,
+    .string_to_float_check = rxvm_auto_hook_string2float_check,
+    .jtable_lookup = rxvm_jtable_lookup,
+    .exec_vm_op = rxvm_auto_hook_exec_vm_op,
+    .run_cold_frame = rxvm_auto_hook_run_cold_frame,
+};
 #endif
 
 typedef enum rxvm_sparse_safepoint_kind {
@@ -7836,6 +8126,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         rxvm_context *context, int argc, char *argv[]
 #ifdef RXVM_RESEARCH_JIT_SWITCH
         , rxvm_jit_recursive_comparison *jit_recursive_comparison
+        , rxvm_auto_subcall *auto_subcall
 #endif
 ) {
     proc_runtime *procedure = 0;
@@ -7882,13 +8173,19 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     value *work2;
     value *work3;
     module *current_module = 0;
-    rxvm_memory_worker *previous_memory_worker;
+    rxvm_memory_worker *previous_memory_worker = 0;
     volatile sig_atomic_t pending_interrupts = 0;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    int had_interrupt_visit = 0;
+#endif
     volatile sig_atomic_t *previous_pending_interrupts = 0;
     volatile sig_atomic_t *compatibility_interrupts =
             context->active.compatibility_interrupts;
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+    rxvm_auto_host_env *auto_host_env_box = NULL;
     rxvm_jit_sites *jit_sites = NULL;
+    rxvm_jit_auto_state *jit_auto = NULL;
+    int jit_request_armed = 0;
     const rxvm_jit_site *jit_site;
     rxvm_jit_entry_request jit_request = {0};
 #ifndef CREXX_RXVM_JIT_REJECT_STORAGE
@@ -7972,13 +8269,18 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             : RXVM_PRIVATE_HANDLER_LABEL(PRIVATE_R1_RELINK);
 #endif
 #endif
-    if (rxvm_signal_enter_execution(
-            context, &pending_interrupts,
-            &previous_pending_interrupts) != 0) {
-        abort();
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (!auto_subcall)
+#endif
+    {
+        if (rxvm_signal_enter_execution(
+                context, &pending_interrupts,
+                &previous_pending_interrupts) != 0) {
+            abort();
+        }
+        previous_memory_worker =
+                rxvm_memory_enter(context->worker.memory_worker);
     }
-    previous_memory_worker =
-            rxvm_memory_enter(context->worker.memory_worker);
     RXVM_INSTRUMENTATION_STATE();
 #if RXVM_HANDLER_USE_POINTER_FACADE
     handler_state.context = context;
@@ -8022,6 +8324,39 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #endif
 #endif
     RXVM_INSTRUMENTATION_VM_BEGIN(context);
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (auto_subcall) {
+        rxvm_auto_host_env *aenv = auto_subcall->env;
+        uint32_t sdepth = aenv->subcall_depth - 1u;
+        work1 = aenv->scratch_pool[sdepth][0];
+        work2 = aenv->scratch_pool[sdepth][1];
+        work3 = aenv->scratch_pool[sdepth][2];
+        signal_value = aenv->scratch_pool[sdepth][3];
+        interrupt_action_value = aenv->scratch_pool[sdepth][4];
+        interrupt_arg = aenv->scratch_pool[sdepth][5];
+        memcpy(interrupt_object, aenv->interrupt_object, sizeof(interrupt_object));
+        initSeed = *aenv->initSeed;
+        hasSeed = *aenv->hasSeed;
+        jit_auto = aenv->jit_auto;
+        if (*aenv->active_pending) {
+            pending_interrupts |= *aenv->active_pending;
+            *aenv->active_pending = 0;
+        }
+        handler_state.jit_backedge = NULL;
+        handler_state.jit_method_entry = NULL;
+        handler_state.jit_call_handoff = NULL;
+        handler_state.jit_caller_loop = NULL;
+        handler_state.jit_native_call_entry = NULL;
+        handler_state.jit_general_fault = NULL;
+        handler_state.jit_auto = jit_auto;
+        VM_ACTIVATE_FRAME(auto_subcall->child_frame, RXVM_TRANSITION_CALL);
+        rxvm_restore_frame_numeric_context(current_frame);
+        VM_SELECT_INDEX(current_frame->procedure->start, RXVM_TRANSITION_CALL);
+        if (pending_interrupts && !current_frame->is_interrupt) goto INTERRUPT;
+        RXVM_SELECTED_DISPATCH();
+    }
+#endif
 
     signal_value = value_f();
     interrupt_action_value = value_f();
@@ -8097,7 +8432,28 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         const char *caller = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
         int caller_loop = caller && strcmp(caller, "1") == 0;
         int loops = enabled && strcmp(enabled, "1") == 0;
-        if (enabled && (strcmp(enabled, "fused") == 0 || strcmp(enabled, "sweep") == 0)) {
+        if (enabled && strcmp(enabled, "auto") == 0) {
+            if (!previous_pending_interrupts) {
+                jit_auto = rxvm_jit_auto_create(context, &pending_interrupts, &g_rxvm_auto_vm_hooks);
+                if (jit_auto) {
+                    auto_host_env_box = (rxvm_auto_host_env *)calloc(1, sizeof(*auto_host_env_box));
+                    if (auto_host_env_box) {
+                        auto_host_env_box->context = context;
+                        auto_host_env_box->jit_auto = jit_auto;
+                        auto_host_env_box->active_pending = &pending_interrupts;
+                        auto_host_env_box->interrupt_object = interrupt_object;
+                        auto_host_env_box->last_interrupted_address = last_interrupted_address;
+                        auto_host_env_box->last_interrupted_module = last_interrupted_module;
+                        auto_host_env_box->origin_override = origin_override;
+                        auto_host_env_box->diagnostic_owners = diagnostic_owners;
+                        auto_host_env_box->initSeed = &initSeed;
+                        auto_host_env_box->hasSeed = &hasSeed;
+                        rxvm_jit_auto_set_host_env(jit_auto, auto_host_env_box, &pending_interrupts);
+                    }
+                }
+            }
+            caller_loop = 0;
+        } else if (enabled && (strcmp(enabled, "fused") == 0 || strcmp(enabled, "sweep") == 0)) {
             jit_fused = !previous_pending_interrupts;
             caller_loop = 0;
         } else if (enabled && strcmp(enabled, "general") == 0) {
@@ -8190,12 +8546,14 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             }
         }
     }
+    jit_request_armed = (jit_backedge != NULL || jit_method_entry != NULL);
     handler_state.jit_backedge = jit_backedge;
     handler_state.jit_method_entry = jit_method_entry;
     handler_state.jit_call_handoff = jit_call_handoff;
     handler_state.jit_caller_loop = jit_caller_loop;
     handler_state.jit_native_call_entry = jit_native_call_entry;
     handler_state.jit_general_fault = NULL;
+    handler_state.jit_auto = jit_auto;
 #endif
 
     /* Find the program's entry point */
@@ -8372,6 +8730,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 
     /* Signal Interrupt Support - this is only used/called when interrupts are pending */
     START_INTERRUPT;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    had_interrupt_visit = 1;
+#endif
 #if defined(RXVM_RESEARCH_JIT_SWITCH) && !defined(CREXX_RXVM_JIT_NO_GENERAL_ENTRY)
     /* A signal can replace the selected continuation, including by unwind. */
     jit_recursive_return_edge = NULL;
@@ -8422,6 +8783,20 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     }
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (auto_subcall) {
+        rxvm_auto_host_env *aenv = auto_subcall->env;
+        aenv->last_interrupted_module[last_interrupt] = last_interrupted_module[last_interrupt];
+        aenv->last_interrupted_address[last_interrupt] = last_interrupted_address[last_interrupt];
+        aenv->origin_override[last_interrupt] = 1;
+        copy_value(&aenv->diagnostic_owners[last_interrupt], &diagnostic_owners[last_interrupt]);
+        aenv->diagnostic_owners[last_interrupt].int_value = 1;
+        clear_value(&diagnostic_owners[last_interrupt]);
+        auto_subcall->child_frame->parent = NULL;
+        auto_subcall->unwound_bottom = current_frame;
+        auto_subcall->unwound_pc = pc;
+        auto_subcall->needs_deopt = 1;
+        goto auto_subcall_exit;
+    }
     /* An ignored signal kept the selected target. A delivered signal can
      * redirect or unwind it, so discard the unconsumed interpreted edge. */
     jit_request.target = NULL;
@@ -8849,18 +9224,24 @@ rxvm_jit_retire:
     jit_native_call_entry = NULL;
     jit_fused = 0;
     jit_general = 0;
+    jit_request_armed = 0;
+    if (jit_auto) {
+        rxvm_jit_auto_destroy(jit_auto);
+        jit_auto = NULL;
+    }
     handler_state.jit_backedge = NULL;
     handler_state.jit_method_entry = NULL;
     handler_state.jit_call_handoff = NULL;
     handler_state.jit_caller_loop = NULL;
     handler_state.jit_native_call_entry = NULL;
+    handler_state.jit_auto = NULL;
     goto rxvm_jit_interpret;
 
 #ifdef RXVM_JIT_TRANSITION_REQUEST
 rxvm_jit_deliver_request:
 #else
 CASE_START:
-    if (jit_request.target)
+    if (__builtin_expect(jit_request_armed, 0) && jit_request.target)
 #endif
     {
         const bin_code *selected = jit_request.target;
@@ -9132,7 +9513,7 @@ START_OF_INSTRUCTIONS
 #ifndef CREXX_RXVM_JIT_NO_BACKEDGE
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
-    RXVM_JIT_SELECT_BACKEDGE(jit_backedge, target_, reason_)
+    RXVM_JIT_SELECT_BACKEDGE(jit_auto, jit_backedge, target_, reason_)
 #endif
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT() RXVM_JIT_SELECT_METHOD_ENTRY(jit_method_entry)
@@ -9140,9 +9521,13 @@ START_OF_INSTRUCTIONS
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() RXVM_JIT_TRY_CALL1_HANDOFF(jit_call_handoff)
 #undef RXVM_CALLER_LOOP_SAFEPOINT
 #define RXVM_CALLER_LOOP_SAFEPOINT() RXVM_JIT_TRY_CALLER_LOOP(jit_caller_loop)
+#undef RXVM_AUTO_CALL_ENTRY
+#define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(jit_auto, __VA_ARGS__)
+#undef RXVM_AUTO_SUBCALL_RETURN_CHECK
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) RXVM_HANDLER_FINISH(); } while (0)
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 #undef RXVM_NATIVE_CALL_ENTRY
-#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(jit_native_call_entry, __VA_ARGS__)
+#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(jit_auto, jit_native_call_entry, __VA_ARGS__)
 #endif
 #endif
 
@@ -9162,6 +9547,10 @@ START_OF_INSTRUCTIONS
 #define RXVM_CALLER_LOOP_SAFEPOINT() ((void)0)
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) ((void)0)
+#undef RXVM_AUTO_CALL_ENTRY
+#define RXVM_AUTO_CALL_ENTRY(...) ((void)0)
+#undef RXVM_AUTO_SUBCALL_RETURN_CHECK
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() ((void)0)
 #endif
 
 #undef RXVM_PRIVATE_HANDLER
@@ -9457,6 +9846,15 @@ START_OF_INSTRUCTIONS
     interprt_finished:
 
 #ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (auto_subcall) {
+        if (current_frame && current_frame->locals != NULL) {
+            auto_subcall->child_frame->parent = NULL;
+            auto_subcall->unwound_bottom = current_frame;
+            auto_subcall->unwound_pc = pc;
+            auto_subcall->needs_deopt = 1;
+        }
+        goto auto_subcall_exit;
+    }
     if (jit_recursive_comparison->path) {
         rxvm_jit_recursive_comparison_finish(jit_recursive_comparison);
         if (jit_sites)
@@ -9467,6 +9865,10 @@ START_OF_INSTRUCTIONS
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
     rxvm_jit_virtual_destroy(jit_call_boundary.virtual_bank);
 #endif
+    if (jit_auto) {
+        rxvm_jit_auto_destroy(jit_auto);
+        jit_auto = NULL;
+    }
 #endif
 
     if (current_module && pc) {
@@ -9534,11 +9936,38 @@ START_OF_INSTRUCTIONS
             clear_value(&diagnostic_owners[i]);
         }
     }
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (auto_host_env_box) {
+        for (size_t d = 0; d < 128u; ++d) {
+            for (int k = 0; k < 6; ++k) {
+                if (auto_host_env_box->scratch_pool[d][k]) {
+                    value_free(auto_host_env_box->scratch_pool[d][k]);
+                }
+            }
+        }
+        free(auto_host_env_box);
+        auto_host_env_box = NULL;
+    }
+#endif
 
     /* Free arguments array */
     if (arguments_array) {
         value_free(arguments_array);
     }
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (0) {
+    auto_subcall_exit:
+        *auto_subcall->env->active_pending |= pending_interrupts;
+        *auto_subcall->env->initSeed = initSeed;
+        *auto_subcall->env->hasSeed = hasSeed;
+        if (had_interrupt_visit) {
+            for (size_t i = 0; i < RXSIGNAL_MAX; ++i) {
+                clear_value(&diagnostic_owners[i]);
+            }
+        }
+    }
+#endif
 
 #ifndef NDEBUG
     if (context->debug_mode) rxvm_mprintf("Interpreter Finished with rc=%d\n", rc);
@@ -9546,12 +9975,17 @@ START_OF_INSTRUCTIONS
 
     RXVM_INSTRUMENTATION_VM_END(context, rc);
 
-    rxvm_memory_leave(previous_memory_worker);
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    if (!auto_subcall)
+#endif
+    {
+        rxvm_memory_leave(previous_memory_worker);
 
-    if (rxvm_signal_leave_execution(
-            context, &pending_interrupts,
-            previous_pending_interrupts) != 0) {
-        abort();
+        if (rxvm_signal_leave_execution(
+                context, &pending_interrupts,
+                previous_pending_interrupts) != 0) {
+            abort();
+        }
     }
 
     return rc;
@@ -9665,7 +10099,7 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
     context->active.callback_diagnostic = diagnostic_out;
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_recursive_comparison jit_recursive_comparison = {0};
-    rc = rxvm_run_owned_core(context, argc, argv, &jit_recursive_comparison);
+    rc = rxvm_run_owned_core(context, argc, argv, &jit_recursive_comparison, NULL);
 #else
     rc = rxvm_run_owned_core(context, argc, argv);
 #endif

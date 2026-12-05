@@ -46,16 +46,29 @@ function(crexx_link_jit_research_vm target)
             $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>)
     target_include_directories(${target} PRIVATE
             $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
-    target_link_libraries(${target} PRIVATE rxbvml rxpashim ${_rxvm_jit_frontend})
+    target_link_libraries(${target} PRIVATE rxbvml rxpashim ${_rxvm_jit_frontend} Threads::Threads)
 endfunction()
 
 # Only the dispatch translation unit differs from the ordinary switch core.
 # The stock archive supplies the other objects, including platform support.
 function(crexx_add_jit_research_vm target)
     crexx_link_jit_research_vm(${target} "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
-                               rxvm_jit_sites.c ${ARGN})
+                               rxvm_jit_sites.c rxvm_jit_auto.c ${ARGN})
 endfunction()
 crexx_add_jit_research_vm(rxbvm_jit)
+
+# Lightweight O(1) stock-dispatch sampler + instruction/redundancy census tool.
+add_executable(rxbvm_audit
+               "${CMAKE_SOURCE_DIR}/interpreter/rxvmmain.c"
+               "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
+               rxvm_jit_audit.c)
+crexx_apply_vm_compile_resource_pool(rxbvm_audit)
+target_compile_definitions(rxbvm_audit PRIVATE
+        $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>
+        "RXVM_INSTRUMENTATION_BACKEND=\"${CMAKE_CURRENT_SOURCE_DIR}/rxvm_jit_audit.h\"")
+target_include_directories(rxbvm_audit PRIVATE
+        $<TARGET_PROPERTY:rxbvm_core_objects,INCLUDE_DIRECTORIES>)
+target_link_libraries(rxbvm_audit PRIVATE rxbvml rxpashim)
 
 option(CREXX_RXVM_JIT_DISPATCH_CONTROLS "Build RXVM JIT dispatch comparison executables" OFF)
 if(CREXX_RXVM_JIT_DISPATCH_CONTROLS)
@@ -89,6 +102,16 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sample_report.py")
     set_tests_properties(rxvm_jit_sample_report PROPERTIES
         LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_audit COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/audit_tool.py"
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm_audit>)
+    set_tests_properties(rxvm_jit_audit PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm_audit" LABELS "interpreter;jit" TIMEOUT 60)
+    add_test(NAME rxvm_jit_auto COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/auto_jit.py"
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
+    set_tests_properties(rxvm_jit_auto PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
     add_test(NAME rxvm_jit_call_cost COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_cost.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>)
@@ -218,6 +241,16 @@ if(BUILD_TESTING)
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_owner_frames PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+    set(_rxvm_jit_object_tools)
+    if(EXISTS "${LLVM_TOOLS_BINARY_DIR}/llvm-nm${CMAKE_EXECUTABLE_SUFFIX}" AND
+       EXISTS "${LLVM_TOOLS_BINARY_DIR}/llvm-objdump${CMAKE_EXECUTABLE_SUFFIX}")
+        set(_rxvm_jit_object_tools "${LLVM_TOOLS_BINARY_DIR}")
+    endif()
+    add_test(NAME rxvm_jit_recursive_owner_inline COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_inline.py" sync
+            $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit> ${_rxvm_jit_object_tools})
+    set_tests_properties(rxvm_jit_recursive_owner_inline PROPERTIES
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
     add_test(NAME rxvm_jit_recursive_owner_checks COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_owner_checks.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -297,6 +330,11 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_frames.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_owner_frames_async PROPERTIES
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        add_test(NAME rxvm_jit_recursive_owner_inline_async COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_inline.py" async
+                $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
+        set_tests_properties(rxvm_jit_recursive_owner_inline_async PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
         add_test(NAME rxvm_jit_recursive_call_window_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" call-windows-async

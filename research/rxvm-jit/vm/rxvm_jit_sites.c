@@ -1,5 +1,6 @@
 #include "rxvmintp.h"
 #include "rxvm_jit_sites.h"
+#include "rxvm_jit_owner_inline.h"
 #include "rxjtable.h"
 #include "rxflags.h"
 
@@ -181,6 +182,7 @@ struct rxvm_jit_sites {
     int recursive_extended_group;
     int recursive_owner_checks;
     const char *recursive_owner_frame_chain;
+    int recursive_owner_inline;
     int recursive_direct_pair, recursive_loadsettp2;
     int recursive_minlinkattr1;
     int recursive_reference_compare;
@@ -425,11 +427,14 @@ rxvm_jit_sites *rxvm_jit_sites_create(rxvm_jit_recursive_comparison *comparison)
                 const char *owner_checks = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_CHECKS");
                 sites->recursive_owner_checks = owner_checks && strcmp(owner_checks, "1") == 0;
                 const char *owner_frames = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES");
+                const char *inline_option = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_INLINE");
+                const int inline_owner = inline_option && !strcmp(inline_option, "1");
                 const char *virtual_frames = getenv("CREXX_RXVM_JIT_RECURSIVE_VIRTUAL");
                 if (sites->recursive_direct_root && sites->recursive_support &&
-                    owner_frames && !strcmp(owner_frames, "1") &&
+                    (inline_owner || (owner_frames && !strcmp(owner_frames, "1"))) &&
                     !sites->recursive_stack_mode && !sites->recursive_direct_pair &&
                     (!virtual_frames || strcmp(virtual_frames, "1"))) {
+                    sites->recursive_owner_inline = inline_owner;
                     const char *chain = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAME_CHAIN");
                     sites->recursive_owner_frame_chain = chain ? chain :
                         "llirssa.persistent.ownerlive,llirgraph.index.matchesstamp,"
@@ -2228,7 +2233,7 @@ static void write_recursive_profile(FILE *out, const rxvm_jit_sites *sites,
                                     const site_record *record)
 {
     if (!record->recursive_reentries) {
-        fputs(",,,,,,,,,,,,", out);
+        fputs(",,,,,,,,,,,,,", out);
         return;
     }
     fprintf(out, ",%" PRIu64 ",%zu,%zu:%zu,%" PRIu32 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",",
@@ -2270,6 +2275,19 @@ static void write_recursive_profile(FILE *out, const rxvm_jit_sites *sites,
                     i ? "|" : "", owner->binarySpace->module->module_number, owner->start,
                     member->general.nodes[pair->calls[i]].pc,
                     counts->admitted, counts->returns, counts->fallbacks, counts->exits);
+        }
+    }
+    fputc(',', out);
+    if (group && group->owner_inline) {
+        const rxvm_jit_owner_inline *plan = group->owner_inline;
+        for (size_t d = 0; d < RXVM_JIT_OWNER_EDGES; ++d) {
+            const rxvm_jit_recursive_procedure *caller = &group->procedures[plan->members[d]];
+            const proc_runtime *proc = caller->frame.procedure;
+            const rxvm_jit_inline_counts *counts = &plan->counts[d];
+            fprintf(out, "%s%zu:%zu:%zu=%" PRIu64 ":%" PRIu64 ":%" PRIu64 ":%" PRIu64,
+                    d ? "|" : "", proc->binarySpace->module->module_number, proc->start,
+                    caller->general.nodes[plan->calls[d]].pc,
+                    counts->entered, counts->returned, counts->materialized, counts->complete_chain);
         }
     }
     fputc(',', out);
@@ -2357,7 +2375,7 @@ static void write_profile(const rxvm_jit_sites *sites)
           "native_source,recursive_reentries,recursive_members,recursive_trigger,"
           "recursive_peak_depth,recursive_depth_bailouts,"
           "recursive_candidate_misses,recursive_stack_misses,"
-          "recursive_procedures,recursive_callsite_counts,recursive_direct_pair_counts,"
+          "recursive_procedures,recursive_callsite_counts,recursive_direct_pair_counts,recursive_owner_inline_counts,"
           "recursive_body_counts,recursive_rejoined_returns,recursive_stretch_checkpoints,"
           "recursive_stretch_ops,recursive_stretch_min_ops,recursive_stretch_max_ops\n", out);
     for (const module_sites *image = sites->modules; image; image = image->next) {

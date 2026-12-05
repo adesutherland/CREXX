@@ -77,6 +77,21 @@ static uintptr_t rxvm_jit_stack_control(void *opaque, rxvm_jit_state *state,
     const rxvm_jit_recursive_procedure *procedure =
             &state->recursive_procedures[state->recursive_procedure];
     switch (action) {
+        case RXVM_JIT_INLINE_BEGIN:
+            return rxvm_jit_inline_begin(run, state);
+        case RXVM_JIT_INLINE_OPCODE:
+            return rxvm_jit_inline_opcode(run, state, first, (size_t)second);
+        case RXVM_JIT_INLINE_COPY: {
+            const rxvm_jit_owner_inline *plan = run->recursive_group->owner_inline;
+            const rxvm_jit_general *body = &state->recursive_procedures[plan->members[first + 1]].general;
+            return rxvm_jit_inline_copy(run, first, data, &body->nodes[second]);
+        }
+        case RXVM_JIT_INLINE_CLEAR:
+            rxvm_jit_general_reset_a0(data, first);
+            return 1;
+        case RXVM_JIT_INLINE_SWAP:
+            rxvm_jit_swap_frame_slots(run->recursive_frame, first, (size_t)second);
+            return 1;
         case RXVM_JIT_STACK_ENTER:
             return rxvm_jit_recursive_call(run, state, procedure, &procedure->general.nodes[first], 1);
         case RXVM_JIT_STACK_LEAF_VALUE:

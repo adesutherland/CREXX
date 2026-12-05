@@ -800,6 +800,49 @@ generated returns and frames published on bailout by canonical procedure.
 Unset the report and site profile for paired timing. Compare against the
 same executable and group with `CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES=0`.
 
+#### Inlining the three owner checks
+
+Set `CREXX_RXVM_JIT_RECURSIVE_OWNER_INLINE=1` in the boxed
+[`indexvalues` configuration](#continuous-calls-in-indexvalues). The decoder
+requires the three distinct, resolved call sites in order. The same
+`CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAME_CHAIN` override selects a handwritten
+fixture. Each callee must fit the bounded register map. A counted call checks
+its live arity before changing the caller. Keep stack, virtual and direct-pair
+modes off for this comparison.
+
+ORC emits the instructions of `matchesstamp`, `valid` and `identity` as
+branches inside the native `ownerlive` function. One allocation provides
+their private value cells. The argument maps hold the actual caller cells,
+including an aliased return destination. Normal execution uses these cells
+without acquiring callee VM frames or consulting the recycler. Numeric
+settings, whole-value copies, reference lifetime cleanup and canonical
+instruction polls still execute. Some opcodes use the ordinary VM helper
+through a temporary operand adapter. The calls from `valid` to
+`module.error` and `edgeprofile.matches` have their own ordinary frames.
+The backend emits standalone procedures for separate reachable calls and VM
+entries, including the other caller of `module.identity` in the records image.
+
+On an interrupt, synchronous signal or guard, the VM reconstructs only the
+active inline scopes. It moves their private storage and target identities
+into the new frames and repairs argument, result and active-cell bindings,
+including those of a real sibling already on the stack. A returning handler
+can change the interrupted computation at the original instruction boundary.
+
+With `CREXX_RXVM_JIT_PROFILE` set, `recursive_owner_inline_counts` lists the
+three caller coordinates and their entries, returns, reconstructed frames and
+complete three-edge traversals. The complete-traversal count appears on the
+outer edge. Compare the ordinary call counters at those same sites and
+disassemble the generated owner object with `CREXX_RXVM_JIT_GENERAL_OBJECT`.
+The synchronous and OS-signal tests also check a boxed sibling, including a
+reference to private storage that moves during signal delivery.
+
+For fresh-command timing, clear the site profile and object capture. Compare
+frozen stock, boxed JIT, frame-lite JIT and the inline option on the same
+input and verify the output bytes. Time the subset of `ownerlive` selected
+under `indexvalues` separately from its interpreted calls. An outer call
+sample includes its descendants and result transfer. The whole-command
+comparison includes selection and compilation.
+
 #### An interpreted caller entering a native callee
 
 With recursive stack mode active, set
@@ -1457,5 +1500,110 @@ The decoder accepts a matching four-op field store and argument setup
 from ordinary RXBIN. Native execution resumes at the canonical
 `SWAPCALL`, which retains the normal call and callee behavior. The
 setting is independent of `CREXX_RXVM_JIT_PRIVATE_TEMP`.
+
+## Workload audit and algorithmic-efficiency profiler
+
+`rxbvm_audit` instruments the stock switch VM without JIT overhead to collect
+two JSON datasets in separate runs (`CREXX_RXVM_AUDIT_OUTPUT=/path/to/out.json`):
+
+- `CREXX_RXVM_AUDIT_SAMPLE=1` (`CREXX_RXVM_AUDIT_HZ`, default `1000`): a
+  low-overhead (`~1%`) `ITIMER_PROF` statistical call-stack profiler recording
+  exclusive leaf samples, inclusive call-stack samples, VM phase shares, and
+  optional subtree attribution under `CREXX_RXVM_AUDIT_ROOT=<substring>`.
+- `CREXX_RXVM_AUDIT_CENSUS=1`: a deterministic dynamic instruction, call-edge,
+  backedge, value-representation (`RET_REG` scalar share, `REQ`/`RNE`
+  non-numeric constant-string share), 4-way argument/result memoization-hit
+  probe, and `CHAIN_COVERED` reference-slot scan census.
+
+Combine both runs (and an optional emitted JIT `.o` file) into a compact text
+report with `audit_report.py`:
+
+```sh
+python3 research/rxvm-jit/vm/audit_report.py \
+  --sample "$scratch/sample.json" \
+  --census "$scratch/census.json" \
+  --jit-object "$scratch/auto-batch.o"
+```
+
+When `--jit-object` is supplied, `audit_report.py` disassembles the native
+object with `llvm-objdump` and reports per-procedure instruction counts, memory
+loads/stores, calls, branches, and AArch64 `ldapr`/`ldar` acquire-barrier
+counts. Run `ctest -R '^rxvm_jit_audit$'` to verify the profiler and report.
+
+## Automatic batch compilation
+
+Set `CREXX_RXVM_JIT=auto` on `rxbvm_jit` to enable general-purpose, automatic
+procedure and loop compilation on unchanged RXBIN without procedure lists or
+manual region coordinates:
+
+```sh
+CREXX_RXVM_JIT=auto "$build/bin/rxbvm_jit" "$image" ...
+```
+
+- **Hotness, background ORC worker and per-procedure `.o` cache**: Procedures
+  are pre-registered in deterministic module order up to 16,384 slots and
+  accumulate execution weight (`+16` per call or taken backedge, with a 1-slot
+  MRU backedge fast path). At each `CREXX_RXVM_JIT_AUTO_EPOCH` (default
+  `600000`, doubling to `2400000`), eligible procedures with
+  `heat >= CREXX_RXVM_JIT_HOT_THRESHOLD` (default `450000`) and bounded
+  `span * (owned_locals + 1)` compile on a dedicated background worker thread
+  (`CREXX_RXVM_JIT_ASYNC`, default `1`; set `0` for synchronous compilation)
+  and publish entry pointers atomically without stalling interpretation. Each
+  procedure (plus any embedded `alwaysinline` leaf callees) lowers to an
+  ASLR-independent relocatable `.o` keyed by a 128-bit FNV-1a hash of the LLVM
+  target, value layout, and canonical decoded IR, and persists atomically under
+  `CREXX_RXVM_JIT_CACHE` (default `${TMPDIR:-/tmp}/crexx-rxvm-jit-cache-<uid>`,
+  `0`/`off` to disable, or an explicit directory path).
+- **Representation and ABI**: Compiled procedures use a 7-register C ABI
+  `(rt, ret_cell, argc, a0..a3) -> {status, ret_i64}` with omitted-argument
+  defaulting for read-only trailing formal parameters. Non-aliased local
+  integers live in unboxed `i64` SSA registers (`Mem2Reg`), local link slots
+  stay in SSA pointers, fixed unlinked globals and constant pools resolve via
+  invariant runtime-table loads (so cached `.o` files carry zero process-local
+  data pointers), and dead-local `MKREF -> LINKREF` pairs elide
+  reference-identity creation. Procedures without boxed owned locals execute
+  frame-free; others borrow pre-initialized per-depth `warm_frames` slots and
+  only trigger reference-lifetime walks when `MKREF` cells are live.
+- **Synchronous cold-call trampoline, signals and deoptimization**: Calls from
+  compiled code to uncompiled procedures execute synchronously inside a bounded
+  re-entrant interpreter sub-invocation (`JIT -> cold -> JIT`, depth up to 128)
+  sharing the thread's signal scope without unwinding active JIT frames; a cold
+  subtree may call back into compiled procedures directly. Escaping Rexx
+  signals, `exit`, unsupported opcodes, arithmetic overflows, conversion errors,
+  and `Monotonic`-polled external interrupts lazily reconstruct exact live
+  `stack_frame` chains bottom-up from active shadow records so returning
+  `sigcall` handlers, unwinding `sigbr` handlers, and non-local `mkref`
+  lifetimes observe canonical bytecode boundaries.
+- **Bytecode-proved pure memoization (`CREXX_RXVM_JIT_MEMO`)**: Enabled by
+  default (`1`; set `0` to disable), a static fixed-point verifier over the
+  module call DAG proves `PURE_SCALAR` and `PURE_READONLY` procedures with
+  1–4 scalar/object parameters, scalar integer returns, and zero writes, links
+  to caller arguments, calls to unproved targets, or signal raises. Eligible
+  procedures probe a 128-entry direct-mapped cache validated against 8-bucket
+  attribute-write epochs and `global_epoch` (`ENDLIFE`/frame retirement); any
+  procedure with `< 32` hits after `256` probes auto-disables memoization.
+- **Diagnostics**: Set `CREXX_RXVM_JIT_AUTO_STATS=1` (summary including
+  `cache_hits`, `stall_ms`, `bg_compile_ms`, `sync_cold`, and `memo_*` counters)
+  or `2` (per-batch `lower_ms`/`opt_ms`/`codegen_ms`, top `deopt_op`,
+  `helper_op`, `rejected_proc`, `root_entry`, and `proc_deopt`), and
+  `CREXX_RXVM_JIT_AUTO_OBJECT` to capture emitted `.o` files. Run
+  `ctest -R '^rxvm_jit_auto$'` to verify cold/warm object-cache reuse,
+  synchronous `JIT -> cold -> JIT` re-entrancy, pure/read-only memoization and
+  invalidation, aliases, returning handlers, and asynchronous `POSIX_USR1`
+  delivery.
+- **Baseline status and open items**: On 5-round rotated Release panels across
+  macOS (`arm64`) and Linux (`aarch64`), `CREXX_RXVM_JIT=auto` achieves
+  `3.000×` Mac / `3.115×` Linux warm (`1.974×` / `1.713×` cold) on `llrxas`
+  (`records.rxas`) and `1.352×` Mac / `1.433×` Linux warm geometric mean across
+  the 14-benchmark RXVM suite (`1.191×` / `1.244×` cold, up to `3.912×` /
+  `4.221×` on Queens), with all 56 `rxvm_jit` CTests passing. Remaining JIT-side
+  lowering extensions are unboxed `double` float SSA (Mandelbrot), inline
+  `BSET*` / constant-pool `BGET*_BINARY` / ASCII `FNDBLNK` (JSON, Base64),
+  cold-helper lowering for `SAY`/`PARSE*`, and inline caches for `DCALL` /
+  `SRCMETHODSEL`; deep-value-copy ceilings on DeltaBlue, Towers, and Storage
+  belong to `copy_value` / `PERF-NEXT-01`. Product integration still requires
+  `rxtvm` threaded-dispatch hooks, bounded `.o` cache eviction / short-exit
+  batch cancellation, compile-failure injection, and `PERF-JIT-01-AC05`
+  sanitizer/layout qualification.
 
 The loop census covers executed direct backwards branches. The method census covers eligible prologues. Both measure frequency. A cycle profile is needed to estimate the cost of a site and its callees. Module relinking retires the execution's JIT state. Debug execution, interrupt handlers and sparse workers run in the interpreter. Threaded dispatch and compile-failure injection remain open in the [roadmap](../../../performance/ROADMAP.md#rxvm-performance-investigation--perf-jit-01).

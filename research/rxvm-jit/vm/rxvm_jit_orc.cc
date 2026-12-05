@@ -1,6 +1,8 @@
 #include "rxvm_jit_backend.h"
+#include "rxvm_jit_auto.h"
 #include "../../../binutils/include/rxflags.h"
 #include "../../../interpreter/rxvalue.h"
+#include "rxvm_jit_owner_inline.h"
 
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -13,8 +15,13 @@
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Target/TargetMachine.h"
+#include "llvm/Transforms/IPO/AlwaysInliner.h"
+#include "llvm/Transforms/Scalar/EarlyCSE.h"
+#include "llvm/Transforms/Scalar/SimplifyCFG.h"
+#include "llvm/Transforms/Utils/Mem2Reg.h"
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <csignal>
 #include <cstdlib>
@@ -22,6 +29,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 #include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"
@@ -1453,12 +1461,24 @@ void dispose_backend(rxvm_jit_program *program) {
     }
 }
 
+#include "rxvm_jit_auto_orc.inc"
+
 } // namespace
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 extern "C" __attribute__((visibility("default")))
-const rxvm_jit_backend_v9 *rxvm_jit_get_backend_v9() {
-    static const rxvm_jit_backend_v9 api = {
+const rxvm_auto_backend_v1 *rxvm_jit_get_auto_backend_v1() {
+    static const rxvm_auto_backend_v1 auto_api = {
+        sizeof(rxvm_auto_layout), sizeof(rxvm_auto_batch), sizeof(rxvm_auto_proc_desc),
+        sizeof(rxvm_auto_inst), sizeof(rxvm_auto_runtime_abi),
+        create_auto_session_impl, destroy_auto_session_impl, compile_auto_batch_impl
+    };
+    return &auto_api;
+}
+
+extern "C" __attribute__((visibility("default")))
+const rxvm_jit_backend_v10 *rxvm_jit_get_backend_v10() {
+    static const rxvm_jit_backend_v10 api = {
         sizeof(rxvm_jit_region), sizeof(rxvm_jit_method), sizeof(rxvm_jit_state),
         sizeof(rxvm_jit_program), sizeof(rxvm_jit_general_node), sizeof(rxvm_jit_general_frame),
         sizeof(rxvm_jit_recursive), sizeof(rxvm_jit_recursive_procedure),
@@ -1483,5 +1503,18 @@ extern "C" int rxvm_jit_prebuilt_requested(void) {
 
 extern "C" void rxvm_jit_dispose(rxvm_jit_program *program) {
     dispose_backend(program);
+}
+
+extern "C" void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks) {
+    return create_auto_session_impl(callbacks);
+}
+
+extern "C" void rxvm_jit_auto_session_destroy(void *session) {
+    destroy_auto_session_impl(session);
+}
+
+extern "C" int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
+                                           rxvm_auto_fn *out_entries) {
+    return compile_auto_batch_impl(session, batch, out_entries);
 }
 #endif

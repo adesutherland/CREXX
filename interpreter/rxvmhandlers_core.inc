@@ -89,6 +89,7 @@ RXVM_HANDLER(CALL_FUNC,
                                "Module initialization failed")
                 DISPATCH;
             }
+            RXVM_AUTO_CALL_ENTRY(called_function, NULL, 0, NULL, UINT32_MAX, RXVM_JIT_FIXED_CALL);
             temp_frame = frame_f(called_function, 0, current_frame, next_pc, 0);
             if (!temp_frame) {
                 RXVM_INSTRUMENTATION_CALL(
@@ -153,6 +154,7 @@ RXVM_HANDLER(RET_INT,
             rxvm_restore_frame_numeric_context(current_frame);
             HANDLE_INTERRUPT_ACTION_RETURN()
             free_frame(temp_frame);
+            RXVM_AUTO_SUBCALL_RETURN_CHECK();
             VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
             if (is_interrupt == RXSIGNAL_BREAKPOINT)
                 VM_RESUME_INTERRUPTED(is_interrupt);

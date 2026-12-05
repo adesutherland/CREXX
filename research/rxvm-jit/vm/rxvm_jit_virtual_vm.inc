@@ -54,8 +54,10 @@ static rxvm_jit_virtual_bank *rxvm_jit_virtual_create(void) {
     const char *stack_mode = getenv("CREXX_RXVM_JIT_RECURSIVE_STACK");
     const int lower_stack = stack_mode && strcmp(stack_mode, "1") == 0;
     const char *owner = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_FRAMES");
+    const char *inlined = getenv("CREXX_RXVM_JIT_RECURSIVE_OWNER_INLINE");
     const int virtual_enabled = enabled && !strcmp(enabled, "1");
-    const int defer_owner = !lower_stack && !virtual_enabled && owner && !strcmp(owner, "1");
+    const int defer_owner = !lower_stack && !virtual_enabled && owner && !strcmp(owner, "1") &&
+                            (!inlined || strcmp(inlined, "1"));
     if (!lower_stack && !virtual_enabled && !defer_owner) return NULL;
     rxvm_jit_virtual_bank *bank = calloc(1, sizeof(*bank));
     if (!bank) return NULL;

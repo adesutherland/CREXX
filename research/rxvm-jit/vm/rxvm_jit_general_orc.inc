@@ -279,7 +279,20 @@ bool valid_recursive(const rxvm_jit_region &region) {
 
 #include "rxvm_jit_native_stack_plan.inc"
 
+struct OwnerInlineIR {
+    llvm::BasicBlock *entry[RXVM_JIT_OWNER_EDGES], *resume[RXVM_JIT_OWNER_EDGES];
+};
+
 struct GeneralIR : RegionIR {
+    OwnerInlineIR *owner = nullptr;
+    size_t owner_depth = 0;
+    llvm::Value *owner_data = nullptr, *owner_slots = nullptr;
+    void enter_inline();
+    void emit_owner_call(const rxvm_jit_general_node &);
+    void emit_owner_return(const rxvm_jit_general_node &);
+    void owner_count(size_t edge, size_t offset);
+    llvm::Value *owner_slot(size_t edge);
+
     const rxvm_jit_general &general;
     const bool reusable;
     llvm::Function *const *const recursive_functions = nullptr;
@@ -463,8 +476,11 @@ struct GeneralIR : RegionIR {
         pending = load_state_pointer(offsetof(rxvm_jit_state, pending));
         helper_context = load_state_pointer(offsetof(rxvm_jit_state, general_opaque));
         step = load_state_pointer(offsetof(rxvm_jit_state, general_step));
-        if (stack_functions || (recursive->direct_pair && recursive->direct_pair->caller == procedure_index))
+        if (owner || stack_functions || (recursive->direct_pair && recursive->direct_pair->caller == procedure_index))
             stack_control = load_state_pointer(offsetof(rxvm_jit_state, stack_control));
+        if (owner) {
+            owner_data = ir.CreateIntToPtr(index(reinterpret_cast<uintptr_t>(recursive->owner_inline)), pointer);
+        }
         auto *procedures = load_state_pointer(offsetof(rxvm_jit_state, recursive_procedures));
         auto *procedure = field(procedures, procedure_index * sizeof(rxvm_jit_recursive_procedure));
         if (general.helper_nodes)
@@ -583,6 +599,8 @@ struct GeneralIR : RegionIR {
         llvm::IRBuilderBase::InsertPointGuard restore(ir);
         auto *block = add_block(label);
         ir.SetInsertPoint(block);
+        if (owner_depth)
+            ir.CreateStore(ir.getInt32(procedure_index), state_field(offsetof(rxvm_jit_state, recursive_procedure)));
         ir.CreateStore(index(pc), state_field(offsetof(rxvm_jit_state, exit_pc)));
         ir.CreateStore(ir.getInt32(reason), state_field(offsetof(rxvm_jit_state, general_exit_reason)));
         ir.CreateStore(ir.getInt32(node_index), state_field(offsetof(rxvm_jit_state, general_exit_node)));
@@ -631,6 +649,9 @@ struct GeneralIR : RegionIR {
     }
 
     llvm::Value *call_node_helper(const rxvm_jit_general_node &node) {
+        if (owner_depth)
+            return ir.CreateTrunc(stack_action(RXVM_JIT_INLINE_OPCODE, index(owner_depth - 1),
+                                               ir.getInt64(node_index)), ir.getInt32Ty());
         auto *type = llvm::FunctionType::get(ir.getInt32Ty(), {pointer, word}, false);
         llvm::Value *target;
         if (reusable) {
@@ -743,6 +764,11 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_recursive_call(const rxvm_jit_general_node &node) {
+        if (owner && owner_depth < RXVM_JIT_OWNER_EDGES &&
+            recursive->owner_inline->calls[owner_depth] == node_index) {
+            emit_owner_call(node);
+            return;
+        }
         if (native_stack) {
             stack_leaf_call(node);
             return;
@@ -754,7 +780,11 @@ struct GeneralIR : RegionIR {
         const auto callee = node.recursive_callee;
         const auto child_entry = recursive->procedures[callee].entry_node;
         auto enter_boxed = [&]() {
-            step_at(node, RXVM_JIT_G_CALL_GUARD);
+            if (owner_depth) {
+                auto *accepted = stack_action(RXVM_JIT_INLINE_OPCODE, index(owner_depth - 1),
+                                              ir.getInt64(node_index));
+                guard(ir.CreateIsNotNull(accepted), node.pc, RXVM_JIT_G_CALL_GUARD);
+            } else step_at(node, RXVM_JIT_G_CALL_GUARD);
             increment(calls);
             increment_recursive_node(offsetof(rxvm_jit_recursive_node_counts, calls));
             return ir.CreateCall(recursive_functions[callee],
@@ -804,6 +834,10 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_recursive_return(const rxvm_jit_general_node &node) {
+        if (owner_depth) {
+            emit_owner_return(node);
+            return;
+        }
         if (native_stack) {
             stack_ret(node);
             return;
@@ -849,6 +883,10 @@ struct GeneralIR : RegionIR {
     }
 
     void emit_mkref(const rxvm_jit_general_node &node) {
+        if (owner_depth) {
+            emit_helper(node);
+            return;
+        }
         if (!recursive && node.reference_source != SIZE_MAX) {
             const auto &source = general.nodes[node.reference_source];
             const size_t root = source.operands[1].value.reg;
@@ -1273,6 +1311,7 @@ struct GeneralIR : RegionIR {
 
 #include "rxvm_jit_native_stack_orc.inc"
 #include "rxvm_jit_direct_pair_orc.inc"
+#include "rxvm_jit_owner_inline_orc.inc"
 
 void lower_general_nodes(GeneralIR &code) {
     for (size_t i = 0; i < code.general.count; ++i) {
@@ -1357,7 +1396,10 @@ size_t lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
     NativeStackPlan plan;
     size_t selected = SIZE_MAX;
     auto *type = RegionIR::entry_type(module.getContext(), true);
+    bool needed[RXVM_JIT_RECURSIVE_MAX_PROCEDURES] = {};
+    if (group.owner_inline) owner_boxed_bodies(group, needed);
     for (size_t p = 0; p < group.count; ++p) {
+        if (group.owner_inline && !needed[p]) continue;
         functions[p] = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
             "rxvm_procedure_" + std::to_string(group.procedures[p].frame.entry_pc), module);
         functions[p]->addFnAttr(llvm::Attribute::NoInline);
@@ -1375,9 +1417,28 @@ size_t lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
         }
     }
     for (size_t p = 0; p < group.count; ++p) {
+        if (!functions[p]) continue;
         GeneralIR code(*functions[p], group, p, functions, selected == SIZE_MAX ? nullptr : stacks);
+        OwnerInlineIR owner;
+        if (group.owner_inline && group.owner_inline->members[0] == p)
+            code.owner = &owner;
         code.enter_recursive();
+        if (code.owner) {
+            for (size_t d = 0; d < RXVM_JIT_OWNER_EDGES; ++d) {
+                owner.entry[d] = code.add_block("owner.inline.entry");
+                owner.resume[d] = code.add_block("owner.inline.return");
+            }
+        }
         lower_general_nodes(code);
+        if (code.owner) {
+            for (size_t d = 0; d < RXVM_JIT_OWNER_EDGES; ++d) {
+                GeneralIR child(*functions[p], group, group.owner_inline->members[d + 1], functions);
+                child.owner = &owner;
+                child.owner_depth = d + 1;
+                child.enter_inline();
+                lower_general_nodes(child);
+            }
+        }
     }
     if (selected != SIZE_MAX) {
         GeneralIR code(*stacks[selected], group, selected, functions, nullptr, &plan);
@@ -1393,8 +1454,9 @@ size_t lower_recursive(llvm::Module &module, const rxvm_jit_recursive &group) {
     auto *node = ir.CreateLoad(ir.getInt32Ty(),
         wrapper.state_field(offsetof(rxvm_jit_state, recursive_node)));
     auto *invalid = wrapper.add_block("invalid.procedure");
-    auto *dispatch = ir.CreateSwitch(procedure, invalid, group.count);
-    for (size_t p = 0; p < group.count; ++p) {
+    const size_t entries = group.owner_inline ? group.owner_inline->entry_count : group.count;
+    auto *dispatch = ir.CreateSwitch(procedure, invalid, entries);
+    for (size_t p = 0; p < entries; ++p) {
         auto *enter = wrapper.add_block("procedure");
         dispatch->addCase(ir.getInt32(p), enter);
         ir.SetInsertPoint(enter);

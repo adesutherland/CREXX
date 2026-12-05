@@ -1,4 +1,5 @@
 /* Included by the research switch owner after its handler and frame helpers. */
+#include "rxvm_jit_owner_inline.h"
 _Static_assert((unsigned)RXVM_JIT_REFERENCE_DIRTY == (unsigned)RXVM_FRAME_REFERENCE_DIRTY,
                "native reference bind must use the VM lifetime bit");
 
@@ -104,7 +105,9 @@ RX_INLINE void rxvm_jit_general_select_helper_frame(rxvm_jit_general_run *run) {
 }
 
 RX_INLINE int rxvm_jit_general_enable_decimal(rxvm_jit_general_run *run) {
-    if (!run->decimal_allowed || run->owner_frame_depth) return 0;
+    if (!run->decimal_allowed || run->owner_frame_depth ||
+        (run->recursive_group && run->recursive_group->owner_inline &&
+         run->recursive_group->owner_inline->depth)) return 0;
     if (run->cross || run->recursive_frame) rxvm_jit_general_sync_decimal(run->frame);
     return 1;
 }

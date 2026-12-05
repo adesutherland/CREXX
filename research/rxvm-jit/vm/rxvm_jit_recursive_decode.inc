@@ -27,6 +27,8 @@ static void free_recursive(const rxvm_jit_recursive *group)
     }
     free((void *)group->procedures);
     free(group->direct_pair);
+    if (group->owner_inline && group->owner_inline->dispose) group->owner_inline->dispose(group->owner_inline);
+    free(group->owner_inline);
     free((void *)group);
 }
 
@@ -245,14 +247,64 @@ static int recursive_owner_edge(const char *chain, const proc_runtime *caller,
                                 const proc_runtime *callee)
 {
     if (!chain) return 0;
-    for (const char *next = strchr(chain, ','); next; next = strchr(chain, ',')) {
+    int ordinal = 1;
+    for (const char *next = strchr(chain, ','); next; next = strchr(chain, ','), ++ordinal) {
         const char *after = strchr(next + 1, ',');
         const size_t length = after ? (size_t)(after - (next + 1)) : strlen(next + 1);
         if (recursive_owner_name(caller, chain, (size_t)(next - chain)) &&
-            recursive_owner_name(callee, next + 1, length)) return 1;
+            recursive_owner_name(callee, next + 1, length)) return ordinal;
         chain = next + 1;
     }
     return 0;
+}
+
+static rxvm_jit_owner_inline *recursive_owner_inline(const rxvm_jit_recursive *group, size_t entry_count)
+{
+    size_t members[RXVM_JIT_OWNER_EDGES + 1], calls[RXVM_JIT_OWNER_EDGES], arity[RXVM_JIT_OWNER_EDGES];
+    for (size_t d = 0; d <= RXVM_JIT_OWNER_EDGES; ++d) members[d] = SIZE_MAX;
+    for (size_t d = 0; d < RXVM_JIT_OWNER_EDGES; ++d) calls[d] = SIZE_MAX;
+    for (size_t p = 0; p < group->count; ++p) {
+        const rxvm_jit_general *body = &group->procedures[p].general;
+        for (size_t n = 0; n < body->count; ++n) {
+            const rxvm_jit_general_node *node = &body->nodes[n];
+            if (!node->recursive_owner_frame) continue;
+            size_t d = (size_t)node->recursive_owner_frame - 1;
+            size_t child = node->recursive_callee;
+            if (d >= RXVM_JIT_OWNER_EDGES || calls[d] != SIZE_MAX ||
+                (members[d] != SIZE_MAX && members[d] != p) ||
+                (members[d + 1] != SIZE_MAX && members[d + 1] != child)) return NULL;
+            const rxvm_jit_general_frame *layout = &group->procedures[child].frame;
+            size_t count = node->recursive_arity == SIZE_MAX ?
+                    layout->locals_count - layout->argument_reg : node->recursive_arity;
+            if (!count || count > RXVM_JIT_RECURSIVE_MAX_ARGS ||
+                layout->argument_reg + count > RXVM_JIT_INLINE_REGISTERS ||
+                layout->owned_locals != (size_t)((proc_runtime *)layout->procedure)->locals) return NULL;
+            members[d] = p;
+            members[d + 1] = child;
+            calls[d] = n;
+            arity[d] = count;
+        }
+    }
+    for (size_t d = 0; d < RXVM_JIT_OWNER_EDGES; ++d)
+        if (calls[d] == SIZE_MAX) return NULL;
+    for (size_t d = 1; d < RXVM_JIT_OWNER_EDGES; ++d) {
+        const rxvm_jit_recursive_procedure *parent = &group->procedures[members[d]];
+        const rxvm_jit_general_node *call = &parent->general.nodes[calls[d]];
+        if (call->recursive_call_form != RXVM_JIT_FIXED_CALL &&
+            call->operands[1].value.reg + 1 + arity[d] > parent->frame.argument_reg + arity[d - 1])
+            return NULL;
+    }
+    for (size_t d = 1; d <= RXVM_JIT_OWNER_EDGES; ++d)
+        for (size_t ancestor = 0; ancestor < d; ++ancestor)
+            if (members[d] == members[ancestor]) return NULL;
+    rxvm_jit_owner_inline *plan = calloc(1, sizeof(*plan));
+    if (plan) {
+        plan->entry_count = entry_count;
+        memcpy(plan->members, members, sizeof(members));
+        memcpy(plan->calls, calls, sizeof(calls));
+        memcpy(plan->arity, arity, sizeof(arity));
+    }
+    return plan;
 }
 
 /* While executing generated code, only these admitted instructions consume a
@@ -465,6 +517,8 @@ static int compile_recursive(rxvm_jit_sites *sites, const module *mod,
     recursive_admit_support(&builder);
     group->count = builder.count;
     for (size_t i = 0; i < builder.count; ++i) recursive_bind_procedure(&builder, i);
+    if (sites->recursive_owner_inline)
+        group->owner_inline = recursive_owner_inline(group, sites->recursive_cycle_entries ? count : group->count);
     if (sites->recursive_owner_frame_chain)
         for (size_t i = 0; i < builder.count; ++i)
             builder.procedures[i].owner_frame_init = recursive_owner_initialization(&builder.procedures[i]);
