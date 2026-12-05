@@ -69,6 +69,63 @@ add_rxpa_provider_package(diagram_provider PROVIDER_ID rxdiagram
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/providers"
     LINK_FILES ${GVC_LINK_LIBRARIES} "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
 
+set(_diagram_rxc "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
+set(_diagram_rxas "${REXX_DIAGRAM_TOOLS_DIR}/rxas${CMAKE_EXECUTABLE_SUFFIX}")
+set(_diagram_core_targets)
+if(TARGET rxc AND REXX_DIAGRAM_TOOLS_DIR STREQUAL "${CMAKE_BINARY_DIR}/bin")
+    set(_diagram_rxc "$<TARGET_FILE:rxc>")
+    set(_diagram_rxas "$<TARGET_FILE:rxas>")
+    set(_diagram_core_targets rxc rxas library classlib rxfnsg compiler_exit_bin)
+endif()
+
+if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
+    set(_diagram_imports "${CMAKE_CURRENT_BINARY_DIR}/install-imports")
+    set(_diagram_core_files)
+    foreach(_module library classlib rxfnsg rxcexits)
+        list(APPEND _diagram_core_files "${REXX_DIAGRAM_TOOLS_DIR}/${_module}.rxbin")
+    endforeach()
+    set(_diagram_module_sources)
+    set(_diagram_module_images)
+    set(_diagram_module_assembly)
+    set(_diagram_module_commands)
+    # Compile serially within the private import root. Shapes precede text, and
+    # both precede sequence. No partially written image is scanned by another rxc.
+    foreach(_module diagram_shapes diagram_text diagram_sequence diagram_positioners)
+        set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
+        set(_stem "${_diagram_imports}/${_module}")
+        list(APPEND _diagram_module_sources "${_source}")
+        list(APPEND _diagram_module_images "${_stem}.rxbin")
+        list(APPEND _diagram_module_assembly "${_stem}.rxas")
+        list(APPEND _diagram_module_commands
+            COMMAND "${_diagram_rxc}" --no-exe-import -i "${_diagram_imports}" -o "${_stem}" "${_source}"
+            COMMAND "${_diagram_rxas}" -o "${_stem}" "${_stem}")
+    endforeach()
+    add_custom_command(OUTPUT ${_diagram_module_images}
+        BYPRODUCTS ${_diagram_module_assembly}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_diagram_imports}"
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${_diagram_module_images}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${_diagram_core_files} "$<TARGET_FILE:diagram_provider>" "${_diagram_imports}"
+        ${_diagram_module_commands}
+        DEPENDS diagram_provider ${_diagram_core_targets} "${_diagram_rxc}" "${_diagram_rxas}"
+            ${_diagram_core_files} ${_diagram_module_sources}
+        COMMENT "Compiling and assembling the diagram library modules"
+        VERBATIM)
+    add_custom_target(rexx_diagram_install_artifacts ALL DEPENDS ${_diagram_module_images})
+    set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS rexx_diagram_install_artifacts)
+
+    # Graphviz remains a host dependency. Keep the link search path for local
+    # Graphviz installs outside the system loader's default directories.
+    set_target_properties(diagram_provider PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
+    install(TARGETS diagram_provider
+        LIBRARY DESTINATION bin/providers COMPONENT rexx-diagram
+        RUNTIME DESTINATION bin/providers COMPONENT rexx-diagram)
+    install(FILES ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
+    install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx
+        examples/service.diagram examples/run_installed_service.cmake
+        DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
+endif()
+
 if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_diagram_driver "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_slice.cmake")
@@ -102,6 +159,6 @@ if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
             crexx_register_test_prep_targets(TESTS rexx_diagram_slice TARGETS diagram_provider)
         endif()
     endif()
-else()
-    message(STATUS "Set REXX_DIAGRAM_TOOLS_DIR to prepared tools to enable diagram example/check targets")
+elseif(NOT _diagram_core_targets)
+    message(STATUS "Set REXX_DIAGRAM_TOOLS_DIR to prepared tools to enable diagram example, check and install targets")
 endif()
