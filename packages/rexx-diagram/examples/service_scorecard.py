@@ -168,9 +168,13 @@ def draw_rounded_clearance(results, drawings, model, output):
     readings = {}
     for rule_id, _, _ in CLEARANCES:
         rule = rules["Daylight"][rule_id]
-        gap = measured_text(rule["value"], "pt")
-        length = measured_text(rule["evidence"]["limiting_run"]["projected_length"], "pt")
-        readings[rule_id] = f"{gap} stroke gap over a {length} parallel run"
+        run = rule["evidence"].get("limiting_run")
+        if run is None:
+            readings[rule_id] = "N/M · No measurable parallel run"
+        else:
+            gap = measured_text(rule["value"], "pt")
+            length = measured_text(run["projected_length"], "pt")
+            readings[rule_id] = f"{gap} stroke gap over a {length} parallel run"
 
     canvas = ET.Element(SVG + "svg", {"font-family": "system-ui,sans-serif", "role": "img",
                                        "aria-labelledby": "rounded-title", "aria-describedby": "rounded-description"})
@@ -188,7 +192,9 @@ def draw_rounded_clearance(results, drawings, model, output):
         label(canvas, x, 110, theme, 18)
         overlay = ET.Element(SVG + "g", {"data-theme": theme.lower()})
         for (rule_id, key, _), color in zip(CLEARANCES, CLEARANCE_COLORS[theme]):
-            gap_marker(overlay, rules[theme][rule_id], key, color, "#FFFFFF" if theme == "Daylight" else "#101D2A")
+            rule = rules[theme][rule_id]
+            if "limiting_run" in rule["evidence"]:
+                gap_marker(overlay, rule, key, color, "#FFFFFF" if theme == "Daylight" else "#101D2A")
         bottom = place(canvas, drawing, f"{theme.lower()}-clearance", x, 122, panel_width, view, overlay=overlay)
 
     for x, (rule_id, key, subject), color in zip(columns, CLEARANCES, CLEARANCE_COLORS["Daylight"]):

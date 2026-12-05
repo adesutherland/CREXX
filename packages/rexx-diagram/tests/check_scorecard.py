@@ -164,6 +164,15 @@ def main():
         for name in ("service-scorecard.json", "service-scorecard.svg", "database-rounded-clearance.svg"):
             require((scratch / name).read_bytes() == (args.scorecard / name).read_bytes(),
                     f"deterministic {name} on identical inputs")
+        strict = read(profile_file)
+        rule(strict, "track-clearance")["args"][-1] = 500
+        (scratch / profile_file.name).write_text(json.dumps(strict), encoding="utf-8")
+        generate(args.compare, args.authoring, scratch)
+        detail = ET.parse(scratch / "database-rounded-clearance.svg")
+        require(not detail.findall(f".//{SVG_NS}g[@data-rule='track-clearance']") and
+                len(detail.findall(f".//{SVG_NS}g[@data-rule='frame-clearance']")) == 2 and
+                "No measurable parallel run" in "".join(detail.getroot().itertext()),
+                "the close-up explains an unmeasured rule and draws only available witnesses")
     print("RXDIAGRAM_SCORECARD_OK")
 
 
