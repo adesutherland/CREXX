@@ -26,7 +26,9 @@ constexpr double arrow_extent = 10; // Contains either rotated marker and its st
 constexpr double span_label_size = 12;
 constexpr double span_label_lift = 6;
 constexpr double span_label_halo = 3;
+constexpr double box_stroke_width = 1;
 constexpr std::size_t span_limit = 256;
+constexpr std::size_t anchored_box_limit = 256;
 constexpr std::size_t no_index = std::numeric_limits<std::size_t>::max();
 constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"square", ConnectorStyle::Square},
@@ -93,6 +95,9 @@ void advance_revision(Document &document) {
 bool bounded(Point point) {
     return std::isfinite(point.x) && std::isfinite(point.y) &&
            std::abs(point.x) <= position_limit && std::abs(point.y) <= position_limit;
+}
+bool valid_box_dimensions(double width, double height) {
+    return width > 0 && width <= 100000 && height > 0 && height <= 100000;
 }
 bool valid_paint(std::string_view color) {
     constexpr std::string_view hex_digits = "0123456789ABCDEFabcdef";
@@ -183,26 +188,53 @@ bool overlaps(const A &a, Point ap, const B &b, Point bp) {
 }
 bool near(double a, double b) { return std::abs(a - b) <= geometry_epsilon; }
 bool near(Point a, Point b) { return near(a.x, b.x) && near(a.y, b.y); }
+Point resolve_anchor(const Snapshot &snapshot, std::size_t owner, Point offset) {
+    const auto origin = snapshot.nodes[owner].position;
+    return {origin.x + offset.x, origin.y + offset.y};
+}
+Point box_corner(const AnchoredBox &box, Point origin) {
+    return {origin.x + box.width, origin.y + box.height};
+}
+std::vector<Point> resolve_anchored_boxes(const Snapshot &snapshot, const char *operation) {
+    const auto &boxes = snapshot.input->anchored_boxes;
+    std::vector<Point> origins;
+    origins.reserve(boxes.size());
+    for (const auto &box : boxes) {
+        const auto origin = resolve_anchor(snapshot, box.owner, box.offset);
+        if (!bounded(origin) || !bounded(box_corner(box, origin)))
+            fail(-1, operation, box.id, "resolved anchored box is out of range");
+        origins.push_back(origin);
+    }
+    return origins;
+}
 struct ResolvedSpan {
-    Point source, target, label_position;
+    std::vector<Point> points;
+    Point label_position;
 };
 std::vector<ResolvedSpan> resolve_spans(const Snapshot &snapshot, const char *operation) {
     const auto &spans = snapshot.input->spans;
-    const auto resolve = [&](std::size_t owner, Point offset) {
-        const auto origin = snapshot.nodes[owner].position;
-        return Point{origin.x + offset.x, origin.y + offset.y};
-    };
     std::vector<ResolvedSpan> result;
     result.reserve(spans.size());
     for (const auto &span : spans) {
-        const auto source = resolve(span.source, span.source_offset);
-        const auto target = resolve(span.target, span.target_offset);
+        const auto source = resolve_anchor(snapshot, span.source, span.source_offset);
+        const auto target = resolve_anchor(snapshot, span.target, span.target_offset);
         if (!bounded(source) || !bounded(target))
             fail(-1, operation, span.id, "resolved span endpoint is out of range");
-        if (near(source, target))
-            fail(-1, operation, span.id, "resolved span endpoints coincide");
-        result.push_back({source, target,
-            {(source.x + target.x) / 2, (source.y + target.y) / 2 - span_label_lift}});
+        if (span.loop_reach) {
+            const auto rightmost = std::max(source.x, target.x);
+            const auto outer = rightmost + *span.loop_reach;
+            if (outer > position_limit)
+                fail(-1, operation, span.id, "resolved loop span turn is out of range");
+            if (near(source.y, target.y) || outer <= rightmost)
+                fail(-1, operation, span.id, "resolved loop span has coincident bends");
+            result.push_back({{source, {outer, source.y}, {outer, target.y}, target},
+                {(source.x + outer) / 2, source.y - span_label_lift}});
+        } else {
+            if (near(source, target))
+                fail(-1, operation, span.id, "resolved span endpoints coincide");
+            result.push_back({{source, target},
+                {(source.x + target.x) / 2, (source.y + target.y) / 2 - span_label_lift}});
+        }
     }
     return result;
 }
@@ -1220,19 +1252,21 @@ double span_label_width(std::string_view label) {
     }
     return result;
 }
-void write_span(std::ostream &svg, std::ostream &geometry, const std::vector<Node> &nodes,
-    const Span &span, const ResolvedSpan &resolved, std::size_t index, const Theme &theme) {
+void draw_span(std::ostream &svg, const Span &span, const ResolvedSpan &resolved,
+    std::size_t index, const Theme &theme) {
     const bool guide = span.line == SpanLine::Guide;
-    const bool dashed = span.line != SpanLine::Solid;
-    const auto [source, target, label] = resolved;
     svg << "<g id=\"s" << index << "\" data-span-id=\"" << xml(span.id)
         << "\"><path fill=\"none\" stroke=\"" << theme.connector
         << "\" stroke-width=\"" << (guide ? 1.0 : connector_stroke_width) << '"';
     if (guide) svg << " opacity=\"0.5\"";
-    if (dashed) svg << " stroke-dasharray=\"5 4\"";
+    if (span.line != SpanLine::Solid) svg << " stroke-dasharray=\"5 4\"";
     draw_arrow_end(svg, span.head);
-    svg << " d=\"M" << source.x << ' ' << source.y << " L" << target.x << ' ' << target.y << "\"/>";
+    svg << " d=\"M" << resolved.points.front().x << ' ' << resolved.points.front().y;
+    for (std::size_t i = 1; i < resolved.points.size(); ++i)
+        svg << " L" << resolved.points[i].x << ' ' << resolved.points[i].y;
+    svg << "\"/>";
     if (!span.label.empty()) {
+        const auto label = resolved.label_position;
         svg << "<text x=\"" << label.x << "\" y=\"" << label.y << "\" text-anchor=\"middle\" font-family=\""
             << (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif") << "\" font-size=\"" << span_label_size
             << "\" fill=\"" << theme.text << "\" stroke=\"" << (theme.canvas.empty() ? "#ffffff" : theme.canvas)
@@ -1240,18 +1274,38 @@ void write_span(std::ostream &svg, std::ostream &geometry, const std::vector<Nod
             << xml(span.label) << "</text>";
     }
     svg << "</g>\n";
+}
+void serialize_span(std::ostream &geometry, const std::vector<Node> &nodes,
+    const Span &span, const ResolvedSpan &resolved) {
     geometry << "{\"id\":" << json(span.id) << ",\"source\":" << json(nodes[span.source].id)
              << ",\"target\":" << json(nodes[span.target].id)
              << ",\"source_offset\":[" << span.source_offset.x << ',' << span.source_offset.y
              << "],\"target_offset\":[" << span.target_offset.x << ',' << span.target_offset.y
-             << "],\"points\":[[" << source.x << ',' << source.y << "],[" << target.x << ',' << target.y
-             << "]],\"label\":" << json(span.label) << ",\"line\":\"" << (guide ? "guide" : dashed ? "dashed" : "solid")
+             << "],\"points\":[";
+    for (std::size_t i = 0; i < resolved.points.size(); ++i) {
+        if (i) geometry << ',';
+        geometry << '[' << resolved.points[i].x << ',' << resolved.points[i].y << ']';
+    }
+    geometry << "],\"label\":" << json(span.label) << ",\"line\":\""
+             << (span.line == SpanLine::Guide ? "guide" : span.line == SpanLine::Dashed ? "dashed" : "solid")
              << "\",\"head\":\"" << arrow_marker(span.head).name << '"';
-    if (!span.label.empty()) geometry << ",\"label_position\":[" << label.x << ',' << label.y << ']';
+    if (!span.label.empty())
+        geometry << ",\"label_position\":[" << resolved.label_position.x << ',' << resolved.label_position.y << ']';
     geometry << '}';
 }
+void write_anchored_box(std::ostream &svg, std::ostream &geometry, const AnchoredBox &box,
+    const Node &owner, Point origin) {
+    svg << "<rect data-box-id=\"" << xml(box.id) << "\" x=\"" << origin.x << "\" y=\"" << origin.y
+        << "\" width=\"" << box.width << "\" height=\"" << box.height << "\" fill=\"" << box.fill
+        << "\" stroke=\"" << box.stroke << "\" stroke-width=\"" << box_stroke_width << "\"/>\n";
+    geometry << "{\"id\":" << json(box.id) << ",\"owner\":" << json(owner.id)
+             << ",\"offset\":[" << box.offset.x << ',' << box.offset.y << "],\"x\":" << origin.x
+             << ",\"y\":" << origin.y << ",\"width\":" << box.width << ",\"height\":" << box.height
+             << ",\"fill\":" << json(box.fill) << ",\"stroke\":" << json(box.stroke) << '}';
+}
 void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacing, const Theme &theme,
-               const std::optional<Preference> &preference, const std::vector<ResolvedSpan> &resolved_spans) {
+               const std::optional<Preference> &preference, const std::vector<ResolvedSpan> &resolved_spans,
+               const std::vector<Point> &box_origins) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
     auto bounds = [&](Point p, double extent = 0) {
@@ -1281,12 +1335,18 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         }
     }
     const auto &spans = snapshot.input->spans;
+    const auto &boxes = snapshot.input->anchored_boxes;
+    for (std::size_t i = 0; i < boxes.size(); ++i) {
+        bounds(box_origins[i], box_stroke_width / 2);
+        bounds(box_corner(boxes[i], box_origins[i]), box_stroke_width / 2);
+    }
     for (std::size_t i = 0; i < spans.size(); ++i) {
         const auto &span = spans[i];
-        const auto [source, target, label] = resolved_spans[i];
-        bounds(source, connector_stroke_width / 2);
-        bounds(target, span.head == ArrowHead::None ? connector_stroke_width / 2 : arrow_extent);
+        const auto &resolved = resolved_spans[i];
+        for (const auto point : resolved.points) bounds(point, connector_stroke_width / 2);
+        if (span.head != ArrowHead::None) bounds(resolved.points.back(), arrow_extent);
         if (!span.label.empty()) {
+            const auto label = resolved.label_position;
             const auto half_width = span_label_width(span.label) / 2;
             bounds({label.x - half_width, label.y - 2 * span_label_size}, span_label_halo / 2);
             bounds({label.x + half_width, label.y + span_label_size}, span_label_halo / 2);
@@ -1362,9 +1422,22 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         geometry << ",\"spans\":[";
         for (std::size_t i = 0; i < spans.size(); ++i) {
             if (i) geometry << ',';
-            write_span(svg, geometry, snapshot.nodes, spans[i], resolved_spans[i], i, theme);
+            serialize_span(geometry, snapshot.nodes, spans[i], resolved_spans[i]);
+            if (boxes.empty() || spans[i].line == SpanLine::Guide)
+                draw_span(svg, spans[i], resolved_spans[i], i, theme);
         }
         geometry << ']';
+    }
+    if (!boxes.empty()) {
+        geometry << ",\"anchored_boxes\":[";
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            if (i) geometry << ',';
+            const auto &box = boxes[i];
+            write_anchored_box(svg, geometry, box, snapshot.nodes[box.owner], box_origins[i]);
+        }
+        geometry << ']';
+        for (std::size_t i = 0; i < spans.size(); ++i)
+            if (spans[i].line != SpanLine::Guide) draw_span(svg, spans[i], resolved_spans[i], i, theme);
     }
     geometry << ",\"nodes\":[";
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
@@ -1533,7 +1606,7 @@ void Document::add_node(std::string id, std::string label, double width, double 
     require_open(*this, "add_node");
     if (id.empty() || !valid_text(id, 256, false)) fail(-1, "add_node", "", "invalid node ID");
     if (!valid_text(label, 4096, true)) fail(-1, "add_node", id, "invalid single-line UTF-8 label");
-    if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 || width > 100000 || height > 100000)
+    if (!valid_box_dimensions(width, height))
         fail(-1, "add_node", id, "dimensions must be finite and in (0,100000]");
     if (nodes.size() == 128) fail(-1, "add_node", id, "node limit is 128");
     if (object_index(nodes, id) || object_index(containers, id))
@@ -1630,6 +1703,7 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
     if (edges.size() == 256) fail(-1, "add_edge", id, "edge limit is 256");
     if (object_index(edges, id)) fail(-1, "add_edge", id, "duplicate edge ID");
     if (object_index(spans_, id)) fail(-1, "add_edge", id, "ID is already used by a span");
+    if (object_index(anchored_boxes_, id)) fail(-1, "add_edge", id, "ID is already used by an anchored box");
     if (!valid_text(source, 256, false) || !valid_text(target, 256, false)) fail(-1, "add_edge", id, "invalid endpoint ID");
     const auto find_endpoint = [&](const std::string &owner, const std::string &port) {
         if (const auto frame = object_index(containers, owner)) {
@@ -1667,12 +1741,22 @@ void Document::set_edge_head(const std::string &id, std::string_view head) {
 void Document::add_span(std::string id, const std::string &source, Point source_offset,
     const std::string &target, Point target_offset, std::string label,
     std::string_view line, std::string_view head) {
-    constexpr auto operation = "add_span";
+    add_span(std::move(id), source, source_offset, target, target_offset, std::move(label), line, head, std::nullopt);
+}
+void Document::add_loop_span(std::string id, const std::string &owner, Point source_offset, Point target_offset,
+    double reach, std::string label, std::string_view line, std::string_view head) {
+    add_span(std::move(id), owner, source_offset, owner, target_offset, std::move(label), line, head, reach);
+}
+void Document::add_span(std::string id, const std::string &source, Point source_offset,
+    const std::string &target, Point target_offset, std::string label, std::string_view line,
+    std::string_view head, std::optional<double> loop_reach) {
+    const auto operation = loop_reach ? "add_loop_span" : "add_span";
     require_open(*this, operation);
     if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid span ID");
     if (spans_.size() >= span_limit) fail(-1, operation, id, "span limit is 256");
     if (object_index(spans_, id)) fail(-1, operation, id, "duplicate span ID");
     if (object_index(edges, id)) fail(-1, operation, id, "ID is already used by an edge");
+    if (object_index(anchored_boxes_, id)) fail(-1, operation, id, "ID is already used by an anchored box");
     if (!valid_text(label, 4096, true)) fail(-1, operation, id, "invalid span label");
     if (!bounded(source_offset) || !bounded(target_offset))
         fail(-1, operation, id, "span offsets must be finite and within the world limit");
@@ -1682,17 +1766,47 @@ void Document::add_span(std::string id, const std::string &source, Point source_
     else if (line != "solid") fail(-1, operation, id, "unknown line style (use solid, dashed or guide)");
     const auto head_style = parse_arrow_head(head, operation, id);
     const auto source_index = find_node(nodes, source, operation);
-    const auto target_index = find_node(nodes, target, operation);
-    if (source_index == target_index && near(source_offset, target_offset))
+    const auto target_index = loop_reach ? source_index : find_node(nodes, target, operation);
+    if (loop_reach) {
+        if (!std::isfinite(*loop_reach) || *loop_reach <= 0 || *loop_reach > position_limit)
+            fail(-1, operation, id, "loop reach must be finite, positive and within the world limit");
+        if (near(source_offset.y, target_offset.y))
+            fail(-1, operation, id, "loop endpoints must have different y offsets");
+        const auto rightmost = std::max(source_offset.x, target_offset.x);
+        const auto outer = rightmost + *loop_reach;
+        if (outer > position_limit || outer <= rightmost)
+            fail(-1, operation, id, "loop turn must extend right and stay within the world limit");
+    } else if (source_index == target_index && near(source_offset, target_offset)) {
         fail(-1, operation, id, "span endpoints on the same node coincide");
+    }
     advance_revision(*this);
     spans_.push_back({std::move(id), std::move(label), source_index, target_index,
-        source_offset, target_offset, line_style, head_style});
+        source_offset, target_offset, line_style, head_style, loop_reach});
+}
+void Document::add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
+    double height, std::string fill, std::string stroke) {
+    constexpr auto operation = "add_anchored_box";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid anchored box ID");
+    if (anchored_boxes_.size() >= anchored_box_limit) fail(-1, operation, id, "anchored box limit is 256");
+    if (object_index(anchored_boxes_, id)) fail(-1, operation, id, "duplicate anchored box ID");
+    if (object_index(edges, id)) fail(-1, operation, id, "ID is already used by an edge");
+    if (object_index(spans_, id)) fail(-1, operation, id, "ID is already used by a span");
+    if (!valid_box_dimensions(width, height))
+        fail(-1, operation, id, "dimensions must be finite and in (0,100000]");
+    if (!valid_paint(fill) || !valid_paint(stroke))
+        fail(-1, operation, id, "fill and stroke must be #RRGGBB colors");
+    const auto owner_index = find_node(nodes, owner, operation);
+    AnchoredBox box{std::move(id), std::move(fill), std::move(stroke), owner_index, offset, width, height};
+    if (!bounded(offset) || !bounded(box_corner(box, offset)))
+        fail(-1, operation, box.id, "anchored box offsets must be finite and within the world limit");
+    advance_revision(*this);
+    anchored_boxes_.push_back(std::move(box));
 }
 void Document::close() {
     closed = true; has_positions = false;
     nodes.clear(); containers.clear(); edges.clear(); spans_.clear(); constraints_.clear();
-    axis_relations_.clear(); edge_lengths_.clear();
+    anchored_boxes_.clear(); axis_relations_.clear(); edge_lengths_.clear();
 }
 void Document::move(const std::string &id, Point delta) {
     constexpr auto operation = "move";
@@ -1896,6 +2010,7 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     input->identity = identity; input->revision = revision; input->settings = settings;
     input->has_previous = has_positions; input->nodes = nodes; input->edges = edges;
     input->spans = spans_;
+    input->anchored_boxes = anchored_boxes_;
     input->containers = containers;
     input->constraints = constraints_;
     input->axis_relations = axis_relations_;
@@ -1906,6 +2021,7 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
 void Document::commit_edit(Document &candidate) noexcept {
     nodes.swap(candidate.nodes); containers.swap(candidate.containers); edges.swap(candidate.edges);
     spans_.swap(candidate.spans_);
+    anchored_boxes_.swap(candidate.anchored_boxes_);
     constraints_.swap(candidate.constraints_);
     axis_relations_.swap(candidate.axis_relations_);
     edge_lengths_.swap(candidate.edge_lengths_);
@@ -2020,10 +2136,12 @@ std::shared_ptr<const Snapshot> finish_result(const Document &document,
     validate_axis_relations(result->nodes, *input, operation);
     fit_containers(result->nodes, result->containers, true, operation);
     const auto spans = resolve_spans(*result, operation);
+    const auto box_origins = resolve_anchored_boxes(*result, operation);
     result->diagnostic = positions.diagnostic;
     const auto &spacing = connector_spacing_preset(document.connector_spacing());
     route(*result, spacing.ideal_distance);
-    serialize(*result, document.connector_style(), spacing.name, document.theme(), positions.preference(), spans);
+    serialize(*result, document.connector_style(), spacing.name, document.theme(), positions.preference(), spans,
+        box_origins);
     result->diagnostic.operation = operation;
     return result;
 }

@@ -65,11 +65,43 @@ def check_sequence(directory, source):
     require(list(nodes) == ids and sorted(centres.values()) == list(centres.values()), "participant column order")
     spans = model["spans"]
     require([s["id"] for s in spans] == ["lifeline-" + i for i in ids] + [r[1] for r in records], "authored timeline order")
+    activated = "activations on" in source.splitlines()
+    boxes = {box["id"]: box for box in model.get("anchored_boxes", [])}
+    expected = {"activation-" + row[1] for row in records if row[0] == "call"} if activated else set()
+    require(set(boxes) == expected, "one execution per call in activation mode")
+    if boxes:
+        paint_order = list(svg.iter())
+        box_rects = []
+        for box in boxes.values():
+            rect = svg.find(f".//{S}rect[@data-box-id='{box['id']}']")
+            require(rect is not None, "owned execution rectangle in SVG")
+            box_rects.append(paint_order.index(rect))
+            for key in ("x", "y", "width", "height"):
+                equal_number(float(rect.get(key)), box[key], f"drawn box {key}")
+            require(rect.get("fill") == box["fill"] and rect.get("stroke") == box["stroke"], "drawn box palette")
+            owner = nodes[box["owner"]]
+            equal_point(box["offset"], (box["x"] - owner["x"], box["y"] - owner["y"]), "owner-relative box")
+        for span in spans:
+            element = svg.find(f".//{S}g[@data-span-id='{span['id']}']")
+            layer = paint_order.index(element)
+            require(layer < min(box_rects) if span["line"] == "guide" else layer > max(box_rects),
+                    "lifelines sit behind executions and arrows in front")
+
+    # Stack entries name the receiving participant and the execution box opened by the call.
+    stack = []
+
+    def active_box(participant):
+        return next((box for owner, box in reversed(stack) if owner == participant), None)
+
+    def side(participant, box, right):
+        return centres[participant] if box is None else box["x"] + (box["width"] if right else 0)
+
     last_y = max(n["y"] + n["height"] for n in nodes.values())
     for i, span in enumerate(spans):
         group = svg.find(f"{S}g[@data-span-id='{span['id']}']")
         drawn = group.find(S + "path")
-        (x1, y1), (x2, y2) = span["points"]
+        points = span["points"]
+        (x1, y1), (x2, y2) = points[0], points[-1]
         require([list(c[-2:]) for c in parse_svg_path(drawn, span["id"])] == span["points"], "actual span endpoints")
         if i < len(ids):
             node = nodes[ids[i]]
@@ -78,18 +110,48 @@ def check_sequence(directory, source):
                     x1 == x2 and y2 > spans[-1]["points"][0][1] and drawn.get("stroke-dasharray") and
                     "marker-end" not in drawn.attrib, "continuous dashed lifeline")
             continue
-        kind, _, sender, receiver, label = records[i - len(ids)]
+        kind, event_id, sender, receiver, label = records[i - len(ids)]
         require((span["source"], span["target"], span["label"]) == (sender, receiver, label), "interaction identity")
-        equal_number(x1, centres[sender], "message from sender")
-        equal_number(x2, centres[receiver], "message to receiver")
-        require(y1 == y2 and y1 > last_y, "strictly increasing horizontal time rows")
-        last_y = y1
+        origin = active_box(sender)
+        if activated and kind == "call":
+            box = boxes["activation-" + event_id]
+            require(box["owner"] == receiver and box["height"] > 0, "execution belongs to callee")
+            equal_number(box["y"], y2, "execution begins on arrival")
+            parent = active_box(receiver)
+            if parent:
+                require(parent["x"] < box["x"] < parent["x"] + parent["width"] < box["x"] + box["width"] and
+                        parent["y"] < box["y"] and box["y"] + box["height"] < parent["y"] + parent["height"],
+                        "nested execution overlaps its parent sideways and fits within its lifetime")
+            else:
+                equal_number(box["x"] + box["width"] / 2, centres[receiver], "outer execution centred on lifeline")
+            stack.append((receiver, box))
+        elif activated:
+            owner, box = stack.pop()
+            require(owner == sender, "closing execution belongs to replying participant")
+            equal_number(box["y"] + box["height"], y1, "execution ends on departure")
+        destination = active_box(receiver)
+        equal_number(x1, side(sender, origin, centres[sender] <= centres[receiver]), "message leaves exposed side")
+        equal_number(x2, side(receiver, destination, centres[receiver] <= centres[sender]), "arrow lands on exposed side")
+        require(last_y < y1, "time advances beyond previous arrival")
+        last_y = y2
+        if sender == receiver:
+            require(len(points) == 4 and points[1][1] == y1 and points[2][1] == y2 and
+                    points[1][0] == points[2][0] > max(x1, x2) and y2 > y1, "self message turns right and down")
+            following = ids.index(sender) + 1
+            if following < len(ids):
+                require(points[1][0] < centres[ids[following]], "loop stays clear of the next lifeline")
+            vx, vy, vw, vh = map(float, svg.attrib["viewBox"].split())
+            require(all(vx < x < vx + vw and vy < y < vy + vh for x, y in points),
+                    "entire loop fits in the SVG viewBox")
+        else:
+            require(len(points) == 2 and y1 == y2, "message between participants stays horizontal")
         text = group.find(S + "text")
         require(text.text == label and float(text.get("y")) < y1, "caption above message")
         equal_point(xy(text), span["label_position"], "caption agrees with SVG")
         require(bool(drawn.get("stroke-dasharray")) == (kind == "reply") and
                 drawn.get("marker-end") == ("url(#arrow-open)" if kind == "reply" else "url(#arrow)"),
                 "call and reply notation")
+    require(not stack, "all displayed executions have returned")
     return centres
 
 
@@ -98,6 +160,11 @@ def main(directory, vm, program):
     sequence = (directory / "service.sequence").read_text()
     centres = check_sequence(directory, sequence)
     require(centres["api"] < centres["cache"] < centres["database"], "database call crosses Cache's column")
+    model, _ = outputs(directory, "sequence")
+    ending = [(s["id"], s["source"], s["target"]) for s in model["spans"][-5:]]
+    require(ending == [("assemble", "api", "api"), ("populate", "api", "cache"), ("stored", "cache", "api"),
+                       ("assembled", "api", "api"), ("response", "api", "client")],
+            "API caches the assembled summary during its nested execution and then replies to Client")
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch)
         path = out / "edited.sequence"
@@ -112,13 +179,51 @@ def main(directory, vm, program):
         subprocess.run(command, check=True, capture_output=True, text=True)
         widened = check_sequence(out, changed)
         require(widened["cache"] - widened["api"] > centres["cache"] - centres["api"], "caption widens its lanes")
-        path.write_text("sequence 1\nparticipant a A\ncall invalid a missing Example\n")
-        failure = subprocess.run(command, capture_output=True, text=True)
-        require(failure.returncode != 0 and ":3:" in failure.stdout + failure.stderr, "invalid participant identifies its line")
+        # A reentrant call from the left and a third execution on the last lane.
+        reentry = """sequence 1
+activations on
+participant a A
+participant b B
+call first a b Start
+call callback b a Callback
+call second a b Reenter
+call third b b Assemble a much wider local summary
+reply third_done b b Assembled
+reply second_done b a Reentered
+reply callback_done a b Called back
+reply first_done b a Finished
+"""
+        path.write_text(reentry)
+        subprocess.run(command, check=True, capture_output=True, text=True)
+        check_sequence(out, reentry)
+        legacy = "sequence 1\nparticipant a A\nparticipant b B\ncall one a b Unanswered\ncall local b b Local work\n"
+        path.write_text(legacy)
+        subprocess.run(command, check=True, capture_output=True, text=True)
+        check_sequence(out, legacy)
+        prefix = "sequence 1\nactivations on\nparticipant a A\nparticipant b B\n"
+        for invalid, line, reason in (
+            ("sequence 1\nparticipant a A\ncall invalid a missing Example\n", 3, "unknown participant"),
+            (prefix + "reply lost b a Unexpected\n", 5, "no open call"),
+            (prefix + "call one a b Start\ncall two a b Out of turn\n", 6, "current callee"),
+            (prefix + "call one a b Start\nreply two b b Wrong recipient\n", 6, "does not match call 'one'"),
+            (prefix + "call open a b Unanswered\n", 5, "unclosed call 'open'"),
+        ):
+            path.write_text(invalid)
+            failure = subprocess.run(command, capture_output=True, text=True)
+            diagnostic = failure.stdout + failure.stderr
+            require(failure.returncode != 0 and f"{path}:{line}:" in diagnostic and reason in diagnostic,
+                    f"failed interaction identifies source line {line}")
     for stem, shift in (("anchor-original", 0), ("anchor-moved", 20)):
         data, svg = outputs(directory, stem)
-        span, = data["spans"]
+        span, loop = data["spans"]
         require(span["points"] == [[40, 80], [220, 80 + shift]], "span follows only the moved owner")
+        require(loop["points"] == [[225, 122 + shift], [266, 122 + shift], [266, 140 + shift], [230, 140 + shift]],
+                "all loop bends follow the owner")
+        box, = data["anchored_boxes"]
+        require((box["x"], box["y"], box["width"], box["height"]) == (215, 60 + shift, 10, 162),
+                "box follows its owner without resizing")
+        _, top, _, height = map(float, svg.attrib["viewBox"].split())
+        require(box["y"] + box["height"] < top + height, "viewBox includes the bottom edge of the anchored box")
         run, = data["nodes"][1]["texts"]
         equal_point(run["point"], (220, 20 + shift), "text follows its owner")
         require(svg.find(f".//{S}text[@data-text-id='caption']").text == "B & <C>", "escaped text run")

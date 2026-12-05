@@ -860,7 +860,7 @@ same registry and document methods.
   diagram paint on the next render. Captured positions and published snapshots
   remain valid. The ordinary document starts with its original appearance.
 
-### UML object and sequence examples (STEP05.1)
+### UML objects and sequences (STEP05.1–STEP05.2)
 
 The [Service object snapshot](examples/service.objects) declares four named
 instances. The [Rexx object shape](examples/rexx/uml_objects.crexx) reads
@@ -871,27 +871,47 @@ the objects. [UML instance specifications](https://www.ibm.com/docs/en/dma?topic
 
 The [cache-miss interaction](examples/service.sequence) uses a separate
 [Rexx sequence reader](rexx/diagram_sequence.crexx). Each `participant`
-introduces a column. Each `call` or `reply` introduces a row. IDs remain
-stable when a message changes rows. For example:
+introduces a column. Each `call` or `reply` introduces a time row. IDs remain
+stable when a message changes rows. This excerpt follows the API lifeline:
 
 ```text
 sequence 1
+activations on
+participant client Client
 participant api API
 participant cache Cache
+call request client api Fetch summary
 call lookup api cache Look up summary
 reply miss cache api Cache miss
+call assemble api api Assemble summary
+reply assembled api api Summary ready
+reply response api client Account summary
 ```
 
 Headers sit above dashed lifelines. A call uses a solid line and filled
 arrowhead, and a reply uses a dashed line and open arrowhead. A message
 crossing another participant's column keeps its time row. The reader spaces
-columns for header sizes and estimated caption widths. It accepts whole-line
-`//` comments. Declare participants before referencing them. This first
-format supports calls and replies between distinct participants. Self-calls,
-activation bars and combined fragments are future work.
+columns for header sizes, estimated caption widths and self-call loops. It
+accepts whole-line `//` comments. Declare participants before referencing them.
 [UML sequence notation](https://developer.ibm.com/articles/the-sequence-diagram/)
 
-Three public document methods support the examples:
+`activations on` before the first message opts into a synchronous call stack.
+A call opens an execution bar on the receiver at the arrow tip. Its matching
+reply closes the bar where the reply starts. In the geometry export, the
+bar for `call assemble` has the stable ID `activation-assemble` and names
+`api` as its owner. While a call is open, its
+receiver can make another call or reply to its caller. The reader diagnoses an
+out-of-order message at its source line and an unanswered call at its opening
+line. Omit the directive for a free sequence of messages without bars.
+
+Using the same participant for sender and receiver draws a rightward loop.
+In the Service example, `assemble` leaves API's outer bar, steps down, and
+enters the darker bar to its right. The Cache write leaves this inner bar.
+After Cache acknowledges the write, the dashed `assembled` loop hands control
+back to the outer bar before API replies to Client. Combined fragments and
+concurrent executions remain outside this reader.
+
+The public document methods used here are:
 
 - `add_node_text(node,id,text,x,y,align,style)` places a named single-line
   run at unit-box coordinates on the node. Alignments are `start`, `middle`,
@@ -908,8 +928,18 @@ Three public document methods support the examples:
   geometry). The optional caption is centred above the midpoint. Spans use the
   selected theme, follow their owners, and can cross other lines or boxes.
   An authored span retains its own ID, owner IDs, offsets and world endpoints
-  in `spans[]`. Spans draw in declaration order beneath the node bodies.
-  Graph positioning and routed-edge metrics operate on graph edges only.
+  in `spans[]`.
+- `add_loop_span(id,owner,sx,sy,tx,ty,reach,label,line,head)` uses two local
+  endpoints on the same node. Its two bends sit `reach` points to the right of
+  the farther endpoint. The endpoints must differ in height and reach must
+  be positive. SVG and `spans[].points` expose the same four-point path.
+- `add_anchored_box(id,owner,x,y,width,height,fill,stroke)` attaches a
+  rectangle to the owner's top left in points. Supply a positive size and
+  `#RRGGBB` colours. JSON `anchored_boxes[]` records the owner, local offset,
+  resolved rectangle and colours. In a drawing with boxes, guide spans draw
+  first, followed by boxes in declaration order and then message spans.
+  Both rectangles and spans follow the owner when moved. Graph positioning
+  and routed-edge metrics operate on graph edges only.
 
 ## Decisions for later increments
 
@@ -1118,6 +1148,14 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    library and geometry contracts (AC07).
    **STEP05.1 — Done (local slice). UML authoring examples (AC07).** Object
    instances and chronological interactions use generic text runs and anchored spans.
+   **STEP05.2 — Done (local slice). Nested activations and self-calls (AC07).**
+   The cache-miss interaction shows API assembling and caching a summary during
+   a nested execution before replying to Client. In `activations on` mode Rexx
+   pairs synchronous calls and replies, offsets nested executions and attaches
+   messages to the facing side of the active bar.
+   Node-relative rectangles and rightward loop spans carry the drawing through
+   RXPA into SVG and geometry JSON. The package checks cover nesting, movement
+   with the owning node, invalid call stacks and existing sequence files.
 6. **STEP06 — Open: qualify the diagram outcome.** Depends on STEP04–STEP05.
    Complete the agreed visual corpus comparison and supported delivery checks;
    document capability limits and unresolved outcomes (AC08–AC09).

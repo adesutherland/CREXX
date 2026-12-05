@@ -92,6 +92,13 @@ struct Span {
     Point source_offset, target_offset;
     SpanLine line;
     ArrowHead head;
+    std::optional<double> loop_reach;
+};
+struct AnchoredBox {
+    std::string id, fill, stroke;
+    std::size_t owner;
+    Point offset;
+    double width, height;
 };
 struct AboveConstraint {
     std::string id;
@@ -120,6 +127,7 @@ struct LayoutInput {
     std::vector<Container> containers;
     std::vector<Edge> edges;
     std::vector<Span> spans;
+    std::vector<AnchoredBox> anchored_boxes;
     std::vector<AboveConstraint> constraints;
     std::vector<AxisRelation> axis_relations;
     std::vector<EdgeLength> edge_lengths;
@@ -181,6 +189,10 @@ struct Document {
     void add_span(std::string id, const std::string &source, Point source_offset,
         const std::string &target, Point target_offset, std::string label,
         std::string_view line, std::string_view head);
+    void add_loop_span(std::string id, const std::string &owner, Point source_offset, Point target_offset,
+        double reach, std::string label, std::string_view line, std::string_view head);
+    void add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
+        double height, std::string fill, std::string stroke);
     void close();
     void move(const std::string &id, Point delta);
     void pin(const std::string &id, Point anchor);
@@ -209,9 +221,13 @@ private:
     ConnectorStyle connector_style_ = ConnectorStyle::Square;
     ConnectorSpacing connector_spacing_ = ConnectorSpacing::Compact;
     std::vector<Span> spans_;
+    std::vector<AnchoredBox> anchored_boxes_;
     std::vector<AboveConstraint> constraints_;
     std::vector<AxisRelation> axis_relations_;
     std::vector<EdgeLength> edge_lengths_;
+    void add_span(std::string id, const std::string &source, Point source_offset, const std::string &target,
+        Point target_offset, std::string label, std::string_view line, std::string_view head,
+        std::optional<double> loop_reach);
     void check_constraint_id(const std::string &id, const char *operation) const;
     void add_axis_relation(std::string id, std::string_view axis, const std::string &first,
         const std::string &second, std::optional<double> gap, const char *operation);

@@ -146,7 +146,8 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, set_edge_head, add_span, layout, last_result, doc_diagnostic, close,
+enum class Operation { create, add_node, set_node_drawing, add_edge, set_edge_head, add_span,
+                       add_loop_span, add_anchored_box, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine, add_node_text,
@@ -182,6 +183,16 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.add_span(id(1), id(2), {GETFLOAT(args[3]), GETFLOAT(args[4])},
             id(5), {GETFLOAT(args[6]), GETFLOAT(args[7])}, input(args[8], name, 4096), id(9), id(10));
+        break;
+    case Operation::add_loop_span:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.add_loop_span(id(1), id(2), {GETFLOAT(args[3]), GETFLOAT(args[4])},
+            {GETFLOAT(args[5]), GETFLOAT(args[6])}, GETFLOAT(args[7]), input(args[8], name, 4096), id(9), id(10));
+        break;
+    case Operation::add_anchored_box:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.add_anchored_box(id(1), id(2), {GETFLOAT(args[3]), GETFLOAT(args[4])},
+            GETFLOAT(args[5]), GETFLOAT(args[6]), input(args[7], name, 7), input(args[8], name, 7));
         break;
     case Operation::add_container: doc.add_container(id(1), input(args[2], name, 4096), GETFLOAT(args[3])); break;
     case Operation::set_parent: doc.set_parent(id(1), id(2)); break;
@@ -248,6 +259,8 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::add_edge:
         case Operation::set_edge_head:
         case Operation::add_span:
+        case Operation::add_loop_span:
+        case Operation::add_anchored_box:
         case Operation::move:
         case Operation::pin:
         case Operation::unpin:
@@ -514,6 +527,8 @@ DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_edge, add_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
 DIAGRAM_METHOD(add_span, add_span)
+DIAGRAM_METHOD(add_loop_span, add_loop_span)
+DIAGRAM_METHOD(add_anchored_box, add_anchored_box)
 DIAGRAM_METHOD(add_port, add_port)
 DIAGRAM_METHOD(pin_axis, pin_axis)
 DIAGRAM_METHOD(unpin_axis, unpin_axis)
@@ -659,6 +674,10 @@ ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,sour
 ADDMETHODPROC(set_edge_head, "diagram.document", "set_edge_head", ".int", "id=.string,head=.string");
 ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
     "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");
+ADDMETHODPROC(add_loop_span, "diagram.document", "add_loop_span", ".int",
+    "id=.string,owner=.string,sx=.float,sy=.float,tx=.float,ty=.float,reach=.float,label=.string,line=.string,head=.string");
+ADDMETHODPROC(add_anchored_box, "diagram.document", "add_anchored_box", ".int",
+    "id=.string,owner=.string,x=.float,y=.float,width=.float,height=.float,fill=.string,stroke=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");
 ADDMETHODPROC(last_result, "diagram.document", "last_result", ".diagram..result", "");
 ADDMETHODPROC(document_diagnostic, "diagram.document", "diagnostic", ".diagram..diagnostic", "");

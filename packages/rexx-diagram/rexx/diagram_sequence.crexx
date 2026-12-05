@@ -58,21 +58,38 @@ build_sequence: procedure = .string
   constant HEADER_GAP = 32.0
   constant LIFELINE_TAIL = 28.0
   constant LIFELINE_PREFIX = "lifeline-"
+  constant ACTIVATION_PREFIX = "activation-"
+  constant BAR_HALF_WIDTH = 7.0
+  constant LOOP_HEIGHT = 20.0
   if document.set_theme("#F8FAFC", "#FFFFFF", "#CCD8E1", "#38536A", "#152D40") \= 0 then
     return document.diagnostic().message()
 
   participants = .string[]
   widths = .float[]
+  active_levels = .int[]
+  right_extents = .float[]
   event_ids = .string[]
   event_lines = .int[]
   senders = .int[]
   receivers = .int[]
+  source_offsets = .float[]
+  target_offsets = .float[]
   caption_spans = .float[]
+  row_tops = .float[]
+  parent_calls = .int[]
+  bar_levels = .int[]
+  bar_bottoms = .float[]
   header_line = 0
+  activations = 0
+  open_call = 0
+  row_y = HEADER_HEIGHT + FIRST_ROW_GAP
   row = .int
   lane = .int
   sender = .int
   receiver = .int
+  source_level = .int
+  target_level = .int
+  span_status = .int
   do record = 1 to source[0]
     line_number = record
     line = source[record]
@@ -100,6 +117,14 @@ build_sequence: procedure = .string
         lane = participants[0] + 1
         participants[lane] = id
         widths[lane] = width
+        active_levels[lane] = 0
+        right_extents[lane] = 0.0
+      end
+      when command == "activations" then do
+        if count \= 2 | id \== "on" then return "expected activations on"
+        if activations then return "duplicate activations declaration"
+        if event_lines[0] > 0 then return "activations on must precede the first message"
+        activations = 1
       end
       when command == "call" | command == "reply" then do
         if count < 5 then return "expected " || command || " ID SENDER RECEIVER LABEL"
@@ -108,13 +133,65 @@ build_sequence: procedure = .string
         receiver = find_id(participants, word(line, 4))
         if sender = 0 then return "unknown participant '" || word(line, 3) || "'"
         if receiver = 0 then return "unknown participant '" || word(line, 4) || "'"
-        if sender = receiver then return "self messages are unsupported"
         row = event_lines[0] + 1
         event_ids[row] = id
         event_lines[row] = record
         senders[row] = sender
         receivers[row] = receiver
         caption_spans[row] = label_width(subword(line, 5)) + 26.0
+        row_tops[row] = row_y
+        source_offsets[row] = 0.0
+        target_offsets[row] = 0.0
+        bar_levels[row] = 0
+        parent_calls[row] = open_call
+        bar_bottoms[row] = 0.0
+
+        if activations then do
+          source_level = active_levels[sender]
+          if command == "call" then do
+            if open_call > 0 then do
+              callee = receivers[open_call]
+              if sender \= callee then
+                return "call '" || id || "' must come from current callee '" || participants[callee] || "'"
+            end
+            if binlength((ACTIVATION_PREFIX || id) as .binary) > 256 then return "call ID is too long for an activation ID"
+            target_level = active_levels[receiver] + 1
+            active_levels[receiver] = target_level
+            bar_levels[row] = target_level
+            open_call = row
+          end
+          else do
+            if open_call = 0 then return "reply '" || id || "' has no open call"
+            if sender \= receivers[open_call] | receiver \= senders[open_call] then
+              return "reply '" || id || "' does not match call '" || event_ids[open_call] || "' opened at line " || event_lines[open_call]
+            bar_bottoms[open_call] = row_y
+            active_levels[sender] = source_level - 1
+            target_level = active_levels[receiver]
+            open_call = parent_calls[open_call]
+          end
+
+          /* The call arrives at the new bar and a reply leaves the closing
+             bar. With a self reply the arrival sees the remaining bar. */
+          if source_level > 0 then do
+            source_offsets[row] = (source_level as .float) * BAR_HALF_WIDTH
+            if sender > receiver then source_offsets[row] = source_offsets[row] - 2.0 * BAR_HALF_WIDTH
+          end
+          if target_level > 0 then do
+            target_right = (target_level as .float) * BAR_HALF_WIDTH
+            target_offsets[row] = target_right
+            if sender < receiver then target_offsets[row] = target_right - 2.0 * BAR_HALF_WIDTH
+            if target_right > right_extents[receiver] then right_extents[receiver] = target_right
+          end
+        end
+
+        if sender = receiver then do
+          loop_right = source_offsets[row]
+          if target_offsets[row] > loop_right then loop_right = target_offsets[row]
+          loop_right = loop_right + caption_spans[row]
+          if loop_right > right_extents[sender] then right_extents[sender] = loop_right
+          row_y = row_y + LOOP_HEIGHT
+        end
+        row_y = row_y + ROW_HEIGHT
       end
       otherwise return "unknown declaration '" || command || "'"
     end
@@ -124,35 +201,61 @@ build_sequence: procedure = .string
   if header_line = 0 then return "expected sequence 1"
   line_number = header_line
   if event_lines[0] = 0 then return "expected at least one call or reply"
+  if open_call > 0 then do
+    line_number = event_lines[open_call]
+    caller = participants[senders[open_call]]
+    callee_id = participants[receivers[open_call]]
+    return "unclosed call '" || event_ids[open_call] || "' (expected reply from '" || callee_id || "' to '" || caller || "')"
+  end
 
   /* Propagate the centre-to-centre distances from left to right. Each lane
-     clears the preceding header and must satisfy every caption ending here. */
+     clears the preceding header, bars and loops and fits each caption
+     between the actual endpoints of a straight message. */
   centers = .float[]
   centers[1] = widths[1] / 2.0
   do lane = 2 to participants[0]
     previous = lane - 1
     centers[lane] = centers[previous] + (widths[previous] + widths[lane]) / 2.0 + HEADER_GAP
+    needed = centers[previous] + right_extents[previous] + HEADER_GAP + BAR_HALF_WIDTH
+    if needed > centers[lane] then centers[lane] = needed
     do row = 1 to event_lines[0]
       earlier = senders[row]
       later = receivers[row]
+      if earlier = later then iterate
+      gap = caption_spans[row] + source_offsets[row] - target_offsets[row]
       if earlier > later then do
         earlier = receivers[row]
         later = senders[row]
+        gap = caption_spans[row] + target_offsets[row] - source_offsets[row]
       end
       if later \= lane then iterate
-      needed = centers[earlier] + caption_spans[row]
+      needed = centers[earlier] + gap
       if needed > centers[lane] then centers[lane] = needed
     end
   end
 
-  row_y = HEADER_HEIGHT + FIRST_ROW_GAP
-  bottom = row_y + (event_lines[0] - 1) * ROW_HEIGHT + LIFELINE_TAIL
+  bottom = row_y - ROW_HEIGHT + LIFELINE_TAIL
   do lane = 1 to participants[0]
     participant = participants[lane]
     lifeline_id = LIFELINE_PREFIX || participant
     middle = widths[lane] / 2.0
     span_status = document.add_span(lifeline_id, participant, middle, HEADER_HEIGHT, participant, middle, bottom, "", "guide", "none")
     if span_status \= 0 then return document.diagnostic().message()
+  end
+  /* Insert outer executions before their overlapping inner executions. */
+  do row = 1 to event_lines[0]
+    level = bar_levels[row]
+    if level = 0 then iterate
+    line_number = event_lines[row]
+    lane = receivers[row]
+    bar_x = widths[lane] / 2.0 + ((level - 2) as .float) * BAR_HALF_WIDTH
+    bar_top = row_tops[row]
+    if senders[row] = lane then bar_top = bar_top + LOOP_HEIGHT
+    bar_fill = "#EEF5FB"
+    if level > 1 then bar_fill = "#C8DEF0"
+    activation_id = ACTIVATION_PREFIX || event_ids[row]
+    if document.add_anchored_box(activation_id, participants[lane], bar_x, bar_top, 2.0 * BAR_HALF_WIDTH, bar_bottoms[row] - bar_top, bar_fill, "#86A7BE") \= 0 then
+      return "call '" || event_ids[row] || "': " || document.diagnostic().message()
   end
   do row = 1 to event_lines[0]
     line_number = event_lines[row]
@@ -168,12 +271,16 @@ build_sequence: procedure = .string
     message_id = event_ids[row]
     source_id = participants[sender]
     target_id = participants[receiver]
-    source_x = widths[sender] / 2.0
-    target_x = widths[receiver] / 2.0
+    source_x = widths[sender] / 2.0 + source_offsets[row]
+    target_x = widths[receiver] / 2.0 + target_offsets[row]
+    row_y = row_tops[row]
     caption = subword(event, 5)
-    if document.add_span(message_id, source_id, source_x, row_y, target_id, target_x, row_y, caption, line_style, head) \= 0 then
+    if sender = receiver then
+      span_status = document.add_loop_span(message_id, source_id, source_x, row_y, target_x, row_y + LOOP_HEIGHT, caption_spans[row], caption, line_style, head)
+    else
+      span_status = document.add_span(message_id, source_id, source_x, row_y, target_id, target_x, row_y, caption, line_style, head)
+    if span_status \= 0 then
       return "message '" || message_id || "': " || document.diagnostic().message()
-    row_y = row_y + ROW_HEIGHT
   end
 
   line_number = header_line
