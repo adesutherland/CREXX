@@ -1042,6 +1042,49 @@ their geometry JSON. To try edits, run `object_example-linked` or
 `sequence_example-linked` from `slice/` with `rxvm` and the same provider path
 as above. Pass an existing output directory and the edited input file after `-a`.
 
+### Inspecting the Service routes into Database
+
+The comparison target writes `slice/compare/database-inspection.svg`. Each
+panel uses the original SVG. The outlined region in the overview is enlarged
+below it, at an identical scale for both versions. From the package directory:
+
+```sh
+plots=cmake-build-debug/slice/compare
+python3 examples/diagram_inspector.py "$plots/spacing-db-compact.svg" \
+  "$plots/spacing-db-compact.json" db
+python3 examples/inspect_comparison.py \
+  "$plots/spacing-db-compact.svg" "$plots/spacing-db-adaptive.svg" \
+  --target db --labels Compact Adaptive --output "$plots/database-inspection.svg"
+```
+
+The first command reports incoming edge IDs, attachments, stroke widths and
+projected parallel runs in world points. Each run identifies its segments,
+direction, interval and bounds. Centreline distance measures the two track
+positions. Subtracting half of each stroke width gives signed clearance between
+the two strokes. Other marks, including a container border between the routes,
+can occupy this space. For each incoming route the inspector also reports
+parallel borders of its enclosing frames within 12 pt, including the length
+beside the border and the signed stroke clearance. A negative value means
+the two strokes overlap. Shared terminal runs have their own classification.
+The comparison defaults to the longest matching separated run for the two
+incoming routes. Supply `--edges ID ID` to choose a pair or add
+`--segments N N` to zoom to specific zero-based segments in that order.
+The pilot measures orthogonal lines in native diagram SVG/JSON pairs.
+It reports curved routes as unsupported for spacing and still identifies
+their endpoints. Counts distinguish graph edges, guide spans and anchored
+boxes. A generic authored span requires format information to identify it as
+a sequence message.
+
+For a blind reading, rasterize the two full `spacing-db-*.svg` diagrams at
+the same 920 px width. Give separate readers one anonymously named image
+apiece and withhold the source, metrics, crops and mode names. Ask which
+boxes feed Database, where each line arrives, which box feeds Audit and
+where a route becomes difficult to follow. Record answers and uncertainties
+before showing the other image. Collect preferences for tracing and overall
+appearance separately. Then reveal the inputs and inspect the routes.
+In these fixtures Cache and Worker both feed `db.west` and Worker also feeds
+Audit. The later Service cylinder example has separate named inputs.
+
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
 registers that same bounded component check.
@@ -1160,8 +1203,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    Complete the agreed visual corpus comparison and supported delivery checks;
    document capability limits and unresolved outcomes (AC08–AC09).
 
-   **STEP06.1 — Proposed pilot. Reading and inspecting diagrams (AC08).**
-   Start with the Service routes into Database and the cache-miss sequence.
+   **STEP06.1 — In progress. Reading and inspecting diagrams (AC08).**
+   The compact/adaptive Service inspection is implemented. The cache-miss
+   reading and pinned Mermaid comparison remain open.
    Record a few reading questions and their answers from the source, including
    which connector reaches each Database port and which API execution writes
    to Cache. Present each render on its own at its intended display size.

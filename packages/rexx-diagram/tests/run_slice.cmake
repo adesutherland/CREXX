@@ -123,6 +123,10 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
         "${OUTPUT_ROOT}/compare")
     run("visual edit comparison" "${PYTHON}" "${SOURCE_ROOT}/examples/visual_edit_gallery.py"
         "${OUTPUT_ROOT}/compare")
+    set(compare_dir "${OUTPUT_ROOT}/compare")
+    run("Database connector inspection" "${PYTHON}" "${SOURCE_ROOT}/examples/inspect_comparison.py"
+        "${compare_dir}/spacing-db-compact.svg" "${compare_dir}/spacing-db-adaptive.svg"
+        --target db --labels Compact Adaptive --output "${compare_dir}/database-inspection.svg")
     configure_file("${SOURCE_ROOT}/examples/connector-styles.html"
         "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")
@@ -141,6 +145,7 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
         if(NOT last_output MATCHES "RXDIAGRAM_VISUAL_EDITS_OK")
             message(FATAL_ERROR "Visual edit checker did not report completion")
         endif()
+        run("Database inspection checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_inspection.py" "${compare_dir}")
         run("positioning geometry/metrics checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_positioning.py"
             "${OUTPUT_ROOT}/compare" "${OUTPUT_ROOT}/positioning")
         if(NOT last_output MATCHES "RXDIAGRAM_POSITIONING_GEOMETRY_OK")
