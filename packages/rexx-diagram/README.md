@@ -1042,6 +1042,58 @@ their geometry JSON. To try edits, run `object_example-linked` or
 `sequence_example-linked` from `slice/` with `rxvm` and the same provider path
 as above. Pass an existing output directory and the edited input file after `-a`.
 
+### Published measures for diagram quality
+
+- **Graph layout.** Purchase formalised crossings, bends and orthogonality
+  among seven graph-drawing criteria. The existing Service galleries count
+  crossings and bends. Mooney et al. extend ten metrics to polylines and
+  curves and publish a reference implementation. Their approach to crossing
+  angles on drawn paths is worth evaluating for the rounded-connector
+  inspector. [Purchase, 2002](https://www.sciencedirect.com/science/article/pii/S1045926X02902326) ·
+  [Mooney et al., 2025](https://doi.org/10.4230/LIPIcs.GD.2025.30) ·
+  [Reference implementation](https://github.com/gavjmooney/geg)
+- **Visual complexity.** Rosenholtz et al. measured rendered clutter using
+  feature congestion, subband entropy and edge density. These offer an
+  experiment for fixed-size crops: does the local measure predict which
+  routes readers lose? Service v1 records structural counts separately.
+  [Rosenholtz et al., 2007](https://doi.org/10.1167/7.2.17)
+- **Path tracing.** In a shortest-path task on spring layouts, Ware et al.
+  found that directional continuity and crossings along the path helped
+  explain response time after accounting for the number of edges in the path.
+  The Service profile checks local ink clearance and arrival separation.
+  Summed direction changes in degrees along a declared path are a candidate
+  for a future tracing measure. [Ware et al., 2002](https://www.cs.kent.edu/~jmaletic/cs63903/papers/Ware02.pdf)
+- **Composition.** Ngo et al. defined measures of balance and proportion for
+  screen layouts. Occupied aspect ratio and balance about a frame centre can
+  describe same-content renders. A wide sequence diagram or an asymmetric
+  dependency graph may reflect the content, so assess these measures against
+  the diagram's purpose. Service v1 checks declared peer alignment and spacing.
+  [Ngo et al., 2003](https://www.sciencedirect.com/science/article/pii/S0020025502004048)
+- **Contrast.** Service v1 uses the WCAG AA minimum of 4.5:1 for ordinary
+  text as its label rule. The next check to try is the minimum contrast of
+  each required connector and arrowhead against its actual adjacent colours,
+  reporting the weakest segment by ID. WCAG AA specifies 3:1 for parts of
+  graphics needed to understand the content, subject to its essential
+  presentation exception. [WCAG 2.2 §1.4.3](https://www.w3.org/TR/WCAG22/#contrast-minimum),
+  [§1.4.11](https://www.w3.org/TR/WCAG22/#non-text-contrast)
+- **Colour difference.** Service v1 checks paint consistency within a role and
+  whether the role fills differ. CIEDE2000 could report an estimated perceived
+  difference between two CIELAB colours under reference viewing conditions.
+  Use it to describe swatch differences and use contrast to assess legibility.
+  [ISO/CIE 11664-6:2022](https://www.cie.co.at/publications/colorimetry-part-6-ciede2000-colour-difference-formula-1)
+- **Palette harmony.** Cohen-Or et al. fit an image's hues to harmonic
+  templates. A future Rexx profile could measure fit to an author's chosen
+  template on the role swatches. Keep a contrasting warning or storage
+  accent intentional, and test whether a closer fit actually improves blind
+  preference. [Cohen-Or et al., 2006](https://igl.ethz.ch/projects/color-harmonization/)
+- **Colour preference.** Schloss and Palmer measured harmony, preference for
+  the pair and preference for the foreground on its background. The ratings
+  differed by question, and people varied in how much they liked harmonious
+  pairs. Ask reviewers about actual rendered palettes. [Schloss and Palmer, 2011](https://link.springer.com/article/10.3758/s13414-010-0027-0)
+- **Diagram purpose.** UML preferences gave different priorities from earlier
+  abstract-graph experiments. Keep comprehension tasks and appearance review
+  specific to the notation and the reading task. [Purchase et al., 2002](https://www.jgaa.info/index.php/jgaa/article/view/paper54)
+
 ### Inspecting the Service routes into Database
 
 The comparison target writes `slice/compare/database-inspection.svg`. Each
@@ -1084,6 +1136,47 @@ before showing the other image. Collect preferences for tracing and overall
 appearance separately. Then reveal the inputs and inspect the routes.
 In these fixtures Cache and Worker both feed `db.west` and Worker also feeds
 Audit. The later Service cylinder example has separate named inputs.
+
+### Running the deterministic Service scorecard
+
+`rexx_diagram_compare` builds and runs the [Rexx profile](examples/rexx/service_score_profile.crexx)
+and writes `slice/scorecard/service-profile.json`. The public measurement
+tool accepts this profile and one native SVG/geometry pair. The comparison
+target also produces `service-scorecard.svg` and the full rule evidence in
+`service-scorecard.json` in the same directory. To inspect another render
+with the compiled Service profile, run from this package:
+
+```sh
+slice=cmake-build-debug/slice
+python3 examples/diagram_scorecard.py "$slice/scorecard/service-profile.json" \
+  "$slice/authoring/service-midnight.svg" "$slice/authoring/service-midnight.json"
+```
+
+The Rexx profile owns the object selection, paint roles, comparison operators
+and targets. The evaluator supplies the named measurements. A rule contributes
+one pass, one failure or one unmeasured result to its group. The denominator
+always includes all rules in that group. The JSON retains the inputs, units,
+observations and thresholds so an author can explain a change. Complexity
+is reported as raw counts. There is no weighting across groups.
+
+- **Required** checks API's pin and the membership of Cache and Worker in Service.
+- **Composition** measures the horizontal centre difference of the two peers
+  and deviation from their requested 36 pt vertical gap (0.5 pt tolerance).
+- **Traceability** asks for at least 4 pt between connector strokes, 1 pt
+  from the frame stroke and 8 pt between arrivals. Gap rules consider runs
+  with at least 24 pt of common projection. These are Service authoring
+  choices. Rounded routes can be scored for endpoint separation, while
+  v1 leaves their stroke-clearance rules unmeasured.
+- **Palette** checks the weakest node-label contrast, consistency of fill
+  and outline among ordinary boxes, and a distinct storage fill. Exact paint
+  differences, as used here, do not quantify perceived colour separation.
+  The 4.5:1 contrast rule applies to the rendered opaque node labels on
+  their own body fills. It covers a specific part of accessibility.
+
+Read the pairs independently. Compact and adaptive share the plain rectangular
+Database with one input port. Daylight and midnight use the same cylinder and
+separate ports, with identical paths. The comparison verifies the expected
+invariants before it renders the scorecard.
 
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
@@ -1230,6 +1323,19 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    appearance separately. Use common rendered measurements for both systems;
    cREXX-specific diagnostics can then explain a finding and guide one edit.
    Full corpus selection, visual acceptance and delivery qualification stay open.
+
+   **STEP06.2 — Done for the first local Service scorecard (AC08).** A
+   versioned, executable Rexx profile declares the Service identities, paint
+   roles, thresholds and rules. Report required constraints, raw complexity
+   and independent composition, traceability and palette scores. Every rule
+   retains its measured value, units, affected IDs and outcome. An unsupported
+   measurement stays visible in the denominator. The maintained examples
+   compare compact with adaptive on identical nodes, and daylight with
+   midnight on identical paths. The checks cover reproducibility, changed
+   policy, a lost pin and a deliberately degraded label. At the corpus stage,
+   score the untouched first render and a specific authored edit separately.
+   Record what was edited and repeat the blind reading. Adrian's appearance
+   preference and the Mermaid comparison remain open acceptance evidence.
 
 Each implementation increment selects small checks for its changed mechanism.
 Broader product integration and visual acceptance belong to STEP06; this plan

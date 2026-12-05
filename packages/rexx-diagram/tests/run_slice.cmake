@@ -127,6 +127,11 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
     run("Database connector inspection" "${PYTHON}" "${SOURCE_ROOT}/examples/inspect_comparison.py"
         "${compare_dir}/spacing-db-compact.svg" "${compare_dir}/spacing-db-adaptive.svg"
         --target db --labels Compact Adaptive --output "${compare_dir}/database-inspection.svg")
+    set(score_dir "${OUTPUT_ROOT}/scorecard")
+    consumer(service_score_profile "${SOURCE_ROOT}/examples/rexx/service_score_profile.crexx"
+        "${score_dir}" RXDIAGRAM_SERVICE_PROFILE_OK)
+    run("Service scorecard" "${PYTHON}" "${SOURCE_ROOT}/examples/service_scorecard.py"
+        "${compare_dir}" "${authoring_dir}" "${score_dir}")
     configure_file("${SOURCE_ROOT}/examples/connector-styles.html"
         "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")
@@ -146,6 +151,8 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
             message(FATAL_ERROR "Visual edit checker did not report completion")
         endif()
         run("Database inspection checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_inspection.py" "${compare_dir}")
+        run("deterministic Service scorecard checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_scorecard.py"
+            "${compare_dir}" "${authoring_dir}" "${score_dir}")
         run("positioning geometry/metrics checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_positioning.py"
             "${OUTPUT_ROOT}/compare" "${OUTPUT_ROOT}/positioning")
         if(NOT last_output MATCHES "RXDIAGRAM_POSITIONING_GEOMETRY_OK")
