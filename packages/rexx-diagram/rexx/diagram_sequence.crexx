@@ -1,0 +1,204 @@
+/**
+ * Read and lay out the sequence format shown in examples/service.sequence.
+ * @docType library
+ */
+options levelb
+namespace diagram_sequence expose read_sequence
+import diagram
+import diagram_shapes
+import diagram_text
+import rxfnsb
+
+/**
+ * @param path UTF-8 sequence source
+ * @param error receives the source path, physical line and error message on failure
+ * @return laid-out document with the sequence palette, or an uninitialized document on failure
+ */
+read_sequence: procedure = .diagram..document
+  arg path = .string, expose error = .string
+  failure = .diagram..document
+  error = ""
+  if path == "" then do
+    error = ":1: expected a sequence file path"
+    return failure
+  end
+  source = .string[]
+  line_number = 1
+  do
+    source = diagram_text..read_source(path, line_number)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line_number || ": " || problem.message()
+    return failure
+  end
+  if source[0] > 1024 then do
+    error = path || ":1025: sequence text exceeds 1024 lines"
+    return failure
+  end
+
+  document = .diagram..document()
+  line_number = 1
+  message = .string
+  do
+    message = build_sequence(source, document, line_number)
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failure
+  end
+  if message == "" then return document
+  error = path || ":" || line_number || ": " || message
+  call document.close()
+  return failure
+
+build_sequence: procedure = .string
+  arg source = .string[], document = .diagram..document, expose line_number = .int
+  constant HEADER_HEIGHT = 38.0
+  constant ROW_HEIGHT = 37.0
+  constant FIRST_ROW_GAP = 45.0
+  constant HEADER_GAP = 32.0
+  constant LIFELINE_TAIL = 28.0
+  constant LIFELINE_PREFIX = "lifeline-"
+  if document.set_theme("#F8FAFC", "#FFFFFF", "#CCD8E1", "#38536A", "#152D40") \= 0 then
+    return document.diagnostic().message()
+
+  participants = .string[]
+  widths = .float[]
+  event_ids = .string[]
+  event_lines = .int[]
+  senders = .int[]
+  receivers = .int[]
+  caption_spans = .float[]
+  header_line = 0
+  row = .int
+  lane = .int
+  sender = .int
+  receiver = .int
+  do record = 1 to source[0]
+    line_number = record
+    line = source[record]
+    count = words(line)
+    command = word(line, 1)
+    if count = 0 | left(command, 2) == "//" then iterate
+    if header_line = 0 then do
+      if command \== "sequence" | count \= 2 | word(line, 2) \== "1" then return "expected sequence 1"
+      header_line = record
+      iterate
+    end
+
+    id = word(line, 2)
+    select
+      when command == "participant" then do
+        if count < 3 then return "expected participant ID LABEL"
+        if find_id(participants, id) > 0 then return "duplicate participant '" || id || "'"
+        if binlength((LIFELINE_PREFIX || id) as .binary) > 256 then return "participant ID is too long"
+        label = subword(line, 3)
+        width = label_width(label) + 28.0
+        if width < 104.0 then width = 104.0
+        header = .diagram_shapes..rectangle(width, HEADER_HEIGHT)
+        if header.add_to(document, id, label, "#EAF2F8", "#9CB4C7") \= 0 then
+          return document.diagnostic().message()
+        lane = participants[0] + 1
+        participants[lane] = id
+        widths[lane] = width
+      end
+      when command == "call" | command == "reply" then do
+        if count < 5 then return "expected " || command || " ID SENDER RECEIVER LABEL"
+        if find_id(event_ids, id) > 0 then return "duplicate message '" || id || "'"
+        sender = find_id(participants, word(line, 3))
+        receiver = find_id(participants, word(line, 4))
+        if sender = 0 then return "unknown participant '" || word(line, 3) || "'"
+        if receiver = 0 then return "unknown participant '" || word(line, 4) || "'"
+        if sender = receiver then return "self messages are unsupported"
+        row = event_lines[0] + 1
+        event_ids[row] = id
+        event_lines[row] = record
+        senders[row] = sender
+        receivers[row] = receiver
+        caption_spans[row] = label_width(subword(line, 5)) + 26.0
+      end
+      otherwise return "unknown declaration '" || command || "'"
+    end
+  end
+
+  line_number = 1
+  if header_line = 0 then return "expected sequence 1"
+  line_number = header_line
+  if event_lines[0] = 0 then return "expected at least one call or reply"
+
+  /* Propagate the centre-to-centre distances from left to right. Each lane
+     clears the preceding header and must satisfy every caption ending here. */
+  centers = .float[]
+  centers[1] = widths[1] / 2.0
+  do lane = 2 to participants[0]
+    previous = lane - 1
+    centers[lane] = centers[previous] + (widths[previous] + widths[lane]) / 2.0 + HEADER_GAP
+    do row = 1 to event_lines[0]
+      earlier = senders[row]
+      later = receivers[row]
+      if earlier > later then do
+        earlier = receivers[row]
+        later = senders[row]
+      end
+      if later \= lane then iterate
+      needed = centers[earlier] + caption_spans[row]
+      if needed > centers[lane] then centers[lane] = needed
+    end
+  end
+
+  row_y = HEADER_HEIGHT + FIRST_ROW_GAP
+  bottom = row_y + (event_lines[0] - 1) * ROW_HEIGHT + LIFELINE_TAIL
+  do lane = 1 to participants[0]
+    participant = participants[lane]
+    lifeline_id = LIFELINE_PREFIX || participant
+    middle = widths[lane] / 2.0
+    span_status = document.add_span(lifeline_id, participant, middle, HEADER_HEIGHT, participant, middle, bottom, "", "guide", "none")
+    if span_status \= 0 then return document.diagnostic().message()
+  end
+  do row = 1 to event_lines[0]
+    line_number = event_lines[row]
+    event = source[line_number]
+    sender = senders[row]
+    receiver = receivers[row]
+    line_style = "solid"
+    head = "filled"
+    if word(event, 1) == "reply" then do
+      line_style = "dashed"
+      head = "open"
+    end
+    message_id = event_ids[row]
+    source_id = participants[sender]
+    target_id = participants[receiver]
+    source_x = widths[sender] / 2.0
+    target_x = widths[receiver] / 2.0
+    caption = subword(event, 5)
+    if document.add_span(message_id, source_id, source_x, row_y, target_id, target_x, row_y, caption, line_style, head) \= 0 then
+      return "message '" || message_id || "': " || document.diagnostic().message()
+    row_y = row_y + ROW_HEIGHT
+  end
+
+  line_number = header_line
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, "rexx-sequence", 0)
+  do lane = 1 to participants[0]
+    if candidate.set(participants[lane], centers[lane] - widths[lane] / 2.0, 0.0) \= 0 then
+      return candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return result.diagnostic().message()
+  return ""
+
+find_id: procedure = .int
+  arg ids = .string[], id = .string
+  do index = 1 to ids[0]
+    if ids[index] == id then return index
+  end
+  return 0
+
+label_width: procedure = .float
+  arg label = .string
+  /* Reserve extra room for wide Latin glyphs and multibyte characters. The
+     exact glyph widths depend on the host's SVG font. */
+  characters = length(label)
+  bytes = binlength(label as .binary)
+  wide = countstr("W", translate(label, "W", "MWmw@&%", "W"))
+  return characters * 8.0 + wide * 5.0 + (bytes - characters) * 3.0

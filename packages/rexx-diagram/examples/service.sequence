@@ -1,0 +1,15 @@
+sequence 1
+// Account summary on a cache miss
+participant client Client
+participant api API
+participant cache Cache
+participant database Database
+
+call request client api Fetch summary
+call lookup api cache Look up summary
+reply miss cache api Cache miss
+call read api database Read account & recent activity
+reply records database api Account and activity
+call populate api cache Cache summary
+reply stored cache api Stored
+reply response api client Account summary

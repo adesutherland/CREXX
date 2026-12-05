@@ -34,6 +34,8 @@ inline double &coordinate(Point &point, Axis axis) { return axis == Axis::X ? po
 inline double coordinate(const Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
 enum class ConnectorStyle { Square, Rounded, Flowing };
 enum class ConnectorSpacing { Compact, Adaptive };
+enum class ArrowHead { None, Filled, Open };
+enum class SpanLine { Solid, Dashed, Guide };
 struct PathCommand {
     char op;
     Point end, control1, control2;
@@ -41,6 +43,10 @@ struct PathCommand {
 struct NodeDrawing {
     std::string shape, fill, stroke;
     std::vector<PathCommand> outline, detail;
+};
+struct NodeText {
+    std::string id, text, align, style;
+    Point anchor;
 };
 enum class PortSide { West, East, North, South };
 struct Port {
@@ -59,6 +65,7 @@ struct Node {
     double movement_weight = 1;
     std::shared_ptr<const NodeDrawing> drawing{};
     std::vector<Port> ports{{"west", PortSide::West, 0.5}, {"east", PortSide::East, 0.5}};
+    std::vector<NodeText> texts{};
     unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
 };
 struct Container {
@@ -76,7 +83,15 @@ struct Edge {
     std::vector<Point> points;
     // Use the container index for a frame endpoint and the node index otherwise.
     bool source_frame = false, target_frame = false;
+    ArrowHead head = ArrowHead::Filled;
     bool node_only() const noexcept { return !source_frame && !target_frame; }
+};
+struct Span {
+    std::string id, label;
+    std::size_t source, target;
+    Point source_offset, target_offset;
+    SpanLine line;
+    ArrowHead head;
 };
 struct AboveConstraint {
     std::string id;
@@ -104,6 +119,7 @@ struct LayoutInput {
     std::vector<Node> nodes;
     std::vector<Container> containers;
     std::vector<Edge> edges;
+    std::vector<Span> spans;
     std::vector<AboveConstraint> constraints;
     std::vector<AxisRelation> axis_relations;
     std::vector<EdgeLength> edge_lengths;
@@ -155,11 +171,16 @@ struct Document {
     void add_node(std::string id, std::string label, double width, double height);
     void set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
         std::string_view detail, std::string fill, std::string stroke);
+    void add_node_text(const std::string &owner, NodeText run);
     void add_container(std::string id, std::string label, double padding);
     void add_port(const std::string &owner, std::string name, std::string_view side, double fraction);
     void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
+    void set_edge_head(const std::string &id, std::string_view head);
+    void add_span(std::string id, const std::string &source, Point source_offset,
+        const std::string &target, Point target_offset, std::string label,
+        std::string_view line, std::string_view head);
     void close();
     void move(const std::string &id, Point delta);
     void pin(const std::string &id, Point anchor);
@@ -187,6 +208,7 @@ private:
     Theme theme_;
     ConnectorStyle connector_style_ = ConnectorStyle::Square;
     ConnectorSpacing connector_spacing_ = ConnectorSpacing::Compact;
+    std::vector<Span> spans_;
     std::vector<AboveConstraint> constraints_;
     std::vector<AxisRelation> axis_relations_;
     std::vector<EdgeLength> edge_lengths_;

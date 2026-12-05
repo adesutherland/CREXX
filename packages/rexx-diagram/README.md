@@ -831,6 +831,7 @@ edge cache-db cache east db from-cache
 | `node ID SHAPE ROLE LABEL…` | Ask the registered Rexx shape to add the measured node, drawing and ports. |
 | `container ID PADDING LABEL…`, `inside CHILD CONTAINER` | Declare a fitted frame and assign previously declared objects to it. |
 | `edge ID SOURCE PORT TARGET PORT [ALTERNATE_PORT]` | Route between declared ports. The optional last field selects an alternate target for a comparison. A single named target port is sufficient for ordinary use. |
+| `head EDGE none\|filled\|open` | Select the arrowhead of an existing routed edge. Instance links use `none`. |
 | `place ID X Y`, `pin ID X Y`, `above ID UPPER LOWER GAP` | Use dot placement when `place` is omitted. Supply one position per node to replay a placement. Coordinates are top-left world points. Pins and above constraints are independently checked. |
 
 ### Register another shape or format
@@ -858,6 +859,57 @@ same registry and document methods.
 - `document.set_theme(canvas,frame_fill,frame_stroke,connector,text)` applies
   diagram paint on the next render. Captured positions and published snapshots
   remain valid. The ordinary document starts with its original appearance.
+
+### UML object and sequence examples (STEP05.1)
+
+The [Service object snapshot](examples/service.objects) declares four named
+instances. The [Rexx object shape](examples/rexx/uml_objects.crexx) reads
+`instance : Class | slot = value | …`, draws an underlined heading, and
+sizes the attribute compartment for one to three slots. Plain links are
+ordinary port-to-port graph edges with arrowheads disabled. Dot arranges
+the objects. [UML instance specifications](https://www.ibm.com/docs/en/dma?topic=diagrams-instance-specifications-in-uml)
+
+The [cache-miss interaction](examples/service.sequence) uses a separate
+[Rexx sequence reader](rexx/diagram_sequence.crexx). Each `participant`
+introduces a column. Each `call` or `reply` introduces a row. IDs remain
+stable when a message changes rows. For example:
+
+```text
+sequence 1
+participant api API
+participant cache Cache
+call lookup api cache Look up summary
+reply miss cache api Cache miss
+```
+
+Headers sit above dashed lifelines. A call uses a solid line and filled
+arrowhead, and a reply uses a dashed line and open arrowhead. A message
+crossing another participant's column keeps its time row. The reader spaces
+columns for header sizes and estimated caption widths. It accepts whole-line
+`//` comments. Declare participants before referencing them. This first
+format supports calls and replies between distinct participants. Self-calls,
+activation bars and combined fragments are future work.
+[UML sequence notation](https://developer.ibm.com/articles/the-sequence-diagram/)
+
+Three public document methods support the examples:
+
+- `add_node_text(node,id,text,x,y,align,style)` places a named single-line
+  run at unit-box coordinates on the node. Alignments are `start`, `middle`,
+  and `end`. Styles are `normal`, `heading`, and `underline`. Providing text
+  runs replaces the default centred label. Runs are clipped to the measured
+  box and follow the node on every render. JSON `nodes[].texts` records both
+  the local anchor and resolved point.
+- `set_edge_head(edge,head)` selects `none`, `filled` (the default), or
+  `open`. The existing obstacle router still owns this edge's path.
+- `add_span(id,source,sx,sy,target,tx,ty,label,line,head)` draws a straight
+  line between two node-relative offsets in **points** from the top left.
+  A lifeline uses the same owner at both ends. Line styles are `solid`,
+  `dashed`, and `guide` (a finer, lower-opacity dashed line for reference
+  geometry). The optional caption is centred above the midpoint. Spans use the
+  selected theme, follow their owners, and can cross other lines or boxes.
+  An authored span retains its own ID, owner IDs, offsets and world endpoints
+  in `spans[]`. Spans draw in declaration order beneath the node bodies.
+  Graph positioning and routed-edge metrics operate on graph edges only.
 
 ## Decisions for later increments
 
@@ -917,6 +969,7 @@ cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_example
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_compare
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_authoring
+cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_uml
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_check
 ```
 
@@ -953,6 +1006,11 @@ CREXX_PROVIDER_PATH="$build/bin" "$CREXX_TOOLS/rxvm" "$build/slice/service_autho
 
 This writes `diagram.svg` and `diagram.json`. Omitting the palette selects
 `daylight`.
+
+The UML target writes `slice/uml/objects.svg`, `slice/uml/sequence.svg` and
+their geometry JSON. To try edits, run `object_example-linked` or
+`sequence_example-linked` from `slice/` with `rxvm` and the same provider path
+as above. Pass an existing output directory and the edited input file after `-a`.
 
 The check target also runs the maintained lifecycle/error and positioning
 fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
@@ -1058,6 +1116,8 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 5. **STEP05 — Done (local slice). Rexx authoring.** The text reader,
    shape registry, Service cylinder and theme comparison use the STEP03–STEP04
    library and geometry contracts (AC07).
+   **STEP05.1 — Done (local slice). UML authoring examples (AC07).** Object
+   instances and chronological interactions use generic text runs and anchored spans.
 6. **STEP06 — Open: qualify the diagram outcome.** Depends on STEP04–STEP05.
    Complete the agreed visual corpus comparison and supported delivery checks;
    document capability limits and unresolved outcomes (AC08–AC09).

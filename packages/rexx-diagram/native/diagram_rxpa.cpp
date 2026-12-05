@@ -146,10 +146,10 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, layout, last_result, doc_diagnostic, close,
+enum class Operation { create, add_node, set_node_drawing, add_edge, set_edge_head, add_span, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
-                       capture, reflow, reroute, refine,
+                       capture, reflow, reroute, refine, add_node_text,
                        move, pin, unpin, add_above, remove_constraint, add_container, set_parent,
                        set_connector_style, set_connector_spacing, set_theme,
                        add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
@@ -163,12 +163,26 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
     const auto id = [&](std::size_t index) { return input(args[index], name, 256); };
     switch (operation) {
     case Operation::add_node: doc.add_node(id(1), input(args[2], name, 4096), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
+    case Operation::add_node_text:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.add_node_text(id(1), {id(2), input(args[3], name, 4096), input(args[6], name, 6),
+                          input(args[7], name, 9), {GETFLOAT(args[4]), GETFLOAT(args[5])}});
+        break;
     case Operation::set_node_drawing:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.set_node_drawing(id(1), id(2), input(args[3], name, diagram::node_drawing_path_limit),
             input(args[4], name, diagram::node_drawing_path_limit), input(args[5], name, 7), input(args[6], name, 7));
         break;
     case Operation::add_edge: doc.add_edge(id(1), id(2), id(3), id(4), id(5)); break;
+    case Operation::set_edge_head:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.set_edge_head(id(1), id(2));
+        break;
+    case Operation::add_span:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.add_span(id(1), id(2), {GETFLOAT(args[3]), GETFLOAT(args[4])},
+            id(5), {GETFLOAT(args[6]), GETFLOAT(args[7])}, input(args[8], name, 4096), id(9), id(10));
+        break;
     case Operation::add_container: doc.add_container(id(1), input(args[2], name, 4096), GETFLOAT(args[3])); break;
     case Operation::set_parent: doc.set_parent(id(1), id(2)); break;
     case Operation::add_port: doc.add_port(id(1), id(2), id(3), GETFLOAT(args[4])); break;
@@ -229,8 +243,11 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             break;
         }
         case Operation::add_node:
+        case Operation::add_node_text:
         case Operation::set_node_drawing:
         case Operation::add_edge:
+        case Operation::set_edge_head:
+        case Operation::add_span:
         case Operation::move:
         case Operation::pin:
         case Operation::unpin:
@@ -493,7 +510,10 @@ DIAGRAM_FACTORY(make_positions, create_positions)
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal, #op); }
 DIAGRAM_METHOD(add_node, add_node)
 DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
+DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_edge, add_edge)
+DIAGRAM_METHOD(set_edge_head, set_edge_head)
+DIAGRAM_METHOD(add_span, add_span)
 DIAGRAM_METHOD(add_port, add_port)
 DIAGRAM_METHOD(pin_axis, pin_axis)
 DIAGRAM_METHOD(unpin_axis, unpin_axis)
@@ -622,6 +642,8 @@ ADDMETHODPROC(positioner_name, "diagram.preferred_positioner", "name", ".string"
 ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
+ADDMETHODPROC(add_node_text, "diagram.document", "add_node_text", ".int",
+    "node=.string,id=.string,text=.string,x=.float,y=.float,align=.string,style=.string");
 ADDMETHODPROC(set_node_drawing, "diagram.document", "set_node_drawing", ".int",
     "id=.string,shape=.string,outline=.string,detail=.string,fill=.string,stroke=.string");
 ADDMETHODPROC(add_port, "diagram.document", "add_port", ".int", "frame=.string,name=.string,side=.string,fraction=.float");
@@ -634,6 +656,9 @@ ADDMETHODPROC(set_movement_weight, "diagram.document", "set_movement_weight", ".
 ADDMETHODPROC(add_container, "diagram.document", "add_container", ".int", "id=.string,label=.string,padding=.float");
 ADDMETHODPROC(set_parent, "diagram.document", "set_parent", ".int", "child=.string,parent=.string");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
+ADDMETHODPROC(set_edge_head, "diagram.document", "set_edge_head", ".int", "id=.string,head=.string");
+ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
+    "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");
 ADDMETHODPROC(last_result, "diagram.document", "last_result", ".diagram..result", "");
 ADDMETHODPROC(document_diagnostic, "diagram.document", "diagnostic", ".diagram..diagnostic", "");

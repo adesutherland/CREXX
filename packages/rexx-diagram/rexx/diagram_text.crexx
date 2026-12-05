@@ -4,7 +4,7 @@
  * @docType library
  */
 options levelb
-namespace diagram_text expose read_diagram
+namespace diagram_text expose read_diagram read_source
 import diagram
 import diagram_shapes
 import rxfnsb
@@ -54,6 +54,8 @@ read_diagram: procedure = .diagram..document
   call document.close()
   return failure
 
+/** @param path UTF-8 file @param line_number physical input line, initially 1
+ *  @return LF/CRLF records, up to 1025 so readers can report the 1024-line limit */
 read_source: procedure = .string[]
   arg path = .string, expose line_number = .int
   /* Close the file before decoding individual records, including invalid UTF-8. */
@@ -166,6 +168,10 @@ read_model: procedure = .string
         target_port = word(line, 6)
         if named_inputs & count = 7 then target_port = word(line, 7)
         status = document.add_edge(id, word(line, 3), word(line, 4), word(line, 5), target_port)
+      end
+      when command == "head" then do
+        if count \= 3 then return "expected head EDGE none|filled|open"
+        status = document.set_edge_head(id, word(line, 3))
       end
       when command == "place" | command == "pin" then do
         if count \= 4 then return "expected " || command || " ID X Y"
