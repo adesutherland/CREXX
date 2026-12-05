@@ -2,10 +2,11 @@
 
 import argparse
 import json
+from math import ceil
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from authoring_gallery import SVG, NAMESPACE, element, label, place
+from authoring_gallery import SVG, NAMESPACE, SECONDARY, element, label, place
 from diagram_scorecard import score_diagram
 
 
@@ -16,6 +17,9 @@ MEASURES = (("track-clearance", "Connector stroke gap", "pt"),
             ("frame-clearance", "Cache / frame clearance", "pt"),
             ("separate-arrivals", "Database arrival separation", "pt"),
             ("label-contrast", "Lowest node-label contrast", ":1"))
+CLEARANCES = (("track-clearance", "A", "Cache and Worker routes to Database"),
+              ("frame-clearance", "B", "Cache route and Service east border"))
+CLEARANCE_COLORS = {"Daylight": ("#59358E", "#99541E"), "Midnight": ("#D5BBFF", "#FFC282")}
 
 
 def render_signature(svg, *, routing):
@@ -55,6 +59,11 @@ def measured_text(value, unit):
         return "N/M"
     number = f"{value:.2f}".rstrip("0").rstrip(".")
     return number + (unit if unit == ":1" else " " + unit)
+
+
+def write_svg(canvas, output):
+    ET.register_namespace("", NAMESPACE)
+    ET.ElementTree(canvas).write(output, encoding="utf-8", xml_declaration=True)
 
 
 def draw_scorecard(results, drawings, models, output):
@@ -101,10 +110,97 @@ def draw_scorecard(results, drawings, models, output):
             rule = next(row for row in results[name]["rules"] if row["id"] == rule_id)
             label(canvas, x, y, measured_text(rule["value"], unit), 16)
     label(canvas, 24, 562, "Scores count passing rules in each group. Compare within each pair.", 15, "#425A6A", 400)
-    label(canvas, 24, 584, "N/M = unmeasured. The inspector checks arrival positions on rounded routes. Stroke-gap measurements currently cover square routes.",
+    label(canvas, 24, 584, "N/M = unmeasured. Stroke gaps use straight parallel runs in both square and rounded routes.",
           14, "#425A6A", 400)
-    ET.register_namespace("", NAMESPACE)
-    ET.ElementTree(canvas).write(output, encoding="utf-8", xml_declaration=True)
+    write_svg(canvas, output)
+
+
+def badge(canvas, x, y, key, fill, text_fill, radius):
+    element(canvas, "circle", {"cx": x, "cy": y, "r": radius, "fill": fill})
+    element(canvas, "text", {"x": x, "y": y + radius / 2, "text-anchor": "middle",
+                             "font-size": radius * 1.4, "font-weight": 700, "fill": text_fill}, key)
+
+
+def gap_marker(overlay, rule, key, color, badge_ink):
+    run = rule["evidence"]["limiting_run"]
+    widths = (run["stroke_widths"] if rule["id"] == "track-clearance"
+              else (run["edge_stroke_width"], run["frame_stroke_width"]))
+    (first_track, first_width), (second_track, second_width) = sorted(zip(run["track_coordinates"], widths))
+    first, second = sorted((first_track + first_width / 2, second_track - second_width / 2))
+    low, high = run["interval"]
+    along, across = (low + high) / 2, (first + second) / 2
+
+    def xy(across, along):
+        return (across, along) if run["axis"] == "y" else (along, across)
+
+    def path(*coordinates):
+        return "M" + " L".join(f"{x:g} {y:g}" for x, y in (xy(*point) for point in coordinates))
+
+    group = element(overlay, "g", {"data-rule": rule["id"]})
+    x, y = xy(first, low)
+    width, height = xy(second - first, high - low)
+    element(group, "rect", {"data-part": "parallel-run", "x": x, "y": y, "width": width, "height": height,
+                            "fill": color, "fill-opacity": 0.18})
+    ends = " ".join(path((first, end), (second, end)) for end in (low, high))
+    element(group, "path", {"d": ends, "stroke": color, "stroke-width": 0.8, "stroke-dasharray": "1.4 1.4"})
+
+    # Put the badges at opposite ends, in the open space next to the measured runs.
+    badge_at = (across - 2, high + 11) if key == "A" else (across, low - 11)
+    element(group, "path", {"d": path((across, along), badge_at), "stroke": color, "stroke-width": 0.7})
+    element(group, "path", {"data-part": "stroke-gap", "d": path((first, along), (second, along)),
+                            "stroke": color, "stroke-width": 1.0})
+    tip_length = min(3, (second - first) / 3)
+    for face, stem in ((first, first + tip_length), (second, second - tip_length)):
+        element(group, "path", {"d": path((face, along), (stem, along - 1.9), (stem, along + 1.9)) + " Z",
+                                "fill": color})
+    badge(group, *xy(*badge_at), key, color, badge_ink, 6)
+
+
+def draw_rounded_clearance(results, drawings, model, output):
+    width, margin, panel_width = 1060, 24, 496
+    columns = (margin, width - margin - panel_width)
+    frame = next(box for box in model["containers"] if box["id"] == "service")
+    db = next(node for node in model["nodes"] if node["id"] == "db")
+    left, top = frame["x"] - 12, db["y"] - 12
+    view = (left, top, db["x"] + db["width"] + 14 - left, frame["y"] + frame["height"] + 10 - top)
+
+    rules = {theme: {rule["id"]: rule for rule in results[theme]["rules"]} for theme in CASES[2:]}
+    readings = {}
+    for rule_id, _, _ in CLEARANCES:
+        rule = rules["Daylight"][rule_id]
+        gap = measured_text(rule["value"], "pt")
+        length = measured_text(rule["evidence"]["limiting_run"]["projected_length"], "pt")
+        readings[rule_id] = f"{gap} stroke gap over a {length} parallel run"
+
+    canvas = ET.Element(SVG + "svg", {"font-family": "system-ui,sans-serif", "role": "img",
+                                       "aria-labelledby": "rounded-title", "aria-describedby": "rounded-description"})
+    title = "Clearance on rounded Database routes"
+    element(canvas, "title", {"id": "rounded-title"}, title)
+    descriptions = " ".join(f"{key}. {subject}. {readings[rule_id]}." for rule_id, key, subject in CLEARANCES)
+    element(canvas, "desc", {"id": "rounded-description"},
+            f"The same Service diagram crop and scale in Daylight and Midnight. {descriptions} "
+            "The shaded bands show the lengths of the parallel runs.")
+    element(canvas, "rect", {"width": "100%", "height": "100%", "fill": "#FFFFFF"})
+    label(canvas, margin, 43, title, 30, weight=700)
+    label(canvas, margin, 72, "Measured between the edges of the strokes on straight parallel runs.", 16, SECONDARY, 400)
+
+    for x, theme, drawing in zip(columns, CASES[2:], drawings):
+        label(canvas, x, 110, theme, 18)
+        overlay = ET.Element(SVG + "g", {"data-theme": theme.lower()})
+        for (rule_id, key, _), color in zip(CLEARANCES, CLEARANCE_COLORS[theme]):
+            gap_marker(overlay, rules[theme][rule_id], key, color, "#FFFFFF" if theme == "Daylight" else "#101D2A")
+        bottom = place(canvas, drawing, f"{theme.lower()}-clearance", x, 122, panel_width, view, overlay=overlay)
+
+    for x, (rule_id, key, subject), color in zip(columns, CLEARANCES, CLEARANCE_COLORS["Daylight"]):
+        badge(canvas, x + 10, bottom + 31, key, color, "#FFFFFF", 10)
+        label(canvas, x + 30, bottom + 36, subject, 17)
+        label(canvas, x + 30, bottom + 60, readings[rule_id], 16, SECONDARY, 400)
+
+    label(canvas, margin, bottom + 91, "Shading shows each run’s length. Clearance at a rounded bend is measured separately.",
+          14, SECONDARY, 400)
+    height = ceil(bottom + 110)
+    canvas.attrib.update({"width": str(width), "height": str(height), "viewBox": f"0 0 {width} {height}"})
+    write_svg(canvas, output)
 
 
 def generate(compare_directory, authoring_directory, output_directory):
@@ -120,6 +216,7 @@ def generate(compare_directory, authoring_directory, output_directory):
     if any(report["complexity"] != results["Compact"]["complexity"] for report in results.values()):
         raise ValueError("The four Service cases must have the same structural complexity")
     draw_scorecard(results, drawings, models, output_directory / "service-scorecard.svg")
+    draw_rounded_clearance(results, drawings[2:], models[2], output_directory / "database-rounded-clearance.svg")
     output = {"profile": profile["id"], "pairs": [list(CASES[:2]), list(CASES[2:])], "cases": results}
     (output_directory / "service-scorecard.json").write_text(
         json.dumps(output, indent=2, allow_nan=False, ensure_ascii=False) + "\n", encoding="utf-8")

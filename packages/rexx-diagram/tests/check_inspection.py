@@ -16,6 +16,7 @@ from check_geometry import CheckError, SVG_NS, equal_number, require
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 sys.path.insert(0, str(EXAMPLES))
 from diagram_inspector import inspect_diagram
+from diagram_curve_geometry import Primitive, nearest_approach
 
 INCOMING = ("cache-db", "worker-db")
 NEIGHBOURS = ("worker-audit", "worker-db")
@@ -94,6 +95,29 @@ def check_rejection(svg_path, geometry_path, target, expected):
         require(expected in str(error), f"{target}: relevant inspection error: {error}")
     else:
         raise CheckError(f"{target}: inspection accepted invalid input")
+
+
+def check_bend_distance():
+    # These mirror-image quarter turns approach most closely halfway around
+    # their bends. Neither the endpoint chord nor the original router elbow
+    # passes through that point. Evaluate the SVG cubic independently there.
+    from math import dist, sqrt
+    handle = 10 * 4 * (sqrt(2) - 1) / 3
+    points = ((0, 10), (handle, 10), (10, handle), (10, 0))
+    curve = Primitive(1, points)
+    opposite = Primitive(3, tuple((20 - x, 20 - y) for x, y in points))
+    line = Primitive(4, ((10, 10), (30, 10)))
+    for candidate, expected in ((line, 10 * (sqrt(2) - 1)), (opposite, 20 * (sqrt(2) - 1))):
+        other, parameters, witness = nearest_approach(curve, [candidate])
+        require(other == candidate and abs(dist(*witness) - expected) <= 0.02,
+                "interior bend closest approach meets the stated world-point accuracy")
+        for primitive, t, point in zip((curve, other), parameters, witness):
+            require(0 <= t <= 1, "closest point stays on the finite path")
+            u = 1 - t
+            weights = (u, t) if len(primitive.points) == 2 else (u**3, 3*u*u*t, 3*u*t*t, t**3)
+            actual = [sum(weight * coords[axis] for weight, coords in zip(weights, primitive.points))
+                      for axis in (0, 1)]
+            require(dist(actual, point) < 1e-6, "witness lies on the rendered primitive at reported parameter")
 
 
 def check_inputs(directory):
@@ -194,6 +218,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compare_directory", type=Path)
     directory = parser.parse_args().compare_directory
+    check_bend_distance()
     snapshots = {mode: read_geometry(directory, f"spacing-db-{mode}") for mode in EXPECTED}
     for key in ("nodes", "containers"):
         require(snapshots["compact"][key] == snapshots["adaptive"][key], f"unchanged {key} geometry and identity")

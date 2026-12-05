@@ -56,7 +56,7 @@ def database_viewport(snapshots):
     return left, top, right - left, bottom - top
 
 
-def place(canvas, export, name, x, y, width, view, detail=False):
+def place(canvas, export, name, x, y, width, view, detail=False, *, overlay=None):
     height = width * view[3] / view[2]
     box = {"x": x, "y": y, "width": width, "height": height}
     rounded_box = {**box, "rx": 12}
@@ -80,6 +80,8 @@ def place(canvas, export, name, x, y, width, view, detail=False):
     diagram.set("viewBox", " ".join(str(value) for value in view))
     diagram.set("overflow", "hidden")
     diagram.set("aria-hidden", "true")
+    if overlay is not None:
+        diagram.append(overlay)
     frame.append(diagram)
     element(canvas, "rect", {**rounded_box, "fill": "none", "stroke": BORDER})
     return y + height

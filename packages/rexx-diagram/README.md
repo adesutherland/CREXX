@@ -1121,9 +1121,16 @@ the two strokes overlap. Shared terminal runs have their own classification.
 The comparison defaults to the longest matching separated run for the two
 incoming routes. Supply `--edges ID ID` to choose a pair or add
 `--segments N N` to zoom to specific zero-based segments in that order.
-The pilot measures orthogonal lines in native diagram SVG/JSON pairs.
-It reports curved routes as unsupported for spacing and still identifies
-their endpoints. Counts distinguish graph edges, guide spans and anchored
+The inspector reads matching SVG and JSON path commands, retaining their
+indices. It measures the straight portions of both square paths and the
+native rounded elbows after the corner cutbacks. For each rounded bend it
+also reports its local closest approach to the other incoming paths and to
+each visible side of an enclosing frame. Each reading includes the two
+world-coordinate witnesses, their path parameters, centreline distance and
+signed stroke clearance. Adaptive cubic subdivision bounds the closest
+distance error to 0.02 pt. Free-form and flowing cubics outside the supported
+elbow geometry carry an explicit reason and retain their endpoints.
+Counts distinguish graph edges, guide spans and anchored
 boxes. A generic authored span requires format information to identify it as
 a sequence message.
 
@@ -1143,13 +1150,20 @@ Audit. The later Service cylinder example has separate named inputs.
 and writes `slice/scorecard/service-profile.json`. The public measurement
 tool accepts this profile and one native SVG/geometry pair. The comparison
 target also produces `service-scorecard.svg` and the full rule evidence in
-`service-scorecard.json` in the same directory. To inspect another render
+`service-scorecard.json` in the same directory. Open
+`database-rounded-clearance.svg` for the Daylight and Midnight Database
+close-ups. A marks the gap between the two incoming connectors. B marks
+the gap from Cache's connector to the east side of Service. Each arrow
+touches the two stroke faces and the shading spans their common parallel
+run. To inspect another render
 with the compiled Service profile, run from this package:
 
 ```sh
 slice=cmake-build-debug/slice
 python3 examples/diagram_scorecard.py "$slice/scorecard/service-profile.json" \
   "$slice/authoring/service-midnight.svg" "$slice/authoring/service-midnight.json"
+python3 examples/diagram_inspector.py "$slice/authoring/service-midnight.svg" \
+  "$slice/authoring/service-midnight.json" db --frame cache-db service
 ```
 
 The Rexx profile owns the object selection, paint roles, comparison operators
@@ -1165,8 +1179,10 @@ is reported as raw counts. There is no weighting across groups.
 - **Traceability** asks for at least 4 pt between connector strokes, 1 pt
   from the frame stroke and 8 pt between arrivals. Gap rules consider runs
   with at least 24 pt of common projection. These are Service authoring
-  choices. Rounded routes can be scored for endpoint separation, while
-  v1 leaves their stroke-clearance rules unmeasured.
+  choices. A named frame is measured at any distance. This allows the rule
+  to score a parallel track beyond the default 12 pt neighbourhood. Local
+  closest approaches at rounded bends are available in the evidence. Only
+  the sustained parallel runs contribute to the two clearance scores.
 - **Palette** checks the weakest node-label contrast, consistency of fill
   and outline among ordinary boxes, and a distinct storage fill. Exact paint
   differences, as used here, do not quantify perceived colour separation.
@@ -1336,6 +1352,21 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    score the untouched first render and a specific authored edit separately.
    Record what was edited and repeat the blind reading. Adrian's appearance
    preference and the Mermaid comparison remain open acceptance evidence.
+
+   **STEP06.3 — Done for the local rounded Service example (AC08).** The
+   existing clearance rules measure the trimmed parallel segments of the
+   emitted paths. The inspector reports local bend proximity separately.
+   The daylight and midnight Database close-ups show the limiting geometry.
+   Checks cover independently calculated stroke gaps, interior Bézier
+   witnesses, display coordinates and the minimum qualifying run length.
+
+   **STEP06.4 — In progress. Blind cache-miss sequence comparison (AC08).**
+   Use the existing four participants, ten messages and nested API activation
+   as the first sequence pair. Match the messages, activation ownership and
+   display width on a pinned Mermaid render. Read each anonymised rendering
+   before comparing the pair in both orders. Check answers against
+   `examples/service.sequence` and ask Adrian about tracing and appearance.
+   Retain the comparison inputs and reproduction instructions with the example.
 
 Each implementation increment selects small checks for its changed mechanism.
 Broader product integration and visual acceptance belong to STEP06; this plan

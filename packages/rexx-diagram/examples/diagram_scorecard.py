@@ -181,7 +181,7 @@ def minimum_run(runs, min_run, evidence):
 class Diagram:
     """Retain the parsed artifacts and reuse connector inspections by target ID."""
 
-    def __init__(self, svg_path, geometry_path, roles):
+    def __init__(self, svg_path, geometry_path, roles, *, rules=()):
         self.svg_path, self.geometry_path, self.roles = svg_path, geometry_path, roles
         try:
             geometry = json.loads(Path(geometry_path).read_text(encoding="utf-8"))
@@ -209,6 +209,15 @@ class Diagram:
         self.groups = inspector.svg_collection(self.svg, "g", "data-id", self.owners.keys())
         self.paths = inspector.svg_collection(self.svg, "path", "data-id", self.edges.keys())
         self.inspections = {}
+        self.frame_targets = {}
+        for rule in rules:
+            if rule["metric"] == "frame_ink_gap":
+                target, edge_id, frame, _ = rule["args"]
+                edge = self.edges.get(edge_id, {})
+                source = edge.get("source")
+                if (edge.get("target") == target and target in self.owners and identifier(source)
+                        and source in self.owners and frame in inspector.route_frames(edge, self.owners, self.containers)):
+                    self.frame_targets.setdefault(target, set()).add((edge_id, frame))
 
     def complexity(self):
         fan_out = Counter()
@@ -291,7 +300,7 @@ class Diagram:
                            {"upper_id": upper, "lower_id": lower, "bounds": [a, b],
                             "gap": gap, "ideal_gap": ideal})
 
-    def inspect_routes(self, target, edge_ids):
+    def inspect_routes(self, target, edge_ids, *, frame_target=None):
         self.box(target)
         for edge in edge_ids:
             if edge not in self.edges:
@@ -299,12 +308,17 @@ class Diagram:
             if self.edges[edge]["target"] != target:
                 raise inspector.InspectionError(f"Edge {edge!r} does not arrive at {target!r}")
             paint((self.paths[edge], self.svg), "stroke", f"Edge {edge!r}")
-        if target not in self.inspections:
-            self.inspections[target] = inspector.inspect_diagram(self.svg_path, self.geometry_path, target)
+        frame_targets = self.frame_targets.get(target, set())
+        selected = frame_targets if frame_target is None else frame_targets | {frame_target}
+        if target not in self.inspections or selected != frame_targets:
+            self.inspections[target] = inspector.inspect_diagram(self.svg_path, self.geometry_path, target,
+                                                                frame_targets=selected)
+            self.frame_targets[target] = selected
         return self.inspections[target]
 
     def route_ink_gap(self, target, first, second, min_run):
         edges = [first, second]
+        pair = sorted(edges)
         report = self.inspect_routes(target, edges)
         evidence = {"target_id": target, "edge_ids": edges}
         unsupported = {edge: report["unsupported_routes"][edge] for edge in edges
@@ -312,18 +326,27 @@ class Diagram:
         if unsupported:
             evidence["unsupported_routes"] = unsupported
             return Measurement(None, evidence, "Rendered route does not support parallel stroke measurement")
+        local = [reading for bend in report.get("rounded_bends", ()) for reading in bend["closest_incoming"]
+                 if sorted(reading["edge_ids"]) == pair]
+        if local:
+            evidence["local_bend_clearances"] = local
+            evidence["curve_distance_max_error"] = report["curve_distance_max_error"]
         runs = (run for run in report["overlaps"]
-                if run["edge_ids"] == sorted(edges) and run["kind"] in ("parallel", "collinear"))
+                if run["edge_ids"] == pair and run["kind"] in ("parallel", "collinear"))
         return minimum_run(runs, min_run, evidence)
 
     def frame_ink_gap(self, target, edge, frame, min_run):
         _, rect = self.frame(frame)
-        report = self.inspect_routes(target, [edge])
-        evidence = {"target_id": target, "edge_id": edge, "frame_id": frame,
-                    "frame_search_radius": report["frame_search_radius"]}
+        report = self.inspect_routes(target, [edge], frame_target=(edge, frame))
+        evidence = {"target_id": target, "edge_id": edge, "frame_id": frame, "frame_search_radius": None}
         if edge in report["unsupported_routes"]:
             return Measurement(None, evidence, report["unsupported_routes"][edge])
         paint((rect, self.groups[frame], self.svg), "stroke", f"Frame {frame!r}")
+        local = [reading for bend in report.get("rounded_bends", ()) if bend["edge_id"] == edge
+                 for reading in bend["closest_frame_sides"] if reading["frame_id"] == frame]
+        if local:
+            evidence["local_bend_clearances"] = local
+            evidence["curve_distance_max_error"] = report["curve_distance_max_error"]
         runs = (run for run in report["frame_clearances"] if run["edge_id"] == edge and run["frame_id"] == frame)
         return minimum_run(runs, min_run, evidence)
 
@@ -461,7 +484,7 @@ def evaluate(rule, diagram):
 def score_diagram(profile, svg_path, geometry_path):
     """Return independent rule outcomes and counts in profile order."""
     validate_profile(profile)
-    diagram = Diagram(svg_path, geometry_path, profile["roles"])
+    diagram = Diagram(svg_path, geometry_path, profile["roles"], rules=profile["rules"])
     complexity = diagram.complexity()
     rules = [evaluate(rule, diagram) for rule in profile["rules"]]
     groups = {}
