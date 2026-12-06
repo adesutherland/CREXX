@@ -1279,8 +1279,8 @@ static int inline_request_read(inline_authority *request) {
     request->sources = calloc(request->count, sizeof(*request->sources));
     request->requests = calloc(request->count, sizeof(*request->requests));
     if (!request->sources || !request->requests ||
-        !inline_owned_call(request, "llrxasinput",
-            "rxsig1|llrxasinput.reader.§factory|.llrxasinput..reader|", 0,
+        !inline_owned_call(request, "rrxasinput",
+            "rxsig1|rrxasinput.reader.§factory|.rrxasinput..reader|", 0,
             NULL, 0u, NULL, &reader) || !reader ||
         !inline_owned_call(request, "lllimits",
             "rxsig1|lllimits.policy.§factory|.lllimits..policy|", 0,
@@ -1310,20 +1310,20 @@ static int inline_request_read(inline_authority *request) {
             free(bytes); goto done;
         }
         free(bytes);
-        if (!inline_owned_call(request, "llrxasinput",
-                "rxsig1|llrxasinput.reader.parse|.llrxasinput..parsed|source=.binary,logicalmodule=.string,artifact=.string,?limits=.lllimits..policy,?entries=.int,?bytes=.int,?work=.int",
+        if (!inline_owned_call(request, "rrxasinput",
+                "rxsig1|rrxasinput.reader.parse|.rrxasinput..parsed|source=.binary,logicalmodule=.string,artifact=.string,?limits=.lllimits..policy,?entries=.int,?bytes=.int,?work=.int",
                 1, reader, 7u, arguments, &parsed) || !parsed ||
-            !inline_integer_call(request, "llrxasinput",
-                "rxsig1|llrxasinput.parsed.status|.int|", parsed, 0u, NULL, &status) ||
+            !inline_integer_call(request, "rrxasinput",
+                "rxsig1|rrxasinput.parsed.status|.int|", parsed, 0u, NULL, &status) ||
             status != 0) {
             rxvml_value *diagnostic = NULL;
-            if (parsed && inline_owned_call(request, "llrxasinput",
-                    "rxsig1|llrxasinput.parsed.diagnostic|.string|", 1,
+            if (parsed && inline_owned_call(request, "rrxasinput",
+                    "rxsig1|rrxasinput.parsed.diagnostic|.string|", 1,
                     parsed, 0u, NULL, &diagnostic)) inline_report(request, diagnostic);
             rxvml_value_free(diagnostic); goto done;
         }
-        if (!inline_owned_call(request, "llrxasinput",
-                "rxsig1|llrxasinput.parsed.result|.lltarget..module|", 1, parsed,
+        if (!inline_owned_call(request, "rrxasinput",
+                "rxsig1|rrxasinput.parsed.result|.lltarget..module|", 1, parsed,
                 0u, NULL, &request->sources[i]) || !request->sources[i]) goto done;
         rxvml_value_free(parsed); parsed = NULL;
         rxvml_value_free(arguments[0]); arguments[0] = NULL;
@@ -1486,17 +1486,17 @@ static int inline_request_render(inline_authority *request, size_t caller) {
     if (!owner || !arguments[1] || !arguments[2]) goto done;
     step = "render.emission";
     if (!inline_owned_call(request,
-            "llrxasoutput",
-            "rxsig1|llrxasoutput.render|.llrxasoutput..emission|owner=reference .lltarget..module,?bytes=.int,?work=.int",
+            "rrxasoutput",
+            "rxsig1|rrxasoutput.render|.rrxasoutput..emission|owner=reference .lltarget..module,?bytes=.int,?work=.int",
             0, NULL, 3u, arguments, &emission) || !emission) goto done;
     step = "render.emission.error";
-    if (!inline_owned_call(request, "llrxasoutput",
-            "rxsig1|llrxasoutput.emission.error|.string|", 1, emission,
+    if (!inline_owned_call(request, "rrxasoutput",
+            "rxsig1|rrxasoutput.emission.error|.string|", 1, emission,
             0u, NULL, &message) || !inline_value_equal(request, message, "")) goto done;
     rxvml_value_free(message); message = NULL;
     step = "render.emission.output";
-    if (!inline_owned_call(request, "llrxasoutput",
-            "rxsig1|llrxasoutput.emission.output|.llir..output|", 1, emission,
+    if (!inline_owned_call(request, "rrxasoutput",
+            "rxsig1|rrxasoutput.emission.output|.llir..output|", 1, emission,
             0u, NULL, &output) || !output) goto done;
     arguments[0] = output;
     step = "render.publish";

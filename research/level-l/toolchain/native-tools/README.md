@@ -25,7 +25,7 @@ register no `_rxlinkinline` helpers. Public receiver copy/copyback, ADDRESS,
 reference handling and executable inline metadata retain their product owners.
 Do not apply the patch to the product frontend as a build workaround.
 
-The standalone `llrxaspost-image` helper can be built only from the optional
+The standalone `rrxaspost-image` helper can be built only from the optional
 research build. It describes exact linked images for shared research owners and
 does not perform optimisation. The [toolchain plan](../PLAN.md) remains the scope
 and acceptance owner; [CONTRACT.md](CONTRACT.md) retains adapter-specific contracts.

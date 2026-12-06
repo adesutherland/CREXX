@@ -3,8 +3,8 @@ options levelb
 import rxfnsb
 import llgraphobserve
 import lllimits
-import llrxasinput
-import llrxasoutput
+import rrxasinput
+import rrxasoutput
 import llfileoutput
 import llinliner2
 
@@ -129,7 +129,7 @@ main: procedure = .int
   do
     source = readbinary(input)
     logical = input; slash = max(lastpos('/',logical),lastpos('\',logical)); logical = substr(logical,slash + 1)
-    frontend = .llrxasinput..reader()
+    frontend = .rrxasinput..reader()
     parsed = frontend.parse(source,logical,'inliner2:' || logical,.lllimits..policy(),entries,bytes,work)
     if parsed.status() <> 0 then do; say parsed.error(); if tracing then call proofout(reference recorder); return 1; end
     module = parsed.result()
@@ -139,7 +139,7 @@ main: procedure = .int
     if cleanup then call lineout 'stderr','IN2|cleanup|status=' || request.cleanupstatus() || '|work=' || request.cleanupwork() || '|bytes=' || request.cleanupbytes() || '|message=' || request.cleanupmessage()
     if request.status() <> 'ok' then do; say 'LL_INLINER2: ' || request.status() || ': ' || request.message(); return 1; end
     candidate = request.result()
-    rendered = llrxasoutput..render(reference candidate,bytes,work)
+    rendered = rrxasoutput..render(reference candidate,bytes,work)
     if rendered.error() <> '' then do; say rendered.error(); return 1; end
     message = llfileoutput..publish(rendered.output(),output)
     if message <> '' then do; say message; return 1; end

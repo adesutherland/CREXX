@@ -1,0 +1,40 @@
+/* The two CALL1 instructions share method heat, but each caches separately. */
+.globals=1
+
+main() .locals=7
+    load g0,1
+    setattrs r1,3
+    load r4,4
+    isetattr1 r1,2,r4
+    linktoattr1 3,r1,g0
+    load r5,3
+    load r6,0
+again:
+    call1 r3,advance(),r1
+    iadd r6,r6,r3
+    call1 r3,advance(),r1
+    iadd r6,r6,r3
+    bct again,r5
+    bne fail,g0,25
+    bne fail,r6,58
+    say "PASS: alternating method call sites"
+    ret 0
+fail:
+    ret 1
+
+advance() .locals=5
+    assertinitialized a1
+    numsci 18,1,1
+    load r0,7
+    linkattr1 r3,a1,3
+    linkattr1 r2,a1,2
+    iadd r4,r2,r3
+    unlinkn r3,r2
+    isetattr1 a1,3,r4
+    linkattr1 r2,a1,3
+    igt r4,r2,10
+    unlink r2
+    brf finished,r4
+    load r0,11
+finished:
+    ret r0

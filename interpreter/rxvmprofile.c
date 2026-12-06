@@ -1577,21 +1577,14 @@ static size_t rxvm_profile_find_procedure(const rxvm_profile_state *state,
     return SIZE_MAX;
 }
 
-static size_t rxvm_profile_add_procedure(rxvm_profile_state *state,
-                                         const char *module_name,
-                                         const char *name,
-                                         const char *return_type,
-                                         const char *args,
-                                         int native,
-                                         rxvm_profile_callable_kind kind) {
+static size_t rxvm_profile_append_procedure(rxvm_profile_state *state,
+                                            const char *module_name,
+                                            const char *name,
+                                            const char *return_type,
+                                            const char *args,
+                                            int native,
+                                            rxvm_profile_callable_kind kind) {
     rxvm_profile_procedure *procedure;
-    size_t found = rxvm_profile_find_procedure(state, name, return_type, args);
-    if (found != SIZE_MAX) {
-        if (native) state->procedures[found].native = 1;
-        if (kind > state->procedures[found].kind)
-            state->procedures[found].kind = kind;
-        return found;
-    }
     if (state->procedure_count == state->procedure_capacity) {
         size_t new_capacity = state->procedure_capacity
                 ? state->procedure_capacity * 2 : 64;
@@ -1623,6 +1616,24 @@ static size_t rxvm_profile_add_procedure(rxvm_profile_state *state,
     procedure->native = native;
     procedure->kind = kind;
     return state->procedure_count++;
+}
+
+static size_t rxvm_profile_add_procedure(rxvm_profile_state *state,
+                                         const char *module_name,
+                                         const char *name,
+                                         const char *return_type,
+                                         const char *args,
+                                         int native,
+                                         rxvm_profile_callable_kind kind) {
+    size_t found = rxvm_profile_find_procedure(state, name, return_type, args);
+    if (found != SIZE_MAX) {
+        if (native) state->procedures[found].native = 1;
+        if (kind > state->procedures[found].kind)
+            state->procedures[found].kind = kind;
+        return found;
+    }
+    return rxvm_profile_append_procedure(state, module_name, name, return_type,
+                                         args, native, kind);
 }
 
 #ifdef CREXX_VM_PROFILING

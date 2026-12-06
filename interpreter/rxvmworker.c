@@ -181,6 +181,9 @@ int rxvm_runtime_install_channel_state(
 
 int rxvm_worker_initialize(rxvm_worker *worker, rxvm_runtime *runtime) {
     if (!worker || !runtime || !runtime->memory_context) return 0;
+#if UINTPTR_MAX == UINT64_MAX
+    worker->reaper_countdown = RXVM_REAPER_RETIREMENT_INTERVAL;
+#endif
     worker->runtime = runtime;
     worker->memory_worker =
             rxvm_memory_worker_create(runtime->memory_context);

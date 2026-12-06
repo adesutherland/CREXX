@@ -49,17 +49,28 @@ parser: class
   _diagnosed = .int[]
   _context = .int
   _contexts = .binary
+  _engcode = .int
+  _insize = .int
+  _ops = .int[]
+  _lefts = .int[]
+  _rights = .int[]
+  _labels = .string[]
+  _isfield = .int[]
 
   *: factory
     arg graph = .llcore..grammar, root = .int, input = .llcore..stream, engine = .string, fuel = 1000000, ?limits = .lllimits..policy
     if ?limits = 0 then limits = .lllimits..policy()
     _g = graph; _root = root; _input = input; _engine = engine; _fuel = fuel
-    _width = input.size() + 1; _tree = .llcore..tree.from_source(input.source())
+    _insize = input.size(); _width = _insize + 1
+    _tree = .llcore..tree.from_source(input.source())
     _facts = .llcheck..analysis(graph,root,limits)
     _status = 0; _ran = 0; _calls = 0; _work = 0; _memo = 0
     _depth = 0; _maxdepth = 0; _expansions = 0
     _result = -1; _selected = 0; _last = 0; _far = -1; _silent = 0; _error = ''
-    _context = root
+    _context = root; _engcode = 0
+    if engine = 'packrat' then _engcode = 1
+    else if engine = 'll1' then _engcode = 2
+    else if engine = 'squirrel' then _engcode = 3
     call binresize _contexts,graph.size()
     return
 
@@ -81,12 +92,18 @@ parser: class
     if admitted.status() <> 0 then do
       _status = 3; _error = admitted.message(); return _status
     end
+    gsize = _g.size(); c = .int; lbl = .string
+    do c = 1 to gsize
+      _ops[c] = _g.op(c); _lefts[c] = _g.left(c); _rights[c] = _g.right(c)
+      lbl = _g.label(c); _labels[c] = lbl
+      _isfield[c] = left(lbl,7) == '@field.'
+    end
     _result = recognize(_root,0)
     _selected = _last
     if _status = 2 then return _status
-    if _result <> _input.size() then do
+    if _result <> _insize then do
       _status = 1
-      if _engine = 'packrat' then do
+      if _engcode = 1 then do
         _far = -1
         do i = 1 to 259
           _wanted[i] = 0
@@ -111,7 +128,7 @@ parser: class
     if _calls > _fuel then do
       _status = 2; _error = lllimits..describe('parse.work',_fuel,_calls); return
     end
-    op = _g.op(clause); a = _g.left(clause); b = _g.right(clause)
+    op = _ops[clause]; a = _lefts[clause]; b = _rights[clause]
     select op
       when 1 then do
         if _end[key] < 0 then call expect(at,a)
@@ -138,7 +155,7 @@ parser: class
       end
       when 5 then do
         saved = _context
-        if left(_g.label(clause),7) <> '@field.' then _context = clause
+        if _isfield[clause] = 0 then _context = clause
         call explain(a,at)
         _context = saved
       end
@@ -169,8 +186,8 @@ parser: class
     end
     answer = .int
     memoize = 1
-    if _engine = 'll1' then memoize = 0
-    if _engine = 'squirrel' & _g.op(clause) <> 5 then memoize = 0
+    if _engcode = 2 then memoize = 0
+    else if _engcode = 3 & _ops[clause] <> 5 then memoize = 0
     if memoize = 0 then do
       _depth = _depth + 1
       if _depth > _maxdepth then _maxdepth = _depth
@@ -197,7 +214,7 @@ parser: class
         if answer < 0 | (_end[key] >= 0 & answer <= _end[key]) then leave
       end
       _computed[key] = 1; _end[key] = answer; _nodes[key] = _last
-      if _found[key] = 0 | _engine <> 'squirrel' then leave
+      if _found[key] = 0 | _engcode <> 3 then leave
       _version[at + 1] = _version[at + 1] + 1
       _seen[key] = _version[at + 1]; _expansions = _expansions + 1
     end
@@ -212,7 +229,7 @@ parser: class
   evaluate: method = .int
     arg clause = .int, at = .int
     _work = _work + 1; _last = 0
-    op = _g.op(clause); a = _g.left(clause); b = _g.right(clause)
+    op = _ops[clause]; a = _lefts[clause]; b = _rights[clause]
     symbol = _input.symbol(at)
     answer = -1; leftnode = 0; rightnode = 0; next = .int
     select op
@@ -232,7 +249,7 @@ parser: class
       end
       when 6 then answer = at
       when 10 then do
-        if at = _input.size() then answer = at
+        if at = _insize then answer = at
         else call expect(at,256)
       end
       when 2 then do
@@ -243,11 +260,11 @@ parser: class
       end
       when 3 then do
         chosen = a
-        if _engine = 'll1' then chosen = selectalternative(clause,at)
+        if _engcode = 2 then chosen = selectalternative(clause,at)
         if chosen > 0 then do
           answer = recognize(chosen,at); leftnode = _last
         end
-        if answer < 0 & _engine <> 'll1' then do
+        if answer < 0 & _engcode <> 2 then do
           answer = recognize(b,at); leftnode = _last
         end
       end
@@ -259,13 +276,13 @@ parser: class
       end
       when 5 then do
         saved = _context
-        if left(_g.label(clause),7) <> '@field.' then _context = clause
+        if _isfield[clause] = 0 then _context = clause
         answer = recognize(a,at); leftnode = _last
         _context = saved
       end
       when 7 then do
         answer = at
-        if _engine = 'packrat' then do
+        if _engcode = 1 then do
           next = recognize(a,at); leftnode = _last
           if next >= 0 then do
             if next <= at then do
@@ -310,7 +327,7 @@ parser: class
 
   selectalternative: method = .int
     arg clause = .int, at = .int
-    a = _g.left(clause); b = _g.right(clause)
+    a = _lefts[clause]; b = _rights[clause]
     symbol = _input.symbol(at)
     if symbol < 0 then symbol = 256
     if _facts.first(a,symbol) then return a
@@ -324,15 +341,20 @@ parser: class
 
   emit: method = .int
     arg clause = .int, at = .int, finish = .int, a = .int, b = .int
+    cstart = .int; cfinish = .int
     firstbyte = _input.start(at); lastbyte = firstbyte
     if finish > at then lastbyte = _input.finish(finish)
     if a > 0 then do
-      firstbyte = min(firstbyte,_tree.start(a)); lastbyte = max(lastbyte,_tree.finish(a))
+      cstart = _tree.start(a); cfinish = _tree.finish(a)
+      if cstart < firstbyte then firstbyte = cstart
+      if cfinish > lastbyte then lastbyte = cfinish
     end
     if b > 0 then do
-      firstbyte = min(firstbyte,_tree.start(b)); lastbyte = max(lastbyte,_tree.finish(b))
+      cstart = _tree.start(b); cfinish = _tree.finish(b)
+      if cstart < firstbyte then firstbyte = cstart
+      if cfinish > lastbyte then lastbyte = cfinish
     end
-    return _tree.add(_g.op(clause),_g.label(clause),firstbyte,lastbyte,a,b)
+    return _tree.add(_ops[clause],_labels[clause],firstbyte,lastbyte,a,b)
 
   expect: method = .void
     arg at = .int, symbol = .int
@@ -381,9 +403,12 @@ parser: class
   root: method = .int
     return _selected
   offset: method = .int
-    return _input.start(max(0,_far))
+    pos = _far
+    if pos < 0 then pos = 0
+    return _input.start(pos)
   position: method = .int
-    return max(0,_far)
+    if _far < 0 then return 0
+    return _far
   contexts: method = .binary
     return _contexts
   arena: method = .llcore..tree

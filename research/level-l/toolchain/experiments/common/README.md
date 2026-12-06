@@ -7,7 +7,7 @@ an end-to-end compilation speedup. The existing LLVM/MLIR stream remains in
 `research/level-l/rxir/`; shared implementation owners remain in `lib/rxfnsl/`,
 `langtools/` and `assembler/`.
 
-The llrxas comparative/self-build stream is paused. This guide retains commands
+The rrxas comparative/self-build stream is paused. This guide retains commands
 and comparison contracts for selected later use; reading it does not schedule
 preparation, timing or another self-build. The plan owns the retained catalogue
 change, withdrawn register-count candidate, experimental ownership reuse and
@@ -27,7 +27,7 @@ No historical `/private/tmp` directory is a required input.
 | [real-owner registration](ownership-real-targets.cmake), [driver template](../rexx/ownership-real.crexx.in), [generator](prepare-ownership-real.cmake) | Real construction bridge with exact reviewed transfer-source pins. Registration exists under the ownership switch; changed owners can deliberately refuse preparation. |
 | [postlink](prepare-postlink-cost.cmake) and [cleanup](prepare-cleanup-cost.cmake) generators and included liveness/observation overlays; [packet schema](../native/liveness-current-fields.def) and native liveness controls | Historical source-pinned comparison cohorts and packet schema. Names such as `current`, B0/C0 and B3/C3 identify their reviewed algorithm, not automatic compatibility with today's owners. The native dense solver is not a matched sparse production solver. |
 | [`tools/opt_verify`](../../tools/opt_verify/README.md) | Current-owner diagnostic preparation, checked seams, separate ordinary/metered products and capped invocations. `real_meter` ends at rich RXAS; it does not qualify physical assembly or self-build convergence. |
-| [`run_llrxas_selfbuild.crexx`](../../performance/tools/run_llrxas_selfbuild.crexx) and [self-build guide](../../performance/README.md) | Inventory comes from owning package/link recipes. A later cohort must be frozen and qualified independently; 66 is the historical qualified scope. Reader bootstrap and C compiler closure remain separate. |
+| [`run_rrxas_selfbuild.crexx`](../../performance/tools/run_rrxas_selfbuild.crexx) and [self-build guide](../../performance/README.md) | Inventory comes from owning package/link recipes. A later cohort must be frozen and qualified independently; 66 is the historical qualified scope. Reader bootstrap and C compiler closure remain separate. |
 
 Generators must retain their refusal on source drift. Do not repin hashes,
 substitute current owners in old comparison arms or bless captured post-state
@@ -255,7 +255,7 @@ capture/publication duties, not identical allocator call counts.
 ## Actual postlink consumer attribution
 
 `prepare-postlink-cost.cmake` generates a research diagnostic driver from the
-exact maintained `llrxaspost-cli.crexx` and the `llrxaspost.optimise` composition.
+exact maintained `rrxaspost-cli.crexx` and the `rrxaspost.optimise` composition.
 Pass `CLI_INPUT`, `POST_INPUT` and `OUTPUT` to the generator. Source hashes and
 unique anchors fail closed. No parsing, transfer, proof or cleanup algorithm is
 reimplemented: the generated composition calls the same existing owners. Compile
@@ -486,7 +486,7 @@ Enable `LIVENESS_CAPTURE=ON` on `prepare-cleanup-cost.cmake`, with `ROOT`,
 and emits a private helper plus matching provider images. The prepared generated
 catalogue is reused, not regenerated. Compile `livenesscapture`, `lllimits`,
 `llir`/`llrxascatalog`, `llirgraph`, `lltarget`, `lltargettransfer`, `lltargetcfg`,
-`lltargetflow`, `lltargetcleanup`, then `llrxaspost`, against isolated imports;
+`lltargetflow`, `lltargetcleanup`, then `rrxaspost`, against isolated imports;
 reuse other unchanged prerequisites and the same postlink-cost driver. Keep
 generated sources separate from the RXBIN-only import/output root: expose only
 one intended provider per namespace. Compile the post/ADDRESS entry with compiler

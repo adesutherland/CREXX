@@ -1,0 +1,115 @@
+/* Keep one CALL1 hot while exercising native entry, receiver rejection and
+ * checked arithmetic after a committed write. The default path also supports
+ * the real SIGUSR1 rendezvous at either prologue opcode or the native body. */
+.globals=2
+
+main() .locals=9
+    load r6,0
+    getattrs r7,a1,0
+    brf configure,r7
+    bne fail,r7,1
+    linkattr1 r8,a1,1
+    seq r7,r8,"overflow"
+    brt configure_overflow,r7
+    seq r7,r8,"uninitialized"
+    brf fail,r7
+    load r6,2
+    br configure
+configure_overflow:
+    load r6,1
+configure:
+    unlink r8
+    sigcall saw_signal(),"POSIX_USR1"
+    sigcalla saw_overflow(),"OVERFLOW_UNDERFLOW"
+    sigbr caught_uninitialized,"OBJECT_NOT_INITIALIZED"
+    load g0,1
+    load g1,0
+    setattrs r1,3
+    linktoattr1 1,r1,g0
+    load r4,4
+    isetattr1 r1,2,r4
+    load r7,0
+    isetattr1 r1,3,r7
+    load r5,3
+    load r2,0
+
+again:
+    bne call_site,r5,2
+    beq mark_uninitialized,r6,2
+    bne call_site,r6,1
+    load r7,9223372036854775807
+    isetattr1 r1,3,r7
+    br call_site
+mark_uninitialized:
+    setobjuninit r1,"method_handoff.receiver"
+call_site:
+    call1 r3,advance(),r1
+    iadd r2,r2,r3
+    bne next,r5,2
+    load r7,0
+    isetattr1 r1,3,r7
+next:
+    bct again,r5
+    bne fail,g0,13
+    beq verify_overflow,r6,1
+    bne fail,r6,0
+    bne fail,g1,0
+    bne fail,r2,27
+    say "PASS: warmed call returned all field updates"
+    ret 0
+
+verify_overflow:
+    bne fail,g1,1
+    bne fail,r2,18
+    say "PASS: warmed call preserved the earlier write on overflow"
+    ret 0
+
+caught_uninitialized:
+    bne fail,r6,2
+    bne fail,r5,2
+    bne fail,r2,5
+    bne fail,g0,5
+    say "PASS: warmed call rejected an uninitialized receiver"
+    ret 0
+fail:
+    ret 1
+
+advance() .locals=5
+    assertinitialized a1
+    numsci 18,1,1
+    load r0,0
+    linkattr1 r3,a1,1
+    linkattr1 r2,a1,2
+    iadd r4,r3,r2
+    unlinkn r3,r2
+    isetattr1 a1,1,r4
+    linkattr1 r2,a1,3
+    iadd r0,r4,r2
+    unlink r2
+    ret r0
+
+saw_signal() .locals=3
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    unlink r0
+    itos r1
+    sayx "handoff interrupt at "
+    sayx r1
+    sayx " after write "
+    icopy r2,g0
+    itos r2
+    say r2
+    ret 0
+
+saw_overflow() .locals=2
+    bne bad_overflow,g0,9
+    inc g1
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    unlink r0
+    itos r1
+    sayx "handoff overflow at "
+    say r1
+    ret "__rxsignal_skip"
+bad_overflow:
+    ret "__rxsignal_fail"

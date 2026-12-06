@@ -1,0 +1,141 @@
+/* Lazy trusted-adjacent loader for the optional rxvm_jit_orc LLVM backend.
+ * When rxvm_jit_orc is absent (e.g., LLVM-free builds or runtime deployments),
+ * interpretation and .rxnative precompiled AOT bundles continue unchanged.
+ */
+#include "rxvm_jit_auto.h"
+#include "platform.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#elif (defined(__APPLE__) || defined(__linux__) || defined(__unix__)) && !defined(CREXX_VM_SINGLE_THREADED)
+#define CREXX_RXVM_JIT_POSIX_DL 1
+#include <dlfcn.h>
+#include <pthread.h>
+#endif
+
+#ifndef CREXX_RXVM_JIT_BACKEND_FILE
+#if defined(_WIN32)
+#define CREXX_RXVM_JIT_BACKEND_FILE "rxvm_jit_orc.dll"
+#else
+#define CREXX_RXVM_JIT_BACKEND_FILE "librxvm_jit_orc.so"
+#endif
+#endif
+
+#ifdef CREXX_RXVM_JIT_POSIX_DL
+static pthread_once_t g_auto_backend_once = PTHREAD_ONCE_INIT;
+static struct {
+    void *handle;
+    const rxvm_auto_backend_v2 *api;
+} g_auto_backend;
+
+static char *adjacent_backend_path(void) {
+    char *executable = exefqname();
+    char *path = (executable && executable[0] == '/') ? realpath(executable, NULL) : NULL;
+    free(executable);
+    if (!path) return NULL;
+
+    char *separator = strrchr(path, '/');
+    if (!separator) {
+        free(path);
+        return NULL;
+    }
+
+    const size_t prefix_size = (size_t)(separator - path) + 1u;
+    const size_t name_size = sizeof(CREXX_RXVM_JIT_BACKEND_FILE);
+    if (prefix_size > SIZE_MAX - name_size) {
+        free(path);
+        return NULL;
+    }
+    char *adjacent = (char *)realloc(path, prefix_size + name_size);
+    if (!adjacent) {
+        free(path);
+        return NULL;
+    }
+    memcpy(adjacent + prefix_size, CREXX_RXVM_JIT_BACKEND_FILE, name_size);
+    return adjacent;
+}
+
+static int backend_compatible(const rxvm_auto_backend_v2 *a) {
+    return a &&
+           a->layout_size == sizeof(rxvm_auto_layout) &&
+           a->batch_size == sizeof(rxvm_auto_batch) &&
+           a->proc_desc_size == sizeof(rxvm_auto_proc_desc) &&
+           a->inst_size == sizeof(rxvm_auto_inst) &&
+           a->runtime_abi_size == sizeof(rxvm_auto_runtime_abi) &&
+           a->aot_request_size == sizeof(rxvm_auto_aot_request) &&
+           a->create_session &&
+           a->destroy_session &&
+           a->compile_batch &&
+           a->emit_aot_bundle;
+}
+
+static void load_auto_backend_once(void) {
+    char *path = adjacent_backend_path();
+    if (!path) return;
+
+    int flags = RTLD_NOW | RTLD_LOCAL;
+#ifdef RTLD_FIRST
+    flags |= RTLD_FIRST;
+#endif
+    void *handle = dlopen(path, flags);
+    free(path);
+    if (!handle) return;
+
+    void *sym = dlsym(handle, RXVM_JIT_AUTO_BACKEND_SYMBOL);
+    if (sym) {
+        rxvm_jit_get_auto_backend_fn get_auto;
+        _Static_assert(sizeof(get_auto) == sizeof(sym), "POSIX dlsym function pointer size");
+        memcpy(&get_auto, &sym, sizeof(get_auto));
+        const rxvm_auto_backend_v2 *api = get_auto();
+        if (backend_compatible(api)) {
+            g_auto_backend.handle = handle;
+            g_auto_backend.api = api;
+            return;
+        }
+    }
+    dlclose(handle);
+}
+
+static const rxvm_auto_backend_v2 *ensure_auto_backend(void) {
+    const char *prebuilt = getenv("CREXX_RXVM_JIT_PREBUILT_DIR");
+    if (prebuilt && *prebuilt) return NULL;
+    if (pthread_once(&g_auto_backend_once, load_auto_backend_once) != 0) return NULL;
+    return g_auto_backend.api;
+}
+#else
+static const rxvm_auto_backend_v2 *ensure_auto_backend(void) {
+    return NULL;
+}
+#endif
+
+int rxvm_jit_auto_backend_available(void) {
+    return ensure_auto_backend() != NULL;
+}
+
+void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks) {
+    const rxvm_auto_backend_v2 *api = ensure_auto_backend();
+    return api ? api->create_session(callbacks) : NULL;
+}
+
+void rxvm_jit_auto_session_destroy(void *session) {
+    if (session) {
+        const rxvm_auto_backend_v2 *api = ensure_auto_backend();
+        if (api) api->destroy_session(session);
+    }
+}
+
+int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
+                                rxvm_auto_fn *out_entries) {
+    const rxvm_auto_backend_v2 *api = ensure_auto_backend();
+    if (!session || !api) return 0;
+    return api->compile_batch(session, batch, out_entries);
+}
+
+int rxvm_jit_auto_emit_aot_bundle(void *session, const rxvm_auto_aot_request *request) {
+    const rxvm_auto_backend_v2 *api = ensure_auto_backend();
+    if (!session || !api) return 0;
+    return api->emit_aot_bundle(session, request);
+}

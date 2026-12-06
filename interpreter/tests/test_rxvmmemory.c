@@ -552,6 +552,121 @@ static void test_unentered_compatibility_extent(rxvm_memory_worker *worker) {
           "unentered compatibility extent releases");
 }
 
+/* SAN-016 regression: neighbouring uninitialised slab slots and forged extent
+ * magic bytes immediately preceding a slab slot must never affect pointer
+ * classification across TLS-entered, unentered, resize, detach and release
+ * paths; non-allocator heap/stack pointers must fail without speculative reads. */
+static void test_san016_allocation_discriminator(void) {
+    static const uint64_t forged_extent_magic = UINT64_C(0xd34f5258564d4531);
+    rxvm_memory_context *context = rxvm_memory_context_create();
+    rxvm_memory_worker *worker = rxvm_memory_worker_create(context);
+    rxvm_memory_worker *previous;
+    unsigned char *uninit_prev;
+    unsigned char *uninit_next;
+    unsigned char *forged_prev;
+    unsigned char *forged_next;
+    unsigned char *resized;
+    unsigned char *oversized;
+    unsigned char *detached;
+    void *foreign_heap = malloc(256u);
+    uint64_t stack_buf[16];
+
+    CHECK(context != 0 && worker != 0 && foreign_heap != 0,
+          "SAN-016 fixture allocates context, worker and foreign control");
+    if (!context || !worker || !foreign_heap) {
+        free(foreign_heap);
+        if (worker) (void)rxvm_memory_worker_destroy(worker);
+        if (context) (void)rxvm_memory_context_destroy(context);
+        return;
+    }
+
+    previous = rxvm_memory_enter(worker);
+
+    /* 1. Adjacent 64-byte slab slots left completely uninitialised in slot 0. */
+    uninit_prev = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    uninit_next = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    CHECK(uninit_prev != 0 && uninit_next != 0, "SAN-016 uninitialised slab pair allocates");
+    if (uninit_prev && uninit_next) {
+        uninit_next[0] = 0x5au;
+        CHECK(rxvm_memory_is_owned(uninit_next) == 1,
+              "SAN-016 is_owned classifies slot following uninitialised bytes");
+        CHECK(rxvm_memory_owner(uninit_next) == worker,
+              "SAN-016 owner classifies slot following uninitialised bytes");
+        CHECK(rxvm_memory_capacity(uninit_next) == 64u,
+              "SAN-016 capacity classifies slot following uninitialised bytes");
+        resized = (unsigned char *)rxvm_memory_resize_bytes(
+                worker, uninit_next, 1u, RXVM_MEMORY_MAX_STANDARD_SIZE + 64u);
+        CHECK(resized != 0 && resized[0] == 0x5au &&
+                      rxvm_memory_capacity(resized) ==
+                      RXVM_MEMORY_MAX_STANDARD_SIZE + 64u,
+              "SAN-016 slab-to-oversized resize succeeds beside uninitialised neighbour");
+        /* Also query with TLS cleared so the global directory slow path runs. */
+        rxvm_memory_leave(previous);
+        CHECK(rxvm_memory_owner(uninit_prev) == worker &&
+                      rxvm_memory_owner(resized) == worker,
+              "SAN-016 unentered slow path classifies both slab and extent");
+        previous = rxvm_memory_enter(worker);
+        if (resized) {
+            resized = (unsigned char *)rxvm_memory_resize_bytes(
+                    worker, resized, 1u, 32u);
+            CHECK(resized != 0 && resized[0] == 0x5au &&
+                          rxvm_memory_capacity(resized) == 32u,
+                  "SAN-016 oversized-to-slab shrink succeeds");
+            CHECK(rxvm_memory_release(resized) == RXVM_MEMORY_OK,
+                  "SAN-016 shrunk slot releases");
+        }
+        CHECK(rxvm_memory_release(uninit_prev) == RXVM_MEMORY_OK,
+              "SAN-016 uninitialised neighbour slot releases");
+    }
+
+    /* 2. Forged RXVM_MEMORY_EXTENT_MAGIC planted at the start of slot 0 (64 bytes
+     * immediately preceding slot 1): slot 1 must still classify as a slab slot. */
+    forged_prev = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    forged_next = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    CHECK(forged_prev != 0 && forged_next != 0, "SAN-016 forged-magic slab pair allocates");
+    if (forged_prev && forged_next) {
+        memset(forged_prev, 0, 64u);
+        memcpy(forged_prev, &forged_extent_magic, sizeof(forged_extent_magic));
+        CHECK(rxvm_memory_owner(forged_next) == worker &&
+                      rxvm_memory_capacity(forged_next) == 64u,
+              "SAN-016 forged extent magic in preceding slot cannot spoof an extent");
+        rxvm_memory_leave(previous);
+        CHECK(rxvm_memory_owner(forged_next) == worker &&
+                      rxvm_memory_capacity(forged_next) == 64u,
+              "SAN-016 global directory rejects forged extent magic inside slab");
+        previous = rxvm_memory_enter(worker);
+        CHECK(rxvm_memory_release(forged_next) == RXVM_MEMORY_OK &&
+                      rxvm_memory_release(forged_prev) == RXVM_MEMORY_OK,
+              "SAN-016 forged-magic slab pair releases cleanly");
+    }
+
+    /* 3. Detached/unowned extent + owned oversized extent + non-allocator pointers. */
+    detached = (unsigned char *)rxvm_memory_alloc_unowned_bytes(96u);
+    oversized = (unsigned char *)rxvm_memory_alloc_bytes(
+            worker, RXVM_MEMORY_MAX_STANDARD_SIZE + 128u);
+    CHECK(detached != 0 && oversized != 0, "SAN-016 detached and oversized extents allocate");
+    CHECK(rxvm_memory_owner(detached) == 0 && rxvm_memory_capacity(detached) == 96u,
+          "SAN-016 detached extent reports null owner and exact capacity while worker entered");
+    CHECK(rxvm_memory_owner(oversized) == worker &&
+                  rxvm_memory_capacity(oversized) == RXVM_MEMORY_MAX_STANDARD_SIZE + 128u,
+          "SAN-016 oversized extent reports worker owner and exact capacity");
+    CHECK(rxvm_memory_is_owned(foreign_heap) == 0 &&
+                  rxvm_memory_owner(foreign_heap) == 0 &&
+                  rxvm_memory_capacity(foreign_heap) == 0u &&
+                  rxvm_memory_release(foreign_heap) == RXVM_MEMORY_INVALID_POINTER,
+          "SAN-016 foreign malloc pointer is rejected without speculative dereference");
+    CHECK(rxvm_memory_is_owned(stack_buf) == 0 &&
+                  rxvm_memory_release(stack_buf) == RXVM_MEMORY_INVALID_POINTER,
+          "SAN-016 stack pointer is rejected without speculative dereference");
+    if (detached) CHECK(rxvm_memory_release(detached) == RXVM_MEMORY_OK, "SAN-016 detached extent releases");
+    if (oversized) CHECK(rxvm_memory_release(oversized) == RXVM_MEMORY_OK, "SAN-016 oversized extent releases");
+
+    rxvm_memory_leave(previous);
+    free(foreign_heap);
+    CHECK(rxvm_memory_worker_destroy(worker) == 0u, "SAN-016 worker destroys cleanly");
+    CHECK(rxvm_memory_context_destroy(context) == 0u, "SAN-016 context destroys cleanly");
+}
+
 static void test_teardown_leak_detection(void) {
     rxvm_memory_context *context = rxvm_memory_context_create();
     rxvm_memory_worker *worker = rxvm_memory_worker_create(context);
@@ -620,6 +735,7 @@ int main(void) {
           "depot teardown is deterministic and leak-free");
     test_non_lifo_slab_return();
     test_teardown_leak_detection();
+    test_san016_allocation_discriminator();
 
     if (failures) {
         fprintf(stderr, "%d allocator test failure(s)\n", failures);

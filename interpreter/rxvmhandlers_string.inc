@@ -1156,28 +1156,28 @@ RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
                 int ch;
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
 
-             RXVM_UTF8_ONLY(
-             len = (rxinteger)op2R->string_chars;
-             RXVM_ASCII_FAST_ONLY(
-             if (len==op2R->string_length) {  /* it is plain ASCII */
-                   if (op3R->int_value>=0) {
-                        result = ascii_fwd_nonblank((const unsigned char *)op2R->string_value, op3R->int_value, len);
-                        goto nonblankfound;
-                    } else {
-                        result = -op3R->int_value;   /* Convert to positive index */
-                        if (result >= len) result = len - 1;  /* Clamp to valid range */
-                        result = ascii_back_nonblank((unsigned char *)op2R->string_value, result, len);
-                        goto nonblankfound;
-                    }
-             }
-             )
-             )
-             RXVM_BYTE_ONLY(
-                len = (rxinteger)op2R->string_length;
-             )
                 result = op3R->int_value;
+                RXVM_UTF8_ONLY(
+                len = (rxinteger)op2R->string_chars;
+                RXVM_ASCII_FAST_ONLY(
+                if (len == op2R->string_length) {
+                    if (result >= 0) {
+                        result = ascii_fwd_nonblank((const unsigned char *)op2R->string_value, result, len);
+                    } else {
+                        result = -result;
+                        if (result >= len) result = len - 1;
+                        result = ascii_back_nonblank((unsigned char *)op2R->string_value, result, len);
+                    }
+                    REG_RETURN_INT(result)
+                    DISPATCH;
+                }
+                )
+                )
+                RXVM_BYTE_ONLY(
+                len = (rxinteger)op2R->string_length;
+                )
 
-                if (result >= 0) {  // FORWARD SEARCH
+                if (result >= 0) {
                     for (; result < len; result++) {
                         RXVM_UTF8_ONLY(
                         string_cache_seek_char(op2R, (size_t)result);
@@ -1186,12 +1186,12 @@ RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
                         RXVM_BYTE_ONLY(
                         ch = op2R->string_value[result];
                         )
-                        if (!IS_UNICODE_WHITESPACE(ch)) goto nonblankfound;
+                        if (!IS_UNICODE_WHITESPACE(ch)) break;
                     }
-                    result = -len;  // Not found in forward scan
-                } else { // REVERSE SEARCH
-                    result = -result;  // Convert to positive index
-                    if (result >= len) result = len - 1;  // Clamp to valid range
+                    if (result >= len) result = -len;
+                } else {
+                    result = -result;
+                    if (result >= len) result = len - 1;
                     for (; result >= 0; result--) {
                         RXVM_UTF8_ONLY(
                         string_cache_seek_char(op2R, (size_t)result);
@@ -1200,12 +1200,9 @@ RXVM_HANDLER(FNDNBLNK_REG_REG_REG,  VM_ADVANCE(3);
                         RXVM_BYTE_ONLY(
                         ch = op2R->string_value[result];
                         )
-                        if (!IS_UNICODE_WHITESPACE(ch)) goto nonblankfound;
+                        if (!IS_UNICODE_WHITESPACE(ch)) break;
                     }
-                    result = -1;  // Not found in reverse scan
                 }
-                nonblankfound:
-         //       printf("FnBLANK %d %d\n",fresult,result);
                 REG_RETURN_INT(result)
             }
             DISPATCH;

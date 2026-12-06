@@ -11,6 +11,15 @@ import rxfnsb
 import llrecords
 import llast
 
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
+
 items: class
   _limit = .int
   _capacity = .int
@@ -65,7 +74,7 @@ items: class
     width = 1; scratch = .int[]
     do while width < _size
       do first = 1 to _size by width * 2
-        middle = min(first + width,_size + 1); last = min(first + width * 2,_size + 1)
+        middle = imin(first + width,_size + 1); last = imin(first + width * 2,_size + 1)
         a = first; b = middle
         do out = first to last - 1
           if a < middle then do
@@ -115,7 +124,7 @@ imagecheck: class
     if <at..i32>(0) image <> 1279414833 then return
     count = <at..i32>(4) image; symbols = <at..i32>(8) image
     if count < 1 | count >= 999999 | symbols <> 256 + cfg.nonterminals() then return
-    if symbols < 1 | count > 2147483647 <idiv> max(257,symbols) then return
+    if symbols < 1 | count > 2147483647 <idiv> imax(257,symbols) then return
     if (extent - 12) % 8 <> 0 then return
     if cfg.status() <> 0 then do
       _status = cfg.status(); _error = cfg.error(); return
@@ -211,6 +220,8 @@ tables: class
   _suffixterms = .int[]
   _image = .binary
   _imageindex = .binary
+  _sigheads = .int[]
+  _signext = .int[]
   _limits = .lllimits..policy
   *: factory
     arg graph = .llcore..grammar, root = .int, mode = .string, ?limits = .lllimits..policy
@@ -382,12 +393,12 @@ tables: class
     initial = closure(initial)
     if _status <> 0 then return
     ok = intern(initial)
-    state = 1; emptyints = .int[]
+    state = 1; emptyints = .int[]; cfg_ref = reference _cfg; cfg = dereference cfg_ref
     do while state <= _canonical & _status = 0
-      current = _states[state]
+      cur_ref = reference _states[state]; current = dereference cur_ref
       active = emptyints
       do i = 1 to current.size()
-        nextsymbol = _cfg.rhs(current.production(i),current.dot(i))
+        nextsymbol = cfg.rhs(current.production(i),current.dot(i))
         if nextsymbol <> 0 then active[encoded(nextsymbol)] = 1
       end
       do symbol = 1 to _symbols
@@ -395,7 +406,7 @@ tables: class
         selected = .items(_limits.limit('lr.items'))
         do i = 1 to current.size()
           p = current.production(i); dot = current.dot(i)
-          next = _cfg.rhs(p,dot)
+          next = cfg.rhs(p,dot)
           if next <> 0 then do
             if encoded(next) = symbol then ok = selected.add(p,dot + 1,current.look(i))
           end
@@ -490,38 +501,54 @@ tables: class
     end
     return set
   intern: method = .int
-    arg set = .items
+    arg expose set = .items
+    i = .int; h = .int; b = .int; siglen = .int; step = .int
     if _trusted then return llprepared..frozenmutation('LR table')
-    signature = set.signature(0)
-    do i = 1 to _canonical
-      if _signatures[i] = signature then return i
+    signature = set.signature(0); siglen = <blen>(signature)
+    h = siglen; step = 1
+    if siglen > 64 then step = siglen <idiv> 32
+    do b = 0 to siglen - 1 by step
+      h = (h * 131 + (<at..u8>(b) signature)) % 1048573
+    end
+    bucket = (h % 4096) + 1
+    i = _sigheads[bucket]
+    do while i > 0
+      sig_ref = reference _signatures[i]; cand_sig = dereference sig_ref
+      if <blen>(cand_sig) = siglen then do
+        if cand_sig = signature then return i
+      end
+      i = _signext[i]
     end
     if _canonical >= _limits.limit('lr.states') then do
       _status = 4; _error = _limits.exhausted('lr.states',_canonical + 1); return 0
     end
-    if _canonical + 1 >= 999999 | _canonical + 1 > 2147483647 <idiv> max(257,_symbols) then do
+    if _canonical + 1 >= 999999 | _canonical + 1 > 2147483647 <idiv> imax(257,_symbols) then do
       _status = 4; _error = 'LL_REPRESENTATION_LIMIT: LR state/action keys exceed the current packed-image representation'; return 0
     end
     _canonical = _canonical + 1
     call set.seal()
-    _states[_canonical] = set; _signatures[_canonical] = signature
+    assembler move _states[_canonical],set
+    _signatures[_canonical] = signature
+    _signext[_canonical] = _sigheads[bucket]; _sigheads[bucket] = _canonical
     return _canonical
   buildactions: method = .void
     if _trusted then do; call llprepared..frozenmutation('LR table'); return; end
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
     do state = 1 to _count
       /* Read the retained state directly: an inlined receiver snapshot must
        * not keep the entire mutable table shared across action writes. */
-      if _merged then current = _mergedstates[state]
-      else current = _states[state]
+      if _merged then cur_ref = reference _mergedstates[state]
+      else cur_ref = reference _states[state]
+      current = dereference cur_ref
       do item = 1 to current.size()
         p = current.production(item); dot = current.dot(item); look = current.look(item)
-        if dot = _cfg.length(p) then do
+        if dot = cfg.length(p) then do
           action = -p
           if p = 1 then action = 999999
           call putaction state,look,action
         end
         else do
-          symbol = _cfg.rhs(p,dot)
+          symbol = cfg.rhs(p,dot)
           if symbol < 0 then do
             transition = (state - 1) * _symbols - symbol
             if _merged then destination = _mergedtrans[transition]
@@ -544,7 +571,8 @@ tables: class
       _leftaction = old; _rightaction = value
       prefix = 'LR(1) conflict'
       if _merged then prefix = 'LALR merge introduced conflict; canonical LR(1) succeeds'
-      graph = _cfg.source(); token = 'end of input'
+      cfg_ref = reference _cfg; cfg = dereference cfg_ref
+      graph = cfg.source(); token = 'end of input'
       if look <> 256 then do
         token = 'token ' || look
         do i = 1 to graph.size()
@@ -553,7 +581,13 @@ tables: class
           end
         end
       end
-      _error = 'LL_LR_CONFLICT: ' || prefix || ' before ' || token || '. Cannot choose between ' || describe(old) || ' and ' || describe(value) || '. State the intended choice in the rules (for example factor the shared prefix or separate expression precedence). A conflict alone does not prove ambiguity.'
+      if old = 999999 then leftdesc = 'accept'
+      else if old > 0 then leftdesc = 'consuming the next token'
+      else leftdesc = 'completing ' || cfg.location(-old)
+      if value = 999999 then rightdesc = 'accept'
+      else if value > 0 then rightdesc = 'consuming the next token'
+      else rightdesc = 'completing ' || cfg.location(-value)
+      _error = 'LL_LR_CONFLICT: ' || prefix || ' before ' || token || '. Cannot choose between ' || leftdesc || ' and ' || rightdesc || '. State the intended choice in the rules (for example factor the shared prefix or separate expression precedence). A conflict alone does not prove ambiguity.'
       return
     end
     if _merged then _mergedactions[key] = value
@@ -563,26 +597,42 @@ tables: class
     arg value = .int
     if value = 999999 then return 'accept'
     if value > 0 then return 'consuming the next token'
-    return 'completing ' || _cfg.location(-value)
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    return 'completing ' || cfg.location(-value)
   mergecores: method = .void
     if _trusted then do; call llprepared..frozenmutation('LR table'); return; end
-    count = 0; state = .int; group = .int; current = .items
+    count = 0; state = .int; group = .int; existing = .int; h = .int; b = .int; corelen = .int; step = .int; bucket = .int
+    coreheads = .int[]; corenext = .int[]
     do state = 1 to _canonical
-      current = _states[state]; core = current.signature(1); group = 0
-      do existing = 1 to count
-        if _cores[existing] = core then group = existing
+      cur_ref = reference _states[state]; current = dereference cur_ref
+      core = current.signature(1); corelen = <blen>(core); group = 0
+      h = corelen; step = 1
+      if corelen > 64 then step = corelen <idiv> 32
+      do b = 0 to corelen - 1 by step
+        h = (h * 131 + (<at..u8>(b) core)) % 1048573
+      end
+      bucket = (h % 4096) + 1
+      existing = coreheads[bucket]
+      do while existing > 0
+        c_ref = reference _cores[existing]; cand_core = dereference c_ref
+        if <blen>(cand_core) = corelen then do
+          if cand_core = core then do; group = existing; leave; end
+        end
+        existing = corenext[existing]
       end
       if group = 0 then do
-        count = count + 1; group = count; _cores[group] = core; _mergedstates[group] = .items(_limits.limit('lr.items'))
+        count = count + 1; group = count; _cores[group] = core
+        corenext[group] = coreheads[bucket]; coreheads[bucket] = group
+        _mergedstates[group] = .items(_limits.limit('lr.items'))
       end
-      merged = _mergedstates[group]
+      m_ref = reference _mergedstates[group]; merged = dereference m_ref
       do item = 1 to current.size()
         ok = merged.add(current.production(item),current.dot(item),current.look(item))
         if ok < 0 then do
           _status = 4; _error = _limits.exhausted('lr.items',merged.size() + 1); return
         end
       end
-      _mergedstates[group] = merged; _map[state] = group
+      _map[state] = group
     end
     do state = 1 to _canonical
       do symbol = 1 to _symbols
@@ -600,7 +650,8 @@ tables: class
    * not inherit the enclosing rule's message. Loaded tables keep no itemsets. */
   rulecontexts: method = .binary
     arg rule = .int
-    graph = _cfg.source(); owned = rulebody(rule); shared = .int[]
+    cfg_ref = reference _cfg; cfg = dereference cfg_ref
+    graph = cfg.source(); owned = rulebody(rule); shared = .int[]
     do other = 1 to graph.size()
       if graph.op(other) <> 5 | other = rule | left(graph.label(other),7) = '@field.' then iterate
       body = rulebody(other)
@@ -611,10 +662,12 @@ tables: class
     mask = .binary
     call binresize mask,_count
     do state = 1 to _count
-      set = stateitems(state); candidate = 0; competing = 0
+      if _merged then s_ref = reference _mergedstates[state]
+      else s_ref = reference _states[state]
+      set = dereference s_ref; candidate = 0; competing = 0
       do item = 1 to set.size()
-        p = set.production(item); lhs = _cfg.lhs(p)
-        if set.dot(item) >= _cfg.length(p) then iterate
+        p = set.production(item); lhs = cfg.lhs(p)
+        if set.dot(item) >= cfg.length(p) then iterate
         if owned[lhs] & shared[lhs] = 0 then candidate = 1
         if lhs <= graph.size() then do
           if graph.op(lhs) = 5 & lhs <> rule & left(graph.label(lhs),7) <> '@field.' then competing = 1
@@ -866,7 +919,8 @@ parser: class
           if _work > _fuel then do; if lllimits..admit('lr.parse.work',_fuel,_work) = 0 then do; _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status; end; end
           copybytes = needed * 8
           _recordbytes = _recordbytes + copybytes
-          _recordresult = .llrecords..result(0,'',0,_work,_recordbytes,_input.source(),resultroot,rowkinds,rowstarts,rowfinishes,rowfirst,rowwidth,fieldcounts,fieldvalues,valuechildren,valuestarts,valuefinishes)
+          _recordresult = .llrecords..result(3,'',0,0,0)
+          call _recordresult.adopt(0,'',0,_work,_recordbytes,_input.source(),resultroot,rowkinds,rowstarts,rowfinishes,rowfirst,rowwidth,fieldcounts,fieldvalues,valuechildren,valuestarts,valuefinishes)
           _recordready = 1
           _root = 0
           return 0

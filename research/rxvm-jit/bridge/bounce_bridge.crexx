@@ -1,0 +1,139 @@
+/*
+ * Scratch RXPA adaptation of tests/benchmarks/awfy_bounce.crexx.
+ * The Level B port derives from SOM, distributed under LICENSE-SOM-MIT.txt.
+ */
+options levelb comments_dash
+import rxfnsb
+import bounce_experiment
+
+arg argv = .string[]
+
+repetitions = 1
+if argv[0] >= 1 then repetitions = argv[1]
+if repetitions < 1 then return fail("repetitions must be positive")
+
+mode = "aot"
+if argv[0] >= 2 then mode = argv[2]
+select
+  when mode = "aot" then backend = 0
+  when mode = "orc" then backend = 1
+  when mode = "bad_size" | mode = "bad_state" | mode = "bad_backend" then
+    return reject_batch(mode)
+  otherwise return fail("backend must be aot or orc")
+end
+
+first = .binary
+output = .binary
+first_ns = 0
+compile_ns = 0
+result = 0
+started = bounce_experiment..read_clock()
+hot_started = started
+
+do iteration = 1 to repetitions
+  benchmark = .BounceBenchmark()
+  output = benchmark.run(backend)
+  if binlength(output) <> 452 * <sizeof..int> then return fail("invalid output size")
+
+  result = <packed..int>(0) output
+  if result <> 1331 then return fail("expected 1331 bounces, got " || result)
+  batch_compile_ns = <packed..int>(1) output
+  <packed..int>(1) output = 0
+
+  if iteration = 1 then do
+    compile_ns = batch_compile_ns
+    if backend = 1 & compile_ns <= 0 then return fail("ORC did not materialize on the first batch")
+    if backend = 0 & compile_ns <> 0 then return fail("AOT reported an ORC compilation")
+    first = output
+    hot_started = bounce_experiment..read_clock()
+    first_ns = hot_started - started
+  end
+  else do
+    if batch_compile_ns <> 0 then return fail("kernel recompiled after the first batch")
+    if bincompare(output, first) <> 0 then return fail("state or control counts changed between batches")
+  end
+end
+ended = bounce_experiment..read_clock()
+hot_repetitions = repetitions - 1
+hot_ns = ended - hot_started
+total_ns = ended - started
+
+if argv[0] >= 3 then do
+  if argv[3] <> "dump" then return fail("optional third argument must be dump")
+  say "packed_result=" || bin2x(first)
+end
+
+say "benchmark=awfy_bounce_rxpa backend="mode "repetitions="repetitions "result="result
+say "first_ns="first_ns "orc_materialization_ns="compile_ns "hot_repetitions="hot_repetitions "hot_ns="hot_ns "total_ns="total_ns
+say "PASS: AWFY Bounce RXPA"
+return 0
+
+fail: procedure = .int
+  arg message = .string
+  say "FAIL:" message
+  return 1
+
+reject_batch: procedure = .int
+  arg mode = .string
+  state = .binary
+  backend = 0
+  if mode <> "bad_size" then call binresize state, 400 * <sizeof..int>
+  if mode = "bad_state" then <packed..int>(0) state = 501
+  if mode = "bad_backend" then backend = 2
+  output = bounce_experiment..run_batch(state, backend)
+  return fail("malformed batch was accepted with output size " || binlength(output))
+
+AwfyRandom: class
+  seed_value = .int
+
+  *: factory
+    seed_value = 74755
+    return
+
+  next: method = .int
+    seed_value = ((seed_value * 1309) + 13849) <mod> 65536
+    return seed_value
+
+BounceBall: class
+  x = .int
+  y = .int
+  x_velocity = .int
+  y_velocity = .int
+
+  *: factory
+    arg random_ref = reference .AwfyRandom
+    random = dereference random_ref
+    x = random.next() <mod> 500
+    y = random.next() <mod> 500
+    x_velocity = (random.next() <mod> 300) - 150
+    y_velocity = (random.next() <mod> 300) - 150
+    return
+
+  pack: method = .void
+    arg expose state = .binary, offset = .int
+    <packed..int>(offset) state = x
+    <packed..int>(offset + 1) state = y
+    <packed..int>(offset + 2) state = x_velocity
+    <packed..int>(offset + 3) state = y_velocity
+    return
+
+BounceBenchmark: class
+  *: factory
+    return
+
+  run: method = .binary
+    arg backend = .int
+    random = .AwfyRandom()
+    balls = .BounceBall[]
+    do i = 1 to 100
+      balls[i] = .BounceBall(reference random)
+    end
+
+    state = .binary
+    call binresize state, 400 * <sizeof..int>
+    do i = .int(1) to balls[0]
+      ball_ref = reference balls[i]
+      ball = dereference ball_ref
+      call ball.pack(state, (i - 1) * 4)
+    end
+    return bounce_experiment..run_batch(state, backend)

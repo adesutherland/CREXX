@@ -481,7 +481,7 @@ implementation, bootstrap and command code live in `langtools/`; clients of
 `llfront` or `llgenerate` explicitly import/link `rxlanglib.rxbin`. Generic tool
 helpers have their own `llrxastext`, `llbinmeta` and `llfileoutput` packages.
 With `CREXX_BUILD_TARGET_IO=ON`, the separate research assembler image
-`rxfnsl-rxas-assemble.rxbin` supplies `llrxasassemble` and the packed `llrxas`
+`rxfnsl-rxas-assemble.rxbin` supplies `rrxasassemble` and the packed `rrxas`
 command. Level B owns physical assembly; its private `rxllbincodec` provider
 reuses the common compiled `rxbin` semantic graph and encoder. The existing
 typed-reader/text-optimizer image and minimal RXAS catalogue retain their

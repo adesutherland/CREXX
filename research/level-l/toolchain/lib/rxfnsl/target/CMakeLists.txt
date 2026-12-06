@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 # Explicit optional target tools; core/bootstrap packages have no reverse edge.
 set(_modules lltarget lltargettransfer lltargetcfg lltargetremap
-  lltargetflow llrxasssa lltargetbodyview lltargetsummary lltargetnormalize lltargetcleanup)
+  lltargetflow rrxasssa lltargetbodyview lltargetsummary lltargetnormalize lltargetcleanup)
 set_property(GLOBAL PROPERTY RXFNSL_TARGET_SELECTORS "${_modules}")
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(rxfnsl_target_imports DIRECTORY "${_imports}"
@@ -46,7 +46,7 @@ foreach(_module IN LISTS _modules)
   if(_module STREQUAL "lltargetflow")
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/lltargetcfg.rxbin")
   endif()
-  if(_module STREQUAL "llrxasssa")
+  if(_module STREQUAL "rrxasssa")
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/lltargetflow.rxbin")
   endif()
   if(_module STREQUAL "lltargetbodyview" OR _module STREQUAL "lltargetsummary" OR _module STREQUAL "lltargetnormalize")
@@ -59,7 +59,7 @@ foreach(_module IN LISTS _modules)
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/lltargetremap.rxbin")
   endif()
   if(_module STREQUAL "lltargetcleanup")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasssa.rxbin")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/rrxasssa.rxbin")
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/lltargetnormalize.rxbin")
   endif()
   # The output directory also holds linked test consumers with embedded old

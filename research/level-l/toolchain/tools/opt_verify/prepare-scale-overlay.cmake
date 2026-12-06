@@ -8,11 +8,11 @@ endif()
 include("${CMAKE_CURRENT_LIST_DIR}/instrument-scale-loops.cmake")
 set(_owners
   target/lltargetcleanup target/lltargetflow target/lltargettransfer
-  target/lltargetcfg target/llrxasssa target/lltargetnormalize
+  target/lltargetcfg target/rrxasssa target/lltargetnormalize
   target/lltargetremap analysis/llirgraph analysis/llirssa
-  target/io/llrxasinput target/io/llrxasoutput)
+  target/io/rrxasinput target/io/rrxasoutput)
 if(REAL_METER)
-  list(APPEND _owners target/io/llrxasopt)
+  list(APPEND _owners target/io/rrxasopt)
 endif()
 function(_once old new)
   string(FIND "${_code}" "${old}" _at)
@@ -84,14 +84,14 @@ foreach(_owner IN LISTS _owners)
       endforeach()
     endforeach()
     set(_code "${_prefix}${_passes}${_suffix}")
-  elseif(_owner STREQUAL "target/io/llrxasopt")
-    _once("    _reader = .llrxasinput..reader()\n" "    call opt_meter..beginpass(8)\n    _reader = .llrxasinput..reader()\n    call opt_meter..endpass(8)\n")
+  elseif(_owner STREQUAL "target/io/rrxasopt")
+    _once("    _reader = .rrxasinput..reader()\n" "    call opt_meter..beginpass(8)\n    _reader = .rrxasinput..reader()\n    call opt_meter..endpass(8)\n")
     _once("      admitted = admit(reference source,module,selected,reference affected,?affected,reference limits,?limits,name,artifact,engine,entries,bytes,preparationwork,usedwork,usedbytes)\n"
           "      call opt_meter..beginpass(8)\n      admitted = admit(reference source,module,selected,reference affected,?affected,reference limits,?limits,name,artifact,engine,entries,bytes,preparationwork,usedwork,usedbytes)\n      call opt_meter..endpass(8)\n")
     _once("        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine,capabilities)\n"
           "        call opt_meter..beginpass(11)\n        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine,capabilities)\n        call opt_meter..endpass(11)\n")
-    _once("      emitted = llrxasoutput..render(reference candidate,bytes,work)\n"
-          "      call opt_meter..beginpass(9)\n      emitted = llrxasoutput..render(reference candidate,bytes,work)\n      call opt_meter..endpass(9)\n")
+    _once("      emitted = rrxasoutput..render(reference candidate,bytes,work)\n"
+          "      call opt_meter..beginpass(9)\n      emitted = rrxasoutput..render(reference candidate,bytes,work)\n      call opt_meter..endpass(9)\n")
   endif()
   get_filename_component(_name "${_owner}" NAME)
   file(WRITE "${OUTPUT_DIRECTORY}/${_name}.crexx" "/* Private deterministic primary-visit overlay; source owner ${_owner}. */\n${_code}")
@@ -102,8 +102,8 @@ file(WRITE "${OUTPUT_DIRECTORY}/scalequadratic.rexx" "${_calibration}")
 if(REAL_METER)
   file(READ "${ROOT}/tools/opt_verify/real_meter.rexx" _code)
   _once("options levelb\n" "options levelb\nimport opt_meter\n")
-  _once("    optimizer = .llrxasopt..service()\n"
-        "    call opt_meter..reset()\n    call opt_meter..setprogress('',1)\n    optimizer = .llrxasopt..service()\n")
+  _once("    optimizer = .rrxasopt..service()\n"
+        "    call opt_meter..reset()\n    call opt_meter..setprogress('',1)\n    optimizer = .rrxasopt..service()\n")
   _once("    rendered = transformed.output()\n"
         "    if opt_meter..reportreal() <> 0 then do; say 'FAIL|incomplete meter scopes'; return 1; end\n    rendered = transformed.output()\n")
   file(WRITE "${OUTPUT_DIRECTORY}/real_meter-meter.rexx" "${_code}")

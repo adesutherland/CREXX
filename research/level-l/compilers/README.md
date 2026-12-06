@@ -15,7 +15,7 @@ compiler replacement are outside scope; existing shared/G specifications remain.
 
 The [toolchain plan](../toolchain/PLAN.md#active-strategy) owns the separate
 LLVM/RXIR strategy and open optional RXPA provider outcome with statically linked
-LLVM/MLIR. Its llrxas comparative/self-build stream is paused; that status does
+LLVM/MLIR. Its rrxas comparative/self-build stream is paused; that status does
 not close this compiler plan's acceptance criteria.
 The [current prototype](../rxir/README.md) connects these frontends and selectors
 through a separate native MLIR executable; it does not implement that provider.

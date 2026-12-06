@@ -1,0 +1,97 @@
+/* The same aliased STRLEN site sees cached, uncached, empty, and malformed
+ * strings. The integer sentinel distinguishes a write from a skipped fault. */
+.globals=2
+
+main() .locals=6
+    sigcalla on_bad_text(),"UNICODE_ERROR"
+    sigcall on_async(),"POSIX_USR1"
+    load g0,0
+    load g1,0
+    load r0,"é🙂"
+    load r1,3
+    call2 r2,measure(),r0,r1
+    bne fail,r2,6
+
+    /* BCLEAR clears the VM's UTF-8 cache while retaining the string bytes. */
+    bclear r0
+    call2 r2,measure(),r0,r1
+    bne fail,r2,6
+    load r0,""
+    bclear r0
+    call2 r2,measure(),r0,r1
+    bne fail,r2,0
+
+    linkattr1 r3,a1,1
+    load r4,"rb"
+    fopen r5,r3,r4
+    brf fail,r5
+bad_read:
+    /* After the resumable Unicode signal, FREADLINE leaves the raw bytes.
+     * Clear any old cache flags before passing them to STRLEN. */
+    freadline r0,r5
+    fclose r4,r5
+    bclear r0
+    load r1,1
+    call2 r2,measure(),r0,r1
+    bne fail,r2,41
+    bne fail,g0,2
+    say "PASS: aliased STRLEN preserved character counts and fault state"
+    ret 0
+fail:
+    say "FAIL: character counts or Unicode fault state"
+    ret 1
+
+measure() .locals=3
+    scopy r0,a1
+    icopy r1,a2
+    load r2,0
+head:
+    load r0,41
+length:
+    strlen r0,r0
+    iadd r2,r2,r0
+    dec r1
+    brt head,r1
+    ret r2
+
+on_bad_text() .locals=5
+    inc g0
+    beq report,g0,1
+    bne bad_fault,g0,2
+    load r1,0
+    metalinkpreg r2,r1
+    bne bad_fault,r2,41
+    load r1,1
+    metalinkpreg r2,r1
+    bne bad_fault,r2,1
+report:
+    linkattr1 r3,a1,3
+    icopy r4,r3
+    itos r4
+    sayx "unicode origin="
+    say r4
+    ret "__rxsignal_skip"
+bad_fault:
+    ret "__rxsignal_fail"
+
+on_async() .locals=4
+    inc g1
+    bne bad_async,g1,1
+    load r1,0
+    metalinkpreg r0,r1
+    bne bad_async,r0,41
+    load r1,1
+    metalinkpreg r0,r1
+    bne bad_async,r0,2
+    load r1,2
+    metalinkpreg r0,r1
+    bne bad_async,r0,2
+    linkattr1 r2,a1,3
+    icopy r3,r2
+    itos r3
+    sayx "external origin="
+    say r3
+    ret 0
+bad_async:
+    signal "FAILURE","Unexpected parent at STRLEN interrupt"
+    ret 1

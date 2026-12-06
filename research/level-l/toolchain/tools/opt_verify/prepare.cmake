@@ -20,13 +20,13 @@ endforeach()
 # Shared availability metadata is unchanged in both observations. All other
 # owners have separate ordinary/metered images and explicit package mappings.
 set(shared_owners lltargetbodyview)
-set(owners llirgraph llirssa lltargettransfer lltargetcfg lltargetflow llrxasssa lltargetbodyview lltargetremap lltargetnormalize llrxasinput llrxasoutput lltargetcleanup)
+set(owners llirgraph llirssa lltargettransfer lltargetcfg lltargetflow rrxasssa lltargetbodyview lltargetremap lltargetnormalize rrxasinput rrxasoutput lltargetcleanup)
 set(analysis_owners llirgraph llirssa)
-set(target_owners lltargettransfer lltargetcfg lltargetflow llrxasssa lltargetbodyview lltargetremap lltargetnormalize lltargetcleanup)
-set(target_io_owners llrxasinput llrxasoutput)
+set(target_owners lltargettransfer lltargetcfg lltargetflow rrxasssa lltargetbodyview lltargetremap lltargetnormalize lltargetcleanup)
+set(target_io_owners rrxasinput rrxasoutput)
 if(canonical_tools)
-  list(APPEND owners llrxasopt)
-  list(APPEND target_io_owners llrxasopt)
+  list(APPEND owners rrxasopt)
+  list(APPEND target_io_owners rrxasopt)
   # Same ordered package/common closure as langtools/rxas/CMakeLists.txt
   # `_images`. No copied research worker or external temporary input is used.
   set(base_images
@@ -185,7 +185,7 @@ foreach(mode ordinary scale)
     if(line MATCHES "^INPUT (.+)$")
       set(path "${CMAKE_MATCH_1}")
       get_filename_component(member "${path}" NAME_WE)
-      if(member MATCHES "^(llrxas-cli|llrxasmachine|llrxaslegacyproof|llrxaslegacy|llrxasassemble)$")
+      if(member MATCHES "^(rrxas-cli|rrxasmachine|rrxaslegacyproof|rrxaslegacy|rrxasassemble)$")
         continue()
       endif()
       if(member IN_LIST owners)

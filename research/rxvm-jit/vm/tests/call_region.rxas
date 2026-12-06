@@ -1,0 +1,133 @@
+/* Three charges fit. The second commits before its signal, the fourth
+ * follows the ordinary refusal path, and the fifth sees the refusal state. */
+.globals=2
+
+main() .locals=10
+    sigcalla on_range(),"OUT_OF_RANGE"
+    sigcall on_external(),"POSIX_USR1"
+    numsci 12,1,1
+    load g0,0
+    load g1,0
+    load r0,1
+    setattrs r0,3
+    linkattr1 r1,r0,1
+    load r1,0
+    linkattr1 r2,r0,2
+    load r2,3
+    unlink r2
+    linkattr1 r9,r0,3
+    load r9,"building"
+    mkref r2,r0
+    linkref r3,r2
+    call1 r8,failreserve(),r3
+    load r9,"building"
+    load r4,5
+    load r5,0
+head:
+    load r6,1
+    settp r7,0
+    call3 r8,reserve(),r3,r6,r7
+    btoi r8
+    iadd r5,r5,r8
+after_region:
+    dec r4
+    bgt head,r4,0
+    bne fail,r1,3
+    bne fail,r5,3
+    bne fail,g0,1
+    getnumdgts r8
+    bne fail,r8,12
+    seq r8,r9,"limit"
+    brf fail,r8
+    itos g1
+    sayx "Range origin="
+    say g1
+    say "PASS: three accepted charges, committed signal, limit, parent digits 12"
+    ret 0
+fail:
+    say "FAIL: call region state"
+    ret 1
+
+reserve() .locals=6
+    assertinitialized a1
+    numsci 18,1,1
+    brtpandt has_bytes,a3,256
+    load a3,0
+    settp a3,0
+has_bytes:
+    sgetattr1 r4,3,a1
+    seq r5,r4,"limit"
+    brt limited,r5
+    igetattr1 r0,1,a1
+    idiv r0,r0,1
+    iadd r1,r0,a2
+    igetattr1 r2,2,a1
+    igt r3,r1,r2
+    brt refuse,r3
+    isetattr1 a1,1,r1
+    bne done,r1,2
+fault:
+    sgetattr1 r4,4,a1
+done:
+    ret 1
+refuse:
+    /* The refusal handler runs twice inside this call before returning. */
+    load r0,2
+refuse_next:
+    call1 r5,failreserve(),a1
+    dec r0
+    bgt refuse_next,r0,0
+    ret r5
+limited:
+    ret 0
+
+failreserve() .locals=3
+    linkattr1 r0,a1,3
+    load r0,"limit"
+    load r1,0
+    call r2,refusal_result(),r1
+    ret r2
+
+refusal_result() .locals=2
+    null r1
+    load r1,"limit"
+    ret 0
+
+on_range() .locals=3
+    load r1,1
+    metalinkpreg r0,r1
+    bne wrong,r0,2
+    getnumdgts r2
+    bne wrong,r2,18
+    linkattr1 r0,a1,3
+    icopy g1,r0
+    inc g0
+    ret "__rxsignal_skip"
+wrong:
+    ret "__rxsignal_fail"
+
+on_external() .locals=3
+    load r1,1
+    metalinkpreg r0,r1
+    beq external_origin,r0,2
+    seq r2,r0,"limit"
+    brf incorrect_external,r2
+external_origin:
+    linkattr1 r2,a1,3
+    icopy r1,r2
+    itos r1
+    sayx "External origin="
+    say r1
+    ret 0
+incorrect_external:
+    say "FAIL: external signal saw the wrong charge"
+    ret 0
+
+/* An unrelated procedure has the same table family as the linked assembler.
+ * Its targets cannot affect which instructions the patched entry executes. */
+classify() .locals=0
+    .jtable choices ACPH
+    jumps a1,choices
+    ret 0
+matched: .jcase choices "match"
+    ret 1

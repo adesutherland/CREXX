@@ -1534,15 +1534,8 @@ RXVM_HANDLER(NUMSCI_INT_INT_INT, VM_ADVANCE(3);
         SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Standard must be 1 (common) or 2 (classic)");
         DISPATCH;
     }
-    current_frame->num_context.digits = op1I;
-    current_frame->num_context.fuzz = 0;
-    current_frame->num_context.form = 1; // scientific
-    current_frame->num_context.casetype = (int)op2I;
-    current_frame->num_context.standard = (int)op3I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
+    RXVM_APPLY_SCIENTIFIC_CONTEXT(current_frame, op1I, op2I, op3I)
+    RXVM_METHOD_ENTRY_SAFEPOINT();
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -2358,6 +2351,7 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                                        "Module initialization failed")
                         DISPATCH;
                     }
+                    RXVM_AUTO_CALL_ENTRY(called_function, op1R, 0, NULL, UINT32_MAX, RXVM_JIT_FIXED_CALL);
                     temp_frame = frame_f(called_function, 0, current_frame, next_pc, op1R);
                     if (!temp_frame) {
                         RXVM_INSTRUMENTATION_CALL(
@@ -2436,6 +2430,9 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                                    "Module initialization failed");            \
                     DISPATCH;                                                   \
                 }                                                               \
+                RXVM_AUTO_CALL_ENTRY(mapped_called__, mapped_result__,          \
+                                     mapped_arg_count__, NULL,                  \
+                                     mapped_arg_base__, RXVM_JIT_COUNTED_CALL); \
                 temp_frame = frame_f(mapped_called__, mapped_arg_count__,       \
                                      current_frame, next_pc, mapped_result__);   \
                 if (!temp_frame) {                                              \
@@ -2524,6 +2521,8 @@ RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
                     /* frame_f may finalize a recycled a0 and reenter. Never
                      * reload the mutable caller count after that checkpoint. */
                     captured_count = op3R->int_value;
+                    RXVM_NATIVE_CALL_ENTRY(called_function, op1R, captured_count, NULL,
+                                           caller_arg_base, RXVM_JIT_COUNTED_CALL);
                     temp_frame = rxvm_call_count_fits(current_frame, captured_count, caller_arg_base)
                         ? frame_f(called_function, (int)captured_count, current_frame, next_pc, op1R)
                         : NULL;
@@ -2700,13 +2699,15 @@ RXVM_HANDLER(RET,
                     complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2773,13 +2774,16 @@ RXVM_HANDLER(RET_REG,
 
                     complete_root_arguments(context, temp_frame);
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
+                RXVM_CALLER_LOOP_SAFEPOINT();
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2822,13 +2826,15 @@ RXVM_HANDLER(RET_FLOAT,
                     complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2874,13 +2880,15 @@ RXVM_HANDLER(RET_STRING,
                     complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0;
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2975,13 +2983,7 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
                     DISPATCH;
                 }
 
-                if (current_frame_owner) {
-                    current_frame->reference_lifetime_flags |= RXVM_FRAME_REFERENCE_DIRTY;
-                } else {
-                    rxvm_mark_reference_lifetime_ancestors(current_frame);
-                }
-                clear_value_contents(op1R);
-                rxvm_reference_value_set_payload(op1R, cell);
+                RXVM_BIND_MKREF(current_frame, op1R, cell, current_frame_owner)
             }
             DISPATCH;
 

@@ -94,6 +94,11 @@ rxvm_memory_worker *rxvm_memory_current_worker(void);
 int rxvm_memory_worker_is_current_thread_owner(
         const rxvm_memory_worker *worker);
 
+/* Owner-only, constant-time pressure snapshot; no depot lock or aggregation. */
+int rxvm_memory_worker_pressure(const rxvm_memory_worker *worker,
+                                uint64_t *live_capacity_bytes,
+                                uint64_t *oversized_live_bytes);
+
 /* Power-of-two byte storage, typed value arrays and typed reference cells. */
 void *rxvm_memory_alloc_bytes(rxvm_memory_worker *worker, size_t size);
 /* Explicit detached extent for process-global or ABI-compatible lifetimes. */

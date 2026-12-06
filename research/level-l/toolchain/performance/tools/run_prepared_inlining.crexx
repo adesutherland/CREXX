@@ -73,7 +73,7 @@ main: procedure = .int expose build tools work vm stages stage_number timer_kind
   required[11] = tools || '/bin/rxbvm'
   if cleanup_image \== '' then do
     required[required[0]+1] = cleanup_image
-    required[required[0]+1] = tools || '/linker/llrxaspost-image'
+    required[required[0]+1] = tools || '/linker/rrxaspost-image'
   end
   do i = 1 to cleanup_providers[0]
     if \absolute_path(cleanup_providers[i]) then return argument_error('--cleanup-provider must be an absolute path')
@@ -161,7 +161,7 @@ main: procedure = .int expose build tools work vm stages stage_number timer_kind
       command[command[0]+1] = cleanup_providers[i]
     end
     command[command[0]+1] = '-a'
-    command[command[0]+1] = '--helper'; command[command[0]+1] = tools || '/linker/llrxaspost-image'
+    command[command[0]+1] = '--helper'; command[command[0]+1] = tools || '/linker/rrxaspost-image'
     command[command[0]+1] = '--rxas'; command[command[0]+1] = tools || '/bin/rxas'
     command[command[0]+1] = '--image'; command[command[0]+1] = 'on.rxbin'
     command[command[0]+1] = '--scratch'; command[command[0]+1] = 'cleanup-stage'
@@ -213,7 +213,7 @@ usage: procedure = .void
   say '  Cleanup capabilities default to all; the shared cleanup CLI validates GROUPS.'
   say '  --self-test   Finite pure arithmetic/output/order controls, no benchmark'
   say 'Prepared tools required; VM must be ordinary profiling-off Release rxbvm.'
-  say 'The optional post-link image uses TOOLS/linker/llrxaspost-image and owns exact cohort binding.'
+  say 'The optional post-link image uses TOOLS/linker/rrxaspost-image and owns exact cohort binding.'
   say 'Outputs are temporary; inspect them, report results, then delete --work.'
   return
 

@@ -1,0 +1,79 @@
+/*
+ * Isolated scalar control for the ball step in awfy_bounce.crexx.
+ * Derived from the SOM benchmark suite under the MIT license.
+ */
+options levelb comments_dash
+import rxfnsb
+
+arg argv = .string[]
+
+if argv[0] <> 5 then return 2
+count = read_integer(argv[1])
+initial_x = read_integer(argv[2])
+initial_y = read_integer(argv[3])
+initial_vx = read_integer(argv[4])
+initial_vy = read_integer(argv[5])
+if count < 0 | count > 20000000 then return 2
+if initial_x < 0 | initial_x > 500 | initial_y < 0 | initial_y > 500 then return 2
+if initial_vx < -150 | initial_vx > 149 | initial_vy < -150 | initial_vy > 149 then return 2
+
+first_result = ""
+first_elapsed = .int
+elapsed = .int
+result = .string
+do sample = 1 to 2
+  x = initial_x
+  y = initial_y
+  vx = initial_vx
+  vy = initial_vy
+  bounces = 0
+  started = time("us") as .int
+  do count
+    bounced = 0
+    x = x + vx
+    y = y + vy
+    if x > 500 then do
+      x = 500
+      vx = 0 - vx
+      bounced = 1
+    end
+    if x < 0 then do
+      x = 0
+      vx = 0 - vx
+      bounced = 1
+    end
+    if y > 500 then do
+      y = 500
+      vy = 0 - vy
+      bounced = 1
+    end
+    if y < 0 then do
+      y = 0
+      vy = 0 - vy
+      bounced = 1
+    end
+    bounces = bounces + bounced
+  end
+  elapsed = (time("us") as .int) - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  result = "result kernel=bounce count=" || count || " x=" || x || " y=" || y || ,
+           " vx=" || vx || " vy=" || vy || " bounces=" || bounces
+  if sample = 1 then do
+    first_result = result
+    first_elapsed = elapsed
+  end
+end
+
+if first_result <> result then return 1
+say result
+say "timing mode=rxvm first_us=" || first_elapsed || " warm_us=" || elapsed
+return 0
+
+read_integer: procedure = .int
+  arg source_text = .string
+  if length(source_text) > 8 then return -20000001
+  digits_text = source_text
+  if left(digits_text, 1) = "-" then digits_text = substr(digits_text, 2)
+  if digits_text = "" then return -20000001
+  if verify(digits_text, "0123456789") <> 0 then return -20000001
+  return source_text as .int

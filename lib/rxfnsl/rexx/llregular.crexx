@@ -441,7 +441,7 @@ builder: class
   build: method = .void
     if _built then return
     _built = 1; roots = _roots; kinds = _kinds
-    if wordpos(_workers as .string,'0 1 2 4 8') = 0 then do
+    if _workers <> 0 & _workers <> 1 & _workers <> 2 & _workers <> 4 & _workers <> 8 then do
       _error = 'LL_USAGE: lexer workers must be 0, 1, 2, 4 or 8'; return
     end
     if _limits.error() <> '' then do

@@ -2,9 +2,9 @@
 options levelb
 import rxfnsb
 import lllimits
-import llrxasopt
-import llrxasinput
-import llrxasoutput
+import rrxasopt
+import rrxasinput
+import rrxasoutput
 import lltargetcleanup
 import lltarget
 import llir
@@ -17,7 +17,7 @@ import llrxas
 
 main: procedure = .int expose checks failures
   checks = 0; failures = 0; nl = '0a'x
-  engine = .llrxasopt..service()
+  engine = .rrxasopt..service()
   source = 'main() .locals=1 .entry=program-default' || nl
   source = source || 'load r0,42' || nl || 'beq good,r0,42' || nl || 'say "BAD"' || nl || 'ret 1' || nl
   source = source || 'good:' || nl || 'say "42"' || nl || 'ret 0' || nl
@@ -32,11 +32,11 @@ main: procedure = .int expose checks failures
   call check(repeated.usedwork() = work & repeated.usedbytes() = bytes,'completed usage is stable across independent repeat')
   /* Bound owners independently. Charged cleanup cost is not a minimum or an
    * invariant across different input owners, caps and reusable caches. */
-  reader = .llrxasinput..reader()
+  reader = .rrxasinput..reader()
   parsed = reader.parse(source as .binary,'owner.rxas','fixture:optimizer')
   rawmodule = parsed.result(); allbodies = .string[]; allbodies[1] = 'main'
   cleaned = lltargetcleanup..cleanup(reference rawmodule,allbodies)
-  candidate = cleaned.result(); emitted = llrxasoutput..render(reference candidate)
+  candidate = cleaned.result(); emitted = rrxasoutput..render(reference candidate)
   call check(cleaned.status() = 'changed' & emitted.output().text() == text,'independent renderer charges describe the same complete hand target')
   capwork = max(cleaned.usedwork(),emitted.usedwork())
   capbytes = max(parsed.usedbytes() + 12,cleaned.usedbytes(),emitted.usedbytes())
@@ -87,7 +87,7 @@ main: procedure = .int expose checks failures
   plaininput = changestr('load r0,42',source,'.srcstep 7 0 17 "none.crexx" 1 1 10 "load r0,42"' || nl || 'load r0,42')
   plain = engine.optimise(plaininput as .binary,'none.rxas','fixture:none',,'none')
   plainparsed = reader.parse(plaininput as .binary,'none.rxas','fixture:none',,,,5000000)
-  plainmodule = plainparsed.result(); plainemitted = llrxasoutput..render(reference plainmodule)
+  plainmodule = plainparsed.result(); plainemitted = rrxasoutput..render(reference plainmodule)
   plaintext = plain.output().text()
   plainwork = plainparsed.usedwork() + plainmodule.records() + 5 + plainemitted.usedwork()
   plainbytes = plainparsed.usedbytes() + 12 + plainemitted.usedbytes()
@@ -122,6 +122,7 @@ main: procedure = .int expose checks failures
   call metadatachecks(engine,nl)
   call tablechecks(engine,nl)
   call tracechecks(engine,nl)
+  call ownedcopychecks(engine,nl)
   call advisoryreaderchecks(nl)
   say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
   return failures
@@ -137,7 +138,7 @@ check: procedure = .void expose checks failures
  * input branch and its false arm must still render. Ample effort matches
  * ordinary cleanup byte for byte as well as the hand target. */
 efforttext: procedure = .void
-  arg expose engine = .llrxasopt..service, source = .binary, ordinary = .string, nl = .string
+  arg expose engine = .rrxasopt..service, source = .binary, ordinary = .string, nl = .string
   constant WORK = 10000000
   constant BYTES = 67108864
   output = 'prior' as .binary
@@ -183,9 +184,9 @@ tablesource: procedure = .string
   return source
 
 tablechecks: procedure = .void
-  arg expose engine = .llrxasopt..service, nl = .string
+  arg expose engine = .rrxasopt..service, nl = .string
   model = .lltarget..module; graph = .llir..module
-  source = tablesource(nl); reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  source = tablesource(nl); reader = .rrxasinput..reader(); catalog = .llrxascatalog..catalog()
   parsed = reader.parse(source as .binary,'table.rxas','fixture:tables')
   call check(parsed.status() = 0,'declared exact/padded/integer tables enter the rich target')
   if parsed.status() <> 0 then do; say parsed.diagnostic(); return; end
@@ -225,7 +226,7 @@ tablechecks: procedure = .void
   if route_label < 1 then return
   target = model.at(model.tabletarget(dispatches[1],1)); alias = model.at(route_label)
   call check(route_label > 0 & alias.addressid() = target.addressid(),'ordinary Route label aliases the first case without becoming the table namespace')
-  rendered = llrxasoutput..render(reference model)
+  rendered = rrxasoutput..render(reference model)
   call check(rendered.error() == '','declared table/source records render losslessly')
   if rendered.error() <> '' then return
   text = rendered.output().text()
@@ -246,7 +247,7 @@ tablechecks: procedure = .void
   unobserved = lltargetcleanup..cleanup(reference model,selected,1000000,67108864,1000000,,0,'current','layout dead copies assign')
   observed = lltargetcleanup..cleanup(reference model,selected,1000000,67108864,1000000,reference recorder,0,'current','layout dead copies assign')
   candidate = unobserved.result(); observedcandidate = observed.result()
-  ordinarytext = llrxasoutput..render(reference candidate); observedtext = llrxasoutput..render(reference observedcandidate)
+  ordinarytext = rrxasoutput..render(reference candidate); observedtext = rrxasoutput..render(reference observedcandidate)
   call check(unobserved.status() == 'changed' & observed.status() == unobserved.status() & observed.usedwork() = unobserved.usedwork() & observed.usedbytes() = unobserved.usedbytes() & ordinarytext.error() == '' & observedtext.error() == '' & ordinarytext.output().text() == observedtext.output().text(),'table cleanup observer preserves output and ordinary ledgers')
   limited = engine.optimise(source as .binary,'table.rxas','fixture:tables',,'current',1,67108864,1000000,,5000000,'layout dead copies assign')
   call check(limited.status() == 'limit' & limited.output().bytes() = 0 & rich.output().text() == richtext,'table resource refusal publishes nothing and preserves last good output')
@@ -394,7 +395,7 @@ tableremapchecks: procedure = .void
 /** Independent native metadata envelopes, retained descriptively through rich
  * target input/output. No marker supplies class, callable or effect proof. */
 metadatachecks: procedure = .void
-  arg expose engine = .llrxasopt..service, nl = .string
+  arg expose engine = .rrxasopt..service, nl = .string
   lines = .string[]; i = .int; ignored = .int
   lines[1] = '.meta "metafixture.box"="b" ".unknown" .class'
   lines[2] = '.meta "metafixture.face"="b" ".unknown" .interface'
@@ -417,13 +418,13 @@ metadatachecks: procedure = .void
   source = source || callable || nl || 'load r0,7' || nl || 'ret 0' || nl
   importloader = '.meta "metafixture.dependency"=".autoload" "fixture-import"'
   source = source || 'dependency() .expose=metafixture.dependency' || nl || importloader || nl
-  reader = .llrxasinput..reader()
+  reader = .rrxasinput..reader()
   physical = reader.records(source as .binary,'metadata.rxas','fixture:metadata-physical')
   call check(physical.status() = 0,'independent metadata forms remain admitted by physical source owner')
   parsed = reader.parse(source as .binary,'metadata.rxas','fixture:metadata-target')
   call check(parsed.status() = 0,'existing descriptive and loader transport metadata enters the rich typed target')
   if parsed.status() <> 0 then do; say parsed.diagnostic(); return; end
-  model = parsed.result(); rendered = llrxasoutput..render(reference model)
+  model = parsed.result(); rendered = rrxasoutput..render(reference model)
   call check(rendered.error() = '','descriptive metadata renders without changing operand codec')
   if rendered.error() <> '' then return
   text = rendered.output().text()
@@ -475,7 +476,7 @@ metadatachecks: procedure = .void
  * plus the child's library flag. Runtime values are 61,67,"old","next",65536;
  * the normal interpreter attribute hand panel owns the matching runtime lane. */
 typedattributechecks: procedure = .void
-  arg expose engine = .llrxasopt..service, nl = .string
+  arg expose engine = .rrxasopt..service, nl = .string
   source = 'main() .locals=7 .entry=program-default' || nl || 'setattrs r1,1' || nl || 'linkattr1 r2,r1,1' || nl
   source = source || 'load r3,61' || nl || 'icopy r2,r3' || nl || 'igetattr1 r4,1,r1' || nl || 'isetattr1 r1,1,67' || nl
   source = source || 'ieq r0,r2,67' || nl || 'brf bad,r0' || nl || 'ieq r0,r4,61' || nl || 'brf bad,r0' || nl
@@ -487,7 +488,7 @@ typedattributechecks: procedure = .void
   result = engine.optimise(source as .binary,'typed-child.rxas','fixture:typed-child')
   call check(result.status() = 'keep' | result.status() = 'changed','typed child hand control remains an admitted optimizer request')
   if result.status() <> 'keep' & result.status() <> 'changed' then do; say result.diagnostic(); return; end
-  reader = .llrxasinput..reader(); rendered = result.output()
+  reader = .rrxasinput..reader(); rendered = result.output()
   parsed = reader.parse(rendered.text() as .binary,'typed-child-output.rxas','fixture:typed-child-output')
   call check(parsed.status() = 0,'typed child output remains ordinary RXAS')
   if parsed.status() <> 0 then return
@@ -511,13 +512,13 @@ typedattributechecks: procedure = .void
 /** TRACE-only99 is dead; a real cold-handler SAY99 remains an ordinary use.
  * Neither case relies on matching an unoptimized diagnostic event stream. */
 tracechecks: procedure = .void
-  arg engine = .llrxasopt..service, nl = .string
+  arg engine = .rrxasopt..service, nl = .string
   original = .lltarget..module; item = .lltarget..record
   profile = .lltargettransfer..profile; instruction = .lltargettransfer..instruction
   source = 'main() .locals=2' || nl || '.srcstep 1 1 17 "trace.crexx" 1 1 8 "say 7"' || nl
   source = source || 'load r0,99' || nl || '.traceevent "V" 4 "R" "I" "r" 0 1 1 0 "diagnostic" ""' || nl
   source = source || 'load r1,7' || nl || 'itos r1' || nl || 'say r1' || nl || 'ret 0' || nl
-  reader = .llrxasinput..reader()
+  reader = .rrxasinput..reader()
   parsed = reader.parse(source as .binary,'trace.rxas','fixture:trace')
   call check(parsed.status() = 0,'diagnostic TRACE hand input is admitted')
   if parsed.status() <> 0 then return
@@ -585,7 +586,7 @@ tracechecks: procedure = .void
  * Exercise its byte spans, syntax/role failure order and reusable owner. */
 advisoryreaderchecks: procedure = .void
   arg nl = .string
-  crlf = '0d0a'x; reader = .llrxasinput..reader()
+  crlf = '0d0a'x; reader = .rrxasinput..reader()
   header = 'main() .locals=2 .entry=program-default'
   source_step = '.srcstep 1 1 17 "méta.crexx" 1 0 1 "say 7"'
   register_event = '.traceevent "V" 4 "R" "I" "r" 1 1 1 0 "diagnostic" ""'
@@ -636,4 +637,158 @@ advisoryreaderchecks: procedure = .void
   call lllimits..endpolicy(token)
   strict = reader.parseforoptimisation(source,'compact.rxas','fixture:compact',limits)
   call check(strict.status() = 2,'strict syntax refusal is restored after advisory reuse')
+  return
+
+/** Independent handwritten target witness for owned-copy elision (`ownedcopies`):
+ *   .globals=0
+ *   mkpair() .locals=3
+ *   load r0,"left"
+ *   setattrs r1,2
+ *   linkattr1 r2,r1,1
+ *   move r2,r0
+ *   unlink r2
+ *   ret r1
+ *   consume() .locals=3
+ *   assertinitialized a1
+ *   linkattr1 r2,a1,1
+ *   scopy r0,r2
+ *   unlink r2
+ *   setattrs r1,1
+ *   linkattr1 r2,a1,2
+ *   copy r2,r1
+ *   unlink r2
+ *   ret r0
+ *   reuser() .locals=5
+ *   load r0,"tag"
+ *   setattrs r4,2
+ *   linkattr1 r2,r4,1
+ *   scopy r2,r0
+ *   unlink r2
+ *   move r2,r4
+ *   load r1,2
+ *   settp r2,768
+ *   settp a1,256
+ *   swap r3,a1
+ *   call r0,consume(),r1
+ *   swap a1,r3
+ *   ret r0
+ *   crosslabel() .locals=3
+ *   .meta "crosslabel.k"="b" ".int" r1
+ *   strlen r2,a1
+ *   copy r1,r2
+ *   .srcstep 1 1 1 "fixture.crexx" 1 1 1 "before-label"
+ *   afterlbl:
+ *   .srcstep 2 2 1 "fixture.crexx" 2 1 1 "after-label"
+ *   iadd r0,r1,r2
+ *   ret r0
+ *   main() .locals=3 .entry=program-default
+ *   load r0,0
+ *   call r1,mkpair(),r0
+ *   move r2,r1
+ *   settp r2,768
+ *   settp a1,256
+ *   call2 r0,consume(),r2,a1
+ *   ret r0
+ *
+ * Semantic duties verified against the handwritten target:
+ * 1. `mkpair`: dying private owned `r3` moves into private owned `r1`'s child view
+ *    (`copy -> move`), and terminal staging `copy r4,r1; ret r4` collapses to `ret r1`.
+ * 2. `consume`: read-only receiver snapshot `copy r2,a1` is elided to read `a1`
+ *    directly (`assertinitialized a1; linkattr1 r*,a1,1`), whereas writing into
+ *    `linkattr1 r*,a1,2` on unowned incoming `a1` retains `copy` (never `move`)
+ *    because a caller could hold `reference_identity` on `a1`'s attribute cell.
+ * 3. `reuser`: `r2` is linked (`linkattr1 r2,r4,1`), unlinked (`unlink r2`), and
+ *    reused as an unlinked value register (`copy r2,r4 -> move r2,r4`) and windowed
+ *    call actual (`load r1,2; settp r2,256 -> 768`) without `r4` being kept alive
+ *    past `r1..r3`.
+ * 4. `crosslabel`: negative control where `r2` is copied to `r1` (`copy r1,r2`) and
+ *    subsequently read across projected `.srcstep` and `label` blocks
+ *    (`afterlbl: ... iadd r0,r1,r2`), so `r2` remains live across the non-instruction
+ *    projected blocks and `copy` MUST NOT become `move`.
+ * 5. `main`: dying owned `copy r2,r1` becomes `move`, and dead owned actual
+ *    `settp r*,256` promotes to `768` (`REGTP_NOTSYM`) while incoming `settp a1,256`
+ *    stays `256`. */
+ownedcopychecks: procedure = .void
+  arg expose engine = .rrxasopt..service, nl = .string
+  source = '.globals=0' || nl
+  source = source || 'mkpair() .locals=5' || nl
+  source = source || 'load r3,"left"' || nl || 'setattrs r1,2' || nl
+  source = source || 'linkattr1 r2,r1,1' || nl || 'copy r2,r3' || nl || 'unlink r2' || nl
+  source = source || 'copy r4,r1' || nl || 'ret r4' || nl
+  source = source || 'consume() .locals=4' || nl
+  source = source || 'copy r2,a1' || nl || 'assertinitialized r2' || nl
+  source = source || 'linkattr1 r3,r2,1' || nl || 'scopy r0,r3' || nl || 'unlink r3' || nl
+  source = source || 'setattrs r1,1' || nl
+  source = source || 'linkattr1 r3,a1,2' || nl || 'copy r3,r1' || nl || 'unlink r3' || nl
+  source = source || 'ret r0' || nl
+  source = source || 'reuser() .locals=5' || nl
+  source = source || 'load r0,"tag"' || nl || 'setattrs r4,2' || nl
+  source = source || 'linkattr1 r2,r4,1' || nl || 'scopy r2,r0' || nl || 'unlink r2' || nl
+  source = source || 'copy r2,r4' || nl || 'load r1,2' || nl
+  source = source || 'settp r2,256' || nl || 'settp a1,256' || nl || 'swap r3,a1' || nl
+  source = source || 'call r0,consume(),r1' || nl || 'swap a1,r3' || nl || 'ret r0' || nl
+  source = source || 'crosslabel() .locals=3' || nl
+  source = source || '.meta "crosslabel.k"="b" ".int" r1' || nl
+  source = source || 'strlen r2,a1' || nl || 'copy r1,r2' || nl
+  source = source || '.srcstep 1 1 1 "fixture.crexx" 1 1 1 "before-label"' || nl
+  source = source || 'afterlbl:' || nl
+  source = source || '.srcstep 2 2 1 "fixture.crexx" 2 1 1 "after-label"' || nl
+  source = source || 'iadd r0,r1,r2' || nl || 'ret r0' || nl
+  source = source || 'main() .locals=3 .entry=program-default' || nl
+  source = source || 'load r0,0' || nl || 'call r1,mkpair(),r0' || nl
+  source = source || 'copy r2,r1' || nl || 'settp r2,256' || nl || 'settp a1,256' || nl
+  source = source || 'call2 r0,consume(),r2,a1' || nl || 'ret r0' || nl
+
+  do variant = 1 to 2
+    mode = 'current'; if variant = 2 then mode = 'ssa'
+    cleaned = engine.optimise(source as .binary,'ownedcopy.rxas','fixture:ownedcopy',,mode)
+    call check(cleaned.status() == 'changed','ownedcopy fixture reaches handwritten target in ' || mode || ' mode')
+    if cleaned.status() \== 'changed' then do; say cleaned.diagnostic(); iterate; end
+    reader = .rrxasinput..reader()
+    parsed = reader.parse(cleaned.output().text() as .binary,'ownedcopy-out.rxas','fixture:ownedcopy-out')
+    call check(parsed.status() = 0,'ownedcopy output parses cleanly as ordinary RXAS in ' || mode)
+    if parsed.status() <> 0 then iterate
+    mod = parsed.result()
+    mk_copies = 0; mk_moves = 0; mk_rets = 0
+    co_copies = 0; co_moves = 0; co_assert_a1 = 0; co_link_a1 = 0
+    re_copies = 0; re_moves = 0; re_settp768 = 0
+    cl_copies = 0; cl_moves = 0
+    ca_copies = 0; ca_moves = 0; ca_settp768 = 0; ca_settp256_a1 = 0
+    do i = 1 to mod.records()
+      item = mod.record(i)
+      if item.kind() \== 'instruction' then iterate
+      pname = mod.body(item.procedureid()).name(); mn = item.mnemonic()
+      if pname == 'mkpair' then do
+        if mn == 'copy' then mk_copies = mk_copies + 1
+        if mn == 'move' then mk_moves = mk_moves + 1
+        if mn == 'ret' then mk_rets = mk_rets + 1
+      end
+      else if pname == 'consume' then do
+        if mn == 'copy' then co_copies = co_copies + 1
+        if mn == 'move' then co_moves = co_moves + 1
+        if mn == 'assertinitialized' & item.operand(1).bank() == 'a' & item.operand(1).index() = 1 then co_assert_a1 = co_assert_a1 + 1
+        if mn == 'linkattr1' & item.operand(2).bank() == 'a' & item.operand(2).index() = 1 then co_link_a1 = co_link_a1 + 1
+      end
+      else if pname == 'reuser' then do
+        if mn == 'copy' then re_copies = re_copies + 1
+        if mn == 'move' then re_moves = re_moves + 1
+        if mn == 'settp' & item.operand(1).bank() == 'r' & (item.operand(2).index() = 768 | item.operand(2).text() == '768') then re_settp768 = re_settp768 + 1
+      end
+      else if pname == 'crosslabel' then do
+        if mn == 'copy' then cl_copies = cl_copies + 1
+        if mn == 'move' then cl_moves = cl_moves + 1
+      end
+      else if pname == 'main' then do
+        if mn == 'copy' then ca_copies = ca_copies + 1
+        if mn == 'move' then ca_moves = ca_moves + 1
+        if mn == 'settp' & item.operand(1).bank() == 'r' & (item.operand(2).index() = 768 | item.operand(2).text() == '768') then ca_settp768 = ca_settp768 + 1
+        if mn == 'settp' & item.operand(1).bank() == 'a' & item.operand(1).index() = 1 & (item.operand(2).index() = 256 | item.operand(2).text() == '256') then ca_settp256_a1 = ca_settp256_a1 + 1
+      end
+    end
+    call check(mk_copies = 0 & mk_moves = 1 & mk_rets = 1,'mkpair matches hand target: child-view copy->move and staging copy+ret elided (' || mode || ')')
+    call check(co_copies = 1 & co_moves = 0 & co_assert_a1 = 1 & co_link_a1 = 2,'consume matches hand target: snapshot copy elided to a1 while unowned child-view copy is preserved (' || mode || ')')
+    call check(re_copies = 0 & re_moves = 1 & re_settp768 = 1,'reuser matches hand target: unlinked view-temp reuse converts copy->move and windowed settp 256->768 (' || mode || ')')
+    call check(cl_copies = 1 & cl_moves = 0,'crosslabel matches hand target: source live across label block retains copy (' || mode || ')')
+    call check(ca_copies = 0 & ca_moves = 1 & ca_settp768 = 1 & ca_settp256_a1 = 1,'main matches hand target: dying copy->move and dead local settp 256->768 while incoming a1 stays 256 (' || mode || ')')
+  end
   return

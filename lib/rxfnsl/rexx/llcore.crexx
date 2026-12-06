@@ -233,7 +233,9 @@ grammar: class
       members = text(node); inverted = left(node)
     end
     do i = 0 to <blen>(members) - 1
-      if <at..u8>(i) members = symbol then found = 1
+      if <at..u8>(i) members = symbol then do
+        found = 1; leave
+      end
     end
     if inverted then return found = 0
     return found
@@ -412,22 +414,28 @@ stream: class
     if start < 0 | finish <= start | finish > extent then do
       _error = 'token span outside source or empty'; return 0
     end
-    if _size > 0 then do
-      at = (_size - 1) * 24 + 16; last = <at..i64>(at) _rows
+    sz = _size
+    if sz > 0 then do
+      at = (sz - 1) * 24 + 16; last = <at..i64>(at) _rows
       if start < last then do
         _error = 'token overlaps its predecessor'; return 0
       end
     end
     maximum = 9223372036854775807 <idiv> 24
-    if _size >= maximum then do
+    if sz >= maximum then do
       _error = 'stream token extent exceeds integer range'; return 0
     end
-    at = _size * 24; bytes = at + 24
-    call binresize _rows,bytes
+    at = sz * 24; bytes = at + 24; rowcap = <blen>(_rows)
+    if bytes > rowcap then do
+      newcap = rowcap * 2
+      if newcap < 1024 then newcap = 1024
+      if newcap < bytes then newcap = bytes
+      assembler bresize _rows,newcap
+    end
     <at..i64>(at) _rows = kind
     <at..i64>(at + 8) _rows = start
     <at..i64>(at + 16) _rows = finish
-    _size = _size + 1
+    _size = sz + 1
     return 1
 
   /** Insert an explicit virtual token at a source boundary. Token count still
@@ -439,22 +447,28 @@ stream: class
     if kind < 0 | kind > 255 | offset < 0 | offset > extent then do
       _error = 'invalid synthetic token'; return 0
     end
-    if _size > 0 then do
-      at = (_size - 1) * 24 + 16; last = <at..i64>(at) _rows
+    sz = _size
+    if sz > 0 then do
+      at = (sz - 1) * 24 + 16; last = <at..i64>(at) _rows
       if offset < last then do
         _error = 'synthetic token overlaps predecessor'; return 0
       end
     end
     maximum = 9223372036854775807 <idiv> 24
-    if _size >= maximum then do
+    if sz >= maximum then do
       _error = 'stream token extent exceeds integer range'; return 0
     end
-    at = _size * 24; bytes = at + 24
-    call binresize _rows,bytes
+    at = sz * 24; bytes = at + 24; rowcap = <blen>(_rows)
+    if bytes > rowcap then do
+      newcap = rowcap * 2
+      if newcap < 1024 then newcap = 1024
+      if newcap < bytes then newcap = bytes
+      assembler bresize _rows,newcap
+    end
     <at..i64>(at) _rows = kind
     <at..i64>(at + 8) _rows = offset
     <at..i64>(at + 16) _rows = offset
-    _size = _size + 1
+    _size = sz + 1
     return 1
 
   size: method = .int
@@ -516,8 +530,9 @@ tree: class
   /** Construct a node; validate() establishes the structural postcondition. */
   add: method = .int
     arg kind = .int, label = .string, start = .int, finish = .int, a = .int, b = .int
+    sz = _size
     maximum = 9223372036854775807 <idiv> 56
-    if _size >= maximum then do
+    if sz >= maximum then do
       _error = 'tree node extent exceeds integer range'
       return 0
     end
@@ -526,9 +541,14 @@ tree: class
       _error = 'tree label extent exceeds integer range'
       return 0
     end
-    at = _size * 56; bytes = at + 56
-    call binresize _rows,bytes
-    call binappend _labels,text
+    at = sz * 56; bytes = at + 56; rowcap = <blen>(_rows)
+    if bytes > rowcap then do
+      newcap = rowcap * 2
+      if newcap < 4096 then newcap = 4096
+      if newcap < bytes then newcap = bytes
+      assembler bresize _rows,newcap
+    end
+    assembler bappend _labels,text
     <at..i64>(at) _rows = kind
     <at..i64>(at + 8) _rows = start
     <at..i64>(at + 16) _rows = finish
@@ -536,8 +556,8 @@ tree: class
     <at..i64>(at + 32) _rows = b
     <at..i64>(at + 40) _rows = first
     <at..i64>(at + 48) _rows = extent
-    _size = _size + 1; _revision = _revision + 1
-    return _size
+    sz = sz + 1; _size = sz; _revision = _revision + 1
+    return sz
 
   /** Explicit research mutation; every change invalidates a previous check. */
   relocate: method = .int

@@ -1,0 +1,83 @@
+main() .locals=9
+    sigcall on_external(),"POSIX_USR1"
+    load r8,4
+repeat:
+    load r0,"loaded cell"
+    load r0,-7
+    settp r0,512
+    setattrs r0,1
+    load r1,"status cell"
+    load r1,44
+    settp r1,1024
+    settp r1,131584
+    getandtp r6,r1,255
+    load r3,61
+    mkref r2,r3
+    call3 r4,setup(),r0,r1,r2
+    bne fail,r4,0
+    bne fail,r0,17
+    bne fail,r1,44
+    bne fail,r2,23
+    bne fail,r3,61
+    refvalid r5,r2
+    brt fail,r5
+    getandtp r5,r2,768
+    bne fail,r5,512
+    getandtp r5,r0,768
+    bne fail,r5,512
+    getandtp r5,r1,197376
+    bne fail,r5,131328
+    getandtp r5,r1,15360
+    bne fail,r5,1024
+    getandtp r5,r1,255
+    bne fail,r5,r6
+    seq r5,r0,"loaded cell"
+    brf fail,r5
+    seq r5,r1,"status cell"
+    brf fail,r5
+    getattrs r5,r0
+    bne fail,r5,1
+    dec r8
+    bgt repeat,r8,0
+
+    /* Both argument slots now name the first cell's storage. */
+    call3 r4,setup(),r0,r0,r2
+    bne fail,r4,0
+    bne fail,r0,17
+    bne fail,r1,44
+    getandtp r5,r0,768
+    bne fail,r5,256
+    seq r5,r0,"loaded cell"
+    brf fail,r5
+    getattrs r5,r0
+    bne fail,r5,1
+    say "PASS: fused load and flag writes preserved components and aliases"
+    ret 0
+fail:
+    say "FAIL: fused load and flag writes"
+    ret 1
+
+setup() .locals=0
+    loadsettp2 a1,17,a2,256
+    loadsettp2 a3,23,a3,512
+    ret 0
+
+on_external() .locals=4
+    /* The interrupted procedure has no owned registers or globals. */
+    load r0,1
+    metalinkpreg r1,r0
+    icopy r3,r1
+    itos r3
+    sayx "External load="
+    sayx r3
+    load r0,2
+    metalinkpreg r2,r0
+    getandtp r3,r2,768
+    itos r3
+    sayx " flags="
+    sayx r3
+    igetattr1 r3,3,a1
+    itos r3
+    sayx " origin="
+    say r3
+    ret 0

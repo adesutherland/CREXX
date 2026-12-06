@@ -1,0 +1,69 @@
+/* Five mapped arguments reach lookup, and six reach hash. The fused type
+ * write follows the original a5 cell while RET writes to the other cell. */
+main() .locals=2
+    sigcall on_external(),"POSIX_USR1"
+    load r0,5
+    call1 r1,walk(),r0
+    bne fail,r1,32
+    call1 r1,walk(),r0
+    bne fail,r1,32
+    call1 r1,walk(),r0
+    bne fail,r1,32
+    load r0,11
+    call1 r1,walk(),r0
+    bne fail,r1,32
+    say "PASS: mapped call windows preserve aliases and native returns"
+    ret 0
+fail:
+    say "FAIL: mapped call windows"
+    ret 1
+
+walk() .locals=13
+    icopy r0,a1
+    load r1,11
+    load r2,12
+    load r3,13
+    load r4,14
+    load r5,-1
+    load r12,29
+    settp r12,0
+    settpswapcall r12,lookup(),r0,r12,256,r5
+    brtpandt typed,r5,256
+    ret -1
+typed:
+    bne bad_alias,r5,30
+    /* Adjacent pairs alias the same slot. Ordered permutation moves the
+     * result from r12 through r5 into r11 and then into r10. */
+    swapn r12,r5,r5,r11,r11,r10,r7,r7
+    ret r10
+bad_alias:
+    ret -2
+
+lookup() .locals=10
+    load r0,6
+    icopy r1,a1
+    icopy r2,a2
+    icopy r3,a3
+    icopy r4,a4
+    icopy r5,a5
+    load r6,-1
+    load r9,4
+    swapcall r8,hash(),r0,r9,r6
+    iadd a5,a5,1
+    ret r8
+
+hash() .locals=1
+    iand r0,a1,a5
+    ixor r0,r0,a2
+    idiv r0,r0,4
+    iadd r0,r0,a3
+    iadd r0,r0,a4
+    iadd r0,r0,a6
+    ret r0
+
+on_external() .locals=1
+    igetattr1 r0,3,a1
+    itos r0
+    sayx "External mapped child origin="
+    say r0
+    ret 0

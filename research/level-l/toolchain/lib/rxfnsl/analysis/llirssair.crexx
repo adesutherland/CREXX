@@ -127,9 +127,17 @@ analysis: class
   charge: method = .int
     arg work = .int, bytes = 0
     if _status <> 'building' & _status <> 'ok' then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - usedwork() | bytes > _bytelimit - usedbytes() then return fail('limit','LL_RESOURCE_LIMIT: ir.ssa.ir work/bytes')
+    heldwork = _work; heldbytes = _bytes
+    if _graphready then do
+      gr_r = reference _graph; gr = dereference gr_r
+      heldwork = heldwork + gr.usedwork(); heldbytes = heldbytes + gr.usedbytes()
+    end
+    if work < 0 | bytes < 0 | work > _worklimit - heldwork | bytes > _bytelimit - heldbytes then return fail('limit','LL_RESOURCE_LIMIT: ir.ssa.ir work/bytes')
     _work = _work + work; _bytes = _bytes + bytes
-    if _graphready then return _graph.tighten(_worklimit - usedwork(),_bytelimit - usedbytes())
+    if _graphready then do
+      gr2_r = reference _graph; gr2 = dereference gr2_r
+      return gr2.tighten(_worklimit - heldwork - work,_bytelimit - heldbytes - bytes)
+    end
     return 1
   intern: method = .int
     arg typeid = .int, bits = .binary
@@ -199,7 +207,8 @@ analysis: class
     if _status <> 'building' then return fail('invalid','LL_IR_SSA_IR: definitions are sealed')
     if _current[slot] > 0 then return _current[slot]
     if charge(1,24) = 0 then return 0
-    node = _graph.node(block,1,1)
+    gr_r = reference _graph; gr = dereference gr_r
+    node = gr.node(block,1,1)
     n = _pendingnode[0] + 1; _pendingnode[n] = node; _pendingkey[n] = _slotkey[slot]; _pendingblock[n] = block
     _current[slot] = node
     _touched[_touched[0] + 1] = slot
@@ -251,11 +260,12 @@ analysis: class
         do f = 1 to index.functions(); if index.pinnedfunction(f) then _opaque[f] = 1; end
       end
       _graph = .llirssa..graph(_owner,'ir.typed.slots.v1',_worklimit - _work,_bytelimit - _bytes); _graphready = 1
-      if wordpos(_graph.status(),'invalid limit') > 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      gr_r = reference _graph; gr = dereference gr_r; gstat = gr.status()
+      if gstat == 'invalid' | gstat == 'limit' then do; ignored = fail(gstat,gr.message()); return; end
       do s = 1 to slots
         if charge(1) = 0 then return
-        _slotkey[s] = _graph.key(index.slotfunction(s),'core.slot.' || s)
-        ignored = _graph.entry(_slotkey[s],_graph.atom(0,2))
+        _slotkey[s] = gr.key(index.slotfunction(s),'core.slot.' || s)
+        ignored = gr.entry(_slotkey[s],gr.atom(0,2))
       end
       /* All immutable result nodes exist before any store refers to them. */
       do op = 1 to operations
@@ -266,11 +276,11 @@ analysis: class
           result = statement.result(i)
           if opcode = 1 then do
             type = result.type(); token = intern(type.id(),result.bytes())
-            node = _graph.atom(block,token)
+            node = gr.atom(block,token)
           end
-          else if opcode = 3 then node = _graph.node(block,1,1)
-          else if opcode = 2 | opcode = 8 then node = _graph.atom(block,1)
-          else node = _graph.atom(block,2)
+          else if opcode = 3 then node = gr.node(block,1,1)
+          else if opcode = 2 | opcode = 8 then node = gr.atom(block,1)
+          else node = gr.atom(block,2)
           _valuenode[result.id()] = node
         end
       end
@@ -288,12 +298,12 @@ analysis: class
           if opcode = 3 | opcode = 4 then do
             s = index.opslot(op); before = local(block,s); after = before
             if _opaque[f] then do
-              before = _graph.atom(block,2); after = before
-              if opcode = 4 then after = _graph.atom(block,2)
+              before = gr.atom(block,2); after = before
+              if opcode = 4 then after = gr.atom(block,2)
             end
             else if opcode = 4 then do; input = statement.input(1); after = _valuenode[input.id()]; end
             if opcode = 3 then do
-              result = statement.result(); ignored = _graph.input(_valuenode[result.id()],1,before)
+              result = statement.result(); ignored = gr.input(_valuenode[result.id()],1,before)
             end
             _current[s] = after
             if point(op,s,before,after) = 0 then return
@@ -306,15 +316,15 @@ analysis: class
               if read = 0 & write = 0 then iterate
               before = local(block,s); after = before
               if _opaque[f] then do
-                before = _graph.atom(block,2); after = before
-                if write then after = _graph.atom(block,2)
+                before = gr.atom(block,2); after = before
+                if write then after = gr.atom(block,2)
               end
               else if write then do
                 /* Access kills do not themselves supply result availability.
                  * Opaque writes can be dirty; a may-write retains its input. */
-                if kill then after = _graph.atom(block,2)
+                if kill then after = gr.atom(block,2)
                 else do
-                  after = _graph.node(block,2,1); ignored = _graph.input(after,1,before)
+                  after = gr.node(block,2,1); ignored = gr.input(after,1,before)
                 end
               end
               _current[s] = after
@@ -323,27 +333,27 @@ analysis: class
           end
           if opcode = 6 then do
             input = statement.input(1); condition = _valuenode[input.id()]
-            ignored = _graph.guard(index.edgeid(op,1),condition,2)
-            ignored = _graph.guard(index.edgeid(op,2),condition,1)
+            ignored = gr.guard(index.edgeid(op,1),condition,2)
+            ignored = gr.guard(index.edgeid(op,2),condition,1)
           end
           op = index.nextop(op)
         end
         do j = 1 to _touched[0]
           if charge(1) = 0 then return
           s = _touched[j]
-          if _current[s] > 0 then do; if _graph.define(block,_slotkey[s],_current[s]) = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end; end
+          if _current[s] > 0 then do; if gr.define(block,_slotkey[s],_current[s]) = 0 then do; ignored = fail(gr.status(),gr.message()); return; end; end
         end
       end
-      if _graph.close() = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      if gr.close() = 0 then do; ignored = fail(gr.status(),gr.message()); return; end
       do i = 1 to _pendingnode[0]
         if charge(1) = 0 then return
-        node = _graph.readentry(_pendingblock[i],_pendingkey[i])
-        if node = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
-        ignored = _graph.input(_pendingnode[i],1,node)
+        node = gr.readentry(_pendingblock[i],_pendingkey[i])
+        if node = 0 then do; ignored = fail(gr.status(),gr.message()); return; end
+        ignored = gr.input(_pendingnode[i],1,node)
       end
-      if _graph.seal() = 0 then do; ignored = fail(_graph.status(),_graph.message()); return; end
-      reducer = .reduction(reference self); ignored = _graph.solve(reducer)
-      if _graph.status() <> 'ok' then do; ignored = fail(_graph.status(),_graph.message()); return; end
+      if gr.seal() = 0 then do; ignored = fail(gr.status(),gr.message()); return; end
+      reducer = .reduction(reference self); ignored = gr.solve(reducer)
+      if gr.status() <> 'ok' then do; ignored = fail(gr.status(),gr.message()); return; end
       if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_SSA_IR: owner changed'); return; end
       _status = 'ok'
       return
@@ -353,7 +363,8 @@ analysis: class
     return
   valid: method = .int
     if _status <> 'ok' | inputvalid() = 0 then return 0
-    return _graph.status() = 'ok'
+    gr_r = reference _graph; gr = dereference gr_r
+    return gr.status() = 'ok'
   matches: method = .int
     arg owner = reference .llirgraph..index
     return valid() & (_owner <refsame> owner)
@@ -374,20 +385,22 @@ analysis: class
     if id < 1 | id > _valuenode[0] then do; call bad('LL_IR_SSA_IR: value ordinal'); return 0; end
     if charge(1) = 0 then do; call bad(message()); return 0; end
     index = dereference _owner
-    if _graph.reached(index.opblock(index.definition(id))) = 0 then return 0
-    return _graph.fact(_valuenode[id])
+    gr_r = reference _graph; gr = dereference gr_r
+    if gr.reached(index.opblock(index.definition(id))) = 0 then return 0
+    return gr.fact(_valuenode[id])
   slotpoint: method = .int
     arg operation = .int, slot = .int, after = .int
     call require(); index = dereference _owner
     if operation < 1 | operation > _pointhead[0] | slot < 1 | slot > _slotkey[0] then do; call bad('LL_IR_SSA_IR: point ordinal'); return 0; end
     if index.slotfunction(slot) <> index.blockfunction(index.opblock(operation)) then do; call bad('LL_IR_SSA_IR: foreign slot'); return 0; end
-    if _graph.reached(index.opblock(operation)) = 0 then return 0
+    gr_r = reference _graph; gr = dereference gr_r
+    if gr.reached(index.opblock(operation)) = 0 then return 0
     point = _pointhead[operation]
     do while point > 0
       if charge(1) = 0 then do; call bad(message()); return 0; end
       if _pointslot[point] = slot then do
         node = _pointbefore[point]; if after then node = _pointafter[point]
-        return _graph.fact(node)
+        return gr.fact(node)
       end
       point = _pointnext[point]
     end
@@ -456,21 +469,28 @@ persistentanalysis: class
     return index.matchesstamp(_indexid,_revision,_schema)
   fail: method = .int
     arg status = .string, message = .string
-    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    if _status \== 'invalid' & _status \== 'limit' then do; _status = status; _message = message; end
     return 0
   usedwork: method = .int
-    if _ready then return _work + _kernel.usedwork()
+    if _ready then do; kr_r = reference _kernel; kr = dereference kr_r; return _work + kr.usedwork(); end
     return _work
   usedbytes: method = .int
-    if _ready then return _bytes + _kernel.usedbytes()
+    if _ready then do; kr_r = reference _kernel; kr = dereference kr_r; return _bytes + kr.usedbytes(); end
     return _bytes
   charge: method = .int
     arg work = .int, bytes = 0
-    heldwork = usedwork(); heldbytes = usedbytes()
-    if wordpos(_status,'invalid limit') > 0 then return 0
+    heldwork = _work; heldbytes = _bytes
+    if _ready then do
+      kr_r = reference _kernel; kr = dereference kr_r
+      heldwork = heldwork + kr.usedwork(); heldbytes = heldbytes + kr.usedbytes()
+    end
+    if _status == 'invalid' | _status == 'limit' then return 0
     if work < 0 | bytes < 0 | work > _worklimit - heldwork | bytes > _bytelimit - heldbytes then return fail('limit','LL_RESOURCE_LIMIT: persistent IR work/bytes')
     _work = _work + work; _bytes = _bytes + bytes
-    if _ready then return _kernel.tighten(_worklimit - heldwork - work,_bytelimit - heldbytes - bytes)
+    if _ready then do
+      kr2_r = reference _kernel; kr2 = dereference kr2_r
+      return kr2.tighten(_worklimit - heldwork - work,_bytelimit - heldbytes - bytes)
+    end
     return 1
   intern: method = .int
     arg type = .int, bits = .binary
@@ -500,9 +520,10 @@ persistentanalysis: class
       source = dereference index.owner()
       if charge(index.slots() + index.functions() + index.blocks() + index.operations() + index.values(),index.slots() * 8 + index.functions() * 16 + index.blocks() * 24 + index.operations() * 16 + index.values() * 8 + 192) = 0 then return
       _kernel = .llirssa..persistent(_owner,'ir.typed.persistent.v1',_worklimit - _work,_bytelimit - _bytes); _ready = 1
-      if wordpos(_kernel.status(),'invalid limit') > 0 then do; ignored = fail(_kernel.status(),_kernel.message()); return; end
-      do s = 1 to index.slots(); _location[s] = _kernel.location(index.slotfunction(s)); end
-      do f = 1 to index.functions(); _entry[f] = _kernel.entry(f); _opaque[f] = 0; end
+      kr_r = reference _kernel; kr = dereference kr_r; kstat = kr.status()
+      if kstat == 'invalid' | kstat == 'limit' then do; ignored = fail(kstat,kr.message()); return; end
+      do s = 1 to index.slots(); _location[s] = kr.location(index.slotfunction(s)); end
+      do f = 1 to index.functions(); _entry[f] = kr.entry(f); _opaque[f] = 0; end
       do op = 1 to index.operations()
         if charge(1) = 0 then return
         _before[op] = 0; _after[op] = 0
@@ -518,8 +539,8 @@ persistentanalysis: class
         coldroot = index.coldentryblock(b)
         if coldroot then do
           if b = index.functionentry(f) then n = n + 1
-          _coldentry[b] = _kernel.transfer(_entry[f],b)
-          ignored = _kernel.clobber(_coldentry[b],0,0,1)
+          _coldentry[b] = kr.transfer(_entry[f],b)
+          ignored = kr.clobber(_coldentry[b],0,0,1)
         end
         e = index.firstincoming(b)
         do while e > 0
@@ -528,7 +549,7 @@ persistentanalysis: class
           e = index.nextincoming(e)
         end
         if n = 0 then do; ignored = fail('invalid','LL_IR_PERSISTENT_IR: reachable block has no input'); return; end
-        _blockin[b] = _kernel.join(b,n)
+        _blockin[b] = kr.join(b,n)
       end
       /* State inventory precedes value recipes, so a dominating load may be
        * referenced by a store in any physical block order. No read-only delta. */
@@ -539,7 +560,7 @@ persistentanalysis: class
         do while op > 0
           if charge(1) = 0 then return
           _before[op] = state; code = index.opcode(op)
-          if code = 4 | code > 16 then state = _kernel.transfer(state,b,op)
+          if code = 4 | code > 16 then state = kr.transfer(state,b,op)
           _after[op] = state; op = index.nextop(op)
         end
         _blockout[b] = state
@@ -548,13 +569,13 @@ persistentanalysis: class
         if charge(1) = 0 then return
         if _blockin[b] = 0 then iterate
         f = index.blockfunction(b); n = 0
-        if b = index.functionentry(f) then do; n = 1; ignored = _kernel.incoming(_blockin[b],n,_entry[f]); end
-        if _coldentry[b] > 0 then do; n = n + 1; ignored = _kernel.incoming(_blockin[b],n,_coldentry[b]); end
+        if b = index.functionentry(f) then do; n = 1; ignored = kr.incoming(_blockin[b],n,_entry[f]); end
+        if _coldentry[b] > 0 then do; n = n + 1; ignored = kr.incoming(_blockin[b],n,_coldentry[b]); end
         e = index.firstincoming(b)
         do while e > 0
           if charge(1) = 0 then return
           origin = index.opblock(index.edgeop(e))
-          if _blockout[origin] > 0 then do; n = n + 1; ignored = _kernel.incoming(_blockin[b],n,_blockout[origin],e); end
+          if _blockout[origin] > 0 then do; n = n + 1; ignored = kr.incoming(_blockin[b],n,_blockout[origin],e); end
           e = index.nextincoming(e)
         end
       end
@@ -568,11 +589,11 @@ persistentanalysis: class
           if code = 1 then do
             type = result.type(); token = intern(type.id(),result.bytes()); truth = 2
             if type.id() = 2 then do; bits = result.bytes(); if <blen>(bits) = 1 then truth = <at..u8>(0) bits; end
-            _version[result.id()] = _kernel.value('constant',1,token,0,0,0,op,1,truth)
+            _version[result.id()] = kr.value('constant',1,token,0,0,0,op,1,truth)
           end
-          else if code = 3 & _opaque[f] = 0 then _version[result.id()] = _kernel.value('copy',1,0,_before[op],_location[index.opslot(op)],1,op)
-          else if code = 2 | code = 8 then _version[result.id()] = _kernel.value('write',1,0,0,0,0,op)
-          else _version[result.id()] = _kernel.value('unknown',1,0,0,0,0,op)
+          else if code = 3 & _opaque[f] = 0 then _version[result.id()] = kr.value('copy',1,0,_before[op],_location[index.opslot(op)],1,op)
+          else if code = 2 | code = 8 then _version[result.id()] = kr.value('write',1,0,0,0,0,op)
+          else _version[result.id()] = kr.value('unknown',1,0,0,0,0,op)
         end
       end
       do op = 1 to index.operations()
@@ -582,12 +603,12 @@ persistentanalysis: class
         if code = 4 then do
           statement = source.operation(op); input = statement.input(1)
           token = _version[input.id()]
-          if _opaque[f] then token = _kernel.value('unknown',1)
-          ignored = _kernel.write(_after[op],_before[op],_location[index.opslot(op)],1,token)
+          if _opaque[f] then token = kr.value('unknown',1)
+          ignored = kr.write(_after[op],_before[op],_location[index.opslot(op)],1,token)
         end
-        else if code > 16 then ignored = _kernel.clobber(_after[op],0,0,1)
+        else if code > 16 then ignored = kr.clobber(_after[op],0,0,1)
       end
-      if _kernel.freeze() = 0 then do; ignored = fail(_kernel.status(),_kernel.message()); return; end
+      if kr.freeze() = 0 then do; ignored = fail(kr.status(),kr.message()); return; end
       if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_PERSISTENT_IR: changed owner'); return; end
       _status = 'ok'; return
       on signal as problem
@@ -596,15 +617,16 @@ persistentanalysis: class
     return
   valid: method = .int
     if inputvalid() = 0 | _status <> 'ok' then return 0
-    return _kernel.valid()
+    kr_r = reference _kernel; kr = dereference kr_r
+    return kr.valid()
   status: method = .string
     call run()
-    if _ready then do; if wordpos(_kernel.status(),'invalid limit') > 0 then return _kernel.status(); end
+    if _ready then do; kr_r = reference _kernel; kr = dereference kr_r; ks = kr.status(); if ks == 'invalid' | ks == 'limit' then return ks; end
     if inputvalid() = 0 then return 'invalid'
     return _status
   message: method = .string
     if inputvalid() = 0 then return 'LL_IR_PERSISTENT_IR: expired or replaced owner'
-    if _ready then do; if wordpos(_kernel.status(),'invalid limit') > 0 then return _kernel.message(); end
+    if _ready then do; kr_r = reference _kernel; kr = dereference kr_r; ks = kr.status(); if ks == 'invalid' | ks == 'limit' then return kr.message(); end
     return _message
   require: method = .void
     call run()
@@ -623,7 +645,8 @@ persistentanalysis: class
     state = _before[operation]; if after then state = _after[operation]
     if state = 0 then return 0
     if charge(1) = 0 then return 0
-    storage = _kernel.storage(state,_location[slot]); return _kernel.component(state,storage,1)
+    kr_r = reference _kernel; kr = dereference kr_r
+    storage = kr.storage(state,_location[slot]); return kr.component(state,storage,1)
   slotbefore: method = .int
     arg operation = .int, slot = .int
     return slotpoint(operation,slot,0)
@@ -632,7 +655,7 @@ persistentanalysis: class
     return slotpoint(operation,slot,1)
   constant: method = .binary
     arg value = .int
-    call require(); token = _kernel.constant(value)
+    call require(); kr_r = reference _kernel; kr = dereference kr_r; token = kr.constant(value)
     if token < 1 | token > _bits[0] then do; call bad('LL_IR_PERSISTENT_IR: value is not constant'); return '' as .binary; end
     bits = _bits[token]
     if charge(1 + <blen>(bits),<blen>(bits)) = 0 then do; call bad(message()); return '' as .binary; end

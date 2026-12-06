@@ -59,7 +59,15 @@ facts: class
     arg domain = .string, id = .int, key = .string, value = .binary
     if valid() = 0 then call fail(error())
     graph = dereference _owner; store = dereference graph.storage()
-    tableid = wordpos(domain,'function block operation value slot')
+    tableid = 0
+    select
+      when domain == 'function' then tableid = 1
+      when domain == 'block' then tableid = 2
+      when domain == 'operation' then tableid = 3
+      when domain == 'value' then tableid = 4
+      when domain == 'slot' then tableid = 5
+      otherwise tableid = 0
+    end
     if tableid = 0 | id < 1 | key = '' then do
       _error = 'LL_IR_FACT: invalid entity or key'; return
     end
@@ -366,8 +374,9 @@ dispatch: procedure = .llir..evaluation
   do
     evaluator = service as .llir..evaluator
     result = evaluator.evaluate(request)
-    if wordpos(result.status(),'constant keep invalid limit') = 0 then return .llir..evaluation('invalid','LL_IR_SERVICE: unknown evaluation outcome')
-    if result.status() <> 'constant' then do
+    rstatus = result.status()
+    if rstatus \== 'constant' & rstatus \== 'keep' & rstatus \== 'invalid' & rstatus \== 'limit' then return .llir..evaluation('invalid','LL_IR_SERVICE: unknown evaluation outcome')
+    if rstatus \== 'constant' then do
       if result.size() <> 0 then return .llir..evaluation('invalid','LL_IR_SERVICE: nonconstant outcome contains results')
       return result
     end
@@ -398,6 +407,14 @@ change: class
   *: factory
     arg status = .string, message = .string, graph = .llir..module, ops = .int[], values = .int[], ?blocks = .int[]
     _status = status; _message = message; _graph = graph; _ops = ops; _values = values; _blocks = blocks
+    return
+  adopted: factory
+    arg status = .string, message = .string, expose graph = .llir..module, expose ops = .int[], expose values = .int[], expose blocks = .int[]
+    _status = status; _message = message
+    assembler move _graph,graph
+    assembler move _ops,ops
+    assembler move _values,values
+    assembler move _blocks,blocks
     return
   status: method = .string
     return _status
@@ -638,7 +655,9 @@ lower: procedure = .llirservices..change
  * need their own checked obligations before a backend can use them. */
 transform: procedure = .llirservices..change
   arg owner = reference .llir..module, target = .llir..contract, replace = .int, evaluated = .llir..evaluation, budget = .int, entries = .int, bytes = .int, ?plan = .batch
-  if ?plan = 0 then plan = .batch()
+  emptyplan = .batch(); pl_ref = reference emptyplan
+  if ?plan then pl_ref = reference plan
+  pl = dereference pl_ref
   graph = dereference owner; empty = .int[]; opmap = .int[]; valuemap = .int[]; blockmap = .int[]
   if graph.error() <> '' then return .llirservices..change('invalid',graph.error(),graph,empty,empty)
   if target.error() <> '' then return .llirservices..change('invalid',target.error(),graph,empty,empty)
@@ -648,7 +667,7 @@ transform: procedure = .llirservices..change
   dest = .llir..arena(target,entries,bytes); types = .int[]; work = 0; changed = 0
   i = .int; j = .int; t = .int; row = .int; col = .int; op = .int; b = .int; id = .int
   value = .llir..valuehandle; type = .llir..typeid; originid = .int; newop = .int; codec = .llir..typecodec
-  original = .int; alias = .int
+  original = .int; alias = .int; feval = .llir..evaluation
   do
     /* A type name is interpreted by its explicitly versioned host family. */
     do i = 1 to schema.types()
@@ -670,18 +689,19 @@ transform: procedure = .llirservices..change
     do i = 1 to source.poolsize() while dest.error() = ''
       work = work + 1
       if work > budget then return .llirservices..change('limit','LL_RESOURCE_LIMIT: ir.transform.work budget exhausted',graph,empty,empty)
-      id = dest.pool(source.bits(i))
+      p_ref = source.bitsref(i); p = dereference p_ref
+      id = dest.pool(p)
     end
     nextblock = 0
     do b = 1 to source.count(2)
       blockmap[b] = 0
-      if plan.active() then do
-        if plan.live(b) = 0 then iterate
+      if pl.active() then do
+        if pl.live(b) = 0 then iterate
       end
       nextblock = nextblock + 1; blockmap[b] = nextblock
     end
     do t = 1 to 13 while dest.error() = ''
-      if wordpos(t,'1 2 5 8 9 10 12 13') = 0 then iterate
+      if t = 3 | t = 4 | t = 6 | t = 7 | t = 11 then iterate
       do row = 1 to source.count(t) while dest.error() = ''
         work = work + 1
         if work > budget then return .llirservices..change('limit','LL_RESOURCE_LIMIT: ir.transform.work budget exhausted',graph,empty,empty)
@@ -703,21 +723,20 @@ transform: procedure = .llirservices..change
       do while op > 0 & dest.error() = ''
         work = work + 1
         if work > budget then return .llirservices..change('limit','LL_RESOURCE_LIMIT: ir.transform.work budget exhausted',graph,empty,empty)
-        if plan.active() then do
+        if pl.active() then do
           do i = 1 to source.get(3,op,7)
-            original = source.result(op,i); alias = plan.alias(original)
+            original = source.result(op,i); alias = pl.alias(original)
             if alias <> original then valuemap[original] = valuemap[alias]
           end
-          if plan.removed(op) then do
+          if pl.removed(op) then do
             op = source.get(3,op,3); iterate
           end
         end
-        inputs = .int[]; outputs = .int[]; edges = .int[]; mapped = .object[]
+        inputs = .int[]; outputs = .int[]; edges = .int[]
         do i = 1 to source.get(3,op,5)
           original = source.operand(op,i)
-          if plan.active() then original = plan.alias(original)
+          if pl.active() then original = pl.alias(original)
           inputs[i] = valuemap[original]
-          mapped[i] = .llir..valuehandle(reference dest,inputs[i]) as .object
         end
         do i = 1 to source.get(3,op,7)
           outputs[i] = types[source.get(4,source.result(op,i),3)]
@@ -727,19 +746,20 @@ transform: procedure = .llirservices..change
         end
         opcode = source.get(3,op,1); originid = source.get(3,op,11)
         fold = op = replace; branch = 0
-        if plan.active() then do
-          fold = plan.folded(op); branch = plan.branch(op)
-          if fold then evaluated = plan.answer(op)
+        if pl.active() then do
+          fold = pl.folded(op); branch = pl.branch(op)
+          if fold then feval = pl.answer(op)
         end
+        else if fold then feval = evaluated
         if fold then do
           changed = 1
           originid = dest.origin(source.get(9,originid,1),source.get(9,originid,2),source.get(9,originid,3),3,originid)
-          do i = 1 to evaluated.size() while dest.error() = ''
-            if plan.active() then do
-              if plan.used(source.result(op,i)) = 0 then iterate
+          do i = 1 to feval.size() while dest.error() = ''
+            if pl.active() then do
+              if pl.used(source.result(op,i)) = 0 then iterate
             end
             type = .llir..typeid(target.identity(),outputs[i])
-            constid = dest.constant(type,evaluated.at(i)); one = .int[]; one[1] = outputs[i]
+            constid = dest.constant(type,feval.at(i)); one = .int[]; one[1] = outputs[i]
             newop = dest.append(destblock,1,empty,one,empty,originid,constid)
             if opmap[op] = 0 then opmap[op] = newop
             valuemap[source.result(op,i)] = dest.result(newop)
@@ -747,7 +767,7 @@ transform: procedure = .llirservices..change
         end
         else if branch > 0 then do
           selected = .int[]; selected[1] = blockmap[branch]
-          originid = dest.origin(source.get(9,originid,1),source.get(9,originid,2),source.get(9,originid,3),3,originid)
+          originid = dest.origin(source.get(9,originid,1),source.get(9,originid,3 - 1),source.get(9,originid,3),3,originid)
           opmap[op] = dest.append(destblock,5,empty,empty,selected,originid)
         end
         else do
@@ -757,6 +777,8 @@ transform: procedure = .llirservices..change
             descriptor = opcode - 16; service = schema.callback(descriptor,3)
             if (service is .llir..lowering) = 0 then return .llirservices..change('keep','LL_IR_LOWERING: no lowering registered for ' || schema.opname(descriptor),graph,empty,empty)
             if pure(schema,descriptor) = 0 then return .llirservices..change('keep','LL_IR_LOWERING: effect or control mapping is not admitted for ' || schema.opname(descriptor),graph,empty,empty)
+            mapped = .object[]
+            do i = 1 to inputs[0]; mapped[i] = .llir..valuehandle(reference dest,inputs[i]) as .object; end
             originid = dest.origin(source.get(9,originid,1),source.get(9,originid,2),source.get(9,originid,3),3,originid)
             firstop = dest.count(3) + 1
             request = .llir..lowerrequest(graph.operation(op),.llir..block(reference dest,destblock),mapped,.llir..origin(reference dest,originid),budget - work)
@@ -764,8 +786,9 @@ transform: procedure = .llirservices..change
             fragment = lowerer.lower(request)
             work = work + dest.count(3) - firstop + 1
             if work > budget then return .llirservices..change('limit','LL_RESOURCE_LIMIT: lowering exceeded ir.transform.work',graph,empty,empty)
-            if wordpos(fragment.status(),'ok keep invalid limit') = 0 then return .llirservices..change('invalid','LL_IR_SERVICE: unknown lowering outcome',graph,empty,empty)
-            if fragment.status() <> 'ok' then return .llirservices..change(fragment.status(),fragment.message(),graph,empty,empty)
+            fstatus = fragment.status()
+            if fstatus \== 'ok' & fstatus \== 'keep' & fstatus \== 'invalid' & fstatus \== 'limit' then return .llirservices..change('invalid','LL_IR_SERVICE: unknown lowering outcome',graph,empty,empty)
+            if fstatus \== 'ok' then return .llirservices..change(fstatus,fragment.message(),graph,empty,empty)
             if fragment.size() <> outputs[0] then return .llirservices..change('invalid','LL_IR_SERVICE: lowering result count mismatch',graph,empty,empty)
             do i = 1 to fragment.size()
               value = fragment.at(i)
@@ -811,13 +834,13 @@ transform: procedure = .llirservices..change
         op = source.get(3,op,3)
       end
     end
-    ok = dest.freeze(); candidate = .llir..module(dest)
+    ok = dest.freeze(); candidate = .llir..module.adopted(dest)
     if candidate.error() <> '' then do
       status = 'invalid'
       if left(candidate.error(),17) = 'LL_RESOURCE_LIMIT' then status = 'limit'
       return .llirservices..change(status,candidate.error(),graph,empty,empty)
     end
-    return .llirservices..change('changed','',candidate,opmap,valuemap,blockmap)
+    return .llirservices..change.adopted('changed','',candidate,opmap,valuemap,blockmap)
   on signal
     return .llirservices..change('invalid','LL_IR_SERVICE: transformation or lowering signalled failure',graph,empty,empty)
   end

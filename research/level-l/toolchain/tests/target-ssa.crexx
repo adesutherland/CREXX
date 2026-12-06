@@ -6,7 +6,7 @@ import lltarget
 import llrxascatalog
 import lltargettransfer
 import lltargetcfg
-import llrxasssa
+import rrxasssa
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -70,7 +70,7 @@ phases: procedure = .int
   profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
   functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
   record = source.at(beforeop); roots[1] = record.operand(1) as .object
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime integer')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime integer')
   ignored = flow.requestvalue(beforeop,'r',0,integer)
   ignored = flow.requestvalue(partialop,'r',0,integer)
   ignored = flow.requestvalue(afterop,'r',0,integer)
@@ -121,7 +121,7 @@ borrowedcall: procedure = .int
   if integer = 0 then return failures
   functions = .int[]; functions[1] = source.procedureid('main')
   roots = .object[]; record = source.at(observed); roots[1] = record.operand(1) as .object
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime integer')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime integer')
   ignored = flow.requestvalue(called,'r',0,integer)
   ignored = flow.requestvalue(observed,'r',0,integer)
   failures = failures + check(flow.status() = 'ok','borrowed CALL provider settles: ' || flow.message())
@@ -168,7 +168,7 @@ callchain: procedure = .int
   failures = failures + check(profile.localdependency(called) = source.procedureid('relay') & profile.localdependency(relayed) = source.procedureid('leaf'),'both call chain edges are exact and local')
   if integer = 0 then return failures + check(0,'call chain has its integer domain')
   functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
   requested = flow.requestvalue(observed,'g',0,integer) & flow.requestvalue(observed,'r',1,integer)
   if requested = 0 | flow.prepare() = 0 then return failures + check(0,'call chain facts prepare: ' || flow.message())
   localfact = flow.componentat(observed,'r',1,integer); literal = localfact.literal()
@@ -210,18 +210,18 @@ census: procedure = .int
   profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
   functions = .int[]; functions[1] = source.procedureid('main')
   roots = .object[]; record = source.at(observed); roots[1] = record.operand(1) as .object
-  baseline = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  baseline = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
   ignored = baseline.requestvalue(observed,'r',0,integer)
   failures = failures + check(baseline.status() = 'ok','repeated uncertainty settles')
   if baseline.status() <> 'ok' then return failures
   point = baseline.componentat(observed,'r',0,integer); known = point.known()
   failures = failures + check(known = 0,'uncertain bindings cannot donate an exact scalar')
   work = baseline.usedwork()
-  exact = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',work)
+  exact = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',work)
   ignored = exact.requestvalue(observed,'r',0,integer)
   point = exact.componentat(observed,'r',0,integer); known = point.known()
   failures = failures + check(exact.status() = 'ok' & known = 0 & exact.usedwork() = work,'exact census and query allowance succeeds')
-  limited = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',work - 1)
+  limited = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',work - 1)
   ignored = limited.requestvalue(observed,'r',0,integer)
   point = limited.componentat(observed,'r',0,integer); known = point.known()
   failures = failures + check(limited.status() = 'limit' & limited.usedwork() <= work - 1,'one-short cumulative census and query allowance refuses')
@@ -262,7 +262,7 @@ windowfacts: procedure = .int
   functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
   item = source.at(called); roots[1] = item.operand(3) as .object
   ownership = profile.ownedtreeeffects(functions[1]); ownershipstatus = ownership.status()
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
   admitted = flow.ownership(functions[1],ownership) & flow.requestwindow(called)
   failures = failures + check(admitted & flow.status() = 'ok','captured-window narrow request settles ' || mode || ': ' || flow.message())
   if flow.status() <> 'ok' then return failures
@@ -271,10 +271,10 @@ windowfacts: procedure = .int
   else failures = failures + check(count = -1,'actual alias or fused binding change retains unknown capture ' || mode)
   if mode = 0 then do
     failures = failures + check(flow.reached(unrequested),'window-only omitted descendants remain possibly reached')
-    limited = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',1)
+    limited = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',1)
     ignored = limited.requestwindow(called)
     failures = failures + check(limited.status() = 'limit' & limited.windowcount(called) = -1,'count refusal publishes no window bound or fallback')
-    pending = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+    pending = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
     ignored = pending.requestwindow(called); pendingwork = pending.usedwork()
     replacement = .lltarget..draft('ssa.window.replacement','fixture:ssa.window.replacement',0)
     replacementat = replacement.synthetic('independent replacement tuple'); replacementbody = replacement.procedure('main',0,replacementat,'',1)
@@ -310,7 +310,7 @@ registerladder: procedure = .int
   profile = premise.finish()
   cfg = .lltargetcfg..graph(reference source,reference profile)
   functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
   if flow.requestvalue(observed,'r',locals - 1,integer) = 0 | flow.prepare() = 0 then return check(0,'register ladder prepares: ' || flow.message())
   prework = flow.usedwork(); prebytes = flow.usedbytes()
   if refuse then do
@@ -349,7 +349,7 @@ registerbanks: procedure = .int
   cfg = .lltargetcfg..graph(reference source,reference profile)
   functions = .int[]; roots = .object[]
   functions[1] = source.procedureid('second'); functions[2] = source.procedureid('first')
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings')
   if flow.requeststorage(first,'r',1) = 0 | flow.prepare() = 0 then return check(0,'register-bank census prepares: ' || flow.message())
   failures = check(flow.operationregister(first,'r',1) = 2,'last first-body local is the second declared register')
   failures = failures + check(flow.operationregister(first,'g',0) = 3 & flow.operationregister(first,'g',1) = 4,'global bank starts after the first-body locals')
@@ -359,7 +359,7 @@ registerbanks: procedure = .int
   failures = failures + check(flow.operationregister(first,'a',999999) = 0 & flow.operationregister(first,'r',-1) = 0 & flow.operationregister(first,'r',2) = 0 & flow.operationregister(second,'r',0) = 0,'negative and absent bank indices stay absent')
   failures = failures + check(flow.operationregister(first,'A',1) = 0 & flow.operationregister(first,' a ',1) = 0 & flow.operationregister(first,'context',1) = 0 & flow.operationregister(outside,'r',0) = 0,'different bank spelling, context and unscoped operations cannot match')
   failures = failures + check(flow.status() = 'ok','read-only misses preserve the completed register inventory')
-  short = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings')
+  short = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings')
   if short.requeststorage(first,'r',1) = 0 | short.prepare() = 0 then return failures + check(0,'register cap control prepares: ' || short.message())
   previous = short.usedwork(); bytes = short.usedbytes()
   ignored = short.limitremaining(10,0)
@@ -461,7 +461,7 @@ main: procedure = .int
   functions[1] = source.procedureid('main'); functions[2] = source.procedureid('empty')
   record = source.at(observed); roots[1] = record.operand(1) as .object
   record = source.at(emptyafter); roots[2] = record.operand(1) as .object
-  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime values resources')
+  flow = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime values resources')
   ignored = flow.requestvalue(observed,'r',0,integer)
   ignored = flow.requestvalue(observed,'r',0,floating)
   ignored = flow.requestvalue(copied,'r',0,integer)
@@ -495,7 +495,7 @@ main: procedure = .int
   failures = failures + check(incremented.known() & literal.kind() = 'I' & literal.index() = 4,'nested capture applies its intermediate offset:3+1 is4')
   overflowed = flow.componentat(overflowcopy,'r',1,integer,1)
   failures = failures + check(overflowed.valid() & overflowed.reason() = '' & overflowed.known() = 0,'overflowing capture remains unknown after the opposite offset')
-  limited = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime values resources',1)
+  limited = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime values resources',1)
   failures = failures + check(limited.status() = 'limit' & flow.valid(),'resource refusal preserves the completed owner')
   say 'TARGET_SSA|failures=' || failures
   return failures
@@ -505,7 +505,7 @@ main: procedure = .int
 scalarpolicy: procedure = .int
   arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], operation = .int, domain = .int
   failures = 0; literal = .lltarget..operand
-  strict = .llrxasssa..analysis(owner,profile,cfg,functions,roots,'bindings lifetime integer')
+  strict = .rrxasssa..analysis(owner,profile,cfg,functions,roots,'bindings lifetime integer')
   ignored = strict.requestvalue(operation,'r',0,domain)
   failures = failures + check(strict.status() = 'ok','strict scalar boundary owner settles the existing hand point')
   if strict.status() <> 'ok' then return failures
@@ -516,7 +516,7 @@ scalarpolicy: procedure = .int
   failures = failures + check(projected = 0 & strict.status() = 'limit' & strict.message() = 'rxas.ssa.scalar.depth','strict adapter depth boundary retains its refusal')
   policytoken = lllimits..beginpolicy()
   do
-    advised = .llrxasssa..analysis(owner,profile,cfg,functions,roots,'bindings lifetime integer')
+    advised = .rrxasssa..analysis(owner,profile,cfg,functions,roots,'bindings lifetime integer')
     ignored = advised.requestvalue(operation,'r',0,domain)
     failures = failures + check(advised.status() = 'ok','advisory scalar boundary owner settles the existing hand point')
     if advised.status() = 'ok' then do

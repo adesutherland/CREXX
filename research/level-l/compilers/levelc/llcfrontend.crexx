@@ -260,16 +260,19 @@ request: class
         _error = 'LL_COMPILER_RECOVERED: executable IR requires clean input'; return
       end
       walk = _tree.walk('parents first'); hascommands = 0
+      walknode = .llast..node; walkkind = .string; isgroupmode = (_mode == 'interpret-group')
       do while walk.next()
+        walknode = walk.node()
         if walk.depth() > _nesting then do
-          call fail(walk.node(),'LIMIT: AST nesting budget exceeded'); return
+          call fail(walknode,'LIMIT: AST nesting budget exceeded'); return
         end
-        if walk.node().kind() = 'CInterpret' then do; _dynamic = 1; _hassignal = 1; end
-        if _mode = 'interpret-group' & walk.node().kind() = 'CLabel' then do
-          call fail(walk.node(),'SYNTAX: RXC-LC-13.1: labels are forbidden in INTERPRET source'); return
+        walkkind = walknode.kind()
+        if walkkind == 'CInterpret' then do; _dynamic = 1; _hassignal = 1; end
+        else if isgroupmode & walkkind == 'CLabel' then do
+          call fail(walknode,'SYNTAX: RXC-LC-13.1: labels are forbidden in INTERPRET source'); return
         end
-        if walk.node().kind() = 'CCommand' then hascommands = 1
-        if wordpos(walk.node().kind(),'CSignal CSignalValue CSignalOn CSignalOff CCallOn CCallOff') > 0 then _hassignal = 1
+        else if walkkind == 'CCommand' then hascommands = 1
+        else if walkkind == 'CSignal' | walkkind == 'CSignalValue' | walkkind == 'CSignalOn' | walkkind == 'CSignalOff' | walkkind == 'CCallOn' | walkkind == 'CCallOff' then _hassignal = 1
       end
       _entrybytes = 0
       if hascommands then call sourcewarnings(reference parsed)
@@ -426,26 +429,26 @@ request: class
     _routines[1] = .routine('$MAIN','result',body,1,body.count('items')) as .object
     _namespace = ''; _routineids = .stem(); _labelcapacity = 0; _signalrows = .stem()
     groups = .int[]; walk = _tree.walk('parents first')
-    node = .llast..node; item = .llast..node; following = .llast..node
-    do while walk.next() & _error = ''
-      node = walk.node()
+    node = .llast..node; item = .llast..node; following = .llast..node; nkind = .string
+    do while walk.next() & _error == ''
+      node = walk.node(); nkind = node.kind()
       if tick(node) = 0 then return
       level = walk.depth() + 1; grouped = 0
       if level > 1 then grouped = groups[level - 1]
-      if node.kind() = 'CDo' | node.kind() = 'CSelect' then grouped = grouped + 1
+      if nkind == 'CDo' | nkind == 'CSelect' then grouped = grouped + 1
       if entryspace(1,8,'label traversal') = 0 then return
       groups[level] = grouped
       /* Each source list is indexed once. Consecutive labels share only the
        * continuation of this list; a different IF arm has another list. */
-      if node.kind() = 'Sequence' | node.kind() = 'CLabelled' then do
+      if nkind == 'Sequence' | nkind == 'CLabelled' then do
         field = 'items'; hasfollowing = 0; leader = 0
-        if node.kind() = 'CLabelled' then do
+        if nkind == 'CLabelled' then do
           field = 'labels'; following = node.child('value'); hasfollowing = 1
         end
-        do i = node.count(field) to 1 by -1 while _error = ''
+        do i = node.count(field) to 1 by -1 while _error == ''
           item = node.child(field,i)
           if tick(item) = 0 then return
-          if item.kind() = 'CLabel' then do
+          if item.kind() == 'CLabel' then do
             id = labelindex(item); if id = 0 then return
             if entryspace(1,32,'label continuation') = 0 then return
             if hasfollowing then _nextinstructions[id] = following as .object
@@ -453,10 +456,10 @@ request: class
           end
           else do; following = item; hasfollowing = 1; end
         end
-        do i = 1 to node.count(field) while _error = ''
+        do i = 1 to node.count(field) while _error == ''
           item = node.child(field,i)
           if tick(item) = 0 then return
-          if item.kind() = 'CLabel' then do
+          if item.kind() == 'CLabel' then do
             id = labelindex(item); if id = 0 then return
             if leader = 0 then leader = id
             _labelleaders[id] = leader
@@ -464,8 +467,8 @@ request: class
           else leader = 0
         end
       end
-      if node.kind() = 'CSignalOn' | node.kind() = 'CCallOn' then call inventoryhandler(node)
-      if node.kind() <> 'CLabel' then iterate
+      if nkind == 'CSignalOn' | nkind == 'CCallOn' then call inventoryhandler(node)
+      if nkind \== 'CLabel' then iterate
       id = labelindex(node); if id = 0 then return
       raw = node.text('name'); if namework(raw) = 0 then return
       name = rexxclassic_unicode_upper(raw)

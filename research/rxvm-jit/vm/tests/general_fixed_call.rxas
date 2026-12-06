@@ -1,0 +1,47 @@
+/* A void callee shares one reserved frame across arities. A value-returning
+ * callee keeps its scalar source available on the next activation. */
+.globals=0
+
+main() .locals=8
+    load r0,1
+    load r1,4
+    load r2,7
+    load r3,93
+    load r4,94
+    load r5,6
+    load r7,0
+loop:
+    call4 r3,bump(),r0,r1,r0,r2
+    call1 r4,bump(),r0
+    call1 r6,next_number(),r1
+    inc r7
+    bne failed,r6,r7
+    dec r5
+    bgt loop,r5,0
+    bne failed,r0,73
+    bne failed,r3,93
+    bne failed,r4,94
+    say "PASS: fixed call arguments, aliases, void returns and preserved result source"
+    ret 0
+failed:
+    say "FAIL: call arguments or return storage changed incorrectly"
+    ret 1
+
+bump() .locals=0
+    beq one,a0,1
+    bne invalid,a0,4
+    iadd a1,a1,a2
+    iadd a3,a3,a4
+    br done
+one:
+    inc a1
+    br done
+invalid:
+    load a1,-1000
+done:
+    load a0,77
+    ret
+
+next_number() .locals=1
+    inc r0
+    ret r0

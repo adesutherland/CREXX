@@ -4,6 +4,8 @@
 .meta "profile_panel.worker"="b" ".object" worker() "buffer=.object"
 
 .meta "profile_panel.fault"="b" ".void" fault() ""
+.meta "profile_panel.recur"="b" ".int" recur() "depth=.int"
+.meta "profile_panel.leaf"="b" ".void" leaf() ""
 
 main() .locals=9
     getattrs r3,a1
@@ -24,8 +26,47 @@ main() .locals=9
 bad:
     ret 1
 try_bad_move:
+    linkattr1 r0,a1,1
+    seq r1,r0,"recursion"
+    unlink r0
+    brt recursion_panel,r1
     call fault()
     ret 2
+
+recursion_panel:
+    sigbr after_unwind,"OTHER"
+    load r5,1
+    load r6,-1
+    call r4,recur(),r5
+    ret 3
+after_unwind:
+    load r5,1
+    load r6,2
+    call r4,recur(),r5
+    bne bad,r4,1
+    load r0,8
+call_leaf:
+    call leaf()
+    dec r0
+    bgt call_leaf,r0,0
+    ret 0
+
+recur() .locals=4
+    blt unwind,a1,0
+    beq base,a1,0
+    isub r1,a1,1
+    load r2,1
+    copy r3,r1
+    call r0,recur(),r2
+    ret r0
+base:
+    ret 1
+unwind:
+    signal "OTHER","retire this activation"
+    ret 3
+
+leaf() .locals=0
+    ret
 
 worker() .locals=4
     load r0,65

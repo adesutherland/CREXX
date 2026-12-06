@@ -267,16 +267,16 @@ instructions; edge facts do not borrow a later consumer's exposure census.
 ## Assemble physical RXAS with optimization OFF
 
 The optional `rxfnsl-rxas-assemble.rxbin` image supplies
-`llrxasassemble..service`. It accepts the current public RXAS syntax and returns
+`rrxasassemble..service`. It accepts the current public RXAS syntax and returns
 RXBIN 007 through the common binutils graph/codec owner. Level L owns source
 admission, operand selection, constants, symbols, metadata, physical layout and
 fixups. It invokes no native RXAS parser or assembler. Existing native tools
 bootstrap its implementation.
 
 ```rexx
-import llrxasassemble
+import rrxasassemble
 
-assembler_service = .llrxasassemble..service()
+assembler_service = .rrxasassemble..service()
 assembled = assembler_service.assemble(source as .binary,'client.rxas','client:assembly')
 if assembled.status() = 'ok' then output = assembled.output()
 else say assembled.diagnostic()
@@ -299,7 +299,7 @@ stream. Omission keeps the ordinary observer-off route; stale, disabled or
 dropped diagnostics cannot change assembly decisions, output or producer
 allowances. Existing bounded counters use
 `rxas.legacy:rxas.assemble:agcopy.*` keys. The maintained build-only
-`llrxas_aggregate_observe` client renders a bounded counter census; it adds no
+`rrxas_aggregate_observe` client renders a bounded counter census; it adds no
 public command flag or second analysis route.
 A focused `rxas.exposure` event records the first scan-time row that makes
 owned export possible, including its held row/original record, opcode/mnemonic
@@ -331,8 +331,8 @@ its old native pool offset has no portable source spelling. Existing RXBIN 007
 `K` binary records keep their codec compatibility. No shadow native-offset pool
 or new syntax is introduced by the research assembler.
 
-Explicit level 1 selects `llrxaslegacy` over the shared private
-`llrxasmachine.stream`. The binder resolves and validates the complete authored
+Explicit level 1 selects `rrxaslegacy` over the shared private
+`rrxasmachine.stream`. The binder resolves and validates the complete authored
 source once, including operands and metadata that an optional edit might remove.
 The stream borrows that immutable physical owner and canonical literal pool;
 it stores numeric rows/operands and symbolic label/procedure/table IDs. Native
@@ -506,7 +506,7 @@ across all procedures and epochs. Level 2 shares it across the legacy rules,
 aggregate-copy analysis and byte-loop widening. Failure publishes no partial
 image, retries no cap and does not fall back to OFF. Level 0 constructs no
 optimizer owner and retains its existing assembly accounting. The costly
-`llrxasopt` current/SSA strategies
+`rrxasopt` current/SSA strategies
 remain independent explicit choices, not numeric quality levels.
 The service accepts only levels 0, 1 and 2; the command uses
 `--opt-level 0|1|2`, with `-n` selecting 0. Repeated/conflicting selectors refuse.
@@ -553,9 +553,9 @@ negative or aliased counts retain the conservative referenced-local window.
 The maintained exact-count comparison cases therefore permit stronger branch
 fusion than native's coarse entry-effect gate without changing call semantics.
 
-`llrxasinput..reader.records(source,module,artifact,?limits,entries=1000000,
+`rrxasinput..reader.records(source,module,artifact,?limits,entries=1000000,
 bytes=67108864,work=1000000)` reuses the prepared grammar and returns an immutable
-`llrxasrecords.module`. Its source declaration ordinals and spans describe
+`rrxasrecords.module`. Its source declaration ordinals and spans describe
 authored physical records, never inferred control-flow facts. Status `0` is
 complete, `1` is invalid and `2` is a resource refusal. Failed modules expose no
 partial records. `module.identity()` is a fresh content identity, preserved by ordinary value
@@ -572,7 +572,7 @@ diagnostic from the same tokens and remaining `parse.work`/`tree.entries`;
 resource/owner/configuration failure never retries or publishes fallback success.
 Parser bytes are reported usage, not a new parser byte cap.
 
-`llrxasprojection.layout` resolves kinds/field selectors once. The physical
+`rrxasprojection.layout` resolves kinds/field selectors once. The physical
 normalizer reads the owned semantic result's numeric rows, ordered occurrences
 and exact text spans, then builds the existing owned `module`, `record` and
 `operand` values. `llrecords.result.text` copies only the selected valid byte
@@ -646,7 +646,7 @@ These are logical construction bounds, not a process RSS or native CPU cap.
 No format, graph algorithm, native parser or optimizer is duplicated in Level L.
 
 `CREXX_BUILD_TARGET_IO=ON` selects the new image, native provider package and
-`llrxas` command. The command's packed executable statically owns the required
+`rrxas` command. The command's packed executable statically owns the required
 codec/filesystem providers and does not need native `rxas` when invoked. The
 library service's installed closure includes `rxllbincodec`; existing typed I/O,
 text optimization and minimal RXAS packages gain no codec dependency. Wider
@@ -670,15 +670,15 @@ milestone closure.
 
 ## Compose target optimization
 
-The optional target-I/O image includes `llrxasopt`, a composition service for
+The optional target-I/O image includes `rrxasopt`, a composition service for
 ordinary admitted RXAS text. It reuses the prepared reader, checked target
 module, `lltargetcleanup` including final assignment, and renderer. It supplies
 no separate parser, scalar solver, inliner, allocator or binary codec.
 
 ```rexx
-import llrxasopt
+import rrxasopt
 
-optimizer = .llrxasopt..service()
+optimizer = .rrxasopt..service()
 transformed = optimizer.optimise(source as .binary,'client.rxas','client:target')
 if transformed.status() = 'changed' | transformed.status() = 'keep' then do
   output = transformed.output()
@@ -749,7 +749,7 @@ The basic route is qualified independently from higher optimization. Its
 finite source/hand panel uses `none` plus native `rxas -n`, then ordinary native
 RXAS optimization of the same rendered source as an external legacy control.
 This does not implement those legacy algorithms in Level L. The explicit
-`assess_llrxasopt_g_current` target qualifies the higher route's strict value and
+`assess_rrxasopt_g_current` target qualifies the higher route's strict value and
 useful-code assertions with a declared 200M-work/256MiB job profile and a bounded
 1200-second process guard; it is separate from ordinary default regression
 checks. Selected local qualification uses macOS ARM64 normal Debug and one
@@ -815,7 +815,7 @@ cleanup is separate.
 
 ## Tool resource policy
 
-The ordinary `llrxas`, `llrxasopt`, `llrxaspost` commands and selfbuild worker
+The ordinary `rrxas`, `rrxasopt`, `rrxaspost` commands and selfbuild worker
 run their synchronous pipeline in an advisory `lllimits` scope. Estimated
 work/logical-byte thresholds and connected construction-count quotas produce
 warnings and allow complete analysis,
@@ -848,9 +848,9 @@ handled-error outcomes, after validation, rendering and publication have settled
 These command mains are terminal program entrypoints: an uncaught fatal signal
 ends the VM request, whose teardown destroys its module-local policy state.
 They add no catch-all handler that could turn ignored notifications such as
-child-process completion into an abort. No owner layout or existing callable
-arity changes. The separately bounded lexical performance-warning tool retains its
-own scan/output limits and explicit truncation contract.
+child-process completion into an abort. The separately bounded lexical
+performance-warning tool retains its own scan/output limits and explicit
+truncation contract.
 
 The private codec bridge selects named advisory encoding/validation entries
 within this scope. They use the same native materializer and encoder as strict
@@ -863,6 +863,15 @@ The persistent SSA kernel and target scalar-projection adapter's defensive
 1024-depth thresholds also warn in advisory scope; strict calls retain their
 refusals. Dynamic scratch charging, cycle handling and complete truth/projection
 resolution remain unchanged.
+
+The persistent arena remembers which active advisory request has already
+recorded each work or byte warning. Each reservation still checks its signed
+charge and current limit. The first crossing uses the shared warning path,
+and subsequent crossings can reuse its warning status within the same
+advisory request. Nested strict scopes use ordinary refusal. Rebuild research
+consumers with the matching analysis package because the two private fields
+changed the compiled `persistent` attribute layout.
+
 True representation and format limits remain failures; the word `LIMIT` in a
 diagnostic does not itself identify an advisory policy threshold.
 
@@ -871,11 +880,11 @@ diagnostic does not itself identify an advisory policy threshold.
 `rxfnsl-target` is a separate optional research image, built explicitly with
 `cmake --build cmake-build-debug --target rxfnsl_target`. It contains `lltarget`,
 `lltargettransfer`, `lltargetcfg`, `lltargetremap`, `lltargetflow`,
-`llrxasssa`, `lltargetbodyview`, `lltargetsummary`, `lltargetnormalize` and `lltargetcleanup`. Its import/runtime
+`rrxasssa`, `lltargetbodyview`, `lltargetsummary`, `lltargetnormalize` and `lltargetcleanup`. Its import/runtime
 closure includes the core, analysis and RXAS images plus `library.rxbin`.
 Enable `CREXX_BUILD_TARGET_IO=ON` for complete opt-in build/install registration
 of both target images. `rxfnsl_target_io` builds the prepared RXAS grammar and
-`llrxasinput`/`llrxasoutput` adapters with the target prerequisite; `stage-product`
+`rrxasinput`/`rrxasoutput` adapters with the target prerequisite; `stage-product`
 prepares their complete normal installation closure. Normal `cmake --install`
 then installs both images and the existing core, analysis, RXAS and
 `llrxastext.rxbin` helper dependencies. With the option off, explicit build-tree
@@ -922,7 +931,7 @@ those reservations are not performed-work or CPU measurements. No fallback
 follows failed parsing or rendering. Direct calls to the existing `parsed` and
 `emission` factories retain zero usage defaults unless trailing usage arguments
 are supplied. A consumer enforcing an aggregate allowance can debit these
-charges before its next stage. `llrxasopt` instead retains the three existing
+charges before its next stage. `rrxasopt` instead retains the three existing
 owner caps and reports their aggregate usage; it does not impose a new shared
 quota or retry a refused owner.
 
@@ -1909,8 +1918,8 @@ Provider-body parsing debits one cumulative text-preparation allowance; lazy
 provider profiles and summaries debit the enclosing cleanup allowance. There is
 no per-provider cap reset and no eager whole-library target construction.
 
-The explicit research bytecode consumer `llrxaspost-command-linked.rxbin`
-composes that path with `llrxaspost-image`: native export describes member zero
+The explicit research bytecode consumer `rrxaspost-command-linked.rxbin`
+composes that path with `rrxaspost-image`: native export describes member zero
 and the exact linked target map, shared L cleans named procedures, native RXAS
 assembles the resulting text with optimization OFF, and the common graph/codec
 owner repacks the original image members. The helper preserves procedure and
@@ -1921,7 +1930,7 @@ uses the existing `llfileoutput.publish` atomic owner. Call it with explicit
 `--procedure` names and `-o` destination. This selected root-member consumer is
 separate from numeric assembler levels and the stopped general inliner.
 Its optional `--capabilities GROUPS` forwards the existing cleanup selector,
-with the unchanged `all` default; `llrxaspost.optimise` accepts that string as
+with the unchanged `all` default; `rrxaspost.optimise` accepts that string as
 its trailing optional argument. The caller records the deliberately selected
 panel alongside its separate preparation and cleanup budgets.
 The trailing `capabilities` selector supports bounded capability assessment;
@@ -1947,7 +1956,7 @@ mechanisms, not numeric levels or mutually exclusive effects:
 
 `none` still performs initial facts and affected-procedure admission, then
 returns `keep` with `cleanup.analysis.only` and the original owner. It is an
-analysis-only control, distinct from `llrxasopt` engine `none`, which bypasses
+analysis-only control, distinct from `rrxasopt` engine `none`, which bypasses
 cleanup. Required ownership, quietness, cold/LP1, liveness and binding premises,
 dependent rebuilds, effective-signature validation and empty-map coherence
 remain in force. Disabling a group does not turn off shared initial analysis
@@ -2398,7 +2407,7 @@ inspection separate from the producer's work allowance.
 
 ## Structural performance advisories
 
-The build-only `llrxaswarn_bytecode` command uses the existing shared
+The build-only `rrxaswarn_bytecode` command uses the existing shared
 UTF8/comment lexer and original token spans. A bounded newline/token-shape
 recognizer supplies advisories, not syntax admission: both syntax and assembly
 validity remain `not_checked`. No LR parse, physical records, AST, target model,

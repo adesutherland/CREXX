@@ -12,7 +12,7 @@ See the [research boundary](../../PLAN.md) and the
 The separate target package stores checked RXAS records over core IR.
 `lltargettransfer` interprets the catalogue's ordered effects and explicit
 adapter premises; `lltargetcfg` preserves actual control edges and phases.
-The retained `lltargetflow` producer and demand-driven `llrxasssa` producer serve
+The retained `lltargetflow` producer and demand-driven `rrxasssa` producer serve
 target consumers with different internal algorithms. Cleanup's existing
 `engine` argument selects `current` or `ssa`; `current` remains the preferred
 default. An unavailable or refused fact keeps an optional edit unchanged.
@@ -22,21 +22,21 @@ No automatic strategy or full-budget fallback is implemented. See the
 [target strategy recipe](user-guide.md#rxas-cleanup-and-analysis-strategies) and
 [target contract](../../../../../langtools/doc/rxas-design.md).
 
-Text parsing/emission belongs to `llrxasinput`/`llrxasoutput` in the separately
+Text parsing/emission belongs to `rrxasinput`/`rrxasoutput` in the separately
 selected target-I/O image. These producer libraries are not runtime dependencies
-of the static application they emit. `llrxasinput` exposes distinct physical
+of the static application they emit. `rrxasinput` exposes distinct physical
 records and strict typed-target adapters over one prepared grammar.
-The separate `llrxasassemble` image binds physical records directly, preserving
+The separate `rrxasassemble` image binds physical records directly, preserving
 same-start procedures and fallthrough without optional analysis. It selects
 symbols/constants/metadata/layout/fixups in Level L and passes only resolved
 cells and existing RXC7/RXD7 records through the private `rxllbincodec` binding
-to common `rxbin`. The `llrxas` command packs this closure, including its native
+to common `rxbin`. The `rrxas` command packs this closure, including its native
 providers; ordinary invocation needs no native assembler. Optimization defaults to OFF:
 no cleanup, point flow, assignment or register renaming runs. The existing typed
 and text consumers do not acquire the codec provider. See the
 [physical assembler contract](rxas-design.md#assemble-physical-rxas-with-optimization-off).
 OFF remains the default. Explicit level 1 uses the separate assembler image's
-`llrxasmachine`/`llrxaslegacy`/`llrxaslegacyproof` composition: one symbolic
+`rrxasmachine`/`rrxaslegacy`/`rrxaslegacyproof` composition: one symbolic
 resolved queue, bounded native-family edits and demand-driven existing shared
 graph/persistent facts precede the binder's final layout. Its optimizer allowance
 is separate from physical assembly; the typed-reader/text-optimizer image and
@@ -47,8 +47,8 @@ G input and Sieve refuse at the 1M optimizer cap; an explicit larger request
 does not guarantee completion. Construction cost remains
 distinct from emitted-program runtime; no general native-gap, platform or
 release qualification follows.
-The target-I/O image's `llrxasopt` service composes those owners with existing target
-cleanup and assignment. The optional `llrxasopt` command adds file input and
+The target-I/O image's `rrxasopt` service composes those owners with existing target
+cleanup and assignment. The optional `rrxasopt` command adds file input and
 atomic publication, with no optimizer of its own. Input preparation has a separate
 5M-work profile. Cleanup and rendering each default to 1M work; the command can
 select explicit work caps without retrying. Each owner retains a 64MiB logical-byte

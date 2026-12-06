@@ -1,0 +1,6 @@
+/* Separately loaded private body with the same callable metadata. */
+.globals=0
+.meta "profile_panel.leaf"="b" ".void" other_leaf() ""
+
+other_leaf() .locals=0
+    ret

@@ -1,0 +1,164 @@
+/* Independent target: before each tested reservation the balances are 10,20.
+ * The caller's alias remains live, the two debits leave 11,22, and only the
+ * child sees digits 23. The overflowing addition commits no result. Its
+ * returning handler and the OS handler both observe 11,20 before resuming.
+ * After a late module load the same counted CALL still produces 11,22. */
+.globals=4
+
+main() .locals=6
+    sigcall overflow(),"OVERFLOW_UNDERFLOW"
+    sigcall external(),"POSIX_USR1"
+    numsci 12,1,1
+    load g0,1
+    setattrs g0,2
+    load g2,73
+    load r0,0
+    call2 r1,reserve(),g0,r0
+    load r2,4
+    call2 r1,project(),r2,r0
+    bne fail,r1,1
+
+    call r3,reset()
+    linkattr1 r4,g0,1
+    call2 r1,reserve(),g0,r0
+    bne fail,r1,1
+    bne fail,r4,11
+    unlink r4
+    call r3,check()
+    brf fail,r3
+
+    call r3,reset()
+    load r2,1
+    call2 r1,incoming(),g0,r2
+    bne fail,r1,1
+    bne fail,g3,1
+    call r3,check()
+    brf fail,r3
+
+    call r3,reset()
+    call1 r1,swapped(),g0
+    bne fail,r1,1
+    call r3,check()
+    brf fail,r3
+
+    getattrs r5,a1,0
+    brf done,r5
+    linkattr1 r5,a1,1
+    metaloadmodule r3,r5
+    unlink r5
+    blt fail,r3,2
+    call r3,reset()
+    call2 r1,incoming(),g0,r0
+    bne fail,r1,1
+    call r3,check()
+    brf fail,r3
+done:
+    getnumdgts r3
+    bne fail,r3,12
+    say "PASS: interpreted direct calls preserve aliases, returns and numeric context"
+    ret 0
+fail:
+    say "FAIL: invalid interpreted direct call result"
+    ret 1
+
+reset() .locals=1
+    load r0,10
+    isetattr1 g0,1,r0
+    load r0,20
+    isetattr1 g0,2,r0
+    ret 0
+
+check() .locals=1
+    igetattr1 r0,1,g0
+    bne bad,r0,11
+    igetattr1 r0,2,g0
+    bne bad,r0,22
+    ret 1
+bad:
+    ret 0
+
+project() .locals=2
+    beq leaf,a1,0
+    isub r0,a1,1
+    call2 r1,project(),r0,a2
+    ret r1
+leaf:
+    call2 r1,reserve(),g0,a2
+    ret r1
+
+incoming() .locals=4
+    load r0,2
+    link r1,a1
+    load r2,a2
+    call r3,reserve(),r0
+    ret r3
+
+swapped() .locals=4
+    load r0,2
+    load r1,0
+    link r2,a1
+    swapcall r3,reserve(),r0,r1,r2
+    bne swapped_fail,r2,0
+    ret r3
+swapped_fail:
+    ret 0
+
+reserve() .locals=6
+    numsci 23,1,1
+    load r2,0
+    call r0,advisoryread(),r2
+    bne reserve_fail,r0,73
+    linkattr1 r1,a1,1
+    iadd r1,r1,1
+    beq second_debit,a2,0
+    load r3,7
+    load r5,9223372036854775807
+    iadd r3,r5,1
+    bne overflow_fail,r3,7
+second_debit:
+    unlink r1
+    igetattr1 r4,2,a1
+    iadd r4,r4,2
+    isetattr1 a1,2,r4
+    ret 1
+reserve_fail:
+    ret 0
+overflow_fail:
+    ret 0
+
+advisoryread() .locals=0
+    numsci 33,1,1
+    ret g2
+
+overflow() .locals=3
+    igetattr1 r0,1,g0
+    bne bad_overflow,r0,11
+    igetattr1 r1,2,g0
+    bne bad_overflow,r1,20
+    getnumdgts r2
+    bne bad_overflow,r2,23
+    igetattr1 r2,3,a1
+    itos r2
+    sayx "overflow origin="
+    say r2
+    inc g3
+    ret 0
+bad_overflow:
+    say "FAIL: wrong partial state in overflow handler"
+    ret 0
+
+external() .locals=3
+    igetattr1 r0,1,g0
+    bne bad_external,r0,11
+    igetattr1 r1,2,g0
+    bne bad_external,r1,20
+    getnumdgts r2
+    bne bad_external,r2,23
+    igetattr1 r2,3,a1
+    itos r2
+    sayx "OS origin="
+    say r2
+    ret 0
+bad_external:
+    say "FAIL: wrong partial state in OS handler"
+    ret 0

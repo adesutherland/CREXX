@@ -66,6 +66,55 @@ but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
 ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
 unchanged replay and scheduling review if that broad QA gate is resumed.
 
+## SAN-016 — VM allocation lookup branches on undefined slab bytes
+
+Status: **open — repair implemented on `rxvm`; pending Linux Memcheck, diagram AC09, and hosted `daily` sanitizer gates**.
+Owner: RXVM allocator maintainer. First observed with Valgrind Memcheck 3.26 on
+Ubuntu 26.04 ARM64, normal Debug `rxtvm`, revision `b28a8fad0`. The Stage 6
+diagram installation exposed the diagnostic; a provider-free program also
+reproduces it.
+
+Reproducer: compile, assemble and link an ordinary Level B program containing
+`options levelb` and `say "VM_BASELINE_OK"` on separate lines, then run
+`valgrind --tool=memcheck --track-origins=yes --error-exitcode=1 rxvm PROGRAM-linked`.
+Memcheck reports a conditional branch on an undefined value in
+`rxvm_memory_find_extent` at `interpreter/rxvmmemory.c:713`. On an ordinary slab
+allocation the lookup previously examined `pointer - sizeof(rxvm_memory_extent)`
+for `RXVM_MEMORY_EXTENT_MAGIC` before classifying the pointer as a slab slot;
+origins trace to slab storage allocated by `rxvm_memory_system_slab_allocate`.
+Swapping `rxvm_memory_find_slab` ahead of `rxvm_memory_find_extent` would instead
+dereference an arbitrary 64 KiB-aligned boundary below a `malloc()` oversized
+payload. There was no invalid read/write or definitely lost allocation in the
+focused runs. Memcheck also classifies some VM catalogue allocations as possibly
+lost in both consumers; this remains a separate observation awaiting ownership
+classification.
+
+Repair implemented: `interpreter/rxvmmemory.c` replaces speculative relative
+pointer probes with `rxvm_memory_classify()`, backed by allocator-initialised
+open-addressed slab-base sets and extent-payload maps (lock-free per-worker
+`last_slab_base` MRU plus `worker->slab_set` / `worker->extent_map` on the
+entered owner path, and mutex-guarded global slab/extent directories that
+release their own backing when the live count returns to zero on the unentered,
+detached, cross-worker, and invalid-pointer path). Slab slots retain zero
+per-slot header overhead and never read bytes outside allocator-initialised
+directory and header metadata. Permanent regression coverage in
+`test_san016_allocation_discriminator()` (`interpreter/tests/test_rxvmmemory.c`,
+mapped to `SAN-016` via `rxvmmemory_allocator` in
+`tools/sanitizer-memory-tests.json`) exercises uninitialised neighbour slab
+slots, forged `RXVM_MEMORY_EXTENT_MAGIC` bytes 64 bytes before a live slab slot,
+slab-to-oversized and oversized-to-slab `rxvm_memory_resize`, detached unowned
+extents (`rxvm_memory_detach`), foreign `malloc` pointers, and stack pointers
+with TLS both entered and unentered.
+
+Local Release, normal Debug (`cmake-build-debug`), and maintained Apple ASan
+(`cmake-build-debugasan`, `--build-leaks off --leaks off`) pass
+`rxvmmemory_allocator`, `rxvmstem_allocator_family`, `sanitizer_fixture_integrity`,
+and the minimal `VM_BASELINE_OK` reproducer across `rxvm`, `rxbvm`, and `rxtvm`;
+temporary `asan-logs` and `/tmp` reproducer artifacts were deleted. Keep
+`SAN-016` open until the minimal Linux Valgrind Memcheck run, the installed
+diagram `AC09` lifecycle check, and current-code hosted Apple/Linux `daily`
+sanitizer gates (with Linux leak detection on) pass.
+
 ## SAN-015 — rejected linked RXBIN releases a shared pool twice
 
 Status: **closed — focused component-memory qualification, 3 November 2026**.

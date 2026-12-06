@@ -1,0 +1,104 @@
+/* cREXX License (MIT). Opt-in command for the shared RXAS text optimizer. */
+options levelb
+import rxfnsb
+import lllimits
+import rrxasopt
+import llfileoutput
+
+main: procedure = .int
+  arg argv = .string[]
+  sourcefile = ''; destination = ''; engine = 'current'; capabilities = 'all'; capabilityoption = 0; affected = .string[]; i = 1
+  preparationwork = 5000000; preparationoption = 0; work = 1000000; workoption = 0
+  bytes = 67108864; bytesoption = 0
+  do while i <= argv[0]
+    option = argv[i]
+    if option = '-h' | option = '--help' then do; call usage(); return 0; end
+    if option = '-o' | option = '--engine' | option = '--procedure' | option = '--prepare-work' | option = '--work' | option = '--bytes' | option = '--capabilities' then do
+      if i = argv[0] then do; say 'LL_RXAS_OPT_OPTIONS: missing value for ' || option; return 2; end
+      i = i + 1
+      select option
+        when '-o' then destination = argv[i]
+        when '--engine' then engine = argv[i]
+        when '--capabilities' then do
+          if capabilityoption then do; say 'LL_RXAS_OPT_OPTIONS: repeated --capabilities'; return 2; end
+          capabilityoption = 1; capabilities = argv[i]
+        end
+        when '--procedure' then affected[affected[0] + 1] = argv[i]
+        when '--prepare-work' then do
+          if preparationoption then do; say 'LL_RXAS_OPT_OPTIONS: repeated --prepare-work'; return 2; end
+          preparationoption = 1; preparationwork = positivework(argv[i])
+          if preparationwork < 1 then do; say 'LL_RXAS_OPT_OPTIONS: --prepare-work requires a positive decimal integer'; return 2; end
+        end
+        when '--work' then do
+          if workoption then do; say 'LL_RXAS_OPT_OPTIONS: repeated --work'; return 2; end
+          workoption = 1; work = positivework(argv[i])
+          if work < 1 then do; say 'LL_RXAS_OPT_OPTIONS: --work requires a positive decimal integer'; return 2; end
+        end
+        when '--bytes' then do
+          if bytesoption then do; say 'LL_RXAS_OPT_OPTIONS: repeated --bytes'; return 2; end
+          bytesoption = 1; bytes = positivework(argv[i])
+          if bytes < 1 then do; say 'LL_RXAS_OPT_OPTIONS: --bytes requires a positive decimal integer'; return 2; end
+        end
+      end
+    end
+    else if left(option,1) = '-' | sourcefile <> '' then do
+      call usage()
+      return 2
+    end
+    else sourcefile = option
+    i = i + 1
+  end
+  if sourcefile = '' | destination = '' | (engine <> 'none' & engine <> 'current' & engine <> 'ssa') then do
+    call usage()
+    return 2
+  end
+  policytoken = lllimits..beginpolicy()
+  outcome = process(sourcefile,destination,engine,capabilities,affected,preparationwork,work,bytes)
+  call lllimits..endpolicy(policytoken)
+  return outcome
+
+/** All admitted work, lazy validation and publication settle inside this scope. */
+process: procedure = .int
+  arg sourcefile = .string, destination = .string, engine = .string, capabilities = .string, affected = .string[], preparationwork = .int, work = .int, bytes = .int
+  transformed = .rrxasopt..result
+  do
+    source = readbinary(sourcefile); name = basename(sourcefile)
+    optimizer = .rrxasopt..service()
+    if affected[0] then transformed = optimizer.optimise(source,name,'rrxasopt:' || name,affected,engine,work,bytes,,,preparationwork,capabilities)
+    else transformed = optimizer.optimise(source,name,'rrxasopt:' || name,,engine,work,bytes,,,preparationwork,capabilities)
+    say transformed.diagnostic()
+    if transformed.status() \== 'changed' & transformed.status() \== 'keep' then return 1
+    message = llfileoutput..publish(transformed.output(),destination)
+    if message <> '' then do; say message; return 1; end
+  on signal as problem
+    say 'LL_RXAS_OPT_INPUT: ' || sourcefile || ': ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
+  return 0
+
+/** Parse the bounded decimal option without a lossy numeric conversion. */
+positivework: procedure = .int
+  arg text = .string
+  value = 0
+  do i = 1 to length(text)
+    digit = pos(substr(text,i,1),'0123456789') - 1
+    if digit < 0 then return 0
+    if value > (9223372036854775807 - digit) <idiv> 10 then return 0
+    value = value * 10 + digit
+  end
+  return value
+
+/** Logical identity never includes the host checkout or scratch directory. */
+basename: procedure = .string
+  arg path = .string
+  do i = length(path) to 1 by -1
+    if substr(path,i,1) = '/' | substr(path,i,1) = '\' then return substr(path,i + 1)
+  end
+  return path
+
+usage: procedure = .void
+  say 'Usage: rrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+  say 'Work/byte options are advisory thresholds: deduplicated stderr warnings continue complete proof, validation and publication.'
+  say 'Invalid input, stale owners, incomplete proofs, representation overflow and publication failures still fail.'
+  say 'Direct library requests remain strict outside an explicit advisory policy scope.'
+  return

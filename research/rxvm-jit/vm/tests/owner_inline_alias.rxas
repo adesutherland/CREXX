@@ -1,0 +1,54 @@
+/* A real sibling takes a reference to a private value in a flattened
+   ancestor. Its incoming argument and return register must follow that
+   value if a returning signal materializes the selected chain. */
+.globals=2
+main() .locals=3
+    sigcall observed(),"OUT_OF_RANGE"
+    load r2,4
+    load g1,0
+again:
+    call1 r0,owner(),r2
+    bne fail,r0,7
+    refvalid r1,g0
+    bne fail,r1,0
+    dec r2
+    bgt again,r2,0
+    load g1,1
+    call1 r0,owner(),r2
+    bne fail,r0,25
+    refvalid r1,g0
+    bne fail,r1,0
+    say "PASS: sibling reference followed its inline owner and expired on return"
+    ret 0
+fail:
+    say "FAIL: boxed sibling lost inline argument or retirement"
+    ret 1
+owner() .locals=1
+    call1 r0,stamp(),a1
+    ret r0
+stamp() .locals=1
+    call1 r0,valid(),a1
+    ret r0
+valid() .locals=2
+    load r0,7
+    call1 r1,identity(),r0
+    ret r1
+identity() .locals=1
+    call1 r0,sibling(),a1
+    ret r0
+sibling() .locals=1
+    mkref g0,a1
+    beq quiet,g1,0
+    signal "OUT_OF_RANGE","private value"
+quiet:
+    ret a1
+observed() .locals=2
+    refvalid r1,g0
+    bne broken,r1,1
+    linkref r0,g0
+    bne broken,r0,7
+    load r0,25
+    ret 0
+broken:
+    say "FAIL: observed reference"
+    ret 1

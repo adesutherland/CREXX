@@ -1,9 +1,9 @@
 /* cREXX License (MIT). Installed library consumer with an explicit provider. */
 options levelb
 import llir
-import llrxasassemble
-import llrxasmachine
-import llrxasrecords
+import rrxasassemble
+import rrxasmachine
+import rrxasrecords
 import lllimits
 import llgraphobserve
 
@@ -13,7 +13,7 @@ main: procedure = .int
   if files[0] <> 1 then return 2
   nl = '0a'x
   source = 'main() .locals=1' || nl || 'load r0,42' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
-  assembler_service = .llrxasassemble..service()
+  assembler_service = .rrxasassemble..service()
   assembled = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service')
   if assembled.status() <> 'ok' then do; say assembled.diagnostic(); return 1; end
   firstoutput = assembled.output(); firstimage = firstoutput.chunk(1); work = assembled.usedwork()
@@ -132,7 +132,7 @@ main: procedure = .int
   return 0
 
 boundedcontrol: procedure = .int
-  arg service = reference .llrxasassemble..service, source = .string, deadframe = .string, expose encoded = .llir..output
+  arg service = reference .rrxasassemble..service, source = .string, deadframe = .string, expose encoded = .llir..output
   same = .int
   assembler_service = dereference service
   nl = '0a'x
@@ -191,9 +191,9 @@ boundedcontrol: procedure = .int
   end
   /* An empty admitted queue can test the ledger without constructing a
    * synthetic proof or pretending its overspend was a future request. */
-  rows = .llrxasrecords..record[]
-  empty = .llrxasrecords..module(name,artifact,''x as .binary,rows,0,0,'',0,0,0)
-  machine = .llrxasmachine..stream(reference empty,work,bytes)
+  rows = .rrxasrecords..record[]
+  empty = .rrxasrecords..module(name,artifact,''x as .binary,rows,0,0,'',0,0,0)
+  machine = .rrxasmachine..stream(reference empty,work,bytes)
   if machine.configureeffort(1,1) = 0 then return 0
   if machine.prepare() = 0 then return 0
   if machine.seal() = 0 then return 0

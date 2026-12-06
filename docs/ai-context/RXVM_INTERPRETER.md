@@ -406,23 +406,27 @@ To minimize heap allocation overhead, the VM uses a custom call stack model. `st
 
 ```c
 struct stack_frame {
+    rxvm_invocation *invocation;     /* Owned checked-call pin, never caller storage */
     stack_frame *prev_free;          /* Pointer to next free recycled frame */
     stack_frame *parent;             /* Caller stack frame */
     proc_runtime *procedure;         /* Executing runtime procedure state */
     bin_code *return_pc;             /* Program Counter to return to */
+    size_t signal_parent_address;    /* Suspended PC for a real signal handler; SIZE_MAX otherwise */
     value *return_reg;               /* Target register for return values */
-    unsigned char has_reference_lifetimes; /* Frame-owned storage has references */
     size_t number_locals;            /* Number of local registers */
     size_t nominal_number_locals;    /* Procedure-declared local count */
     size_t number_args;              /* Argument count for the frame */
+    unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks */
     unsigned char is_interrupt;      /* Signal currently being handled, or zero */
-    uint32_t caller_arg_base;         /* First caller call-window argument */
+    unsigned char is_interrupt_action; /* Interrupt handler return value is action-aware */
+    unsigned char reaper_grace_seen; /* Private grace/roster flags in existing padding */
+    uint32_t caller_arg_base;        /* First caller call-window argument, or UINT32_MAX */
     interrupt_entry *interrupt_table; /* Shared or frame-owned signal policy */
     unsigned char interrupt_table_owned; /* Frame owns and must free the table */
+    char decimal_loaded_here;        /* Whether this frame loaded decimal support */
     interrupt_saved_entry *interrupt_stack; /* Block-scoped signal handler saves */
     numeric_context num_context;     /* Numeric context for the procedure */
     struct decplugin *decimal;       /* Decimal plugin context */
-    char decimal_loaded_here;        /* Whether this frame loaded decimal support */
     struct uniplugin *unicode;       /* Unicode plugin context */
     char unicode_loaded_here;        /* Whether this frame loaded Unicode support */
     value **baselocals;              /* Array of initial / fixed pointers */
@@ -501,6 +505,61 @@ plugin instance cleanup when a frame is finally destroyed. Signal-stack
 cleanup never allocates while unwinding or destroying a frame.
 The `SAFE_RECYCLED_STACKFRAMES` build-time debug guard can additionally zero
 locals on reuse.
+
+Long-running invocations also have synchronous owner-thread pressure relief
+for inactive cached frames. Each continuing return decrements a private
+32-bit counter; its zero edge, every 524,288 retirements, enters a cold service.
+New collection cycles check a monotonic two-second deadline before reading
+existing owner-local allocation capacity. The initial high/low watermarks are 256/192
+MiB. These are internal policy values, not public tuning controls or a hard
+memory cap. Ordinary value allocation, resize, reset, MOVE and free routes
+have no collector tracking hooks. On the qualified 64-bit layout the counter
+uses worker padding, cold state lives at the context tail, and frame geometry
+and established hot context offsets are preserved.
+
+The reaper walks only canonical procedure recyclers. A new physical frame
+survives its first encounter; reuse does not reset that grace. Before eviction,
+the service checks all physically owned local and `a0` backing trees, including
+inactive attribute capacity. It excludes borrowed globals/arguments and never
+follows links or reference targets. Native payloads, frame-owned plugin state,
+borrowed decimal numeric contexts and unresolved retirement state pin a frame.
+Incomplete scratch classification leaves the candidate intact. Eligible
+victims are unlinked before ordinary `completely_free_frame()` destruction.
+
+Collection uses five-millisecond **soft slices**. One cold header census stamps
+a finite roster in the existing grace byte, preserving the grace bit. Fresh
+physical frames remain outside that roster until a later cycle. Each chunk
+resolves current catalogue indices and cache heads afresh, rotates procedures
+after a work item, and establishes eligibility again before unlinking. No
+frame/value/list-link pointer or inspection proof is carried across interpreter
+execution. Scratch failure leaves storage intact and marks incomplete coverage;
+it cannot count as a completed zero-yield cycle. Catalogue changes abort
+continuation before the saved numeric position is used.
+
+The clock stops admission of further candidates after the budget. An initial
+header walk, prefix search or one whole frame's classification/destruction may
+overrun; at least one matching work item is allowed for progress. Windows uses
+checked high-resolution `QueryPerformanceCounter` conversion. The collector
+preserves native error state and does not change system timer resolution.
+
+Native/unwind completion drains deferred work. A nested execution exit can
+shorten the outer countdown to one, allowing its next completed return to
+service debt without collecting inside a payload callback or adding a pending
+test to every return. An unfinished cycle alone creates no pending debt and
+cannot trigger a native/nested shortcut. Continuation requires another real
+524,288-return countdown and a completion-based delay of
+`max(100 ms, 19 * previous chunk elapsed)`. This targets roughly five percent
+of elapsed time, without a CPU quota or wall-time service guarantee. Early
+polls do not postpone that deadline; memory growth cannot bypass it. A completed
+cycle retains its two-second minimum, extended by the final chunk's duty
+recovery when longer. Only completed zero-yield cycles back off to four/eight
+seconds; growth can bypass that longer retry after the base deadline. Chunk
+pause time and logical-cycle wall time are separate metrics.
+There is no background value collector or strict pause
+bound: active/pinned storage remains live and one cached frame can own a large
+tree. Released allocator capacity and process RSS are separate measurements.
+The design, qualification boundaries and deferred alternatives are in
+[VM-RETAIN-01](../../performance/VM-RETAINED-STORAGE.md).
 
 Counted argument-bearing bytecode calls record the first register in the
 caller's contiguous call window. `CALL R,P,R` and `DCALL R,R,R` capture the
@@ -2809,13 +2868,13 @@ shape.
 
 Use `--profile=panel` with exact callable names from runtime `META_FUNC` and
 a CSV output path. A comma-separated filter accepts up to 32 names. Use
-the metadata symbol as written, for example `llrxasssa.analysis.reg`.
+the metadata symbol as written, for example `rrxasssa.analysis.reg`.
 The corresponding disassembly may put a section sign before the symbol.
 Selection is resolved in the loaded image. A missing name or non-bytecode
 match fails before the program root executes.
 
 ```sh
-rxbvm --profile=panel --profile-select=llrxasssa.analysis.reg \
+rxbvm --profile=panel --profile-select=rrxasssa.analysis.reg \
   --profile-output=work.csv program.rxbin
 ```
 
@@ -2834,14 +2893,23 @@ census output retain schema 5. The `selected` column holds a one-based
 callable ID. `panel_module` maps module IDs to loaded module names.
 `entries` and `resumes` hold source module ID and canonical RXBIN word
 index. `panel_procedure,entry_coordinate` identifies the selected callee
-entry. `panel_call` describes the observed incoming call site, where zero
-coordinates denote a root entry. `panel_edge` records actual transfers
+entry. Separate loaded entries with the same callable name have separate
+IDs and coordinates. `panel_call` describes the observed incoming call site,
+where zero coordinates denote a root entry. `panel_edge` records actual transfers
 at branch sites, including executed switch edges. Its `terminals` and
 `high_water` fields hold target module and word index. Procedure/site
 work rows overlap by design. `panel_run` and `panel_unattributed`
 reconcile selected and remaining dispatches and frame activations.
 Compare complete rows and inspect partial or overflowed status before
 using counts.
+
+`panel_procedure` reports `recursive_entries` and `max_simultaneous_activations`
+in the `count` column. A recursive entry starts while an activation of the
+same loaded procedure is still live, including through an intervening callee.
+Return and unwind both retire activations. The maximum counts simultaneous
+instances of that procedure and includes its first activation. A procedure
+called serially can have many calls with zero recursive entries and a maximum
+of one. An uncalled procedure reports zero for both metrics.
 
 Entry depth starts at one. `panel_depth` and `panel_invocation` bucket
 depth and exclusive dispatches by `bit_length`. Bucket zero means zero
@@ -3257,3 +3325,45 @@ The `crexx` driver keeps bare `-l` names as packaged libraries below
 Late-loading applications should pass the intended `.rxbin` filename to
 `loadmodule()` explicitly; neither the driver regression nor the VM late-load
 path searches user-controlled directories for a provider.
+
+## 5. Production Automatic JIT and Precompiled Native Bundles (`.rxnative`)
+
+Both `rxtvm` (direct-threaded) and `rxbvm` (portable switch dispatch), together
+with `rxvm`, `rxvme`, `rxbvme`, `rxvml`, and `rxbvml` (in ordinary non-profiling,
+multi-threaded builds), embed the lightweight bytecode-to-SSA runtime and
+`.rxnative` loader under `interpreter/jit/`:
+
+- **Core runtime (`rxvm_jit_auto.h`, `rxvm_jit_auto.c`, `rxvm_jit_loader.c`)**:
+  pure C11 with zero LLVM link dependency. When neither `--jit` nor a matching
+  `.rxnative` bundle is active, `jit_auto == NULL` and steady-state interpretation
+  pays only a predictable null-pointer check on taken backward branches and calls.
+  During native execution, `ctx->reaper.jit_pin_depth` pins the periodic frame
+  reaper so lazy warm frames and unboxed local `value` slots remain undisturbed.
+- **Optional LLVM ORC backend (`rxvm_jit_orc` / `librxvm_jit_orc`)**: controlled
+  by `-DCREXX_ENABLE_JIT=AUTO|ON|OFF` (`AUTO` enables it on Darwin/Linux when
+  `LLVM` is installed and sanitizers/profiling/single-thread mode are inactive).
+  Loaded lazily via `dlopen()` strictly from the directory adjacent to the
+  running VM executable (`exefqname()`), never from `cwd` or untrusted search
+  paths. If absent, runtime JIT falls back silently to bytecode interpretation.
+- **Runtime JIT CLI / Environment**:
+  - `--jit` (or `CREXX_RXVM_JIT=auto`): enables hotness tracking, background ORC
+    compilation, pure-function memoization, and content-addressed `.o` caching
+    (`CREXX_RXVM_JIT_CACHE`, disabled with `0`/`off`).
+  - `--no-jit` (or `CREXX_RXVM_JIT=0`): disables runtime JIT compilation.
+- **Build-Time Precompiled Native Bundles (`--compile-aot` / `.rxnative`)**:
+  - `rxvm --compile-aot[=output.rxnative] <input.rxbin> [deps...]` prepares the
+    exact RXBIN module closure and emits a self-contained PIC shared library
+    (defaulting to `<first_module_stem>.rxnative`) containing native procedures,
+    hidden callback forwarding shims bound via `rxvm_native_bind_v1`, and a
+    sealed `rxvm_native_bundle_v1` manifest.
+  - Executing `.rxnative` bundles requires **no** LLVM libraries at runtime.
+  - At startup, the VM checks for an adjacent `<first_module_stem>.rxnative`
+    sidecar unless `--no-native` or `--no-jit` is passed, or loads an explicit
+    bundle via `--native <file.rxnative>`.
+  - Before installing any native entry, `rxvm_jit_auto_load_native_bundle()`
+    verifies `RXVM_NATIVE_BUNDLE_MAGIC`, ABI version, exact `value`/`stack_frame`
+    field offsets (`rxvm_auto_layout`), procedure count/spans, and a 128-bit
+    FNV-1a digest over every loaded module's constant pool, canonical bytecode,
+    and linked call targets. Implicit stale sidecars are silently ignored in
+    favor of bytecode interpretation; explicit `--native` bundles fail closed
+    with exit status `2`.

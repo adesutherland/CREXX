@@ -4,7 +4,7 @@ The [research plan](../PLAN.md) owns the self-build and performance experiments.
 
 ## Historical self-build preparation
 
-The `performance_llrxas_selfbuild_preparation` CMake target prepares the
+The `performance_rrxas_selfbuild_preparation` CMake target prepares the
 runner, native-built RXAS/image pairs in their owning build tree, and the G
 compiler and process-capture controls. Give the runner that tree as
 `--tools`, its matching checkout as `--source`, a new absolute `--work`
@@ -18,7 +18,7 @@ checkout and prepared tools, providers, recipes and pairs fixed during the run.
 E4 also requires finite elapsed limits for the full run and each step. The
 runner's work and byte thresholds are advisory. A bounded full run still
 needs a deadline-aware stage launcher with descendant cleanup and an overall
-wall-clock limit. Use the maintained `llrxas_self_assemble` one-module worker
+wall-clock limit. Use the maintained `rrxas_self_assemble` one-module worker
 with explicit process limits for bounded E4 cells.
 
 ## Optimizer impact estimates

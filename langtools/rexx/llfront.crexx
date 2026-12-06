@@ -133,8 +133,9 @@ document: class
     return
   index: method = .int
     arg name = .string
+    target = upper(name)
     do i = 1 to _decls
-      if _group[i] = 0 & upper(_name[i]) == upper(name) then return i
+      if _group[i] = 0 & upper(_name[i]) == target then return i
     end
     return 0
   wordat: method = .string
@@ -190,8 +191,8 @@ document: class
       first = _at; name = _text[_at]
       type = wordat(_at + 2); parent = 0
       if group > 0 then do
-        if _type[group] = 'properties' & type = 'property' then parent = group
-        if _type[group] = 'flow' & wordpos(type,'sequence assign branch evaluate read value loop break continue return shortcircuit') > 0 then parent = group
+        if _type[group] == 'properties' & type == 'property' then parent = group
+        if _type[group] == 'flow' & isflowop(type) then parent = group
       end
       if parent = 0 then group = 0
       if _kind[_at] <> 'symbol' | _kind[_at + 1] <> ':' then do
@@ -460,7 +461,7 @@ document: class
         if ok = 0 then call fail(contract.error(),_first[d])
         _properties[_group[d]] = contract
       end
-      else if wordpos(type,'sequence assign branch evaluate read value loop break continue return shortcircuit') > 0 then do
+      else if isflowop(type) then do
         if _group[d] = 0 then do
           call fail('LL_FLOW: operation must follow its flow group',_first[d]); leave
         end
@@ -516,6 +517,9 @@ document: class
     end
     return
   /** A required field must be present before consuming it, including at EOF. */
+  isflowop: method = .int
+    arg op = .string
+    return op == 'sequence' | op == 'assign' | op == 'branch' | op == 'evaluate' | op == 'read' | op == 'value' | op == 'loop' | op == 'break' | op == 'continue' | op == 'return' | op == 'shortcircuit'
   flowfield: method = .string
     if _status <> 0 then return ''
     if _at > _end | _kind[_at] <> 'symbol' then do
@@ -536,7 +540,8 @@ document: class
     d = .int; t = .int; ok = .int
     do d = 1 to _decls while _status = 0
       if _lexical[d] then iterate
-      if wordpos(_type[d],'token rule operators infix prefix') = 0 then iterate
+      dtype = _type[d]
+      if dtype \== 'token' & dtype \== 'rule' & dtype \== 'operators' & dtype \== 'infix' & dtype \== 'prefix' then iterate
       t = _first[d] + 3
       do while t < _last[d]
         if wordat(t) = 'then' & wordat(t + 1) = 'tree' then leave
@@ -594,6 +599,7 @@ document: class
   capturebound: method = .int
     arg root = .int, field = .string, maximum = .int
     todo = .int[]; expanded = .int[]; amounts = .int[]; done = .int[]
+    target = '@field.' || field; sum = .int
     top = 1; todo[top] = root; expanded[top] = 0
     do while top > 0
       id = todo[top]
@@ -602,7 +608,7 @@ document: class
       end
       op = _graph.op(id); a = _graph.left(id); b = _graph.right(id)
       if op = 5 then do
-        amounts[id] = _graph.label(id) = '@field.' || field; done[id] = 1; top = top - 1; iterate
+        amounts[id] = _graph.label(id) == target; done[id] = 1; top = top - 1; iterate
       end
       if op <> 2 & op <> 3 & op <> 4 & op <> 7 & op <> 14 & op <> 15 then do
         amounts[id] = 0; done[id] = 1; top = top - 1; iterate
@@ -619,10 +625,20 @@ document: class
       end
       top = top - 1; done[id] = 1
       select
-        when op = 2 then amounts[id] = min(2,amounts[a] + amounts[b])
+        when op = 2 then do
+          sum = amounts[a] + amounts[b]
+          if sum > 2 then sum = 2
+          amounts[id] = sum
+        end
         when op = 3 | op = 4 then do
-          if maximum then amounts[id] = max(amounts[a],amounts[b])
-          else amounts[id] = min(amounts[a],amounts[b])
+          if maximum then do
+            if amounts[a] >= amounts[b] then amounts[id] = amounts[a]
+            else amounts[id] = amounts[b]
+          end
+          else do
+            if amounts[a] <= amounts[b] then amounts[id] = amounts[a]
+            else amounts[id] = amounts[b]
+          end
         end
         otherwise do
           amounts[id] = 0
@@ -643,9 +659,11 @@ document: class
       d = index(_ast.rule(_ast.owner(f))); selector = _ast.source(f); mode = _ast.mode(f)
       if mode = 'text' & selector = '' then iterate
       if mode = 'operand' then do
-        allowed = 'inner'
-        if _type[d] = 'infix' then allowed = 'left right'
-        if wordpos(selector,allowed) = 0 then call fail('LL_AST_OPERAND: unknown operand ' || selector || ' in ' || _name[d] || '; available: ' || allowed,_astat[d])
+        allowed = 'inner'; validop = selector == 'inner'
+        if _type[d] == 'infix' then do
+          allowed = 'left right'; validop = selector == 'left' | selector == 'right'
+        end
+        if validop = 0 then call fail('LL_AST_OPERAND: unknown operand ' || selector || ' in ' || _name[d] || '; available: ' || allowed,_astat[d])
         if _ast.card(f) <> 'one' then call fail('LL_AST_CARDINALITY: an operator operand is one node',_astat[d])
         iterate
       end
@@ -1049,7 +1067,7 @@ document: class
   commentdeclaration: method = .void
     arg declaration = .int
     form = wordat(_at); _at = _at + 1
-    if wordpos(form,'line block nested') = 0 then do
+    if form \== 'line' & form \== 'block' & form \== 'nested' then do
       call fail('LL_COMMENT_CONTRACT: comments requires line, block or nested',_at - 1); return
     end
     if _kind[_at] <> 'string' then do
@@ -1174,16 +1192,16 @@ document: class
         if c = 13 | (c = 10 & previous <> 13) then line = line + 1
         previous = c; cursor = cursor + 1
       end
-      text = binsubstr(_bytes,start + 1,finish - start) as .string
+      text = (<at..binary>(start,finish - start) _bytes) as .string
       kind = language.tokenname(tokens.symbol(i))
-      if kind = 'declarationname' then do
+      if kind == 'declarationname' then do
         endname = start
         do while endname < finish
           c = <at..u8>(endname) _bytes
           if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) | c = 95 | c = 46 then endname = endname + 1
           else leave
         end
-        text = binsubstr(_bytes,start + 1,endname - start) as .string
+        text = (<at..binary>(start,endname - start) _bytes) as .string
         call emit('symbol',text,line,start)
         call emit(':',':',line,finish - 1)
       end
@@ -1216,15 +1234,16 @@ document: class
       previous = c; cursor = cursor + 1
     end
     call emit('eof','',line,cursor)
-    old = .int
-    do node = 1 to tree.size()
+    old = .int; treesize = tree.size()
+    do node = 1 to treesize
+      if tree.kind(node) <> 5 then iterate
       name = tree.label(node); offset = tree.start(node) + 1
-      if name = 'expression' then do
+      if name == 'expression' then do
         old = _expressions[offset]
         if old = 0 then _expressions[offset] = node
         else if tree.finish(old) < tree.finish(node) then _expressions[offset] = node
       end
-      if name = 'set.expression' then do
+      else if name == 'set.expression' then do
         old = _setexpressions[offset]
         if old = 0 then _setexpressions[offset] = node
         else if tree.finish(old) < tree.finish(node) then _setexpressions[offset] = node
@@ -1235,7 +1254,7 @@ document: class
     arg byte = .int
     low = 1; high = _count
     do while low < high
-      middle = (low + high) / 2
+      middle = (low + high) <idiv> 2
       if _start[middle] < byte then low = middle + 1
       else high = middle
     end

@@ -1,0 +1,48 @@
+/* The second add overflows after a field write. The handler skips it, so
+ * the method must return the previous destination value and keep the write. */
+.globals=2
+
+main() .locals=5
+    sigcalla on_overflow(),"OVERFLOW_UNDERFLOW"
+    load g0,10
+    load g1,0
+    load r0,1
+    setattrs r1,2
+    linktoattr1 1,r1,g0
+    load r2,9223372036854775807
+    isetattr1 r1,2,r2
+    call r3,update(),r0
+    bne fail,r3,33
+    bne fail,g0,11
+    bne fail,g1,1
+    say "PASS: checked add preserved destination and earlier write"
+    ret 0
+fail:
+    ret 1
+
+update() .locals=6
+    assertinitialized a1
+    numsci 18,1,1
+    load r2,33
+    linkattr1 r3,a1,1
+    load r4,1
+    iadd r5,r3,r4
+    unlink r3
+    isetattr1 a1,1,r5
+    linkattr1 r3,a1,2
+    iadd r2,r3,r4
+    unlink r3
+    ret r2
+
+on_overflow() .locals=2
+    inc g1
+    bne bad,g0,11
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    unlink r0
+    itos r1
+    sayx "overflow at "
+    say r1
+    ret "__rxsignal_skip"
+bad:
+    ret "__rxsignal_fail"

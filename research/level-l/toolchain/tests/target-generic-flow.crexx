@@ -1,7 +1,7 @@
 /* cREXX License (MIT). Independent shared policy, conversion and cold clients. */
 options levelb
 import llrxascatalog
-import llrxasinput
+import rrxasinput
 import lltarget
 import lltargettransfer
 import lltargetcfg
@@ -28,7 +28,7 @@ findop: procedure = .int
 policy: procedure = .int
   i = .int; edge = .lltargetcfg..edge
   failures = 0; nl = '0a'x
-  reader = .llrxasinput..reader()
+  reader = .rrxasinput..reader()
   text = 'main() .locals=0' || nl || 'sigpush "ERROR"' || nl || 'sigbr caught,"ERROR"' || nl || 'sigpush "FAILURE"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl || 'caught:' || nl || 'sigpop "ERROR"' || nl || 'ret 1' || nl
   parsed = reader.parse(text as .binary,'policy.rxas','fixture:generic-policy')
   failures = failures + check(parsed.status() = 0,'ordinary named-save RXAS parses')
@@ -68,7 +68,7 @@ policy: procedure = .int
 constructedpolicy: procedure = .int
   arg unknown = 0
   i = .int
-  failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
+  failures = 0; nl = '0a'x; reader = .rrxasinput..reader()
   text = 'main() .locals=1' || nl || 'getnumdgts r0' || nl || 'getnumdgts r0' || nl || 'getnumdgts r0' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'policy-carrier.rxas','fixture:constructed-policy'); source = parsed.result()
   draft = .lltargettransfer..profiledraft(reference source,'independent.named.policy.' || unknown)
@@ -95,7 +95,7 @@ constructedpolicy: procedure = .int
 
 policybounds: procedure = .int
   i = .int
-  failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
+  failures = 0; nl = '0a'x; reader = .rrxasinput..reader()
   text = 'main() .locals=0' || nl || 'again:' || nl || 'sigpush "ERROR"' || nl || 'br again' || nl
   parsed = reader.parse(text as .binary,'growing-saves.rxas','fixture:growing-saves'); source = parsed.result()
   profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
@@ -116,7 +116,7 @@ policybounds: procedure = .int
 conversion: procedure = .int
   arg missingcontext = 0
   i = .int; ignored = .int; captured = .int
-  failures = 0; nl = '0a'x; reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  failures = 0; nl = '0a'x; reader = .rrxasinput..reader(); catalog = .llrxascatalog..catalog()
   text = 'main() .locals=3' || nl || 'load r0,7' || nl || 'itos r0' || nl || 'fcopy r0,r1' || nl || 'settp r0,1' || nl || 'link r2,r0' || nl || 'load r0,9' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'conversion.rxas','fixture:constructed-conversion')
   failures = failures + check(parsed.status() = 0,'constructed conversion carrier parses')
@@ -195,7 +195,7 @@ conversion: procedure = .int
   return failures
 
 floatconversion: procedure = .int
-  i = .int; failures = 0; nl = '0a'x; reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  i = .int; failures = 0; nl = '0a'x; reader = .rrxasinput..reader(); catalog = .llrxascatalog..catalog()
   text = 'main() .locals=1' || nl || 'getnumdgts r0' || nl || 'itof r0' || nl || 'ftos r0' || nl || 'setnumdgts 5' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'float-conversion.rxas','fixture:float-conversion')
   failures = failures + check(parsed.status() = 0,'ordinary float conversion source parses')
@@ -219,7 +219,7 @@ floatconversion: procedure = .int
 
 sourcehooks: procedure = .int
   arg cleared = 0
-  i = .int; failures = 0; native = 0; transported = 0; nl = '0a'x; reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  i = .int; failures = 0; native = 0; transported = 0; nl = '0a'x; reader = .rrxasinput..reader(); catalog = .llrxascatalog..catalog()
   text = 'main() .locals=2' || nl
   if cleared then text = text || 'null r0' || nl
   text = text || 'getnumdgts r0' || nl || 'copy r1,r0' || nl || 'ret 0' || nl
@@ -254,7 +254,7 @@ sourcehooks: procedure = .int
 delivery: procedure = .int
   arg mode = 0
   failures = 0; nl = '0a'x; i = .int; typeid = .int; attrsid = .int; stringid = .int; initid = .int
-  reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  reader = .rrxasinput..reader(); catalog = .llrxascatalog..catalog()
   edge = .lltargetcfg..edge; item = .lltarget..record; value = .lltarget..operand; literal = .lltarget..operand
   old = .lltargetflow..valuefact; copy = .lltargetflow..callbackfact; target = .lltargetflow..storagefact; alias = .lltargetflow..storagefact
   text = 'main() .locals=5' || nl || 'null r1' || nl || 'load r1,"old"' || nl || 'null r2' || nl || 'load r2,"alias"' || nl || 'getnumdgts r4' || nl
@@ -331,7 +331,7 @@ delivery: procedure = .int
 /** Independent cold ingress cannot borrow an ordinary entry certificate. */
 deliverycoverage: procedure = .int
   arg incallee = 0
-  failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
+  failures = 0; nl = '0a'x; reader = .rrxasinput..reader()
   text = 'main() .locals=2' || nl || 'call leaf()' || nl
   if incallee then text = text || 'call wrapper()' || nl || 'call leaf()' || nl || 'ret 0' || nl || 'wrapper() .locals=2' || nl
   text = text || 'sigbrv caught,r1,"ERROR"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl || 'caught:' || nl
@@ -356,7 +356,7 @@ deliverycoverage: procedure = .int
 
 cold: procedure = .int
   i = .int; item = .lltarget..record
-  failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
+  failures = 0; nl = '0a'x; reader = .rrxasinput..reader()
   text = 'main() .locals=3' || nl || 'getnumdgts r0' || nl || 'sigbr caught,"ERROR"' || nl || 'begin:' || nl || '.inlineregion 1,0' || nl || '.inlinerange begin,done,1' || nl || 'setnumdgts 5' || nl || 'saved:' || nl || '.inlineexit 1,saved,done,0,"digits",r0' || nl || '.inlineexit 1,saved,done,1,"endlife",r1' || nl || '.inlineexit 1,saved,done,2,"unlink",r2' || nl || 'signal "ERROR"' || nl || 'done:' || nl || 'ret 0' || nl || 'caught:' || nl || 'ret 1' || nl
   parsed = reader.parse(text as .binary,'cold.rxas','fixture:generic-cold')
   failures = failures + check(parsed.status() = 0,'ordinary executable-region source parses')

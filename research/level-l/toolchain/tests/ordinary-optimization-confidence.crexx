@@ -14,9 +14,9 @@ import lltargettransfer
 import lltargetcfg
 import lltargetflow
 import lltargetcleanup
-import llrxasssa
-import llrxasinput
-import llrxasoutput
+import rrxasssa
+import rrxasinput
+import rrxasoutput
 import llfileoutput
 
 publishtext: procedure = .int
@@ -78,10 +78,10 @@ probefacts: procedure = .int
 /* Deliberately use the same field-receiver shape as cleanup. This diagnostic
  * owner is separate from the direct provider and has its own stated allowance. */
 ssaprobeowner: class
-  _flow = .llrxasssa..analysis
+  _flow = .rrxasssa..analysis
   *: factory
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], families = .string
-    _flow = .llrxasssa..analysis(owner,profile,cfg,functions,roots,families,1000000,67108864)
+    _flow = .rrxasssa..analysis(owner,profile,cfg,functions,roots,families,1000000,67108864)
     return
   ownership: method = .int
     arg functionid = .int, fact = .lltargettransfer..ownershipfact
@@ -111,15 +111,15 @@ ssaprobeowner: class
     return _flow.usedwork()
   usedbytes: method = .int
     return _flow.usedbytes()
-  storageat: method = .llrxasssa..storage
+  storageat: method = .rrxasssa..storage
     arg operation = .int, number = .int, after = 0
     return _flow.storageat(operation,'r',number,after)
-  componentat: method = .llrxasssa..value
+  componentat: method = .rrxasssa..value
     arg operation = .int, number = .int, domain = .int, after = 0
     return _flow.componentat(operation,'r',number,domain,after)
 
 ssaproberow: procedure = .void
-  arg prefix = .string, route = .string, role = .string, operation = .int, number = .int, binding = .llrxasssa..storage, value = .llrxasssa..value, after = 0
+  arg prefix = .string, route = .string, role = .string, operation = .int, number = .int, binding = .rrxasssa..storage, value = .rrxasssa..value, after = 0
   literal = value.literal()
   say prefix || '|phase=ssa-point|route=' || route || '|site=' || role || '|operation=' || operation || '|register=r' || number || '|after=' || after || '|binding.valid=' || binding.valid() || '|active=' || binding.active() || '|base=' || binding.base() || '|entry=' || binding.entry() || '|slot=' || binding.slotidentity() || '|binding.reason=' || binding.reason() || '|value.valid=' || value.valid() || '|known=' || value.known() || '|literal.kind=' || literal.kind() || '|literal.integer=' || literal.index() || '|definition=' || value.valueid() || '|availability=' || value.availability() || '|value.reason=' || value.reason()
   return
@@ -134,13 +134,13 @@ probesparse: procedure = .int
   i = .int; j = .int; k = .int; number = .int; child = .int; accepted = .int; complete = .int; copyop = .int; copyindex = .int; useindex = .int; destination = .int; source = .int; callop = 0; shown = 0; truncated = 0
   state = .string; elapsed = .string; ignored = .string; families = 'bindings lifetime integer resources'
   operations = .int[]; registers = .int[]; afters = .int[]; roles = .string[]; functions = .int[]; roots = .object[]; copies = .int[]; uses = .int[]
-  binding = .llrxasssa..storage; value = .llrxasssa..value; item = .lltarget..record
+  binding = .rrxasssa..storage; value = .rrxasssa..value; item = .lltarget..record
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
   first = .lltarget..operand; second = .lltarget..operand; third = .lltarget..operand
   mainid = target.procedureid('main'); catalog = .llrxascatalog..catalog()
   do
     profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph; ownership = .lltargettransfer..ownershipfact
-    direct = .llrxasssa..analysis; field = .ssaprobeowner; domain = .lltargettransfer..domain; body = .lltarget..body
+    direct = .rrxasssa..analysis; field = .ssaprobeowner; domain = .lltargettransfer..domain; body = .lltarget..body
     profile = .lltargettransfer..profile(owner,1000000,67108864)
     if profile.status() <> 'ok' then do; say prefix || '|phase=ssa-probe-stop|stage=profile|status=' || profile.status() || '|message=' || profile.message(); return 0; end
     cfg = .lltargetcfg..graph(owner,reference profile,1000000,67108864)
@@ -218,7 +218,7 @@ probesparse: procedure = .int
     say prefix || '|phase=ssa-probe-ownership|status=' || state || '|work=' || ownership.usedwork() || '|bytes=' || ownership.usedbytes() || '|message=' || ownership.reason()
     if ownership.valid() = 0 then return 0
     ignored = time('R')
-    direct = .llrxasssa..analysis(owner,reference profile,reference cfg,functions,roots,families,1000000,67108864)
+    direct = .rrxasssa..analysis(owner,reference profile,reference cfg,functions,roots,families,1000000,67108864)
     accepted = direct.ownership(mainid,ownership)
     do i = 1 to copies[0]
       accepted = direct.requestcopy(copies[i]) & accepted
@@ -405,7 +405,7 @@ runone: procedure = .int
   source = .lltarget..module; candidate = .lltarget..module
   ignored = .string; elapsed = .string; state = .string; message = .string; structural = 0; atomic = 0
   input = ''; hand = ''; expected = ''; modified = kind = 'modify'; nl = '0a'x
-  parsed = .llrxasinput..parsed
+  parsed = .rrxasinput..parsed
   profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph
   cleaned = .lltargetcleanup..result
   filter = .llgraphobserve..focus; recorder = .llgraphobserve..session
@@ -429,7 +429,7 @@ runone: procedure = .int
       if publishtext(hand,destination || '/' || name || '.hand.rxas') = 0 then return 1
       if publishtext(expected,destination || '/' || name || '.stdout') = 0 then return 1
     end
-    frontend = .llrxasinput..reader()
+    frontend = .rrxasinput..reader()
     ignored = time('R')
     parsed = frontend.parse(input as .binary,'ordinary-' || name || '.rxas','optimization-confidence:' || name)
     if parsed.status() = 0 then source = parsed.result()
@@ -491,7 +491,7 @@ runone: procedure = .int
     say prefix || '|phase=result|status=' || state || '|structural=' || structural || '|atomic=' || atomic || '|work=' || cleaned.usedwork() || '|bytes=' || cleaned.usedbytes() || '|message=' || cleaned.message()
     if valid = 0 then return 1
     ignored = time('R')
-    rendered = llrxasoutput..render(reference candidate)
+    rendered = rrxasoutput..render(reference candidate)
     output = rendered.output(); message = rendered.error()
     elapsed = time('E')
     say prefix || '|phase=render|elapsed=' || elapsed || '|bytes=' || output.bytes() || '|status=' || (message = '')
@@ -508,7 +508,7 @@ runone: procedure = .int
       elapsed = time('E'); sameowner = 0; sametext = 0
       if stablevalid then do
         sameowner = stableowner.identity() = stableid
-        stablerendered = llrxasoutput..render(reference stableowner)
+        stablerendered = rrxasoutput..render(reference stableowner)
         if stablerendered.error() = '' then do
           stableoutput = stablerendered.output(); sametext = stableoutput.text() == stabletext
         end
@@ -538,7 +538,7 @@ runone: procedure = .int
       end
       say prefix || '|phase=cleanup-second|elapsed=' || elapsed || '|status=' || secondstate || '|structural=' || secondshape || '|atomic=' || secondatomic || '|work=' || repeated.usedwork() || '|bytes=' || repeated.usedbytes() || '|message=' || repeated.message()
       if secondvalid = 0 then return 1
-      secondrendered = llrxasoutput..render(reference second)
+      secondrendered = rrxasoutput..render(reference second)
       if secondrendered.error() <> '' then do; say prefix || '|phase=error|message=' || secondrendered.error(); return 1; end
       secondoutput = secondrendered.output()
       message = llfileoutput..publish(secondoutput,destination || '/' || name || '.twice.rxas')

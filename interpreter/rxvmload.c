@@ -420,6 +420,8 @@ static int rxinimod_common(rxvm_context *context,
     context->worker.owner_thread_token = 0;
     context->worker.execution_depth = 0u;
     context->worker.state = RXVM_WORKER_UNINITIALIZED;
+    memset(&context->reaper, 0, sizeof(context->reaper));
+    RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
     context->owns_runtime = owns_runtime;
     context->program_generation = 0;
     if (!rxvm_worker_initialize(&context->worker, runtime)) {
@@ -492,6 +494,10 @@ static int rxinimod_common(rxvm_context *context,
     rxpa_compatibility_context_init(&context->rxpa_compatibility,
                                     context->worker.memory_worker);
     context->channel_context = 0;
+    context->jit_mode = 0u;
+    context->no_native = 0u;
+    context->native_bundle_path = 0;
+    context->native_sidecar_path = 0;
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -639,6 +645,10 @@ void rxfremod(rxvm_context *context) {
     rxvm_reference_context_free(&context->references);
     if (context->location) free(context->location);
     if (context->provider_location) free(context->provider_location);
+    if (context->native_sidecar_path) {
+        free(context->native_sidecar_path);
+        context->native_sidecar_path = 0;
+    }
     for (j = 0; (size_t)j < context->autoloaded_artifact_count; j++) {
         free(context->autoloaded_artifacts[j]);
     }
@@ -677,6 +687,10 @@ void rxfremod(rxvm_context *context) {
     /* Release immutable program storage only after all worker-owned values,
      * references, providers, sessions and native code are unreachable. */
     rxvm_program_generation_release_context(context);
+
+    free(context->reaper.scratch);
+    context->reaper.scratch = NULL;
+    context->reaper.scratch_capacity = 0u;
 
     rxvm_memory_report_if_requested(rxvm_runtime_memory_context(runtime));
 

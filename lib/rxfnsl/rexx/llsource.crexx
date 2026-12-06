@@ -24,10 +24,11 @@ prepared: class
   _badlast = .int[]
   _badpoint = .int[]
   _capture = .int
+  _hasmask = .int
   _regions = .llcomments..regions
   *: factory
     arg source = .binary, encoding = 'utf8', opening = '', closing = '', limit = 1048576, recover = 0, ?policies = .llcomments..rules, work = 10000000, capture = 0
-    _source = source; _masked = source; _status = 0; _offset = 0; _error = ''
+    _source = source; _hasmask = 0; _status = 0; _offset = 0; _error = ''
     _encoding = encoding; _opening = opening; _closing = closing; _limit = limit; _ran = 0; _recover = recover; _work = work; _capture = capture
     if ?policies then _comments = policies
     else do
@@ -104,6 +105,7 @@ prepared: class
       _badfirst[entry] = first; _badpoint[entry] = point
     end
     _badlast[entry] = last
+    if _hasmask = 0 then do; _masked = _source; _hasmask = 1; end
     do byte = first to last - 1
       <at..u8>(byte) _masked = 32
     end
@@ -124,22 +126,32 @@ prepared: class
     _status = 1; _offset = offset; _error = 'LL_UTF8: malformed UTF-8'
     return
   comments: method = .void
-    before = .binary
-    coordinator = .llcomments..processor(_masked,_comments,_work,_capture)
+    rules_ref = reference _comments; rules = dereference rules_ref
+    if rules.size() = 0 & _capture = 0 then do
+      if rules.validate() = 0 then do; _status = 3; _error = rules.error(); end
+      return
+    end
+    before = .binary; current = .binary
+    if _hasmask then current = _masked
+    else current = _source
+    coordinator = .llcomments..processor(current,_comments,_work,_capture)
     _status = coordinator.run(); _offset = coordinator.offset(); _error = coordinator.error()
     if _capture > 0 then _regions = coordinator.trivia()
     /* The processor owns its input; only unfinished recovery needs a backup
      * of this pre-comment mask before processed bytes replace it. */
-    if _status = 1 & _recover then before = _masked
-    _masked = coordinator.bytes()
+    if _status = 1 & _recover then before = current
+    if coordinator.hasmasked() then do
+      _masked = coordinator.bytes(); _hasmask = 1
+    end
     /* Only the proper specification reader requests this candidate-inspection
      * fallback. The original preparation remains failed, never publishable. */
-    if _status = 1 & _recover then do i = coordinator.openingend() to <blen>(_masked) - 1
+    if _status = 1 & _recover & _hasmask then do i = coordinator.openingend() to <blen>(_masked) - 1
       <at..u8>(i) _masked = <at..u8>(i) before
     end
     return
   bytes: method = .binary
-    return _masked
+    if _hasmask then return _masked
+    return _source
   /** Owned observations from the same preparation; no second comment scan. */
   trivia: method = .llcomments..regions
     call run()

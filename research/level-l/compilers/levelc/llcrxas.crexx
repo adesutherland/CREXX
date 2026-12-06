@@ -182,15 +182,20 @@ compilation: class
   _cataloguecount = .int
   _definitionrows = .int
   _definitionhex = .string
+  _admittedimports = .stem
+  _admittedclasses = .stem
+  _invokeidx = .stem
   *: factory
     arg graph = .llir..module, artifacts = .string, bytes = 67108864, registers = 65536
     _graph = graph; _path = artifacts; _limit = bytes; _reglimit = registers
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   bound: factory
     arg graph = .llir..module, providers = reference .llcbindings..prepared, bytes = 67108864, registers = 65536, routine_export = '', host_export = ''
     _graph = graph; _path = ''; _providers = providers; _bound = 1; _export = routine_export; _hostexport = host_export; _limit = bytes; _reglimit = registers
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   /** Private synchronous proof borrows. Owners stay strong in the caller;
    * validity and actual charges are checked before any output work. */
@@ -199,12 +204,14 @@ compilation: class
     _graph = graph; _path = artifacts; _limit = bytes; _reglimit = registers
     _programborrow = entries; _signalborrow = signals; _prechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   boundprechecked: factory
     arg graph = .llir..module, entries = reference .llcprocedureprotocol..checked, signals = reference .llcsignalprotocol..checked, providers = reference .llcbindings..prepared, bytes = 67108864, registers = 65536, routine_export = '', host_export = ''
     _graph = graph; _path = ''; _providers = providers; _bound = 1; _export = routine_export; _hostexport = host_export; _limit = bytes; _reglimit = registers
     _programborrow = entries; _signalborrow = signals; _prechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   precheckedclauses: factory
     arg graph = .llir..module, entries = reference .llcprocedureprotocol..checked, signals = reference .llcsignalprotocol..checked, loops = reference .llcdoprotocol..checked, clauses = reference .llcclauseprotocol..checked, artifacts = .string, bytes = 67108864, registers = 65536
@@ -212,6 +219,7 @@ compilation: class
     _programborrow = entries; _signalborrow = signals; _loopborrow = loops; _clauseborrow = clauses
     _prechecked = 1; _clauseprechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   boundprecheckedclauses: factory
     arg graph = .llir..module, entries = reference .llcprocedureprotocol..checked, signals = reference .llcsignalprotocol..checked, loops = reference .llcdoprotocol..checked, clauses = reference .llcclauseprotocol..checked, providers = reference .llcbindings..prepared, bytes = 67108864, registers = 65536, routine_export = '', host_export = ''
@@ -219,6 +227,7 @@ compilation: class
     _programborrow = entries; _signalborrow = signals; _loopborrow = loops; _clauseborrow = clauses
     _prechecked = 1; _clauseprechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   loopproof: method = reference .llcdoprotocol..checked
     if _clauseprechecked then return _loopborrow
@@ -374,6 +383,9 @@ compilation: class
     return signature
   imported: method = .string
     arg package = .string, name = .string, result = .string, arguments = .string, optional = ''
+    if _error \== '' then return ''
+    cachekey = package || '|' || name || '|' || result || '|' || arguments || '|' || optional
+    if _admittedimports.get(cachekey) == '1' then return name
     signature = importsignature(package,name)
     if _error <> '' then return ''
     if signature.flags_text() <> 'b' | qualifiedtype(signature.result()) <> result | signature.arguments() <> words(arguments) then call fail('IMPORT: incompatible target signature ' || name)
@@ -382,6 +394,7 @@ compilation: class
       if qualifiedtype(signature.type(i)) <> expected | signature.optional(i) <> (substr(optional,i,1) = '1') | signature.exposed(i) then call fail('IMPORT: incompatible target argument ' || name || ':' || i)
     end
     if _error <> '' then return ''
+    call _admittedimports.set(cachekey,'1')
     return name
   /** Only these established Classic short identities have selected aliases.
    * Unrelated namespaces with the same basename never compare equivalent. */
@@ -419,12 +432,11 @@ compilation: class
     if _error <> '' then return ''
     /* The catalog bytes are immutable for this compilation. Owner admission
      * is reusable; each member's exact signature above is checked every time. */
-    do i = 1 to _classes[0]
-      if _classes[i] = owner then return symbol
-    end
+    if _admittedclasses.get(owner) == '1' then return symbol
     if _classiccatalog.field(11,owner,'',2) <> 'b' then call fail('IMPORT: incompatible target class ' || owner)
     if _error <> '' then return ''
     _classes[_classes[0] + 1] = owner
+    call _admittedclasses.set(owner,'1')
     return symbol
   dynamicmember: method = .string
     arg owner = .string, name = .string, result = .string, arguments = '', optional = ''
@@ -439,18 +451,24 @@ compilation: class
     /* Native B maps physical argument slots, including absent optionals.
      * Presence flags carry omission; shortening the window leaves a callee's
      * optional-argument prologue addressing unrelated storage. */
-    do i = 1 to _names[0]
-      if _names[i] = name then do
-        signature = _signatures[i]
-        declared = signature.arguments()
-        if signature.vararg(declared) then declared = declared - 1
-        physical = max(count,declared + shift)
-        do field = count + 1 - shift to declared
-          if signature.optional(field) = 0 then do
-            call fail('IMPORT: missing required target argument ' || name || ':' || field); return
-          end
+    foundidx = _invokeidx.get(name)
+    idx = 0
+    if foundidx \== '' then idx = foundidx as .int
+    else do
+      do i = 1 to _names[0]
+        if _names[i] == name then do; idx = i; leave; end
+      end
+      if idx > 0 then call _invokeidx.set(name,idx as .string)
+    end
+    if idx > 0 then do
+      sig_ref = reference _signatures[idx]; signature = dereference sig_ref
+      declared = signature.arguments()
+      if signature.vararg(declared) then declared = declared - 1
+      physical = max(count,declared + shift)
+      do field = count + 1 - shift to declared
+        if signature.optional(field) = 0 then do
+          call fail('IMPORT: missing required target argument ' || name || ':' || field); return
         end
-        leave
       end
     end
     if destination = '' then destination = reg(_scratch)
@@ -692,7 +710,7 @@ compilation: class
       _parseclauses[op.id()] = op.origin().first() + 1
       _hastrace = 1
     end
-    if wordpos(name,'crexx.c.signal.mark crexx.c.signal.name crexx.c.signal.invalid') > 0 then do
+    if name == 'crexx.c.signal.mark' | name == 'crexx.c.signal.name' | name == 'crexx.c.signal.invalid' then do
       call checkselectorigin(op,'SIGNAL')
       if _error <> '' then return
       opid = op.id(); clausefirst = op.origin().first() + 1
@@ -717,9 +735,9 @@ compilation: class
       _parseclauses[opid] = clausefirst
       if name = 'crexx.c.command.run' then _parselines[opid] = _selectlines[opid]
     end
-    if name = 'core.constant' then do
+    if name == 'core.constant' then do
       type = typename(op.result().type().id())
-      if wordpos(type,'core.boolean crexx.g.int64 crexx.g.text crexx.c.value') = 0 then call fail('LOWERING: unsupported constant type ' || type)
+      if type \== 'core.boolean' & type \== 'crexx.g.int64' & type \== 'crexx.g.text' & type \== 'crexx.c.value' then call fail('LOWERING: unsupported constant type ' || type)
     end
     if name = 'core.optionalargument' then call fail('LOWERING: optional Classic parameter ABI')
     if name = 'crexx.c.select.missing' then call checkselectorigin(op)
@@ -731,7 +749,7 @@ compilation: class
       call checkselectorigin(op,'EXIT')
       _parseclauses[op.id()] = op.origin().first() + 1
     end
-    if wordpos(name,'crexx.c.return.empty crexx.c.bif crexx.c.call.missing crexx.c.requirevalue crexx.c.call.external') > 0 then do
+    if name == 'crexx.c.return.empty' | name == 'crexx.c.bif' | name == 'crexx.c.call.missing' | name == 'crexx.c.requirevalue' | name == 'crexx.c.call.external' then do
       call checkselectorigin(op,'CALL/RETURN')
       if _error <> '' then return
       _parseclauses[op.id()] = op.origin().first() + 1
@@ -766,7 +784,7 @@ compilation: class
     end
     if name = 'crexx.c.parse.source' then do
       kind = op.attribute('kind') as .string; bytes = op.attribute('ordinal'); ordinal = <at..i64>(0) bytes
-      if wordpos(kind,'ARG PULL LINEIN SOURCE VERSION') = 0 then do; call fail('LOWERING: invalid PARSE source kind'); return; end
+      if kind \== 'ARG' & kind \== 'PULL' & kind \== 'LINEIN' & kind \== 'SOURCE' & kind \== 'VERSION' then do; call fail('LOWERING: invalid PARSE source kind'); return; end
       if (kind = 'ARG' & ordinal < 1) | (kind <> 'ARG' & ordinal <> 0) then do; call fail('LOWERING: invalid PARSE source ordinal'); return; end
       call checkselectorigin(op,'PARSE source')
       _parselines[op.id()] = _selectlines[op.id()]
@@ -1084,7 +1102,7 @@ compilation: class
     store = dereference _store; canonical = dereference _canonical.data()
     do i = 1 to store.count(8)
       type = typename(store.get(8,i,1))
-      if wordpos(type,'core.boolean crexx.g.int64 crexx.g.text crexx.c.value crexx.c.parseprogram') = 0 then do
+      if type \== 'core.boolean' & type \== 'crexx.g.int64' & type \== 'crexx.g.text' & type \== 'crexx.c.value' & type \== 'crexx.c.parseprogram' then do
         call fail('LOWERING: unsupported constant type ' || type); return
       end
       codec = canonical.codec(canonical.typeindex(type)) as .llir..typecodec

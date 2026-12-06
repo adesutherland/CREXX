@@ -1,0 +1,240 @@
+/* 0 moves three balls normally. 1 makes the second ball collide. 2
+ * overflows its y update after storing x. 3 observes a strict child poll.
+ * An optional module path triggers a relink on the cold collision path.
+ * The caller keeps the original reference until the loop has finished. */
+.globals=5
+
+main() .locals=11
+    sigcall on_async(),"POSIX_USR1"
+    sigcalla on_overflow(),"OVERFLOW_UNDERFLOW"
+    load g0,0
+    load g1,0
+    load g2,0
+    load g4,0
+    getattrs r9,a1,0
+    brf initialized,r9
+    linkattr1 r3,a1,1
+    scopy g0,r3
+    unlink r3
+    stoi g0
+    beq initialized,r9,1
+    bne fail,r9,2
+    bne fail,g0,1
+    linkattr1 r3,a1,2
+    scopy g3,r3
+    unlink r3
+    metaloadedmodules r3
+    getattrs g4,r3,0
+    iadd g4,g4,1
+initialized:
+    numeng 6,1,1
+    setattrs r0,3
+    load r1,1
+    load r2,3
+    load r6,0
+    load r9,2
+    load r10,1
+setup:
+    minlinkattr1 r4,r0,r1,0
+    load r4,1
+    setattrs r4,4
+    icopy r3,r1
+    bne set_x,r1,2
+    bne set_x,g0,1
+    load r3,499
+set_x:
+    isetattr1 r4,1,r3
+    isetattr1 r4,2,r9
+    load r3,10
+    bne set_y,r1,2
+    bne set_y,g0,2
+    load r3,9223372036854775807
+set_y:
+    isetattr1 r4,3,r3
+    isetattr1 r4,4,r10
+    /* Header polling only takes the allocation-free reference path. */
+    mkref r5,r4
+    unlink r4
+    iadd r1,r1,1
+    ble setup,r1,r2
+    load r1,1
+
+head:
+    igt r3,r1,r2
+after_header:
+    brt done,r3
+    minlinkattr1 r4,r0,r1,0
+    mkref r5,r4
+    unlink r4
+    unlink r7
+    linkref r7,r5
+    settp r7,256
+    call1 r8,ball(),r7
+    brf latch,r8
+    iadd r6,r6,1
+latch:
+    bctp head,r1
+done:
+    getnumdgts r3
+    bne fail,r3,6
+    load r3,1e20d
+    dtos r3
+    seq r10,r3,"100e+18"
+    brf fail,r10
+    bne fail,r1,4
+    ieq r3,g0,1
+    bne fail,r6,r3
+    ieq r3,g0,2
+    bne fail,g1,r3
+    brf check_all,g4
+    bne fail,g4,-1
+check_all:
+    load r1,1
+check_ball:
+    minlinkattr1 r4,r0,r1,0
+    linkattr1 r7,r4,1
+    iadd r3,r1,2
+    bne check_x,r1,2
+    bne check_x,g0,1
+    load r3,500
+check_x:
+    bne fail,r7,r3
+    unlink r7
+    linkattr1 r7,r4,3
+    load r3,11
+    bne check_y,r1,2
+    bne check_y,g0,2
+    load r3,30
+check_y:
+    bne fail,r7,r3
+    unlink r7
+    unlink r4
+    iadd r1,r1,1
+    ble check_ball,r1,r2
+
+    /* Reopen the last caller reference, then prove it still addresses
+     * the array element by observing a write back through the array. */
+    linkref r7,r5
+    load r3,99
+    isetattr1 r7,1,r3
+    unlink r7
+    endlife r5
+    linkattr1 r4,r0,3
+    linkattr1 r7,r4,1
+    bne fail,r7,99
+    say "PASS: fused ball updates, result and retained reference"
+    ret 0
+fail:
+    say "FAIL: caller state or ball fields"
+    ret 1
+
+ball() .locals=7
+    assertinitialized a1
+    numsci 7,2,1
+    load r0,0
+    load r2,30
+    linkattr1 r3,a1,1
+    linkattr1 r4,a1,2
+    iadd r5,r3,r4
+    unlinkn r3,r4
+    isetattr1 a1,1,r5
+    linkattr1 r6,a1,1
+    linkattr1 r3,a1,3
+    linkattr1 r4,a1,4
+add_y:
+    iadd r2,r3,r4
+    unlinkn r3,r4
+    isetattr1 a1,3,r2
+    linkattr1 r3,a1,1
+    igt r5,r3,500
+    unlink r3
+    brf finished,r5
+collision:
+    /* The original child frame and its decimal provider must be active
+     * on the first interpreted operation after the native side exit. */
+    getnumdgts r3
+    bne bad_numeric,r3,7
+    load r3,1e20d
+    dtos r3
+    seq r2,r3,"1E+20"
+    brf bad_numeric,r2
+    load r3,500
+    isetattr1 a1,1,r3
+    load r0,1
+    brf finished,g4
+    metaloadmodule r1,g3
+    bne bad_load,r1,g4
+    metaloadedmodules r1
+    getattrs r2,r1,0
+    bne bad_load,r2,g4
+    load g4,-1
+finished:
+    unlink r6
+    ret r0
+bad_load:
+    signal "FAILURE","fused loop fixture could not load the module"
+    ret 0
+bad_numeric:
+    signal "FAILURE","fused loop fixture lost the child numeric context"
+    ret 0
+
+on_overflow() .locals=3
+    inc g1
+    load r1,2
+    metalinkpreg r0,r1
+    bne bad_overflow,r0,30
+    load r1,3
+    metalinkpreg r0,r1
+    bne bad_overflow,r0,9223372036854775807
+    load r1,4
+    metalinkpreg r0,r1
+    bne bad_overflow,r0,1
+    load r1,6
+    metalinkpreg r0,r1
+    bne bad_overflow,r0,4
+    unlink r0
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    itos r1
+    sayx "overflow at "
+    say r1
+    ret "__rxsignal_skip"
+bad_overflow:
+    ret "__rxsignal_fail"
+
+on_async() .locals=5
+    inc g2
+    bne bad_async,g2,1
+    linkattr1 r0,a1,3
+    icopy r1,r0
+    itos r1
+    sayx "interrupt at "
+    sayx r1
+    beq child_async,g0,3
+    beq child_async,g0,1
+    load r1,1
+    metalinkpreg r0,r1
+    icopy r2,r0
+    itos r2
+    sayx " index="
+    sayx r2
+    load r1,0
+    metalinkpreg r0,r1
+    /* Ball 2 is the first native trip at threshold one. */
+    linkattr1 r3,r0,2
+    linkattr1 r4,r3,1
+    icopy r2,r4
+    itos r2
+    sayx " second-x="
+    say r2
+    ret 0
+child_async:
+    load r1,6
+    metalinkpreg r0,r1
+    icopy r2,r0
+    itos r2
+    sayx " child-x="
+    say r2
+    ret 0
+bad_async:
+    ret "__rxsignal_fail"

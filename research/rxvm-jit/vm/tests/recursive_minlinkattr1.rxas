@@ -1,0 +1,99 @@
+.globals=1
+
+main() .locals=6
+    sigcalla on_range(),"OUT_OF_RANGE"
+    sigignore "OVERFLOW_UNDERFLOW"
+    load g0,0
+    load r0,"object"
+    load r0,91
+    settp r0,256
+    setattrs r0,1
+    linkattr1 r5,r0,1
+    load r5,100
+
+    load r1,0
+    load r2,0
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,101
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,102
+
+    /* Reallocate the pointer arrays with a surviving alias to the first cell. */
+    load r1,12
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,1
+    getattrs r4,r0
+    bne fail,r4,13
+    bne fail,r5,102
+    linkattr1 r4,r0,13
+    bne fail,r4,1
+    unlink r4
+
+    /* The object operand is also the destination binding in this call. */
+    load r1,14
+    load r2,1
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,1
+    getattrs r4,r0
+    bne fail,r4,15
+
+    /* Grow within the physical capacity and reuse a discarded slot. */
+    setattrs r0,13
+    load r2,0
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,1
+
+    /* A returning handler sees and updates the old destination. */
+    load r1,-1
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,30
+    bne fail,g0,1
+
+    /* An ignored overflow skips the same opcode without rebinding. */
+    load r1,9223372036854775807
+    call3 r3,walk(),r0,r1,r2
+    bne fail,r3,24
+    bne fail,g0,1
+    getattrs r4,r0
+    bne fail,r4,15
+    bne fail,r0,91
+    seq r4,r0,"object"
+    brf fail,r4
+    getandtp r4,r0,256
+    bne fail,r4,256
+    bne fail,r5,102
+    linkattr1 r4,r0,13
+    bne fail,r4,1
+    linkattr1 r4,r0,15
+    bne fail,r4,1
+    say "PASS: MINLINKATTR1 growth, aliases and fault continuation"
+    ret 0
+fail:
+    say "FAIL: MINLINKATTR1 growth, aliases or fault continuation"
+    ret 1
+
+walk() .locals=1
+    beq shared,a3,1
+    load r0,23
+    minlinkattr1 r0,a1,a2,1
+    inc r0
+    ret r0
+shared:
+    minlinkattr1 a1,a1,a2,1
+    inc a1
+    ret a1
+
+on_range() .locals=2
+    inc g0
+    load r0,0
+    metalinkpreg r1,r0
+    bne bad,r1,23
+    load r1,29
+    linkattr1 r1,a1,3
+    icopy r0,r1
+    itos r0
+    sayx "range origin="
+    say r0
+    ret "__rxsignal_skip"
+bad:
+    ret "__rxsignal_fail"

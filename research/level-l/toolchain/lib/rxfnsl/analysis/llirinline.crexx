@@ -321,31 +321,33 @@ request: class
     arg fn = .int
     _serial = _serial + 1
     if spend() = 0 then return 0
-    return _dest.block(fn,_prefix || 'b' || _serial)
+    dst_r = reference _dest; dst = dereference dst_r
+    return dst.block(fn,_prefix || 'b' || _serial)
   freshslot: method = .int
     arg fn = .int, type = .int
     _serial = _serial + 1
     if spend() = 0 then return 0
-    return _dest.slot(fn,_prefix || 's' || _serial,.llir..typeid(_contract.identity(),type))
+    dst_r = reference _dest; dst = dereference dst_r
+    return dst.slot(fn,_prefix || 's' || _serial,.llir..typeid(_contract.identity(),type))
   /** Copy all immutable records once; original function/block/slot IDs remain.
    * Operation and value IDs are rebuilt and mapped, never patched in place. */
   copytables: method = .void
     i = .int; id = .int; t = .int; row = .int; col = .int; number = .int
-    source = dereference _source
-    do i = 1 to source.poolsize() while _dest.error() = ''
+    source = dereference _source; dst_r = reference _dest; dst = dereference dst_r
+    do i = 1 to source.poolsize() while dst.error() = ''
       if spend() = 0 then return
-      id = _dest.pool(source.bits(i))
+      id = dst.pool(source.bits(i))
     end
-    do t = 1 to 13 while _dest.error() = ''
-      if wordpos(t,'1 2 5 8 9 10 12 13') = 0 then iterate
-      do row = 1 to source.count(t) while _dest.error() = ''
+    do t = 1 to 13 while dst.error() = ''
+      if t = 3 | t = 4 | t = 6 | t = 7 | t = 11 then iterate
+      do row = 1 to source.count(t) while dst.error() = ''
         if spend() = 0 then return
-        id = _dest.add(t)
+        id = dst.add(t)
         if id = 0 then return
         do col = 1 to source.width(t)
           number = source.get(t,row,col)
           if t = 2 & (col = 2 | col = 3) then number = 0
-          call _dest.put(t,id,col,number)
+          call dst.put(t,id,col,number)
         end
       end
     end
@@ -389,10 +391,11 @@ request: class
         call fail('invalid','LL_IR_INLINE_MAP: missing cross-segment transport'); return 0
       end
       empty = .int[]; types = .int[]; source = dereference _source
+      dst_r = reference _dest; dst = dereference dst_r
       types[1] = source.get(4,value,3)
       if spend() = 0 then return 0
-      op = _dest.append(block,3,empty,types,empty,origin,_spills[value])
-      _valuemap[value] = _dest.result(op); _valueblock[value] = block
+      op = dst.append(block,3,empty,types,empty,origin,_spills[value])
+      _valuemap[value] = dst.result(op); _valueblock[value] = block
     end
     return _valuemap[value]
   remember: method = .void
@@ -401,7 +404,8 @@ request: class
     if _cross[oldvalue] then do
       empty = .int[]; inputs = .int[]; inputs[1] = value
       if spend() = 0 then return
-      op = _dest.append(block,4,inputs,empty,empty,origin,_spills[oldvalue])
+      dst_r = reference _dest; dst = dereference dst_r
+      op = dst.append(block,4,inputs,empty,empty,origin,_spills[oldvalue])
     end
     return
   /** Schema-directed exact instruction and attribute copying. Auxiliary IDs
@@ -410,22 +414,23 @@ request: class
     arg oldop = .int, block = .int, inputs = .int[], edges = .int[], origin = .int, aux = .int
     i = .int; old = .int; id = .int
     source = dereference _source; schema = dereference _contract.data(); types = .int[]
+    dst_r = reference _dest; dst = dereference dst_r
     do i = 1 to source.get(3,oldop,7)
       types[i] = source.get(4,source.result(oldop,i),3)
     end
     if spend(1 + inputs[0] + types[0] + edges[0]) = 0 then return 0
     opcode = source.get(3,oldop,1)
-    newop = _dest.append(block,opcode,inputs,types,edges,origin,aux)
+    newop = dst.append(block,opcode,inputs,types,edges,origin,aux)
     if newop = 0 then return 0
     if opcode > 16 then do
       count = schema.arity(opcode - 16,3)
-      if count > 0 then call _dest.put(3,newop,10,_dest.count(11) + 1)
+      if count > 0 then call dst.put(3,newop,10,dst.count(11) + 1)
       do i = 1 to count
         if spend() = 0 then return 0
-        old = source.get(3,oldop,10) + i - 1; id = _dest.add(11)
+        old = source.get(3,oldop,10) + i - 1; id = dst.add(11)
         if id = 0 then return 0
-        call _dest.put(11,id,1,newop); call _dest.put(11,id,2,i)
-        call _dest.put(11,id,3,source.get(11,old,3)); call _dest.put(11,id,4,source.get(11,old,4))
+        call dst.put(11,id,1,newop); call dst.put(11,id,2,i)
+        call dst.put(11,id,3,source.get(11,old,3)); call dst.put(11,id,4,source.get(11,old,4))
       end
     end
     return newop
@@ -436,7 +441,8 @@ request: class
     source = dereference _source; parents = .int[]
     parents[1] = old; parents[2] = source.get(3,site,11)
     if spend(3) = 0 then return 0
-    return _dest.contributingorigin(source.get(9,old,1),source.get(9,old,2),source.get(9,old,3),3,parents)
+    dst_r = reference _dest; dst = dereference dst_r
+    return dst.contributingorigin(source.get(9,old,1),source.get(9,old,2),source.get(9,old,3),3,parents)
   /** Reconstruct one original selected call. Straight-line returns map the
    * immutable result directly. A real CFG splice captures actuals once and
    * transports return values through one typed join slot. */
@@ -479,6 +485,7 @@ request: class
       call note.addslot(id)
     end
     returnslot = 0; resulttype = source.get(1,callee,2)
+    dst_r = reference _dest; dst = dereference dst_r
     if _simple[site] = 0 then do
       do i = 1 to formals.size()
         if formals.at(i) = 0 then iterate
@@ -486,19 +493,19 @@ request: class
         captures[i] = freshslot(fn,source.get(12,first + i - 1,2)); call note.addslot(captures[i])
         inputs = empty; inputs[1] = supplied[i]
         if spend() = 0 then return current
-        op = _dest.append(current,4,inputs,empty,empty,at,captures[i])
+        op = dst.append(current,4,inputs,empty,empty,at,captures[i])
       end
       if resulttype <> 1 then do
         returnslot = freshslot(fn,resulttype); call note.addslot(returnslot)
       end
       edges = empty; edges[1] = entry
       if spend() = 0 then return current
-      op = _dest.append(current,5,empty,empty,edges,at); _opmap[site] = op
+      op = dst.append(current,5,empty,empty,edges,at); _opmap[site] = op
     end
-    firstop = _dest.count(3) + 1
-    do bindex = 1 to blocks[0] while _dest.error() = ''
+    firstop = dst.count(3) + 1
+    do bindex = 1 to blocks[0] while dst.error() = ''
       oldblock = blocks[bindex]; block = blockmap[oldblock]; oldop = source.get(2,oldblock,2)
-      do while oldop > 0 & _dest.error() = ''
+      do while oldop > 0 & dst.error() = ''
         if spend(1 + source.get(3,oldop,5) + source.get(3,oldop,7) + source.get(3,oldop,9)) = 0 then return current
         opcode = source.get(3,oldop,1); origin = source.get(3,oldop,11)
         if origins[origin] = 0 then origins[origin] = cloneorigin(origin,site)
@@ -517,22 +524,22 @@ request: class
             else if _simple[site] then alias = supplied[aux]
             else do
               types = empty; types[1] = source.get(4,source.result(oldop),3)
-              newop = _dest.append(block,3,empty,types,empty,origin,captures[aux])
+              newop = dst.append(block,3,empty,types,empty,origin,captures[aux])
             end
           end
           when opcode = 8 then do
             codec = .llir..boolcodec(); bits = codec.parse((formals.at(aux) > 0) as .string)
-            constid = _dest.constant(_contract.boolean(),bits); types = empty; types[1] = 2
-            newop = _dest.append(block,1,empty,types,empty,origin,constid)
+            constid = dst.constant(_contract.boolean(),bits); types = empty; types[1] = 2
+            newop = dst.append(block,1,empty,types,empty,origin,constid)
           end
           when opcode = 7 then do
             if _simple[site] then do
               if resulttype <> 1 then call remember(source.result(site),inputs[1],current,at)
             end
             else do
-              if resulttype <> 1 then newop = _dest.append(block,4,inputs,empty,empty,origin,returnslot)
+              if resulttype <> 1 then newop = dst.append(block,4,inputs,empty,empty,origin,returnslot)
               edges = empty; edges[1] = continuation
-              newop = _dest.append(block,5,empty,empty,edges,origin)
+              newop = dst.append(block,5,empty,empty,edges,origin)
               call note.addexit(newop)
             end
           end
@@ -544,7 +551,7 @@ request: class
         if source.get(3,oldop,7) > 0 then do
           do i = 1 to source.get(3,oldop,7)
             value = alias
-            if newop > 0 then value = _dest.result(newop,i)
+            if newop > 0 then value = dst.result(newop,i)
             values[source.result(oldop,i)] = value
             if newop > 0 then call note.addvalue(value)
           end
@@ -552,12 +559,12 @@ request: class
         oldop = source.get(3,oldop,3)
       end
     end
-    call note.extent(firstop,_dest.count(3))
+    call note.extent(firstop,dst.count(3))
     if _simple[site] = 0 & resulttype <> 1 then do
       types = empty; types[1] = resulttype
       if spend() = 0 then return current
-      op = _dest.append(continuation,3,empty,types,empty,at,returnslot)
-      call remember(source.result(site),_dest.result(op),continuation,at)
+      op = dst.append(continuation,3,empty,types,empty,at,returnslot)
+      call remember(source.result(site),dst.result(op),continuation,at)
     end
     _regions[_regions[0] + 1] = note as .object
     return continuation
@@ -576,12 +583,13 @@ request: class
     source = dereference _source
     do
       _dest = .llir..arena(_contract,_entries,_bytes - _scratch,1)
+      dst_r = reference _dest; dst = dereference dst_r
       call copytables()
       call crossings()
-      do b = 1 to source.count(2) while _dest.error() = ''
+      do b = 1 to source.count(2) while dst.error() = ''
         if _status = 'invalid' | _status = 'limit' then return
         _blockmap[b] = b; current = b; oldop = source.get(2,b,2)
-        do while oldop > 0 & _dest.error() = ''
+        do while oldop > 0 & dst.error() = ''
           if _status = 'invalid' | _status = 'limit' then return
           if spend(source.get(3,oldop,5) + source.get(3,oldop,9)) = 0 then return
           origin = source.get(3,oldop,11)
@@ -597,18 +605,18 @@ request: class
             op = copyop(oldop,current,inputs,edges,origin,source.get(3,oldop,12)); _opmap[oldop] = op
             if op = 0 then leave
             do i = 1 to source.get(3,oldop,7)
-              call remember(source.result(oldop,i),_dest.result(op,i),current,origin)
+              call remember(source.result(oldop,i),dst.result(op,i),current,origin)
             end
           end
           oldop = source.get(3,oldop,3)
         end
       end
       if _status = 'invalid' | _status = 'limit' then return
-      if _dest.error() = '' then ok = _dest.freeze()
-      if _dest.error() <> '' then do
+      if dst.error() = '' then ok = dst.freeze()
+      if dst.error() <> '' then do
         status = 'invalid'
-        if pos('LL_RESOURCE_LIMIT:',_dest.error()) = 1 then status = 'limit'
-        call fail(status,_dest.error()); return
+        if pos('LL_RESOURCE_LIMIT:',dst.error()) = 1 then status = 'limit'
+        call fail(status,dst.error()); return
       end
       if validowner() = 0 then return
       _result = .llir..module(_dest); _status = 'changed'

@@ -566,9 +566,9 @@ int main(int argc, char **argv) {
     if (!((argc == 4 && !strcmp(argv[1],"export")) ||
           (argc == 7 && !strcmp(argv[1],"procedure") && ordinal(argv[3],&member) && ordinal(argv[4],&procedure)) ||
           (argc == 7 && !strcmp(argv[1],"replace") && ordinal(argv[3],&member)))) {
-        fprintf(stderr,"Usage: llrxaspost-image export INPUT DIRECTORY\n"
-                       "       llrxaspost-image procedure INPUT MEMBER ORDINAL OUTPUT SHA256\n"
-                       "       llrxaspost-image replace INPUT MEMBER CANDIDATE OUTPUT SHA256\n");
+        fprintf(stderr,"Usage: rrxaspost-image export INPUT DIRECTORY\n"
+                       "       rrxaspost-image procedure INPUT MEMBER ORDINAL OUTPUT SHA256\n"
+                       "       rrxaspost-image replace INPUT MEMBER CANDIDATE OUTPUT SHA256\n");
         return 2;
     }
     if (!read_image(argv[2],&image)) return 1;

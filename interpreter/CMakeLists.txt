@@ -120,7 +120,10 @@ set(RXVM_CORE_OBJECT_SOURCES
         exitfunc.c
         rxpacallmethod.c
         rxpafuncs.c
-        rxvml/rxvm_run.c)
+        rxvml/rxvm_run.c
+        jit/rxvm_jit_auto.h
+        jit/rxvm_jit_auto.c
+        jit/rxvm_jit_loader.c)
 if(CREXX_VM_PROFILING)
     list(APPEND RXVM_CORE_OBJECT_SOURCES
             ../binutils/include/opdata.c
@@ -138,13 +141,15 @@ function(crexx_add_rxvm_core_objects target_name)
     add_library(${target_name} OBJECT ${RXVM_CORE_OBJECT_SOURCES})
     crexx_apply_vm_compile_resource_pool(${target_name})
     target_compile_definitions(${target_name} PRIVATE
-            CREXX_VM_HANDLER_PANEL=${CREXX_VM_HANDLER_PANEL_VALUE})
+            CREXX_VM_HANDLER_PANEL=${CREXX_VM_HANDLER_PANEL_VALUE}
+            CREXX_AOT_CC_DEFAULT="${CMAKE_C_COMPILER}")
     if(CREXX_VM_PROFILING)
         target_compile_definitions(${target_name} PRIVATE
                 CREXX_VM_MEMORY_CENSUS=1)
     endif()
     target_include_directories(${target_name} PRIVATE
             .
+            ./jit
             ./rxvmplugin
             ../assembler
             ../binutils/include
@@ -305,6 +310,20 @@ if(WIN32)
     else()
         list(APPEND CREXX_NATIVE_RUNTIME_LINK_FLAGS -ladvapi32)
     endif()
+elseif(UNIX)
+    if(CMAKE_THREAD_LIBS_INIT)
+        list(APPEND CREXX_SOCKET_MANUAL_LINK_LIBS ${CMAKE_THREAD_LIBS_INIT})
+        list(APPEND CREXX_NATIVE_RUNTIME_LINK_FLAGS ${CMAKE_THREAD_LIBS_INIT})
+    endif()
+    foreach(_dl_lib IN LISTS CMAKE_DL_LIBS)
+        if(_dl_lib MATCHES "^-")
+            list(APPEND CREXX_SOCKET_MANUAL_LINK_LIBS "${_dl_lib}")
+            list(APPEND CREXX_NATIVE_RUNTIME_LINK_FLAGS "${_dl_lib}")
+        else()
+            list(APPEND CREXX_SOCKET_MANUAL_LINK_LIBS "-l${_dl_lib}")
+            list(APPEND CREXX_NATIVE_RUNTIME_LINK_FLAGS "-l${_dl_lib}")
+        endif()
+    endforeach()
 endif()
 
 if(WIN32)
@@ -588,6 +607,9 @@ target_compile_definitions(rxbvml PRIVATE NTHREADED=1)
 
 function(crexx_enable_vm_platform target_name)
     target_sources(${target_name} PRIVATE $<TARGET_OBJECTS:rxvm_platform_objects>)
+    if(CMAKE_DL_LIBS)
+        target_link_libraries(${target_name} ${CMAKE_DL_LIBS})
+    endif()
     if(CREXX_SOCKET_TARGET_LIBS)
         target_link_libraries(${target_name} ${CREXX_SOCKET_TARGET_LIBS})
     endif()
@@ -604,6 +626,85 @@ foreach(_rxvm_core_target IN LISTS _crexx_vm_core_targets)
         target_compile_definitions(${_rxvm_core_target} PRIVATE CREXX_VM_PROFILING=1)
     endif()
 endforeach()
+
+set(CREXX_ENABLE_JIT "AUTO" CACHE STRING
+        "Build optional LLVM ORC JIT/AOT backend plugin rxvm_jit_orc (AUTO, ON, OFF)")
+set_property(CACHE CREXX_ENABLE_JIT PROPERTY STRINGS AUTO ON OFF)
+string(TOUPPER "${CREXX_ENABLE_JIT}" _crexx_enable_jit_mode)
+set(_crexx_build_jit_orc OFF)
+string(FIND "${_rxvmintp_sanitizer_flags}" "-fsanitize=" _rxvmintp_any_sanitizer)
+if(_crexx_enable_jit_mode STREQUAL "OFF")
+    set(_crexx_build_jit_orc OFF)
+elseif(_crexx_enable_jit_mode STREQUAL "ON")
+    if(CREXX_VM_PROFILING OR CREXX_VM_SINGLE_THREADED)
+        message(FATAL_ERROR
+                "CREXX_ENABLE_JIT=ON is incompatible with CREXX_VM_PROFILING or CREXX_VM_SINGLE_THREADED")
+    endif()
+    find_package(LLVM REQUIRED CONFIG
+            HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
+                  /usr/local/opt/llvm/lib/cmake/llvm)
+    set(_crexx_build_jit_orc ON)
+elseif(_crexx_enable_jit_mode STREQUAL "AUTO")
+    if(_rxvmintp_any_sanitizer EQUAL -1
+            AND NOT CREXX_VM_PROFILING
+            AND NOT CREXX_VM_SINGLE_THREADED
+            AND CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+        find_package(LLVM QUIET CONFIG
+                HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
+                      /usr/local/opt/llvm/lib/cmake/llvm)
+        if(LLVM_FOUND)
+            set(_crexx_build_jit_orc ON)
+        endif()
+    endif()
+else()
+    message(FATAL_ERROR
+            "Unsupported CREXX_ENABLE_JIT value '${CREXX_ENABLE_JIT}'. Use AUTO, ON, or OFF.")
+endif()
+
+if(_crexx_build_jit_orc)
+    add_subdirectory(jit)
+    message(STATUS "cREXX RXVM LLVM JIT/AOT backend: ON (LLVM ${LLVM_PACKAGE_VERSION})")
+    target_compile_definitions(rxbvm_core_objects PRIVATE
+            CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_orc>")
+    if(TARGET rxtvm_core_objects)
+        target_compile_definitions(rxtvm_core_objects PRIVATE
+                CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_orc>")
+    endif()
+    foreach(_rxvm_jit_host IN ITEMS rxbvm rxtvm rxvme rxbvme)
+        if(TARGET ${_rxvm_jit_host})
+            add_dependencies(${_rxvm_jit_host} rxvm_jit_orc)
+        endif()
+    endforeach()
+    if(BUILD_TESTING)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME rxvm_jit_aot_rxbvm
+                COMMAND "${Python3_EXECUTABLE}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>)
+        set_tests_properties(rxvm_jit_aot_rxbvm PROPERTIES
+                LABELS "interpreter;jit;aot;regression" TIMEOUT 90)
+        crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
+                TARGETS rxas rxbvm rxvm_jit_orc)
+        if(TARGET rxtvm)
+            add_test(NAME rxvm_jit_aot_rxtvm
+                    COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>)
+            set_tests_properties(rxvm_jit_aot_rxtvm PROPERTIES
+                    LABELS "interpreter;jit;aot;regression" TIMEOUT 90)
+            crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
+                    TARGETS rxas rxtvm rxvm_jit_orc)
+        endif()
+    endif()
+else()
+    message(STATUS "cREXX RXVM LLVM JIT/AOT backend: OFF (.rxnative AOT loading remains enabled)")
+endif()
+
+option(CREXX_RXVM_JIT_TEST "Build the experimental LLVM hot-region switch VM" OFF)
+if(CREXX_RXVM_JIT_TEST)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/research/rxvm-jit/vm"
+                     "${CMAKE_CURRENT_BINARY_DIR}/jit-test")
+endif()
 if(BUILD_TESTING)
     add_executable(test_rxspawn_inheritance tests/test_rxspawn_inheritance.c)
     target_include_directories(test_rxspawn_inheritance PRIVATE
@@ -2528,6 +2629,9 @@ set_tests_properties(rxasbctpsignalcontinuation PROPERTIES
         FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" LABELS "rxas;vm;signal;regression" TIMEOUT 30)
 crexx_add_rxas_vm_binary(tests_wide_operands "arbitrary operand pipeline")
 crexx_add_vm_test(NAME rxaswideoperandtests PREP_TARGETS run_tests_wide_operands RXVM_ARGS tests_wide_operands PASS_REGULAR_EXPRESSION "PASS: Arbitrary Operand Pipeline")
+
+# VM-RETAIN-01 focused pressure-relief correctness and Release controls.
+include(tests/vm_reaper.cmake)
 
 # Re-entrancy Test
 add_custom_command(

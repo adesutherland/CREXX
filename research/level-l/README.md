@@ -6,7 +6,7 @@ owns experimental algorithms and the [new compiler programme](compilers/README.m
 and retained variants of the graph and RXAS modules used by the experimental assembler. The default build, QA and install use only the supported SDK.
 
 The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
-Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. The llrxas comparative
+Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. The rrxas comparative
 and self-build stream is paused, with generated-worker benefit open and exact
 convergence qualified only on its frozen 66-module cohort. Its retained
 [comparison contracts](toolchain/PLAN.md#comparative-research) and

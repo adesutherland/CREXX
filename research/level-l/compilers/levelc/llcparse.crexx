@@ -149,6 +149,57 @@ parsed: class
       else ok = layout.append(kind,first,last)
     end
     classified = .llcore..stream.tokens(source)
+    r_string = tokenrole(language_ref,roleids_ref,8,'string')
+    r_number = tokenrole(language_ref,roleids_ref,9,'number')
+    r_typename = tokenrole(language_ref,roleids_ref,10,'typename')
+    r_constantname = tokenrole(language_ref,roleids_ref,11,'constantname')
+    r_parsedot = tokenrole(language_ref,roleids_ref,12,'parsedot')
+    r_labelname = tokenrole(language_ref,roleids_ref,13,'labelname')
+    r_addressquoted = tokenrole(language_ref,roleids_ref,14,'addressquoted')
+    r_addressenv = tokenrole(language_ref,roleids_ref,15,'addressenv')
+    r_plus = tokenrole(language_ref,roleids_ref,16,'plus')
+    r_minus = tokenrole(language_ref,roleids_ref,17,'minus')
+    r_not = tokenrole(language_ref,roleids_ref,18,'not')
+    r_addressvalue = tokenrole(language_ref,roleids_ref,19,'addressvalue')
+    r_numericvalue = tokenrole(language_ref,roleids_ref,20,'numericvalue')
+    r_signalcondition = tokenrole(language_ref,roleids_ref,21,'signalcondition')
+    r_signalhandlername = tokenrole(language_ref,roleids_ref,22,'signalhandlername')
+    r_signalname = tokenrole(language_ref,roleids_ref,23,'signalname')
+    r_signalon = tokenrole(language_ref,roleids_ref,24,'signalon')
+    r_signaloff = tokenrole(language_ref,roleids_ref,25,'signaloff')
+    r_signalvalue = tokenrole(language_ref,roleids_ref,26,'signalvalue')
+    r_callcondition = tokenrole(language_ref,roleids_ref,27,'callcondition')
+    r_callhandlername = tokenrole(language_ref,roleids_ref,28,'callhandlername')
+    r_callname = tokenrole(language_ref,roleids_ref,29,'callname')
+    r_callon = tokenrole(language_ref,roleids_ref,30,'callon')
+    r_calloff = tokenrole(language_ref,roleids_ref,31,'calloff')
+    r_tracevalue = tokenrole(language_ref,roleids_ref,32,'tracevalue')
+    r_traceoption = tokenrole(language_ref,roleids_ref,33,'traceoption')
+    r_exposeword = tokenrole(language_ref,roleids_ref,34,'exposeword')
+    r_addressresource = tokenrole(language_ref,roleids_ref,35,'addressresource')
+    r_addresswith = tokenrole(language_ref,roleids_ref,36,'addresswith')
+    r_addressoption = tokenrole(language_ref,roleids_ref,37,'addressoption')
+    r_addressposition = tokenrole(language_ref,roleids_ref,38,'addressposition')
+    r_addresskind = tokenrole(language_ref,roleids_ref,39,'addresskind')
+    r_parseupper = tokenrole(language_ref,roleids_ref,40,'parseupper')
+    r_parsevalue = tokenrole(language_ref,roleids_ref,41,'parsevalue')
+    r_parsevar = tokenrole(language_ref,roleids_ref,42,'parsevar')
+    r_parsekind = tokenrole(language_ref,roleids_ref,43,'parsekind')
+    r_parsewith = tokenrole(language_ref,roleids_ref,44,'parsewith')
+    r_docontrol = tokenrole(language_ref,roleids_ref,45,'docontrol')
+    r_commandword = tokenrole(language_ref,roleids_ref,46,'commandword')
+    istermkind = .int[]; islabelkind = .int[]; kwids = .stem()
+    islabelkind[id + 1] = 1; islabelkind[r_number + 1] = 1; islabelkind[r_typename + 1] = 1
+    islabelkind[r_constantname + 1] = 1; islabelkind[r_parsedot + 1] = 1
+    istermkind[id + 1] = 1; istermkind[r_number + 1] = 1; istermkind[r_string + 1] = 1
+    istermkind[r_constantname + 1] = 1; istermkind[r_typename + 1] = 1; istermkind[r_parsedot + 1] = 1
+    istermkind[closing + 1] = 1; istermkind[r_numericvalue + 1] = 1; istermkind[r_signalvalue + 1] = 1
+    istermkind[r_signalname + 1] = 1; istermkind[r_callon + 1] = 1; istermkind[r_calloff + 1] = 1
+    istermkind[r_callcondition + 1] = 1; istermkind[r_callhandlername + 1] = 1; istermkind[r_callname + 1] = 1
+    istermkind[r_signalon + 1] = 1; istermkind[r_signaloff + 1] = 1; istermkind[r_signalcondition + 1] = 1
+    istermkind[r_signalhandlername + 1] = 1; istermkind[r_tracevalue + 1] = 1; istermkind[r_traceoption + 1] = 1
+    istermkind[r_addressenv + 1] = 1; istermkind[r_addressquoted + 1] = 1; istermkind[r_addressresource + 1] = 1
+    sb = .int; ch = .int; allalpha = .int; rawspell = .binary; kwcached = .string; kwid = .int
     clause = 1; depth = 0; condition = 0; after = ''
     addressmode = ''; addressseen = 0; commandseen = 0; addressdirection = ''
     arm = 0; operandmode = ''; signalmode = ''; callmode = ''; tracemode = ''; ownedelse = .int
@@ -158,34 +209,42 @@ parsed: class
     previous = -1; term = 0; namespaceclause = 0; exports = 0
     do i = 0 to layout.size() - 1
       kind = layout.symbol(i); first = layout.start(i); last = layout.finish(i + 1)
-      spelling = binsubstr(source,first + 1,last - first) as .string
       /* Keywords retain their ASCII spelling contract; Unicode casing must
        * not turn an ordinary variable such as long-s into keyword letters. */
-      if verify(spelling,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz') = 0 then spelling = upper(spelling)
-      else spelling = ''
+      spelling = ''
+      if kind = id then do
+        rawspell = <at..binary>(first,last - first) source
+        allalpha = 1
+        do sb = 0 to <blen>(rawspell) - 1
+          ch = <at..u8>(sb) rawspell
+          if ch >= 97 & ch <= 122 then <at..u8>(sb) rawspell = ch - 32
+          else if ch < 65 | ch > 90 then do; allalpha = 0; leave; end
+        end
+        if allalpha then spelling = rawspell as .string
+      end
       word = ''; next = layout.symbol(i + 1)
       /* Classic radix suffixes are whole adjacent symbols, not concatenated
        * variables. Keep the original bytes in one String token and let the
        * semantic mapper validate/decode them; G retains its own contract. */
-      if kind = tokenrole(language_ref,roleids_ref,8,'string') & next = id & layout.start(i + 1) = last then do
+      if kind = r_string & next = id & layout.start(i + 1) = last then do
         suffixend = layout.finish(i + 2)
         suffix = upper(binsubstr(source,last + 1,suffixend - last) as .string)
         if suffix = 'X' | suffix = 'B' then do
           last = suffixend; i = i + 1; next = layout.symbol(i + 1)
         end
       end
-      if kind = sep then do; namespaceclause = 0; exports = 0; end
-      if kind = sep & depth = 0 then operandmode = ''
-      if kind = sep & depth = 0 then doheader = 0
-      if kind = sep & depth = 0 then do; parsemode = ''; proceduretail = 0; end
-      if kind = sep & depth = 0 then addressmode = ''
-      if kind = sep & depth = 0 then do; signalmode = ''; callmode = ''; end
-      if kind = sep & depth = 0 then tracemode = ''
+      if kind = sep then do
+        namespaceclause = 0; exports = 0
+        if depth = 0 then do
+          operandmode = ''; doheader = 0; parsemode = ''; proceduretail = 0
+          addressmode = ''; signalmode = ''; callmode = ''; tracemode = ''
+        end
+      end
       endname = 0
       /* A matching ELSE at the END-name boundary wins before a delimiter or
        * another ELSE; an ordinary following instruction keeps the outer arm.
        * Use the shared variable casing, not keyword promotion's ASCII rules. */
-      if after = 'END' & endcontrol <> '' & kind = id & spelling = 'ELSE' then do
+      if after == 'END' & endcontrol \== '' & kind = id & spelling == 'ELSE' then do
         if rexxclassic_unicode_upper(endcontrol) = 'ELSE' then do
           endname = next = sep | next = -1
           if next = id & layout.symbol(i + 2) <> equals then do
@@ -194,8 +253,9 @@ parsed: class
           end
         end
       end
-      labeltoken = kind = id | kind = tokenrole(language_ref,roleids_ref,9,'number') | kind = tokenrole(language_ref,roleids_ref,10,'typename') | kind = tokenrole(language_ref,roleids_ref,11,'constantname') | kind = tokenrole(language_ref,roleids_ref,12,'parsedot')
-      if labeltoken & next = colon & parsemode = '' then do
+      labeltoken = 0
+      if kind >= 0 then labeltoken = islabelkind[kind + 1]
+      if labeltoken & next = colon & parsemode == '' then do
         /* A label is one authored lexical form. Generic comment masking
          * must not make a raw comment/newline/VT/FF gap look like its admitted
          * optional space/HT before the colon. */
@@ -209,209 +269,258 @@ parsed: class
         if pos('+',rawlabel) > 0 | pos('-',rawlabel) > 0 then do
           _status = 1; _offset = layout.start(i + 1); _error = 'LL_COMPILER_SYNTAX: RXC-LC-13.1: invalid colon after signed-exponent label'; return
         end
-        kind = tokenrole(language_ref,roleids_ref,13,'labelname')
+        kind = r_labelname
       end
       /* Fixed environment tokens are not expression terms: no implicit join
        * may be inserted between an environment and its command expression. */
-      if addressmode = 'head' & kind = tokenrole(language_ref,roleids_ref,8,'string') then do
-        kind = tokenrole(language_ref,roleids_ref,14,'addressquoted'); addressmode = 'command'
-      end
-      if addressmode = 'head' & (kind = tokenrole(language_ref,roleids_ref,9,'number') | kind = tokenrole(language_ref,roleids_ref,11,'constantname') | kind = tokenrole(language_ref,roleids_ref,10,'typename') | kind = tokenrole(language_ref,roleids_ref,12,'parsedot')) then do
-        kind = tokenrole(language_ref,roleids_ref,15,'addressenv'); addressmode = 'command'
-      end
-      if addressmode = 'head' & (kind = opening | kind = tokenrole(language_ref,roleids_ref,16,'plus') | kind = tokenrole(language_ref,roleids_ref,17,'minus') | kind = tokenrole(language_ref,roleids_ref,18,'not')) then do
-        ok = classified.synthetic(tokenrole(language_ref,roleids_ref,19,'addressvalue'),first); addressmode = 'value'
+      if addressmode == 'head' then do
+        if kind = r_string then do
+          kind = r_addressquoted; addressmode = 'command'
+        end
+        else if kind = r_number | kind = r_constantname | kind = r_typename | kind = r_parsedot then do
+          kind = r_addressenv; addressmode = 'command'
+        end
+        else if kind = opening | kind = r_plus | kind = r_minus | kind = r_not then do
+          ok = classified.synthetic(r_addressvalue,first); addressmode = 'value'
+        end
       end
       /* Only a contextual FORM suffix can introduce dynamic numeric input.
        * Keep its token separate from PARSE VALUE's joined-stream state. */
-      if after = 'FORM' & depth = 0 then do
-        if kind = id & spelling = 'VALUE' then kind = tokenrole(language_ref,roleids_ref,20,'numericvalue')
-        else if kind = opening | kind = tokenrole(language_ref,roleids_ref,16,'plus') | kind = tokenrole(language_ref,roleids_ref,17,'minus') | kind = tokenrole(language_ref,roleids_ref,18,'not') then do
-          ok = classified.synthetic(tokenrole(language_ref,roleids_ref,20,'numericvalue'),first)
+      if after == 'FORM' & depth = 0 then do
+        if kind = id & spelling == 'VALUE' then kind = r_numericvalue
+        else if kind = opening | kind = r_plus | kind = r_minus | kind = r_not then do
+          ok = classified.synthetic(r_numericvalue,first)
         end
       end
       /* SIGNAL's static symbol is spelling, never a numeric expression. Its
        * VALUE marker is private and cannot activate PARSE expression state. */
-      if wordpos(signalmode,'on.condition off.condition') > 0 & kind = id then do
-        if wordpos(spelling,'SYNTAX ERROR FAILURE HALT NOTREADY NOVALUE LOSTDIGITS') > 0 then do
-          kind = tokenrole(language_ref,roleids_ref,21,'signalcondition')
-          if signalmode = 'on.condition' then signalmode = 'on.name'
-          else signalmode = 'off.tail'
+      if signalmode \== '' then do
+        if (signalmode == 'on.condition' | signalmode == 'off.condition') & kind = id then do
+          if spelling == 'SYNTAX' | spelling == 'ERROR' | spelling == 'FAILURE' | spelling == 'HALT' | spelling == 'NOTREADY' | spelling == 'NOVALUE' | spelling == 'LOSTDIGITS' then do
+            kind = r_signalcondition
+            if signalmode == 'on.condition' then signalmode = 'on.name'
+            else signalmode = 'off.tail'
+          end
         end
-      end
-      else if signalmode = 'on.name' & kind = id & spelling = 'NAME' then do
-        kind = tokenrole(language_ref,roleids_ref,22,'signalhandlername'); signalmode = 'on.target'
-      end
-      else if signalmode = 'on.target' then do
-        ownedelse = 0
-        if kind = id & spelling = 'ELSE' & condition = 0 & term & ownercount > 0 then ownedelse = owners[ownercount] = 'if'
-        if ownedelse = 0 then do
-          if labeltoken then do; kind = tokenrole(language_ref,roleids_ref,23,'signalname'); signalmode = 'on.tail'; end
-          else if kind = tokenrole(language_ref,roleids_ref,8,'string') then signalmode = 'on.tail'
+        else if signalmode == 'on.name' & kind = id & spelling == 'NAME' then do
+          kind = r_signalhandlername; signalmode = 'on.target'
         end
-      end
-      if signalmode = 'head' & kind <> sep then do
-        signalelse = 0
-        if kind = id & spelling = 'ELSE' & condition = 0 & term & ownercount > 0 then signalelse = owners[ownercount] = 'if'
-        if signalelse then signalmode = ''
-        else if kind = id & spelling = 'ON' then do
-          kind = tokenrole(language_ref,roleids_ref,24,'signalon'); signalmode = 'on.condition'
+        else if signalmode == 'on.target' then do
+          ownedelse = 0
+          if kind = id & spelling == 'ELSE' & condition = 0 & term & ownercount > 0 then ownedelse = owners[ownercount] == 'if'
+          if ownedelse = 0 then do
+            if labeltoken then do; kind = r_signalname; signalmode = 'on.tail'; end
+            else if kind = r_string then signalmode = 'on.tail'
+          end
         end
-        else if kind = id & spelling = 'OFF' then do
-          kind = tokenrole(language_ref,roleids_ref,25,'signaloff'); signalmode = 'off.condition'
+        if signalmode == 'head' & kind <> sep then do
+          signalelse = 0
+          if kind = id & spelling == 'ELSE' & condition = 0 & term & ownercount > 0 then signalelse = owners[ownercount] == 'if'
+          if signalelse then signalmode = ''
+          else if kind = id & spelling == 'ON' then do
+            kind = r_signalon; signalmode = 'on.condition'
+          end
+          else if kind = id & spelling == 'OFF' then do
+            kind = r_signaloff; signalmode = 'off.condition'
+          end
+          else if kind = id & spelling == 'VALUE' then do
+            kind = r_signalvalue; signalmode = 'value'
+          end
+          else if kind = opening | kind = r_plus | kind = r_minus | kind = r_not then do
+            ok = classified.synthetic(r_signalvalue,first); signalmode = 'value'
+          end
+          else if labeltoken then do; kind = r_signalname; signalmode = 'tail'; end
+          else if kind = r_string then signalmode = 'tail'
         end
-        else if kind = id & spelling = 'VALUE' then do
-          kind = tokenrole(language_ref,roleids_ref,26,'signalvalue'); signalmode = 'value'
-        end
-        else if kind = opening | kind = tokenrole(language_ref,roleids_ref,16,'plus') | kind = tokenrole(language_ref,roleids_ref,17,'minus') | kind = tokenrole(language_ref,roleids_ref,18,'not') then do
-          ok = classified.synthetic(tokenrole(language_ref,roleids_ref,26,'signalvalue'),first); signalmode = 'value'
-        end
-        else if labeltoken then do; kind = tokenrole(language_ref,roleids_ref,23,'signalname'); signalmode = 'tail'; end
-        else if kind = tokenrole(language_ref,roleids_ref,8,'string') then signalmode = 'tail'
       end
       /* CALL policy words are contextual; ordinary names outside this prefix
        * retain the established call/assignment/label classification. */
-      if wordpos(callmode,'on.condition off.condition') > 0 & kind = id then do
-        if wordpos(spelling,'ERROR FAILURE HALT NOTREADY') > 0 then do
-          kind = tokenrole(language_ref,roleids_ref,27,'callcondition')
-          if callmode = 'on.condition' then callmode = 'on.name'
-          else callmode = 'off.tail'
+      if callmode \== '' then do
+        if (callmode == 'on.condition' | callmode == 'off.condition') & kind = id then do
+          if spelling == 'ERROR' | spelling == 'FAILURE' | spelling == 'HALT' | spelling == 'NOTREADY' then do
+            kind = r_callcondition
+            if callmode == 'on.condition' then callmode = 'on.name'
+            else callmode = 'off.tail'
+          end
         end
-      end
-      else if callmode = 'on.name' & kind = id & spelling = 'NAME' then do
-        kind = tokenrole(language_ref,roleids_ref,28,'callhandlername'); callmode = 'on.target'
-      end
-      else if callmode = 'on.target' then do
-        ownedelse = 0
-        if kind = id & spelling = 'ELSE' & condition = 0 & term & ownercount > 0 then ownedelse = owners[ownercount] = 'if'
-        if ownedelse = 0 then do
-          /* CALL NAME uses a variable symbol or string. Ordinary CALL and
-           * SIGNAL retain their broader constant-label target contracts. */
-          if kind = id then do; kind = tokenrole(language_ref,roleids_ref,29,'callname'); callmode = 'on.tail'; end
-          else if kind = tokenrole(language_ref,roleids_ref,8,'string') then callmode = 'on.tail'
+        else if callmode == 'on.name' & kind = id & spelling == 'NAME' then do
+          kind = r_callhandlername; callmode = 'on.target'
         end
-      end
-      if callmode = 'head' & kind <> sep then do
-        if kind = id & spelling = 'ON' then do
-          kind = tokenrole(language_ref,roleids_ref,30,'callon'); callmode = 'on.condition'
+        else if callmode == 'on.target' then do
+          ownedelse = 0
+          if kind = id & spelling == 'ELSE' & condition = 0 & term & ownercount > 0 then ownedelse = owners[ownercount] == 'if'
+          if ownedelse = 0 then do
+            /* CALL NAME uses a variable symbol or string. Ordinary CALL and
+             * SIGNAL retain their broader constant-label target contracts. */
+            if kind = id then do; kind = r_callname; callmode = 'on.tail'; end
+            else if kind = r_string then callmode = 'on.tail'
+          end
         end
-        else if kind = id & spelling = 'OFF' then do
-          kind = tokenrole(language_ref,roleids_ref,31,'calloff'); callmode = 'off.condition'
+        if callmode == 'head' & kind <> sep then do
+          if kind = id & spelling == 'ON' then do
+            kind = r_callon; callmode = 'on.condition'
+          end
+          else if kind = id & spelling == 'OFF' then do
+            kind = r_calloff; callmode = 'off.condition'
+          end
+          else callmode = ''
         end
-        else callmode = ''
       end
       /* Static TRACE options are spelling, never a variable lookup or an
        * expression. VALUE alone enters the ordinary expression grammar. */
-      if tracemode = 'signed' & kind = tokenrole(language_ref,roleids_ref,9,'number') then tracemode = 'tail'
-      else if tracemode = 'head' & kind <> sep then do
-        ownedelse = 0
-        if kind = id & spelling = 'ELSE' & condition = 0 & term & ownercount > 0 then ownedelse = owners[ownercount] = 'if'
-        if ownedelse then tracemode = ''
-        else if kind = id & spelling = 'VALUE' then do
-          kind = tokenrole(language_ref,roleids_ref,32,'tracevalue'); tracemode = 'value'
+      if tracemode \== '' then do
+        if tracemode == 'signed' & kind = r_number then tracemode = 'tail'
+        else if tracemode == 'head' & kind <> sep then do
+          ownedelse = 0
+          if kind = id & spelling == 'ELSE' & condition = 0 & term & ownercount > 0 then ownedelse = owners[ownercount] == 'if'
+          if ownedelse then tracemode = ''
+          else if kind = id & spelling == 'VALUE' then do
+            kind = r_tracevalue; tracemode = 'value'
+          end
+          else if kind = r_plus | kind = r_minus then tracemode = 'signed'
+          else if labeltoken then do; kind = r_traceoption; tracemode = 'tail'; end
+          else if kind = r_string then tracemode = 'tail'
         end
-        else if kind = tokenrole(language_ref,roleids_ref,16,'plus') | kind = tokenrole(language_ref,roleids_ref,17,'minus') then tracemode = 'signed'
-        else if labeltoken then do; kind = tokenrole(language_ref,roleids_ref,33,'traceoption'); tracemode = 'tail'; end
-        else if kind = tokenrole(language_ref,roleids_ref,8,'string') then tracemode = 'tail'
       end
       if kind = id then do
-        if next = colon & parsemode = '' then kind = tokenrole(language_ref,roleids_ref,13,'labelname')
+        if next = colon & parsemode == '' then kind = r_labelname
         else if proceduretail > 0 then do
           if proceduretail = 1 then do
-            if spelling <> 'EXPOSE' then do
+            if spelling \== 'EXPOSE' then do
               _status = 1; _offset = first; _error = 'LL_COMPILER_SYNTAX: RXC-LC-25.17: expected EXPOSE after PROCEDURE'; return
             end
-            kind = tokenrole(language_ref,roleids_ref,34,'exposeword'); proceduretail = 2
+            kind = r_exposeword; proceduretail = 2
           end
         end
-        else if addressmode <> '' & depth = 0 then do
+        else if addressmode \== '' & depth = 0 then do
           ownedelse = 0
-          if addressmode <> 'resource' & spelling = 'ELSE' & condition = 0 & term & ownercount > 0 then do
-            ownedelse = owners[ownercount] = 'if'
+          if addressmode \== 'resource' & spelling == 'ELSE' & condition = 0 & term & ownercount > 0 then do
+            ownedelse = owners[ownercount] == 'if'
           end
           if ownedelse then do; word = 'ELSE'; addressmode = ''; end
-          else if addressmode = 'resource' then do
-            kind = tokenrole(language_ref,roleids_ref,35,'addressresource'); addressmode = 'option'
+          else if addressmode == 'resource' then do
+            kind = r_addressresource; addressmode = 'option'
           end
-          else if spelling = 'WITH' then do
-            kind = tokenrole(language_ref,roleids_ref,36,'addresswith'); addressmode = 'option'
+          else if spelling == 'WITH' then do
+            kind = r_addresswith; addressmode = 'option'
           end
-          else if addressmode = 'head' then do
-            if spelling = 'VALUE' then do
-              kind = tokenrole(language_ref,roleids_ref,19,'addressvalue'); addressmode = 'value'
+          else if addressmode == 'head' then do
+            if spelling == 'VALUE' then do
+              kind = r_addressvalue; addressmode = 'value'
             end
-            else do; kind = tokenrole(language_ref,roleids_ref,15,'addressenv'); addressmode = 'command'; end
+            else do; kind = r_addressenv; addressmode = 'command'; end
           end
-          else if wordpos(addressmode,'option kind typed') > 0 then do
-            if wordpos(spelling,'INPUT OUTPUT ERROR') > 0 then do
-              kind = tokenrole(language_ref,roleids_ref,37,'addressoption'); addressmode = 'kind'; addressdirection = spelling
+          else if addressmode == 'option' | addressmode == 'kind' | addressmode == 'typed' then do
+            if spelling == 'INPUT' | spelling == 'OUTPUT' | spelling == 'ERROR' then do
+              kind = r_addressoption; addressmode = 'kind'; addressdirection = spelling
             end
-            else if wordpos(spelling,'APPEND REPLACE') > 0 & addressmode <> 'option' & addressdirection <> 'INPUT' then do
-              kind = tokenrole(language_ref,roleids_ref,38,'addressposition'); addressmode = 'typed'
+            else if (spelling == 'APPEND' | spelling == 'REPLACE') & addressmode \== 'option' & addressdirection \== 'INPUT' then do
+              kind = r_addressposition; addressmode = 'typed'
             end
-            else if wordpos(spelling,'NORMAL STREAM STEM') > 0 & addressmode <> 'option' then do
-              kind = tokenrole(language_ref,roleids_ref,39,'addresskind'); addressmode = 'resource'
-              if spelling = 'NORMAL' then addressmode = 'option'
+            else if (spelling == 'NORMAL' | spelling == 'STREAM' | spelling == 'STEM') & addressmode \== 'option' then do
+              kind = r_addresskind; addressmode = 'resource'
+              if spelling == 'NORMAL' then addressmode = 'option'
             end
           end
         end
-        else if parsemode <> '' then do
-          if parsemode = 'source' | parsemode = 'header' then do
-            if parsemode = 'header' & spelling = 'UPPER' then do
-              kind = tokenrole(language_ref,roleids_ref,40,'parseupper'); parsemode = 'source'
+        else if parsemode \== '' then do
+          if parsemode == 'source' | parsemode == 'header' then do
+            if parsemode == 'header' & spelling == 'UPPER' then do
+              kind = r_parseupper; parsemode = 'source'
             end
-            else if spelling = 'VALUE' then do
-              kind = tokenrole(language_ref,roleids_ref,41,'parsevalue'); parsemode = 'value'
+            else if spelling == 'VALUE' then do
+              kind = r_parsevalue; parsemode = 'value'
             end
-            else if spelling = 'VAR' then do
-              kind = tokenrole(language_ref,roleids_ref,42,'parsevar'); parsemode = 'var'
+            else if spelling == 'VAR' then do
+              kind = r_parsevar; parsemode = 'var'
             end
             else do
-              kind = tokenrole(language_ref,roleids_ref,43,'parsekind'); parsemode = 'template'
+              kind = r_parsekind; parsemode = 'template'
             end
           end
-          else if parsemode = 'var' then parsemode = 'template'
-          else if parsemode = 'value' & depth = 0 & spelling = 'WITH' then do
-            kind = tokenrole(language_ref,roleids_ref,44,'parsewith'); parsemode = 'template'
+          else if parsemode == 'var' then parsemode = 'template'
+          else if parsemode == 'value' & depth = 0 & spelling == 'WITH' then do
+            kind = r_parsewith; parsemode = 'template'
           end
-          else if parsemode = 'template' & depth = 0 & spelling = 'ELSE' & ownercount > 0 then do
-            if owners[ownercount] = 'if' then do; word = 'ELSE'; parsemode = ''; end
+          else if parsemode == 'template' & depth = 0 & spelling == 'ELSE' & ownercount > 0 then do
+            if owners[ownercount] == 'if' then do; word = 'ELSE'; parsemode = ''; end
           end
         end
         else if depth = 0 then do
           if endname then nop
-          else if previous = colon & spelling = 'PROCEDURE' then word = 'PROCEDURE'
+          else if previous = colon & spelling == 'PROCEDURE' then word = 'PROCEDURE'
           else if doheader & docondition = 0 & dofirst & next = equals then do
-            kind = tokenrole(language_ref,roleids_ref,45,'docontrol')
+            kind = r_docontrol
             ownercontrols[ownercount] = binsubstr(source,first + 1,last - first) as .string
           end
-          else if doheader & docondition = 0 & next <> equals & wordpos(spelling,'TO BY FOR WHILE UNTIL') > 0 then word = spelling
-          else if doheader & dofirst & next <> equals & spelling = 'FOREVER' then word = spelling
-          else if after = 'NUMERIC' & wordpos(spelling,'DIGITS FUZZ FORM') > 0 then word = spelling
-          else if after = 'FORM' & wordpos(spelling,'SCIENTIFIC ENGINEERING') > 0 then word = spelling
-          else if condition > 0 & spelling = 'THEN' & term then do
-            word = 'THEN'; condition = condition - 1
-          end
-          else if clause & spelling = 'THEN' & next <> equals then word = 'THEN'
-          else if spelling = 'ELSE' & next <> equals then do
-            if clause then word = 'ELSE'
-            else if condition = 0 & term & ownercount > 0 then do
-              if owners[ownercount] = 'if' then word = 'ELSE'
+          else if spelling \== '' then do
+            if doheader & docondition = 0 & next <> equals & (spelling == 'TO' | spelling == 'BY' | spelling == 'FOR' | spelling == 'WHILE' | spelling == 'UNTIL') then word = spelling
+            else if doheader & dofirst & next <> equals & spelling == 'FOREVER' then word = spelling
+            else if after == 'NUMERIC' & (spelling == 'DIGITS' | spelling == 'FUZZ' | spelling == 'FORM') then word = spelling
+            else if after == 'FORM' & (spelling == 'SCIENTIFIC' | spelling == 'ENGINEERING') then word = spelling
+            else if condition > 0 & spelling == 'THEN' & term then do
+              word = 'THEN'; condition = condition - 1
+            end
+            else if clause & spelling == 'THEN' & next <> equals then word = 'THEN'
+            else if spelling == 'ELSE' & next <> equals then do
+              if clause then word = 'ELSE'
+              else if condition = 0 & term & ownercount > 0 then do
+                if owners[ownercount] == 'if' then word = 'ELSE'
+              end
+            end
+            else if clause & next <> equals then do
+              if spelling == 'EXPOSE' then do
+                _status = 1; _offset = first; _error = 'LL_COMPILER_PROFILE: ' || spelling || ' is outside this frontend profile'; return
+              end
+              select spelling
+                when 'IF' then word = spelling
+                when 'DO' then word = spelling
+                when 'END' then word = spelling
+                when 'LEAVE' then word = spelling
+                when 'ITERATE' then word = spelling
+                when 'RETURN' then word = spelling
+                when 'EXIT' then word = spelling
+                when 'SAY' then word = spelling
+                when 'PUSH' then word = spelling
+                when 'QUEUE' then word = spelling
+                when 'ADDRESS' then word = spelling
+                when 'SIGNAL' then word = spelling
+                when 'TRACE' then word = spelling
+                when 'CALL' then word = spelling
+                when 'NOP' then word = spelling
+                when 'OPTIONS' then word = spelling
+                when 'IMPORT' then word = spelling
+                when 'PROCEDURE' then word = spelling
+                when 'ARG' then word = spelling
+                when 'PULL' then word = spelling
+                when 'NUMERIC' then word = spelling
+                when 'DROP' then word = spelling
+                when 'SELECT' then word = spelling
+                when 'WHEN' then word = spelling
+                when 'OTHERWISE' then word = spelling
+                when 'PARSE' then word = spelling
+                when 'INTERPRET' then word = spelling
+                otherwise nop
+              end
             end
           end
-          else if clause & next <> equals & spelling = 'EXPOSE' then do
-            _status = 1; _offset = first; _error = 'LL_COMPILER_PROFILE: ' || spelling || ' is outside this frontend profile'; return
-          end
-          else if clause & next <> equals & wordpos(spelling,'IF DO END LEAVE ITERATE RETURN EXIT SAY PUSH QUEUE ADDRESS SIGNAL TRACE CALL NOP OPTIONS IMPORT PROCEDURE ARG PULL NUMERIC DROP SELECT WHEN OTHERWISE PARSE INTERPRET') > 0 then word = spelling
         end
 
-        if word <> '' then kind = language.tokenid(lower(word) || 'word')
+        if word \== '' then do
+          kwcached = kwids.get(word)
+          if kwcached \== '' then kind = kwcached as .int
+          else do
+            kwid = language.tokenid(lower(word) || 'word')
+            call kwids.set(word,kwid as .string)
+            kind = kwid
+          end
+        end
       end
       /* The active IF stack, including restored owners after END, owns ELSE.
        * A prior header or clause cannot hide an otherwise stray keyword. */
-      if word = 'ELSE' then do
+      if word == 'ELSE' then do
         ownedelse = 0
-        if ownercount > 0 then ownedelse = owners[ownercount] = 'if'
+        if ownercount > 0 then ownedelse = owners[ownercount] == 'if'
         if ownedelse = 0 then do
           _status = 1; _offset = first; _error = "LL_COMPILER_SYNTAX: RXC-LC-8.2: unexpected 'else' without corresponding THEN"; return
         end
@@ -419,18 +528,20 @@ parsed: class
       /* The marker leaves the original expression token/gaps untouched.
        * Recognized instructions, labels and malformed symbol assignments keep
        * their prior ownership before a clause can become an implicit command. */
-      if clause & word = '' & parsemode = '' & addressmode = '' & proceduretail = 0 & doheader = 0 then do
-        symbolhead = kind = id | kind = tokenrole(language_ref,roleids_ref,9,'number') | kind = tokenrole(language_ref,roleids_ref,11,'constantname') | kind = tokenrole(language_ref,roleids_ref,10,'typename') | kind = tokenrole(language_ref,roleids_ref,12,'parsedot')
+      if clause & word == '' & parsemode == '' & addressmode == '' & proceduretail = 0 & doheader = 0 then do
+        symbolhead = 0
+        if kind >= 0 then symbolhead = islabelkind[kind + 1]
         if symbolhead & kind <> id & next = equals then do
           _status = 1; _offset = first; _error = 'LL_COMPILER_SYNTAX: RXC-LC-31.1: a value cannot be assigned to a constant symbol'; return
         end
-        expressionhead = symbolhead | kind = tokenrole(language_ref,roleids_ref,8,'string') | kind = opening | kind = tokenrole(language_ref,roleids_ref,16,'plus') | kind = tokenrole(language_ref,roleids_ref,17,'minus') | kind = tokenrole(language_ref,roleids_ref,18,'not')
+        expressionhead = symbolhead | kind = r_string | kind = opening | kind = r_plus | kind = r_minus | kind = r_not
         if expressionhead & (symbolhead & next = equals) = 0 then do
-          ok = classified.synthetic(tokenrole(language_ref,roleids_ref,46,'commandword'),first); commandseen = 1
+          ok = classified.synthetic(r_commandword,first); commandseen = 1
         end
       end
-      if word = 'CALL' then do
-        callable = next = id | next = tokenrole(language_ref,roleids_ref,9,'number') | next = tokenrole(language_ref,roleids_ref,8,'string') | next = tokenrole(language_ref,roleids_ref,10,'typename') | next = tokenrole(language_ref,roleids_ref,11,'constantname') | next = tokenrole(language_ref,roleids_ref,12,'parsedot')
+      if word == 'CALL' then do
+        callable = next = r_string
+        if callable = 0 & next >= 0 then callable = islabelkind[next + 1]
         if callable = 0 then do
           _status = 1; _offset = first
           detail = 'CALL requires a symbol or string target; found end-of-clause'
@@ -443,76 +554,98 @@ parsed: class
       /* Source placement is independent of the activation's executed window.
        * Any authored label can open it, including an observation-only group
        * label; executed enclosing instructions still consume eligibility. */
-      if word = 'THEN' | word = 'ELSE' | word = 'OTHERWISE' then procedureallowed = 0
-      if clause & kind <> sep & kind <> tokenrole(language_ref,roleids_ref,13,'labelname') then do
-        if word = 'PROCEDURE' & procedureallowed = 0 then do
+      if word == 'THEN' | word == 'ELSE' | word == 'OTHERWISE' then procedureallowed = 0
+      if clause & kind <> sep & kind <> r_labelname then do
+        if word == 'PROCEDURE' & procedureallowed = 0 then do
           _status = 1; _offset = first; _error = 'LL_COMPILER_SYNTAX: RXC-LC-17.1: misplaced PROCEDURE'; return
         end
-        if mode <> 'interpret-group' | word <> 'INTERPRET' then procedureallowed = 0
+        if mode \== 'interpret-group' | word \== 'INTERPRET' then procedureallowed = 0
       end
       if kind = colon then procedureallowed = 1
-      if word = 'PROCEDURE' then proceduretail = 1
+      if word == 'PROCEDURE' then proceduretail = 1
       /* Actual statement owners determine ELSE eligibility. DO and SELECT
        * hide enclosing IF owners until their END restores them. */
-      if clause & kind <> sep & arm = 0 & word <> 'ELSE' & word <> 'THEN' then do
+      if clause & kind <> sep & arm = 0 & word \== 'ELSE' & word \== 'THEN' then do
         do while ownercount > 0
-          if owners[ownercount] <> 'if' then leave
+          if owners[ownercount] \== 'if' then leave
           ownercount = ownercount - 1
         end
       end
-      if word = 'IF' then do; ownercount = ownercount + 1; owners[ownercount] = 'if'; end
-      if word = 'PARSE' then parsemode = 'header'
-      if word = 'ARG' | word = 'PULL' then parsemode = 'template'
-      if word = 'ADDRESS' then do; addressmode = 'head'; addressseen = 1; end
-      if word = 'SIGNAL' then signalmode = 'head'
-      if word = 'CALL' then callmode = 'head'
-      if word = 'TRACE' then tracemode = 'head'
-      if word = 'DO' then do; ownercount = ownercount + 1; owners[ownercount] = 'group'; ownercontrols[ownercount] = ''; end
-      if word = 'SELECT' then do; ownercount = ownercount + 1; owners[ownercount] = 'select'; end
-      if word = 'END' then do
-        endcontrol = ''
-        do while ownercount > 0
-          closed = owners[ownercount]
-          if closed = 'group' then endcontrol = ownercontrols[ownercount]
-          ownercount = ownercount - 1
-          if closed = 'group' | closed = 'select' then leave
+      if word \== '' then do
+        if word == 'IF' then do; ownercount = ownercount + 1; owners[ownercount] = 'if'; end
+        else if word == 'PARSE' then parsemode = 'header'
+        else if word == 'ARG' | word == 'PULL' then parsemode = 'template'
+        else if word == 'ADDRESS' then do; addressmode = 'head'; addressseen = 1; end
+        else if word == 'SIGNAL' then signalmode = 'head'
+        else if word == 'CALL' then callmode = 'head'
+        else if word == 'TRACE' then tracemode = 'head'
+        else if word == 'DO' then do; ownercount = ownercount + 1; owners[ownercount] = 'group'; ownercontrols[ownercount] = ''; end
+        else if word == 'SELECT' then do; ownercount = ownercount + 1; owners[ownercount] = 'select'; end
+        else if word == 'END' then do
+          endcontrol = ''
+          do while ownercount > 0
+            closed = owners[ownercount]
+            if closed == 'group' then endcontrol = ownercontrols[ownercount]
+            ownercount = ownercount - 1
+            if closed == 'group' | closed == 'select' then leave
+          end
         end
-      end
-      if word = 'ELSE' & ownercount > 0 then do
-        if owners[ownercount] = 'if' then ownercount = ownercount - 1
+        else if word == 'ELSE' & ownercount > 0 then do
+          if owners[ownercount] == 'if' then ownercount = ownercount - 1
+        end
       end
       ok = classified.append(kind,first,last)
       if kind = opening then depth = depth + 1
-      if kind = closing then depth = depth - 1
-      if word = 'IF' | word = 'WHEN' then condition = condition + 1
-      if word = 'DO' then do; doheader = 1; dofirst = 1; docondition = 0; end
+      else if kind = closing then depth = depth - 1
+      if word == 'IF' | word == 'WHEN' then condition = condition + 1
+      if word == 'DO' then do; doheader = 1; dofirst = 1; docondition = 0; end
       else if doheader & kind <> sep then do
         dofirst = 0
-        if word = 'WHILE' | word = 'UNTIL' then docondition = 1
+        if word == 'WHILE' | word == 'UNTIL' then docondition = 1
       end
       /* Empty operands complete only their admitted prefix positions. The
        * first assignment '=' consumes its head; later equals are operators. */
       if clause & depth = 0 & kind = id & next = equals then operandmode = 'assignment-head'
-      if word = 'ARG' | word = 'PULL' then operandmode = 'arg'
-      if word = 'CALL' then operandmode = 'call-head'
-      if operandmode = 'call-head' & depth = 0 & word <> 'CALL' then operandmode = 'call'
+      if word == 'ARG' | word == 'PULL' then operandmode = 'arg'
+      if word == 'CALL' then operandmode = 'call-head'
+      if operandmode == 'call-head' & depth = 0 & word \== 'CALL' then operandmode = 'call'
       emptyrhs = 0
-      if operandmode = 'assignment-head' & depth = 0 & kind = equals then do
+      if operandmode == 'assignment-head' & depth = 0 & kind = equals then do
         emptyrhs = 1; operandmode = 'assignment'
       end
-      if kind <> sep & kind <> colon & kind <> tokenrole(language_ref,roleids_ref,13,'labelname') then arm = word = 'THEN' | word = 'ELSE'
-      if word = 'THEN' | word = 'ELSE' | word = 'OTHERWISE' then do; operandmode = ''; addressmode = ''; signalmode = ''; callmode = ''; tracemode = ''; end
-      clause = kind = sep | word = 'THEN' | word = 'ELSE' | word = 'OTHERWISE' | kind = colon
+      if kind <> sep & kind <> colon & kind <> r_labelname then arm = (word == 'THEN' | word == 'ELSE')
+      if word == 'THEN' | word == 'ELSE' | word == 'OTHERWISE' then do; operandmode = ''; addressmode = ''; signalmode = ''; callmode = ''; tracemode = ''; end
+      clause = kind = sep | word == 'THEN' | word == 'ELSE' | word == 'OTHERWISE' | kind = colon
       if kind <> sep | condition = 0 then do
-        term = kind = id | kind = tokenrole(language_ref,roleids_ref,9,'number') | kind = tokenrole(language_ref,roleids_ref,8,'string') | kind = tokenrole(language_ref,roleids_ref,11,'constantname') | kind = tokenrole(language_ref,roleids_ref,10,'typename') | kind = tokenrole(language_ref,roleids_ref,12,'parsedot') | kind = closing | word = 'END' | word = 'NOP' | word = 'LEAVE' | word = 'ITERATE'
-        if emptyrhs | wordpos(word,'SAY PUSH QUEUE ADDRESS RETURN EXIT OPTIONS ARG PULL DIGITS FUZZ FORM SCIENTIFIC ENGINEERING') > 0 then term = 1
-        if kind = tokenrole(language_ref,roleids_ref,20,'numericvalue') | kind = tokenrole(language_ref,roleids_ref,26,'signalvalue') | kind = tokenrole(language_ref,roleids_ref,23,'signalname') | word = 'SIGNAL' then term = 1
-        if kind = tokenrole(language_ref,roleids_ref,30,'callon') | kind = tokenrole(language_ref,roleids_ref,31,'calloff') | kind = tokenrole(language_ref,roleids_ref,27,'callcondition') | kind = tokenrole(language_ref,roleids_ref,28,'callhandlername') | kind = tokenrole(language_ref,roleids_ref,29,'callname') then term = 1
-        if kind = tokenrole(language_ref,roleids_ref,24,'signalon') | kind = tokenrole(language_ref,roleids_ref,25,'signaloff') | kind = tokenrole(language_ref,roleids_ref,21,'signalcondition') | kind = tokenrole(language_ref,roleids_ref,22,'signalhandlername') then term = 1
-        if word = 'TRACE' | kind = tokenrole(language_ref,roleids_ref,32,'tracevalue') | kind = tokenrole(language_ref,roleids_ref,33,'traceoption') then term = 1
-        if kind = tokenrole(language_ref,roleids_ref,15,'addressenv') | kind = tokenrole(language_ref,roleids_ref,14,'addressquoted') | kind = tokenrole(language_ref,roleids_ref,35,'addressresource') then term = 1
-        if kind = tokenrole(language_ref,roleids_ref,39,'addresskind') & spelling = 'NORMAL' then term = 1
-        if depth = 0 & kind = comma & wordpos(operandmode,'arg call') > 0 then term = 1
+        term = emptyrhs
+        if term = 0 & kind >= 0 then term = istermkind[kind + 1]
+        if term = 0 & word \== '' then do
+          select word
+            when 'END' then term = 1
+            when 'NOP' then term = 1
+            when 'LEAVE' then term = 1
+            when 'ITERATE' then term = 1
+            when 'SAY' then term = 1
+            when 'PUSH' then term = 1
+            when 'QUEUE' then term = 1
+            when 'ADDRESS' then term = 1
+            when 'RETURN' then term = 1
+            when 'EXIT' then term = 1
+            when 'OPTIONS' then term = 1
+            when 'ARG' then term = 1
+            when 'PULL' then term = 1
+            when 'DIGITS' then term = 1
+            when 'FUZZ' then term = 1
+            when 'FORM' then term = 1
+            when 'SCIENTIFIC' then term = 1
+            when 'ENGINEERING' then term = 1
+            when 'SIGNAL' then term = 1
+            when 'TRACE' then term = 1
+            otherwise nop
+          end
+        end
+        if term = 0 & kind = r_addresskind & spelling == 'NORMAL' then term = 1
+        if term = 0 & depth = 0 & kind = comma & (operandmode == 'arg' | operandmode == 'call') then term = 1
       end
       if kind = colon & next <> sep then do
         ok = classified.synthetic(sep,last); clause = 1

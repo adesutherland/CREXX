@@ -1,10 +1,11 @@
 /* cREXX License (MIT). Host resource policy, separate from grammar meaning. */
 options levelb
-namespace lllimits expose policy describe names beginpolicy endpolicy advisory allowance admit remaining
+namespace lllimits expose policy describe names beginpolicy endpolicy advisory advisoryrequest allowance admit remaining
 import rxfnsb
 
-policystate: initialiser expose _policydepth _policymodes _policywarned
+policystate: initialiser expose _policydepth _policymodes _policywarned _policyserial _policyrequest
   _policydepth = 0; _policymodes = .int[]; _policywarned = .stem()
+  _policyserial = 0; _policyrequest = 0
   return
 
 /** Select a synchronous tool policy in this worker's module instance.
@@ -14,7 +15,7 @@ policystate: initialiser expose _policydepth _policymodes _policywarned
  * @param warn 1 continues after policy thresholds; 0 selects strict policy.
  * @return Token passed to endpolicy on both normal and signal exits.
  */
-beginpolicy: procedure = .int expose _policydepth _policymodes _policywarned
+beginpolicy: procedure = .int expose _policydepth _policymodes _policywarned _policyserial _policyrequest
   arg warn = 1
   if warn <> 0 & warn <> 1 then do
     assembler signal 'ERROR','LL_RESOURCE_POLICY: mode must be 0 or 1'
@@ -24,25 +25,41 @@ beginpolicy: procedure = .int expose _policydepth _policymodes _policywarned
     assembler signal 'ERROR','LL_RESOURCE_POLICY: scope depth overflow'
     return 0
   end
-  if _policydepth = 0 then _policywarned = .stem()
+  if _policydepth = 0 then do
+    _policywarned = .stem()
+    if _policyserial < 9223372036854775807 then _policyserial = _policyserial + 1
+  end
   _policydepth = _policydepth + 1; _policymodes[_policydepth] = warn
+  _policyrequest = 0
+  if warn = 1 & _policyserial < 9223372036854775807 then _policyrequest = _policyserial
   return _policydepth
 
 /** Restore the enclosing synchronous policy; never reset an owner counter. */
-endpolicy: procedure = .void expose _policydepth _policymodes _policywarned
+endpolicy: procedure = .void expose _policydepth _policymodes _policywarned _policyserial _policyrequest
   arg token = .int
   if token < 1 | token <> _policydepth then do
     assembler signal 'ERROR','LL_RESOURCE_POLICY: scopes must close in LIFO order'
     return
   end
   _policydepth = _policydepth - 1
+  _policyrequest = 0
   if _policydepth = 0 then _policywarned = .stem()
+  else if _policymodes[_policydepth] = 1 & _policyserial < 9223372036854775807 then _policyrequest = _policyserial
   return
 
 /** Whether the current synchronous scope treats resource policy as advice. */
 advisory: procedure = .int expose _policydepth _policymodes
   if _policydepth = 0 then return 0
   return _policymodes[_policydepth]
+
+/** Identity of the warning inventory while the current mode is advisory.
+ * A successful over-threshold admit in the same nonzero request establishes
+ * that its metric has warned. Strict mode and serial exhaustion return zero
+ * so consumers continue using admit. Serial exhaustion changes no policy.
+ * @return A nonzero request identity or zero when no reuse is available.
+ */
+advisoryrequest: procedure = .int expose _policyrequest
+  return _policyrequest
 
 /** Only derived child balances may be exhausted within an advisory scope.
  * User configuration and requested dimensions keep their positive checks.

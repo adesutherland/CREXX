@@ -8,9 +8,12 @@ import tempfile
 
 FORBIDDEN_TARGETS = {
     'rxfnsl_target', 'rxfnsl_target_io', 'rxfnsl_rxas_assemble',
+    'rrxas', 'rrxasopt', 'rrxaspost', 'rrxaspost-image',
+    'rrxas_self_assemble', 'rrxas_aggregate_observe',
+    'performance_prepared_inlining_runner', 'performance_rrxas_selfbuild_runner',
     'llrxas', 'llrxasopt', 'llrxaspost', 'llrxaspost-image',
     'llrxas_self_assemble', 'llrxas_aggregate_observe',
-    'performance_prepared_inlining_runner', 'performance_llrxas_selfbuild_runner',
+    'performance_llrxas_selfbuild_runner',
     'stage-research-compilers', 'stage-research-target-tools',
 }
 

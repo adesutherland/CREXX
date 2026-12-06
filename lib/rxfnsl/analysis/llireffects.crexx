@@ -1,7 +1,6 @@
 /* cREXX License (MIT). Structured effect premises and checked proof results. */
 options levelb
 namespace llireffects expose summary model proof
-import rxfnsb
 import llir
 import llirgraph
 
@@ -60,7 +59,7 @@ summary: class
     arg kind = .string, domain = .string
     i = .int
     if mutable() = 0 then return
-    if domain = '' | wordpos(kind,'read write observe allocate release') = 0 then do; _error = 'LL_IR_EFFECT: invalid domain or kind'; return; end
+    if domain == '' | (kind \== 'read' & kind \== 'write' & kind \== 'observe' & kind \== 'allocate' & kind \== 'release') then do; _error = 'LL_IR_EFFECT: invalid domain or kind'; return; end
     do i = 1 to _domains[0]
       if _kinds[i] = kind & _domains[i] = domain then return
     end
@@ -88,7 +87,7 @@ summary: class
   operand: method = .void
     arg i = .int, mode = .string
     if mutable() = 0 then return
-    if i < 1 | i > _inputs | wordpos(mode,'value borrow escape unknown') = 0 then do
+    if i < 1 | i > _inputs | (mode \== 'value' & mode \== 'borrow' & mode \== 'escape' & mode \== 'unknown') then do
       _error = 'LL_IR_EFFECT: invalid operand mode'; return
     end
     _operands[i] = mode
@@ -96,7 +95,7 @@ summary: class
   result: method = .void
     arg i = .int, availability = .string
     if mutable() = 0 then return
-    if i < 1 | i > _results | wordpos(availability,'normal conditional unknown') = 0 then do
+    if i < 1 | i > _results | (availability \== 'normal' & availability \== 'conditional' & availability \== 'unknown') then do
       _error = 'LL_IR_EFFECT: invalid result availability'; return
     end
     _availability[i] = availability
@@ -104,7 +103,7 @@ summary: class
   control: method = .void
     arg failure = 'unknown', transfer = 'unknown', resume = 'unknown'
     if mutable() = 0 then return
-    if wordpos(failure,'none possible unknown') = 0 | wordpos(transfer,'none possible unknown') = 0 | wordpos(resume,'none possible unknown') = 0 then do
+    if (failure \== 'none' & failure \== 'possible' & failure \== 'unknown') | (transfer \== 'none' & transfer \== 'possible' & transfer \== 'unknown') | (resume \== 'none' & resume \== 'possible' & resume \== 'unknown') then do
       _error = 'LL_IR_EFFECT: invalid control summary'; return
     end
     _failure = failure; _transfer = transfer; _resume = resume
@@ -185,7 +184,7 @@ model: class
   _entrylimit = .int
   _bytelimit = .int
   _error = .string
-  _records = .object[]
+  _records = .llireffects..summary[]
   _present = .int[]
   *: factory
     arg owner = reference .llir..module, profile = .string, version = 1, entries = 1000000, bytes = 67108864
@@ -254,7 +253,7 @@ model: class
     if _entries >= _entrylimit | record.bytes() > _bytelimit - _bytes then do
       _error = 'LL_RESOURCE_LIMIT: ir.effect.model exhausted'; return
     end
-    _records[op] = record as .object; _present[op] = 1; _entries = _entries + 1; _bytes = _bytes + record.bytes()
+    _records[op] = record; _present[op] = 1; _entries = _entries + 1; _bytes = _bytes + record.bytes()
     return
   seal: method = .int
     if _sealed then return valid()
@@ -282,7 +281,7 @@ model: class
       if _entries >= _entrylimit | record.bytes() > _bytelimit - _bytes then do
         _error = 'LL_RESOURCE_LIMIT: ir.effect.model exhausted'; leave
       end
-      _records[op] = record as .object; _present[op] = 1; _entries = _entries + 1; _bytes = _bytes + record.bytes()
+      _records[op] = record; _present[op] = 1; _entries = _entries + 1; _bytes = _bytes + record.bytes()
     end
     _sealed = 1
     return valid()
@@ -293,40 +292,45 @@ model: class
     arg op = .int
     call require(); graph = dereference _owner
     if op < 1 | op > graph.operations() then call bad('LL_IR_EFFECT_ID: operation outside model')
-    return _records[op] as .llireffects..summary
+    return _records[op]
+  atref: method = reference .llireffects..summary
+    arg op = .int
+    call require(); graph = dereference _owner
+    if op < 1 | op > graph.operations() then call bad('LL_IR_EFFECT_ID: operation outside model')
+    return reference _records[op]
   known: method = .int
     arg op = .int
-    record = at(op); return record.complete()
+    rec_ref = atref(op); record = dereference rec_ref; return record.complete()
   reads: method = .int
     arg op = .int, domain = .string
-    record = at(op); return record.isopaque() | record.has('read',domain)
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('read',domain)
   writes: method = .int
     arg op = .int, domain = .string
-    record = at(op); return record.isopaque() | record.has('write',domain)
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('write',domain)
   observes: method = .int
     arg op = .int, domain = .string
-    record = at(op); return record.isopaque() | record.has('observe',domain)
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('observe',domain)
   allocates: method = .int
     arg op = .int, domain = .string
-    record = at(op); return record.isopaque() | record.has('allocate',domain)
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('allocate',domain)
   releases: method = .int
     arg op = .int, domain = .string
-    record = at(op); return record.isopaque() | record.has('release',domain)
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('release',domain)
   operand: method = .string
     arg op = .int, i = .int
-    record = at(op); return record.operandmode(i)
+    rec_ref = atref(op); record = dereference rec_ref; return record.operandmode(i)
   availability: method = .string
     arg op = .int, i = .int
-    record = at(op); return record.availability(i)
+    rec_ref = atref(op); record = dereference rec_ref; return record.availability(i)
   failure: method = .string
     arg op = .int
-    record = at(op); return record.failure()
+    rec_ref = atref(op); record = dereference rec_ref; return record.failure()
   transfer: method = .string
     arg op = .int
-    record = at(op); return record.transfer()
+    rec_ref = atref(op); record = dereference rec_ref; return record.transfer()
   resume: method = .string
     arg op = .int
-    record = at(op); return record.resume()
+    rec_ref = atref(op); record = dereference rec_ref; return record.resume()
 
 /** Checked conclusions have no arbitrary result setter. The public constructor
  * executes the selected bounded rule against exact live index/model owners.
@@ -352,7 +356,7 @@ proof: class
   _work = .int
   *: factory
     arg index = reference .llirgraph..index, effects = reference .llireffects..model, rule = .string, generator = .int, candidate = .int, domain = '', result = 0, work = 1000000
-    i = .int; amount = .int; record = .llireffects..summary
+    i = .int; amount = .int
     _index = index; _effects = effects; _rule = rule; _generator = generator; _candidate = candidate; _domain = domain; _result = result
     _status = 'invalid'; _reason = 'owner.unavailable'; _work = 0
     if <refvalid>(index) = 0 | <refvalid>(effects) = 0 then return
@@ -375,7 +379,7 @@ proof: class
       if result < 1 then do; _status = 'invalid'; _reason = 'result.outside'; return; end
       owner = dereference graph.owner(); operation = owner.operation(generator)
       if result > operation.results() then do; _status = 'invalid'; _reason = 'result.outside'; return; end
-      record = model.at(generator)
+      rec_ref = model.atref(generator); record = dereference rec_ref
       amount = record.inputs() * 2 + record.results() * 2 + record.count() + 4
       if amount > work - _work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
       _work = _work + amount
@@ -415,19 +419,19 @@ proof: class
     op = graph.nextop(generator)
     do while op <> candidate & op > 0
       if _work >= work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
-      _work = _work + 1; record = model.at(op)
-      amount = record.count() * 4 + record.inputs() * 2 + record.results() + 4
+      _work = _work + 1; rec2_ref = model.atref(op); record2 = dereference rec2_ref
+      amount = record2.count() * 4 + record2.inputs() * 2 + record2.results() + 4
       if amount > work - _work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
       _work = _work + amount
       /* Unknown and lifetime effects refuse the proof even if a domain spelling
        * appears unrelated. Without an alias contract that relation is unknown. */
-      if record.complete() = 0 then do; _reason = 'effect.unknown'; return; end
-      if record.failure() <> 'none' | record.transfer() <> 'none' | record.resume() <> 'none' then do; _reason = 'control.changed'; return; end
-      if record.has('write',domain) | record.has('observe',domain) | record.has('allocate',domain) | record.has('release',domain) then do; _reason = 'state.or.observation.changed'; return; end
-      do i = 1 to record.inputs()
+      if record2.complete() = 0 then do; _reason = 'effect.unknown'; return; end
+      if record2.failure() <> 'none' | record2.transfer() <> 'none' | record2.resume() <> 'none' then do; _reason = 'control.changed'; return; end
+      if record2.has('write',domain) | record2.has('observe',domain) | record2.has('allocate',domain) | record2.has('release',domain) then do; _reason = 'state.or.observation.changed'; return; end
+      do i = 1 to record2.inputs()
         if _work >= work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
         _work = _work + 1
-        if record.operandmode(i) <> 'value' then do; _reason = 'borrow.or.escape.unknown'; return; end
+        if record2.operandmode(i) <> 'value' then do; _reason = 'borrow.or.escape.unknown'; return; end
       end
       op = graph.nextop(op)
     end

@@ -236,21 +236,32 @@ catalog: class
     if workranges(extent,2) = 0 then return result
     if reservework(size) = 0 then return result
     call binresize result,size
-    at = 0; written = 0
-    do while written < size & _error = ''
+    at = 0; written = 0; failed = 0
+    do while written < size & failed = 0
       if at >= extent then do
-        call fail('truncated compressed control'); leave
+        call fail('truncated compressed control'); failed = 1; leave
       end
-      control = <at..u8>(at) input; at = at + 1; mask = 1
-      do bit = 0 to 7 while written < size & _error = ''
+      control = <at..u8>(at) input; at = at + 1
+      if control = 0 & at + 8 <= extent & written + 8 <= size then do
+        <at..i64>(written) result = <at..i64>(at) input
+        written = written + 8; at = at + 8; iterate
+      end
+      mask = 1
+      do bit = 0 to 7 while written < size
         if control <and> mask then do
           if at + 2 > extent then do
-            call fail('truncated compressed match'); leave
+            call fail('truncated compressed match'); failed = 1; leave
           end
           first = <at..u8>(at) input; second = <at..u8>(at + 1) input; at = at + 2
           count = (first <shr> 4) + 3; distance = (first <and> 15) * 256 + second + 1
           if distance > written | count > size - written then do
-            call fail('invalid compressed match'); leave
+            call fail('invalid compressed match'); failed = 1; leave
+          end
+          if distance >= 8 then do
+            do while count >= 8
+              <at..i64>(written) result = <at..i64>(written - distance) result
+              written = written + 8; count = count - 8
+            end
           end
           do copied = 1 to count
             <at..u8>(written) result = <at..u8>(written - distance) result
@@ -259,15 +270,15 @@ catalog: class
         end
         else do
           if at >= extent then do
-            call fail('truncated compressed literal'); leave
+            call fail('truncated compressed literal'); failed = 1; leave
           end
           <at..u8>(written) result = <at..u8>(at) input
           written = written + 1; at = at + 1
         end
-        mask = mask * 2
+        mask = mask <shl> 1
       end
     end
-    if at <> extent then call fail('trailing compressed bytes')
+    if failed = 0 & at <> extent then call fail('trailing compressed bytes')
     return result
   records: method = .void
     arg data = .binary, metadata = .int
@@ -492,12 +503,35 @@ catalog: class
   /** Existing metadata identifier bytes; no language-specific name folding. */
   validname: method = .int
     arg name = .string
-    if reservework(<blen>(name as .binary)) = 0 then return 0
-    return llbinmeta..validname(name)
+    bytes = name as .binary; extent = <blen>(bytes)
+    if reservework(extent) = 0 then return 0
+    if extent = 0 then return 0
+    first = <at..u8>(0) bytes
+    if first >= 48 & first <= 57 then return 0
+    at = .int; ch = .int
+    do at = 0 to extent - 1
+      ch = <at..u8>(at) bytes
+      if ch >= 128 | (ch >= 65 & ch <= 90) | (ch >= 97 & ch <= 122) | (ch >= 48 & ch <= 57) then iterate
+      if ch = 46 | ch = 95 | ch = 33 | ch = 63 | ch = 36 | ch = 64 | ch = 35 then iterate
+      return 0
+    end
+    return 1
   fold: method = .string
     arg name = .string
-    if reservework(<blen>(name as .binary)) = 0 then return ''
-    return upper(name)
+    bytes = name as .binary; extent = <blen>(bytes)
+    if reservework(extent) = 0 then return ''
+    if extent = 0 then return ''
+    at = .int; ch = .int; changed = 0
+    do at = 0 to extent - 1
+      ch = <at..u8>(at) bytes
+      if ch >= 128 then return upper(name)
+      if ch >= 97 & ch <= 122 then do
+        <at..u8>(at) bytes = ch - 32
+        changed = 1
+      end
+    end
+    if changed = 0 then return name
+    return bytes as .string
   /** Keys are retained once; sorting moves only integer locator identities. */
   locator: method = .void
     arg key = .string, row = .int

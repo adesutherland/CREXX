@@ -1,0 +1,32 @@
+/* Two call sites share a child after it leaves a permutation and a changed a0. */
+.globals=0
+
+main() .locals=6
+    load r0,1
+    setattrs r0,1
+    load r1,40
+    isetattr1 r0,1,r1
+    load r2,6
+    load r3,0
+loop:
+    call1 r4,argument_count(),r0
+    call1 r5,argument_count(),r0
+    iadd r3,r3,r4
+    iadd r3,r3,r5
+    dec r2
+    bgt loop,r2,0
+    bne failed,r3,12
+    linkattr1 r1,r0,1
+    bne failed,r1,40
+    say "PASS: twelve argument counts, receiver field 40"
+    ret 0
+failed:
+    say "FAIL: recycled argument count or slot binding"
+    ret 1
+
+argument_count() .locals=2
+    icopy r0,a0
+    linkattr1 r1,a1,1
+    swap r0,r1
+    load a0,88
+    ret r1
