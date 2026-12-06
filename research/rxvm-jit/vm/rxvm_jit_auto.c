@@ -324,6 +324,7 @@ static void *cb_acquire_warm_frame(void *raw_rt, uint32_t proc_id, uint32_t dept
     wf->parent = NULL;
     wf->interrupt_table = NULL;
     wf->interrupt_table_owned = 0;
+    wf->reaper_grace_seen = 0;
     st->abi.warm_frames[proc_id][depth] = wf;
     if (!st->wf_proc_seen[proc_id]) {
         st->wf_proc_seen[proc_id] = 1;
@@ -5337,8 +5338,10 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     st->deopt_num_count = 0;
     st->abi.call_depth = 0;
 
+    ctx->reaper.jit_pin_depth++;
     rxvm_auto_ret ret = fn(&st->abi, result_reg, (uint64_t)count,
                            args[0], args[1], args[2], args[3]);
+    ctx->reaper.jit_pin_depth--;
 
     int child_ref_returned = st->ref_returned_in_run;
     st->root_caller_frame = saved_root_caller;
@@ -5351,6 +5354,12 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     }
 
     if (ret.status == RXVM_AUTO_OK) {
+        if (--RXVM_REAPER_COUNTDOWN(ctx) == 0u) {
+            rxvm_reaper_retirement_due(ctx);
+        } else if (ctx->reaper.pending && !ctx->reaper.jit_pin_depth &&
+                   ctx->worker.execution_depth == 1u) {
+            rxvm_reaper_safe_point(ctx);
+        }
         *out_resume_frame = caller;
         *out_resume_pc = return_pc;
         return 1;

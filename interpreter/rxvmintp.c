@@ -4908,6 +4908,7 @@ RX_INLINE stack_frame *frame_f(
         *procedure->frame_free_list = this->prev_free;
         this->prev_free = 0;
         reused_frame = 1;
+        this->is_interrupt_action = 0;
 #ifdef CREXX_VM_PROFILING
         rxvm_profile_record_frame_activation(1, 0, 0);
         profile_reused_frame = 1;
@@ -4972,6 +4973,8 @@ RX_INLINE stack_frame *frame_f(
 
         this = (stack_frame *)rxvm_memory_alloc_bytes(0, frame_size);
         if (!this) return 0;
+        this->is_interrupt_action = 0;
+        this->reaper_grace_seen = 0;
 #ifdef CREXX_VM_PROFILING
         rxvm_profile_record_frame_activation(0, frame_size, value_count);
 #endif
@@ -5140,7 +5143,6 @@ RX_INLINE stack_frame *frame_f(
     this->return_reg = return_reg;
     this->procedure = procedure;
     this->reference_lifetime_flags = 0;
-    this->is_interrupt_action = 0;
     this->caller_arg_base = UINT32_MAX;
     /* Both complete frame extents were checked against INT_MAX above. Reset
      * every active slot on reuse, including globals, a0 and incoming aliases. */
@@ -5225,6 +5227,22 @@ RX_INLINE void free_frame(stack_frame *frame) {
 #ifdef CREXX_VM_PROFILING
     rxvm_profile_panel_frame_released(frame);
 #endif
+}
+
+/* Exceptional/terminal paths account retirements without collecting mid-unwind. */
+static void rxvm_reaper_defer_retirements(rxvm_context *context, size_t count) {
+    uint32_t remaining;
+    if (!count) return;
+    remaining = RXVM_REAPER_COUNTDOWN(context);
+    assert(remaining && remaining <= RXVM_REAPER_RETIREMENT_INTERVAL);
+    if (count < remaining) {
+        RXVM_REAPER_COUNTDOWN(context) = remaining - (uint32_t)count;
+    } else {
+        count -= remaining;
+        RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL -
+                (uint32_t)(count % RXVM_REAPER_RETIREMENT_INTERVAL);
+        context->reaper.pending = 1;
+    }
 }
 
 static void free_external_entry_arguments(stack_frame *frame) {
@@ -5427,6 +5445,7 @@ static void rxvm_checked_frame_fault(stack_frame *, unsigned char, rxinteger, rx
 #include "rxvmregions.inc"
 
 static stack_frame *rxsignal_unwind_to_frame(
+        rxvm_context *context,
         stack_frame *current, stack_frame *target,
         unsigned char fault, rxinteger fault_module, rxinteger fault_address, value *fault_payload,
         const value *diagnostic
@@ -5435,6 +5454,7 @@ static stack_frame *rxsignal_unwind_to_frame(
 #endif
         ) {
     stack_frame *discard;
+    size_t retirements = 0u;
 #ifdef CREXX_VM_PROFILING
     uint64_t frames_discarded = 0;
     uint64_t windows_restored = 0;
@@ -5476,7 +5496,9 @@ static stack_frame *rxsignal_unwind_to_frame(
         rxvm_checked_frame_fault(discard, fault, fault_module, fault_address, fault_payload, diagnostic);
         rxvm_restore_frame_numeric_context(current);
         free_frame(discard);
+        retirements++;
     }
+    rxvm_reaper_defer_retirements(context, retirements);
 
 #ifdef CREXX_VM_PROFILING
     if (profile && profile->enabled)
@@ -5647,6 +5669,535 @@ static void rxvm_checked_entry_failure(rxvm_context *context, stack_frame *frame
 void completely_free_frame(stack_frame *frame) {
     clear_frame(frame);
     (void)rxvm_memory_release(frame);
+}
+
+/* The collector owns no value pointers between passes. Scratch is a depth-first
+ * cursor stack, so wide arrays do not require a breadth-sized work list. */
+struct rxvm_reaper_cursor {
+    const value *owned;
+    size_t next_child;
+};
+
+static void rxvm_reaper_add(uint64_t *total, uint64_t amount) {
+    *total = amount > UINT64_MAX - *total ? UINT64_MAX : *total + amount;
+}
+
+static uint64_t rxvm_reaper_deadline(uint64_t now, uint64_t delay) {
+    return delay > UINT64_MAX - now ? UINT64_MAX : now + delay;
+}
+
+int rxvm_reaper_counter_ns(uint64_t ticks, uint64_t frequency, uint64_t *out) {
+    uint64_t seconds, remainder, fraction;
+    if (!out || !frequency) return 0;
+    seconds = ticks / frequency;
+    remainder = ticks % frequency;
+    if (seconds > UINT64_MAX / UINT64_C(1000000000)) return 0;
+    if (remainder <= UINT64_MAX / UINT64_C(1000000000)) {
+        fraction = remainder * UINT64_C(1000000000) / frequency;
+    } else {
+        /* Rare synthetic/high-frequency input: the ratio remains below 1e9,
+         * so conversion is bounded even where the integer product overflows. */
+        long double scaled = (long double)remainder * 1000000000.0L /
+                             (long double)frequency;
+        /* A double-width long double may round a ratio just below one up.
+         * Clamp that fractional endpoint instead of producing a second. */
+        fraction = scaled >= 1000000000.0L ? UINT64_C(999999999) :
+                                            (uint64_t)scaled;
+    }
+    seconds *= UINT64_C(1000000000);
+    if (fraction > UINT64_MAX - seconds) return 0;
+    *out = seconds + fraction;
+    return 1;
+}
+
+static uint64_t rxvm_reaper_clock(rxvm_reaper_state *reaper) {
+    if (reaper->clock_ns) return reaper->clock_ns(reaper->clock_data);
+#if defined(CREXX_VM_NO_CLOCK)
+    return 0u;
+#elif defined(_WIN32)
+    {
+        LARGE_INTEGER counter, frequency;
+        uint64_t now;
+        if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0 ||
+            !QueryPerformanceCounter(&counter) || counter.QuadPart < 0 ||
+            !rxvm_reaper_counter_ns((uint64_t)counter.QuadPart,
+                                   (uint64_t)frequency.QuadPart, &now)) return 0u;
+        return now;
+    }
+#else
+    {
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
+        return (uint64_t)now.tv_sec * UINT64_C(1000000000) +
+               (uint64_t)now.tv_nsec;
+    }
+#endif
+}
+
+static int rxvm_reaper_push(rxvm_reaper_state *reaper, size_t *depth,
+                            const value *owned) {
+    size_t capacity;
+    struct rxvm_reaper_cursor *replacement;
+
+    if (!owned || (reaper->scratch_limit &&
+                   *depth >= reaper->scratch_limit)) return 0;
+    if (*depth == reaper->scratch_capacity) {
+        capacity = reaper->scratch_capacity ? reaper->scratch_capacity : 16u;
+        if (reaper->scratch_capacity) {
+            if (capacity > SIZE_MAX / 2u) return 0;
+            capacity *= 2u;
+        }
+        if (reaper->scratch_limit && capacity > reaper->scratch_limit)
+            capacity = reaper->scratch_limit;
+        if (capacity <= *depth ||
+            capacity > SIZE_MAX / sizeof(*replacement)) return 0;
+        replacement = realloc(reaper->scratch, capacity * sizeof(*replacement));
+        if (!replacement) return 0;
+        reaper->scratch = replacement;
+        reaper->scratch_capacity = capacity;
+    }
+    reaper->scratch[*depth].owned = owned;
+    reaper->scratch[*depth].next_child = 0u;
+    (*depth)++;
+    return 1;
+}
+
+/* 1 = inert, 0 = native pin, -1 = incomplete/uncertain classification. */
+static int rxvm_reaper_inert_root(rxvm_reaper_state *reaper,
+                                  const value *root, uint64_t *visited) {
+    size_t depth = 0u;
+    if (!root) return -1;
+    (*visited)++;
+    if (rxvm_value_native_ops(root)) return 0;
+    if (!root->max_num_attributes) return 1;
+    if (!root->unlinked_attributes ||
+        !rxvm_reaper_push(reaper, &depth, root)) return -1;
+    while (depth) {
+        struct rxvm_reaper_cursor *cursor = &reaper->scratch[depth - 1u];
+        const value *owned = cursor->owned;
+        if (owned->max_num_attributes && !owned->unlinked_attributes) return -1;
+        if (cursor->next_child < owned->max_num_attributes) {
+            const value *child = owned->unlinked_attributes[cursor->next_child++];
+            if (!child) return -1;
+            (*visited)++;
+            if (rxvm_value_native_ops(child)) return 0;
+            if (child->max_num_attributes &&
+                (!child->unlinked_attributes ||
+                 !rxvm_reaper_push(reaper, &depth, child))) return -1;
+        } else {
+            depth--;
+        }
+    }
+    return 1;
+}
+
+static int rxvm_reaper_inert_frame(rxvm_reaper_state *reaper,
+                                   const stack_frame *frame) {
+    size_t i;
+    size_t a0;
+    uint64_t visited = 0u;
+    int result = -1;
+    for (i = 0u; i < (size_t)frame->procedure->locals; i++) {
+        result = rxvm_reaper_inert_root(reaper, frame->baselocals[i], &visited);
+        if (result != 1) goto classified;
+    }
+    a0 = (size_t)frame->procedure->locals;
+    if (frame->procedure->binarySpace) {
+        if (frame->procedure->binarySpace->globals < 0 ||
+            (size_t)frame->procedure->binarySpace->globals > SIZE_MAX - a0)
+            goto uncertain;
+        a0 += (size_t)frame->procedure->binarySpace->globals;
+    }
+    if (a0 >= frame->number_locals) goto uncertain;
+    result = rxvm_reaper_inert_root(reaper, frame->baselocals[a0], &visited);
+    goto classified;
+uncertain:
+    result = -1;
+classified:
+    rxvm_reaper_add(&reaper->metrics.values_examined, visited);
+    return result;
+}
+
+/* The roster is finite: only this cold pass can enrol fresh physical frames.
+ * No frame, link or owned-value pointer is retained between chunks. */
+static int rxvm_reaper_roster(rxvm_context *context) {
+    rxvm_reaper_state *reaper = &context->reaper;
+    size_t m, p;
+    reaper->roster_tag = reaper->roster_tag == RXVM_REAPER_ROSTER_A
+            ? RXVM_REAPER_ROSTER_B : RXVM_REAPER_ROSTER_A;
+    reaper->rotor_module = reaper->rotor_procedure = 0u;
+    reaper->round_had_item = 0;
+    reaper->cycle_generation = context->semantic_generation;
+    reaper->cycle_module_count = context->num_modules;
+    for (m = 0u; m < context->num_modules; m++) {
+        module *mod = context->modules[m];
+        if (!mod) continue;
+        for (p = 0u; p < mod->procedure_count; p++) {
+            proc_runtime *proc = &mod->procedures[p];
+            stack_frame *frame;
+            if (proc->frame_free_list != &proc->frame_free_list_head) continue;
+            for (frame = proc->frame_free_list_head; frame; frame = frame->prev_free) {
+                rxvm_reaper_add(&reaper->metrics.header_visits, 1u);
+                if (rxvm_memory_owner(frame) != context->worker.memory_worker) {
+                    rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+                    reaper->cycle_incomplete = 1;
+                    return 0;
+                }
+                if (!frame->procedure ||
+                    frame->procedure->frame_free_list != proc->frame_free_list) {
+                    rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+                    reaper->cycle_incomplete = 1;
+                    continue;
+                }
+                frame->reaper_grace_seen = (unsigned char)(
+                        (frame->reaper_grace_seen & ~RXVM_REAPER_ROSTER_MASK) |
+                        reaper->roster_tag);
+                rxvm_reaper_add(&reaper->metrics.roster_frames, 1u);
+            }
+        }
+    }
+    return 1;
+}
+
+/* Fresh catalogue/list lookup each time. A full round with no matching cached
+ * item completes the roster; one item rotates to the next procedure. Searching
+ * a long processed prefix is itself an admitted soft-budget overrun. */
+static stack_frame **rxvm_reaper_next(rxvm_context *context,
+                                      proc_runtime **owner) {
+    rxvm_reaper_state *reaper = &context->reaper;
+    for (;;) {
+        module *mod;
+        proc_runtime *proc;
+        stack_frame **link;
+        if (reaper->rotor_module >= context->num_modules) {
+            reaper->rotor_module = reaper->rotor_procedure = 0u;
+            if (!reaper->round_had_item) return NULL;
+            reaper->round_had_item = 0;
+        }
+        if (!context->num_modules) return NULL;
+        mod = context->modules[reaper->rotor_module];
+        if (!mod || reaper->rotor_procedure >= mod->procedure_count) {
+            reaper->rotor_module++;
+            reaper->rotor_procedure = 0u;
+            continue;
+        }
+        proc = &mod->procedures[reaper->rotor_procedure++];
+        if (proc->frame_free_list != &proc->frame_free_list_head) continue;
+        for (link = proc->frame_free_list; *link; link = &(*link)->prev_free) {
+            stack_frame *frame = *link;
+            rxvm_reaper_add(&reaper->metrics.header_visits, 1u);
+            if ((frame->reaper_grace_seen & RXVM_REAPER_ROSTER_MASK) !=
+                    reaper->roster_tag) continue;
+            reaper->round_had_item = 1;
+            *owner = proc;
+            return link;
+        }
+    }
+}
+
+static void rxvm_reaper_end_cycle(rxvm_reaper_state *reaper, uint64_t live,
+                                  uint64_t completion, int complete) {
+    uint64_t delay = RXVM_REAPER_BASE_COOLDOWN_NS;
+    rxvm_reaper_add(complete ? &reaper->metrics.completed_cycles :
+                               &reaper->metrics.aborted_cycles, 1u);
+    if (completion && completion >= reaper->cycle_started_ns) {
+        uint64_t elapsed = completion - reaper->cycle_started_ns;
+        rxvm_reaper_add(&reaper->metrics.cycle_wall_time_ns, elapsed);
+        if (elapsed > reaper->metrics.maximum_cycle_wall_time_ns)
+            reaper->metrics.maximum_cycle_wall_time_ns = elapsed;
+    }
+    if (live <= RXVM_REAPER_LOW_BYTES) {
+        reaper->pressure_active = 0;
+        reaper->no_yield_level = 0;
+    } else if (complete) {
+        if (reaper->cycle_released_bytes || reaper->cycle_grace_granted) {
+            reaper->no_yield_level = 0;
+        } else {
+            if (reaper->no_yield_level < 2u) reaper->no_yield_level++;
+            rxvm_reaper_add(&reaper->metrics.no_yield_collections, 1u);
+        }
+        delay <<= reaper->no_yield_level;
+    }
+    reaper->next_base_ns = rxvm_reaper_deadline(
+            completion, RXVM_REAPER_BASE_COOLDOWN_NS);
+    reaper->next_retry_ns = rxvm_reaper_deadline(completion, delay);
+    reaper->last_completion_live_bytes = live;
+    reaper->cycle_active = 0;
+    reaper->next_slice_ns = 0u;
+}
+
+/* Called only at completed semantic boundaries, including the outlined-handler
+ * facade. In particular free_frame() itself never invokes this service. */
+static RXVM_HELPER_NOINLINE RXVM_HELPER_COLD
+void rxvm_reaper_service(rxvm_context *context) {
+    rxvm_worker *worker;
+    rxvm_reaper_state *reaper;
+    decplugin *decimal;
+    uniplugin *unicode;
+    uint64_t live, start, completion, deadline;
+    uint64_t released = 0u;
+    size_t work_items = 0u;
+    int complete = 0, aborted = 0, clock_failed = 0;
+
+    if (!context) return;
+    worker = &context->worker;
+    reaper = &context->reaper;
+    if (!reaper->pending) return;
+    if (reaper->collecting || reaper->jit_pin_depth || worker->execution_depth != 1u ||
+        worker->state != RXVM_WORKER_RUNNING ||
+        context->active.diagnostic_callout || context->active.invocation_boundary ||
+        !rxvm_worker_is_current_thread_owner(worker)) {
+        rxvm_reaper_add(&reaper->metrics.deferred_polls, 1u);
+        return;
+    }
+    RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
+    reaper->pending = 0;
+    rxvm_reaper_add(&reaper->metrics.polls, 1u);
+    rxvm_reaper_add(&reaper->metrics.timer_polls, 1u);
+    start = rxvm_reaper_clock(reaper);
+    if (!start) {
+        rxvm_reaper_add(&reaper->metrics.clock_failures, 1u);
+        if (reaper->cycle_active) {
+            rxvm_reaper_end_cycle(reaper, reaper->last_completion_live_bytes, 0u, 0);
+            reaper->clock_recovery = 1;
+        }
+        return;
+    }
+    if (reaper->clock_recovery) {
+        reaper->clock_recovery = 0;
+        reaper->next_base_ns = rxvm_reaper_deadline(
+                start, RXVM_REAPER_BASE_COOLDOWN_NS);
+        reaper->next_retry_ns = reaper->next_base_ns;
+    }
+    if (reaper->cycle_active) {
+        if (start < reaper->next_slice_ns) {
+            rxvm_reaper_add(&reaper->metrics.duty_polls, 1u);
+            return;
+        }
+        rxvm_reaper_add(&reaper->metrics.continuation_polls, 1u);
+        rxvm_reaper_add(&reaper->metrics.pressure_checks, 1u);
+        if (!rxvm_memory_worker_pressure(worker->memory_worker, &live, NULL)) {
+            rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+            rxvm_reaper_end_cycle(reaper, reaper->last_completion_live_bytes, start, 0);
+            return;
+        }
+        if (live <= RXVM_REAPER_LOW_BYTES) {
+            rxvm_reaper_add(&reaper->metrics.low_cancellations, 1u);
+            rxvm_reaper_end_cycle(reaper, live, start, 0);
+            return;
+        }
+        if (reaper->cycle_generation != context->semantic_generation ||
+            reaper->cycle_module_count != context->num_modules) {
+            rxvm_reaper_add(&reaper->metrics.catalogue_aborts, 1u);
+            rxvm_reaper_end_cycle(reaper, live, start, 0);
+            return;
+        }
+    } else {
+        if (start < reaper->next_base_ns) {
+            rxvm_reaper_add(&reaper->metrics.cooldown_polls, 1u);
+            return;
+        }
+        /* Every new-cycle probe is timer-first, including low/backoff probes. */
+        reaper->next_base_ns = rxvm_reaper_deadline(
+                start, RXVM_REAPER_BASE_COOLDOWN_NS);
+        rxvm_reaper_add(&reaper->metrics.pressure_checks, 1u);
+        if (!rxvm_memory_worker_pressure(worker->memory_worker, &live, NULL)) {
+            rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+            return;
+        }
+        if (live <= RXVM_REAPER_LOW_BYTES) {
+            reaper->pressure_active = 0;
+            reaper->no_yield_level = 0;
+            reaper->next_retry_ns = reaper->next_base_ns;
+        } else if (live >= RXVM_REAPER_HIGH_BYTES) {
+            reaper->pressure_active = 1;
+        }
+        if (!reaper->pressure_active) {
+            rxvm_reaper_add(&reaper->metrics.below_pressure_polls, 1u);
+            return;
+        }
+        if (start < reaper->next_retry_ns) {
+            if (live < reaper->last_completion_live_bytes ||
+                live - reaper->last_completion_live_bytes < RXVM_REAPER_GROWTH_BYTES) {
+                rxvm_reaper_add(&reaper->metrics.backoff_polls, 1u);
+                return;
+            }
+            rxvm_reaper_add(&reaper->metrics.growth_overrides, 1u);
+        }
+    }
+
+    reaper->collecting = 1;
+    rxvm_reaper_add(&reaper->metrics.collections, 1u);
+    deadline = rxvm_reaper_deadline(start, RXVM_REAPER_SLICE_NS);
+    if (!reaper->cycle_active) {
+        reaper->cycle_active = 1;
+        reaper->cycle_started_ns = start;
+        reaper->cycle_released_bytes = 0u;
+        reaper->cycle_grace_granted = 0;
+        reaper->cycle_incomplete = 0;
+        rxvm_reaper_add(&reaper->metrics.cycles_started, 1u);
+        if (!rxvm_reaper_roster(context)) {
+            aborted = 1;
+            goto chunk_finished;
+        }
+    }
+    decimal = (decplugin *)rxvmplugin_instance_set_get(
+            &context->plugin_instances, RXVM_PLUGIN_DECIMAL);
+    unicode = (uniplugin *)rxvmplugin_instance_set_get(
+            &context->plugin_instances, RXVM_PLUGIN_UNICODE);
+
+    for (;;) {
+        proc_runtime *procedure = NULL;
+        stack_frame **link = rxvm_reaper_next(context, &procedure);
+        stack_frame *frame;
+        int inert;
+        uint64_t now;
+        if (!link) {
+            aborted = reaper->cycle_incomplete != 0;
+            complete = !aborted;
+            break;
+        }
+        if (work_items) {
+            /* A later search may exhaust the remaining budget. Leave its
+             * matching item rostered for a fresh lookup in a later chunk. */
+            now = rxvm_reaper_clock(reaper);
+            if (!now || now < start) {
+                aborted = clock_failed = 1;
+                break;
+            }
+            if (now >= deadline) break;
+        }
+        frame = *link;
+        if (rxvm_memory_owner(frame) != worker->memory_worker) {
+            rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+            reaper->cycle_incomplete = 1;
+            aborted = 1;
+            break;
+        }
+        frame->reaper_grace_seen &= (unsigned char)~RXVM_REAPER_ROSTER_MASK;
+        work_items++;
+        rxvm_reaper_add(&reaper->metrics.frames_examined, 1u);
+        if (!frame->procedure || frame->procedure->locals < 0 ||
+            !frame->baselocals ||
+            (size_t)frame->procedure->locals >= frame->number_locals ||
+            frame->number_locals > frame->nominal_number_locals ||
+            frame->procedure->frame_free_list != procedure->frame_free_list ||
+            frame->invocation || frame->interrupt_stack ||
+            frame->interrupt_table_owned || frame->reference_lifetime_flags) {
+            rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+            reaper->cycle_incomplete = 1;
+        } else if (!(frame->reaper_grace_seen & RXVM_REAPER_GRACE_FLAG)) {
+            frame->reaper_grace_seen |= RXVM_REAPER_GRACE_FLAG;
+            reaper->cycle_grace_granted = 1;
+            rxvm_reaper_add(&reaper->metrics.grace_skips, 1u);
+        } else if (frame->decimal_loaded_here || frame->unicode_loaded_here ||
+                   (frame->decimal && frame->decimal != decimal) ||
+                   (frame->unicode && frame->unicode != unicode)) {
+            rxvm_reaper_add(&reaper->metrics.plugin_skips, 1u);
+        } else if (decimal && decimal->num_context == &frame->num_context) {
+            rxvm_reaper_add(&reaper->metrics.decimal_context_skips, 1u);
+        } else {
+            inert = rxvm_reaper_inert_frame(reaper, frame);
+            if (inert != 1) {
+                rxvm_reaper_add(inert == 0 ? &reaper->metrics.native_skips :
+                                           &reaper->metrics.scratch_skips, 1u);
+                if (inert < 0) reaper->cycle_incomplete = 1;
+            } else {
+                uint64_t before = live;
+                uint64_t destruction_start = rxvm_reaper_clock(reaper);
+                uint64_t destruction_end;
+                *link = frame->prev_free;
+                frame->prev_free = NULL;
+                completely_free_frame(frame);
+                destruction_end = rxvm_reaper_clock(reaper);
+                if (destruction_end >= destruction_start && destruction_start) {
+                    uint64_t duration = destruction_end - destruction_start;
+                    rxvm_reaper_add(&reaper->metrics.destruction_time_ns, duration);
+                    if (duration > reaper->metrics.maximum_destruction_time_ns)
+                        reaper->metrics.maximum_destruction_time_ns = duration;
+                }
+                rxvm_reaper_add(&reaper->metrics.frames_evicted, 1u);
+                rxvm_reaper_add(&reaper->metrics.pressure_checks, 1u);
+                if (!rxvm_memory_worker_pressure(worker->memory_worker, &live, NULL)) {
+                    live = before;
+                    rxvm_reaper_add(&reaper->metrics.state_skips, 1u);
+                    aborted = 1;
+                }
+                if (live <= before) rxvm_reaper_add(&released, before - live);
+            }
+        }
+        /* At least one whole work item is allowed even after roster/search
+         * uses the budget. No inspection proof crosses this boundary. */
+        now = rxvm_reaper_clock(reaper);
+        if (!now || now < start) {
+            aborted = 1;
+            clock_failed = 1;
+            break;
+        }
+        if (aborted || live <= RXVM_REAPER_LOW_BYTES) {
+            if (reaper->cycle_incomplete) aborted = 1;
+            complete = !aborted;
+            break;
+        }
+        if (now >= deadline) break;
+    }
+chunk_finished:
+    rxvm_reaper_add(&reaper->metrics.bytes_released, released);
+    rxvm_reaper_add(&reaper->cycle_released_bytes, released);
+    completion = rxvm_reaper_clock(reaper);
+    if (clock_failed || !completion || completion < start) {
+        rxvm_reaper_add(&reaper->metrics.clock_failures, 1u);
+        rxvm_reaper_end_cycle(reaper, live, 0u, 0);
+        reaper->clock_recovery = 1;
+        reaper->next_base_ns = reaper->next_retry_ns = UINT64_MAX;
+    } else {
+        uint64_t duration = completion - start;
+        uint64_t delay = duration > UINT64_MAX / 19u
+                ? UINT64_MAX : duration * 19u;
+        if (delay < RXVM_REAPER_MIN_SLICE_GAP_NS)
+            delay = RXVM_REAPER_MIN_SLICE_GAP_NS;
+        rxvm_reaper_add(&reaper->metrics.collection_time_ns, duration);
+        if (duration > reaper->metrics.maximum_collection_time_ns)
+            reaper->metrics.maximum_collection_time_ns = duration;
+        if (duration > RXVM_REAPER_SLICE_NS)
+            rxvm_reaper_add(&reaper->metrics.slice_overruns, 1u);
+        if (complete || aborted) {
+            uint64_t recovery = rxvm_reaper_deadline(completion, delay);
+            rxvm_reaper_end_cycle(reaper, live, completion, complete);
+            /* Finishing a cycle must not bypass recovery from its final
+             * atomic overrun. Growth cannot bypass this new-cycle floor. */
+            if (reaper->next_base_ns < recovery) reaper->next_base_ns = recovery;
+            if (reaper->next_retry_ns < recovery) reaper->next_retry_ns = recovery;
+        } else {
+            reaper->next_slice_ns = rxvm_reaper_deadline(completion, delay);
+            reaper->last_completion_live_bytes = live;
+            rxvm_reaper_add(&reaper->metrics.slice_yields, 1u);
+        }
+    }
+    /* Scratch capacity is reusable, but stale cursor contents are never read:
+     * each root classification starts at depth zero and overwrites its stack. */
+    reaper->collecting = 0;
+}
+
+RXVM_HELPER_NOINLINE RXVM_HELPER_COLD
+void rxvm_reaper_safe_point(rxvm_context *context) {
+#ifdef _WIN32
+    DWORD saved_last_error = GetLastError();
+#endif
+    int saved_errno = errno;
+    /* Optional reclamation must not replace a just-returned native error. */
+    rxvm_reaper_service(context);
+    errno = saved_errno;
+#ifdef _WIN32
+    SetLastError(saved_last_error);
+#endif
+}
+
+RXVM_HELPER_NOINLINE RXVM_HELPER_COLD
+void rxvm_reaper_retirement_due(rxvm_context *context) {
+    RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
+    context->reaper.pending = 1;
+    rxvm_reaper_safe_point(context);
 }
 
 /* Bytecode initializer callouts use this one cold owner, in all handler
@@ -5872,6 +6423,7 @@ if (is_interrupt && temp_frame->is_interrupt_action) { \
         value_zero(interrupt_action_value); \
         rc = (int)is_interrupt; \
         free_frame(temp_frame); \
+        rxvm_reaper_defer_retirements(context, 1u); \
         RXVM_HANDLER_FINISH(); \
     } \
     value_zero(interrupt_action_value); \
@@ -6921,7 +7473,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_AUTO_CALL_ENTRY
 #define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(rxvm_state->jit_auto, __VA_ARGS__)
 #undef RXVM_AUTO_SUBCALL_RETURN_CHECK
-#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) RXVM_HANDLER_FINISH(); } while (0)
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) { rxvm_reaper_defer_retirements(context, 1u); RXVM_HANDLER_FINISH(); } } while (0)
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(rxvm_state->jit_auto, rxvm_state->jit_native_call_entry, __VA_ARGS__)
@@ -8846,7 +9398,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_RXBIN_CORRUPTION,
                                           "Invalid interrupted call mapping");
         }
-        VM_ACTIVATE_FRAME(rxsignal_unwind_to_frame(current_frame, signal_handler.frame,
+        VM_ACTIVATE_FRAME(rxsignal_unwind_to_frame(context, current_frame, signal_handler.frame,
                 last_interrupt, last_interrupted_module[last_interrupt],
                 last_interrupted_address[last_interrupt], interrupt_object[last_interrupt],
                 &diagnostic_owners[last_interrupt] RXVM_PROFILE_UNWIND_STATE),
@@ -8973,6 +9525,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                     rxvm_signal_diagnostic_copy(&diagnostic_owners[signal_value->int_value], signal_value);
                     diagnostic_owners[signal_value->int_value].int_value = diagnostic_has_owner(signal_value);
                 }
+                RXVM_REAPER_SAFEPOINT();
                 RXVM_SELECTED_DISPATCH();
             } else {
                 /* A CREXX Procedure */
@@ -9524,7 +10077,7 @@ START_OF_INSTRUCTIONS
 #undef RXVM_AUTO_CALL_ENTRY
 #define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(jit_auto, __VA_ARGS__)
 #undef RXVM_AUTO_SUBCALL_RETURN_CHECK
-#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) RXVM_HANDLER_FINISH(); } while (0)
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) { rxvm_reaper_defer_retirements(context, 1u); RXVM_HANDLER_FINISH(); } } while (0)
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(jit_auto, jit_native_call_entry, __VA_ARGS__)
@@ -9596,7 +10149,8 @@ START_OF_INSTRUCTIONS
         }                                                                       \
     } while (0)
 #undef RXVM_EXTERNAL_SAFEPOINT
-#define RXVM_EXTERNAL_SAFEPOINT() RXVM_SPARSE_OBSERVE()
+#define RXVM_EXTERNAL_SAFEPOINT()                                              \
+    do { RXVM_REAPER_SAFEPOINT(); RXVM_SPARSE_OBSERVE(); } while (0)
 #undef DISPATCH
 #define DISPATCH RXVM_SPARSE_OWNER_DISPATCH()
 
@@ -9888,6 +10442,7 @@ START_OF_INSTRUCTIONS
             free_external_entry_arguments(current_frame);
         }
         free_frame(current_frame);
+        rxvm_reaper_defer_retirements(context, 1u);
         current_frame = temp_frame;
     }
 
@@ -10033,6 +10588,13 @@ START_OF_INSTRUCTIONS
 #undef rc
 #undef context
 
+static void rxvm_reaper_promote_pending(rxvm_context *context) {
+    /* The enclosing payload/native callback may still be live. Do not collect
+     * here; its next completed outer return can take the existing zero edge. */
+    if (context->worker.execution_depth == 1u && context->reaper.pending)
+        RXVM_REAPER_COUNTDOWN(context) = 1u;
+}
+
 static int run_with_signal(rxvm_context *context, int argc, char *argv[],
                            int *callback_signal, value *diagnostic_out,
                            rxvm_captured_signal *capture_out) {
@@ -10083,6 +10645,7 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
                 RXVM_WORKER_TRANSITION_OK) {
             abort();
         }
+        rxvm_reaper_promote_pending(context);
         return 255;
     }
     shared_decimal = (decplugin *)rxvmplugin_instance_set_get(
@@ -10123,6 +10686,7 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
     if (jit_recursive_comparison.path)
         rxvm_jit_recursive_comparison_report(&jit_recursive_comparison, rc);
 #endif
+    rxvm_reaper_promote_pending(context);
     return rc;
 }
 

@@ -148,6 +148,7 @@ RXVM_HANDLER(RET_INT,
                 complete_root_arguments(context, temp_frame);
                 rc = (int) op1I;
                 free_frame(temp_frame);
+                rxvm_reaper_defer_retirements(context, 1u);
                 arguments_array = 0;
                 RXVM_HANDLER_FINISH();
             }
@@ -155,7 +156,7 @@ RXVM_HANDLER(RET_INT,
             HANDLE_INTERRUPT_ACTION_RETURN()
             free_frame(temp_frame);
             RXVM_AUTO_SUBCALL_RETURN_CHECK();
-            VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+            VM_SELECT_RETURN(next_pc);
             if (is_interrupt == RXSIGNAL_BREAKPOINT)
                 VM_RESUME_INTERRUPTED(is_interrupt);
             DISPATCH;

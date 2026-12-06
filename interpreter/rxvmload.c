@@ -420,6 +420,8 @@ static int rxinimod_common(rxvm_context *context,
     context->worker.owner_thread_token = 0;
     context->worker.execution_depth = 0u;
     context->worker.state = RXVM_WORKER_UNINITIALIZED;
+    memset(&context->reaper, 0, sizeof(context->reaper));
+    RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
     context->owns_runtime = owns_runtime;
     context->program_generation = 0;
     if (!rxvm_worker_initialize(&context->worker, runtime)) {
@@ -677,6 +679,10 @@ void rxfremod(rxvm_context *context) {
     /* Release immutable program storage only after all worker-owned values,
      * references, providers, sessions and native code are unreachable. */
     rxvm_program_generation_release_context(context);
+
+    free(context->reaper.scratch);
+    context->reaper.scratch = NULL;
+    context->reaper.scratch_capacity = 0u;
 
     rxvm_memory_report_if_requested(rxvm_runtime_memory_context(runtime));
 

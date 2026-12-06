@@ -406,23 +406,27 @@ To minimize heap allocation overhead, the VM uses a custom call stack model. `st
 
 ```c
 struct stack_frame {
+    rxvm_invocation *invocation;     /* Owned checked-call pin, never caller storage */
     stack_frame *prev_free;          /* Pointer to next free recycled frame */
     stack_frame *parent;             /* Caller stack frame */
     proc_runtime *procedure;         /* Executing runtime procedure state */
     bin_code *return_pc;             /* Program Counter to return to */
+    size_t signal_parent_address;    /* Suspended PC for a real signal handler; SIZE_MAX otherwise */
     value *return_reg;               /* Target register for return values */
-    unsigned char has_reference_lifetimes; /* Frame-owned storage has references */
     size_t number_locals;            /* Number of local registers */
     size_t nominal_number_locals;    /* Procedure-declared local count */
     size_t number_args;              /* Argument count for the frame */
+    unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks */
     unsigned char is_interrupt;      /* Signal currently being handled, or zero */
-    uint32_t caller_arg_base;         /* First caller call-window argument */
+    unsigned char is_interrupt_action; /* Interrupt handler return value is action-aware */
+    unsigned char reaper_grace_seen; /* Private grace/roster flags in existing padding */
+    uint32_t caller_arg_base;        /* First caller call-window argument, or UINT32_MAX */
     interrupt_entry *interrupt_table; /* Shared or frame-owned signal policy */
     unsigned char interrupt_table_owned; /* Frame owns and must free the table */
+    char decimal_loaded_here;        /* Whether this frame loaded decimal support */
     interrupt_saved_entry *interrupt_stack; /* Block-scoped signal handler saves */
     numeric_context num_context;     /* Numeric context for the procedure */
     struct decplugin *decimal;       /* Decimal plugin context */
-    char decimal_loaded_here;        /* Whether this frame loaded decimal support */
     struct uniplugin *unicode;       /* Unicode plugin context */
     char unicode_loaded_here;        /* Whether this frame loaded Unicode support */
     value **baselocals;              /* Array of initial / fixed pointers */
@@ -501,6 +505,61 @@ plugin instance cleanup when a frame is finally destroyed. Signal-stack
 cleanup never allocates while unwinding or destroying a frame.
 The `SAFE_RECYCLED_STACKFRAMES` build-time debug guard can additionally zero
 locals on reuse.
+
+Long-running invocations also have synchronous owner-thread pressure relief
+for inactive cached frames. Each continuing return decrements a private
+32-bit counter; its zero edge, every 524,288 retirements, enters a cold service.
+New collection cycles check a monotonic two-second deadline before reading
+existing owner-local allocation capacity. The initial high/low watermarks are 256/192
+MiB. These are internal policy values, not public tuning controls or a hard
+memory cap. Ordinary value allocation, resize, reset, MOVE and free routes
+have no collector tracking hooks. On the qualified 64-bit layout the counter
+uses worker padding, cold state lives at the context tail, and frame geometry
+and established hot context offsets are preserved.
+
+The reaper walks only canonical procedure recyclers. A new physical frame
+survives its first encounter; reuse does not reset that grace. Before eviction,
+the service checks all physically owned local and `a0` backing trees, including
+inactive attribute capacity. It excludes borrowed globals/arguments and never
+follows links or reference targets. Native payloads, frame-owned plugin state,
+borrowed decimal numeric contexts and unresolved retirement state pin a frame.
+Incomplete scratch classification leaves the candidate intact. Eligible
+victims are unlinked before ordinary `completely_free_frame()` destruction.
+
+Collection uses five-millisecond **soft slices**. One cold header census stamps
+a finite roster in the existing grace byte, preserving the grace bit. Fresh
+physical frames remain outside that roster until a later cycle. Each chunk
+resolves current catalogue indices and cache heads afresh, rotates procedures
+after a work item, and establishes eligibility again before unlinking. No
+frame/value/list-link pointer or inspection proof is carried across interpreter
+execution. Scratch failure leaves storage intact and marks incomplete coverage;
+it cannot count as a completed zero-yield cycle. Catalogue changes abort
+continuation before the saved numeric position is used.
+
+The clock stops admission of further candidates after the budget. An initial
+header walk, prefix search or one whole frame's classification/destruction may
+overrun; at least one matching work item is allowed for progress. Windows uses
+checked high-resolution `QueryPerformanceCounter` conversion. The collector
+preserves native error state and does not change system timer resolution.
+
+Native/unwind completion drains deferred work. A nested execution exit can
+shorten the outer countdown to one, allowing its next completed return to
+service debt without collecting inside a payload callback or adding a pending
+test to every return. An unfinished cycle alone creates no pending debt and
+cannot trigger a native/nested shortcut. Continuation requires another real
+524,288-return countdown and a completion-based delay of
+`max(100 ms, 19 * previous chunk elapsed)`. This targets roughly five percent
+of elapsed time, without a CPU quota or wall-time service guarantee. Early
+polls do not postpone that deadline; memory growth cannot bypass it. A completed
+cycle retains its two-second minimum, extended by the final chunk's duty
+recovery when longer. Only completed zero-yield cycles back off to four/eight
+seconds; growth can bypass that longer retry after the base deadline. Chunk
+pause time and logical-cycle wall time are separate metrics.
+There is no background value collector or strict pause
+bound: active/pinned storage remains live and one cached frame can own a large
+tree. Released allocator capacity and process RSS are separate measurements.
+The design, qualification boundaries and deferred alternatives are in
+[VM-RETAIN-01](../../performance/VM-RETAINED-STORAGE.md).
 
 Counted argument-bearing bytecode calls record the first register in the
 caller's contiguous call window. `CALL R,P,R` and `DCALL R,R,R` capture the

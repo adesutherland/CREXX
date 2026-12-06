@@ -1,0 +1,326 @@
+/* VM-RETAIN-01: observations happen inside this continuous root invocation.
+ * Native controls change only the private clock/pending/failure seam; real
+ * CALL/RET, aliases, weak references and signal unwinding own frame lifetime.
+ */
+.globals=3
+.meta "reapertest.run"="b" ".int" main() ""
+.meta "reapertest.nested"="b" ".int" nested() ""
+.meta "reapertest.nested_short"="b" ".int" nested_short() ""
+.meta "reapertest.control"="b" ".int" control() "phase=.int"
+.meta "reapertest.fill"="b" ".object" fill() "kind=.int"
+.meta "reapertest.nested_probe"="b" ".int" nested_probe() ""
+.meta "reapertest.raw_handler"="b" ".int" raw_handler() "event=.object"
+.meta "reapertest.cycle_probe"="b" ".int" cycle_probe() ""
+
+main() .locals=36 .expose=reapertest.run
+    load g1,0
+    load r30,1
+    load r31,0
+    call r0,control(),r30
+    /* Native control supplies interval+1, so this crosses the real cadence. */
+    copy r4,r0
+low_loop:
+    call r0,leaf()
+    isub r4,r4,1
+    igt r0,r4,0
+    brt low_loop,r0
+    load r31,1
+    call r0,control(),r30
+    load r31,2
+    call r0,control(),r30
+    load r31,3
+    call r0,control(),r30
+
+    /* Exercise the register, float and string return placements as well as
+     * the immediate integer and plain RET paths used by the resource cases. */
+    call r1,return_register()
+    ieq r0,r1,37
+    brf fail,r0
+    call r1,return_float()
+    feq r0,r1,37.5
+    brf fail,r0
+    call r1,return_string()
+    seq r0,r1,"return intact"
+    brf fail,r0
+
+    /* Borrowed argument mutation must survive later frame destruction. */
+    load r9,7
+    swap r32,r9
+    load r31,1
+    call r0,mutate(),r31
+    swap r9,r32
+    ieq r0,r9,12
+    brf fail,r0
+
+    load r31,0
+    call g0,fill(),r30
+    call r0,victim_a()
+    call r0,victim_b()
+    refvalid r0,g2
+    brt fail,r0
+    load r31,4
+    call r0,control(),r30
+    load r31,5
+    call r0,control(),r30
+    call r0,finish_cycle()
+    load r31,6
+    call r0,control(),r30
+    /* Reuse the same physical helper with tiny data after its grace pass. */
+    call r0,victim_a()
+    load r31,7
+    call r0,control(),r30
+    load r31,8
+    call r0,control(),r30
+    refvalid r0,g2
+    brt fail,r0
+    load r2,0
+    bgetu8 r3,g0,r2
+    ieq r0,r3,37
+    brf fail,r0
+
+    call r0,deep_tree()
+    call r0,wide_tree()
+    call r0,native_tree()
+    load r31,9
+    call r0,control(),r30
+    sigbr scratch_caught,"INVALID_ARGUMENTS"
+    load r31,10
+    call r0,control(),r30
+    br fail
+scratch_caught:
+    load r31,11
+    call r0,control(),r30
+    load r31,12
+    call r0,control(),r30
+
+    /* Cache a plain-RET frame for the defensive decimal-borrow pin probe. */
+    call decimal_owner()
+    load r31,13
+    call r0,control(),r30
+    load r31,14
+    call r0,control(),r30
+    load r31,15
+    call r0,control(),r30
+    call r0,leaf()
+    load r31,16
+    call r0,control(),r30
+    load r31,17
+    call r0,control(),r30
+    load r31,18
+    call r0,control(),r30
+    load r31,19
+    call r0,control(),r30
+    load r31,20
+    call r0,control(),r30
+    load r31,21
+    call r0,control(),r30
+    load r31,22
+    call r0,control(),r30
+
+    /* These callbacks reenter from value operations, outside CALL's native
+     * completion hook. The following real RETURN must consume promoted debt. */
+    load r31,7
+    call r12,fill(),r30
+    copy r13,r12
+    ieq r0,r13,41
+    brf fail,r0
+    call r0,leaf()
+    load r31,23
+    call r0,control(),r30
+    load r12,0
+    call r0,leaf()
+    load r31,24
+    call r0,control(),r30
+
+    /* No bytecode RETURN intervenes between raw native handler and control. */
+    sigcall raw_handler(),"OTHER"
+    signal "OTHER","native completion debt probe"
+    load r31,25
+    call r0,control(),r30
+    load r31,1
+    call r0,roster_pair(),r30
+    call r0,roster_other()
+    load r31,26
+    call r0,control(),r30
+    load r31,27
+    call r0,control(),r30
+    load r31,28
+    call r0,control(),r30
+    call r0,roster_other()
+    call r0,finish_cycle()
+    load r31,29
+    call r0,control(),r30
+    /* These lifecycle probes use explicit private poll requests; the earlier
+     * progress loop proves the real N-return continuation requirement. */
+    load r31,30
+    call r0,control(),r30
+    load r31,31
+    call r0,control(),r30
+    call r0,leaf()
+    load r31,32
+    call r0,control(),r30
+    load r31,33
+    call r0,control(),r30
+    load r31,34
+    call r0,control(),r30
+    load r31,35
+    call r0,control(),r30
+    call r0,leaf()
+    load r31,36
+    call r0,control(),r30
+    load r31,37
+    call r0,control(),r30
+    load r31,38
+    call r0,control(),r30
+    load r31,39
+    call r0,control(),r30
+    ret 37
+fail:
+    signal "FAILURE","VM-RETAIN-01 result/reference/copyback mismatch"
+    ret 1
+
+/* The outer recursive frame retires last, placing the native prefix ahead of
+ * its inert tail in one real procedure cache. The next procedure is separate. */
+roster_pair() .locals=14
+    load r10,1
+    ieq r0,a1,0
+    brt roster_tail,r0
+    load r11,8
+    call r1,fill(),r10
+    load r11,0
+    call r0,roster_pair(),r10
+    ret 37
+roster_tail:
+    load r11,9
+    call r1,fill(),r10
+    ret 37
+
+roster_other() .locals=14
+    load r10,1
+    load r11,10
+    call r1,fill(),r10
+    ret 37
+
+fresh_frames() .locals=14
+    load r10,1
+    load r11,11
+    call r1,fill(),r10
+    igt r0,a1,1
+    brf fresh_done,r0
+    isub r11,a1,1
+    call r0,fresh_frames(),r10
+fresh_done:
+    ret 37
+
+leaf() .locals=0
+    ret 37
+
+return_register() .locals=1
+    load r0,37
+    ret r0
+
+return_float() .locals=0
+    ret 37.5
+
+return_string() .locals=0
+    ret "return intact"
+
+mutate() .locals=0
+    iadd a1,a1,5
+    ret 37
+
+victim_a() .locals=14
+    brt victim_a_small,g1
+    load r10,1
+    load r11,1
+    call r1,fill(),r10
+    mkref g2,r1
+    load g1,1
+victim_a_small:
+    load r1,1
+    ret 37
+
+victim_b() .locals=14
+    load r10,1
+    load r11,2
+    call r1,fill(),r10
+    ret 37
+
+deep_tree() .locals=14
+    load r10,1
+    load r11,3
+    call r1,fill(),r10
+    ret 37
+
+wide_tree() .locals=14
+    load r10,1
+    load r11,4
+    call r1,fill(),r10
+    ret 37
+
+native_tree() .locals=14
+    load r10,1
+    load r11,5
+    call r1,fill(),r10
+    ret 37
+
+decimal_owner() .locals=14
+    load r10,1
+    load r11,6
+    call r1,fill(),r10
+    ret
+
+/* The native fixture turns this unused runtime entry into an imported alias. */
+alias_slot() .locals=0 .expose=reapertest.alias_slot
+    ret 37
+
+nested() .locals=4 .expose=reapertest.nested
+    call r0,nested_probe()
+    /* The pending request must survive a complete nested counter rollover. */
+    copy r1,r0
+nested_loop:
+    call r0,leaf()
+    isub r1,r1,1
+    igt r0,r1,0
+    brt nested_loop,r0
+    call r0,nested_probe()
+    ret 37
+
+nested_short() .locals=0 .expose=reapertest.nested_short
+    ret 37
+
+/* Every continuation consumes actual returns; native calls alone do not tick
+ * the retirement counter or request collector debt. */
+finish_cycle() .locals=8
+    load r3,0
+cycle_probe_again:
+    call r0,cycle_probe()
+    ieq r2,r0,-2
+    brt add_fresh,r2
+    ilt r2,r0,0
+    brt cycle_probe_again,r2
+    ieq r2,r0,0
+    brt cycle_finished,r2
+    copy r1,r0
+cycle_progress:
+    call r0,leaf()
+    isub r1,r1,1
+    igt r2,r1,0
+    brt cycle_progress,r2
+    br cycle_probe_again
+cycle_finished:
+    ret 37
+add_fresh:
+    iadd r3,r3,1
+    load r4,1
+    copy r5,r3
+    call r0,fresh_frames(),r4
+    br cycle_probe_again
+
+/* Imported native entry declarations; their implementation is registered by
+ * the embedding fixture, so these declarations deliberately have no locals. */
+control() .expose=reapertest.control
+fill() .expose=reapertest.fill
+nested_probe() .expose=reapertest.nested_probe
+raw_handler() .expose=reapertest.raw_handler
+cycle_probe() .expose=reapertest.cycle_probe

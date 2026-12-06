@@ -346,19 +346,25 @@ struct stack_frame {
     unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks for this activation. */
     unsigned char is_interrupt;  /* Set to the interrupt number that the frame is handling (or zero) */
     unsigned char is_interrupt_action; /* Set when an interrupt handler return value is action-aware */
+    unsigned char reaper_grace_seen; /* Persistent grace/roster flags in baseline padding */
     uint32_t caller_arg_base; /* First caller call-window argument, or UINT32_MAX */
     interrupt_entry *interrupt_table; /* Inherited table; private after first frame-local mutation */
     unsigned char interrupt_table_owned; /* This frame owns and must release interrupt_table */
+    char decimal_loaded_here;
     interrupt_saved_entry *interrupt_stack; /* Block-scoped saved interrupt handlers */
     numeric_context num_context; /* Numeric context for the procedure */
     struct decplugin *decimal;
-    char decimal_loaded_here;
     struct uniplugin *unicode;
     char unicode_loaded_here;
     value **baselocals; /* Initial / base / fixed local pointers */
     value **locals;     /* Locals pointer mapping (after swaps / links) */
     uint32_t *local_identity; /* Unique slot permutation, independent of linked value pointers */
 };
+
+#if UINTPTR_MAX == UINT64_MAX
+typedef char rxvm_stack_frame_must_remain_184_bytes[
+        sizeof(stack_frame) == 184u ? 1 : -1];
+#endif
 
 #ifdef NDEBUG  // RELEASE
     #define DEBUG(...) (void)0
@@ -479,8 +485,38 @@ struct stack_frame {
 #endif
 
 #ifndef RXVM_EXTERNAL_SAFEPOINT
-#define RXVM_EXTERNAL_SAFEPOINT() do { } while (0)
+#define RXVM_EXTERNAL_SAFEPOINT() RXVM_REAPER_SAFEPOINT()
 #endif
+
+/* Expanded only at completed return/unwind/native boundaries, never dispatch. */
+#define RXVM_REAPER_SAFEPOINT()                                                \
+    do {                                                                      \
+        if (context->reaper.pending &&                                        \
+                context->worker.execution_depth == 1u)                        \
+            rxvm_reaper_safe_point(context);                                  \
+    } while (0)
+
+/* Generic RETURN is used only by cold signal paths; ordinary RET uses the
+ * dedicated VM_SELECT_RETURN countdown continuation below. */
+#define RXVM_REAPER_TRANSITION(reason_)                                       \
+    do {                                                                      \
+        if ((reason_) == RXVM_TRANSITION_RETURN ||                             \
+                (reason_) == RXVM_TRANSITION_INTERRUPT_ENTRY)                  \
+            RXVM_REAPER_SAFEPOINT();                                          \
+    } while (0)
+
+#if UINTPTR_MAX == UINT64_MAX
+#define RXVM_REAPER_COUNTDOWN(context_) ((context_)->worker.reaper_countdown)
+#else
+#define RXVM_REAPER_COUNTDOWN(context_) ((context_)->reaper.countdown)
+#endif
+
+/* Ordinary continuing return: one canonical decrement and its zero edge. */
+#define RXVM_REAPER_CONTINUING_RETURN()                                        \
+    do {                                                                      \
+        if (--RXVM_REAPER_COUNTDOWN(context) == 0u)                             \
+            rxvm_reaper_retirement_due(context);                              \
+    } while (0)
 
 #define VM_SELECT_INDEX(index_, reason_)                                        \
     do {                                                                        \
@@ -488,6 +524,7 @@ struct stack_frame {
         next_pc = VM_EXECUTION_POINTER(vm_index__);                             \
         VM_RESOLVE_SELECTED();                                                  \
         RXVM_INSTRUMENTATION_TRANSITION(reason_);                               \
+        RXVM_REAPER_TRANSITION(reason_);                                       \
         RXVM_CONTROL_FLOW_SAFEPOINT(next_pc, (reason_));                        \
     } while (0)
 
@@ -497,7 +534,20 @@ struct stack_frame {
         next_pc = vm_pointer__;                                                 \
         VM_RESOLVE_SELECTED();                                                  \
         RXVM_INSTRUMENTATION_TRANSITION(reason_);                               \
+        RXVM_REAPER_TRANSITION(reason_);                                       \
         RXVM_CONTROL_FLOW_SAFEPOINT(next_pc, (reason_));                        \
+    } while (0)
+
+/* A continuing RET counts before sparse observation can dispatch an interrupt.
+ * Unlike cold signal/unwind completion, this has no ordinary pending test. */
+#define VM_SELECT_RETURN(pointer_)                                            \
+    do {                                                                      \
+        bin_code *vm_return_pointer__ = (pointer_);                            \
+        next_pc = vm_return_pointer__;                                        \
+        VM_RESOLVE_SELECTED();                                                \
+        RXVM_INSTRUMENTATION_TRANSITION(RXVM_TRANSITION_RETURN);                \
+        RXVM_REAPER_CONTINUING_RETURN();                                       \
+        RXVM_CONTROL_FLOW_SAFEPOINT(next_pc, RXVM_TRANSITION_RETURN);           \
     } while (0)
 
 #define RXVM_DISPATCH_PREPARE()                                                 \
@@ -745,6 +795,8 @@ typedef struct rxvm_context {
      * the marked main body starts. */
     unsigned char program_entry_pending;
     size_t program_entry_depth;
+    /* Cold collector state never shifts established runtime field offsets. */
+    rxvm_reaper_state reaper;
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
@@ -788,6 +840,11 @@ rxvm_context *rxvm_context_create_in_runtime(rxvm_runtime *runtime);
 /* Free Module Context */
 void rxfremod(rxvm_context *context);
 void completely_free_frame(stack_frame *frame);
+/* Private completed-transition service; deterministic controls stay internal. */
+void rxvm_reaper_safe_point(rxvm_context *context);
+void rxvm_reaper_retirement_due(rxvm_context *context);
+/* Private checked conversion used by the cold Windows clock and its fixture. */
+int rxvm_reaper_counter_ns(uint64_t ticks, uint64_t frequency, uint64_t *out);
 
 /* Link a loaded module */
 void rxvm_link_module(rxvm_context *context, size_t module_number_to_link);

@@ -2534,6 +2534,9 @@ set_tests_properties(rxasbctpsignalcontinuation PROPERTIES
 crexx_add_rxas_vm_binary(tests_wide_operands "arbitrary operand pipeline")
 crexx_add_vm_test(NAME rxaswideoperandtests PREP_TARGETS run_tests_wide_operands RXVM_ARGS tests_wide_operands PASS_REGULAR_EXPRESSION "PASS: Arbitrary Operand Pipeline")
 
+# VM-RETAIN-01 focused pressure-relief correctness and Release controls.
+include(tests/vm_reaper.cmake)
+
 # Re-entrancy Test
 add_custom_command(
         OUTPUT test_reentrancy.rxbin

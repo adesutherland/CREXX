@@ -195,7 +195,9 @@
         "test_jtable_policy",
         "test_signal_mask",
         "ts_regvalue_tester",
-        "value_factory_allocation_failure"
+        "value_factory_allocation_failure",
+        "vm_reaper_rxbvm",
+        "vm_reaper_rxtvm"
       ]
     },
     "providers": {
@@ -510,6 +512,9 @@
     ],
     "SAN-015": [
       "compact_format_check"
+    ],
+    "SAN-016": [
+      "rxvmmemory_allocator"
     ],
     "legacy-keyaccess": [
       "keyaccess_test_noopt",
