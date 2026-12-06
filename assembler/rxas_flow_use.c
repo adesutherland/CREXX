@@ -452,6 +452,13 @@ static int flow_use_add_implicit(RxasFlowUseAnalysis *analysis,
             return flow_use_add_call_window(
                     analysis, record_id, instruction->id, number);
         case RXOP_IMPLICIT_LOCAL_TARGET:
+        case RXOP_IMPLICIT_CAPTURED_ARGUMENT_INDEX:
+        case RXOP_IMPLICIT_INLINE_RECIPE:
+        case RXOP_IMPLICIT_QUALIFIED_GLOBAL:
+            /* Captured argument pointers, operational recipe selectors and
+             * qualified provider storage are not a caller-local interval.
+             * Keep an opaque use until this native optimizer consumes their
+             * checked typed descriptors; never invent absent observations. */
             return flow_use_add_opaque(analysis, record_id,
                                        instruction->id);
         case RXOP_IMPLICIT_NONE:
@@ -470,6 +477,12 @@ static int flow_use_collect_instruction(
     if (!item || !instruction->op ||
         instruction->effects.state != RXOP_EFFECT_CLASSIFIED)
         return flow_use_add_opaque(analysis, record->id, instruction->id);
+    /* The explicit operands name the container/count and index, not the
+     * selected child's read. Until this owner resolves that storage, retain
+     * the ordinary opaque-use boundary instead of losing a hidden use. */
+    if (rxop_attribute_contract(instruction->op->opcode).kind == RXOP_ATTRIBUTE_GET &&
+            !flow_use_add_opaque(analysis, record->id, instruction->id))
+        return 0;
     for (operand = 0; operand < item->operandCount; operand++) {
         Assembler_Token *token;
         RxasFlowRegister reg;

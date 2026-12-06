@@ -21,8 +21,8 @@ VM toolchain. The Level L specification language remains `options levell`.
 | Location | Responsibility |
 |---|---|
 | `langtools/` | `rxlang`, callable generation, bootstrap, tool helpers, general examples, documentation and independent tests. |
-| `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, tree, AST, flow, IR and transformation implementation. |
-| `lib/rxfnsl/analysis/` | Optional IR graph indexing, liveness and structured effect proofs. |
+| `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, semantic records, tree, AST, flow, IR and transformation implementation. |
+| `lib/rxfnsl/analysis/` | Graph indexing, liveness and structured effect proofs. |
 | `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records and register assignment. |
 | `lib/rxfnsl/execute/` | Optional neutral IR execution with trusted host handlers. |
 | `lib/rxfnsl/unicode/` | Pinned Unicode property data and its build inputs. |
@@ -37,7 +37,7 @@ Language runtime adapters reuse their owning value and numeric algorithms.
 
 ## Delivered packages
 
-Installed images are separate selection units. Installing a package does not
+Bytecode images are separate selection units. Installing a package does not
 make it a runtime dependency of every Level L program.
 
 | Image | Build target | Purpose and image dependencies |
@@ -50,10 +50,20 @@ make it a runtime dependency of every Level L program.
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
 
 `stage-l-libraries` prepares the four SDK images. `stage-l-tools` prepares the
-generator and tool libraries. Both are in normal `stage-product`. Research
-compiler products require their opt-in stage and install component. The
+generator and tool libraries. Both are in normal `stage-product`.
+Experimental target tooling is retained separately in the
+[frozen research reference](../../research/level-l/toolchain/langtools/doc/README.md);
+its historical target-IO integration is unavailable. Research compiler products
+require their own opt-in stage and install component. The
 [bootstrap guide](bootstrap.md) describes the build prerequisites and standalone
 seed route.
+
+Each production `rxfnsl` package links into its
+own private `linked` directory. Its single publication owner copies the complete
+image to a non-importable private stage, then atomically renames it into `bin`.
+Concurrent discovery retains a whole old or new image; a failed producer leaves
+the last good public image in place. Importers retain their existing package
+freshness dependencies. Publication adds no dependency to unrelated scanners.
 
 ## Specification compilation
 
@@ -98,8 +108,9 @@ not automatic fallbacks. See the [backend tutorial](user-guide.md#choose-a-backe
 Generation emits either RXAS loaders, readable Level B source or an inspection
 graph. A generated module exports `NAMESPACE..language()`, returning an
 `lllanguage..definition`. Loaders use public SDK operations rather than embedding
-native object layouts. RXAS and RXLINK retain binary serialization and linking;
-Level L has no direct RXBIN writer.
+native object layouts. The common `rxbin` library retains binary serialization
+and semantic-graph construction; RXLINK retains linking. The optional research
+assembler below uses that same codec rather than a Level L serializer.
 
 ### Packed images and lexical reuse
 
@@ -156,11 +167,11 @@ Keep each borrowed owner live and unchanged for the reader's lifetime. Packing
 does not turn ordinary B value assignment into copy-on-write or extend a weak
 reference's lifetime.
 
-AST projection can reuse completed schema lookups within that one construction.
-Its local memo has sixteen round-robin slots, stores exact original-label keys
-of at most 128 characters, and treats a zero result as a valid cached miss.
-Every uncached query still calls the schema's normal lookup authority. The memo
-does not survive in a schema or result and cannot grow with arbitrary input labels.
+AST projection keeps completed schema lookups in a local stem keyed by the
+exact raw label. The stem stores up to 128 labels of at most 128 characters and
+retains zero lookup results. The first new eligible key at capacity starts a
+fresh stem. Every uncached query calls the schema's normal lookup method, and
+each projection discards the stem when it returns.
 
 Lexical construction reuse is optional generation infrastructure. A request may
 supply a private capsule containing the entire main/shield DFA set. Exact
@@ -181,9 +192,11 @@ flowchart LR
     P --> L["Longest-match lexer"]
     L --> T["Declared token stages"]
     T --> R["Selected parser / regional composition"]
-    R --> N["Raw derivation tree or forest"]
+    R --> N["Ordinary raw derivation tree or forest"]
     N --> V["Named view or mapped AST"]
+    R --> D["Selected LR recording mode: flat semantic records"]
     V --> A["Application semantics"]
+    D --> A
 ```
 
 Comment preparation preserves source coordinates. Token stages perform
@@ -193,9 +206,22 @@ referencing another rule does not create another processing stage.
 
 The raw tree retains grammar structure. `lltree` exposes a named view that hides
 generated helper nodes. `then tree` mappings and `llast` construct an
-application AST with checked kinds and fields. `llannotation` supplies sparse
+application AST with checked kinds and fields. The opt-in `llrecords` plan uses
+the same grammar and mapping authority to prepare numeric reduction/capture
+recipes. Selected LR recording mode constructs owned flat rows with source
+spans and field ordinals, without a derivation tree, projection or AST. Plans
+bind the exact unchanged definition; existing tree consumers retain their
+ordinary path. Preparation and request allowances remain separate and explicit.
+The physical RXAS adapter caches its own numeric selectors and preserves RXAS
+policy outside the generic engine; no native parser or new wire format enters
+this route. See the [record API](user-guide.md#direct-semantic-records-from-lr-parsing).
+`llannotation` supplies sparse
 properties; `llflow` interprets authored flow mappings for source-shaped
 control analysis. An application decides which branches to execute.
+Flow conditions, graphs and analysis results track whether their borrowed root
+was successfully bound. An early owner/resource refusal never inspects a
+placeholder node; subsequent queries retain the owning diagnostic. VM object
+initialization flags do not replace that source lifecycle state.
 
 Strict recognition, explicit recovery and Earley forest inspection are distinct
 outcomes. A recovered tree carries damaged/generated provenance and does not
@@ -234,12 +260,20 @@ facts, and construct checked replacement modules. A failed transformation
 preserves its input. Unknown effects cannot authorize removal or evaluation.
 Constant folding does not execute effectful runtime handlers.
 
-`llirservices` supplies the core analysis/transformation service. Optional
-`llirgraph` adds indexed control, reachability, dominators, SCCs, natural loops
-and liveness. `llireffects` separates state domains, ownership, conditional
-result availability and failure/transfer/resume behavior. Its proof requests
-derive checked conclusions from declared premises. A caller-supplied fact is
-not interchangeable with a proved conclusion.
+The research compilers register their own semantic families. G uses the
+`crexx.g` scalar family; Classic C adds `crexx.c` and `crexx.c.dynamic` while
+retaining shared scalar operations where applicable. Those family names do not
+make the frontends interchangeable or register runtime execution automatically.
+C source parsing, INTERPRET and source calls remain C-owned; native B builds
+the implementation rather than serving as a new research B frontend.
+
+`llirservices` supplies the core analysis/transformation service. `llirgraph`
+adds indexed control, reachability, dominators, SCCs, natural loops and liveness.
+`llireffects` separates state domains, ownership, conditional result availability
+and failure/transfer/resume behavior. Its proof requests derive checked
+conclusions from declared premises. A caller-supplied fact is not interchangeable
+with a proved conclusion. Experimental SSA, passive observation and generic
+inlining remain in the [frozen IR research reference](../../research/level-l/toolchain/langtools/doc/ir-design.md).
 
 Analysis objects and proofs belong to one exact live owner/revision; equal
 serialized bytes from another owner do not substitute. Protection, indirect
@@ -266,6 +300,14 @@ constraints. This is neither source-language instruction selection nor a new
 assembler. The emitted static application needs only its emitted runtime
 dependencies, not the producer's allocator. See the
 [RXAS reference](rxas-design.md).
+
+### Research target tooling
+
+Typed RXAS analysis, target cleanup, text adapters and the Level L assembler
+are retained in the [frozen target reference](../../research/level-l/toolchain/langtools/doc/rxas-design.md).
+They are outside the production packages and ordinary build/test/install graph.
+The supported `llrxas` module constructs selected instructions; the production
+`rxas` command assembles them.
 
 ### Neutral IR execution
 
@@ -306,6 +348,9 @@ bound process RSS or validate provider code. These are metadata facts, while a
 consumer owns its language ABI admission. The
 [metadata API](user-guide.md#selected-callable-classification) specifies the exact
 identifier, lookup, ownership and budget rules.
+Native metadata contract reading belongs to binutils `rxcontract`; its native
+compiler AST adapter and the Level L `llbinmeta` reader retain their separate
+consumers. Neither metadata reader supplies source parsing or backend semantics.
 `llrxastext` escapes bytes and retains source-tagged records. `llfileoutput`
 publishes an existing output through an exclusively claimed sibling staging
 directory; failed construction/write/close preserves the prior destination.
@@ -334,8 +379,10 @@ they do not promise a process RSS limit or elapsed-time bound. Fixed token,
 representation and recursion ceilings remain separate. Hosts must also bound
 source acquisition, trusted callbacks and aggregate retained objects.
 
-Generated tables and optional lexical capsules are trusted build artifacts.
-Shape checking does not authenticate their claimed language. Metadata validity
+Generated LFP1 definitions are trusted build artifacts; checked LDP1 loading
+validates external representation. Optional lexical capsules are advisory:
+invalid or stale candidates miss and use ordinary construction. Shape checking
+does not authenticate a claimed language. Metadata validity
 does not prove provider-code safety. Registered evaluators, type services and
 handlers are semantic premises supplied by the host.
 

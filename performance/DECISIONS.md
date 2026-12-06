@@ -11,16 +11,20 @@ immediate working set. Current measurements remain in `performance/RESULTS.md`;
 superseded raw evidence is available in Git history. Keep only selected current
 baselines and evidence required by unresolved qualification in HEAD.
 
-## LEVEL-L-IR-01 — initial foundation storage
+## Level L contract ownership
 
-Retain fixed-width row records behind Level L's checked IR handles. The
-[STEP02 mechanism screen](../research/level-l/compilers/PLAN.md)
-verified identical values and buffer accounting for rows and packed columns.
-Rows constructed faster in those samples; columns slightly favoured field scans
-and updates. Both showed warmup trends. This supports the simple initial builder
-layout, not a representative compiler performance or peak-memory claim.
-Reopen packing/index choices when the paired C/G frontend/backend workload exists.
-Keep schema meaning and public handles independent of storage layout.
+The [selected research plan](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns the reopened bounded Rexx/native/LLVM comparison and static RXPA delivery. Its
+[stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
+replaces the former interpreted performance programme.
+
+Keep schema meaning, exact constants and public checked handles independent of
+private storage layout. The [IR guide](../langtools/doc/ir-design.md#saved-forms-and-numeric-storage)
+owns numeric storage and lossless forms; the
+[RXAS guide](../research/level-l/toolchain/langtools/doc/rxas-design.md#compose-target-optimization) owns
+retained service selection, validation, resource and ownership contracts.
+Those implemented controls remain useful. The comparative experiments require
+their own matched duties and do not restart the stopped campaign.
 
 ## Consolidated Programme Decisions
 
@@ -36,7 +40,7 @@ current release or exact-head performance claims. Completed activity logs and su
 | PERF-DEC-05 | Reuse the immutable CFG, signal policy, sparse component/value proof, and transactional rewrite services for bounded RXAS consumers. Keep exact local normalizations in the cheap peephole. | Do not recreate dense whole-procedure scans or duplicate proof authorities for one optimization. | A selected consumer demonstrates that the shared proof lacks a required semantic fact or cannot scale. |
 | PERF-DEC-06 | Dynamic PARSE uses exit-owned compiled-pattern lowering through existing instructions; no new instruction was justified. Generic scalar access and bounded late-profitability consumers completed their governed verdicts. | Do not reopen an opcode or broad late-inline programme merely because the historical alternatives remain replayable. | A new semantic requirement or current profile establishes a material gap the existing instruction/proof surface cannot represent. |
 | PERF-DEC-07 | Storage/List and related graph deficits are product evidence for a Level G ownership/nested-container decision. They are not common-score cells or benchmark-local speed-patch authority. | Do not weaken Level B ownership, comparisons, or workload equivalence to improve a score. | Adrian selects a product ownership/lifetime contract and equivalent control. |
-| PERF-DEC-08 | JIT/MIR/LLVM, VM handler placement, and broad ISA migration remain deferred research. | Do not treat a historical handler-layout result or external JIT reputation as a product selection. | The accepted non-JIT product has a current material residual gap and Adrian opens the architecture gate. |
+| PERF-DEC-08 | Generic JIT/MIR, VM-handler placement and broad ISA migration remain deferred. The selected [LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy) is explicitly outside this deferral. | Do not turn a native capability provider into an unapproved VM/ISA replacement. | Separate VM/ISA changes require their own architecture decision. |
 | PERF-DEC-09 | Concurrency product capability, portability, and publication moved to `concurrency/`; performance retains only workload and regression evidence. | Do not infer current concurrency product status from historical Gate E/F labels in the PERF3 ledger. | A selected concurrency change needs a governed performance verdict under the current concurrency contract. |
 
 ## BETA6-PERFORMANCE-DECISION-2026-09-18 — performance after functional completion
@@ -224,3 +228,50 @@ fixture corrections (FORTRAN collection input and RexxScript dotted stem).
 AC-01–09 closed for that bounded repair. This does not establish a new sanitizer,
 release or platform result. Raw samples and the completed review worklist are
 removed; the lifecycle harness and regression sources remain reproducible.
+
+## VM-FINALIZER-SCAN-01 — selected TLS admission gate
+
+Adrian selected this bounded native repair and accepted its first matched
+ordinary profiling-off Release improvement for the selected call-heavy
+workload. Retain the implementation; directly affected native and public
+embedding controls complete bounded local source/functional qualification.
+The [VM contract](../docs/ai-context/RXVM_INTERPRETER.md) retains ownership,
+finalization, signal and worker-isolation duties.
+
+Retain one never-reset thread-local latch with one native data owner. Shared
+setters and existing rare native payload COPY/BCOPY and hook branches mark
+admission of any operations descriptor, including one whose current finalizer
+is null. A false latch certifies that native payload operations have never
+entered that thread; `free_frame` may then skip only its owned-local and `a0`
+payload scans. The first admission permanently enables the original scan for
+that thread, even after the last payload is cleared. It is a conservative
+optimization certificate, not observable VM state or an ownership count.
+
+The reviewed alternatives are:
+
+- **Status quo:** retain unconditional recursive scans. This remains the
+  conservative fallback after native descriptor admission.
+- **Worker sticky flag:** exact allocator-owner lookup does not identify
+  interior frame values or attribute-array elements. A conservative unattributed
+  fallback is sound but broadens contamination; owner indexing is outside the
+  minimal candidate.
+- **Per-frame flags, live counts or generations:** these can recover precision
+  after native payloads occur, but require ownership propagation, balancing or
+  clean-entry and transfer proofs. Their extra state and cost are not selected.
+- **TLS sticky admission:** selected because current raw MOVE is owner-local,
+  ordinary cross-worker transfer materializes receiver-owned values, and rare
+  payload installation/copy paths can record admission without new dispatch,
+  scalar, MOVE or attribute-loop tracking. Unknown whole-block ingress must
+  retain fallback rather than be treated as clean.
+
+Keep signal policy/unwind, reference lifetimes, invocation cleanup and other
+frame retirement work unconditional. Preserve once-only native cleanup and
+existing finalizer timing semantics. No ABI, ISA, value/frame layout or ownership
+change is selected. A thread that admits a native descriptor loses this fast
+path for the rest of its lifetime; the accepted benefit remains workload-specific.
+
+Focused admission/retirement and public embedding correctness, source review
+and the mandatory first Release verdict are complete for the selected local
+scope. Broad performance, platform and sanitizer campaigns are not implied.
+The accepted result establishes no general throughput, platform, sanitizer or
+release qualification.

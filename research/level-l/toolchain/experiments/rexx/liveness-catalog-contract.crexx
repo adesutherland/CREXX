@@ -1,0 +1,117 @@
+/* cREXX License (MIT). Private typed catalogue compatibility control.
+ * Generated dispatch names come from the original semantic owner and selected
+ * schema. This driver is correctness/export preparation, never a timing arm.
+ */
+options levelb
+namespace livenesscatalogcontract
+import rxfnsb
+import llrxascatalog
+import llrxascatalogbaseline
+
+main: procedure = .int
+  arg arguments = .string[]
+  if arguments[0] <> 1 then do
+    say 'usage: liveness-catalog-contract DESCRIPTOR.bin'
+    return 2
+  end
+  baseline = .llrxascatalogbaseline..catalog(); typed = .llrxascatalog..catalog()
+  names = .string[]; operands = .int[]
+@QUERY_SETUP@  failures = 0; checks = 0; opcode = .int; queryid = .int; operand = .int; limit = .int
+  expected = .string; actual = .string
+  if baseline.count() <> 682 | typed.count() <> baseline.count() then return 3
+  if typed.fingerprint() \== baseline.fingerprint() | typed.version() \== baseline.version() then return 3
+  do opcode = 0 to baseline.count() - 1
+    do queryid = 1 to 43
+      limit = 1
+      if operands[queryid] then limit = length(baseline.signature(opcode)) + 1
+      do operand = 1 to limit
+        expected = baselinequery(baseline,opcode,queryid,operand,0,0)
+        actual = typedquery(typed,opcode,queryid,operand,0,0)
+        checks = checks + 1
+        failures = failures + contractcompare(expected,actual,names[queryid],opcode,operand)
+        if failures > 8 then return failures
+      end
+    end
+  end
+  /* Invalid opcodes retain each named method's own sentinel/conversion rule.
+   * Nonpositive ordinals retain WORD/SUBSTR errors, including invalid opcodes. */
+  opcodes = .int[]; opcodes[1] = -1; opcodes[2] = baseline.count(); opcodes[3] = 0; opcodes[4] = baseline.find('load','RI')
+  test = .int; step = .int
+  do test = 1 to 4
+    opcode = opcodes[test]
+    do queryid = 1 to 43
+      do step = 1 to 4
+        select
+          when step = 1 then operand = -1
+          when step = 2 then operand = 0
+          when step = 3 then operand = 1
+          otherwise operand = 99
+        end
+        expected = baselinequery(baseline,opcode,queryid,operand,0,0)
+        actual = typedquery(typed,opcode,queryid,operand,0,0)
+        checks = checks + 1; failures = failures + contractcompare(expected,actual,names[queryid],opcode,operand)
+      end
+    end
+  end
+  /* Public raw field/bit compatibility includes unselected columns and exact
+   * invalid-column errors; no typed schema is substituted for these calls. */
+  column = .int; rawkind = .int
+  opcode = opcodes[4]
+  do rawkind = 1 to 2
+    do column = -1 to 2
+      do operand = 0 to 2
+        expected = baselinequery(baseline,opcode,0,operand,rawkind,column)
+        actual = typedquery(typed,opcode,0,operand,rawkind,column)
+        checks = checks + 1; failures = failures + contractcompare(expected,actual,'raw',opcode,operand)
+        if rawkind = 1 & column < 1 & expected \== 'signal:INVALID_ARGUMENTS' then failures = failures + 1
+      end
+    end
+  end
+  /* Independent duties: a shared setter retires reference/native payload;
+   * field-only ICOPY retains that backing and reads only its source value. */
+  loadop = typed.find('load','RI'); copyop = typed.find('icopy','RR'); linkop = typed.find('link','RR')
+  if loadop < 0 | copyop < 0 | linkop < 0 then return 3
+  checks = checks + 6
+  if typed.valuewriter(loadop,1) \== 'setter' | typed.clearcomponents(loadop,1) <> 192 then failures = failures + 1
+  if typed.valuewriter(copyop,1) \== 'field' | typed.clearcomponents(copyop,1) <> 0 then failures = failures + 1
+  if typed.reads(copyop,1) <> 0 | typed.reads(copyop,2) <> 1 | typed.writes(copyop,1) <> 1 then failures = failures + 1
+  if typed.reads(linkop,2) <> 1 | typed.writes(linkop,1) <> 1 | typed.binding(linkop) = 0 then failures = failures + 1
+  if typed.valuewriter(-1,1) \== 'unknown' | typed.flagrule(-1) \== 'unknown' then failures = failures + 1
+  if typed.attributekind(-1) <> 0 | typed.attributecomponent(typed.count()) <> 0 then failures = failures + 1
+  if failures then do
+    say 'LIVENESS_CATALOG_CONTRACT|checks=' || checks || '|failures=' || failures
+    return failures
+  end
+  /* This deliberate one-time export carries exactly the compiled constant to
+   * C2. It is outside all query timings and does not alter frozen packets. */
+  descriptor = typed.livenesstypedblob()
+  prefix = .binary; call binresize prefix,8
+  offset = .int; offset = 0
+  assembler bcopy prefix,descriptor,offset
+  if (prefix as .string) \== 'LCTYP001' then return 3
+  if writebinary(arguments[1],descriptor) <> <blen>(descriptor) then return 3
+  say 'LIVENESS_CATALOG_CONTRACT|checks=' || checks || '|descriptor.bytes=' || <blen>(descriptor) || '|failures=0'
+  return 0
+
+contractcompare: procedure = .int
+  arg expected = .string, actual = .string, name = .string, opcode = .int, operand = .int
+  if expected == actual then return 0
+  say 'LIVENESS_CATALOG_MISMATCH|name=' || name || '|opcode=' || opcode || '|operand=' || operand || '|expected=' || expected || '|actual=' || actual
+  return 1
+
+contractquery: procedure = .string
+  arg expose catalog = .llrxascatalog..catalog, opcode = .int, queryid = .int, operand = .int, rawkind = .int, column = .int
+  do
+    if rawkind = 1 then return 'value:' || catalog.field(opcode,column)
+    if rawkind = 2 then return 'value:' || catalog.bit(opcode,column,operand)
+    select
+@QUERY_CASES@      otherwise assembler signal 'ERROR','catalogue control query id'
+    end
+  on signal invalid_arguments
+    return 'signal:INVALID_ARGUMENTS'
+  on signal conversion_error
+    return 'signal:CONVERSION_ERROR'
+  on signal out_of_range
+    return 'signal:OUT_OF_RANGE'
+  end
+  return 'unreachable'

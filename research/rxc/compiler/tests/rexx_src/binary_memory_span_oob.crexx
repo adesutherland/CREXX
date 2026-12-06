@@ -1,0 +1,38 @@
+/* Independent byte/ownership/handler target:
+ * langtools/tests/metadata-spans.hand.rxas. */
+options levelb
+
+main: procedure = .int
+  constant HEADER = '10203040'x as .binary
+  data = '01020304'x as .binary
+  span = 'AABB'x as .binary
+  caught = 0
+
+  do
+    span = <at..binary>(3, 2) data
+  on signal out_of_range
+    caught = caught + 1
+  end
+  if caught <> 1 | span <> 'AABB'x as .binary | data <> '01020304'x as .binary then return 2
+
+  do
+    span = <at..binary>(-1, 0) data
+  on signal out_of_range
+    caught = caught + 1
+  end
+
+  if caught <> 2 | span <> 'AABB'x as .binary | data <> '01020304'x as .binary then return 1
+
+  span = <at..binary>(4, 0) data
+  if <blen>(span) <> 0 | data <> '01020304'x as .binary then return 3
+
+  /* The destination must not resize its source before the overlapping read. */
+  data = <at..binary>(1, 3) data
+  if data <> '020304'x as .binary then return 4
+
+  /* Checked slices require a materialized source, including named constants. */
+  span = <at..binary>(1, 2) HEADER
+  if span <> '2030'x as .binary | <at..u8>(0) HEADER <> 16 then return 5
+
+  say "ok"
+  return 0

@@ -92,6 +92,45 @@ main: procedure = .int expose errors handled
   errors = errors + check(controller.loaded_proc_name(0, 1) = "", "invalid procedure name")
   errors = errors + check(controller.loaded_proc_id(0, 1) = 0, "invalid procedure id")
 
+  /* The VM's live list supplies the independent exact name. Returned strings
+   * and standalone/VALUE controllers must not expose the retained cache. */
+  names = 0
+  expected_name = ""
+  assembler metaloadedmodules names
+  assembler linkattr1 expected_name, names, 1
+  name = controller.module_name(1)
+  errors = errors + check(name == expected_name, "initial module name")
+  errors = errors + check(controller.module_name(1) == expected_name, "repeated module name")
+  suffix = ":changed"
+  assembler append name,suffix
+  errors = errors + check(controller.module_name(1) == expected_name, "module name is owned")
+  other_controller = .tracecontroller()
+  errors = errors + check(other_controller.module_name(1) == expected_name, "independent controller name")
+  copied_controller = controller
+  call copied_controller.set_mode("ASM")
+  errors = errors + check(controller.mode() = "REXX", "controller VALUE isolation")
+  errors = errors + check(copied_controller.module_name(1) == expected_name, "copied controller name")
+
+  /* A miss must remain live when the existing loader appends that module. */
+  future_module = module_count + 1
+  errors = errors + check(controller.module_name(future_module) = "", "future module miss")
+  call controller.set_include_runtime(1)
+  call controller.set_latest_module_only(1)
+  errors = errors + check(controller.should_trace_module(module_count) = 1, "current latest module")
+  loaded_module = controller.load_module("ts_loadmodule_provider.rxbin")
+  errors = errors + check(loaded_module >= future_module, "append module")
+  if loaded_module >= future_module then do
+    errors = errors + check(controller.loaded_module_count() = loaded_module, "live module count")
+    assembler metaloadedmodules names
+    assembler linkattr1 expected_name, names, future_module
+    errors = errors + check(controller.module_name(future_module) == expected_name, "future miss becomes visible")
+    errors = errors + check(other_controller.module_name(future_module) == expected_name, "independent late module")
+    errors = errors + check(controller.should_trace_module(module_count) = 0, "old latest module rejected")
+    errors = errors + check(controller.should_trace_module(loaded_module) = 1, "appended latest module")
+  end
+  call controller.set_latest_module_only(0)
+  call controller.set_include_runtime(0)
+
   do mod_candidate = module_count to 1 by -1
     do candidate = 0 to 10000
       if controller.exact_source_line(mod_candidate, candidate) <> "" then do

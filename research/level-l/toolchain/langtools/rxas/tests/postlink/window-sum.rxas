@@ -1,0 +1,6 @@
+/* Genuine argument reads expose a broken finite-window ordering at runtime. */
+.globals=0
+probe() .locals=1 .expose=postlink.sum
+  .meta "postlink.sum"="b" ".int" probe() "p1=.int,p2=.int"
+  iadd r0,a1,a2
+  ret r0

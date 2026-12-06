@@ -122,8 +122,9 @@ A B host can import `llcdynamic` and `rexxclassichost`, construct a public
 last two arguments default to `''` and `1`; an embedding passes `sourceEnabled=0`
 to explicitly disable external source lookup. It returns an owned
 `RexxClassicHostResult` after closing engine and host owners, retaining the primary
-condition and first cleanup condition separately. The trusted physical resource
-base is distinct from the logical source name. Non-COMMAND requests are refused;
+condition and first cleanup condition separately. Normal and failed COMMAND
+execution restore the enclosing host's TRACE mode and output format. The trusted
+physical resource base is distinct from the logical source name. Non-COMMAND requests are refused;
 unsupported static/invoke boundaries are explicit failures, never empty success.
 
 ### Embedded source entry
@@ -957,6 +958,11 @@ Compiler and assembler optimization are independent. To inspect the compiler's
 unoptimized result, use both `llrxc-c -n ...` and `rxas -n ...`. Native B seed
 `rxc -n` is a third, build-time choice. An optimized compiler host does not
 force optimization of every source request.
+
+The separate Level L target cleanup service offers `engine='current'` or
+`engine='ssa'`. These are service choices, not `llrxc-c` options; compiler `-n`
+does not choose either producer. See the
+[Level L guide](../../../../langtools/doc/user-guide.md) for using that service.
 
 The command returns 0 after successful publication, 2 for command-line parsing
 errors, and 1 for input, request validation, compilation or publication failures.

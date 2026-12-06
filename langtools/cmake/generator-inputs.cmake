@@ -34,6 +34,7 @@ set(LL_GENERATOR_STAMP_SOURCES
   lib/rxfnsl/rexx/llirservices.crexx
   lib/rxfnsl/rexx/lllanguage.crexx
   lib/rxfnsl/rexx/lllimits.crexx
+  lib/rxfnsl/rexx/lllextransport.rxas
   lib/rxfnsl/rexx/lllr.crexx
   lib/rxfnsl/rexx/llmunch.crexx
   lib/rxfnsl/rexx/llpeg.crexx
@@ -41,6 +42,7 @@ set(LL_GENERATOR_STAMP_SOURCES
   lib/rxfnsl/rexx/llprepared.crexx
   lib/rxfnsl/rexx/llproject.crexx
   lib/rxfnsl/rexx/llproperties.crexx
+  lib/rxfnsl/rexx/llrecords.crexx
   lib/rxfnsl/rexx/llrecover.crexx
   lib/rxfnsl/rexx/llregional.crexx
   lib/rxfnsl/rexx/llregular.crexx

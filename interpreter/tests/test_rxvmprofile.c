@@ -1,6 +1,130 @@
+/* Keep the accounting assertions active in Release profiling builds. */
+#undef NDEBUG
 #include <assert.h>
 #include <string.h>
+#include "platform.h"
 #include "rxvmprofile.h"
+#include "rxvmintp.h"
+#include "rxvmvars.h"
+
+static void test_value_census_reinitialization(void) {
+    rxvm_profile_state state;
+    value live;
+    value reused;
+    uint64_t binary_capacity;
+    unsigned int metric;
+
+    /* No context selects counts mode; both values use the real lifecycle. */
+    rxvm_profile_begin(&state, 1, NULL);
+    value_init(&live);
+    value_init(&reused);
+    assert(set_binary(&live, "x", 1u) == 0);
+    binary_capacity = (uint64_t)RXVM_VALUE_BINARY_CAPACITY(&live);
+    assert(binary_capacity >= 1u);
+    destroy_value_storage(&reused);
+
+    /* A later allocation may reuse this registered address with arbitrary raw
+     * scalar bytes. Poison lengths/status only: no invalid pointer is created,
+     * dereferenced or freed. These bytes are not a published live payload. */
+    reused.status.all_type_flags = UINT32_MAX;
+    reused.string_length = UINT32_MAX;
+    reused.binary_length = SIZE_MAX;
+#ifndef NUTF8
+    reused.string_chars = UINT32_MAX;
+    reused.string_cache_byte_pos = UINT32_MAX;
+    reused.string_cache_char_pos = UINT32_MAX;
+#endif
+    value_init(&reused);
+
+    assert(!reused.string_value && !reused.string_length);
+    assert(!RXVM_VALUE_STRING_CAPACITY(&reused));
+    assert(!reused.binary_value && !reused.binary_length);
+    assert(!RXVM_VALUE_BINARY_CAPACITY(&reused));
+    assert(!reused.decimal_value && !rxvm_value_decimal_length(&reused));
+    assert(!rxvm_value_decimal_capacity(&reused));
+    assert(!reused.native_payload_ops && !reused.native_payload_flags);
+    assert(!reused.reference_identity && !reused.reference_payload);
+    assert(!reused.object_type && !reused.attributes);
+    assert(!reused.unlinked_attributes && !reused.attribute_buffers);
+    assert(!reused.num_attributes && !reused.max_num_attributes);
+    assert(!reused.num_attribute_buffers);
+#ifndef NUTF8
+    assert(reused.status.all_type_flags == RXFLAG_LANG_NORMAL_FORM_MASK);
+    assert(!reused.string_chars && !reused.string_cache_byte_pos);
+    assert(!reused.string_cache_char_pos);
+#else
+    assert(!reused.status.all_type_flags);
+#endif
+    assert(live.binary_length == 1u && live.binary_value[0] == 'x');
+    assert(!state.overflowed && !state.value_census_tracking_unavailable);
+    for (metric = 0; metric < 8u; metric++) {
+        uint64_t expected = metric == 4u ? 1u
+                : metric == 5u ? binary_capacity : 0u;
+        assert(state.value_census_current_totals[metric] == expected);
+        assert(state.value_census_peak_totals[metric] == expected);
+    }
+
+    destroy_value_storage(&reused);
+    destroy_value_storage(&live);
+    for (metric = 0; metric < 8u; metric++)
+        assert(state.value_census_current_totals[metric] == 0u);
+    assert(!state.overflowed && !state.value_census_tracking_unavailable);
+    rxvm_profile_destroy(&state);
+}
+
+static void test_reference_cleanup_accounting(void) {
+    rxvm_profile_state state = {0};
+    rxvm_profile_procedure procedure = {0};
+    rxvm_profile_reference_walk walk = {3, 1, 1, 2};
+    rxvm_profile_reference_walk empty = {0};
+    rxvm_context context = {0};
+    module owner = {0};
+    module foreign = {0};
+    module *modules[] = {&owner};
+    proc_runtime runtime = {0};
+    proc_runtime foreign_runtime = {0};
+    uint64_t *totals = state.reference_cleanup;
+
+    owner.module_number = foreign.module_number = 1;
+    owner.segment.module = &owner;
+    foreign.segment.module = &foreign;
+    runtime.binarySpace = &owner.segment;
+    foreign_runtime.binarySpace = &foreign.segment;
+    context.modules = modules;
+    context.num_modules = 1;
+    state.context = &context;
+    state.enabled = 1;
+    state.procedures = &procedure;
+    state.procedure_count = 1;
+    totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS] = UINT64_MAX - 1;
+    procedure.reference_frame.capacity_slots = UINT64_MAX - 1;
+    rxvm_profile_record_reference_frame(&state, NULL, 0, NULL);
+    rxvm_profile_record_reference_frame(&state, &runtime, 2, &walk);
+    rxvm_profile_record_reference_walk(&state, &walk);
+
+    assert(state.overflowed);
+    assert(!state.procedure_tracking_unavailable);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAMES_FLAGGED] == 1);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAMES_SKIPPED] == 1);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAME_OWNED_SLOTS] == 2);
+    assert(totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS] == UINT64_MAX);
+    assert(totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_ACTIVE_SLOTS] == 2);
+    assert(totals[RXVM_PROFILE_REFERENCE_ATTRIBUTE_INACTIVE_SLOTS] == 4);
+    assert(totals[RXVM_PROFILE_REFERENCE_IDENTITIES_RELEASED] == 2);
+    assert(totals[RXVM_PROFILE_REFERENCE_PAYLOADS_RELEASED] == 4);
+    assert(procedure.reference_frame.flagged == 1);
+    assert(procedure.reference_frame.owned_slots == 2);
+    assert(procedure.reference_frame.capacity_slots == UINT64_MAX);
+    assert(procedure.reference_frame.inactive_slots == 2);
+    assert(!state.reference_cleanup_attribution_unavailable);
+
+    /* A nested unprofiled module can have the same numeric catalogue ID. */
+    rxvm_profile_record_reference_frame(&state, &foreign_runtime, 0, &empty);
+    assert(totals[RXVM_PROFILE_REFERENCE_FRAMES_FLAGGED] == 2);
+    assert(procedure.reference_frame.flagged == 1);
+    assert(state.reference_cleanup_attribution_unavailable);
+    assert(!state.procedure_tracking_unavailable);
+}
 
 static void test_balanced_procedure_accounting(void) {
     rxvm_profile_state state;
@@ -333,8 +457,15 @@ static void test_restoration_sequence_accounting(void) {
 
 static void test_branch_site_accounting(void) {
     rxvm_profile_state state;
+    size_t site;
+    unsigned int pass;
+    int opcode;
 
     memset(&state, 0, sizeof(state));
+    state.active_opcode = OP_BLT_ID_REG_REG;
+    rxvm_profile_record_branch_at(&state, 3, 80, RXVM_TRANSITION_BRANCH);
+    assert(state.branch_row_count == 0);
+    assert(!state.branch_row_index);
     state.enabled = 1;
     rxvm_profile_instruction_begin_at(
             &state, 3, 100, OP_BLT_ID_REG_REG, 0, 10);
@@ -353,7 +484,78 @@ static void test_branch_site_accounting(void) {
     assert(state.branch_rows[0].fallthrough == 1);
     assert(state.branch_rows[0].backward == 1);
     assert(state.branch_rows[0].cross_module == 0);
-    free(state.branch_rows);
+
+    /* Each instruction coordinate occurs in two modules with two opcodes.
+     * Discover in source order, then revisit backwards after row/index growth. */
+    for (site = 0; site < 512; site++) {
+        state.active_module_id = 3 + site % 2;
+        state.active_instruction_index = 100 + site / 4;
+        state.active_opcode = site % 4 < 2 ? OP_BLT_ID_REG_REG : OP_BR_ID;
+        rxvm_profile_record_branch_at(
+                &state, state.active_module_id,
+                state.active_instruction_index + 1,
+                RXVM_TRANSITION_SEQUENTIAL);
+    }
+    for (pass = 0; pass < 3; pass++) {
+        for (site = 512; site-- > 0;) {
+            state.active_module_id = 3 + site % 2;
+            state.active_instruction_index = 100 + site / 4;
+            state.active_opcode = site % 4 < 2 ? OP_BLT_ID_REG_REG : OP_BR_ID;
+            rxvm_profile_record_branch_at(
+                    &state, state.active_module_id + (pass == 2),
+                    state.active_instruction_index - 1,
+                    pass ? RXVM_TRANSITION_BRANCH : RXVM_TRANSITION_SEQUENTIAL);
+        }
+    }
+    assert(state.branch_row_count == 512);
+    assert(state.branch_row_capacity >= 512);
+    assert(state.branch_row_index_capacity > state.branch_row_count);
+    for (site = 0; site < 512; site++) {
+        const rxvm_profile_branch_row *row = &state.branch_rows[site];
+        assert(row->module_id == 3 + site % 2);
+        assert(row->instruction_index == 100 + site / 4);
+        assert(row->opcode == (site % 4 < 2 ? OP_BLT_ID_REG_REG : OP_BR_ID));
+        assert(row->executions == (site ? 4 : 6));
+        assert(row->taken == (site ? 2 : 3));
+        assert(row->fallthrough == (site ? 2 : 3));
+        assert(row->backward == (site ? 1 : 2));
+        assert(row->cross_module == 1);
+    }
+    assert(!state.branch_tracking_unavailable);
+    assert(!state.overflowed);
+    assert(state.invalid_events == 0);
+
+    /* Direct flow lookup preserves the canonical effects classification,
+     * including reserved catalogue entries and both invalid boundaries. */
+    for (opcode = -1; opcode <= OP_MAX_INSTRUCTIONS; opcode++) {
+        RxOpEffects effects = rxop_effects(opcode);
+        size_t previous = state.branch_row_count;
+        int branch = effects.flow == FLOW_JUMP || effects.flow == FLOW_COND;
+        state.active_module_id = 5;
+        state.active_instruction_index = 200;
+        state.active_opcode = opcode;
+        rxvm_profile_record_branch_at(&state, 5, 201, RXVM_TRANSITION_SEQUENTIAL);
+        assert(state.branch_row_count == previous + (size_t)branch);
+    }
+
+    /* Partial reporting does not stop updates to already recorded sites. */
+    state.branch_tracking_unavailable = 1;
+    state.active_module_id = 3;
+    state.active_instruction_index = 100;
+    state.active_opcode = OP_BLT_ID_REG_REG;
+    rxvm_profile_record_branch_at(&state, 3, 101, RXVM_TRANSITION_SEQUENTIAL);
+    assert(state.branch_rows[0].executions == 7);
+    assert(state.branch_tracking_unavailable);
+    rxvm_profile_destroy(&state);
+    assert(!state.branch_rows && !state.branch_row_index);
+    assert(state.branch_row_count == 0);
+    assert(state.branch_row_capacity == 0);
+    assert(state.branch_row_index_capacity == 0);
+    rxvm_profile_begin(&state, 0, NULL);
+    rxvm_profile_record_branch_at(&state, 3, 80, RXVM_TRANSITION_BRANCH);
+    assert(!state.branch_rows && !state.branch_row_index);
+    assert(!state.branch_tracking_unavailable);
+    rxvm_profile_destroy(&state);
 }
 
 int main(void) {
@@ -472,6 +674,8 @@ int main(void) {
     test_call_census_overflow();
     test_restoration_sequence_accounting();
     test_branch_site_accounting();
+    test_value_census_reinitialization();
+    test_reference_cleanup_accounting();
 
     return 0;
 }

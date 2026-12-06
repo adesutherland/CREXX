@@ -1,0 +1,15 @@
+* The selected provider owns its counter, initialized before the root.
+.globals=1
+boot() .locals=0
+  .meta "in2hot.boot"="b" ".void" boot() ""
+  .meta "in2hot.boot"=".initializer" ".void" boot() ""
+load g0,0
+ret
+bump() .locals=1 .expose=in2hot.bump
+  .meta "in2hot.bump"="b" ".int" bump() ""
+iadd g0,g0,1
+call r0,child()
+ret g0
+child() .locals=0 .expose=in2hot.child
+  .meta "in2hot.child"="b" ".int" child() ""
+ret 0

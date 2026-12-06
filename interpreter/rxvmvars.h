@@ -234,6 +234,11 @@ RX_INLINE rxvm_string_metric rxvm_value_string_size_add_or_fail(
     rxvm_profile_record_allocation((kind_), (bytes_), (value_slots_))
 #define RXVM_PROFILE_RECORD_VALUE(operation_, payload_) \
     rxvm_profile_record_value_operation((operation_), (payload_))
+#define RXVM_PANEL_COUNT(metric_, count_, bytes_) \
+    rxvm_profile_panel_metric((metric_), (count_), (bytes_))
+#define RXVM_PANEL_COPY_BYTES(bytes_) rxvm_profile_panel_copy_bytes((bytes_))
+#define RXVM_PANEL_COPY_ROLE(role_) rxvm_profile_panel_copy_role((role_))
+#define RXVM_PANEL_COPY_CANDIDATE(dest_, source_) rxvm_profile_panel_candidate((dest_), (source_))
 #define RXVM_PROFILE_REGISTER_VALUE(payload_) \
     rxvm_profile_register_value((payload_))
 #define RXVM_PROFILE_MARK_VALUE_ORIGIN(payload_, origin_) \
@@ -245,6 +250,10 @@ RX_INLINE rxvm_string_metric rxvm_value_string_size_add_or_fail(
 #else
 #define RXVM_PROFILE_RECORD_ALLOCATION(kind_, bytes_, value_slots_) ((void)0)
 #define RXVM_PROFILE_RECORD_VALUE(operation_, payload_) ((void)0)
+#define RXVM_PANEL_COUNT(metric_, count_, bytes_) ((void)0)
+#define RXVM_PANEL_COPY_BYTES(bytes_) ((void)0)
+#define RXVM_PANEL_COPY_ROLE(role_) ((void)0)
+#define RXVM_PANEL_COPY_CANDIDATE(dest_, source_) ((void)0)
 #define RXVM_PROFILE_REGISTER_VALUE(payload_) ((void)0)
 #define RXVM_PROFILE_MARK_VALUE_ORIGIN(payload_, origin_) ((void)0)
 #define RXVM_PROFILE_RECORD_VALUE_STORAGE(payload_) ((void)0)
@@ -416,13 +425,34 @@ RX_INLINE void clear_binary_payload(value *v) {
     ops = rxvm_value_native_ops(v);
     if (ops && ops->finalize) {
         rxvm_native_payload_finalize_call(ops, v);
+        RXVM_PANEL_COUNT(RXVM_PANEL_NATIVE_FINALIZE, 1, 0);
     }
-    if (v->binary_value) RXVM_VALUE_FREE(v->binary_value);
+    if (v->binary_value) {
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_RELEASE, 1, RXVM_VALUE_BINARY_CAPACITY(v));
+        RXVM_VALUE_FREE(v->binary_value);
+    }
     v->binary_value = 0;
     v->binary_length = 0;
     RXVM_VALUE_SET_BINARY_CAPACITY(v, 0);
     v->native_payload_ops = 0;
     v->native_payload_flags = 0;
+}
+
+/* Retired frame backing stays dirty and reusable, but cannot keep ownership of
+ * a native payload with a finalizer. Visit owned attribute storage rather than
+ * active attribute links, which may refer to another frame or a global. */
+RX_MOSTLYINLINE void finalize_retired_native_payloads(value *v) {
+    size_t i;
+    const rxvm_native_payload_ops *ops;
+
+    if (!v) return;
+    if (v->unlinked_attributes) {
+        for (i = 0; i < v->max_num_attributes; i++) {
+            finalize_retired_native_payloads(v->unlinked_attributes[i]);
+        }
+    }
+    ops = rxvm_value_native_ops(v);
+    if (ops && ops->finalize) clear_binary_payload(v);
 }
 
 /* Zeros a register value */
@@ -476,8 +506,11 @@ RX_INLINE void value_zero(value *v) {
 
 /* Setup a new value structure */
 RX_INLINE void value_init(value *v) {
+    /* A reused address may remain registered with the profiler. Initialise
+     * every census-visible field before value_zero observes the old state. */
     v->string_value = 0;
     RXVM_VALUE_SET_STRING_CAPACITY(v, 0u);
+    v->string_length = 0;
     v->attributes = 0;
     v->unlinked_attributes = 0;
     v->attribute_buffers = 0;
@@ -485,12 +518,14 @@ RX_INLINE void value_init(value *v) {
     v->max_num_attributes = 0;
     v->num_attributes = 0;
     v->binary_value = 0;
+    v->binary_length = 0;
     RXVM_VALUE_SET_BINARY_CAPACITY(v, 0);
     v->native_payload_ops = 0;
     v->native_payload_flags = 0;
     v->reference_identity = 0;
     v->reference_payload = 0;
     v->decimal_value = 0;
+    v->object_type = 0;
     value_zero(v);
     RXVM_PROFILE_REGISTER_VALUE(v);
 }
@@ -810,18 +845,29 @@ RX_INLINE int reserve_binary_buffer(value *v, size_t length) {
     if (length > capacity) {
         size_t new_size = buffer_size(length);
         void *new_buffer;
+#ifdef CREXX_VM_PROFILING
+        uintptr_t old_address = (uintptr_t)v->binary_value;
+#endif
 
+        if (new_size < length) return -1;
         if (v->binary_value) new_buffer = RXVM_VALUE_RESIZE(
                 v->binary_value, v->binary_length, new_size);
         else new_buffer = RXVM_VALUE_MALLOC(new_size);
 
         if (!new_buffer) return -1;
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_GROWTH, 1, new_size - capacity);
+#ifdef CREXX_VM_PROFILING
+        if (old_address && old_address != (uintptr_t)new_buffer)
+            rxvm_profile_panel_metric(RXVM_PANEL_BINARY_RELOCATE, 1, v->binary_length);
+#endif
 
         RXVM_PROFILE_RECORD_ALLOCATION(
                 RXVM_PROFILE_ALLOC_BINARY_BUFFER, new_size, 0);
 
         v->binary_value = new_buffer;
         RXVM_VALUE_SET_BINARY_CAPACITY(v, new_size);
+    } else if (length) {
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_REUSE, 1, length);
     }
     return 0;
 }
@@ -1027,19 +1073,57 @@ RX_INLINE void null_terminate_string_buffer(value *v) {
 /* Releases reference identities/payload retains for storage whose lifetime ended.
  * Reusable buffers and ordinary value contents are intentionally left intact.
  */
+#ifdef CREXX_VM_PROFILING
+static void rxvm_reference_lifetime_walk(value* v,
+                                         rxvm_profile_reference_walk *counts) {
+#else
 RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
+#endif
     size_t i;
 
     if (!v) return;
-    if (v->reference_identity) rxvm_reference_identity_release(v);
-    if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (v->reference_identity) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) counts->identities_released++;
+#endif
+        rxvm_reference_identity_release(v);
+    }
+    if (v->reference_payload) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) counts->payloads_released++;
+#endif
+        rxvm_reference_value_release_payload(v);
+    }
 
     if (v->unlinked_attributes) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) {
+            counts->capacity_slots += v->max_num_attributes;
+            counts->active_slots += v->num_attributes;
+        }
+#endif
         for (i = 0; i < v->max_num_attributes; i++) {
+#ifdef CREXX_VM_PROFILING
+            rxvm_reference_lifetime_walk(v->unlinked_attributes[i], counts);
+#else
             release_value_reference_lifetime(v->unlinked_attributes[i]);
+#endif
         }
     }
 }
+
+#ifdef CREXX_VM_PROFILING
+RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
+    rxvm_profile_state *profile = rxvm_profile_reference_cleanup_scope();
+    if (!profile) {
+        rxvm_reference_lifetime_walk(v, NULL);
+        return;
+    }
+    rxvm_profile_reference_walk counts = {0};
+    rxvm_reference_lifetime_walk(v, &counts);
+    rxvm_profile_record_reference_walk(profile, &counts);
+}
+#endif
 
 /* Clears a value's contents while preserving its own storage reference identity. */
 RX_MOSTLYINLINE void clear_value_contents(value* v) {
@@ -1285,6 +1369,7 @@ RX_INLINE void set_string_metric(value *v, char *value,
     if (rxvm_value_native_ops(v)) clear_binary_payload(v);
     prep_string_buffer_metric(v, length);
     memcpy(v->string_value, value, v->string_length);
+    RXVM_PANEL_COPY_BYTES(v->string_length);
     string_cache_reset(v);
 #ifndef NUTF8
     refresh_utf8_flags(v);
@@ -1347,6 +1432,7 @@ RX_INLINE void set_const_string(value *v, string_constant *from) {
     if (rxvm_value_native_ops(v)) clear_binary_payload(v);
     prep_string_buffer_metric(v, length);
     memcpy(v->string_value, from->string, v->string_length);
+    RXVM_PANEL_COPY_BYTES(v->string_length);
     string_cache_reset(v);
 #ifndef NUTF8
     rxvm_value_set_string_chars_known(v, (rxvm_string_metric)from->string_chars);
@@ -1405,6 +1491,7 @@ RX_INLINE int set_native_payload(value *v,
                                  const rxvm_native_payload_ops *ops,
                                  unsigned int flags) {
     if (!v) return -1;
+    rxvm_native_payload_note_ops(ops);
 
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
     clear_binary_payload(v);
@@ -1439,6 +1526,7 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     }
 
     if (rxvm_value_native_ops(dest) || rxvm_value_native_ops(source)) {
+        rxvm_native_payload_note_ops(rxvm_value_native_ops(source));
         clear_binary_payload(dest);
     }
 
@@ -1446,6 +1534,8 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     dest->int_value = source->int_value;
     dest->float_value = source->float_value;
     dest->object_type = source->object_type;
+    RXVM_PANEL_COPY_BYTES(sizeof(dest->status.all_type_flags) + sizeof(dest->int_value) +
+                          sizeof(dest->float_value) + sizeof(dest->object_type));
 
     /* Copy the decimal payload while retaining destination-owned capacity. */
     if (rxvm_value_decimal_length(source)) {
@@ -1456,6 +1546,7 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
                 rxvm_value_decimal_length(source), "decimal value");
         memcpy(decimal, rxvm_value_decimal_data(source),
                rxvm_value_decimal_length(source));
+        RXVM_PANEL_COPY_BYTES(rxvm_value_decimal_length(source));
     }
     else rxvm_value_set_decimal_length(dest, 0u);
 
@@ -1468,6 +1559,7 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
         dest->string_chars = source->string_chars;
 #endif
         memcpy(dest->string_value, source->string_value, dest->string_length);
+        RXVM_PANEL_COPY_BYTES(dest->string_length);
     }
     else {
         dest->string_length = 0;
@@ -1483,10 +1575,14 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     if (rxvm_value_native_ops(source) &&
         rxvm_value_native_ops(source)->copy) {
         rxvm_native_payload_copy_call(rxvm_value_native_ops(source), dest, source);
+        RXVM_PANEL_COUNT(RXVM_PANEL_NATIVE_COPY, 1, 0);
+        /* Payload installation must not erase COPY's full source status. */
+        copy_vm_private_flags(dest, source);
     }
     else if (source->binary_length) {
         if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
         memcpy(dest->binary_value, source->binary_value, dest->binary_length);
+        RXVM_PANEL_COPY_BYTES(dest->binary_length);
         dest->native_payload_ops = source->native_payload_ops;
         dest->native_payload_flags = source->native_payload_flags;
     }
@@ -1517,6 +1613,9 @@ RX_INLINE void move_value(value *dest, value *source) {
     dest->int_value = source->int_value;
     dest->float_value = source->float_value;
     dest->object_type = source->object_type;
+    RXVM_PANEL_COUNT(RXVM_PANEL_VALUE_MOVE, 1,
+            sizeof(dest->status.all_type_flags) + sizeof(dest->int_value) +
+            sizeof(dest->float_value) + sizeof(dest->object_type));
     source->object_type = 0;
 
     /* Move Decimal Value */
@@ -1543,6 +1642,7 @@ RX_INLINE void move_value(value *dest, value *source) {
         if (dest->string_length) {
             memcpy(dest->string_value, source->string_value,
                    dest->string_length);
+            RXVM_PANEL_COUNT(RXVM_PANEL_VALUE_MOVE, 1, dest->string_length);
         }
     }
 
@@ -1730,6 +1830,7 @@ RX_INLINE void copy_string_value(value *dest, value *source) {
         dest->string_chars = source->string_chars;
 #endif
         memcpy(dest->string_value, source->string_value, source->string_length);
+        RXVM_PANEL_COPY_BYTES(source->string_length);
     }
     else {
         dest->string_length = 0;
@@ -1742,8 +1843,50 @@ RX_INLINE void copy_string_value(value *dest, value *source) {
     copy_string_normalization_certificates(dest, source);
 }
 
+/* String-component transport preserves all non-string facets, including the
+ * destination object's initialization marker and reference/native ownership. */
+RX_INLINE void copy_string_component(value *dest, const value *source) {
+    uint32_t flags;
+    if (dest == source) return;
+    flags = source->status.all_type_flags & RXFLAG_STRING_COMPONENT_MASK;
+    RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_STRING_COPY, source);
+    prep_string_buffer_metric(dest, source->string_length);
+    if (source->string_length) {
+        memcpy(dest->string_value, source->string_value, source->string_length);
+        RXVM_PANEL_COPY_BYTES(source->string_length);
+    }
+#ifndef NUTF8
+    dest->string_chars = source->string_chars;
+#endif
+    string_cache_reset(dest);
+    dest->status.all_type_flags =
+            (dest->status.all_type_flags & ~RXFLAG_STRING_COMPONENT_MASK) | flags;
+}
+
+RX_INLINE void copy_const_string_component(value *dest,
+                                            const string_constant *source) {
+    uint32_t flags = 0;
+    rxvm_string_metric length =
+            rxvm_value_narrow_string_metric_or_fail(source->string_len);
+    prep_string_buffer_metric(dest, length);
+    if (length) {
+        memcpy(dest->string_value, source->string, length);
+        RXVM_PANEL_COPY_BYTES(length);
+    }
+#ifndef NUTF8
+    dest->string_chars = (rxvm_string_metric)source->string_chars;
+    flags = RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
+    if (source->string_chars == source->string_len)
+        flags |= RXFLAG_LANG_NORMAL_FORM_MASK;
+#endif
+    string_cache_reset(dest);
+    dest->status.all_type_flags =
+            (dest->status.all_type_flags & ~RXFLAG_STRING_COMPONENT_MASK) | flags;
+}
+
 /* Copy binary payload only. Public/compiler/library status flags are not copied. */
 RX_INLINE void copy_binary_value(value *dest, value *source) {
+    const rxvm_native_payload_ops *ops;
     if (dest == source) return;
 
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_BINARY_COPY, source);
@@ -1751,13 +1894,19 @@ RX_INLINE void copy_binary_value(value *dest, value *source) {
     if (dest->reference_payload) rxvm_reference_value_release_payload(dest);
     if (rxvm_value_native_ops(dest)) clear_binary_payload(dest);
 
-    if (rxvm_value_native_ops(source) &&
-        rxvm_value_native_ops(source)->copy) {
-        rxvm_native_payload_copy_call(rxvm_value_native_ops(source), dest, source);
+    ops = rxvm_value_native_ops(source);
+    if (ops) {
+        rxvm_native_payload_note_ops(ops);
+        if (ops->copy) {
+            rxvm_native_payload_copy_call(ops, dest, source);
+            RXVM_PANEL_COUNT(RXVM_PANEL_NATIVE_COPY, 1, 0);
+            return;
+        }
     }
-    else if (source->binary_length) {
+    if (source->binary_length) {
         if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
         memcpy(dest->binary_value, source->binary_value, dest->binary_length);
+        RXVM_PANEL_COPY_BYTES(dest->binary_length);
         dest->native_payload_ops = source->native_payload_ops;
         dest->native_payload_flags = source->native_payload_flags;
     }

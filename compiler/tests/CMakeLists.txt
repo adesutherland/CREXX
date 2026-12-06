@@ -500,6 +500,18 @@ set_tests_properties(rxas_exposed_global_bounds PROPERTIES
         LABELS "rxas;assembler;negative;regression"
         CREXX_PREP_TARGETS "rxas")
 
+add_test(NAME implicit_constant_entry_contract
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/implicit_constant_entry_contract_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/implicit_constant_entry_contract.cmake)
+set_tests_properties(implicit_constant_entry_contract PROPERTIES
+        LABELS "compiler;optimizer;correctness;regression"
+        TIMEOUT 180
+        CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin")
+
 set(RXAS_INVALID_UTF8_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_utf8_string.cmake")
 set(RXAS_INVALID_UTF8_CONTENT "")
 string(APPEND RXAS_INVALID_UTF8_CONTENT
@@ -797,7 +809,7 @@ string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "endif()\n"
        "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/binary_memory_source_rxas_check.rxas\" rxas_out)\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" rxas_out \"${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
-       "foreach(_opcode blen bgetu32 bgetu8 bsetu16 bgetu16 bgetf64 bgeti64 bseti64 bgetf32 bsetf32 bresize bcopy bintos bgets bsets bcmpb bcmps stod dtos)\n"
+       "foreach(_opcode blen bgetu32 bgetu8 bsetu16 bgetu16 bgetf64 bgeti64 bseti64 bgetf32 bsetf32 bcheckrange bslice bintos bgets bsets bcmpb bcmps stod dtos)\n"
        "  if(NOT rxas_out MATCHES \"${RXAS_DIAG_DOLLAR}{_opcode}\")\n"
        "    message(FATAL_ERROR \"Binary memory source did not emit ${RXAS_DIAG_DOLLAR}{_opcode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "  endif()\n"
@@ -815,11 +827,9 @@ string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "if(NOT rxas_out MATCHES \"bgetu32 [^\\n]*,${RXAS_DIAG_DOLLAR}{header_alias},\")\n"
        "  message(FATAL_ERROR \"Binary memory source did not read a fixed-width field through its named constant.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
-       "foreach(_opcode bcheckrange bslice)\n"
-       "  if(rxas_out MATCHES \"${RXAS_DIAG_DOLLAR}{_opcode}\")\n"
-       "    message(FATAL_ERROR \"Binary memory source emitted unnecessary checked-range/slice opcode ${RXAS_DIAG_DOLLAR}{_opcode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
-       "  endif()\n"
-       "endforeach()\n"
+       "if(rxas_out MATCHES \"bresize\" OR rxas_out MATCHES [=[bcopy +[a-z][0-9]+,[a-z][0-9]+,[a-z][0-9]+]=])\n"
+       "  message(FATAL_ERROR \"Binary memory source materialized a span through mutable destination storage.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
+       "endif()\n"
        "if(NOT rxas_out MATCHES [=[load r[0-9]+,4]=])\n"
        "  message(FATAL_ERROR \"Binary memory <sizeof..type> did not lower to a literal width load.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
@@ -4186,6 +4196,7 @@ add_crexx_run_test(inline_test_call rexx_src/inline_test_call.crexx)
 add_crexx_run_test(inline_test_expr rexx_src/inline_test_expr.crexx)
 add_crexx_run_test(inline_test_expr_negative rexx_src/inline_test_expr_negative.crexx)
 add_crexx_run_test(inline_test_nested_call_expr rexx_src/inline_test_nested_call_expr.crexx)
+add_crexx_run_test(inline_receiver_return_target rexx_src/inline_receiver_return_target.crexx)
 add_crexx_run_test(inline_nested_binary_block_owner rexx_src/inline_nested_binary_block_owner.crexx)
 add_crexx_run_test(inline_test_concat_expr rexx_src/inline_test_concat_expr.crexx)
 add_crexx_run_test(inline_test_say_expr rexx_src/inline_test_say_expr.crexx)
@@ -4205,6 +4216,20 @@ add_crexx_run_test(inline_test_loop_bound_expr rexx_src/inline_test_loop_bound_e
 add_crexx_run_test(inline_test_member_receiver_expr rexx_src/inline_test_member_receiver_expr.crexx)
 add_crexx_run_test(inline_test_named_factory_selector rexx_src/inline_test_named_factory_selector.crexx)
 add_crexx_run_test(inline_test_factory_arg_scope rexx_src/inline_test_factory_arg_scope.crexx)
+add_crexx_run_test(factory_fresh_instances rexx_src/factory_fresh_instances.crexx)
+set_tests_properties(factory_fresh_instances_run_noopt
+        factory_fresh_instances_run_opt PROPERTIES
+        LABELS "compiler;factory;inlining;regression")
+add_test(NAME factory_fresh_instances_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/factory_fresh_instances.crexx
+                 -DWRAPPER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_member_receiver_expr.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/factory_fresh_instances_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_factory_fresh_instances_shape.cmake)
+set_tests_properties(factory_fresh_instances_shape PROPERTIES
+        LABELS "compiler;factory;inlining;regression"
+        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(san003_inline_scoped_array_actual
         rexx_src/san003_inline_scoped_array_actual.crexx)
 add_test(NAME san003_inline_scoped_array_actual_compile
@@ -4356,6 +4381,19 @@ add_crexx_run_test(inline_test_array_return_temp rexx_src/inline_test_array_retu
 add_crexx_run_test(inline_test_block_expr_live_sibling rexx_src/inline_test_block_expr_live_sibling.crexx)
 add_crexx_run_test(inline_test_imported_bif_block_expr_lifetime rexx_src/inline_test_imported_bif_block_expr_lifetime.crexx)
 add_crexx_run_test(attr_array_call_result_lifetime rexx_src/attr_array_call_result_lifetime.crexx)
+add_crexx_run_test(inline_receiver_argument_owner rexx_src/inline_receiver_argument_owner.crexx)
+set_tests_properties(inline_receiver_argument_owner_run_noopt
+        inline_receiver_argument_owner_run_opt PROPERTIES
+        LABELS "compiler;inlining;receiver;regression")
+add_test(NAME inline_receiver_argument_owner_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_receiver_argument_owner.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_argument_owner_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_argument_owner_shape.cmake)
+set_tests_properties(inline_receiver_argument_owner_shape PROPERTIES
+        LABELS "compiler;inlining;receiver;regression"
+        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(array_index_live_receiver rexx_src/array_index_live_receiver.crexx)
 set_tests_properties(array_index_live_receiver_run_noopt
         array_index_live_receiver_run_opt PROPERTIES

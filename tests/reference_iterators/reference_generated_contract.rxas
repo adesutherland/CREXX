@@ -110,6 +110,14 @@ main() .locals=64
     ieq r0, r32, 1
     brf fail_dead_parent_signal, r0
 
+    load r33, 1
+    call r36, retire_borrowed_attribute(), r33
+    ieq r0, r36, 0
+    brf fail_borrowed_live, r0
+    refvalid r0, r34
+    ieq r0, r0, 0
+    brf fail_borrowed_expiry, r0
+
     say "PASS: Reference Generated Contract"
     ret 0
 
@@ -145,6 +153,13 @@ fail_dead_parent_invalid:
     ret 1
 fail_dead_parent_signal:
     say "FAIL: generated dead parent invalid signal"
+    ret 1
+
+fail_borrowed_live:
+    say "FAIL: borrowed attribute reference before owner return"
+    ret 1
+fail_borrowed_expiry:
+    say "FAIL: borrowed attribute reference survived owner return"
     ret 1
 
 arraylist_new() .locals=4
@@ -274,3 +289,34 @@ make_dead_arraylist_parent_iterator() .locals=8
     load r0, 1
     call r4, arraylist_iterator_parent(), r0
     ret r4
+
+retire_borrowed_attribute() .locals=3
+    setattrs r1, 1
+    linkattr r2, r1, 0
+    load r2, 73
+    unlink r2
+    call2 r0, dirty_reference_helper(), r1, a1
+    refvalid r0, a1
+    brf borrowed_attribute_failed, r0
+    deref r2, a1
+    ieq r0, r2, 73
+    brf borrowed_attribute_failed, r0
+    ret 0
+
+borrowed_attribute_failed:
+    ret 1
+
+/* The local reference dirties this activation before its callee borrows
+ * the owner's attribute. Scalar immediate returns leave ancestor marking
+ * to MKREF. The leaf writes the escaped reference through a2. */
+dirty_reference_helper() .locals=3
+    load r0, 23
+    mkref r1, r0
+    call2 r2, borrow_attribute(), a1, a2
+    ret 0
+
+borrow_attribute() .locals=1
+    linkattr r0, a1, 0
+    mkref a2, r0
+    unlink r0
+    ret 0

@@ -47,6 +47,40 @@ set(RXPP_IMPORT_RXFNSC ${RXPP_IMPORT_ROOT}/rxfnsc.rxbin)
 set(RXPP_IMPORT_REXXSCRIPT ${RXPP_IMPORT_ROOT}/rexxscript.rxbin)
 set(RXPP_IMPORT_EXITS ${RXPP_IMPORT_ROOT}/rxcexits.rxbin)
 set(RXPP_IMPORT_PRECOMP ${RXPP_IMPORT_ROOT}/rxprecomp.rxplugin)
+set(RXPP_FORTRAN_ROOT ${CMAKE_CURRENT_BINARY_DIR}/fortran-embedded)
+set(RXPP_FORTRAN_GRAMMAR_RXAS ${RXPP_FORTRAN_ROOT}/fortran4grammar.rxas)
+set(RXPP_FORTRAN_GRAMMAR_RXBIN ${RXPP_FORTRAN_ROOT}/fortran4grammar.rxbin)
+set(RXPP_FORTRAN_SERVICE_RXAS ${RXPP_FORTRAN_ROOT}/fortran_embedded.rxas)
+set(RXPP_FORTRAN_SERVICE_RXBIN ${RXPP_FORTRAN_ROOT}/fortran_embedded.rxbin)
+set(RXPP_IMPORT_FORTRAN_GRAMMAR ${RXPP_IMPORT_ROOT}/fortran4grammar.rxbin)
+set(RXPP_IMPORT_FORTRAN_SERVICE ${RXPP_IMPORT_ROOT}/fortran_embedded.rxbin)
+
+add_custom_command(
+        OUTPUT ${RXPP_FORTRAN_GRAMMAR_RXBIN} ${RXPP_FORTRAN_SERVICE_RXBIN}
+        BYPRODUCTS ${RXPP_FORTRAN_GRAMMAR_RXAS} ${RXPP_FORTRAN_SERVICE_RXAS}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_FORTRAN_ROOT}
+        COMMAND ${CMAKE_COMMAND}
+                -DLEVEL_L=$<TARGET_FILE:rxlang>
+                -DSPEC=${CMAKE_SOURCE_DIR}/examples/fortran_iv/grammar/fortran4.levell
+                -DOUTPUT=${RXPP_FORTRAN_GRAMMAR_RXAS}
+                -DFORMAT=rxas
+                -P ${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake
+        COMMAND $<TARGET_FILE:rxas> -o ${RXPP_FORTRAN_ROOT}/fortran4grammar
+                ${RXPP_FORTRAN_GRAMMAR_RXAS}
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_BINARY_DIR}/bin;${RXPP_FORTRAN_ROOT}"
+                -o ${RXPP_FORTRAN_ROOT}/fortran_embedded
+                ${CMAKE_CURRENT_SOURCE_DIR}/fortran_embedded.crexx
+        COMMAND $<TARGET_FILE:rxas> -o ${RXPP_FORTRAN_ROOT}/fortran_embedded
+                ${RXPP_FORTRAN_SERVICE_RXAS}
+        DEPENDS rxlang rxlanglib rxc rxas
+                rxfnsl
+                ${CMAKE_SOURCE_DIR}/examples/fortran_iv/grammar/fortran4.levell
+                ${CMAKE_CURRENT_SOURCE_DIR}/fortran_embedded.crexx
+                ${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake
+                ${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin
+        COMMENT "Build Level-L FORTRAN service for rxpp ..."
+        VERBATIM)
 add_custom_command(
         OUTPUT
                 ${RXPP_IMPORT_RXFNSB}
@@ -56,6 +90,8 @@ add_custom_command(
                 ${RXPP_IMPORT_REXXSCRIPT}
                 ${RXPP_IMPORT_EXITS}
                 ${RXPP_IMPORT_PRECOMP}
+                ${RXPP_IMPORT_FORTRAN_GRAMMAR}
+                ${RXPP_IMPORT_FORTRAN_SERVICE}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_IMPORT_ROOT}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RXFNSB_RXBIN} ${RXPP_IMPORT_RXFNSB}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CLASSLIB_RXBIN} ${RXPP_IMPORT_CLASSLIB}
@@ -66,6 +102,10 @@ add_custom_command(
                 ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin ${RXPP_IMPORT_EXITS}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 $<TARGET_FILE:precomp> ${RXPP_IMPORT_PRECOMP}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${RXPP_FORTRAN_GRAMMAR_RXBIN} ${RXPP_IMPORT_FORTRAN_GRAMMAR}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${RXPP_FORTRAN_SERVICE_RXBIN} ${RXPP_IMPORT_FORTRAN_SERVICE}
         DEPENDS
                 precomp
                 library classlib classlib_native rxfnsc rexxscript compiler_exit_bin
@@ -75,6 +115,8 @@ add_custom_command(
                 ${RXFNSC_RXBIN}
                 ${REXXSCRIPT_RXBIN}
                 ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
+                ${RXPP_FORTRAN_GRAMMAR_RXBIN}
+                ${RXPP_FORTRAN_SERVICE_RXBIN}
         COMMENT "Stage immutable rxpp compiler imports ..."
         VERBATIM)
 add_custom_target(rxpp_compiler_imports
@@ -85,7 +127,9 @@ add_custom_target(rxpp_compiler_imports
                 ${RXPP_IMPORT_RXFNSC}
                 ${RXPP_IMPORT_REXXSCRIPT}
                 ${RXPP_IMPORT_EXITS}
-                ${RXPP_IMPORT_PRECOMP})
+                ${RXPP_IMPORT_PRECOMP}
+                ${RXPP_IMPORT_FORTRAN_GRAMMAR}
+                ${RXPP_IMPORT_FORTRAN_SERVICE})
 
 set(RXPP_MEMBER_ROOT ${CMAKE_CURRENT_BINARY_DIR}/members/rxpp)
 set(RXPP_MEMBER_SOURCE_ROOT ${RXPP_MEMBER_ROOT}/source)
@@ -118,6 +162,8 @@ add_custom_command(
                 ${RXPP_IMPORT_REXXSCRIPT}
                 ${RXPP_IMPORT_EXITS}
                 ${RXPP_IMPORT_PRECOMP}
+                ${RXPP_IMPORT_FORTRAN_GRAMMAR}
+                ${RXPP_IMPORT_FORTRAN_SERVICE}
                 rxc rxas
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compile and assemble rxpp in its private member directory ..."
@@ -138,8 +184,11 @@ add_custom_command(
                 ${RXFNSC_RXBIN}
                 ${RXUNICODE_CORE_RXBIN}
                 ${REXXSCRIPT_RXBIN}
+                ${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin
+                ${RXPP_FORTRAN_GRAMMAR_RXBIN}
+                ${RXPP_FORTRAN_SERVICE_RXBIN}
         DEPENDS
-                rxlink rxunicode_core
+                rxlink rxunicode_core rxfnsl
                 ${RXPP_MEMBER_RXBIN}
                 ${RXFNSB_RXBIN}
                 ${CLASSLIB_RXBIN}
@@ -147,6 +196,9 @@ add_custom_command(
                 ${RXFNSC_RXBIN}
                 ${RXUNICODE_CORE_RXBIN}
                 ${REXXSCRIPT_RXBIN}
+                ${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin
+                ${RXPP_FORTRAN_GRAMMAR_RXBIN}
+                ${RXPP_FORTRAN_SERVICE_RXBIN}
         COMMENT "Link the private rxpp runtime image ..."
         VERBATIM)
 

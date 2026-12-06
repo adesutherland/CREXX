@@ -1,0 +1,664 @@
+/* cREXX License (MIT). Bounded, nonrepresentative prepared-inlining screen.
+ * The maintained stream fixtures own the workload; this file only orchestrates
+ * their producers, the existing capture controller and native process timer.
+ */
+options levelb comments_dash
+import rxfnsb
+
+main: procedure = .int expose build tools work vm stages stage_number timer_kind
+  arg args = .string[]
+  source = ''; build = ''; tools = ''; work = ''; compiler = ''; capture = ''; cleanup_image = ''; runs = 3
+  cleanup_capabilities = 'all'; cleanup_selection_requested = 0
+  i = .int
+  command = .string[]
+  output_stem = .string
+  cleanup_providers = .string[]
+  do i = 1 to args[0]
+    option = args[i]
+    if option == '--help' | option == '-h' then do; call usage; return 0; end
+    if option == '--self-test' then return self_test()
+    if option \== '--source' & option \== '--build' & option \== '--tools' & option \== '--work' & ,
+       option \== '--runs' & option \== '--compiler' & option \== '--capture' & ,
+       option \== '--cleanup-image' & option \== '--cleanup-provider' & option \== '--cleanup-capabilities' then
+      return argument_error('unknown option: ' || option)
+    if i == args[0] then return argument_error('missing value after ' || option)
+    i = i + 1
+    value = args[i]
+    select
+      when option == '--source' then source = value
+      when option == '--build' then build = value
+      when option == '--tools' then tools = value
+      when option == '--work' then work = value
+      when option == '--compiler' then compiler = value
+      when option == '--capture' then capture = value
+      when option == '--cleanup-image' then cleanup_image = value
+      when option == '--cleanup-provider' then cleanup_providers[cleanup_providers[0]+1] = value
+      when option == '--cleanup-capabilities' then do
+        cleanup_capabilities = value; cleanup_selection_requested = 1
+      end
+      otherwise do
+        if \valid_runs(value) then return argument_error('--runs must be an integer from 1 to 12')
+        runs = value
+      end
+    end
+  end
+  if \absolute_path(source) | \absolute_path(build) | \absolute_path(work) then
+    return argument_error('--source, --build and --work must be absolute paths')
+  if tools == '' then tools = build
+  if \absolute_path(tools) then return argument_error('--tools must be an absolute path')
+  if cleanup_image \== '' & \absolute_path(cleanup_image) then
+    return argument_error('--cleanup-image must be an absolute path')
+  if cleanup_image == '' & cleanup_providers[0] > 0 then
+    return argument_error('--cleanup-provider requires --cleanup-image')
+  if cleanup_selection_requested & cleanup_image == '' then
+    return argument_error('--cleanup-capabilities requires --cleanup-image')
+  if strip(cleanup_capabilities) == '' then return argument_error('--cleanup-capabilities must not be empty')
+  if compiler \== '' & \absolute_path(compiler) then return argument_error('--compiler must be an absolute path')
+  if capture \== '' & \absolute_path(capture) then return argument_error('--capture must be an absolute path')
+  if file_exists(work) then return argument_error('--work must not already exist')
+  if \file_exists(build || '/CMakeCache.txt') then return argument_error('--build has no CMakeCache.txt')
+  if cache_value(build || '/CMakeCache.txt','CMAKE_BUILD_TYPE') \== 'Release' | ,
+      cache_value(build || '/CMakeCache.txt','CREXX_VM_PROFILING') \== 'OFF' then
+    return argument_error('--build must be ordinary profiling-off CMake Release')
+
+  vm = build || '/bin/rxbvm'
+  if compiler == '' then compiler = tools || '/research/level-l/compilers/backend/opt/llrxc-g-linked.rxbin'
+  if capture == '' then capture = tools || '/tests/performance/prepared-inlining/run_cross_runtime-linked.rxbin'
+  required = .string[]
+  required[1] = vm; required[2] = compiler; required[3] = capture
+  required[4] = tools || '/bin/rxc'; required[5] = tools || '/bin/rxas'
+  required[6] = tools || '/bin/rxlink'; required[7] = tools || '/bin/rxdas'
+  required[8] = tools || '/bin/library.rxbin'; required[9] = '/usr/bin/time'
+  required[10] = '/usr/bin/env'
+  required[11] = tools || '/bin/rxbvm'
+  if cleanup_image \== '' then do
+    required[required[0]+1] = cleanup_image
+    required[required[0]+1] = tools || '/linker/llrxaspost-image'
+  end
+  do i = 1 to cleanup_providers[0]
+    if \absolute_path(cleanup_providers[i]) then return argument_error('--cleanup-provider must be an absolute path')
+    required[required[0]+1] = cleanup_providers[i]
+  end
+  do i = 1 to required[0]
+    if \file_exists(required[i]) then return argument_error('missing prepared input: ' || required[i])
+  end
+  fixtures = source || '/research/level-l/compilers/tests/inlining'
+  names = .string[]
+  names[1] = 'stream-caller-g.crexx'; names[2] = 'stream-provider-g.crexx'
+  names[3] = 'stream-input-b.crexx'; names[4] = 'stream-hand.rxas'
+  do i = 1 to names[0]
+    if \file_exists(fixtures || '/' || names[i]) then return argument_error('missing maintained fixture: ' || names[i])
+  end
+  timer_kind = detect_timer()
+  if timer_kind == '' then return argument_error('requires macOS or GNU /usr/bin/time')
+  preparation_started = time('us')
+  if make_directory(work) <> 0 then return 1
+  if make_directory(work || '/source') <> 0 then return 1
+  if make_directory(work || '/runtime') <> 0 then return 1
+  if make_directory(work || '/stages') <> 0 then return 1
+  do i = 1 to names[0]
+    if copy_file(fixtures || '/' || names[i],work || '/source/' || names[i]) <> 0 then return 1
+  end
+  if copy_file(tools || '/bin/library.rxbin',work || '/runtime/library.rxbin') <> 0 then return 1
+  if copy_file(compiler,work || '/compiler.rxbin') <> 0 then return 1
+  if copy_file(capture,work || '/capture.rxbin') <> 0 then return 1
+  discarded = .string[]; errors = .string[]
+  address crexx 'cd :work' output discarded error errors
+  if rc <> 0 then return execution_error('could not enter fresh work directory')
+  stage_number = 0; stages = .string[]
+  preparation_us = time('us') - preparation_started
+  if preparation_us < 0 then preparation_us = preparation_us + 86400000000
+  stages[1] = 'stage,label,controller_elapsed_us,exit_code'
+  stages[2] = '0,freeze-inputs,' || preparation_us || ',0'
+  policy = .string[]
+  policy[1] = 'Nonrepresentative single-workload research screen; no performance threshold.'
+  policy[2] = 'source=' || source; policy[3] = 'build=' || build
+  policy[4] = 'vm=' || vm; policy[5] = 'compiler=' || compiler
+  policy[6] = 'source_trace=retained; assembler=ordinary-optimized; vm=profiling-off Release required'
+  policy[7] = 'hot_selector=0/llf1/3; work_limit=1000000; byte_limit=67108864'
+  policy[8] = 'off/on identical caller/provider/input/library objects; ordinary provider retained'
+  policy[9] = 'one warmup; recorded_runs=' || runs || '; serial reverse/rotating order including hand'
+  policy[10] = 'Odd recorded counts leave one unmatched order; this is not formal sampling.'
+  policy[11] = 'native time includes VM process launch/load/run/exit; ADDRESS controller elapsed is separate'
+  policy[12] = 'Raw native timer stderr and full argv remain here only; inspect and delete this directory.'
+  policy[13] = 'cleanup_image=' || cleanup_image
+  policy[14] = 'source_producer_build=' || tools || '; producer stage clocks include their stated configuration'
+  policy[15] = 'source_producer_vm=' || tools || '/bin/rxbvm; build_type=' || cache_value(tools || '/CMakeCache.txt','CMAKE_BUILD_TYPE')
+  policy[16] = 'static_hot_loop=source-mapped physical-block union, not dynamic per-iteration instructions'
+  policy[17] = 'cleanup_capabilities=' || cleanup_capabilities
+  if write_lines('method.txt',policy) <> 0 then return 1
+
+  /* Freeze the cold native-B bridge, then independently compile the provider
+   * and caller with the ordinary optimized research-G producer. */
+  command[1] = tools || '/bin/rxc'; command[2] = '-x'; command[3] = '--no-exe-import'
+  command[4] = '-i'; command[5] = tools || '/bin'; command[6] = '-o'
+  command[7] = 'runtime/streaminput'; command[8] = 'source/stream-input-b.crexx'
+  if stage('compile-input',command) <> 0 then return 1
+  if assemble('runtime/streaminput.rxas','runtime/streaminput') <> 0 then return 1
+  do i = 1 to 2
+    stem = 'stream-provider'
+    if i == 2 then stem = 'stream-caller'
+    call arraydrop command
+    command[1] = tools || '/bin/rxbvm'; command[2] = 'compiler.rxbin'; command[3] = '-a'
+    command[4] = '-i'; command[5] = 'runtime'; command[6] = '-o'
+    command[7] = stem || '.rxas'; command[8] = 'source/' || stem || '-g.crexx'
+    if stage('compile-' || stem,command) <> 0 then return 1
+    output_stem = stem
+    if i == 1 then output_stem = 'runtime/streamprovider'
+    if assemble(stem || '.rxas',output_stem) <> 0 then return 1
+  end
+  if assemble('source/stream-hand.rxas','stream-hand') <> 0 then return 1
+  if \selected_call_shape('stream-caller.rxas') then return execution_error('expected original hot CALL ordinal 3 in llf1')
+  if link_image('off',0,'stream-caller.rxbin') <> 0 then return 1
+  if link_image('on',1,'stream-caller.rxbin') <> 0 then return 1
+  if link_image('hand',0,'stream-hand.rxbin') <> 0 then return 1
+  arms = .string[]; arms[1] = 'off'; arms[2] = 'on'; arms[3] = 'hand'
+  if cleanup_image \== '' then do
+    if make_directory(work || '/cleanup-stage') <> 0 then return 1
+    call arraydrop command
+    command[1] = tools || '/bin/rxbvm'; command[2] = cleanup_image
+    do i = 1 to cleanup_providers[0]
+      command[command[0]+1] = cleanup_providers[i]
+    end
+    command[command[0]+1] = '-a'
+    command[command[0]+1] = '--helper'; command[command[0]+1] = tools || '/linker/llrxaspost-image'
+    command[command[0]+1] = '--rxas'; command[command[0]+1] = tools || '/bin/rxas'
+    command[command[0]+1] = '--image'; command[command[0]+1] = 'on.rxbin'
+    command[command[0]+1] = '--scratch'; command[command[0]+1] = 'cleanup-stage'
+    command[command[0]+1] = '--procedure'; command[command[0]+1] = 'llf1'
+    command[command[0]+1] = '--capabilities'; command[command[0]+1] = cleanup_capabilities
+    command[command[0]+1] = '-o'; command[command[0]+1] = 'cleanup.rxbin'
+    if stage('cleanup',command) <> 0 then return 1
+    if \file_exists('cleanup.rxbin') then return execution_error('cleanup did not publish its image')
+    arms[4] = 'cleanup'
+  end
+
+  shape = .string[]
+  shape[1] = 'arm,scope,instructions,calls,copies,resets,branches,numeric_context,locals,source_markers'
+  do i = 1 to arms[0]
+    arm = arms[i]
+    call arraydrop command
+    command[1] = tools || '/bin/rxdas'; command[2] = '-o'
+    command[3] = arm || '.rxas'; command[4] = arm || '.rxbin'
+    if stage('disassemble-' || arm,command) <> 0 then return 1
+    if static_shape(arm,shape) <> 0 then return 1
+    if check_control(arm,3,7,'127','227') <> 0 then return 1
+    if check_control(arm,257,65535,'36502','7236502') <> 0 then return 1
+    if check_refusal(arm) <> 0 then return 1
+  end
+  if write_lines('static.csv',shape) <> 0 then return 1
+  expected = oracle(5000000,7)
+  if expected[1] \== '19239' | expected[2] \== '163836823616' then return execution_error('independent arithmetic oracle disagrees')
+  samples = .string[]
+  samples[1] = 'phase,round,position,arm,native_vm_process_seconds,max_rss_bytes'
+  do phase_index = 1 to 2
+    phase = 'warmup'; rounds = 1
+    if phase_index == 2 then do; phase = 'recorded'; rounds = runs; end
+    do round_number = 1 to rounds
+      do position = 1 to arms[0]
+        relative = scheduled_relative(position,round_number,arms[0])
+        if capture_sample(arms[relative+1],phase,round_number,position,expected,samples) <> 0 then return 1
+        if write_lines('execution.csv',samples) <> 0 then return 1
+      end
+    end
+  end
+  if write_summary(arms,samples) <> 0 then return 1
+  say 'PREPARED_INLINING|PASS|arms=' || arms[0] || '|recorded=' || runs || '|work=' || work
+  return 0
+
+usage: procedure = .void
+  say 'Usage: run_prepared_inlining --source ABS --build ABS --work NEW_ABS [--runs 1..12]'
+  say '  [--tools ABS] [--compiler ABS] [--capture ABS]'
+  say '  [--cleanup-image ABS [--cleanup-provider ABS ...] [--cleanup-capabilities GROUPS]]'
+  say '  Cleanup capabilities default to all; the shared cleanup CLI validates GROUPS.'
+  say '  --self-test   Finite pure arithmetic/output/order controls, no benchmark'
+  say 'Prepared tools required; VM must be ordinary profiling-off Release rxbvm.'
+  say 'The optional post-link image uses TOOLS/linker/llrxaspost-image and owns exact cohort binding.'
+  say 'Outputs are temporary; inspect them, report results, then delete --work.'
+  return
+
+valid_runs: procedure = .int
+  arg value = .string
+  if value == '' | length(value) > 2 then return 0
+  if verify(value,'0123456789') <> 0 then return 0
+  return (value as .int) >= 1 & (value as .int) <= 12
+
+absolute_path: procedure = .int
+  arg value = .string
+  return left(value,1) == '/' & pos('0a'x,value) == 0 & pos('0d'x,value) == 0
+
+assemble: procedure = .int expose tools
+  arg source = .string, output = .string
+  command = .string[]
+  command[1] = tools || '/bin/rxas'; command[2] = '-o'; command[3] = output; command[4] = source
+  return stage('assemble-' || output,command)
+
+link_image: procedure = .int expose tools
+  arg arm = .string, prepared = .int, caller = .string
+  command = .string[]
+  if prepared then do
+    command[1] = '/usr/bin/env'; command[2] = 'CREXX_L_INLINER_HOT=0/llf1/3'
+  end
+  command[command[0]+1] = tools || '/bin/rxlink'
+  if prepared then command[command[0]+1] = '--inline-prepared'
+  command[command[0]+1] = '-o'; command[command[0]+1] = arm
+  command[command[0]+1] = caller; command[command[0]+1] = 'runtime/streamprovider.rxbin'
+  command[command[0]+1] = 'runtime/streaminput.rxbin'; command[command[0]+1] = 'runtime/library.rxbin'
+  if stage('link-' || arm,command) <> 0 then return 1
+  if prepared then do
+    report = read_lines(last_stage_path() || '.stderr.txt')
+    if \has_text(report,'RXLINK_PREPARED|selected=1|') then return execution_error('hot selection must expand exactly one original CALL')
+  end
+  return 0
+
+/* Every stage writes argv/stdout/stderr outside Git. This clock includes the
+ * ADDRESS child lifecycle. It is never substituted for native VM process time. */
+stage: procedure = .int expose stages stage_number
+  arg label = .string, command = .string[], expected_rc = 0
+  stage_number = stage_number + 1
+  base = last_stage_path()
+  actual = .string[]
+  actual[1] = '/usr/bin/env'; actual[2] = '-u'; actual[3] = 'CREXX_L_INLINER_HOT'
+  do i = 1 to command[0]
+    actual[actual[0]+1] = command[i]
+  end
+  if write_lines(base || '.argv.txt',actual) <> 0 then return 1
+  out = .string[]; err = .string[]
+  started = time('us')
+  address crexx 'run :actual[]' output out error err
+  child_rc = rc
+  elapsed = time('us') - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  if write_lines(base || '.stdout.txt',out) <> 0 then return 1
+  if write_lines(base || '.stderr.txt',err) <> 0 then return 1
+  stages[stages[0]+1] = stage_number || ',' || csv_field(label) || ',' || elapsed || ',' || child_rc
+  if write_lines('stages.csv',stages) <> 0 then return 1
+  if child_rc \== expected_rc then return execution_error(label || ' exited ' || child_rc || '; inspect ' || base)
+  return 0
+
+last_stage_path: procedure = .string expose stage_number
+  return 'stages/' || stage_number
+
+input_command: procedure = .string[] expose vm
+  arg arm = .string, records = .int, seed = .int
+  command = .string[]
+  command[1] = '/usr/bin/env'; command[2] = 'CREXX_PREPARED_RECORDS=' || records
+  command[3] = 'CREXX_PREPARED_SEED=' || seed; command[4] = vm
+  command[5] = arm || '.rxbin'
+  return command
+
+check_control: procedure = .int
+  arg arm = .string, records = .int, seed = .int, state = .string, checksum = .string
+  command = input_command(arm,records,seed)
+  if stage('correctness-' || arm || '-' || records,command) <> 0 then return 1
+  out = read_lines(last_stage_path() || '.stdout.txt')
+  err = read_lines(last_stage_path() || '.stderr.txt')
+  if \exact_output(out,state,checksum) | err[0] \== 0 then return execution_error('incorrect complete output for ' || arm)
+  return 0
+
+check_refusal: procedure = .int
+  arg arm = .string
+  command = input_command(arm,0,7)
+  if stage('invalid-input-' || arm,command,2) <> 0 then return 1
+  out = read_lines(last_stage_path() || '.stdout.txt')
+  err = read_lines(last_stage_path() || '.stderr.txt')
+  if out[0] \== 1 | err[0] \== 0 then return execution_error('invalid-input output differs for ' || arm)
+  if out[1] \== 'STREAM_INPUT_ERROR: CREXX_PREPARED_RECORDS' then return execution_error('invalid-input diagnostic differs for ' || arm)
+  return 0
+
+capture_sample: procedure = .int expose vm timer_kind
+  arg arm = .string, phase = .string, round_number = .int, position = .int, ,
+      expected = .string[], expose samples = .string[]
+  cell = 'samples/' || phase || '-' || round_number || '-' || arm
+  command = .string[]
+  command[1] = vm; command[2] = 'capture.rxbin'; command[3] = '-a'
+  command[4] = '--workload'; command[5] = 'prepared-stream'
+  command[6] = '--runtime'; command[7] = 'rxbvm'; command[8] = '--variant'; command[9] = arm
+  command[10] = '--warmups'; command[11] = '0'; command[12] = '--runs'; command[13] = '1'
+  command[14] = '--expect'; command[15] = expected[2]
+  command[16] = '--output-dir'; command[17] = cell; command[18] = '--'
+  command[19] = '/usr/bin/env'; command[20] = 'CREXX_PREPARED_RECORDS=5000000'
+  command[21] = 'CREXX_PREPARED_SEED=7'; command[22] = '/usr/bin/time'
+  if timer_kind == 'macos' then command[23] = '-l'
+  else do; command[23] = '-f'; command[24] = 'PREPARED_TIME %e %M'; end
+  command[command[0]+1] = vm; command[command[0]+1] = arm || '.rxbin'
+  if stage('capture-' || phase || '-' || round_number || '-' || arm,command) <> 0 then return 1
+  out = read_lines(cell || '/raw/recorded-1.stdout.txt')
+  err = read_lines(cell || '/raw/recorded-1.stderr.txt')
+  if \exact_output(out,expected[1],expected[2]) then return execution_error('incorrect complete timed output for ' || arm)
+  seconds = ''; rss = ''
+  if \timer_values(err,timer_kind,seconds,rss) then return execution_error('missing or invalid native timer measurements for ' || arm)
+  samples[samples[0]+1] = phase || ',' || round_number || ',' || position || ',' || arm || ',' || seconds || ',' || rss
+  return 0
+
+exact_output: procedure = .int
+  arg out = .string[], state = .string, checksum = .string
+  if out[0] \== 2 then return 0
+  return out[1] == state & out[2] == checksum
+
+/* Closed-form completed-state oracle. A full joint byte/state period is
+ * 131072 and sums to 4294901760 for any seed. Only its tail is enumerated. */
+oracle: procedure = .string[]
+  arg count = .int, seed = .int
+  q = .int; r = .int; state = .int
+  tail = count <mod> 131072
+  checksum = (count <idiv> 131072) * 4294901760
+  do k = 1 to tail
+    q = k <idiv> 256; r = k <mod> 256
+    state = (seed + 23*k + 17*(32640*q + (r*(r-1) <idiv> 2))) <mod> 65536
+    checksum = checksum + state
+  end
+  q = count <idiv> 256; r = count <mod> 256
+  state = (seed + 23*count + 17*(32640*q + (r*(r-1) <idiv> 2))) <mod> 65536
+  result = .string[]; result[1] = state; result[2] = checksum
+  return result
+
+scheduled_relative: procedure = .int
+  arg position = .int, round_number = .int, count = .int
+  offset = (((round_number-1) <idiv> 2) * 2) <mod> count
+  if round_number <mod> 2 == 1 then return (position+offset-1) <mod> count
+  return (offset+count-position) <mod> count
+
+selected_call_shape: procedure = .int
+  arg path = .string
+  text = read_lines(path); active = 0; calls = 0
+  do i = 1 to text[0]
+    line = strip(text[i])
+    if procedure_header(line) then active = word(line,1) == 'llf1()'
+    if active & instruction_category(line) == 'call' then do
+      calls = calls + 1
+      if calls == 3 & pos(',streamprovider.update(),',line) == 0 then return 0
+    end
+  end
+  return calls == 3
+
+/* Main and hot-loop counts are distinct; linked cold/library/provider bodies
+ * are excluded. These static categories are not dynamic/native instructions. */
+static_shape: procedure = .int
+  arg arm = .string, expose rows = .string[]
+  text = read_lines(arm || '.rxas')
+  /* The direct hand target receives the same provider input, but has no
+   * dependency on its update export; ordinary linking may prune that member. */
+  if arm \== 'hand' & \has_text(text,'.expose=streamprovider.update') then
+    return execution_error('normal provider export was not retained for ' || arm)
+  root_name = 'llf1()'
+  if arm == 'hand' then root_name = 'main()'
+  main_counts = .int[]; loop_counts = .int[]
+  i = .int
+  do i = 1 to 8; main_counts[i] = 0; loop_counts[i] = 0; end
+  active = 0; in_loop = 0; loop_found = 0; root_found = 0
+  do i = 1 to text[0]
+    line = strip(text[i])
+    if procedure_header(line) then do
+      active = 0
+      if root_found == 0 & pos('.locals=',line) > 0 then do
+        active = word(line,1) == root_name
+        if active then root_found = 1
+      end
+      in_loop = 0
+      if active then do
+        at = pos('.locals=',line)
+        if at > 0 then main_counts[7] = word(substr(line,at+8),1)
+      end
+    end
+    if \active then iterate
+    if left(line,8) == '.srcstep' then do
+      main_counts[8] = main_counts[8]+1
+      in_loop = loop_source(line)
+      if pos('"do while remaining > 0"',line) > 0 then loop_found = 1
+      if in_loop then loop_counts[8] = loop_counts[8]+1
+    end
+    category = instruction_category(line)
+    if category == '' then iterate
+    main_counts[1] = main_counts[1]+1
+    if in_loop then loop_counts[1] = loop_counts[1]+1
+    slot = 0
+    select
+      when category == 'call' then slot = 2
+      when category == 'copy' then slot = 3
+      when category == 'reset' then slot = 4
+      when category == 'branch' then slot = 5
+      when category == 'numeric' then slot = 6
+      otherwise nop
+    end
+    if slot > 0 then do
+      main_counts[slot] = main_counts[slot]+1
+      if in_loop then loop_counts[slot] = loop_counts[slot]+1
+    end
+  end
+  if main_counts[1] == 0 | main_counts[8] == 0 | \loop_found then
+    return execution_error('missing main body or retained source/TRACE loop markers for ' || arm)
+  loop_counts[7] = main_counts[7]
+  rows[rows[0]+1] = shape_row(arm,'main',main_counts)
+  rows[rows[0]+1] = shape_row(arm,'hot-loop',loop_counts)
+  return 0
+
+instruction_category: procedure = .string
+  arg line = .string
+  do while right(word(line,1),1) == ':'
+    line = subword(line,2)
+  end
+  if line == '' | left(line,1) == '.' | left(line,1) == '*' | left(line,2) == '/*' then return ''
+  if right(line,1) == ':' | procedure_header(line) then return ''
+  op = lower(word(line,1))
+  select
+    when op == 'call' | op == 'call1' | op == 'call2' | op == 'call3' | op == 'call4' then return 'call'
+    when op == 'copy' | op == 'icopy' | op == 'fcopy' | op == 'scopy' | op == 'dcopy' then return 'copy'
+    when op == 'null' | op == 'nulln' | op == 'unlink' | op == 'endlife' then return 'reset'
+    when op == 'br' | op == 'brt' | op == 'brf' | op == 'beq' | op == 'bne' | op == 'bgt' | op == 'bge' | op == 'blt' | op == 'ble' | op == 'bcf' | op == 'bct' | op == 'bctnm' then return 'branch'
+    when left(op,6) == 'getnum' | left(op,6) == 'setnum' | op == 'numsci' | op == 'numeng' then return 'numeric'
+    otherwise return 'other'
+  end
+  return ''
+
+procedure_header: procedure = .int
+  arg line = .string
+  return right(word(line,1),2) == '()' & (pos('.locals=',line) > 0 | pos('.expose=',line) > 0)
+
+/* Generated CFG blocks can place the byte-wrap/decrement path physically
+ * after the output/exit block. Count source-mapped loop clauses, not a lexical
+ * interval between the first loop header and SAY. Inline argument ingress is
+ * part of that loop even though its source clause is the provider's ARG. */
+loop_source: procedure = .int
+  arg line = .string
+  return pos('"do while remaining > 0"',line) > 0 | ,
+    pos('state = streamprovider..update(state,sample)',line) > 0 | ,
+    pos('checksum = checksum + state',line) > 0 | ,
+    pos('sample = sample + 1',line) > 0 | ,
+    pos('if sample >= 256 then sample = 0',line) > 0 | ,
+    pos('remaining = remaining - 1',line) > 0 | ,
+    pos('arg state = .int, sample = .int',line) > 0 | ,
+    pos('next = state + sample * 17 + 23',line) > 0 | ,
+    pos('if next >= 65536 then next = next - 65536',line) > 0 | ,
+    pos('return next',line) > 0
+
+shape_row: procedure = .string
+  arg arm = .string, scope = .string, counts = .int[]
+  row = arm || ',' || scope
+  do i = 1 to 8; row = row || ',' || counts[i]; end
+  return row
+
+detect_timer: procedure = .string
+  command = .string[]; command[1] = '/usr/bin/time'; command[2] = '--version'
+  out = .string[]; err = .string[]
+  address crexx 'run :command[]' output out error err
+  if rc == 0 & has_text(out,'GNU') then return 'gnu'
+  command[1] = '/usr/bin/uname'; command[2] = '-s'
+  address crexx 'run :command[]' output out error err
+  if rc == 0 & out[0] == 1 then do
+    if out[1] == 'Darwin' then return 'macos'
+  end
+  return ''
+
+timer_values: procedure = .int
+  arg lines = .string[], kind = .string, expose seconds = .string, expose rss = .string
+  seconds = ''; rss = ''; times_seen = 0; rss_seen = 0
+  do i = 1 to lines[0]
+    line = strip(lines[i])
+    if kind == 'gnu' & word(line,1) == 'PREPARED_TIME' then do
+      if words(line) \== 3 then return 0
+      if verify(word(line,3),'0123456789') <> 0 | word(line,3) == '' then return 0
+      seconds = word(line,2); rss = (word(line,3) as .int) * 1024
+      times_seen = times_seen+1; rss_seen = rss_seen+1
+    end
+    if kind == 'macos' then do
+      if word(line,2) == 'real' then do; seconds = word(line,1); times_seen = times_seen+1; end
+      if subword(line,2) == 'maximum resident set size' then do; rss = word(line,1); rss_seen = rss_seen+1; end
+    end
+  end
+  if times_seen \== 1 | rss_seen \== 1 | seconds == '' | rss == '' then return 0
+  if verify(seconds,'0123456789.') <> 0 | verify(rss,'0123456789') <> 0 then return 0
+  if seconds == '.' | pos('.',seconds) \== lastpos('.',seconds) then return 0
+  return (rss as .int) > 0
+
+write_summary: procedure = .int
+  arg arms = .string[], samples = .string[]
+  rows = .string[]
+  rows[1] = 'arm,recorded_runs,median_vm_process_seconds,min_seconds,max_seconds,peak_rss_bytes'
+  do arm_index = 1 to arms[0]
+    arm = arms[arm_index]
+    values = .float[]; count = 0; peak_rss = 0
+    do i = 2 to samples[0]
+      fields = changestr(',',samples[i],' ')
+      if word(fields,1) \== 'recorded' | word(fields,4) \== arm then iterate
+      value = word(fields,5) as .float
+      count = count+1; insert_at = count
+      do while insert_at > 1
+        if values[insert_at-1] <= value then leave
+        values[insert_at] = values[insert_at-1]
+        insert_at = insert_at-1
+      end
+      values[insert_at] = value
+      sample_rss = word(fields,6) as .int
+      if sample_rss > peak_rss then peak_rss = sample_rss
+    end
+    if count == 0 then return execution_error('no recorded samples for ' || arm)
+    middle = (count+1) <idiv> 2
+    median = values[middle]
+    if count <mod> 2 == 0 then median = (median+values[middle+1])/2
+    rows[rows[0]+1] = arm || ',' || count || ',' || median || ',' || values[1] || ',' || values[count] || ',' || peak_rss
+    say arm || ': median VM process seconds=' || median || '; peak RSS bytes=' || peak_rss
+  end
+  return write_lines('summary.csv',rows)
+
+cache_value: procedure = .string
+  arg path = .string, key = .string
+  rows = read_lines(path)
+  prefix = key || ':'
+  do i = 1 to rows[0]
+    if left(rows[i],length(prefix)) == prefix then do
+      at = pos('=',rows[i])
+      if at > 0 then return substr(rows[i],at+1)
+    end
+  end
+  return ''
+
+self_test: procedure = .int
+  if \valid_runs('3') | valid_runs('0') | valid_runs('13') | valid_runs('1x') | valid_runs('') then return 1
+  if absolute_path('relative') | absolute_path('/tmp' || '0a'x || 'x') | \absolute_path('/tmp/x') then return 1
+  out = .string[]; out[1] = '127'; out[2] = '227'
+  if \exact_output(out,'127','227') | exact_output(out,'127','22') then return 1
+  out[3] = 'extra'
+  if exact_output(out,'127','227') then return 1
+  controls = .int[]; controls[1] = 3; controls[2] = 257; controls[3] = 5000000
+  seeds = .int[]; seeds[1] = 7; seeds[2] = 65535; seeds[3] = 7
+  states = .string[]; states[1] = '127'; states[2] = '36502'; states[3] = '19239'
+  sums = .string[]; sums[1] = '227'; sums[2] = '7236502'; sums[3] = '163836823616'
+  do i = 1 to 3
+    expected = oracle(controls[i],seeds[i])
+    if \exact_output(expected,states[i],sums[i]) then return 1
+  end
+  do count = 3 to 4
+    do position = 1 to count
+      if scheduled_relative(position,1,count) \== scheduled_relative(count-position+1,2,count) then return 1
+    end
+  end
+  if instruction_category('.srcstep 1') \== '' | instruction_category('call r0,x()') \== 'call' then return 1
+  if instruction_category('copy r1,r0') \== 'copy' | instruction_category('iadd r0,r0,1') \== 'other' then return 1
+  if instruction_category('NULLN r30,3') \== 'reset' then return 1
+  if instruction_category('lb_1: iadd r0,r0,1') \== 'other' | instruction_category('lb_1:') \== '' then return 1
+  if \procedure_header('llf1()         .locals=33') | \loop_source('.srcstep "  remaining = remaining - 1"') then return 1
+  if \loop_source('.srcstep "  arg state = .int, sample = .int"') then return 1
+  lines = .string[]; lines[1] = '0.23 real 0.20 user 0.01 sys'; lines[2] = '7340032 maximum resident set size'
+  seconds = ''; rss = ''
+  if \timer_values(lines,'macos',seconds,rss) then return 1
+  if seconds \== '0.23' | rss \== '7340032' then return 1
+  lines = .string[]; lines[1] = 'PREPARED_TIME 0.23 7168'
+  if \timer_values(lines,'gnu',seconds,rss) then return 1
+  if seconds \== '0.23' | rss \== '7340032' then return 1
+  lines[2] = lines[1]
+  if timer_values(lines,'gnu',seconds,rss) then return 1
+  lines = .string[]; lines[1] = 'PREPARED_TIME 1.2.3 7168'
+  if timer_values(lines,'gnu',seconds,rss) then return 1
+  say 'PREPARED_INLINING_CONTRACT|PASS'
+  return 0
+
+file_exists: procedure = .int
+  arg path = .string
+  out = .string[]; err = .string[]
+  address crexx 'stat :path' output out error err
+  return rc == 0
+
+make_directory: procedure = .int
+  arg path = .string
+  out = .string[]; err = .string[]
+  address crexx 'mkdir -p :path' output out error err
+  if rc <> 0 then return execution_error('could not create ' || path)
+  return 0
+
+copy_file: procedure = .int
+  arg source = .string, target = .string
+  out = .string[]; err = .string[]
+  address crexx 'copy :source :target' output out error err
+  if rc <> 0 then return execution_error('could not freeze ' || source)
+  return 0
+
+/* ADDRESS cd owns child-command location; file BIFs retain the host process
+ * location. Resolve all orchestration files against the explicit work owner. */
+read_lines: procedure = .string[] expose work
+  arg path = .string
+  if \absolute_path(path) then path = work || '/' || path
+  result = .string[]
+  do while lines(path) > 0; result[result[0]+1] = linein(path); end
+  call closefile path
+  return result
+
+write_lines: procedure = .int expose work
+  arg path = .string, lines = .string[]
+  if \absolute_path(path) then path = work || '/' || path
+  out = .string[]; err = .string[]
+  address crexx 'rm :path' output out error err
+  if lines[0] == 0 then do
+    address crexx 'touch :path' output out error err
+    if rc <> 0 then return execution_error('could not create ' || path)
+    return 0
+  end
+  do i = 1 to lines[0]
+    if lineout(path,lines[i]) <> 0 then do
+      call closefile path
+      return execution_error('could not write ' || path)
+    end
+  end
+  call closefile path
+  return 0
+
+csv_field: procedure = .string
+  arg value = .string
+  return '"' || changestr('"',value,'""') || '"'
+
+has_text: procedure = .int
+  arg lines = .string[], needle = .string
+  do i = 1 to lines[0]
+    if pos(needle,lines[i]) > 0 then return 1
+  end
+  return 0
+
+argument_error: procedure = .int
+  arg message = .string
+  say 'PREPARED_INLINING_ARGUMENT: ' || message
+  return 2
+
+execution_error: procedure = .int
+  arg message = .string
+  say 'PREPARED_INLINING_ERROR: ' || message
+  return 1

@@ -1,0 +1,41 @@
+* cREXX License (MIT). Unknown forwarded tail and separately owned callee a0.
+* The exposed driver keeps its generic unknown-count body after private pruning.
+* The child retains its real numeric context; both LINKARG forms inspect arguments.
+.globals=0
+main() .locals=5 .entry=program-default
+load r0,0
+call r4,tail_driver(),r0
+load r0,3
+null r1
+load r1,5
+null r2
+load r2,9
+null r3
+load r3,13
+call r4,tail_driver(),r0
+ret 0
+
+tail_driver() .locals=2 .expose=tail.driver
+call r0,tail_forward(),a0
+itos r0
+say r0
+icopy r1,a0
+itos r1
+say r1
+ret 0
+
+tail_forward() .locals=0
+call a0,tail_child(),a0
+ret a0
+
+tail_child() .locals=3
+setnumdgts 7
+null r0
+icopy r0,a0
+ble tail_child.done,a0,0
+linkarg r1,1
+linkarg r2,a0,0
+iadd r0,r0,r1
+iadd r0,r0,r2
+tail_child.done:
+ret r0

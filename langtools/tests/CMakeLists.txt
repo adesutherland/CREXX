@@ -4,6 +4,11 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 add_custom_target(testlangtools ALL)
 add_subdirectory(library)
 add_dependencies(testlangtools testrxfnsl rxdas)
+add_test(NAME rxlang_records_selector
+  COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-records-selector.cmake")
+set_tests_properties(rxlang_records_selector PROPERTIES TIMEOUT 60 LABELS "level-l")
+crexx_register_test_prep_targets(TESTS rxlang_records_selector TARGETS rxlang)
 # A second consumer, packed-image validation, ownership and source diagnostics.
 set(_generated_spec "${CMAKE_CURRENT_SOURCE_DIR}/example.levell")
 set(_generated_grammar "${CMAKE_CURRENT_BINARY_DIR}/levell_example.rxas")
@@ -604,10 +609,11 @@ crexx_register_test_prep_targets(TESTS levell_product_inventory
   TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute
     rxlang rxlanglib llrxastext llfileoutput llbinmeta)
 
-# Inspect real prepared package/import manifests; this check never rebuilds.
+# Inspect the products configured for this build, including their exact private imports.
+set(_closure_args)
 add_test(NAME levell_package_closures COMMAND ${Python3_EXECUTABLE}
   "${CMAKE_CURRENT_SOURCE_DIR}/check-package-closures.py"
-  --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>")
+  --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" ${_closure_args})
 set_tests_properties(levell_package_closures PROPERTIES
   PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
   LABELS "level-l;essential")

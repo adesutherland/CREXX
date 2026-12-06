@@ -1,8 +1,9 @@
 # Processing algorithms and their contracts
 
 The foundation algorithms below are implemented in `llir` and `llirservices`.
-The source frontends and RXAS selection are implemented. Production IR
-optimisation remains planned. The [backend algorithm](backend.md#structures-and-algorithm)
+The source frontends, optional shared IR optimisation and RXAS selection are
+implemented for their admitted profiles. Production replacement and broader
+qualification remain separate. The [backend algorithm](backend.md#structures-and-algorithm)
 describes stable registers, checked call windows, literals, source mapping and atomic output.
 Each implemented stage follows the [representation contracts](levelc-architecture.md#representation-contracts)
 and records decisive checks against the [current acceptance criteria](../PLAN.md#c-first-delivery-milestone).
@@ -82,13 +83,16 @@ walker, while semantic lowering is recursive under the prior depth check. The
 first implementation favours visible invariants over an unmeasured indexing
 optimisation. An exhausted budget returns a diagnostic and no successful graph.
 
-The metadata reader checks magic/version, reserved fields, directories, alignment,
-section ranges, expansion budgets, LZSS backreferences, sorted pool-local IDs and
-selected record sizes/references. It resolves strings with binary searches,
+The shared `llbinmeta` reader checks magic/version, reserved fields, directories,
+alignment, section ranges, expansion budgets, LZSS backreferences, sorted
+pool-local IDs and selected record sizes/references. It resolves strings with binary searches,
 requires a callable export, and retains exact callable/type/argument/member and
 autoload fields. Unsupported required signatures are rejected. Unused executable,
 source and inline-template records are opaque; this is not a full replacement
-for the production metadata conformance reader.
+for the production metadata conformance reader. `llcompilercontracts` adapts
+selected records to compiler policy; C prepared providers delegate signature
+grammar and projection to binutils `rxcontract`. See the
+[import contract](frontends.md#imported-contracts) for those ownership boundaries.
 
 ## First analysis equations
 
@@ -157,8 +161,9 @@ and the accounting boundary of `bytes()` and `capacity()`.
   execution is not preempted by this interface.
 - Rebuilding traverses records, copies origins/constants, remaps temporary uses
   and verifies a fresh candidate. Single-operation folding is a foundation API,
-  so repeated calls rebuild repeatedly. The later production pass should batch
-  work. Both source and candidate are live during a rebuild. Target lowering
+  so repeated calls rebuild repeatedly. The implemented shared optimizer uses
+  batched rewrite plans rather than repeating this primitive for each fold.
+  Both source and candidate are live during a rebuild. Target lowering
   currently admits only pure straight-line fragments with checked results.
 - The emitter appends bounded chunks. `finish()` publishes a complete output;
   flattening allocates once and copies chunks linearly. Streaming walks chunks

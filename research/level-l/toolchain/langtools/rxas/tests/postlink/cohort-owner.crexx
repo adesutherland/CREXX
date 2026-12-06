@@ -1,0 +1,183 @@
+/* cREXX License (MIT). Independent exact-source lifecycle/resource control. */
+options levelb
+import rxfnsb
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetcleanup
+import llrxascatalog
+import llrxasinput
+import llrxasoutput
+import llrxaspost
+import llgraphobserve
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL: ' || message
+  return 1
+
+/** Reuse the authored quiet target for both requested schedules. Independent
+ * cohorts make observer parity compare equal cold inputs, including profiles. */
+quietpanel: procedure = .int
+  arg helper = .string, image = .string, directory = .string, root = reference .lltarget..module, capabilities = .string, expectwindow = -1
+  failures = 0; affected = .string[]; affected[1] = 'main'; i = .int; same = .int
+  firstcontext = .llrxaspost..cohort(helper,image,directory)
+  secondcontext = .llrxaspost..cohort(helper,image,directory)
+  if firstcontext.prepare(root,0,0) = 0 | secondcontext.prepare(root,0,0) = 0 then return check(0,'independent quiet comparison cohorts prepare')
+  firstfacade = .llrxaspost..providers(reference firstcontext) as .lltargettransfer..linkedproviders
+  secondfacade = .llrxaspost..providers(reference secondcontext) as .lltargettransfer..linkedproviders
+  focus = .llgraphobserve..focus('','cleanup.','cost-only')
+  recorder = .llgraphobserve..session(focus,4096,8388608,1048576,8,128)
+  plain = lltargetcleanup..cleanup(root,affected,1000000,67108864,1000000,,0,'current',capabilities,firstfacade,0)
+  observed = lltargetcleanup..cleanup(root,affected,1000000,67108864,,reference recorder,0,'current',capabilities,secondfacade,0)
+  failures = failures + check(plain.status() = 'changed' & observed.status() = plain.status(),'quiet ' || capabilities || ' publishes useful cleanup with observer on/off')
+  if plain.status() <> 'changed' | observed.status() <> 'changed' then return failures
+  failures = failures + check(plain.usedwork() = observed.usedwork() & plain.usedbytes() = observed.usedbytes(),'observer preserves quiet schedule accounting')
+  if expectwindow = 0 then do
+    windowseen = 0
+    do i = 1 to recorder.counters()
+      key = recorder.counterkey(i)
+      if left(key,length('ir.ssa:cleanup.window:')) == 'ir.ssa:cleanup.window:' then windowseen = 1
+    end
+    failures = failures + check(recorder.interested('ir.ssa','cleanup.window') & recorder.dropped() = 0 & recorder.truncated() = 0 & windowseen = 0,'initializer-rejected windows produce no sparse count analysis')
+  end
+  first = plain.result(); second = observed.result()
+  firstrender = llrxasoutput..render(reference first); secondrender = llrxasoutput..render(reference second)
+  failures = failures + check(firstrender.error() = '' & secondrender.error() = '','quiet comparison results render')
+  if firstrender.error() <> '' | secondrender.error() <> '' then return failures
+  firstoutput = firstrender.output(); secondoutput = secondrender.output()
+  same = firstoutput.bytes() = secondoutput.bytes() & firstoutput.chunks() = secondoutput.chunks()
+  if same then do i = 1 to firstoutput.chunks()
+    firstchunk = firstoutput.chunk(i); secondchunk = secondoutput.chunk(i)
+    assembler bineq same,firstchunk,secondchunk
+    if same = 0 then leave
+  end
+  failures = failures + check(same,'observer preserves the exact quiet output structure')
+  do i = 1 to first.records()
+    item = first.record(i)
+    if item.kind() <> 'instruction' | item.mnemonic() <> 'load' then iterate
+    value = item.operand(2)
+    if value.kind() = 'I' & value.index() = 9 then failures = failures + check(0,'independent quiet target excludes the dead literal9 store')
+  end
+  return failures
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 4 | argv[0] > 6 then do; say 'Usage: cohort-owner HELPER IMAGE EXPORTED_DIRECTORY quiet|frame|code|initializer-quiet|initializer-frame|observe [PROCEDURE [CAPABILITIES]]'; return 2; end
+  helper = argv[1]; image = argv[2]; directory = argv[3]; kind = argv[4]
+  failures = 0; reader = .llrxasinput..reader()
+  parsed = reader.parse(readbinary(directory || '/member-0.rxas'),'postlink-owner','fixture:postlink-owner')
+  failures = failures + check(parsed.status() = 0,'independent root parses')
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
+  root = parsed.result(); original = root.identity(); functionid = root.procedureid('main')
+  context = .llrxaspost..cohort(helper,image,directory)
+  prepared = context.prepare(reference root,parsed.usedwork(),parsed.usedbytes())
+  failures = failures + check(prepared & context.valid(),'exact exported root cohort binds')
+  if prepared = 0 then do; say context.message(); return failures; end
+  affected = .string[]; facade = .lltargettransfer..linkedproviders
+  if kind = 'observe' then do
+    affected[1] = 'llf1'
+    if argv[0] >= 5 then affected[1] = argv[5]
+    capabilities = 'all'; if argv[0] = 6 then capabilities = argv[6]
+    facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+    /* Coarse interest enables existing aggregate counters. Focused ancestry
+     * may remain in the bounded observer; it is not execution evidence. */
+    focus = .llgraphobserve..focus('','cleanup.','cost-only')
+    recorder = .llgraphobserve..session(focus,4096,8388608,1048576,8,128)
+    cleaned = lltargetcleanup..cleanup(reference root,affected,1000000,67108864,,reference recorder,0,'current',capabilities,facade,0)
+    say 'POSTLINK_COST|status=' || cleaned.status() || '|cleanup_work=' || cleaned.usedwork() || '|cleanup_bytes=' || cleaned.usedbytes() || '|preparation_work=' || context.usedwork() || '|provider_profile_work_subset=' || context.profilework()
+    say cleaned.message()
+    lines = recorder.text()
+    say 'POSTLINK_OBSERVER|counters=' || recorder.counters() || '|events=' || recorder.events() || '|dropped=' || recorder.dropped() || '|truncated=' || recorder.truncated()
+    do i = 1 to lines[0]; say lines[i]; end
+    return 0
+  end
+  failures = failures + check(context.selected(0,'probe'),'actual foreign graph callable is selected')
+  facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+  profile = .lltargettransfer..profile.linked(reference root,facade,0)
+  failures = failures + check(profile.status() = 'ok','linked canonical profile builds')
+  if profile.status() <> 'ok' then do; say profile.message(); return failures; end
+  cfg = .lltargetcfg..graph(reference root,reference profile)
+  failures = failures + check(cfg.status() = 'ok','independent structural CFG prepares')
+  if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
+  pending = .lltargetflow..analysis(reference root,reference profile,reference cfg)
+  failures = failures + check(pending.accountingstatus() = 'building' & pending.usedwork() = 0,'pending accounting does not solve or publish point facts')
+  failures = failures + check(pending.limitremaining(0,0) = 0 & pending.usedwork() = 0,'proof-ready quota API remains unavailable before proof production')
+  failures = failures + check(pending.limitaccounting(0,0) & pending.accountingstatus() = 'building','passive zero quota tightens without solving')
+  failures = failures + check(pending.status() = 'limit' & pending.valid() = 0,'the actual consumer observes tightened refusal without a fallback')
+  stale = .lltargetflow..analysis(reference root,reference profile,reference cfg)
+  stalestructural = .lltargetflow..analysis(reference root,reference profile,reference cfg)
+  fact = profile.ownedtreeeffects(functionid)
+  failures = failures + check(fact.valid(),'structural inventory belongs to the exact source')
+  observations = fact.observations(); catalog = .llrxascatalog..catalog(); bit = .int; selected = .int
+  firstobservations = context.observations(0,'probe',reference fact,8)
+  readywork = context.profilework(); preparationwork = context.usedwork(); preparationbytes = context.usedbytes()
+  secondobservations = context.observations(0,'probe',reference fact,8)
+  failures = failures + check(firstobservations >= 0 & secondobservations = firstobservations,'a loaded provider is reusable with the same observation result')
+  failures = failures + check(context.valid() & readywork > 0 & context.profilework() = readywork,'ready provider validation preserves the completed profile subset')
+  failures = failures + check(context.usedwork() = preparationwork & context.usedbytes() = preparationbytes,'ready provider reuse neither republishes nor recharges preparation')
+  firstparent = facade.directparentstorage(0,'probe',reference fact)
+  parentbytes = fact.accountedbytes()
+  secondparent = facade.directparentstorage(0,'probe',reference fact)
+  failures = failures + check(firstparent >= 0 & secondparent = firstparent,'direct parent-storage demand reuses its exact-owner cache')
+  failures = failures + check(fact.accountedbytes() = parentbytes,'warm direct parent-storage demand does not regrow its cache')
+  /* Main has no direct parent operation. Two work units admit cache growth
+   * but not its first record; a one-work retry cannot treat that as absence. */
+  tinyparent = profile.ownedtreeeffects(functionid,2,65536)
+  refusedparent = profile.directparentstorage(functionid,reference tinyparent)
+  failures = failures + check(refusedparent < 0,'a refused direct scan publishes no absence')
+  retryparent = profile.ownedtreeeffects(functionid,1,65536)
+  failures = failures + check(profile.directparentstorage(functionid,reference retryparent) < 0,'a partially materialized cache remains unbuilt')
+  fullparent = profile.ownedtreeeffects(functionid,10000,65536)
+  failures = failures + check(profile.directparentstorage(functionid,reference fullparent) = 0,'a later complete scan proves main has no direct parent operation')
+  warmparent = profile.ownedtreeeffects(functionid,1,1)
+  failures = failures + check(profile.directparentstorage(functionid,reference warmparent) = 0 & warmparent.accountedwork() = 1 & warmparent.accountedbytes() = 0,'one-work warm query does not rescan or allocate')
+  select kind
+    when 'quiet' then failures = failures + check(observations = 0 & firstparent = 0,'ordinary scalar provider has no physical observations')
+    when 'frame' then do
+      bit = catalog.observationmask('frame'); assembler iand selected,observations,bit
+      failures = failures + check(observations >= 0 & selected <> 0 & firstparent = 1,'real parent-register provider observes frame coordinates')
+    end
+    when 'code' then do
+      bit = catalog.observationmask('code'); assembler iand selected,observations,bit
+      failures = failures + check(observations >= 0 & selected <> 0 & firstparent = 0,'real caller-address provider observes executable offsets without parent storage')
+    end
+    when 'initializer-quiet' then failures = failures + check(observations < 0 & firstparent = 0,'direct initializer-bearing callee demand is separate from unchanged transitive startup unknown')
+    when 'initializer-frame' then failures = failures + check(observations < 0 & firstparent = 1,'initializer presence cannot hide the actual callee parent-storage demand')
+    otherwise return 2
+  end
+  affected[1] = 'main'
+  if kind = 'quiet' | kind = 'initializer-quiet' then do
+    failedcontext = .llrxaspost..cohort(helper,directory || '/missing-provider-image.rxbin',directory)
+    failedprepared = failedcontext.prepare(reference root,0,0)
+    failures = failures + check(failedprepared,'failed-provider control retains an independent valid manifest')
+    if failedprepared then do
+      failedwork = failedcontext.usedwork(); failedbytes = failedcontext.usedbytes()
+      firstflags = failedcontext.ownershipflags(0,'probe',reference fact,8)
+      secondflags = failedcontext.ownershipflags(0,'probe',reference fact,8)
+      failures = failures + check(firstflags = 63 & secondflags = 63 & failedcontext.valid(),'failed provider requests remain unknown without invalidating the root')
+      failures = failures + check(failedcontext.profilework() = 0 & failedcontext.usedwork() = failedwork & failedcontext.usedbytes() = failedbytes,'failed loads publish no ready profile or repeated preparation charge')
+    end
+    expectwindow = -1
+    if kind = 'initializer-quiet' then expectwindow = 0
+    failures = failures + quietpanel(helper,image,directory,reference root,'all',expectwindow)
+    failures = failures + quietpanel(helper,image,directory,reference root,'dead assign',expectwindow)
+  end
+  refused = lltargetcleanup..cleanup(reference root,affected,1,,,,,,'all',facade,0)
+  failures = failures + check(refused.status() = 'limit' & refused.result().identity() = original,'one-work refusal publishes the original source')
+  replacement = reader.parse(('.globals=0' || '0a'x || 'main() .locals=0' || '0a'x || 'ret 0' || '0a'x) as .binary,'replacement','fixture:postlink-replaced')
+  failures = failures + check(replacement.status() = 0,'independent replacement source parses')
+  if replacement.status() <> 0 then return failures
+  root = replacement.result()
+  failures = failures + check(context.valid() = 0 & profile.valid() = 0 & fact.valid() = 0,'replacing the enrolled source invalidates cohort, profile and cached facts')
+  failures = failures + check(facade.directparentstorage(0,'probe',reference fact) < 0,'root replacement also invalidates the direct parent-storage cache')
+  profile = .lltargettransfer..profile(reference root)
+  cfg = .lltargetcfg..graph(reference root,reference profile)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok','replacement tuple is independently valid')
+  failures = failures + check(stale.accountingstatus() = 'invalid' & stale.usedwork() = 0 & stale.status() = 'invalid','compatible tuple replacement before the first query cannot reenroll pending analysis')
+  unavailable = stalestructural.ownershipinventory(functionid)
+  failures = failures + check(stalestructural.status() = 'invalid' & stalestructural.usedwork() = 0,'direct structural inventory cannot bypass the captured pending tuple')
+  if failures = 0 then say 'POSTLINK_OWNER|PASS|' || kind
+  return failures

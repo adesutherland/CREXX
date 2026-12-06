@@ -1,0 +1,108 @@
+/* cREXX License (MIT). Bounded public-service RXAS assembly measurement.
+ * Compile this source once, then relink against baseline/candidate images.
+ * Process/module startup is outside the reported service intervals. Ordinary
+ * output correctness remains owned by the maintained RXAS/hand-target panel. */
+options levelb
+import rxfnsb
+import llir
+import llrxasassemble
+import llfileoutput
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 2 | argv[0] > 6 then do; call usage(); return 2; end
+  repeats = 3
+  level = 0; optwork = 1000000; optbytes = 67108864
+  if argv[0] >= 3 then do
+    if argv[3] == '' | length(argv[3]) > 2 then do; call usage(); return 2; end
+    if verify(argv[3],'0123456789') <> 0 then do; call usage(); return 2; end
+    repeats = argv[3] as .int
+  end
+  if repeats < 1 | repeats > 32 then do; call usage(); return 2; end
+  if argv[0] >= 4 then do
+    if argv[4] == '0' then level = 0
+    else if argv[4] == '1' then level = 1
+    else do; call usage(); return 2; end
+  end
+  if argv[0] >= 5 then optwork = positivecap(argv[5])
+  if argv[0] >= 6 then optbytes = positivecap(argv[6])
+  if optwork < 1 | optbytes < 1 then do; call usage(); return 2; end
+  sourcefile = argv[1]; destination = argv[2]
+  if sourcefile == '' | destination == '' then do; call usage(); return 2; end
+  source = .binary; sourcebytes = .int; name = .string
+  assembler_service = .llrxasassemble..service
+  assembled = .llrxasassemble..result; output = .llir..output
+  started = .int; ended = .int; read_us = .int; prepare_us = .int
+  assembly_us = .int; publish_us = .int; iteration = .int
+  part = .binary; magic = .binary; same = .int; message = .string
+  headerstart = 0; headerlength = 8
+  do
+    started = time('us')
+    source = readbinary(sourcefile)
+    ended = time('us'); read_us = ended - started
+    if read_us < 0 then read_us = read_us + 86400000000
+    sourcebytes = <blen>(source); name = basename(sourcefile)
+    started = time('us')
+    assembler_service = .llrxasassemble..service()
+    ended = time('us'); prepare_us = ended - started
+    if prepare_us < 0 then prepare_us = prepare_us + 86400000000
+    say 'RXAS_SERVICE_PREP|input_bytes=' || sourcebytes || '|read_us=' || read_us || '|prepare_us=' || prepare_us || '|repeats=' || repeats || '|work_cap=1000000|byte_cap=67108864'
+    if level = 1 then say 'RXAS_SERVICE_LEVEL|level=1|opt_work_cap=' || optwork || '|opt_byte_cap=' || optbytes
+    do iteration = 1 to repeats
+      started = time('us')
+      if level = 0 then assembled = assembler_service.assemble(source,name,'rxas-service:' || name,1000000,67108864)
+      else assembled = assembler_service.assemble(source,name,'rxas-service:' || name,1000000,67108864,,1,optwork,optbytes)
+      ended = time('us'); assembly_us = ended - started
+      if assembly_us < 0 then assembly_us = assembly_us + 86400000000
+      if assembled.status() <> 'ok' then do
+        say 'FAIL|assembly|' || assembled.status() || '|' || assembled.diagnostic()
+        return 1
+      end
+      output = assembled.output()
+      if output.bytes() < 8 | output.chunks() < 1 | output.error() <> '' then do
+        say 'FAIL|incomplete output'; return 1
+      end
+      part = output.chunk(1)
+      if <blen>(part) < 8 then do; say 'FAIL|short header'; return 1; end
+      assembler bslice magic,part,headerstart,headerlength
+      expected = '6352655878303037'x as .binary
+      assembler bineq same,magic,expected
+      if same = 0 then do; say 'FAIL|RXBIN 007 header'; return 1; end
+      started = time('us')
+      message = llfileoutput..publish(output,destination)
+      ended = time('us'); publish_us = ended - started
+      if publish_us < 0 then publish_us = publish_us + 86400000000
+      if message <> '' then do; say 'FAIL|publication|' || message; return 1; end
+      say 'RXAS_SERVICE_SAMPLE|iteration=' || iteration || '|assemble_us=' || assembly_us || '|publish_us=' || publish_us || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes() || '|output_bytes=' || output.bytes()
+      if level = 1 then say 'RXAS_SERVICE_STAGE|iteration=' || iteration || '|assembly_work=' || assembled.assemblywork() || '|assembly_bytes=' || assembled.assemblybytes() || '|optimization_work=' || assembled.optimizationwork() || '|optimization_bytes=' || assembled.optimizationbytes()
+    end
+  on signal as problem
+    say 'FAIL|' || problem.name() || '|' || problem.message()
+    return 1
+  end
+  say 'RXAS_SERVICE|PASS'
+  return 0
+
+usage: procedure = .void
+  say 'Usage: levell_rxas_assemble input.rxas output.rxbin [repeats=3 [level=0 [optwork=1000000 [optbytes=67108864]]]]'
+  say 'Repetitions are 1..32; levels are 0/1. Work counters are logical accounting, not phase clocks.'
+  return
+
+positivecap: procedure = .int
+  arg text = .string
+  value = 0
+  do i = 1 to length(text)
+    digit = pos(substr(text,i,1),'0123456789') - 1
+    if digit < 0 then return 0
+    if value > (9223372036854775807 - digit) <idiv> 10 then return 0
+    value = value * 10 + digit
+  end
+  return value
+
+/** Stable logical source identity, independent of baseline/candidate paths. */
+basename: procedure = .string
+  arg path = .string
+  do index = length(path) to 1 by -1
+    if substr(path,index,1) = '/' | substr(path,index,1) = '\' then return substr(path,index + 1)
+  end
+  return path

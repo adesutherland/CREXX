@@ -507,9 +507,16 @@ def inventory(root):
         'nested/child.rexx': program('return sibling()'),
         'nested/sibling.rexx': program("return 'nested'"),
         'sibling.rexx': program("return 'cwd'")})
-    for stem, invalid in (('source-found-invalid-stops', program('if then')),
+    for stem, invalid in (('source-found-invalid-stops', program("say 'unterminated")),
                           ('source-nonc-header-stops', 'options levelb\nsay 99\n')):
-        add(stem, "signal on syntax name caught\nsay choose()\nexit 99\ncaught:\nsay condition('C')", 'SYNTAX\n',
+        body = "signal on syntax name caught\nsay choose()\nexit 99\ncaught:\nsay condition('C')"
+        expected = 'SYNTAX\n'
+        if stem == 'source-found-invalid-stops':
+            # The unmatched quote is physically on line 2 after OPTIONS;
+            # its lexical anchor does not depend on parser EOF placement.
+            body += " || '|' || condition('I')\nsay pos('choose.rexx:',condition('D')) > 0\nsay pos('line 2,',condition('D')) > 0"
+            expected = 'SYNTAX|SIGNAL\n1\n1\n'
+        add(stem, body, expected,
             files={'choose.rexx': invalid, 'choose': program("return 'wrong fallback'")})
     add('source-no-implicit-path', "signal on syntax name caught\ncall pathonly\nexit 99\ncaught:\nsay condition('E')", '43.1\n')
     add('source-created-after-miss', '''

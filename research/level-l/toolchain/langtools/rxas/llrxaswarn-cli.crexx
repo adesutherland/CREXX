@@ -1,0 +1,586 @@
+/* cREXX License (MIT). Bounded advisory RXAS structure inspection. */
+options levelb
+import rxfnsb
+import rxjson
+import llrxasgrammar
+import lllanguage
+import llcore
+import llrxasrecords
+import llsource
+import llrxas
+
+main: procedure = .int
+  arg argv = .string[]
+  format = 'jsonl'; sourcefile = ''; problem = ''; help = 0; helpjson = 0
+  readwork = 20000000; readbytes = 67108864; scanwork = 20000000
+  maxrecords = 100000; maxwarnings = 200; largebytes = 65536
+  seen = .stem(); i = 1; value = .string; option = .string; parsednumber = .int
+  category = .string; message = .string
+  do while i <= argv[0]
+    option = argv[i]
+    if option == '--help' | option == '-h' then help = 1
+    else if option == '--help-json' then helpjson = 1
+    else if option == '--format' | option == '--read-work' | option == '--read-bytes' | option == '--scan-work' | option == '--max-records' | option == '--max-warnings' | option == '--large-bytes' then do
+      if seen.get(option) <> '' then problem = 'repeated option ' || option
+      call seen.set(option,'1')
+      if i == argv[0] then do; problem = 'missing value for ' || option; leave; end
+      i = i + 1; value = argv[i]
+      if option == '--format' then format = value
+      else do
+        parsednumber = natural(value)
+        if parsednumber < 0 then problem = 'expected a nonnegative decimal integer for ' || option
+        else select option
+          when '--read-work' then readwork = parsednumber
+          when '--read-bytes' then readbytes = parsednumber
+          when '--scan-work' then scanwork = parsednumber
+          when '--max-records' then maxrecords = parsednumber
+          when '--max-warnings' then maxwarnings = parsednumber
+          when '--large-bytes' then largebytes = parsednumber
+          otherwise nop
+        end
+      end
+    end
+    else if left(option,1) == '-' | sourcefile <> '' then problem = 'unknown option or extra input: ' || option
+    else sourcefile = option
+    i = i + 1
+  end
+  if format \== 'jsonl' & format \== 'text' then do; format = 'jsonl'; problem = '--format must be jsonl or text'; end
+  if readwork < 1 | readbytes < 1 | scanwork < 1 | maxrecords < 1 | largebytes < 1 then problem = 'work, byte, record and large-literal limits must be positive'
+  if readwork > 2147483647 | readbytes > 2147483647 | maxrecords > 134217727 then problem = 'lexical limits exceed the existing policy range'
+  if problem <> '' then do; call failure format,'options',problem; return 2; end
+  if helpjson then do; call showhelp 1; return 0; end
+  if help then do; call showhelp 0; return 0; end
+  if sourcefile == '' then do; call failure format,'options','one RXAS input is required; use --help or --help-json'; return 2; end
+  do
+    source = readbinary(sourcefile); name = basename(sourcefile)
+    if <blen>(source) > readbytes then do
+      call failure format,'limit','source byte limit'; return 1
+    end
+    language = llrxasgrammar..language()
+    comments = language.comments()
+    prepared = .llsource..prepared(source,language.encoding(),'','',readbytes,0,comments,readwork,0)
+    status = prepared.status()
+    if status <> 0 then do
+      category = 'input'; if status == 2 then category = 'limit'
+      message = prepared.error()
+      if left(message,8) == 'LL_UTF8:' & language.malformed() <> '' then message = language.malformed()
+      call failure format,category,message,prepared.offset()
+      return 1
+    end
+    lexical = language.borrowedscanner(prepared.bytes(),'munch',readwork)
+    status = lexical.run()
+    if status <> 0 then do
+      category = 'input'; if status == 2 then category = 'limit'
+      message = lexical.error()
+      if status == 1 then do
+        message = 'LL_LEXICAL: ' || message
+        if language.unmatched() <> '' then message = language.unmatched()
+      end
+      call failure format,category,message,lexical.offset()
+      return 1
+    end
+    /* One owned scanner snapshot. Comment masking preserves byte offsets;
+     * selected spelling slices below use the original, not masked, source. */
+    tokens = lexical.tokens()
+    scanner = .warner(reference source,reference tokens,reference language,format,name,scanwork,maxrecords,maxwarnings,largebytes)
+    return scanner.run()
+  on signal as caught
+    call failure format,'input',caught.name() || ': ' || caught.message()
+  end
+  return 1
+
+/** The shared lexer owns byte/token admission. This advisory recognizer keeps
+ * only sparse scalar events; unrecognized lines are not syntax errors. Source
+ * and token owners stay live in main. No helper takes the whole source VALUE. */
+warner: class
+  _source = reference .binary
+  _tokens = reference .llcore..stream
+  _format = .string
+  _input = .string
+  _inputcut = .int
+  _remaining = .int
+  _initial = .int
+  _maxrecords = .int
+  _maxwarnings = .int
+  _large = .int
+  _reason = .string
+  _records = .int
+  _events = .int
+  _visited = .int
+  _tokenlimit = .int
+  _sourcebytes = .int
+  _skipped = .int
+  _unrecognized = .int
+  _matched = .int
+  _reported = .int
+  _complete = .int
+  _displaycut = .int
+  _p = .int
+  _filefirst = .int
+  _filelast = .int
+  _line = .int
+  _column = .int
+  _identifier = .int
+  _function = .int
+  _label = .int
+  _register = .int
+  _integer = .int
+  _floating = .int
+  _decimal = .int
+  _string = .int
+  _character = .int
+  _binary = .int
+  _directive = .int
+  _comma = .int
+  _newline = .int
+  _labels = .stem
+  _aliases = .stem
+  _first = .int[]
+  _last = .int[]
+  _procedure = .int[]
+  _procnames = .string[]
+  _proccut = .int[]
+  _filestart = .int[]
+  _filefinish = .int[]
+  _filedone = .int[]
+  _sourcestep = .int[]
+  _sourcefiles = .string[]
+  _sourcecut = .int[]
+  _sourcelines = .int[]
+  _sourcecolumns = .int[]
+  _copy = .string[]
+  _copybytes = .int[]
+  _slice = .string[]
+  _branch = .string[]
+  _delta = .int[]
+  _literal = .string[]
+  _literalcut = .int[]
+  _literalkind = .string[]
+  _literalbytes = .int[]
+  _decodedbytes = .int[]
+  _references = .int[]
+  _firstuse = .int[]
+  *: factory
+    arg source = reference .binary, tokens = reference .llcore..stream, language = reference .lllanguage..definition, format = .string, input = .string, work = .int, records = .int, maxwarnings = .int, largebytes = .int
+    _source = source; _tokens = tokens; _format = format
+    _input = clip(input); _inputcut = length(input) > 256
+    _remaining = work; _initial = work; _maxrecords = records
+    _maxwarnings = maxwarnings; _large = largebytes; _displaycut = _inputcut
+    _labels = .stem(); _aliases = .stem(); _filefirst = -1
+    _procnames[1] = ''; _proccut[1] = 0
+    owner = dereference language; stream = dereference tokens; bytes = dereference source
+    _sourcebytes = <blen>(bytes); _tokenlimit = stream.size()
+    _identifier = owner.tokenid('identifier'); _function = owner.tokenid('function')
+    _label = owner.tokenid('label'); _register = owner.tokenid('register')
+    _integer = owner.tokenid('integer'); _floating = owner.tokenid('floating')
+    _decimal = owner.tokenid('decimal'); _string = owner.tokenid('string')
+    _character = owner.tokenid('character'); _binary = owner.tokenid('binary')
+    _directive = owner.tokenid('directive'); _comma = owner.tokenid('comma')
+    _newline = owner.tokenid('newline')
+    return
+  charge: method = .int
+    arg count = .int
+    if _reason <> '' then return 0
+    if count < 0 | count > _remaining then do; _reason = 'structural scan work limit'; return 0; end
+    _remaining = _remaining - count
+    return 1
+  /** Symbol keys are bounded before any owned UTF8 text is materialized. */
+  spelling: method = .string
+    arg token = .int
+    stream = dereference _tokens
+    first = stream.start(token); last = stream.finish(token + 1); extent = last - first
+    if extent > 1024 then return ''
+    if charge(extent + 1) == 0 then return ''
+    source = dereference _source
+    return (<at..binary>(first,extent) source) as .string
+  admit: method = .int
+    if _records >= _maxrecords then do; _reason = 'logical record limit'; return 0; end
+    if charge(1) == 0 then return 0
+    _records = _records + 1
+    return 1
+  event: method = .int
+    arg first = .int, last = .int
+    if charge(1) == 0 then return 0
+    stream = dereference _tokens
+    i = _events + 1; _events = i
+    _first[i] = stream.start(first); _last[i] = stream.finish(last)
+    _procedure[i] = _p; _filestart[i] = _filefirst; _filefinish[i] = _filelast
+    _sourcelines[i] = _line; _sourcecolumns[i] = _column
+    _filedone[i] = 0; _sourcestep[i] = 0; _sourcecut[i] = 0; _sourcefiles[i] = ''
+    _copy[i] = ''; _copybytes[i] = -1; _slice[i] = ''; _branch[i] = ''; _delta[i] = 0
+    _literal[i] = ''; _literalcut[i] = 0; _literalkind[i] = ''
+    _literalbytes[i] = 0; _decodedbytes[i] = -1; _references[i] = 0; _firstuse[i] = 0
+    return i
+  run: method = .int
+    stream = dereference _tokens
+    first = 0; i = .int; target = .int; active = .int; extent = .int; existing = .string
+    call header()
+    do i = 0 to _tokenlimit - 1
+      if charge(1) == 0 then return incomplete()
+      _visited = _visited + 1
+      if stream.symbol(i) == _newline then do
+        call line(first,i)
+        if _reason <> '' then return incomplete()
+        first = i + 1
+      end
+    end
+    /* EOF needs no synthetic token or second stream. */
+    if first < _tokenlimit then call line(first,_tokenlimit)
+    if _reason <> '' then return incomplete()
+    if charge(1) == 0 then return incomplete()
+    _delta[_events + 1] = 0
+    /* Sparse event ordinals preserve lexical order. Each backedge changes
+     * only its two prefix endpoints, never scans every candidate copy. */
+    do i = 1 to _events
+      if charge(length(_branch[i]) + 1) == 0 then return incomplete()
+      if _branch[i] == '' then iterate
+      existing = _labels.get(_branch[i]); if existing == '' then iterate
+      target = existing as .int
+      if target > 0 & target < i then do
+        _delta[target] = _delta[target] + 1; _delta[i + 1] = _delta[i + 1] - 1
+      end
+    end
+    active = 0
+    do i = 1 to _events
+      if charge(1) == 0 then return incomplete()
+      active = active + _delta[i]
+      if active > 0 & _copy[i] <> '' then call finding('PW001',i,active)
+      if _slice[i] <> '' then call finding('PW002',i,0)
+      extent = _decodedbytes[i]; if extent < 0 then extent = _literalbytes[i]
+      if _literal[i] <> '' & _references[i] >= 2 & extent >= _large then call finding('PW003',i,0)
+      if _reason <> '' then return incomplete()
+    end
+    _complete = 1; call summary('ok'); return 0
+  /** Only selected token shapes are recognized, not complete RXAS syntax. */
+  line: method = .void
+    arg first = .int, last = .int
+    stream = dereference _tokens
+    i = .int; row = .int; kind = .int; selected = .int
+    text = .string; symbol = .string; lookup = .string; prior = .string
+    do while first < last
+      if stream.symbol(first) <> _label then leave
+      if admit() == 0 then return
+      text = spelling(first)
+      if text <> '' then do
+        row = event(first,first + 1); if row == 0 then return
+        symbol = llrxas..symbolkey(left(text,length(text) - 1)); lookup = _p || '|' || symbol
+        prior = _labels.get(lookup)
+        if prior == '' then call _labels.set(lookup,row as .string)
+        else call _labels.set(lookup,'-1')
+      end
+      else _unrecognized = _unrecognized + 1
+      first = first + 1
+    end
+    if first >= last then return
+    if admit() == 0 then return
+    kind = stream.symbol(first)
+    if kind == _function then do
+      _p = _p + 1; _filefirst = -1; _filelast = 0; _line = 0; _column = 0
+      text = spelling(first); _procnames[_p + 1] = clip(text)
+      _proccut[_p + 1] = length(text) > 256 | text == ''
+      return
+    end
+    if kind == _directive then do
+      text = lower(spelling(first))
+      if text == '.srcstep' then do
+        if last - first == 9 then do
+          if stream.symbol(first + 4) == _string & stream.symbol(first + 5) == _integer & stream.symbol(first + 6) == _integer then do
+            linenumber = natural(spelling(first + 5)); columnnumber = natural(spelling(first + 6))
+            if linenumber >= 0 & columnnumber >= 0 then do
+              _filefirst = stream.start(first + 4); _filelast = stream.finish(first + 5)
+              _line = linenumber; _column = columnnumber
+              return
+            end
+          end
+        end
+        _unrecognized = _unrecognized + 1; return
+      end
+      if text == '.const' then do
+        if last - first == 4 then do
+          kind = stream.symbol(first + 3)
+          if stream.symbol(first + 1) == _identifier & stream.symbol(first + 2) == _identifier then do
+            if kind == _string | kind == _binary then do
+              text = spelling(first + 1)
+              if text <> '' then do
+                row = event(first,last); if row == 0 then return
+                symbol = llrxas..symbolkey(text); prior = _aliases.get(symbol)
+                if prior == '' then do
+                  call _aliases.set(symbol,row as .string)
+                  _literal[row] = clip(text); _literalcut[row] = length(text) > 256
+                  _literalbytes[row] = stream.finish(first + 4) - stream.start(first + 3)
+                  if kind == _string then _literalkind[row] = 'S'
+                  else do
+                    _literalkind[row] = 'B'; _decodedbytes[row] = (_literalbytes[row] - 2) <idiv> 2
+                  end
+                end
+                else do
+                  selected = prior as .int
+                  if selected > 0 then _literal[selected] = ''
+                  call _aliases.set(symbol,'-1')
+                end
+                return
+              end
+            end
+          end
+        end
+        _unrecognized = _unrecognized + 1; return
+      end
+      _skipped = _skipped + 1
+      return
+    end
+    if kind == _identifier then do; call instruction(first,last); return; end
+    _unrecognized = _unrecognized + 1
+    return
+  instruction: method = .void
+    arg first = .int, last = .int
+    stream = dereference _tokens
+    amount = last - first - 1; n = 0; kind = .int; j = .int; row = 0
+    symbol = .string; prior = .string; declaration = .int
+    if amount > 0 then do
+      if amount % 2 == 0 then do; _unrecognized = _unrecognized + 1; return; end
+      do j = first + 1 to last - 1
+        if charge(1) == 0 then return
+        kind = stream.symbol(j)
+        if (j - first) % 2 == 0 then do
+          if kind <> _comma then do; _unrecognized = _unrecognized + 1; return; end
+        end
+        else if kind <> _identifier & kind <> _function & kind <> _register & kind <> _integer & kind <> _floating & kind <> _decimal & kind <> _string & kind <> _character & kind <> _binary then do
+          _unrecognized = _unrecognized + 1; return
+        end
+      end
+      n = (amount + 1) <idiv> 2
+    end
+    mnemonic = lower(spelling(first))
+    if mnemonic == '' then do; _unrecognized = _unrecognized + 1; return; end
+    if n == 2 then do
+      if mnemonic == 'copy' | mnemonic == 'scopy' | mnemonic == 'bcopy' then do
+        row = event(first,last); if row == 0 then return
+        if mnemonic == 'copy' then _copy[row] = 'whole-value'
+        else if mnemonic == 'scopy' then _copy[row] = 'string'
+        else _copy[row] = 'whole-binary'
+      end
+    end
+    do j = 1 to n
+      if charge(1) == 0 then return
+      at = first + j * 2 - 1; kind = stream.symbol(at)
+      if kind == _identifier | kind == _function then do
+        symbol = spelling(at)
+        if symbol == '' then do; _unrecognized = _unrecognized + 1; iterate; end
+        if kind == _function then do
+          symbol = llrxas..symbolkey(left(symbol,length(symbol) - 2))
+          if symbol == 'rxfnsb.binsubstr' | symbol == 'rxfnsb.substr' then do
+            if row == 0 then row = event(first,last)
+            if row == 0 then return
+            _slice[row] = symbol
+          end
+        end
+        else do
+          symbol = llrxas..symbolkey(symbol)
+          if mnemonic == 'br' & n == 1 then do
+            if row == 0 then row = event(first,last)
+            if row == 0 then return
+            _branch[row] = _p || '|' || symbol
+          end
+          prior = _aliases.get(symbol)
+          if prior <> '' then do
+            declaration = prior as .int
+            if declaration > 0 then do
+              if row == 0 then row = event(first,last)
+              if row == 0 then return
+              _references[declaration] = _references[declaration] + 1
+              if _firstuse[declaration] == 0 then _firstuse[declaration] = row
+              if j == 2 then _copybytes[row] = _decodedbytes[declaration]
+            end
+          end
+        end
+      end
+      else if kind == _binary & j == 2 & row > 0 then _copybytes[row] = (stream.finish(at + 1) - stream.start(at) - 2) <idiv> 2
+    end
+    return
+  /** Decode a bounded displayed filename only. Literal/source payloads and
+   * ignored source steps never pass through stringbytes or BINTOS. */
+  preparelocation: method = .void
+    arg row = .int
+    if _filedone[row] then return
+    _filedone[row] = 1
+    first = _filestart[row]; last = _filefinish[row]; extent = last - first
+    if first < 0 then return
+    if extent > 1024 then do; _sourcecut[row] = 1; return; end
+    if charge(extent + 1) == 0 then return
+    source = dereference _source
+    token = (<at..binary>(first,extent) source)
+    do
+      count = llrxasrecords..stringlength(token)
+      if count >= 0 & count <= 1024 then do
+        text = llrxasrecords..stringbytes(token,count) as .string
+        _sourcefiles[row] = clip(text); _sourcecut[row] = length(text) > 256
+        _sourcestep[row] = 1
+        return
+      end
+    on signal
+      nop
+    end
+    _sourcecut[row] = 1
+    return
+  incomplete: method = .int
+    call failure _format,'limit',_reason
+    call summary('limit')
+    return 1
+  header: method = .void
+    if _format == 'text' then do
+      say 'llrxaswarn: structural RXAS advisories; no optimizer or proofs requested.'
+      say 'Input:' _input '| lexical inspection does not establish syntax or assembly validity; display_truncated=' || boolean(_inputcut)
+    end
+    else say '{"schema":"llrxaswarn.v1","type":"header","analysis":"structural","proof":"not_requested","advisory":true,"input":' || rxjson..jsonquote(_input) || ',"ingress":"shared_lexer_spans","syntax_validity":"not_checked","assembly_validity":"not_checked","display_truncated":' || boolean(_inputcut) || '}'
+    return
+  location: method = .string
+    arg row = .int
+    file = 'null'; line = 'null'; column = 'null'; association = 'rxas_span'
+    if _sourcestep[row] then do
+      file = rxjson..jsonquote(_sourcefiles[row]); line = _sourcelines[row] as .string
+      column = _sourcecolumns[row] as .string; association = 'last_srcstep_same_procedure'
+    end
+    return '{"input":' || rxjson..jsonquote(_input) || ',"rxas_start":' || _first[row] || ',"rxas_finish":' || _last[row] || ',"source_file":' || file || ',"source_line":' || line || ',"source_column":' || column || ',"association":' || rxjson..jsonquote(association) || '}'
+  finding: method = .void
+    arg code = .string, row = .int, depth = .int
+    _matched = _matched + 1
+    if _reported >= _maxwarnings then return
+    call preparelocation(row)
+    if _reason <> '' then return
+    evidence = .string; message = .string; suggestion = .string
+    cut = _inputcut | _proccut[_procedure[row] + 1]; step = _sourcestep[row]
+    cut = cut | _sourcecut[row]
+    select code
+      when 'PW001' then do
+        message = 'A value-copy shape lies inside a lexical backward-BR interval; execution count and cost are unproved.'
+        suggestion = 'Inspect loop invariance, required VALUE independence and available bulk/span operations; retain alias and lifetime duties.'
+        evidence = '{"copy_form":' || rxjson..jsonquote(_copy[row]) || ',"lexical_interval_depth":' || depth || ',"operand_bytes":' || nullable(_copybytes[row]) || ',"iterations":null}'
+      end
+      when 'PW002' then do
+        message = 'This instruction references a known VALUE slice API; it may be a function reference or override rather than an executed call or snapshot.'
+        suggestion = 'Inspect the actual call/capture and requested span; a small result may still have a whole-value input. No ABI or borrowing change is authorized.'
+        evidence = '{"helper":' || rxjson..jsonquote(_slice[row]) || ',"reference_kind":"P","executed_call":null,"input_bytes":null,"result_bytes":null,"iterations":null}'
+      end
+      when 'PW003' then do
+        message = 'A large named literal has multiple static instruction references; pool sharing and actual materialization are not established.'
+        suggestion = 'Inspect alias binding, representation and repeated validation/materialization. Static references do not imply repeated allocation.'
+        cut = cut | _literalcut[row]
+        call preparelocation(_firstuse[row])
+        if _reason <> '' then return
+        cut = cut | _sourcecut[_firstuse[row]]
+        extentkind = 'source_spelling'
+        evidence = '{"literal":' || rxjson..jsonquote(_literal[row]) || ',"kind":' || rxjson..jsonquote(_literalkind[row]) || ',"operand_extent_kind":' || rxjson..jsonquote(extentkind) || ',"operand_bytes":' || _literalbytes[row] || ',"decoded_bytes":' || nullable(_decodedbytes[row]) || ',"static_references":' || _references[row] || ',"large_threshold":' || _large || ',"first_use":' || location(_firstuse[row]) || ',"allocation_bytes_per_execution":null}'
+      end
+      otherwise return
+    end
+    _displaycut = _displaycut | cut
+    _reported = _reported + 1
+    if _format == 'text' then do
+      where = _input || ':bytes ' || _first[row] || '..' || _last[row]
+      if step > 0 then where = _sourcefiles[row] || ':' || _sourcelines[row] || ':' || _sourcecolumns[row] || ' [last .srcstep; RXAS bytes ' || _first[row] || '..' || _last[row] || ']'
+      say code || ' ' || where || ' [' || _procnames[_procedure[row] + 1] || ']'
+      say '  ' || message
+      say '  evidence=' || evidence
+      say '  suggestion=' || suggestion || ' runtime_cost=unknown; elimination_safe=unknown; display_truncated=' || boolean(cut)
+    end
+    else say '{"schema":"llrxaswarn.v1","type":"warning","rule":' || rxjson..jsonquote(code) || ',"analysis":"structural","proof":"not_requested","advisory":true,"location":' || location(row) || ',"procedure":' || rxjson..jsonquote(_procnames[_procedure[row] + 1]) || ',"reason":' || rxjson..jsonquote(message) || ',"suggestion":' || rxjson..jsonquote(suggestion) || ',"evidence":' || evidence || ',"runtime_cost":null,"elimination_safe":null,"display_truncated":' || boolean(cut) || '}'
+    return
+  summary: method = .void
+    arg status = .string
+    if _format == 'text' then say 'summary status=' || status || ' scan_complete=' || boolean(_complete) || ' warnings_matched=' || _matched || ' warnings_reported=' || _reported || ' output_truncated=' || boolean(_matched > _reported) || ' records=' || _records || ' records_scanned=' || _records || ' sparse_events=' || _events || ' tokens=' || _tokenlimit || ' tokens_scanned=' || _visited || ' skipped_directives=' || _skipped || ' unrecognized_shapes=' || _unrecognized || ' scan_work=' || (_initial - _remaining) || ' reader_work=unknown reader_bytes=unknown'
+    else say '{"schema":"llrxaswarn.v1","type":"summary","status":' || rxjson..jsonquote(status) || ',"analysis":"structural","proof":"not_requested","lexical_complete":true,"scan_complete":' || boolean(_complete) || ',"warnings_matched":' || _matched || ',"warnings_reported":' || _reported || ',"output_truncated":' || boolean(_matched > _reported) || ',"display_truncated":' || boolean(_displaycut) || ',"source_bytes":' || _sourcebytes || ',"records":' || _records || ',"records_scanned":' || _records || ',"sparse_events":' || _events || ',"tokens":' || _tokenlimit || ',"tokens_scanned":' || _visited || ',"skipped_directives":' || _skipped || ',"unrecognized_shapes":' || _unrecognized || ',"scan_work":' || (_initial - _remaining) || ',"reader_work":null,"reader_bytes":null}'
+    return
+
+/** Text is never used to quote JSON: rxjson owns escaping, including controls. */
+failure: procedure = .void
+  arg format = .string, status = .string, reason = .string, offset = -1
+  if format == 'text' then say 'llrxaswarn: ' || status || ': ' || clip(reason) || ' scan_complete=false display_truncated=' || boolean(length(reason) > 256)
+  else say '{"schema":"llrxaswarn.v1","type":"error","analysis":"structural","proof":"not_requested","status":' || rxjson..jsonquote(status) || ',"reason":' || rxjson..jsonquote(clip(reason)) || ',"rxas_offset":' || nullable(offset) || ',"scan_complete":false,"display_truncated":' || boolean(length(reason) > 256) || '}'
+  return
+
+nullable: procedure = .string
+  arg value = .int
+  if value < 0 then return 'null'
+  return value as .string
+boolean: procedure = .string
+  arg value = .int
+  if value then return 'true'
+  return 'false'
+clip: procedure = .string
+  arg text = .string
+  if length(text) <= 256 then return text
+  return left(text,256)
+natural: procedure = .int
+  arg text = .string
+  if text == '' then return -1
+  value = 0
+  do i = 1 to length(text)
+    digit = pos(substr(text,i,1),'0123456789') - 1
+    if digit < 0 then return -1
+    if value > (9223372036854775807 - digit) <idiv> 10 then return -1
+    value = value * 10 + digit
+  end
+  return value
+basename: procedure = .string
+  arg path = .string
+  do i = length(path) to 1 by -1
+    if substr(path,i,1) == '/' | substr(path,i,1) == '\' then return substr(path,i + 1)
+  end
+  return path
+
+rulehelp: procedure = .string
+  arg rule = .string
+  select rule
+    when 'PW001' then return 'loop-value-copy: COPY/SCOPY/two-operand BCOPY within an interval from an unconditional BR to an earlier same-procedure label. Not a CFG/reachability/trip-count proof. Excludes fixed-width ICOPY/FCOPY and offset/three-operand BCOPY; misses conditional, dynamic and unrecognized shapes. Unreachable intervals and required copies may warn.'
+    when 'PW002' then return 'value-slice-helper: a recognized instruction has a function token naming rxfnsb.binsubstr or rxfnsb.substr. Only a known API-reference hint: not proof of an executed call, actual VALUE snapshot, small result or callee ABI. Overrides/function references may warn; indirect or renamed helpers are missed. Sizes/counts remain null.'
+    when 'PW003' then return 'repeated-large-literal: an earlier unambiguous .const S/B has at least two symbolic instruction references. Threshold uses decoded binary size, but raw quoted source-spelling bytes for S, including quotes/escapes; decoded_bytes is null for S. Excludes metadata/debug references, unused/single-use/forward/ambiguous aliases and equal unnamed literals. Static uses/extents are not repeated allocation or runtime copy volume; pool sharing may be cheap.'
+  end
+  return ''
+/** Structured option descriptions are stable data for an LLM client. */
+optionhelp: procedure = .string
+  arg name = .string
+  select name
+    when '--format' then return '{"name":"--format","type":"enum","default":"jsonl","choices":["jsonl","text"],"purpose":"Choose stable JSONL or readable human findings."}'
+    when '--read-work' then return '{"name":"--read-work","type":"integer","default":20000000,"minimum":1,"maximum":2147483647,"purpose":"Existing shared lexer/source-preparation logical work allowance; not time or RSS."}'
+    when '--read-bytes' then return '{"name":"--read-bytes","type":"integer","default":67108864,"minimum":1,"maximum":2147483647,"purpose":"Source byte bound checked before grammar/lexing; not whole-process memory."}'
+    when '--scan-work' then return '{"name":"--scan-work","type":"integer","default":20000000,"minimum":1,"maximum":9223372036854775807,"purpose":"Advisory token/record/operand/key/event visits and bounded displayed filename decoding."}'
+    when '--max-records' then return '{"name":"--max-records","type":"integer","default":100000,"minimum":1,"maximum":134217727,"purpose":"Nonempty logical line/record limit; each leading label is a record. Ignored metadata counts; this is not a token limit."}'
+    when '--max-warnings' then return '{"name":"--max-warnings","type":"integer","default":200,"minimum":0,"maximum":9223372036854775807,"purpose":"Maximum displayed warnings; zero requests only the complete census."}'
+    when '--large-bytes' then return '{"name":"--large-bytes","type":"integer","default":65536,"minimum":1,"maximum":9223372036854775807,"purpose":"PW003 threshold: decoded B bytes or raw S source-spelling bytes, including quotes/escapes."}'
+    when '--help' then return '{"name":"--help","alias":"-h","type":"flag","default":false,"purpose":"Show readable usage, options, rules and limits without reading input."}'
+    when '--help-json' then return '{"name":"--help-json","type":"flag","default":false,"purpose":"Show llrxaswarn.help.v1 structured options, rules, evidence and field schemas without reading input."}'
+  end
+  return '{}'
+showhelp: procedure = .void
+  arg structured = .int
+  purpose = 'Inspect RXAS lexical/structural shapes without running the optimizer, target binder, CFG, solver or program. False positives are intentional; warnings never authorize transformations. Lexical inspection does not establish assembly validity or syntax validity.'
+  limits = 'Shared lexer/source work and source bytes are logical allowances, not CPU/RSS or whole-process memory caps. Advisory scan work counts token/record/operand/key/event visits and bounded filename decoding. No retries, cap resets or proof requests. max-records counts nonempty logical records, including ignored directives and each leading label, not tokens. max-warnings=0 still completes the census.'
+  locations = 'RXAS byte spans are exact zero-based half-open source positions. Authored/generated coordinates are a last same-procedure .srcstep association, not execution positions. Decode only a displayed filename token of at most 1024 source bytes; otherwise fall back to RXAS span. No source file is opened through metadata. Display fields are capped at 256 Unicode characters with a flag; literal contents are never printed.'
+  schema = 'Default JSONL schema llrxaswarn.v1: header, warning, summary; failures use error. All records say analysis=structural and proof=not_requested. Header has syntax_validity=not_checked and assembly_validity=not_checked. Warning runtime_cost=null and elimination_safe=null mean unknown, not zero. Summary separates lexical_complete, scan_complete and output_truncated. --format text shows the same findings. --help-json uses llrxaswarn.help.v1.'
+  fields = '{"header":{"input":"string","ingress":"shared_lexer_spans","syntax_validity":"not_checked","assembly_validity":"not_checked","display_truncated":"boolean"},"warning":{"rule":"PW001|PW002|PW003","advisory":"true","location":"location object","procedure":"string","reason":"string","suggestion":"string","evidence":"rule-specific object","runtime_cost":"null","elimination_safe":"null","display_truncated":"boolean"},"location":{"input":"logical RXAS basename","rxas_start":"zero-based byte offset","rxas_finish":"exclusive byte offset","source_file":"string|null","source_line":"integer|null","source_column":"integer|null","association":"rxas_span|last_srcstep_same_procedure"},"evidence":{"PW001":{"copy_form":"whole-value|string|whole-binary","lexical_interval_depth":"positive integer","operand_bytes":"known binary bytes|null","iterations":"null"},"PW002":{"helper":"rxfnsb.binsubstr|rxfnsb.substr","reference_kind":"P","executed_call":"null","input_bytes":"null","result_bytes":"null","iterations":"null"},"PW003":{"literal":"bounded name","kind":"S|B","operand_extent_kind":"source_spelling","operand_bytes":"raw token source bytes","decoded_bytes":"binary bytes|null for S","static_references":"integer","large_threshold":"integer","first_use":"location object","allocation_bytes_per_execution":"null"}},"summary":{"status":"ok|limit","lexical_complete":"true","scan_complete":"boolean","warnings_matched":"integer","warnings_reported":"integer","output_truncated":"boolean","display_truncated":"boolean","source_bytes":"integer","records":"logical records seen","records_scanned":"logical records seen","sparse_events":"retained scalar events","tokens":"shared lexer token count","tokens_scanned":"advisory token visits","skipped_directives":"ignored directives","unrecognized_shapes":"unrecognized record/operand shapes","scan_work":"advisory visit/key accounting","reader_work":"null: shared lexer does not expose settled work","reader_bytes":"null: shared lexer does not expose settled bytes"},"error":{"status":"options|input|limit","reason":"string","rxas_offset":"integer|null","scan_complete":"false","display_truncated":"boolean"}}'
+  examples = 'Build: cmake --build cmake-build-debug --target llrxaswarn_bytecode. Run: cmake-build-debug/bin/rxbvm --no-autoload cmake-build-debug/langtools/rxas/llrxaswarn-command-linked.rxbin -a input.rxas. Human: use -a --format text input.rxas. Structured help: use -a --help-json. VM application arguments require -a.'
+  costs = 'Existing source preparation supplies UTF8 checks and byte-preserving comment masking; a borrowed shared scanner supplies one owned token snapshot without the request layer recopy. No LR parser, physical records, AST or target model is built. Later passes retain sparse scalars, positions and bounded names; no literal content is decoded or compared. Metadata payloads are skipped. Existing observer/proof conclusions are not ingested in v1. Measurements are still needed to establish runtime cost.'
+  misses = 'This is a newline/token-shape recognizer, not a second syntax validator. It recognizes leading function/label tokens, selected .const/.srcstep shapes and single-token comma-separated instruction operands. Other shapes are counted and skipped. Symbolic tokens above 1024 source bytes are not matched. Forward/ambiguous aliases, conditional/dynamic edges, indirect helpers and unknown syntax may be missed. Failed lexing refuses; lexically valid malformed RXAS may complete and may warn. Raw S spelling is not decoded size.'
+  exits = 'Exit 0: help or completed advisory scan, including warnings/output truncation. Exit 2: malformed options. Exit 1: input/lexical/resource failure, scan_complete=false. Unknown/ambiguous labels do not establish PW001 intervals. No input, optimized output or generation artifacts are modified.'
+  if structured then do
+    optionrows = '[' || optionhelp('--format') || ',' || optionhelp('--read-work') || ',' || optionhelp('--read-bytes') || ',' || optionhelp('--scan-work') || ',' || optionhelp('--max-records') || ',' || optionhelp('--max-warnings') || ',' || optionhelp('--large-bytes') || ',' || optionhelp('--help') || ',' || optionhelp('--help-json') || ']'
+    say '{"schema":"llrxaswarn.help.v1","type":"help","analysis":"structural","proof":"not_requested","usage":"llrxaswarn [--format jsonl|text] [LIMIT OPTIONS] input.rxas","purpose":' || rxjson..jsonquote(purpose) || ',"options":' || optionrows || ',"input":{"name":"input.rxas","type":"path","required":true,"format":"RXAS source bytes"},"rules":[{"code":"PW001","description":' || rxjson..jsonquote(rulehelp('PW001')) || '},{"code":"PW002","description":' || rxjson..jsonquote(rulehelp('PW002')) || '},{"code":"PW003","description":' || rxjson..jsonquote(rulehelp('PW003')) || '}],"limits":' || rxjson..jsonquote(limits) || ',"locations":' || rxjson..jsonquote(locations) || ',"output":' || rxjson..jsonquote(schema) || ',"field_schema":' || fields || ',"examples":' || rxjson..jsonquote(examples) || ',"costs":' || rxjson..jsonquote(costs) || ',"misses":' || rxjson..jsonquote(misses) || ',"exit_codes":' || rxjson..jsonquote(exits) || '}'
+  end
+  else do
+    say 'Usage: llrxaswarn [--format jsonl|text] [LIMIT OPTIONS] input.rxas'
+    say '       llrxaswarn --help | --help-json'
+    say purpose
+    say 'Options:'
+    say '  --format jsonl|text    Output mode (default jsonl).'
+    say '  --read-work N          Shared lexical work allowance (default 20000000; 1..2147483647).'
+    say '  --read-bytes N         Source byte bound (default 67108864; 1..2147483647).'
+    say '  --scan-work N          Advisory scan work (default 20000000; positive integer).'
+    say '  --max-records N        Logical records, not tokens (default 100000; 1..134217727).'
+    say '  --max-warnings N       Display cap (default 200; zero keeps only census).'
+    say '  --large-bytes N        PW003 threshold (default 65536; positive integer).'
+    say '  --help, -h             Readable help; --help-json gives structured options/schema.'
+    say 'Rules:'
+    say '  PW001 ' || rulehelp('PW001'); say '  PW002 ' || rulehelp('PW002'); say '  PW003 ' || rulehelp('PW003')
+    say limits; say locations; say schema; say misses; say examples; say costs; say exits
+  end
+  return

@@ -1,0 +1,78 @@
+options levelb
+namespace typed_attribute_access expose ordinary_calls
+
+/* The default is a small correctness witness with an independent hand target.
+ * bench ITERATIONS OWNER_SIZE runs the same real procedure/method loop and
+ * prints only its checksum: ITERATIONS * (ITERATIONS + 15) / 2. The array
+ * belongs to the receiver throughout; field access must not copy that owner. */
+main: procedure = .int expose ordinary_calls
+  arg argv = .string[]
+  mode = 'check'; iterations = 3; owner_size = 8
+  if argv[0] > 0 then mode = argv[1]
+  if argv[0] > 1 then iterations = argv[2] as .int
+  if argv[0] > 2 then owner_size = argv[3] as .int
+  if argv[0] > 3 | iterations < 1 | owner_size < 1 then return 2
+  if mode \== 'check' & mode \== 'bench' then return 2
+  ordinary_calls = 0
+  owner = .Fields(owner_size)
+  if mode == 'check' then say 'initial ' || owner.readInt() || ' ' || owner.readFloat() || ' ' || owner.readString()
+  checksum = hotLoop(owner,iterations)
+  if mode == 'bench' then say checksum
+  else do
+    say 'checksum ' || checksum
+    say 'final ' || owner.readInt() || ' ' || owner.readFloat() || ' ' || owner.readString()
+    say 'ordinary ' || ordinary_calls
+    say 'padding ' || owner.extent()
+    say 'enabled ' || owner.enabled()
+  end
+  return 0
+
+/* Procedure EXPOSE preserves an ordinary boundary. The tiny methods inside
+ * this loop remain eligible for normal compiler inlining. */
+hotLoop: procedure = .int expose ordinary_calls
+  arg expose owner = .Fields, iterations = .int
+  ordinary_calls = ordinary_calls + 1
+  checksum = 0; half = 0.5 as .float
+  do step = 1 to iterations
+    call owner.setInt(owner.readInt() + 1)
+    call owner.setFloat(owner.readFloat() + half)
+    call owner.setString(owner.readString())
+    if owner.enabled() then checksum = checksum + owner.readInt()
+  end
+  return checksum
+
+Fields: class
+  padding = .int[]
+  number = .int
+  ratio = .float
+  label = .string
+  ready = .boolean
+
+  *: factory
+    arg count = .int
+    padding[count] = count
+    number = 7; ratio = 1.5 as .float; label = 'café'; ready = 1 = 1
+    return
+
+  readInt: method = .int
+    return number
+  setInt: method = .void
+    arg value = .int
+    number = value
+    return
+  readFloat: method = .float
+    return ratio
+  setFloat: method = .void
+    arg value = .float
+    ratio = value
+    return
+  readString: method = .string
+    return label
+  setString: method = .void
+    arg value = .string
+    label = value
+    return
+  enabled: method = .boolean
+    return ready
+  extent: method = .int
+    return padding[0]

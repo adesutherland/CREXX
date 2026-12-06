@@ -147,7 +147,12 @@ static Scope *inline_prepare_cloned_node_scope(Context *context,
 
     node_scope = current_scope ? current_scope : old_node->scope;
 
-    if (old_node->inherit_parent_scope && old_node->scope) {
+    /* Attribute nodes carry a lexical receiver independently of a
+     * surrounding synthetic assignment's destination scope. */
+    if (old_node->scope &&
+        (old_node->inherit_parent_scope ||
+         (old_node->symbolNode && old_node->symbolNode->symbol &&
+          inline_symbol_is_class_attribute(old_node->symbolNode->symbol)))) {
         Scope *mapped_scope;
 
         mapped_scope = inline_find_mapped_scope(state, old_node->scope);

@@ -37,7 +37,8 @@ import rexxscript
 import precomp
 import rxfnsb
 import system
-namespace rxpp expose globaldef rxmodule source stype source_origin_file source_origin_line source_origin_text source_mcall_depth callargs callargs_source_col callargs_source_len macros_mname macros_margs macros_mbody macros_mspace macros_varname macros_varvalue cflags printgen_flags outbuf lino curlino rexxlines included_files syspath macpath syslib inpath outpath alphaN mExpanded expandLevel aifblock elapsedTime verbose imported_funcs external_modules link_target no_run select_count beginblock beginName scriptMacro scriptMacros scriptMacroPath scriptMacroCounter srcmap_source_file srcmap_line_offset dalias dalias_handler handler_lines handler_line_store handler_block_start handler_block_count handler_block_counter rxpp_build_mode fortran_bind_count fortran_bind_target fortran_bind_host fortran_bindings_declared fortran_export_count fortran_export_target fortran_export_host fortran_exports_declared fortran_call_insert_at rxpp_stats_directives rxpp_stats_includes rxpp_stats_include_duplicates rxpp_stats_suppressed rxpp_stats_pass1_lines rxpp_stats_pass2_links
+import fortran_embedded
+namespace rxpp expose globaldef rxmodule source stype source_origin_file source_origin_line source_origin_text source_mcall_depth callargs callargs_source_col callargs_source_len macros_mname macros_margs macros_mbody macros_mspace macros_varname macros_varvalue cflags printgen_flags outbuf lino curlino rexxlines included_files syspath macpath syslib inpath outpath alphaN mExpanded expandLevel aifblock elapsedTime verbose imported_funcs external_modules link_target no_run select_count beginblock beginName scriptMacro scriptMacros scriptMacroPath scriptMacroCounter srcmap_source_file srcmap_line_offset dalias dalias_handler handler_lines handler_line_store handler_block_start handler_block_count rxpp_build_mode fortran_bind_count fortran_bind_target fortran_bind_host fortran_bindings_declared fortran_export_count fortran_export_target fortran_export_host fortran_exports_declared fortran_call_insert_at erexx_matrix_name erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_scope erexx_matrix_count erexx_active_scope erexx_const_name erexx_const_value erexx_const_count rxpp_stats_directives rxpp_stats_includes rxpp_stats_include_duplicates rxpp_stats_suppressed rxpp_stats_pass1_lines rxpp_stats_pass2_links
 
 /* ------------------------------------------------------------------
  * CREXX Pre Compiler
@@ -295,6 +296,10 @@ RXPPPassOne: procedure = .int expose fortran_bind_count fortran_bind_target fort
   which=0
   /* now pickup the flags, they might be used in PRECOMP */
   i=fsearch(source,1,"##CFLAG","","",which)   ## pickup CFLAG
+  if i=0 then do
+     i=fsearch(source,1,"##CFLAGS","","",which)  ## accept the plural spelling too
+     if i>0 then source.i='##CFLAG' || substr(source.i,9)
+  end
   if i>0 then flagsset=early_flag_pick_up(i)
 
   level='levelb'
@@ -391,6 +396,7 @@ RXPPPassOne: procedure = .int expose fortran_bind_count fortran_bind_target fort
         end
      end
   end
+  call rxpp_erexx_scan_source
   if verbose then say 'CRX0150I ['time('l')'] Macros extracted:   'macros_mname.0-maclibm
   call sort_bylen macros_mname,macros_margs,macros_mbody,macros_mspace ## sort macro names by length do avoid unintented substitution (e.g. quote dquote)
   if verbose then say 'CRX0160I ['time('l')'] Macros arranged:    'macros_mname.0
@@ -697,13 +703,13 @@ GetPrecomp: procedure expose rxpp_build_mode
          call rxpp_flow 'pass1','directive',lineNo,ucmd
       end
       if ucmd = 'PARSE' then stype.LineNo='PARSE'                      ## short cut although it is a precompiler instruction
-      else if ucmd = 'IMPORT' then stype.LineNo='IMPORT'               ## keep track of all imported functions plugins
-      else if ucmd = 'FOR'    then call cmd_for lineNo,line
+       else if ucmd = 'IMPORT' then stype.LineNo='IMPORT'               ## keep track of all imported functions plugins
       else if ucmd = 'REXXSCRIPT' then do
          if words(line) >= 2 & upper(word(line,2)) = 'RUN' then call cmd_rexxscript_run lineNo,line
       end
       else if ucmd = 'FORTRAN' then do
-         if words(line) >= 2 then do
+         if words(line) = 1 & pos('<FORTRAN>',dalias) > 0 then call cmd_data_alias lineNo,line
+         else if words(line) >= 2 then do
             if upper(word(line,2)) = 'RUN' then call cmd_fortran_run lineNo,line,'RUN'
             else if upper(word(line,2)) = 'PROCEDURES' then call cmd_fortran_run lineNo,line,'PROCEDURES'
          end
@@ -812,6 +818,1329 @@ RXPP_fortran_emit: procedure = .int expose source stype
   source.at=text
   stype.at=' '
 return at+1
+
+/* ------------------------------------------------------------------
+ * CMD_fortran_inline: Compile the small embedded FORTRAN subset while RXPP
+ * is pre-processing the host member.  This deliberately emits ordinary
+ * cREXX statements into the current source buffer; no FORTRAN runtime module
+ * or binding protocol is involved.
+ * ------------------------------------------------------------------
+ */
+CMD_fortran_inline: procedure expose source stype
+  arg line_no=.int,line=.string
+  generated=.string[]
+  i=.int
+  j=.int
+  text=.string
+  first=.string
+  label=.string
+  statement=.string
+  first_word=.string
+  upper_statement=.string
+  keyword=.string
+  kind=.string
+  declaration=.string
+  name=.string
+  do_label=.string
+  rest=.string
+  bounds=.string
+  variable=.string
+  start_value=.string
+  end_value=.string
+  step_value=.string
+  equals=.int
+  comma=.int
+  close=.int
+  active_label=''
+  found=0
+  end_line=0
+  do i=line_no+1 to source.0
+     text=strip(source.i)
+     if upper(text)='END FORTRAN' then do
+        found=1
+        end_line=i
+        leave
+     end
+     if text='' then iterate
+     first=left(text,1)
+     if first='!' | first='*' then iterate
+     if (first='C' | first='c') & length(text)>1 & substr(text,2,1)=' ' then iterate
+     if upper(left(text,5))='REXX:' then do
+        generated[generated[0]+1]= '  ' || strip(substr(text,6))
+        iterate
+     end
+     label=''
+     statement=text
+     first_word=word(text,1)
+     if datatype(first_word,'N')=1 & words(text)>=2 then do
+        label=first_word
+        statement=strip(substr(text,length(first_word)+1))
+     end
+     upper_statement=upper(statement)
+     if upper_statement='PROGRAM' | upper_statement='END' then iterate
+     if label<>'' then do
+        if active_label=label & upper_statement='CONTINUE' then do
+           generated[generated[0]+1]='  end'
+           active_label=''
+           iterate
+        end
+        call rxpp_fortran_inline_error line_no+i-line_no,'only a DO termination label is supported'
+        exit 8
+     end
+     if left(upper_statement,4)='GOTO' | left(upper_statement,2)='IF' then do
+        call rxpp_fortran_inline_error i,'GOTO and IF control flow are not supported in inline mode'
+        exit 8
+     end
+     keyword=word(upper_statement,1)
+     if keyword='INTEGER' | keyword='REAL' then do
+        kind='.int'
+        if keyword='REAL' then kind='.float'
+        declaration=strip(substr(statement,length(word(statement,1))+1))
+        declaration=translate(declaration,' ',',')
+        do j=1 to words(declaration)
+           name=word(declaration,j)
+           if name<>'' then generated[generated[0]+1]='  ' || name || ' = ' || kind
+        end
+        iterate
+     end
+     if keyword='DO' then do
+        do_label=word(statement,2)
+        rest=strip(substr(statement,length(word(statement,1))+1))
+        rest=strip(substr(rest,length(do_label)+1))
+        equals=pos('=',rest)
+        if equals=0 then do
+           call rxpp_fortran_inline_error i,'malformed numbered DO statement'
+           exit 8
+        end
+        variable=strip(left(rest,equals-1))
+        bounds=translate(strip(substr(rest,equals+1)),' ',',')
+        start_value=word(bounds,1)
+        end_value=word(bounds,2)
+        step_value=word(bounds,3)
+        if start_value='' | end_value='' then do
+           call rxpp_fortran_inline_error i,'numbered DO requires start and end values'
+           exit 8
+        end
+        generated[generated[0]+1]='  do ' || variable || ' = ' || start_value || ' to ' || end_value
+        if step_value<>'' then generated[generated[0]+1]=generated[generated[0]] || ' by ' || step_value
+        active_label=do_label
+        iterate
+     end
+     if keyword='CONTINUE' then iterate
+     if keyword='STOP' then do
+        call rxpp_fortran_inline_error i,'STOP is not supported in inline mode'
+        exit 8
+     end
+     if keyword='PRINT' then do
+        rest=strip(substr(statement,length(word(statement,1))+1))
+        comma=pos(',',rest)
+        if comma>0 then rest=strip(substr(rest,comma+1))
+        generated[generated[0]+1]='  say ' || rest
+        iterate
+     end
+     if keyword='WRITE' then do
+        comma=pos(',',statement)
+        if comma=0 then do
+           call rxpp_fortran_inline_error i,'malformed WRITE statement'
+           exit 8
+        end
+        rest=strip(substr(statement,comma+1))
+        close=lastpos(')',rest)
+        if close>0 then rest=strip(substr(rest,close+1))
+        generated[generated[0]+1]='  say ' || rest
+        iterate
+     end
+     if pos('=',statement)>0 then do
+        generated[generated[0]+1]='  ' || statement
+        iterate
+     end
+     call rxpp_fortran_inline_error i,'unsupported inline FORTRAN statement'
+     exit 8
+  end
+  if found=0 then do
+     call rxpp_fortran_inline_error line_no,'requires END FORTRAN'
+     exit 8
+  end
+  if active_label<>'' then do
+     call rxpp_fortran_inline_error end_line,'missing DO termination label ' || active_label
+     exit 8
+  end
+  do i=line_no to end_line
+     source.i=''
+     stype.i='D'
+  end
+  if generated[0]>0 then do
+     call insert_source line_no,generated[0]
+     do i=1 to generated[0]
+        source[line_no+i]=generated[i]
+        stype[line_no+i]=' '
+     end
+  end
+return
+
+rxpp_fortran_inline_error: procedure
+  arg line_no=.int,message=.string
+  say 'RXPP error: inline FORTRAN line ' || line_no || ': ' || message
+return
+
+/* ------------------------------------------------------------------
+ * rxpp_erexx_compile: Expand the first eREXX matrix declaration/access
+ * subset. Ordinary cREXX lines are returned unchanged. Only matrix names
+ * declared in this block are rewritten; unknown names remain cREXX.
+ * ------------------------------------------------------------------
+ */
+rxpp_erexx_compile: procedure = .string[] expose erexx_matrix_name erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_scope erexx_matrix_count erexx_active_scope
+  arg lines=.string[]
+  result=.string[]
+  erexx_matrix_name=.string[]
+  erexx_matrix_type=.string[]
+  erexx_matrix_dim1=.string[]
+  erexx_matrix_dim2=.string[]
+  erexx_matrix_dim3=.string[]
+  erexx_matrix_dim4=.string[]
+  erexx_matrix_scope=.string[]
+  erexx_matrix_count=0
+  erexx_active_scope=''
+  erexx_const_name=.string[]
+  erexx_const_value=.string[]
+  erexx_const_count=0
+  do line_no=1 to lines[0]
+     line=lines[line_no]
+     trimmed=strip(line)
+     if trimmed='' | left(trimmed,1)='/' then do
+        result[result[0]+1]=line
+        iterate
+     end
+     keyword=lower(word(trimmed,1))
+     type=lower(word(trimmed,2))
+     if keyword='matrix' & (type='int' | type='float') then do
+        open=qpos('[',trimmed)
+        close=qpos(']',trimmed,open+1)
+        name=translate(strip(substr(trimmed,wordindex(trimmed,3),open-wordindex(trimmed,3))))
+        if name<>'' & open>0 & close>open then do
+           dims=translate(strip(substr(trimmed,open+1,close-open-1)),' ',',')
+           erexx_matrix_count=erexx_matrix_count+1
+           erexx_matrix_name[erexx_matrix_count]=name
+           erexx_matrix_type[erexx_matrix_count]=type
+           erexx_matrix_dim1[erexx_matrix_count]=word(dims,1)
+           erexx_matrix_dim2[erexx_matrix_count]=word(dims,2)
+           erexx_matrix_dim3[erexx_matrix_count]=word(dims,3)
+           erexx_matrix_dim4[erexx_matrix_count]=word(dims,4)
+           erexx_matrix_scope[erexx_matrix_count]='@BLOCK'
+           result[result[0]+1]=name' = .'type'[]'
+           iterate
+        end
+     end
+     result[result[0]+1]=rxpp_erexx_transform(line)
+  end
+return result
+
+/* Find the matrix passed to a procedure call. This is intentionally a small
+ * call-site scan for the line-oriented eREXX pass, not a general parser. */
+rxpp_erexx_find_call_matrix: procedure = .int expose source erexx_matrix_name erexx_matrix_count
+  arg procedure_name=.string,parameter_position=.int
+  line_no=.int
+  line=.string
+  upper_line=.string
+  at=.int
+  after=.int
+  close=.int
+  actual=.string
+  matrix_no=.int
+  procedure_name=translate(procedure_name)
+  do line_no=1 to source.0
+     line=source.line_no
+     upper_line=translate(line)
+     at=qpos(procedure_name,upper_line)
+     if at=0 then iterate
+     after=at+length(procedure_name)
+     do while after<=length(line) & substr(line,after,1)=' '
+        after=after+1
+     end
+     if after>length(line) | substr(line,after,1)\='(' then iterate
+     close=qpos(')',line,after+1)
+     if close=0 then iterate
+     actual=strip(substr(line,after+1,close-after-1))
+     actual=translate(actual,' ',',')
+     actual=translate(strip(word(actual,parameter_position)))
+     do matrix_no=1 to erexx_matrix_count
+        if erexx_matrix_name[matrix_no]=actual then return matrix_no
+     end
+  end
+return 0
+
+/* Lower simple compound assignments. Complex targets are deliberately left
+ * unchanged until eREXX has a real expression parser. */
+rxpp_erexx_compound_assign: procedure = .string
+  arg line=.string
+  code=.string
+  suffix=.string
+  comment=.int
+  operator_no=.int
+  operator_at=.int
+  selected_at=.int
+  selected_operator=.string
+  operator=.string
+  lhs=.string
+  rhs=.string
+  prefix_len=.int
+  comment=qpos('/*',line)
+  if comment>0 then do
+     code=left(line,comment-1)
+     suffix=substr(line,comment)
+  end
+  else do
+     code=line
+     suffix=''
+  end
+  selected_at=0
+  do operator_no=1 to 3
+     if operator_no=1 then operator='+='
+     else if operator_no=2 then operator='-='
+     else operator='*='
+     operator_at=qpos(operator,code)
+     if operator_at>0 & (selected_at=0 | operator_at<selected_at) then do
+        selected_at=operator_at
+        selected_operator=operator
+     end
+  end
+  if selected_at=0 then return line
+  lhs=strip(left(code,selected_at-1))
+  rhs=strip(substr(code,selected_at+2))
+  if rxpp_erexx_compound_target(lhs)=0 | rhs='' then return line
+  prefix_len=selected_at-length(lhs)-2
+  if prefix_len<0 then prefix_len=0
+  return left(code,prefix_len) || lhs || ' = ' || lhs || ' ' || left(selected_operator,1) || ' ' || rhs || suffix
+
+rxpp_erexx_simple_name: procedure = .int
+  arg name=.string
+  char_no=.int
+  if name='' then return 0
+  if pos(left(name,1),'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_')=0 then return 0
+  do char_no=2 to length(name)
+     if rxpp_erexx_ident_char(substr(name,char_no,1))=0 then return 0
+  end
+return 1
+
+rxpp_erexx_compound_target: procedure = .int
+  arg target=.string
+  open=.int
+  target=strip(target)
+  if rxpp_erexx_simple_name(target)=1 then return 1
+  open=qpos('[',target)
+  if open<=1 | right(target,1)<>']' then return 0
+  if rxpp_erexx_simple_name(strip(left(target,open-1)))=0 then return 0
+return 1
+
+/* Lower one f-string containing simple variable placeholders. */
+rxpp_erexx_fstring: procedure = .string
+  arg line=.string
+  code=.string
+  suffix=.string
+  upper_code=.string
+  comment=.int
+  marker=.int
+  scan=.int
+  fchar=.string
+  in_quote=.string
+  quote=.string
+  close=.int
+  cursor=.int
+  open=.int
+  brace_close=.int
+  literal=.string
+  placeholder=.string
+  expression=.string
+  escaped=.string
+  piece=.string
+  text_start=.int
+  has_placeholder=.int
+  comment=qpos('/*',line)
+  if comment>0 then do
+     code=left(line,comment-1)
+     suffix=substr(line,comment)
+  end
+  else do
+     code=line
+     suffix=''
+  end
+  marker=0
+  in_quote=''
+  do scan=1 to length(code)
+     fchar=substr(code,scan,1)
+     if in_quote<>'' then do
+        if fchar=in_quote then in_quote=''
+        iterate
+     end
+     if fchar="'" | fchar='"' then do
+        in_quote=fchar
+        iterate
+     end
+     if translate(fchar)='F' & (substr(code,scan+1,1)="'" | substr(code,scan+1,1)='"') then do
+        if scan=1 | rxpp_erexx_ident_char(substr(code,scan-1,1))=0 then do
+           marker=scan
+           leave
+        end
+     end
+  end
+  if marker=0 then return line
+  if marker>1 & rxpp_erexx_ident_char(substr(code,marker-1,1)) then return line
+  quote=substr(code,marker+1,1)
+  close=pos(quote,code,marker+2)
+  if close=0 then return line
+  expression=''
+  text_start=marker+2
+  cursor=text_start
+  has_placeholder=0
+  do while cursor<close
+     open=pos('{',code,cursor)
+     do while open>0 & open<close & substr(code,open+1,1)='{'
+        open=pos('{',code,open+2)
+     end
+     if open=0 | open>=close then leave
+     literal=substr(code,text_start,open-text_start)
+     literal=changestr('{{',literal,'{')
+     literal=changestr('}}',literal,'}')
+     brace_close=pos('}',code,open+1)
+     if brace_close=0 | brace_close>close then return line
+     placeholder=strip(substr(code,open+1,brace_close-open-1))
+     if rxpp_erexx_fstring_expression(placeholder)=0 then return line
+     if literal<>'' then do
+        escaped=changestr("'",literal,"''")
+        piece="'" || escaped || "'"
+        if expression<>'' then expression=expression || ' || '
+        expression=expression || piece
+     end
+     if expression<>'' then expression=expression || ' || '
+     expression=expression || '(' || placeholder || ')'
+     has_placeholder=1
+     text_start=brace_close+1
+     cursor=text_start
+  end
+  if has_placeholder=0 then do
+     literal=substr(code,text_start,close-text_start)
+     if pos('{{',literal)=0 & pos('}}',literal)=0 then return line
+     literal=changestr('{{',literal,'{')
+     literal=changestr('}}',literal,'}')
+     escaped=changestr("'",literal,"''")
+     expression="'" || escaped || "'"
+     return left(code,marker-1) || expression || substr(code,close+1) || suffix
+  end
+  literal=substr(code,text_start,close-text_start)
+  literal=changestr('{{',literal,'{')
+  literal=changestr('}}',literal,'}')
+  if literal<>'' then do
+     escaped=changestr("'",literal,"''")
+     piece="'" || escaped || "'"
+     if expression<>'' then expression=expression || ' || '
+     expression=expression || piece
+  end
+  return left(code,marker-1) || expression || substr(code,close+1) || suffix
+
+rxpp_erexx_fstring_expression: procedure = .int
+  arg expression=.string
+  expression=strip(expression)
+  if expression='' then return 0
+  if pos('{',expression)>0 | pos('}',expression)>0 then return 0
+  if pos(';',expression)>0 then return 0
+return 1
+
+/* Replace module constants outside strings and comments. */
+rxpp_erexx_const_transform: procedure = .string expose erexx_const_name erexx_const_value erexx_const_count
+  arg line=.string
+  const_no=.int
+  code=.string
+  suffix=.string
+  comment=.int
+  upper_code=.string
+  at=.int
+  after=.int
+  name=.string
+  comment=qpos('/*',line)
+  if comment>0 then do
+     code=left(line,comment-1)
+     suffix=substr(line,comment)
+  end
+  else do
+     code=line
+     suffix=''
+  end
+  do const_no=1 to erexx_const_count
+     name=erexx_const_name[const_no]
+     upper_code=translate(code)
+     at=1
+     do while at<=length(code)
+        at=qpos(name,upper_code,at)
+        if at=0 then leave
+        after=at+length(name)
+        if (at>1 & rxpp_erexx_ident_char(substr(code,at-1,1))) | rxpp_erexx_ident_char(substr(code,after,1)) then do
+           at=after
+           iterate
+        end
+        code=left(code,at-1) || erexx_const_value[const_no] || substr(code,after)
+        upper_code=translate(code)
+        at=at+length(erexx_const_value[const_no])
+     end
+  end
+return code || suffix
+
+/* Parse one eREXX C-style FOR header.  The result uses fixed slots:
+ *   [1] = OK or ERROR
+ *   [2] = init clause, condition, or diagnostic text
+ *   [3] = condition clause
+ *   [4] = step clause
+ * The body and its ordinary END are handled by the source pass. */
+rxpp_erexx_for_header: procedure = .string[]
+  arg line=.string
+  result=.string[]
+  trimmed=strip(line)
+  open=qpos('(',trimmed)
+  close=.int
+  depth=.int
+  search=.int
+  next_open=.int
+  next_close=.int
+  inside=.string
+  first_semi=.int
+  second_semi=.int
+  third_semi=.int
+
+  result[1]='ERROR'
+  result[2]='invalid FOR header'
+  if lower(word(trimmed,1))<>'for' | open=0 then return result
+  if strip(left(trimmed,open-1))<>'for' then return result
+
+  depth=1
+  search=open+1
+  do while search<=length(trimmed)
+     next_open=qpos('(',trimmed,search)
+     next_close=qpos(')',trimmed,search)
+     if next_close=0 then do
+        result[2]='unbalanced parentheses in FOR header'
+        return result
+     end
+     if next_open>0 & next_open<next_close then do
+        depth=depth+1
+        search=next_open+1
+     end
+     else do
+        depth=depth-1
+        if depth=0 then do
+           close=next_close
+           leave
+        end
+        search=next_close+1
+     end
+  end
+  if close=0 | depth<>0 then do
+     result[2]='unbalanced parentheses in FOR header'
+     return result
+  end
+  if strip(substr(trimmed,close+1))<>'' then do
+     result[2]='FOR header must be the complete source line'
+     return result
+  end
+
+  inside=substr(trimmed,open+1,close-open-1)
+  first_semi=qpos(';',inside)
+  if first_semi=0 then do
+     result[2]='FOR header needs init; condition; step clauses'
+     return result
+  end
+  second_semi=qpos(';',inside,first_semi+1)
+  if second_semi=0 then do
+     result[2]='FOR header needs init; condition; step clauses'
+     return result
+  end
+  third_semi=qpos(';',inside,second_semi+1)
+  if third_semi>0 then do
+     result[2]='FOR header accepts exactly three clauses'
+     return result
+  end
+   result[2]=rxpp_erexx_for_clause(strip(left(inside,first_semi-1)))
+  result[3]=strip(substr(inside,first_semi+1,second_semi-first_semi-1))
+   result[4]=rxpp_erexx_for_clause(strip(substr(inside,second_semi+1)))
+  if result[2]='' | result[3]='' | result[4]='' then do
+     result[2]='FOR header clauses may not be empty'
+     return result
+  end
+  result[1]='OK'
+return result
+
+/* Lower one comma-separated FOR init/step clause. Commas inside nested
+ * parentheses remain part of the expression; simple postfix ++/-- is lowered
+ * to an explicit assignment. */
+rxpp_erexx_for_clause: procedure = .string
+  arg clause=.string
+  normalized=.string
+  segment_start=.int
+  search=.int
+  depth=.int
+  next_open=.int
+  next_close=.int
+  next_comma=.int
+  event=.int
+  segment=.string
+  normalized=''
+  segment_start=1
+  search=1
+  depth=0
+  do while search<=length(clause)
+     next_open=qpos('(',clause,search)
+     next_close=qpos(')',clause,search)
+     next_comma=qpos(',',clause,search)
+     event=0
+     if next_open>0 then event=next_open
+     if next_close>0 & (event=0 | next_close<event) then event=next_close
+     if next_comma>0 & (event=0 | next_comma<event) then event=next_comma
+     if event=0 then leave
+     if event=next_open then do
+        depth=depth+1
+        search=event+1
+     end
+     else if event=next_close then do
+        if depth>0 then depth=depth-1
+        search=event+1
+     end
+     else do
+        if depth=0 then do
+           segment=strip(substr(clause,segment_start,event-segment_start))
+           if segment='' then return ''
+           if normalized<>'' then normalized=normalized'; '
+           normalized=normalized || rxpp_erexx_for_update(segment)
+           segment_start=event+1
+        end
+        search=event+1
+     end
+  end
+  segment=strip(substr(clause,segment_start))
+  if segment='' then return ''
+  if normalized<>'' then normalized=normalized'; '
+return normalized || rxpp_erexx_for_update(segment)
+
+rxpp_erexx_for_update: procedure = .string
+  arg segment=.string
+  trimmed=strip(segment)
+  target=.string
+  equal=.int
+  plus=.int
+  right_target=.string
+  amount=.string
+  if length(trimmed)>2 & right(trimmed,2)='++' then do
+     target=strip(left(trimmed,length(trimmed)-2))
+     if rxpp_erexx_simple_name(target) then return target' = 'target' + 1'
+  end
+  if length(trimmed)>2 & right(trimmed,2)='--' then do
+     target=strip(left(trimmed,length(trimmed)-2))
+     if rxpp_erexx_simple_name(target) then return target' = 'target' - 1'
+  end
+  /* Also normalize compact literal increments such as i=i+5. */
+  equal=qpos('=',trimmed)
+  plus=qpos('+',trimmed,equal+1)
+  if equal>1 & plus>equal then do
+     target=strip(left(trimmed,equal-1))
+     right_target=strip(substr(trimmed,equal+1,plus-equal-1))
+     amount=strip(substr(trimmed,plus+1))
+     if rxpp_erexx_simple_name(target) & right_target=target & rxpp_erexx_integer_literal(amount) then return target' = 'target' + 'amount
+  end
+return segment
+
+rxpp_erexx_integer_literal: procedure = .int
+  arg value=.string
+  trimmed=strip(value)
+  digit=.string
+  i=.int
+  if trimmed='' then return 0
+  if left(trimmed,1)='-' | left(trimmed,1)='+' then trimmed=substr(trimmed,2)
+  if trimmed='' then return 0
+  do i=1 to length(trimmed)
+     digit=substr(trimmed,i,1)
+     if pos(digit,'0123456789')=0 then return 0
+  end
+return 1
+
+rxpp_erexx_for_name_char: procedure = .int
+  arg value=.string
+  return pos(lower(value),'abcdefghijklmnopqrstuvwxyz0123456789_')>0
+
+/* This deliberately rejects assignments to the control variable while
+ * allowing ordinary reads such as `if i = 2 then iterate`. */
+rxpp_erexx_for_writes_control: procedure = .int expose source
+  arg start_line=.int,end_line=.int,target=.string
+  i=.int
+  at=.int
+  next=.int
+  before=.string
+  after=.string
+  code=.string
+  lowered=.string
+  search=.int
+  prefix=.string
+  prefix_word=.string
+  do i=start_line+1 to end_line-1
+     code=qstripcomment('/*','*/',source.i)
+     lowered=lower(code)
+     search=1
+     do while search<=length(lowered)
+        at=qpos(lower(target),lowered,search)
+        if at=0 then leave
+        before=''
+        after=''
+        if at>1 then before=substr(lowered,at-1,1)
+        next=at+length(target)
+        if next<=length(lowered) then after=substr(lowered,next,1)
+        if (before='' | rxpp_erexx_for_name_char(before)=0) & (after='' | rxpp_erexx_for_name_char(after)=0) then do
+           prefix=strip(left(lowered,at-1))
+           prefix_word=''
+           if prefix<>'' then prefix_word=lower(word(prefix,words(prefix)))
+           if prefix<>'' & prefix_word<>'then' & prefix_word<>'else' & right(prefix,1)<>';' & prefix_word<>'do' then do
+              search=at+length(target)
+              iterate
+           end
+           do while next<=length(lowered) & substr(lowered,next,1)=' '
+              next=next+1
+           end
+           if next<=length(lowered) & substr(lowered,next,1)='=' then return 1
+           if next<=length(lowered) & (substr(lowered,next,1)='+' | substr(lowered,next,1)='-') then do
+              if next<length(lowered) & substr(lowered,next+1,1)='=' then return 1
+              if next<length(lowered) & substr(lowered,next+1,1)=substr(lowered,next,1) then return 1
+           end
+        end
+        search=at+length(target)
+     end
+  end
+return 0
+
+rxpp_erexx_for_has_word: procedure = .int expose source
+  arg start_line=.int,end_line=.int,needle=.string
+  i=.int
+  word_no=.int
+  words_count=.int
+  trimmed=.string
+  do i=start_line+1 to end_line-1
+     trimmed=strip(qstripcomment('/*','*/',source.i))
+     words_count=words(trimmed)
+     do word_no=1 to words_count
+        if lower(word(trimmed,word_no))=lower(needle) then return 1
+     end
+  end
+return 0
+
+/* Named/nonlocal targets are outside this small proof. A plain ITERATE or
+ * LEAVE at the end of a statement is local to the native counted DO. */
+rxpp_erexx_for_has_named_control: procedure = .int expose source
+  arg start_line=.int,end_line=.int
+  i=.int
+  word_no=.int
+  words_count=.int
+  trimmed=.string
+  current=.string
+  do i=start_line+1 to end_line-1
+     trimmed=strip(qstripcomment('/*','*/',source.i))
+     words_count=words(trimmed)
+     do word_no=1 to words_count
+        current=lower(word(trimmed,word_no))
+        if (current='iterate' | current='leave') & word_no<words_count then return 1
+     end
+  end
+return 0
+
+/* Recognize only integer, positive-step counted loops. The native DO loop
+ * gives the same final control-variable value (limit after the last step),
+ * and its local ITERATE/LEAVE behavior is covered by the regression test. */
+rxpp_erexx_for_counted: procedure = .string[] expose source
+  arg init=.string,condition=.string,step=.string,start_line=.int,end_line=.int
+  result=.string[]
+  init_equal=.int
+  condition_less=.int
+  target=.string
+  start_text=.string
+  limit_text=.string
+  step_text=.string
+  step_target=.string
+  start_value=.int
+  limit_value=.int
+  step_value=.int
+  upper_value=.int
+  result[1]='NO'
+  result[2]=''
+  if rxpp_erexx_for_has_named_control(start_line,end_line) then return result
+  init_equal=qpos('=',init)
+  condition_less=qpos('<',condition)
+  if init_equal<=1 | condition_less<=1 then return result
+  target=strip(left(init,init_equal-1))
+  start_text=strip(substr(init,init_equal+1))
+  if rxpp_erexx_simple_name(target)=0 | rxpp_erexx_integer_literal(start_text)=0 then return result
+  if strip(left(condition,condition_less-1))<>target then return result
+  limit_text=strip(substr(condition,condition_less+1))
+  if rxpp_erexx_integer_literal(limit_text)=0 then return result
+  if rxpp_erexx_for_writes_control(start_line,end_line,target) then return result
+  /* A counted DO may introduce a loop-local control binding. If the source
+   * observes the name after END, require an earlier explicit binding so the
+   * post-loop value is the same binding in both lowerings. */
+  if rxpp_erexx_for_has_word(end_line,source.0+1,target) & rxpp_erexx_for_writes_control(0,start_line,target)=0 then return result
+  step_target=strip(word(step,1))
+  if step_target<>target | word(step,2)<>'=' | strip(word(step,3))<>target | word(step,4)<>'+' then return result
+  step_text=strip(word(step,5))
+  if rxpp_erexx_integer_literal(step_text)=0 then return result
+  start_value=.int(start_text)
+  limit_value=.int(limit_text)
+  step_value=step_text
+  if step_value<=0 then return result
+  upper_value=limit_value-1
+  result[2]='do 'target' = 'start_value' to 'upper_value' by 'step_text
+  result[1]='OK'
+return result
+
+/* Conservatively select the iterate-safe lowering when the body contains an
+ * ITERATE statement. Nested-loop cases take this path too; that avoids making
+ * a control-flow claim the line-oriented scanner cannot prove. */
+rxpp_erexx_for_has_iterate: procedure = .int expose source
+  arg start_line=.int,end_line=.int
+  i=.int
+  word_no=.int
+  words_count=.int
+  trimmed=.string
+  do i=start_line+1 to end_line-1
+     trimmed=strip(qstripcomment('/*','*/',source.i))
+     words_count=words(trimmed)
+     do word_no=1 to words_count
+        if lower(word(trimmed,word_no))='iterate' then return 1
+     end
+  end
+return 0
+
+/* Locate the ordinary END belonging to an eREXX FOR header.  This is a
+ * deliberately small nesting scanner for line-oriented source. */
+rxpp_erexx_for_end: procedure = .int expose source
+  arg start_line=.int
+  depth=0
+  code=.string
+  trimmed=.string
+  first=.string
+  words_count=.int
+  i=.int
+  do i=start_line+1 to source.0
+     code=qstripcomment('/*','*/',source.i)
+     trimmed=strip(code)
+     if trimmed='' then iterate
+     first=lower(word(trimmed,1))
+     words_count=words(trimmed)
+     if first='end' then do
+        if depth=0 then return i
+        depth=depth-1
+        iterate
+     end
+     if first='do' | first='select' then depth=depth+1
+     else if first='for' & qpos('(',trimmed)>0 then depth=depth+1
+     else if words_count>0 & lower(word(trimmed,words_count))='do' then depth=depth+1
+  end
+return 0
+
+/* ------------------------------------------------------------------
+ * rxpp_erexx_scan_source: Whole-source eREXX pass.
+ *
+ * This deliberately works line by line. It records direct declarations,
+ * replaces them with ordinary cREXX array declarations, and then rewrites
+ * known matrix references in the current procedure only. It is not a
+ * general parser: unknown names and ordinary cREXX remain untouched.
+ * ------------------------------------------------------------------
+ */
+rxpp_erexx_scan_source: procedure expose source stype erexx_matrix_name erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_scope erexx_matrix_count erexx_active_scope erexx_const_name erexx_const_value erexx_const_count
+  line_no=.int
+  line=.string
+  trimmed=.string
+  first=.string
+  second=.string
+  open=.int
+  close=.int
+  name=.string
+  dims=.string
+  dim_count=.int
+  matrix_no=.int
+  source_matrix_no=.int
+  marker=.int
+  upper_line=.string
+  arg_name=.string
+  arg_word=.string
+  inherited_type=.string
+  return_matrix_count=.int
+  arg_start=.int
+  rewritten=.string
+  last=.int
+  segment_start=.int
+  comma_pos=.int
+  segment=.string
+  parameter_position=.int
+  enum_name=.string
+  enum_values=.string
+  enum_item=.string
+  enum_index=.int
+  enum_generated=.string
+  equal=.int
+  const_name=.string
+  const_value=.string
+  const_no=.int
+  for_parts=.string[]
+  counted_parts=.string[]
+  end_line=.int
+  for_has_iterate=.int
+  for_flag=.string
+  current_scope=.string
+  erexx_matrix_name=.string[]
+  erexx_matrix_type=.string[]
+  erexx_matrix_dim1=.string[]
+  erexx_matrix_dim2=.string[]
+  erexx_matrix_dim3=.string[]
+  erexx_matrix_dim4=.string[]
+  erexx_matrix_scope=.string[]
+  erexx_matrix_count=0
+  erexx_const_name=.string[]
+  erexx_const_value=.string[]
+  erexx_const_count=0
+  current_scope='@MODULE'
+
+  /* Lower C-style FOR headers while retaining ordinary END terminators. */
+  line_no=1
+  do while line_no<=source.0
+     line=source.line_no
+     trimmed=strip(line)
+     if trimmed='' | left(trimmed,2)='/*' then do
+        line_no=line_no+1
+        iterate
+     end
+     if lower(word(trimmed,1))<>'for' then do
+        line_no=line_no+1
+        iterate
+     end
+     for_parts=rxpp_erexx_for_header(line)
+     if for_parts[1]<>'OK' then do
+        say 'RXPP error: 'for_parts[2]' at line 'line_no
+        exit 8
+     end
+     end_line=rxpp_erexx_for_end(line_no)
+     if end_line=0 then do
+        say 'RXPP error: eREXX FOR has no matching END at line 'line_no
+        exit 8
+     end
+     counted_parts=rxpp_erexx_for_counted(for_parts[2],for_parts[3],for_parts[4],line_no,end_line)
+     if counted_parts[1]='OK' then do
+        source[line_no]=counted_parts[2]
+        stype[line_no]=' '
+        line_no=line_no+1
+        iterate
+     end
+     for_has_iterate=rxpp_erexx_for_has_iterate(line_no,end_line)
+     source[line_no]=for_parts[2]
+     stype[line_no]=' '
+     if for_has_iterate=0 then do
+        call insert_source line_no+1,1
+        source[line_no+1]='do while 'for_parts[3]
+        stype[line_no+1]=' '
+        end_line=end_line+1
+        call insert_source end_line,1
+        source[end_line]=for_parts[4]
+        stype[end_line]=' '
+     end
+     else do
+        for_flag='__erexx_for_first_'line_no
+        call insert_source line_no+1,5
+        source[line_no+1]=for_flag'=1'
+        source[line_no+2]='do forever'
+        source[line_no+3]='if 'for_flag'=1 then 'for_flag'=0'
+        source[line_no+4]='else do; 'for_parts[4]'; end'
+        source[line_no+5]='if \ ('for_parts[3]') then leave'
+        do insert_line=.int(1) to 5
+           stype[line_no+insert_line]=' '
+        end
+     end
+     line_no=line_no+1
+  end
+
+  /* First pass: collect declarations and replace their lines. */
+  do line_no=1 to source.0
+     line=source.line_no
+     trimmed=strip(line)
+     if trimmed='' | left(trimmed,2)='/*' then iterate
+     first=lower(word(trimmed,1))
+     second=lower(word(trimmed,2))
+     if right(word(trimmed,1),1)=':' & second='procedure' then do
+        current_scope=translate(left(word(trimmed,1),length(word(trimmed,1))-1))
+        iterate
+     end
+     if first='procedure' then do
+        if word(trimmed,2)<>'' then current_scope=translate(word(trimmed,2))
+        iterate
+     end
+     if first='const' then do
+        equal=qpos('=',trimmed)
+        const_name=translate(strip(word(trimmed,2)))
+        const_value=strip(substr(trimmed,equal+1))
+        if equal<=0 | rxpp_erexx_simple_name(const_name)=0 | const_value='' then do
+           say 'RXPP error: invalid const declaration at line 'line_no
+           exit 8
+        end
+        do const_no=1 to erexx_const_count
+           if erexx_const_name[const_no]=const_name then do
+              say 'RXPP error: duplicate const 'const_name' at line 'line_no
+              exit 8
+           end
+        end
+        erexx_const_count=erexx_const_count+1
+        erexx_const_name[erexx_const_count]=const_name
+        erexx_const_value[erexx_const_count]=const_value
+        source.line_no=''
+        iterate
+     end
+     if first='enum' then do
+        enum_name=word(trimmed,2)
+        enum_values=translate(strip(subword(trimmed,3)),' ',',')
+        if enum_name='' | words(enum_values)=0 then do
+           say 'RXPP error: invalid enum declaration at line 'line_no
+           exit 8
+        end
+        enum_generated=''
+        do enum_index=1 to words(enum_values)
+           enum_item=strip(word(enum_values,enum_index))
+           if enum_item='' then do
+              say 'RXPP error: empty enum member at line 'line_no
+              exit 8
+           end
+           if enum_generated<>'' then enum_generated=enum_generated || ' ; '
+           enum_generated=enum_generated || enum_item || ' = ' || enum_index
+        end
+        source.line_no=enum_generated
+        iterate
+     end
+     if first<>'matrix' | (second<>'int' & second<>'float') then iterate
+     open=qpos('[',trimmed)
+     close=qpos(']',trimmed,open+1)
+     name=translate(strip(substr(trimmed,wordindex(trimmed,3),open-wordindex(trimmed,3))))
+     if name='' | open<=0 | close<=open then do
+        say 'RXPP error: invalid eREXX matrix declaration at line 'line_no
+        exit 8
+     end
+     dims=translate(strip(substr(trimmed,open+1,close-open-1)),' ',',')
+     dim_count=words(dims)
+     if dim_count<2 | dim_count>4 then do
+        say 'RXPP error: eREXX matrix 'name' needs two up to four dimensions at line 'line_no
+        exit 8
+     end
+     do matrix_no=1 to erexx_matrix_count
+        if erexx_matrix_name[matrix_no]=name & erexx_matrix_scope[matrix_no]=current_scope then do
+           say 'RXPP error: duplicate eREXX matrix 'name' in procedure 'current_scope' at line 'line_no
+           exit 8
+        end
+     end
+     erexx_matrix_count=erexx_matrix_count+1
+     erexx_matrix_name[erexx_matrix_count]=name
+     erexx_matrix_type[erexx_matrix_count]=second
+     erexx_matrix_dim1[erexx_matrix_count]=word(dims,1)
+     erexx_matrix_dim2[erexx_matrix_count]=word(dims,2)
+     erexx_matrix_dim3[erexx_matrix_count]=word(dims,3)
+     erexx_matrix_dim4[erexx_matrix_count]=word(dims,4)
+     erexx_matrix_scope[erexx_matrix_count]=current_scope
+     source.line_no=name' = .'second'[]'
+
+     /* A .matrix parameter inherits the shape of a known matrix with the
+      * same argument name. The marker is compile-time only. */
+     iterate
+  end
+
+  /* First pass continuation: resolve .matrix parameters after all explicit
+   * declarations have been collected. This keeps declaration order simple. */
+  current_scope='@MODULE'
+  do line_no=1 to source.0
+     line=source.line_no
+     trimmed=strip(line)
+     if trimmed='' | left(trimmed,2)='/*' then iterate
+     first=lower(word(trimmed,1))
+     second=lower(word(trimmed,2))
+     if right(word(trimmed,1),1)=':' & second='procedure' then do
+        current_scope=translate(left(word(trimmed,1),length(word(trimmed,1))-1))
+        iterate
+     end
+     if first='procedure' then do
+        if word(trimmed,2)<>'' then current_scope=translate(word(trimmed,2))
+        iterate
+     end
+     if first<>'arg' then iterate
+     upper_line=translate(line)
+     arg_word=word(trimmed,2)
+     if lower(arg_word)='expose' then arg_start=pos(arg_word,line)+length(arg_word)+1
+     else arg_start=pos(arg_word,line)
+     if arg_start<=0 then iterate
+     marker=qpos('.MATRIX',upper_line,arg_start)
+     if marker=0 then iterate
+     rewritten=left(line,arg_start-1)
+     last=arg_start
+     do while marker>0
+        segment_start=last
+        if marker>segment_start then segment=strip(substr(line,segment_start,marker-segment_start))
+        else segment=''
+        arg_name=translate(strip(word(segment,1)))
+        if arg_name='' | arg_name='=' then do
+           say 'RXPP error: .matrix parameter has no argument name at line 'line_no
+           exit 8
+        end
+        parameter_position=1
+        comma_pos=arg_start
+        do while comma_pos<marker
+           comma_pos=qpos(',',line,comma_pos)
+           if comma_pos=0 | comma_pos>=marker then leave
+           parameter_position=parameter_position+1
+           comma_pos=comma_pos+1
+        end
+        source_matrix_no=0
+        do matrix_no=1 to erexx_matrix_count
+           if erexx_matrix_name[matrix_no]=arg_name then source_matrix_no=matrix_no
+        end
+        if source_matrix_no=0 then source_matrix_no=rxpp_erexx_find_call_matrix(current_scope,parameter_position)
+        if source_matrix_no=0 then do
+           say 'RXPP error: no matrix metadata found for .matrix parameter 'arg_name' in procedure 'current_scope' at line 'line_no
+           exit 8
+        end
+        inherited_type=erexx_matrix_type[source_matrix_no]
+        do matrix_no=1 to erexx_matrix_count
+           if erexx_matrix_name[matrix_no]=arg_name & erexx_matrix_scope[matrix_no]=current_scope then do
+              say 'RXPP error: duplicate matrix parameter 'arg_name' in procedure 'current_scope' at line 'line_no
+              exit 8
+           end
+        end
+        erexx_matrix_count=erexx_matrix_count+1
+        erexx_matrix_name[erexx_matrix_count]=arg_name
+        erexx_matrix_type[erexx_matrix_count]=inherited_type
+        erexx_matrix_dim1[erexx_matrix_count]=erexx_matrix_dim1[source_matrix_no]
+        erexx_matrix_dim2[erexx_matrix_count]=erexx_matrix_dim2[source_matrix_no]
+        erexx_matrix_dim3[erexx_matrix_count]=erexx_matrix_dim3[source_matrix_no]
+        erexx_matrix_dim4[erexx_matrix_count]=erexx_matrix_dim4[source_matrix_no]
+        erexx_matrix_scope[erexx_matrix_count]=current_scope
+        rewritten=rewritten || substr(line,last,marker-last) || '.' || inherited_type || '[]'
+        last=marker+7
+        comma_pos=qpos(',',line,last)
+        if comma_pos=0 then marker=0
+        else do
+           rewritten=rewritten || substr(line,last,comma_pos-last+1)
+           last=comma_pos+1
+           marker=qpos('.MATRIX',upper_line,last)
+        end
+     end
+     source.line_no=rewritten || substr(line,last)
+  end
+
+  /* Resolve a .matrix procedure result from the matrix parameter metadata
+   * collected for that procedure. The first version permits one such result
+   * matrix per procedure. */
+  current_scope='@MODULE'
+  do line_no=1 to source.0
+     line=source.line_no
+     trimmed=strip(line)
+     if trimmed='' | left(trimmed,2)='/*' then iterate
+     first=lower(word(trimmed,1))
+     second=lower(word(trimmed,2))
+     if right(word(trimmed,1),1)=':' & second='procedure' then do
+        current_scope=translate(left(word(trimmed,1),length(word(trimmed,1))-1))
+        upper_line=translate(line)
+        marker=qpos('.MATRIX',upper_line)
+        if marker>0 then do
+           source_matrix_no=0
+           return_matrix_count=0
+           do matrix_no=1 to erexx_matrix_count
+              if erexx_matrix_scope[matrix_no]=current_scope then do
+                 return_matrix_count=return_matrix_count+1
+                 if source_matrix_no=0 then source_matrix_no=matrix_no
+              end
+           end
+           if return_matrix_count=0 then do
+              say 'RXPP error: no matrix metadata found for .matrix result in procedure 'current_scope' at line 'line_no
+              exit 8
+           end
+           inherited_type=erexx_matrix_type[source_matrix_no]
+           source.line_no=left(line,marker-1) || '.' || inherited_type || '[]' || substr(line,marker+7)
+        end
+        iterate
+     end
+     if first='procedure' then do
+        if word(trimmed,2)<>'' then current_scope=translate(word(trimmed,2))
+        upper_line=translate(line)
+        marker=qpos('.MATRIX',upper_line)
+        if marker>0 then do
+           source_matrix_no=0
+           return_matrix_count=0
+           do matrix_no=1 to erexx_matrix_count
+              if erexx_matrix_scope[matrix_no]=current_scope then do
+                 return_matrix_count=return_matrix_count+1
+                 if source_matrix_no=0 then source_matrix_no=matrix_no
+              end
+           end
+           if return_matrix_count=0 then do
+              say 'RXPP error: no matrix metadata found for .matrix result in procedure 'current_scope' at line 'line_no
+              exit 8
+           end
+           inherited_type=erexx_matrix_type[source_matrix_no]
+           source.line_no=left(line,marker-1) || '.' || inherited_type || '[]' || substr(line,marker+7)
+        end
+        iterate
+     end
+  end
+
+  /* Second pass: replace known matrix references in each procedure scope. */
+  current_scope='@MODULE'
+  do line_no=1 to source.0
+     line=source.line_no
+     trimmed=strip(line)
+     if trimmed='' | left(trimmed,2)='/*' then iterate
+     first=lower(word(trimmed,1))
+     second=lower(word(trimmed,2))
+     if right(word(trimmed,1),1)=':' & second='procedure' then do
+        current_scope=translate(left(word(trimmed,1),length(word(trimmed,1))-1))
+        iterate
+     end
+     if first='procedure' then do
+        if word(trimmed,2)<>'' then current_scope=translate(word(trimmed,2))
+        iterate
+     end
+     erexx_active_scope=current_scope
+     source.line_no=rxpp_erexx_assert(rxpp_erexx_compound_assign(rxpp_erexx_transform(rxpp_erexx_const_transform(rxpp_erexx_fstring(line)))))
+  end
+  erexx_active_scope=''
+return
+
+/* Lower one eREXX runtime assertion.  This is deliberately line-oriented:
+ * the condition and optional message must be on the same source line.  A
+ * bracketed one-item message such as ['Unexpected result'] is accepted as a
+ * readable shorthand and lowered to the contained expression. */
+rxpp_erexx_assert: procedure = .string
+  arg line=.string
+  trimmed=.string
+  rest=.string
+  condition=.string
+  message=.string
+  prefix=.string
+  escaped=.string
+  comma=.int
+  first=.string
+  last=.string
+  trimmed=strip(line)
+  if lower(word(trimmed,1))<>'assert' then return line
+  if length(trimmed)<=6 then do
+     say 'RXPP error: assert requires a condition'
+     exit 8
+  end
+  rest=strip(substr(trimmed,7))
+  comma=qpos(',',rest)
+  if comma>0 then do
+     condition=strip(left(rest,comma-1))
+     message=strip(substr(rest,comma+1))
+  end
+  else do
+     condition=rest
+     message=''
+  end
+  if condition='' then do
+     say 'RXPP error: assert requires a condition'
+     exit 8
+  end
+  if message='' then do
+     escaped=changestr("'",condition,"''")
+     message="'" || escaped || "'"
+  end
+  prefix=left(line,length(line)-length(trimmed))
+return prefix || 'if \ (' || condition || ') then do; say ' || "'FAIL: ' || " || message || '; return 1; end'
+
+rxpp_erexx_transform: procedure = .string expose erexx_matrix_name erexx_matrix_type erexx_matrix_dim1 erexx_matrix_dim2 erexx_matrix_dim3 erexx_matrix_dim4 erexx_matrix_scope erexx_matrix_count erexx_active_scope alphaN
+  arg line=.string
+  code=.string
+  suffix=.string
+  upper_code=.string
+  replacement=.string
+  indexes=.string
+  index_one=.string
+  index_two=.string
+  index_three=.string
+   index_four=.string
+  comma_one=.int
+  comma_two=.int
+   comma_three=.int
+  index_count=.int
+  comment=qpos('/*',line)
+  if comment>0 then do
+     code=left(line,comment-1)
+     suffix=substr(line,comment)
+  end
+  else do
+     code=line
+     suffix=''
+  end
+  do matrix_no=1 to erexx_matrix_count
+     if erexx_active_scope<>'' & erexx_matrix_scope[matrix_no]<>erexx_active_scope then iterate
+     name=erexx_matrix_name[matrix_no]
+     upper_code=translate(code)
+     search=1
+     do while search<=length(code)
+        at=qpos(name,upper_code,search)
+        if at=0 then leave
+        after=at+length(name)
+        if (at>1 & rxpp_erexx_ident_char(substr(code,at-1,1))) | rxpp_erexx_ident_char(substr(code,after,1)) then do
+           search=after
+           iterate
+        end
+        bracket=after
+        do while bracket<=length(code) & substr(code,bracket,1)=' '
+           bracket=bracket+1
+        end
+        if bracket>length(code) | substr(code,bracket,1)\='[' then do
+           search=after
+           iterate
+        end
+        close=qpos(']',code,bracket+1)
+        if close=0 then leave
+        indexes=strip(substr(code,bracket+1,close-bracket-1))
+        comma_one=qpos(',',indexes)
+        comma_two=0
+        index_count=0
+        if comma_one>0 then do
+           comma_two=qpos(',',indexes,comma_one+1)
+           if comma_two=0 then do
+              index_count=2
+              index_one=strip(left(indexes,comma_one-1))
+              index_two=strip(substr(indexes,comma_one+1))
+           end
+            else do
+               comma_three=qpos(',',indexes,comma_two+1)
+               if comma_three=0 then do
+                  index_count=3
+                  index_one=strip(left(indexes,comma_one-1))
+                  index_two=strip(substr(indexes,comma_one+1,comma_two-comma_one-1))
+                  index_three=strip(substr(indexes,comma_two+1))
+               end
+               else do
+                  index_count=4
+                  index_one=strip(left(indexes,comma_one-1))
+                  index_two=strip(substr(indexes,comma_one+1,comma_two-comma_one-1))
+                  index_three=strip(substr(indexes,comma_two+1,comma_three-comma_two-1))
+                  index_four=strip(substr(indexes,comma_three+1))
+               end
+            end
+        end
+        if index_count=2 then replacement='[' || '1 + (' || index_one || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || index_two || ' - 1)' || ']'
+        else if index_count=3 then replacement='[' || '1 + (' || index_one || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || index_two || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || erexx_matrix_dim2[matrix_no] || ') * (' || index_three || ' - 1)' || ']'
+         else if index_count=4 then replacement='[' || '1 + (' || index_one || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || index_two || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || erexx_matrix_dim2[matrix_no] || ') * (' || index_three || ' - 1) + (' || erexx_matrix_dim1[matrix_no] || ') * (' || erexx_matrix_dim2[matrix_no] || ') * (' || erexx_matrix_dim3[matrix_no] || ') * (' || index_four || ' - 1)' || ']'
+        else do
+           search=close+1
+           iterate
+        end
+        code=left(code,at-1) || name || replacement || substr(code,close+1)
+        upper_code=translate(code)
+        search=at+length(name)+length(replacement)
+     end
+  end
+return code || suffix
+
+rxpp_erexx_ident_char: procedure = .int
+  arg character=.string
+  if character='' then return 0
+  return pos(character,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_')>0
 
 /* ------------------------------------------------------------------
  * CMD_fortran_run: Capture a free-form FORTRAN source block as part of the
@@ -1454,7 +2783,7 @@ rxpp_expand_block_line: procedure=.int expose source stype
 return 0
 
 rxpp_srcmap_enabled: procedure=.int
-  if rxpp_cflag_present('nosrcmap') | rxpp_cflag_present('no-srcmap') then return 0
+  if rxpp_cflag_present('nosrcmap') | rxpp_cflag_present('no-srcmap') | rxpp_cflag_present('noscrmap') then return 0
 return 1
 
 rxpp_srcmap_marker: procedure=.string
@@ -2039,6 +3368,7 @@ CMD_dalias: procedure
    stype.line_no= 'D'
    line=translate(line,,',')
    line=DropComment(line,3)
+   if upper(word(line,2))='FORTRAN' then stype.line_no='X'
 
    alias_count=0
    alias=''
@@ -2072,7 +3402,7 @@ CMD_dalias: procedure
       end
 
       reserved = ' ADDRESS ARG BY CALL DO ELSE END EXIT IF IMPORT INTERPRET ITERATE LEAVE NOP NUMERIC OPTIONS OTHERWISE PARSE PROCEDURE PULL PUSH RETURN SAY SELECT SIGNAL THEN TRACE WHEN WHILE '
-      rxpp_reserved = ' ARRAY ASSERT BUILDDIR CFLAG COPYBLOCK DALIAS DATA DEFINE ELSE EMIT END ERROR EXTERNAL FOR FORTRAN GLOBAL HANDLER IF IFN INCLUDE INFO INPUT LIBRARY LINK LOADMACRO MACRO NORUN PROGRAM REXXSCRIPT RULE RXBUILD SET SYS USE UNSET WARN '
+      rxpp_reserved = ' ARRAY ASSERT BUILDDIR CFLAG COPYBLOCK DALIAS DATA DEFINE ELSE EMIT END ERROR EXTERNAL FOR GLOBAL HANDLER IF IFN INCLUDE INFO INPUT LIBRARY LINK LOADMACRO MACRO NORUN PROGRAM REXXSCRIPT RULE RXBUILD SET SYS USE UNSET WARN '
       if pos(' 'alias' ',reserved)>0 | pos(' 'alias' ',rxpp_reserved)>0 then do
          say 'RXPP error: invalid DALIAS name' alias '- reserved keyword'
          exit 8
@@ -2100,6 +3430,7 @@ CMD_dalias: procedure
       alias=handler_alias
       dalias_handler.alias=handler
    end
+   if alias_count=1 & handler_alias='FORTRAN' then stype.line_no='X'
 return
 /* ------------------------------------------------------------------
  * Load macro names from PATH, Content will loaded if used
@@ -2233,44 +3564,6 @@ return 0                            ## when line is inspected afterwards
 ##
 ## return nlino
 /* ------------------------------------------------------------------
- * CMD_for: Expands a FOR pseudo-construct into an equivalent REXX looping sequence.
- * ------------------------------------------------------------------
- */
-CMD_for: procedure
-  arg line_no=.int,line=.string
-  line=subword(line,2)
-  stype.line_no= 'FOR'
-  nlino=line_no+1
-  line=qstripcomment('/*','*/',line)
-  parts=qsplit(line,';')
-  from=parts.1
-  condc=parts.2
-  step=parts.3
-  fromx=qsplit(from,',')
-  start=''
-  do i=1 to fromx.0
-     start=start||fromx.i';'
-  end
-  stepx=qsplit(step,',')
-  update=''
-  do i=.int(1) to stepx.0
-     update=update||stepx.i';'
-  end
-
-  call insert_source nlino,6         ## insert new lines, shift buffer
-
-  select_count=select_count+1
-  source[line_no+1]='__first_'select_count'=1'
-  source[lino+2]=start
-  source[lino+3]='do forever'
-  source[lino+4]='   if __first_'select_count'=1 then __first_'select_count'=0'
-  source[lino+5]='   else do; 'update'; end'
-  source[lino+6]='   if 'condc' then nop; else leave'
-  do i=.int(1) to 6
-     stype[nlino+i]=' '
-  end
-return
-/* ------------------------------------------------------------------
  * CMD_data: Implements ##DATA blocks: converts lines into array assignments
  * until ##END, then optionally calls a callback with the array name.
  * ------------------------------------------------------------------
@@ -2341,6 +3634,10 @@ CMD_data_alias: procedure
   arg line_no=.int,line=.string
   handler_block_id=.int
   handler_line_count=.int
+  embedded_lines=.string[]
+  generated=.string[]
+  embedded_start=.int
+  embedded_index=.int
   /*
    * Mark the opening line as an RXPP data directive.
    */
@@ -2370,6 +3667,7 @@ CMD_data_alias: procedure
   alias = upper(word(line,1))
 
   if left(alias,2) = '##' then alias = substr(alias,3)
+  if alias = 'FORTRAN' then stype.line_no = 'X'
   if alias = '' then do
      say 'RXPP error: missing data-block alias'
      return
@@ -2384,6 +3682,11 @@ CMD_data_alias: procedure
    */
   aliasToken = '<'alias'>'
   handler = dalias_handler.alias
+  /* FORTRAN is a built-in DALIAS handler.  It uses the same collector as
+   * other handled blocks, then replaces the complete block with statements
+   * returned by the Level-L compiler service. */
+  if alias = 'FORTRAN' then handler = '__FORTRAN_INLINE__'
+  if alias = 'EREXX' then handler = '__EREXX_INLINE__'
    /*
    * The second word is the receiving array.
    * The third word is an optional callback procedure.
@@ -2391,10 +3694,19 @@ CMD_data_alias: procedure
   array = word(line,2)
   if array = '' then array=alias
   callback = word(line,3)
+  handler_operation = word(line,4)
+  if handler <> '' then do
+     handler_header = changestr(',', line, ' ')
+     array = word(handler_header, 2)
+     callback = word(handler_header, 3)
+     handler_operation = word(handler_header, 4)
+  end
   /*
    * Only an array name and an optional callback are allowed.
    */
-  if word(line,4) <> '' then do
+  /* Scripted handlers own their block opener syntax. Ordinary data aliases
+   * retain the historical array/callback arity check. */
+  if handler = '' & word(line,4) <> '' then do
      say 'RXPP error: too many parameters on' alias 'block'
      return
   end
@@ -2456,13 +3768,59 @@ CMD_data_alias: procedure
      return
   end
 
+  if alias = 'FORTRAN' then do
+     embedded_start = handler_block_start[handler_block_id]
+     do embedded_index = 1 to handler_line_count
+        embedded_lines[embedded_index] = changestr('__RXPP_QUOTE__',handler_line_store[embedded_start + embedded_index - 1],'"')
+     end
+     generated = .fortran_embedded..compile(embedded_lines)
+     if generated[0] = 0 then do
+        say 'RXPP error: Level-L FORTRAN compilation failed'
+        do embedded_index = line_no to i
+           source.embedded_index = ''
+           stype.embedded_index = 'X'
+        end
+        exit 8
+     end
+     do embedded_index = line_no to i
+        source.embedded_index = ''
+        stype.embedded_index = 'X'
+     end
+     call insert_source line_no,generated[0]
+     do embedded_index = 1 to generated[0]
+        source[line_no + embedded_index] = generated[embedded_index]
+        stype[line_no + embedded_index] = ' '
+        call rxpp_copy_source_origin line_no + embedded_index,line_no
+     end
+     return
+  end
+
+  if alias = 'EREXX' then do
+     embedded_start = handler_block_start[handler_block_id]
+     do embedded_index = 1 to handler_line_count
+        embedded_lines[embedded_index] = changestr('__RXPP_QUOTE__',handler_line_store[embedded_start + embedded_index - 1],'"')
+     end
+     generated = rxpp_erexx_compile(embedded_lines)
+     do embedded_index = line_no to i
+        source.embedded_index = ''
+        stype.embedded_index = 'X'
+     end
+     call insert_source line_no,generated[0]
+     do embedded_index = 1 to generated[0]
+        source[line_no + embedded_index] = generated[embedded_index]
+        stype[line_no + embedded_index] = ' '
+        call rxpp_copy_source_origin line_no + embedded_index,line_no
+     end
+     return
+  end
+
   /*
    * Without a callback, suppress the end marker as an RXPP
    * directive.
    */
   if handler <> '' then do
          handler_block_count[handler_block_id] = handler_line_count
-         source.i = '##'handler' BLOCK 'array' __RXPP_HANDLER_'handler_block_id'__'
+         source.i = '##'handler' BLOCK 'array' __RXPP_HANDLER_'handler_block_id'__ 'callback' 'handler_operation
      stype.i = ' '
   end
   else if callback = '' then stype.i = 'D'
@@ -4633,6 +5991,18 @@ rxppinit: procedure=.string
   source_origin_line=.string[]
   source_origin_text=.string[]
   source_mcall_depth=.string[]
+  erexx_matrix_name=.string[]
+  erexx_matrix_type=.string[]
+  erexx_matrix_dim1=.string[]
+  erexx_matrix_dim2=.string[]
+  erexx_matrix_dim3=.string[]
+  erexx_matrix_dim4=.string[]
+  erexx_matrix_scope=.string[]
+  erexx_matrix_count=0
+  erexx_active_scope=''
+  erexx_const_name=.string[]
+  erexx_const_value=.string[]
+  erexx_const_count=0
   stype.1='R'
   beginBlock=.string[]
   beginName=.string[]

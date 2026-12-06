@@ -61,7 +61,7 @@ run_check: procedure = .int
   return 1
 
 configure_profile: procedure
-  arg context = .RexxBifCallContext, profile = .string
+  arg expose context = .RexxBifCallContext, profile = .string
   if profile = "UTF8" then call context.useUtf8Profile()
   else if profile = "BYTE_BAR" then do
     blanks = .binary

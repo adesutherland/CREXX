@@ -3,9 +3,20 @@
 Level L itself lives in [`langtools/`](../../langtools/README.md). Its reusable
 SDK lives in [`lib/rxfnsl/`](../../langtools/doc/user-guide.md). This directory
 owns experimental algorithms and the [new compiler programme](compilers/README.md),
-not a second copy of the production libraries.
+and retained variants of the graph and RXAS modules used by the experimental assembler. The default build, QA and install use only the supported SDK.
 
-[PLAN.md](PLAN.md) owns the accepted programme and current repository refactor.
+The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
+Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. The llrxas comparative
+and self-build stream is paused, with generated-worker benefit open and exact
+convergence qualified only on its frozen 66-module cohort. Its retained
+[comparison contracts](toolchain/PLAN.md#comparative-research) and
+[experiment guide](toolchain/experiments/common/README.md) distinguish portable
+controls from historical source-pinned arms. The separate
+[RXIR prototype](rxir/README.md) remains a bounded development executable;
+self-contained static LLVM/MLIR RXPA delivery is an open outcome. Capabilities
+may differ between providers without requiring full backend parity.
+
+[PLAN.md](PLAN.md) retains the language/parser research contracts and open criteria.
 The [compiler plan](compilers/PLAN.md) and [Classic conformance profile](compilers/doc/levelc-conformance.md#instruction-profile)
 own C-first delivery. Both research compilers are Level B consumers of Level L;
 proper B/self-hosting remain separate work. Classic INTERPRET uses the implemented

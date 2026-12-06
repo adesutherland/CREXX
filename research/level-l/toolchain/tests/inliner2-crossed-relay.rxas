@@ -1,0 +1,93 @@
+* Independent crossed-exit oracle. Repeat the same logical lifetime twice.
+* The child cannot return under the installed OTHER branch; its incomplete
+* normal body deliberately keeps a real child without a physical observer.
+* Independent lowering sketch; names are logical and may be alpha-renamed:
+*   outer owned O; relay owned R0,R1,R2; main r0..r8 keep their identities.
+*   relay R0 := 42; relay count := 3 even though actuals 1 and 3 alias.
+*   MKREF main.r1,R0; LINK formal2.anchor,R0 (never rebind main.r2).
+*   retained CALL crossed_child(count=3, actuals=(main.r1,R0,main.r1)).
+* If retained as counted CALL, the child needs a contiguous linked window
+* for those scattered actuals; equivalent CALL3 with the same actuals is also
+* allowed. Copying values or separating the two aliases changes this oracle.
+* The child increments R0 to 43.
+* On OTHER, copy the selected payload before retiring R0, unwind the real
+* child, then retire relay and outer logical regions inside out. Restore
+* numeric DIGITS 7 -> 11 -> 23 and the enclosing ERROR IGNORE policy.
+* Retiring R0 invalidates the reference in main.r1; temporary formal bindings
+* must not change main.r2=5 or main.r3=9. The copied signal payload remains 43.
+* Thus the handler prints 0,23,5,9,43 twice, with no ordinary-return output.
+* Normal exits still require COPY-equivalent results before restoration,
+* owned-base retirement and temporary binding undo. Keep callable originals.
+.globals=0
+main() .locals=9 .entry=program-default
+setnumdgts 23
+sigignore "ERROR"
+null r0
+null r1
+null r2
+load r2,5
+null r3
+load r3,9
+null r4
+null r5
+null r6
+null r7
+null r8
+crossed.again:
+sigpush "OTHER"
+sigbrv crossed.caught,r5,"OTHER"
+call3 r4,crossed_outer(),r1,r2,r1
+load r8,"UNREACHABLE returned relay"
+say r8
+ret 1
+crossed.caught:
+sigpop "OTHER"
+signal "ERROR","enclosing IGNORE must survive"
+refvalid r6,r1
+itos r6
+say r6
+getnumdgts r6
+itos r6
+say r6
+icopy r6,r2
+itos r6
+say r6
+icopy r6,r3
+itos r6
+say r6
+linkattr1 r6,r5,5
+linkattr1 r8,r6,5
+icopy r0,r8
+unlink r8
+unlink r6
+itos r0
+say r0
+inc r7
+blt crossed.again,r7,2
+ret 0
+
+crossed_outer() .locals=1
+null r0
+setnumdgts 11
+call3 r0,crossed_relay(),a1,a2,a3
+ret r0
+
+crossed_relay() .locals=3
+null r0
+load r0,42
+null r1
+null r2
+beq crossed.normal,a0,0
+setnumdgts 7
+sighalt "ERROR"
+mkref a1,r0
+link a2,r0
+* a1 and a3 still share one actual; rebound a2 names the owned local.
+* The retained counted child requires a scattered linked argument window.
+call r2,crossed_child(),a0
+crossed.normal:
+ret r0
+
+crossed_child() .locals=0
+iadd a2,a2,1
+signal "OTHER",a2

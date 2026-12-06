@@ -1,0 +1,88 @@
+/* Independent handwritten target, authored before optimizer output. Fuse
+ * only the private adjacent use and the all-path replacement case. Retain
+ * the hidden and alias-observed comparisons. All runtime results are explicit. */
+.globals=0
+
+main() .locals=2 .entry=program-default
+    load r1,7
+    call1 r0,private_compare(),r1
+    bne failed,r0,13
+    load r1,8
+    call1 r0,private_compare(),r1
+    bne failed,r0,11
+    load r1,7
+    call1 r0,hidden_compare(),r1
+    bne failed,r0,1
+    load r1,8
+    call1 r0,hidden_compare(),r1
+    bne failed,r0,0
+    load r1,7
+    call1 r0,alias_compare(),r1
+    bne failed,r0,1
+    load r1,8
+    call1 r0,alias_compare(),r1
+    bne failed,r0,0
+    load r1,7
+    call1 r0,overwritten_compare(),r1
+    bne failed,r0,99
+    load r1,8
+    call1 r0,overwritten_compare(),r1
+    bne failed,r0,98
+    say "PASS: scoped compare use"
+    ret 0
+failed:
+    say "FAIL: scoped compare use"
+    ret 1
+
+private_compare() .locals=10
+    beq private_true,a1,7
+    load r5,0
+    call r9,idle(),r5
+    ret 11
+private_true:
+    load r5,0
+    call r9,idle(),r5
+    ret 13
+
+hidden_compare() .locals=10
+    ieq r6,a1,7
+    brt hidden_true,r6
+    load r8,11
+    br hidden_join
+hidden_true:
+    load r8,13
+hidden_join:
+    load r5,1
+    call r9,observe_bool(),r5
+    ret r9
+
+alias_compare() .locals=10
+    ieq r3,a1,7
+    brt alias_true,r3
+    load r8,11
+    br alias_join
+alias_true:
+    load r8,13
+alias_join:
+    link r6,r3
+    load r5,1
+    call r9,observe_bool(),r5
+    unlink r6
+    ret r9
+
+overwritten_compare() .locals=10
+    beq overwrite_true,a1,7
+    load r6,98
+    br overwrite_join
+overwrite_true:
+    load r6,99
+overwrite_join:
+    load r5,1
+    call r9,observe_bool(),r5
+    ret r9
+
+idle() .locals=0
+    ret 0
+
+observe_bool() .locals=0
+    ret a1

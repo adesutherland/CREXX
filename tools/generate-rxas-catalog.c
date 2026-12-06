@@ -1,9 +1,14 @@
 /* cREXX License (MIT). Build-time SDK view of the owning native metadata. */
 #include "rxdefs.h"
+#include "rxvmentry.h"
+#include "rxas-catalog-liveness.h"
+#include <errno.h>
+#include "../assembler/rxas_local_rules.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -24,6 +29,107 @@ static void quoted(FILE *out, const char *text) {
     fputc('\'', out);
 }
 
+/* The native table is declarative input, not an optimizer service. Resolve
+ * its finite patterns against the same opcode/format authority at build time. */
+static int local_pattern_opcode(const instruction_pattern *pattern) {
+    int opcode;
+    size_t operand;
+    size_t count;
+    if (pattern->inst_type != OP_CODE) return -1;
+    count = pattern_operand_count(pattern);
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+        const OpInfo *op = &op_table[opcode];
+        size_t i = 0;
+        if (rxop_format_operand_count(op->format) != count) continue;
+        while (pattern->instruction[i] && op->mnemonic[i] &&
+               op->mnemonic[i] != '_' &&
+               toupper((unsigned char)pattern->instruction[i]) ==
+                       toupper((unsigned char)op->mnemonic[i])) ++i;
+        if (pattern->instruction[i] ||
+            (op->mnemonic[i] && op->mnemonic[i] != '_')) continue;
+        for (operand = 0; operand < count; ++operand) {
+            operand_pattern field = pattern_operand(pattern, operand);
+            OperandType wanted;
+            switch (field.type) {
+                case 'r': case 'R': case 'G': case 'A': wanted = OP_REG; break;
+                case 'i': wanted = OP_INT; break;
+                case 'l': case 'b': wanted = OP_ID; break;
+                default: return -1;
+            }
+            if (rxop_format_operand_type(op->format, operand) != wanted) break;
+        }
+        if (operand == count) return opcode;
+    }
+    return -1;
+}
+
+static int local_patterns_valid(void) {
+    size_t step;
+    for (step = 0; step < sizeof(rules) / sizeof(rules[0]); ++step) {
+        const instruction_pattern *patterns[3] = {
+                &rules[step].in, &rules[step].out, &rules[step].out2};
+        size_t i;
+        if (rules[step].flag == END_OF_RULE) continue;
+        for (i = 0; i < 3; ++i) {
+            if (pattern_operand_count(patterns[i]) > 9) return 0;
+            if (patterns[i]->inst_type == OP_CODE &&
+                local_pattern_opcode(patterns[i]) < 0) return 0;
+        }
+    }
+    return 1;
+}
+
+typedef struct { int code; const char *name; const char *response; } EntrySignal;
+typedef struct { unsigned int bit; int value; } EntryNumeric;
+#define ENTRY_SIGNAL(name, response) { RXSIGNAL_##name, #name, #response },
+#define ENTRY_NUMERIC(member, domain, default_value) { RXOP_CONTEXT_##domain, default_value },
+static const EntrySignal entry_signals[] = { RXVM_PROGRAM_DEFAULT_SIGNALS(ENTRY_SIGNAL) };
+static const EntryNumeric entry_numeric[] = { RXVM_PROGRAM_DEFAULT_NUMERIC(ENTRY_NUMERIC) };
+#undef ENTRY_NUMERIC
+#undef ENTRY_SIGNAL
+
+/* A missing/duplicate code or unknown response cannot become a known default
+ * through catalog generation. Validate before opening publication scratch. */
+static int program_defaults_valid(void) {
+    size_t i;
+    unsigned int numeric_bits = 0u;
+    if (sizeof(entry_signals) / sizeof(entry_signals[0]) != RXSIGNAL_MAX - 1u ||
+        sizeof(entry_numeric) / sizeof(entry_numeric[0]) != 5u) return 0;
+    for (i = 0u; i < sizeof(entry_signals) / sizeof(entry_signals[0]); ++i) {
+        const EntrySignal *row = &entry_signals[i];
+        if (row->code != (int)i + 1 || !row->name[0] ||
+            (strcmp(row->response, "IGNORE") && strcmp(row->response, "HALT") &&
+             strcmp(row->response, "SILENT_HALT"))) return 0;
+    }
+    for (i = 0u; i < sizeof(entry_numeric) / sizeof(entry_numeric[0]); ++i) {
+        unsigned int bit = entry_numeric[i].bit;
+        if (!bit || (bit & (bit - 1u)) || (bit & ~(unsigned int)RXOP_CONTEXT_ALL_NUMERIC) ||
+            (bit & numeric_bits) || entry_numeric[i].value < 0) return 0;
+        numeric_bits |= bit;
+    }
+    return numeric_bits == RXOP_CONTEXT_ALL_NUMERIC;
+}
+
+static void program_default_queries(FILE *out) {
+    size_t i;
+    fputs("  /* VM root defaults are data, not an inherited-policy proof. */\n"
+          "  programdefaultcontract: method = .string\n    return ", out);
+    quoted(out, RXVM_PROGRAM_DEFAULT_CONTRACT);
+    fputs("\n  programdefaultsignals: method = .string\n    return '", out);
+    for (i = 0u; i < sizeof(entry_signals) / sizeof(entry_signals[0]); ++i)
+        fprintf(out, "%s%s", i ? " " : "", entry_signals[i].name);
+    fputs("'\n  programdefaultresponse: method = .string\n    arg name = .string\n", out);
+    for (i = 0u; i < sizeof(entry_signals) / sizeof(entry_signals[0]); ++i) {
+        fputs("    if name == ", out); quoted(out, entry_signals[i].name);
+        fputs(" then return ", out); quoted(out, entry_signals[i].response); fputc('\n', out);
+    }
+    fputs("    return 'unknown'\n"
+          "  programdefaultnumeric: method = .int\n    arg contextBit = .int\n", out);
+    for (i = 0u; i < sizeof(entry_numeric) / sizeof(entry_numeric[0]); ++i)
+        fprintf(out, "    if contextBit = %u then return %d\n", entry_numeric[i].bit, entry_numeric[i].value);
+    fputs("    return -1\n", out);
+}
+
 static void signature(FILE *out, const RxOpEffects *effect, size_t count,
                       int which) {
     size_t i;
@@ -37,13 +143,39 @@ static void signature(FILE *out, const RxOpEffects *effect, size_t count,
     }
 }
 
-static void components(FILE *out, int opcode, size_t count, int writes) {
+static void components(FILE *out, int opcode, size_t count, int which) {
     size_t i;
     if (!count) { fputc('-', out); return; }
     for (i = 0; i < count; ++i) {
         if (i) fputc(',', out);
-        fprintf(out, "%u", writes ? rxop_component_writes(opcode, i) :
-                                   rxop_component_reads(opcode, i));
+        fprintf(out, "%u", which == 0 ? rxop_component_reads(opcode, i) :
+                           which == 1 ? rxop_component_writes(opcode, i) :
+                                        rxop_component_clears(opcode, i));
+    }
+}
+
+static void target_operands(FILE *out, int opcode, size_t count, int which) {
+    size_t i;
+    if (!count) { fputc('-', out); return; }
+    for (i = 0; i < count; ++i) {
+        unsigned long value;
+        if (i) fputc(',', out);
+        switch (which) {
+            case 0: value = (unsigned long)rxop_operand_relocation(opcode, i); break;
+            case 1: value = rxop_component_may_reads(opcode, i); break;
+            case 2: value = rxop_component_may_writes(opcode, i); break;
+            case 3: value = rxop_flag_may_reads(opcode, i); break;
+            case 4: value = rxop_flag_may_writes(opcode, i); break;
+            case 5: value = rxop_definition_components(opcode, i); break;
+            case 6: value = rxop_observed_components(opcode, i); break;
+            case 7: value = rxop_observed_flags(opcode, i); break;
+            case 8: value = (unsigned long)rxop_observation_is_known(opcode, i); break;
+            case 9: value = rxop_callback_inputs(opcode, i); break;
+            case 10: value = rxop_callback_outputs(opcode, i); break;
+            case 12: value = (unsigned long)rxop_value_writer(opcode, i); break;
+            default: value = (unsigned long)rxop_callback_capacity(opcode, i); break;
+        }
+        fprintf(out, "%lu", value);
     }
 }
 
@@ -53,6 +185,20 @@ static const char *nonempty(const char *value) {
 
 typedef struct { char key[256]; int opcode; } Lookup;
 typedef struct { const char *name; int field; int numeric; } Query;
+typedef struct { RxOpAbiContract contract; uint32_t start; uint32_t size; } AbiTable;
+#define ABI_TABLE_LIMIT 64u
+enum { CATALOG_FIELDS = 139 };
+
+static size_t abi_table(AbiTable *tables, size_t *count, RxOpAbiContract contract) {
+    size_t i;
+    for (i = 0u; i < *count; ++i)
+        if (tables[i].contract.state == contract.state &&
+            tables[i].contract.steps == contract.steps &&
+            tables[i].contract.count == contract.count) return i;
+    if (*count >= ABI_TABLE_LIMIT) return ABI_TABLE_LIMIT;
+    i = (*count)++; tables[i].contract = contract;
+    return i;
+}
 
 static const Query queries[] = {
     {"mnemonic", 1, 0}, {"signature", 2, 0}, {"flow", 3, 1},
@@ -64,7 +210,50 @@ static const Query queries[] = {
     {"failurecontext", 22, 1}, {"signaldependencies", 23, 1},
     {"continuations", 24, 1}, {"signalproperties", 25, 1},
     {"policyeffect", 26, 1}, {"policysource", 27, 1},
-    {"policysourceoperand", 28, 1}, {"policyname", 29, 0}
+    {"policysourceoperand", 28, 1}, {"policyname", 29, 0},
+    {"samecopyisnoop", 32, 1}, {"derivation", 33, 1},
+    {"derivationsource", 34, 1}, {"derivationcomponent", 35, 1},
+    {"contextreads", 36, 1}, {"contextwrites", 37, 1},
+    {"normalsuccessors", 38, 1}, {"normalfallthrough", 39, 1},
+    {"clonecategory", 40, 1}, {"binding", 41, 1},
+    {"activation", 43, 1},
+    {"callkind", 44, 1}, {"calltarget", 45, 1}, {"callresult", 46, 1},
+    {"callcount", 47, 1}, {"callwindow", 48, 1}, {"callactuals", 49, 0},
+    {"callprefix", 50, 0}, {"callcapture", 51, 1}, {"callatomic", 52, 1},
+    {"bindingrecipe", 53, 0}, {"returnkind", 54, 1}, {"returnsource", 55, 1},
+    {"contextreadmask", 56, 1}, {"contextwritemask", 57, 1},
+    {"observations", 58, 1}, {"implicitrecipe", 64, 0},
+    {"bindingcomplete", 65, 1}, {"callbytecode", 66, 1},
+    {"transportsource", 68, 1}, {"transportcomponents", 69, 1},
+    {"literaloperand", 70, 1}, {"literalcomponents", 71, 1},
+    {"scopecontinuation", 72, 1}, {"observedflagmaskoperand", 75, 1},
+    {"recipeoperand", 77, 1}, {"explicitvariant", 78, 1},
+    {"returninvalidcomponents", 79, 1}, {"returninvalidflags", 80, 1},
+    {"callinvokes", 81, 1}, {"calltargetcomponents", 82, 1},
+    {"selectionkind", 83, 1}, {"selectionresult", 84, 1},
+    {"selectiondescriptor", 85, 1}, {"selectionreceiver", 86, 1},
+    {"selectioncount", 87, 1}, {"selectionwindow", 88, 1},
+    {"opaqueeffects", 89, 1}, {"residualobservable", 90, 1},
+    {"selectionwindowcomponents", 92, 1}, {"selectioncallbacks", 93, 1},
+    {"hostcallbacks", 94, 1}, {"abicallbacks", 98, 1},
+    {"departurecallbacks", 99, 1}, {"intrinsicfootprint", 101, 1}, {"callbackobligations", 103, 1},
+    {"contextsynccallbacks", 104, 1}, {"callcausestate", 105, 0},
+    {"callbacknormalpreservesframe", 107, 1}, {"callbackpostwriteoperand", 108, 1},
+    {"callbackpreservessignalpolicy", 109, 1},
+    {"callframestate", 110, 0}, {"callframefreshmode", 111, 0},
+    {"callframeclearrole", 112, 0}, {"callframeclearextent", 113, 0},
+    {"callframeclearwhen", 114, 0}, {"callframelocalmode", 115, 0},
+    {"callframecountrole", 116, 0}, {"callbackvaluesurface", 117, 0},
+    {"callframecontrolstate", 118, 0}, {"framecontrolstate", 120, 0},
+    {"framecontrolmask", 121, 1}, {"integerbranchrelation", 122, 1},
+    {"integerbranchleft", 123, 1}, {"integerbranchright", 124, 1},
+    {"flagrule", 125, 0}, {"flagtarget", 126, 1}, {"flagsource", 127, 1},
+    {"flagliteral", 128, 1}, {"flagmaskoperand", 129, 1}, {"flagmaskfixed", 130, 1},
+    {"executioncontinuations", 131, 1},
+    {"executionstate", 132, 1}, {"executionphase", 133, 1},
+    {"attributekind", 134, 1}, {"attributeobject", 135, 1},
+    {"attributeindex", 136, 1}, {"attributevalue", 137, 1},
+    {"attributecomponent", 138, 1}, {"attributeflags", 139, 1}
 };
 
 static int compare_lookup(const void *a, const void *b) {
@@ -80,6 +269,115 @@ static void hex_file(FILE *out, FILE *input) {
 static void hex_u32(FILE *out, uint32_t value) {
     unsigned int i;
     for (i = 0; i < 4; ++i) fprintf(out, "%02X", (value >> (i * 8)) & 255u);
+}
+
+static int catalog_position(FILE *stream, uint32_t *position) {
+    long offset = ftell(stream);
+    if (offset < 0 || (unsigned long)offset > UINT32_MAX) return 0;
+    *position = (uint32_t)offset;
+    return 1;
+}
+
+static void hex_u16(FILE *out, uint16_t value) {
+    fprintf(out, "%02X%02X", (unsigned int)value & 255u, (unsigned int)value >> 8);
+}
+
+/* Each opcode has CATALOG_FIELDS starts and one row-end sentinel. The
+ * difference between adjacent starts includes one ASCII space or newline.
+ * Check that invariant and the offset width before publishing the index. */
+static int hex_field_index(FILE *out, FILE *rows, const uint32_t *sizes) {
+    int opcode;
+    if (fseek(rows, 0, SEEK_SET)) return 0;
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+        uint32_t position, start = 0, size = sizes[opcode];
+        unsigned int column = 0;
+        if (size > UINT16_MAX) return 0;
+        hex_u16(out, 0);
+        for (position = 0; position < size; ++position) {
+            int byte = fgetc(rows);
+            if (byte == ' ' || byte == '\n') {
+                if (position == start || (byte == '\n') != (position + 1 == size) ||
+                    ++column > CATALOG_FIELDS) return 0;
+                start = position + 1;
+                hex_u16(out, (uint16_t)start);
+            }
+            else if (byte < '!' || byte > '~') return 0;
+        }
+        if (start != size || column != CATALOG_FIELDS) return 0;
+    }
+    return 1;
+}
+
+static size_t local_rule_count(void) {
+    size_t step;
+    size_t count = 0;
+    for (step = 0; step + 1 < sizeof(rules) / sizeof(rules[0]); ++step)
+        if (rules[step].flag == END_OF_RULE) ++count;
+    return count;
+}
+
+static size_t local_step_count(void) {
+    size_t step;
+    size_t count = 0;
+    for (step = 0; step < sizeof(rules) / sizeof(rules[0]); ++step)
+        if (rules[step].flag != END_OF_RULE) ++count;
+    return count;
+}
+
+static void hex_local_pattern(FILE *out, const instruction_pattern *pattern) {
+    size_t operand;
+    size_t count = pattern_operand_count(pattern);
+    hex_u32(out, (uint32_t)pattern->inst_type);
+    hex_u32(out, (uint32_t)local_pattern_opcode(pattern));
+    hex_u32(out, (uint32_t)count);
+    for (operand = 0; operand < 9; ++operand) {
+        operand_pattern field = {0, 0};
+        if (operand < count) field = pattern_operand(pattern, operand);
+        hex_u32(out, (unsigned char)field.type);
+        hex_u32(out, (uint32_t)field.number);
+    }
+}
+
+/* Private in-memory pattern data: rule ranges followed by 256-byte steps.
+ * Existing catalogue/image formats are unchanged. Both matchers consume the
+ * one declarative rule owner, with independent native and B algorithms. */
+static void hex_local_program(FILE *out) {
+    size_t step;
+    size_t first = 0;
+    size_t count = 0;
+    hex_u32(out, (uint32_t)local_rule_count());
+    hex_u32(out, (uint32_t)local_step_count());
+    for (step = 0; step + 1 < sizeof(rules) / sizeof(rules[0]); ++step) {
+        if (rules[step].flag == END_OF_RULE) {
+            hex_u32(out, (uint32_t)first);
+            hex_u32(out, (uint32_t)count);
+            first += count;
+            count = 0;
+        }
+        else ++count;
+    }
+    for (step = 0; step < sizeof(rules) / sizeof(rules[0]); ++step) {
+        if (rules[step].flag == END_OF_RULE) continue;
+        hex_u32(out, (uint32_t)rules[step].flag);
+        hex_local_pattern(out, &rules[step].in);
+        hex_local_pattern(out, &rules[step].out);
+        hex_local_pattern(out, &rules[step].out2);
+    }
+}
+
+static void hex_branch_fusions(FILE *out) {
+    int opcode;
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+        int branch;
+        for (branch = 0; branch < 2; ++branch) {
+            RxOpCompareBranchFusion fusion;
+            int found = rxop_compare_branch_fusion(
+                    opcode, branch ? OP_BRF_ID_REG : OP_BRT_ID_REG, &fusion);
+            hex_u32(out, found ? (uint32_t)fusion.fused_opcode : UINT32_MAX);
+            hex_u32(out, found ? (uint32_t)fusion.left_source_operand + 1u : 0u);
+            hex_u32(out, found ? (uint32_t)fusion.right_source_operand + 1u : 0u);
+        }
+    }
 }
 
 static int replace_output(const char *temporary, const char *output) {
@@ -100,20 +398,217 @@ static int close_catalog_data(FILE *stream, const char *path) {
     return failed;
 }
 
+/* Optional storage projection of the existing native-owned textual rows. */
+typedef struct { uint32_t column, kind, offset; } TypedField;
+#define TYPED_FIELD(column,kind,offset) {column,LL_RXAS_TYPED_##kind,offset},
+static const TypedField typed_fields[] = { LL_RXAS_LIVENESS_FIELDS(TYPED_FIELD) };
+#undef TYPED_FIELD
+static const TypedField *typed_field(unsigned int column) {
+    size_t i;
+    for (i=0; i<sizeof(typed_fields)/sizeof(*typed_fields); ++i)
+        if (typed_fields[i].column==column) return &typed_fields[i];
+    return NULL;
+}
+static void typed_u32(unsigned char *p, uint32_t value) {
+    unsigned int i; for (i=0; i<4; ++i) p[i]=(unsigned char)(value>>(i*8));
+}
+static void typed_i64(unsigned char *p, int64_t value) {
+    unsigned int i; uint64_t bits=(uint64_t)value;
+    for (i=0; i<8; ++i) p[i]=(unsigned char)(bits>>(i*8));
+}
+static int typed_integer(const unsigned char *p,size_t n,int64_t *value) {
+    char *text,*end; long long number;
+    if (!n || n==SIZE_MAX) return 0;
+    text=malloc(n+1); if (!text) return 0;
+    memcpy(text,p,n); text[n]=0; errno=0;
+    number=strtoll(text,&end,10);
+    if (errno || end!=text+n || end==text) { free(text); return 0; }
+    *value=(int64_t)number; free(text); return 1;
+}
+typedef struct { unsigned char *p; size_t n, capacity; } TypedPool;
+static int typed_push(TypedPool *pool,int64_t value) {
+    if (pool->n>LL_RXAS_TYPED_LIMIT-8) return 0;
+    if (pool->n+8>pool->capacity) {
+        size_t next=pool->capacity?pool->capacity*2:4096;
+        unsigned char *p;
+        if (next>LL_RXAS_TYPED_LIMIT) next=LL_RXAS_TYPED_LIMIT;
+        p=realloc(pool->p,next); if (!p) return 0;
+        pool->p=p;pool->capacity=next;
+    }
+    typed_i64(pool->p+pool->n,value);pool->n+=8;return 1;
+}
+static int typed_blob(FILE *out,FILE *rows,const uint32_t *starts,const uint32_t *sizes) {
+    unsigned char *raw=NULL,*blob=NULL; TypedPool pool={NULL,0,0};
+    size_t rawsize,base,poolbase,opcode,i; long length; int result=0;
+    if (strlen(LL_RXAS_CATALOG_FINGERPRINT)!=64) goto done;
+    for (i=0;i<64;i++) if (!isxdigit((unsigned char)LL_RXAS_CATALOG_FINGERPRINT[i])) goto done;
+    if (fseek(rows,0,SEEK_END) || (length=ftell(rows))<0 || (unsigned long)length>UINT32_MAX) goto done;
+    rawsize=(size_t)length;
+    if ((size_t)OP_MAX_INSTRUCTIONS>(LL_RXAS_TYPED_LIMIT-LL_RXAS_TYPED_ROWS)/LL_RXAS_TYPED_STRIDE) goto done;
+    poolbase=LL_RXAS_TYPED_ROWS+(size_t)OP_MAX_INSTRUCTIONS*LL_RXAS_TYPED_STRIDE;
+    raw=malloc(rawsize?rawsize:1);blob=calloc(poolbase,1);
+    if (!raw || !blob || fseek(rows,0,SEEK_SET) || fread(raw,1,rawsize,rows)!=rawsize) goto done;
+    for (opcode=0;opcode<OP_MAX_INSTRUCTIONS;opcode++) {
+        size_t cursor=starts[opcode],end=cursor+sizes[opcode]; unsigned int column=0;
+        if (cursor>rawsize || sizes[opcode]>rawsize-cursor) goto done;
+        while (cursor<end) {
+            size_t first,n; const TypedField *field; unsigned char *cell;
+            while (cursor<end && isspace(raw[cursor])) cursor++;
+            if (cursor==end) break;
+            first=cursor;while (cursor<end && !isspace(raw[cursor])) cursor++;
+            n=cursor-first;column++;field=typed_field(column);if (!field) continue;
+            cell=blob+LL_RXAS_TYPED_ROWS+opcode*LL_RXAS_TYPED_STRIDE+field->offset;
+            if (field->kind==LL_RXAS_TYPED_SCALAR) {
+                int64_t value;if (!typed_integer(raw+first,n,&value)) goto done;typed_i64(cell,value);
+            } else if (field->kind==LL_RXAS_TYPED_VECTOR) {
+                size_t item=first,finish=first+n,count=0;
+                if (pool.n>LL_RXAS_TYPED_LIMIT-poolbase) goto done;
+                typed_u32(cell,(uint32_t)(poolbase+pool.n));
+                if (!(n==1 && raw[first]=='-')) while (item<finish) {
+                    size_t stop=item;int64_t value;
+                    while (stop<finish && raw[stop]!=',') stop++;
+                    if (!typed_integer(raw+item,stop-item,&value) || !typed_push(&pool,value)) goto done;
+                    count++;item=stop+1;
+                    if (stop+1==finish) goto done;
+                }
+                if (count>UINT32_MAX) goto done;
+                typed_u32(cell+4,(uint32_t)count);
+            } else {
+                if (field->kind==LL_RXAS_TYPED_BITS) {
+                    size_t j;for (j=0;j<n;j++)
+                        if (raw[first+j]!='0' && raw[first+j]!='1' && !(n==1 && raw[first]=='-')) goto done;
+                }
+                typed_u32(cell,(uint32_t)first);typed_u32(cell+4,(uint32_t)n);
+            }
+        }
+        if (column!=139) goto done;
+    }
+    if (pool.n>LL_RXAS_TYPED_LIMIT-poolbase) goto done;
+    memcpy(blob,LL_RXAS_TYPED_MAGIC,8);typed_u32(blob+8,LL_RXAS_TYPED_VERSION);
+    typed_u32(blob+12,LL_RXAS_TYPED_HEADER);typed_u32(blob+16,(uint32_t)(poolbase+pool.n));
+    typed_u32(blob+20,OP_MAX_INSTRUCTIONS);typed_u32(blob+24,LL_RXAS_TYPED_FIELDS);
+    typed_u32(blob+28,LL_RXAS_TYPED_STRIDE);typed_u32(blob+32,(uint32_t)rawsize);
+    typed_u32(blob+36,LL_RXAS_TYPED_DIRECTORY);typed_u32(blob+40,LL_RXAS_TYPED_ROWS);
+    typed_u32(blob+44,(uint32_t)poolbase);typed_u32(blob+48,(uint32_t)(pool.n/8));
+    memcpy(blob+64,LL_RXAS_CATALOG_FINGERPRINT,64);
+    for (i=0;i<LL_RXAS_TYPED_FIELDS;i++) {
+        base=LL_RXAS_TYPED_DIRECTORY+i*LL_RXAS_TYPED_DIRECTORY_STRIDE;
+        typed_u32(blob+base,typed_fields[i].column);typed_u32(blob+base+4,typed_fields[i].kind);
+        typed_u32(blob+base+8,typed_fields[i].offset);
+    }
+    fputs("  constant LL_RXAS_LIVENESS_TYPED = '",out);
+    for (i=0;i<poolbase;i++) fprintf(out,"%02X",blob[i]);
+    for (i=0;i<pool.n;i++) fprintf(out,"%02X",pool.p[i]);
+    fputs("'x as .binary\n",out);result=!ferror(out);
+done:
+    if (!result) fputs("typed liveness catalogue projection failed\n",stderr);
+    free(raw);free(blob);free(pool.p);return result;
+}
+/* Emit only a guarded fast path. The original body remains the fallback, so
+ * invalid opcodes/operands keep each owning getter's distinct signal/sentinel. */
+static void typed_fast(FILE *out,const TypedField *field,int valuewriter) {
+    unsigned int at=LL_RXAS_TYPED_ROWS+field->offset;
+    if (field->kind==LL_RXAS_TYPED_SCALAR) {
+        fprintf(out,"    if opcode >= 0 & opcode < count() then do\n"
+            "      /* LCTYP query scalar */\n      /* LCTYP read 8 */\n"
+            "      return <at..i64>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n    end\n",
+            LL_RXAS_TYPED_STRIDE,at);
+    } else if (field->kind==LL_RXAS_TYPED_TEXT) {
+        fprintf(out,"    if opcode >= 0 & opcode < count() then do\n"
+            "      typedvalue = livenesstypedtext(opcode,%u)\n"
+            "      if typedvalue = '-' then return ''\n      return typedvalue\n    end\n",field->offset);
+    } else {
+        fprintf(out,"    if opcode >= 0 & opcode < count() & operand >= 1 then do\n"
+            "      /* LCTYP query %s */\n      /* LCTYP read 4 */\n"
+            "      size = <at..u32>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n",
+            field->kind==LL_RXAS_TYPED_BITS?"bits":"vector",LL_RXAS_TYPED_STRIDE,at+4);
+        if (field->kind==LL_RXAS_TYPED_BITS) {
+            fputs("      if operand > size then return 0\n",out);
+            fprintf(out,"      /* LCTYP read 4 */\n      start = <at..u32>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n"
+                "      return <at..u8>(start + operand - 1) LL_RXAS_ROWS = 49\n    end\n",
+                LL_RXAS_TYPED_STRIDE,at);
+        } else {
+            if (valuewriter) fputs("      if operand > size then return 'unknown'\n",out);
+            else fputs("      if operand <= size then do\n",out);
+            fprintf(out,"      /* LCTYP read 4 */\n      start = <at..u32>(opcode * %u + %u) LL_RXAS_LIVENESS_TYPED\n"
+                "      /* LCTYP read 8 */\n",LL_RXAS_TYPED_STRIDE,at);
+            if (valuewriter) fputs("      typedkind = <at..i64>(start + (operand - 1) * 8) LL_RXAS_LIVENESS_TYPED\n"
+                "      if typedkind = 0 then return 'none'\n"
+                "      if typedkind = 1 then return 'field'\n"
+                "      if typedkind = 2 then return 'setter'\n"
+                "      return 'unknown'\n    end\n",out);
+            else fputs("      return <at..i64>(start + (operand - 1) * 8) LL_RXAS_LIVENESS_TYPED\n      end\n    end\n",out);
+        }
+    }
+}
+typedef struct { const char *name; unsigned int column; } TypedOperand;
+static const TypedOperand typed_operands[] = {
+    {"reads",9},{"writes",10},{"failurewrites",20},{"writecomplete",42},
+    {"writecomponents",14},{"clearcomponents",31},{"mayreadcomponents",60},
+    {"maywritecomponents",61},{"mayreadflags",62},{"maywriteflags",63},
+    {"observedcomponents",73},{"observedflags",74},{"observationcomplete",76},{"valuewriter",102}
+};
+/* The chunks retain their exact default spelling. Only opt-in named getters
+ * receive fixed schema offsets, with no runtime column-to-policy dispatch. */
+static void typed_fputs(FILE *out,int enabled,const char *text) {
+    const TypedOperand *pending=NULL;
+    if (!enabled) { fputs(text,out);return; }
+    while (*text) {
+        const char *end=strchr(text,'\n');size_t n=end?(size_t)(end-text)+1:strlen(text),i;
+        if (n>2 && text[0]==' ' && text[1]==' ' && text[2]!=' ') {
+            pending=NULL;
+            for (i=0;i<sizeof(typed_operands)/sizeof(*typed_operands);i++) {
+                size_t name=strlen(typed_operands[i].name);
+                if (n>name+3 && !memcmp(text+2,typed_operands[i].name,name) && text[name+2]==':') pending=&typed_operands[i];
+            }
+        }
+        fwrite(text,1,n,out);
+        if (pending && n>=8 && !memcmp(text,"    arg ",8)) {
+            typed_fast(out,typed_field(pending->column),pending->column==102);pending=NULL;
+        }
+        text+=n;
+    }
+}
+static void typed_methods(FILE *out) {
+    fputs("  /* Private immutable descriptor export; not a snapshot field. */\n"
+          "  livenesstypedblob: method = .binary\n    return LL_RXAS_LIVENESS_TYPED\n"
+          "  livenesstypedtext: method = .string\n    arg opcode = .int, slot = .int\n"
+          "    /* LCTYP query text */\n    /* LCTYP read 4 */\n"
+          "    start = <at..u32>(816 + opcode * 344 + slot) LL_RXAS_LIVENESS_TYPED\n"
+          "    /* LCTYP read 4 */\n"
+          "    size = <at..u32>(820 + opcode * 344 + slot) LL_RXAS_LIVENESS_TYPED\n"
+          "    /* LCTYP stringbytes size */\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n    return slice as .string\n",out);
+}
+
 int main(int argc, char **argv) {
     FILE *out = NULL, *rows = NULL, *keys = NULL;
-    char *temporary, *rows_path, *keys_path;
+    char *temporary=NULL, *rows_path=NULL, *keys_path=NULL;
+    const char *output;int typed=0;
     size_t path_size;
     int opcode, write_failed, temporary_owned = 0, result = 1;
+    uint32_t end;
     Lookup lookup[OP_MAX_INSTRUCTIONS];
     uint32_t row_start[OP_MAX_INSTRUCTIONS], row_size[OP_MAX_INSTRUCTIONS];
     uint32_t key_start[OP_MAX_INSTRUCTIONS], key_size[OP_MAX_INSTRUCTIONS];
-    size_t lookup_count = 0, entry;
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s OUTPUT\n", argv[0]);
+    size_t lookup_count = 0, entry, abi_count = 1u;
+    AbiTable abi_tables[ABI_TABLE_LIMIT] = { { { RXOP_ABI_UNKNOWN, NULL, 0u }, 0u, 0u } };
+    if (argc==3 && !strcmp(argv[1],"--typed-liveness")) { typed=1;output=argv[2]; }
+    else if (argc==2 && strcmp(argv[1],"--typed-liveness")) output=argv[1];
+    else {
+        fprintf(stderr, "usage: %s [--typed-liveness] OUTPUT\n", argv[0]);
         return 2;
     }
-    path_size = strlen(argv[1]) + sizeof(".rows.tmp");
+    if (!program_defaults_valid()) {
+        fputs("invalid VM default-entry inventory\n", stderr);
+        return 1;
+    }
+    if (!local_patterns_valid()) {
+        fputs("invalid native local RXAS rule inventory\n", stderr);
+        return 1;
+    }
+    path_size = strlen(output) + sizeof(".rows.tmp");
     temporary = malloc(path_size);
     rows_path = malloc(path_size);
     keys_path = malloc(path_size);
@@ -121,9 +616,9 @@ int main(int argc, char **argv) {
         fputs("catalog output path allocation failed\n", stderr);
         goto cleanup;
     }
-    snprintf(temporary, path_size, "%s.tmp", argv[1]);
-    snprintf(rows_path, path_size, "%s.rows.tmp", argv[1]);
-    snprintf(keys_path, path_size, "%s.keys.tmp", argv[1]);
+    snprintf(temporary, path_size, "%s.tmp", output);
+    snprintf(rows_path, path_size, "%s.rows.tmp", output);
+    snprintf(keys_path, path_size, "%s.keys.tmp", output);
     out = fopen(temporary, "wb");
     if (!out) { perror(temporary); goto cleanup; }
     temporary_owned = 1;
@@ -135,12 +630,26 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "catalog: class\n  _rows = .binary\n  _rowindex = .binary\n"
-          "  _keys = .binary\n  _keyindex = .binary\n  *: factory\n", out);
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION", out);
+    if (typed) fputs(" LL_RXAS_LIVENESS_TYPED",out);
+    fputs("\n  /* Exact binary constants share read-only module-pool operands. */\n",out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         const OpInfo *op = &op_table[opcode];
         RxOpEffects effect = rxop_effects(opcode);
+        RxOpFlagContract flag = rxop_flag_contract(opcode);
         RxOpSignalContract signal = rxop_signal_contract(opcode);
+        RxOpSignalContract execution = rxop_execution_signal_contract(opcode);
+        RxOpCallContract call = rxop_call_contract(opcode);
+        RxOpCallCauseContract call_causes = rxop_call_cause_contract(opcode);
+        RxOpCallFrameContract call_frame = rxop_call_frame_contract(opcode);
+        RxOpFrameControlContract frame_control = rxop_frame_control_contract(opcode);
+        RxOpIntegerBranch integer_branch = rxop_integer_branch(opcode);
+        const char *frame_unavailable = call_frame.state == RXOP_CALL_FRAME_KNOWN
+                ? NULL : rxop_call_frame_state_name(call_frame.state);
+        RxOpSelectionContract selection = rxop_selection_contract(opcode);
+        RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+        const char *binding_recipe = rxop_binding_recipe(opcode);
+        size_t derivation_source = rxop_derivation_source_operand(opcode);
         size_t count = rxop_format_operand_count(op->format), i;
         char name[128];
         for (i = 0; op->mnemonic[i] && op->mnemonic[i] != '_' &&
@@ -152,7 +661,7 @@ int main(int argc, char **argv) {
                      "%s|%s", name, op->format);
             lookup[lookup_count++].opcode = opcode;
         }
-        row_start[opcode] = (uint32_t)ftell(rows);
+        if (!catalog_position(rows, &row_start[opcode])) goto invalid_extent;
         fprintf(rows, "%s %s %d %d %d %u %d %d ",
                 name, nonempty(op->format), (int)effect.flow,
                 (int)effect.state, (int)effect.implicit, effect.semantics,
@@ -167,7 +676,7 @@ int main(int argc, char **argv) {
         if (!count) fputc('-', rows);
         for (i = 0; i < count; ++i)
             fputc(rxop_signal_failure_writes_operand(&signal, i) ? '1' : '0', rows);
-        fprintf(rows, " %u %u %u %u %u %d %d %lld %s %d\n",
+        fprintf(rows, " %u %u %u %u %u %d %d %lld %s %d ",
                 signal.failure_component_writes, signal.failure_context_writes,
                 signal.dependencies, signal.continuations, signal.properties,
                 (int)signal.policy_effect, (int)signal.policy_source,
@@ -175,43 +684,210 @@ int main(int argc, char **argv) {
                 nonempty(signal.policy_static_name),
                 (effect.semantics & (RXOP_SEM_INDIRECT_WRITE | RXOP_SEM_INDIRECT_BRANCH)) != 0 ||
                 (signal.properties & RXOP_SIGNAL_PROP_ASYNC_ENTRY) != 0);
-        row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
+        components(rows, opcode, count, 2);
+        fprintf(rows, " %d %d %lld %u %u %u %d %d %d %d ",
+                rxop_same_storage_copy_is_noop(opcode),
+                (int)rxop_value_derivation(opcode),
+                derivation_source == SIZE_MAX ? -1LL : (long long)derivation_source,
+                rxop_derivation_source_component(opcode),
+                rxop_derivation_context_reads(opcode), rxop_context_writes(opcode),
+                rxop_normal_successors(opcode), rxop_normal_fallthrough(opcode),
+                (int)rxop_clone_category(opcode), (int)rxop_binding_action(opcode));
+        if (!count) fputc('-', rows);
+        for (i = 0; i < count; ++i)
+            fputc(rxop_component_write_is_known(opcode, i) ? '1' : '0', rows);
+        fprintf(rows, " %u %d %u %u %u %u %s %s %d %d %s %d %u %u %u %u ",
+                rxop_activation_effects(opcode), (int)call.kind,
+                call.target_operand, call.result_operand, call.count_operand,
+                call.window_operand, nonempty(call.actual_operands),
+                nonempty(call.prefix), call.capture_after_prefix, call.atomic_prefix,
+                nonempty(binding_recipe), rxop_return_kind(opcode),
+                rxop_return_source_operand(opcode), rxop_context_read_mask(opcode),
+                rxop_context_write_mask(opcode), rxop_observation_mask(opcode));
+        for (i = 0; i < 5; ++i) {
+            target_operands(rows, opcode, count, (int)i); fputc(' ', rows);
+        }
+        fprintf(rows, "%s %d %d ", nonempty(rxop_implicit_recipe(opcode)),
+                binding_recipe != NULL, *call.actual_operands != 0);
+        target_operands(rows, opcode, count, 5);
+        fprintf(rows, " %u %u %u %u %u ", rxop_transport_source_operand(opcode),
+                rxop_transport_components(opcode), rxop_literal_operand(opcode),
+                rxop_literal_components(opcode), rxop_scope_continuation_operand(opcode));
+        target_operands(rows, opcode, count, 6); fputc(' ', rows);
+        target_operands(rows, opcode, count, 7);
+        fprintf(rows, " %u ", rxop_observed_flags_mask_operand(opcode));
+        target_operands(rows, opcode, count, 8);
+        fprintf(rows, " %u %d %u %u %d %u %d %u %u %u %u %u %d %d ",
+                rxop_recipe_operand(opcode), rxop_explicit_variant(opcode),
+                rxop_return_result_component_invalidations(opcode),
+                rxop_return_result_flag_invalidations(opcode),
+                rxop_call_invokes(opcode), rxop_call_target_components(opcode),
+                (int)selection.kind, selection.result_operand,
+                selection.descriptor_operand, selection.receiver_operand,
+                selection.count_operand, selection.window_operand,
+                !!(effect.semantics & RXOP_SEM_OPAQUE),
+                rxop_residual_observable(opcode));
+        for (i = 0u; i <= 4u; ++i) {
+            if (i) fputc(',', rows);
+            fprintf(rows, "%d", rxop_call_variant(opcode, i));
+        }
+        fprintf(rows, " %u %d %d ", rxop_selection_window_components(opcode),
+                rxop_selection_callbacks(opcode), rxop_host_callbacks(opcode));
+        target_operands(rows, opcode, count, 9); fputc(' ', rows);
+        target_operands(rows, opcode, count, 10); fputc(' ', rows);
+        target_operands(rows, opcode, count, 11);
+        fprintf(rows, " %d %d ", rxop_abi_callbacks(opcode),
+                rxop_departure_callbacks(opcode));
+        for (i = 0u; i < RXOP_ABI_MODE_COUNT; ++i) {
+            size_t table = abi_table(abi_tables, &abi_count,
+                    rxop_abi_contract(opcode, (RxOpAbiMode)i));
+            if (table >= ABI_TABLE_LIMIT) {
+                fputs("catalog ABI table limit exceeded\n", stderr); goto cleanup;
+            }
+            if (i) fputc(',', rows);
+            fprintf(rows, "%lu", (unsigned long)table);
+        }
+        fprintf(rows, " %d ", rxop_intrinsic_value_footprint_is_known(opcode));
+        target_operands(rows, opcode, count, 12);
+        fprintf(rows, " %u %d %s ", rxop_callback_obligations(opcode),
+                rxop_context_sync_callbacks(opcode),
+                rxop_call_cause_state_name(call_causes.state));
+        if (!call_causes.count) fputc('-', rows);
+        for (i = 0u; i < call_causes.count; ++i) {
+            const RxOpCallCause *cause = &call_causes.causes[i];
+            if (i) fputc(';', rows);
+            fprintf(rows, "%s,%d,%s,%s,%s,%u",
+                    rxop_call_cause_kind_name(cause->kind), (int)cause->source,
+                    nonempty(cause->static_names),
+                    rxop_call_checkpoint_name(cause->checkpoint),
+                    rxop_call_cause_condition_name(cause->condition), cause->callbacks);
+        }
+        fprintf(rows, " %d %u %d %s %s %s %s %s %s %s %s %s ", rxop_callback_normal_preserves_frame(opcode),
+                rxop_callback_postwrite_operand(opcode),
+                rxop_callback_preserves_signal_policy(opcode),
+                rxop_call_frame_state_name(call_frame.state),
+                frame_unavailable ? frame_unavailable : rxop_call_frame_fresh_mode_name(call_frame.fresh_mode),
+                frame_unavailable ? frame_unavailable : rxop_abi_role_name(call_frame.clear_role),
+                frame_unavailable ? frame_unavailable : rxop_abi_extent_name(call_frame.clear_extent),
+                frame_unavailable ? frame_unavailable : rxop_call_frame_clear_when_name(call_frame.clear_when),
+                frame_unavailable ? frame_unavailable : rxop_call_frame_local_mode_name(call_frame.local_mode),
+                frame_unavailable ? frame_unavailable : rxop_abi_role_name(call_frame.count_role),
+                rxop_callback_value_surface_name(rxop_callback_value_surface(opcode)),
+                rxop_call_frame_state_name(rxop_call_frame_control_state(opcode)));
+        for (i = 0u; i < RXOP_FRAME_ENTRY_FIELD_COUNT; ++i) {
+            if (i) fputc(';', rows);
+            fprintf(rows, "%s,%s", rxop_frame_control_entry_field_name((RxOpFrameControlEntryField)i),
+                    rxop_frame_control_entry_value_name(rxop_call_frame_control_entry(opcode,
+                            (RxOpFrameControlEntryField)i)));
+        }
+        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u %u %d %d %u %u %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
+                (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand,
+                rxop_flag_rule_name(flag.rule), flag.target_operand, flag.source_operand,
+                flag.literal_operand, flag.mask_operand, flag.mask, execution.continuations,
+                (int)execution.state, (int)execution.phase,
+                (unsigned int)attribute.kind, attribute.object_operand,
+                attribute.index_operand, attribute.value_operand,
+                attribute.component, attribute.flag_mask);
+        if (!catalog_position(rows, &end) || end < row_start[opcode]) goto invalid_extent;
+        row_size[opcode] = end - row_start[opcode];
+    }
+    /* Store each native immutable contract once. The opcode row holds only
+     * mode-specific table IDs; common leave templates are not duplicated. */
+    for (entry = 0u; entry < abi_count; ++entry) {
+        const RxOpAbiContract *contract = &abi_tables[entry].contract;
+        size_t i;
+        if (!catalog_position(rows, &abi_tables[entry].start)) goto invalid_extent;
+        fprintf(rows, "%s %lu", rxop_abi_state_name(contract->state),
+                (unsigned long)contract->count);
+        for (i = 0u; i < contract->count; ++i) {
+            const RxOpAbiStep *step = &contract->steps[i];
+            fprintf(rows, " %s %s %s %s %s %s %s %s",
+                    rxop_abi_operation_name(step->operation),
+                    rxop_abi_checkpoint_name(step->checkpoint),
+                    rxop_abi_role_name(step->source),
+                    rxop_abi_role_name(step->destination),
+                    rxop_abi_extent_name(step->source_extent),
+                    rxop_abi_extent_name(step->destination_extent),
+                    rxop_abi_rule_name(step->rule),
+                    rxop_abi_repeat_name(step->repeat));
+        }
+        fputc('\n', rows);
+        if (!catalog_position(rows, &end) || end < abi_tables[entry].start) goto invalid_extent;
+        abi_tables[entry].size = end - abi_tables[entry].start;
     }
     qsort(lookup, lookup_count, sizeof(*lookup), compare_lookup);
     for (entry = 0; entry < lookup_count; ++entry) {
-        key_start[entry] = (uint32_t)ftell(keys);
+        if (!catalog_position(keys, &key_start[entry])) goto invalid_extent;
         fputs(lookup[entry].key, keys);
-        key_size[entry] = (uint32_t)ftell(keys) - key_start[entry];
+        if (!catalog_position(keys, &end) || end < key_start[entry]) goto invalid_extent;
+        key_size[entry] = end - key_start[entry];
     }
     write_failed = ferror(rows) || ferror(keys);
-    fputs("    _rows = '", out); hex_file(out, rows);
-    fputs("'x\n    _rowindex = '", out);
+    fputs("  constant LL_RXAS_ROWS = '", out); hex_file(out, rows);
+    fputs("'x as .binary\n  constant LL_RXAS_ROWINDEX = '", out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         hex_u32(out, row_start[opcode]); hex_u32(out, row_size[opcode]);
     }
-    fputs("'x\n    _keys = '", out); hex_file(out, keys);
-    fputs("'x\n    _keyindex = '", out);
+    fputs("'x as .binary\n  constant LL_RXAS_FIELDINDEX = '", out);
+    if (!hex_field_index(out, rows, row_size)) {
+        fputs("invalid catalogue field count, separators or offset width\n", stderr);
+        goto cleanup;
+    }
+    fputs("'x as .binary\n  constant LL_RXAS_ABIINDEX = '", out);
+    for (entry = 0u; entry < abi_count; ++entry) {
+        hex_u32(out, abi_tables[entry].start); hex_u32(out, abi_tables[entry].size);
+    }
+    fputs("'x as .binary\n  constant LL_RXAS_KEYS = '", out); hex_file(out, keys);
+    fputs("'x as .binary\n  constant LL_RXAS_KEYINDEX = '", out);
     for (entry = 0; entry < lookup_count; ++entry) {
         hex_u32(out, key_start[entry]); hex_u32(out, key_size[entry]);
         hex_u32(out, (uint32_t)lookup[entry].opcode);
     }
-    fputs("'x\n", out);
-    fprintf(out, "    return\n  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
+    fputs("'x as .binary\n  constant LL_RXAS_LOCAL = '", out);
+    hex_local_program(out);
+    fputs("'x as .binary\n  constant LL_RXAS_FUSION = '", out);
+    hex_branch_fusions(out);
+    fputs("'x as .binary\n",out);
+    if (typed && !typed_blob(out,rows,row_start,row_size)) goto cleanup;
+    fputs("  return\n\ncatalog: class\n  *: factory\n    return\n",out);
+    if (typed) typed_methods(out);
+    fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);
     fputs("\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
-          "  field: method = .string\n    arg opcode = .int, column = .int\n"
+          "  /* Preflight before the one owned descriptor slice per opcode. */\n"
+          "  rowextent: method = .int\n    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return 0\n"
+          "    return <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
+          "  row: method = .string\n    arg opcode = .int\n"
           "    if opcode < 0 | opcode >= count() then return ''\n"
-          "    start = <at..u32>(opcode * 8) _rowindex\n"
-          "    size = <at..u32>(opcode * 8 + 4) _rowindex\n"
-          "    row = binsubstr(_rows,start + 1,size) as .string\n    return word(row,column)\n"
-          "  find: method = .int\n    arg mnemonic = .string, signature = .string\n"
+          "    start = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
+          "    size = <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
+          "    return slice as .string\n", out);
+    fprintf(out, "  field: method = .string\n    arg opcode = .int, column = .int\n"
+          "    if opcode < 0 | opcode >= count() then return ''\n"
+          "    if column < 1 then return word('',column)\n"
+          "    if column > %d then return ''\n"
+          "    offset = (opcode * %d + column - 1) * 2\n"
+          "    start = <at..u16>(offset) LL_RXAS_FIELDINDEX\n"
+          "    next = <at..u16>(offset + 2) LL_RXAS_FIELDINDEX\n"
+          "    size = next - start - 1\n"
+          "    rowstart = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
+          "    start = rowstart + start\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
+          "    return slice as .string\n", CATALOG_FIELDS, CATALOG_FIELDS + 1);
+    typed_fputs(out,typed,"  find: method = .int\n    arg mnemonic = .string, signature = .string\n"
           "    key = lower(mnemonic) || '|' || signature\n"
-          "    low = 0; high = <blen>(_keyindex) <idiv> 12 - 1\n    do while low <= high\n"
+          "    low = 0; high = <blen>(LL_RXAS_KEYINDEX) <idiv> 12 - 1\n    do while low <= high\n"
           "      middle = low + (high - low) <idiv> 2\n"
-          "      start = <at..u32>(middle * 12) _keyindex\n"
-          "      size = <at..u32>(middle * 12 + 4) _keyindex\n"
-          "      candidate = binsubstr(_keys,start + 1,size) as .string\n"
-          "      if candidate = key then return <at..u32>(middle * 12 + 8) _keyindex\n"
+          "      start = <at..u32>(middle * 12) LL_RXAS_KEYINDEX\n"
+          "      size = <at..u32>(middle * 12 + 4) LL_RXAS_KEYINDEX\n"
+          "      slice = .binary\n      assembler bresize slice,size\n"
+          "      assembler bcopy slice,LL_RXAS_KEYS,start\n"
+          "      candidate = slice as .string\n"
+          "      if candidate = key then return <at..u32>(middle * 12 + 8) LL_RXAS_KEYINDEX\n"
           "      if candidate < key then low = middle + 1\n"
           "      else high = middle - 1\n    end\n    return -1\n"
           "  bit: method = .int\n    arg opcode = .int, column = .int, operand = .int\n"
@@ -221,19 +897,330 @@ int main(int argc, char **argv) {
           "  kills: method = .int\n    arg opcode = .int, operand = .int\n    return bit(opcode,11,operand)\n"
           "  branch: method = .int\n    arg opcode = .int, operand = .int\n    return bit(opcode,12,operand)\n"
           "  failurewrites: method = .int\n    arg opcode = .int, operand = .int\n    return bit(opcode,20,operand)\n"
+          "  /* Component-write coverage is optional cleanup information; an\n"
+          "   * unknown projection does not prohibit unchanged cloning. */\n"
+          "  writecomplete: method = .int\n    arg opcode = .int, operand = .int\n    return bit(opcode,42,operand)\n"
           "  unbounded: method = .int\n    arg opcode = .int\n    return field(opcode,30) = '1'\n"
           "  readcomponents: method = .int\n    arg opcode = .int, operand = .int\n"
           "    return word(translate(field(opcode,13),' ',','),operand) as .int\n"
           "  writecomponents: method = .int\n    arg opcode = .int, operand = .int\n"
-          "    return word(translate(field(opcode,14),' ',','),operand) as .int\n", out);
+          "    return word(translate(field(opcode,14),' ',','),operand) as .int\n"
+          "  /* Operand queries are one-based; derivationsource retains the native\n"
+          "   * zero-based operand index, with -1 for no derivation source. */\n"
+          "  clearcomponents: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,31),' ',','),operand) as .int\n");
+    typed_fputs(out,typed,"  /* Complete conservative may-effects are separate from optional\n"
+          "   * precise success/value projections. No may-write proves a kill. */\n"
+          "  relocation: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,59),' ',','),operand) as .int\n"
+          "  mayreadcomponents: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,60),' ',','),operand) as .int\n"
+          "  maywritecomponents: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,61),' ',','),operand) as .int\n"
+          "  mayreadflags: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,62),' ',','),operand) as .int\n"
+          "  maywriteflags: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,63),' ',','),operand) as .int\n"
+          "  definitioncomponents: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,67),' ',','),operand) as .int\n"
+          "  observedcomponents: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,73),' ',','),operand) as .int\n"
+          "  observedflags: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,74),' ',','),operand) as .int\n"
+          "  observationcomplete: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,76),' ',','),operand) as .int\n");
+    fprintf(out,
+          "  /* Symbolic declarations qualify the existing native table role. */\n"
+          "  tableoperand: method = .int\n    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return 0\n"
+          "    if normalsuccessors(opcode) <> -2 then return 0\n"
+          "    do i = 1 to length(signature(opcode))\n"
+          "      if relocation(opcode,i) = %u then return i\n    end\n    return 0\n",
+          (unsigned int)RXOP_RELOC_JUMP_TABLE);
+    fputs("  tablevariant: method = .int\n    arg mnemonic = .string, signature = .string\n"
+          "    opcode = find(mnemonic,signature)\n"
+          "    if opcode >= 0 then do\n      if tableoperand(opcode) > 0 then return opcode\n      return -1\n    end\n"
+          "    do i = 1 to length(signature)\n"
+          "      if substr(signature,i,1) \\== 'L' then iterate\n"
+          "      wanted = overlay('B',signature,i)\n      opcode = find(mnemonic,wanted)\n"
+          "      if opcode >= 0 then do\n        if tableoperand(opcode) = i then return opcode\n      end\n"
+          "    end\n    return -1\n", out);
+    fputs("  /* Hidden ABI rows use native enums. Unknown is never an empty proof.\n"
+          "   * owned-begin..owned-end repeats one body per slot: clear/restore\n"
+          "   * slot0, then clear/restore slot1; never two whole-array phases.\n"
+          "   * internal-parent requires an ordinary parent with no invocation or\n"
+          "   * interrupt-action completion. Root modes have their own conditional\n"
+          "   * entry/receiver/count roles and never confer internal-parent.\n"
+          "   * root copyback/free use separate live base-a0 snapshots; abrupt\n"
+          "   * saved-root-arguments uses frame.number_args. recycled-begin..end\n"
+          "   * repeats a whole frame block in module/procedure/LIFO order.\n"
+          "   * Unproved is unknown, not a skipped row or observer absence. */\n"
+          "  abifield: method = .string\n    arg opcode = .int, mode = .string, row = .int, column = .int\n"
+          "    if opcode < 0 | opcode >= count() | row < 0 | column < 1 | column > 8 then return 'unknown'\n"
+          "    selected = 0\n", out);
+    for (entry = 0u; entry < RXOP_ABI_MODE_COUNT; ++entry) {
+        fputs("    if mode = ", out); quoted(out, rxop_abi_mode_name((RxOpAbiMode)entry));
+        fprintf(out, " then selected = %lu\n", (unsigned long)entry + 1u);
+    }
+    fputs("    if selected = 0 then return 'unknown'\n"
+          "    table = word(translate(field(opcode,100),' ',','),selected) as .int\n"
+          "    if table < 0 then return 'unknown'\n"
+          "    indexbytes = .int\n    indexbytes = <blen>(LL_RXAS_ABIINDEX)\n"
+          "    entries = indexbytes <idiv> 8\n"
+          "    if table >= entries then return 'unknown'\n"
+          "    indexoffset = table * 8\n"
+          "    start = <at..u32>(indexoffset) LL_RXAS_ABIINDEX\n"
+          "    sizeoffset = indexoffset + 4\n"
+          "    size = <at..u32>(sizeoffset) LL_RXAS_ABIINDEX\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
+          "    record = slice as .string\n"
+          "    if row = 0 then do\n      if column > 2 then return 'unknown'\n      return word(record,column)\n    end\n"
+          "    if word(record,1) <> 'known' then return 'unknown'\n"
+          "    if row > word(record,2) as .int then return 'unknown'\n"
+          "    return word(record,2 + (row - 1) * 8 + column)\n"
+          "  abistate: method = .string\n    arg opcode = .int, mode = .string\n    return abifield(opcode,mode,0,1)\n"
+          "  abisteps: method = .int\n    arg opcode = .int, mode = .string\n"
+          "    if abistate(opcode,mode) <> 'known' then return 0\n    return abifield(opcode,mode,0,2) as .int\n", out);
+    {
+        static const char *const fields[] = { "abioperation", "abicheckpoint", "abisource", "abidestination",
+                "abisourceextent", "abidestinationextent", "abirule", "abirepeat" };
+        for (entry = 0u; entry < sizeof(fields) / sizeof(fields[0]); ++entry)
+            fprintf(out, "  %s: method = .string\n    arg opcode = .int, mode = .string, row = .int\n"
+                    "    if row < 1 then return 'unknown'\n    return abifield(opcode,mode,row,%lu)\n",
+                    fields[entry], (unsigned long)entry + 1u);
+    }
+    fputs("  /* CALL cause rows describe local native checkpoints. They do not\n"
+          "   * remove aggregate wildcard, callback or asynchronous CFG edges. */\n"
+          "  callcauses: method = .int\n    arg opcode = .int\n"
+          "    if callcausestate(opcode) <> 'known' then return 0\n"
+          "    return words(translate(field(opcode,106),' ',';'))\n"
+          "  callcausefield: method = .string\n    arg opcode = .int, row = .int, column = .int\n"
+          "    if callcausestate(opcode) <> 'known' | row < 1 | column < 1 | column > 6 then return 'unknown'\n"
+          "    if row > callcauses(opcode) then return 'unknown'\n"
+          "    value = word(translate(field(opcode,106),' ',';'),row)\n"
+          "    return word(translate(value,' ',','),column)\n"
+          "  callcausesource: method = .int\n    arg opcode = .int, row = .int\n"
+          "    value = callcausefield(opcode,row,2)\n"
+          "    if value = 'unknown' then return -1\n    return value as .int\n"
+          "  callcausecallbacks: method = .int\n    arg opcode = .int, row = .int\n"
+          "    value = callcausefield(opcode,row,6)\n"
+          "    if value = 'unknown' then return -1\n    return value as .int\n"
+          "  contextsynccontract: method = .string\n"
+          "    return 'value-only-nonreentrant.v1'\n", out);
+    {
+        static const char *const fields[] = { "callcausekind", "callcausenames",
+                "callcausecheckpoint", "callcausecondition" };
+        static const int columns[] = { 1, 3, 4, 5 };
+        for (entry = 0u; entry < sizeof(fields) / sizeof(fields[0]); ++entry)
+            fprintf(out, "  %s: method = .string\n    arg opcode = .int, row = .int\n"
+                    "    value = callcausefield(opcode,row,%d)\n"
+                    "    if value = '-' then return ''\n    return value\n",
+                    fields[entry], columns[entry]);
+    }
+    typed_fputs(out,typed,"  callbackinputs: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,95),' ',','),operand) as .int\n"
+          "  callbackoutputs: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,96),' ',','),operand) as .int\n"
+          "  callbackcapacity: method = .int\n    arg opcode = .int, operand = .int\n"
+          "    return word(translate(field(opcode,97),' ',','),operand) as .int\n"
+          "  valuewriter: method = .string\n    arg opcode = .int, operand = .int\n"
+          "    if opcode < 0 | opcode >= count() | operand < 1 then return 'unknown'\n"
+          "    encoded = field(opcode,102)\n"
+          "    if encoded = '-' | operand > words(translate(encoded,' ',',')) then return 'unknown'\n"
+          "    kind = word(translate(encoded,' ',','),operand) as .int\n"
+          "    if kind < 0 | kind > 3 then return 'unknown'\n"
+          "    return word('none field setter unknown',kind + 1)\n");
+    fputs("  callvariant: method = .int\n    arg opcode = .int, count = .int\n"
+          "    if count < 0 | count > 4 then return 0\n"
+          "    return word(translate(field(opcode,91),' ',','),count + 1) as .int\n", out);
+    fprintf(out, "  callbackmask: method = .int\n    arg kind = .string\n"
+                 "    if kind = 'input' then return %u\n"
+                 "    if kind = 'output' then return %u\n"
+                 "    if kind = 'capacity' then return %u\n"
+                 "    if kind = 'selection' then return %u\n"
+                 "    if kind = 'host' then return %u\n"
+                 "    if kind = 'abi' then return %u\n"
+                 "    if kind = 'departure' then return %u\n"
+                 "    if kind = 'invocation' then return %u\n"
+                 "    if kind = 'plugin-sync' then return %u\n"
+                 "    return %u\n", RXOP_CALLBACK_INPUT, RXOP_CALLBACK_OUTPUT,
+                 RXOP_CALLBACK_CAPACITY, RXOP_CALLBACK_SELECTION,
+                 RXOP_CALLBACK_HOST, RXOP_CALLBACK_ABI, RXOP_CALLBACK_DEPARTURE,
+                 RXOP_CALLBACK_INVOCATION, RXOP_CALLBACK_PLUGIN_SYNC, RXOP_CALLBACK_UNKNOWN);
+    fprintf(out, "  /* Intrinsic and callback/execution producers have distinct masks.\n"
+                 "   * Independent ambient events do not inherit an intrinsic mask. */\n"
+                 "  continuationmask: method = .int\n    arg name = .string\n"
+                 "    if name = 'normal' then return %u\n"
+                 "    if name = 'skip' then return %u\n"
+                 "    if name = 'handler' then return %u\n"
+                 "    if name = 'unwind' then return %u\n"
+                 "    if name = 'terminal' then return %u\n"
+                 "    if name = 'all' then return %u\n"
+                 "    return 0\n", (unsigned int)RXOP_SIGNAL_CONT_NORMAL,
+                 (unsigned int)RXOP_SIGNAL_CONT_SKIP, (unsigned int)RXOP_SIGNAL_CONT_HANDLER,
+                 (unsigned int)RXOP_SIGNAL_CONT_UNWIND, (unsigned int)RXOP_SIGNAL_CONT_TERMINAL,
+                 (unsigned int)RXOP_SIGNAL_CONT_ALL);
+    fprintf(out, "  /* Named native observation bits; zero for an unknown NAME\n"
+                 "   * is not a proved empty observation set. */\n"
+                 "  observationmask: method = .int\n    arg name = .string\n"
+                 "    if name = 'frame' then return %u\n"
+                 "    if name = 'module' then return %u\n"
+                 "    if name = 'code' then return %u\n"
+                 "    if name = 'debug' then return %u\n"
+                 "    if name = 'unknown' then return %u\n"
+                 "    return 0\n", RXOP_ACTIVATION_FRAME, RXOP_ACTIVATION_MODULE,
+                 RXOP_ACTIVATION_CODE, RXOP_ACTIVATION_DEBUG, RXOP_ACTIVATION_UNKNOWN);
+    fprintf(out, "  componentmask: method = .int\n    arg type = .string\n"
+                 "    if type = 'I' then return %u\n"
+                 "    if type = 'F' then return %u\n"
+                 "    if type = 'S' then return %u\n"
+                 "    if type = 'D' then return %u\n"
+                 "    if type = 'B' then return %u\n"
+                 "    if type = 'attributes' then return %u\n"
+                 "    if type = 'reference' then return %u\n"
+                 "    if type = 'native-payload' then return %u\n"
+                 "    if type = 'attribute-count' then return %u\n"
+                 "    if type = 'object-type' then return %u\n"
+                 "    return %u\n", RXOP_COMPONENT_INTEGER, RXOP_COMPONENT_FLOAT,
+                 RXOP_COMPONENT_STRING, RXOP_COMPONENT_DECIMAL, RXOP_COMPONENT_BINARY,
+                 RXOP_COMPONENT_ATTRIBUTES, RXOP_COMPONENT_REFERENCE,
+                 RXOP_COMPONENT_NATIVE_PAYLOAD, RXOP_COMPONENT_ATTRIBUTE_COUNT,
+                 RXOP_COMPONENT_OBJECT_TYPE,
+                 RXOP_COMPONENT_ALL);
+    fprintf(out, "  scopeddiagnostics: method = .int\n    return %d\n",
+            rxop_scoped_diagnostics());
+    /* Recipe verbs describe existing VM operations; the Level L decoder must
+     * obtain setter payload effects from this owner rather than copy masks. */
+    fprintf(out, "  recipeintegerclears: method = .int\n    return %u\n",
+            rxop_component_clears(OP_LOAD_REG_INT, 0));
     for (entry = 0; entry < sizeof(queries) / sizeof(*queries); ++entry) {
         const Query *query = &queries[entry];
         fprintf(out, "  %s: method = .%s\n    arg opcode = .int\n", query->name,
                 query->numeric ? "int" : "string");
+        if (!strcmp(query->name, "callbackobligations"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_CALLBACK_UNKNOWN);
+        if (!strcmp(query->name, "executioncontinuations"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_CONT_ALL);
+        if (!strcmp(query->name, "executionstate"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_STATE_UNKNOWN);
+        if (!strcmp(query->name, "executionphase"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_PHASE_UNKNOWN);
+        if (!strcmp(query->name, "callcausestate") || !strcmp(query->name, "callframestate") ||
+                !strcmp(query->name, "callbackvaluesurface") ||
+                !strcmp(query->name, "callframecontrolstate") || !strcmp(query->name, "framecontrolstate") ||
+                !strcmp(query->name, "flagrule"))
+            fputs("    if opcode < 0 | opcode >= count() then return 'unknown'\n", out);
+        if (!strcmp(query->name, "framecontrolmask"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_FRAME_CONTROL_UNCLASSIFIED);
+        if (!strncmp(query->name, "integerbranch", 13))
+            fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
+        if (query->field >= 126 && query->field <= 130)
+            fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
+        if (query->field >= 134 && query->field <= 139)
+            fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
+        if (query->field >= 111 && query->field <= 116)
+            fputs("    state = callframestate(opcode)\n"
+                  "    if state <> 'known' then return state\n", out);
+        if (typed && typed_field((unsigned int)query->field)) typed_fast(out,typed_field((unsigned int)query->field),0);
         if (query->numeric) fprintf(out, "    return field(opcode,%d) as .int\n", query->field);
         else fprintf(out, "    value = field(opcode,%d)\n    if value = '-' then return ''\n"
                           "    return value\n", query->field);
     }
+    fputs("  flagmask: method = .int\n    arg name = .string\n", out);
+    {
+        static const char *names[] = { "private", "compiler-abi", "language", "library", "user",
+            "readable", "public-writable", "public-test", "value", "not-symbol" };
+        for (entry = 0u; entry < sizeof(names) / sizeof(names[0]); ++entry)
+            fprintf(out, "    if name = '%s' then return %u\n", names[entry], rxop_flag_mask_named(names[entry]));
+    }
+    fputs("    return 0\n", out);
+    /* Additive direct queries preserve every existing row-column identity. */
+    fputs("  integeridentity: method = .int\n    arg opcode = .int\n", out);
+    for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
+        unsigned int identity = rxop_integer_identity((int)entry);
+        if (identity) fprintf(out, "    if opcode = %lu then return %u\n",
+                (unsigned long)entry, identity);
+    }
+    fputs("    return 0\n", out);
+    fputs("  policybindingoperand: method = .int\n    arg opcode = .int\n", out);
+    for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
+        unsigned int slot = rxop_policy_binding_operand((int)entry);
+        if (slot) fprintf(out, "    if opcode = %lu then return %u\n", (unsigned long)entry, slot);
+    }
+    fputs("    return 0\n  deliverytype: method = .string\n    arg opcode = .int\n", out);
+    for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
+        const char *type = rxop_signal_delivery_type_name((int)entry);
+        if (!type) continue;
+        fprintf(out, "    if opcode = %lu then return ", (unsigned long)entry); quoted(out, type); fputc('\n', out);
+    }
+    fputs("    return ''\n  deliveryattributes: method = .int\n    arg opcode = .int\n", out);
+    for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
+        unsigned int count = rxop_signal_delivery_attribute_count((int)entry);
+        if (count) fprintf(out, "    if opcode = %lu then return %u\n", (unsigned long)entry, count);
+    }
+    fputs("    return 0\n  deliveryinitializedflag: method = .int\n    arg opcode = .int\n", out);
+    for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
+        uint32_t flag = rxop_signal_delivery_initialized_flag((int)entry);
+        if (flag) fprintf(out, "    if opcode = %lu then return %u\n", (unsigned long)entry, flag);
+    }
+    fputs("    return 0\n", out);
+    fputs("  /* Entry fields require an exact ordinary-bytecode child premise. */\n"
+          "  callframecontrolentry: method = .string\n    arg opcode = .int, name = .string\n"
+          "    selected = 0\n", out);
+    for (entry = 0u; entry < RXOP_FRAME_ENTRY_FIELD_COUNT; ++entry) {
+        fputs("    if name = ", out);
+        quoted(out, rxop_frame_control_entry_field_name((RxOpFrameControlEntryField)entry));
+        fprintf(out, " then selected = %lu\n", (unsigned long)entry + 1u);
+    }
+    fputs("    if selected = 0 then return 'unknown'\n"
+          "    state = callframecontrolstate(opcode)\n    if state <> 'known' then return state\n"
+          "    value = word(translate(field(opcode,119),' ',';'),selected)\n"
+          "    return word(translate(value,' ',','),2)\n"
+          "  /* Unknown-name zero is not an absence proof. Check state and name. */\n"
+          "  framecontrolmasknamed: method = .int\n    arg name = .string\n", out);
+    {
+        static const char *const names[] = { "plugin-owners", "policy", "handlers", "scope", "references",
+            "ancestor-references", "child", "retire", "foreign", "signal", "unknown" };
+        for (entry = 0u; entry < sizeof(names) / sizeof(names[0]); ++entry) {
+            fputs("    if name = ", out); quoted(out, names[entry]);
+            fprintf(out, " then return %u\n", rxop_frame_control_mask_named(names[entry]));
+        }
+    }
+    fputs("    return 0\n", out);
+    fputs("  /* Private loaded_here ownership only; plugin state and hooks remain. */\n"
+          "  framepluginownership: method = .string\n    return ", out);
+    quoted(out, rxop_frame_plugin_ownership_name(rxop_frame_plugin_ownership()));
+    fputc('\n', out);
+    fprintf(out,
+            "  localqueuebound: method = .int\n    return %u\n"
+            "  localqueueextra: method = .int\n    return %u\n"
+            "  localprogramextent: method = .int\n    return %lu\n"
+            "  localprogram: method = .binary\n    return LL_RXAS_LOCAL\n"
+            "  /* Fusion operand ordinals are one-based, like other SDK reads. */\n"
+            "  comparebranch: method = .int\n"
+            "    arg opcode = .int, branch = .int, column = 0\n"
+            "    if opcode < 0 | opcode >= count() | column < 0 | column > 2 then return -1\n"
+            "    selected = .int\n"
+            "    if branch = %d then selected = 0\n"
+            "    else if branch = %d then selected = 1\n"
+            "    else return -1\n"
+            "    return <at..i32>(opcode * 24 + selected * 12 + column * 4) LL_RXAS_FUSION\n",
+            (unsigned int)OPTIMISER_TARGET_MAX_QUEUE_SIZE,
+            (unsigned int)OPTIMISER_QUEUE_EXTRA_BUFFER_SIZE,
+            (unsigned long)(8 + local_rule_count() * 8 + local_step_count() * 256),
+            OP_BRT_ID_REG, OP_BRF_ID_REG);
+    fputs("  /* Zero-based label operand; -1 is lexical ignored-signal skip. */\n"
+          "  ignoredsuccessor: method = .int\n"
+          "    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return -2\n",out);
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; opcode++) {
+        int ignored_operand = rxop_ignored_successor_operand(opcode);
+        if (ignored_operand >= 0)
+            fprintf(out,"    if opcode = %d then return %d\n",opcode,ignored_operand);
+    }
+    fputs("    return -1\n",out);
+    program_default_queries(out);
     write_failed = write_failed || ferror(out) || ferror(rows) || ferror(keys);
     if (close_catalog_data(rows, rows_path)) write_failed = 1;
     rows = NULL;
@@ -244,11 +1231,15 @@ int main(int argc, char **argv) {
     if (write_failed) {
         perror(temporary); goto cleanup;
     }
-    if (replace_output(temporary, argv[1])) {
-        perror(argv[1]); goto cleanup;
+    if (replace_output(temporary, output)) {
+        perror(output); goto cleanup;
     }
     temporary_owned = 0;
     result = 0;
+    goto cleanup;
+
+invalid_extent:
+    fputs("invalid catalogue row or key extent\n", stderr);
 
 cleanup:
     if (close_catalog_data(rows, rows_path)) result = 1;

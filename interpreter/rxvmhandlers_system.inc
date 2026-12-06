@@ -547,7 +547,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
                           site_cache,
                           op2R,
                           member)
-                    : 0;
+                    : (RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0), NULL);
                 if (!called_function) {
                     descriptor = rx_graph_operand_text(graph,
                                                        OP_SRCMETHODSEL_REG_REG_STRING,
@@ -623,6 +623,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 if (site_cache) {
                     if (site_cache->value.factory.state ==
                         RXVM_FACTORY_CACHE_UNKNOWN) {
+                        RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_CACHE_MISS, 1, 0);
                         factory_binding = rxvm_bound_graph_factory(
                             current_module->graph_binding, factory);
                         site_cache->value.factory.binding = factory_binding;
@@ -636,6 +637,11 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                                 RXVM_FACTORY_CACHE_GENERAL;
                         }
                     } else {
+                        RXVM_PANEL_COUNT(
+                            site_cache->value.factory.state == RXVM_FACTORY_CACHE_DIRECT
+                                ? RXVM_PANEL_FACTORY_DIRECT_CACHE_HIT
+                                : RXVM_PANEL_FACTORY_BINDING_CACHE_HIT,
+                            1, 0);
                         factory_binding = site_cache->value.factory.binding;
                     }
                     if (site_cache->value.factory.state ==
@@ -643,6 +649,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                         called_function = site_cache->value.factory.target;
                     }
                 } else {
+                    RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_CACHE_BYPASS, 1, 0);
                     factory_binding = rxvm_bound_graph_factory(
                         current_module->graph_binding, factory);
                     if (factory_binding) {
@@ -652,6 +659,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 if (called_function) {
                     graph_result = 1;
                 } else {
+                    RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_GENERAL_RESOLUTION, 1, 0);
                     graph_result = resolve_runtime_graph_factory(
                         context,
                         factory_binding,
@@ -1369,6 +1377,11 @@ RXVM_HANDLER(RESERVED_279,
 
 
 RXVM_HANDLER(SWAPCALL_REG_FUNC_REG_REG_REG, VM_ADVANCE(5);
+            if (PROC_OP(2)->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+                SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
+                               "Program entry cannot be called as a child")
+                DISPATCH;
+            }
             RXVM_SWAP_PAIR(4, 5);
             RXVM_MAPPED_CALL_BODY(REG_OP(1), PROC_OP(2),
                                   REG_OP(3)->int_value, REG_IDX(3) + 1);
@@ -1378,6 +1391,11 @@ RXVM_HANDLER(SWAPCALL_REG_FUNC_REG_REG_REG, VM_ADVANCE(5);
 )
 
 RXVM_HANDLER(SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG, VM_ADVANCE(6);
+            if (PROC_OP(2)->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+                SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
+                               "Program entry cannot be called as a child")
+                DISPATCH;
+            }
             REG_OP(4)->status.all_type_flags =
                     RXFLAGS_PUBLIC_WRITE(REG_OP(4)->status.all_type_flags,
                                          (uint32_t)INT_OP(5));
@@ -1390,6 +1408,11 @@ RXVM_HANDLER(SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG, VM_ADVANCE(6);
 )
 
 RXVM_HANDLER(SETTPCALL_REG_FUNC_REG_REG_INT, VM_ADVANCE(5);
+            if (PROC_OP(2)->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+                SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
+                               "Program entry cannot be called as a child")
+                DISPATCH;
+            }
             REG_OP(4)->status.all_type_flags =
                     RXFLAGS_PUBLIC_WRITE(REG_OP(4)->status.all_type_flags,
                                          (uint32_t)INT_OP(5));
@@ -1579,6 +1602,11 @@ RXVM_HANDLER(RESERVED_299,
 #define RXVM_FIXED_CALL_BODY(ARITY_)                                           \
         do {                                                                    \
             proc_runtime *explicit_called__ = PROC_OP(2);                      \
+            if (explicit_called__->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) { \
+                SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,                    \
+                               "Program entry cannot be called as a child")   \
+                DISPATCH;                                                       \
+            }                                                                   \
             value *explicit_result__ = REG_OP(1);                              \
             value *explicit_args__[4];                                         \
             size_t explicit_i__;                                               \
@@ -2098,5 +2126,291 @@ RXVM_HANDLER(RESERVED_470,
 
 RXVM_HANDLER(RESERVED_471,
     SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+    DISPATCH;
+)
+
+
+RXVM_HANDLER(RESERVED_661,
+    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+    DISPATCH;
+)
+
+
+RXVM_HANDLER(RESERVED_662,
+    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+    DISPATCH;
+)
+
+
+RXVM_HANDLER(RESERVED_663,
+    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+    DISPATCH;
+)
+
+
+RXVM_HANDLER(RESERVED_664,
+    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+    DISPATCH;
+)
+
+RXVM_HANDLER(IGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        selected = object->attributes[(size_t)index - 1u];
+        rxinteger source = selected->int_value;
+        REG_OP(1)->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(IGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        selected = object->attributes[(size_t)index - 1u];
+        rxinteger source = selected->int_value;
+        REG_OP(1)->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        double source = selected->float_value;
+        REG_OP(1)->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        double source = selected->float_value;
+        REG_OP(1)->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(REG_OP(1), selected);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(REG_OP(1), selected);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(ISETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        rxinteger source = REG_OP(3)->int_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(ISETATTR1_REG_INT_INT, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        rxinteger source = INT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(ISETATTR1_REG_REG_INT, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        rxinteger source = INT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        double source = REG_OP(3)->float_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        double source = REG_OP(3)->float_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_INT_FLOAT, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        double source = FLOAT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_REG_FLOAT, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        double source = FLOAT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        const value *source = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(selected, source);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        const value *source = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(selected, source);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_INT_STRING, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        const string_constant *source = CONSTSTRING_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_const_string_component(selected, source);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_REG_STRING, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        const string_constant *source = CONSTSTRING_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_const_string_component(selected, source);
+    }
     DISPATCH;
 )

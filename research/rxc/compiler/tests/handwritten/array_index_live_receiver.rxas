@@ -1,0 +1,57 @@
+/* Independent witness for the scoped-argument indexed METHOD in
+ * array_index_live_receiver.crexx. Store owns Frame[] in slot 1; Frame's
+ * integer slot 1 starts at zero. Select Frame once, pass that live cell to
+ * allow(1), then read the same stored Frame. Report value 1 and selection 1.
+ * This is the missing duty shared with the larger source array fixture. */
+.meta "array_index_live_receiver.hand_frame"="b" ".unknown" .class
+.meta "array_index_live_receiver.hand_frame.allowed"="b" ".int" .attr 1
+.meta "array_index_live_receiver.hand_store"="b" ".unknown" .class
+.meta "array_index_live_receiver.hand_store.frames"="b" ".array_index_live_receiver.hand_frame[*]" .attr 1
+.globals=1
+
+main() .locals=5
+  load g0,0
+  setattrs r0,1
+  setobjtype r0,"array_index_live_receiver.hand_store"
+  linkattr1 r1,r0,1
+  setattrs r1,1
+  linkattr1 r2,r1,1
+  setattrs r2,1
+  setobjtype r2,"array_index_live_receiver.hand_frame"
+  isetattr1 r2,1,0
+  unlink r2
+  unlink r1
+
+  linkattr1 r1,r0,1
+  call r3,index()
+  linkattr1 r2,r1,r3
+  load r4,1
+  call2 r3,allow(),r2,r4
+  unlink r2
+  unlink r1
+
+  linkattr1 r1,r0,1
+  linkattr1 r2,r1,1
+  call1 r3,allowed(),r2
+  unlink r2
+  unlink r1
+  itos r3
+  say r3
+  itos g0
+  say g0
+  ret 0
+
+index() .locals=0
+  inc g0
+  ret 1
+
+allow() .locals=1
+  assertinitialized a1
+  icopy r0,a2
+  isetattr1 a1,1,r0
+  ret
+
+allowed() .locals=1
+  assertinitialized a1
+  igetattr1 r0,1,a1
+  ret r0

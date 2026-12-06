@@ -68,6 +68,12 @@ target_include_directories(test_rxas_flow_graph PRIVATE
         ../assembler ../binutils/include ${CMAKE_BINARY_DIR}/assembler)
 target_link_libraries(test_rxas_flow_graph PRIVATE rxaslib avl_tree platform)
 add_test(NAME rxas_flow_graph_contract COMMAND test_rxas_flow_graph)
+add_test(NAME rxas_callback_contract COMMAND test_rxas_flow_graph --callbacks)
+add_test(NAME rxas_entry_policy_contract COMMAND test_rxas_flow_graph --policy-view)
+crexx_register_test_prep_targets(TESTS rxas_entry_policy_contract TARGETS test_rxas_flow_graph)
+set_tests_properties(rxas_entry_policy_contract PROPERTIES LABELS "rxas;optimizer;flow;metadata" TIMEOUT 30)
+crexx_register_test_prep_targets(TESTS rxas_callback_contract TARGETS test_rxas_flow_graph)
+set_tests_properties(rxas_callback_contract PROPERTIES LABELS "rxas;optimizer;flow;metadata" TIMEOUT 30)
 crexx_register_test_prep_targets(TESTS rxas_flow_graph_contract TARGETS test_rxas_flow_graph)
 set_tests_properties(rxas_flow_graph_contract PROPERTIES
         LABELS "rxas;optimizer;flow;metadata"
@@ -116,6 +122,16 @@ crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas sema
 crexx_add_rxas_optimizer_check(joined_key_private_local joined_key_private_local.rxas joined_key_private_local RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local_noopt joined_key_private_local.rxas joined_key_private_local_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(joined_key_fixed_point_private_local joined_key_fixed_point_private_local.rxas joined_key_fixed_point_private_local RXAS_FLAGS -d)
+# Native alias-frame regression has its own maintained handwritten input.
+add_test(NAME rxas_optimizer_alias_frame
+    COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+      "-DVM=${CREXX_RXVM_EXECUTABLE}"
+      "-DSOURCE=${RXAS_OPTIMIZER_DIR}/fast_alias_frame.rxas"
+      "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
+      -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
+set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
+    TIMEOUT 60 LABELS "rxas;optimizer;runtime;regression")
+crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxvm)
 crexx_add_rxas_optimizer_check(string_literal_reuse string_literal_reuse.rxas string_literal_reuse RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(string_literal_reuse_noopt string_literal_reuse.rxas string_literal_reuse_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(local_single_use_copy local_single_use_copy.rxas local_single_use_copy RXAS_FLAGS -d)
@@ -184,6 +200,38 @@ crexx_add_rxas_optimizer_check(redundant_self_copy_flow redundant_self_copy_flow
 crexx_add_rxas_optimizer_check(redundant_self_copy_flow_noopt redundant_self_copy_flow.rxas redundant_self_copy_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(successful_guard_flow successful_guard_flow.rxas successful_guard_flow RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(successful_guard_flow_noopt successful_guard_flow.rxas successful_guard_flow_noopt RXAS_FLAGS -n)
+
+add_custom_target(joined_key_changed_runtime ALL)
+crexx_add_rxas_opt_matrix(
+        NAME joined_key_changed_runtime_rxvm
+        SOURCE ${RXAS_OPTIMIZER_DIR}/joined_key_changed_runtime
+        TARGET_GROUP joined_key_changed_runtime
+        RUNNER rxvm
+        DEPENDS ${RXAS_OPTIMIZER_DIR}/joined_key_changed_runtime.rxas rxas rxvm rxlink
+        TEST_LABELS "rxas;optimizer;runtime"
+)
+foreach(_joined_key_mode IN ITEMS noopt opt)
+    set_tests_properties(joined_key_changed_runtime_rxvm_${_joined_key_mode} PROPERTIES
+            PASS_REGULAR_EXPRESSION "PASS: H01 changed-key runtime"
+            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    )
+endforeach()
+
+add_custom_target(compare_live_callback_runtime ALL)
+crexx_add_rxas_opt_matrix(
+        NAME compare_live_callback_runtime_rxvm
+        SOURCE ${RXAS_OPTIMIZER_DIR}/compare_live_callback_runtime
+        TARGET_GROUP compare_live_callback_runtime
+        RUNNER rxvm
+        DEPENDS ${RXAS_OPTIMIZER_DIR}/compare_live_callback_runtime.rxas rxas rxvm rxlink
+        TEST_LABELS "rxas;optimizer;runtime"
+)
+foreach(_compare_live_mode IN ITEMS noopt opt)
+    set_tests_properties(compare_live_callback_runtime_rxvm_${_compare_live_mode} PROPERTIES
+            PASS_REGULAR_EXPRESSION "PASS: live bool"
+            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    )
+endforeach()
 
 add_custom_target(whole_procedure_runtime ALL)
 foreach(_nr27_runner IN ITEMS rxvm)

@@ -34,6 +34,21 @@ static rxpa_compatibility_coordinator rxpa_coordinator;
 static RXPA_COMPAT_THREAD_LOCAL rxpa_compatibility_context *rxpa_thread_contexts;
 static RXPA_COMPAT_THREAD_LOCAL size_t rxpa_callback_depth;
 static RXPA_COMPAT_THREAD_LOCAL unsigned char rxpa_thread_suspended;
+/* Never reset on payload release, frame reuse, context teardown or worker
+ * changes. Owner-local MOVE retains this admission history, including nested
+ * and inactive attribute backing; receiving COPY records its own admission.
+ * Any future raw cross-thread value ingress must invalidate this certificate. */
+static RXPA_COMPAT_THREAD_LOCAL unsigned char rxvm_thread_native_payload_admitted;
+
+void rxvm_native_payload_note_ops(const rxvm_native_payload_ops *ops) {
+    /* Even an ops descriptor without a finalizer can be mutable externally.
+     * Only the absence of every native descriptor licenses the fast path. */
+    if (ops) rxvm_thread_native_payload_admitted = 1;
+}
+
+int rxvm_native_payload_scan_required(void) {
+    return rxvm_thread_native_payload_admitted != 0;
+}
 
 void rxpa_compatibility_callback_enter(void) {
     if (rxpa_callback_depth == SIZE_MAX || rxpa_thread_suspended) abort();
@@ -427,6 +442,7 @@ void rxpa_compatibility_context_destroy(rxpa_compatibility_context *context) {
 void rxvm_native_payload_copy_call(const rxvm_native_payload_ops *ops,
                                    value *dest, value *source) {
     if (!ops || !ops->copy) return;
+    rxvm_native_payload_note_ops(ops);
     rxpa_compatibility_enter();
     ops->copy(dest, source);
     rxpa_compatibility_leave();

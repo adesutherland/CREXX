@@ -1,0 +1,230 @@
+/* eREXX: pass and return matrices.
+ *
+ * Calculate inverse(A), then verify:
+ *
+ *   A x inverse(A) = identity matrix
+ */
+options levelb
+import rxfnsb
+##cflags 3buf 4buf noscrmap format
+
+
+main: procedure = .int
+
+  matrix float A[4,4]
+
+  /* A =
+   *
+   *      4  1  2  0
+   *      1  3  0  1
+   *      2  0  5  1
+   *      0  1  1  4
+   *
+   * The determinant is 141.
+   */
+
+  A[1,1] = 4.0
+  A[1,2] = 1.0
+  A[1,3] = 2.0
+  A[1,4] = 0.0
+
+  A[2,1] = 1.0
+  A[2,2] = 3.0
+  A[2,3] = 0.0
+  A[2,4] = 1.0
+
+  A[3,1] = 2.0
+  A[3,2] = 0.0
+  A[3,3] = 5.0
+  A[3,4] = 1.0
+
+  A[4,1] = 0.0
+  A[4,2] = 1.0
+  A[4,3] = 1.0
+  A[4,4] = 4.0
+
+  say 'Calculating inverse(A) ...'
+
+  /* matinvert receives A and returns a matrix.
+   * For this demonstration, A is known to be invertible.
+   */
+  Inv = matinvert(A)
+
+  /* matmult receives two matrices and returns their product. */
+  Product = matmult(A, Inv)
+
+  say ''
+  say 'Product A x inverse(A):'
+
+  /* A returned matrix is used as a one-dimensional array here.
+   * For a 4x4 matrix, the first dimension varies fastest.
+   */
+  do i = .int(1) to 4
+    say Product[i] Product[i+4] Product[i+8] Product[i+12]
+  end
+
+  /* Check the product against the identity matrix. */
+  tolerance = 0.000000001
+  maxError = 0.0
+
+  do i = .int(1) to 4
+    do j = .int(1) to 4
+
+      expected = 0.0
+      if i = j then expected = 1.0
+
+      index = 1 + (i - 1) + 4 * (j - 1)
+      difference = abs(Product[index] - expected)
+
+      if difference > maxError then maxError = difference
+
+      if difference > tolerance then do
+        say 'FAIL: product is not close enough to identity'
+        say 'row=' i ' column=' j
+        say 'actual=' Product[index] ' expected=' expected
+        return 1
+      end
+
+    end
+  end
+
+  say ''
+  say 'Maximum error:' maxError
+  say 'PASS: A x inverse(A) is approximately the identity matrix'
+  return 0
+
+
+/* ------------------------------------------------------------
+ * Invert a 4x4 matrix using Gauss–Jordan elimination.
+ *
+ * Input:  M, a 4x4 float matrix
+ * Return: inverse(M), a 4x4 float matrix
+ *
+ * This demonstration assumes that M is invertible.
+ * A production routine should also return an explicit status.
+ * ------------------------------------------------------------ */
+
+matinvert: procedure = .matrix
+  arg M = .matrix
+
+  matrix float Augmented[4,8]
+  matrix float Inv[4,4]
+
+  /* Construct [ M | I ]. */
+  do i = .int(1) to 4
+    do j = .int(1) to 4
+
+      Augmented[i,j] = M[i,j]
+
+      if i = j then
+        Augmented[i,j + 4] = 1.0
+      else
+        Augmented[i,j + 4] = 0.0
+
+    end
+  end
+
+  /* Transform [ M | I ] into [ I | inverse(M) ]. */
+  do pivot = 1 to 4
+
+    /* Select the row with the largest absolute pivot value. */
+    pivotRow = pivot
+    maxValue = abs(Augmented[pivot,pivot])
+
+    do row = pivot + 1 to 4
+
+      candidate = abs(Augmented[row,pivot])
+
+      if candidate > maxValue then do
+        maxValue = candidate
+        pivotRow = row
+      end
+
+    end
+
+    /* This sample matrix is known to be invertible.
+     * Avoid division by zero if an unexpected matrix is used.
+     */
+    if maxValue < 0.000000000001 then do
+      say 'ERROR: matrix is singular or pivot is too small'
+
+      /* Return a zero matrix; main will reject its product. */
+      do i = .int(1) to 4
+        do j = .int(1) to 4
+          Inv[i,j] = 0.0
+        end
+      end
+      return Inv
+    end
+
+    /* Swap rows if necessary. */
+    if pivotRow <> pivot then do
+      do col = .int(1) to 8
+
+        temporary = Augmented[pivot,col]
+        Augmented[pivot,col] = Augmented[pivotRow,col]
+        Augmented[pivotRow,col] = temporary
+
+      end
+    end
+
+    /* Normalize the pivot row. */
+    pivotValue = Augmented[pivot,pivot]
+
+    do col = .int(1) to 8
+      Augmented[pivot,col] = Augmented[pivot,col] / pivotValue
+    end
+
+    /* Eliminate the pivot column from all other rows. */
+    do row = .int(1)  to 4
+
+      if row <> pivot then do
+
+        factor = Augmented[row,pivot]
+
+        do col = .int(1) to 8
+          Augmented[row,col] = Augmented[row,col] -,
+                               factor * Augmented[pivot,col]
+        end
+
+      end
+
+    end
+
+  end
+
+  /* The right half now contains the inverse. */
+  do i = .int(1) to 4
+    do j = .int(1) to 4
+      Inv[i,j] = Augmented[i,j + 4]
+    end
+  end
+
+  return Inv
+
+
+/* ------------------------------------------------------------
+ * Multiply two 4x4 float matrices.
+ *
+ * Input:  Left and Right
+ * Return: Left x Right
+ * ------------------------------------------------------------ */
+
+matmult: procedure = .matrix
+  arg Left = .matrix, Right = .matrix
+
+  matrix float Product[4,4]
+
+  do i = .int(1) to 4
+    do j = .int(1) to 4
+
+      Product[i,j] = 0.0
+
+      do k = 1 to 4
+        Product[i,j] += Left[i,k] * Right[k,j]
+      end
+
+    end
+  end
+
+  return Product

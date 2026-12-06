@@ -1,0 +1,13 @@
+/* Independent caller establishes an explicit inherited failure policy.
+ * The canonical root default ignores OVERFLOW_UNDERFLOW, so a bare generated
+ * program cannot make this retained failure observable. Calling an ordinary
+ * exported G routine also preserves the checked marked-main entry contract.
+ */
+.globals=0
+overflow_run() .expose=rxiroverflow.run
+    .meta "rxiroverflow.run"="b" ".int" overflow_run() ""
+main() .locals=2 .entry=program-default
+    sighalt "OVERFLOW_UNDERFLOW"
+    load r0,0
+    call r1,overflow_run(),r0
+    ret 99

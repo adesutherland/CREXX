@@ -1335,15 +1335,37 @@ _trace_operand_description: procedure = .string
 
   return desc
 
-_trace_module_name: procedure = .string
+_trace_ensure_module_cache: procedure = .void expose _trace_module_cache_ready _trace_module_cache_limit _trace_module_cache_known _trace_module_cache_names
+  if _trace_module_cache_ready = 1 then return
+  _trace_module_cache_limit = 0
+  _trace_module_cache_known = .int[]
+  _trace_module_cache_names = .string[]
+  _trace_module_cache_ready = 1
+  return
+
+_trace_module_name: procedure = .string expose _trace_module_cache_ready _trace_module_cache_limit _trace_module_cache_known _trace_module_cache_names
   arg module = .int
   modules = 0
   result = ""
-
   if module <= 0 then return ""
+  if _trace_module_cache_ready <> 1 then call _trace_ensure_module_cache
+  if module <= _trace_module_cache_limit then do
+    if _trace_module_cache_known[module] <> 0 then return _trace_module_cache_names[module]
+  end
+
+  /* Module IDs/names remain fixed when later modules are appended. Keep their
+   * immutable facts in this VM's globals, never inside a copied VALUE
+   * controller. Retain only the selected owned name, including valid empty
+   * names; an out-of-range ID is not a cacheable negative result. */
   assembler metaloadedmodules modules
   if module > modules then return ""
   assembler linkattr1 result, modules, module
+  do i = _trace_module_cache_limit + 1 to module
+    _trace_module_cache_known[i] = 0
+  end
+  _trace_module_cache_names[module] = result
+  _trace_module_cache_known[module] = 1
+  if module > _trace_module_cache_limit then _trace_module_cache_limit = module
   return result
 
 _trace_normalize_namespace: procedure = .string

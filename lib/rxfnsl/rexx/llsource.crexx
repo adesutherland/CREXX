@@ -37,15 +37,15 @@ prepared: class
     return
   run: method = .void
     if _ran then return
-    _ran = 1; source = _source; encoding = _encoding; limit = _limit
+    _ran = 1; encoding = _encoding; limit = _limit
     if _capture < 0 then do
       _status = 3; _error = 'LL_COMMENT_TRIVIA: region limit must be nonnegative'; return
     end
     if _recover <> 0 & _recover <> 1 then do
       _status = 3; _error = 'LL_ENCODING: recovery flag must be 0 or 1'; return
     end
-    if <blen>(source) > limit then do
-      _status = 2; _error = lllimits..describe('source.bytes',limit,<blen>(source)); return
+    if lllimits..admit('source.bytes',limit,0,<blen>(_source)) = 0 then do
+      _status = 2; _error = lllimits..describe('source.bytes',limit,<blen>(_source)); return
     end
     if encoding = 'utf8' | encoding = 'utf8bytes' then call utf8()
     else if encoding <> 'bytes' then do
@@ -124,10 +124,13 @@ prepared: class
     _status = 1; _offset = offset; _error = 'LL_UTF8: malformed UTF-8'
     return
   comments: method = .void
-    before = _masked
+    before = .binary
     coordinator = .llcomments..processor(_masked,_comments,_work,_capture)
     _status = coordinator.run(); _offset = coordinator.offset(); _error = coordinator.error()
     if _capture > 0 then _regions = coordinator.trivia()
+    /* The processor owns its input; only unfinished recovery needs a backup
+     * of this pre-comment mask before processed bytes replace it. */
+    if _status = 1 & _recover then before = _masked
     _masked = coordinator.bytes()
     /* Only the proper specification reader requests this candidate-inspection
      * fallback. The original preparation remains failed, never publishable. */

@@ -1,0 +1,27 @@
+* Repeated actuals keep independent views; logical exit resets changed local slots.
+.globals=0
+main() .locals=5 .entry=program-default
+null r0
+load r0,5
+load r3,0
+again:
+call2 r2,alter(),r0,r0
+itos r2
+say r2
+icopy r4,r0
+itos r4
+say r4
+inc r3
+blt again,r3,2
+ret 0
+alter() .locals=2
+null r0
+load r0,7
+null r1
+load r1,13
+link r1,a2
+link a1,r0
+iadd a2,a2,2
+unlink a1
+iadd a1,a1,3
+ret a1

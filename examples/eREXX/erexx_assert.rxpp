@@ -1,0 +1,12 @@
+/* eREXX runtime assertions. */
+options levelb
+import rxfnsb
+##cflags noscrmap
+
+result = 98
+assert result > 100, 'Unexpected result'
+assert result = 98
+
+say 'assert.result=' result
+say 'PASS: eREXX assert'
+return 0

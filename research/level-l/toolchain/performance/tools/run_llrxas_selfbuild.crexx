@@ -1,0 +1,788 @@
+/* cREXX License (MIT). Actual-tool rich self-optimisation, not a B frontend.
+ * Freeze the owning package inventories and native-built candidate RXAS once.
+ * G0 builds G1; the generated G1 worker processes those same inputs for G2.
+ * Native tools only link, compile the fixed G controls and capture processes. */
+options levelb comments_dash
+import rxfnsb
+
+main: procedure = .int expose source build tools work vm profile_vm capture compiler timer_kind ,
+    capabilities richwork richbytes preparework names paths sizes packages inputs includes ,
+    common_ids command_ids stages stage_number codec
+  arg args = .string[]
+  source = ''; build = ''; tools = ''; work = ''; profile_build = ''
+  capabilities = 'layout dead copies assign'; richwork = 1000000000000
+  richbytes = 1073741824; preparework = 1000000000000
+  i = .int; generation = .int; id = .int; capture_status = .int
+  command = .string[]; errors = .string[]
+  do i = 1 to args[0]
+    option = args[i]
+    if option == '--help' | option == '-h' then do; call usage; return 0; end
+    if option == '--self-test' then return self_test()
+    if option \== '--source' & option \== '--build' & option \== '--tools' & option \== '--work' & ,
+        option \== '--profile-build' & option \== '--capabilities' & option \== '--rich-work' & ,
+        option \== '--rich-bytes' & option \== '--prepare-work' then return argument_error('unknown option: ' || option)
+    if i == args[0] then return argument_error('missing value after ' || option)
+    i = i + 1; value = args[i]
+    select
+      when option == '--source' then source = value
+      when option == '--build' then build = value
+      when option == '--tools' then tools = value
+      when option == '--work' then work = value
+      when option == '--profile-build' then profile_build = value
+      when option == '--capabilities' then capabilities = value
+      when option == '--rich-work' then richwork = positive(value)
+      when option == '--rich-bytes' then richbytes = positive(value)
+      when option == '--prepare-work' then preparework = positive(value)
+      otherwise nop
+    end
+  end
+  if tools == '' then tools = build
+  if \absolute_path(source) | \absolute_path(build) | \absolute_path(tools) | ,
+      \absolute_path(work) | \absolute_path(profile_build) then return argument_error('all directory arguments must be absolute')
+  if file_exists(work) then return argument_error('--work must not already exist')
+  if \release_build(build,'OFF') | \release_build(profile_build,'ON') then
+    return argument_error('--build requires Release/profiling OFF; --profile-build requires Release/profiling ON')
+  if strip(capabilities) == '' | richwork < 1 | richbytes < 1 | preparework < 1 then return argument_error('positive explicit thresholds and nonempty capabilities required')
+  vm = build || '/bin/rxbvm'; profile_vm = profile_build || '/bin/rxbvm'
+  capture = tools || '/tests/performance/prepared-inlining/run_cross_runtime-linked.rxbin'
+  compiler = tools || '/research/level-l/compilers/backend/opt/llrxc-g-linked.rxbin'
+  codec = tools || '/bin/providers/rxllbincodec.rxplugin'
+  required = .string[]
+  required[1] = vm; required[2] = profile_vm; required[3] = capture; required[4] = compiler
+  required[5] = codec; required[6] = tools || '/bin/rxlink'; required[7] = tools || '/bin/rxas'
+  required[8] = tools || '/bin/library.rxbin'; required[9] = tools || '/bin/rxbvm'
+  required[10] = '/usr/bin/time'; required[11] = '/usr/bin/env'
+  required[12] = tools || '/bin/providers/rxfs.rxplugin'
+  do i = 1 to required[0]
+    if \file_exists(required[i]) then return argument_error('missing prepared input: ' || required[i])
+  end
+  timer_kind = detect_timer(); if timer_kind == '' then return argument_error('macOS or GNU /usr/bin/time required')
+  if make_directory(work || '/stages') <> 0 then return 1
+  if make_directory(work || '/G0/source') <> 0 then return 1
+  if make_directory(work || '/G0/modules') <> 0 then return 1
+  if make_directory(work || '/runtime') <> 0 then return 1
+  stages = .string[]; stages[1] = 'stage,label,controller_elapsed_us,exit_code'; stage_number = 0
+  names = .string[]; paths = .string[]; sizes = .int[]; packages = .string[]
+  inputs = .string[]; includes = .string[]; common_ids = .int[]; command_ids = .int[]
+  if copy_file(tools || '/bin/library.rxbin',work || '/runtime/library.rxbin') <> 0 then return 1
+  if copy_file(capture,work || '/runtime/capture.rxbin') <> 0 then return 1
+  if copy_file(compiler,work || '/runtime/compiler.rxbin') <> 0 then return 1
+  capture = work || '/runtime/capture.rxbin'; compiler = work || '/runtime/compiler.rxbin'
+  if inventory() <> 0 then return 1
+  policy = .string[]
+  policy[1] = 'Actual Level L tool self-optimisation; not B source-frontend self-hosting or production qualification.'
+  policy[2] = 'source=' || source || '; producer_build=' || tools || '; producer_config=' || cache_value(tools || '/CMakeCache.txt','CMAKE_BUILD_TYPE')
+  policy[3] = 'timed_vm=' || vm || '; profile_vm=' || profile_vm || '; provider_path=' || tools || '/bin/providers; codec_original_path=' || codec
+  policy[4] = 'rich_engine=current; capabilities=' || capabilities || '; encoding_level=0; native_optimizer_fallback=none'
+  policy[5] = 'rich_work=' || richwork || '; rich_bytes=' || richbytes || '; preparation_work=' || preparework || '; entries=2147483647'
+  policy[6] = 'source/scan/parse/tree thresholds=2147483647; physical assembly thresholds=9223372036854775807; complete validated work continues with stderr warnings'
+  policy[7] = 'G0 native-built modules; G0->G1 and G1->G2 use identical frozen G0 RXAS, panel and thresholds; all jobs serial'
+  policy[8] = 'Generation workers load only generation L bytecode plus unchanged frozen standard library; declared native providers use the prepared directory and explicit codec; --no-autoload'
+  policy[9] = 'Native process real/user/system/RSS include worker launch/load/run/publication/exit; exclude capture controller; generation elapsed includes orchestration/link/control checks'
+  policy[10] = 'One full job per generation, no warmups/repeats; workload comparison, not a statistical speed verdict. Source/TRACE retained.'
+  policy[11] = 'Counts profile replays the most expensive G1 input with G1 worker; instrumentation is diagnostic, never ordinary timing or exclusive CPU attribution.'
+  policy[12] = 'Native provider package remains at its prepared adjacent-dependency path; keep producer/native inputs frozen until completion. Inspect and delete this task directory.'
+  if write_lines(work || '/method.txt',policy) <> 0 then return 1
+  if link_generation(0) <> 0 then return 1
+  if prepare_controls() <> 0 then return 1
+  results = .string[]; results[1] = 'generation,module,native_process_seconds,user_seconds,system_seconds,max_rss_bytes,rich_status,rich_work,rich_bytes,physical_work,physical_bytes,output_bytes,parse_cleanup_render_receive_us,materialize_us,physical_level0_receive_us'
+  summary = .string[]; summary[1] = 'generation,modules,changed_modules,whole_generation_elapsed_us,sum_worker_process_seconds,sum_user_seconds,sum_system_seconds,peak_worker_rss_bytes,worst_module,worst_process_seconds'
+  worst_id = 0; worst_seconds = 0.0
+  do generation = 1 to 2
+    say 'LLRXAS_SELFBUILD|generation=' || generation || '|modules=' || names[0] || '|starting'
+    started = time('us'); total_real = 0.0; total_user = 0.0; total_system = 0.0; peak = 0
+    generation_worst = 0.0; generation_worst_id = 0; changed_modules = 0
+    if make_directory(work || '/G' || generation || '/modules') <> 0 then return 1
+    do id = 1 to names[0]
+      say 'LLRXAS_SELFBUILD|generation=' || generation || '|module=' || id || '/' || names[0] || '|' || names[id]
+      command = worker_command(generation - 1,id,work || '/G' || generation || '/modules/' || names[id] || '.rxbin')
+      cell = work || '/samples/G' || generation || '-' || names[id]
+      capture_status = capture_job('G' || generation || '-' || names[id],command,cell)
+      call arraydrop errors
+      if file_exists(cell || '/raw/recorded-1.stderr.txt') then do
+        errors = read_lines(cell || '/raw/recorded-1.stderr.txt')
+        if \forward_resource_warnings(errors) then return execution_error('malformed resource warning: ' || names[id])
+      end
+      if capture_status <> 0 then return 1
+      output = read_lines(cell || '/raw/recorded-1.stdout.txt')
+      ledger = checked_report(output,names[id] || '.rxas',sizes[id])
+      if ledger[0] == 0 then return execution_error('invalid complete worker report for ' || names[id])
+      if field(output[4],'status') == 'changed' then changed_modules = changed_modules + 1
+      if write_lines(work || '/G' || generation || '/modules/' || names[id] || '.ledger',ledger) <> 0 then return 1
+      if generation == 2 then do
+        if \same_binary(work || '/G1/modules/' || names[id] || '.rxbin',work || '/G2/modules/' || names[id] || '.rxbin') then
+          return execution_error('generation image mismatch: ' || names[id])
+        prior = read_lines(work || '/G1/modules/' || names[id] || '.ledger')
+        if \same_lines(prior,ledger) then return execution_error('generation public ledger mismatch: ' || names[id])
+      end
+      seconds = ''; user_seconds = ''; system_seconds = ''; rss = ''
+      if \timer_values(errors,timer_kind,seconds,user_seconds,system_seconds,rss) then return execution_error('invalid native timer report: ' || names[id])
+      total_real = total_real + (seconds as .float); total_user = total_user + (user_seconds as .float)
+      total_system = total_system + (system_seconds as .float); peak = max(peak,rss as .int)
+      if generation_worst_id == 0 | (seconds as .float) > generation_worst then do
+        generation_worst_id = id; generation_worst = seconds as .float
+      end
+      results[results[0]+1] = generation || ',' || names[id] || ',' || seconds || ',' || user_seconds || ',' || system_seconds || ',' || rss || ',' || ,
+        field(output[4],'status') || ',' || field(output[4],'work') || ',' || field(output[4],'bytes') || ',' || ,
+        field(output[7],'assembly_work') || ',' || field(output[7],'assembly_bytes') || ',' || field(output[8],'output_bytes') || ',' || ,
+        field(output[5],'parse_cleanup_render_receive_us') || ',' || field(output[5],'materialize_us') || ',' || field(output[6],'physical_level0_receive_us')
+      if write_lines(work || '/modules.csv',results) <> 0 then return 1
+    end
+    if link_generation(generation) <> 0 then return 1
+    if check_controls(generation) <> 0 then return 1
+    elapsed = elapsed_us(started)
+    summary[summary[0]+1] = generation || ',' || names[0] || ',' || changed_modules || ',' || elapsed || ',' || total_real || ',' || total_user || ',' || total_system || ',' || peak || ',' || names[generation_worst_id] || ',' || generation_worst
+    if write_lines(work || '/generations.csv',summary) <> 0 then return 1
+    if generation == 1 then do; worst_id = generation_worst_id; worst_seconds = generation_worst; end
+    say 'LLRXAS_SELFBUILD|generation=' || generation || '|PASS|elapsed_us=' || elapsed || '|worst=' || names[generation_worst_id]
+  end
+  say 'LLRXAS_SELFBUILD|counts_profile|module=' || names[worst_id] || '|G1_process_seconds=' || worst_seconds || '|starting'
+  if profile_module(worst_id) <> 0 then return 1
+  say 'LLRXAS_SELFBUILD|PASS|modules=' || names[0] || '|generations=2|work=' || work
+  return 0
+
+usage: procedure = .void
+  say 'Usage: run_llrxas_selfbuild --source ABS --build ReleaseOFF --tools PREPARED --profile-build ReleaseON --work NEW_ABS'
+  say '  [--capabilities GROUPS] [--rich-work N] [--rich-bytes N] [--prepare-work N]'
+  say 'Defaults: layout dead copies assign; advisory 1T rich/preparation work and 1GiB logical-byte thresholds.'
+  say 'Workers continue complete validated work; structured resource warnings are forwarded to stderr. No automatic retry.'
+  say 'Prepared full target-I/O, self-assemble, G compiler and capture images required; no builds are launched.'
+  say 'Serial two-generation actual-tool job plus one counts-only replay. --self-test runs finite pure runner controls.'
+  return
+
+/* Owning INPUT/INCLUDE recipes are the inventory, not a copied module list. */
+inventory: procedure = .int expose tools work names paths sizes packages inputs includes common_ids command_ids
+  controls = .string[]; config = cache_value(tools || '/CMakeCache.txt','CMAKE_BUILD_TYPE')
+  controls[1] = 'lib/rxfnsl/rexx/rxfnsl_link_' || config || '.ctl'
+  controls[2] = 'lib/rxfnsl/analysis/analysis.ctl'; controls[3] = 'lib/rxfnsl/rxas/rxas.ctl'
+  controls[4] = 'lib/rxfnsl/target/target.ctl'; controls[5] = 'lib/rxfnsl/target/io/target-io.ctl'
+  controls[6] = 'lib/rxfnsl/target/io/assembler.ctl'
+  packages[1] = 'rxfnsl'; packages[2] = 'rxfnsl-analysis'; packages[3] = 'rxfnsl-rxas'
+  packages[4] = 'rxfnsl-target'; packages[5] = 'rxfnsl-target-io'; packages[6] = 'rxfnsl-rxas-assemble'
+  p = .int; i = .int; id = .int
+  do p = 1 to packages[0]
+    if \file_exists(tools || '/' || controls[p]) then return execution_error('missing owning control: ' || controls[p])
+    lines = read_lines(tools || '/' || controls[p]); inputs[p] = ''; includes[p] = ''
+    do i = 1 to lines[0]
+      line = strip(lines[i])
+      if left(line,6) == 'INPUT ' then do
+        input_path = strip(substr(line,7))
+        if left(input_path,length(tools)+1) \== tools || '/' | right(input_path,6) \== '.rxbin' then return execution_error('foreign owning input: ' || input_path)
+        relative = substr(input_path,length(tools)+2,length(input_path)-length(tools)-7)
+        id = add_module(relative); if id == 0 then return 1
+        inputs[p] = inputs[p] || ' ' || id
+      end
+      else if left(line,8) == 'INCLUDE ' then includes[p] = includes[p] || ' ' || strip(substr(line,9))
+      else if line \== '' & left(line,1) \== '*' & line \== 'PRESERVE INLINE' & left(line,7) \== 'OUTPUT ' then
+        return execution_error('unsupported owning recipe row: ' || line)
+    end
+    if inputs[p] == '' | includes[p] == '' then return execution_error('empty owning package recipe')
+    if write_lines(work || '/G0/' || packages[p] || '.original.ctl',lines) <> 0 then return 1
+  end
+  common_ids[1] = add_module('langtools/common/llrxastext'); common_ids[2] = add_module('langtools/common/llfileoutput')
+  command_ids[1] = add_module('langtools/rxas/self-assemble')
+  command_ids[2] = add_module('langtools/rxas/llrxas-command')
+  command_ids[3] = add_module('langtools/rxas/llrxasopt-command')
+  do i = 1 to common_ids[0]; if common_ids[i] == 0 then return 1; end
+  do i = 1 to command_ids[0]; if command_ids[i] == 0 then return 1; end
+  rows = .string[]; rows[1] = 'module,prepared_stem,source_bytes'
+  do i = 1 to names[0]; rows[rows[0]+1] = names[i] || ',' || csv_field(paths[i]) || ',' || sizes[i]; end
+  return write_lines(work || '/inventory.csv',rows)
+
+add_module: procedure = .int expose tools work names paths sizes
+  arg relative = .string
+  i = .int; ignored = .int
+  do i = 1 to paths[0]; if paths[i] == relative then return i; end
+  name = basename(relative)
+  if verify(name,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-') <> 0 | name == '' then do
+    ignored = execution_error('unsupported module filename: ' || name); return 0
+  end
+  do i = 1 to names[0]
+    if names[i] == name then do; ignored = execution_error('duplicate module filename: ' || name); return 0; end
+  end
+  if \file_exists(tools || '/' || relative || '.rxas') | \file_exists(tools || '/' || relative || '.rxbin') then do
+    ignored = execution_error('missing current RXAS/image pair: ' || relative); return 0
+  end
+  if copy_file(tools || '/' || relative || '.rxas',work || '/G0/source/' || name || '.rxas') <> 0 then return 0
+  if copy_file(tools || '/' || relative || '.rxbin',work || '/G0/modules/' || name || '.rxbin') <> 0 then return 0
+  i = names[0]+1; names[i] = name; paths[i] = relative
+  data = readbinary(work || '/G0/source/' || name || '.rxas'); sizes[i] = <blen>(data)
+  return i
+
+link_generation: procedure = .int expose tools work names packages inputs includes common_ids command_ids
+  arg generation = .int
+  root = work || '/G' || generation
+  if make_directory(root || '/packages') <> 0 then return 1
+  if make_directory(root || '/commands') <> 0 then return 1
+  p = .int; i = .int; id = .int; first = .int; file = .string
+  command = .string[]
+  do p = 1 to packages[0]
+    rows = .string[]
+    do i = 1 to words(inputs[p])
+      id = word(inputs[p],i) as .int
+      rows[rows[0]+1] = 'INPUT ' || root || '/modules/' || names[id] || '.rxbin'
+    end
+    do i = 1 to words(includes[p]); rows[rows[0]+1] = 'INCLUDE ' || word(includes[p],i); end
+    rows[rows[0]+1] = 'PRESERVE INLINE'; rows[rows[0]+1] = 'OUTPUT ' || root || '/packages/' || packages[p]
+    control = root || '/packages/' || packages[p] || '.ctl'
+    if write_lines(control,rows) <> 0 then return 1
+    call arraydrop command
+    command[1] = tools || '/bin/rxlink'; command[2] = '-c'; command[3] = control
+    if stage('link-G' || generation || '-' || packages[p],command) <> 0 then return 1
+    if generation == 2 then do
+      file = '/packages/' || packages[p] || '.rxbin'
+      if \same_binary(work || '/G1' || file,root || file) then return execution_error('generation package mismatch: ' || packages[p])
+    end
+  end
+  do id = 1 to command_ids[0]
+    call arraydrop command
+    command[1] = tools || '/bin/rxlink'; command[2] = '-s'; command[3] = '-o'
+    command[4] = root || '/commands/' || names[command_ids[id]]
+    command[5] = root || '/modules/' || names[command_ids[id]] || '.rxbin'
+    /* Match langtools/rxas/CMakeLists.txt: the physical commands prepend
+     * the assembler package to the common, most-dependent-first packages. */
+    first = packages[0]
+    if names[command_ids[id]] == 'llrxasopt-command' then first = first - 1
+    do p = first to 1 by -1
+      command[command[0]+1] = root || '/packages/' || packages[p] || '.rxbin'
+    end
+    do i = 1 to common_ids[0]; command[command[0]+1] = root || '/modules/' || names[common_ids[i]] || '.rxbin'; end
+    command[command[0]+1] = work || '/runtime/library.rxbin'
+    if stage('link-G' || generation || '-command-' || names[command_ids[id]],command) <> 0 then return 1
+    if generation == 2 then do
+      file = '/commands/' || names[command_ids[id]] || '.rxbin'
+      if \same_binary(work || '/G1' || file,root || file) then return execution_error('generation command mismatch: ' || names[command_ids[id]])
+    end
+  end
+  return 0
+
+worker_command: procedure = .string[] expose tools work vm codec capabilities richwork richbytes preparework names
+  arg generation = .int, id = .int, destination = .string
+  command = .string[]
+  command[1] = vm; command[2] = '--no-autoload'; command[3] = '--provider-path'; command[4] = tools || '/bin/providers'
+  command[5] = work || '/G' || generation || '/commands/self-assemble.rxbin'
+  command[6] = codec; command[7] = '-a'; command[8] = work || '/G0/source/' || names[id] || '.rxas'
+  command[9] = destination; command[10] = 'shared'; command[11] = capabilities
+  command[12] = richwork; command[13] = richbytes; command[14] = preparework
+  return command
+
+/* The existing capture controller records the native process boundary. */
+capture_job: procedure = .int expose vm capture timer_kind
+  arg label = .string, child = .string[], cell = .string
+  command = .string[]
+  command[1] = vm; command[2] = capture; command[3] = '-a'; command[4] = '--workload'; command[5] = 'llrxas-selfbuild'
+  command[6] = '--runtime'; command[7] = 'rxbvm'; command[8] = '--variant'; command[9] = label
+  command[10] = '--warmups'; command[11] = '0'; command[12] = '--runs'; command[13] = '1'
+  command[14] = '--expect'; command[15] = 'SELFASSEMBLE|PASS'; command[16] = '--output-dir'; command[17] = cell
+  command[18] = '--'; command[19] = '/usr/bin/time'
+  if timer_kind == 'macos' then command[20] = '-l'
+  else do; command[20] = '-f'; command[21] = 'LLSELF_TIME %e %U %S %M'; end
+  do i = 1 to child[0]; command[command[0]+1] = child[i]; end
+  return stage('capture-' || label,command)
+
+checked_report: procedure = .string[] expose capabilities richwork richbytes preparework
+  arg output = .string[], module = .string, sourcebytes = .int
+  result = .string[]
+  if output[0] <> 9 then return result
+  if output[1] \== 'SELFASSEMBLE_INPUT|module=' || module || '|input_bytes=' || sourcebytes || '|level=0' then return result
+  if output[2] \== 'SELFASSEMBLE_LIMITS|source.bytes=2147483647|scan.work=2147483647|parse.work=2147483647|tree.entries=2147483647|assembly.work=9223372036854775807|assembly.bytes=9223372036854775807|optimization.work=9223372036854775807|optimization.bytes=9223372036854775807' then return result
+  if output[3] \== 'SELFASSEMBLE_SHARED_LIMITS|engine=current|capabilities=' || capabilities || '|work=' || richwork || '|bytes=' || richbytes || '|preparation.work=' || preparework || '|entries=2147483647|encoding.level=0' then return result
+  prefix = 'SELFASSEMBLE_SHARED_RESULT|module=' || module || '|status='
+  if left(output[4],length(prefix)) \== prefix then return result
+  state = field(output[4],'status'); if state \== 'changed' & state \== 'keep' then return result
+  if \is_digits(field(output[4],'work')) | \is_digits(field(output[4],'bytes')) then return result
+  prefix = 'SELFASSEMBLE_SHARED_TIMING|parse_cleanup_render_receive_us='
+  if left(output[5],length(prefix)) \== prefix | \is_digits(field(output[5],'parse_cleanup_render_receive_us')) | \is_digits(field(output[5],'materialize_us')) then return result
+  prefix = 'SELFASSEMBLE_ENCODING_TIMING|physical_level0_receive_us='
+  if left(output[6],length(prefix)) \== prefix | \is_digits(field(output[6],'physical_level0_receive_us')) then return result
+  prefix = 'SELFASSEMBLE_RESULT|module=' || module || '|status=ok|assembly_work='
+  if left(output[7],length(prefix)) \== prefix then return result
+  if \is_digits(field(output[7],'assembly_work')) | \is_digits(field(output[7],'assembly_bytes')) then return result
+  if field(output[7],'optimization_work') \== '0' | field(output[7],'optimization_bytes') \== '0' then return result
+  prefix = 'SELFASSEMBLE_OUTPUT|module=' || module || '|output_bytes='
+  if left(output[8],length(prefix)) \== prefix | \is_digits(field(output[8],'output_bytes')) then return result
+  if output[9] \== 'SELFASSEMBLE|PASS' then return result
+  do i = 1 to output[0]; if i <> 5 & i <> 6 then result[result[0]+1] = output[i]; end
+  return result
+
+prepare_controls: procedure = .int expose tools source work compiler
+  if make_directory(work || '/controls/imports') <> 0 then return 1
+  if copy_file(work || '/runtime/library.rxbin',work || '/controls/imports/library.rxbin') <> 0 then return 1
+  fixture_names = .string[]; fixture_names[1] = 'provider-g'; fixture_names[2] = 'local-g'; fixture_names[3] = 'caller-g'
+  output_names = .string[]; output_names[1] = 'inlineprovider'; output_names[2] = 'local'; output_names[3] = 'caller'
+  i = .int; command = .string[]
+  do i = 1 to fixture_names[0]
+    fixture = source || '/research/level-l/compilers/tests/inlining/' || fixture_names[i] || '.crexx'
+    frozen = work || '/controls/' || fixture_names[i] || '.crexx'
+    if copy_file(fixture,frozen) <> 0 then return 1
+    call arraydrop command
+    command[1] = tools || '/bin/rxbvm'; command[2] = compiler; command[3] = '-a'; command[4] = '-i'
+    command[5] = work || '/controls/imports'; command[6] = '-o'; command[7] = work || '/controls/' || output_names[i] || '.rxas'; command[8] = frozen
+    if stage('prepare-G-control-' || output_names[i],command) <> 0 then return 1
+    if i == 1 then do
+      /* Only compiler import metadata is native-prepared here, outside either
+       * generation. Both runtime provider images are generated by L below. */
+      call arraydrop command
+      command[1] = tools || '/bin/rxas'; command[2] = '-n'; command[3] = '-o'
+      command[4] = work || '/controls/imports/inlineprovider'; command[5] = work || '/controls/inlineprovider.rxas'
+      if stage('prepare-G-provider-import',command) <> 0 then return 1
+    end
+  end
+  return 0
+
+check_controls: procedure = .int expose tools vm work codec
+  arg generation = .int
+  root = work || '/G' || generation
+  if make_directory(root || '/controls') <> 0 then return 1
+  fixtures = .string[]; fixtures[1] = 'inlineprovider'; fixtures[2] = 'local'; fixtures[3] = 'caller'
+  i = .int; command = .string[]
+  do i = 1 to fixtures[0]
+    call arraydrop command
+    command[1] = vm; command[2] = '--no-autoload'; command[3] = '--provider-path'; command[4] = tools || '/bin/providers'
+    command[5] = root || '/commands/self-assemble.rxbin'; command[6] = codec
+    command[7] = '-a'; command[8] = work || '/controls/' || fixtures[i] || '.rxas'
+    command[9] = root || '/controls/' || fixtures[i] || '.rxbin'; command[10] = '0'
+    if stage('G' || generation || '-assemble-control-' || fixtures[i],command) <> 0 then return 1
+    if generation == 2 then do
+      if \same_binary(work || '/G1/controls/' || fixtures[i] || '.rxbin',root || '/controls/' || fixtures[i] || '.rxbin') then
+        return execution_error('G control generation image mismatch: ' || fixtures[i])
+    end
+  end
+  do i = 2 to fixtures[0]
+    call arraydrop command
+    command[1] = vm; command[2] = '--no-autoload'; command[3] = '--provider-path'; command[4] = tools || '/bin/providers'
+    command[5] = root || '/controls/' || fixtures[i] || '.rxbin'
+    if i == 3 then command[6] = root || '/controls/inlineprovider.rxbin'
+    if stage('G' || generation || '-execute-control-' || fixtures[i],command) <> 0 then return 1
+    output = read_lines(last_stage_path() || '.stdout.txt'); errors = read_lines(last_stage_path() || '.stderr.txt')
+    if errors[0] <> 0 | \control_output(fixtures[i],output) then return execution_error('independent G control output: ' || fixtures[i])
+  end
+  return 0
+
+control_output: procedure = .int
+  arg name = .string, output = .string[]
+  if name == 'caller' then do
+    if output[0] <> 1 then return 0
+    return output[1] == '8'
+  end
+  if name \== 'local' | output[0] <> 9 then return 0
+  expected = .string[]
+  expected[1] = '14'; expected[2] = '9'; expected[3] = '11'; expected[4] = '1'; expected[5] = '2'
+  expected[6] = '12'; expected[7] = '10'; expected[8] = '78'; expected[9] = '7'
+  return same_lines(output,expected)
+
+profile_module: procedure = .int expose profile_vm work names sizes
+  arg id = .int
+  if make_directory(work || '/profile') <> 0 then return 1
+  child = worker_command(1,id,work || '/profile/replay.rxbin')
+  command = .string[]; command[1] = profile_vm; command[2] = '--profile=counts'
+  command[3] = '--profile-output'; command[4] = work || '/profile/counts.csv'
+  do i = 2 to child[0]; command[command[0]+1] = child[i]; end
+  if stage('counts-only-G1-' || names[id],command) <> 0 then return 1
+  output = read_lines(last_stage_path() || '.stdout.txt'); ledger = checked_report(output,names[id] || '.rxas',sizes[id])
+  prior = read_lines(work || '/G2/modules/' || names[id] || '.ledger')
+  if ledger[0] == 0 | \same_lines(prior,ledger) then return execution_error('profile replay changed public ledgers')
+  if \same_binary(work || '/profile/replay.rxbin',work || '/G2/modules/' || names[id] || '.rxbin') then return execution_error('profile replay changed image')
+  rows = read_lines(work || '/profile/counts.csv')
+  if \profile_complete(rows) then return execution_error('counts profile incomplete or call census does not reconcile')
+  return profile_summary(rows)
+
+/* Schema5 status domains and three equivalent call inventories must agree.
+ * This validates diagnostic completeness, not CPU attribution. */
+profile_complete: procedure = .int
+  arg expose rows = .string[]
+  schema = 0; mode = 0; result = 0; invalid = 0; overflow = 0; domains = 0; bit = .int
+  call_rows = 0; call_paths = 0; call_arities = 0
+  do i = 1 to rows[0]
+    fields = csv_fields(rows[i]); if fields[0] <> 24 then return 0
+    if fields[1] == 'summary' then do
+      select
+        when fields[2] == 'schema_version' then schema = fields[3] == '5'
+        when fields[2] == 'profile_mode' then mode = fields[3] == 'counts'
+        when fields[2] == 'result' then result = fields[3] == '0'
+        when fields[2] == 'invalid_events' then invalid = fields[3] == '0'
+        when fields[2] == 'counter_overflow' then overflow = fields[3] == '0'
+        otherwise nop
+      end
+    end
+    if fields[1] == 'status' then do
+      if fields[3] \== 'complete' | fields[24] \== 'complete' | fields[5] \== '0' then return 0
+      select
+        when fields[2] == 'instructions' then bit = 1
+        when fields[2] == 'procedures' then bit = 2
+        when fields[2] == 'allocations' then bit = 4
+        when fields[2] == 'call_census' then bit = 8
+        when fields[2] == 'frame_entry' then bit = 16
+        when fields[2] == 'value_operations' then bit = 32
+        when fields[2] == 'branch_sites' then bit = 64
+        otherwise return 0
+      end
+      if (domains <and> bit) <> 0 then return 0
+      domains = domains + bit
+    end
+    if fields[1] == 'call' then do
+      if fields[24] \== 'complete' | \is_digits(fields[5]) then return 0
+      call_rows = call_rows + (fields[5] as .int)
+    end
+    if fields[1] == 'census' & (fields[2] == 'call_path' | fields[2] == 'arity') then do
+      if fields[24] \== 'complete' | \is_digits(fields[5]) then return 0
+      if fields[2] == 'call_path' then call_paths = call_paths + (fields[5] as .int)
+      else do
+        if fields[3] == 'invalid' & fields[5] \== '0' then return 0
+        call_arities = call_arities + (fields[5] as .int)
+      end
+    end
+  end
+  return schema & mode & result & invalid & overflow & domains == 127 & call_rows > 0 & call_rows == call_paths & call_rows == call_arities
+
+/* Fixed ten-row views over completed counts, with no percentage/CPU claim. */
+profile_summary: procedure = .int expose work
+  arg expose rows = .string[]
+  opcode_labels = .string[]; opcode_counts = .int[]; call_labels = .string[]; call_counts = .int[]
+  branch_labels = .string[]; branch_counts = .int[]
+  i = .int; count = .int; text = .string
+  do i = 1 to rows[0]
+    fields = csv_fields(rows[i])
+    if fields[1] \== 'instruction' & fields[1] \== 'call' & fields[1] \== 'branch' then iterate
+    if \is_digits(fields[5]) then return execution_error('invalid profile count')
+    count = positive(fields[5]); if count == 0 then iterate
+    if fields[1] == 'instruction' then do
+      call rank_count opcode_labels,opcode_counts,fields[2] || '|opcode=' || fields[4],count
+    end
+    else if fields[1] == 'call' then do
+      text = fields[2] || '|module=' || fields[15] || '|site=' || fields[4] || '|path=' || fields[3] || '|arity=' || fields[11]
+      call rank_count call_labels,call_counts,text,count
+    end
+    else do
+      text = fields[2] || '|module=' || fields[15] || '|site=' || fields[4] || '|taken=' || fields[11] || '|fallthrough=' || fields[12] || '|backward=' || fields[13]
+      call rank_count branch_labels,branch_counts,text,count
+    end
+  end
+  summary = .string[]; summary[1] = 'category,rank,execution_count,context'
+  call append_ranks summary,'instruction',opcode_labels,opcode_counts
+  call append_ranks summary,'call_site',call_labels,call_counts
+  call append_ranks summary,'branch_site',branch_labels,branch_counts
+  return write_lines(work || '/profile/top-counts.csv',summary)
+
+rank_count: procedure = .void
+  arg expose labels = .string[], expose counts = .int[], label = .string, count = .int
+  at = counts[0] + 1
+  do while at > 1
+    if counts[at-1] >= count then leave
+    at = at - 1
+  end
+  if at > 10 then return
+  i = .int
+  do i = min(10,counts[0]+1) to at + 1 by -1
+    counts[i] = counts[i-1]; labels[i] = labels[i-1]
+  end
+  counts[at] = count; labels[at] = label
+  return
+
+append_ranks: procedure = .void
+  arg expose rows = .string[], category = .string, labels = .string[], counts = .int[]
+  do i = 1 to counts[0]
+    rows[rows[0]+1] = category || ',' || i || ',' || counts[i] || ',' || csv_field(labels[i])
+    say 'LLRXAS_SELFBUILD_PROFILE|category=' || category || '|rank=' || i || '|count=' || counts[i] || '|' || labels[i]
+  end
+  return
+
+csv_fields: procedure = .string[]
+  arg line = .string
+  result = .string[]; value = ''; quoted = 0; i = .int
+  do i = 1 to length(line)
+    char = substr(line,i,1)
+    if char == '"' then do
+      if quoted & substr(line,i+1,1) == '"' then do; value = value || '"'; i = i + 1; end
+      else quoted = \quoted
+    end
+    else if char == ',' & quoted == 0 then do; result[result[0]+1] = value; value = ''; end
+    else value = value || char
+  end
+  if quoted then do; call arraydrop result; return result; end
+  result[result[0]+1] = value
+  return result
+
+field: procedure = .string
+  arg line = .string, key = .string
+  marker = '|' || key || '='; at = pos(marker,line)
+  if at == 0 then return ''
+  first = at + length(marker); last = pos('|',line,first)
+  if last == 0 then return substr(line,first)
+  return substr(line,first,last-first)
+
+/* This validates warning schema, not ledger arithmetic or numeric ranges.
+ * Only this exact protocol is a policy warning. Timer/other diagnostic rows
+ * retain their existing handling; the timed child's raw stderr is read once. */
+resource_warning: procedure = .int
+  arg line = .string
+  name = field(line,'phase_metric'); threshold = field(line,'threshold')
+  used = field(line,'used'); count = field(line,'count'); width = field(line,'width'); observed = field(line,'observed')
+  if name == '' | verify(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-') <> 0 then return 0
+  signed = threshold; if left(signed,1) == '-' then signed = substr(signed,2)
+  if \is_digits(signed) | \is_digits(used) | \is_digits(count) | \is_digits(width) | \is_digits(observed) then return 0
+  if pos(left(width,1),'123456789') == 0 then return 0
+  expected = 'LL_RESOURCE_WARNING|phase_metric=' || name || '|threshold=' || threshold || '|used=' || used || ,
+    '|count=' || count || '|width=' || width || '|observed=' || observed || '|basis=owner_allowance|action=continue'
+  return line == expected
+
+forward_resource_warnings: procedure = .int
+  arg expose rows = .string[]
+  do i = 1 to rows[0]
+    if left(rows[i],length('LL_RESOURCE_WARNING')) \== 'LL_RESOURCE_WARNING' then iterate
+    if \resource_warning(rows[i]) then return 0
+    call lineout 'stderr',rows[i]
+  end
+  return 1
+
+timer_values: procedure = .int
+  arg rows = .string[], kind = .string, expose seconds = .string, expose user_seconds = .string, ,
+      expose system_seconds = .string, expose rss = .string
+  seen = 0; rss_seen = 0
+  do i = 1 to rows[0]
+    line = strip(rows[i])
+    if kind == 'macos' & words(line) == 6 & word(line,2) == 'real' & word(line,4) == 'user' & word(line,6) == 'sys' then do
+      seconds = word(line,1); user_seconds = word(line,3); system_seconds = word(line,5); seen = seen + 1
+    end
+    if kind == 'macos' & subword(line,2) == 'maximum resident set size' then do; rss = word(line,1); rss_seen = rss_seen + 1; end
+    if kind == 'gnu' & word(line,1) == 'LLSELF_TIME' then do
+      if words(line) <> 5 then return 0
+      seconds = word(line,2); user_seconds = word(line,3); system_seconds = word(line,4)
+      if \is_digits(word(line,5)) then return 0
+      rss = (word(line,5) as .int) * 1024; seen = seen + 1; rss_seen = rss_seen + 1
+    end
+  end
+  return seen == 1 & rss_seen == 1 & decimal(seconds) & decimal(user_seconds) & decimal(system_seconds) & is_digits(rss)
+
+detect_timer: procedure = .string
+  command = .string[]; command[1] = '/usr/bin/time'; command[2] = '--version'
+  out = .string[]; err = .string[]
+  address crexx 'run :command[]' output out error err
+  if rc == 0 & has_text(out,'GNU') then return 'gnu'
+  command[1] = '/usr/bin/uname'; command[2] = '-s'
+  address crexx 'run :command[]' output out error err
+  if rc == 0 & out[0] == 1 then do; if out[1] == 'Darwin' then return 'macos'; end
+  return ''
+
+stage: procedure = .int expose stages stage_number work
+  arg label = .string, command = .string[]
+  stage_number = stage_number + 1; base = last_stage_path()
+  actual = .string[]; actual[1] = '/usr/bin/env'; actual[2] = '-u'; actual[3] = 'CREXX_L_INLINER_HOT'
+  do i = 1 to command[0]; actual[actual[0]+1] = command[i]; end
+  if write_lines(base || '.argv.txt',actual) <> 0 then return 1
+  out = .string[]; err = .string[]; started = time('us')
+  address crexx 'run :actual[]' output out error err
+  child_rc = rc; elapsed = elapsed_us(started)
+  if write_lines(base || '.stdout.txt',out) <> 0 then return 1
+  if write_lines(base || '.stderr.txt',err) <> 0 then return 1
+  if \forward_resource_warnings(err) then return execution_error('malformed resource warning; inspect ' || base)
+  stages[stages[0]+1] = stage_number || ',' || csv_field(label) || ',' || elapsed || ',' || child_rc
+  if write_lines(work || '/stages.csv',stages) <> 0 then return 1
+  if child_rc <> 0 then return execution_error(label || ' exited ' || child_rc || '; inspect ' || base)
+  return 0
+
+last_stage_path: procedure = .string expose work stage_number
+  return work || '/stages/' || stage_number
+
+elapsed_us: procedure = .int
+  arg started = .int
+  elapsed = time('us') - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  return elapsed
+
+release_build: procedure = .int
+  arg root = .string, profiling = .string
+  if \file_exists(root || '/CMakeCache.txt') then return 0
+  return cache_value(root || '/CMakeCache.txt','CMAKE_BUILD_TYPE') == 'Release' & cache_value(root || '/CMakeCache.txt','CREXX_VM_PROFILING') == profiling
+
+cache_value: procedure = .string
+  arg path = .string, key = .string
+  rows = read_lines(path); prefix = key || ':'
+  do i = 1 to rows[0]
+    if left(rows[i],length(prefix)) == prefix then do
+      at = pos('=',rows[i]); if at > 0 then return substr(rows[i],at+1)
+    end
+  end
+  return ''
+
+read_lines: procedure = .string[]
+  arg path = .string
+  result = .string[]
+  do while lines(path) > 0; result[result[0]+1] = linein(path); end
+  call closefile path
+  return result
+
+write_lines: procedure = .int
+  arg path = .string, rows = .string[]
+  out = .string[]; err = .string[]
+  if file_exists(path) then do
+    address crexx 'rm :path' output out error err
+    if rc <> 0 then return execution_error('cannot replace ' || path)
+  end
+  if rows[0] == 0 then do
+    address crexx 'touch :path' output out error err
+    if rc <> 0 then return execution_error('cannot create ' || path)
+    return 0
+  end
+  do i = 1 to rows[0]
+    if lineout(path,rows[i]) <> 0 then return execution_error('cannot write ' || path)
+  end
+  call closefile path
+  return 0
+
+same_binary: procedure = .int
+  arg first = .string, second = .string
+  one = readbinary(first); two = readbinary(second); same = .int
+  assembler bineq same,one,two
+  return same
+
+same_lines: procedure = .int
+  arg first = .string[], second = .string[]
+  if first[0] <> second[0] then return 0
+  do i = 1 to first[0]; if first[i] \== second[i] then return 0; end
+  return 1
+
+file_exists: procedure = .int
+  arg path = .string
+  out = .string[]; err = .string[]
+  address crexx 'stat :path' output out error err
+  return rc == 0
+
+make_directory: procedure = .int
+  arg path = .string
+  out = .string[]; err = .string[]
+  address crexx 'mkdir -p :path' output out error err
+  if rc <> 0 then return execution_error('cannot create ' || path)
+  return 0
+
+copy_file: procedure = .int
+  arg source_path = .string, target_path = .string
+  out = .string[]; err = .string[]
+  address crexx 'copy :source_path :target_path' output out error err
+  if rc <> 0 then return execution_error('cannot freeze ' || source_path)
+  return 0
+
+basename: procedure = .string
+  arg path = .string
+  do i = length(path) to 1 by -1
+    if substr(path,i,1) == '/' then return substr(path,i+1)
+  end
+  return path
+
+absolute_path: procedure = .int
+  arg value = .string
+  return left(value,1) == '/' & pos('0a'x,value) == 0 & pos('0d'x,value) == 0
+
+positive: procedure = .int
+  arg value = .string
+  result = 0
+  do i = 1 to length(value)
+    digit = pos(substr(value,i,1),'0123456789') - 1
+    if digit < 0 then return 0
+    if result > (9223372036854775807 - digit) <idiv> 10 then return 0
+    result = result * 10 + digit
+  end
+  return result
+
+is_digits: procedure = .int
+  arg value = .string
+  return value \== '' & verify(value,'0123456789') == 0
+
+decimal: procedure = .int
+  arg value = .string
+  return value \== '' & value \== '.' & verify(value,'0123456789.') == 0 & pos('.',value) == lastpos('.',value)
+
+csv_field: procedure = .string
+  arg value = .string
+  return '"' || changestr('"',value,'""') || '"'
+
+has_text: procedure = .int
+  arg rows = .string[], text = .string
+  do i = 1 to rows[0]; if pos(text,rows[i]) > 0 then return 1; end
+  return 0
+
+self_test: procedure = .int expose tools work vm codec names capabilities richwork richbytes preparework
+  tools = '/prepared'; work = '/task'; vm = '/release/bin/rxbvm'; codec = '/prepared/bin/providers/rxllbincodec.rxplugin'
+  names = .string[]; names[1] = 'control'
+  worker = worker_command(1,1,'/task/result.rxbin')
+  if worker[0] <> 14 then return 1
+  if worker[1] \== vm | worker[2] \== '--no-autoload' | worker[3] \== '--provider-path' | ,
+      worker[4] \== '/prepared/bin/providers' | worker[5] \== '/task/G1/commands/self-assemble.rxbin' | ,
+      worker[6] \== codec | worker[7] \== '-a' | worker[8] \== '/task/G0/source/control.rxas' | ,
+      worker[9] \== '/task/result.rxbin' | worker[10] \== 'shared' then return 1
+  if positive('0') <> 0 | positive('1x') <> 0 | positive('9223372036854775808') <> 0 | positive('12') <> 12 then return 1
+  if \absolute_path('/tmp/work') | absolute_path('relative') | absolute_path('/tmp' || '0a'x) then return 1
+  if \decimal('1.25') | decimal('1.2.3') | decimal('.') | \is_digits('0') then return 1
+  fields = csv_fields('call,"name,part","a""b",0')
+  if fields[0] <> 4 then return 1
+  if fields[2] \== 'name,part' | fields[3] \== 'a"b' then return 1
+  if field('ROW|work=12|bytes=4','work') \== '12' | field('ROW|work=12','missing') \== '' then return 1
+  warning = 'LL_RESOURCE_WARNING|phase_metric=fixture.work|threshold=-1|used=2|count=3|width=1|observed=5|basis=owner_allowance|action=continue'
+  if \resource_warning(warning) | resource_warning('unrelated diagnostic') then return 1
+  if resource_warning(warning || '|extra=1') | resource_warning(changestr('width=1',warning,'width=0')) then return 1
+  if resource_warning(changestr('fixture.work',warning,'source bytes')) | resource_warning(changestr('used=2',warning,'used=-2')) then return 1
+  output = .string[]; output[1] = '8'
+  if \control_output('caller',output) then return 1
+  output[2] = 'extra'; if control_output('caller',output) then return 1
+  rows = .string[]; rows[1] = '0.23 real 0.20 user 0.01 sys'; rows[2] = '7340032 maximum resident set size'
+  seconds = ''; user_seconds = ''; system_seconds = ''; rss = ''
+  if \timer_values(rows,'macos',seconds,user_seconds,system_seconds,rss) then return 1
+  if seconds \== '0.23' | user_seconds \== '0.20' | system_seconds \== '0.01' | rss \== '7340032' then return 1
+  rows = .string[]; rows[1] = 'LLSELF_TIME 0.23 0.20 0.01 7168'
+  if \timer_values(rows,'gnu',seconds,user_seconds,system_seconds,rss) | rss \== '7340032' then return 1
+  rows[2] = rows[1]; if timer_values(rows,'gnu',seconds,user_seconds,system_seconds,rss) then return 1
+  /* Authored protocol: timing differs, while public ledgers must remain exact. */
+  output = .string[]
+  output[1] = 'SELFASSEMBLE_INPUT|module=control.rxas|input_bytes=42|level=0'
+  output[2] = 'SELFASSEMBLE_LIMITS|source.bytes=2147483647|scan.work=2147483647|parse.work=2147483647|tree.entries=2147483647|assembly.work=9223372036854775807|assembly.bytes=9223372036854775807|optimization.work=9223372036854775807|optimization.bytes=9223372036854775807'
+  output[3] = 'SELFASSEMBLE_SHARED_LIMITS|engine=current|capabilities=' || capabilities || '|work=' || richwork || '|bytes=' || richbytes || '|preparation.work=' || preparework || '|entries=2147483647|encoding.level=0'
+  output[4] = 'SELFASSEMBLE_SHARED_RESULT|module=control.rxas|status=changed|work=12|bytes=24|reason=cleanup.checked'
+  output[5] = 'SELFASSEMBLE_SHARED_TIMING|parse_cleanup_render_receive_us=1|materialize_us=2'
+  output[6] = 'SELFASSEMBLE_ENCODING_TIMING|physical_level0_receive_us=3'
+  output[7] = 'SELFASSEMBLE_RESULT|module=control.rxas|status=ok|assembly_work=5|assembly_bytes=7|optimization_work=0|optimization_bytes=0'
+  output[8] = 'SELFASSEMBLE_OUTPUT|module=control.rxas|output_bytes=100'
+  output[9] = 'SELFASSEMBLE|PASS'
+  ledger = checked_report(output,'control.rxas',42); if ledger[0] <> 7 then return 1
+  output[5] = 'SELFASSEMBLE_SHARED_TIMING|parse_cleanup_render_receive_us=99|materialize_us=0'
+  other = checked_report(output,'control.rxas',42); if \same_lines(ledger,other) then return 1
+  output[10] = 'extra'; other = checked_report(output,'control.rxas',42); if other[0] <> 0 then return 1
+  rows = .string[]
+  rows[1] = 'summary,schema_version,5,,0,0,0,0,0,0,,,,,,,,,,,,,,'
+  rows[2] = 'summary,profile_mode,counts,,0,0,0,0,0,0,,,,,,,,,,,,,,'
+  rows[3] = 'summary,result,0,,0,0,0,0,0,0,,,,,,,,,,,,,,'
+  rows[4] = 'summary,invalid_events,0,,0,0,0,0,0,0,,,,,,,,,,,,,,'
+  rows[5] = 'summary,counter_overflow,0,,0,0,0,0,0,0,,,,,,,,,,,,,,'
+  domains = .string[]; domains[1] = 'instructions'; domains[2] = 'procedures'; domains[3] = 'allocations'
+  domains[4] = 'call_census'; domains[5] = 'frame_entry'; domains[6] = 'value_operations'; domains[7] = 'branch_sites'
+  i = .int
+  do i = 1 to domains[0]
+    rows[rows[0]+1] = 'status,"' || domains[i] || '","complete",,0,0,0,0,0,0,,,,,,,,,,,,,,"complete"'
+  end
+  rows[rows[0]+1] = 'call,"control","direct_bytecode",1,2,0,0,0,0,0,,,,,,,,,,,,,,"complete"'
+  rows[rows[0]+1] = 'census,"call_path","direct_bytecode",,2,0,0,0,0,0,,,,,,,,,,,,,,"complete"'
+  rows[rows[0]+1] = 'census,"arity","0",,2,0,0,0,0,0,,,,,,,,,,,,,,"complete"'
+  if \profile_complete(rows) then return 1
+  rows[6] = 'status,"instructions","degraded",,1,0,0,0,0,0,,,,,,,,,,,,,,"degraded"'
+  if profile_complete(rows) then return 1
+  rows[6] = 'status,"instructions","complete",,0,0,0,0,0,0,,,,,,,,,,,,,,"complete"'
+  rows[rows[0]] = 'census,"arity","0",,1,0,0,0,0,0,,,,,,,,,,,,,,"complete"'
+  if profile_complete(rows) then return 1
+  rows[1] = 'summary,schema_version,4,,0,0,0,0,0,0,,,,,,,,,,,,,,'
+  if profile_complete(rows) then return 1
+  labels = .string[]; counts = .int[]
+  call rank_count labels,counts,'low',2
+  call rank_count labels,counts,'high',10
+  call rank_count labels,counts,'middle',5
+  if counts[0] <> 3 | counts[1] <> 10 | counts[2] <> 5 | labels[3] \== 'low' then return 1
+  say 'LLRXAS_SELFBUILD_CONTRACT|PASS'
+  return 0
+
+argument_error: procedure = .int
+  arg message = .string
+  say 'LLRXAS_SELFBUILD_ARGUMENT: ' || message
+  return 2
+
+execution_error: procedure = .int
+  arg message = .string
+  say 'LLRXAS_SELFBUILD_ERROR: ' || message
+  return 1

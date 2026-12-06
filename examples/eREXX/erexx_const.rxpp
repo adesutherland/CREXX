@@ -1,0 +1,16 @@
+/* eREXX compile-time constants. */
+options levelb
+import rxfnsb
+##cflags noscrmap
+
+const MAX_RETRIES = 5
+const APP_NAME = 'Demo'
+
+retries = 3
+say 'const.app=' APP_NAME
+say 'const.max=' MAX_RETRIES
+
+if retries < MAX_RETRIES then say f"{APP_NAME}: retry {retries} of {MAX_RETRIES}"
+if APP_NAME <> 'Demo' | MAX_RETRIES <> 5 then return 1
+say 'PASS: eREXX const'
+return 0

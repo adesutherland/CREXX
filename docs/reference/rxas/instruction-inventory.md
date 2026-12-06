@@ -1,9 +1,13 @@
 # RXAS Instruction Inventory
 
-This inventory is for coverage validation. Every mnemonic from `rxas -i` should appear exactly once with its current primary skeleton section.
+This inventory indexes the documented instructions. Every documented mnemonic
+should appear exactly once with its current primary section. The source-accepted
+inventory comes from `rxas -i` and the canonical opcode table; current reference
+gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 
-- Unique mnemonics: 379
-- Opcode/form rows: 585
+- Documented unique mnemonics: 384
+- Documented opcode/form rows: 602
+- Source-accepted inventory: 389 mnemonics and 607 opcode/form rows.
 
 ## Section Counts
 
@@ -16,9 +20,9 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md) | 46 |
 | [Strings And Characters](instructions/06-strings-and-characters.md) | 31 |
 | [Binary Memory](instructions/07-binary-memory.md) | 41 |
-| [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md) | 37 |
-| [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md) | 48 |
-| [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md) | 19 |
+| [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md) | 42 |
+| [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md) | 49 |
+| [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md) | 18 |
 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md) | 23 |
 | [Large And Fused Instructions](instructions/12-large-instructions.md) | 29 |
 | [Uncategorized Review](instructions/99-uncategorized-review.md) | 0 |
@@ -100,6 +104,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `chancancel` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chancancel) |
 | `chanclose` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanclose) |
 | `chanopen` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanopen) |
+| `chanrelease` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanrelease) |
 | `chanstart` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanstart) |
 | `chanwait` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanwait) |
 | `cnop` | 2 | [Program Control And Calls](instructions/01-program-control.md#cnop) |
@@ -154,6 +159,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `fextr` | 1 | [Floating Point](instructions/04-floating-point.md#fextr) |
 | `fflush` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fflush) |
 | `fformat` | 1 | [Floating Point](instructions/04-floating-point.md#fformat) |
+| `fgetattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#fgetattr1) |
 | `fgt` | 3 | [Floating Point](instructions/04-floating-point.md#fgt) |
 | `fgtbr` | 1 | [Floating Point](instructions/04-floating-point.md#fgtbr) |
 | `fgte` | 3 | [Floating Point](instructions/04-floating-point.md#fgte) |
@@ -173,6 +179,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `freadbyte` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadbyte) |
 | `freadcdpt` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadcdpt) |
 | `freadline` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadline) |
+| `fsetattr1` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#fsetattr1) |
 | `fsex` | 1 | [Floating Point](instructions/04-floating-point.md#fsex) |
 | `fsub` | 3 | [Floating Point](instructions/04-floating-point.md#fsub) |
 | `ftob` | 1 | [Floating Point](instructions/04-floating-point.md#ftob) |
@@ -201,6 +208,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `icopy` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#icopy) |
 | `idiv` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#idiv) |
 | `ieq` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ieq) |
+| `igetattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#igetattr1) |
 | `igetunlink` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#igetunlink) |
 | `igt` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#igt) |
 | `igtbr` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#igtbr) |
@@ -224,7 +232,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `ipow` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ipow) |
 | `irand` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#irand) |
 | `isex` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#isex) |
-| `isetattr1` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetattr1) |
+| `isetattr1` | 4 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetattr1) |
 | `isetunlink` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetunlink) |
 | `isetunlinkn` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetunlinkn) |
 | `ishl` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ishl) |
@@ -324,6 +332,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `settpswapcall` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#settpswapcall) |
 | `settpswapsettpswap` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#settpswapsettpswap) |
 | `sget` | 1 | [Binary Memory](instructions/07-binary-memory.md#sget) |
+| `sgetattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#sgetattr1) |
 | `sgt` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#sgt) |
 | `sgte` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#sgte) |
 | `sigbr` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigbr) |
@@ -338,7 +347,6 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `signalt` | 2 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#signalt) |
 | `sigpop` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigpop) |
 | `sigpush` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigpush) |
-| `sigret` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigret) |
 | `sigshalt` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigshalt) |
 | `slt` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#slt) |
 | `slte` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#slte) |
@@ -367,6 +375,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `socktimeout` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#socktimeout) |
 | `srcfprocsel` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#srcfprocsel) |
 | `srcmethodsel` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#srcmethodsel) |
+| `ssetattr1` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#ssetattr1) |
 | `stob` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stob) |
 | `stobin` | 1 | [Binary Memory](instructions/07-binary-memory.md#stobin) |
 | `stod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#stod) |

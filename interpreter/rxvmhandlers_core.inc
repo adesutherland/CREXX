@@ -41,7 +41,7 @@ RXVM_HANDLER(BR_ID,
 RXVM_HANDLER(SIGNAL_STRING,
     VM_ADVANCE(1);
     DEBUG("TRACE - SIGNAL \"%.*s\"\n", (int) op1S->string_len, op1S->string);
-    SET_SIGNAL_FROM_NAME(op1S->string);
+    SET_SIGNAL_FROM_NAME(op1S->string, op1S->string_len);
     DISPATCH;
 )
 
@@ -50,6 +50,11 @@ RXVM_HANDLER(CALL_FUNC,
     VM_ADVANCE(1);
     {
         proc_runtime *called_function = PROC_OP(1);
+        if (called_function->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+            SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
+                           "Program entry cannot be called as a child")
+            DISPATCH;
+        }
         DEBUG("TRACE - CALL %s()\n", called_function->name);
         if (called_function->start == SIZE_MAX) {
             RXVM_INSTRUMENTATION_CALL(
@@ -119,53 +124,33 @@ RXVM_HANDLER(RET_INT,
                     : (current_frame->return_reg
                         ? RXVM_PROFILE_RETURN_IMMEDIATE
                         : RXVM_PROFILE_RETURN_VALUE_IGNORED));
+        RXVM_INSTRUMENTATION_PANEL_RETURN(
+                !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                            : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                NULL, RXVM_PROFILE_VALUE_SCALAR);
         next_pc = current_frame->return_pc;
         {
             unsigned char is_interrupt = current_frame->is_interrupt;
-            if (current_frame->return_reg)
+            if (current_frame->return_reg) {
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                 current_frame->return_reg->int_value = op1I;
+                RXVM_PANEL_COPY_BYTES(sizeof(current_frame->return_reg->int_value));
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+            }
             if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;
             VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent,
                                       RXVM_TRANSITION_RETURN);
             if (!current_frame) {
-                int i;
-                int j;
-                int num_args;
                 DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                if (context->ext_proc && context->ext_args) {
-                    int k;
-                    int m;
-                    int nargs = (int) temp_frame->baselocals[
-                            temp_frame->procedure->binarySpace->globals +
-                            temp_frame->procedure->locals]->int_value;
-                    for (k = 0,
-                         m = temp_frame->procedure->binarySpace->globals +
-                             temp_frame->procedure->locals + 1;
-                         k < nargs && k < context->ext_argc;
-                         k++, m++) {
-                        copy_value(context->ext_args[k], temp_frame->locals[m]);
-                    }
-                }
-                num_args = (int) temp_frame->baselocals[
-                        temp_frame->procedure->binarySpace->globals +
-                        temp_frame->procedure->locals]->int_value;
-                for (i = 0,
-                     j = temp_frame->procedure->binarySpace->globals +
-                         temp_frame->procedure->locals + 1;
-                     i < num_args;
-                     i++, j++) {
-                    value_free(temp_frame->baselocals[j]);
-                }
+                complete_root_arguments(context, temp_frame);
                 rc = (int) op1I;
                 free_frame(temp_frame);
                 arguments_array = 0;
                 RXVM_HANDLER_FINISH();
             }
-            if (current_frame->decimal) {
-                current_frame->decimal->num_context = &current_frame->num_context;
-                current_frame->decimal->syncNumericContext(current_frame->decimal);
-            }
+            rxvm_restore_frame_numeric_context(current_frame);
             HANDLE_INTERRUPT_ACTION_RETURN()
             free_frame(temp_frame);
             VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);

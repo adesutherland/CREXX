@@ -2,6 +2,9 @@
 
 The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
 
+The production Level L SDK includes an RXAS-generation library. The separate
+Level L assembler and self-optimizer are preserved as [research source](../../research/level-l/toolchain/doc/target-consumer.md). The installed assembler is `rxas`.
+
 RXAS `-E encoding` selects assembly input encoding before opening files.
 Desktop input remains UTF-8; explicit CMS/TSO raw profiles use the shared
 [seven-page platform codec](../planning/beta-3/text-boundary-2026-09-28.md).
@@ -82,6 +85,111 @@ signature instead of switching over a closed `FMT_*` enum. The in-memory
 `no_ops` field remains a 32-bit `int`, preserving the eight-byte `bin_code`
 cell; the practical operand-count bound is therefore the bytecode stream's
 existing `INT_MAX`, not a small instruction-format ceiling.
+
+The native `rxopmeta` view owns target-tool call and return descriptors,
+ordered binding recipes, typed operand relocations and separate numeric-context
+read/write masks. Recipe operand selectors are one-based, with zero denoting
+absence. Fused call prefixes execute before result/count/argument-pointer
+capture, within one instruction observation boundary. The `CALL R,P` form
+clears its result before target resolution; counted and fixed forms do not.
+Fixed `CALL1` through `CALL4` require a bytecode target. The generated Level L
+catalogue projects these native contracts rather than maintaining another
+instruction admission table.
+`rxop_attribute_contract()` separately identifies strict one-based typed child
+accesses. Its generated Level L queries are `attributekind`, `attributeobject`,
+`attributeindex`, `attributevalue`, `attributecomponent` and `attributeflags`
+(appended columns 134–139). Selectors are one-based; kind is 0 outside this
+family, 1 for GET and 2 for SET. Container ATTRIBUTE_COUNT and register-index
+INTEGER reads do not stand in for the selected child's typed access.
+Shared flow reports a reached fixed call's encoded arity independently of
+pointer-identity precision. Each captured argument still reports unknown active
+storage/slot bindings when its snapshot cannot prove them. Counted windows keep
+their separate count/presence and preparation requirements.
+
+The same generated catalog projects the VM-owned `rxvmentry.h` default-entry
+inventories through `programdefaultcontract()`, `programdefaultsignals()`,
+`programdefaultresponse(name)` and `programdefaultnumeric(contextBit)`.
+Responses use exact whole canonical names and return `unknown` for invalid,
+wildcard, compound, padded or case-variant names. Numeric queries require one
+exact canonical numeric-context mask and return -1 otherwise. These values
+describe `program-default.v1`; they are not proof that a particular instruction
+still has entry policy or that an initializer succeeded. VM inventory,
+signal-code and numeric-default owners are part of the shared catalog
+fingerprint and generation dependencies.
+
+The experimental `--inline-service` adapter is retained only as
+[research source](../../research/level-l/toolchain/native-tools/README.md), outside
+normal assembler builds. It is not a supported `rxas` option. Exact
+provider-selection and codec/rebase primitives retain their independent contracts.
+
+The experimental `inlenter`, `linkargv` and `qglobbind` instructions are
+retired. Their opcode numbers are reserved so later RXBIN opcode identities
+do not move. Direct inlining emits ordinary instructions; a site that cannot
+be expanded retains its ordinary `CALL`. An existing `P` call operand still
+accepts typed `QPR1` `@moduleOrdinal::procedureOrdinal()` for an exact private
+provider procedure. The VM rejects unsealed qualified targets. The existing
+RXBIN 007 feature-bit identity for qualified targets remains unchanged.
+
+`.inlinedprivate rK,"exact-provider",gN` is a procedure declaration for
+linker-selected private global storage. Write it after the procedure header
+and before executable code. `.locals` is still the total R-register extent;
+the declarations must cover exactly one complete suffix, without holes or
+duplicate slots. The first borrowed slot determines the owned prefix. Each
+typed `META_INLINED_PRIVATE` record holds the owning procedure, QGR1 provider,
+local/global index and owned-prefix length under RXBIN007 feature bit 10.
+The linker resolves the exact module name and global bound, retains that
+provider and seals the image-local identity. Neither ordinary `gN` registers
+nor public exposures change. Existing sealed bindings retain their original
+image owner when relinked. Unsealed runtime bindings are rejected.
+
+Frame entry reinstates borrowed active/base pointers without a binding opcode
+or per-call allocation. Borrowed storage is excluded from frame teardown and
+reference expiry; RET from the suffix copies, while MOVE remains restricted
+to owned local base storage. LINK/SWAP/UNLINK keep normal pointer semantics.
+The current cleanup panel pins the suffix, delays peepholes for a complete
+binding census and treats borrowed/possible-carrier and implicit-window
+accesses as observation barriers. Owned-only regions still optimize;
+temporary growth across the suffix requires later provider-aware proof.
+
+`main() .locals=N .entry=program-default` declares a versioned executable
+program-root entry contract. With exposure, write `.locals=N .expose=name
+.entry=program-default` in that order on the same header. Only local `main`
+can carry one marker; an unknown value, duplicate or misplaced owner is an
+error. Marked main and module initializer are separate entry roles: the same
+procedure cannot also be named by `META_INITIALIZER`, in either record order.
+Typed `META_ENTRY_STATE` records contain the owning PROC, version 1 and
+program-default kind 1 at the procedure start, under required RXBIN007 feature
+bit 11. Linking remaps/preserves this record, including through source/inline
+stripping. Known executable P operands cannot name a marked main as an ordinary
+child, signal/breakpoint handler or logical inline activation.
+
+The existing `rxvm_run` is the checked program-entry API. Ordinary `rxvm_call`
+and dynamic child invocation cannot inherit into marked main. Entry establishes
+the canonical logical root policy and numeric defaults; it does not prove clean
+local backing, initializer success, or later effect absence. Initializers use
+their existing typed owner uniformly and need no second header marker.
+
+Conservative component/flag may-effects describe possible access and never
+prove a definition or kill. Successful-normal definitions, transport source
+availability, literal sources and conversion dependencies are separate optional
+facts. Unknown signal names and unresolved context dependencies remain unknown.
+String character lookup caches in `rxvalue` are VM-private implementation state;
+they are not published RXAS cursor components. `STRPOS` reads and writes its
+first operand's integer component for the start position and result.
+
+Owned locals begin semantically dirty on every normal procedure entry, even
+when recycled storage contains physical bytes. A defined component with
+unknown contents is distinct from dirty entry-dependent state. Argument
+binding borrows the caller's availability and never initializes a dirty actual.
+Whole register return transports components; the caller's typed use observes
+them. A dirty observed component needs the standard diagnostic/clear or an
+explicit unproved result.
+Shared normalization clears only proved dirty reads at the owning entry.
+Shared Level L normalization uses bounded normal control, retained handler cold
+entries and scoped handler may-read effects. It does not enumerate exact policy
+or saved-handler histories. Relevant unresolved values, bindings and physical
+owners remain unknown; an unavailable implicit-signal route census alone does
+not invalidate an independently proved normal value or owned-entry observation.
 
 ```c
 // Example buffer size handling in gen_instr()
@@ -182,6 +290,16 @@ optimizer repair. Adrian accepted the RXC-only inline transport and the public
 status-bit assertion contract on 2026-09-18; the explanatory probe does not
 reopen those decisions.
 
+The distinct optional `LP1;prepared=NAME;arity=N;result=0|1` convention uses that
+same opaque `.inline` string envelope and ordinary local RXAS procedures. It
+does not extend RXAS syntax, RXBIN records or the instruction set. RXAS owns
+assembly of both normal and prepared forms; the producer must preserve or
+invalidate its prepared contract across later transformations. LP1's stable
+borrowed input slots, result COPY, final void-RET seam and the opt-in native
+linker's structural responsibilities are specified in
+[retained native adapters](../../research/level-l/toolchain/native-tools/README.md). RXAS
+does not certify semantic equivalence between those two ordinary bodies.
+
 Source/debug metadata now has two separate identities:
 
 - `.srcstep` `step-id` is a module-local id for one concrete source anchor:
@@ -204,14 +322,90 @@ The RXAS spellings are:
 .traceevent "<kind>" <mode-mask> "<value-source>" "<value-type>" "<register-type>" <value-ref> <source-step-id> <clause-id> <flags> "<symbol>" "<resolved-name>"
 ```
 
+Direct inlining can additionally describe its static diagnostic call chain:
+
+```rxas
+.inlineframe 7 0 "provider.rxas" "helper" 42
+.inlinemap clone_begin,clone_end,7
+```
+
+`.inlineframe` fields are a nonzero module-local frame ID, parent frame ID
+(`0` means the containing physical procedure), diagnostic module and procedure
+names, and caller source-step ID (`0` means unavailable). Names are ordinary
+strings; they confer no executable binding or optimizer proof. `.inlinemap`
+maps a half-open physical instruction-cell range between labels to its deepest
+inline frame. Maps are disjoint; multiple ranges may name the same frame, and
+parent IDs describe nested copies. Emit each `.inlineframe` at the removed
+call's physical clone-entry anchor: its metadata address is the truthful
+fallback callsite coordinate when source text is stripped. Definitions, maps
+and all ancestor frames belong to one containing physical procedure; a map
+cannot cross a procedure boundary. IDs, parent acyclicity, names, source-step
+references and instruction boundaries are checked. These nonexecuting records
+use typed `META_INLINE_FRAME`/`META_INLINE_MAP` records and require RXBIN 007
+`INLINE_DIAGNOSTICS` bit 9. They survive source and compiler-inline stripping;
+source stripping clears the caller source-step reference. The VM reads this
+tree only for diagnostic reconstruction, with no per-call setup or heap work.
+Repeated `.srcstep` records with one ID may restore the same source anchor;
+their source payloads must agree when an inline frame references that ID.
+
+Executable cold exits use separate typed RXBIN 007 feature-12 records:
+
+```rxas
+clone_begin:
+    .inlineregion 1,0
+    .inlinerange clone_begin,clone_end,1
+    getnumdgts r8
+saved:
+    .inlineexit 1,saved,clone_end,0,"digits",r8
+    .inlineexit 1,saved,clone_end,1,"endlife",r3
+    .inlineexit 1,saved,clone_end,2,"link",r4,r9
+```
+
+`.inlineregion id,parent` defines a nonzero module-local executable region at
+the clone entry and records its current owning procedure; parent zero names
+that physical procedure. IDs are independent of diagnostic inline-frame IDs.
+`.inlinerange begin,end,id` supplies a half-open instruction range. One region
+may have several disjoint ranges. Every child range must fit within a parent
+range; unrelated regions cannot overlap, and ancestry stays in one procedure.
+Definitions must lie in one of their own ranges.
+
+`.inlineexit id,begin,end,order,"action",operands` applies only on a cold
+departure crossing that region, when its actual source PC is in the action's
+half-open phase. Nonoverlapping phases may reuse an order; active orders within
+one region are unique. The action names `digits`, `fuzz`, `form`, `case` and
+`standard` restore one numeric field from an integer literal or saved owned
+`rN` base. Effective FORM/CASE/STANDARD literals are 1 or 2. `endlife,rN`
+expires owned base backing without finalizing payloads. `unlink,slot`,
+`swap,slot,slot` and `link,slot,anchor` undo introduced pointer changes using
+the corresponding ordinary binding semantics. Binding slots use r/g/a banks;
+argument bounds are checked against the active frame before cleanup. Numeric
+saves and ENDLIFE cannot name borrowed private suffixes, globals or arguments.
+
+Phase boundaries describe changes in outstanding duties, such as completion
+of a GET save or ordinary normal-exit restoration; they need no per-instruction
+record. A phase must fit within one range of its region. The loader validates
+version 1, IDs/parents, procedure/storage ownership, boundaries, action operands
+and orders before publication; invalid active saved values or inactive/sibling
+destinations fail terminally on the cold path. These records survive source and
+compiler-inline stripping, and relocation updates their code/PROC references.
+Native optimization currently protects executable ranges and metadata-named
+storage as conservative barriers while allowing unrelated code to optimize;
+the generic target services own later cold-consumer optimization. There is no
+entry opcode/allocation, normal-return plan interpreter or new dispatch test.
+
 TRACE event records deliberately store compact codes, not presentation strings.
 Current event kinds include `A` assignment, `V` variable read, `C` resolved
 compound name, `L` literal, `O` binary operation, `P` prefix operation, `F`
 function result, and `M` message. The TRACE exit handler maps those to classic
 prefixes such as `>=>`, `>V>`, `>C>`, `>L>`, `>O>`, `>P>`, `>F>`, and `+++`.
 The mode mask controls visibility in modes such as Results and Intermediates.
-`value-source` is `R` for a register, `K` for a constant-pool value, or `N`
-when no value is attached. Register-backed events must name an actual available
+In current RXAS source, use `value-source` `R` for a register or `N` when no
+value is attached. The former `K` source form used an integer native
+constant-pool byte offset and is retired: both assemblers reject it regardless
+of that integer, including `-1`. There is no portable-symbol replacement or
+shadow native-offset map. Existing RXBIN 007 `K` records retain binary
+read/write compatibility; a legacy `K` disassembly is not an admitted RXAS
+source form. Register-backed events must name an actual available
 register at that address; handlers must not infer values from source text or
 scope metadata.
 
@@ -347,9 +541,13 @@ slot, not its string slot. Binary-memory VM instructions exposed at RXAS are:
 
 Indexes, offsets, and lengths are bytes and zero-based. The typed `bget*` and
 `bset*` instructions use canonical little-endian storage order; they do not use
-host-native struct layout, alignment, or padding. `bgetu8` is the strict
-counterpart to current `getbyte`: `getbyte` still returns `-1` for
-out-of-range reads, while typed reads raise `OUT_OF_RANGE`. Typed writes raise
+host-native struct layout, alignment, or padding. Both `bgetu8` forms trust
+the caller to supply an offset inside the source's logical byte extent. They
+capture one unsigned byte and write only I, preserving every other destination
+component and payload; no bounds check or catchable condition occurs.
+`getbyte` retains its `-1` result for out-of-range reads. Other typed reads
+raise `OUT_OF_RANGE`. Checked owners may use `bcheckrange` to admit a complete
+span and must skip the trusted reads on failure. Typed writes raise
 `OUT_OF_RANGE` when the field does not fit or when an integer value is outside
 the target storage type's range. `bgeti64`/`bseti64` are the Release 1 `.int`
 storage form. `bgetf32`/`bsetf32` store IEEE binary32 values and widen/narrow
@@ -435,6 +633,35 @@ inserts before that position. Bulk delete is strict: the requested range must
 fit inside the current attributes. Passing a count of zero is a no-op, but the
 index still must be in range. Invalid ranges raise `OUT_OF_RANGE`.
 
+Typed scalar access uses `igetattr1`, `fgetattr1`, `sgetattr1`
+`destination,index,object` and `isetattr1`, `fsetattr1`, `ssetattr1`
+`object,index,source`. Indexes are integer literals or registers; SET sources
+are registers or matching typed literals. The two `igetattr1` forms trust
+the caller/compiler to supply an index in `1..num_attributes`. They do not
+check bounds or raise a catchable condition. A checked caller can use
+`getattrs` and `ichkrng` before admission and must skip the read if validation
+fails. Initialized class-field access needs no additional per-read check.
+The other typed forms check bounds before any write and raise `OUT_OF_RANGE`.
+None of these transfers grows or rebinds a slot; growing array access retains
+`minlinkattr1` when a missing child must be created.
+Index and source are captured before a destination can overwrite either.
+I/F access changes only the selected integer/float component. S access owns
+bytes and logical metrics, resets its private lookup cache, and transfers only
+UTF-valid/count and normalization certificates; it preserves object-init and
+all unrelated status, native/reference, numeric and child state. There is no
+whole-value cleanup or native COPY hook. Existing opcode 406 retains its
+literal-index/register-source integer execution; other forms occupy 665–681.
+
+Consumers must retain hidden child reads/writes and string-status effects.
+The native use owner currently records GET as an opaque observation, which
+can conservatively refuse optional whole-procedure cleanup. Level L profiles
+publish an `attribute1` addressed reference; unresolved addresses retain the
+selected component/flag uncertainty. Cleanup also observes its coarse
+whole-value content shadow, so unrelated whole-value edits can be retained
+even when component domains are masked. This does not imply identity,
+lifetime or native-payload exposure. Compact local/aggregate rewrites stop at
+these accesses. These are precision limits, not extra runtime effects.
+
 ### Reference Helpers
 
 RXAS exposes the VM-first reference surface before any Rexx source syntax is
@@ -466,6 +693,14 @@ string operands are unescaped and validated before entering the constant pool;
 invalid UTF-8 is an assembly error with guidance to use `0x...` binary
 literals. Use `load rDst,0x...`, `freadb`, `fwriteb`, `sockrecvb`, or
 `socksendb` for arbitrary bytes.
+
+Single-quoted CHAR operands denote exactly one decoded byte. Accepted spellings
+reuse the existing string escape decoder, so `say '\n'` encodes newline byte
+10, while plain `say 'A'` encodes byte 65. Unknown escapes or a decoded width
+other than one byte are errors. This repairs the former native token constructor
+that returned a leading backslash without decoding; no character-token grammar
+or ISA change is introduced. RXDAS uses its existing quote/escape owner to render
+the accepted mapped byte escapes, including newline, back into character source.
 
 ### Symbol Tracking (AVL Trees)
 
@@ -637,6 +872,12 @@ integer setter and therefore clear reference/native payload components;
 `STRLEN` preserves other destination components. These entries describe the
 existing handlers and do not change VM or RXBIN semantics.
 
+The `INC; BR` fusion to `BCTP` retains both operations' continuation duty.
+Increment overflow preserves the integer; ignored overflow still takes the
+branch, while an installed handler may select its own destination. The VM owns
+that delivery/continuation contract, so assembler cleanup need not disable this
+fusion or reproduce the former fall-through defect.
+
 `RxOpEffects` uses the following guarantees:
 
 - `state` is `CLASSIFIED`, `CONSERVATIVE`, `RESERVED`, or `INTERNAL`.
@@ -648,6 +889,118 @@ existing handlers and do not change VM or RXBIN semantics.
   `rxop_effect_reads_operand()` and `rxop_effect_writes_operand()` rather than
   interpreting either representation directly. A consumer must account for
   two positions naming the same physical register.
+- Each explicit write has a value-writer kind: `SETTER` for a reviewed
+  resource-releasing setter, `FIELD` for a direct field/copy write, and
+  `UNKNOWN` for hidden, indexed, conditional or unreviewed implementations.
+  `NONE` means no explicit write. The canonical effect row owns this kind;
+  `rxop_value_writer()` and the generated Level L catalogue expose it per
+  operand. A setter can release an old reference/native payload and run its
+  finalizer. Conforming finalizers perform native cleanup without Rexx reentry
+  or catchable signals; resource release remains a value/ownership effect.
+  Stem string reads remain unknown because a successful output/source alias
+  skips the release, so no unconditional clear may be inferred.
+- Callback inventory is independent of intrinsic signals and opaque-effect
+  barriers. `RXOP_EFFECT_KNOWN` rows certify a complete route inventory;
+  ordinary rows retain an unknown route. `rxop_callback_obligations()` combines
+  that completeness with selector, host, invocation and other executable
+  callback routes. The reviewed `MINLINKATTR1 RRI`, `STOI RR/R`, `STOF R`
+  and packed `BSETI64 RRR`/`BSETF32 RRR` bodies have no Rexx callback route;
+  their intrinsic failure, attribute binding and binary mutation obligations
+  remain independent and may still be unknown. Transparent native COPY hooks
+  only clone/retain payload value and ownership: private allocation/refcounts
+  and destination installation
+  are allowed; source/other program-visible mutation, copy-count dependence,
+  Rexx reentry and queued/catchable signals are forbidden. COPY/BCOPY source
+  hooks, RETURN result/root copyback and retained-capacity cleanup therefore add
+  no Rexx callback route. Actual component, reference, readable-flag,
+  native-handle/value and lifetime transfers remain binding. Full COPY
+  preserves the complete source status word across native payload installation;
+  standalone setters and BCOPY retain their existing flag behavior. Native
+  PARSE cursor/handle identity
+  keeps its type-defined semantics; the VM-private UTF8 lookup cache is never
+  RXAS-visible and supplies no cache-reset proof obligation.
+  ABI-3 numeric synchronization is total and non-reentrant,
+  so it adds no callback cause at numeric setters or call ingress. Zero proves
+  no Rexx callback; a
+  nonzero mask is an obligation, not permission to discard or reorder work.
+  Return-source and root external copyback retain value/ownership effects,
+  without a hook-generated pending event or post-RET handler/skip route.
+  The shared rich ABI certificate still describes physical RETURN/retirement,
+  not the separate ROOT_RETURN active-argument copyback-read program. An
+  unproved root certificate reports
+  `target.abi.root.copyback.footprint.unrepresented`; consumers retain that
+  actual storage/liveness boundary. It is not COPY-hook reentry uncertainty.
+  A checked internal invocation can discharge the external-root classification
+  without changing the physical ABI rows or their order.
+  The three EXIT forms finish the execution directly after selecting the
+  integer process status. Their complete inventory has no Rexx callback or
+  caller-result COPY; the VM still performs its ordinary once-only frame and
+  native-resource cleanup. EXIT does not acquire RETURN semantics or a local
+  skip/handler continuation from that cleanup.
+  The native C point query `rxas_flow_callback_resources_at_instruction()`
+  reports no COPY/BCOPY callback obligations or recursive source-absence demand,
+  even for unknown or populated source trees. Explicit host, selection,
+  invocation and unresolved-provider routes retain their separate obligations.
+  Counted-call bounds likewise require an owned local count and unchanged
+  entry alias/reference effects to exclude initializer mutation. A later
+  scalar write does not restore that coarse no-escape proof; encoded fixed
+  calls retain their exact actual window without this count premise.
+  Reviewed raw numeric-context getters can have an empty inventory while
+  remaining opaque for other optimizer purposes. SAY/SAYX retain host routes.
+  `rxop_callback_preserves_signal_policy()` and generated catalogue
+  `callbackpreservessignalpolicy` separately describe complete public callback
+  routes that preserve the suspended physical frame's structural handler table.
+  SAY/SAYX bytes-output routes qualify; they can still
+  reenter through a new public VM entry and queue an interrupt. This fact does
+  not preserve register values/bindings, remove HOST/observer/output effects,
+  suppress pending signals or replace explicit instruction policy writes.
+  Under a checked inherited HALT policy, a queued signal stays terminal;
+  authored local handlers and backward edges remain ordinary CFG alternatives.
+  Handler-table COW installation/push/pop and pending-breakpoint updates do not
+  invoke their registered procedures during the update. Checked pointer/attribute
+  binding and raw scalar/status recipes likewise have no value hook; their
+  intrinsic range/overflow signals remain. Explicit substring writes only its
+  string buffer/cache, unlike alias-sensitive CONCAT's buffer-replacement path.
+  Unreviewed CONCAT implementations retain an unknown intrinsic callback
+  inventory; buffer replacement alone no longer creates a finalizer route.
+- `rxop_signal_contract()` describes intrinsic instruction signals.
+  The canonical context read/write inventory is independent: reviewed numeric
+  getters/setters, SAY/SAYX and MKREF have declared intrinsic context access.
+  SAY/SAYX byte output and MKREF reference identity work access no numeric
+  fields even while their intrinsic signal inventory remains unresolved.
+  The reviewed SAY/SAYX family also has no intrinsic operand/component writes
+  on failure. Its explicit empty failure footprint keeps unknown names,
+  delivery and checkpoints; unknown delivery alone cannot invent a descriptor
+  write into the input value. The execution wrapper's conservative callback
+  footprint remains unchanged.
+  Output locale/external dependencies, reference ownership and callback
+  envelopes remain separate; Level L still includes a possible callback's
+  complete numeric footprint. Unreviewed context access stays unknown.
+  `rxop_execution_signal_contract()` additionally accounts for ordinary callbacks that may
+  request an interrupt in the active context. Native CFG snapshots retain both
+  contracts; operation-caused callback edges use unknown names/checkpoints.
+  Callback normal and failure continuations invalidate current storage/value,
+  policy and effect versions. No post-setter constant or clear is attached to
+  a potentially rebound register. Local ENTRY provenance does not establish
+  absent resources on recycled backing. Transparent COPY is not a callback
+  source; native payload presence still carries value/ownership duties.
+  Resource-release obligations stay independent, including ownership in inactive capacity.
+  The bounded normal-return public-ABI profile for reviewed callbacks preserves the
+  suspended frame's pointer coordinates and structural handler policy while
+  invalidating pointees and retaining pending interrupt/control uncertainty.
+  The former cleanup-only setter postwrite callback profile is empty: conforming
+  finalizers cannot reenter to rebound its receiver or create reference state.
+  This does not describe a delivered handler or resumed exceptional edge. The additive
+  `rxas_flow_callback_resources_at_instruction()` checks only exact incoming
+  owner/epoch resource facts (or explicitly requested normal-after conditions);
+  its after-condition never claims the completed callback did not execute.
+  Static callback CFG edges and effect versions remain conservative.
+- Component-write knownness is separate from those access masks: a pointer-slot
+  restore can have a known empty pointee-write set. IGETUNLINK reads its second
+  operand's integer, restores that slot, then writes only the first operand's
+  integer; it does not acquire value-copy/finalizer hooks from the slot write.
+  ISETUNLINK directly copies the integer before restoring its destination slot;
+  unlike ILOADSETUNLINK's setter it has no payload-release or opaque effect.
 - `kills` is a proof set: every named operand is definitely overwritten
   without reading its previous value. It is always a subset of `writes` and is
   deliberately narrower than possible writes.
@@ -698,6 +1051,11 @@ from an alias that is merely possible. The same component-write helper owns
 fresh queries and cached-query revalidation. Exact private-local identities and
 the existing dynamic/reference effect model remain separate. The
 `entry_alias_runtime` optimized/unoptimized regression covers this boundary.
+Native sparse-storage diagnostics can report an exact symbolic SITE without
+resolving its physical pointee or proving it disjoint from BASE storage. Full
+COPY and other resource/lifetime operations conservatively invalidate such
+dynamic identity proofs even without Rexx callbacks; this is an existing native
+precision limit, not a change to the VM's pointer table.
 
 The [maintainability review](../planning/release-1/optimization-maintainability-and-fusion-ownership.md)
 describes the existing fact/proof/typed-plan/transaction interfaces and proposed
@@ -797,6 +1155,37 @@ request it when their candidate census admits those routes; tests may also
 request it explicitly. Structural analysis itself does not rewrite queued
 records or RXBIN output.
 
+An additive internal analysis can build a declared-entry policy view with
+`rxas_flow_entry_profile_create()` and `rxas_flow_procedure_entry_view()`.
+The opaque profile binds an exact live raw owner/epoch to a caller-declared
+uniform HALT or IGNORE policy and an ordinary activation without handler-entry
+ingress. It never infers VM defaults or fresh resources from `.main`. Profiles
+borrow their source owner; frozen views own copied graph descriptors and the
+entry premise but, like raw graphs, borrow the stable input queue and tokens.
+The raw optimizer graph and its default callers remain unchanged.
+
+`assembler/rxas_flow_policy_view.c` solves structural policy reachability from
+that seed before SSA. A bounded monotone worklist joins per-name policy classes
+and revisits backedges; authored handlers, unknown policy writes and genuine
+callbacks retain conservative alternatives. Failure, stale/foreign ownership
+or exhausted work returns no view, leaving the raw graph usable. Edge causes
+separate intrinsic failure from callback delivery and retain the producer,
+checkpoint and policy response. Ordinary public callbacks such as SAY/SAYX can
+queue an interrupt for dispatch after opcode completion in an ordinary frame.
+Their HALT alternative is terminal; IGNORE resumes with the normal posthook
+state. The checkpoint precedes delivered-handler effects: CALL/action handler
+resumption always havocs state, and raw intrinsic before/partial failures keep
+their independent phases. No resource or SSA absence query controls this
+worklist, and a view supplies neither resource freshness nor a no-hook theorem.
+Repeated record walks and policy-name byte scans consume the same work budget.
+Signal property `POLICY_WRITE` (8) denotes a structural handler-table transfer;
+`PENDING_WRITE` (32) denotes pending-bit control. Bare `BPON` and `BPOFF`
+retain their typed BREAKPOINT-enable-existing/disable effects but only set or
+clear the pending bit, preserving an installed handler. Neither observes
+physical code or frames; their opaque effects and optimizer barriers remain
+observable. `BPON procedure()` installs a handler and retains its separate
+structural-policy and DEBUG observation contracts.
+
 Stage 4 adds `assembler/rxas_flow_signal.c`, a second demand-driven epoch
 cache layered on the structural result. Handler policy is modeled as a sparse
 write-once chain with entry, write, phi and clobber definitions. Procedure
@@ -804,6 +1193,47 @@ entry is an explicit inherited-unknown policy parameter. Static/literal
 handler installation produces an exact named action; unresolved opcodes
 clobber the whole policy. Parallel normal and signal-skip edges remain distinct
 phi inputs even when Stage 3 correctly reports one unique predecessor block.
+A raw signal-skip edge includes resumption after an inherited CALL/action
+handler, not just IGNORE. Its producer's before-write checkpoint does not
+preserve suspended caller bindings or values across that handler: even owned
+locals can be reached through `METALINKPREG`. Initialized-receiver guard proofs
+therefore require no intervening resumed-handler route. Explicit HALT,
+SILENT_HALT and IGNORE retain their separate no-handler continuation facts;
+a public procedure named `main` does not imply any of them.
+This qualification belongs to mutable initialization/type and range-guard
+premises, not all raw SSA clients. A single object producer is a
+storage-qualified boundary; alternative producer IDs alone are not. The
+multi-producer object proof checks the relevant prefix rather than hiding a
+mutation behind a later factory for another storage. Shared raw SSA identities
+do not certify arbitrary resumed-handler mutation for other edits.
+
+Integer range values and both bounds, and binary range payloads, offsets and
+widths, independently retain their own producer-to-guard no-resume obligation.
+An empty binary interval needs no payload fact after its offset and width have
+been qualified; literal-only premises have no suspended-storage obligation.
+Range certificates distinguish operand roles and the exact component ValueId
+and nonzero storage identity. Reuse requires a dominating, fully proved guard
+and a safe interval; successful range inclusion does not certify an earlier
+SSA constant. Adjacent repeated checks may reuse actual range success only
+when their corresponding coordinates and storage match and every candidate
+visit passes through that generator. Other repeated-range dependencies retain
+the conservative prefix check, including handlers before the first guard and
+backedges that bypass it. Unknown policy, callbacks and unavailable proof keep
+the affected guard. Existing nonempty binary-literal payload precision remains
+separate: a partial-write `LOAD_REG_BINARY` failure may leave its length
+unproved even when an unrelated overflow is ignored.
+The existing M08 exact-type producer path also still uses status provenance;
+its separate `OBJECT_TYPE` descriptor projection is unverified. In particular,
+`ACOPY` transports status without changing the runtime descriptor, so no
+stronger descriptor-projection claim follows from this resume qualification.
+Named policy answers are retained lazily by exact owner/epoch and canonical
+signal name. Already resolved answers remain usable after unrelated queries;
+M08 charges newly performed solver work to its own proof budget. Mutable query
+work/cache bytes remain in the metrics API and guard diagnostics; the canonical
+signal-policy dump describes immutable structure independently of query history.
+Guard interval
+certificates reuse a prior dominating answer for the same component ValueId,
+so repeated straight-line guards do not rescan the whole prefix.
 Cyclic phi queries defer the backedge identity and merge external definitions,
 which preserves an unchanged loop policy without using source order as proof.
 
@@ -890,8 +1320,12 @@ dominated successful repetition, equivalent scalar-constant writes,
 speculatability, loop must-execute and loop component invariance.  Proof keys
 name symbolic `StorageId`s; result records
 name the generator/candidate `ValueId`s, effect identities and a stable failure
-reason.  Value and effect phis are compared through conservative reduction and
-equivalent leaf sets rather than numeric identity or source order.  Stale
+reason. Value and effect equality retains exact identities, proven wrapper
+reductions and a common single leaf. Equal unordered sets of static writers do
+not prove correlated edge selection or loop iteration; unsupported multileaf
+correspondence remains unproved. The finite changed-key runtime control keeps
+successive `Key.2`/`Key.3` materializations distinct in optimized and ordinary
+assembly. Stale
 epochs, invalid control, unsupported signal dependencies, allocation failure
 and work-budget exhaustion return an unavailable or rejected proof and cannot
 enable a rewrite.
@@ -976,9 +1410,10 @@ displaced components, redirectable result uses, and compatible call, signal,
 context, reference, metadata and TRACE observations. The consumer validates
 the complete plan, retargets the derivation to the original source, redirects
 all proved result uses, removes only matching derived-value TRACE events, and
-deletes the copy as one transaction. The first production case is
-`dcopy temporary,source` followed by `dtos temporary`; the mechanism is
-component- and derivation-metadata driven rather than mnemonic-specific.
+deletes the copy as one transaction. Integer/float copies followed by
+`itos`/`ftos` provide the current no-hook positive controls. Decimal-provider
+operations retain their published unknown callbacks and are not admitted by
+this proof. The mechanism remains component- and derivation-metadata driven.
 Reference objects are a separate observation from register-to-storage aliases:
 an earlier `mkref` may keep either storage visible even when the register alias
 census is one. X01 therefore rejects a placement when such a reference-creation
@@ -994,6 +1429,15 @@ Source order and register-number equality are not proofs. A changed component,
 reference or alias exposure, relevant call-window observation, unowned TRACE
 event, irreducible/no-common loop, stale epoch or exhausted capability rejects
 the candidate.
+
+Private cache growth preserves every procedure header sharing the physical
+entry. For unequal original local extents, the fresh cell starts at their
+maximum and every header grows by one common delta sufficient for the minimum
+to own it. Their differences remain intact. Actual ambiguous raw R, TRACE,
+fixed-register or packed-selector uses and declared private suffixes prevent
+that optional growth; unequal headers alone are not a whole-procedure veto.
+The final assembler packs G/A coordinates and admitted implicit local selectors
+against the resulting layout, preserving their original entry-relative meaning.
 
 Accepted candidates sharing one seed are planned against the same immutable
 epoch and receive one new private local. The seed CONCAT, its exact TRACE event
@@ -1019,9 +1463,22 @@ barrier.  `call1` through `call4` create unknown component definitions for
 their explicit actual arguments.  A range call records its local call-window
 base and uses a statically constant count when available; an unknown count
 conservatively covers every later local.  Storage outside the argument window
-may remain provably unchanged.  Normal and failure continuations use the same
+may remain provably unchanged. Normal and failure continuations use the same
 argument exposure rule, so signal edges cannot recover a value the callee may
-have changed.
+have changed. Constant bounds additionally require an owned local count with
+no preceding alias/reference escape effect: module initialization runs before
+the VM captures that count. Without that precision the window remains open;
+a scalar reload alone does not revoke an escaped reference.
+
+Ordinary calls use their canonical actual/result, prefix and frame contracts
+through callback uncertainty. They preserve the suspended caller's slot
+coordinates and frame-local policy while advancing reference/external/provider
+effects and clobbering exposed values. A combined fused-call failure cannot
+promise its prefix ran when target validation can fail first; successful
+continuations retain the exact mapping. Delivered returning handlers retain
+their separate conservative effects. Opaque decimal-provider operations remain
+unknown; explicit `unlink` followed by a scalar definition can recover owned
+base facts without assuming provider purity.
 
 The NR-27 register universe distinguishes local (`r`), argument (`a`) and
 global (`g`) register classes and tracks integer, float, string, decimal,
@@ -1062,6 +1519,12 @@ does not invent a normal numeric-context write for an otherwise classified
 opcode. A register-backed TRACE event observes only the component named by its
 value type; the event remains present and does not automatically observe every
 representation inside the value.
+Possible callback, alias and call-window writes retain the prior component as
+one input of an ordinary value phi, alongside an unknown mutation. They do not
+prove that the old definition is dead. The same rule covers captured CALL
+actuals and results (a void return can leave the result unchanged). Definite
+setters and field writes still replace the component. This keeps sparse
+liveness conservative without treating every callback as a rewrite veto.
 
 TRACE observation is profile-sensitive. In an optimised assembly, a rewrite
 may omit, combine or relocate an event when it removes or moves the operation
@@ -1095,7 +1558,11 @@ The first larger-domain case is `itod`. Both bundled decimal plugins implement
 integer-to-decimal conversion for every integer, with allocation failure
 handled by the VM panic convention. `itod` and the same-function `btod`
 therefore clear stale backend diagnostics and are total non-signalling
-operations; their values still depend on numeric context and plugin identity.
+intrinsic operations; their values still depend on numeric context and plugin
+identity. This does not certify arbitrary provider callbacks as non-reentrant
+or non-signalling. Their unknown execution effects remain, so the native
+repetition consumer retains them; ABI-3 purity applies only to numeric-context
+synchronization.
 Signalling conversion families remain rejected where the first successful
 continuation does not dominate the repetition. `btoi` and `itob` remain
 rejected pending a distinct proof that repeating their same-component
@@ -1160,15 +1627,43 @@ fact engine:
 - a repeated one-register `itos` is removed only under the storage-identity,
   integer/string-component and numeric-context proof described above;
 - unreachable instructions, TRACE records and source-step records are removed
-  only when the entire procedure CFG is complete; and
-- dead-result deletion remains disabled because a nominal numeric destination
-  write may release hidden reference or native-payload state even when its
-  numeric result is dead.
+  only when the entire procedure CFG is complete;
+- exact integer compare/branch fusion may discard its unobserved local result
+  setter after the unique/unescaped storage, complete use, TRACE, signal and
+  call-window proofs pass. The canonical callback inventory must be empty;
+  descriptor/native cleanup may wait for physical retirement without declaring
+  dirty components absent. Actual source COPY value/ownership effects and
+  genuine unknown callback routes remain distinct; and
+- general dead-result deletion remains disabled: numeric liveness alone does
+  not establish those storage, observation and cleanup obligations.
 
 Every admitted rewrite removes at least one executable instruction and inserts
 none, so fixed-point iteration terminates by a strictly decreasing instruction
 count. `rxas -d` prints per-candidate accept/reject reasons and a per-procedure
 summary. `-n` bypasses both the local and whole-procedure optimizers.
+
+The seven integer add/subtract/multiply forms (RRR/RRI and subtraction RIR)
+write only the destination I component on success. They preserve other scalar
+components, flags, references and native payloads, including a recycled slot's
+prior payload. Genuine overflow still occurs before the write; explicit cleanup
+and general setters retain their independent retirement duties. Division,
+increment/decrement and other numeric families keep their existing contracts.
+
+The canonical `rxop_integer_identity()` projection owns the immediate identities
+`iadd d,s,0`, `isub d,s,0` and `imult d,s,1`. One numeric descriptor encodes the
+source/literal operand roles and required literal, with zero for no identity.
+The existing catalogue generator exports that additive query without changing
+packed rows or RXBIN metadata. Native local assembly applies a cheap RRI
+shape/literal gate before the query; rich cleanup queries selected instructions
+by numeric opcode and materializes original operands only on a hit. Both emit
+`icopy d,s`, or remove the operation when both operands name the same register
+bank/index. These exact identities
+cannot overflow and need no destination-emptiness, lifetime or point-state proof.
+Native queue compaction leaves adjacent source/TRACE/control records in place.
+Rich cleanup retains its existing partial diagnostic-mapping policy, including
+omission of register-value TRACE descriptors; executable TRACE evaluation and
+settings are unchanged. Nonidentity arithmetic keeps its required failure and
+destination duties.
 
 NR-18 adds one reverse direction for surviving `icopy`/`fcopy` records. For an
 immediately adjacent, metadata-classified, non-signalling, context-neutral,
@@ -1184,9 +1679,9 @@ Scalar producers such as `load` and integer comparisons release reference and
 native-payload state, whereas `icopy`/`fcopy` write only their typed component.
 Producer forwarding therefore also proves that every component cleared by the
 producer is already absent in both the discarded temporary and the final
-destination. Fresh local entry storage supplies a known empty state;
-arguments, globals, aliases and unknown or previously populated storage fail
-closed. This hidden-cleanup condition is part of opcode metadata and prevents
+destination. Explicit component clears can establish known empty cleanup state;
+dirty local entry alone does not. Arguments, globals, aliases and unknown or
+previously populated storage fail closed. This hidden-cleanup condition is part of opcode metadata and prevents
 typed liveness alone from changing lifetime behaviour.
 
 Copy rewrites proved from one graph may be applied in the same iteration only
@@ -1209,8 +1704,9 @@ opcodes to be total and context-neutral, and the local result storage to be
 unaliased. A source may share that storage only when it is the same physical
 result register and component SSA supplies the exact pre-write integer
 `ValueId`; the fused branch then reads that incoming value rather than the
-materialized Boolean. Every reference/native payload cleared by materializing
-the Boolean must already be absent. The result integer `ValueId` may have only
+materialized Boolean. Its complete callback inventory must be empty, and only
+cleanup of reference/native ownership may be deferred to physical retirement;
+the proof does not declare dirty values absent. The result integer `ValueId` may have only
 the branch read and, under the selected TRACE
 policy, any number of precisely matching result events between compare and
 branch. The immutable plan records and revalidates those events, deletes them
@@ -1232,7 +1728,7 @@ recursive read-before-kill solver and its keyhole rules have been removed.
 
 `test_rxop_metadata` is generated from `op_table` and both complete sidecars so
 instructions cannot be added without mechanically aligned effect and signal
-entries. The signal sidecar records the integer fused branches as
+entries. The signal sidecar records the integer fused comparison/branch forms as
 non-signalling, decimal literal load as plugin-signalling and decimal copy as
 total/non-signalling, while one- and two-register integer-to-float conversion
 and float comparison are also non-signalling in the current VM handlers. The
@@ -1246,8 +1742,9 @@ by `acopy rA,rB` is reduced to the full copy for hand-written or legacy RXAS.
 This is the closed K06 classification, not a proof-service consumer. Opcode
 metadata records full `COPY` as reading/writing every component and `ACOPY` as
 reading/writing only `RXOP_COMPONENT_ATTRIBUTES`; both are non-signalling. The
-VM handlers confirm `copy_value()` assigns `status.all_type_flags` before
-`ACOPY` would repeat that exact assignment. The declarative rule captures the
+VM handlers confirm `copy_value()` preserves the complete source status word,
+including across native payload cloning, so `ACOPY` would repeat that exact
+assignment. The declarative rule captures the
 same source/destination pair and permits no intervening executable instruction.
 `test_rxop_metadata` locks the subset/non-signalling invariant, while the
 focused optimizer fixture locks different-source, different-target and
@@ -1317,12 +1814,21 @@ Signal support adds action-aware and dynamic-name forms:
   in `rPayload` and module/address from a VM-bound `.runtime_signal` created by
   `sigbrv`. Preserve attributes and explicit text/binary length, including NUL,
   with ordinary register-payload SIGNAL copy semantics. The requested tag may
-  differ from the origin tag. Invalid names and origins retain their respective
-  `INVALID_SIGNAL_CODE`/`INVALID_ARGUMENTS` errors at the current instruction;
+  differ from the origin tag. Invalid names and origins terminate the current
+  VM run with `INVALID_SIGNAL_CODE`/`INVALID_ARGUMENTS` at the current instruction;
   ordinary `signal` keeps its existing source and payload behavior
 
-Unknown dynamic names raise `INVALID_SIGNAL_CODE`. Literal `signal "NAME"`
-forms are still assembled directly against the static signal table.
+Unknown dynamic names, including a valid prefix followed by embedded NUL bytes,
+terminate the current VM run with `INVALID_SIGNAL_CODE`. Signal-management
+instruction misuse, unmatched named POP, allocation and native-mode failures
+likewise bypass installed handlers and retain embedding cleanup. A valid
+requested SIGNAL remains catchable; untaken conditional forms do not validate
+or raise their name. The canonical signal property
+`RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL` marks terminal `static_names`
+alternatives separately from an operand-selected requested event. Pure policy
+setters have normal/terminal continuations; bare BPON/BPOFF retain pending-bit
+behavior. SIGRET is retired with opcode 502 reserved; source and stale binaries
+are rejected. SIGCALLBR remains supported.
 
 Optimiser rule operands use lowercase `r` for a captured register. Uppercase
 `R`, `G`, and `A` match literal local/global/argument register numbers. The

@@ -7,5 +7,5 @@ callback_impl: class implements .callback
   *: factory
     return
   apply: method = .int
-    arg value = .counter
+    arg expose value = .counter
     return value.add(1)

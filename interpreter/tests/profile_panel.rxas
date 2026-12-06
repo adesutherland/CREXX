@@ -1,0 +1,48 @@
+/* Independent input for the selected VM work panel. */
+.globals=0
+.meta "profile_panel.main"="b" ".int" main() ""
+.meta "profile_panel.worker"="b" ".object" worker() "buffer=.object"
+
+.meta "profile_panel.fault"="b" ".void" fault() ""
+
+main() .locals=9
+    getattrs r3,a1
+    bne try_bad_move,r3,0
+    load r0,0x01020304
+    load r5,1
+    copy r6,r0
+    call r4,worker(),r5
+    blen r7,r4
+    bne bad,r7,13
+    load r7,1
+    bgetu8 r8,r4,r7
+    bne bad,r8,1
+    load r7,12
+    bgetu8 r8,r4,r7
+    bne bad,r8,0
+    ret 0
+bad:
+    ret 1
+try_bad_move:
+    call fault()
+    ret 2
+
+worker() .locals=4
+    load r0,65
+    bresize a1,r0
+    load r0,3
+    bresize a1,r0
+    load r0,13
+    bresize a1,r0
+    load r1,1
+    load r2,2
+    bmemmove a1,r1,r2
+    move r3,a1
+    ret r3
+
+fault() .locals=3
+    load r0,0x01
+    load r1,4
+    load r2,1
+    bmemmove r0,r1,r2
+    ret

@@ -5,6 +5,9 @@
  */
 
 #include "rxbin.h"
+#include "rxbin_inline_private.h"
+#include "rxbin_records_private.h"
+#include "rxinline_recipe.h"
 #include "rxsha256.h"
 
 #include <limits.h>
@@ -318,7 +321,7 @@ static uint64_t rxbin007_read_u64_at(const unsigned char *data) {
 }
 
 static int rxbin007_is_metadata(enum const_pool_type type) {
-    return type >= META_FUNC && type <= META_AUTOLOAD;
+    return type >= META_FUNC && type <= META_INLINE_EXIT;
 }
 
 static size_t rxbin007_bounded_strlen(const char *text, size_t available) {
@@ -379,7 +382,14 @@ static int rxbin007_scan_pool(rxbin007_pool *pool, const char *context) {
         }
         entry = (chameleon_constant *)(pool->data + offset);
         minimum = sizeof(chameleon_constant);
-        if (entry->type < STRING_CONST || entry->type > META_AUTOLOAD ||
+        if (entry->type == META_INLINE_FRAME) minimum = sizeof(meta_inline_frame_constant);
+        if (entry->type == META_INLINE_MAP) minimum = sizeof(meta_inline_map_constant);
+        if (entry->type == META_INLINED_PRIVATE) minimum = sizeof(meta_inlined_private_constant);
+        if (entry->type == META_ENTRY_STATE) minimum = sizeof(meta_entry_state_constant);
+        if (entry->type == META_INLINE_REGION) minimum = sizeof(meta_inline_region_constant);
+        if (entry->type == META_INLINE_RANGE) minimum = sizeof(meta_inline_range_constant);
+        if (entry->type == META_INLINE_EXIT) minimum = sizeof(meta_inline_exit_constant);
+        if (entry->type < STRING_CONST || entry->type > META_INLINE_EXIT ||
             entry->size_in_pool < minimum || (entry->size_in_pool & 7u) ||
             entry->size_in_pool > pool->size - offset) {
             rxbin007_set_error("RXBIN 007 %s has an invalid constant entry at offset %lu",
@@ -831,6 +841,56 @@ static int rxbin007_encode_entry_payload(const rxbin007_pool *pool,
                    rxbin007_u32(payload, entry->active_end_column) &&
                    rxbin007_u32(payload, entry->flags);
         }
+        case META_INLINE_FRAME: {
+            const meta_inline_frame_constant *entry = (const meta_inline_frame_constant *)base;
+            return rxbin007_u32(payload, entry->frame_id) &&
+                   rxbin007_u32(payload, entry->parent_id) &&
+                   rxbin007_u32(payload, entry->callsite_step_id) &&
+                   rxbin007_payload_ref(payload, pool, entry->module_name) &&
+                   rxbin007_payload_ref(payload, pool, entry->procedure_name);
+        }
+        case META_INLINED_PRIVATE: {
+            const meta_inlined_private_constant *entry = (const meta_inlined_private_constant *)base;
+            return rxbin007_payload_ref(payload, pool, entry->procedure) &&
+                   rxbin007_payload_ref(payload, pool, entry->provider) &&
+                   rxbin007_u32(payload, entry->local_index) &&
+                   rxbin007_u32(payload, entry->global_index) &&
+                   rxbin007_u32(payload, entry->owned_locals);
+        }
+        case META_ENTRY_STATE: {
+            const meta_entry_state_constant *entry = (const meta_entry_state_constant *)base;
+            return rxbin007_payload_ref(payload,pool,entry->procedure) &&
+                   rxbin007_u32(payload,entry->version) && rxbin007_u32(payload,entry->kind);
+        }
+        case META_INLINE_MAP: {
+            const meta_inline_map_constant *entry = (const meta_inline_map_constant *)base;
+            return rxbin007_u64(payload, (uint64_t)entry->start) &&
+                   rxbin007_u64(payload, (uint64_t)entry->end) &&
+                   rxbin007_u32(payload, entry->frame_id);
+        }
+        case META_INLINE_REGION: {
+            const meta_inline_region_constant *entry = (const meta_inline_region_constant *)base;
+            return rxbin007_payload_ref(payload,pool,entry->procedure) &&
+                   rxbin007_u32(payload,entry->version) &&
+                   rxbin007_u32(payload,entry->region_id) &&
+                   rxbin007_u32(payload,entry->parent_id);
+        }
+        case META_INLINE_RANGE: {
+            const meta_inline_range_constant *entry = (const meta_inline_range_constant *)base;
+            return rxbin007_u64(payload,(uint64_t)entry->start) &&
+                   rxbin007_u64(payload,(uint64_t)entry->end) &&
+                   rxbin007_u32(payload,entry->region_id);
+        }
+        case META_INLINE_EXIT: {
+            const meta_inline_exit_constant *entry = (const meta_inline_exit_constant *)base;
+            return rxbin007_u64(payload,(uint64_t)entry->start) &&
+                   rxbin007_u64(payload,(uint64_t)entry->end) &&
+                   rxbin007_u32(payload,entry->region_id) && rxbin007_u32(payload,entry->order) &&
+                   rxbin007_u32(payload,entry->kind) && rxbin007_u32(payload,entry->field) &&
+                   rxbin007_u32(payload,entry->source) && rxbin007_u32(payload,entry->bank1) &&
+                   rxbin007_u32(payload,entry->index1) && rxbin007_u32(payload,entry->bank2) &&
+                   rxbin007_u32(payload,entry->index2) && rxbin007_u64(payload,(uint64_t)entry->literal);
+        }
         case META_TRACE_EVENT: {
             const meta_trace_event_constant *entry = (const meta_trace_event_constant *)base;
             uint32_t value_constant_id;
@@ -946,6 +1006,10 @@ static int rxbin007_pool_operand_type(OperandType type) {
            type == OP_DECIMAL || type == OP_BINARY;
 }
 
+static int rxbin007_retired_opcode(int opcode) {
+    return opcode == 502 || (opcode >= OP_RESERVED_661 && opcode <= OP_RESERVED_664);
+}
+
 static uint32_t rxbin007_opcode_features(int opcode) {
     switch (opcode) {
         case OP_CALL1_REG_FUNC_REG:
@@ -1003,6 +1067,10 @@ static int rxbin007_encode_instructions(const module_file *module,
 
         opcode = instructions[index].instruction.opcode;
         if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS) return 0;
+        if (rxbin007_retired_opcode(opcode)) {
+            rxbin007_set_error("RXBIN 007 retired opcode %d", opcode);
+            return 0;
+        }
         *feature_flags |= rxbin007_opcode_features(opcode);
         format = rxbin_opcode_format(opcode);
         operand_count = rxop_format_operand_count(format);
@@ -1075,9 +1143,22 @@ static int rxbin007_encode_instructions(const module_file *module,
                 token = graph_id;
             } else if (rxbin007_pool_operand_type(rxop_format_operand_type(format, operand_index))) {
                 uint32_t constant_id;
+                const chameleon_constant *entry;
                 if (!rxbin007_pool_find_id(pool, operand->index, &constant_id)) {
                     rxbin007_set_error("RXBIN 007 instruction has an invalid constant offset");
                     return 0;
+                }
+                entry = pool->entries[constant_id].entry;
+                if (rxop_format_operand_type(format, operand_index) == OP_FUNC &&
+                    entry->type == BINARY_CONST) {
+                    rxinl_qualified_proc_view qualified;
+                    const string_constant *binary = (const string_constant *)entry;
+                    if (!rxinl_qualified_proc_decode(binary->string,
+                                                    binary->string_len, &qualified)) {
+                        rxbin007_set_error("RXBIN 007 instruction has an invalid qualified procedure");
+                        return 0;
+                    }
+                    *feature_flags |= RXBIN007_FEATURE_INLINE_SCOPES;
                 }
                 token = constant_id;
             } else if (rxop_format_operand_type(format, operand_index) == OP_INT) {
@@ -1204,10 +1285,11 @@ static int rxbin007_pack_sections(rxbin007_section *sections) {
     return 1;
 }
 
-static int rxbin007_write_container(rxbin007_section *sections,
+static int rxbin007_build_container(rxbin007_section *sections,
                                     size_t module_count,
                                     uint32_t feature_flags,
-                                    FILE *file) {
+                                    rxbin_byte_buffer *result,
+                                    size_t limit) {
     rxbin_byte_buffer output;
     static const unsigned char zeros[304] = {0};
     uint64_t file_size;
@@ -1215,6 +1297,17 @@ static int rxbin007_write_container(rxbin007_section *sections,
 
     rxbin_byte_buffer_init(&output);
     if (!rxbin007_pack_sections(sections)) goto error;
+    file_size = sizeof(zeros);
+    for (i = 0u; i < RXBIN007_SECTION_COUNT; i++) {
+        uint64_t padding = (8u - (file_size & 7u)) & 7u;
+        if (file_size > UINT64_MAX - padding ||
+            sections[i].bytes.size > UINT64_MAX - file_size - padding) goto error;
+        file_size += padding + sections[i].bytes.size;
+    }
+    if (file_size > limit) {
+        rxbin007_set_error("RXBIN_LIMIT: encoded output exceeds the explicit byte limit");
+        goto error;
+    }
     if (!rxbin_byte_buffer_append_bytes(&output, zeros, sizeof(zeros))) goto error;
     for (i = 0u; i < RXBIN007_SECTION_COUNT; i++) {
         if (!rxbin007_align(&output, sections[i].alignment)) goto error;
@@ -1241,11 +1334,7 @@ static int rxbin007_write_container(rxbin007_section *sections,
             !rxbin007_put_u64(&output, row + 24u, sections[i].bytes.size) ||
             !rxbin007_put_u64(&output, row + 32u, sections[i].expanded_size)) goto error;
     }
-    if (fwrite(output.data, 1u, output.size, file) != output.size) {
-        rxbin007_set_error("RXBIN 007 cannot write the output container");
-        goto error;
-    }
-    rxbin_byte_buffer_free(&output);
+    *result = output;
     return 1;
 
 error:
@@ -1254,10 +1343,738 @@ error:
     return 0;
 }
 
-int write_modules(module_file *const *input_modules,
+static int rxbin007_write_container(rxbin007_section *sections,
+                                    size_t module_count,
+                                    uint32_t feature_flags,
+                                    FILE *file) {
+    rxbin_byte_buffer output;
+    if (!rxbin007_build_container(sections, module_count, feature_flags,
+                                  &output, SIZE_MAX)) return 0;
+    if (fwrite(output.data, 1u, output.size, file) != output.size) {
+        rxbin007_set_error("RXBIN 007 cannot write the output container");
+        rxbin_byte_buffer_free(&output);
+        return 0;
+    }
+    rxbin_byte_buffer_free(&output);
+    return 1;
+}
+
+typedef struct rxbin007_inline_frame_check {
+    const meta_inline_frame_constant *record;
+    size_t owner;
+    unsigned char color;
+} rxbin007_inline_frame_check;
+
+typedef struct rxbin007_inline_step_check {
+    uint32_t id;
+    const meta_source_step_constant *record;
+    unsigned char ambiguous;
+} rxbin007_inline_step_check;
+
+static int rxbin007_inline_frame_compare(const void *a, const void *b) {
+    uint32_t x = ((const rxbin007_inline_frame_check *)a)->record->frame_id;
+    uint32_t y = ((const rxbin007_inline_frame_check *)b)->record->frame_id;
+    return x < y ? -1 : x > y;
+}
+static int rxbin007_inline_map_compare(const void *a, const void *b) {
+    const meta_inline_map_constant *x = *(const meta_inline_map_constant *const *)a;
+    const meta_inline_map_constant *y = *(const meta_inline_map_constant *const *)b;
+    return x->start < y->start ? -1 : x->start > y->start;
+}
+static int rxbin007_inline_step_compare(const void *a, const void *b) {
+    uint32_t x = ((const rxbin007_inline_step_check *)a)->id;
+    uint32_t y = ((const rxbin007_inline_step_check *)b)->id;
+    return x < y ? -1 : x > y;
+}
+static int rxbin007_inline_size_compare(const void *a, const void *b) {
+    size_t x = *(const size_t *)a, y = *(const size_t *)b;
+    return x < y ? -1 : x > y;
+}
+static size_t rxbin007_inline_frame_find(const rxbin007_inline_frame_check *frames,
+                                        size_t count, uint32_t id) {
+    size_t low = 0u, high = count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2u;
+        uint32_t value = frames[middle].record->frame_id;
+        if (value < id) low = middle + 1u;
+        else high = middle;
+    }
+    return low < count && frames[low].record->frame_id == id ? low : SIZE_MAX;
+}
+static size_t rxbin007_inline_owner(const size_t *starts, size_t count, size_t address) {
+    size_t low = 0u, high = count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2u;
+        if (starts[middle] <= address) low = middle + 1u;
+        else high = middle;
+    }
+    return low ? low - 1u : SIZE_MAX;
+}
+static int rxbin007_inline_name(const module_file *module, size_t offset) {
+    const string_constant *text;
+    size_t header = offsetof(string_constant, string);
+    if (offset > module->header.constant_size ||
+        module->header.constant_size - offset < header + 1u) return 0;
+    text = (const string_constant *)((const unsigned char *)module->constant + offset);
+    return text->base.type == STRING_CONST && text->string_len > 0u &&
+           text->base.size_in_pool >= header + 1u &&
+           text->base.size_in_pool <= module->header.constant_size - offset &&
+           text->string_len < text->base.size_in_pool - header &&
+           !memchr(text->string, 0, text->string_len);
+}
+
+static int rxbin007_inline_same_text(const module_file *module, size_t a, size_t b) {
+    const string_constant *x, *y;
+    size_t header = offsetof(string_constant,string);
+    if (a == b) return 1;
+    if (a > module->header.constant_size || b > module->header.constant_size ||
+        module->header.constant_size - a < header + 1u || module->header.constant_size - b < header + 1u) return 0;
+    x = (const string_constant *)((const unsigned char *)module->constant + a);
+    y = (const string_constant *)((const unsigned char *)module->constant + b);
+    return x->base.type == STRING_CONST && y->base.type == STRING_CONST &&
+           x->base.size_in_pool <= module->header.constant_size - a && y->base.size_in_pool <= module->header.constant_size - b &&
+           x->base.size_in_pool >= header + 1u && y->base.size_in_pool >= header + 1u &&
+           x->string_len < x->base.size_in_pool - header && y->string_len < y->base.size_in_pool - header &&
+           x->string_len == y->string_len && !memcmp(x->string,y->string,x->string_len);
+}
+static int rxbin007_inline_same_step(const module_file *module,
+                                     const meta_source_step_constant *a,
+                                     const meta_source_step_constant *b) {
+    return a->clause_id == b->clause_id && a->line == b->line &&
+           a->active_start_column == b->active_start_column && a->active_end_column == b->active_end_column &&
+           a->flags == b->flags && rxbin007_inline_same_text(module,a->file,b->file) &&
+           rxbin007_inline_same_text(module,a->source_line,b->source_line);
+}
+
+typedef struct rxbin007_private_check {
+    const meta_inlined_private_constant *record;
+} rxbin007_private_check;
+static int rxbin007_private_compare(const void *a, const void *b) {
+    const meta_inlined_private_constant *x = ((const rxbin007_private_check *)a)->record;
+    const meta_inlined_private_constant *y = ((const rxbin007_private_check *)b)->record;
+    if (x->procedure != y->procedure) return x->procedure < y->procedure ? -1 : 1;
+    return x->local_index < y->local_index ? -1 : x->local_index > y->local_index;
+}
+static int rxbin007_validate_inlined_private(const module_file *module) {
+    const unsigned char *pool = module ? module->constant : NULL;
+    rxbin007_private_check *rows = NULL;
+    size_t count = 0u, at = 0u, visits = 0u, limit, i;
+    int offset, ok = 0;
+    if (!module || module->header.meta_head == -1) return 1;
+    if (!pool) goto done;
+    limit = module->header.constant_size / sizeof(meta_entry) + 1u;
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *entry;
+        if (++visits > limit || offset < 0 || (size_t)offset > module->header.constant_size ||
+            module->header.constant_size - (size_t)offset < sizeof(*entry)) goto done;
+        entry = (const meta_entry *)(pool + offset);
+        if (entry->base.size_in_pool < sizeof(*entry) ||
+            entry->base.size_in_pool > module->header.constant_size - (size_t)offset) goto done;
+        if (entry->base.type == META_INLINED_PRIVATE) ++count;
+        offset = entry->next;
+    }
+    if (!count) return 1;
+    if (count > SIZE_MAX / sizeof(*rows)) goto done;
+    rows = calloc(count, sizeof(*rows));
+    if (!rows) goto done;
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *entry = (const meta_entry *)(pool + offset);
+        if (entry->base.type == META_INLINED_PRIVATE) {
+            const meta_inlined_private_constant *record = (const meta_inlined_private_constant *)entry;
+            const proc_constant *procedure;
+            const string_constant *provider;
+            rxinl_module_ref_view selector;
+            int proc = module->header.proc_head;
+            size_t n = 0u;
+            if (entry->base.size_in_pool < sizeof(*record) ||
+                module->header.constant_size - (size_t)offset < sizeof(*record) ||
+                record->procedure > module->header.constant_size ||
+                module->header.constant_size - record->procedure < sizeof(*procedure) ||
+                record->provider > module->header.constant_size ||
+                module->header.constant_size - record->provider < offsetof(string_constant,string)) goto done;
+            while (proc != -1 && (size_t)proc != record->procedure) {
+                const proc_constant *p;
+                if (++n > limit || proc < 0 || (size_t)proc > module->header.constant_size ||
+                    module->header.constant_size - (size_t)proc < sizeof(*p)) goto done;
+                p = (const proc_constant *)(pool + proc);
+                if (p->base.type != PROC_CONST) goto done;
+                proc = p->next;
+            }
+            procedure = (const proc_constant *)(pool + record->procedure);
+            provider = (const string_constant *)(pool + record->provider);
+            if (proc == -1 || procedure->base.type != PROC_CONST || procedure->locals < 0 ||
+                procedure->start == SIZE_MAX || record->base.address != procedure->start ||
+                record->owned_locals >= (uint32_t)procedure->locals ||
+                record->local_index < record->owned_locals || record->local_index >= (uint32_t)procedure->locals ||
+                provider->base.type != BINARY_CONST || provider->base.size_in_pool < offsetof(string_constant,string) ||
+                provider->base.size_in_pool > module->header.constant_size - record->provider ||
+                provider->string_len > provider->base.size_in_pool - offsetof(string_constant,string) ||
+                !rxinl_module_ref_decode(provider->string,provider->string_len,&selector)) goto done;
+            rows[at++].record = record;
+        }
+        offset = entry->next;
+    }
+    qsort(rows,count,sizeof(*rows),rxbin007_private_compare);
+    for (i = 0u; i < count;) {
+        const meta_inlined_private_constant *first = rows[i].record;
+        const proc_constant *procedure = (const proc_constant *)(pool + first->procedure);
+        uint32_t slot = first->owned_locals;
+        do {
+            const meta_inlined_private_constant *row = rows[i].record;
+            if (row->owned_locals != first->owned_locals || row->local_index != slot++) goto done;
+            ++i;
+        } while (i < count && rows[i].record->procedure == first->procedure);
+        if (slot != (uint32_t)procedure->locals) goto done;
+    }
+    ok = 1;
+done:
+    free(rows);
+    if (!ok) rxbin007_set_error("RXBIN 007 invalid inlined private suffix in module %s",module && module->name ? module->name : "<unnamed>");
+    return ok;
+}
+
+static int rxbin007_validate_entry_state(const module_file *module) {
+    const unsigned char *pool = module ? module->constant : NULL;
+    size_t visits = 0u, count = 0u, limit;
+    size_t entry_procedure = SIZE_MAX;
+    int offset;
+    if (!module || module->header.meta_head == -1) return 1;
+    if (!pool) goto invalid;
+    limit = module->header.constant_size / sizeof(chameleon_constant) + 1u;
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *base;
+        if (++visits > limit || offset < 0 || (size_t)offset > module->header.constant_size ||
+            module->header.constant_size - (size_t)offset < sizeof(*base)) goto invalid;
+        base = (const meta_entry *)(pool + offset);
+        if (base->base.size_in_pool < sizeof(*base) ||
+            base->base.size_in_pool > module->header.constant_size - (size_t)offset) goto invalid;
+        if (base->base.type == META_ENTRY_STATE) {
+            const meta_entry_state_constant *entry = (const meta_entry_state_constant *)base;
+            const proc_constant *procedure;
+            int proc = module->header.proc_head;
+            size_t n = 0u, name_length;
+            if (++count > 1u || base->base.size_in_pool < sizeof(*entry) ||
+                entry->procedure > module->header.constant_size ||
+                module->header.constant_size - entry->procedure < sizeof(*procedure) ||
+                entry->version != RXBIN_ENTRY_STATE_VERSION || entry->kind != RXBIN_ENTRY_PROGRAM_DEFAULT)
+                goto invalid;
+            while (proc != -1 && (size_t)proc != entry->procedure) {
+                const proc_constant *candidate;
+                if (++n > limit || proc < 0 || (size_t)proc > module->header.constant_size ||
+                    module->header.constant_size - (size_t)proc < sizeof(*candidate)) goto invalid;
+                candidate = (const proc_constant *)(pool + proc);
+                if (candidate->base.type != PROC_CONST) goto invalid;
+                proc = candidate->next;
+            }
+            procedure = (const proc_constant *)(pool + entry->procedure);
+            if (proc == -1 || procedure->base.type != PROC_CONST || procedure->locals < 0 ||
+                procedure->base.size_in_pool < sizeof(*procedure) ||
+                procedure->base.size_in_pool > module->header.constant_size - entry->procedure ||
+                procedure->start == SIZE_MAX || procedure->start >= module->header.instruction_size ||
+                entry->base.address != procedure->start) goto invalid;
+            name_length = rxbin007_bounded_strlen(procedure->name,
+                procedure->base.size_in_pool - offsetof(proc_constant,name));
+            if (name_length != 4u || memcmp(procedure->name,"main",4u)) goto invalid;
+            entry_procedure = entry->procedure;
+            {
+                const bin_code *code = (const bin_code *)module->instructions;
+                size_t at = 0u;
+                if (!code) goto invalid;
+                while (at <= procedure->start) {
+                    int opcode = code[at].instruction.opcode;
+                    size_t width;
+                    if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS) goto invalid;
+                    width = rxop_format_operand_count(rxbin_opcode_format(opcode));
+                    if (width >= module->header.instruction_size - at || code[at].instruction.no_ops != width) goto invalid;
+                    if (at == procedure->start) break;
+                    at += width + 1u;
+                }
+                if (at != procedure->start) goto invalid;
+            }
+        }
+        offset = base->next;
+    }
+    if (entry_procedure != SIZE_MAX) {
+        /* The first walk validated the complete chain before this order-
+         * independent role comparison. Initializers keep their existing typed
+         * declaration, but cannot claim the checked program-root procedure. */
+        offset = module->header.meta_head;
+        while (offset != -1) {
+            const meta_entry *base = (const meta_entry *)(pool + offset);
+            if (base->base.type == META_INITIALIZER) {
+                const meta_initializer_constant *initializer = (const meta_initializer_constant *)base;
+                if (base->base.size_in_pool < sizeof(*initializer)) goto invalid;
+                if (initializer->function == entry_procedure) {
+                    rxbin007_set_error("RXBIN 007 program-default main cannot also be a module initializer in module %s",
+                                      module->name ? module->name : "<unnamed>");
+                    return 0;
+                }
+            }
+            offset = base->next;
+        }
+    }
+    return 1;
+invalid:
+    rxbin007_set_error("RXBIN 007 invalid program-default entry contract in module %s",
+                      module && module->name ? module->name : "<unnamed>");
+    return 0;
+}
+
+/* Validate static diagnostic data both before writing and after decoding.
+ * Sorting and binary lookup keep parent/range work bounded by O(n log n). */
+static int rxbin007_validate_inline_diagnostics(const module_file *module) {
+    rxbin007_inline_frame_check *frames = NULL;
+    const meta_inline_map_constant **maps = NULL;
+    rxbin007_inline_step_check *steps = NULL;
+    size_t *starts = NULL;
+    unsigned char *boundaries = NULL;
+    size_t frame_count = 0u, map_count = 0u, step_count = 0u, proc_count = 0u;
+    size_t f = 0u, m = 0u, s = 0u, i, visits, limit, position;
+    int offset, previous, result = 0;
+    const unsigned char *pool;
+    const bin_code *code;
+    const char *fault = "invalid static inline diagnostic metadata";
+    if (!module || module->header.meta_head == -1) return 1;
+    pool = (const unsigned char *)module->constant;
+    if (!pool) goto done;
+    limit = module->header.constant_size / sizeof(meta_entry) + 1u;
+    offset = module->header.meta_head; previous = -1; visits = 0u;
+    while (offset != -1) {
+        const meta_entry *entry;
+        size_t required = sizeof(meta_entry);
+        if (offset < 0 || ++visits > limit ||
+            (size_t)offset > module->header.constant_size ||
+            module->header.constant_size - (size_t)offset < sizeof(meta_entry)) goto done;
+        entry = (const meta_entry *)(pool + (size_t)offset);
+        if (entry->base.type == META_INLINE_FRAME) { required = sizeof(meta_inline_frame_constant); frame_count++; }
+        if (entry->base.type == META_INLINE_MAP) { required = sizeof(meta_inline_map_constant); map_count++; }
+        if (entry->base.type == META_SOURCE_STEP) { required = sizeof(meta_source_step_constant); step_count++; }
+        if (entry->base.size_in_pool < required ||
+            entry->base.size_in_pool > module->header.constant_size - (size_t)offset ||
+            entry->prev != previous || entry->address > module->header.instruction_size) goto done;
+        previous = offset; offset = entry->next;
+    }
+    if (!frame_count && !map_count) return 1;
+    if (!frame_count || !module->instructions || !module->header.instruction_size ||
+        frame_count > SIZE_MAX / sizeof(*frames) || map_count > SIZE_MAX / sizeof(*maps) ||
+        step_count > SIZE_MAX / sizeof(*steps) || module->header.instruction_size == SIZE_MAX) goto done;
+    frames = calloc(frame_count, sizeof(*frames));
+    maps = map_count ? malloc(map_count * sizeof(*maps)) : NULL;
+    steps = step_count ? calloc(step_count, sizeof(*steps)) : NULL;
+    boundaries = calloc(module->header.instruction_size + 1u, 1u);
+    starts = malloc(limit * sizeof(*starts));
+    if (!frames || (map_count && !maps) || (step_count && !steps) || !boundaries || !starts) {
+        fault = "out of memory validating static inline diagnostic metadata"; goto done;
+    }
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *entry = (const meta_entry *)(pool + (size_t)offset);
+        if (entry->base.type == META_INLINE_FRAME) frames[f++].record = (const meta_inline_frame_constant *)entry;
+        if (entry->base.type == META_INLINE_MAP) maps[m++] = (const meta_inline_map_constant *)entry;
+        if (entry->base.type == META_SOURCE_STEP) {
+            steps[s].id = ((const meta_source_step_constant *)entry)->step_id;
+            steps[s++].record = (const meta_source_step_constant *)entry;
+        }
+        offset = entry->next;
+    }
+    code = (const bin_code *)module->instructions; position = 0u;
+    while (position < module->header.instruction_size) {
+        size_t width;
+        if (code[position].instruction.no_ops < 0) goto done;
+        width = (size_t)code[position].instruction.no_ops + 1u;
+        if (width > module->header.instruction_size - position) goto done;
+        boundaries[position] = 1u; position += width;
+    }
+    boundaries[position] = 1u;
+    offset = module->header.proc_head; visits = 0u;
+    while (offset != -1) {
+        const proc_constant *proc;
+        if (offset < 0 || ++visits > limit || (size_t)offset > module->header.constant_size ||
+            module->header.constant_size - (size_t)offset < sizeof(proc_constant)) goto done;
+        proc = (const proc_constant *)(pool + (size_t)offset);
+        if (proc->base.type != PROC_CONST) goto done;
+        if (proc->start != SIZE_MAX) {
+            if (proc->start >= module->header.instruction_size || !boundaries[proc->start]) goto done;
+            starts[proc_count++] = proc->start;
+        }
+        offset = proc->next;
+    }
+    if (!proc_count) goto done;
+    qsort(starts, proc_count, sizeof(*starts), rxbin007_inline_size_compare);
+    qsort(frames, frame_count, sizeof(*frames), rxbin007_inline_frame_compare);
+    if (map_count) qsort(maps, map_count, sizeof(*maps), rxbin007_inline_map_compare);
+    if (step_count) qsort(steps, step_count, sizeof(*steps), rxbin007_inline_step_compare);
+    for (i = 0u; i < step_count;) {
+        size_t end = i + 1u, k;
+        int ambiguous = 0;
+        while (end < step_count && steps[end].id == steps[i].id) {
+            if (!rxbin007_inline_same_step(module,steps[i].record,steps[end].record)) ambiguous = 1;
+            end++;
+        }
+        for (k = i; k < end; k++) steps[k].ambiguous = (unsigned char)ambiguous;
+        i = end;
+    }
+    for (i = 0u; i < frame_count; i++) {
+        const meta_inline_frame_constant *frame = frames[i].record;
+        size_t owner = rxbin007_inline_owner(starts, proc_count, frame->base.address);
+        if (!frame->frame_id || (i && frames[i - 1u].record->frame_id == frame->frame_id) ||
+            owner == SIZE_MAX || frame->base.address >= module->header.instruction_size ||
+            !boundaries[frame->base.address] || !rxbin007_inline_name(module, frame->module_name) ||
+            !rxbin007_inline_name(module, frame->procedure_name)) goto done;
+        frames[i].owner = owner;
+        if (frame->callsite_step_id) {
+            rxbin007_inline_step_check key, *found;
+            memset(&key,0,sizeof(key)); key.id = frame->callsite_step_id;
+            found = step_count ? bsearch(&key, steps, step_count, sizeof(*steps), rxbin007_inline_step_compare) : NULL;
+            if (!found || found->ambiguous) goto done;
+        }
+    }
+    for (i = 0u; i < frame_count; i++) {
+        size_t current = i;
+        while (!frames[current].color) {
+            uint32_t parent = frames[current].record->parent_id;
+            frames[current].color = 1u;
+            if (!parent) break;
+            current = rxbin007_inline_frame_find(frames, frame_count, parent);
+            if (current == SIZE_MAX || frames[current].owner != frames[i].owner) goto done;
+            if (frames[current].color == 1u) goto done;
+        }
+        current = i;
+        while (frames[current].color == 1u) {
+            uint32_t parent = frames[current].record->parent_id;
+            frames[current].color = 2u;
+            if (!parent) break;
+            current = rxbin007_inline_frame_find(frames, frame_count, parent);
+        }
+    }
+    for (i = 0u; i < map_count; i++) {
+        const meta_inline_map_constant *map = maps[i];
+        size_t frame = rxbin007_inline_frame_find(frames, frame_count, map->frame_id);
+        size_t owner = rxbin007_inline_owner(starts, proc_count, map->start);
+        size_t end = owner != SIZE_MAX && owner + 1u < proc_count ? starts[owner + 1u] : module->header.instruction_size;
+        if (frame == SIZE_MAX || owner == SIZE_MAX || frames[frame].owner != owner ||
+            map->start >= map->end || map->end > end || !boundaries[map->start] ||
+            !boundaries[map->end] || (i && maps[i - 1u]->end > map->start)) goto done;
+    }
+    result = 1;
+done:
+    free(frames); free(maps); free(steps); free(starts); free(boundaries);
+    if (!result) rxbin007_set_error("RXBIN 007 %s in module %s", fault,
+                                    module && module->name ? module->name : "<unnamed>");
+    return result;
+}
+
+typedef struct rxbin007_region_check {
+    const meta_inline_region_constant *record;
+    const proc_constant *procedure;
+    size_t parent;
+    size_t depth;
+    size_t owned_locals;
+    size_t procedure_end;
+    unsigned char color;
+} rxbin007_region_check;
+typedef struct rxbin007_range_check {
+    const meta_inline_range_constant *record;
+    size_t region;
+    size_t depth;
+} rxbin007_range_check;
+typedef struct rxbin007_exit_proc_check {
+    const proc_constant *record;
+    size_t offset;
+    size_t end;
+    size_t owned_locals;
+} rxbin007_exit_proc_check;
+
+static int rxbin007_exit_proc_start_compare(const void *a, const void *b) {
+    size_t x = ((const rxbin007_exit_proc_check *)a)->record->start;
+    size_t y = ((const rxbin007_exit_proc_check *)b)->record->start;
+    return x < y ? -1 : x > y;
+}
+static int rxbin007_exit_proc_offset_compare(const void *a, const void *b) {
+    size_t x = ((const rxbin007_exit_proc_check *)a)->offset;
+    size_t y = ((const rxbin007_exit_proc_check *)b)->offset;
+    return x < y ? -1 : x > y;
+}
+static rxbin007_exit_proc_check *rxbin007_exit_proc_find(rxbin007_exit_proc_check *rows, size_t count, size_t offset) {
+    size_t low = 0u, high = count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2u;
+        if (rows[mid].offset < offset) low = mid + 1u;
+        else high = mid;
+    }
+    return low < count && rows[low].offset == offset ? rows + low : NULL;
+}
+
+static int rxbin007_region_compare(const void *a, const void *b) {
+    uint32_t x = ((const rxbin007_region_check *)a)->record->region_id;
+    uint32_t y = ((const rxbin007_region_check *)b)->record->region_id;
+    return x < y ? -1 : x > y;
+}
+static size_t rxbin007_region_find(const rxbin007_region_check *rows, size_t count, uint32_t id) {
+    size_t low = 0u, high = count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2u;
+        if (rows[mid].record->region_id < id) low = mid + 1u;
+        else high = mid;
+    }
+    return low < count && rows[low].record->region_id == id ? low : SIZE_MAX;
+}
+static int rxbin007_range_compare(const void *a, const void *b) {
+    const rxbin007_range_check *x = a, *y = b;
+    if (x->record->start != y->record->start) return x->record->start < y->record->start ? -1 : 1;
+    if (x->depth != y->depth) return x->depth < y->depth ? -1 : 1;
+    if (x->record->end != y->record->end) return x->record->end > y->record->end ? -1 : 1;
+    return x->region < y->region ? -1 : x->region > y->region;
+}
+static int rxbin007_region_range_compare(const void *a, const void *b) {
+    const rxbin007_range_check *x = a, *y = b;
+    if (x->region != y->region) return x->region < y->region ? -1 : 1;
+    return x->record->start < y->record->start ? -1 : x->record->start > y->record->start;
+}
+static int rxbin007_region_contains(const rxbin007_range_check *ranges, size_t count,
+                                    size_t region, size_t start, size_t end) {
+    size_t low = 0u, high = count;
+    while (low < high) {
+        size_t mid = low + (high - low) / 2u;
+        if (ranges[mid].region < region ||
+            (ranges[mid].region == region && ranges[mid].record->start <= start)) low = mid + 1u;
+        else high = mid;
+    }
+    return low && ranges[low - 1u].region == region &&
+           ranges[low - 1u].record->start <= start && end <= ranges[low - 1u].record->end;
+}
+static int rxbin007_exit_compare(const void *a, const void *b) {
+    const meta_inline_exit_constant *x = *(const meta_inline_exit_constant *const *)a;
+    const meta_inline_exit_constant *y = *(const meta_inline_exit_constant *const *)b;
+    if (x->region_id != y->region_id) return x->region_id < y->region_id ? -1 : 1;
+    if (x->order != y->order) return x->order < y->order ? -1 : 1;
+    return x->start < y->start ? -1 : x->start > y->start;
+}
+static int rxbin007_exit_slot(const module_file *module, const proc_constant *proc,
+                              uint32_t bank, uint32_t index) {
+    if (bank == RXBIN_INLINE_BANK_R) return proc->locals >= 0 && index < (uint32_t)proc->locals;
+    if (bank == RXBIN_INLINE_BANK_G) return module->header.globals >= 0 && index < (uint32_t)module->header.globals;
+    /* Argument extent is a runtime property; the active frame checks it before
+     * any cold action. Keep the packed physical register index representable. */
+    return bank == RXBIN_INLINE_BANK_A && proc->locals >= 0 && module->header.globals >= 0 &&
+           (uint64_t)(unsigned)proc->locals + (unsigned)module->header.globals + index <= INT_MAX;
+}
+static int rxbin007_exit_action(const module_file *module, const rxbin007_region_check *region,
+                                const meta_inline_exit_constant *action) {
+    if (action->kind == RXBIN_INLINE_ACTION_NUMERIC) {
+        if (action->bank1 != RXBIN_INLINE_BANK_R || action->bank2 || action->index2) return 0;
+        if (action->field != RXOP_CONTEXT_DIGITS && action->field != RXOP_CONTEXT_FUZZ &&
+            action->field != RXOP_CONTEXT_FORM && action->field != RXOP_CONTEXT_CASE &&
+            action->field != RXOP_CONTEXT_STANDARD) return 0;
+        if (action->source == RXBIN_INLINE_SOURCE_OWNED_BASE)
+            return !action->literal && action->index1 < region->owned_locals;
+        if (action->source != RXBIN_INLINE_SOURCE_LITERAL || action->index1 ||
+            action->literal > INT_MAX) return 0;
+        if (action->field == RXOP_CONTEXT_DIGITS) return action->literal >= 1;
+        if (action->field == RXOP_CONTEXT_FUZZ) return action->literal >= 0;
+        return action->literal == 1 || action->literal == 2;
+    }
+    if (action->field || action->source || action->literal) return 0;
+    if (action->kind == RXBIN_INLINE_ACTION_ENDLIFE)
+        return action->bank1 == RXBIN_INLINE_BANK_R && action->index1 < region->owned_locals &&
+               !action->bank2 && !action->index2;
+    if (!rxbin007_exit_slot(module,region->procedure,action->bank1,action->index1)) return 0;
+    if (action->kind == RXBIN_INLINE_ACTION_UNLINK) return !action->bank2 && !action->index2;
+    return (action->kind == RXBIN_INLINE_ACTION_SWAP || action->kind == RXBIN_INLINE_ACTION_LINK) &&
+           rxbin007_exit_slot(module,region->procedure,action->bank2,action->index2);
+}
+
+/* No producer convention is proved here. These records grant precisely the
+ * same ownership-limited actions as their ordinary instruction counterparts.
+ * Sorting bounds ancestry/range/order validation independently of body size. */
+int rxbin_validate_inline_exits(const module_file *module) {
+    const unsigned char *pool;
+    const bin_code *code;
+    rxbin007_region_check *regions = NULL;
+    rxbin007_range_check *ranges = NULL;
+    rxbin007_exit_proc_check *procedures = NULL;
+    const meta_inline_exit_constant **actions = NULL;
+    size_t *stack = NULL;
+    unsigned char *boundaries = NULL;
+    size_t region_count = 0u, range_count = 0u, action_count = 0u, procedure_count = 0u;
+    size_t r = 0u, m = 0u, a = 0u, i, j, visits = 0u, limit, position, stack_size = 0u;
+    int offset, previous = -1, ok = 0;
+    const char *fault = "invalid executable inline-exit metadata";
+    if (!module || module->header.meta_head == -1) return 1;
+    pool = module->constant;
+    if (!pool) goto done;
+    limit = module->header.constant_size / sizeof(meta_entry) + 1u;
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *entry;
+        size_t required = sizeof(*entry);
+        if (offset < 0 || ++visits > limit || (size_t)offset > module->header.constant_size ||
+            module->header.constant_size - (size_t)offset < required) goto done;
+        entry = (const meta_entry *)(pool + offset);
+        if (entry->base.type == META_INLINE_REGION) { required = sizeof(meta_inline_region_constant); region_count++; }
+        if (entry->base.type == META_INLINE_RANGE) { required = sizeof(meta_inline_range_constant); range_count++; }
+        if (entry->base.type == META_INLINE_EXIT) { required = sizeof(meta_inline_exit_constant); action_count++; }
+        if (entry->base.type == META_INLINED_PRIVATE) required = sizeof(meta_inlined_private_constant);
+        if (entry->base.size_in_pool < required || entry->base.size_in_pool > module->header.constant_size - (size_t)offset ||
+            entry->prev != previous || entry->address > module->header.instruction_size) goto done;
+        previous = offset; offset = entry->next;
+    }
+    if (!region_count && !range_count && !action_count) return 1;
+    if (!region_count || !range_count || !module->instructions || module->header.instruction_size == SIZE_MAX ||
+        region_count > SIZE_MAX / sizeof(*regions) || range_count > SIZE_MAX / sizeof(*ranges) ||
+        range_count > SIZE_MAX / sizeof(*stack) || region_count > SIZE_MAX / sizeof(*stack) ||
+        action_count > SIZE_MAX / sizeof(*actions) || limit > SIZE_MAX / sizeof(*procedures)) goto done;
+    regions = calloc(region_count,sizeof(*regions)); ranges = calloc(range_count,sizeof(*ranges));
+    actions = action_count ? malloc(action_count * sizeof(*actions)) : NULL;
+    stack = malloc((range_count > region_count ? range_count : region_count) * sizeof(*stack));
+    boundaries = calloc(module->header.instruction_size + 1u,1u);
+    procedures = calloc(limit,sizeof(*procedures));
+    if (!regions || !ranges || (action_count && !actions) || !stack || !boundaries || !procedures) {
+        fault = "out of memory validating executable inline-exit metadata"; goto done;
+    }
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *entry = (const meta_entry *)(pool + offset);
+        if (entry->base.type == META_INLINE_REGION) regions[r++].record = (const meta_inline_region_constant *)entry;
+        if (entry->base.type == META_INLINE_RANGE) ranges[m++].record = (const meta_inline_range_constant *)entry;
+        if (entry->base.type == META_INLINE_EXIT) actions[a++] = (const meta_inline_exit_constant *)entry;
+        offset = entry->next;
+    }
+    code = module->instructions; position = 0u;
+    while (position < module->header.instruction_size) {
+        size_t width;
+        if (code[position].instruction.no_ops < 0) goto done;
+        width = (size_t)code[position].instruction.no_ops + 1u;
+        if (width > module->header.instruction_size - position) goto done;
+        boundaries[position] = 1u; position += width;
+    }
+    boundaries[position] = 1u;
+    offset = module->header.proc_head; visits = 0u;
+    while (offset != -1) {
+        const proc_constant *proc;
+        if (offset < 0 || ++visits > limit || (size_t)offset > module->header.constant_size ||
+            module->header.constant_size - (size_t)offset < sizeof(*proc)) goto done;
+        proc = (const proc_constant *)(pool + offset);
+        if (proc->base.type != PROC_CONST || proc->base.size_in_pool < sizeof(*proc) ||
+            proc->base.size_in_pool > module->header.constant_size - (size_t)offset) goto done;
+        if (proc->start != SIZE_MAX) {
+            if (proc->start >= module->header.instruction_size || !boundaries[proc->start] || proc->locals < 0) goto done;
+            procedures[procedure_count].record = proc; procedures[procedure_count].offset = (size_t)offset;
+            procedures[procedure_count++].owned_locals = (size_t)proc->locals;
+        }
+        offset = proc->next;
+    }
+    qsort(procedures,procedure_count,sizeof(*procedures),rxbin007_exit_proc_start_compare);
+    for (i = 0u; i < procedure_count;) {
+        size_t after = i + 1u, end;
+        while (after < procedure_count && procedures[after].record->start == procedures[i].record->start) after++;
+        end = after < procedure_count ? procedures[after].record->start : module->header.instruction_size;
+        while (i < after) procedures[i++].end = end;
+    }
+    qsort(procedures,procedure_count,sizeof(*procedures),rxbin007_exit_proc_offset_compare);
+    offset = module->header.meta_head;
+    while (offset != -1) {
+        const meta_entry *entry = (const meta_entry *)(pool + offset);
+        if (entry->base.type == META_INLINED_PRIVATE) {
+            const meta_inlined_private_constant *binding = (const meta_inlined_private_constant *)entry;
+            rxbin007_exit_proc_check *proc = rxbin007_exit_proc_find(procedures,procedure_count,binding->procedure);
+            if (proc && binding->owned_locals < proc->owned_locals) proc->owned_locals = binding->owned_locals;
+        }
+        offset = entry->next;
+    }
+    qsort(regions,region_count,sizeof(*regions),rxbin007_region_compare);
+    for (i = 0u; i < region_count; i++) {
+        const meta_inline_region_constant *region = regions[i].record;
+        rxbin007_exit_proc_check *proc = rxbin007_exit_proc_find(procedures,procedure_count,region->procedure);
+        if (!region->region_id || region->version != RXBIN_INLINE_EXIT_VERSION ||
+            (i && regions[i - 1u].record->region_id == region->region_id) ||
+            !proc || region->base.address < proc->record->start || region->base.address >= proc->end ||
+            !boundaries[region->base.address]) goto done;
+        regions[i].procedure = proc->record; regions[i].owned_locals = proc->owned_locals; regions[i].procedure_end = proc->end;
+        regions[i].parent = region->parent_id ? rxbin007_region_find(regions,region_count,region->parent_id) : SIZE_MAX;
+        if (region->parent_id && (regions[i].parent == SIZE_MAX ||
+            regions[regions[i].parent].record->procedure != region->procedure)) goto done;
+    }
+    for (i = 0u; i < region_count; i++) {
+        size_t current = i, depth;
+        while (!regions[current].color) {
+            regions[current].color = 1u;
+            if (regions[current].parent == SIZE_MAX) break;
+            current = regions[current].parent;
+            if (regions[current].color == 1u) goto done;
+        }
+        current = i;
+        while (regions[current].color == 1u) {
+            regions[current].color = 2u;
+            if (regions[current].parent == SIZE_MAX) break;
+            current = regions[current].parent;
+        }
+        /* Parent chains are now acyclic; use their checked depth without a
+         * recursive C walk, including arbitrarily ordered module-local IDs. */
+        current = i; j = 0u;
+        while (regions[current].parent != SIZE_MAX && !regions[current].depth) {
+            stack[j++] = current; current = regions[current].parent;
+        }
+        depth = regions[current].depth;
+        if (!depth) regions[current].depth = depth = 1u;
+        while (j) regions[stack[--j]].depth = ++depth;
+    }
+    for (i = 0u; i < range_count; i++) {
+        const meta_inline_range_constant *range = ranges[i].record;
+        size_t region = rxbin007_region_find(regions,region_count,range->region_id);
+        if (region == SIZE_MAX || range->start >= range->end || range->end > regions[region].procedure_end ||
+            !boundaries[range->start] || !boundaries[range->end] ||
+            range->start < regions[region].procedure->start) goto done;
+        ranges[i].region = region; ranges[i].depth = regions[region].depth;
+    }
+    qsort(ranges,range_count,sizeof(*ranges),rxbin007_range_compare);
+    for (i = 0u; i < range_count; i++) {
+        size_t region = ranges[i].region;
+        while (stack_size && ranges[stack[stack_size - 1u]].record->end <= ranges[i].record->start) stack_size--;
+        if (stack_size) {
+            const rxbin007_range_check *outer = &ranges[stack[stack_size - 1u]];
+            if (regions[region].parent != outer->region || ranges[i].record->end > outer->record->end) goto done;
+        } else if (regions[region].parent != SIZE_MAX) goto done;
+        stack[stack_size++] = i;
+    }
+    qsort(ranges,range_count,sizeof(*ranges),rxbin007_region_range_compare);
+    for (i = 0u; i < region_count; i++)
+        if (!rxbin007_region_contains(ranges,range_count,i,regions[i].record->base.address,
+                                       regions[i].record->base.address + 1u)) goto done;
+    if (action_count) qsort(actions,action_count,sizeof(*actions),rxbin007_exit_compare);
+    for (i = 0u; i < action_count; i++) {
+        const meta_inline_exit_constant *action = actions[i];
+        size_t region = rxbin007_region_find(regions,region_count,action->region_id);
+        if (region == SIZE_MAX || action->start >= action->end || action->end > module->header.instruction_size ||
+            !boundaries[action->start] || !boundaries[action->end] ||
+            !rxbin007_region_contains(ranges,range_count,region,action->start,action->end) ||
+            !rxbin007_exit_action(module,&regions[region],action)) goto done;
+        if (i && actions[i - 1u]->region_id == action->region_id && actions[i - 1u]->order == action->order &&
+            actions[i - 1u]->end > action->start) goto done;
+    }
+    ok = 1;
+done:
+    free(regions); free(ranges); free(actions); free(stack); free(boundaries); free(procedures);
+    if (!ok) rxbin007_set_error("RXBIN 007 %s in module %s",fault,module && module->name ? module->name : "<unnamed>");
+    return ok;
+}
+
+/* Private native-consumer seam: validation stays with the codec owner. */
+int rxbin_inline_validate_metadata(const module_file *module) {
+    return rxbin007_validate_inline_diagnostics(module) &&
+        rxbin007_validate_inlined_private(module) &&
+        rxbin007_validate_entry_state(module) && rxbin_validate_inline_exits(module);
+}
+
+static int rxbin007_encode_modules(module_file *const *input_modules,
                   size_t module_count,
                   RxGraph *semantic_graph,
-                  FILE *outFile) {
+                  FILE *outFile,
+                  rxbin_byte_buffer *outBuffer,
+                  size_t limit) {
     rxbin007_module_write *modules;
     rxbin007_pool *pools;
     uint32_t pool_count;
@@ -1272,7 +2089,7 @@ int write_modules(module_file *const *input_modules,
     int ok;
 
     rxbin007_clear_error();
-    if (!input_modules || !module_count || module_count > UINT32_MAX || !outFile) {
+    if (!input_modules || !module_count || module_count > UINT32_MAX || (!outFile && !outBuffer)) {
         rxbin007_set_error("RXBIN 007 writer requires one or more modules and an output file");
         return 1;
     }
@@ -1294,6 +2111,8 @@ int write_modules(module_file *const *input_modules,
             rxbin007_set_error("RXBIN 007 module %lu is null", (unsigned long)i);
             goto error;
         }
+        if (!rxbin007_validate_inline_diagnostics(module) || !rxbin007_validate_inlined_private(module) ||
+            !rxbin007_validate_entry_state(module) || !rxbin_validate_inline_exits(module)) goto error;
         for (pool_index = 0u; pool_index < pool_count; pool_index++) {
             if (pools[pool_index].data == (unsigned char *)module->constant &&
                 pools[pool_index].size == module->header.constant_size) break;
@@ -1326,6 +2145,7 @@ int write_modules(module_file *const *input_modules,
         semantic_graph = built_graph;
     }
     if (!rxbin007_materialize_task_bindings(pools, pool_count, semantic_graph)) {
+        rx_graph_release(&built_graph);
         goto error;
     }
 
@@ -1344,6 +2164,16 @@ int write_modules(module_file *const *input_modules,
             } else if (pools[i].entries[entry_index].entry->type ==
                        META_AUTOLOAD) {
                 feature_flags |= RXBIN007_FEATURE_AUTOLOAD_HINTS;
+            } else if (pools[i].entries[entry_index].entry->type == META_INLINE_FRAME ||
+                       pools[i].entries[entry_index].entry->type == META_INLINE_MAP) {
+                feature_flags |= RXBIN007_FEATURE_INLINE_DIAGNOSTICS;
+            } else if (pools[i].entries[entry_index].entry->type == META_INLINED_PRIVATE) {
+                feature_flags |= RXBIN007_FEATURE_INLINED_PRIVATE;
+            } else if (pools[i].entries[entry_index].entry->type == META_ENTRY_STATE) {
+                feature_flags |= RXBIN007_FEATURE_ENTRY_STATE;
+            } else if (pools[i].entries[entry_index].entry->type >= META_INLINE_REGION &&
+                       pools[i].entries[entry_index].entry->type <= META_INLINE_EXIT) {
+                feature_flags |= RXBIN007_FEATURE_INLINE_EXITS;
             }
         }
     }
@@ -1396,7 +2226,11 @@ int write_modules(module_file *const *input_modules,
     }
     free(graph_facts);
     free(graph_indexes);
-    ok = rxbin007_write_container(sections,
+    if (outBuffer) ok = rxbin007_build_container(sections,
+                                  module_count,
+                                  feature_flags,
+                                  outBuffer, limit);
+    else ok = rxbin007_write_container(sections,
                                   module_count,
                                   feature_flags,
                                   outFile);
@@ -1414,6 +2248,14 @@ error:
     rxbin007_free_pools(pools, pool_count);
     free(modules);
     return 1;
+}
+
+int write_modules(module_file *const *input_modules,
+                  size_t module_count,
+                  RxGraph *semantic_graph,
+                  FILE *outFile) {
+    return rxbin007_encode_modules(input_modules, module_count, semantic_graph,
+                                    outFile, NULL, SIZE_MAX);
 }
 
 int write_module(module_file *module, FILE *outFile) {
@@ -1530,17 +2372,21 @@ static int rxbin007_pool_read_grow(rxbin007_pool_read *pool, uint32_t needed) {
 }
 
 static void rxbin007_free_pool_reads(rxbin007_pool_read *pools,
-                                     uint32_t pool_count,
-                                     int release_shared) {
+                                     uint32_t pool_count) {
     uint32_t i;
 
     if (!pools) return;
     for (i = 0u; i < pool_count; i++) {
         free(pools[i].records);
         free(pools[i].offsets);
-        if (release_shared && pools[i].shared) {
-            free(pools[i].shared->data);
-            free(pools[i].shared);
+        if (pools[i].shared) {
+            /* The construction table owns one reference independently of
+             * every completed module, including on validation failure. */
+            if (pools[i].shared->refcount) pools[i].shared->refcount--;
+            if (!pools[i].shared->refcount) {
+                free(pools[i].shared->data);
+                free(pools[i].shared);
+            }
         }
     }
     free(pools);
@@ -1598,7 +2444,7 @@ static int rxbin007_parse_record_section(const rxbin007_section_view *section,
             !rxbin007_reader_u32(&reader, &flags) ||
             !rxbin007_reader_u64(&reader, &payload_size) ||
             pool_index >= pool_count || id == RXBIN007_NONE || id >= maximum_records ||
-            type > META_AUTOLOAD || flags ||
+            type > META_INLINE_EXIT || flags ||
             metadata != rxbin007_is_metadata((enum const_pool_type)type) ||
             payload_size > (uint64_t)(reader.end - reader.cursor) ||
             !rxbin007_pool_read_grow(&pools[pool_index], id + 1u)) return 0;
@@ -1705,6 +2551,13 @@ static size_t rxbin007_native_size(const rxbin007_record_view *record) {
         case META_PROVIDER: base_size = sizeof(meta_provider_constant); goto metadata;
         case META_INITIALIZER: base_size = sizeof(meta_initializer_constant); goto metadata;
         case META_AUTOLOAD: base_size = sizeof(meta_autoload_constant); goto metadata;
+        case META_INLINE_FRAME: base_size = sizeof(meta_inline_frame_constant); goto metadata;
+        case META_INLINE_MAP: base_size = sizeof(meta_inline_map_constant); goto metadata;
+        case META_INLINED_PRIVATE: base_size = sizeof(meta_inlined_private_constant); goto metadata;
+        case META_ENTRY_STATE: base_size = sizeof(meta_entry_state_constant); goto metadata;
+        case META_INLINE_REGION: base_size = sizeof(meta_inline_region_constant); goto metadata;
+        case META_INLINE_RANGE: base_size = sizeof(meta_inline_range_constant); goto metadata;
+        case META_INLINE_EXIT: base_size = sizeof(meta_inline_exit_constant); goto metadata;
         default:
             return 0u;
 metadata:
@@ -2090,6 +2943,69 @@ static int rxbin007_fill_record(rxbin007_pool_read *pool, uint32_t id) {
             (void)ignored;
             return rxbin007_payload_done(&reader);
         }
+        case META_INLINE_FRAME: {
+            meta_inline_frame_constant *entry = (meta_inline_frame_constant *)base;
+            return rxbin007_reader_u32(&reader, &entry->frame_id) &&
+                   rxbin007_reader_u32(&reader, &entry->parent_id) &&
+                   rxbin007_reader_u32(&reader, &entry->callsite_step_id) &&
+                   rxbin007_reader_ref_kind(&reader, pool, RXBIN007_REF_STRING, 0, &entry->module_name) &&
+                   rxbin007_reader_ref_kind(&reader, pool, RXBIN007_REF_STRING, 0, &entry->procedure_name) &&
+                   rxbin007_payload_done(&reader);
+        }
+        case META_INLINED_PRIVATE: {
+            meta_inlined_private_constant *entry = (meta_inlined_private_constant *)base;
+            return rxbin007_reader_ref_kind(&reader, pool, RXBIN007_REF_PROCEDURE, 0, &entry->procedure) &&
+                   rxbin007_reader_ref_kind(&reader, pool, RXBIN007_REF_BINARY, 0, &entry->provider) &&
+                   rxbin007_reader_u32(&reader, &entry->local_index) &&
+                   rxbin007_reader_u32(&reader, &entry->global_index) &&
+                   rxbin007_reader_u32(&reader, &entry->owned_locals) &&
+                   rxbin007_payload_done(&reader);
+        }
+        case META_ENTRY_STATE: {
+            meta_entry_state_constant *entry = (meta_entry_state_constant *)base;
+            return rxbin007_reader_ref_kind(&reader,pool,RXBIN007_REF_PROCEDURE,0,&entry->procedure) &&
+                   rxbin007_reader_u32(&reader,&entry->version) &&
+                   rxbin007_reader_u32(&reader,&entry->kind) && rxbin007_payload_done(&reader);
+        }
+        case META_INLINE_MAP: {
+            meta_inline_map_constant *entry = (meta_inline_map_constant *)base;
+            uint64_t start, end;
+            if (!rxbin007_reader_u64(&reader, &start) ||
+                !rxbin007_reader_u64(&reader, &end) || start > SIZE_MAX || end > SIZE_MAX ||
+                !rxbin007_reader_u32(&reader, &entry->frame_id) ||
+                !rxbin007_payload_done(&reader)) return 0;
+            entry->start = (size_t)start; entry->end = (size_t)end;
+            return 1;
+        }
+        case META_INLINE_REGION: {
+            meta_inline_region_constant *entry = (meta_inline_region_constant *)base;
+            return rxbin007_reader_ref_kind(&reader,pool,RXBIN007_REF_PROCEDURE,0,&entry->procedure) &&
+                   rxbin007_reader_u32(&reader,&entry->version) &&
+                   rxbin007_reader_u32(&reader,&entry->region_id) &&
+                   rxbin007_reader_u32(&reader,&entry->parent_id) && rxbin007_payload_done(&reader);
+        }
+        case META_INLINE_RANGE: {
+            meta_inline_range_constant *entry = (meta_inline_range_constant *)base;
+            uint64_t start, end;
+            if (!rxbin007_reader_u64(&reader,&start) || !rxbin007_reader_u64(&reader,&end) ||
+                start > SIZE_MAX || end > SIZE_MAX || !rxbin007_reader_u32(&reader,&entry->region_id) ||
+                !rxbin007_payload_done(&reader)) return 0;
+            entry->start = (size_t)start; entry->end = (size_t)end; return 1;
+        }
+        case META_INLINE_EXIT: {
+            meta_inline_exit_constant *entry = (meta_inline_exit_constant *)base;
+            uint64_t start, end, literal;
+            if (!rxbin007_reader_u64(&reader,&start) || !rxbin007_reader_u64(&reader,&end) ||
+                start > SIZE_MAX || end > SIZE_MAX ||
+                !rxbin007_reader_u32(&reader,&entry->region_id) || !rxbin007_reader_u32(&reader,&entry->order) ||
+                !rxbin007_reader_u32(&reader,&entry->kind) || !rxbin007_reader_u32(&reader,&entry->field) ||
+                !rxbin007_reader_u32(&reader,&entry->source) || !rxbin007_reader_u32(&reader,&entry->bank1) ||
+                !rxbin007_reader_u32(&reader,&entry->index1) || !rxbin007_reader_u32(&reader,&entry->bank2) ||
+                !rxbin007_reader_u32(&reader,&entry->index2) || !rxbin007_reader_u64(&reader,&literal) ||
+                !rxbin007_payload_done(&reader)) return 0;
+            entry->start = (size_t)start; entry->end = (size_t)end;
+            memcpy(&entry->literal,&literal,sizeof(literal)); return 1;
+        }
         case META_TRACE_EVENT: {
             meta_trace_event_constant *entry = (meta_trace_event_constant *)base;
             uint32_t packed;
@@ -2156,11 +3072,11 @@ static int rxbin007_materialize_pool(rxbin007_pool_read *pool) {
     }
     pool->shared = (rxbin_shared_constant_pool *)calloc(1u, sizeof(*pool->shared));
     if (!pool->shared) return 0;
+    pool->shared->refcount = 1u; /* pool-read table's construction anchor */
     pool->shared->data = total_size ? (unsigned char *)calloc(total_size, 1u) : 0;
     if (total_size && !pool->shared->data) return 0;
     pool->shared->size = total_size;
     pool->shared->stored_size = total_size;
-    pool->shared->refcount = 0u;
     for (id = 0u; id < pool->record_count; id++) {
         if (!rxbin007_fill_record(pool, id)) {
             rxbin007_set_error("RXBIN 007 cannot materialize record %u (kind %u)",
@@ -2191,7 +3107,15 @@ static int rxbin007_pool_operand_id_valid(const rxbin007_pool_read *pool,
         case OP_BINARY: expected = BINARY_CONST; break;
         default: return 0;
     }
-    return rxbin007_pool_id_has_type(pool, id, expected);
+    if (expected == PROC_CONST && rxbin007_pool_id_has_type(pool, id, BINARY_CONST)) {
+        const string_constant *entry = (const string_constant *)(
+            pool->shared->data + pool->offsets[id]);
+        rxinl_qualified_proc_view qualified;
+        return rxinl_qualified_proc_decode(entry->string, entry->string_len,
+                                           &qualified);
+    }
+    if (!rxbin007_pool_id_has_type(pool, id, expected)) return 0;
+    return 1;
 }
 
 static int rxbin007_graph_id_valid(const RxGraph *graph,
@@ -2233,6 +3157,11 @@ static int rxbin007_decode_instructions(const unsigned char *data,
 
         if (!rxbin_var_reader_read(&reader, &opcode_token) ||
             opcode_token >= (uint64_t)OP_MAX_INSTRUCTIONS) goto error;
+        if (rxbin007_retired_opcode((int)opcode_token)) {
+            rxbin007_set_error("RXBIN 007 retired opcode %llu",
+                               (unsigned long long)opcode_token);
+            goto error;
+        }
         if ((rxbin007_opcode_features((int)opcode_token) & feature_flags) !=
             rxbin007_opcode_features((int)opcode_token)) {
             rxbin007_set_error(
@@ -2267,6 +3196,9 @@ static int rxbin007_decode_instructions(const unsigned char *data,
                     !rxbin007_pool_operand_id_valid(pool,
                                                     rxop_format_operand_type(format, operand_index),
                                                     (uint32_t)token)) goto error;
+                if (rxop_format_operand_type(format, operand_index) == OP_FUNC &&
+                    rxbin007_pool_id_has_type(pool, (uint32_t)token, BINARY_CONST) &&
+                    !(feature_flags & RXBIN007_FEATURE_INLINE_SCOPES)) goto error;
                 operand->index = pool->offsets[(uint32_t)token];
             } else if (rxop_format_operand_type(format, operand_index) == OP_INT) {
                 uint64_t magnitude;
@@ -2323,6 +3255,188 @@ static int rxbin007_head_offset(const rxbin007_pool_read *pool,
     if (native_offset > INT_MAX) return 0;
     *offset = (int)native_offset;
     return 1;
+}
+
+/* One synchronous materialization owner for validation and ordinary writing.
+ * The module borrows the supplied name and this owner's pool/cell allocations;
+ * it must never be passed to free_module(). */
+typedef struct rxbin007_resolved_view {
+    rxbin007_pool_read *pools;
+    uint32_t pool_count;
+    bin_code *instructions;
+    module_file module;
+    size_t native_size;
+} rxbin007_resolved_view;
+
+static void rxbin007_free_resolved_view(rxbin007_resolved_view *view) {
+    if (!view) return;
+    free(view->instructions);
+    rxbin007_free_pool_reads(view->pools,view->pool_count);
+    memset(view,0,sizeof(*view));
+}
+
+static int rxbin007_materialize_resolved(
+        const rxbin_resolved_module *input, rxbin007_resolved_view *view,
+        size_t *reserved_bytes) {
+    rxbin007_section_view constants, metadata;
+    rxbin007_pool_read *pools = NULL;
+    uint32_t pool_count = 0u, maximum_records, id;
+    module_file module;
+    bin_code *instructions = NULL;
+    size_t words, at, total, native_size = 0u;
+    int status = 1;
+
+    rxbin007_clear_error();
+    memset(view,0,sizeof(*view));
+    if (reserved_bytes) *reserved_bytes = 0u;
+    if (!input || !input->name || input->name_size > 16u * 1024u * 1024u ||
+        memchr(input->name, 0, input->name_size) ||
+        input->name[input->name_size] != 0 || input->globals < 0 ||
+        input->cells_size % 8u || (input->cells_size && !input->cells) ||
+        !input->constants || !input->metadata ||
+        input->constants_size < 16u || input->metadata_size < 16u ||
+        input->constants_size > SIZE_MAX - input->metadata_size) goto done;
+    total = input->constants_size + input->metadata_size;
+    if (input->cells_size > input->output_limit || total > input->output_limit) {
+        status = 2; goto done;
+    }
+    if (total / 24u > UINT32_MAX) goto done;
+    maximum_records = (uint32_t)(total / 24u);
+    memset(&constants, 0, sizeof(constants));
+    memset(&metadata, 0, sizeof(metadata));
+    constants.data = input->constants; constants.size = input->constants_size;
+    metadata.data = input->metadata; metadata.size = input->metadata_size;
+    if (!rxbin007_parse_record_section(&constants, "RXC7", 0, 1u,
+                                       maximum_records, &pools, &pool_count) ||
+        !rxbin007_parse_record_section(&metadata, "RXD7", 1, 1u,
+                                       maximum_records, &pools, &pool_count) ||
+        pool_count != 1u) goto done;
+    /* Bound native materialization before allocating it. Existing graph
+     * construction retains its separately documented checked limits. */
+    for (id = 0u; id < pools[0].record_count; id++) {
+        size_t width;
+        if (!pools[0].records[id].present) goto done;
+        width = rxbin007_native_size(&pools[0].records[id]);
+        if (!width) goto done;
+        if (width > input->output_limit - native_size) { status = 2; goto done; }
+        native_size += width;
+    }
+    if (input->cells_size > input->output_limit - native_size) { status = 2; goto done; }
+    native_size += input->cells_size;
+    if (reserved_bytes) *reserved_bytes = native_size;
+    if (!rxbin007_materialize_pool(&pools[0])) goto done;
+    words = input->cells_size / 8u;
+    instructions = words ? (bin_code *)calloc(words, sizeof(*instructions)) : NULL;
+    if (words && !instructions) { status = 2; goto done; }
+    at = 0u;
+    while (at < words) {
+        uint32_t opcode = rxbin007_read_u32_at(input->cells + at * 8u);
+        uint32_t count = rxbin007_read_u32_at(input->cells + at * 8u + 4u);
+        OpFormat format;
+        size_t operand;
+        if (opcode >= OP_MAX_INSTRUCTIONS || rxbin007_retired_opcode((int)opcode)) goto done;
+        format = rxbin_opcode_format((int)opcode);
+        if (count != rxop_format_operand_count(format) || count >= words - at ||
+            count > INT_MAX) goto done;
+        instructions[at].instruction.opcode = (int)opcode;
+        instructions[at].instruction.no_ops = (int)count;
+        for (operand = 0u; operand < count; operand++) {
+            uint64_t value = rxbin007_read_u64_at(input->cells + (at + operand + 1u) * 8u);
+            OperandType kind = rxop_format_operand_type(format, operand);
+            bin_code *cell = &instructions[at + operand + 1u];
+            if (rxbin007_pool_operand_type(kind)) {
+                if (value > UINT32_MAX ||
+                    !rxbin007_pool_operand_id_valid(&pools[0], kind, (uint32_t)value)) goto done;
+                cell->index = pools[0].offsets[(uint32_t)value];
+            } else if (kind == OP_INT) {
+                memcpy(&cell->iconst, &value, sizeof(cell->iconst));
+            } else if (kind == OP_CHAR) {
+                if (value > UCHAR_MAX) goto done;
+                cell->cconst = (char)(unsigned char)value;
+            } else {
+                if (value > SIZE_MAX) goto done;
+                cell->index = (size_t)value;
+            }
+        }
+        at += (size_t)count + 1u;
+    }
+    init_module(&module);
+    module.name = (char *)input->name; module.description = (char *)input->name;
+    module.header.name_size = input->name_size + 1u;
+    module.header.description_size = input->name_size + 1u;
+    module.header.globals = input->globals;
+    module.header.instruction_size = words;
+    module.header.constant_size = pools[0].shared->size;
+    module.instructions = instructions; module.constant = pools[0].shared->data;
+    if (!rxbin007_head_offset(&pools[0], input->procedure_head,
+                              RXBIN007_REF_PROCEDURE, &module.header.proc_head) ||
+        !rxbin007_head_offset(&pools[0], input->exposure_head,
+                              RXBIN007_REF_EXPOSE, &module.header.expose_head) ||
+        !rxbin007_head_offset(&pools[0], input->metadata_head,
+                              RXBIN007_REF_METADATA, &module.header.meta_head)) goto done;
+    view->pools = pools; view->pool_count = pool_count;
+    view->instructions = instructions; view->module = module;
+    view->native_size = native_size;
+    pools = NULL; pool_count = 0u; instructions = NULL;
+    status = 0;
+done:
+    free(instructions);
+    rxbin007_free_pool_reads(pools, pool_count);
+    if (status) {
+        if (status == 2 && reserved_bytes && input) *reserved_bytes = input->output_limit;
+        if (!rxbin007_error[0]) rxbin007_set_error(status == 2
+            ? "RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit"
+            : "RXBIN resolved module has invalid records, IDs or physical cells");
+    }
+    return status;
+}
+
+int rxbin_validate_resolved_module(const rxbin_resolved_module *input,
+                                  size_t *reserved_bytes) {
+    rxbin007_resolved_view view;
+    int status = rxbin007_materialize_resolved(input,&view,reserved_bytes);
+    if (!status && !rxbin_inline_validate_metadata(&view.module)) status = 1;
+    if (status && rxbin_last_error() &&
+        !strncmp(rxbin_last_error(),"RXBIN_LIMIT:",12u)) status = 2;
+    if (status == 2 && reserved_bytes && input)
+        *reserved_bytes = input->output_limit;
+    rxbin007_free_resolved_view(&view);
+    return status;
+}
+
+int rxbin_encode_resolved_module(const rxbin_resolved_module *input,
+                                rxbin_byte_buffer *output,
+                                size_t *reserved_bytes) {
+    rxbin007_resolved_view view;
+    module_file *modules[1];
+    int status;
+    if (!output) {
+        rxbin007_clear_error();
+        if (reserved_bytes) *reserved_bytes = 0u;
+        rxbin007_set_error("RXBIN resolved output owner is null");
+        return 1;
+    }
+    rxbin_byte_buffer_init(output);
+    status = rxbin007_materialize_resolved(input,&view,reserved_bytes);
+    if (!status) {
+        modules[0] = &view.module;
+        status = rxbin007_encode_modules(modules,1u,NULL,NULL,output,
+                                        input->output_limit - view.native_size);
+        if (!status && reserved_bytes)
+            *reserved_bytes = view.native_size + output->size;
+    }
+    if (status && rxbin_last_error() &&
+        !strncmp(rxbin_last_error(),"RXBIN_LIMIT:",12u)) status = 2;
+    if (status) {
+        rxbin_byte_buffer_free(output);
+        if (status == 2 && reserved_bytes && input)
+            *reserved_bytes = input->output_limit;
+        if (!rxbin007_error[0]) rxbin007_set_error(status == 2
+            ? "RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit"
+            : "RXBIN resolved module has invalid records, IDs or physical cells");
+    }
+    rxbin007_free_resolved_view(&view);
+    return status;
 }
 
 static int rxbin007_parse_modules(const rxbin007_section_view *module_section,
@@ -2447,7 +3561,7 @@ static int rxbin007_parse_modules(const rxbin007_section_view *module_section,
         state->modules[i] = module;
     }
     for (i = 0u; i < pool_count; i++) {
-        if (!pools[i].shared || !pools[i].shared->refcount) goto error;
+        if (!pools[i].shared || pools[i].shared->refcount <= 1u) goto error;
     }
     *state_out = state;
     return 1;
@@ -2645,6 +3759,33 @@ static int rxbin007_parse_image(const unsigned char *image,
                 (unsigned int)RXBIN007_FEATURE_AUTOLOAD_HINTS);
         goto error;
     }
+    if ((rxbin007_pool_reads_have_type(pools, pool_count, META_INLINE_FRAME) ||
+         rxbin007_pool_reads_have_type(pools, pool_count, META_INLINE_MAP)) &&
+        !(feature_flags & RXBIN007_FEATURE_INLINE_DIAGNOSTICS)) {
+        rxbin007_set_error("RXBIN 007 inline diagnostic metadata requires feature flag 0x%08x",
+                           (unsigned int)RXBIN007_FEATURE_INLINE_DIAGNOSTICS);
+        goto error;
+    }
+    if (rxbin007_pool_reads_have_type(pools, pool_count, META_INLINED_PRIVATE) &&
+        !(feature_flags & RXBIN007_FEATURE_INLINED_PRIVATE)) {
+        rxbin007_set_error("RXBIN 007 inlined private binding requires feature flag 0x%08x",
+                           (unsigned int)RXBIN007_FEATURE_INLINED_PRIVATE);
+        goto error;
+    }
+    if (rxbin007_pool_reads_have_type(pools,pool_count,META_ENTRY_STATE) &&
+        !(feature_flags & RXBIN007_FEATURE_ENTRY_STATE)) {
+        rxbin007_set_error("RXBIN 007 entry-state metadata requires feature flag 0x%08x",
+                          (unsigned int)RXBIN007_FEATURE_ENTRY_STATE);
+        goto error;
+    }
+    if ((rxbin007_pool_reads_have_type(pools,pool_count,META_INLINE_REGION) ||
+         rxbin007_pool_reads_have_type(pools,pool_count,META_INLINE_RANGE) ||
+         rxbin007_pool_reads_have_type(pools,pool_count,META_INLINE_EXIT)) &&
+        !(feature_flags & RXBIN007_FEATURE_INLINE_EXITS)) {
+        rxbin007_set_error("RXBIN 007 executable inline-exit metadata requires feature flag 0x%08x",
+                          (unsigned int)RXBIN007_FEATURE_INLINE_EXITS);
+        goto error;
+    }
     for (i = 0u; i < pool_count; i++) {
         if (!rxbin007_materialize_pool(&pools[i])) goto error;
     }
@@ -2660,7 +3801,12 @@ static int rxbin007_parse_image(const unsigned char *image,
             rxbin007_set_error("RXBIN 007 module directory or instructions are invalid");
         goto error;
     }
-    rxbin007_free_pool_reads(pools, pool_count, 0);
+    for (i = 0u; i < state->module_count; i++)
+        if (!rxbin007_validate_inline_diagnostics(state->modules[i]) ||
+            !rxbin007_validate_inlined_private(state->modules[i]) ||
+            !rxbin007_validate_entry_state(state->modules[i]) ||
+            !rxbin_validate_inline_exits(state->modules[i])) goto error;
+    rxbin007_free_pool_reads(pools, pool_count);
     rx_graph_release(&graph);
     rxbin007_free_section_views(sections);
     *state_out = state;
@@ -2669,7 +3815,7 @@ static int rxbin007_parse_image(const unsigned char *image,
 error:
     free(graph_error);
     rxbin007_free_image_state(state);
-    rxbin007_free_pool_reads(pools, pool_count, 1);
+    rxbin007_free_pool_reads(pools, pool_count);
     rx_graph_release(&graph);
     rxbin007_free_section_views(sections);
     if (!rxbin007_error[0]) rxbin007_set_error("RXBIN 007 container validation failed");

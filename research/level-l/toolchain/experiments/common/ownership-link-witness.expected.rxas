@@ -1,0 +1,122 @@
+/* Independent handwritten target, authored before generated witness RXAS.
+ * Same values and binding/cleanup duties as ownership-link-witness.crexx.
+ * rxinteger is eight bytes on the selected prepared host. Private register
+ * numbers, inlining choices and descriptive TRACE maps need not match.
+ * Required shape: one stable acquisition per borrow window, scalar packed
+ * accesses in the loop, explicit cleanup on every actual exit. No BCOPY or
+ * MKREF is needed for a borrow. No link spans attribute-binding replacement.
+ */
+.globals=0
+.meta "ownershiplinkwitness.packedholder"="b" ".unknown" .class
+.meta "ownershiplinkwitness.packedholder._data"="b" ".binary" .attr 1
+
+main() .locals=8 .entry=program-default
+    .meta "ownershiplinkwitness.main"="b" ".int" main() ""
+    load r6,8
+    load r7,0
+    setattrs r0,1
+    setobjtype r0,"ownershiplinkwitness.packedholder"
+    linkattr1 r1,r0,1
+    bresize r1,r6
+    load r2,7
+    pseti r1,r7,r2
+    unlink r1
+    load r2,4
+    call2 r3,readtimes(),r0,r2
+    bne failed,r3,28
+    load r2,1
+    call2 r3,early(),r0,r2
+    bne failed,r3,7
+    load r2,0
+    call2 r3,early(),r0,r2
+    bne failed,r3,14
+    call1 r3,bounds(),r0
+    bne failed,r3,7
+    load r2,1
+    call2 r3,readtimes(),r0,r2
+    bne failed,r3,7
+    bresize r4,r6
+    load r5,9
+    pseti r4,r7,r5
+    /* All earlier borrows have ended. This really changes the attribute's
+     * selected storage pointer to independent, live caller backing. */
+    linktoattr1 1,r0,r4
+    call2 r3,readtimes(),r0,r2
+    bne failed,r3,9
+    unlinkattr1 1,r0
+    call2 r3,readtimes(),r0,r2
+    bne failed,r3,7
+    pgeti r3,r4,r7
+    bne failed,r3,9
+    say "PASS: ownership link witness 28/7/14/7 and 7/9/7"
+    ret 0
+failed:
+    say "FAIL: ownership link witness"
+    ret 1
+
+readtimes() .locals=7
+    .meta "ownershiplinkwitness.readtimes"="b" ".int" readtimes() "expose owner=.packedholder,repetitions=.int"
+    assertinitialized a1
+    linkattr1 r0,a1,1
+    link r1,r0
+    unlink r0
+    load r2,0
+    load r3,1
+    load r6,0
+read_loop:
+    igt r4,r3,a2
+    brt read_done,r4
+    pgeti r5,r1,r6
+    iadd r2,r2,r5
+    inc r3
+    br read_loop
+read_done:
+    unlink r1
+    ret r2
+
+early() .locals=5
+    .meta "ownershiplinkwitness.early"="b" ".int" early() "expose owner=.packedholder,chooseearly=.int"
+    assertinitialized a1
+    linkattr1 r0,a1,1
+    link r1,r0
+    unlink r0
+    load r4,0
+    pgeti r2,r1,r4
+    brf continued,a2
+    unlink r1
+    ret r2
+continued:
+    pgeti r3,r1,r4
+    iadd r2,r2,r3
+    unlink r1
+    ret r2
+
+bounds() .locals=7
+    .meta "ownershiplinkwitness.bounds"="b" ".int" bounds() "expose owner=.packedholder"
+    assertinitialized a1
+    linkattr1 r0,a1,1
+    link r1,r0
+    unlink r0
+    load r2,91
+    load r4,1
+    load r5,8
+    load r6,0
+    sigpush "OUT_OF_RANGE"
+    sigbr bounds_caught,"OUT_OF_RANGE"
+    pgeti r2,r1,r4
+    unlink r1
+    sigpop "OUT_OF_RANGE"
+    ret -1
+bounds_caught:
+    unlink r1
+    bresize r1,r5
+    load r3,99
+    pseti r1,r6,r3
+    sigpop "OUT_OF_RANGE"
+    bne invalid_destination,r2,91
+    linkattr1 r0,a1,1
+    pgeti r2,r0,r6
+    unlink r0
+    ret r2
+invalid_destination:
+    ret -2

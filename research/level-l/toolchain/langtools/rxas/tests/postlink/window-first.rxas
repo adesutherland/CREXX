@@ -1,0 +1,4 @@
+.globals=0
+probe() .locals=0 .expose=postlink.first
+  .meta "postlink.first"="b" ".int" probe() "p1=.int"
+  ret a1

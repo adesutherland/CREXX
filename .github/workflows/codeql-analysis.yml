@@ -70,6 +70,7 @@ jobs:
       run: |
         cmake -S . -G Ninja -B "${{ runner.temp }}/build" \
           -DCMAKE_BUILD_TYPE=Debug \
+          -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_BUILD_TARGET_IO=OFF -DCREXX_BUILD_RXIR_POC=OFF \
           -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON
 
     - name: Build

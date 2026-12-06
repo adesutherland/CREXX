@@ -1,0 +1,307 @@
+/* cREXX License (MIT). Completed child-fact reuse, without point analysis.
+ * Independent graph targets: main calls a private leaf; leaf clears r0,
+ * assigns integer7 repeatedly, and returns r0. There is no identity/payload
+ * duty on that scalar. The MKREF variant returns a reference to r0: retain
+ * r0 identity and r1 descriptor, while unrelated r2 stays unexposed. The
+ * recursive variant is analyzed only; its provisional flags grant no reuse.
+ * These expectations are authored from the operation contracts, not captured
+ * optimizer output. Repetition makes a complete copy cheaper than rebuilding.
+ */
+options levelb
+import llir
+import lllimits
+import lltarget
+import lltargettransfer
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+one: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, value = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = value as .object
+  return body.emit(name,fields,at)
+
+two: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(name,fields,at)
+
+graph: procedure = .lltarget..module
+  arg mode = 0
+  draft = .lltarget..draft('ownership.reuse','fixture:ownership.reuse',0)
+  at = draft.synthetic('completed child ownership snapshot')
+  body = draft.procedure('main',2,at,'',1)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+  fields = .object[]; fields[1] = body.reg('r',1) as .object
+  fields[2] = .lltarget..operand.procedure('leaf') as .object
+  fields[3] = body.reg('r',0) as .object
+  ignored = body.emit('call1',fields,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('leaf',3,at)
+  ignored = one(body,'null',body.reg('r',0),at)
+  i = .int
+  do i = 1 to 32
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  end
+  if mode = 1 then do
+    ignored = two(body,'mkref',body.reg('r',1),body.reg('r',0),at)
+    ignored = one(body,'ret',body.reg('r',1),at)
+  end
+  else if mode = 2 then do
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+    assembler setattrs fields,0
+    fields[1] = body.reg('r',1) as .object
+    fields[2] = .lltarget..operand.procedure('main') as .object
+    fields[3] = body.reg('r',0) as .object
+    ignored = body.emit('call1',fields,at)
+    ignored = one(body,'ret',body.reg('r',1),at)
+  end
+  else ignored = one(body,'ret',body.reg('r',0),at)
+  if mode = 3 then do
+    body = draft.procedure('loopA',2,at)
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+    assembler setattrs fields,0
+    fields[1] = body.reg('r',1) as .object
+    fields[2] = .lltarget..operand.procedure('loopB') as .object; fields[3] = body.reg('r',0) as .object
+    ignored = body.emit('call1',fields,at)
+    ignored = one(body,'ret',body.reg('r',1),at)
+    body = draft.procedure('loopB',2,at)
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+    assembler setattrs fields,0
+    fields[1] = body.reg('r',1) as .object
+    fields[2] = .lltarget..operand.procedure('loopA') as .object; fields[3] = body.reg('r',0) as .object
+    ignored = body.emit('call1',fields,at)
+    ignored = one(body,'ret',body.reg('r',1),at)
+  end
+  return draft.finish()
+
+completed: procedure = .int
+  arg mode = .int
+  failures = 0; source = graph(mode)
+  failures = failures + check(source.valid(),'authored ownership target validates ' || mode)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  state = profile.status(); leaf = source.procedureid('leaf'); mainid = source.procedureid('main')
+  failures = failures + check(state == 'ok','canonical profile settles before retention ' || mode)
+  if state \== 'ok' then return failures
+  smallbudget = .lltargettransfer..ownershipfact(reference profile,mainid,2,67108864)
+  flags = profile.ownershipchildflags(leaf,reference smallbudget)
+  failures = failures + check(flags = 63 & smallbudget.status() == 'limit','failed first child construction publishes no completed summary ' || mode)
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,10000000,67108864)
+  flags = profile.ownershipchildflags(leaf,reference budget)
+  failures = failures + check(flags >= 0 & budget.provisionalstamp() = 0,'ordinary child refinement has stable inputs ' || mode)
+
+  warm = profile.ownedtreeeffects(leaf)
+  failures = failures + check(warm.accountedwork() = 0 & warm.accountedbytes() = 0 & warm.matches(reference profile,leaf) = 0,'warm receipt remains unprepared and passive ' || mode)
+  warmstate = warm.status(); warmwork = warm.usedwork()
+  failures = failures + check(warm.valid() & warm.matches(reference profile,leaf),'warm owned fact qualifies its original profile ' || mode)
+  if mode = 0 then do
+    failures = failures + check(warmstate == 'proved' & warm.rootretirementneeded('r',0) = 0 & warm.returnpayload() = 0 & warm.returncopyfree(),'initialized scalar return has no invented ownership duty')
+  end
+  else do
+    failures = failures + check(warmstate == 'unknown' & warm.rootidentity('r',0) > 0 & warm.rootpayload('r',1) > 0 & warm.rootretirementneeded('r',2) = 0,'complete unknown retains useful required and absent root facets')
+  end
+
+  freshprofile = .lltargettransfer..profile(reference source)
+  fresh = freshprofile.ownedtreeeffects(leaf); freshstate = fresh.status()
+  failures = failures + check(freshstate == warmstate & fresh.rootidentity('r',0) = warm.rootidentity('r',0) & fresh.rootpayload('r',1) = warm.rootpayload('r',1),'cold and reused complete facets agree ' || mode)
+  failures = failures + check(warmwork < fresh.usedwork() & warm.snapshotbytes() > 0,'child result is actually reused rather than rebuilt ' || mode)
+
+  /* A snapshot larger than the original construction grant must miss cleanly
+   * and let the unchanged cold route complete with that exact byte grant. */
+  coldbytes = fresh.usedbytes()
+  failures = failures + check(coldbytes < warm.snapshotbytes(),'fixture separates construction and whole-snapshot byte frontiers ' || mode)
+  fallback = profile.ownedtreeeffects(leaf,10000000,coldbytes)
+  failures = failures + check(fallback.status() == warmstate & fallback.valid() & fallback.snapshotbytes() = 0,'insufficient warm-copy grant falls back without a sticky limit ' || mode)
+
+  ignored = warm.constructionfailure('invalid','fixture:mutated independent receipt')
+  again = profile.ownedtreeeffects(leaf)
+  failures = failures + check(again.status() == warmstate & again.valid(),'mutating a returned VALUE receipt cannot poison the retained fact ' || mode)
+
+  copiedprofile = profile
+  copied = copiedprofile.ownedtreeeffects(leaf)
+  failures = failures + check(copied.valid() & copied.matches(reference copiedprofile,leaf) & copied.matches(reference profile,leaf) = 0 & copied.snapshotbytes() = 0,'a VALUE-copied profile cannot hit the original profile cache ' || mode)
+
+  tiny = profile.ownedtreeeffects(leaf,1)
+  tinybytes = profile.ownedtreeeffects(leaf,10000000,1)
+  zero = profile.ownedtreeeffects(leaf,0)
+  negative = profile.ownedtreeeffects(leaf,-1)
+  failures = failures + check(tiny.status() == 'limit' & tiny.operations() = 0 & tiny.absent() = 0 & tinybytes.status() == 'limit','warm tiny work/bytes publish no useful partial fact ' || mode)
+  failures = failures + check(zero.status() == 'limit' & negative.status() == 'limit','warm zero/negative strict grants retain refusal ' || mode)
+
+  source = graph(mode)
+  stale = profile.ownedtreeeffects(leaf)
+  failures = failures + check(stale.valid() = 0 & again.valid() = 0,'replacement of the source owner invalidates retained and returned facts ' || mode)
+  return failures
+
+provisional: procedure = .int
+  failures = 0; source = graph(); provider = graph()
+  profile = .lltargettransfer..profile(reference source)
+  foreign = .lltargettransfer..profile(reference provider)
+  state = profile.status(); foreignstate = foreign.status()
+  leaf = provider.procedureid('leaf'); mainid = source.procedureid('main')
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,10000000,67108864)
+  flags = foreign.ownershipchildflags(leaf,reference budget,0)
+  failures = failures + check(flags = 63 & budget.provisionalstamp() > 0,'a foreign-profile depth cut marks the same forwarded budget')
+  repeated = .lltargettransfer..ownershipfact(reference profile,mainid,10000000,67108864)
+  flags = foreign.ownershipchildflags(leaf,reference repeated)
+  failures = failures + check(flags = 63 & repeated.provisionalstamp() > 0,'cached unstable child flags keep their provisional provenance')
+
+  recursive = graph(2)
+  recursiveprofile = .lltargettransfer..profile(reference recursive)
+  state = recursiveprofile.status(); leaf = recursive.procedureid('leaf')
+  recursivebudget = .lltargettransfer..ownershipfact(reference recursiveprofile,recursive.procedureid('main'),10000000,67108864)
+  flags = recursiveprofile.ownershipchildflags(leaf,reference recursivebudget)
+  failures = failures + check(flags >= 0 & recursivebudget.provisionalstamp() > 0,'active mutual recursion and nested refinement propagate provisional input')
+  direct = recursiveprofile.ownedtreeeffects(leaf)
+  failures = failures + check(direct.valid() & direct.provisionalstamp() > 0 & direct.snapshotbytes() = 0,'provisional recursive conclusions do not seed a complete snapshot hit')
+  return failures
+
+receiptlifecycle: procedure = .int
+  failures = 0; source = graph(3)
+  profile = .lltargettransfer..profile(reference source); state = profile.status()
+  leaf = source.procedureid('leaf')
+  budget = .lltargettransfer..ownershipfact(reference profile,source.procedureid('main'),10000000,67108864)
+  flags = profile.ownershipchildflags(leaf,reference budget)
+  receiving = profile.ownedtreeeffects(leaf)
+  flags = profile.ownershipchildflags(source.procedureid('loopA'),reference receiving)
+  stamp = receiving.provisionalstamp(); used = receiving.accountedwork()
+  failures = failures + check(stamp > 0 & used > 0 & receiving.matches(reference profile,leaf) = 0,'real recursive summary taints a still-lazy receiving budget')
+  failures = failures + check(receiving.status() == 'proved' & receiving.snapshotbytes() > 0,'provisional recursive refinement does not overwrite the stable leaf slot')
+  failures = failures + check(receiving.provisionalstamp() = stamp & receiving.usedwork() > used,'admitted COPY preserves prior budget provenance and adds only its new receipt work')
+  return failures
+
+/** Ordinary calls cannot seed inherited procedure-handler exposure by
+ * themselves. This graph has more body work than the small query grant;
+ * no value/ownership inventory is needed merely to establish empty seeds. */
+parentseeds: procedure = .int
+  failures = 0; source = graph(0)
+  profile = .lltargettransfer..profile(reference source); state = profile.status()
+  mainid = source.procedureid('main'); leaf = source.procedureid('leaf')
+  failures = failures + check(state == 'ok','empty-seed target has a checked canonical profile')
+  if state \== 'ok' then return failures
+  short = .lltargettransfer..ownershipfact(reference profile,mainid,1,512)
+  observed = profile.parentobserved(leaf,reference short)
+  failures = failures + check(observed = 1 & short.charge(0) = 0,'short seed query publishes no absent answer')
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,32,512)
+  observed = profile.parentobserved(leaf,reference budget)
+  failures = failures + check(observed = 0 & budget.charge(0) & budget.accountedwork() <= 32,'empty seeds need no whole-body call-observation closure')
+  warm = .lltargettransfer..ownershipfact(reference profile,mainid,1,1)
+  observed = profile.parentobserved(mainid,reference warm)
+  failures = failures + check(observed = 0 & warm.charge(0) & warm.accountedwork() = 1 & warm.accountedbytes() = 0,'warm exact-owner absence uses no discovery or vector allocation')
+  source = graph(1)
+  stale = .lltargettransfer..ownershipfact(reference profile,mainid,32,512)
+  failures = failures + check(profile.valid() = 0 & stale.valid() = 0,'replacement owner invalidates cached empty-seed facts')
+  return failures
+
+/** The declared handler may read the installing frame's r0. Ordinary
+ * noncanonical profiles have no canonical installer inventory; a foreign
+ * unresolved P-handler likewise grants no absence conclusion. */
+parenthandlergraph: procedure = .lltarget..module
+  arg target = 'writer'
+  draft = .lltarget..draft('parent.seeds','fixture:parent.seeds',0)
+  at = draft.synthetic('independent real parent-storage duty')
+  if target <> 'writer' then do
+    imported = .object[]; imported[1] = .lltarget..operand.procedure(target) as .object
+    imported[2] = .lltarget..operand.symbol('foreign.external') as .object
+    ignoredimport = draft.record('.import',imported,at)
+  end
+  body = draft.procedure('main',1,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(41),at)
+  ignored = two(body,'sigcall',.lltarget..operand.procedure(target),.lltarget..operand.string('OTHER' as .binary),at)
+  ignored = one(body,'ret',body.reg('r',0),at)
+  body = draft.procedure('writer',2,at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+  ignored = two(body,'metalinkpreg',body.reg('r',1),body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(77),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  return draft.finish()
+
+parentfallbacks: procedure = .int
+  failures = 0; source = parenthandlergraph()
+  mainid = source.procedureid('main')
+  profile = .lltargettransfer..profile.premises(reference source,'fixture.parent.seeds')
+  sealed = profile.seal()
+  failures = failures + check(sealed & profile.handleroperations() = 0,'noncanonical profile has no canonical installer inventory')
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,1000000,67108864)
+  failures = failures + check(profile.parentobserved(mainid,reference budget) = 1 & budget.charge(0),'noncanonical empty inventory retains real parent-handler exposure')
+  source = parenthandlergraph('foreign.writer'); mainid = source.procedureid('main')
+  profile = .lltargettransfer..profile(reference source); state = profile.status()
+  budget = .lltargettransfer..ownershipfact(reference profile,mainid,1000000,67108864)
+  failures = failures + check(state == 'ok' & profile.parentobserved(mainid,reference budget) = 1 & budget.charge(0),'unresolved procedure handler retains conservative exposure')
+  return failures
+
+/** Two aliases select one near-maximum borrowed argument slot; the procedure
+ * is analyzed only. MKREF through an alias retains the borrowed identity
+ * separately from the descriptor carrier and the unrelated scalar root. */
+prefixgraph: procedure = .lltarget..module
+  draft = .lltarget..draft('ownership.prefix','fixture:ownership.prefix',1)
+  at = draft.synthetic('owned root prefix and sparse selectors')
+  body = draft.procedure('main',0,at,'',1)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+
+  body = draft.procedure('sparse',64,at)
+  ignored = one(body,'null',body.reg('r',3),at)
+  ignored = two(body,'load',body.reg('r',3),.lltarget..operand.integer(73),at)
+  ignored = two(body,'linkarg',body.reg('r',0),.lltarget..operand.integer(9223372036854775806),at)
+  ignored = two(body,'linkarg',body.reg('r',1),.lltarget..operand.integer(9223372036854775806),at)
+  ignored = two(body,'mkref',body.reg('r',2),body.reg('r',1),at)
+  ignored = one(body,'unlink',body.reg('r',0),at)
+  ignored = one(body,'unlink',body.reg('r',1),at)
+  ignored = one(body,'ret',body.reg('r',3),at)
+
+  body = draft.procedure('dynamic',4,at)
+  fields = .object[]
+  fields[1] = body.reg('r',0) as .object
+  fields[2] = body.reg('a',0) as .object
+  fields[3] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('linkarg',fields,at)
+  ignored = two(body,'mkref',body.reg('r',1),body.reg('r',0),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  return draft.finish()
+
+rootprefix: procedure = .int
+  source = prefixgraph(); failures = 0
+  failures = failures + check(source.valid(),'target draft validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  state = profile.status()
+  failures = failures + check(state == 'ok','canonical profile validates')
+  if state \== 'ok' then return failures
+  emptyid = source.procedureid('main')
+  emptyfact = profile.ownedtreeeffects(emptyid)
+  failures = failures + check(emptyfact.status() == 'proved' & emptyfact.rootordinal('a',0) = 1 & emptyfact.rootcopyfree('a',0),'zero owned local procedure has the private count root')
+  failures = failures + check(emptyfact.rootordinal('r',0) = 0 & emptyfact.rootretirementneeded('r',0),'out-of-frame root is unknown')
+  failures = failures + check(emptyfact.rootordinal('a ',0) = 1,'published selector comparison retains historic padding semantics')
+
+  sparseid = source.procedureid('sparse')
+  first = profile.ownedtreeeffects(sparseid)
+  failures = failures + check(first.valid() & first.status() == 'unknown','sparse alias/reference inventory completes with conservative residual')
+  failures = failures + check(first.rootordinal('r',0) = 2 & first.rootordinal('r',63) = 65,'dense prefix preserves low and last owned ordinals')
+  failures = failures + check(first.rootprivate('r',0) = 0 & first.rootidentity('r',1) > 0 & first.rootpayload('r',2) > 0,'aliased node, identity target and descriptor carrier preserve distinct duties')
+  failures = failures + check(first.rootprivate('r',3) & first.rootisolated('r',3) & first.rootcopyfree('r',3) & first.rootretirementneeded('r',63) = 0,'independent scalar and unused tail retain their separate facts')
+  failures = failures + check((first.outwardownership() <idiv> 2) % 2 = 1 & first.rootordinal('a',9223372036854775806) = 0 & first.rootretirementneeded('a',9223372036854775806),'sparse argument propagates identity and does not become owned')
+  failures = failures + check(first.rootordinal('g',0) = 0 & first.rootcopyfree('g',0) = 0,'borrowed global remains outside owned proofs')
+
+  dynamicid = source.procedureid('dynamic')
+  dynamic = profile.ownedtreeeffects(dynamicid)
+  failures = failures + check(dynamic.valid() & dynamic.rootretirementneeded('a',0) & dynamic.rootretirementneeded('r',2) = 0,'unknown argument selector conservatively reaches count without exposing unrelated locals')
+
+  exact = profile.ownedtreeeffects(sparseid,first.usedwork(),first.usedbytes())
+  workshort = profile.ownedtreeeffects(sparseid,first.usedwork() - 1,first.usedbytes())
+  byteshort = profile.ownedtreeeffects(sparseid,first.usedwork(),first.usedbytes() - 1)
+  prefixshort = profile.ownedtreeeffects(sparseid,first.usedwork(),512)
+  failures = failures + check(exact.valid() & exact.rootidentity('r',1) = first.rootidentity('r',1),'exact cold allowance succeeds with matching facets')
+  failures = failures + check(workshort.status() == 'limit' & byteshort.status() == 'limit' & prefixshort.status() == 'limit','short limits refuse, including a small grant inside prefix')
+  failures = failures + check(prefixshort.valid() = 0 & prefixshort.rootisolated('a',0) = 0 & prefixshort.rootretirementneeded('r',63),'partially built prefix grants no omission')
+  return failures
+
+main: procedure = .int
+  token = lllimits..beginpolicy(0)
+  failures = completed(0) + completed(1) + provisional() + receiptlifecycle() + parentseeds() + parentfallbacks() + rootprefix()
+  call lllimits..endpolicy(token)
+  say 'TARGET_OWNERSHIP_REUSE|failures=' || failures
+  return failures

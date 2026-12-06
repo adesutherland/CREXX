@@ -246,14 +246,12 @@ static int rxseq_load_file(const char *path, rxseq_loaded_modules *loaded) {
 }
 
 static int rxseq_match_modules(rxseq_profile *profile,
-                               const rxseq_loaded_modules *loaded) {
-    size_t i, j;
-    if (loaded->count != profile->module_count)
-        return rxseq_fail("module count differs from profiled run", 0);
+                               rxseq_loaded_modules *loaded) {
+    size_t i, j, matched = 0;
     for (i = 0; i < profile->module_count; i++) {
         rxseq_profile_module *expected = &profile->modules[i];
         int name_seen = 0;
-        for (j = 0; j < loaded->count; j++) {
+        for (j = matched; j < loaded->count; j++) {
             module_file *actual = loaded->items[j];
             uint64_t hash;
             if (strcmp(expected->name, actual->name ? actual->name : "") != 0)
@@ -263,14 +261,25 @@ static int rxseq_match_modules(rxseq_profile *profile,
             if (hash == expected->hash &&
                     actual->header.instruction_size == expected->instruction_size) {
                 expected->loaded = actual;
+                /* Consume each input exactly once without another ownership
+                 * allocation. The free loop still owns the complete vector. */
+                loaded->items[j] = loaded->items[matched];
+                loaded->items[matched++] = actual;
                 break;
             }
         }
-        if (!expected->loaded)
+        /* Version 1 has no native-kind bit. Runtime provider entries with no
+         * instructions need no decoding input; their identity is unverified.
+         * Final input coverage still requires every supplied module, even an
+         * empty one, to find an exact entry elsewhere in the profile. */
+        if (!expected->loaded && expected->instruction_size)
             return rxseq_fail(name_seen ? "module content hash mismatch" :
                                       "profiled module is missing",
                               expected->name);
     }
+    if (matched != loaded->count)
+        return rxseq_fail("input module was not profiled",
+                          loaded->items[matched]->name);
     return 0;
 }
 
@@ -382,7 +391,7 @@ static int rxseq_describe_site(const rxseq_profile *profile,
                                size_t *symbol_count_out) {
     const rxseq_profile_module *profile_module = &profile->modules[site->module_id - 1];
     const module_file *module = profile_module->loaded;
-    const bin_code *binary = (const bin_code *)module->instructions;
+    const bin_code *binary;
     size_t index = site->start;
     rxseq_text pattern = {0};
     rxseq_text mapping = {0};
@@ -393,6 +402,8 @@ static int rxseq_describe_site(const rxseq_profile *profile,
 
     *pattern_out = 0;
     *mapping_out = 0;
+    if (!module || !profile_module->instruction_size) return 0;
+    binary = (const bin_code *)module->instructions;
     for (instruction_number = 0; instruction_number < profile->length;
             instruction_number++) {
         int opcode;

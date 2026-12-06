@@ -7,6 +7,9 @@ binary-memory instructions raise `OUT_OF_RANGE` for negative offsets, negative
 lengths, ranges outside the logical binary length, or integer values that cannot
 be represented in the target field width.
 
+The two `bgetu8` forms are trusted byte reads with a caller-owned in-range
+precondition. They do not perform those checks or raise a catchable condition.
+
 The instruction database source and focused binary-memory operand diagrams are
 refreshed from the current `rxops.h`-backed assembler instruction dump. Until
 the full VM specification instruction chapter is regenerated through the legacy
@@ -71,7 +74,8 @@ The destination must already have the required length.
 
 `getbyte rOut,rBin,rOffset` is the legacy tolerant byte read. It stores the byte
 at `rOffset`, or `-1` when the offset is outside the logical binary length. It
-has no binary-constant form; use `bgetu8` for strict constant byte reads.
+has no binary-constant form. `bgetu8` supports trusted register and constant
+byte reads when the caller supplies an in-range offset.
 
 `setbyte rBin,rOffset,rByte` writes one byte into mutable binary memory. The
 offset must be in range and the byte value must be in `0..255`.
@@ -84,6 +88,12 @@ binary constant. Multi-byte values use little-endian storage. Signed integer
 forms sign-extend into the destination integer register. Unsigned forms raise
 `OUT_OF_RANGE` if the result cannot be represented by the active VM integer
 type.
+
+Both `bgetu8` forms require `0 <= offset < source logical byte length`.
+They capture the unsigned byte before writing only the destination integer
+component, preserving its other components, status and reference/native
+ownership. Checked owners may admit a complete span with `bcheckrange` and
+must skip reads on failure. Other fixed-width reads retain their range checks.
 
 `.int` maps to signed 64-bit storage through `bgeti64`. `.f32` is IEEE binary32
 storage and widens to the VM float register. `.float` maps to the current VM

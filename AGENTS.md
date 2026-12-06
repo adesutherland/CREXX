@@ -3,6 +3,11 @@
 `AGENTS.md` is the canonical repository instruction file. `GEMINI.md` refers
 here; do not duplicate repository policy elsewhere.
 
+Optimizer scaling and llrxas self-build sessions MUST also obey the
+[Optimizer Scaling Constitution](research/level-l/toolchain/OPTIMIZER_RULES.md). It owns the explicit
+asymptotic selection, structural invariants and two-attempt rollback rules;
+the existing Level L toolchain plan remains the scope and acceptance owner.
+
 ## Project context
 
 The CMake toolchain is `rxc` (REXX to RXAS), `rxas` (assembly to bytecode),
@@ -15,6 +20,135 @@ inline enum/payload identities and supported optimisation shapes under
 `compiler/docs/metadata_conformance.md`. C-only typed imports/editor mode need
 the installed owning `rxc`. `rxcc_parse` success precedes backend validation;
 it does not implement INTERPRET.
+
+## Mandatory Level L proof and cost limits
+
+These rules MUST govern `research/level-l/`, `lib/rxfnsl/` and `langtools/`
+work, including shared analyses, inlining and cleanup. They do not authorize
+weakening stable program semantics or changing the ISA.
+
+1. **Checkpoint before complexity.** Before extending proof machinery, the
+   agent MUST state briefly: **edit; observable duty; weakest shared fact;
+   excluded routes/state/cost; independent handwritten target**. Use existing
+   commentary/owning plans, without new reports, forms or user-approval gates.
+
+2. **Published duty first.** The agent MUST use owning language/VM/catalogue
+   contracts and accepted SHRUGs, not conservative output or implementation
+   accidents. Apply the independent hand-target review under Emitted-code quality.
+   Extra instructions, lifetimes, context saves or call windows MUST follow a
+   required published duty. Remove semantically redundant machinery; apply
+   accepted SHRUGs where relevant or record a named repair gap. Captured output
+   MUST NOT become the oracle.
+
+3. **The VM owns signal delivery and unwind.** Level L MUST NOT require an
+   exhaustive account of every signal origin, timing, policy path or destination
+   for ordinary cloning or an optional edit. An ignored signal MUST retain its
+   defined skip/continuation and action-phase effects. Signal possibility alone
+   MUST NOT havoc scalar or binding state. Genuine instruction failures,
+   selected handlers, payloads, reference expiry and numeric restoration still
+   retain their published observable behavior.
+
+4. **Keep only relevant continuations.** Known local handler targets/control
+   and handler-visible values MUST retain suitable CFG entries, cold effects
+   and liveness; resuming-handler effects belong at the continuation. Terminal
+   and nonlocal exits leaving the analyzed procedure MUST remain boundary sinks,
+   not inline exits to local handlers. Full local-frame propagation into a sink
+   requires an actual consumer. Unresolved local flow MUST be unknown and pin/keep
+   affected optional edits; it MUST NOT trigger exhaustive destination solving.
+
+5. **Scope uncertainty to its obligation.** Unknowns MUST affect only the
+   relevant fact, edit, owned root or observable closure. One MKREF MUST NOT
+   veto unrelated cleanup for the whole frame; one uncertain root MUST NOT
+   justify ENDLIFE for every owned root. Identity/escape/retirement duties,
+   pointer-view stability and scalar/native COPY effects MUST be distinguished.
+   Preserve a genuinely exposed closure; do not infer reference creation from
+   pointer aliasing or demand whole-value emptiness for an identity-only duty.
+
+6. **Demand before solve.** Cheap structural candidate/effect/ownership
+   discovery MUST precede expensive point solving. Request only the facts the
+   proposed edit needs, using shared Level L owners and reusable summaries
+   checked against their exact owner/revision. A full solver MUST NOT be the
+   prerequisite merely to discover that unrelated frame-wide gates reject all
+   candidates. Do not add a private inliner proof framework, duplicate solver
+   or per-opcode permission list. Unknown precision keeps the edit unchanged.
+   Optional facts/certificates MUST follow an actual consumer; reuse exact-owner/
+   revision-qualified results and lazily prepared immutable inputs instead of
+   eagerly publishing unused sink detail. Required control, handlers and
+   observations, stale-owner rejection and resource refusal remain binding.
+
+7. **Stop on pathological cost.** A roughly 100-instruction RXAS case taking
+   tens of seconds (including the 10–30 second range) or millions of unexplained
+   work units in ordinary observer-off analysis MUST remain an active
+   algorithmic defect. Separate preparation/build and instrumentation costs,
+   but MUST NOT dismiss it as Debug overhead or a tiny, difficult program.
+   Before more proof complexity, the agent MUST stop and simplify using the
+   causal explanation below. Existing overstrong-demand evidence MUST NOT
+   trigger another trace merely to repeat that diagnosis.
+   Budgets/timeouts are diagnostic, never repairs; this trigger adds no timing gate.
+
+8. **Explain opcode-rule amplification.** The agent MUST connect opcode
+   name/ID and source site -> specific catalogue/effect/transfer/proof rule
+   (function/file) -> added fact families, alias fanout, signal edges, joins or
+   materialization -> actual edit duty and necessity -> completed call/work
+   counts, graph/state/iteration dimensions, repetition/copies -> minimal shared
+   repair or owner-contract simplification. Use already available bounded
+   counters, witnesses or source conditions; reconcile counters when used.
+   Counts are not CPU time. Overlapping inclusive totals or a global first
+   unknown unrelated to the writer do not establish causality. The agent MUST
+   distinguish genuine opcode duties from overbroad modelling/repeated solving
+   or copying: a hot opcode list alone is not a cause. When the link is unproved,
+   the agent MUST state the exact gap and next bounded experiment in conversation,
+   not add proof complexity or claim cause/performance diagnosis complete.
+   Add no archive, run report or tests merely to produce this explanation.
+
+9. **Simplify rather than accumulate.** For impossible/disproportionate proof,
+   the agent MUST promptly surface the concrete legal case and an owning
+   contract/VM or shared-analysis simplification. Do not silently accumulate
+   conservative machinery. Real semantics MUST remain binding under existing
+   owner/user decision gates. Add tests/opcode combinations only for a distinct
+   actual risk; reuse maintained controls/hand targets under the existing
+   lifecycle.
+
+   When a published language or VM guarantee materially increases optimiser
+   work or blocks a measured opportunity, explicitly propose a semantic
+   alternative to Adrian. Give a minimal program that distinguishes the two
+   behaviours, identify which compilers, runtimes or users rely on the current
+   guarantee, and state which proofs and costs would disappear or remain.
+   Distinguish a measured saving from a hypothesis. Include a narrower option
+   that preserves existing behaviour when one exists. Continue work under the
+   current contract until Adrian approves a change.
+
+10. **Diagnostic mappings are descriptive.** Runtime instruction-address to
+    source and register-to-variable mappings may be partial after optimisation.
+    Use existing transformation mappings for a reasonable source association;
+    omit a lost value/name association or report unknown. Do not preserve work,
+    registers or lifetimes, or add semantic proof machinery, solely to maintain
+    unoptimised diagnostic correspondence. Known associations must not advertise
+    stale values in reused registers. Executable TRACE expressions/settings,
+    actual SIGNAL/control effects and semantic source operations retain their
+    ordinary duties. The owning contract is
+    [Diagnostic TRACE and optimization](research/level-l/toolchain/langtools/doc/rxas-design.md#diagnostic-trace-and-optimization).
+
+11. **Optimisation need not hide itself.** Physical instruction addresses,
+    opcode sequences, instruction counts and descriptive call-stack/image
+    information may change under optimisation. Introspection describes the
+    transformed running image; no rule, proof or test may require the original
+    representation merely to conceal the transformation. Possible image
+    inspection, including through an unresolved call, is not a whole-module
+    veto. Preserve actual values, aliasing, call/initializer effects and
+    executable-address relocation. Operational parent-frame access is distinct
+    from descriptive frame inspection and may require a scoped adapter or
+    retained call. Hard-coded physical-layout assumptions need no-opt execution
+    or supported relocation. Before strengthening any blocker, name its real
+    observable duty; an existing conservative test is not that duty.
+
+## Production and research boundaries
+
+The Level L generator, SDK and their public packages are production components.
+The default build, ordinary QA and install must work with `research/` absent.
+Independent fixes and their regressions belong with the main tool they repair.
+Keep experimental compiler changes under `research/rxc/`. Research may have
+its own explicitly selected smoke checks and may be retained as source only.
 
 ## Checkout, branches and release status
 
@@ -40,7 +174,10 @@ validation or runtime behavior. Read only what the task needs:
 - `docs/ai-context/{RXAS_ASSEMBLER,RXLINK_LINKER,RXVM_INTERPRETER,RXPP_PREPROCESSOR,CREXX_LIBS,CREXX_ASAN_TESTING}.md`.
 
 For Level B `.rexx`/`.crexx` edits, start with the B authoring guide and copy
-referenced repository patterns. For ADDRESS, use the current environment
+referenced repository patterns. Follow its fixed-vocabulary rule: internal tag
+membership uses strict scalar comparisons or existing numeric codes, and ordinal
+decoding preserves explicit mappings/sentinels rather than general `WORDPOS`.
+Retain BIFs for genuine text/list processing. For ADDRESS, use the current environment
 object/function protocol and `rxvml_address_register_callback_environment` in
 the VM guide; the old command-only callback is retired. `:name` and `${name}`
 are compiler auto-expose anchors; the environment owns their command meaning.
@@ -122,12 +259,17 @@ The sanitizer profile/preparation strategy belongs to `docs/SANITIZER-WORKLIST.m
 and `docs/ai-context/CREXX_ASAN_TESTING.md`. Daily component memory assurance
 runs every day, including Sunday; compiler/assembler/linker memory producers
 stop at their own output, and VM panels use ordinary producers. Daily assurance
-cannot certify full release/SAN-closure scope or replace original instrumented
-producers. Those guides own schedules, conservative fallback and runner details.
+cannot certify full release/original-producer scope. Finding closure uses
+focused repair proof and appropriate bounded platform component-memory gates,
+as recorded in the sanitizer worklist; it does not certify a full run. Those
+guides own schedules, conservative fallback and runner details.
 After ordinary functional QA, do not rerun the whole functional matrix under
 ASan merely to repeat correctness proof. Select the owned native-memory panel
-and focused regressions; reserve full original-producer instrumentation for an
-explicit broad qualification or the existing actual-SAN closure gate.
+and focused regressions. A full original-producer sweep is required only when
+a concrete finding cannot be reproduced or qualified faithfully in focused
+form, or Adrian explicitly names a broad gate. Record that unresolved boundary
+and the smallest necessary scope before expanding. Full release qualification
+retains its separate gate.
 
 ## Emitted-code quality
 
@@ -139,6 +281,42 @@ unnecessary machinery is conspicuous; retain useful structural assertions.
   dialects/modes only where the changed mechanism needs a control; distinguish
   compiler and assembler optimisation. Classify disagreement in the new compiler,
   native compiler, runtime or oracle; never copy a native defect for parity.
+- Establish the actual semantic duty before proving its detailed preservation.
+  Apply accepted SHRUGs first, then request the weakest canonical shared fact
+  sufficient for that duty. Exclude irrelevant state families and routes with
+  cheap compositional effect facts before requesting detailed binding, path or
+  symbolic-value analysis. An unrelated unknown must not invalidate that fact;
+  conservative generated machinery is not evidence that an obligation exists.
+  Ordinary pointer aliasing does not itself create a reference descriptor, and
+  an adequately restored setting is not an outstanding context change. Review
+  the owning contract before adding disproportionate proof or hot-path machinery.
+- Every existing and future inlining or optimisation test needs an independently
+  handwritten target solution for review. For emitted-code tests, maintain a
+  small RXAS witness, including required metadata and retained procedures; tests
+  may explicitly share a witness covering the same contract. Retained/negative
+  cases state the expected retained shape and causal failure instead of inventing
+  a successful expansion. Analysis-only controls may use independently constructed
+  target graphs and explicit expected facts. An LLM sanity review must compare
+  generated results with that target initially and after every golden change,
+  explaining material differences by required semantics, accepted SHRUG, an
+  implementation/analysis gap or a defect in the handwritten target. Never create
+  the independent target by blessing captured output. Apply this requirement to
+  existing tests as well as new tests; select execution scope separately through
+  the development lifecycle rather than expanding a combination matrix.
+- Before preserving an unusual VM behavior in an inliner/optimizer proof,
+  emitted guard or test oracle, identify the valid RXAS input and intended
+  observable contract, including an unwritten contract clarified by its owner.
+  Ask whether a handwritten RXAS author could reasonably rely on the behavior
+  and assess likely use and hot-path cost. Native output alone is evidence, not
+  the contract: unchecked invalid input, recycler contents, internal allocation
+  timing and implementation shortcuts do not become obligations by accident.
+  If a legal case demands disproportionate machinery, review the opcode/VM
+  contract and a simpler owner repair before coding special handling. Record
+  a durable causal decision in the owning plan/docs, then continue other normal
+  cases; rarity or cost alone never waives a legal semantic duty. Ambiguity is not
+  a reason for an indefinite fail-closed rule or a new per-opcode permission list.
+  Select regression cases by distinct contract risk and failure mechanism;
+  do not grow an opcode-combination matrix without a new causal obligation.
 - Separate metadata from instructions and caller work from helpers/libraries.
   Inspect calls, copies, frames/registers, branches, allocations and context
   setup. Line counts alone establish neither speed nor total cost.
@@ -208,6 +386,11 @@ the final authority. Production performance edits retain their verdict gate.
 - Keep successful builds warning-free. Fix emitting sources and causes; do not
   hide/filter diagnostics or blanket-suppress warnings/notices. Avoid needless
   generator work on unchanged inputs.
+- For temporary-file cleanup in shell tool calls, do not use `rm -f` or `rm -rf`:
+  automatic review repeatedly rejects those command forms. Delete exact known
+  task-created files with Python `Path(path).unlink(missing_ok=True)`. For a
+  task-created temporary directory, verify its exact scope before using
+  `shutil.rmtree`; never broaden cleanup with globs or suppress other errors.
 - Native object providers use C RXPA factories/method bindings and checked
   `SETOBJECTTYPE` from `CREXX_LIBS.md`; examples are `tests/rxpa/rxpa_objects.c`
   and `lib/plugins/llama/typed.h`. `rxpa_classdecl` is metadata-only. Do not add
@@ -247,6 +430,22 @@ completion requires every criterion in the currently agreed scope to be verified
 
 ## Performance governance
 
+**Complete the agreed diagnostic scope.** Do not stop a performance review at
+the first hotspot, defect or successful repair. Examine every stage of the
+agreed workload and its relevant corners, including preparation, data movement,
+repeated analysis, cold/warm state, exceptional paths and cleanup where they
+can affect the result. Reconcile measured time, visits and data volumes with
+the owning algorithms; distinguish explained costs, independent candidates
+and unresolved gaps. After a repair, remeasure the unchanged workload and
+investigate the remaining costs before declaring the diagnosis complete.
+Keep a concise checklist in the existing authoritative plan or conversation.
+Present the full set of recommended changes together, including the evidence,
+disposition and remaining verification for each item. Prioritise and sequence
+implementation explicitly. Keep every approved item visible through completion
+or a scope decision by the user.
+This is a completeness rule within the agreed scope; it does not commission
+an unbounded search, a new plan/archive or broader QA without a concrete need.
+
 Level L research, including `research/level-l/compilers`, has no formal
 performance completion/publication gate (Adrian, 15 October 2026). Do not require
 Release benchmarks, fixed sample counts, AC power or a performance verdict for
@@ -254,6 +453,13 @@ ordinary research increments. Select functional/resource-limit/code-quality
 checks through the lifecycle. Label incidental timings; investigate pathological
 cost without automatically launching a benchmark campaign. This exception does
 not waive actual SAN findings or agreed production-replacement gates.
+
+Shared Level L graph/proof performance work uses the qualified permanent passive
+observer specified by its [owning IR guide](research/level-l/toolchain/langtools/doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract).
+Use its bounded causal evidence to select the repair. The observer itself must preserve
+ordinary allowances and proof decisions: it must not ask extra proofs or alter
+solver work. This observer-only noninterference does not prohibit an approved
+simplification of proof demands or algorithms.
 
 For performance work, read `performance/AGENTS.md`, `performance/ROADMAP.md`,
 `performance/PERFORMANCE-GOVERNANCE.md` and `performance/DECISIONS.md`. Keep only
@@ -324,9 +530,19 @@ No release/sanitizer-clean claim is allowed with open first-party SAN items.
 Only explicit user assignment of outstanding platform proof to a named release
 QA gate can close a bounded phase; list every open SAN item, repair evidence
 and owner. It does not close/downgrade the item. Closure requires a permanent
-regression, the same focused normal Debug and maintained-sanitizer command,
-and the broad platform gate in `CREXX_ASAN_TESTING.md`. Record unsupported
-capabilities such as Apple LSan and cover them on a supported platform.
+regression for the original fault, the same focused normal Debug and
+maintained-sanitizer build/test shape, replay of the original failing workload
+or a focused equivalent preserving its native failure mechanism, and the
+appropriate bounded platform component-memory gates in
+`CREXX_ASAN_TESTING.md`. Instrument the component that owns the fault, including
+native producers when implicated. Record unsupported capabilities such as
+Apple LSan and retain supported Linux leak detection. A finding does not
+automatically require the full functional suite under instrumentation; expand
+only for an unresolved failure mechanism or an explicitly named broad gate.
+Closure qualifies the repair and selected panel, not full original-producer or
+release assurance. SAN-014/SAN-015 closed after current-code hosted `daily`
+passed on both platforms, with Linux leaks on, as recorded in the sanitizer
+worklist.
 
 No first-party suppression, exclusion, supported-platform leak-off wrapper or
 time waiver without explicit user approval; approved exceptions remain open

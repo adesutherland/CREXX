@@ -1,0 +1,16 @@
+* Independent easy input: I=42 and public flag256 select the sole output.
+.globals=0
+main() .locals=1 .entry=program-default
+null r0
+load r0,42
+settp r0,256
+brtpandt flag.yes,r0,256
+say "BADFLAG"
+ret 1
+flag.yes:
+beq constant.yes,r0,42
+say "BADCONST"
+ret 2
+constant.yes:
+say "42"
+ret 0

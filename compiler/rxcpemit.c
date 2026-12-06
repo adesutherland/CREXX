@@ -1591,7 +1591,7 @@ static walker_result emit_walker(walker_direction direction,
                     int index = class_attribute_register_index(child1->symbolNode->symbol);
 
                     char this_type = 'a'; int this_num = 1; /* Default for METHOD */
-                    attribute_owner_register(node, child1, &this_type, &this_num);
+                    attribute_owner_register(child1, child1, &this_type, &this_num);
                     if (class_attribute_is_flag_view(child1->symbolNode->symbol)) {
                         unsigned int mask = class_attribute_flag_mask(child1->symbolNode->symbol);
 

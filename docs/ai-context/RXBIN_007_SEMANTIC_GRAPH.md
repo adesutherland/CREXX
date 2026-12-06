@@ -389,6 +389,15 @@ such as signature parsing are compiled into this target rather than duplicated
 across consumers. `platform` remains the OS-specific library; `rxbin` includes
 the portable fixed-width integer definition but does not link `platform`.
 
+The optional research `llrxas` assembler shares this same boundary. Level B
+owns parsing, operand selection, symbols/constants/metadata, layout and fixups.
+A private call-only binding borrows resolved cells and complete existing
+RXC7/RXD7 record buffers, materializes them through this owner, and returns
+fresh RXBIN 007 bytes. It is not another source parser, serializer, graph
+algorithm, public SDK or persistent format. The ordinary native writer and
+this memory-output route share checked graph construction, section encoding,
+compression and container construction.
+
 The signature helper retains source parameter names for build-time tooling,
 while contract comparison continues to use parameter types and flags. Argument
 separators are commas at bracket depth zero; commas inside array dimensions,

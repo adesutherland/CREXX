@@ -42,6 +42,14 @@ def run(name, argv, expected=0):
     return result.stdout
 
 
+def scan_work_refusal(data, budget):
+    """Check the requested cap and a truthful overshoot, not an old step count."""
+    frontiers = re.findall(
+        rb'LL_RESOURCE_LIMIT: scan\.work budget ([0-9]+), required at least ([0-9]+)\.', data)
+    assert frontiers and all(int(cap) == budget and int(required) > budget
+                             for cap, required in frontiers), (budget, data)
+
+
 def compile_probe(key, work, source, extra=(), mode='opt', core='rxfnsl'):
     imports = work / 'imports'
     imports.mkdir(exist_ok=True)
@@ -146,7 +154,7 @@ if a.part in ('all', 'preparation'):
             path.write_bytes(b'1(* many bytes *)2')
             data = run('preparation-tiny-' + mode + '-' + vm,
                        [binary / vm, image, '-a', path, 0, 2], 2)
-            assert b'LL_RESOURCE_LIMIT: scan.work budget 2, required at least 3' in data
+            scan_work_refusal(data, 2)
             path.write_bytes(b'1(*\xff*)2')
             data = run('preparation-utf8-' + mode + '-' + vm, [binary / vm, image, '-a', path], 1)
             assert b'LL_UTF8:' in data and b'unclosed' not in data
@@ -275,7 +283,7 @@ if a.part in ('all', 'backends'):
                 path.write_text('port=1(* many bytes *)')
                 for vm in ('rxtvm', 'rxbvm'):
                     data = run(key + '-' + vm + '-tiny', [binary / vm, image, '-a', path, 'strict', 2], 2)
-                    assert b'LL_RESOURCE_LIMIT: scan.work budget 2, required at least 3' in data
+                    scan_work_refusal(data, 2)
                     assert b'LL_COMMENT: unclosed' not in data and b'value.error' not in data
 
     # The expression components receive exactly the same prepared byte policy.
@@ -325,7 +333,7 @@ if a.part in ('all', 'backends'):
     path.write_text('a' * 1000)
     for vm in ('rxtvm', 'rxbvm'):
         data = run('bounded-shielding-' + vm, [binary / vm, image, '-a', path, 'strict', 100], 2)
-        assert b'LL_RESOURCE_LIMIT: scan.work budget 100, required at least 101' in data
+        scan_work_refusal(data, 100)
         observations.append(dict(key='bounded-shielding-' + vm, status=2))
 
 if a.part in ('all', 'admission'):

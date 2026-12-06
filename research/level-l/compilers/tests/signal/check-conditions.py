@@ -256,7 +256,9 @@ def main():
             prepared = build / 'interpreter/tests_signal_origin.rxbin'
             native = application / prepared.name; shutil.copy2(prepared, native)
             completed = run('native owned payload/origin/continuation', [target_vm, '--no-autoload', native], cwd=application)
-            assert completed.stdout.replace(b'\r\n', b'\n') == b'invalid-origin-rejected\ninvalid-name-rejected\nPASS: Signal Origin Payload\n' and not completed.stderr, (completed.stdout, completed.stderr)
+            # Match the owning positive payload fixture. Invalid names/origins
+            # have dedicated terminal VM self-error controls.
+            assert completed.stdout.replace(b'\r\n', b'\n') == b'PASS: Signal Origin Payload\n' and not completed.stderr, (completed.stdout, completed.stderr)
     print(f'SIGNAL_CONDITIONS_CHECK|mode={args.mode}|vm={args.vm}|ir={args.ir}|phase={args.phase}|commands={commands}|PASS')
 
 

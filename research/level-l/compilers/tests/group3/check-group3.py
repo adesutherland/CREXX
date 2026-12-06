@@ -190,6 +190,12 @@ def main():
         request('options levelc\nsay 1\n', 'simple-constant', expected='1\n')
         request("options levelc\na=arg(1)\nsay a**2\nsay substr('abc',2)\n", 'effectful-preview', expected='0\nbc\n')
         request("options levelc\nsay 'A\x00é'\nsay sourceline(2)\n", 'source-preview', expected="A\x00é\nsay 'A\x00é'\n")
+        request("\r\noptions levelc\r\n\r\nsay sourceline()\r\n"
+                "say '[' || sourceline(1) || ']'\r\n"
+                "say '[' || sourceline(3) || ']'\r\n"
+                "say sourceline(8)\r\nsay '雪é'\r\nsay sourceline(9)",
+                'source-boundaries-preview',
+                expected="9\n[]\n[]\nsay '雪é'\n雪é\nsay sourceline(9)\n")
 
     if args.phase != 'run':
         for name in libraries:

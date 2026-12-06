@@ -1,0 +1,43 @@
+/* cREXX License (MIT). Independent retained target: an inherited SIGCALL can
+ * change the source while resuming the post-capture initialization check.
+ * Physical level 2 omits the authored register diagnostic. */
+.globals=0
+main() .locals=5 .entry=program-default
+  null r0
+  setattrs r0,1
+  setobjtype r0,"aggregate.parent"
+  linkattr1 r1,r0,1
+  setattrs r1,1
+  setobjtype r1,"aggregate.child"
+  linkattr1 r2,r1,1
+  load r2,7
+  unlink r2
+  unlink r1
+  call1 r3,child_getter(),r0
+  linkattr1 r1,r3,1
+  load r1,9
+  unlink r1
+  linkattr1 r1,r0,1
+  linkattr1 r2,r1,1
+  icopy r4,r2
+  unlink r2
+  unlink r1
+  itos r4
+  say r4
+  linkattr1 r1,r3,1
+  icopy r4,r1
+  unlink r1
+  itos r4
+  say r4
+  ret 0
+
+child_getter() .locals=3 .expose=aggregate.child.get
+  .meta "aggregate.child.get"="b" ".object" child_getter() "parent=.object"
+  copy r0,a1
+  assertinitialized r0
+  linkattr1 r1,r0,1
+  copy r2,r1
+  unlink r1
+getter_result:
+  null r0
+  ret r2

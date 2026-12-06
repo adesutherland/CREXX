@@ -94,6 +94,14 @@ old-value/optional-assignment contract over `RexxValue` and
 `RexxVariablePool`. Direct Level C harnesses and compiled lowering call the
 named entries through the shared BIF context, without name-based
 `rexxclassicbif_call` dispatch.
+`RexxBifCallContext` owns its default pool and character configuration. It
+resolves their interior references on the persistent receiver, so an ordinary
+factory return or prepared context copy does not retain a retired source
+receiver. Copies own independent defaults; same-layout COPY assignment preserves
+surviving destination attribute storage identities. Issued references identify
+those slots and expire when their owner storage retires. `setCallerPool` and `setConfig` instead
+select borrowed handles whose exact identity and expiry survive context copies.
+An expired explicit handle never silently selects an owned default.
 The [detailed compatibility layer](../../compiler/docs/levelc_compatibility_layer.md)
 maps each current entry, actual test path and outstanding contract. A same-named
 standalone string wrapper or legacy unit is not automatically the compiled path.
@@ -440,6 +448,7 @@ The generic Level L SDK is `lib/rxfnsl/`, delivered as `rxfnsl.rxbin`. Tool
 implementation, bootstrap and command code live in `langtools/`; clients of
 `llfront` or `llgenerate` explicitly import/link `rxlanglib.rxbin`. Generic tool
 helpers have their own `llrxastext`, `llbinmeta` and `llfileoutput` packages.
+The separate [experimental Level L assembler](../../research/level-l/toolchain/PLAN.md) is retained as research source.
 Experimental C/G compiler packages belong to `research/level-l/compilers/` and
 are not dependencies of the SDK or generator. See the
 [SDK user guide](../../langtools/doc/user-guide.md) and
@@ -932,6 +941,14 @@ The VM passes arguments as opaque handles mapped to internal VM registers. The R
 
 - `RETURN`: The specific target register designated for the function's return value.
 
+Procedure arguments and `RETURN` are borrowed opaque value handles. `ARG(0)`
+is the first actual argument, or the receiver for a method; it is distinct from
+`RETURN`. Supported setters mutate the pointed-to value. Replacing entries in
+the C argument array is not a supported way to rebind the caller's register
+coordinates. Supported nested calls restore the outer VM context before native
+execution resumes. The fixed `call1` through `call4` bytecode forms do not invoke
+native targets; ordinary counted calls retain the native-provider path.
+
 ### Error Handling
 
 Errors are thrown using the `RETURNSIGNAL` macro, which halts execution and raises a specific `RXSIGNAL_*` exception within the VM. Successful execution must conclude with `RESETSIGNAL`.
@@ -1361,7 +1378,9 @@ PROCEDURE(invoke)
 }
 ```
 
-The receiver must be a live, initialized cREXX object. The descriptor is the
+The receiver must be a live, initialized cREXX object. When a plugin forwards receiver changes to its caller, declare the native
+procedure parameter as `expose receiver=.callback` in its `ADDPROC` signature.
+A VALUE parameter gives the callback a local copy. The descriptor is the
 canonical `rxsig1|name|return_type|arguments` form, with fully qualified user
 types in the argument signature, and is checked against the
 concrete receiver class at runtime. The argument array and result are borrowed
@@ -1527,7 +1546,7 @@ bound trusted provider initialization or claim CPU/RSS limits.
 
 The optional research compiler-host `rxcontract` provider projects these fields
 through the existing binutils decoder. Its versioned owned-vector layouts and
-packaging boundary are documented in [langtools](../../langtools/README.md#compiler-host-contract-projection).
+packaging boundary are documented in [langtools](../../research/level-l/toolchain/langtools/doc/compiler-host-contract.md#compiler-host-contract-projection).
 No native C frontend, Level L bootstrap or ordinary application gains this
 dependency merely by using metadata adapters.
 
@@ -1536,7 +1555,30 @@ dependency merely by using metadata adapters.
 When a native implementation needs to hide a C-side handle inside a Rexx object,
 the preferred physical storage is the value's binary payload. Attach shared
 static payload operations with `SETNATIVEPAYLOAD()` if the payload owns native
-resources:
+resources.
+
+Native COPY hooks are transparent value-cloning/retention operations. They may
+allocate private storage, retain private resource references and install the
+destination payload. They must preserve the source and the payload type's
+defined value semantics. A handle type may retain its existing shared resource,
+including a shared PARSE cursor; this rule does not invent independent cursor
+or stream positions. Hooks must not mutate other program-visible state, expose
+copy counts as program behavior, reenter Rexx, queue interrupts, or raise
+catchable/resumable Rexx signals. Do not write ordinary scalar, flag or attribute
+components from the hook. Ordinary explicit native procedures and methods keep
+their separate callback, mutation and signal contracts.
+
+This applies uniformly to native payload copies, including compiler-introduced
+copies and copies made by RETURN, SIGNAL and value APIs. A program may depend on
+the copied value, independence required by its type, ownership and lifetime,
+but not on an incidental number of hook calls. Optimizers must still preserve
+the actual value/component and reference effects of a transfer. Full `COPY`
+preserves the complete source status word across destination payload
+installation, including UTF8 certificates and object-initialization status.
+Standalone `SETNATIVEPAYLOAD()` still clears VM-private flags for a nonempty
+payload; full-value COPY preservation does not change standalone setters or
+`BCOPY`. Native handle/cursor value semantics remain unchanged.
+Documented resource-failure outcomes remain unchanged.
 
 ```c
 static const rxpa_native_payload_ops env_payload_ops;
@@ -1574,6 +1616,16 @@ when the payload was deliberately designed to tolerate duplicate finalization,
 such as a registry handle or refcounted pointer. Use
 `RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE` to document that intent on such
 payloads.
+
+The finalizer is a last-resort native cleanup hook, not a Rexx callback. It
+may run at an unspecified point, including retirement of an enclosing frame,
+with no defined Rexx execution context. It must not reenter Rexx, rely on the
+current signal/numeric context, or raise a catchable or resumable Rexx signal.
+If cleanup cannot complete, the finalizer may log to a host diagnostic channel
+and continue, or use an unconditional terminal host path. Neither path selects
+a Rexx handler; timing and diagnostic frame are unspecified. Use explicit
+close/dispose methods for ordered release and recoverable errors. A provider
+must tolerate native resource release being delayed until ownership ends.
 
 ## Classic Unicode and streams (2026-10-09)
 

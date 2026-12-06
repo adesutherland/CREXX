@@ -92,138 +92,7 @@ void rxas_set_queue_operands(Assembler_Context *context,
     set_named_opcode_operands(item);
 }
 
-/* This defines an instruction to be searched for or as a template output */
-typedef struct instruction_pattern {
-    enum queue_item_type inst_type;
-    char* instruction;
-    char optype1;
-    size_t opnum1;
-    char optype2;
-    size_t opnum2;
-    char optype3;
-    size_t opnum3;
-} instruction_pattern;
-
-typedef struct operand_pattern {
-    char type;
-    size_t number;
-} operand_pattern;
-
-typedef struct extended_instruction_pattern {
-    const operand_pattern *operands;
-    size_t operand_count;
-} extended_instruction_pattern;
-
-/* Existing rule initializers retain their three inline operand pairs.  A '*'
- * in the first pair selects a variable-length pattern from this side table. */
-#define EXTENDED_PATTERN '*'
-
-enum extended_pattern_id {
-    EXT_WIDE_CNOP,
-    EXT_RRRR,
-    EXT_RRRRRR,
-    EXT_RRRRRRRR,
-    EXT_RIRI,
-    EXT_RIRIR,
-    EXT_RRRI,
-    EXT_RRRIR,
-    EXT_RIRR,
-    EXT_RIRRR
-};
-
-static const operand_pattern wide_cnop_pattern[] = {
-    {'r', 0}, {'r', 1}, {'r', 2}, {'r', 3}, {'r', 4},
-    {'r', 5}, {'r', 6}, {'r', 7}, {'r', 8}
-};
-static const operand_pattern pattern_rrrr[] = {
-    {'r', 0}, {'r', 1}, {'r', 2}, {'r', 3}
-};
-static const operand_pattern pattern_rrrrrr[] = {
-    {'r', 0}, {'r', 1}, {'r', 2}, {'r', 3}, {'r', 4}, {'r', 5}
-};
-static const operand_pattern pattern_rrrrrrrr[] = {
-    {'r', 0}, {'r', 1}, {'r', 2}, {'r', 3},
-    {'r', 4}, {'r', 5}, {'r', 6}, {'r', 7}
-};
-static const operand_pattern pattern_riri[] = {
-    {'r', 0}, {'i', 10}, {'r', 1}, {'i', 11}
-};
-static const operand_pattern pattern_ririr[] = {
-    {'r', 0}, {'i', 10}, {'r', 1}, {'i', 11}, {'r', 2}
-};
-static const operand_pattern pattern_rrri[] = {
-    {'r', 0}, {'r', 1}, {'r', 2}, {'i', 10}
-};
-static const operand_pattern pattern_rrrir[] = {
-    {'r', 0}, {'r', 1}, {'r', 2}, {'i', 10}, {'r', 3}
-};
-static const operand_pattern pattern_rirr[] = {
-    {'r', 0}, {'i', 10}, {'r', 1}, {'r', 2}
-};
-static const operand_pattern pattern_rirrr[] = {
-    {'r', 0}, {'i', 10}, {'r', 1}, {'r', 2}, {'r', 3}
-};
-
-static const extended_instruction_pattern extended_patterns[] = {
-    {wide_cnop_pattern, sizeof(wide_cnop_pattern) / sizeof(wide_cnop_pattern[0])},
-    {pattern_rrrr, sizeof(pattern_rrrr) / sizeof(pattern_rrrr[0])},
-    {pattern_rrrrrr, sizeof(pattern_rrrrrr) / sizeof(pattern_rrrrrr[0])},
-    {pattern_rrrrrrrr, sizeof(pattern_rrrrrrrr) / sizeof(pattern_rrrrrrrr[0])},
-    {pattern_riri, sizeof(pattern_riri) / sizeof(pattern_riri[0])},
-    {pattern_ririr, sizeof(pattern_ririr) / sizeof(pattern_ririr[0])},
-    {pattern_rrri, sizeof(pattern_rrri) / sizeof(pattern_rrri[0])},
-    {pattern_rrrir, sizeof(pattern_rrrir) / sizeof(pattern_rrrir[0])},
-    {pattern_rirr, sizeof(pattern_rirr) / sizeof(pattern_rirr[0])},
-    {pattern_rirrr, sizeof(pattern_rirrr) / sizeof(pattern_rirrr[0])}
-};
-
-static size_t pattern_operand_count(const instruction_pattern *pattern) {
-    if (pattern->optype1 == EXTENDED_PATTERN) {
-        return extended_patterns[pattern->opnum1].operand_count;
-    }
-    if (pattern->optype3) return 3;
-    if (pattern->optype2) return 2;
-    if (pattern->optype1) return 1;
-    return 0;
-}
-
-static operand_pattern pattern_operand(const instruction_pattern *pattern,
-                                       size_t operand_index) {
-    operand_pattern operand = {0, 0};
-    if (pattern->optype1 == EXTENDED_PATTERN) {
-        const extended_instruction_pattern *extended =
-                &extended_patterns[pattern->opnum1];
-        if (operand_index < extended->operand_count) {
-            return extended->operands[operand_index];
-        }
-        return operand;
-    }
-    switch (operand_index) {
-        case 0: operand.type = pattern->optype1; operand.number = pattern->opnum1; break;
-        case 1: operand.type = pattern->optype2; operand.number = pattern->opnum2; break;
-        case 2: operand.type = pattern->optype3; operand.number = pattern->opnum3; break;
-        default: break;
-    }
-    return operand;
-}
-
-/* This defines the rule flag */
-typedef enum
-{
-    END_OF_RULE,    /* Marks the end of a rule                                            */
-    NO_GAP,         /* No instruction between the last match and this instruction         */
-    NO_HAZARD,      /* No hazard instruction (like a branch) before this instruction      */
-                    /* This is used for non-branch rules                                  */
-    ANY_GAP         /* Any instructions are allowed before this matched instruction       */
-                    /* This is for branch rules                                           */
-}   rule_flag;
-
-typedef struct rule {
-    rule_flag flag;
-    instruction_pattern in;
-    instruction_pattern out;
-    instruction_pattern out2;
-} rule;
+#include "rxas_local_rules.h"
 
 typedef struct op_capture {
    size_t reg;
@@ -484,141 +353,6 @@ static void op_map_free(op_map *map) {
  * disassembly lp1 may be removed if it is not used by anu other code)
  *
  */
-rule rules[] =
-
-        {
-            /* Fixed-register arithmetic shortcuts */
-            {NO_HAZARD, OP_CODE,"inc", 'R', 0, 0, 0, 0, 0,
-                        OP_CODE,"inc0", 0, 0, 0, 0, 0, 0},
-            {END_OF_RULE},
-            {NO_HAZARD, OP_CODE,"dec", 'R', 0, 0, 0, 0, 0,
-                        OP_CODE,"dec0", 0, 0, 0, 0, 0, 0},
-            {END_OF_RULE},
-            {NO_HAZARD, OP_CODE,"inc", 'R', 1, 0, 0, 0, 0,
-                        OP_CODE,"inc1", 0, 0, 0, 0, 0, 0},
-            {END_OF_RULE},
-            {NO_HAZARD, OP_CODE,"dec", 'R', 1, 0, 0, 0, 0,
-                        OP_CODE,"dec1", 0, 0, 0, 0, 0, 0},
-            {END_OF_RULE},
-            {NO_HAZARD, OP_CODE,"inc", 'R', 2, 0, 0, 0, 0,
-                        OP_CODE,"inc2", 0, 0, 0, 0, 0, 0},
-            {END_OF_RULE},
-            {NO_HAZARD, OP_CODE,"dec", 'R', 2, 0, 0, 0, 0,
-                        OP_CODE,"dec2", 0, 0, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            /* A following zero-operand CNOP is redundant.  This harmless rule
-             * is also the rule-engine regression for wide input/output maps. */
-            {NO_GAP, OP_CODE,"cnop", EXTENDED_PATTERN, EXT_WIDE_CNOP, 0, 0, 0, 0,
-                     OP_CODE,"cnop", EXTENDED_PATTERN, EXT_WIDE_CNOP, 0, 0, 0, 0},
-            {NO_GAP, OP_CODE,"cnop", 0, 0, 0, 0, 0, 0,
-                     0},
-            {END_OF_RULE},
-
-            /* NR-09 Class 1: collect adjacent independent swaps. */
-            {NO_GAP, OP_CODE,"swap", 'r', 0, 'r', 1, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"swap", 'r', 2, 'r', 3, 0, 0,
-                         OP_CODE,"swapn", EXTENDED_PATTERN, EXT_RRRR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"swapn", EXTENDED_PATTERN, EXT_RRRR, 0, 0, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"swap", 'r', 4, 'r', 5, 0, 0,
-                         OP_CODE,"swapn", EXTENDED_PATTERN, EXT_RRRRRR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"swapn", EXTENDED_PATTERN, EXT_RRRRRR, 0, 0, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"swap", 'r', 6, 'r', 7, 0, 0,
-                         OP_CODE,"swapn", EXTENDED_PATTERN, EXT_RRRRRRRR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            /* NR-09 Class 1: call-window preparation. */
-            {NO_GAP, OP_CODE,"settp", 'r', 0, 'i', 10, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"swap", 'r', 1, 'r', 0, 0, 0,
-                         OP_CODE,"settpswap", 'r', 0, 'i', 10, 'r', 1},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"load", 'r', 0, 'i', 10, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"settp", 'r', 1, 'i', 11, 0, 0,
-                         OP_CODE,"loadsettp2", EXTENDED_PATTERN, EXT_RIRI, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"loadsettp2", EXTENDED_PATTERN, EXT_RIRI, 0, 0, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"swap", 'r', 2, 'r', 1, 0, 0,
-                         OP_CODE,"loadsettpswap", EXTENDED_PATTERN, EXT_RIRIR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"swap", 'r', 0, 'r', 1, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"settp", 'r', 2, 'i', 10, 0, 0,
-                         OP_CODE,"swapsettp", EXTENDED_PATTERN, EXT_RRRI, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"swapsettp", EXTENDED_PATTERN, EXT_RRRI, 0, 0, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"swap", 'r', 3, 'r', 2, 0, 0,
-                         OP_CODE,"swapsettpswap", EXTENDED_PATTERN, EXT_RRRIR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"settpswap", 'r', 0, 'i', 10, 'r', 1,
-                         0},
-            {NO_GAP, OP_CODE,"settpswap", 'r', 2, 'i', 10, 'r', 3,
-                         OP_CODE,"settpswapsettpswap", EXTENDED_PATTERN, EXT_RIRRR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            /* NR-09 Class 1: collect clears and constant loads. */
-            {NO_GAP, OP_CODE,"null", 'r', 0, 0, 0, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"null", 'r', 1, 0, 0, 0, 0,
-                         OP_CODE,"nulln", 'r', 0, 'r', 1, 0, 0},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"nulln", 'r', 0, 'r', 1, 0, 0,
-                         0},
-            {NO_GAP, OP_CODE,"null", 'r', 2, 0, 0, 0, 0,
-                         OP_CODE,"nulln", 'r', 0, 'r', 1, 'r', 2},
-            {END_OF_RULE},
-
-            {NO_GAP, OP_CODE,"nulln", 'r', 0, 'r', 1, 'r', 2,
-                         0},
-            {NO_GAP, OP_CODE,"null", 'r', 3, 0, 0, 0, 0,
-                         OP_CODE,"nulln", EXTENDED_PATTERN, EXT_RRRR, 0, 0, 0, 0},
-            {END_OF_RULE},
-
-            /* Full copy already copies status flags; drop redundant acopy. */
-            {NO_GAP, OP_CODE,"copy", 'r', 0, 'r', 1, 0, 0,
-                        OP_CODE,"copy", 'r', 0, 'r', 1, 0, 0},
-            {NO_GAP, OP_CODE,"acopy", 'r', 0, 'r', 1, 0, 0,
-                         0},
-            {END_OF_RULE},
-
-            /* sconcat to sappend: sconcat r0,r0,r1 to sappend r0,r1 */
-            {NO_HAZARD, OP_CODE,"sconcat", 'r', 0, 'r', 0, 'r', 1,
-                        OP_CODE,"sappend", 'r', 0, 'r', 1, 0, 0},
-            {END_OF_RULE},
-
-            /* concat to append: concat r0,r0,r1 to append r0,r1 */
-            {NO_HAZARD, OP_CODE,"concat", 'r', 0, 'r', 0, 'r', 1,
-                        OP_CODE,"append", 'r', 0, 'r', 1, 0, 0},
-            {END_OF_RULE},
-
-                /*  do loop increase ctr+1 and branch to start   inc rx; br dostart */
-            {NO_GAP,   OP_CODE, "inc",   'r', 1, 0, 0, 0, 0},
-            {NO_GAP,   OP_CODE, "br",   'b', 2, 0, 0,  0,  0,
-                                OP_CODE, "bctp", 'b', 2, 'r', 1, 0, 0},
-            {END_OF_RULE},
-            /* NOTE Branch to unconditional branch is optimised later anyway so
-             * no rule needed for these scenarios */
-
-            /* End of all rules marker */
-            {END_OF_RULE}
-        };
-
 /* The rule array predates stable diagnostic identities.  Hash the complete
  * input/output shape of one rule set so a retained baseline can identify the
  * same tactical rule even after unrelated rules are migrated or reordered.
@@ -849,6 +583,7 @@ static int is_rule_barrier(const instruction_queue *instruction) {
     const OpInfo *op_info;
     size_t i;
 
+    if (instruction->borrowed_private_boundary) return 1;
     if (instruction->instrType == OP_CODE) {
         op_info = find_optimiser_opcode(instruction);
         if (op_info) {
@@ -863,7 +598,8 @@ static int is_rule_barrier(const instruction_queue *instruction) {
         }
     }
 
-    else if (instruction->instrType == ASM_LABEL) return 1;
+    else if (instruction->instrType == ASM_LABEL || instruction->instrType == INLINE_REGION_META ||
+             instruction->instrType == INLINE_RANGE_META || instruction->instrType == INLINE_EXIT_META) return 1;
 
     return 0;
 }
@@ -988,6 +724,10 @@ static int instruction_is_relevant(op_map *map, instruction_queue *instruction) 
     Assembler_Token *register_type_token;
     Assembler_Token *value_ref;
     char register_type;
+
+    if (instruction->instrType == INLINE_FRAME_META || instruction->instrType == INLINE_MAP_META ||
+        instruction->instrType == INLINE_REGION_META || instruction->instrType == INLINE_RANGE_META ||
+        instruction->instrType == INLINE_EXIT_META) return 1;
 
     if (instruction->instrType == TRACE_EVENT) {
         value_source = instruction->operand2Token;
@@ -1351,6 +1091,7 @@ static int map_operand(op_map *map, Assembler_Token *opToken, char op_type, size
 static int can_map_instruction(op_map *map, instruction_queue *instruction, rule *rule) {
     size_t operand_count;
     size_t operand_index;
+    if (instruction->borrowed_private_boundary) return 0;
 
     switch (rule->in.inst_type) {
         case OP_CODE:
@@ -1393,6 +1134,7 @@ static int can_map_instruction(op_map *map, instruction_queue *instruction, rule
 static int map_instruction(op_map *map, instruction_queue *instruction, rule *rule) {
     size_t operand_count;
     size_t operand_index;
+    if (instruction->borrowed_private_boundary) return 0;
 
     switch (rule->in.inst_type) {
         case OP_CODE:
@@ -1741,11 +1483,67 @@ static int optimise_rule_in_queue(Assembler_Context *context, rule **r ) {
     return result;
 }
 
+/* The metadata owner admits only nonfailing integer-component identities.
+ * No payload/alias/point theorem is needed; register tokens keep their banks.
+ * Source/TRACE/control records stay in place when a self-identity disappears. */
+static int optimise_integer_identities(Assembler_Context *context) {
+    size_t i, kept = 0, count = context->optimiser_queue_items;
+    int changed = 0;
+    for (i = 0; i < count; i++) {
+        instruction_queue *item = &context->optimiser_queue[i];
+        Assembler_Token *destination, *source, *literal;
+        Assembler_Token *replacement[2];
+        const OpInfo *op;
+        unsigned int identity, source_operand, literal_operand;
+        if (item->instrType != OP_CODE || item->borrowed_private_boundary ||
+                item->operandCount != 3) goto keep;
+        destination = rxas_queue_operand(item, 0);
+        source = rxas_queue_operand(item, 1);
+        literal = rxas_queue_operand(item, 2);
+        if (operand_type(destination) != OP_REG || operand_type(source) != OP_REG ||
+                !literal || literal->token_type != INT ||
+                (literal->token_value.integer != 0 && literal->token_value.integer != 1))
+            goto keep;
+        op = find_optimiser_opcode(item);
+        identity = op ? rxop_integer_identity(op->opcode) : 0u;
+        if (!identity) goto keep;
+        source_operand = identity & RXOP_INTEGER_IDENTITY_SOURCE_MASK;
+        literal_operand = (identity >> RXOP_INTEGER_IDENTITY_LITERAL_SHIFT) & 15u;
+        if (!source_operand || source_operand > item->operandCount ||
+                !literal_operand || literal_operand > item->operandCount)
+            goto keep;
+        source = rxas_queue_operand(item, source_operand - 1u);
+        literal = rxas_queue_operand(item, literal_operand - 1u);
+        if (literal->token_value.integer !=
+                (rxinteger)(identity >> RXOP_INTEGER_IDENTITY_VALUE_SHIFT))
+            goto keep;
+        changed = 1;
+        if (destination->token_type == source->token_type &&
+                destination->token_value.integer == source->token_value.integer) {
+            rxas_free_queue_item(item);
+            continue;
+        }
+        replacement[0] = destination; replacement[1] = source;
+        item->instrToken = rxas_tid(context, item->instrToken, "icopy");
+        rxas_set_queue_operands(context, item, replacement, 2);
+keep:
+        if (kept != i) context->optimiser_queue[kept] = *item;
+        kept++;
+    }
+    /* One stable compaction preserves every metadata/control row and avoids
+     * shifting a large queue once for each self-identity in a run. */
+    if (kept != count) {
+        memset(&context->optimiser_queue[kept], 0, sizeof(*context->optimiser_queue) * (count - kept));
+        context->optimiser_queue_items = kept;
+    }
+    return changed;
+}
+
 static void optimise(Assembler_Context *context) {
     rule *r;
     int changed;
     do {
-        changed = 0;
+        changed = optimise_integer_identities(context);
         r = &rules[0];
         while (r->flag != END_OF_RULE)
             if (optimise_rule_in_queue(context, &r)) changed = 1;
@@ -1758,6 +1556,25 @@ static void executeQueuedItem(Assembler_Context *context, instruction_queue *ite
     switch  (item->instrType) {
         case ASM_LABEL:
             rxaslabl(context, item->instrToken);
+            break;
+        case INLINED_PRIVATE_META:
+            rxasmeinp(context,item->instrToken,item->operand1Token,item->operand2Token);
+            break;
+        case INLINE_FRAME_META:
+            rxasmeifr(context,item->instrToken,item->operand1Token,item->operand2Token,item->operand3Token,item->operand4Token);
+            break;
+        case INLINE_MAP_META:
+            rxasmeimp(context,item->instrToken,item->operand1Token,item->operand2Token);
+            break;
+        case INLINE_REGION_META:
+            rxasmeirg(context,item->instrToken,item->operand1Token);
+            break;
+        case INLINE_RANGE_META:
+            rxasmeira(context,item->instrToken,item->operand1Token,item->operand2Token);
+            break;
+        case INLINE_EXIT_META:
+            rxasmeiext(context,item->instrToken,item->operand1Token,item->operand2Token,item->operand3Token,
+                       item->operand4Token,item->operand5Token,item->operand6Token);
             break;
         case OP_CODE:
             rxasgenv(context, item->instrToken, item->operandTokens, item->operandCount);
@@ -1890,7 +1707,7 @@ static void queue_instruction_ext_full(Assembler_Context *context, enum queue_it
     context->optimiser_queue_items++;
 
     /* Optimise */
-    optimise(context);
+    if (!context->current_has_private && !context->current_has_inline_exits) optimise(context);
 }
 
 static void queue_opcode(Assembler_Context *context,
@@ -1908,7 +1725,8 @@ static void queue_opcode(Assembler_Context *context,
     item->instrType = OP_CODE;
     item->instrToken = instrToken;
     rxas_set_queue_operands(context, item, operandTokens, operandCount);
-    optimise(context);
+    item->borrowed_private_boundary = rxas_instruction_borrows_private(context,item);
+    if (!context->current_has_private && !context->current_has_inline_exits) optimise(context);
 }
 
 static void queue_instruction_ext(Assembler_Context *context, enum queue_item_type type,
@@ -1939,9 +1757,40 @@ static void queue_instruction(Assembler_Context *context, enum queue_item_type t
                           operand3Token, operand4Token, operand5Token, 0, 0);
 }
 
+/* Borrowed storage is observable even when its active pointer temporarily sits
+ * in an owned encoded slot. The complete-procedure binding census below also
+ * protects those slots; this initial check only needs the operand inventory. */
+int rxas_instruction_borrows_private(Assembler_Context *context, const instruction_queue *item) {
+    const OpInfo *op;
+    size_t i;
+    if (!context || !context->current_has_private || !item || item->instrType != OP_CODE) return 0;
+    for (i = 0u; i < item->operandCount; i++) {
+        Assembler_Token *operand = rxas_queue_operand(item,i);
+        if (operand && operand->token_type == RREG && operand->token_value.integer >= context->current_owned_locals)
+            return 1;
+    }
+    op = find_optimiser_opcode(item);
+    return !op || rxop_recipe_operand(op->opcode) ||
+           rxop_effects(op->opcode).implicit != RXOP_IMPLICIT_NONE;
+}
+
+void rxasqminp(Assembler_Context *context, Assembler_Token *local,
+              Assembler_Token *provider, Assembler_Token *global) {
+    if (context->current_proc_has_code || !context->current_proc_name ||
+        local->token_value.integer < 0 || local->token_value.integer >= context->current_locals) {
+        rxaserat(context,local,"inlined private declarations must precede procedure code and name a local slot"); return;
+    }
+    context->current_has_private = 1;
+    if (local->token_value.integer < context->current_owned_locals)
+        context->current_owned_locals = (int)local->token_value.integer;
+    if (context->optimise) queue_instruction(context,INLINED_PRIVATE_META,local,provider,global,0,0,0);
+    else rxasmeinp(context,local,provider,global);
+}
+
 /* Queue code for the keyhole optimiser */
 void rxasquev(Assembler_Context *context, Assembler_Token *instrToken,
               Assembler_Token *const *operandTokens, size_t operandCount) {
+    context->current_proc_has_code = 1;
     promote_floats_to_decimalsv(instrToken, operandTokens, operandCount);
     if (context->optimise) {
         queue_opcode(context, instrToken, operandTokens, operandCount);
@@ -2024,11 +1873,40 @@ void rxasqmstp(Assembler_Context *context, Assembler_Token *step, Assembler_Toke
     else rxasmestp(context, step, clause, flags, file, line, start, end, source);
 }
 
+void rxasqmifr(Assembler_Context *context, Assembler_Token *id, Assembler_Token *parent,
+                Assembler_Token *module, Assembler_Token *procedure, Assembler_Token *step) {
+    if (context->optimise) queue_instruction(context,INLINE_FRAME_META,id,parent,module,procedure,step,0);
+    else rxasmeifr(context,id,parent,module,procedure,step);
+}
+void rxasqmimp(Assembler_Context *context, Assembler_Token *begin, Assembler_Token *end, Assembler_Token *id) {
+    if (context->optimise) queue_instruction(context,INLINE_MAP_META,begin,end,id,0,0,0);
+    else rxasmeimp(context,begin,end,id);
+}
+
+void rxasqmirg(Assembler_Context *context, Assembler_Token *id, Assembler_Token *parent) {
+    context->current_has_inline_exits = 1;
+    if (context->optimise) queue_instruction(context,INLINE_REGION_META,id,parent,0,0,0,0);
+    else rxasmeirg(context,id,parent);
+}
+void rxasqmira(Assembler_Context *context, Assembler_Token *begin, Assembler_Token *end, Assembler_Token *id) {
+    context->current_has_inline_exits = 1;
+    if (context->optimise) queue_instruction(context,INLINE_RANGE_META,begin,end,id,0,0,0);
+    else rxasmeira(context,begin,end,id);
+}
+void rxasqmiext(Assembler_Context *context, Assembler_Token *id, Assembler_Token *begin,
+                 Assembler_Token *end, Assembler_Token *order, Assembler_Token *kind,
+                 Assembler_Token *first, Assembler_Token *second) {
+    context->current_has_inline_exits = 1;
+    if (context->optimise) queue_instruction_ext(context,INLINE_EXIT_META,id,begin,end,order,kind,first,second,0);
+    else rxasmeiext(context,id,begin,end,order,kind,first,second);
+}
+
 /* Queue Trace Event */
 void rxasqmte(Assembler_Context *context, Assembler_Token *kind, Assembler_Token *mode_mask,
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,
               Assembler_Token *flags, Assembler_Token *symbol, Assembler_Token *resolved_name) {
+    if (!rxas_trace_source_allowed(context, value_source)) return;
     if (context->optimise) {
         queue_trace_event(context, kind, mode_mask, value_source, value_type, register_type, value_ref,
                           source_step, clause, flags, symbol, resolved_name);
@@ -2114,6 +1992,152 @@ void rxasqmcl(Assembler_Context *context, Assembler_Token *symbol) {
     else rxasmecl(context, symbol);
 }
 
+static size_t private_binding_root(size_t *parents, size_t slot) {
+    size_t root = slot;
+    while (parents[root] != root) root = parents[root];
+    while (parents[slot] != slot) {
+        size_t next = parents[slot];
+        parents[slot] = root;
+        slot = next;
+    }
+    return root;
+}
+
+static void private_binding_join(size_t *parents, size_t left, size_t right) {
+    left = private_binding_root(parents,left);
+    right = private_binding_root(parents,right);
+    if (left != right) parents[left] = right;
+}
+
+/* Over-approximate possible pointer transport over the entire procedure,
+ * including backedges. No value, lifetime or private-storage theorem is
+ * inferred here. Indexed/opaque binding actions connect to the external
+ * component; ordinary LINK/SWAP connect their inventoried operands. */
+static void protect_private_bindings(Assembler_Context *context) {
+    size_t locals = (size_t)context->current_locals, i, j, *parents;
+    if (locals + 1u > SIZE_MAX / sizeof(*parents))
+        RX_PANIC_OOM("private binding census extent",SIZE_MAX,context->file_name);
+    parents = malloc((locals + 1u) * sizeof(*parents));
+    if (!parents) RX_PANIC_OOM("private binding census",(locals + 1u) * sizeof(*parents),context->file_name);
+    for (i = 0u; i <= locals; i++) parents[i] = i;
+    for (i = (size_t)context->current_owned_locals; i < locals; i++)
+        private_binding_join(parents,i,locals);
+    for (i = 0u; i < context->procedure_queue_items; i++) {
+        instruction_queue *item = context->procedure_queue + i;
+        const OpInfo *op;
+        RxOpBindingAction binding;
+        RxOpEffects effects;
+        size_t first = SIZE_MAX;
+        int external = 0;
+        if (item->instrType != OP_CODE || !(op = find_optimiser_opcode(item))) continue;
+        if (rxop_recipe_operand(op->opcode)) {
+            for (j = 0u; j < locals; j++) private_binding_join(parents,j,locals);
+        }
+        binding = rxop_binding_action(op->opcode);
+        if (binding == RXOP_BINDING_NONE || binding == RXOP_BINDING_LIFETIME || binding == RXOP_BINDING_UNLINK) continue;
+        effects = rxop_effects(op->opcode);
+        external = binding != RXOP_BINDING_LINK && binding != RXOP_BINDING_SWAP;
+        for (j = 0u; j < item->operandCount; j++) {
+            Assembler_Token *operand = rxas_queue_operand(item,j);
+            if (!operand) continue;
+            if (operand->token_type == GREG || operand->token_type == AREG) external = 1;
+            if (operand->token_type == RREG && operand->token_value.integer >= 0 &&
+                (uint64_t)operand->token_value.integer < locals) {
+                size_t slot = (size_t)operand->token_value.integer;
+                if (first == SIZE_MAX) first = slot;
+                else private_binding_join(parents,first,slot);
+            }
+        }
+        if (first != SIZE_MAX && external) private_binding_join(parents,first,locals);
+        if (effects.implicit == RXOP_IMPLICIT_LOCAL_COPY || effects.implicit == RXOP_IMPLICIT_LOCAL_TARGET) {
+            for (j = 0u; j < locals; j++) private_binding_join(parents,j,locals);
+        }
+    }
+    for (i = 0u; i < context->procedure_queue_items; i++) {
+        instruction_queue *item = context->procedure_queue + i;
+        if (item->instrType != OP_CODE) continue;
+        item->borrowed_private_boundary = item->borrowed_private_boundary || rxas_instruction_borrows_private(context,item);
+        for (j = 0u; !item->borrowed_private_boundary && j < item->operandCount; j++) {
+            Assembler_Token *operand = rxas_queue_operand(item,j);
+            if (operand && operand->token_type == RREG && operand->token_value.integer >= 0 &&
+                (uint64_t)operand->token_value.integer < locals &&
+                private_binding_root(parents,(size_t)operand->token_value.integer) == private_binding_root(parents,locals))
+                item->borrowed_private_boundary = 1;
+        }
+    }
+    free(parents);
+}
+
+/* Private declarations defer peepholes until pointer transport is known. Now
+ * replay the existing bounded rule engine on the marked stream, allowing its
+ * normal owned-only rewrites without moving through a borrowed boundary. */
+static size_t inline_exit_label_record(Assembler_Context *context, const Assembler_Token *label) {
+    size_t i, length;
+    if (!label) return SIZE_MAX;
+    length = strlen((const char *)label->token_value.string);
+    for (i = 0u; i < context->procedure_queue_items; i++) {
+        const instruction_queue *item = context->procedure_queue + i;
+        const char *name;
+        if (item->instrType != ASM_LABEL) continue;
+        name = (const char *)item->instrToken->token_value.string;
+        if (!strncmp(name,(const char *)label->token_value.string,length) &&
+            (name[length] == ':' || name[length] == 0)) return i;
+    }
+    return SIZE_MAX;
+}
+
+/* Cold consumers are not normal lexical reads. Until native flow models their
+ * exit edges, retain affected ranges and their named storage rather than allow
+ * a lexical-use proof to remove a save or captured binding anchor. Unrelated
+ * ranges remain available to the ordinary optimizer. */
+static void protect_inline_exits(Assembler_Context *context) {
+    size_t i, j, k;
+    for (i = 0u; i < context->procedure_queue_items; i++) {
+        const instruction_queue *meta = context->procedure_queue + i;
+        if (meta->instrType == INLINE_RANGE_META || meta->instrType == INLINE_EXIT_META) {
+            const Assembler_Token *begin = meta->instrType == INLINE_RANGE_META ? meta->instrToken : meta->operand1Token;
+            const Assembler_Token *end = meta->instrType == INLINE_RANGE_META ? meta->operand1Token : meta->operand2Token;
+            size_t first = inline_exit_label_record(context,begin), last = inline_exit_label_record(context,end);
+            if (first != SIZE_MAX && last != SIZE_MAX && first < last)
+                for (j = first; j < last; j++)
+                    if (context->procedure_queue[j].instrType == OP_CODE)
+                        context->procedure_queue[j].borrowed_private_boundary = 1;
+        }
+        if (meta->instrType != INLINE_EXIT_META) continue;
+        for (j = 0u; j < context->procedure_queue_items; j++) {
+            instruction_queue *item = context->procedure_queue + j;
+            if (item->instrType != OP_CODE) continue;
+            for (k = 0u; k < item->operandCount; k++) {
+                const Assembler_Token *operand = rxas_queue_operand(item,k);
+                const Assembler_Token *first = meta->operand5Token, *second = meta->operand6Token;
+                if (!operand) continue;
+                if ((first && first->token_type != INT && operand->token_type == first->token_type &&
+                     operand->token_value.integer == first->token_value.integer) ||
+                    (second && operand->token_type == second->token_type &&
+                     operand->token_value.integer == second->token_value.integer))
+                    item->borrowed_private_boundary = 1;
+            }
+        }
+    }
+}
+
+static void optimise_private_stream(Assembler_Context *context) {
+    instruction_queue *source = context->procedure_queue;
+    size_t count = context->procedure_queue_items, i;
+    if (context->current_has_private) protect_private_bindings(context);
+    context->procedure_queue = NULL;
+    context->procedure_queue_items = 0u;
+    context->procedure_queue_capacity = 0u;
+    for (i = 0u; i < count; i++) {
+        while (context->optimiser_queue_items >= OPTIMISER_TARGET_MAX_QUEUE_SIZE)
+            retire_oldest_queue_item(context);
+        context->optimiser_queue[context->optimiser_queue_items++] = source[i];
+        optimise(context);
+    }
+    free(source);
+    while (context->optimiser_queue_items) retire_oldest_queue_item(context);
+}
+
 /* Flush the optimiser queue */
 void flushopt(Assembler_Context *context) {
     size_t i;
@@ -2121,6 +2145,9 @@ void flushopt(Assembler_Context *context) {
         while (context->optimiser_queue_items) {
             retire_oldest_queue_item(context);
         }
+
+        if (context->current_has_inline_exits) protect_inline_exits(context);
+        if (context->current_has_private || context->current_has_inline_exits) optimise_private_stream(context);
 
         rxas_flow_optimise(context);
 

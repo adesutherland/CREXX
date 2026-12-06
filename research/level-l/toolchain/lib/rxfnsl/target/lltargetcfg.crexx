@@ -1,0 +1,834 @@
+/* cREXX License (MIT). One checked, split machine CFG over shared L IR. */
+options levelb
+namespace lltargetcfg expose graph edge ingresscone
+import rxfnsb
+import lllimits
+import llir
+import llirgraph
+import lltarget
+import lltargettransfer
+import llrxascatalog
+
+boot: initialiser expose construction_serial
+  construction_serial = 0
+  return
+nextconstruction: procedure = .int expose construction_serial
+  if construction_serial = 9223372036854775807 then assembler signal "ERROR","LL_TARGET_CFG: identities exhausted"
+  construction_serial = construction_serial + 1
+  return construction_serial
+
+bad: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+bits: procedure = .binary
+  arg value = .int
+  result = .binary; call binresize result,8; <at..i64>(0) result = value
+  return result
+contract: procedure = .llir..contract
+  schema = .llir..schema(); family = schema.family('rxas.target.analysis',1)
+  integer = family.type('source',.llir..intcodec() as .object)
+  point = family.operation('point'); call point.attribute('source',integer)
+  /* This operation is an analysis control marker, not execution of the source
+   * instruction. Source effects live in the checked transfer profile and
+   * missing departures are explicit incomplete typed boundary rows. */
+  call point.state('none'); call point.failure('none'); call point.termination('returns')
+  call point.control('terminal',0,65536)
+  return schema.finish()
+
+/** Edge rows are typed observations of actual projection successors or checked
+ * boundary departures. Duplicate successor blocks retain distinct ordinals. */
+edge: class
+  _id = .int
+  _source = .int
+  _projected = .int
+  _block = .int
+  _function = .int
+  _role = .string
+  _ordinal = .int
+  _target = .int
+  _boundary = .string
+  _boundaryid = .string
+  _signal = .string
+  _phase = .string
+  _complete = .int
+  _reason = .string
+  _exposure = .string
+  _targetop = .int
+  _asynchronous = .int
+  _regionexits = .string
+  _regioncomplete = .int
+  _regionreason = .string
+  _coldactions = .lltarget..record[]
+  _policyinstallation = .int
+  _callbackorigin = .int
+  _callcauseordinal = .int
+  *: factory
+    arg id = .int, source = .int, projected = .int, block = .int, functionid = .int, role = .string, ordinal = .int, target = .int, boundary = .string, boundaryid = .string, signalname = .string, phase = .string, complete = .int, reason = .string, exposure = 'local', targetop = 0, asynchronous = 0, regionexits = '', regioncomplete = 1, regionreason = '', ?coldactions = .lltarget..record[], policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0
+    _policyinstallation = policyinstallation; _callbackorigin = callbackorigin; _callcauseordinal = callcauseordinal
+    _id = id; _source = source; _projected = projected; _block = block; _function = functionid
+    _role = role; _ordinal = ordinal; _target = target; _boundary = boundary; _boundaryid = boundaryid
+    _signal = signalname; _phase = phase; _complete = complete; _reason = reason
+    _exposure = exposure; _targetop = targetop; _asynchronous = asynchronous
+    _regionexits = regionexits; _regioncomplete = regioncomplete; _regionreason = regionreason
+    if ?coldactions then _coldactions = coldactions
+    return
+  id: method = .int
+    return _id
+  sourceop: method = .int
+    return _source
+  projectedop: method = .int
+    return _projected
+  sourceblock: method = .int
+    return _block
+  function: method = .int
+    return _function
+  role: method = .string
+    return _role
+  /** Certified canonical asynchronous signal producer, never phase inference. */
+  asynchronous: method = .int
+    return _asynchronous
+  /** This edge is produced by this operation's own callback, including exact
+   * resume/policy-gap copies. Earlier callback policy uncertainty, intrinsic
+   * events and ambient interrupts never acquire this provenance. */
+  callbackorigin: method = .int
+    return _callbackorigin
+  /** Exact canonical CALL-cause ordinal at sourceop, including its handler
+   * and resume copies. Zero is unattributed, never an allocator assertion.
+   * Resolve through the checked graph.callcause() owner before using it. */
+  callcauseordinal: method = .int
+    return _callcauseordinal
+  successorordinal: method = .int
+    return _ordinal
+  targetblock: method = .int
+    return _target
+  /** This function is left by terminal completion or outward signal unwind.
+   * A foreign destination may be unknown without inventing a local target.
+   * This shape grants no cold-action, operand or resource-observation proof. */
+  outwardboundary: method = .int
+    return _ordinal = 0 & _target = 0 & wordpos(_role,'terminal unwind async') > 0
+  boundarykind: method = .string
+    return _boundary
+  boundaryid: method = .string
+    return _boundaryid
+  signalname: method = .string
+    return _signal
+  phase: method = .string
+    return _phase
+  complete: method = .int
+    return _complete
+  unknownreason: method = .string
+    return _reason
+  /** The edge destination can be known while a foreign handler may modify
+   * reachable storage before resumption. This is not an ordinary local edge. */
+  exposure: method = .string
+    return _exposure
+  /** Exact source installation owning this handler edge, zero if inherited. */
+  policyinstallation: method = .int
+    return _policyinstallation
+  /** Destination source record, distinct from the projected block identity. */
+  targetop: method = .int
+    return _targetop
+  /** Executable region transitions use checked lexical ancestry. Zero does
+   * not mean an empty cleanup set; the destination is then unproved. */
+  regioncomplete: method = .int
+    return _regioncomplete
+  regionreason: method = .string
+    return _regionreason
+  regionexits: method = .int
+    return words(_regionexits)
+  regionexit: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > words(_regionexits) then call bad('LL_TARGET_CFG: region exit ordinal')
+    return word(_regionexits,ordinal) as .int
+  coldactions: method = .int
+    return _coldactions[0]
+  coldaction: method = .lltarget..record
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _coldactions[0] then call bad('LL_TARGET_CFG: cold action ordinal')
+    return _coldactions[ordinal]
+
+/** A backwards source-point cone, including every known local ingress.
+ * Incomplete local destinations are not absent predecessors. Outward unwind
+ * at physical depth zero and terminal departure retain their unknown target
+ * without inventing an edge back into this activation. */
+ingresscone: class
+  _owner = reference .lltargetcfg..graph
+  _identity = .int
+  _operation = .int
+  _function = .int
+  _members = .int[]
+  _operations = .int[]
+  _status = .string
+  _reason = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  *: factory
+    arg owner = reference .graph, operation = .int, work = 1000000, bytes = 67108864
+    _owner = owner; _operation = operation; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    return
+  fail: method = .int
+    arg state = .string, reason = .string
+    if _status = 'building' then do; _status = state; _reason = reason; end
+    return 0
+  spend: method = .int
+    arg work = 1, bytes = 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetcfg.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetcfg.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','target.cfg.ingress.work.or.bytes')
+    end
+    _work = _work + work; _bytes = _bytes + bytes; return 1
+  run: method = .void
+    i = .int; row = .int; head = .int; point = .int; previous = .int; ignored = .int
+    edge = .lltargetcfg..edge
+    heads = .int[]; next = .int[]; sources = .int[]; pending = .int[]
+    if _status <> 'building' then return
+    if <refvalid>(_owner) = 0 then do; ignored = fail('invalid','target.cfg.ingress.owner.expired'); return; end
+    cfg = dereference _owner
+    if cfg.status() <> 'ok' then do; ignored = fail(cfg.status(),cfg.message()); return; end
+    _identity = cfg.identity(); source_ref = cfg.owner(); source = dereference source_ref
+    graph_ref = source.ir(); graph = dereference graph_ref; index_ref = cfg.index(); index = dereference index_ref
+    if _operation < 1 | _operation > graph.operations() then do; ignored = fail('invalid','target.cfg.ingress.operation.invalid'); return; end
+    selected = source.at(_operation); _function = selected.procedureid()
+    if _function < 2 | cfg.projectedop(_operation) = 0 then do; ignored = fail('invalid','target.cfg.ingress.operation.unprojected'); return; end
+    if index.reachable(cfg.projectedblock(_operation)) = 0 then do; ignored = fail('unknown','target.cfg.ingress.operation.unreached'); return; end
+    if (_bytes < 0 | (graph.operations()) < 0 | (graph.operations()) > (9223372036854775807 - _bytes) <idiv> 32 | _bytes + (graph.operations()) * 32 > _bytelimit) | (_bytes < 0 | (cfg.edges()) < 0 | (cfg.edges()) > (9223372036854775807 - _bytes) <idiv> 24 | _bytes + (cfg.edges()) * 24 > _bytelimit) then do
+      if lllimits..admit('target.cfg.ingress.bytes',_bytelimit,_bytes,graph.operations(),32) = 0 | lllimits..admit('target.cfg.ingress.bytes',_bytelimit,_bytes,cfg.edges(),24) = 0 then do; ignored = fail('limit','target.cfg.ingress.work.or.bytes'); return; end
+    end
+    if spend(graph.operations() + cfg.edges() + 1,graph.operations() * 32 + cfg.edges() * 24) = 0 then return
+    do i = 1 to graph.operations(); heads[i] = 0; _members[i] = 0; end
+    do i = 1 to cfg.edges()
+      edge = cfg.edge(i); next[i] = 0; sources[i] = 0
+      if edge.function() <> _function | edge.sourceop() = 0 then iterate
+      if index.reachable(edge.sourceblock()) = 0 then iterate
+      if edge.complete() = 0 then do
+        outward = edge.targetblock() = 0 & edge.role() = 'terminal'
+        if edge.targetblock() = 0 & edge.role() = 'unwind' then outward = 1
+        if outward = 0 then do; ignored = fail('unknown','target.cfg.ingress.local.destination.unproved'); return; end
+      end
+      if edge.targetblock() = 0 then iterate
+      point = edge.targetop()
+      if point < 1 | point > graph.operations() then do; ignored = fail('unknown','target.cfg.ingress.target.unrepresented'); return; end
+      sources[i] = edge.sourceop(); next[i] = heads[point]; heads[point] = i
+    end
+    pending[1] = _operation; _members[_operation] = 1; head = 1
+    do while head <= pending[0]
+      if spend(1) = 0 then return
+      point = pending[head]; head = head + 1
+      if cfg.coldroot(cfg.projectedblock(point)) then do; ignored = fail('unknown','target.cfg.ingress.cold.input.unproved'); return; end
+      row = heads[point]
+      do while row > 0
+        if spend(1) = 0 then return
+        previous = sources[row]
+        if _members[previous] = 0 then do
+          _members[previous] = 1; pending[pending[0] + 1] = previous
+        end
+        row = next[row]
+      end
+    end
+    if spend(source.records()) = 0 then return
+    do i = 1 to source.records()
+      item = source.record(i)
+      if _members[item.id()] then _operations[_operations[0] + 1] = item.id()
+    end
+    _status = 'proved'
+    return
+  valid: method = .int
+    call run()
+    if <refvalid>(_owner) = 0 | _identity = 0 then return 0
+    cfg = dereference _owner; return cfg.valid() & cfg.identity() = _identity
+  status: method = .string
+    call run()
+    if _status = 'proved' & valid() = 0 then return 'invalid'
+    return _status
+  reason: method = .string
+    call run()
+    if _status = 'proved' & valid() = 0 then return 'target.cfg.ingress.owner.expired.or.replaced'
+    return _reason
+  complete: method = .int
+    return status() = 'proved'
+  owner: method = reference .lltargetcfg..graph
+    return _owner
+  operation: method = .int
+    return _operation
+  function: method = .int
+    return _function
+  operations: method = .int
+    if complete() = 0 then call bad('LL_TARGET_CFG: incomplete ingress cone has no exhaustive node list')
+    return _operations[0]
+  at: method = .int
+    arg ordinal = .int
+    if complete() = 0 | ordinal < 1 | ordinal > _operations[0] then call bad('LL_TARGET_CFG: ingress cone operation ordinal')
+    return _operations[ordinal]
+  contains: method = .int
+    arg operation = .int
+    if complete() = 0 | operation < 1 | operation > _members[0] then return 0
+    return _members[operation]
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+
+graph: class
+  _construction = .int
+  _owner = reference .lltarget..module
+  _profile = reference .lltargettransfer..profile
+  _profileid = .int
+  _revision = .int
+  _ir = .llir..module
+  _edges = .llirgraph..edgeprofile
+  _index = .llirgraph..index
+  _status = .string
+  _message = .string
+  _phase = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _source = .int[]
+  _projected = .int[]
+  _block = .int[]
+  _next = .int[]
+  _group = .int[]
+  _normal = .int[]
+  _exceptional = .int[]
+  _async = .int[]
+  _local = .int[]
+  _localreason = .string[]
+  _terminaldefault = .int[]
+  _edgeinstall = .int[]
+  _edgecallbacks = .int[]
+  _edgecallcauses = .int[]
+  _coldentries = .int[]
+  _coldinstallers = .int[]
+  _coldblocks = .int[]
+  _from = .int[]
+  _stagefirst = .int[]
+  _stagelast = .int[]
+  _stagenext = .int[]
+  _outfirst = .int[]
+  _outlast = .int[]
+  _outnext = .int[]
+  _outcount = .int[]
+  _to = .int[]
+  _roles = .string[]
+  _phases = .string[]
+  _bounds = .string[]
+  _boundids = .string[]
+  _signals = .string[]
+  _known = .int[]
+  _reasons = .string[]
+  _exposures = .string[]
+  _asynchronous = .int[]
+  _rows = .lltargetcfg..edge[]
+  *: factory
+    arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, work = 1000000, bytes = 67108864
+    _construction = nextconstruction()
+    _owner = owner; _profile = profile; _worklimit = work; _bytelimit = bytes; _status = 'building'; _phase = 'pending'
+    return
+  reserve: method = .int
+    arg bytes = .int, work = .int
+    if _status <> 'building' then return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetcfg.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetcfg.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        /* A refusal is the only diagnostic construction path. Extents are
+         * direct retained vector sizes, possibly partial; no facts are queried
+         * or policy histories enumerated after an allowance is exhausted. */
+        message = 'LL_RESOURCE_LIMIT: target.cfg work/bytes|cfg.phase=' || _phase
+        message = message || '|requested.work=' || work || '|remaining.work=' || lllimits..remaining(_worklimit,_work)
+        message = message || '|requested.bytes=' || bytes || '|remaining.bytes=' || lllimits..remaining(_bytelimit,_bytes)
+        message = message || '|source.operation.extent=' || _projected[0] || '|source.block.extent=' || _group[0] || '|source.function.extent=' || _normal[0]
+        message = message || '|projected.operation.extent=' || _source[0] || '|staged.edges=' || _from[0]
+        message = message || '|cold.entries=' || _coldentries[0]
+        call reject('limit',message); return 0
+      end
+    end
+    _bytes = _bytes + bytes; _work = _work + work
+    return 1
+  reject: method = .void
+    arg state = .string, message = .string
+    if _status = 'building' then do; _status = state; _message = message; end
+    return
+  stage: method = .void
+    arg source = .int, target = .int, role = .string, phase = 'none', boundary = '', boundaryid = '', signalname = '', complete = 1, reason = '', exposure = 'local', asynchronous = 0, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0, continuations = -1
+    catalog = .llrxascatalog..catalog
+    if wordpos(role,'normal table skip handler resumed async unwind terminal unknown') = 0 | wordpos(phase,'none before partial after unknown') = 0 | (target = 0 & boundary = '') | (target > 0 & boundary <> '') | (complete = 0 & reason = '') then do
+      call reject('invalid','LL_TARGET_CFG: edge shape'); return
+    end
+    if callbackorigin <> 0 & callbackorigin <> 1 then do; call reject('invalid','LL_TARGET_CFG: callback edge origin'); return; end
+    if callcauseordinal < 0 then do; call reject('invalid','LL_TARGET_CFG: CALL cause ordinal'); return; end
+    if callcauseordinal > 0 then do
+      checkedsource = dereference _owner; checkeditem = checkedsource.at(source); catalog = .llrxascatalog..catalog()
+      if checkeditem.valid() = 0 then do; call reject('invalid','LL_TARGET_CFG: CALL cause source'); return; end
+      if checkeditem.kind() <> 'instruction' then do; call reject('invalid','LL_TARGET_CFG: CALL cause source'); return; end
+      if catalog.callcausestate(checkeditem.opcode()) <> 'known' | callcauseordinal > catalog.callcauses(checkeditem.opcode()) then do
+        call reject('invalid','LL_TARGET_CFG: CALL cause owner/ordinal'); return
+      end
+    end
+    /* Normal and authored operational rows retain their own authority.
+     * Canonical signal producers supply their distinct native mask. A zero
+     * target alone is not an outward exit: local-policy gaps are HANDLER. */
+    if continuations >= 0 then do
+      if reserve(0,1) = 0 then return
+      catalog = .llrxascatalog..catalog(); required = 0; overlap = .int
+      select
+        when role = 'normal' | role = 'table' then required = catalog.continuationmask('normal')
+        when role = 'skip' | role = 'resumed' then required = catalog.continuationmask('skip')
+        when role = 'handler' then required = catalog.continuationmask('handler')
+        when role = 'unwind' | role = 'async' then required = catalog.continuationmask('unwind')
+        when role = 'terminal' then required = catalog.continuationmask('terminal')
+        when role = 'unknown' & (boundary = 'local-policy' | boundary = 'callback-policy') then required = catalog.continuationmask('handler')
+        otherwise required = 0
+      end
+      if required > 0 then do
+        assembler iand overlap,continuations,required
+        if overlap = 0 then return
+      end
+    end
+    if reserve(184 + length(boundaryid) + length(signalname) + length(reason),1) = 0 then return
+    id = _from[0] + 1; _from[id] = source; _to[id] = target; _roles[id] = role; _phases[id] = phase
+    _bounds[id] = boundary; _boundids[id] = boundaryid; _signals[id] = signalname; _known[id] = complete; _reasons[id] = reason
+    _exposures[id] = exposure; _asynchronous[id] = asynchronous; _edgeinstall[id] = policyinstallation; _edgecallbacks[id] = callbackorigin; _edgecallcauses[id] = callcauseordinal
+    _stagenext[id] = 0
+    if _stagelast[source] > 0 then _stagenext[_stagelast[source]] = id
+    else _stagefirst[source] = id
+    _stagelast[source] = id
+    return
+  indexrow: method = .void
+    arg source = .int, row = .int
+    key = source + 1; _outnext[row] = 0
+    if _outlast[key] > 0 then _outnext[_outlast[key]] = row
+    else _outfirst[key] = row
+    _outlast[key] = row; _outcount[key] = _outcount[key] + 1
+    return
+  resolveblock: method = .int
+    arg oldblock = .int
+    target = dereference _owner; source_ref = target.ir(); source = dereference source_ref; store_ref = source.storage(); store = dereference store_ref
+    do steps = 1 to source.blocks() + 1
+      if reserve(0,1) = 0 then return 0
+      if oldblock < 1 | oldblock > _group[0] then return 0
+      if _group[oldblock] > 0 then return _group[oldblock]
+      last = store.get(2,oldblock,3); op = source.operation(last)
+      if op.successors() <> 1 then return 0
+      oldblock = op.successor(1)
+    end
+    return 0
+  raisednames: method = .string
+    arg item = .lltarget..record
+    catalog = .llrxascatalog..catalog(); code = item.opcode()
+    if catalog.signalsource(code) = 1 then return catalog.signalnames(code)
+    if catalog.signalsource(code) = 2 then do
+      index = catalog.signalsourceoperand(code) + 1
+      if index > 0 & index <= item.operands() then do
+        value = item.operand(index)
+        if value.kind() = 'S' then do
+          /* Terminal validation alternatives are separate from the requested
+           * event. Only nonterminal static alternatives share its policy. */
+          names = upper(value.text()); alternatives = ''
+          if wordpos(names,catalog.programdefaultsignals()) = 0 then return ''
+          if catalog.signalproperties(code) <idiv> 64 % 2 = 0 then alternatives = translate(catalog.signalnames(code),' ','|')
+          do ordinal = 1 to words(alternatives)
+            name = word(alternatives,ordinal)
+            if wordpos(name,translate(names,' ','|')) = 0 then names = names || '|' || name
+          end
+          return names
+        end
+      end
+    end
+    return '*'
+  edgerow: method = .lltargetcfg..edge
+    arg row = .int, projected = .int, ordinal = .int, destblock = .int
+    target = dereference _owner; id = _from[row]; destination = _to[row]; item = target.at(id)
+    regionexits = ''; regionreason = ''; regioncomplete = 1; coldactions = .lltarget..record[]
+    fromregion = target.regionat(id); toregion = 0
+    if destination > 0 then toregion = target.regionat(destination)
+    if fromregion < 0 | toregion < 0 then do; regioncomplete = 0; regionreason = 'target.cfg.region.source.or.destination.invalid'; end
+    /* Returning handlers/IGNORE retain the suspended activation. Terminal
+     * cleanup belongs to physical retirement, with no per-clone finalizer. */
+    cold = _roles[row] = 'handler' | _roles[row] = 'unwind'
+    if cold & regioncomplete then do
+      cursor = fromregion
+      do while cursor > 0 & cursor <> toregion
+        if reserve(16,1) = 0 then leave
+        regionexits = regionexits || ' ' || cursor
+        actionwork = target.exitactionwork(cursor)
+        if (_bytes < 0 | actionwork < 0 | actionwork > (9223372036854775807 - _bytes) <idiv> 8 | _bytes + actionwork * 8 > _bytelimit) then do
+          if lllimits..admit('target.cfg.cold.bytes',_bytelimit,_bytes,actionwork,8) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg cold action bytes'); leave; end
+        end
+        if reserve(actionwork * 8,actionwork) = 0 then leave
+        actionids = target.exitactionids(cursor,id,actionwork,max(8,actionwork * 8))
+        do actionordinal = 1 to actionids[0]
+          action = target.at(actionids[actionordinal])
+          if reserve(16,1) = 0 then leave
+          coldactions[coldactions[0] + 1] = action
+        end
+        region = target.region(cursor); cursor = region.parentregion()
+      end
+      if cursor <> toregion then do
+        regioncomplete = 0; regionreason = 'target.cfg.region.destination.not.ancestor'
+      end
+    end
+    if _roles[row] = 'unknown' | (_roles[row] = 'async' & fromregion > 0) then do
+      regioncomplete = 0; regionreason = 'target.cfg.region.destination.unknown'
+    end
+    if regioncomplete = 0 then do; regionexits = ''; assembler setattrs coldactions,0; end
+    return .lltargetcfg..edge(row,id,projected,_block[id],item.procedureid(),_roles[row],ordinal,destblock,_bounds[row],_boundids[row],_signals[row],_phases[row],_known[row],_reasons[row],_exposures[row],destination,_asynchronous[row],strip(regionexits),regioncomplete,regionreason,coldactions,_edgeinstall[row],_edgecallbacks[row],_edgecallcauses[row])
+  run: method = .void
+    if _status <> 'building' then return
+    i = .int; j = .int; n = .int; id = .int; f = .int; row = .int; ordinal = .int; dest = .int; code = .int
+    resources = .int; bit = .int; obligations = .int; overlap = .int; cold = .int; effect = .int; b = .int
+    value = .lltarget..operand; normalrole = .string
+    phase = .string; signalname = .string; role = .string; reason = .string; known = .int
+    body = .lltarget..body; item = .lltarget..record; field = .lltarget..operand
+    action = .lltargettransfer..action; ref = .lltargettransfer..refview
+    fn = .llir..function; point = .llir..opdraft; result = .llir..opview
+    blocks = .llir..block[]; functions = .llir..function[]; first = .int[]; last = .int[]
+    if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg budgets'); return; end
+    if <refvalid>(_owner) = 0 | <refvalid>(_profile) = 0 then do; call reject('invalid','LL_TARGET_OWNER: expired CFG input'); return; end
+    target = dereference _owner; profile = dereference _profile
+    if target.valid() = 0 | profile.matches(_owner) = 0 then do; call reject('invalid','LL_TARGET_OWNER: CFG profile mismatch'); return; end
+    _phase = 'projection-inventory'
+    _revision = target.identity(); _profileid = profile.identity(); source_ref = target.ir(); source = dereference source_ref; store_ref = source.storage(); store = dereference store_ref
+    if (_bytes < 0 | (source.operations()) < 0 | (source.operations()) > (9223372036854775807 - _bytes) <idiv> 512 | _bytes + (source.operations()) * 512 > _bytelimit) then do
+      if lllimits..admit('target.cfg.projection.bytes',_bytelimit,_bytes,source.operations(),512) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg projection'); return; end
+    end
+    if reserve(source.operations() * 512 + source.blocks() * 16 + source.functions() * 48,source.operations() + source.blocks() + source.functions()) = 0 then return
+    if reserve(source.operations() * 8 + 64,source.operations()) = 0 then return
+    do i = 1 to source.operations()
+      _projected[i] = 0; _block[i] = 0; _next[i] = 0; _stagefirst[i] = 0; _stagelast[i] = 0
+    end
+    do i = 1 to source.operations() + 1; _outfirst[i] = 0; _outlast[i] = 0; _outcount[i] = 0; end
+    do i = 1 to source.blocks(); _group[i] = 0; end
+    schema = contract(); builder = .llir..builder.deferrednames(schema,_worklimit,_bytelimit)
+    origin = builder.synthetic('checked target analysis projection')
+    fn = builder.function('$target.catalogue',schema.voidtype()); sentinel = fn.block('catalogue'); call sentinel.returnvoid(origin)
+    do n = 1 to target.procedures()
+      body = target.procedure(n); f = body.functionid(); fn = builder.function(body.name(),schema.voidtype()); functions[f] = fn
+      _normal[f] = target.normalcfgcomplete(f); _exceptional[f] = profile.premise() <> 'canonical'; _async[f] = profile.premise() <> 'canonical'; _local[f] = _normal[f]; _localreason[f] = ''; _terminaldefault[f] = profile.defaulthalt(f); first[f] = 0; last[f] = 0
+      do j = 1 to body.records()
+        if reserve(0,1) = 0 then return
+        item = body.record(j)
+        if item.kind() = 'procedure' then iterate
+        id = item.id(); blocks[id] = fn.block('point.' || id); _block[id] = blocks[id].id()
+        if first[f] = 0 then first[f] = id
+        if last[f] > 0 then _next[last[f]] = id
+        last[f] = id
+        if _group[item.blockid()] = 0 then _group[item.blockid()] = id
+      end
+      if first[f] = 0 then do
+        sentinel = fn.block('empty'); call sentinel.returnvoid(origin)
+        _normal[f] = 0; _exceptional[f] = 0; _async[f] = 0; _local[f] = 0
+      end
+    end
+    /* Retain authored local handler entries once. The VM selects delivery;
+     * ordinary analysis does not enumerate potential fault sites or histories. */
+    _phase = 'cold-entry-inventory'
+    catalog = .llrxascatalog..catalog()
+    do n = 1 to target.procedures()
+      body = target.procedure(n); f = body.functionid()
+      do j = 1 to body.records()
+        if reserve(0,1) = 0 then return
+        item = body.record(j)
+        if item.kind() <> 'instruction' then iterate
+        code = item.opcode()
+        if _terminaldefault[f] & catalog.callbackobligations(code) <> 0 then do
+          if reserve(0,target.procedures() * 3 + catalog.callcauses(code) + 1) = 0 then return
+          if profile.callbackpolicyunknown(item.id()) then _terminaldefault[f] = 0
+        end
+        if (catalog.signalproperties(code) <idiv> 8) % 2 = 0 then iterate
+        effect = catalog.policyeffect(code)
+        if effect <> 5 & effect <> 6 then _terminaldefault[f] = 0
+        if effect = 15 then do; _local[f] = 0; _localreason[f] = 'signal.local.installation.unproved'; iterate; end
+        if effect <> 7 & effect <> 9 & effect <> 14 then iterate
+        dest = 0
+        do ordinal = 1 to item.operands()
+          value = item.operand(ordinal)
+          if value.kind() = 'L' then do; dest = resolveblock(target.labelblock(f,value.text())); leave; end
+        end
+        if dest = 0 then do; _local[f] = 0; _localreason[f] = 'signal.local.target.unknown'; iterate; end
+        if reserve(16,1) = 0 then return
+        cold = _coldentries[0] + 1; _coldentries[cold] = dest; _coldinstallers[cold] = item.id()
+      end
+    end
+    _phase = 'edge-staging'
+    do n = 1 to target.records()
+      if reserve(0,1) = 0 then return
+      item = target.record(n); id = item.id(); f = item.procedureid()
+      if f < 2 | item.kind() = 'procedure' then iterate
+      if item.kind() <> 'instruction' then do
+        if _next[id] > 0 then call stage(id,_next[id],'normal')
+        else call stage(id,0,'terminal','none','end',f as .string)
+        iterate
+      end
+      op = source.operation(id); code = item.opcode(); arity = lltarget..normalsuccessors(code)
+      if arity = -2 & target.tablesite(id) = 0 then do
+        call stage(id,0,'unknown','unknown','normal-target',id as .string,'',0,'normal.successor.unknown'); _normal[f] = 0
+      end
+      else if op.successors() > 0 then do
+        do ordinal = 1 to op.successors()
+          dest = resolveblock(op.successor(ordinal))
+          if dest = 0 then do
+            call stage(id,0,'unknown','none','normal-target',id || '.' || ordinal,'',0,'normal.target.unavailable'); _normal[f] = 0
+          end
+          else do
+            normalrole = 'normal'
+            if target.tablesite(id) > 0 & ordinal <= target.tablecases(id) then normalrole = 'table'
+            call stage(id,dest,normalrole)
+          end
+        end
+      end
+      else if arity = -1 | lltarget..normalfallthrough(code) then do
+        if _next[id] > 0 then call stage(id,_next[id],'normal')
+        else do
+          call stage(id,0,'unknown','none','falloff',id as .string,'',0,'normal.falloff.unknown'); _normal[f] = 0
+        end
+      end
+      else call stage(id,0,'terminal','none','departure',id as .string)
+      if profile.premise() = 'canonical' then do
+        /* Authored SIGNAL remains an observable explicit control boundary.
+         * Implicit failures and ambient checkpoints are owned by the VM. */
+        /* STATIC_NAMES_TERMINAL also describes policy-name validation.
+         * Only a dynamic primary request denotes an authored event here. */
+        if (catalog.signalproperties(code) <idiv> 64) % 2 & (catalog.signalsource(code) = 2 | catalog.signalsource(code) = 3) then do
+          if _terminaldefault[f] then call stage(id,0,'terminal','before','authored-signal-terminal',id as .string,raisednames(item))
+          else call stage(id,0,'unwind','before','authored-signal',id as .string,raisednames(item),0,'signal.authored.destination.unproved')
+          _exceptional[f] = 0
+        end
+      end
+      else do
+        view = profile.instruction(id)
+        if view.complete('signals') = 0 then do
+          call stage(id,0,'unknown','unknown','signal-contract',id as .string,'',0,view.unknownreason('signals')); _exceptional[f] = 0
+          _local[f] = 0
+        end
+        do a = 1 to view.actions()
+          if reserve(0,1) = 0 then return
+          action = view.action(a)
+          if action.kind() <> 'edge' & action.kind() <> 'raise' then iterate
+          role = action.detail(); phase = action.phase(); signalname = ''; field = action.literal()
+          if action.sourcekind() = 'literal' & field.kind() = 'S' then signalname = field.text()
+          if wordpos(role,'normal table skip handler resumed async unwind terminal unknown') = 0 then role = 'unknown'
+          dest = 0
+          if action.subject() > 0 then do
+            ref = profile.ref(action.subject()); field = ref.operand()
+            if ref.kind() <> 'label' then do; call reject('invalid','LL_TARGET_CFG: edge subject is not label'); return; end
+            dest = resolveblock(target.labelblock(f,field.text()))
+            if dest = 0 then do; call reject('invalid','LL_TARGET_CFG: unresolved operational edge'); return; end
+          end
+          if dest > 0 then call stage(id,dest,role,phase,'','',signalname)
+          else do
+            known = action.certainty() <> 'unknown' & role <> 'unknown'; reason = ''
+            if known = 0 then reason = 'operational.edge.destination.unknown'
+            call stage(id,0,role,phase,'operational-' || role,action.id() as .string,signalname,known,reason)
+            if known = 0 then do; _exceptional[f] = 0; _local[f] = 0; end
+          end
+        end
+      end
+    end
+    _phase = 'point-materialization'
+    do n = 1 to target.records()
+      item = target.record(n); id = item.id(); f = item.procedureid()
+      if f < 2 | item.kind() = 'procedure' then iterate
+      point = blocks[id].operation(schema.operation('rxas.target.analysis.point'),origin)
+      call point.attribute('source',bits(id))
+      row = _stagefirst[id]
+      do while row > 0
+        if reserve(0,1) = 0 then return
+        if _to[row] > 0 then call point.successor(blocks[_to[row]])
+        row = _stagenext[row]
+      end
+      result = point.finish(); _projected[id] = result.id(); _source[result.id()] = id
+    end
+    if builder.error() <> '' then do; call reject('invalid',builder.error()); return; end
+    _ir = builder.finish()
+    if _ir.error() <> '' then do; call reject('invalid',_ir.error()); return; end
+    _phase = 'edge-projection'
+    _edges = .llirgraph..edgeprofile(reference _ir,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    ordinals = .int[]
+    do b = 1 to _ir.blocks(); _coldblocks[b] = 0; end
+    do cold = 1 to _coldentries[0]
+      b = _block[_coldentries[cold]]; call _edges.putroot(b); _coldblocks[b] = 1
+    end
+    do i = 1 to _ir.operations(); ordinals[i] = 0; end
+    do row = 1 to _from[0]
+      id = _from[row]; projected = _projected[id]; ordinal = 0; dest = 0
+      if _to[row] > 0 then do
+        ordinal = ordinals[projected] + 1; ordinals[projected] = ordinal; dest = _block[_to[row]]
+        call _edges.put(projected,ordinal,_roles[row],_phases[row],_signals[row])
+      end
+      else call _edges.boundary(projected,_roles[row],_phases[row],_bounds[row],_boundids[row],_signals[row],_known[row],_reasons[row])
+      item = target.at(id)
+      _rows[row] = edgerow(row,projected,ordinal,dest)
+      if _status <> 'building' then return
+      call indexrow(id,row)
+    end
+    /* Synthetic catalogue/empty blocks have no actual successors. Their
+     * terminal boundaries are visible too, with source operation zero. */
+    projectionstore_ref = _ir.storage(); projectionstore = dereference projectionstore_ref
+    do b = 1 to _ir.blocks()
+      lastop = projectionstore.get(2,b,3)
+      if lastop <= _source[0] then do; if _source[lastop] > 0 then iterate; end
+      if reserve(160,1) = 0 then return
+      row = _rows[0] + 1; f = projectionstore.get(2,b,1)
+      call _edges.boundary(lastop,'terminal','none','synthetic-end',b as .string)
+      _rows[row] = .lltargetcfg..edge(row,0,lastop,b,f,'terminal',0,0,'synthetic-end',b as .string,'','none',1,'','local',0)
+      call indexrow(0,row)
+    end
+    if _edges.seal() = 0 then do; call reject(_edges.status(),_edges.message()); return; end
+    _work = _work + _edges.usedwork(); _bytes = _bytes + _edges.usedbytes()
+    _phase = 'graph-index'
+    _index = .llirgraph..index.typed(reference _ir,reference _edges,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    if _index.status() <> 'ok' then do; call reject(_index.status(),_index.message()); return; end
+    _work = _work + _index.usedwork(); _bytes = _bytes + _index.usedbytes(); _status = 'ok'
+    return
+  valid: method = .int
+    call run()
+    if _status <> 'ok' | <refvalid>(_owner) = 0 | <refvalid>(_profile) = 0 then return 0
+    target = dereference _owner; profile = dereference _profile
+    return target.valid() & target.identity() = _revision & profile.matches(_owner) & profile.identity() = _profileid & _index.valid()
+  matches: method = .int
+    arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile
+    return valid() & (_owner <refsame> owner) & (_profile <refsame> profile)
+  require: method = .void
+    if valid() = 0 then call bad('LL_TARGET_OWNER: CFG expired, incomplete or replaced')
+    return
+  status: method = .string
+    call run()
+    if _status = 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if _status = 'ok' & valid() = 0 then return 'LL_TARGET_OWNER: stale CFG input'
+    return _message
+  identity: method = .int
+    call run()
+    if _status <> 'ok' then return 0
+    return _index.identity()
+  /** A non-solving wrapper stamp, distinct from the eventual graph/index ID. */
+  pendingidentity: method = .int
+    return _construction
+  pendingstatus: method = .string
+    return _status
+  revision: method = .int
+    return _revision
+  owner: method = reference .lltarget..module
+    call require(); return _owner
+  profile: method = reference .lltargettransfer..profile
+    call require(); return _profile
+  ir: method = reference .llir..module
+    call require(); return reference _ir
+  index: method = reference .llirgraph..index
+    call require(); return reference _index
+  sourceop: method = .int
+    arg projected = .int
+    call require()
+    if projected < 1 | projected > _ir.operations() then call bad('LL_TARGET_CFG: projected operation ordinal')
+    if projected > _source[0] then return 0
+    return _source[projected]
+  projectedop: method = .int
+    arg source = .int
+    call require()
+    if source < 1 | source > _projected[0] then call bad('LL_TARGET_CFG: source operation ordinal')
+    return _projected[source]
+  projectedblock: method = .int
+    arg source = .int
+    call require()
+    if source < 1 | source > _block[0] then call bad('LL_TARGET_CFG: source block ordinal')
+    return _block[source]
+  edges: method = .int
+    call require(); return _rows[0]
+  edge: method = .lltargetcfg..edge
+    arg id = .int
+    call require()
+    if id < 1 | id > _rows[0] then call bad('LL_TARGET_CFG: edge ordinal')
+    return _rows[id]
+  outedges: method = .int
+    arg source = .int
+    call require()
+    if source < 0 | source + 1 > _outcount[0] then call bad('LL_TARGET_CFG: source edge identity')
+    return _outcount[source + 1]
+  outedge: method = .lltargetcfg..edge
+    arg source = .int, ordinal = .int
+    call require()
+    if ordinal < 1 | ordinal > outedges(source) then call bad('LL_TARGET_CFG: source edge ordinal')
+    row = _outfirst[source + 1]
+    do i = 2 to ordinal; row = _outnext[row]; end
+    return _rows[row]
+  checksource: method = .void
+    arg source = .int
+    call require()
+    if source < 0 | source > _projected[0] then call bad('LL_TARGET_CFG: source identity')
+    if source > 0 then do
+      if _projected[source] = 0 then call bad('LL_TARGET_CFG: source is not a projected record')
+    end
+    return
+  physicaldeparture: method = .int
+    arg source = .int
+    call checksource(source)
+    if source = 0 then return 0
+    target = dereference _owner; item = target.at(source)
+    if item.kind() <> 'instruction' then return 0
+    catalog = .llrxascatalog..catalog(); return catalog.flow(item.opcode()) = 3
+  normalcomplete: method = .int
+    arg functionid = .int
+    call require(); return _normal[functionid]
+  exceptionalcomplete: method = .int
+    arg functionid = .int
+    call require(); return _exceptional[functionid]
+  asynchronouscomplete: method = .int
+    arg functionid = .int
+    call require(); return _async[functionid]
+  /** Completeness of possible destinations inside this logical procedure.
+   * Foreign handler effects and unknown outward departures remain visible on
+   * their edges; this query does not certify their absence or known values. */
+  localcomplete: method = .int
+    arg functionid = .int
+    call require(); return _normal[functionid] & _local[functionid]
+  /** Entry-read normalization uses a may-read proof over this complete local
+   * supergraph. All inherited, resumed and unknown outward effects remain on
+   * their existing edges; value/origin/binding completeness belongs to flow. */
+  normalizationcomplete: method = .int
+    arg functionid = .int
+    call require(); return localcomplete(functionid)
+  normalizationreason: method = .string
+    arg functionid = .int
+    call require()
+    if localcomplete(functionid) = 0 then do
+      if _localreason[functionid] <> '' then return _localreason[functionid]
+      return 'signal.local.destinations.unproved'
+    end
+    return ''
+  /** Retained cold ingress is an independent input, never a delivery edge
+   * from its installer. Ordinals retain the exact authored installation. */
+  coldentries: method = .int
+    call require(); return _coldentries[0]
+  coldentry: method = .int
+    arg ordinal = .int
+    call require()
+    if ordinal < 1 | ordinal > _coldentries[0] then call bad('LL_TARGET_CFG: cold entry ordinal')
+    return _coldentries[ordinal]
+  coldinstaller: method = .int
+    arg ordinal = .int
+    checked = coldentry(ordinal); return _coldinstallers[ordinal]
+  coldroot: method = .int
+    arg block = .int
+    call require()
+    if block < 1 | block > _coldblocks[0] then call bad('LL_TARGET_CFG: cold block ordinal')
+    return _coldblocks[block]
+  edgefeasible: method = .int
+    arg edgeid = .int
+    checked = edge(edgeid); return 1
+  /** Resolve an edge's ordinal through this exact checked profile/source.
+   * Unattributed edges return an invalid cause fact, not an inferred allocator
+   * or provider cause. Replacing the owner expires both graph and cause fact. */
+  callcause: method = .lltargettransfer..callcausefact
+    arg edgeid = .int
+    call require(); selected = edge(edgeid); profile_ref = _profile; profile = dereference profile_ref
+    return profile.callcause(selected.sourceop(),selected.callcauseordinal())
+  ingressat: method = .lltargetcfg..ingresscone
+    arg operation = .int, work = 1000000, bytes = 67108864
+    return .ingresscone(reference self,operation,work,bytes)
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes

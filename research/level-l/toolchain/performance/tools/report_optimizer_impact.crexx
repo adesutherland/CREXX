@@ -1,0 +1,399 @@
+/* Reduce one matched cohort to observed ceilings and modeled net ranges. */
+options levelb comments_dash numeric_classic
+import data
+import rxfnsb
+
+main: procedure = .int
+  numeric digits 34
+  arg args = .string[]
+  if args[0] <> 1 then do
+    call usage
+    return 2
+  end
+  if args[1] == "--help" | args[1] == "-h" then do
+    call usage
+    return 0
+  end
+
+  lines_in = readlines(args[1], 1, 0, "return")
+  if lines_in[0] = 1 then do
+    if lines_in[1] == "-8 OPEN ERROR" then return invalid(0, "cannot open evidence file " || args[1])
+  end
+
+  scope_seen = 0
+  header_seen = 0
+  baseline = "?"
+  baseline_seen = 0
+  repeat_values = .decimal[]
+  phase_sum = 0d
+  ids = .StringTreeMap()
+  candidates = .object[]
+  evidence = .string[]
+  item = .impact_candidate
+  row = .int
+  i = .int
+  rank = .int
+  value = .decimal
+  noise_s = .decimal
+  do row = 1 to lines_in[0]
+    line = strip(lines_in[row])
+    if line == "" | left(line, 1) == "#" then iterate
+    if \header_seen then do
+      if line \== "crexx-optimizer-impact|1" then return invalid(row, "expected crexx-optimizer-impact|1")
+      header_seen = 1
+      iterate
+    end
+
+    fields = split_fields(line)
+    do field = 1 to fields[0]
+      if fields[field] == "" then return invalid(row, "empty field; write ? for unavailable evidence")
+    end
+    if fields[fields[0]] == "?" then return invalid(row, "provide provenance or explain what evidence is unavailable")
+    select
+      when fields[1] == "scope" then do
+        if fields[0] <> 4 | scope_seen then return invalid(row, "expected one scope|cohort|module|provenance")
+        if fields[2] == "?" | fields[3] == "?" then return invalid(row, "scope requires named cohort and module")
+        scope_seen = 1
+      end
+      when fields[1] == "baseline" then do
+        if fields[0] <> 3 | baseline_seen then return invalid(row, "expected one baseline|seconds|provenance")
+        if fields[2] \== "?" then do
+          if \valid_decimal(fields[2], 0) then return invalid(row, "invalid baseline seconds")
+          if (fields[2] as .decimal) <= 0d then return invalid(row, "baseline seconds must be positive")
+        end
+        baseline = fields[2]
+        baseline_seen = 1
+      end
+      when fields[1] == "repeat" then do
+        if fields[0] <> 3 then return invalid(row, "expected repeat|seconds|provenance")
+        if \valid_decimal(fields[2], 0) then return invalid(row, "invalid repeat seconds")
+        value = fields[2] as .decimal
+        if value <= 0d then return invalid(row, "repeat seconds must be positive")
+        repeat_values[repeat_values[0] + 1] = value
+      end
+      when fields[1] == "phase" then do
+        if fields[0] <> 4 then return invalid(row, "expected phase|id|seconds|provenance")
+        if fields[2] == "?" then return invalid(row, "phase requires an ID")
+        key = "phase|" || fields[2]
+        if ids.containsKey(key) then return invalid(row, "duplicate phase " || fields[2])
+        call ids.put(key, "1")
+        if \valid_decimal(fields[3], 0) then return invalid(row, "invalid phase seconds")
+        phase_sum = phase_sum + (fields[3] as .decimal)
+      end
+      when fields[1] == "candidate" then do
+        if fields[0] <> 7 then return invalid(row, "expected seven candidate fields")
+        if fields[2] == "?" then return invalid(row, "candidate requires an ID")
+        key = "candidate|" || fields[2]
+        if ids.containsKey(key) then return invalid(row, "duplicate candidate " || fields[2])
+        if fields[3] \== "?" & \valid_decimal(fields[3], 0) then return invalid(row, "invalid ceiling seconds")
+        if \valid_count(fields[4], fields[5]) then return invalid(row, "invalid candidate count or missing count unit")
+        index = candidates[0] + 1
+        call ids.put(key, index)
+        item = .impact_candidate(fields[2], fields[3], fields[4], fields[5])
+        candidates[index] = item as .object
+      end
+      when fields[1] == "bucket" then do
+        if fields[0] <> 11 then return invalid(row, "expected eleven bucket fields")
+        parent = "candidate|" || fields[2]
+        if \ids.containsKey(parent) then return invalid(row, "bucket needs a preceding candidate " || fields[2])
+        if fields[3] == "?" then return invalid(row, "bucket requires an ID")
+        key = "bucket|" || fields[2] || "|" || fields[3]
+        if ids.containsKey(key) then return invalid(row, "duplicate bucket " || fields[2] || "|" || fields[3])
+        call ids.put(key, "1")
+        if \valid_count(fields[5], fields[6]) then return invalid(row, "invalid bucket count or missing count unit")
+        if \valid_range(fields[7], fields[8], 1) then return invalid(row, "invalid savings range in ns per occurrence")
+        if \valid_range(fields[9], fields[10], 0) then return invalid(row, "invalid setup range in seconds")
+        index = ids.get(parent) as .int
+        item = candidates[index] as .impact_candidate
+        net = item.add_bucket(fields)
+        if net == "" then return invalid(row, "eligible count exceeds observed candidate count for " || fields[2])
+        evidence[evidence[0] + 1] = line
+        evidence[evidence[0] + 1] = net
+        candidates[index] = item as .object
+        iterate
+      end
+      otherwise return invalid(row, "unknown evidence kind " || fields[1])
+    end
+    evidence[evidence[0] + 1] = line
+  end
+  if \header_seen then return invalid(0, "missing crexx-optimizer-impact|1 header")
+
+  baseline_s = 0d
+  if baseline \== "?" then do
+    baseline_s = baseline as .decimal
+    if phase_sum > baseline_s then return invalid(0, "disjoint phase sum exceeds ordinary baseline")
+  end
+
+  say "crexx-optimizer-impact-report|1"
+  say "candidate_fields|id|scoped_ceiling_s|count|count_unit|could_overlap|provenance"
+  say "bucket_net_fields|candidate|bucket|low_s|high_s"
+  do row = 1 to evidence[0]
+    say evidence[row]
+  end
+  noise = "?"
+  say "phase_total_fields|accounted_s|unaccounted_s"
+  if baseline_s > 0d then do
+    say "phase_totals|" || phase_sum || "|" || (baseline_s - phase_sum)
+    if repeat_values[0] > 0 then do
+      noise_s = 0d
+      do i = 1 to repeat_values[0]
+        drift = repeat_values[i] - baseline_s
+        if drift < 0d then drift = -drift
+        if drift > noise_s then noise_s = drift
+      end
+      noise = noise_s as .string
+    end
+  end
+  else say "phase_totals|" || phase_sum || "|?"
+  say "repeat_noise|unchanged_repeats|max_absolute_drift_s"
+  say "noise|" || repeat_values[0] || "|" || noise
+  say "possible_overlap|Candidate ranks are independent. See could_overlap on each candidate."
+  say "estimate_fields|candidate|raw_low_s|raw_high_s|bounded_high_s|status"
+  complete = scope_seen & (baseline_s > 0d) & (candidates[0] > 0)
+  if \scope_seen then say "missing|scope"
+  if baseline_s = 0d then say "missing|ordinary_baseline"
+  if candidates[0] = 0 then say "missing|candidate"
+  ceiling_order = .int[]
+  estimate_order = .int[]
+  do i = 1 to candidates[0]
+    item = candidates[i] as .impact_candidate
+    usable_ceiling = item.ceiling_usable(baseline_s)
+    bounded = item.evaluate(usable_ceiling)
+    say item.estimate_row()
+    candidates[i] = item as .object
+    if usable_ceiling then call insert_rank candidates, ceiling_order, i, "ceiling"
+    if bounded then call insert_rank candidates, estimate_order, i, "estimate"
+    if \bounded | \item.count_known() then complete = 0
+    if \item.count_known() then say "missing_candidate_count|" || item.id()
+  end
+
+  say "ceiling_rank_fields|rank|candidate|scoped_ceiling_s|ordinary_pct"
+  do rank = 1 to ceiling_order[0]
+    item = candidates[ceiling_order[rank]] as .impact_candidate
+    value = item.ceiling()
+    say "ceiling_rank|" || rank || "|" || item.id() || "|" || value || "|" || percent(value, baseline_s)
+  end
+
+  say "estimate_rank_fields|rank|candidate|low_s|high_s|low_pct|high_pct|observed_noise_comparison"
+  do rank = 1 to estimate_order[0]
+    item = candidates[estimate_order[rank]] as .impact_candidate
+    low = item.low()
+    high = item.bounded_high()
+    comparison = "noise_unknown"
+    if noise \== "?" then do
+      noise_s = noise as .decimal
+      comparison = "within_or_crosses_observed_noise"
+      if low > noise_s then comparison = "above_observed_noise"
+      if high < -noise_s then comparison = "below_negative_observed_noise"
+    end
+    say "estimate_rank|" || rank || "|" || item.id() || "|" || low || "|" || high || "|" || ,
+        percent(low, baseline_s) || "|" || percent(high, baseline_s) || "|" || comparison
+  end
+  if \complete then do
+    say "status|incomplete"
+    return 3
+  end
+  say "status|complete"
+  return 0
+
+impact_candidate: class
+  _id = .string
+  _ceiling = .string
+  _count = .string
+  _count_unit = .string
+  _distinct_eligible = .decimal
+  _buckets = .int
+  _missing = .boolean
+  _overlap = .boolean
+  _unknown_partition = .boolean
+  _partitions = .StringTreeMap
+  _low = .decimal
+  _high = .decimal
+  _bounded_high = .decimal
+  _model_known = .boolean
+  _bounded = .boolean
+  _status = .string
+
+  *: factory
+    arg id = .string, ceiling = .string, count = .string, count_unit = .string
+    _id = id
+    _ceiling = ceiling
+    _count = count
+    _count_unit = count_unit
+    _distinct_eligible = 0d
+    _buckets = 0
+    _missing = 0
+    _overlap = 0
+    _unknown_partition = 0
+    _partitions = .StringTreeMap()
+    _low = 0d
+    _high = 0d
+    return
+
+  add_bucket: method = .string
+    numeric digits 34
+    arg fields = .string[]
+    _buckets = _buckets + 1
+    partition = fields[4]
+    comparable_count = 0d
+    if _count \== "?" & fields[5] \== "?" & fields[6] == _count_unit then do
+      comparable_count = fields[5] as .decimal
+      if comparable_count > (_count as .decimal) then return ""
+    end
+    if partition == "?" then _unknown_partition = 1
+    else do
+      -- Shared partitions may overlap, so their largest comparable count is
+      -- a lower bound on their union. Distinct named partitions are exclusive.
+      prior_max = _partitions.get(partition)
+      if prior_max == "" then prior_max = "0"
+      else _overlap = 1
+      if comparable_count > (prior_max as .decimal) then do
+        _distinct_eligible = _distinct_eligible + comparable_count - (prior_max as .decimal)
+        if _distinct_eligible > (_count as .decimal) then return ""
+        prior_max = comparable_count as .string
+      end
+      call _partitions.put(partition, prior_max)
+    end
+
+    prefix = "bucket_net|" || _id || "|" || fields[3] || "|"
+    if fields[5] == "?" | fields[7] == "?" | fields[8] == "?" | fields[9] == "?" | fields[10] == "?" then do
+      _missing = 1
+      return prefix || "?|?"
+    end
+
+    count = fields[5] as .decimal
+    low = count * (fields[7] as .decimal) / 1000000000d - (fields[10] as .decimal)
+    high = count * (fields[8] as .decimal) / 1000000000d - (fields[9] as .decimal)
+    _low = _low + low
+    _high = _high + high
+    return prefix || low || "|" || high
+
+  evaluate: method = .boolean
+    numeric digits 34
+    arg usable_ceiling = .boolean
+    _model_known = 0
+    _bounded = 0
+    select
+      when _ceiling \== "?" & \usable_ceiling then _status = "ceiling_exceeds_baseline"
+      when _buckets = 0 then _status = "no_buckets"
+      when _overlap then _status = "overlapping_partitions"
+      when _buckets > 1 & _unknown_partition then _status = "unknown_partition_exclusivity"
+      when _missing then _status = "incomplete_bucket"
+      otherwise do
+        _model_known = 1
+        select
+          when _ceiling == "?" then _status = "unknown_ceiling"
+          when _low > (_ceiling as .decimal) then _status = "range_exceeds_ceiling"
+          otherwise do
+            _bounded = 1
+            _bounded_high = _high
+            _status = "bounded"
+            if _high > (_ceiling as .decimal) then do
+              _bounded_high = _ceiling as .decimal
+              _status = "upper_bound_capped"
+            end
+          end
+        end
+      end
+    end
+    return _bounded
+
+  estimate_row: method = .string
+    prefix = "estimate|" || _id || "|"
+    if \_model_known then return prefix || "?|?|?|" || _status
+    prefix = prefix || _low || "|" || _high || "|"
+    if \_bounded then return prefix || "?|" || _status
+    return prefix || _bounded_high || "|" || _status
+
+  id: method = .string
+    return _id
+  ceiling_usable: method = .boolean
+    numeric digits 34
+    arg baseline = .decimal
+    if _ceiling == "?" then return 0
+    return baseline <= 0d | (_ceiling as .decimal) <= baseline
+  count_known: method = .boolean
+    return _count \== "?"
+  ceiling: method = .decimal
+    numeric digits 34
+    return _ceiling as .decimal
+  low: method = .decimal
+    return _low
+  bounded_high: method = .decimal
+    return _bounded_high
+
+insert_rank: procedure = .void
+  numeric digits 34
+  arg expose candidates = .object[], expose order = .int[], index = .int, kind = .string
+  item = candidates[index] as .impact_candidate
+  slot = order[0] + 1
+  do while slot > 1
+    prior = candidates[order[slot - 1]] as .impact_candidate
+    if kind == "ceiling" then do
+      if item.ceiling() <= prior.ceiling() then leave
+    end
+    else do
+      if item.low() < prior.low() then leave
+      if item.low() = prior.low() & item.bounded_high() <= prior.bounded_high() then leave
+    end
+    order[slot] = order[slot - 1]
+    slot = slot - 1
+  end
+  order[slot] = index
+  return
+
+percent: procedure = .string
+  numeric digits 34
+  arg seconds = .decimal, baseline = .decimal
+  if baseline <= 0d then return "?"
+  return (100d * seconds / baseline) as .string
+
+split_fields: procedure = .string[]
+  arg line = .string
+  fields = .string[]
+  start = 1
+  do forever
+    separator = pos("|", line, start)
+    if separator = 0 then do
+      fields[fields[0] + 1] = strip(substr(line, start))
+      leave
+    end
+    fields[fields[0] + 1] = strip(substr(line, start, separator - start))
+    start = separator + 1
+  end
+  return fields
+
+valid_decimal: procedure = .boolean
+  arg value = .string, signed = .boolean
+  if value == "" | length(value) > 24 then return 0
+  allowed = "0123456789."
+  if signed then allowed = allowed || "-"
+  return verify(value, allowed) = 0 & datatype(value, "N") = 1
+
+valid_count: procedure = .boolean
+  arg value = .string, unit = .string
+  if unit == "" then return 0
+  if value == "?" then return 1
+  if unit == "?" | value == "" | length(value) > 24 then return 0
+  return verify(value, "0123456789") = 0
+
+valid_range: procedure = .boolean
+  numeric digits 34
+  arg low = .string, high = .string, signed = .boolean
+  if low \== "?" & \valid_decimal(low, signed) then return 0
+  if high \== "?" & \valid_decimal(high, signed) then return 0
+  if low == "?" | high == "?" then return 1
+  return (low as .decimal) <= (high as .decimal)
+
+invalid: procedure = .int
+  arg row = .int, message = .string
+  location = ""
+  if row > 0 then location = " at evidence line " || row
+  call lineout "stderr", "Invalid input" || location || ": " || message
+  return 2
+
+usage: procedure = .void
+  say "Usage: report_optimizer_impact EVIDENCE_FILE"
+  say "Input schema: crexx-optimizer-impact|1 (see performance/README.md)"
+  say "Exit: 0 complete, 3 incomplete, 2 invalid"
+  return

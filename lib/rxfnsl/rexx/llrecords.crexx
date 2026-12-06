@@ -1,0 +1,345 @@
+/* cREXX License (MIT). Numeric LR semantic records without derivation trees. */
+options levelb
+namespace llrecords expose plan result
+import rxfnsb
+import llcfg
+import llast
+import lllimits
+
+/** An owned numeric reduction program compiled from the existing grammar and
+ * then-tree declarations. Preparation is separate from recognition and never
+ * changes either authority. No application callback executes on reduction. */
+plan: class
+  _program = .binary
+  _ownerid = .int
+  _status = .int
+  _error = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _kinds = .string[]
+  _fieldkinds = .int[]
+  _fieldnames = .string[]
+  _fieldordinals = .int[]
+  _attempted = .int
+  *: factory
+    return
+  /** Prepare only after this value has reached its receiving owner. */
+  prepare: method = .void
+    arg layout_ref = reference .llcfg..productions, schema_ref = reference .llast..schema, ownerid = .int, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _attempted then do
+      assembler signal "ERROR","LL_RECORD_PLAN_FROZEN: preparation is one-shot"
+      return
+    end
+    _attempted = 1
+    _ownerid = ownerid; _worklimit = work; _bytelimit = bytes
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; call fail(2,'LL_RESOURCE_LIMIT: positive record-plan allowances required'); return; end
+    if <refvalid>(layout_ref) = 0 | <refvalid>(schema_ref) = 0 | ownerid < 1 then do; call fail(1,'LL_RECORD_PLAN: missing grammar/schema snapshot'); return; end
+    layout = dereference layout_ref; contract = dereference schema_ref
+    if ?limits = 0 then limits = .lllimits..policy.artifact(layout.nonterminals() - 1)
+    if limits.error() <> '' then do; call fail(1,limits.error()); return; end
+    if layout.status() <> 0 | contract.error() <> '' then do; call fail(1,'LL_RECORD_PLAN: invalid grammar or mapping schema'); return; end
+    productions = layout.count(); symbols = layout.nonterminals(); mappings = contract.size(); declarations = contract.fields()
+    if productions < 1 | symbols < 1 | mappings < 1 then do; call fail(1,'LL_RECORD_PLAN: LR grammar and mappings required'); return; end
+    if productions > limits.limit('cfg.productions') | symbols > limits.limit('grammar.clauses') + 1 then do; call fail(2,'LL_RESOURCE_LIMIT: record-plan grammar'); return; end
+    if mappings > limits.limit('tree.entries') | declarations > limits.limit('tree.entries') then do; call fail(2,'LL_RESOURCE_LIMIT: record-plan mappings'); return; end
+    if take(productions + symbols + mappings + declarations,64 + productions * 16 + symbols * 16 + mappings * 40 + declarations * 80) = 0 then return
+    /* Frozen metadata has already passed this authority. Mutable schemas need
+     * its complete same-kind validation, paid before the bounded nested walk. */
+    if contract.frozenfieldcount(1) < 0 then do
+      if take(mappings * mappings * (declarations * 2 + 1),0) = 0 then return
+    end
+    if contract.check() = 0 then do; call fail(1,contract.error()); return; end
+    rules = .string[]; mapkinds = .int[]; widths = .int[]; captures = .string[]
+    mapcount = .int[]; mapfield = .int[]
+    fieldmode = .int[]; fieldselector = .int[]; fieldcard = .int[]; fieldoperand = .int[]
+    i = .int; j = .int; k = .int; c = .int; canonical = .int; selector = .int
+    name = .string; rule = .string; kind = .string; mode = .string; card = .string
+    slot = .int; ordinal = .int; code = .int; at = .int; fieldbase = .int; ntbase = .int; mapbase = .int; ntrow = .int
+    do i = 1 to mappings; mapcount[i] = 0; end
+    do i = 1 to mappings
+      rule = lower(contract.rule(i)); kind = contract.kind(i)
+      if take(1 + mappings,4 * (<blen>(rule as .binary) + <blen>(kind as .binary))) = 0 then return
+      if rule == '' | kind == '' then do; call fail(1,'LL_RECORD_PLAN: empty mapping rule or kind'); return; end
+      rules[i] = rule; canonical = 0
+      do j = 1 to _kinds[0]
+        if lower(_kinds[j]) == lower(kind) then do; canonical = j; leave; end
+      end
+      if canonical = 0 then do; canonical = _kinds[0] + 1; _kinds[canonical] = kind; widths[canonical] = 0; end
+      mapkinds[i] = canonical
+    end
+    /* Existing schema admission requires identical ordered public fields for
+     * one kind. Only their capture selectors may differ between recipes. */
+    do i = 1 to declarations
+      canonical = contract.owner(i)
+      if canonical < 1 | canonical > mappings then do; call fail(1,'LL_RECORD_PLAN: field mapping outside schema'); return; end
+      k = mapkinds[canonical]; name = lower(contract.name(i)); rule = lower(contract.source(i))
+      mode = contract.mode(i); card = contract.card(i)
+      if take(declarations + 2,4 * (<blen>(name as .binary) + <blen>(rule as .binary) + <blen>(mode as .binary) + <blen>(card as .binary))) = 0 then return
+      if name == '' then do; call fail(1,'LL_RECORD_PLAN: empty field name'); return; end
+      mapcount[canonical] = mapcount[canonical] + 1; ordinal = mapcount[canonical]
+      if widths[k] < ordinal then do
+        widths[k] = ordinal; slot = _fieldnames[0] + 1
+        _fieldkinds[slot] = k; _fieldnames[slot] = name; _fieldordinals[slot] = ordinal
+      end
+      mapfield[i] = ordinal
+      select mode
+        when 'text' then code = 1
+        when 'capture' then code = 2
+        when 'operand' then code = 3
+        otherwise do; call fail(1,'LL_RECORD_PLAN: unsupported field mode'); return; end
+      end
+      fieldmode[i] = code; selector = 0; fieldoperand[i] = 0
+      if code = 3 then do
+        select rule
+          when 'left' then fieldoperand[i] = 1
+          when 'right' then fieldoperand[i] = 2
+          when 'inner' then fieldoperand[i] = 3
+          otherwise do; call fail(1,'LL_RECORD_PLAN: unsupported operand selector'); return; end
+        end
+      end
+      else if rule <> '' then do
+        do j = 1 to captures[0]
+          if captures[j] == rule then do; selector = j; leave; end
+        end
+        if selector = 0 then do; selector = captures[0] + 1; captures[selector] = rule; end
+      end
+      else if code <> 1 then do; call fail(1,'LL_RECORD_PLAN: capture name required'); return; end
+      fieldselector[i] = selector
+      select card
+        when 'one' then fieldcard[i] = 1
+        when 'optional' then fieldcard[i] = 2
+        when 'many' then fieldcard[i] = 3
+        when 'some' then fieldcard[i] = 4
+        otherwise do; call fail(1,'LL_RECORD_PLAN: unsupported cardinality'); return; end
+      end
+      if code = 1 & fieldcard[i] <> 1 then do; call fail(1,'LL_RECORD_PLAN: text requires one capture'); return; end
+    end
+    ntbase = 32 + productions * 16; mapbase = ntbase + symbols * 16; fieldbase = mapbase + mappings * 16
+    size = fieldbase + declarations * 20
+    if take(symbols * (mappings + captures[0] + 1) + mappings * (declarations + 1),size) = 0 then return
+    call binresize _program,size
+    <at..u32>(0) _program = productions; <at..u32>(4) _program = symbols
+    <at..u32>(8) _program = mappings; <at..u32>(12) _program = _kinds[0]
+    <at..u32>(16) _program = ntbase; <at..u32>(20) _program = mapbase
+    <at..u32>(24) _program = fieldbase; <at..u32>(28) _program = declarations
+    do i = 1 to productions
+      at = 32 + (i - 1) * 16; k = layout.lhs(i); c = layout.length(i)
+      if k < 1 | k > symbols | c < 0 | c > layout.maxrhs() then do; call fail(1,'LL_RECORD_PLAN: invalid production'); return; end
+      <at..u32>(at) _program = k; <at..u32>(at + 4) _program = c
+      <at..u32>(at + 8) _program = ntbase + (k - 1) * 16
+    end
+    do i = 1 to symbols
+      rule = lower(layout.label(i)); at = ntbase + (i - 1) * 16
+      if take(1,<blen>(rule as .binary) * 4) = 0 then return
+      code = 0
+      if i < symbols then code = layout.symbolkind(i)
+      <at..u32>(at) _program = code = 5 | code = 1
+      if left(rule,7) == '@field.' then do
+        name = substr(rule,8)
+        do j = 1 to captures[0]
+          if captures[j] == name then do; <at..u32>(at + 4) _program = j; leave; end
+        end
+        /* Unselected captures are still named barriers. */
+      end
+      do j = 1 to mappings
+        if rules[j] == rule then do; <at..u32>(at + 8) _program = j; leave; end
+      end
+      <at..u32>(at + 12) _program = rule == 'group'
+    end
+    /* The final production word is an internal identity-slot flag, not an
+     * image-format field. Classify only after all semantic descriptors exist;
+     * named/capture barriers and group span rewrites must retain their path. */
+    if take(productions,0) = 0 then return
+    do i = 1 to productions
+      at = 32 + (i - 1) * 16
+      if <at..u32>(at + 4) _program <> 1 then iterate
+      ntrow = <at..u32>(at + 8) _program
+      if <at..u32>(ntrow) _program <> 0 | <at..u32>(ntrow + 4) _program <> 0 then iterate
+      if <at..u32>(ntrow + 8) _program <> 0 | <at..u32>(ntrow + 12) _program <> 0 then iterate
+      <at..u32>(at + 12) _program = 1
+    end
+    slot = 0
+    do i = 1 to mappings
+      at = mapbase + (i - 1) * 16; k = mapkinds[i]
+      <at..u32>(at) _program = k; <at..u32>(at + 4) _program = widths[k]
+      <at..u32>(at + 8) _program = slot
+      c = 0
+      do j = 1 to declarations
+        if contract.owner(j) <> i then iterate
+        k = fieldbase + slot * 20; slot = slot + 1; c = c + 1
+        <at..u32>(k) _program = mapfield[j]; <at..u32>(k + 4) _program = fieldmode[j]
+        <at..u32>(k + 8) _program = fieldselector[j]; <at..u32>(k + 12) _program = fieldcard[j]
+        <at..u32>(k + 16) _program = fieldoperand[j]
+      end
+      <at..u32>(at + 12) _program = c
+    end
+    return
+  take: method = .int
+    arg work = .int, bytes = .int
+    policy_guard1 = .int; policy_guard2 = .int
+    if _status <> 0 then return 0
+    policy_guard1 = 0
+    if (_work) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (work) * (1) <= (_worklimit)
+    end
+    policy_guard2 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard2 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('record.plan.work',_worklimit,_work,work) = 0 | lllimits..admit('record.plan.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call fail(2,'LL_RESOURCE_LIMIT: record-plan preparation'); return 0
+      end
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  fail: method = .void
+    arg status = .int, message = .string
+    if _status = 0 then do; _status = status; _error = message; end
+    return
+  failed: factory
+    arg status = .int, message = .string
+    _status = status; _error = message; _attempted = 1
+    return
+  status: method = .int
+    return _status
+  error: method = .string
+    return _error
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  identity: method = .int
+    return _ownerid
+  /** Internal engine transfer. An owned copy prevents external mutation from
+   * invalidating a prepared program; callers prepay programsize() first. */
+  program: method = .binary
+    return _program
+  programsize: method = .int
+    return <blen>(_program)
+  kindid: method = .int
+    arg name = .string
+    if _status <> 0 then return 0
+    do i = 1 to _kinds[0]
+      if lower(_kinds[i]) == lower(name) then return i
+    end
+    return 0
+  fieldid: method = .int
+    arg kind = .int, name = .string
+    if _status <> 0 then return 0
+    do i = 1 to _fieldnames[0]
+      if _fieldkinds[i] = kind & _fieldnames[i] == lower(name) then return _fieldordinals[i]
+    end
+    return 0
+
+/** An immutable semantic record result. Rows/fields/occurrences are numeric;
+ * occurrence access is O(1), including a module's long ordered record list.
+ * Text stays an exact source span until explicitly requested by the consumer.
+ * A failed result never publishes the producer's partial rows. */
+result: class
+  _source = .binary
+  _status = .int
+  _error = .string
+  _offset = .int
+  _root = .int
+  _work = .int
+  _bytes = .int
+  _kinds = .int[]
+  _starts = .int[]
+  _finishes = .int[]
+  _first = .int[]
+  _width = .int[]
+  _counts = .int[]
+  _values = .int[]
+  _children = .int[]
+  _textstarts = .int[]
+  _textfinishes = .int[]
+  *: factory
+    arg status = .int, message = .string, offset = .int, work = .int, bytes = .int, ?source = .binary, root = 0, ?kinds = .int[], ?starts = .int[], ?finishes = .int[], ?first = .int[], ?width = .int[], ?counts = .int[], ?values = .int[], ?children = .int[], ?textstarts = .int[], ?textfinishes = .int[]
+    _status = status; _error = message; _offset = offset; _work = work; _bytes = bytes
+    if status = 0 then do
+      _source = source; _root = root
+      /* The VALUE formals own independent backing; this is their last use. */
+      assembler move _kinds,kinds
+      assembler move _starts,starts
+      assembler move _finishes,finishes
+      assembler move _first,first
+      assembler move _width,width
+      assembler move _counts,counts
+      assembler move _values,values
+      assembler move _children,children
+      assembler move _textstarts,textstarts
+      assembler move _textfinishes,textfinishes
+    end
+    return
+  valid: method = .int
+    return _status = 0 & _root > 0
+  status: method = .int
+    return _status
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  root: method = .int
+    return _root
+  rows: method = .int
+    return _kinds[0]
+  kind: method = .int
+    arg row = .int
+    if row < 1 | row > _kinds[0] then return 0
+    return _kinds[row]
+  start: method = .int
+    arg row = .int
+    if row < 1 | row > _kinds[0] then return 0
+    return _starts[row]
+  finish: method = .int
+    arg row = .int
+    if row < 1 | row > _kinds[0] then return 0
+    return _finishes[row]
+  count: method = .int
+    arg row = .int, field = .int
+    if row < 1 | row > _kinds[0] then return 0
+    if field < 1 | field > _width[row] then return 0
+    return _counts[_first[row] + field - 1]
+  valueindex: method = .int
+    arg row = .int, field = .int, occurrence = .int
+    if occurrence < 1 | occurrence > count(row,field) then return 0
+    return _values[_first[row] + field - 1] + occurrence - 1
+  child: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    at = valueindex(row,field,occurrence)
+    if at = 0 then return 0
+    return _children[at]
+  fieldstart: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    at = valueindex(row,field,occurrence)
+    if at = 0 then return 0
+    return _textstarts[at]
+  fieldfinish: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    at = valueindex(row,field,occurrence)
+    if at = 0 then return 0
+    return _textfinishes[at]
+  text: method = .string
+    arg row = .int, field = .int, occurrence = 1
+    spanstart = .int; spanfinish = .int; spanbytes = .int
+    at = valueindex(row,field,occurrence)
+    if at = 0 then return ''
+    /* These immutable source spans need only an owned slice, not a VALUE
+     * snapshot of the complete input. Keep unchecked factory data on the
+     * original BINSUBSTR path, including its unusual bounds/error behavior. */
+    if at > 0 & at <= _textstarts[0] & at <= _textfinishes[0] then do
+      spanstart = _textstarts[at]; spanfinish = _textfinishes[at]
+      if spanstart >= 0 & spanfinish >= spanstart & spanfinish <= <blen>(_source) then do
+        spanbytes = spanfinish - spanstart
+        if spanbytes = 0 then return ''
+        return (<at..binary>(spanstart,spanbytes) _source) as .string
+      end
+    end
+    return binsubstr(_source,_textstarts[at] + 1,_textfinishes[at] - _textstarts[at]) as .string
