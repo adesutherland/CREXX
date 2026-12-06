@@ -198,9 +198,22 @@ enum {
     RXVM_JIT_GENERAL_MAX_FRAMES = 16,
     RXVM_JIT_GENERAL_MAX_DEPTH = 2,
     RXVM_JIT_CALL_REGION_MAX_DEPTH = 3,
-    RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS = 16,
+    RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS = 16
+};
+
+#ifndef CREXX_RXVM_JIT_CALL_FORM_DEFINED
+#define CREXX_RXVM_JIT_CALL_FORM_DEFINED 1
+enum {
     RXVM_JIT_REFERENCE_DIRTY = 1u
 };
+typedef enum rxvm_jit_general_call_form {
+    RXVM_JIT_FIXED_CALL = 0,
+    RXVM_JIT_COUNTED_CALL,
+    RXVM_JIT_SWAPPED_CALL,
+    RXVM_JIT_TYPED_SWAPPED_CALL,
+    RXVM_JIT_TYPED_COUNTED_CALL
+} rxvm_jit_general_call_form;
+#endif
 
 typedef struct rxvm_jit_general_frame_reset {
     size_t rebound_count, permuted_count;
@@ -208,14 +221,6 @@ typedef struct rxvm_jit_general_frame_reset {
     uint32_t permuted[RXVM_JIT_GENERAL_MAX_REBOUND_SLOTS];
     int full;
 } rxvm_jit_general_frame_reset;
-
-typedef enum rxvm_jit_general_call_form {
-    RXVM_JIT_FIXED_CALL,
-    RXVM_JIT_COUNTED_CALL,
-    RXVM_JIT_SWAPPED_CALL,
-    RXVM_JIT_TYPED_SWAPPED_CALL,
-    RXVM_JIT_TYPED_COUNTED_CALL
-} rxvm_jit_general_call_form;
 
 /* Each frame is a separate static call context. Procedure/image identity
  * remains valid only within the execution-image lifetime of the site. */

@@ -1461,17 +1461,33 @@ void dispose_backend(rxvm_jit_program *program) {
     }
 }
 
-#include "rxvm_jit_auto_orc.inc"
+#ifndef CREXX_RXVM_JIT_ADJACENT_BACKEND
+void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
+    std::error_code error;
+    llvm::raw_fd_ostream out(path, error, llvm::sys::fs::CD_CreateNew);
+    if (!error) {
+        out << bytes;
+        out.close();
+        error = out.error();
+        out.clear_error();
+    }
+    if (error && error != std::errc::file_exists)
+        llvm::errs() << "RXVM JIT object " << path << ": " << error.message() << '\n';
+}
+#endif
+
+#include "../../../interpreter/jit/rxvm_jit_auto_orc.inc"
 
 } // namespace
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 extern "C" __attribute__((visibility("default")))
-const rxvm_auto_backend_v1 *rxvm_jit_get_auto_backend_v1() {
-    static const rxvm_auto_backend_v1 auto_api = {
+const rxvm_auto_backend_v2 *rxvm_jit_get_auto_backend_v2() {
+    static const rxvm_auto_backend_v2 auto_api = {
         sizeof(rxvm_auto_layout), sizeof(rxvm_auto_batch), sizeof(rxvm_auto_proc_desc),
-        sizeof(rxvm_auto_inst), sizeof(rxvm_auto_runtime_abi),
-        create_auto_session_impl, destroy_auto_session_impl, compile_auto_batch_impl
+        sizeof(rxvm_auto_inst), sizeof(rxvm_auto_runtime_abi), sizeof(rxvm_auto_aot_request),
+        create_auto_session_impl, destroy_auto_session_impl,
+        compile_auto_batch_impl, emit_aot_bundle_impl
     };
     return &auto_api;
 }
@@ -1503,18 +1519,5 @@ extern "C" int rxvm_jit_prebuilt_requested(void) {
 
 extern "C" void rxvm_jit_dispose(rxvm_jit_program *program) {
     dispose_backend(program);
-}
-
-extern "C" void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks) {
-    return create_auto_session_impl(callbacks);
-}
-
-extern "C" void rxvm_jit_auto_session_destroy(void *session) {
-    destroy_auto_session_impl(session);
-}
-
-extern "C" int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
-                                           rxvm_auto_fn *out_entries) {
-    return compile_auto_batch_impl(session, batch, out_entries);
 }
 #endif

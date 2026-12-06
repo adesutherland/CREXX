@@ -23,7 +23,6 @@ _Static_assert(RXVM_JIT_IMAGE_DIGEST_SIZE == RX_SHA256_DIGEST_SIZE,
 static struct {
     void *handle;
     const rxvm_jit_backend_v10 *api;
-    const rxvm_auto_backend_v1 *auto_api;
 } backend;
 
 static char *adjacent_backend(void)
@@ -95,20 +94,6 @@ static void load_backend(void)
         if (compatible(api)) {
             backend.handle = handle;
             backend.api = api;
-            void *auto_sym = dlsym(handle, RXVM_JIT_AUTO_BACKEND_SYMBOL);
-            if (auto_sym) {
-                rxvm_jit_get_auto_backend_fn get_auto;
-                memcpy(&get_auto, &auto_sym, sizeof(get_auto));
-                const rxvm_auto_backend_v1 *a = get_auto();
-                if (a && a->layout_size == sizeof(rxvm_auto_layout) &&
-                    a->batch_size == sizeof(rxvm_auto_batch) &&
-                    a->proc_desc_size == sizeof(rxvm_auto_proc_desc) &&
-                    a->inst_size == sizeof(rxvm_auto_inst) &&
-                    a->runtime_abi_size == sizeof(rxvm_auto_runtime_abi) &&
-                    a->create_session && a->destroy_session && a->compile_batch) {
-                    backend.auto_api = a;
-                }
-            }
             return;
         }
     }
@@ -240,23 +225,4 @@ void rxvm_jit_dispose(rxvm_jit_program *program)
             backend.api->dispose(program);
         }
     }
-}
-
-void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks)
-{
-    if (configured_directory("CREXX_RXVM_JIT_PREBUILT_DIR")) return NULL;
-    if (pthread_once(&backend_once, load_backend) != 0 || !backend.auto_api) return NULL;
-    return backend.auto_api->create_session(callbacks);
-}
-
-void rxvm_jit_auto_session_destroy(void *session)
-{
-    if (session && backend.auto_api) backend.auto_api->destroy_session(session);
-}
-
-int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
-                                rxvm_auto_fn *out_entries)
-{
-    if (!session || !backend.auto_api) return 0;
-    return backend.auto_api->compile_batch(session, batch, out_entries);
 }

@@ -797,6 +797,11 @@ typedef struct rxvm_context {
     size_t program_entry_depth;
     /* Cold collector state never shifts established runtime field offsets. */
     rxvm_reaper_state reaper;
+    /* Cold JIT/AOT options at context tail preserve hot field offsets. */
+    unsigned char jit_mode;      /* 0 = env default, 1 = force off, 2 = force auto */
+    unsigned char no_native;     /* 1 = skip .rxnative sidecar auto-discovery */
+    const char *native_bundle_path; /* explicit --native <file.rxnative> */
+    char *native_sidecar_path;   /* owned <first_module_stem>.rxnative candidate */
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
@@ -817,6 +822,7 @@ rxsignal rxvm_getsignalcode(char* signalText);
 int initialz();
 int finalize();
 int run(rxvm_context *context, int argc, char *argv[]);
+int rxvm_compile_aot(rxvm_context *context, const char *output_path, int opt_level);
 /* Preserve normal program status while reporting an unhandled VM signal
  * separately to an embedding host. */
 int rxvm_run_capturing_signal(rxvm_context *context, int argc, char *argv[],

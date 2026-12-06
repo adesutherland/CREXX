@@ -10,32 +10,35 @@ set_directory_properties(PROPERTIES INCLUDE_DIRECTORIES "${_rxvm_jit_includes}")
 find_package(LLVM REQUIRED CONFIG)
 if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
     set(_rxvm_jit_lazy ON)
-    add_library(rxvm_jit_orc MODULE rxvm_jit_orc.cc)
-    set_target_properties(rxvm_jit_orc PROPERTIES
+    add_library(rxvm_jit_research_orc MODULE rxvm_jit_orc.cc)
+    set_target_properties(rxvm_jit_research_orc PROPERTIES
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
-    target_compile_definitions(rxvm_jit_orc PRIVATE CREXX_RXVM_JIT_ADJACENT_BACKEND=1)
+    target_compile_definitions(rxvm_jit_research_orc PRIVATE CREXX_RXVM_JIT_ADJACENT_BACKEND=1)
 
-    add_library(rxvm_jit_loader STATIC rxvm_jit_loader.c)
-    target_include_directories(rxvm_jit_loader PRIVATE "${CMAKE_SOURCE_DIR}/platform")
-    target_compile_definitions(rxvm_jit_loader PRIVATE
-        CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_orc>")
-    target_link_libraries(rxvm_jit_loader PRIVATE platform rxbin Threads::Threads ${CMAKE_DL_LIBS})
-    add_dependencies(rxvm_jit_loader rxvm_jit_orc)
-    set(_rxvm_jit_frontend rxvm_jit_loader)
+    add_library(rxvm_jit_research_loader STATIC rxvm_jit_loader.c)
+    target_include_directories(rxvm_jit_research_loader PRIVATE "${CMAKE_SOURCE_DIR}/platform")
+    target_compile_definitions(rxvm_jit_research_loader PRIVATE
+        CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_research_orc>")
+    target_link_libraries(rxvm_jit_research_loader PRIVATE platform rxbin Threads::Threads ${CMAKE_DL_LIBS})
+    add_dependencies(rxvm_jit_research_loader rxvm_jit_research_orc)
+    if(TARGET rxvm_jit_orc)
+        add_dependencies(rxvm_jit_research_loader rxvm_jit_orc)
+    endif()
+    set(_rxvm_jit_frontend rxvm_jit_research_loader)
 else()
     set(_rxvm_jit_lazy OFF)
-    add_library(rxvm_jit_orc STATIC rxvm_jit_orc.cc)
-    set(_rxvm_jit_frontend rxvm_jit_orc)
+    add_library(rxvm_jit_research_orc STATIC rxvm_jit_orc.cc)
+    set(_rxvm_jit_frontend rxvm_jit_research_orc)
 endif()
-target_compile_features(rxvm_jit_orc PRIVATE cxx_std_17)
-target_include_directories(rxvm_jit_orc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+target_compile_features(rxvm_jit_research_orc PRIVATE cxx_std_17)
+target_include_directories(rxvm_jit_research_orc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 if(TARGET LLVM)
-    target_link_libraries(rxvm_jit_orc PRIVATE LLVM)
+    target_link_libraries(rxvm_jit_research_orc PRIVATE LLVM)
 else()
     llvm_map_components_to_libnames(_rxvm_jit_llvm_libs orcjit native passes)
-    target_link_libraries(rxvm_jit_orc PRIVATE ${_rxvm_jit_llvm_libs})
+    target_link_libraries(rxvm_jit_research_orc PRIVATE ${_rxvm_jit_llvm_libs})
 endif()
 
 function(crexx_link_jit_research_vm target)
@@ -50,10 +53,10 @@ function(crexx_link_jit_research_vm target)
 endfunction()
 
 # Only the dispatch translation unit differs from the ordinary switch core.
-# The stock archive supplies the other objects, including platform support.
+# The stock archive supplies the other objects, including platform and auto-JIT support.
 function(crexx_add_jit_research_vm target)
     crexx_link_jit_research_vm(${target} "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
-                               rxvm_jit_sites.c rxvm_jit_auto.c ${ARGN})
+                               rxvm_jit_sites.c ${ARGN})
 endfunction()
 crexx_add_jit_research_vm(rxbvm_jit)
 
@@ -142,7 +145,7 @@ if(BUILD_TESTING)
         add_test(NAME rxvm_jit_missing_backend COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_backend.py"
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
-                $<TARGET_FILE:rxvm_jit_orc>)
+                $<TARGET_FILE:rxvm_jit_research_orc>)
         set_tests_properties(rxvm_jit_missing_backend PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit"
             LABELS "interpreter;jit" TIMEOUT 60)

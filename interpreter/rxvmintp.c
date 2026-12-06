@@ -92,6 +92,7 @@
 #include "../binutils/include/rxjtable.h"
 #include "rxastree.h"
 #include "rxvmintp.h"
+#include "rxvm.h"
 #include "rxvmentry.h"
 #include "rxvmchannel.h"
 /* #include <complex.h> */
@@ -103,14 +104,18 @@
 #include "rxvmplugin_framework.h"
 #include "rxvmsock.h"
 
-#if defined(CREXX_RXVM_JIT_TEST) && defined(NTHREADED) && \
-    !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST)
+#if !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST) && \
+    !defined(CREXX_VM_SINGLE_THREADED)
+#define RXVM_AUTO_JIT 1
+#include "jit/rxvm_jit_auto.h"
+#endif
+
+#if defined(CREXX_RXVM_JIT_TEST) && defined(NTHREADED) && defined(RXVM_AUTO_JIT)
 #define RXVM_RESEARCH_JIT_SWITCH 1
 #if !defined(CREXX_RXVM_JIT_DISPATCH_REQUEST) && !defined(CREXX_RXVM_JIT_NO_REQUEST)
 #define RXVM_JIT_TRANSITION_REQUEST 1
 #endif
 #include "../research/rxvm-jit/vm/rxvm_jit_sites.h"
-#include "../research/rxvm-jit/vm/rxvm_jit_auto.h"
 #endif
 
 #ifndef CREXX_VM_NO_CLOCK
@@ -4840,7 +4845,7 @@ RX_INLINE void rxvm_restore_frame_numeric_context(stack_frame *frame) {
 }
 
 /* Stack Frame Factory */
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
 RX_INLINE stack_frame *frame_f_prepare(
 #else
 RX_INLINE stack_frame *frame_f(
@@ -4850,7 +4855,7 @@ RX_INLINE stack_frame *frame_f(
                     stack_frame *parent,
                     bin_code *return_pc,
                     value *return_reg
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
                     , int sync_decimal
 #endif
                     ) {
@@ -5064,7 +5069,7 @@ RX_INLINE stack_frame *frame_f(
         this->num_context = parent->num_context;
 
         // Set the numeric context of the decimal plugin
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
         if (this->decimal && sync_decimal) {
 #else
         if (this->decimal) {
@@ -5157,7 +5162,7 @@ RX_INLINE stack_frame *frame_f(
     return this;
 }
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
 RX_INLINE stack_frame *frame_f(proc_runtime *procedure, int no_args, stack_frame *parent,
                                bin_code *return_pc, value *return_reg) {
     return frame_f_prepare(procedure, no_args, parent, return_pc, return_reg, 1);
@@ -6731,13 +6736,52 @@ typedef enum rxvm_handler_result {
 #define RXVM_JIT_OUTLINED_RESULT() RXVM_HANDLER_RESULT_DISPATCH
 #endif
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
 typedef struct {
     unsigned char code;
     unsigned char has_message;
     value payload;
 } rxvm_jit_general_fault;
 
+#define RXVM_JIT_AUTO_TRY_CALL(auto_, target_, result_, count_, args_, base_, form_) \
+    do {                                                                        \
+        rxvm_jit_auto_state *auto__ = (auto_);                                  \
+        if (__builtin_expect(auto__ != NULL, 0)) {                              \
+            stack_frame *ares_frame__ = NULL;                                   \
+            bin_code *ares_pc__ = NULL;                                         \
+            int ataken__ = rxvm_jit_auto_try_call(auto__, context,              \
+                    current_frame, (target_), pc, next_pc, (result_),           \
+                    (int64_t)(count_), (args_), (size_t)(base_), (form_),       \
+                    &ares_frame__, &ares_pc__);                                 \
+            if (ataken__) {                                                     \
+                if (ataken__ < 0) {                                             \
+                    fprintf(stderr, "PANIC - Invalid auto JIT continuation\n"); \
+                    rc = RXSIGNAL_FAILURE;                                      \
+                    RXVM_HANDLER_FINISH();                                      \
+                }                                                               \
+                if (ares_frame__ && ares_frame__ != current_frame)              \
+                    VM_ACTIVATE_FRAME(ares_frame__, RXVM_TRANSITION_CALL);      \
+                VM_SELECT_POINTER(ares_pc__, RXVM_TRANSITION_SEQUENTIAL);       \
+                DISPATCH;                                                       \
+            }                                                                   \
+        }                                                                       \
+    } while (0)
+
+#define RXVM_JIT_AUTO_SELECT_BACKEDGE(auto_, target_, reason_)                  \
+    do {                                                                        \
+        if ((reason_) == RXVM_TRANSITION_BRANCH &&                              \
+            __builtin_expect((auto_) != NULL, 0)) {                             \
+            const bin_code *asel__ = (target_);                                 \
+            if ((uintptr_t)asel__ <= (uintptr_t)pc &&                           \
+                (uintptr_t)asel__ >= (uintptr_t)current_execution_base) {       \
+                rxvm_jit_auto_on_backedge((auto_), context,                     \
+                                          current_frame->procedure);            \
+            }                                                                   \
+        }                                                                       \
+    } while (0)
+#endif
+
+#ifdef RXVM_RESEARCH_JIT_SWITCH
 typedef struct {
     const bin_code *target;
     const bin_code *image;
@@ -6775,30 +6819,6 @@ typedef struct {
     rxvm_jit_call_entry_cache *native_entries;
     const bin_code *native_call_filter;
 } rxvm_jit_call_boundary;
-
-#define RXVM_JIT_AUTO_TRY_CALL(auto_, target_, result_, count_, args_, base_, form_) \
-    do {                                                                        \
-        rxvm_jit_auto_state *auto__ = (auto_);                                  \
-        if (__builtin_expect(auto__ != NULL, 0)) {                              \
-            stack_frame *ares_frame__ = NULL;                                   \
-            bin_code *ares_pc__ = NULL;                                         \
-            int ataken__ = rxvm_jit_auto_try_call(auto__, context,              \
-                    current_frame, (target_), pc, next_pc, (result_),           \
-                    (int64_t)(count_), (args_), (size_t)(base_), (form_),       \
-                    &ares_frame__, &ares_pc__);                                 \
-            if (ataken__) {                                                     \
-                if (ataken__ < 0) {                                             \
-                    fprintf(stderr, "PANIC - Invalid auto JIT continuation\n"); \
-                    rc = RXSIGNAL_FAILURE;                                      \
-                    RXVM_HANDLER_FINISH();                                      \
-                }                                                               \
-                if (ares_frame__ && ares_frame__ != current_frame)              \
-                    VM_ACTIVATE_FRAME(ares_frame__, RXVM_TRANSITION_CALL);      \
-                VM_SELECT_POINTER(ares_pc__, RXVM_TRANSITION_SEQUENTIAL);       \
-                DISPATCH;                                                       \
-            }                                                                   \
-        }                                                                       \
-    } while (0)
 
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
 typedef struct {
@@ -7020,6 +7040,8 @@ typedef struct rxvm_handler_state {
     rxvm_jit_call_boundary *jit_call_handoff;
     rxvm_jit_call_boundary *jit_caller_loop;
     rxvm_jit_call_boundary *jit_native_call_entry;
+#endif
+#ifdef RXVM_AUTO_JIT
     rxvm_jit_general_fault *jit_general_fault;
     rxvm_jit_auto_state *jit_auto;
 #endif
@@ -7074,6 +7096,8 @@ typedef struct rxvm_handler_state {
     rxvm_jit_call_boundary *jit_call_handoff;
     rxvm_jit_call_boundary *jit_caller_loop;
     rxvm_jit_call_boundary *jit_native_call_entry;
+#endif
+#ifdef RXVM_AUTO_JIT
     rxvm_jit_general_fault *jit_general_fault;
     rxvm_jit_auto_state *jit_auto;
 #endif
@@ -7397,7 +7421,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
         VM_SELECT_INDEX(target__->start, RXVM_TRANSITION_CALL);                 \
     } while (0)
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
 #undef RXVM_JIT_STAGE_SYNC_SIGNAL
 #undef RXVM_JIT_STAGE_SYNC_CODE
 /* Only admitted helpers use this sink. Defer replacing any previous owner
@@ -7478,6 +7502,16 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(rxvm_state->jit_auto, rxvm_state->jit_native_call_entry, __VA_ARGS__)
 #endif
+#elif defined(RXVM_AUTO_JIT)
+#undef RXVM_CONTROL_FLOW_SAFEPOINT
+#define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
+    RXVM_JIT_AUTO_SELECT_BACKEDGE(rxvm_state->jit_auto, target_, reason_)
+#undef RXVM_AUTO_CALL_ENTRY
+#define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(rxvm_state->jit_auto, __VA_ARGS__)
+#undef RXVM_NATIVE_CALL_ENTRY
+#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(rxvm_state->jit_auto, __VA_ARGS__)
+#undef RXVM_AUTO_SUBCALL_RETURN_CHECK
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) { rxvm_reaper_defer_retirements(context, 1u); RXVM_HANDLER_FINISH(); } } while (0)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -7487,7 +7521,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #include "rxvmhandlers_system.inc"
 #include "rxvmhandlers_channel.inc"
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#if defined(RXVM_RESEARCH_JIT_SWITCH) || defined(RXVM_AUTO_JIT)
 #undef RXVM_CONTROL_FLOW_SAFEPOINT
 #define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
     do {                                                                      \
@@ -7511,7 +7545,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_PRIVATE_HANDLER
 #undef RXVM_HANDLER
 #undef RXVM_JIT_HELPER_DISPATCH
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
 #undef RXVM_JIT_STAGE_SYNC_SIGNAL
 #undef RXVM_JIT_STAGE_SYNC_CODE
 #define RXVM_JIT_STAGE_SYNC_SIGNAL(signal_, message_)
@@ -8241,6 +8275,51 @@ static stack_frame *rxvm_jit_fused_reserve(rxvm_context *vm, stack_frame *caller
 }
 
 #include "../research/rxvm-jit/vm/rxvm_jit_general_vm.inc"
+#endif
+
+#ifdef RXVM_AUTO_JIT
+RX_INLINE int rxvm_auto_can_replace(const value *v) {
+    return !v->reference_payload && !rxvm_value_native_ops(v);
+}
+
+static int rxvm_auto_can_recycle(const value *v) {
+    if (!rxvm_auto_can_replace(v)) return 0;
+    for (size_t i = 0; i < v->max_num_attributes; ++i) {
+        const value *child = v->unlinked_attributes[i];
+        if (child && !rxvm_auto_can_recycle(child)) return 0;
+    }
+    return 1;
+}
+
+static int rxvm_auto_can_resize_stem_attributes(const value *v, size_t count) {
+    if (v->num_attributes > count) return 0;
+    if (count > v->max_num_attributes) count = v->max_num_attributes;
+    for (size_t i = v->num_attributes; i < count; ++i) {
+        if (!rxvm_auto_can_recycle(v->unlinked_attributes[i])) return 0;
+    }
+    return 1;
+}
+
+static int rxvm_auto_can_set_stem(value *stem, const value *key) {
+    if (!rxvm_auto_can_replace(stem)) return 0;
+    if (!stem->binary_length) {
+        return !stem->num_attributes &&
+               rxvm_auto_can_resize_stem_attributes(stem, RXSTEM_ATTRIBUTE_COUNT);
+    }
+    rxstem_header header;
+    if (rxstem_load(stem, &header) != RXSTEM_OK) return 0;
+    uint32_t found;
+    const rxstem_key_parts parts = rxstem_one_part(key);
+    if (rxstem_find(stem, &header, &parts, rxstem_hash_parts(&parts), &found) != RXSTEM_OK)
+        return 0;
+    const value *values = stem->attributes[RXSTEM_VALUES_ATTRIBUTE];
+    if (found != UINT32_MAX) return rxvm_auto_can_replace(values->attributes[found]);
+    if (header.count == UINT32_MAX) return 1;
+    const value *keys = stem->attributes[RXSTEM_KEYS_ATTRIBUTE];
+    return keys->num_attributes == header.count && values->num_attributes == header.count &&
+           rxvm_auto_can_resize_stem_attributes(keys, (size_t)header.count + 1) &&
+           rxvm_auto_can_resize_stem_attributes(values, (size_t)header.count + 1);
+}
 
 static stack_frame *rxvm_auto_hook_alloc_frame(proc_runtime *proc, int argc,
                                                stack_frame *parent) {
@@ -8284,7 +8363,7 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         opcode != OP_INSATTRS1_REG_REG_REG && opcode != OP_INSATTRS1_REG_REG_INT &&
         opcode != OP_DELATTRS_REG_REG_REG && opcode != OP_DELATTRS_REG_REG_INT &&
         opcode != OP_DELATTRS1_REG_REG_REG && opcode != OP_DELATTRS1_REG_REG_INT) {
-        if (!v0 || !rxvm_jit_general_can_replace(v0)) return -1;
+        if (!v0 || !rxvm_auto_can_replace(v0)) return -1;
     }
     if (opcode == OP_ISTYPE_REG_REG_STRING) {
         if (!v0 || !v1 || v0 == v1 || v0->num_attributes) return -1;
@@ -8295,9 +8374,9 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
                opcode == OP_DELATTRS1_REG_REG_INT) {
         if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return -1;
     } else if (opcode == OP_STEMSET_REG_REG_REG) {
-        if (!v1 || !v2 || !rxvm_jit_general_can_set_stem(v0, v1)) return -1;
+        if (!v1 || !v2 || !rxvm_auto_can_set_stem(v0, v1)) return -1;
     } else if (opcode == OP_STEMGET_REG_REG_REG) {
-        if (!v1 || !v2 || !v1->binary_length || !rxvm_jit_general_can_replace(v1)) return -1;
+        if (!v1 || !v2 || !v1->binary_length || !rxvm_auto_can_replace(v1)) return -1;
     } else if (opcode == OP_PADSTR_REG_REG_REG) {
         if (!v1 || !v2 || v1->int_value < 0 || v1->int_value > 0x10ffff) return -1;
     }
@@ -8433,9 +8512,14 @@ typedef struct rxvm_auto_subcall {
 } rxvm_auto_subcall;
 
 static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
-        rxvm_context *context, int argc, char *argv[],
-        rxvm_jit_recursive_comparison *jit_recursive_comparison,
-        rxvm_auto_subcall *auto_subcall);
+        rxvm_context *context, int argc, char *argv[]
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+        , rxvm_jit_recursive_comparison *jit_recursive_comparison
+#endif
+#ifdef RXVM_AUTO_JIT
+        , rxvm_auto_subcall *auto_subcall
+#endif
+);
 
 static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame,
                                          stack_frame *sentinel_parent,
@@ -8450,7 +8534,9 @@ static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame
             if (!env->scratch_pool[d][k]) return -1;
         }
     }
+#ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_recursive_comparison dummy_cmp = {0};
+#endif
     rxvm_auto_subcall sub = {
         .env = env,
         .child_frame = child_frame,
@@ -8461,7 +8547,11 @@ static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame
     };
     volatile sig_atomic_t *prev_pending = env->active_pending;
     env->subcall_depth = d + 1u;
+#ifdef RXVM_RESEARCH_JIT_SWITCH
     (void)rxvm_run_owned_core(env->context, 0, NULL, &dummy_cmp, &sub);
+#else
+    (void)rxvm_run_owned_core(env->context, 0, NULL, &sub);
+#endif
     env->subcall_depth = d;
     env->active_pending = prev_pending;
     rxvm_jit_auto_set_host_env(env->jit_auto, env, prev_pending);
@@ -8678,6 +8768,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         rxvm_context *context, int argc, char *argv[]
 #ifdef RXVM_RESEARCH_JIT_SWITCH
         , rxvm_jit_recursive_comparison *jit_recursive_comparison
+#endif
+#ifdef RXVM_AUTO_JIT
         , rxvm_auto_subcall *auto_subcall
 #endif
 ) {
@@ -8727,16 +8819,18 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     module *current_module = 0;
     rxvm_memory_worker *previous_memory_worker = 0;
     volatile sig_atomic_t pending_interrupts = 0;
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     int had_interrupt_visit = 0;
 #endif
     volatile sig_atomic_t *previous_pending_interrupts = 0;
     volatile sig_atomic_t *compatibility_interrupts =
             context->active.compatibility_interrupts;
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     rxvm_auto_host_env *auto_host_env_box = NULL;
-    rxvm_jit_sites *jit_sites = NULL;
     rxvm_jit_auto_state *jit_auto = NULL;
+#endif
+#ifdef RXVM_RESEARCH_JIT_SWITCH
+    rxvm_jit_sites *jit_sites = NULL;
     int jit_request_armed = 0;
     const rxvm_jit_site *jit_site;
     rxvm_jit_entry_request jit_request = {0};
@@ -8821,7 +8915,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             : RXVM_PRIVATE_HANDLER_LABEL(PRIVATE_R1_RELINK);
 #endif
 #endif
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (!auto_subcall)
 #endif
     {
@@ -8877,7 +8971,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #endif
     RXVM_INSTRUMENTATION_VM_BEGIN(context);
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (auto_subcall) {
         rxvm_auto_host_env *aenv = auto_subcall->env;
         uint32_t sdepth = aenv->subcall_depth - 1u;
@@ -8895,11 +8989,13 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
             pending_interrupts |= *aenv->active_pending;
             *aenv->active_pending = 0;
         }
+#ifdef RXVM_RESEARCH_JIT_SWITCH
         handler_state.jit_backedge = NULL;
         handler_state.jit_method_entry = NULL;
         handler_state.jit_call_handoff = NULL;
         handler_state.jit_caller_loop = NULL;
         handler_state.jit_native_call_entry = NULL;
+#endif
         handler_state.jit_general_fault = NULL;
         handler_state.jit_auto = jit_auto;
         VM_ACTIVATE_FRAME(auto_subcall->child_frame, RXVM_TRANSITION_CALL);
@@ -8977,6 +9073,68 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         goto interprt_finished;
     }
 
+#ifdef RXVM_AUTO_JIT
+    handler_state.jit_general_fault = NULL;
+    handler_state.jit_auto = NULL;
+    if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
+        !context->debug_mode && !context->ext_proc && !previous_pending_interrupts) {
+        const char *enabled = getenv("CREXX_RXVM_JIT");
+        int force_off = (context->jit_mode == 1u) ||
+                        (enabled && (strcmp(enabled, "0") == 0 || strcmp(enabled, "off") == 0));
+        int want_auto = !force_off &&
+                        ((context->jit_mode == 2u) ||
+                         (enabled && (strcmp(enabled, "auto") == 0 || strcmp(enabled, "on") == 0)));
+        const char *explicit_bundle = (!force_off && !context->no_native)
+                ? context->native_bundle_path : NULL;
+        const char *sidecar_bundle = NULL;
+        if (!force_off && !context->no_native && !explicit_bundle &&
+            context->native_sidecar_path && *context->native_sidecar_path) {
+            FILE *sf = fopen(context->native_sidecar_path, "rb");
+            if (sf) {
+                fclose(sf);
+                sidecar_bundle = context->native_sidecar_path;
+            }
+        }
+        if (want_auto || explicit_bundle || sidecar_bundle) {
+            jit_auto = rxvm_jit_auto_create(context, &pending_interrupts, &g_rxvm_auto_vm_hooks);
+            if (jit_auto) {
+                if (!want_auto) rxvm_jit_auto_set_aot_only(jit_auto, 1);
+                if (explicit_bundle) {
+                    if (rxvm_jit_auto_load_native_bundle(jit_auto, context, explicit_bundle, 1) < 0) {
+                        rxvm_jit_auto_destroy(jit_auto);
+                        jit_auto = NULL;
+                        rc = 2;
+                        goto interprt_finished;
+                    }
+                } else if (sidecar_bundle) {
+                    int loaded = rxvm_jit_auto_load_native_bundle(jit_auto, context, sidecar_bundle, 0);
+                    if (loaded <= 0 && !want_auto) {
+                        rxvm_jit_auto_destroy(jit_auto);
+                        jit_auto = NULL;
+                    }
+                }
+            }
+            if (jit_auto) {
+                auto_host_env_box = (rxvm_auto_host_env *)calloc(1, sizeof(*auto_host_env_box));
+                if (auto_host_env_box) {
+                    auto_host_env_box->context = context;
+                    auto_host_env_box->jit_auto = jit_auto;
+                    auto_host_env_box->active_pending = &pending_interrupts;
+                    auto_host_env_box->interrupt_object = interrupt_object;
+                    auto_host_env_box->last_interrupted_address = last_interrupted_address;
+                    auto_host_env_box->last_interrupted_module = last_interrupted_module;
+                    auto_host_env_box->origin_override = origin_override;
+                    auto_host_env_box->diagnostic_owners = diagnostic_owners;
+                    auto_host_env_box->initSeed = &initSeed;
+                    auto_host_env_box->hasSeed = &hasSeed;
+                    rxvm_jit_auto_set_host_env(jit_auto, auto_host_env_box, &pending_interrupts);
+                }
+            }
+        }
+    }
+    handler_state.jit_auto = jit_auto;
+#endif
+
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
         !context->debug_mode && !context->ext_proc) {
@@ -8984,26 +9142,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         const char *caller = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
         int caller_loop = caller && strcmp(caller, "1") == 0;
         int loops = enabled && strcmp(enabled, "1") == 0;
-        if (enabled && strcmp(enabled, "auto") == 0) {
-            if (!previous_pending_interrupts) {
-                jit_auto = rxvm_jit_auto_create(context, &pending_interrupts, &g_rxvm_auto_vm_hooks);
-                if (jit_auto) {
-                    auto_host_env_box = (rxvm_auto_host_env *)calloc(1, sizeof(*auto_host_env_box));
-                    if (auto_host_env_box) {
-                        auto_host_env_box->context = context;
-                        auto_host_env_box->jit_auto = jit_auto;
-                        auto_host_env_box->active_pending = &pending_interrupts;
-                        auto_host_env_box->interrupt_object = interrupt_object;
-                        auto_host_env_box->last_interrupted_address = last_interrupted_address;
-                        auto_host_env_box->last_interrupted_module = last_interrupted_module;
-                        auto_host_env_box->origin_override = origin_override;
-                        auto_host_env_box->diagnostic_owners = diagnostic_owners;
-                        auto_host_env_box->initSeed = &initSeed;
-                        auto_host_env_box->hasSeed = &hasSeed;
-                        rxvm_jit_auto_set_host_env(jit_auto, auto_host_env_box, &pending_interrupts);
-                    }
-                }
-            }
+        if (jit_auto) {
             caller_loop = 0;
         } else if (enabled && (strcmp(enabled, "fused") == 0 || strcmp(enabled, "sweep") == 0)) {
             jit_fused = !previous_pending_interrupts;
@@ -9282,7 +9421,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 
     /* Signal Interrupt Support - this is only used/called when interrupts are pending */
     START_INTERRUPT;
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     had_interrupt_visit = 1;
 #endif
 #if defined(RXVM_RESEARCH_JIT_SWITCH) && !defined(CREXX_RXVM_JIT_NO_GENERAL_ENTRY)
@@ -9334,7 +9473,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         RXVM_SELECTED_TARGET();
     }
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (auto_subcall) {
         rxvm_auto_host_env *aenv = auto_subcall->env;
         aenv->last_interrupted_module[last_interrupt] = last_interrupted_module[last_interrupt];
@@ -9349,6 +9488,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         auto_subcall->needs_deopt = 1;
         goto auto_subcall_exit;
     }
+#endif
+#ifdef RXVM_RESEARCH_JIT_SWITCH
     /* An ignored signal kept the selected target. A delivered signal can
      * redirect or unwind it, so discard the unconsumed interpreted edge. */
     jit_request.target = NULL;
@@ -10082,6 +10223,16 @@ START_OF_INSTRUCTIONS
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_NATIVE_CALL(jit_auto, jit_native_call_entry, __VA_ARGS__)
 #endif
+#elif defined(RXVM_AUTO_JIT)
+#undef RXVM_CONTROL_FLOW_SAFEPOINT
+#define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
+    RXVM_JIT_AUTO_SELECT_BACKEDGE(jit_auto, target_, reason_)
+#undef RXVM_AUTO_CALL_ENTRY
+#define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(jit_auto, __VA_ARGS__)
+#undef RXVM_NATIVE_CALL_ENTRY
+#define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(jit_auto, __VA_ARGS__)
+#undef RXVM_AUTO_SUBCALL_RETURN_CHECK
+#define RXVM_AUTO_SUBCALL_RETURN_CHECK() do { if (__builtin_expect(!current_frame->locals, 0)) { rxvm_reaper_defer_retirements(context, 1u); RXVM_HANDLER_FINISH(); } } while (0)
 #endif
 
 #include "rxvmhandlers_core.inc"
@@ -10091,7 +10242,13 @@ START_OF_INSTRUCTIONS
 #include "rxvmhandlers_system.inc"
 #include "rxvmhandlers_channel.inc"
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#if defined(RXVM_RESEARCH_JIT_SWITCH) || defined(RXVM_AUTO_JIT)
+#undef RXVM_CONTROL_FLOW_SAFEPOINT
+#define RXVM_CONTROL_FLOW_SAFEPOINT(target_, reason_)                         \
+    do {                                                                      \
+        (void)(target_);                                                       \
+        (void)(reason_);                                                       \
+    } while (0)
 #undef RXVM_METHOD_ENTRY_SAFEPOINT
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
 #undef RXVM_CALL1_HANDOFF_SAFEPOINT
@@ -10399,7 +10556,7 @@ START_OF_INSTRUCTIONS
 
     interprt_finished:
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (auto_subcall) {
         if (current_frame && current_frame->locals != NULL) {
             auto_subcall->child_frame->parent = NULL;
@@ -10409,6 +10566,8 @@ START_OF_INSTRUCTIONS
         }
         goto auto_subcall_exit;
     }
+#endif
+#ifdef RXVM_RESEARCH_JIT_SWITCH
     if (jit_recursive_comparison->path) {
         rxvm_jit_recursive_comparison_finish(jit_recursive_comparison);
         if (jit_sites)
@@ -10419,6 +10578,8 @@ START_OF_INSTRUCTIONS
 #ifndef CREXX_RXVM_JIT_NO_GENERAL_ENTRY
     rxvm_jit_virtual_destroy(jit_call_boundary.virtual_bank);
 #endif
+#endif
+#ifdef RXVM_AUTO_JIT
     if (jit_auto) {
         rxvm_jit_auto_destroy(jit_auto);
         jit_auto = NULL;
@@ -10491,7 +10652,7 @@ START_OF_INSTRUCTIONS
             clear_value(&diagnostic_owners[i]);
         }
     }
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (auto_host_env_box) {
         for (size_t d = 0; d < 128u; ++d) {
             for (int k = 0; k < 6; ++k) {
@@ -10510,7 +10671,7 @@ START_OF_INSTRUCTIONS
         value_free(arguments_array);
     }
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (0) {
     auto_subcall_exit:
         *auto_subcall->env->active_pending |= pending_interrupts;
@@ -10530,7 +10691,7 @@ START_OF_INSTRUCTIONS
 
     RXVM_INSTRUMENTATION_VM_END(context, rc);
 
-#ifdef RXVM_RESEARCH_JIT_SWITCH
+#ifdef RXVM_AUTO_JIT
     if (!auto_subcall)
 #endif
     {
@@ -10663,6 +10824,8 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
 #ifdef RXVM_RESEARCH_JIT_SWITCH
     rxvm_jit_recursive_comparison jit_recursive_comparison = {0};
     rc = rxvm_run_owned_core(context, argc, argv, &jit_recursive_comparison, NULL);
+#elif defined(RXVM_AUTO_JIT)
+    rc = rxvm_run_owned_core(context, argc, argv, NULL);
 #else
     rc = rxvm_run_owned_core(context, argc, argv);
 #endif
@@ -10692,6 +10855,24 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
 
 int run(rxvm_context *context, int argc, char *argv[]) {
     return run_with_signal(context, argc, argv, NULL, NULL, NULL);
+}
+
+int rxvm_compile_aot(rxvm_context *context, const char *output_path, int opt_level) {
+    if (!context || !output_path || !*output_path) return 2;
+#ifdef RXVM_AUTO_JIT
+    if (rxvm_link(context) != 0 || rxvm_prepare(context) != 0) {
+        fprintf(stderr, "ERROR: failed to link and prepare RXBIN image for --compile-aot\n");
+        return 2;
+    }
+    rxvm_memory_worker *prev = rxvm_memory_enter(context->worker.memory_worker);
+    int rc = rxvm_jit_auto_compile_aot(context, &g_rxvm_auto_vm_hooks, output_path, opt_level);
+    rxvm_memory_leave(prev);
+    return rc;
+#else
+    (void)opt_level;
+    fprintf(stderr, "ERROR: --compile-aot is not supported in profiling/single-threaded VM builds\n");
+    return 2;
+#endif
 }
 
 int rxvm_run_capturing_signal(rxvm_context *context, int argc, char *argv[],

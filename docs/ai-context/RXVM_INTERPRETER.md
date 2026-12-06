@@ -3325,3 +3325,45 @@ The `crexx` driver keeps bare `-l` names as packaged libraries below
 Late-loading applications should pass the intended `.rxbin` filename to
 `loadmodule()` explicitly; neither the driver regression nor the VM late-load
 path searches user-controlled directories for a provider.
+
+## 5. Production Automatic JIT and Precompiled Native Bundles (`.rxnative`)
+
+Both `rxtvm` (direct-threaded) and `rxbvm` (portable switch dispatch), together
+with `rxvm`, `rxvme`, `rxbvme`, `rxvml`, and `rxbvml` (in ordinary non-profiling,
+multi-threaded builds), embed the lightweight bytecode-to-SSA runtime and
+`.rxnative` loader under `interpreter/jit/`:
+
+- **Core runtime (`rxvm_jit_auto.h`, `rxvm_jit_auto.c`, `rxvm_jit_loader.c`)**:
+  pure C11 with zero LLVM link dependency. When neither `--jit` nor a matching
+  `.rxnative` bundle is active, `jit_auto == NULL` and steady-state interpretation
+  pays only a predictable null-pointer check on taken backward branches and calls.
+  During native execution, `ctx->reaper.jit_pin_depth` pins the periodic frame
+  reaper so lazy warm frames and unboxed local `value` slots remain undisturbed.
+- **Optional LLVM ORC backend (`rxvm_jit_orc` / `librxvm_jit_orc`)**: controlled
+  by `-DCREXX_ENABLE_JIT=AUTO|ON|OFF` (`AUTO` enables it on Darwin/Linux when
+  `LLVM` is installed and sanitizers/profiling/single-thread mode are inactive).
+  Loaded lazily via `dlopen()` strictly from the directory adjacent to the
+  running VM executable (`exefqname()`), never from `cwd` or untrusted search
+  paths. If absent, runtime JIT falls back silently to bytecode interpretation.
+- **Runtime JIT CLI / Environment**:
+  - `--jit` (or `CREXX_RXVM_JIT=auto`): enables hotness tracking, background ORC
+    compilation, pure-function memoization, and content-addressed `.o` caching
+    (`CREXX_RXVM_JIT_CACHE`, disabled with `0`/`off`).
+  - `--no-jit` (or `CREXX_RXVM_JIT=0`): disables runtime JIT compilation.
+- **Build-Time Precompiled Native Bundles (`--compile-aot` / `.rxnative`)**:
+  - `rxvm --compile-aot[=output.rxnative] <input.rxbin> [deps...]` prepares the
+    exact RXBIN module closure and emits a self-contained PIC shared library
+    (defaulting to `<first_module_stem>.rxnative`) containing native procedures,
+    hidden callback forwarding shims bound via `rxvm_native_bind_v1`, and a
+    sealed `rxvm_native_bundle_v1` manifest.
+  - Executing `.rxnative` bundles requires **no** LLVM libraries at runtime.
+  - At startup, the VM checks for an adjacent `<first_module_stem>.rxnative`
+    sidecar unless `--no-native` or `--no-jit` is passed, or loads an explicit
+    bundle via `--native <file.rxnative>`.
+  - Before installing any native entry, `rxvm_jit_auto_load_native_bundle()`
+    verifies `RXVM_NATIVE_BUNDLE_MAGIC`, ABI version, exact `value`/`stack_frame`
+    field offsets (`rxvm_auto_layout`), procedure count/spans, and a 128-bit
+    FNV-1a digest over every loaded module's constant pool, canonical bytecode,
+    and linked call targets. Implicit stale sidecars are silently ignored in
+    favor of bytecode interpretation; explicit `--native` bundles fail closed
+    with exit status `2`.

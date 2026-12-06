@@ -494,6 +494,10 @@ static int rxinimod_common(rxvm_context *context,
     rxpa_compatibility_context_init(&context->rxpa_compatibility,
                                     context->worker.memory_worker);
     context->channel_context = 0;
+    context->jit_mode = 0u;
+    context->no_native = 0u;
+    context->native_bundle_path = 0;
+    context->native_sidecar_path = 0;
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -641,6 +645,10 @@ void rxfremod(rxvm_context *context) {
     rxvm_reference_context_free(&context->references);
     if (context->location) free(context->location);
     if (context->provider_location) free(context->provider_location);
+    if (context->native_sidecar_path) {
+        free(context->native_sidecar_path);
+        context->native_sidecar_path = 0;
+    }
     for (j = 0; (size_t)j < context->autoloaded_artifact_count; j++) {
         free(context->autoloaded_artifacts[j]);
     }
