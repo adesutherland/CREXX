@@ -146,7 +146,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, set_edge_head, add_span,
+enum class Operation { create, add_node, set_node_drawing, add_edge, rebind_edge, set_edge_head, add_span,
                        add_loop_span, add_anchored_box, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
@@ -175,6 +175,7 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
             input(args[4], name, diagram::node_drawing_path_limit), input(args[5], name, 7), input(args[6], name, 7));
         break;
     case Operation::add_edge: doc.add_edge(id(1), id(2), id(3), id(4), id(5)); break;
+    case Operation::rebind_edge: doc.rebind_edge(id(1), id(2), id(3)); break;
     case Operation::set_edge_head:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.set_edge_head(id(1), id(2));
@@ -257,6 +258,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::add_node_text:
         case Operation::set_node_drawing:
         case Operation::add_edge:
+        case Operation::rebind_edge:
         case Operation::set_edge_head:
         case Operation::add_span:
         case Operation::add_loop_span:
@@ -525,6 +527,7 @@ DIAGRAM_METHOD(add_node, add_node)
 DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
 DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_edge, add_edge)
+DIAGRAM_METHOD(rebind_edge, rebind_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
 DIAGRAM_METHOD(add_span, add_span)
 DIAGRAM_METHOD(add_loop_span, add_loop_span)
@@ -671,6 +674,7 @@ ADDMETHODPROC(set_movement_weight, "diagram.document", "set_movement_weight", ".
 ADDMETHODPROC(add_container, "diagram.document", "add_container", ".int", "id=.string,label=.string,padding=.float");
 ADDMETHODPROC(set_parent, "diagram.document", "set_parent", ".int", "child=.string,parent=.string");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
+ADDMETHODPROC(rebind_edge, "diagram.document", "rebind_edge", ".int", "id=.string,source_port=.string,target_port=.string");
 ADDMETHODPROC(set_edge_head, "diagram.document", "set_edge_head", ".int", "id=.string,head=.string");
 ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
     "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");

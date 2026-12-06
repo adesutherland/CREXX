@@ -185,6 +185,7 @@ struct Document {
     void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
+    void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
     void set_edge_head(const std::string &id, std::string_view head);
     void add_span(std::string id, const std::string &source, Point source_offset,
         const std::string &target, Point target_offset, std::string label,

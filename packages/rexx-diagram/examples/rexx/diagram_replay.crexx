@@ -1,0 +1,183 @@
+/* cREXX License (MIT). Replay measured graph edits through the RXPA document. */
+options levelb
+namespace diagram_replay
+import diagram
+import rxfnsb
+
+field: procedure = .string
+  arg record = .string, index = .int
+  encoded = word(record, index)
+  if encoded == "-" then return ""
+  return x2bin(encoded) as .string
+
+number: procedure = .float
+  arg record = .string, index = .int
+  return word(record, index) as .float
+
+apply_record: procedure = .int
+  arg document = .diagram..document, record = .string
+  command = word(record, 1)
+  id = field(record, 2)
+  select
+    when command == "node" then
+      return document.add_node(id, field(record, 3), number(record, 4), number(record, 5))
+    when command == "frame" then
+      return document.add_container(id, field(record, 3), number(record, 4))
+    when command == "parent" then
+      return document.set_parent(id, field(record, 3))
+    when command == "port" then
+      return document.add_port(id, field(record, 3), field(record, 4), number(record, 5))
+    when command == "edge" then
+      return document.add_edge(id, field(record, 3), field(record, 4), field(record, 5), field(record, 6))
+    when command == "head" then
+      return document.set_edge_head(id, field(record, 3))
+    when command == "drawing" then
+      return document.set_node_drawing(id, field(record, 3), field(record, 4), field(record, 5), ,
+          field(record, 6), field(record, 7))
+    when command == "text" then
+      return document.add_node_text(id, field(record, 3), field(record, 4), number(record, 5), ,
+          number(record, 6), field(record, 7), field(record, 8))
+    when command == "theme" then
+      return document.set_theme(id, field(record, 3), field(record, 4), field(record, 5), field(record, 6))
+    when command == "style" then
+      return document.set_connector_style(id)
+    when command == "spacing" then
+      return document.set_connector_spacing(id)
+    when command == "span" then
+      return document.add_span(id, field(record, 3), number(record, 4), number(record, 5), field(record, 6), ,
+          number(record, 7), number(record, 8), field(record, 9), field(record, 10), field(record, 11))
+    when command == "loop" then
+      return document.add_loop_span(id, field(record, 3), number(record, 4), number(record, 5), ,
+          number(record, 6), number(record, 7), number(record, 8), field(record, 9), field(record, 10), field(record, 11))
+    when command == "box" then
+      return document.add_anchored_box(id, field(record, 3), number(record, 4), number(record, 5), ,
+          number(record, 6), number(record, 7), field(record, 8), field(record, 9))
+    when command == "move" then
+      return document.move(id, number(record, 3), number(record, 4))
+    when command == "pin" then
+      return document.pin(id, number(record, 3), number(record, 4))
+    when command == "unpin" then
+      return document.unpin(id)
+    when command == "pin-axis" then
+      return document.pin_axis(id, field(record, 3), number(record, 4))
+    when command == "unpin-axis" then
+      return document.unpin_axis(id, field(record, 3))
+    when command == "above" then
+      return document.add_above(id, field(record, 3), field(record, 4), number(record, 5))
+    when command == "alignment" then
+      return document.add_alignment(id, field(record, 3), field(record, 4), field(record, 5))
+    when command == "separation" then
+      return document.add_separation(id, field(record, 3), field(record, 4), field(record, 5), number(record, 6))
+    when command == "edge-length" then
+      return document.add_edge_length(id, field(record, 3), number(record, 4), number(record, 5))
+    when command == "remove-constraint" then
+      return document.remove_constraint(id)
+    when command == "movement-weight" then
+      return document.set_movement_weight(id, number(record, 3))
+    when command == "rebind" then
+      return document.rebind_edge(id, field(record, 3), field(record, 4))
+    otherwise
+      say "Unknown replay record" command
+  end
+  return -1
+
+failure: procedure = .int
+  arg diagnostic = .diagram..diagnostic, location = .string
+  say "RXDIAGRAM_REPLAY_ERROR" location || ":" diagnostic.operation() diagnostic.object_id() diagnostic.message()
+  return 1
+
+write_result: procedure = .int
+  arg result = .diagram..result, stem = .string
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  if writebinary(stem || ".svg", svg) \= binlength(svg) then return 1
+  if writebinary(stem || ".json", geometry) \= binlength(geometry) then return 1
+  return 0
+
+run: procedure = .int
+  arg document = .diagram..document, records = .string[], stem = .string
+  if records[0] = 0 then return 2
+  header = records[1]
+  if word(header, 1) \== "RXDIAGRAM1" then return 2
+  placement = .string[]
+  index = 2
+  do while index <= records[0]
+    record = records[index]
+    if record == "CONSTRAINTS" then leave
+    if word(record, 1) == "position" then placement[placement[0] + 1] = record
+    else if apply_record(document, record) \= 0 then
+      return failure(document.diagnostic(), "model record" index)
+    index = index + 1
+  end
+  if index > records[0] then return 2
+
+  baseline = .diagram..result
+  automatic = word(header, 2) == "auto"
+  if automatic then do
+    baseline = document.layout()
+    if baseline.status() \= 0 then return failure(baseline.diagnostic(), "automatic baseline")
+  end
+
+  start_constraints = index + 1
+  index = start_constraints
+  do while index <= records[0]
+    if word(records[index], 1) == "EDITS" then leave
+    if apply_record(document, records[index]) \= 0 then
+      return failure(document.diagnostic(), "baseline constraint record" index)
+    index = index + 1
+  end
+  if index > records[0] then return 2
+
+  if automatic then do
+    if index > start_constraints then baseline = document.refine()
+  end
+  else do
+    seed = word(header, 3) as .int
+    input = document.capture(.diagram..layout_settings(seed, 0))
+    candidate = .diagram..positions(input, "editable", 7)
+    do entry = 1 to placement[0]
+      line = placement[entry]
+      if candidate.set(field(line, 2), number(line, 3), number(line, 4)) \= 0 then
+        return failure(candidate.diagnostic(), "baseline position" entry)
+    end
+    baseline = document.reflow(input, candidate)
+  end
+  if baseline.status() \= 0 then return failure(baseline.diagnostic(), "baseline")
+
+  mode = word(records[index], 2)
+  if mode == "render" then return write_result(baseline, stem)
+  start_edits = index + 1
+  do index = start_edits to records[0]
+    if apply_record(document, records[index]) \= 0 then
+      return failure(document.diagnostic(), "edit " || (index - start_edits + 1))
+  end
+
+  result = .diagram..result
+  select
+    when mode == "reroute" then result = document.reroute()
+    when mode == "refine" then result = document.refine()
+    when mode == "reflow" then do
+      settings = .diagram..layout_settings(word(header, 3) as .int, 0)
+      flow_input = document.capture(settings)
+      positioner = .diagram..dot_positioner() as .diagram..positioner
+      flow_candidate = positioner.position(flow_input)
+      result = document.reflow(flow_input, flow_candidate)
+    end
+    otherwise return 2
+  end
+  if result.status() \= 0 then return failure(result.diagnostic(), "branch")
+  if write_result(baseline, stem || "-baseline") \= 0 then return 1
+  return write_result(result, stem)
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] \= 2 then do
+    say "Usage: diagram_replay RECORDS OUTPUT_STEM"
+    return 2
+  end
+  records = readlines(args[1])
+  document = .diagram..document()
+  status = run(document, records, args[2])
+  call document.close()
+  if status = 0 then say "RXDIAGRAM_REPLAY_OK"
+  return status

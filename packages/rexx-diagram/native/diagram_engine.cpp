@@ -1726,6 +1726,30 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
     edges.push_back({std::move(id), std::move(source_port), std::move(target_port),
                      source_index, target_index, {}, source_frame, target_frame});
 }
+void Document::rebind_edge(const std::string &id, std::string source_port, std::string target_port) {
+    constexpr auto operation = "rebind_edge";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid edge ID");
+    const auto index = object_index(edges, id);
+    if (!index) fail(-1, operation, id, "unknown edge ID");
+    if (source_port.empty() && target_port.empty())
+        fail(-1, operation, id, "specify a source or target port");
+    auto &edge = edges[*index];
+    const auto &source_ports = edge.source_frame ? containers[edge.source].ports : nodes[edge.source].ports;
+    const auto &target_ports = edge.target_frame ? containers[edge.target].ports : nodes[edge.target].ports;
+    const auto validate = [&](const std::string &port, const std::vector<Port> &ports, const char *end) {
+        if (!port.empty() && (!valid_text(port, 256, false) || !object_index(ports, port)))
+            fail(-1, operation, id, std::string("unknown port on ") + end + " endpoint");
+    };
+    validate(source_port, source_ports, "source");
+    validate(target_port, target_ports, "target");
+    const bool change_source = !source_port.empty() && source_port != edge.source_port;
+    const bool change_target = !target_port.empty() && target_port != edge.target_port;
+    if (!change_source && !change_target) return;
+    advance_revision(*this);
+    if (change_source) edge.source_port.swap(source_port);
+    if (change_target) edge.target_port.swap(target_port);
+}
 void Document::set_edge_head(const std::string &id, std::string_view head) {
     constexpr auto operation = "set_edge_head";
     require_open(*this, operation);

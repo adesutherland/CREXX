@@ -32,14 +32,19 @@ function(run label)
     set(last_output "${output}" PARENT_SCOPE)
 endfunction()
 
-function(consumer name source artifact_directory marker)
-    file(MAKE_DIRECTORY "${artifact_directory}")
+function(prepare_program name source)
     set(program "${OUTPUT_ROOT}/${name}")
     run("${name} compile" "${TOOLS}/rxc" --no-exe-import -i "${OUTPUT_ROOT}/imports"
         -o "${program}" "${source}")
     run("${name} assemble" "${TOOLS}/rxas" -o "${program}" "${program}")
     run("${name} link" "${TOOLS}/rxlink" -o "${program}-linked" "${program}"
         "${TOOLS}/library" "${TOOLS}/classlib" "${TOOLS}/rxfnsg" ${ARGN})
+endfunction()
+
+function(consumer name source artifact_directory marker)
+    file(MAKE_DIRECTORY "${artifact_directory}")
+    set(program "${OUTPUT_ROOT}/${name}")
+    prepare_program("${name}" "${source}" ${ARGN})
     run("${name} execute" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
         "${TOOLS}/rxvm" "${program}-linked" -a "${artifact_directory}")
     if(NOT last_output MATCHES "${marker}")
@@ -60,18 +65,40 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "example")
     consumer(layout_lab "${SOURCE_ROOT}/examples/rexx/layout_lab.crexx"
         "${OUTPUT_ROOT}/example" RXDIAGRAM_EXAMPLE_OK)
 endif()
-if(MODE MATCHES "^(all|compare|authoring|uml|parcel)$")
+if(MODE STREQUAL "tools")
+    prepare_program(diagram_replay "${SOURCE_ROOT}/examples/rexx/diagram_replay.crexx")
+    consumer(reading_profiles "${SOURCE_ROOT}/examples/rexx/reading_profiles.crexx"
+        "${OUTPUT_ROOT}/profiles" RXDIAGRAM_READING_PROFILES_OK)
+endif()
+if(MODE MATCHES "^(all|compare|authoring|uml|parcel|review)$")
     compile_module(rexx/diagram_shapes)
 endif()
-if(MODE MATCHES "^(all|compare|authoring|uml)$")
+if(MODE MATCHES "^(all|compare|authoring|uml|review)$")
     compile_module(rexx/diagram_text)
 endif()
-if(MODE STREQUAL "all" OR MODE STREQUAL "parcel")
+if(MODE MATCHES "^(all|parcel|review)$")
     set(parcel_dir "${OUTPUT_ROOT}/parcel")
     consumer(parcel_iterations "${SOURCE_ROOT}/examples/rexx/parcel_iterations.crexx" "${parcel_dir}"
         RXDIAGRAM_PARCEL_OK "${diagram_shapes}")
     run("Parcel iteration gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/parcel_gallery.py" "${parcel_dir}")
     run("Parcel iteration checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_parcel.py" "${parcel_dir}")
+endif()
+if(MODE STREQUAL "review")
+    compile_module(rexx/diagram_sequence)
+    set(uml_dir "${OUTPUT_ROOT}/uml")
+    file(MAKE_DIRECTORY "${uml_dir}")
+    configure_file("${SOURCE_ROOT}/examples/service.sequence" "${uml_dir}/service.sequence" COPYONLY)
+    consumer(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx" "${uml_dir}"
+        RXDIAGRAM_SEQUENCE_OK "${diagram_shapes}" "${diagram_text}" "${diagram_sequence}")
+    get_filename_component(component_build "${OUTPUT_ROOT}" DIRECTORY)
+    run("Whole-diagram inspection" "${PYTHON}" "${SOURCE_ROOT}/tests/check_scan.py" "${OUTPUT_ROOT}")
+    run("Display-size graph and sequence readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_reading.py"
+        "${parcel_dir}" "${uml_dir}" "${OUTPUT_ROOT}/profiles")
+    run("Reversible diagram edits" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
+        "${PYTHON}" "${SOURCE_ROOT}/tests/check_edits.py" "${parcel_dir}/ports.json"
+        "${TOOLS}/rxvm" "${OUTPUT_ROOT}/diagram_replay-linked.rxbin")
+    run("Reading task and candidate selection" "${PYTHON}" "${SOURCE_ROOT}/tests/check_improvement.py"
+        "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples" "${OUTPUT_ROOT}")
 endif()
 if(MODE STREQUAL "all" OR MODE STREQUAL "compare" OR MODE STREQUAL "authoring")
     set(authoring_dir "${OUTPUT_ROOT}/authoring")

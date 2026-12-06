@@ -1,0 +1,22 @@
+{
+  "format": "crexx-diagram-editable-v1",
+  "connector_style": "rounded",
+  "connector_spacing": "adaptive",
+  "nodes": [
+    {"id":"job", "label":"Open print job", "width":124, "height":42, "x":0, "y":80},
+    {"id":"copy", "label":"Proofread copy", "width":124, "height":42, "x":184, "y":16},
+    {"id":"preflight", "label":"Preflight artwork", "width":124, "height":42, "x":184, "y":144},
+    {"id":"release", "label":"Release proof", "width":124, "height":48, "x":410, "y":77,
+     "ports":{"copy-in":{"side":"west","fraction":0.2},"art-in":{"side":"west","fraction":0.8}}},
+    {"id":"press", "label":"Start press run", "width":124, "height":42, "x":608, "y":80},
+    {"id":"archive", "label":"Archive artwork", "width":124, "height":42, "x":410, "y":202}
+  ],
+  "edges": [
+    {"id":"job-copy", "source":"job", "source_port":"east", "target":"copy", "target_port":"west"},
+    {"id":"job-art", "source":"job", "source_port":"east", "target":"preflight", "target_port":"west"},
+    {"id":"copy-release", "source":"copy", "source_port":"east", "target":"release", "target_port":"west"},
+    {"id":"art-release", "source":"preflight", "source_port":"east", "target":"release", "target_port":"west"},
+    {"id":"release-press", "source":"release", "source_port":"east", "target":"press", "target_port":"west"},
+    {"id":"art-archive", "source":"preflight", "source_port":"east", "target":"archive", "target_port":"west"}
+  ]
+}

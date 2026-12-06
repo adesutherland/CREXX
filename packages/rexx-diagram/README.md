@@ -1375,6 +1375,103 @@ JSON. Crossings and bends describe the orthogonal routes before corner
 rounding. The attachment counts use endpoints from the rendered paths, so
 three routes sharing an arrow tip count as one arrival point.
 
+### Inspecting and improving a new drawing
+
+From the package directory, build the local command with the configured
+Debug toolchain. It uses the same Rexx/RXPA document and router as the
+examples. Command results go to stdout as JSON. `discover` lists arguments,
+edit fields, layout modes and objectives.
+
+```sh
+cmake --build cmake-build-debug --target rexx_diagram_tools
+tool=./cmake-build-debug/bin/crexx-diagram
+slice=cmake-build-debug/slice
+"$tool" discover
+"$tool" render examples/print-proof.json proof-original
+"$tool" scan proof-original/diagram.svg
+"$tool" inspect proof-original/diagram.svg --path copy press --output copy-to-press.svg
+"$tool" assess "$slice/profiles/reading-graph.json" proof-original/diagram.svg proof-original/diagram.json
+"$tool" improve examples/print-proof.json examples/print-proof-task.json proof-review \
+  --profile "$slice/profiles/reading-graph.json"
+"$tool" replay proof-review/selected/replay.json proof-replayed
+```
+
+**Finding a problem.** The scan ranks edges by detour and reports their
+orthogonal spine length, Manhattan distance between ports, shared endpoints,
+nearby tracks and crossings. Use `inspect` with a node, frame, named port,
+edge, directed route between owners, or world rectangle. The returned JSON
+locates the evidence in points. The accompanying SVG crops the original
+artwork and fades surrounding marks. Reports describe which parts of a
+curved route each measure covers.
+
+**Trying one edit.** Start with an editable JSON file like the
+[print-proof graph](examples/print-proof.json), or a native geometry snapshot
+whose model and paths the command can reconstruct. An editable source
+can omit all node positions to start with dot. Named node and frame ports
+declare a side and a fraction. A branch always starts from the supplied
+source, which makes alternatives independent. This request separates the
+two arrows entering Release proof.
+
+```json
+{"layout":"reroute","edits":[
+  {"op":"rebind","id":"copy-release","target_port":"copy-in"},
+  {"op":"rebind","id":"art-release","target_port":"art-in"}
+]}
+```
+
+Save the request as `ports.json` and run
+`"$tool" branch proof-original/editable.json ports.json proof-ports`.
+The branch writes the original and revised renderings, a common-coordinate
+overlay, a JSON difference, the editable result and a portable replay
+manifest. To compare two existing iterations, run
+`"$tool" compare proof-original/diagram.json proof-ports/diagram.json proof-diff`.
+Moves use point offsets. Pins use absolute positions. `reroute` keeps the
+working positions, `refine` applies the active constraints, and `reflow`
+runs a fresh dot placement. The native method
+`document.rebind_edge(id,source_port,target_port)` changes the bindings of
+an existing edge. An empty string keeps that endpoint. Invalid operations
+return a diagnostic and leave the input and previously published outputs intact.
+For a node port exactly on a corner, keep the editable source so replay
+knows which side it belongs to. Older geometry supplies only its point.
+Transient preferred-positioner goals also require an explicitly authored
+source to describe the intended constraints.
+
+**Reading at the intended size.** The [Rexx profiles](examples/rexx/reading_profiles.crexx)
+set a reading question, graph or sequence notation, a viewport in CSS
+pixels, and thresholds. Use `CHROME` to select the local Chrome/Chromium
+executable if discovery needs help. The browser fits the SVG into the
+viewport, measures glyphs, arrows and strokes on their painted backgrounds,
+and distinguishes label clipping from occlusion. The graph profile accepts
+an ordered edge path. The sequence profile accepts messages in chronological
+order and reports nested activations and labels obscured by them. An empty
+path covers all graph edges or sequence messages. Read each finding by
+its metric, object ID, value, units and status. Unresolved curve contacts
+and coincident dashed runs carry an explicit reason when they prevent a verdict.
+
+**Choosing an iteration.** A task names one measurable objective. Use
+`arrival_separation` at a node or frame, or `route_length` or
+`routing_detour` on an edge. `protect_routes` sets per-edge growth
+allowances in points. Supply exact candidate edit lists, or let the
+command try port and placement alternatives for that objective. It tries
+up to six candidates by default. It keeps the original on a tie or if all
+alternatives fail. A candidate must preserve graph meaning, existing pins
+and constraints. The comparison also checks for new shared endpoints,
+crossings and regressions against the supplied display profile.
+
+Open `proof-review/comparison.svg` for the same-scale before and after.
+`decision.json` records the objective, each attempted edit, its consequences
+for protected routes, and the reason for a rejection. The `selected`
+directory can be replayed, shared with its adjacent baseline source, or
+used as the starting point for another round. For an independent visual
+read, show the original and selected SVGs at the same width under anonymous
+names and withhold the decision until the reader has answered the task.
+
+The [parcel ledger task](examples/parcel-ledger-task.json) tries moving
+Ledger and changing its ports independently. Run it on `$slice/parcel/ports.json`
+after building `rexx_diagram_parcel`. The target `rexx_diagram_review`
+exercises inspection, edit failure and replay, display profiles and the
+held-out graph through the configured local command.
+
 ## Acceptance criteria
 
 IDs are stable. **Done (local slice)** is limited to reviewed development
@@ -1563,6 +1660,32 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    separates branch departures and arrivals with all nodes fixed. The
    gallery shows all three on a common scale with matched junction details.
    This example extends the gallery beyond the accepted two-example visual corpus.
+
+   **STEP06.8 — Done for local whole-diagram inspection (AC06, AC08).**
+   Discover difficult routes without a target ID. Inspect an object, port,
+   directed path or region with an SVG crop and measurements in world points.
+   Distinguish travel imposed by endpoint positions from routing detours.
+
+   **STEP06.9 — Done for local reversible edits (AC04, AC06).** Branch from
+   an editable source, apply ID-based edits through Rexx, reroute or reflow,
+   and replay a chosen branch. Compare all moved objects, changed ports and
+   drawn routes in common world coordinates. Preserve the baseline on failure.
+
+   **STEP06.10 — Done for local graph and sequence reading profiles (AC08).** Apply Rexx
+   reading profiles to fitted graph and sequence drawings. Return measured
+   evidence for text, arrows, contrast, shared runs, crossings and sequence
+   labels near activations. Report unsupported measurements explicitly.
+
+   **STEP06.11 — Done for the local improvement loop on unseen input (AC06, AC08).**
+   One local command compares bounded alternatives with the baseline and
+   retains a replayable choice and editable source. An independent editor
+   used it on the print-proof graph. A blind reader identified the separate
+   arrivals at Release proof and the unchanged dependencies of the archive
+   and press. The agreed Mermaid comparison corpus stays as defined in AC08.
+
+After Stage 6, expand the range of diagram types. New notations can reuse
+the same inspection and edit tools and supply their own reading tasks and
+profiles. The choice and order of further diagram types are open.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

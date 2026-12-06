@@ -135,6 +135,14 @@ if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
         "-DOUTPUT_ROOT=${CMAKE_CURRENT_BINARY_DIR}/slice"
         "-DPYTHON=${Python3_EXECUTABLE}")
+    get_target_property(_review_provider_dir diagram_provider LIBRARY_OUTPUT_DIRECTORY)
+    configure_file(examples/crexx-diagram.in "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" @ONLY)
+    add_custom_target(rexx_diagram_tools
+        COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=tools -P "${_diagram_driver}"
+        DEPENDS diagram_provider VERBATIM)
+    add_custom_target(rexx_diagram_review
+        COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=review -P "${_diagram_driver}"
+        DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_example
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=example -P "${_diagram_driver}"
         DEPENDS diagram_provider VERBATIM)

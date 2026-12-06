@@ -88,6 +88,18 @@ main: procedure = .int
   call require document.add_edge("frame-to-child", "inner", "back", "leaf", "west") = 0, "inner frame reaches child"
   call require document.add_edge("flat", "left", "east", "right", "west") = 0, "mixed graph node edge"
   input = document.capture(settings)
+  call require document.rebind_edge("frame-to-right", "top", "missing") = -1, "reject one invalid endpoint"
+  rejected = document.capture(settings)
+  rejected_ports = rejected.edge_source_ports()
+  call require rejected.revision() = input.revision() & rejected_ports[3] = "exit", "failed rebind preserves both ends"
+  call require document.rebind_edge("frame-to-right", "top", "") = 0, "rebind a frame end"
+  rebound = document.capture(settings)
+  rebound_ports = rebound.edge_source_ports()
+  original_ports = input.edge_source_ports()
+  call require rebound.revision() = input.revision() + 1 & rebound_ports[3] = "top", "updated source binding"
+  call require original_ports[3] = "exit", "prior capture preserves prior binding"
+  call require document.rebind_edge("frame-to-right", "exit", "west") = 0, "restore fixture bindings"
+  input = document.capture(settings)
   call require input.has_cycles() & \acyclic_input.has_cycles(), "own-descendant cycle in current capture only"
   call check_projection input
   positions = .diagram..positions(input, "frame-ports-fixture", 7)
