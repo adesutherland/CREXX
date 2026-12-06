@@ -1,0 +1,599 @@
+/* cREXX License (MIT). Positioner dispatch, edits and transactional finish. */
+options levelb
+namespace diagram_positioning_test
+import diagram
+import diagram_positioners
+import rxfnsb
+
+/** @param okay expected condition @param message failure context */
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @return four measured nodes in a diamond DAG, in stable insertion order */
+new_dag: procedure = .diagram..document
+  document = .diagram..document()
+  call require document.add_node("a", "A", 100.0, 40.0) = 0, "DAG node a"
+  call require document.add_node("b", "B", 80.0, 30.0) = 0, "DAG node b"
+  call require document.add_node("c", "C", 120.0, 50.0) = 0, "DAG node c"
+  call require document.add_node("d", "D", 90.0, 40.0) = 0, "DAG node d"
+  call require document.add_edge("a-b", "a", "east", "b", "west") = 0, "DAG edge a-b"
+  call require document.add_edge("a-c", "a", "east", "c", "west") = 0, "DAG edge a-c"
+  call require document.add_edge("b-d", "b", "east", "d", "west") = 0, "DAG edge b-d"
+  call require document.add_edge("c-d", "c", "east", "d", "west") = 0, "DAG edge c-d"
+  return document
+
+/** @param result immutable output @param prefix output path without extension */
+write_result: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", svg) = binlength(svg), "write positioning SVG"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write positioning geometry"
+  return
+
+/**
+ * @param document owner whose previous result must survive
+ * @param result failed finish @param code expected status
+ * @param previous prior successful geometry
+ */
+check_failure: procedure = .void
+  arg document = .diagram..document, result = .diagram..result, code = .int, previous = .string
+  call require result.status() = code, "expected finish failure status"
+  call require result.svg() = "" & result.geometry() = "", "failure publishes no artifact"
+  call require document.last_result().geometry() = previous, "failure preserves previous result"
+  return
+
+/** @param input captured four-node refinement model @return deliberately misaligned positions */
+unaligned_positions: procedure = .diagram..positions
+  arg input = .diagram..layout_input
+  candidate = .diagram..positions(input, "fixture-unaligned", 0)
+  call require candidate.set("Aster", 20.0, 0.0) = 0, "unaligned Aster"
+  call require candidate.set("Birch", 240.0, 65.0) = 0, "unaligned Birch"
+  call require candidate.set("Cedar", 400.0, 180.0) = 0, "unaligned Cedar"
+  call require candidate.set("Dogwood", 650.0, 80.0) = 0, "unaligned Dogwood"
+  return candidate
+
+/** Check the exact top-left position at a known insertion-order index. */
+check_working_position: procedure = .void
+  arg input = .diagram..layout_input, node = .int, x = .float, y = .float, message = .string
+  xs = input.previous_x()
+  ys = input.previous_y()
+  call require xs[node] = x & ys[node] = y, message
+  return
+
+/** @param settings settings for the refinement cases */
+check_refinement: procedure = .void
+  arg settings = .diagram..layout_settings
+  document = .diagram..document()
+  call check_failure document, document.refine(), -5, ""
+  call require document.add_node("Aster", "Aster", 100.0, 40.0) = 0, "refinement top node"
+  call require document.add_node("Birch", "Birch", 80.0, 30.0) = 0, "refinement middle node"
+  call require document.add_node("Cedar", "Cedar", 120.0, 50.0) = 0, "refinement lower reference"
+  call require document.add_node("Dogwood", "Dogwood", 90.0, 40.0) = 0, "refinement isolated node"
+  input = document.capture(settings)
+  baseline = document.reflow(input, unaligned_positions(input))
+  call require baseline.status() = 0, "publish unaligned positions"
+  original = baseline.geometry()
+  previous = original
+
+  call require document.add_above("too-far", "Cedar", "Dogwood", 100000100.0) = 0, "finite gap outside layout reach"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  call require rejected.diagnostic().object_id() = "too-far", "out-of-bounds refinement identifies constraint"
+  call check_working_position document.capture(settings), 3, 400.0, 180.0, "out-of-bounds refinement preserves working Cedar"
+  call require document.remove_constraint("too-far") = 0, "remove out-of-bounds intent"
+
+  input = document.capture(settings)
+  candidate = unaligned_positions(input)
+  call require document.add_above("step-one", "Aster", "Birch", 12.0) = 0, "record upper relation"
+  call check_failure document, document.reflow(input, candidate), -7, previous
+  call require document.add_above("step-two", "Birch", "Cedar", 20.0) = 0, "record lower relation"
+  input = document.capture(settings)
+  call require document.add_above("step-one", "Aster", "Birch", 12.0) = -1, "duplicate constraint ID"
+  call require document.add_above("unused", "Aster", "Cedar", -1.0) = -1, "negative gap"
+  call require document.add_above("unused", "Aster", "Aster", 0.0) = -1, "same node on both ends"
+  call require document.add_above("unused", "Aster", "missing", 0.0) = -1, "unknown constraint endpoint"
+  call require document.add_above(copies("x", 257), "Aster", "Birch", 0.0) = -1, "constraint ID byte limit"
+  call require document.remove_constraint("STEP-ONE") = -1, "constraint IDs are case-sensitive"
+  call require document.capture(settings).revision() = input.revision(), "invalid constraint edits preserve revision"
+  rejected = document.reflow(input, unaligned_positions(input))
+  call check_failure document, rejected, -1, previous
+  call require rejected.diagnostic().operation() = "reflow" & rejected.diagnostic().object_id() = "step-one", "reflow validates existing relations"
+
+  call require document.move("Dogwood", -240.0, -2.0) = 0, "place blocker at the solved top position"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  diagnostic = rejected.diagnostic()
+  call require diagnostic.object_id() = "step-one", "overlap identifies responsible constraint"
+  call require pos("Aster", diagnostic.message()) > 0 & pos("Dogwood", diagnostic.message()) > 0, "overlap identifies both rectangles"
+  call check_working_position document.capture(settings), 1, 20.0, 0.0, "blocked refinement preserves working Aster"
+  call require document.move("Dogwood", 240.0, 2.0) = 0, "restore isolated node"
+
+  refined = document.refine()
+  call require refined.status() = 0, refined.diagnostic().message()
+  working = document.capture(settings)
+  /* Common center 460. Cedar stays at y=180. Subtract height and gap at each step. */
+  call check_working_position working, 1, 410.0, 78.0, "upper unequal-width center and exact gap"
+  call check_working_position working, 2, 420.0, 130.0, "middle unequal-width center and exact gap"
+  call check_working_position working, 3, 400.0, 180.0, "unpinned lower reference stays fixed"
+  call check_working_position working, 4, 650.0, 80.0, "isolated rectangle stays fixed"
+  repeated = document.refine()
+  call require repeated.status() = 0 & repeated.svg() = refined.svg(), "repeat refinement preserves geometry"
+  previous = repeated.geometry()
+  call require document.move("Aster", 18.0, 0.0) = 0, "move can leave a pending relation"
+  rejected = document.reroute()
+  call check_failure document, rejected, -1, previous
+  call require rejected.diagnostic().operation() = "reroute" & rejected.diagnostic().object_id() = "step-one", "reroute rejects pending relation"
+  call check_working_position document.capture(settings), 1, 428.0, 78.0, "failed reroute preserves manual move"
+  repaired = document.refine()
+  call require repaired.status() = 0 & repaired.svg() = refined.svg(), "refine resolves the pending relation"
+
+  call require document.pin("Birch", 420.25, 130.5) = 0, "pin the middle of the chain"
+  pinned = document.refine()
+  call require pinned.status() = 0, pinned.diagnostic().message()
+  working = document.capture(settings)
+  call check_working_position working, 1, 410.25, 78.5, "exact pin translates the top"
+  call check_working_position working, 2, 420.25, 130.5, "exact middle pin"
+  call check_working_position working, 3, 400.25, 180.5, "exact pin translates lower reference"
+  previous = pinned.geometry()
+
+  call require document.pin("Cedar", 400.25, 240.5) = 0, "record a non-overlapping incompatible pin"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  diagnostic = rejected.diagnostic()
+  call require diagnostic.operation() = "refine" & diagnostic.object_id() = "step-two", "pin conflict identifies its relation"
+  message = diagnostic.message()
+  call require pos("Birch", message) > 0 & pos("Cedar", message) > 0, "pin conflict identifies both anchors"
+  call check_working_position document.capture(settings), 3, 400.25, 180.5, "failed refinement preserves working Cedar"
+  call require document.unpin("Cedar") = 0, "remove incompatible pin"
+
+  call require document.add_above("conflicting-total", "Aster", "Cedar", 90.0) = 0, "record incompatible composed gap"
+  rejected = document.refine()
+  call check_failure document, rejected, -1, previous
+  diagnostic = rejected.diagnostic()
+  message = diagnostic.message()
+  call require pos("step-one", message) > 0 & pos("step-two", message) > 0 & pos("conflicting-total", message) > 0, "conflict identifies all relation IDs"
+  id = diagnostic.object_id()
+  call require id = "step-one" | id = "step-two" | id = "conflicting-total", "conflict diagnostic is associated with a relation"
+  call require document.remove_constraint("conflicting-total") = 0, "remove composed conflict"
+  input = document.capture(settings)
+  candidate = unaligned_positions(input)
+  call require document.remove_constraint("step-one") = 0, "remove upper intent"
+  call check_failure document, document.reflow(input, candidate), -7, previous
+  call require document.move("Aster", 18.0, 0.0) = 0, "move the newly unconstrained top rectangle"
+  remaining = document.reroute()
+  call require remaining.status() = 0, remaining.diagnostic().message()
+  call check_working_position document.capture(settings), 1, 428.25, 78.5, "reroute keeps unconstrained position"
+  call require pos('"step-one"', remaining.geometry()) = 0 & pos('"step-two"', remaining.geometry()) > 0, "new snapshot reflects constraint removal"
+  call require pos('"step-one"', pinned.geometry()) > 0, "previous snapshot retains removed intent"
+  call require baseline.geometry() = original, "baseline snapshot retains original positions"
+
+  previous = remaining.geometry()
+  call require document.close() = 0, "close refinement document"
+  call require document.add_above("closed", "Aster", "Birch", 0.0) = -2, "closed document refuses constraint creation"
+  call require document.remove_constraint("step-two") = -2, "closed document refuses constraint removal"
+  call check_failure document, document.refine(), -2, previous
+  return
+
+/** Invalid factory input signals; an existing copy of the positioner stays usable. */
+check_invalid_preference: procedure = .void
+  arg node = .string, weight = .float
+  positioner = .diagram..preferred_positioner("lower", 70.0, 90.0, 1.0)
+  previous = positioner
+  caught = 0
+  do
+    positioner = .diagram..preferred_positioner(node, 70.0, 90.0, weight)
+  on signal invalid_arguments
+    caught = 1
+  end
+  call require caught = 1 & previous.name() = "preferred-position", "invalid preference factory arguments"
+  return
+
+/** Compare a free rectangle, a related pair and a hard-pinned pair from measured coordinates. */
+check_preferences: procedure = .void
+  arg fresh_settings = .diagram..layout_settings
+  settings = .diagram..layout_settings(23, 1)
+  document = .diagram..document()
+  call require document.add_node("upper", "Upper", 40.0, 20.0) = 0, "preferred upper node"
+  call require document.add_node("lower", "Lower", 20.0, 30.0) = 0, "preferred lower node"
+  call require document.add_node("other", "Other", 40.0, 60.0) = 0, "preferred independent node"
+  call require document.add_above("pair", "upper", "lower", 10.0) = 0, "preferred relation"
+  weak = .diagram..preferred_positioner("lower", 70.0, 90.0, 1.0) as .diagram..positioner
+  strong = .diagram..preferred_positioner("lower", 70.0, 90.0, 2.0) as .diagram..positioner
+  call require weak.name() = "preferred-position" & weak.capabilities() = 7, "preference implements the typed positioner"
+  input = document.capture(settings)
+  call check_failure document, document.reflow(input, weak.position(input)), -5, ""
+
+  input = document.capture(fresh_settings)
+  baseline = .diagram..positions(input, "fixture-preference-baseline", 0)
+  call require baseline.set("upper", 0.0, 0.0) = 0, "initial upper node"
+  call require baseline.set("lower", 10.0, 30.0) = 0, "initial lower node"
+  call require baseline.set("other", 180.0, 0.0) = 0, "initial other node"
+  initial = document.reflow(input, baseline)
+  call require initial.status() = 0, initial.diagnostic().message()
+  original = initial.geometry()
+  call require document.move("upper", -20.0, -15.0) = 0, "leave a pending relation before preference"
+  input = document.capture(settings)
+  unseeded = document.capture(fresh_settings)
+  call check_failure document, document.reflow(unseeded, weak.position(unseeded)), -6, original
+  missing = .diagram..preferred_positioner("missing", 0.0, 0.0, 1.0) as .diagram..positioner
+  rejected = missing.position(input)
+  call require rejected.status() = -1 & rejected.diagnostic().object_id() = "missing", "unknown preference target"
+  call check_failure document, document.reflow(input, rejected), -1, original
+
+  weak_candidate = weak.position(input)
+  strong_candidate = strong.position(input)
+  call require weak_candidate.status() = 0 & strong_candidate.status() = 0, "construct weighted candidates"
+  call require document.last_result().geometry() = original, "evaluating preferences does not publish"
+  call check_working_position document.capture(settings), 1, -20.0, -15.0, "preference evaluation keeps working positions"
+  zero = .diagram..preferred_positioner("lower", 70.0, 90.0, 0.0) as .diagram..positioner
+  result = document.reflow(input, zero.position(input))
+  call require result.status() = 0, result.diagnostic().message()
+  call check_working_position document.capture(settings), 1, 0.0, 0.0, "zero weight solves the hard relation alone"
+  call check_working_position document.capture(settings), 2, 10.0, 30.0, "zero weight keeps the lower reference"
+
+  result = document.reflow(input, weak_candidate)
+  call require result.status() = 0, result.diagnostic().message()
+  working = document.capture(settings)
+  /* Hard positions are (0,0) and (10,30). Weight 1 moves both a third of (60,60). */
+  call check_working_position working, 1, 20.0, 20.0, "weak preference translates upper node"
+  call check_working_position working, 2, 30.0, 50.0, "weak preference translates lower node"
+  call check_working_position working, 3, 180.0, 0.0, "weak preference preserves independent node"
+  call require pos('"algorithm":"preferred-position","profile":"preferred-position","capabilities":7', result.geometry()) > 0, "preference layout identifies the positioner"
+
+  result = document.reflow(input, strong_candidate)
+  call require result.status() = 0, result.diagnostic().message()
+  working = document.capture(settings)
+  /* Weight 2 equals the pair's unit movement costs, so both move half of (60,60). */
+  call check_working_position working, 1, 30.0, 30.0, "stronger preference translates upper node farther"
+  call check_working_position working, 2, 40.0, 60.0, "stronger preference translates lower node farther"
+  repeated = document.reflow(input, strong.position(input))
+  call require repeated.status() = 0 & repeated.geometry() = result.geometry(), "same capture gives repeatable preference geometry"
+  single = .diagram..preferred_positioner("other", 220.0, 20.0, 1.0) as .diagram..positioner
+  result = document.reflow(input, single.position(input))
+  call require result.status() = 0, result.diagnostic().message()
+  working = document.capture(settings)
+  call check_working_position working, 1, 0.0, 0.0, "isolated preference preserves hard solution of other groups"
+  call check_working_position working, 3, 200.0, 10.0, "one-node group moves halfway with weight one"
+  previous = result.geometry()
+
+  call require document.pin("upper", 30.25, 30.5) = 0, "pin the target's related node"
+  call check_failure document, document.reflow(input, strong_candidate), -7, previous
+  pinned_input = document.capture(settings)
+  pinned = document.reflow(pinned_input, strong.position(pinned_input))
+  call require pinned.status() = 0, pinned.diagnostic().message()
+  working = document.capture(settings)
+  call check_working_position working, 1, 30.25, 30.5, "exact fractional pin survives the preference"
+  call check_working_position working, 2, 40.25, 60.5, "pin on another member fixes the target's group"
+  call check_working_position working, 3, 200.0, 10.0, "pinned preference preserves independent node"
+  call require document.pin("lower", 70.0, 120.0) = 0, "record a second incompatible pin"
+  pinned_input = document.capture(settings)
+  rejected = strong.position(pinned_input)
+  call require rejected.status() = -1 & rejected.diagnostic().object_id() = "pair", "soft preference reports a contradictory hard relation"
+  call check_failure document, document.reflow(pinned_input, rejected), -1, pinned.geometry()
+  call check_working_position document.capture(settings), 2, 40.25, 60.5, "failed preference preserves working position"
+  call require initial.geometry() = original, "preference results preserve the original snapshot"
+  call check_invalid_preference "lower", -1.0
+  call check_invalid_preference "", 1.0
+  call require document.close() = 0, "close preference document"
+  return
+
+/** Limit translation at first contact and allow retreat from a touching rectangle. */
+check_blocked_preference: procedure = .void
+  arg fresh_settings = .diagram..layout_settings
+  settings = .diagram..layout_settings(23, 1)
+  document = .diagram..document()
+  call require document.add_node("moving", "Moving", 40.0, 40.0) = 0, "moving preference node"
+  call require document.add_node("blocker", "Blocker", 40.0, 40.0) = 0, "preference blocker"
+  input = document.capture(fresh_settings)
+  baseline = .diagram..positions(input, "fixture-blocked-preference", 0)
+  call require baseline.set("moving", 0.0, 0.0) = 0, "start the moving node left of the blocker"
+  call require baseline.set("blocker", 100.0, 0.0) = 0, "set the blocker position"
+  result = document.reflow(input, baseline)
+  call require result.status() = 0, result.diagnostic().message()
+  seeded = document.capture(settings)
+  /* The requested endpoint clears the blocker, but the path must stop at x=60. */
+  crossing = .diagram..preferred_positioner("moving", 300.0, 0.0, 1.0e300) as .diagram..positioner
+  result = document.reflow(seeded, crossing.position(seeded))
+  call require result.status() = 0, result.diagnostic().message()
+  working = document.capture(settings)
+  xs = working.previous_x()
+  ys = working.previous_y()
+  call require xs[1] >= 59.999999 & xs[1] <= 60.000001 & ys[1] = 0.0, "large soft request stops at first contact"
+  call check_working_position working, 2, 100.0, 0.0, "blocked preference leaves the blocker in place"
+
+  touching = .diagram..positions(input, "fixture-touching-preference", 0)
+  call require touching.set("moving", 60.0, 0.0) = 0, "set exact initial contact"
+  call require touching.set("blocker", 100.0, 0.0) = 0, "reuse the blocker position"
+  result = document.reflow(input, touching)
+  call require result.status() = 0, result.diagnostic().message()
+  seeded = document.capture(settings)
+  retreat = .diagram..preferred_positioner("moving", 20.0, 0.0, 1.0) as .diagram..positioner
+  result = document.reflow(seeded, retreat.position(seeded))
+  call require result.status() = 0, result.diagnostic().message()
+  working = document.capture(settings)
+  call check_working_position working, 1, 40.0, 0.0, "soft preference moves away from initial contact"
+  call check_working_position working, 2, 100.0, 0.0, "retreat leaves the blocker in place"
+  call require document.close() = 0, "close blocked preference document"
+  return
+
+/** Exercise nested movement and a route that can hit a frame without hitting a leaf. */
+check_containers: procedure = .void
+  arg settings = .diagram..layout_settings, directory = .string
+  document = .diagram..document()
+  call require document.add_node("left", "Left", 40.0, 20.0) = 0, "left terminal"
+  call require document.add_node("right", "Right", 40.0, 20.0) = 0, "right terminal"
+  call require document.add_node("leaf", "Leaf", 20.0, 20.0) = 0, "nested leaf"
+  call require document.add_edge("external", "left", "east", "right", "west") = 0, "external connector"
+  call require document.add_edge("outgoing", "leaf", "east", "right", "west") = 0, "child connector"
+  call require document.add_container("inner", "Inner", 12.0) = 0, "inner frame"
+  call require document.add_container("outer", "Outer", 9.0) = 0, "outer frame"
+  call require document.add_container("left", "Duplicate", 1.0) = -1, "node name already taken"
+  call require document.add_node("outer", "Duplicate", 2.0, 2.0) = -1, "frame name already taken"
+  call require document.add_container("bad", "Bad", -1.0) = -1, "negative padding rejected"
+  call require document.set_parent("inner", "inner") = -1, "self-parent rejected"
+  call require document.set_parent("missing", "inner") = -1, "unknown child rejected"
+  call require document.set_parent("leaf", "left") = -1, "a node cannot own a child"
+  call require document.set_parent("leaf", "missing") = -1, "unknown frame rejected"
+  call require document.set_parent("inner", "outer") = 0, "nest containers"
+  call require document.set_parent("outer", "inner") = -1, "ancestor cycle rejected"
+  old_input = document.capture(settings)
+  call require document.set_parent("leaf", "inner") = 0, "adopt leaf"
+  input = document.capture(settings)
+  old_parents = old_input.node_parents()
+  parents = input.node_parents()
+  frames = input.container_ids()
+  owners = input.container_parents()
+  padding = input.container_padding()
+  call require old_parents[3] = "" & parents[3] = "inner", "capture freezes hierarchy"
+  call require frames[0] = 2 & frames[1] = "inner" & frames[2] = "outer", "typed container IDs"
+  call require owners[1] = "outer" & owners[2] = "" & padding[1] = 12.0 & padding[2] = 9.0, "frame parents and padding"
+  call require document.set_parent("leaf", "inner") = 0, "identical parent is a no-op"
+  candidate = .diagram..positions(input, "container-fixture", 7)
+  call require candidate.set("left", 0.0, 0.0) = 0, "place left"
+  call require candidate.set("right", 300.0, 0.0) = 0, "place right"
+  call require candidate.set("leaf", 145.0, 42.0) = 0, "place leaf off the external connector"
+  original = document.reflow(input, candidate)
+  call write_result original, directory || "/container-nested-before"
+  call require document.set_connector_style("flowing") = 0, "curve around the outer frame"
+  call write_result document.reroute(), directory || "/container-nested-flowing"
+  call require document.set_connector_style("square") = 0, "restore square geometry"
+  revision = document.capture(settings).revision()
+  call require document.move("outer", -105.0, 0.0) = -1, "frame alone would overlap an unrelated node"
+  call require document.move("outer", 99999835.0, 0.0) = -1, "outer frame exceeds world although leaf still fits"
+  call require document.move("outer", 0.0, 0.0) = 0, "zero translation"
+  call require document.capture(settings).revision() = revision, "failed and zero moves preserve revision"
+  call require document.pin("leaf", 145.0, 42.0) = 0, "pin nested descendant"
+  pinned = document.reroute()
+  call require pinned.status() = 0, pinned.diagnostic().message()
+  call require document.move("outer", 10.0, 50.0) = -1, "absolute leaf pin blocks ancestor movement"
+  call check_working_position document.capture(settings), 3, 145.0, 42.0, "failed moves preserve leaf"
+  call require document.last_result().geometry() = pinned.geometry(), "failed move preserves published snapshot"
+  call require document.unpin("leaf") = 0, "release nested pin"
+  call require document.move("outer", 10.0, 50.0) = 0, "move nested ancestors and leaf"
+  previous = document.reroute()
+  call write_result previous, directory || "/container-nested-after"
+  call check_working_position document.capture(settings), 3, 155.0, 92.0, "nested leaf moves exactly once"
+  call check_failure document, document.reflow(input, candidate), -7, previous.geometry()
+  call require document.set_parent("leaf", "") = 0, "detach to root without displacement"
+  detached = document.capture(settings)
+  parents = detached.node_parents()
+  call require parents[3] = "", "detached root parent"
+  call check_working_position detached, 3, 155.0, 92.0, "detach keeps world coordinates"
+  call require document.reroute().status() \= 0, "unpopulated frame cannot publish"
+  call require document.set_parent("leaf", "inner") = 0, "restore populated hierarchy"
+  call require document.reroute().status() = 0, "publish restored hierarchy"
+  call require document.close() = 0, "close container document"
+  call require document.set_parent("leaf", "") = -2, "closed document refuses reparent"
+  call require length(original.svg()) > 0 & length(previous.geometry()) > 0, "owned container outputs survive close"
+
+  /* Frame padding overlaps the second node until both have been adopted. */
+  pair = .diagram..document()
+  call require pair.add_node("a", "A", 20.0, 20.0) = 0, "first closely spaced node"
+  call require pair.add_node("b", "B", 20.0, 20.0) = 0, "second closely spaced node"
+  pair_input = pair.capture(settings)
+  pair_positions = .diagram..positions(pair_input, "adjacent", 0)
+  call require pair_positions.set("a", 0.0, 0.0) = 0, "place first node"
+  call require pair_positions.set("b", 30.0, 0.0) = 0, "leave a ten-point gap"
+  placed = pair.reflow(pair_input, pair_positions)
+  call require placed.status() = 0, placed.diagnostic().message()
+  call require pair.add_container("one", "One", 16.0) = 0, "add a padded frame"
+  call require pair.set_parent("a", "one") = 0, "begin membership edit on positioned nodes"
+  call require pair.set_parent("b", "one") = 0, "complete membership edit"
+  grouped = pair.reroute()
+  call require grouped.status() = 0, grouped.diagnostic().message()
+  call require pair.add_container("two", "Two", 16.0) = 0, "add a sibling frame"
+  call require pair.set_parent("b", "two") = 0, "reparent to sibling"
+  call check_failure pair, pair.reroute(), -1, grouped.geometry()
+  call require pair.close() = 0, "close sibling frame fixture"
+  return
+
+/** @param args optional existing output directory @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+  settings = .diagram..layout_settings(23, 0)
+  call check_refinement settings
+  call check_preferences settings
+  call check_blocked_preference settings
+  call check_containers settings, output_dir
+  document = new_dag()
+  input = document.capture(settings)
+  dot = .diagram..dot_positioner() as .diagram..positioner
+  neato = .diagram..neato_positioner() as .diagram..positioner
+  rexx = .diagram_positioners..layered_positioner() as .diagram..positioner
+  third_party = .linear_positioner() as .diagram..positioner
+  call require dot.name() = "dot" & dot.capabilities() = 1, "native dot implements shared interface"
+  call require neato.name() = "neato" & neato.capabilities() = 15, "native neato implements shared interface"
+  call require rexx.name() = "rexx-layered" & rexx.capabilities() = 0, "Rexx implements shared interface"
+  ids = input.node_ids()
+  widths = input.widths()
+  call require ids[0] = 4 & ids[1] = "a" & widths[1] = 100.0, "typed bulk model data"
+  ids[1] = "changed local copy"
+  widths[1] = 999.0
+  unchanged_ids = input.node_ids()
+  unchanged_widths = input.widths()
+  call require unchanged_ids[1] = "a" & unchanged_widths[1] = 100.0, "input getters return independent arrays"
+
+  result = document.reflow(input, rexx.position(input))
+  call write_result result, output_dir || "/oracle-rexx"
+  original = result.geometry()
+  result = document.reflow(input, third_party.position(input))
+  call write_result result, output_dir || "/oracle-manual"
+  previous = result.geometry()
+  call require previous \= original, "third-party positioner supplies different real geometry"
+
+  partial = .diagram..positions(input, "partial", 0)
+  call require partial.set("a", 0.0, 0.0) = 0, "build partial candidate"
+  call check_failure document, document.reflow(input, partial), -1, previous
+  duplicate = .diagram..positions(input, "duplicate", 0)
+  call require duplicate.set("a", 0.0, 0.0) = 0, "first candidate position"
+  call require duplicate.set("a", 200.0, 0.0) = -1, "duplicate candidate position rejected"
+  call require duplicate.set("b", 200.0, 0.0) = -1, "malformed candidate status is sticky"
+  call check_failure document, document.reflow(input, duplicate), -1, previous
+  overlapping = .diagram..positions(input, "overlap", 0)
+  do node = 1 to unchanged_ids[0]
+    call require overlapping.set(unchanged_ids[node], 0.0, 0.0) = 0, "build overlapping candidate"
+  end
+  call check_failure document, document.reflow(input, overlapping), -1, previous
+
+  foreign_document = new_dag()
+  foreign_input = foreign_document.capture(settings)
+  foreign_candidate = third_party.position(foreign_input)
+  call check_failure document, document.reflow(input, foreign_candidate), -7, previous
+  call require foreign_document.close() = 0, "close foreign source document"
+  other_settings_input = document.capture(.diagram..layout_settings(24, 0))
+  call check_failure document, document.reflow(other_settings_input, third_party.position(input)), -7, previous
+
+  before_move = document.capture(settings)
+  before_x = before_move.previous_x()
+  before_y = before_move.previous_y()
+  call require document.move("a", before_x[2] - before_x[1], 0.0) = -1, "overlapping exact move rejected"
+  call require document.last_result().geometry() = previous, "failed move preserves last result"
+  call require document.move("d", 0.0, 160.0) = 0, "exact move"
+  call check_failure document, document.reflow(input, third_party.position(input)), -7, previous
+  moved = document.reroute()
+  call write_result moved, output_dir || "/oracle-moved"
+  /* These exact noninteger anchors intentionally differ from working geometry. */
+  call require document.pin("d", before_x[4] + 0.25, before_y[4] + 160.75) = 0, "record noninteger moved-node anchor"
+  call require document.pin("a", before_x[4] + 0.25, before_y[4] + 160.75) = -1, "contradictory pinned rectangles rejected"
+  call require document.pin("a", before_x[1] + 0.125, before_y[1] + 0.5) = 0, "record independent noninteger anchor"
+  pinned_input = document.capture(settings)
+  call require dot.position(pinned_input).status() = -6, "dot refuses pins"
+  call require rexx.position(pinned_input).status() = -6, "Rexx refuses pins"
+  seeded_input = document.capture(.diagram..layout_settings(23, 1))
+  candidate = neato.position(seeded_input)
+  if candidate.status() \= 0 then call require 0, candidate.diagnostic().message()
+  reflowed = document.reflow(seeded_input, candidate)
+  call write_result reflowed, output_dir || "/oracle-reflow"
+  repeated = document.reflow(seeded_input, neato.position(seeded_input))
+  if repeated.status() \= 0 then call require 0, repeated.diagnostic().message()
+  call require repeated.geometry() = reflowed.geometry(), "same-input fixed-seed neato repeatability"
+  call require result.geometry() = previous, "older result survives move and reflow"
+  call require document.unpin("d") = 0, "unpin node"
+  call require document.unpin("a") = 0, "unpin second anchor"
+  unpinned_input = document.capture(.diagram..layout_settings(23, 1))
+  call require dot.position(unpinned_input).status() = -6, "dot refuses requested previous seeding"
+  call require rexx.position(unpinned_input).status() = -6, "Rexx refuses requested previous seeding"
+
+  /* This pin is valid before any working geometry exists. */
+  initial_pin = .diagram..document()
+  call require initial_pin.add_node("p", "Pinned", 80.0, 40.0) = 0, "initial pin node"
+  call require initial_pin.pin("p", 320.0, 160.0) = 0, "pin before first layout"
+  initial_input = initial_pin.capture(settings)
+  initial_result = initial_pin.reflow(initial_input, neato.position(initial_input))
+  call write_result initial_result, output_dir || "/oracle-initial-pin"
+  call require initial_pin.close() = 0, "close initially pinned document"
+
+  cycle = .diagram..document()
+  call require cycle.add_node("x", "X", 80.0, 40.0) = 0, "cycle node x"
+  call require cycle.add_node("y", "Y", 80.0, 40.0) = 0, "cycle node y"
+  call require cycle.add_edge("x-y", "x", "east", "y", "west") = 0, "cycle forward edge"
+  call require cycle.add_edge("y-x", "y", "east", "x", "west") = 0, "cycle backward edge"
+  cycle_input = cycle.capture(settings)
+  call require cycle_input.has_cycles(), "immutable cycle observation"
+  rejected = rexx.position(cycle_input)
+  call require rejected.status() = -6, "Rexx DAG cycle refusal"
+  call require rejected.set(copies("x", 257), 0.0, 0.0) = -6, "unsupported status survives later invalid setter text"
+  call require cycle.reflow(cycle_input, rejected).status() = -6, "unsupported candidate cannot finish"
+  call require cycle.last_result().status() = -5, "unsupported first layout publishes no success"
+  call require cycle.close() = 0, "close cyclic document"
+
+  signal_input = document.capture(settings)
+  signaller = .signal_positioner() as .diagram..positioner
+  previous = document.last_result().geometry()
+  caught = 0
+  do
+    ignored = signaller.position(signal_input)
+  on signal division_by_zero
+    caught = 1
+  end
+  call require caught = 1 & document.last_result().geometry() = previous, "escaping positioner signal preserves last result"
+  closer = .closing_positioner(document) as .diagram..positioner
+  closed_candidate = closer.position(signal_input)
+  call check_failure document, document.reflow(signal_input, closed_candidate), -2, previous
+  call require length(reflowed.svg()) > 0, "owned result survives close from a positioner"
+  say "RXDIAGRAM_POSITIONING_OK"
+  return 0
+
+/** A consumer-defined positioner; its placement loop is entirely Rexx. */
+linear_positioner: class implements .diagram..positioner
+  *: factory
+    return
+  name: method = .string
+    return "fixture-linear"
+  capabilities: method = .int
+    return 0
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    result = .diagram..positions(input, "fixture-linear", 0)
+    ids = input.node_ids()
+    widths = input.widths()
+    x = 0.0
+    do node = 1 to ids[0]
+      if result.set(ids[node], x, 0.0) \= 0 then return result
+      x = x + widths[node] + 72.0
+    end
+    return result
+
+/** Exercise ordinary signal propagation before native finish is entered. */
+signal_positioner: class implements .diagram..positioner
+  *: factory
+    return
+  name: method = .string
+    return "fixture-signal"
+  capabilities: method = .int
+    return 0
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    call raise "DIVISION_BY_ZERO", "positioner signal fixture", ""
+    return .diagram..positions(input, "fixture-signal", 0)
+
+/** An ordinary positioner may call RXPA; closing its owner makes finish fail. */
+closing_positioner: class implements .diagram..positioner
+  _document = .diagram..document
+  *: factory
+    arg document = .diagram..document
+    _document = document
+    return
+  name: method = .string
+    return "fixture-close"
+  capabilities: method = .int
+    return 0
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    result = .diagram..positions(input, "fixture-close", 0)
+    ids = input.node_ids()
+    x = input.previous_x()
+    y = input.previous_y()
+    call _document.close()
+    do node = 1 to ids[0]
+      if result.set(ids[node], x[node], y[node]) \= 0 then return result
+    end
+    return result

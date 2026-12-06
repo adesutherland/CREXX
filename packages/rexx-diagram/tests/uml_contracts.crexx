@@ -1,0 +1,59 @@
+/* cREXX License (MIT). UML authoring and anchored drawing lifecycle. */
+options levelb
+namespace uml_contracts
+import diagram
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if \okay then call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+save: procedure = .void
+  arg result = .diagram..result, stem = .string
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(stem || ".svg", svg) = binlength(svg), "write SVG"
+  call require writebinary(stem || ".json", geometry) = binlength(geometry), "write geometry"
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  directory = args[1]
+  doc = .diagram..document()
+  call require doc.add_node("a", "A", 80.0, 40.0) = 0, "add A"
+  call require doc.add_node("b", "B", 80.0, 40.0) = 0, "add B"
+  call require doc.add_node_text("b", "caption", "B & <C>", 0.5, 0.5, "middle", "underline") = 0, "text run"
+  call require doc.add_span("s", "a", 40.0, 80.0, "b", 40.0, 80.0, "x < y", "dashed", "open") = 0, "authored span"
+  call require doc.add_anchored_box("bar", "b", 35.0, 60.0, 10.0, 162.0, "#E3F2F2", "#367576") = 0, "anchored box"
+  call require doc.add_loop_span("turn", "b", 45.0, 122.0, 50.0, 140.0, 36.0, "again", "solid", "filled") = 0, "loop span"
+  input = doc.capture(.diagram..layout_settings(1, 0))
+  positions = .diagram..positions(input, "test", 7)
+  call require positions.set("a", 0.0, 0.0) = 0 & positions.set("b", 180.0, 0.0) = 0, "place nodes"
+  original = doc.reflow(input, positions)
+  call save original, directory || "/anchor-original"
+  call require doc.add_node_text("b", "caption", "duplicate", 0.5, 0.5, "middle", "normal") = -1, "duplicate text"
+  call require doc.add_node_text("b", "bad", "bad", 2.0, 0.5, "middle", "normal") = -1, "text outside owner"
+  call require doc.add_span("s", "a", 0.0, 0.0, "b", 0.0, 0.0, "", "solid", "none") = -1, "duplicate span"
+  call require doc.add_span("x", "a", 0.0, 0.0, "c", 0.0, 0.0, "", "solid", "none") = -1, "unknown span owner"
+  call require doc.add_span("x", "a", 0.0, 0.0, "b", 0.0, 0.0, "", "bad", "none") = -1, "invalid line"
+  call require doc.add_edge("s", "a", "east", "b", "west") = -1, "duplicate graphic ID"
+  call require doc.add_span("bar", "a", 0.0, 0.0, "b", 0.0, 0.0, "", "solid", "none") = -1, "box reserves graphic ID"
+  call require doc.add_anchored_box("turn", "b", 0.0, 0.0, 10.0, 9.0, "#FFFFFF", "#000000") = -1, "loop reserves graphic ID"
+  call require doc.add_anchored_box("bad", "b", 0.0, 0.0, -1.0, 9.0, "#FFFFFF", "#000000") = -1, "box needs positive width"
+  call require doc.add_anchored_box("bad", "b", 0.0, 0.0, 10.0, 9.0, "invalid", "#000000") = -1, "invalid box colour"
+  call require doc.add_loop_span("bad", "b", 5.0, 5.0, 10.0, 5.0, 12.0, "", "solid", "filled") = -1, "loop needs two time levels"
+  call require doc.add_loop_span("bad", "b", 5.0, 5.0, 10.0, 15.0, 0.0, "", "solid", "filled") = -1, "loop needs positive reach"
+  call require doc.last_result().geometry() = original.geometry(), "failed edits preserve snapshot"
+  call require doc.move("b", 0.0, 20.0) = 0, "move anchor owner"
+  moved = doc.reroute()
+  call save moved, directory || "/anchor-moved"
+  call require doc.add_span("collapsed", "a", 220.0, 100.0, "b", 40.0, 80.0, "", "solid", "none") = 0, "add coincident world points"
+  call require doc.reroute().status() \= 0, "refuse collapsed span"
+  call require doc.last_result().geometry() = moved.geometry(), "failed render preserves last result"
+  call require doc.close() = 0, "close document"
+  call require doc.add_node_text("b", "closed", "closed", 0.5, 0.5, "middle", "normal") = -2, "closed edit"
+  call require pos("x &lt; y", original.svg()) > 0, "owned and escaped caption"
+  say "RXDIAGRAM_UML_CONTRACTS_OK"
+  return 0

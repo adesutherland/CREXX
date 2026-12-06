@@ -1,0 +1,117 @@
+/**
+ * Rexx-authored measured DAG placement for the diagram positioner interface.
+ * @docType library
+ */
+options levelb
+namespace diagram_positioners expose layered_positioner
+import diagram
+
+/**
+ * Deterministic longest-path layers with insertion-order vertical stacking.
+ * Cycles, hard pins and requested previous-position seeding are unsupported.
+ */
+layered_positioner: class implements .diagram..positioner
+  /** @return initialized stateless positioner */
+  *: factory
+    return
+
+  /** @return recorded algorithm identity */
+  name: method = .string
+    return "rexx-layered"
+
+  /** @return zero: DAGs, fresh geometry and no hard pins */
+  capabilities: method = .int
+    return 0
+
+  /**
+   * @param input immutable typed graph/settings snapshot
+   * @return complete measured placement, or explicit unsupported candidate
+   */
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    candidate = .diagram..positions(input, "rexx-layered", 0)
+    if input.use_previous() then do
+      call candidate.reject("", "Rexx layered placement does not seed previous positions")
+      return candidate
+    end
+    ids = input.node_ids()
+    widths = input.widths()
+    heights = input.heights()
+    pinned = input.pinned()
+    sources = input.edge_sources()
+    targets = input.edge_targets()
+    all_edges = input.edge_ids()
+    if sources[0] \= all_edges[0] then do
+      call candidate.reject("", "Rexx layered placement requires node-to-node edges")
+      return candidate
+    end
+    count = ids[0]
+    node = .int
+    edge = .int
+    target = .int
+    layer = .int
+    do node = 1 to count
+      if pinned[node] \= 0 then do
+        call candidate.reject(ids[node], "Rexx layered placement does not support hard pins")
+        return candidate
+      end
+    end
+
+    indegree = .int[]
+    ranks = .int[]
+    processed = .int[]
+    do node = 1 to count
+      indegree[node] = 0
+      ranks[node] = 0
+      processed[node] = 0
+    end
+    do edge = 1 to sources[0]
+      target = targets[edge]
+      indegree[target] = indegree[target] + 1
+    end
+    max_rank = 0
+    do order = 1 to count
+      selected = 0
+      do node = 1 to count
+        if processed[node] = 0 & indegree[node] = 0 then do
+          selected = node
+          leave
+        end
+      end
+      if selected = 0 then do
+        call candidate.reject("", "Rexx layered placement requires a directed acyclic graph")
+        return candidate
+      end
+      processed[selected] = 1
+      if ranks[selected] > max_rank then max_rank = ranks[selected]
+      do edge = 1 to sources[0]
+        if sources[edge] = selected then do
+          target = targets[edge]
+          indegree[target] = indegree[target] - 1
+          if ranks[target] < ranks[selected] + 1 then ranks[target] = ranks[selected] + 1
+        end
+      end
+    end
+
+    layer_width = .float[]
+    layer_x = .float[]
+    next_y = .float[]
+    do layer = 1 to max_rank + 1
+      layer_width[layer] = 0.0
+      next_y[layer] = 0.0
+    end
+    do node = 1 to count
+      layer = ranks[node] + 1
+      if widths[node] > layer_width[layer] then layer_width[layer] = widths[node]
+    end
+    layer_x[1] = 0.0
+    do layer = 2 to max_rank + 1
+      previous = layer - 1
+      layer_x[layer] = layer_x[previous] + layer_width[previous] + 72.0
+    end
+    do node = 1 to count
+      layer = ranks[node] + 1
+      if candidate.set(ids[node], layer_x[layer], next_y[layer]) \= 0 then return candidate
+      next_y[layer] = next_y[layer] + heights[node] + 36.0
+    end
+    return candidate

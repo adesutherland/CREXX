@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "task": "Shorten the long Release order to Order ledger route while keeping the Dispatch input distinct.",
+  "objective": {"metric":"route_length", "id":"release-ledger"},
+  "protect_routes": {"dispatch-ledger":80},
+  "candidates": [
+    {"layout":"reroute", "edits":[{"op":"move", "id":"ledger", "dx":72, "dy":0}]},
+    {"layout":"reroute", "edits":[{"op":"rebind", "id":"release-ledger", "target_port":"west"}]},
+    {"layout":"reroute", "edits":[{"op":"rebind", "id":"release-ledger", "target_port":"from-dispatch"}]}
+  ]
+}

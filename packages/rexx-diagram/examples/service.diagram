@@ -1,0 +1,37 @@
+diagram 1
+
+// Themes and node paint roles
+theme daylight #F8FAFC #EEF3F7 #8EA2B2 #38536A #152D40
+paint daylight box #FFFFFF #638197
+paint daylight storage #D6F1E9 #20796B
+theme midnight #101D2A #172B3B #526D82 #B6C8D5 #F0F5F8
+paint midnight box #223B4E #7792A5
+paint midnight storage #154C4C #78CDB4
+routing rounded adaptive
+
+// Model shared by both input variants and palettes
+container service 12 Service
+node client rectangle box Client
+node api rectangle box API
+node worker rectangle box Worker
+node cache rectangle box Cache
+node db cylinder storage Database
+node audit rectangle box Audit
+inside worker service
+inside cache service
+edge client-api client east api west
+edge api-worker api east worker west
+edge api-cache api east cache west
+edge worker-db worker east db west from-worker
+edge worker-audit worker east audit west
+edge cache-db cache east db west from-cache
+
+// Freeze a common starting placement for comparisons.
+place client 0 -90
+place api 166 -90
+place worker 356 12
+place cache 356 -72
+place db 546 -132
+place audit 546 -48
+pin api 166 -90
+above cache-above-worker cache worker 36

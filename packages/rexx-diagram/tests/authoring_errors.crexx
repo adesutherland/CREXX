@@ -1,0 +1,68 @@
+/* cREXX License (MIT). Exercise the Rexx format and native drawing contracts. */
+options levelb
+namespace authoring_errors
+import diagram
+import diagram_shapes
+import diagram_text
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if \okay then call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+write_source: procedure = .void
+  arg path = .string, source = .string
+  data = source as .binary
+  call require writebinary(path, data) = binlength(data), "write source"
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  registry = .diagram_shapes..shape_registry()
+  box = .diagram_shapes..rectangle(88.0, 40.0) as .diagram_shapes..shape
+  call require registry.add(box) = 0, "register rectangle"
+  call require registry.add(box) \= 0, "duplicate registry name"
+
+  path = args[1] || "/reader-test.diagram"
+  newline = '0a'x as .string
+  header = "diagram 1" || newline || "theme paper #FFFFFF #EEEEEE #555555 #333333 #111111" || newline
+  header = header || "paint paper plain #FFFFFF #444444" || newline
+  call write_source path, header || "node a rectangle plain A & B" || newline
+  message = .string
+  doc = diagram_text..read_diagram(path, registry, "paper", 1, message)
+  call require message = "", "unpositioned file uses dot: " || message
+  original = doc.last_result()
+  call require original.status() = 0, "publish file layout"
+  call require pos("A &amp; B", original.svg()) > 0, "XML escaping"
+  call require pos('"algorithm":"dot"', original.geometry()) > 0, "dot placement without place records"
+  saved = original.svg()
+  settings = .diagram..layout_settings(1, 1)
+  before = doc.capture(settings)
+  call require doc.set_node_drawing("a", "x", "M 0 0 Z", "", "#FFFFFF", "#123456") = -1, "outline needs a segment"
+  call require doc.set_node_drawing("a", "x", "M 0 0 L 1 1", "M 0 0 C 0 2 0 0 1 1", "#FFFFFF", "#123456") = -1, "control outside box"
+  call require doc.set_node_drawing("a", "x", "M 0 0 L 1 1", "", "white", "#123456") = -1, "invalid paint"
+  call require doc.set_theme("#123456", "#FFFFFF", "invalid", "#456789", "#FFFFFF") = -1, "invalid theme"
+  call require doc.last_result().svg() = saved & doc.capture(settings).revision() = before.revision(), "invalid edits preserve state"
+  call require doc.reroute().svg() = saved, "invalid theme preserves prior paint"
+  call require doc.set_node_drawing("a", "custom", "M 0 0 L 1 1", "", "#FFFFFF", "#123456") = 0, "replace drawing"
+  candidate = .diagram..positions(before, "before", 7)
+  call require doc.reflow(before, candidate).status() = -7, "drawing invalidates old capture"
+  next_result = doc.reroute()
+  call require next_result.status() = 0 & next_result.svg() \= saved, "reroute with new drawing"
+  call require doc.close() = 0 & original.svg() = saved, "snapshot survives edits and close"
+  call require doc.set_theme("#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF") = -2, "closed theme"
+
+  call write_source path, header || "node a rectangle plain A" || newline || "node x missing plain X"
+  invalid = diagram_text..read_diagram(path, registry, "paper", 1, message)
+  call require pos(":5:", message) > 0, "unknown shape identifies its line: " || message
+  call write_source path, header || "node a rectangle plain A" || newline || "edge e a east missing west"
+  invalid = diagram_text..read_diagram(path, registry, "paper", 1, message)
+  call require pos(":5:", message) > 0, "undeclared endpoint identifies its line: " || message
+  invalid_bytes = ((header || "node a rectangle plain A" || newline) as .binary) || ('ff'x as .binary)
+  call require writebinary(path, invalid_bytes) = binlength(invalid_bytes), "write malformed UTF-8"
+  invalid = diagram_text..read_diagram(path, registry, "paper", 1, message)
+  call require \initialized(invalid) & pos(":5:", message) > 0, "malformed text identifies its line: " || message
+  call erasefile path
+  say "RXDIAGRAM_AUTHORING_ERRORS_OK"
+  return 0

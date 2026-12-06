@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "task": "Which two checks release the proof, where does each arrow arrive, and which check also sends artwork to the archive?",
+  "objective": {"metric":"arrival_separation", "id":"release"},
+  "protect_routes": {"art-archive":0, "release-press":0}
+}

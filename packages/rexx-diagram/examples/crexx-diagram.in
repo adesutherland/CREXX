@@ -1,0 +1,14 @@
+#!@Python3_EXECUTABLE@
+"""Run the diagram tools with this build's Rexx provider and replay program."""
+import os
+import sys
+
+sys.path.insert(0, r"@CMAKE_CURRENT_SOURCE_DIR@/examples")
+os.environ.setdefault("DIAGRAM_RXVM", r"@REXX_DIAGRAM_TOOLS_DIR@/rxvm@CMAKE_EXECUTABLE_SUFFIX@")
+os.environ.setdefault("DIAGRAM_REPLAY_IMAGE", r"@CMAKE_CURRENT_BINARY_DIR@/slice/diagram_replay-linked.rxbin")
+if "CREXX_PROVIDER_PATH" not in os.environ:
+    os.environ["CREXX_PROVIDER_PATH"] = r"@_review_provider_dir@"
+
+from diagram_tool import main
+
+sys.exit(main())

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dot connector comparison</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; max-width: 100rem; padding: 1.5rem; color: #172638; background: #f5f7f9; font: 1rem/1.5 Inter, system-ui, sans-serif }
+  h1, h2, p, figure { margin: 0 }
+  h1 { font-size: 1.75rem }
+  h2 { font-size: 1.125rem; margin: 1.5rem 0 .375rem }
+  section > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem }
+  figure { padding: .6rem; border: 1px solid #cbd5df; background: white }
+  figcaption { font-size: .875rem; color: #445368 }
+  img { display: block; width: 100%; height: auto }
+  a { display: block }
+  @media (max-width: 60rem) { section > div { grid-template-columns: 1fr } }
+</style>
+<main>
+  <h1>Dot connector comparison</h1>
+  <p>Follow Worker → Database. Moving Audit into that edge’s path forces a detour. Open any diagram for the full-size SVG.</p>
+  <section>
+    <h2>Square</h2>
+    <div>
+      <figure><figcaption>Before</figcaption><a href="connectors-square-before.svg"><img src="connectors-square-before.svg" alt="Square connectors on the original dot layout"></a></figure>
+      <figure><figcaption>After moving Audit</figcaption><a href="connectors-square-after.svg"><img src="connectors-square-after.svg" alt="Square connectors rerouted around Audit"></a></figure>
+    </div>
+  </section>
+  <section>
+    <h2>Rounded</h2>
+    <div>
+      <figure><figcaption>Before</figcaption><a href="connectors-rounded-before.svg"><img src="connectors-rounded-before.svg" alt="Rounded connectors on the original dot layout"></a></figure>
+      <figure><figcaption>After moving Audit</figcaption><a href="connectors-rounded-after.svg"><img src="connectors-rounded-after.svg" alt="Rounded connectors rerouted around Audit"></a></figure>
+    </div>
+  </section>
+  <section>
+    <h2>Flowing</h2>
+    <div>
+      <figure><figcaption>Before</figcaption><a href="connectors-flowing-before.svg"><img src="connectors-flowing-before.svg" alt="Flowing connectors on the original dot layout"></a></figure>
+      <figure><figcaption>After moving Audit</figcaption><a href="connectors-flowing-after.svg"><img src="connectors-flowing-after.svg" alt="Flowing connectors rerouted around Audit"></a></figure>
+    </div>
+  </section>
+</main>
+</html>

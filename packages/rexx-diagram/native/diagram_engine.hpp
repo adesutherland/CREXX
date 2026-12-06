@@ -1,0 +1,253 @@
+/* cREXX License (MIT). Native diagram model and owned snapshots. */
+#pragma once
+
+#include <memory>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace diagram {
+inline constexpr double geometry_epsilon = 1e-6;
+inline constexpr double position_limit = 100000000;
+inline constexpr double clearance = 8;
+inline constexpr char preferred_position_name[] = "preferred-position";
+inline constexpr int preferred_position_capabilities = 7;
+inline constexpr std::size_t node_drawing_path_limit = 4096;
+
+struct Diagnostic {
+    int code = 0;
+    std::string operation, object_id, message;
+};
+class Error : public std::runtime_error {
+public:
+    Diagnostic diagnostic;
+    explicit Error(Diagnostic value);
+};
+struct Point { double x = 0, y = 0; };
+struct Preference { std::string node; Point target; double weight; };
+enum class Axis { X, Y };
+inline unsigned axis_bit(Axis axis) { return axis == Axis::X ? 1u : 2u; }
+inline double &coordinate(Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
+inline double coordinate(const Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
+enum class ConnectorStyle { Square, Rounded, Flowing };
+enum class ConnectorSpacing { Compact, Adaptive };
+enum class ArrowHead { None, Filled, Open };
+enum class SpanLine { Solid, Dashed, Guide };
+struct PathCommand {
+    char op;
+    Point end, control1, control2;
+};
+struct NodeDrawing {
+    std::string shape, fill, stroke;
+    std::vector<PathCommand> outline, detail;
+};
+struct NodeText {
+    std::string id, text, align, style;
+    Point anchor;
+};
+enum class PortSide { West, East, North, South };
+struct Port {
+    std::string id;
+    PortSide side;
+    double fraction;
+};
+struct Node {
+    std::string id, label;
+    double width = 0, height = 0;
+    Point position;
+    bool pinned = false;
+    Point anchor;
+    std::optional<std::size_t> parent;
+    unsigned axis_pins = 0;
+    double movement_weight = 1;
+    std::shared_ptr<const NodeDrawing> drawing{};
+    std::vector<Port> ports{{"west", PortSide::West, 0.5}, {"east", PortSide::East, 0.5}};
+    std::vector<NodeText> texts{};
+    unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
+};
+struct Container {
+    std::string id, label;
+    double padding;
+    std::optional<std::size_t> parent;
+    // Bounds are derived from node positions for a fitted snapshot.
+    Point position;
+    double width = 0, height = 0;
+    std::vector<Port> ports;
+};
+struct Edge {
+    std::string id, source_port, target_port;
+    std::size_t source = 0, target = 0;
+    std::vector<Point> points;
+    // Use the container index for a frame endpoint and the node index otherwise.
+    bool source_frame = false, target_frame = false;
+    ArrowHead head = ArrowHead::Filled;
+    bool node_only() const noexcept { return !source_frame && !target_frame; }
+};
+struct Span {
+    std::string id, label;
+    std::size_t source, target;
+    Point source_offset, target_offset;
+    SpanLine line;
+    ArrowHead head;
+    std::optional<double> loop_reach;
+};
+struct AnchoredBox {
+    std::string id, fill, stroke;
+    std::size_t owner;
+    Point offset;
+    double width, height;
+};
+struct AboveConstraint {
+    std::string id;
+    std::size_t upper, lower;
+    double gap;
+};
+struct AxisRelation {
+    std::string id;
+    Axis axis;
+    std::size_t first, second;
+    std::optional<double> gap; // An empty gap aligns centres; otherwise separate the ordered edges.
+};
+struct EdgeLength {
+    std::string id;
+    std::size_t edge;
+    double length, weight;
+};
+struct Settings { std::int64_t seed = 1; bool use_previous = false; };
+struct Identity { std::uint64_t number; };
+struct LayoutInput {
+    std::shared_ptr<const Identity> identity;
+    std::int64_t revision = 0;
+    Settings settings;
+    bool has_previous = false, has_cycles = false;
+    std::vector<Node> nodes;
+    std::vector<Container> containers;
+    std::vector<Edge> edges;
+    std::vector<Span> spans;
+    std::vector<AnchoredBox> anchored_boxes;
+    std::vector<AboveConstraint> constraints;
+    std::vector<AxisRelation> axis_relations;
+    std::vector<EdgeLength> edge_lengths;
+};
+struct Positions {
+    std::shared_ptr<const LayoutInput> input;
+    std::string algorithm;
+    std::string profile;
+    int capabilities = 0;
+    Diagnostic diagnostic;
+    std::vector<Point> points;
+    std::vector<bool> assigned;
+    Positions(std::shared_ptr<const LayoutInput> source, std::string name, int flags);
+    void set(const std::string &id, Point point);
+    void reject(std::string id, std::string message);
+    const std::optional<Preference> &preference() const noexcept { return preference_; }
+
+private:
+    std::optional<Preference> preference_;
+    friend std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
+        const Preference &preference);
+};
+struct Snapshot {
+    Diagnostic diagnostic;
+    std::vector<Node> nodes;
+    std::vector<Container> containers;
+    std::vector<Edge> edges;
+    std::string svg, geometry;
+    std::shared_ptr<const LayoutInput> input;
+    std::string algorithm;
+    std::string profile;
+    int capabilities = 0;
+};
+struct Theme {
+    std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
+        connector = "#475569", text = "#0f172a";
+};
+struct Document {
+    Document();
+    bool closed = false;
+    bool has_positions = false;
+    std::shared_ptr<const Identity> identity;
+    std::int64_t revision = 0;
+    std::vector<Node> nodes;
+    std::vector<Container> containers;
+    std::vector<Edge> edges;
+    Diagnostic diagnostic;
+    std::shared_ptr<const Snapshot> last_result;
+    void add_node(std::string id, std::string label, double width, double height);
+    void set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
+        std::string_view detail, std::string fill, std::string stroke);
+    void add_node_text(const std::string &owner, NodeText run);
+    void add_container(std::string id, std::string label, double padding);
+    void add_port(const std::string &owner, std::string name, std::string_view side, double fraction);
+    void set_parent(const std::string &child, const std::string &parent);
+    void add_edge(std::string id, std::string source, std::string source_port,
+                  std::string target, std::string target_port);
+    void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
+    void set_edge_head(const std::string &id, std::string_view head);
+    void add_span(std::string id, const std::string &source, Point source_offset,
+        const std::string &target, Point target_offset, std::string label,
+        std::string_view line, std::string_view head);
+    void add_loop_span(std::string id, const std::string &owner, Point source_offset, Point target_offset,
+        double reach, std::string label, std::string_view line, std::string_view head);
+    void add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
+        double height, std::string fill, std::string stroke);
+    void close();
+    void move(const std::string &id, Point delta);
+    void pin(const std::string &id, Point anchor);
+    void unpin(const std::string &id);
+    void pin_axis(const std::string &id, std::string_view axis, double anchor);
+    void unpin_axis(const std::string &id, std::string_view axis);
+    void add_above(std::string id, std::string upper, std::string lower, double gap);
+    void add_alignment(std::string id, std::string_view axis, const std::string &first, const std::string &second);
+    void add_separation(std::string id, std::string_view axis, const std::string &first,
+        const std::string &second, double gap);
+    void add_edge_length(std::string id, const std::string &edge, double length, double weight);
+    void set_movement_weight(const std::string &id, double weight);
+    void remove_constraint(const std::string &id);
+    void set_connector_style(std::string_view style);
+    ConnectorStyle connector_style() const noexcept { return connector_style_; }
+    void set_connector_spacing(std::string_view mode);
+    void set_theme(Theme value);
+    const Theme &theme() const noexcept { return theme_; }
+    ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
+    std::shared_ptr<const LayoutInput> capture(Settings settings) const;
+    void commit_edit(Document &candidate) noexcept;
+    void commit_result(std::shared_ptr<const Snapshot> result) noexcept;
+
+private:
+    Theme theme_;
+    ConnectorStyle connector_style_ = ConnectorStyle::Square;
+    ConnectorSpacing connector_spacing_ = ConnectorSpacing::Compact;
+    std::vector<Span> spans_;
+    std::vector<AnchoredBox> anchored_boxes_;
+    std::vector<AboveConstraint> constraints_;
+    std::vector<AxisRelation> axis_relations_;
+    std::vector<EdgeLength> edge_lengths_;
+    void add_span(std::string id, const std::string &source, Point source_offset, const std::string &target,
+        Point target_offset, std::string label, std::string_view line, std::string_view head,
+        std::optional<double> loop_reach);
+    void check_constraint_id(const std::string &id, const char *operation) const;
+    void add_axis_relation(std::string id, std::string_view axis, const std::string &first,
+        const std::string &second, std::optional<double> gap, const char *operation);
+};
+
+/** Validate complete UTF-8/XML text; labels additionally reject CR/LF. */
+bool valid_text(const std::string &text, std::size_t limit, bool single_line);
+/** Check a parent chain in the validated container forest. */
+bool is_ancestor(const std::vector<Container> &containers, std::size_t ancestor,
+    std::optional<std::size_t> parent);
+std::shared_ptr<const Snapshot> layout(const Document &document);
+std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic);
+std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, const std::string &algorithm);
+void validate_preference(const Preference &preference);
+std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
+    const Preference &preference);
+std::shared_ptr<const Snapshot> finish(const Document &document,
+    std::shared_ptr<const LayoutInput> input, const Positions &positions);
+std::shared_ptr<const Snapshot> reroute(const Document &document);
+std::shared_ptr<const Snapshot> refine(const Document &document);
+std::string document_id(const LayoutInput &input);
+} // namespace diagram

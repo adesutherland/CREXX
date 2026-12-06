@@ -1,0 +1,52 @@
+/**
+ * Generate a service-dependency diagram through the native RXPA classes.
+ * Pass an existing output directory; the default is the current directory.
+ * @docType example
+ */
+options levelb
+namespace diagram_layout_example
+import diagram
+import rxfnsb
+
+/** @param okay checked condition @param message operation context */
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @param args optional existing output directory @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then do
+    say "Usage: layout_lab [OUTPUT_DIRECTORY]"
+    return 2
+  end
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+
+  document = .diagram..document()
+  if document.add_node("client", "Client", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("api", "API", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("worker", "Worker", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("cache", "Cache", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("db", "Database", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("audit", "Audit", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("client-api", "client", "east", "api", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("api-worker", "api", "east", "worker", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("api-cache", "api", "east", "cache", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("worker-db", "worker", "east", "db", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("worker-audit", "worker", "east", "audit", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("cache-db", "cache", "east", "db", "west") \= 0 then call require 0, document.diagnostic().message()
+
+  result = document.layout()
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  call require document.close() = 0, "close document"
+  /* Read both outputs only after closing their mutable document owner. */
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require binlength(svg) > 0 & binlength(geometry) > 0, "owned result after close"
+  call require writebinary(output_dir || "/diagram.svg", svg) = binlength(svg), "write diagram.svg"
+  call require writebinary(output_dir || "/diagram.json", geometry) = binlength(geometry), "write diagram.json"
+  say "RXDIAGRAM_EXAMPLE_OK" output_dir || "/diagram.svg"
+  return 0

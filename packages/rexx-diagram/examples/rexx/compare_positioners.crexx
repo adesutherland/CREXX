@@ -1,0 +1,379 @@
+/**
+ * Compare native and Rexx positioners, then move, pin, reroute and reflow.
+ * Compare connector styles on the same dot positions before and after an edit.
+ * Refine fresh and manually nudged dot positions with a named relation.
+ * Compare two weights for a soft placement preference on the same dot input.
+ * Move a frame containing Cache and Worker and reroute their connections.
+ * Compare frame and child ports, then replay separate edits from the moved frame.
+ * Compare compact and adaptive spacing before and after opening the Audit gap.
+ * Optional ID DX DY triples replay a new edit list from that same baseline.
+ * @docType example
+ */
+options levelb
+namespace diagram_compare_example
+import diagram
+import diagram_positioners
+import rxfnsb
+
+/** @param okay checked condition @param message operation context */
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @param result immutable output @param prefix output path without extension */
+write_result: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", svg) = binlength(svg), "write comparison SVG"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write comparison geometry/metrics"
+  return
+
+/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
+compare_connectors: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
+  prefix = output_dir || "/connectors-"
+  input = document.capture(.diagram..layout_settings(17, 0))
+  candidate = dot.position(input)
+
+  square = document.reflow(input, candidate)
+  call write_result square, prefix || "square-before"
+  square_geometry = square.geometry()
+  call require document.set_connector_style("rounded") = 0, "select rounded connectors"
+  call require document.last_result().geometry() = square_geometry, "style selection preserves last result"
+  rounded = document.reflow(input, candidate)
+  call write_result rounded, prefix || "rounded-before"
+  rounded_geometry = rounded.geometry()
+  rounded_svg = rounded.svg()
+
+  call require document.set_connector_style("bezier") = -1, "reject unknown connector style"
+  call require document.last_result().geometry() = rounded_geometry, "invalid style preserves last result"
+  call require document.reflow(input, candidate).geometry() = rounded_geometry, "invalid style preserves rounded selection"
+  call require document.layout().svg() = rounded_svg, "default dot layout uses the selected connector style"
+  call require document.set_connector_style("flowing") = 0, "select flowing connectors"
+  flowing = document.reflow(input, candidate)
+  call write_result flowing, prefix || "flowing-before"
+
+  /* Worker is third and Audit sixth in the service model's insertion order.
+   * Move Audit into the Worker–Database route, leaving Worker pinned in place. */
+  before = document.capture(.diagram..layout_settings(17, 0))
+  x = before.previous_x()
+  y = before.previous_y()
+  widths = before.widths()
+  heights = before.heights()
+  audit_x = x[3] + widths[3] + 20.0
+  audit_y = y[3] + heights[3] / 2.0 - 40.0
+  call require document.pin("worker", x[3], y[3]) = 0, "pin stationary worker"
+  call require document.move("audit", audit_x - x[6], audit_y - y[6]) = 0, "move audit into worker-database route"
+
+  call write_result document.reroute(), prefix || "flowing-after"
+  call require document.set_connector_style("square") = 0, "select square connectors"
+  call write_result document.reroute(), prefix || "square-after"
+  call require document.set_connector_style("rounded") = 0, "select rounded connectors after edit"
+  call write_result document.reroute(), prefix || "rounded-after"
+  call require square.geometry() = square_geometry, "square snapshot survives style changes and rerouting"
+  call require rounded.geometry() = rounded_geometry & rounded.svg() = rounded_svg, "rounded snapshot survives style changes and rerouting"
+  call require document.unpin("worker") = 0, "unpin worker after connector comparison"
+  return
+
+/** @param document original dot placement with its pin and relation @param output_dir artifact directory */
+compare_preferences: procedure = .void
+  arg document = .diagram..document, output_dir = .string
+  prefix = output_dir || "/preference-"
+  input = document.capture(.diagram..layout_settings(17, 1))
+  ids = input.node_ids()
+  x = input.previous_x()
+  y = input.previous_y()
+  original = .diagram..positions(input, "original-dot", 7)
+  worker = 0
+  do node = 1 to ids[0]
+    call require original.set(ids[node], x[node], y[node]) = 0, "preserve original dot node position"
+    if ids[node] = "worker" then worker = node
+  end
+  call require worker > 0, "find Worker in the dot layout"
+  call write_result document.reflow(input, original), prefix || "original"
+
+  /* Both candidates use the original positions even after the first reflow. */
+  target_x = x[worker] + 30.0
+  target_y = y[worker]
+  weak = .diagram..preferred_positioner("worker", target_x, target_y, 1.0) as .diagram..positioner
+  strong = .diagram..preferred_positioner("worker", target_x, target_y, 8.0) as .diagram..positioner
+  call write_result document.reflow(input, weak.position(input)), prefix || "weak"
+  call write_result document.reflow(input, strong.position(input)), prefix || "strong"
+
+  /* The subsequent Cache nudge starts from the original placement. */
+  restored = document.reflow(input, original)
+  call require restored.status() = 0, restored.diagnostic().message()
+  return
+
+/**
+ * Set up a fresh dot placement with an API pin and a Cache-above-Worker relation.
+ * @param document existing service diagram @param dot dot positioner
+ * @param relation relation ID @return original dot result
+ */
+prepare_refinement: procedure = .diagram..result
+  arg document = .diagram..document, dot = .diagram..positioner, relation = .string
+  settings = .diagram..layout_settings(17, 0)
+  call require document.set_connector_style("square") = 0, "select square connectors for refinement"
+  input = document.capture(settings)
+  original = document.reflow(input, dot.position(input))
+  if original.status() \= 0 then call require 0, original.diagnostic().message()
+
+  before = document.capture(settings)
+  ids = before.node_ids()
+  x = before.previous_x()
+  y = before.previous_y()
+  api_index = 0
+  do node = 1 to ids[0]
+    if ids[node] = "api" then do
+      api_index = node
+      leave
+    end
+  end
+  call require api_index > 0, "find API in the dot layout"
+  call require document.pin("api", x[api_index], y[api_index]) = 0, "pin API at its dot position"
+  call require document.add_above(relation, "cache", "worker", 36.0) = 0, "require Cache above Worker"
+  return original
+
+/** @param document existing service diagram @param dot dot positioner @param output_dir artifact directory */
+compare_refinement: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner, output_dir = .string
+  prefix = output_dir || "/refine-"
+  relation = "cache-above-worker"
+  original = prepare_refinement(document, dot, relation)
+  call write_result original, prefix || "dot-before"
+  call compare_preferences document, output_dir
+  call write_result document.refine(), prefix || "dot-after"
+
+  /* Publish a second starting layout with Cache displaced from the relation. */
+  call require document.remove_constraint(relation) = 0, "remove the relation before nudging Cache"
+  call require document.move("cache", 24.0, -24.0) = 0, "nudge Cache right and up"
+  call write_result document.reroute(), prefix || "nudged-before"
+  call require document.add_above(relation, "cache", "worker", 36.0) = 0, "restore the Cache above Worker relation"
+  call write_result document.refine(), prefix || "nudged-after"
+  call require document.remove_constraint(relation) = 0, "remove the comparison relation"
+  call require document.unpin("api") = 0, "unpin API after refinement"
+  return
+
+/** @param document existing service diagram */
+group_service: procedure = .void
+  arg document = .diagram..document
+  call require document.add_container("service", "Service", 12.0) = 0, "add Service frame"
+  call require document.set_parent("worker", "service") = 0, "group Worker in Service"
+  call require document.set_parent("cache", "service") = 0, "group Cache in Service"
+  return
+
+/** @param document existing service diagram @param dot dot positioner */
+prepare_service: procedure = .void
+  arg document = .diagram..document, dot = .diagram..positioner
+  call prepare_refinement document, dot, "cache-above-worker"
+  refined = document.refine()
+  if refined.status() \= 0 then call require 0, refined.diagnostic().message()
+  call group_service document
+  return
+
+/** @param frame_port whether to connect API to Service.request @return new service diagram */
+service_document: procedure = .diagram..document
+  arg frame_port = .boolean
+  document = .diagram..document()
+  if document.add_node("client", "Client", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("api", "API", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("worker", "Worker", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("cache", "Cache", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("db", "Database", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("audit", "Audit", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if frame_port then do
+    call group_service document
+    call require document.add_port("service", "request", "west", 0.5) = 0, "declare Service.request"
+  end
+  if document.add_edge("client-api", "client", "east", "api", "west") \= 0 then call require 0, document.diagnostic().message()
+  if frame_port then do
+    if document.add_edge("api-service", "api", "east", "service", "request") \= 0 then call require 0, document.diagnostic().message()
+  end
+  else if document.add_edge("api-worker", "api", "east", "worker", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("api-cache", "api", "east", "cache", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("worker-db", "worker", "east", "db", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("worker-audit", "worker", "east", "audit", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("cache-db", "cache", "east", "db", "west") \= 0 then call require 0, document.diagnostic().message()
+  return document
+
+/**
+ * Start an independent comparison at the captured placement by stable node ID.
+ * @param baseline captured service placement @param frame_port whether to use a frame endpoint
+ * @return newly placed diagram with the original API pin and Cache relation
+ */
+copy_service: procedure = .diagram..document
+  arg baseline = .diagram..layout_input, frame_port = .boolean
+  document = service_document(frame_port)
+  if \frame_port then call group_service document
+  ids = baseline.node_ids()
+  x = baseline.previous_x()
+  y = baseline.previous_y()
+  node = .int
+  do node = 1 to ids[0]
+    if ids[node] = "api" then call require document.pin("api", x[node], y[node]) = 0, "copy API anchor"
+  end
+  call require document.add_above("cache-above-worker", "cache", "worker", 36.0) = 0, "retain the Cache relation"
+  input = document.capture(.diagram..layout_settings(17, 0))
+  candidate = .diagram..positions(input, "copied-service-placement", 7)
+  do node = 1 to ids[0]
+    if candidate.set(ids[node], x[node], y[node]) \= 0 then call require 0, candidate.diagnostic().message()
+  end
+  copied = document.reflow(input, candidate)
+  if copied.status() \= 0 then call require 0, copied.diagnostic().message()
+  return document
+
+/** @param baseline original placement @param output_dir artifact directory */
+compare_frame_port: procedure = .void
+  arg baseline = .diagram..layout_input, output_dir = .string
+  document = copy_service(baseline, 1)
+  call write_result document.reroute(), output_dir || "/frame-port-before"
+  call require document.move("service", 24.0, 60.0) = 0, "move Service with its named attachment"
+  call write_result document.reroute(), output_dir || "/frame-port-after"
+  call require document.close() = 0, "close frame port comparison"
+  return
+
+/** @param baseline captured placement @param edits ID DX DY triples @param start first triple's index
+ *  @param prefix output path without extension @param write_baseline whether to emit before geometry */
+replay_moves: procedure = .void
+  arg baseline = .diagram..layout_input, edits = .string[], start = .int, prefix = .string, write_baseline = .boolean
+  document = copy_service(baseline, 0)
+  if write_baseline then call write_result document.reroute(), prefix || "-baseline"
+  do offset = start to edits[0] by 3
+    id = edits[offset]
+    dx = edits[offset + 1] as .float
+    dy = edits[offset + 2] as .float
+    if document.move(id, dx, dy) \= 0 then call require 0, document.diagnostic().message()
+  end
+  call write_result document.reroute(), prefix
+  call require document.close() = 0, "close edit replay"
+  return
+
+/** @param baseline captured moved Service placement @param output_dir artifact directory */
+compare_visual_edits: procedure = .void
+  arg baseline = .diagram..layout_input, output_dir = .string
+  /* One human move and one independently chosen model edit list. Each starts
+   * from the captured moved Service layout, including its original child ports. */
+  human = .string[]
+  human[1] = "db"
+  human[2] = "48"
+  human[3] = "0"
+  /* Move the lower sink first so the two boxes stay clear at every step. */
+  model = .string[]
+  model[1] = "audit"
+  model[2] = "0"
+  model[3] = "60"
+  model[4] = "db"
+  model[5] = "0"
+  model[6] = "60"
+  call replay_moves baseline, human, 1, output_dir || "/edits-human", 1
+  call replay_moves baseline, human, 1, output_dir || "/edits-human-replay", 0
+  call replay_moves baseline, model, 1, output_dir || "/edits-llm", 1
+  call replay_moves baseline, model, 1, output_dir || "/edits-llm-replay", 0
+  return
+
+/** @param baseline captured moved Service placement @param output_dir artifact directory */
+compare_spacing: procedure = .void
+  arg baseline = .diagram..layout_input, output_dir = .string
+  document = copy_service(baseline, 0)
+  prefix = output_dir || "/spacing-"
+
+  call require document.move("db", 48.0, 0.0) = 0, "move Database right as in the human edit"
+  compact = document.reroute()
+  if compact.status() \= 0 then call require 0, compact.diagnostic().message()
+  compact_geometry = compact.geometry()
+  compact_svg = compact.svg()
+  call require document.set_connector_spacing("adaptive") = 0, "select adaptive connector spacing"
+  call require document.last_result().geometry() = compact_geometry, "spacing selection preserves last result"
+  adaptive = document.reroute()
+  call write_result adaptive, prefix || "db-adaptive"
+  adaptive_geometry = adaptive.geometry()
+  adaptive_svg = adaptive.svg()
+
+  call require document.set_connector_spacing("unknown") = -1, "reject unknown connector spacing"
+  call require document.last_result().geometry() = adaptive_geometry, "invalid spacing preserves last result"
+  repeated = document.reroute()
+  call require repeated.geometry() = adaptive_geometry & repeated.svg() = adaptive_svg, "invalid spacing preserves the adaptive reroute"
+  call require document.set_connector_spacing("compact") = 0, "restore compact connector spacing"
+  restored = document.reroute()
+  call write_result restored, prefix || "db-compact"
+  call require restored.geometry() = compact_geometry & restored.svg() = compact_svg, "compact reroute matches the default"
+
+  call require document.move("audit", 48.0, 0.0) = 0, "move Audit right to widen the gap"
+  call write_result document.reroute(), prefix || "open-compact"
+  call require document.set_connector_spacing("adaptive") = 0, "select adaptive spacing for the wider gap"
+  call write_result document.reroute(), prefix || "open-adaptive"
+  call require document.close() = 0, "close spacing comparison"
+  call require document.set_connector_spacing("compact") = -2, "closed document rejects connector spacing"
+  call require compact.geometry() = compact_geometry & compact.svg() = compact_svg, "compact snapshot survives spacing changes and close"
+  call require adaptive.geometry() = adaptive_geometry & adaptive.svg() = adaptive_svg, "adaptive snapshot survives spacing changes and close"
+  return
+
+/** @param args optional output directory followed by ID DX DY triples @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  do edit = 2 to args[0] by 3
+    if edit + 2 > args[0] then do
+      say "Usage: compare_positioners [OUTPUT_DIRECTORY [ID DX DY ...]]"
+      return 2
+    end
+  end
+  output_dir = "."
+  if args[0] >= 1 then output_dir = args[1]
+  document = service_document(0)
+  dot = .diagram..dot_positioner() as .diagram..positioner
+  settings = .diagram..layout_settings(17, 0)
+  if args[0] > 1 then do
+    call prepare_service document, dot
+    call require document.move("service", 24.0, 60.0) = 0, "move Service and its children"
+    custom_baseline = document.capture(settings)
+    call require document.close() = 0, "close original Service diagram"
+    call replay_moves custom_baseline, args, 2, output_dir || "/edits-custom", 1
+    say "RXDIAGRAM_CUSTOM_EDIT_OK"
+    return 0
+  end
+
+  input = document.capture(settings)
+  neato = .diagram..neato_positioner() as .diagram..positioner
+  rexx = .diagram_positioners..layered_positioner() as .diagram..positioner
+  result = document.reflow(input, dot.position(input))
+  call write_result result, output_dir || "/compare-dot"
+  say "Positioner:" dot.name() "capabilities:" dot.capabilities()
+  result = document.reflow(input, neato.position(input))
+  call write_result result, output_dir || "/compare-neato"
+  say "Positioner:" neato.name() "capabilities:" neato.capabilities()
+  result = document.reflow(input, rexx.position(input))
+  call write_result result, output_dir || "/compare-rexx"
+  say "Positioner:" rexx.name() "capabilities:" rexx.capabilities()
+
+  before_edit = document.capture(.diagram..layout_settings(17, 0))
+  previous_x = before_edit.previous_x()
+  previous_y = before_edit.previous_y()
+  call require document.move("audit", 72.0, 72.0) = 0, "move audit exactly"
+  call require document.pin("audit", previous_x[6] + 72.0, previous_y[6] + 72.0) = 0, "freeze audit position"
+  result = document.reroute()
+  call write_result result, output_dir || "/edited-reroute"
+  input = document.capture(.diagram..layout_settings(17, 1))
+  result = document.reflow(input, neato.position(input))
+  call write_result result, output_dir || "/edited-reflow"
+  call require document.unpin("audit") = 0, "unpin audit"
+  call compare_connectors document, dot, output_dir
+  call compare_refinement document, dot, output_dir
+  call prepare_service document, dot
+  call write_result document.reroute(), output_dir || "/container-before"
+  grouped = document.capture(settings)
+  call require document.move("service", 24.0, 60.0) = 0, "move Service and its children"
+  call write_result document.reroute(), output_dir || "/container-after"
+  moved = document.capture(settings)
+  call require document.close() = 0, "close comparison document"
+  call require document.set_connector_style("square") = -2, "closed document rejects connector style"
+  call require length(result.geometry()) > 0, "edited snapshot survives close"
+  call compare_frame_port grouped, output_dir
+  call compare_visual_edits moved, output_dir
+  call compare_spacing moved, output_dir
+  say "Geometry and descriptive metrics:" output_dir
+  say "RXDIAGRAM_COMPARE_OK"
+  return 0

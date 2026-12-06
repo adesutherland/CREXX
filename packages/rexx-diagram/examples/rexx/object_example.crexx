@@ -1,0 +1,43 @@
+/**
+ * Render the Service instance snapshot with the registered UML object shape.
+ * @docType example
+ */
+options levelb
+namespace object_example
+import diagram
+import diagram_shapes
+import diagram_text
+import uml_objects
+import rxfnsb
+
+/** @param args output directory and optional object diagram file @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] < 1 | args[0] > 2 then do
+    say "Usage: object_example OUTPUT_DIRECTORY [OBJECT_FILE]"
+    return 2
+  end
+  output = args[1]
+  source = output || "/service.objects"
+  if args[0] = 2 then source = args[2]
+  shapes = .diagram_shapes..shape_registry()
+  if shapes.add(.uml_objects..object_card() as .diagram_shapes..shape) \= 0 then return 1
+  message = .string
+  document = diagram_text..read_diagram(source, shapes, "daylight", 0, message)
+  if message \= "" then do
+    say message
+    return 1
+  end
+
+  result = document.last_result()
+  call document.close()
+  if result.status() \= 0 then do
+    say result.diagnostic().message()
+    return 1
+  end
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  if writebinary(output || "/objects.svg", svg) \= binlength(svg) then return 1
+  if writebinary(output || "/objects.json", geometry) \= binlength(geometry) then return 1
+  say "RXDIAGRAM_OBJECTS_OK"
+  return 0
