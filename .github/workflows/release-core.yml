@@ -92,10 +92,12 @@ jobs:
             sudo apt-get install -y llvm-18-dev zlib1g-dev libzstd-dev
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$(llvm-config-18 --cmakedir)" >> "$GITHUB_ENV"
           elif [ "${{ matrix.toolchain }}" = "clang" ]; then
-            if ! brew --prefix llvm >/dev/null 2>&1; then
+            llvm_prefix="$(brew --prefix llvm)"
+            if [ ! -f "$llvm_prefix/lib/cmake/llvm/LLVMConfig.cmake" ]; then
               HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install llvm
+              llvm_prefix="$(brew --prefix llvm)"
             fi
-            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_prefix/lib/cmake/llvm" >> "$GITHUB_ENV"
           fi
       - name: Configure core without inference dependencies
         if: matrix.toolchain != 'mingw'

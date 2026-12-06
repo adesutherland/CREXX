@@ -1,19 +1,5 @@
 /* LLVM ORC lowering, relocatable object cache, and batch compiler for CREXX_RXVM_JIT=auto. */
 
-#include "llvm/Support/FileSystem.h"
-#include "llvm/Support/Path.h"
-#include "llvm/Support/Program.h"
-#include <atomic>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <thread>
-#include <sys/stat.h>
-#ifndef _WIN32
-#include <fcntl.h>
-#include <unistd.h>
-#endif
-
 struct AutoJitSession {
     std::unique_ptr<llvm::TargetMachine> tm{};
     std::unique_ptr<llvm::TargetMachine> tm_fast{};
@@ -3058,8 +3044,9 @@ int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
         cleanup_tmp();
         return 0;
     }
-    llvm::sys::fs::file_t native_fd = llvm::sys::fs::convertFDToNativeFile(tmp_fd);
-    (void)llvm::sys::fs::closeFile(native_fd);
+    {
+        llvm::raw_fd_ostream close_tmp(tmp_fd, true);
+    }
 
     std::string tmp_out_str = std::string(tmp_out.str());
     std::string fe_arg = "/Fe:" + tmp_out_str;
