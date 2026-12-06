@@ -197,6 +197,9 @@ typedef char rxvm_execution_slot_must_hold_pointer[
 #if defined(_MSC_VER)
 #  define RXVM_HELPER_NOINLINE __declspec(noinline)
 #  define RXVM_HELPER_COLD
+#  ifndef __builtin_expect
+#    define __builtin_expect(expr_, val_) (expr_)
+#  endif
 #else
 #  define RXVM_HELPER_NOINLINE RXVM_LABEL_OWNER_NOINLINE
 #  if defined(__has_attribute)

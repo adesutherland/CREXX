@@ -7,6 +7,12 @@
 #include <stdint.h>
 #include <signal.h>
 
+#if !defined(__GNUC__) && !defined(__clang__)
+#ifndef __builtin_expect
+#define __builtin_expect(expr_, val_) (expr_)
+#endif
+#endif
+
 struct rxvm_context;
 struct proc_runtime;
 struct stack_frame;

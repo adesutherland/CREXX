@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/time.h>
 #include <unistd.h>
 #endif
@@ -142,12 +144,23 @@ typedef struct audit_state {
 static audit_state *g_audit = NULL;
 
 static uint64_t audit_now_ns(void) {
-#ifdef CLOCK_MONOTONIC
+#if defined(_WIN32)
+    LARGE_INTEGER counter, freq;
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 &&
+        QueryPerformanceCounter(&counter) && counter.QuadPart >= 0) {
+        uint64_t sec = (uint64_t)counter.QuadPart / (uint64_t)freq.QuadPart;
+        uint64_t rem = (uint64_t)counter.QuadPart % (uint64_t)freq.QuadPart;
+        return sec * UINT64_C(1000000000) + (rem * UINT64_C(1000000000)) / (uint64_t)freq.QuadPart;
+    }
+    return 0;
+#elif defined(CLOCK_MONOTONIC)
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
         return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
-#endif
     return 0;
+#else
+    return 0;
+#endif
 }
 
 static uint64_t fnv1a_bytes(uint64_t h, const void *data, size_t len) {

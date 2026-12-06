@@ -8,6 +8,12 @@ add_executable(rxbvm_audit
     "${CMAKE_SOURCE_DIR}/interpreter/rxvmmain.c"
     "${CMAKE_SOURCE_DIR}/interpreter/rxvmintp.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/rxvm_audit.c")
+set_target_properties(rxbvm_audit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+if(MSVC)
+    target_compile_options(rxbvm_audit PRIVATE /experimental:c11atomics)
+elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
+    target_compile_options(rxbvm_audit PRIVATE -O3 -DNDEBUG)
+endif()
 crexx_apply_vm_compile_resource_pool(rxbvm_audit)
 target_compile_definitions(rxbvm_audit PRIVATE
     $<TARGET_PROPERTY:rxbvm_core_objects,COMPILE_DEFINITIONS>

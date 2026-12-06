@@ -26,6 +26,20 @@
 #endif
 #endif
 
+#if !defined(__GNUC__) && !defined(__clang__)
+#ifndef __builtin_expect
+#define __builtin_expect(expr_, val_) (expr_)
+#endif
+#endif
+
+#ifdef RXVM_AUTO_POSIX_BG
+#define AUTO_BG_HAS_DONE_RELAXED(st_) __atomic_load_n(&(st_)->bg_has_done, __ATOMIC_RELAXED)
+#define AUTO_BG_HAS_DONE_ACQUIRE(st_) __atomic_load_n(&(st_)->bg_has_done, __ATOMIC_ACQUIRE)
+#else
+#define AUTO_BG_HAS_DONE_RELAXED(st_) 0
+#define AUTO_BG_HAS_DONE_ACQUIRE(st_) 0
+#endif
+
 #ifndef CREXX_AOT_CC_DEFAULT
 #define CREXX_AOT_CC_DEFAULT "cc"
 #endif
@@ -210,12 +224,23 @@ static void maybe_compile_batch_ex(rxvm_jit_auto_state *st, rxvm_context *ctx, i
 static void drain_bg_done(rxvm_jit_auto_state *st);
 
 static uint64_t auto_now_ns(void) {
-#ifdef CLOCK_MONOTONIC
+#if defined(_WIN32)
+    LARGE_INTEGER counter, freq;
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 &&
+        QueryPerformanceCounter(&counter) && counter.QuadPart >= 0) {
+        uint64_t sec = (uint64_t)counter.QuadPart / (uint64_t)freq.QuadPart;
+        uint64_t rem = (uint64_t)counter.QuadPart % (uint64_t)freq.QuadPart;
+        return sec * UINT64_C(1000000000) + (rem * UINT64_C(1000000000)) / (uint64_t)freq.QuadPart;
+    }
+    return 0;
+#elif defined(CLOCK_MONOTONIC)
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
         return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
-#endif
     return 0;
+#else
+    return 0;
+#endif
 }
 
 static size_t fmt_word_width(const char *fmt) {
@@ -1059,7 +1084,7 @@ static rxvm_auto_ret cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_
                                   void *a0, void *a1, void *a2, void *a3) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
     st->cold_calls_total++;
-    if (__builtin_expect(__atomic_load_n(&st->bg_has_done, __ATOMIC_ACQUIRE) != 0, 0)) {
+    if (__builtin_expect(AUTO_BG_HAS_DONE_ACQUIRE(st) != 0, 0)) {
         drain_bg_done(st);
     }
 
@@ -4426,14 +4451,6 @@ struct auto_bg_job {
     int ok;
     int cache_hit;
 };
-
-#ifdef RXVM_AUTO_POSIX_BG
-#define AUTO_BG_HAS_DONE_RELAXED(st_) __atomic_load_n(&(st_)->bg_has_done, __ATOMIC_RELAXED)
-#define AUTO_BG_HAS_DONE_ACQUIRE(st_) __atomic_load_n(&(st_)->bg_has_done, __ATOMIC_ACQUIRE)
-#else
-#define AUTO_BG_HAS_DONE_RELAXED(st_) 0
-#define AUTO_BG_HAS_DONE_ACQUIRE(st_) 0
-#endif
 
 static void free_bg_job(auto_bg_job *job) {
     if (!job) return;
