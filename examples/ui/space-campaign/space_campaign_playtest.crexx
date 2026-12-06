@@ -1,0 +1,80 @@
+/* Trusted playtest line protocol. STATE is role-filtered; WITNESS is observer-only. */
+options levelg
+namespace space_campaign_playtest
+import rxfnsb
+import rxjson
+import space_campaign_simulation
+
+game = .campaign_simulation(1)
+target = .int
+target_text = .string
+body = .string
+ticket = .int
+service_cursor = 0
+witness = game.referee_witness(service_cursor)
+say "WITNESS " || witness
+service_cursor = jsonget(witness, "service_cursor") as .int
+say 'STATE {"accepted":0,"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || '}'
+do forever
+  request = linein()
+  if request = "" then exit 0
+  kind = jsonget(request, "type")
+  if kind = "quit" then do
+    say "BYE"
+    exit 0
+  end
+  accepted = -1
+  if kind = "order" | kind = "message" then do
+    target = jsonget(request, "target") as .int
+    body = jsonget(request, "text")
+    if target >= 1 & target <= 3 & body \= "" then do
+      if kind = "order" then accepted = game.issue_human_order(target, body)
+      else accepted = game.issue_human_message(target, body)
+    end
+  end
+  else if kind = "open_model_tick" then accepted = game.begin_model_tick()
+  else if kind = "league_order" then do
+    ticket = jsonget(request, "ticket") as .int
+    target = jsonget(request, "target") as .int
+    body = jsonget(request, "text")
+    accepted = game.submit_league_order(ticket, target, body)
+  end
+  else if kind = "captain_action" then do
+    ticket = jsonget(request, "ticket") as .int
+    ship = jsonget(request, "ship") as .int
+    course = jsonget(request, "course")
+    posture = jsonget(request, "posture")
+    destination = jsonget(request, "destination") as .int
+    target_text = jsonget(request, "target")
+    reason = jsonget(request, "reason")
+    if target_text \= "" then do
+      target = target_text as .int
+      accepted = game.submit_captain_action(ticket, ship, course, posture, destination, target, reason)
+    end
+  end
+  else if kind = "cancel_effect" then accepted = game.cancel_model_effect(jsonget(request, "ticket") as .int)
+  else if kind = "commit_model_tick" then do
+    accepted = game.finish_model_tick()
+    if accepted = 1 then do
+      witness = game.referee_witness(service_cursor)
+      say "WITNESS " || witness
+      service_cursor = jsonget(witness, "service_cursor") as .int
+    end
+  end
+  else if kind = "advance" then do
+    count = jsonget(request, "ticks") as .int
+    if count >= 1 & count <= 8 & game.outcome() = "" & \game.model_tick_open() then do
+      accepted = 1
+      do step = 1 to count
+        call game.step()
+        witness = game.referee_witness(service_cursor)
+        say "WITNESS " || witness
+        service_cursor = jsonget(witness, "service_cursor") as .int
+        if game.outcome() \= "" then leave
+      end
+    end
+  end
+  effect_view = '{"tick":' || game.tick() || ',"effects":[]}'
+  if kind = "open_model_tick" & accepted = 1 then effect_view = game.model_effects()
+  say 'STATE {"accepted":' || accepted || ',"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || ',"model_effects":' || effect_view || '}'
+end

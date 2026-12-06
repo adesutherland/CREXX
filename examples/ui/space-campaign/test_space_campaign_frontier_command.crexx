@@ -1,0 +1,191 @@
+/* Independent delegation, disclosure and exact whole-proposal admission. */
+options levelg
+namespace space_campaign_frontier_command_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+unconfigured = .frontier_campaign(0)
+before = witness(unconfigured)
+call check(unconfigured.vessel_message(1, "commodore-1", "order", 8, 1, '{"text":"Private local order","reason":"Unconfigured campaign","mission":"hold","destination":1}') = -1, "unconfigured vessel order admitted")
+call check(witness(unconfigured) = before, "unconfigured vessel refusal appended a private decision event")
+
+left = fixture()
+right = fixture()
+command = hq_order(1, "PRIVATE-HQ-LEFT", "COURIER-ONLY-LEFT")
+paired = hq_order(1, "PRIVATE-HQ-RIGHT", "COURIER-ONLY-RIGHT")
+call check(left.issue_command(1, command) = 1 & right.issue_command(1, paired) = 1, "typed HQ command refused")
+call hold_tick(left)
+call hold_tick(right)
+call check(jsonget(left.commander_input(1), "command.intent") = "PRIVATE-HQ-LEFT", "commodore lost delivered intent")
+call check(left.captain_input(1) = right.captain_input(1), "HQ private context reached captain at commodore receipt")
+call check(jsoncount(left.captain_input(1), "messages") = 0, "HQ receipt automatically broadcast a captain order")
+
+escort = directive(1, "escort", "defend", 2, '["escort-context"]', "COURIER-ONLY-LEFT")
+transport = directive(2, "transport", "mine", 2, '[]', "Private commodore transport judgment")
+courier = directive(3, "courier", "hold", 1, '["courier-context"]', "Private courier judgment")
+before = witness(left)
+call check(left.commander_directives(1, '[' || escort || ',' || directive(4, "escort", "defend", 2, '[]', "Invalid final ship") || ']') = -1, "invalid final directive admitted")
+call check(witness(left) = before, "invalid final directive left packet, event or state mutation")
+call check(left.commander_directives(1, '[]') > 0 & witness(left) = before, "silence changed a standing order")
+call check(left.commander_directives(1, '[' || escort || ',' || transport || ',' || courier || ']') > 0, "distinct whole directive set refused")
+escort = directive(1, "escort", "defend", 2, '["escort-context"]', "COURIER-ONLY-RIGHT")
+call check(right.commander_directives(1, '[' || escort || ',' || transport || ',' || courier || ']') > 0, "paired directive set refused")
+call hold_tick(left)
+call hold_tick(right)
+call check(jsonget(left.captain_input(1), "standing_plan.duty") = "escort", "escort duty missing")
+call check(jsonget(left.captain_input(2), "standing_plan.duty") = "transport", "transport duty missing")
+call check(jsonget(left.captain_input(3), "standing_plan.duty") = "courier", "courier duty missing")
+call check(pos("APPROVED-ESCORT-CONTEXT", left.captain_input(1)) > 0, "selected approved context missing")
+call check(pos("COURIER-ONLY", left.captain_input(1)) = 0 & pos("PRIVATE-HQ", left.captain_input(1)) = 0, "private or unselected HQ prose reached escort")
+call check(left.captain_input(1) = right.captain_input(1), "unselected HQ context or private reason changed full escort input")
+call check(pos("COURIER-ONLY-LEFT", left.captain_input(3)) > 0, "explicit courier disclosure was lost")
+call check(pos("COURIER-ONLY", left.captain_input(4)) = 0, "sibling squadron inherited private context")
+standing = jsonget(left.captain_input(2), "standing_plan")
+call hold_tick(left)
+call check(jsonget(left.captain_input(2), "standing_plan") = standing, "silence replaced the last delivered plan")
+cursor = left.observer_event_count()
+call check(left.captain_action(2, "hold", "scan", 0, 0, "LOCAL-DEVIATION-REASON") = 1, "reasoned local action refused")
+events = left.observer_events_since(cursor)
+call check(pos("captain_deviation", events) > 0 & pos("LOCAL-DEVIATION-REASON", events) > 0, "local deviation lacked its dated reason")
+
+owner = .frontier_coordinator(0, mapping())
+request = owner.staff_request("RAW-HQ-ORIGINAL: choose both claims without sharing this sentence")
+ticket = jsonget(request, "ticket") as .int
+first = simple_order(1, 2, "Survey the near claim")
+second = simple_order(2, 3, "Compare the central claim")
+orders = '[' || first || ',' || second || ']'
+before = owner.referee_witness()
+invalid = '[' || first || ',' || simple_order(2, 5, "Invalid final destination") || ']'
+retry = owner.accept_staff(ticket, 1, '{"orders":' || invalid || '}')
+call check(jsonget(retry, "status") = "request", "invalid final HQ member was not retried")
+call check(owner.referee_witness() = before & jsonget(owner.current_proposal(), "status") = "pending", "invalid final HQ member published an early order")
+call check(owner.approve_proposal(1, 1) = -1, "pending invalid proposal became approvable")
+call check(jsonget(owner.accept_staff(ticket, 1, '{"orders":' || orders || '}'), "status") = "stale", "stale staff attempt admitted")
+reply = owner.accept_staff(ticket, 2, '{"advice":"Compare the two dated claims","orders":' || orders || '}')
+call check(jsonget(reply, "status") = "reply" & jsonget(owner.proposal(1, 1), "status") = "ready", "valid whole proposal not staged")
+call check(jsonget(owner.proposal(1, 1), "orders") = orders, "staged proposal lost exact members")
+call check(pos("RAW-HQ-ORIGINAL", owner.proposal(1, 1)) > 0, "proposal lost original instruction")
+call check(owner.referee_witness() = before, "staff interpretation dispatched before approval")
+call check(owner.approve_legacy(1, "survey", 2, "Survey the near claim") = -1, "legacy control dispatched a subset of a two-squadron set")
+before_commit = owner.journal_record()
+restored = restore_frontier_coordinator(before_commit)
+call check(restored.current_proposal() = owner.current_proposal(), "pre-approval replay lost exact proposal")
+call check(owner.approve_proposal(1, 1) = 1 & restored.approve_proposal(1, 1) = 1, "whole exact approval refused")
+call check(jsoncount(owner.referee_witness(), "hq1.sent_orders") = 2, "whole approval lost a squadron")
+call check(owner.referee_witness() = restored.referee_witness() & owner.journal_record() = restored.journal_record(), "approval replay changed dispatch or projections")
+call check(pos("RAW-HQ-ORIGINAL", owner.referee_witness()) = 0, "raw private instruction entered a physical projection")
+committed = owner.referee_witness()
+call check(owner.approve_proposal(1, 1) = -1 & owner.referee_witness() = committed, "duplicate approval dispatched again")
+restored = restore_frontier_coordinator(owner.journal_record())
+call check(restored.current_proposal() = owner.current_proposal() & restored.referee_witness() = committed, "post-commit replay duplicated dispatch")
+
+request = owner.staff_request("Revise both duties")
+old_ticket = jsonget(request, "ticket") as .int
+reply = owner.accept_staff(old_ticket, 1, '{"orders":' || orders || '}')
+request = owner.staff_request("Retain both ships until news", 0, 2, 1)
+call check(jsonget(request, "proposal_revision") = "2" & jsonget(owner.proposal(2, 1), "status") = "superseded", "revision failed to invalidate reviewed target immediately")
+call check(owner.approve_proposal(2, 1) = -1, "old reviewed revision dispatched during new inference")
+call check(jsonget(owner.accept_staff(old_ticket, 1, '{"orders":' || orders || '}'), "status") = "stale", "old inference retargeted revised proposal")
+call check(owner.fail_staff(jsonget(request, "ticket") as .int, 1) = 1, "revised inference failure refused")
+call check(owner.approve_proposal(2, 1) = -1 & owner.approve_proposal(2, 2) = -1, "failed revision restored old approval")
+request = owner.staff_request("Explicit retry of revised duties", 0, 2, 2)
+reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"orders":' || orders || '}')
+call check(owner.discard_proposal(2, 3) = 1 & owner.approve_proposal(2, 3) = -1, "discarded exact proposal remained approvable")
+
+request = owner.staff_request("A proposal before another committed command")
+reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"orders":' || orders || '}')
+call check(owner.dispatch_order(1, "hold", 1, "New command generation") > 0, "generation setup command refused")
+call check(jsonget(owner.proposal(3, 1), "status") = "stale" & owner.approve_proposal(3, 1) = -1, "old generation remained approvable")
+request = owner.staff_request("A retained proposal during an officer turn")
+reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"orders":' || orders || '}')
+call check(owner.begin_turn() = 1, "officer turn unavailable")
+before = owner.referee_witness()
+call check(owner.approve_proposal(4, 1) = -1 & owner.referee_witness() = before, "approval crossed the open officer boundary")
+call check(jsonget(owner.proposal(4, 1), "status") = "ready", "safe-boundary refusal consumed the proposal")
+unchanged = owner.journal_record()
+call check(owner.staff_request("A refused old revision", 0, 2, 1) = "", "stale proposal revision began a consultation")
+call check(owner.journal_record() = unchanged, "refused revision changed journal state")
+request = owner.staff_request("A valid request after the refused revision", 0, 4, 1)
+call check(request \= "", "valid consultation after stale revision refused")
+restored = restore_frontier_coordinator(owner.journal_record())
+call check(restored.journal_record() = owner.journal_record() & restored.current_proposal() = owner.current_proposal(), "refused revision changed later frozen input identity or replay")
+
+forged = .frontier_coordinator(0, mapping())
+request = forged.staff_request("Use only the frozen authorised evidence")
+before = forged.referee_witness()
+unknown_source = hq_order(1, "Use a cited fact", "Courier context")
+unknown_source = changestr('"source_refs":[]', unknown_source, '"source_refs":[2147483647]')
+reply = forged.accept_staff(1, 1, '{"orders":[' || unknown_source || ']}')
+call check(jsonget(reply, "status") = "request" & forged.referee_witness() = before, "forged frozen source was admitted or mutated state")
+reply = forged.accept_staff(1, 2, '{"orders":[' || first || '],"orders":[' || second || ']}')
+call check(jsonget(reply, "status") = "request" & forged.referee_witness() = before, "ambiguous duplicate order envelope admitted")
+
+legacy = .frontier_coordinator(0, mapping())
+request = legacy.staff_request("RAW-LEGACY-PRIVATE-INSTRUCTION")
+reply = legacy.accept_staff(1, 1, '{"squadron":1,"mission":"survey","destination":2,"reason":"Only this reviewed intent"}')
+call check(jsonget(reply, "status") = "reply" & jsonget(legacy.current_proposal(), "status") = "ready", "legacy response did not stage its exact conversion")
+call check(legacy.approve_legacy(1, "survey", 2, left("Only this reviewed intent; HQ: RAW-LEGACY-PRIVATE-INSTRUCTION", 240)) = 1, "legacy exact single-set approval failed")
+call check(pos("RAW-LEGACY-PRIVATE-INSTRUCTION", legacy.referee_witness()) = 0, "legacy approval copied raw HQ wording into traffic")
+
+typed = .frontier_coordinator(0, mapping())
+request = typed.staff_request("Review the complete typed disclosure set")
+reply = typed.accept_staff(1, 1, '{"orders":[' || hq_order(1, "TYPED-SINGLE-INTENT", "Only the exact reader can approve this disclosure") || ']}')
+call check(jsonget(typed.current_proposal(), "status") = "ready", "typed single disclosure proposal setup failed")
+before = typed.referee_witness()
+call check(typed.approve_legacy(1, "survey", 2, "TYPED-SINGLE-INTENT") = -1 & typed.referee_witness() = before, "legacy bridge approved unseen typed single-set disclosures")
+call check(typed.approve_proposal(1, 1) = 1, "exact full-record approval refused typed single set")
+
+say "PASS: exact campaign proposals and disclosed command delegation"
+exit 0
+
+simple_order: procedure = .string
+  arg squad = .int, destination = .int, intent = .string
+  return '{"squadron":' || squad || ',"mission":"survey","destination":' || destination || ',"intent":' || jsonquote(intent) || ',"objectives":[' || jsonquote(intent) || '],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+
+hq_order: procedure = .string
+  arg squad = .int, intent = .string, secret = .string
+  result = simple_order(squad, 2, intent)
+  return left(result, length(result) - 3) || '[{"id":"escort-context","text":"APPROVED-ESCORT-CONTEXT","source_refs":[],"allowed_ship_ids":[1]},{"id":"courier-context","text":' || jsonquote(secret) || ',"source_refs":[],"allowed_ship_ids":[3]}]}'
+
+directive: procedure = .string
+  arg ship = .int, duty = .string, mission = .string, destination = .int, refs = .string, reason = .string
+  return '{"ship":' || ship || ',"parent_order_id":1,"parent_version":1,"duty":' || jsonquote(duty) || ',"mission":' || jsonquote(mission) || ',"destination":' || destination || ',"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":' || refs || ',"reason":' || jsonquote(reason) || '}'
+
+witness: procedure = .string
+  arg game = .frontier_campaign
+  return game.truth() || game.observer_events_since(0) || game.observer_transport()
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "command tick did not prepare")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep command fixture local") = 1, "command hold refused")
+  end
+  call check(game.resolve_tick() = 1, "command tick did not resolve")
+  return
+
+fixture: procedure = .frontier_campaign
+  game = .frontier_campaign(0)
+  call check(game.configure_contacts(mapping()) = 1, "command fixture map refused")
+  return game
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

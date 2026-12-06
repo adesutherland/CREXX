@@ -1,0 +1,34 @@
+/* Pure side-projection boundaries used by the maintained live witness. */
+options levelg
+namespace space_campaign_frontier_test_player_closed_test
+import rxfnsb
+import space_campaign_frontier_test_player
+
+closed = '{"tick":99,"clock":{"resolving":false,"queued_steps":0},"briefing":{"outcome":""}}'
+prepared = '{"tick":100,"clock":{"resolving":true,"queued_steps":0},"briefing":{"outcome":""}}'
+completed = '{"tick":100,"clock":{"resolving":false,"queued_steps":0},"briefing":{"outcome":""}}'
+queued = '{"tick":100,"clock":{"resolving":false,"queued_steps":1},"briefing":{"outcome":""}}'
+terminal = '{"tick":99,"clock":{"resolving":false,"queued_steps":0},"briefing":{"outcome":"Union"}}'
+
+call check(frontier_player_closed(closed) & \frontier_player_advanced(closed, 99), "unchanged closed tick counted as progress")
+call check(\frontier_player_closed(prepared) & \frontier_player_advanced(prepared, 99), "prepared tick100 counted as a completed target")
+call check(frontier_player_closed(completed) & frontier_player_advanced(completed, 99), "closure at the same prepared tick was not recognized")
+call check(\frontier_player_advanced(completed, 100), "completed tick counted twice")
+call check(\frontier_player_closed(queued) & \frontier_player_advanced(queued, 99), "queued future work allowed a stop or another step")
+call check(frontier_player_advanced(terminal, 99), "closed terminal outcome required another tick")
+call check(\frontier_player_closed('{"clock":{"resolving":"false","queued_steps":0}}'), "wrong clock wire type was accepted")
+call check(\frontier_player_closed('{}') & \frontier_player_advanced('{}', 99), "missing progress fields were treated as closed")
+page = '{"schema":"SC-ALERT-PAGE-1","post":"hq-1","total":9,"next_before":2,"alerts":[{"id":2},{"id":3},{"id":4},{"id":5},{"id":6},{"id":7},{"id":8},{"id":9}]}'
+call check(frontier_player_alert_next(page, 0) = 2, "visible newest alert page lost its older cursor")
+older = '{"schema":"SC-ALERT-PAGE-1","post":"hq-1","total":9,"next_before":0,"alerts":[{"id":1}]}'
+call check(frontier_player_alert_next(older, 2) = 0, "older final alert page did not terminate")
+call check(frontier_player_alert_next(page, 2) < 0, "repeated alert cursor was accepted")
+call check(frontier_player_alert_next(changestr('"post":"hq-1"', page, '"post":"hq-2"'), 0) < 0, "foreign alert post was accepted")
+say "PASS: maintained player counts only closed unqueued turns"
+exit 0
+
+check: procedure = .void
+  arg valid = .int, text = .string
+  if valid then return
+  say "FAIL:" text
+  exit 1

@@ -1,0 +1,1421 @@
+/* Semantic Union headquarters desk. The coordinator owns knowledge and admission. */
+options levelg
+namespace space_campaign_frontier_ui expose make_frontier_session make_frontier_controlled_session frontier_feature
+import rxfnsb
+import rxjson
+import ui
+import ui_contract
+import space_campaign_frontier_control
+
+desk_integer: procedure = .int
+  arg object = .string, path = .string
+  value = jsonget(object, path)
+  if \datatype(value, "W") then return 0
+  return value as .int
+
+line_end: procedure = .int
+  arg content = .string, offset = .int, width = .int
+  last = min(length(content), offset + width - 1)
+  do index = offset to last
+    if substr(content, index, 1) = '0A'x | substr(content, index, 1) = '0D'x then return index - 1
+  end
+  if last < length(content) then do
+    piece = substr(content, offset, width)
+    split = lastpos(" ", piece)
+    if split > width <idiv> 3 then return offset + split - 2
+  end
+  return last
+
+line_next: procedure = .int
+  arg content = .string, last = .int
+  next = last + 1
+  if substr(content, next, 2) = '0D0A'x then return next + 2
+  if substr(content, next, 1) = '0A'x | substr(content, next, 1) = '0D'x then return next + 1
+  do while next <= length(content) & substr(content, next, 1) = " "
+    next = next + 1
+  end
+  return next
+
+button_pair: procedure = .string
+  arg expose result = .uiview_impl, name = .string, label = .string, action = .string, key = .string, other = .string, other_action = .string, other_key = .string, anchor = .string
+  call result.add_button(name || ".left", label, "campaign." || action, key, "below", anchor)
+  if other_action \= "" then call result.add_button(name || ".right", other, "campaign." || other_action, other_key, "right", name || ".left")
+  return name || ".left"
+
+proposal_text: procedure = .string
+  arg exact = .string
+  path = .string
+  fragment_path = .string
+  packet_count = .int
+  index = .int
+  result = "Proposal P" || jsonget(exact, "id") || " r" || jsonget(exact, "revision") || "; " || jsonget(exact, "status")
+  result = result || '0A'x || "Frozen input: " || jsonget(exact, "input_id") || "; generation " || jsonget(exact, "base_generation")
+  result = result || '0A'x || "Original instruction:" || '0A'x || jsonget(exact, "original_instruction")
+  count = jsoncount(exact, "orders")
+  packet_count = max(0, jsoncount(exact, "hq_packets"))
+  result = result || '0A0A'x || "Whole set: " || count || " orders; " || packet_count || " HQ packets. Approval covers every dispatch."
+  do index = 1 to count
+    path = "orders[" || index || "]"
+    result = result || '0A0A'x || "ORDER " || index || ": squadron " || jsonget(exact, path || ".squadron")
+    result = result || '0A'x || "Mission: " || jsonget(exact, path || ".mission") || "; destination " || jsonget(exact, path || ".destination")
+    result = result || '0A'x || "Intent: " || jsonget(exact, path || ".intent")
+    do objective = 1 to jsoncount(exact, path || ".objectives")
+      result = result || '0A'x || "Objective " || objective || ": " || jsonget(exact, path || ".objectives[" || objective || "]")
+    end
+    result = result || '0A'x || "Ammunition reserve: " || jsonget(exact, path || ".constraints.ammunition_reserve")
+    result = result || "; preservation threshold: " || jsonget(exact, path || ".constraints.preservation_threshold")
+    result = result || '0A'x || "Reporting triggers: " || jsonget(exact, path || ".constraints.reporting_triggers")
+    result = result || '0A'x || "Approved disclosures: " || jsoncount(exact, path || ".disclosures")
+    do fragment = 1 to jsoncount(exact, path || ".disclosures")
+      fragment_path = path || ".disclosures[" || fragment || "]"
+      result = result || '0A'x || "Fragment " || jsonget(exact, fragment_path || ".id") || "; ships " || jsonget(exact, fragment_path || ".allowed_ship_ids")
+      result = result || "; sources " || jsonget(exact, fragment_path || ".source_refs")
+      result = result || '0A'x || jsonget(exact, fragment_path || ".text")
+    end
+  end
+  do index = 1 to packet_count
+    path = "hq_packets[" || index || "]"
+    result = result || '0A0A'x || "HQ PACKET " || index || ": " || jsonget(exact, path || ".kind")
+    result = result || '0A'x || "Recipient: " || jsonget(exact, path || ".recipient") || "; route system " || jsonget(exact, path || ".route")
+    result = result || '0A'x || "Reply to: " || jsonget(exact, path || ".reply_to") || "; scope " || jsonget(exact, path || ".reply_scope")
+    result = result || '0A'x || "Source receipts: " || jsonget(exact, path || ".source_refs")
+    result = result || '0A'x || "Exact transmitted text:" || '0A'x || jsonget(exact, path || ".text")
+  end
+  return result
+
+mail_time: procedure = .string
+  arg record = .string, field = .string
+  value = jsonget(record, field)
+  if value = "" | value = "-1" then return "not known"
+  return "t" || value
+
+mail_text: procedure = .string
+  arg briefing = .string, received = .int, index = .int
+  name = .string; heading = .string; record = .string; source = .string
+  name = "outbox"; heading = "Sent"
+  if received then do
+    name = "messages"; heading = "Received"
+  end
+  count = jsoncount(briefing, name)
+  result = "Mail: " || jsoncount(briefing, "messages") || " received / " || jsoncount(briefing, "outbox") || " sent"
+  if count < 1 then return result || '0A'x || "No " || heading || " correspondence yet. Inbox / Sent selects the other list."
+  if index < 1 | index > count then index = count
+  record = jsonget(briefing, name || '[' || index || ']')
+  result = result || '0A'x || heading || " " || index || " of " || count || "; " || jsonget(record, "kind") || " #" || jsonget(record, "id") || " (" || jsonget(record, "id_scope") || ")"
+  if received then do
+    result = result || '0A'x || "Author: " || jsonget(record, "author_officer") || "; recipient: " || jsonget(record, "recipient_officer")
+    result = result || '0A'x || "Observed " || mail_time(record, "observed_tick") || "; received " || mail_time(record, "received_tick")
+  end
+  else do
+    result = result || '0A'x || "Recipient: " || jsonget(record, "to_officer") || "; route system " || jsonget(record, "command.route")
+    result = result || '0A'x || "Status: " || jsonget(record, "status") || "; loaded " || mail_time(record, "loaded_tick")
+    result = result || '0A'x || "Confirmed " || mail_time(record, "confirmed_tick") || "; recipient receipt " || mail_time(record, "recipient_received_tick")
+  end
+  result = result || '0A'x || "Authored " || mail_time(record, "authored_tick") || "; issued " || mail_time(record, "issued_tick") || "; dispatched " || mail_time(record, "dispatched_tick")
+  if jsontype(record, "command.reply_to") \= "missing" then result = result || '0A'x || "Reply to: " || jsonget(record, "command.reply_to") || "; scope " || jsonget(record, "command.reply_scope") || "; source receipts " || jsonget(record, "command.source_refs")
+  result = result || '0A0A'x || "Exact text:" || '0A'x || jsonget(record, "text")
+  do item = 1 to jsoncount(record, "report_sources")
+    source = jsonget(record, "report_sources[" || item || "]")
+    result = result || '0A0A'x || "Source " || item || ": " || jsonget(source, "source_post") || " receipt #" || jsonget(source, "source_report_id")
+    result = result || '0A'x || "Observed " || mail_time(source, "report.observed_tick") || "; dispatched " || mail_time(source, "report.dispatched_tick") || "; received " || mail_time(source, "report.received_tick")
+    if jsonget(source, "report.text") \= "" then result = result || '0A'x || jsonget(source, "report.text")
+  end
+  return result
+
+docket_text: procedure = .string
+  arg report = .string
+  if jsonget(report, "error") \= "" | report = "" then return "No delivered headquarters reports yet."
+  result = "HQ report #" || jsonget(report, "id") || " r" || jsonget(report, "revision") || "; " || jsonget(report, "state")
+  result = result || '0A'x || "Author: " || jsonget(report, "author_officer") || "; received by " || jsonget(report, "receiving_officer")
+  result = result || '0A'x || "Observed t" || jsonget(report, "observed_tick") || "; dispatched t" || jsonget(report, "dispatched_tick") || "; received t" || jsonget(report, "received_tick")
+  result = result || '0A'x || "Attention: " || jsonget(report, "attention") || "; " || jsonget(report, "attention_reason")
+  if jsonget(report, "state") = "defer" then result = result || '0A'x || "Reconsider at tick " || jsonget(report, "revisit_tick")
+  if jsontype(report, "last_handling") = "object" then result = result || '0A'x || "Responsible officer and exact decision:" || '0A'x || jsonget(report, "last_handling")
+  result = result || '0A0A'x || "Received text: " || jsonget(report, "packet.text")
+  result = result || '0A'x || "Original source links: " || jsoncount(report, "packet.report_sources") || ". Sources opens each full immutable original."
+  return result || '0A0A'x || "Exact received envelope:" || '0A'x || jsonget(report, "packet")
+
+expectation_text: procedure = .string
+  arg entry = .string
+  if entry = "" then return "No received-evidence reporting expectations yet."
+  result = "Expectation #" || jsonget(entry, "id") || " r" || jsonget(entry, "revision") || "; " || jsonget(entry, "state")
+  result = result || '0A'x || "Sender: " || jsonget(entry, "definition.sender") || '0A'x || "Condition: " || jsonget(entry, "definition.condition")
+  result = result || '0A'x || "Trigger confirmed: " || jsonget(entry, "definition.confirmed") || "; silence is an assessment, never proof of loss."
+  result = result || '0A'x || "Route: " || jsonget(entry, "definition.route") || '0A'x || "Arrival range: " || jsonget(entry, "definition.earliest_tick") || " to " || jsonget(entry, "definition.latest_tick") || " (null means unknown)"
+  do index = 1 to jsoncount(entry, "definition.assumptions")
+    result = result || '0A'x || "Assumption " || index || ": " || jsonget(entry, "definition.assumptions[" || index || "]")
+  end
+  return result || '0A'x || "Received evidence: " || jsonget(entry, "definition.evidence") || '0A'x || "Exact expectation:" || '0A'x || entry
+
+make_frontier_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities
+  return frontier_session(id, caps, .frontier_feature())
+
+/** The host owns the private save path and opens its control before composing UI. */
+make_frontier_controlled_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities, campaign = .frontier_control
+  feature = .frontier_feature()
+  call feature.bind_control(campaign)
+  return frontier_session(id, caps, feature)
+
+frontier_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities, feature = .frontier_feature
+  session = .uisession(id, caps)
+  rc = session.add_component("root", feature)
+  actions = "interpret approve discard next day pause resume report_earlier report_later order_earlier order_later reports orders staffdesk details text_more text_back text_start board menu compose reply revise review entry_earlier entry_later entry_latest source source_earlier source_later clear files report_handle handling_action handling_attention handling_apply handling_fields handling_editor report_mark report_group report_source report_source_earlier report_source_later expectations expectation_earlier expectation_later alerts alert_earlier alert_later alert_ack alert_report alert_resume report_history handling_earlier handling_later expectation_versions expectation_revision_earlier expectation_revision_later expectation_current alert_versions alert_revision_earlier alert_revision_later alert_current recovery retry_staff retry_officers mail mail_received mail_sent mail_earlier mail_later"
+  do index = 1 to words(actions)
+    action = word(actions, index)
+    rc = session.register_event("campaign." || action || ".requested")
+    rc = session.register_command(.uicommand("campaign." || action, action, "root", "campaign." || action || ".requested", ""))
+  end
+  rc = session.register_command(.uicommand("campaign.quit", "quit", "root", "ui.close.requested", "q"))
+  rc = session.register_event("campaign.staff.interpreted", '{"response":{"type":"string","required":true,"maxLength":8192}}', "completion")
+  rc = session.register_effect("campaign.staff.interpret", "campaign.llm", '{"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.staff.interpreted")
+  role_fields = '"ticket":{"type":"integer","required":true,"minimum":1,"maximum":2147483647},"attempt":{"type":"integer","required":true,"minimum":1,"maximum":2147483647}'
+  rc = session.register_event("campaign.role.decided", '{' || role_fields || ',"response":{"type":"string","required":false,"maxLength":8192},"error":{"type":"string","required":false,"maxLength":512}}', "completion")
+  rc = session.register_effect("campaign.role.decide", "campaign.llm", '{' || role_fields || ',"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.role.decided")
+  rc = session.register_event("campaign.clock.pulsed", "{}", "completion")
+  rc = session.register_effect("campaign.clock.wait", "campaign.clock", "{}", "campaign.clock.pulsed")
+  return session
+
+frontier_feature: class implements .uicomponent
+  _campaign = .frontier_control
+  _notice = .string
+  _instruction = .string
+  _invalid_text = .string
+  _invalid_draft = .int
+  _revision = .int
+  _request_revision = .int
+  _staff_pending = .int
+  _staff_ticket = .int
+  _staff_attempt = .int
+  _reply_to = .int
+  _revise_id = .int
+  _revise_revision = .int
+  _review_id = .int
+  _review_revision = .int
+  _review_armed = .int
+  _review_record = .string
+  _review_content = .string
+  _review_seen = .int
+  _paused = .int
+  _live_mode = .int
+  _clock_pending = .int
+  _role_busy = .int
+  _role_tickets = .int[]
+  _role_attempts = .int[]
+  _role_hold = .int
+  _recovery_staff = .int
+  _recovery_officers = .int
+  _remaining = .int
+  _screen = .int
+  _entry_index = .int
+  _report_index = .int
+  _report_forward = .int[]
+  _report_forward_count = .int
+  _report_source = .int
+  _expectation_id = .int
+  _alert_id = .int
+  _alert_record = .string
+  _handling_history_id = .int
+  _handling_history_record = .string
+  _expectation_record = .string
+  _alert_history_id = .int
+  _alert_history_cursor = .int
+  _alert_history_record = .string
+  _handling_refs = .string
+  _handling_action = .string
+  _handling_reason = .string
+  _handling_text = .string
+  _handling_revisit = .string
+  _handling_attention = .string
+  _marked_ids = .int[]
+  _marked_revisions = .int[]
+  _marked_count = .int
+  _order_index = .int
+  _mail_received = .int
+  _mail_received_index = .int
+  _mail_sent_index = .int
+  _source_entry = .int
+  _source_index = .int
+  _width = .int
+  _height = .int
+  _offset = .int
+  _back_count = .int
+  _back = .int[]
+
+  *: factory
+    _campaign = .frontier_control()
+    _notice = "Ready. Staff opens the command desk."
+    _instruction = ""; _invalid_text = ""; _invalid_draft = 0
+    _revision = 0; _request_revision = 0
+    _staff_pending = 0; _staff_ticket = 0; _staff_attempt = 0
+    _reply_to = 0; _revise_id = 0; _revise_revision = 0
+    _review_id = 0; _review_revision = 0; _review_armed = 0; _review_record = ""
+    _review_content = ""; _review_seen = 1
+    _paused = 1; _live_mode = 0; _clock_pending = 0
+    _role_busy = 0; _role_hold = 0; _remaining = 0
+    _role_tickets[1] = 0; _role_tickets[2] = 0; _role_attempts[1] = 0; _role_attempts[2] = 0
+    _recovery_staff = 0; _recovery_officers = 0
+    _screen = 0; _entry_index = 0; _report_index = 0; _order_index = 0
+    _mail_received = 1; _mail_received_index = 0; _mail_sent_index = 0
+    _report_forward_count = 0; _report_source = 0; _expectation_id = 0; _alert_id = 0; _alert_record = ""
+    _handling_history_id = 0; _handling_history_record = ""; _expectation_record = ""
+    _alert_history_id = 0; _alert_history_cursor = 0; _alert_history_record = ""
+    _handling_refs = "[]"; _handling_action = "note"; _handling_reason = ""; _handling_text = ""; _handling_revisit = ""; _handling_attention = "routine"
+    _marked_count = 0
+    _source_entry = 0; _source_index = 0
+    _width = 80; _height = 24; _offset = 1; _back_count = 0
+    return
+
+  bind_control: method = .void
+    arg campaign = .frontier_control
+    _campaign = campaign
+    if \_campaign.ready() then call hold_storage()
+    else if _campaign.restored() then do
+      recovery = _campaign.recovery_status()
+      _recovery_staff = desk_integer(recovery, "staff")
+      _recovery_officers = desk_integer(recovery, "officers")
+      _notice = "Restored paused. Existing proposals need complete Review again."
+      if _recovery_staff | _recovery_officers then do
+        _screen = 18
+        _notice = "Restored paused. Retry unfinished work explicitly."
+      end
+    end
+    return
+
+  hold_storage: method = .void
+    _paused = 1; _live_mode = 0; _remaining = 0; _review_armed = 0
+    _notice = "Campaign storage held. Quit and reopen the same save. " || _campaign.storage_notice()
+    return
+
+  briefing: method = .string
+    return _campaign.human_briefing()
+  tick: method = .int
+    return _campaign.tick()
+  paused: method = .int
+    return _paused
+  notice: method = .string
+    return _notice
+
+  reset_reader: method = .void
+    _offset = 1; _back_count = 0
+    return
+
+  latest_entry: method = .int
+    return desk_integer(_campaign.conversation_page(0, 1), "total")
+
+  selected_entry: method = .int
+    if _entry_index > 0 then return _entry_index
+    return latest_entry()
+
+  selected_report: method = .string
+    if _report_index > 0 then return _campaign.human_report(_report_index)
+    page = _campaign.human_reports_page(0, 1)
+    return jsonget(page, "reports[1]")
+
+  selected_alert: method = .string
+    if _alert_record \= "" then return _alert_record
+    before = 0
+    if _alert_id > 0 then before = _alert_id + 1
+    page = _campaign.alerts(before, 1)
+    return jsonget(page, "alerts[1]")
+
+  selected_expectation: method = .string
+    before = 0
+    if _expectation_id > 0 then before = _expectation_id + 1
+    page = _campaign.expectations_page(before, 1)
+    return jsonget(page, "expectations[1]")
+
+  /* Attention revisions can have gaps because routine assessments do not create
+   * alerts. Each click searches at most 32 exact authorised revision slots. */
+  browse_alert_revision: method = .void
+    arg direction = .int
+    latest = _campaign.alerts(_alert_history_id + 1, 1)
+    maximum = desk_integer(latest, "alerts[1].revision")
+    do step = 1 to 32
+      candidate = _alert_history_cursor + direction
+      if candidate < 1 | candidate > maximum then do
+        _notice = "End of recorded alert revisions."
+        return
+      end
+      _alert_history_cursor = candidate
+      exact = _campaign.human_alert(_alert_history_id, candidate)
+      if jsonget(exact, "id") = "" | jsonget(exact, "error") \= "" then iterate
+      _alert_history_record = exact; _notice = "Alert revision " || candidate || "."
+      call reset_reader()
+      return
+    end
+    _notice = "Revision search bounded; Older/Newer continues."
+    call reset_reader()
+    return
+
+  open_handling: method = .void
+    report = selected_report()
+    if jsonget(report, "id") = "" then do
+      _notice = "No delivered report to handle."
+      return
+    end
+    _report_index = desk_integer(report, "id")
+    _handling_refs = '[{"id":' || _report_index || ',"revision":' || jsonget(report, "revision") || '}]'
+    _handling_attention = jsonget(report, "attention")
+    _handling_action = "note"; _handling_reason = ""; _handling_text = ""; _handling_revisit = (_campaign.tick() + 4) || ""
+    _screen = 9; _paused = 1; _live_mode = 0
+    _notice = "Write a reason; choose Note/Act/Defer."
+    return
+
+  mark_report: method = .void
+    report = selected_report(); id = desk_integer(report, "id")
+    if id < 1 | jsonget(report, "attention") \= "routine" then do
+      _notice = "Group selection needs a routine report."
+      return
+    end
+    do index = 1 to _marked_count
+      if _marked_ids[index] \= id then iterate
+      do later = index to _marked_count - 1
+        _marked_ids[later] = _marked_ids[later + 1]; _marked_revisions[later] = _marked_revisions[later + 1]
+      end
+      _marked_count = _marked_count - 1; _notice = "Removed report #" || id || " from group selection."
+      return
+    end
+    if _marked_count >= 32 then do
+      _notice = "Group selection is full; remove a report."
+      return
+    end
+    _marked_count = _marked_count + 1; _marked_ids[_marked_count] = id; _marked_revisions[_marked_count] = desk_integer(report, "revision")
+    _notice = "Marked report #" || id || "; selected " || _marked_count || "."
+    return
+
+  alert_boundary: method = .void
+    if _campaign.pause_required() & \_campaign.resolving() then do
+      _paused = 1; _live_mode = 0; _remaining = 0
+    end
+    return
+
+  invalidate_target: method = .void
+    exact = _campaign.current_proposal()
+    if jsonget(exact, "status") = "ready" | jsonget(exact, "status") = "pending" then do
+      rc = _campaign.invalidate_staff(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int)
+      if rc = 1 then _recovery_staff = 0
+    end
+    _review_armed = 0; _review_id = 0; _review_revision = 0; _review_record = ""
+    _review_content = ""; _review_seen = 1
+    return
+
+  edit_instruction: method = .void
+    arg incoming = .string
+    if incoming = _instruction & \_invalid_draft then return
+    call invalidate_target()
+    _revision = _revision + 1
+    if length(incoming) <= 512 & pos('0A'x, incoming) = 0 & pos('0D'x, incoming) = 0 then do
+      _instruction = incoming; _invalid_text = ""; _invalid_draft = 0
+    end
+    else do
+      _invalid_text = incoming; _invalid_draft = 1
+      _notice = "Invalid draft; old target cancelled. Use one line, at most 512 characters."
+    end
+    return
+
+  clock_effect: method = .uieffects
+    effects = .uieffects()
+    call alert_boundary()
+    if _paused | _clock_pending | _campaign.outcome() \= "" then return effects
+    call effects.add(.uimessage("campaign.clock.wait", .uipayload(), "root", "effect"))
+    _clock_pending = 1
+    return effects
+
+  start_tick: method = .uieffects
+    effects = .uieffects()
+    if _recovery_staff | _recovery_officers then do
+      _paused = 1; _live_mode = 0
+      _notice = "Open Recovery; retry unfinished staff or officer work explicitly."
+      return effects
+    end
+    if _campaign.pause_required() & \_campaign.resolving() then do
+      call alert_boundary()
+      _notice = "HQ alert holds time. Ack, then Resume."
+      return effects
+    end
+    if _staff_pending then do
+      _paused = 1; _notice = "Staff pending; time held."
+      return effects
+    end
+    exact = _campaign.current_proposal()
+    if jsonget(exact, "status") = "ready" & \_campaign.resolving() then do
+      _paused = 1; _notice = "Review or discard the proposal first."
+      return effects
+    end
+    if _campaign.outcome() \= "" then do
+      _paused = 1; _notice = "Campaign concluded: " || _campaign.outcome()
+      return effects
+    end
+    if \_campaign.resolving() then do
+      rc = _campaign.begin_turn()
+      if rc \= 1 then do
+        _paused = 1; _notice = _campaign.notice()
+        return effects
+      end
+    end
+    return next_role()
+
+  next_role: method = .uieffects
+    effects = .uieffects()
+    slot = .int
+    if _role_hold then return effects
+    do while _campaign.resolving() & _role_busy < 2
+      request = _campaign.next_request()
+      if request = "" then leave
+      slot = 0
+      do index = 1 to 2
+        if _role_tickets[index] = 0 & slot = 0 then slot = index
+      end
+      body = .uipayload()
+      call body.put_text("prompt", jsonget(request, "prompt"))
+      _role_tickets[slot] = jsonget(request, "ticket") as .int
+      _role_attempts[slot] = jsonget(request, "attempt") as .int
+      call body.put_integer("ticket", _role_tickets[slot])
+      call body.put_integer("attempt", _role_attempts[slot])
+      call effects.add(.uimessage("campaign.role.decide", body, "root", "effect"))
+      _role_busy = _role_busy + 1
+    end
+    if _role_busy > 0 then do
+      _notice = "Officer decisions pending; staff remains available."
+      return effects
+    end
+    if _campaign.resolving() then do
+      _paused = 1; _notice = _campaign.notice()
+      return effects
+    end
+    _notice = _campaign.notice()
+    if _campaign.pause_required() then do
+      call alert_boundary()
+      _notice = "HQ alert holds time. Ack, then Resume."
+      return effects
+    end
+    if _remaining > 0 then _remaining = _remaining - 1
+    if _campaign.outcome() \= "" then do
+      _paused = 1; _notice = "Campaign concluded: " || _campaign.outcome()
+    end
+    else if _remaining > 0 & \_paused then return start_tick()
+    else if _live_mode & \_paused then return clock_effect()
+    else _paused = 1
+    return effects
+
+  release_role: method = .void
+    arg slot = .int
+    _role_tickets[slot] = 0; _role_attempts[slot] = 0
+    _role_busy = max(0, _role_busy - 1)
+    return
+
+  hold_role_calls: method = .void
+    do slot = 1 to 2
+      if _role_tickets[slot] > 0 then rc = _campaign.fail_request(_role_tickets[slot], _role_attempts[slot])
+      _role_tickets[slot] = 0; _role_attempts[slot] = 0
+    end
+    _role_busy = 0; _role_hold = 1; _remaining = 0
+    _paused = 1; _live_mode = 0
+    return
+
+  open_review: method = .void
+    _paused = 1; _live_mode = 0
+    exact = _campaign.current_proposal()
+    if _screen = 1 then do
+      entry = _campaign.conversation_entry(selected_entry())
+      id = desk_integer(entry, "proposal_id")
+      revision = desk_integer(entry, "proposal_revision")
+      if id > 0 & revision > 0 then exact = _campaign.proposal(id, revision)
+    end
+    if exact = "" then do
+      _notice = "No proposal to review."
+      return
+    end
+    _review_id = jsonget(exact, "id") as .int
+    _review_revision = jsonget(exact, "revision") as .int
+    _review_record = exact
+    _review_armed = 0; _review_content = ""; _review_seen = 1
+    _screen = 3
+    call reset_reader()
+    _notice = "Review P" || _review_id || " r" || _review_revision || ": " || jsoncount(exact, "orders") || " orders; " || max(0, jsoncount(exact, "hq_packets")) || " packets; " || jsonget(exact, "status")
+    return
+
+  review_current: method = .int
+    if _review_record = "" | _review_id < 1 | _review_revision < 1 | _invalid_draft | _staff_pending then return 0
+    exact = _campaign.current_proposal()
+    return exact = _review_record & jsonget(exact, "status") = "ready"
+
+  after_page: method = .int
+    arg text = .string, offset = .int
+    do row = 1 to max(1, _height - 9)
+      if offset > length(text) then leave
+      last = line_end(text, offset, _width - 2)
+      offset = line_next(text, last)
+    end
+    return offset
+
+  /* Count only contiguous pages of this exact pin. Opening another revision,
+   * changing content or changing viewport starts presentation from the first
+   * page again. view() itself remains read-only. */
+  note_review_page: method = .void
+    if _screen \= 3 | _review_record = "" then return
+    text = content()
+    if text \= _review_content then do
+      _review_content = text; _review_seen = 1; _review_armed = 0
+      call reset_reader()
+    end
+    if \review_current() then do
+      _review_armed = 0; _review_seen = 1
+      return
+    end
+    if _offset <= _review_seen then _review_seen = max(_review_seen, after_page(text, _offset))
+    _review_armed = _review_seen > length(text)
+    return
+
+  update: method = .uieffects
+    arg event = .uimessage
+    if \_campaign.ready() & event.name() \= "ui.close.requested" then do
+      call hold_storage()
+      return .uieffects()
+    end
+    effects = apply_event(event)
+    if \_campaign.ready() & event.name() \= "ui.close.requested" then do
+      call hold_storage()
+      return .uieffects()
+    end
+    return effects
+
+  apply_event: method = .uieffects
+    arg event = .uimessage
+    body = .uipayload
+    rc = .int
+    count = .int
+    index = .int
+    reply = .string
+    request = .string
+    exact = .string
+    current = .string
+    briefing = .string
+    page = .string; actions = .string; synopsis = .string; revisit = .int
+    name = event.name()
+    effects = .uieffects()
+    if name = "ui.viewport.changed" then do
+      if event.body().text("unit") = "cells" then do
+        width = max(32, min(1000, event.body().integer("width")))
+        height = max(10, min(1000, event.body().integer("height")))
+        if width \= _width | height \= _height then do
+          _review_armed = 0; _review_seen = 1; _review_content = ""
+          if _screen = 3 then call reset_reader()
+        end
+        _width = width; _height = height
+        _back_count = 0
+      end
+    end
+    else if name = "widget.value.changed" | name = "widget.value.committed" then do
+      if event.body().text("node") = "hq.instruction" then call edit_instruction(event.body().text("value"))
+      else if event.body().text("node") = "hq.handling_reason" then _handling_reason = event.body().text("value")
+      else if event.body().text("node") = "hq.handling_text" then _handling_text = event.body().text("value")
+      else if event.body().text("node") = "hq.handling_revisit" then _handling_revisit = event.body().text("value")
+    end
+    else if name = "campaign.retry_staff.requested" then do
+      if _staff_pending then _notice = "Staff retry is already pending."
+      else if \_recovery_staff then _notice = "No unfinished staff request. Compose a new question."
+      else do
+        request = _campaign.retry_staff()
+        if request = "" then _notice = "Staff continuation unavailable; inspect the desk or discard its proposal."
+        else do
+          _paused = 1; _live_mode = 0; _review_armed = 0
+          _request_revision = _revision
+          _staff_ticket = desk_integer(request, "ticket"); _staff_attempt = desk_integer(request, "attempt")
+          _entry_index = desk_integer(request, "entry_id")
+          body = .uipayload()
+          call body.put_text("prompt", jsonget(request, "prompt"))
+          call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
+          _staff_pending = 1; _recovery_staff = 0
+          _notice = "Retrying the retained staff request; time remains paused."
+        end
+      end
+    end
+    else if name = "campaign.retry_officers.requested" then do
+      if \_recovery_officers then _notice = "No unfinished officer turn."
+      else if _recovery_staff | _staff_pending then _notice = "Retry the unfinished staff request first."
+      else do
+        _paused = 1; _live_mode = 0; _remaining = 0; _recovery_officers = 0; _role_hold = 0
+        effects = next_role()
+      end
+    end
+    else if name = "campaign.interpret.requested" then do
+      if _instruction = "" then _notice = "Write an instruction or question."
+      else if _invalid_draft then _notice = "Correct the invalid draft first."
+      else if _recovery_staff then _notice = "Recovery retains an unfinished staff request; retry or discard it first."
+      else if _staff_pending then _notice = "Staff pending; editing cancels its target."
+      else do
+        request = _campaign.staff_request(_instruction, _reply_to, _revise_id, _revise_revision)
+        if request = "" then do
+          _notice = "Consultation refused; check reply/revision."
+          return effects
+        end
+        if jsonget(request, "status") = "held" then do
+          _paused = 1; _live_mode = 0; _review_armed = 0
+          _entry_index = desk_integer(request, "entry_id")
+          _screen = 1; _notice = jsonget(request, "message")
+          call reset_reader()
+          return effects
+        end
+        _paused = 1; _live_mode = 0; _review_armed = 0
+        _review_id = 0; _review_revision = 0; _review_record = ""
+        _review_content = ""; _review_seen = 1
+        _request_revision = _revision
+        _staff_ticket = jsonget(request, "ticket") as .int
+        _staff_attempt = jsonget(request, "attempt") as .int
+        _entry_index = jsonget(request, "entry_id") as .int
+        body = .uipayload()
+        call body.put_text("prompt", jsonget(request, "prompt"))
+        call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
+        _staff_pending = 1
+        _notice = "Staff pending; time paused."
+      end
+    end
+    else if name = "campaign.staff.interpreted" then do
+      _staff_pending = 0
+      if _request_revision \= _revision then do
+        rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+        _notice = "Superseded reply; no order can issue."
+      end
+      else do
+        admission = _campaign.accept_staff(_staff_ticket, _staff_attempt, event.body().text("response"))
+        if jsonget(admission, "status") = "request" then do
+          _staff_attempt = jsonget(admission, "attempt") as .int
+          body = .uipayload()
+          call body.put_text("prompt", jsonget(admission, "prompt"))
+          call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
+          _staff_pending = 1; _notice = "Staff consulting the frozen record."
+          return effects
+        end
+        if jsonget(admission, "status") \= "reply" then do
+          _notice = "Stale staff reply; no order can issue."
+          if jsonget(admission, "status") = "held" then _notice = jsonget(admission, "message")
+          return effects
+        end
+        reply = jsonget(admission, "response")
+        if jsonget(reply, "clarification") \= "" then _notice = "Clarification ready; reply in the desk."
+        else if jsoncount(reply, "orders") > 0 | jsoncount(reply, "hq_packets") > 0 then _notice = "Proposal ready; open Review before approval."
+        else _notice = "Advice ready; no dispatch proposed."
+        if _screen = 2 then do
+          _screen = 1; _entry_index = jsonget(admission, "entry_id") as .int
+          call reset_reader()
+        end
+      end
+    end
+    else if name = "ui.effect.failed" then do
+      if left(event.body().text("code"), 5) = "role_" then do
+        call hold_role_calls()
+        _notice = "Officer request failed; time paused. Next retries."
+      end
+      else if left(event.body().text("code"), 6) = "staff_" then do
+        _staff_pending = 0
+        rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+        _notice = "Staff failed: " || event.body().text("message")
+      end
+      else do
+        call hold_role_calls()
+        if _staff_pending then rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+        _staff_pending = 0
+        _notice = "Model work unavailable; time paused. Inspect staff or retry the turn."
+      end
+    end
+    else if name = "ui.effect.cancelled" then do
+      call hold_role_calls()
+      if _staff_pending then rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+      _staff_pending = 0
+      _notice = "Model work cancelled; time paused. Inspect staff or retry the turn."
+    end
+    else if name = "campaign.role.decided" then do
+      role_ticket = event.body().integer("ticket"); role_attempt = event.body().integer("attempt")
+      slot = 0
+      do lane = 1 to 2
+        if _role_tickets[lane] = role_ticket & _role_attempts[lane] = role_attempt then slot = lane
+      end
+      if slot = 0 then return effects
+      call release_role(slot)
+      if jsontype(event.body().json(), "error") \= "missing" | jsontype(event.body().json(), "response") = "missing" then do
+        rc = _campaign.fail_request(role_ticket, role_attempt)
+        _role_hold = 1; _paused = 1; _live_mode = 0; _remaining = 0
+        _notice = "Officer request failed; time paused. Next retries."
+        return effects
+      end
+      rc = _campaign.accept_response(role_ticket, role_attempt, event.body().text("response"))
+      if rc = 1 | rc = 2 | rc = 0 then effects = next_role()
+      else if rc = -2 then do
+        _role_hold = 1; _paused = 1; _live_mode = 0; _remaining = 0; _notice = _campaign.notice()
+      end
+    end
+    else if name = "campaign.review.requested" then call open_review()
+    else if name = "campaign.approve.requested" then do
+      if _screen \= 3 | \_review_armed | \review_current() then _notice = "No reviewed proposal to approve. Page through the complete pinned set."
+      else do
+        exact = _campaign.current_proposal()
+        if exact \= _review_record then _notice = "Review target changed; approve refused."
+        else if _campaign.approve_proposal(_review_id, _review_revision) \= 1 then _notice = "Approval refused; review again."
+        else _notice = "Whole set approved; delivery pending."
+        _review_armed = 0
+        _review_seen = 1; _review_content = ""
+      end
+    end
+    else if name = "campaign.discard.requested" then do
+      if _review_id > 0 then exact = _campaign.proposal(_review_id, _review_revision)
+      else exact = _campaign.current_proposal()
+      if exact = "" then _notice = "No proposal to discard."
+      else if _campaign.discard_proposal(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int) \= 1 then _notice = "Discard refused; target unchanged."
+      else do
+        _notice = "Proposal discarded."
+        _recovery_staff = desk_integer(_campaign.recovery_status(), "staff")
+      end
+      _review_armed = 0
+    end
+    else if name = "campaign.revise.requested" then do
+      _paused = 1; _live_mode = 0
+      current = _campaign.current_proposal()
+      if _review_id > 0 then exact = _campaign.proposal(_review_id, _review_revision)
+      else exact = current
+      if exact = "" then _notice = "No proposal to revise."
+      else if jsonget(exact, "id") \= jsonget(current, "id") | jsonget(exact, "revision") \= jsonget(current, "revision") then _notice = "Historical proposal; compose a new instruction."
+      else if wordpos(jsonget(exact, "status"), "pending ready failed invalidated stale") = 0 then _notice = "Closed proposal; compose a new instruction."
+      else do
+        if jsonget(exact, "status") = "ready" | jsonget(exact, "status") = "pending" then do
+          rc = _campaign.invalidate_staff(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int)
+          if rc \= 1 then do
+            _notice = "Revision target changed; no target cancelled."
+            return effects
+          end
+          _recovery_staff = 0
+        end
+        _revise_id = jsonget(exact, "id") as .int
+        _revise_revision = jsonget(exact, "revision") as .int
+        _instruction = jsonget(exact, "original_instruction")
+        _invalid_draft = 0; _invalid_text = ""
+        _review_id = 0; _review_revision = 0; _review_record = ""; _review_armed = 0
+        _review_content = ""; _review_seen = 1
+        _revision = _revision + 1
+        _screen = 2; _notice = "Revise the instruction, then Ask."
+        call reset_reader()
+      end
+    end
+    else if name = "campaign.reply.requested" then do
+      _paused = 1; _live_mode = 0
+      _reply_to = selected_entry(); _revise_id = 0; _revise_revision = 0
+      call edit_instruction("")
+      _screen = 2; _notice = "Reply to entry " || _reply_to || "; then Ask."
+    end
+    else if name = "campaign.compose.requested" then do
+      _paused = 1; _live_mode = 0
+      _reply_to = 0; _revise_id = 0; _revise_revision = 0
+      call edit_instruction("")
+      _screen = 2; _notice = "Type; Enter saves. Tab to Ask."
+    end
+    else if name = "campaign.clear.requested" then call edit_instruction("")
+    else if name = "campaign.mail.requested" | name = "campaign.mail_received.requested" | name = "campaign.mail_sent.requested" | name = "campaign.mail_earlier.requested" | name = "campaign.mail_later.requested" then do
+      if name = "campaign.mail_received.requested" then _mail_received = 1
+      else if name = "campaign.mail_sent.requested" then _mail_received = 0
+      briefing = _campaign.human_briefing()
+      count = jsoncount(briefing, "outbox"); index = _mail_sent_index
+      if _mail_received then do
+        count = jsoncount(briefing, "messages"); index = _mail_received_index
+      end
+      if count > 0 then do
+        if index < 1 | index > count then index = count
+        if name = "campaign.mail_earlier.requested" then index = max(1, index - 1)
+        else if name = "campaign.mail_later.requested" then index = min(count, index + 1)
+      end
+      else index = 0
+      if _mail_received then _mail_received_index = index
+      else _mail_sent_index = index
+      _screen = 19; _notice = "Mail: Inbox / Sent; Older / Newer."
+      call reset_reader()
+    end
+    else if name = "campaign.entry_earlier.requested" | name = "campaign.entry_later.requested" | name = "campaign.entry_latest.requested" then do
+      count = latest_entry(); index = selected_entry()
+      if name = "campaign.entry_latest.requested" then _entry_index = count
+      else if name = "campaign.entry_earlier.requested" then _entry_index = max(1, index - 1)
+      else _entry_index = min(count, index + 1)
+      _screen = 1
+      call reset_reader()
+    end
+    else if name = "campaign.source.requested" then do
+      _paused = 1; _live_mode = 0
+      _source_entry = selected_entry(); _source_index = 1; _screen = 8
+      call reset_reader()
+    end
+    else if name = "campaign.source_earlier.requested" | name = "campaign.source_later.requested" then do
+      entry = _campaign.conversation_entry(_source_entry)
+      count = jsoncount(entry, "sources")
+      if name = "campaign.source_earlier.requested" then _source_index = max(1, _source_index - 1)
+      else _source_index = min(count, _source_index + 1)
+      call reset_reader()
+    end
+    else if name = "campaign.report_handle.requested" then call open_handling()
+    else if name = "campaign.handling_fields.requested" then _screen = 14
+    else if name = "campaign.handling_editor.requested" then _screen = 9
+    else if name = "campaign.handling_action.requested" then do
+      index = wordpos(_handling_action, "note act defer") + 1
+      if index > 3 then index = 1
+      _handling_action = word("note act defer", index)
+      _notice = "Disposition: " || _handling_action || ". Apply records your reason."
+      if _handling_action = "defer" then _notice = "Defer until tick " || _handling_revisit || ". Fields edits the tick."
+    end
+    else if name = "campaign.handling_attention.requested" then do
+      if _screen \= 14 then _notice = "Open handling Fields to classify received evidence."
+      else if _handling_action = "group" then _notice = "Routine grouping retains routine attention."
+      else do
+        index = wordpos(_handling_attention, "routine action_required critical") + 1
+        if index > 3 then index = 1
+        _handling_attention = word("routine action_required critical", index)
+        _notice = "Selected attention: " || _handling_attention || ". Apply records your reason."
+      end
+    end
+    else if name = "campaign.report_mark.requested" then call mark_report()
+    else if name = "campaign.report_group.requested" then do
+      if _marked_count < 2 then _notice = "Mark at least two routine reports first."
+      else do
+        _handling_refs = '['
+        do index = 1 to _marked_count
+          if index > 1 then _handling_refs = _handling_refs || ','
+          _handling_refs = _handling_refs || '{"id":' || _marked_ids[index] || ',"revision":' || _marked_revisions[index] || '}'
+        end
+        _handling_refs = _handling_refs || ']'; _handling_action = "group"; _handling_attention = "routine"
+        _screen = 9; _notice = "Local group: give a reason and synopsis."
+      end
+    end
+    else if name = "campaign.handling_apply.requested" then do
+      if _campaign.resolving() then _notice = "Handling waits for the turn to close."
+      else if _handling_reason = "" | length(_handling_reason) > 240 | pos('0A'x, _handling_reason) > 0 | pos('0D'x, _handling_reason) > 0 then _notice = "Use a one-line reason of 1 to 240 characters."
+      else do
+        revisit = 0; synopsis = ""
+        if _handling_action = "defer" then do
+          if \datatype(_handling_revisit, "W") | length(_handling_revisit) > 10 then do
+            _notice = "Enter a future reconsideration tick."
+            return effects
+          end
+          revisit = _handling_revisit as .int
+        end
+        if _handling_action = "group" then synopsis = _handling_text
+        actions = '[{"action":' || jsonquote(_handling_action) || ',"reports":' || _handling_refs || ',"reason":' || jsonquote(_handling_reason) || ',"text":' || jsonquote(synopsis) || ',"revisit_tick":' || revisit || ',"attention":' || jsonquote(_handling_attention) || '}]'
+        if _campaign.human_reports_handle(actions) \= 1 then _notice = "Handling refused; check exact revisions, reason and revisit tick."
+        else do
+          _notice = "Report handling recorded; alert acknowledgement is separate."
+          _screen = 4; _marked_count = 0
+          call reset_reader()
+        end
+      end
+    end
+    else if name = "campaign.report_source.requested" then do
+      _report_index = desk_integer(selected_report(), "id"); _report_source = 0; _screen = 10
+      call reset_reader()
+    end
+    else if name = "campaign.report_source_earlier.requested" | name = "campaign.report_source_later.requested" then do
+      count = jsoncount(selected_report(), "packet.report_sources")
+      if name = "campaign.report_source_earlier.requested" then _report_source = max(0, _report_source - 1)
+      else _report_source = min(count, _report_source + 1)
+      call reset_reader()
+    end
+    else if name = "campaign.report_history.requested" then do
+      _handling_history_id = desk_integer(selected_report(), "id")
+      _report_index = _handling_history_id
+      page = _campaign.human_report_history(_handling_history_id, 0, 1)
+      _handling_history_record = jsonget(page, "history[1]")
+      _screen = 15
+      call reset_reader()
+    end
+    else if name = "campaign.handling_earlier.requested" | name = "campaign.handling_later.requested" then do
+      index = desk_integer(_handling_history_record, "revision")
+      if name = "campaign.handling_later.requested" then index = index + 2
+      page = _campaign.human_report_history(_handling_history_id, index, 1)
+      if jsoncount(page, "history") > 0 then _handling_history_record = jsonget(page, "history[1]")
+      call reset_reader()
+    end
+    else if name = "campaign.expectation_versions.requested" then do
+      exact = selected_expectation(); _expectation_id = desk_integer(exact, "id")
+      _expectation_record = _campaign.human_expectation(_expectation_id, desk_integer(exact, "revision"))
+      _screen = 16
+      call reset_reader()
+    end
+    else if name = "campaign.expectation_revision_earlier.requested" | name = "campaign.expectation_revision_later.requested" then do
+      index = desk_integer(_expectation_record, "revision") - 1
+      if name = "campaign.expectation_revision_later.requested" then index = index + 2
+      if index > 0 then do
+        exact = _campaign.human_expectation(_expectation_id, index)
+        if jsonget(exact, "id") \= "" & jsonget(exact, "error") = "" then _expectation_record = exact
+      end
+      call reset_reader()
+    end
+    else if name = "campaign.expectation_current.requested" then do
+      _screen = 12
+      call reset_reader()
+    end
+    else if name = "campaign.alert_versions.requested" then do
+      exact = selected_alert(); _alert_history_id = desk_integer(exact, "id"); _alert_history_cursor = desk_integer(exact, "revision")
+      _alert_history_record = _campaign.human_alert(_alert_history_id, _alert_history_cursor)
+      _screen = 17
+      call reset_reader()
+    end
+    else if name = "campaign.alert_revision_earlier.requested" then call browse_alert_revision(-1)
+    else if name = "campaign.alert_revision_later.requested" then call browse_alert_revision(1)
+    else if name = "campaign.alert_current.requested" then do
+      page = _campaign.alerts(_alert_history_id + 1, 1); _alert_record = jsonget(page, "alerts[1]"); _alert_id = desk_integer(_alert_record, "id")
+      _screen = 11
+      call reset_reader()
+    end
+    else if name = "campaign.alerts.requested" then do
+      page = _campaign.alerts(0, 1); _alert_record = jsonget(page, "alerts[1]"); _alert_id = desk_integer(_alert_record, "id")
+      _screen = 11; _paused = 1; _live_mode = 0
+      call reset_reader()
+    end
+    else if name = "campaign.alert_earlier.requested" | name = "campaign.alert_later.requested" then do
+      index = desk_integer(selected_alert(), "id")
+      if name = "campaign.alert_later.requested" then index = index + 2
+      page = _campaign.alerts(index, 1)
+      if jsoncount(page, "alerts") > 0 then do
+        _alert_record = jsonget(page, "alerts[1]"); _alert_id = desk_integer(_alert_record, "id")
+      end
+      call reset_reader()
+    end
+    else if name = "campaign.alert_ack.requested" then do
+      if _screen \= 11 | _alert_record = "" then _notice = "Ack requires the current alert screen and its pinned target."
+      else do
+        exact = _alert_record
+        if _campaign.acknowledge_alert(desk_integer(exact, "id"), desk_integer(exact, "revision")) \= 1 then _notice = "Acknowledgement refused; reopen Alerts for the current revision."
+        else do
+          page = _campaign.alerts(desk_integer(exact, "id") + 1, 1); _alert_record = jsonget(page, "alerts[1]")
+          _notice = "Alert acknowledged. Resume remains a separate command."
+        end
+      end
+    end
+    else if name = "campaign.alert_report.requested" then do
+      _report_index = desk_integer(selected_alert(), "report_id"); _report_forward_count = 0; _screen = 4
+      call reset_reader()
+    end
+    else if name = "campaign.expectation_earlier.requested" | name = "campaign.expectation_later.requested" then do
+      index = desk_integer(selected_expectation(), "id")
+      if name = "campaign.expectation_later.requested" then index = index + 2
+      page = _campaign.expectations_page(index, 1)
+      if jsoncount(page, "expectations") > 0 then _expectation_id = desk_integer(page, "expectations[1].id")
+      call reset_reader()
+    end
+    else if name = "campaign.report_earlier.requested" | name = "campaign.report_later.requested" | name = "campaign.order_earlier.requested" | name = "campaign.order_later.requested" then do
+      if left(name, 15) = "campaign.report" then do
+        index = desk_integer(selected_report(), "id")
+        if name = "campaign.report_earlier.requested" then do
+          page = _campaign.human_reports_page(index, 1)
+          if jsoncount(page, "reports") > 0 then do
+            _report_forward_count = _report_forward_count + 1; _report_forward[_report_forward_count] = index
+            _report_index = desk_integer(page, "reports[1].id")
+          end
+        end
+        else if _report_forward_count > 0 then do
+          _report_index = _report_forward[_report_forward_count]; _report_forward_count = _report_forward_count - 1
+        end
+        else _report_index = desk_integer(_campaign.human_reports_page(0, 1), "reports[1].id")
+        _screen = 4
+      end
+      else do
+        briefing = _campaign.human_briefing()
+        count = jsoncount(briefing, "sent_orders")
+        if _order_index < 1 then _order_index = count
+        if name = "campaign.order_earlier.requested" then _order_index = max(1, _order_index - 1)
+        else _order_index = min(count, _order_index + 1)
+        _screen = 5
+      end
+      call reset_reader()
+    end
+    else if name = "campaign.text_more.requested" then call more_text()
+    else if name = "campaign.text_back.requested" then call back_text()
+    else if name = "campaign.text_start.requested" then do
+      call reset_reader()
+      _notice = "Text start."
+    end
+    else if name = "ui.scrolled" then do
+      if event.body().integer("y") > 0 then call more_text()
+      else if event.body().integer("y") < 0 then call back_text()
+    end
+    else if name = "ui.input.text" & _screen = 0 then do
+      if translate(event.body().text("text")) = "M" then do
+        _screen = 6
+        call reset_reader()
+      end
+      else if translate(event.body().text("text")) = "T" then do
+        _screen = 13
+        call reset_reader()
+      end
+    end
+    else if name = "ui.input.key" then do
+      if event.body().text("key") = "PageDown" then call more_text()
+      else if event.body().text("key") = "PageUp" then call back_text()
+      else if event.body().text("key") = "Home" then call reset_reader()
+    end
+    else if name = "campaign.next.requested" then do
+      _paused = 1; _live_mode = 0; _remaining = 1; _role_hold = 0; effects = start_tick()
+    end
+    else if name = "campaign.day.requested" then do
+      _paused = 0; _live_mode = 0; _remaining = 4; _role_hold = 0; effects = start_tick()
+    end
+    else if name = "campaign.pause.requested" then do
+      _paused = 1; _live_mode = 0; _notice = "Time paused."
+      if _campaign.resolving() then _notice = "Pause requested; current turn continues."
+    end
+    else if name = "campaign.resume.requested" | name = "campaign.alert_resume.requested" then do
+      if _recovery_staff | _recovery_officers then do
+        _paused = 1; _live_mode = 0
+        _notice = "Open Recovery; retry unfinished work before resuming the clock."
+      end
+      else if _campaign.outcome() = "" then do
+        rc = 1
+        if _campaign.pause_required() then rc = _campaign.resume_after_alerts()
+        if rc \= 1 then do
+          _paused = 1; _live_mode = 0; _notice = "Resume refused: acknowledge every current HQ alert after turn closure."
+        end
+        else do
+          _paused = 0; _live_mode = 1; _role_hold = 0; _notice = "Live ticking resumed."
+          if _campaign.resolving() then effects = next_role()
+          else effects = clock_effect()
+        end
+      end
+    end
+    else if name = "campaign.clock.pulsed" then do
+      _clock_pending = 0
+      if \_paused then do
+        _remaining = 1; effects = start_tick()
+      end
+    end
+    else if name = "ui.close.requested" then call effects.add(.uimessage("ui.close", .uipayload(), event.target(), "effect"))
+    else do
+      if name = "campaign.staffdesk.requested" then do
+        _screen = 1
+        if _entry_index = 0 then _entry_index = latest_entry()
+      end
+      else if name = "campaign.reports.requested" then _screen = 4
+      else if name = "campaign.orders.requested" then _screen = 5
+      else if name = "campaign.menu.requested" then _screen = 6
+      else if name = "campaign.details.requested" then _screen = 7
+      else if name = "campaign.files.requested" then _screen = 13
+      else if name = "campaign.recovery.requested" then _screen = 18
+      else if name = "campaign.expectations.requested" then do
+        _expectation_id = 0; _screen = 12
+      end
+      else if name = "campaign.board.requested" then _screen = 0
+      else return effects
+      _paused = 1; _live_mode = 0
+      call reset_reader()
+    end
+    call alert_boundary()
+    call note_review_page()
+    return effects
+
+  conversation_text: method = .string
+    entry = _campaign.conversation_entry(selected_entry())
+    if jsonget(entry, "error") \= "" then return "No conversation yet. Use Menu, Compose, then Ask staff."
+    result = "Entry #" || jsonget(entry, "id") || " | " || jsonget(entry, "kind") || " | " || jsonget(entry, "author_officer")
+    result = result || '0A'x || "Tick " || jsonget(entry, "tick") || "; reply to #" || jsonget(entry, "reply_to")
+    result = result || '0A'x || "Input: " || jsonget(entry, "input_id") || "; sources " || jsonget(entry, "sources") || '0A0A'x
+    text = jsonget(entry, "text")
+    kind = jsonget(entry, "kind")
+    structured = wordpos(kind, "reply clarification proposal approval refusal news") > 0
+    if structured & jsonvalid(text) = 1 & jsontype(text, "") = "object" then do
+      public = ""
+      if jsonget(text, "message") \= "" then public = jsonget(text, "message")
+      if jsonget(text, "advice") \= "" then public = public || jsonget(text, "advice")
+      if jsonget(text, "clarification") \= "" then public = public || '0A'x || "Clarification: " || jsonget(text, "clarification")
+      if jsontype(text, "packet") = "object" then public = public || '0A'x || "Observed t" || jsonget(text, "packet.observed_tick") || "; dispatched t" || jsonget(text, "packet.dispatched_tick") || "; received t" || jsonget(text, "packet.received_tick")
+      if jsoncount(text, "orders") > 0 | jsoncount(text, "hq_packets") > 0 then do
+        exact = _campaign.proposal(jsonget(entry, "proposal_id") as .int, jsonget(entry, "proposal_revision") as .int)
+        if exact \= "" then public = public || '0A0A'x || proposal_text(exact)
+      end
+      if public \= "" then text = public
+    end
+    return result || text
+
+  board_text: method = .string
+    index = .int
+    briefing = _campaign.human_briefing()
+    path = .string
+    traffic_path = .string
+    result = "Mail R" || jsoncount(briefing, "messages") || "/S" || jsoncount(briefing, "outbox") || "; m Menu t Files"
+    result = result || '0A'x || "ASTER(1) ==> KESTREL(2) / NADIR(3) / HALLOW(4) <== VEY(5)" || '0A'x || "Union headquarters disposition"
+    result = result || '0A'x || "Reported score: " || jsonget(briefing, "score") || "; " || jsonget(briefing, "score_basis")
+    result = result || '0A'x || "Reserve fuel " || jsonget(briefing, "resources.fuel") || ", ammunition " || jsonget(briefing, "resources.ammo") || ", repair " || jsonget(briefing, "resources.repair") || ", refit " || jsonget(briefing, "resources.refit")
+    do site = 1 to 3
+      path = "sites[" || site || "]"
+      result = result || '0A'x || word("Kestrel Nadir Hallow", site) || ": " || jsonget(briefing, path || ".estimate")
+      if jsonget(briefing, path || ".yield") \= "" then result = result || "; yield " || jsonget(briefing, path || ".yield") || " observed t" || jsonget(briefing, path || ".observed_tick")
+    end
+    do squad = 1 to 2
+      path = "squadrons[" || squad || "]"
+      home = 0; departed = 0; home_tick = 0; departed_tick = 0
+      do index = 1 to jsoncount(briefing, "home_traffic")
+        traffic_path = "home_traffic[" || index || "]"
+        ship = jsonget(briefing, traffic_path || ".ship") as .int
+        if ship < (squad - 1) * 3 + 1 | ship > squad * 3 then iterate
+        if jsonget(briefing, traffic_path || ".status") = "in_system" then do
+          home = home + 1; home_tick = max(home_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
+        end
+        else do
+          departed = departed + 1; departed_tick = max(departed_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
+        end
+      end
+      result = result || '0A0A'x || jsonget(briefing, path || ".name") || ": last confirmed " || _campaign.system_name(jsonget(briefing, path || ".system") as .int) || " t" || jsonget(briefing, path || ".observed_tick")
+      result = result || "; local " || home || " home t" || home_tick || ", " || departed || " departed t" || departed_tick
+    end
+    result = result || '0A0A'x || "Orders issued: " || jsoncount(briefing, "sent_orders") || "; received reports: " || jsoncount(briefing, "received_reports")
+    result = result || '0A'x || "League baseline: 2 squadrons, 6 mobile hulls. Received enemy observations:"
+    do index = 1 to jsoncount(briefing, "ships")
+      path = "ships[" || index || "]"
+      if jsonget(briefing, path || ".side") = "2" then result = result || '0A'x || jsonget(briefing, path || ".name") || " observed t" || jsonget(briefing, path || ".observed_tick") || " at system " || jsonget(briefing, path || ".system")
+    end
+    return result
+
+  content: method = .string
+    packet = .string; count = .int; path = .string; index = .int
+    if _screen = 19 then do
+      index = _mail_sent_index
+      if _mail_received then index = _mail_received_index
+      return mail_text(_campaign.human_briefing(), _mail_received, index)
+    end
+    if _screen = 18 then do
+      result = "Recovery | restart begins paused and unarmed."
+      result = result || '0A'x || "Unfinished staff request: " || _recovery_staff || "; unfinished officer turn: " || _recovery_officers
+      result = result || '0A'x || "Staff retries the retained frozen conversation. Turn retries unresolved officers and retains accepted staged answers."
+      return result || '0A'x || "Loading makes no model call and advances no time. Existing proposals need complete Review again."
+    end
+    if _screen = 0 then return board_text()
+    if _screen = 1 then return conversation_text()
+    if _screen = 3 then do
+      if _review_record = "" then return "No pinned proposal. Open Review explicitly before approving."
+      current = _campaign.proposal(_review_id, _review_revision)
+      return "Current state: " || jsonget(current, "status") || '0A'x || proposal_text(_review_record)
+    end
+    if _screen = 7 then do
+      if _invalid_draft then return "Invalid composer value:" || '0A'x || _invalid_text
+      return "Composer text; reply to #" || _reply_to || "; revise P" || _revise_id || " r" || _revise_revision || '0A'x || _instruction
+    end
+    if _screen = 8 then do
+      entry = _campaign.conversation_entry(_source_entry)
+      if _source_index < 1 | _source_index > jsoncount(entry, "sources") then return "No source links on this exchange."
+      source = jsonget(entry, "sources[" || _source_index || "]") as .int
+      receipt = _campaign.conversation_source(_source_entry, source)
+      if jsonget(receipt, "error") \= "" then return "Source unavailable for this exchange."
+      packet = jsonget(receipt, "data")
+      return "Exchange #" || _source_entry || "; HQ receipt #" || source || '0A'x || "Observed t" || jsonget(packet, "observed_tick") || "; dispatched t" || jsonget(packet, "dispatched_tick") || "; received t" || jsonget(packet, "received_tick") || '0A'x || "Received record:" || '0A'x || packet
+    end
+    if _screen = 4 then return docket_text(selected_report())
+    if _screen = 15 then do
+      if _handling_history_record = "" then return "No handling decisions for HQ report #" || _handling_history_id || ". Receipt alone is not consideration."
+      return "HQ report #" || _handling_history_id || "; handling r" || jsonget(_handling_history_record, "revision") || '0A'x || "Exact authorised decision and original reasons:" || '0A'x || jsonget(_handling_history_record, "decision")
+    end
+    if _screen = 16 then do
+      if jsonget(_expectation_record, "id") = "" then return "No expectation revision selected."
+      return "Retained expectation revision:" || '0A'x || expectation_text(_expectation_record)
+    end
+    if _screen = 17 then do
+      if jsonget(_alert_history_record, "id") = "" then return "No alert revision selected."
+      return "Retained HQ alert #" || _alert_history_id || " r" || jsonget(_alert_history_record, "revision") || '0A'x || "Revision scan cursor " || _alert_history_cursor || "; Older/Newer searches bounded slots." || '0A'x || "Read-only revision. Current opens the explicit acknowledgement target." || '0A'x || _alert_history_record
+    end
+    if _screen = 10 then do
+      report = selected_report(); packet = jsonget(report, "packet")
+      count = jsoncount(packet, "report_sources")
+      if _report_source = 0 then return "HQ receipt #" || jsonget(report, "id") || "; received aggregate. Next selects each of " || count || " originals." || '0A'x || packet
+      path = "report_sources[" || _report_source || "]"
+      original = jsonget(packet, path || ".report")
+      return "Original " || _report_source || " of " || count || "; " || jsonget(packet, path || ".source_post") || " receipt #" || jsonget(packet, path || ".source_report_id") || '0A'x || "Observed t" || jsonget(original, "observed_tick") || "; dispatched t" || jsonget(original, "dispatched_tick") || "; received t" || jsonget(original, "received_tick") || '0A'x || "Exact original envelope:" || '0A'x || original
+    end
+    if _screen = 11 then do
+      alert = selected_alert()
+      if alert = "" then return "No headquarters alerts. Formation-only and League news do not pause this desk."
+      return "Pinned HQ alert #" || jsonget(alert, "id") || " r" || jsonget(alert, "revision") || "; " || jsonget(alert, "attention") || '0A'x || jsonget(alert, "reason") || '0A'x || "Report #" || jsonget(alert, "report_id") || "; raised t" || jsonget(alert, "raised_tick") || '0A'x || "Acknowledged: " || jsonget(alert, "acknowledged") || "; " || jsonget(alert, "ack_officer") || " t" || jsonget(alert, "ack_tick") || '0A'x || "Ack does not handle a report or resume time. Resume is explicit after the turn closes." || '0A'x || alert
+    end
+    if _screen = 12 then return expectation_text(selected_expectation())
+    briefing = _campaign.human_briefing()
+    name = "received_reports"; index = _report_index; heading = "Report"
+    if _screen = 5 then do
+      name = "sent_orders"; index = _order_index; heading = "Order"
+    end
+    count = jsoncount(briefing, name)
+    if count < 1 then return "No " || name || " yet."
+    if index < 1 | index > count then index = count
+    return heading || " " || index || " of " || count || '0A'x || jsonget(briefing, name || '[' || index || ']')
+
+  more_text: method = .void
+    if _screen = 2 | _screen = 6 | _screen = 9 | _screen = 13 | _screen = 14 then return
+    text = content(); offset = after_page(text, _offset)
+    if offset <= length(text) & offset > _offset then do
+      _back_count = _back_count + 1; _back[_back_count] = _offset; _offset = offset
+      _notice = "Text page; Back / More."
+    end
+    else _notice = "End of text. Back returns a page."
+    return
+
+  back_text: method = .void
+    if _back_count > 0 then do
+      _offset = _back[_back_count]; _back_count = _back_count - 1
+    end
+    else _offset = 1
+    return
+
+  view: method = .uiview
+    anchor = .string
+    value = .string
+    text = .string
+    offset = .int
+    last = .int
+    excerpt = .string
+    label = .string
+    action = .string
+    key = .string
+    result = .uiview_impl("The Three Claims | Union HQ")
+    if \_campaign.ready() then do
+      call result.add_statusbar("clock", "STORAGE HELD")
+      call result.add_label("notice", _notice, "below", "clock")
+      call result.add_label("storage-help", "Quit and reopen the same save.", "below", "notice")
+      call result.add_button("storage-quit", "Quit q", "campaign.quit", "q", "below", "storage-help")
+      return result
+    end
+    mode = "PAUSED"
+    if _campaign.resolving() then mode = "RESOLVING"
+    else if \_paused then mode = "ADVANCING"
+    if _live_mode & \_paused then mode = "LIVE"
+    if _recovery_staff | _recovery_officers then mode = "RETRY PAUSED"
+    if _role_hold then mode = "RETRY PAUSED"
+    if _campaign.pause_required() then mode = "ALERT PAUSED"
+    call result.add_statusbar("clock", "Tick " || _campaign.tick() || " | " || mode)
+    value = _notice
+    if _campaign.pause_required() then value = "HQ ALERT: Ack / Resume. " || value
+    call result.add_label("notice", value, "below", "clock")
+    if _screen = 2 then do
+      call result.add_label("composer-context", "Reply #" || _reply_to || "; revise P" || _revise_id || " r" || _revise_revision, "below", "notice")
+      value = _instruction
+      if _invalid_draft then value = _invalid_text
+      call result.add_input("hq.instruction", value, "below", "composer-context")
+      call result.set_properties("hq.instruction", '{"label":"Instruction; Enter saves, Ask sends","maxLength":512,"focus":true}')
+      anchor = button_pair(result, "compose-send", "Ask a", "interpret", "a", "Clear c", "clear", "c", "hq.instruction")
+      anchor = button_pair(result, "compose-menu", "Chat f", "staffdesk", "f", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "compose-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+      return result
+    end
+    if _screen = 6 then do
+      anchor = button_pair(result, "menu-staff", "Compose a", "compose", "a", "Chat f", "staffdesk", "f", "notice")
+      anchor = button_pair(result, "menu-review", "Review v", "review", "v", "Reports m", "reports", "m", anchor)
+      anchor = button_pair(result, "menu-orders", "Orders o", "orders", "o", "Day d", "day", "d", anchor)
+      anchor = button_pair(result, "menu-files", "Files t", "files", "t", "Alerts !", "alerts", "!", anchor)
+      anchor = button_pair(result, "menu-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+      return result
+    end
+    if _screen = 13 then do
+      anchor = button_pair(result, "files-draft", "Draft t", "details", "t", "Source s", "source", "s", "notice")
+      anchor = button_pair(result, "files-expect", "Expect e", "expectations", "e", "Reports h", "reports", "h", anchor)
+      anchor = button_pair(result, "files-alert", "Alerts !", "alerts", "!", "Orders o", "orders", "o", anchor)
+      anchor = button_pair(result, "files-mail", "Mail i", "mail", "i", "Board b", "board", "b", anchor)
+      anchor = button_pair(result, "files-exit", "Recover k", "recovery", "k", "Quit q", "quit", "q", anchor)
+      return result
+    end
+    if _screen = 9 then do
+      call result.add_label("handling-context", _handling_action || " / " || _handling_attention || "; " || jsoncount(_handling_refs, "") || " refs", "below", "notice")
+      call result.add_input("hq.handling_reason", _handling_reason, "below", "handling-context")
+      call result.set_properties("hq.handling_reason", '{"label":"Reason","maxLength":240,"focus":true}')
+      anchor = button_pair(result, "handling-send", "Action c", "handling_action", "c", "Apply o", "handling_apply", "o", "hq.handling_reason")
+      anchor = button_pair(result, "handling-group", "Mark +", "report_mark", "+", "Group g", "report_group", "g", anchor)
+      anchor = button_pair(result, "handling-exit", "Fields t", "handling_fields", "t", "Reports h", "reports", "h", anchor)
+      return result
+    end
+    if _screen = 14 then do
+      call result.add_label("handling-fields", "Level: " || _handling_attention || "; synopsis / tick", "below", "notice")
+      call result.add_input("hq.handling_text", _handling_text, "below", "handling-fields")
+      call result.set_properties("hq.handling_text", '{"label":"Group synopsis","maxLength":160,"focus":true}')
+      call result.add_input("hq.handling_revisit", _handling_revisit, "below", "hq.handling_text")
+      call result.set_properties("hq.handling_revisit", '{"label":"Defer until tick","maxLength":10}')
+      anchor = button_pair(result, "fields-send", "Reason h", "handling_editor", "h", "Apply o", "handling_apply", "o", "hq.handling_revisit")
+      anchor = button_pair(result, "fields-exit", "Level c", "handling_attention", "c", "Quit q", "quit", "q", anchor)
+      return result
+    end
+    text = content(); offset = _offset; anchor = "notice"
+    do segment = 1 to max(1, _height - 9)
+      excerpt = ""
+      if offset <= length(text) then do
+        last = line_end(text, offset, _width - 2)
+        excerpt = substr(text, offset, max(0, last - offset + 1))
+        offset = line_next(text, last)
+      end
+      call result.add_label("detail" || segment, excerpt, "below", anchor)
+      anchor = "detail" || segment
+    end
+    anchor = button_pair(result, "text-nav", "Back -", "text_back", "-", "More +", "text_more", "+", anchor)
+    if _screen = 0 then do
+      anchor = button_pair(result, "board-staff", "Staff f", "staffdesk", "f", "Mail i", "mail", "i", anchor)
+      anchor = button_pair(result, "board-step", "Next n", "next", "n", "Pause p", "pause", "p", anchor)
+      anchor = button_pair(result, "board-live", "Live r", "resume", "r", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 1 then do
+      anchor = button_pair(result, "entry-nav", "Older [", "entry_earlier", "[", "Newer ]", "entry_later", "]", anchor)
+      anchor = button_pair(result, "entry-act", "Reply a", "reply", "a", "Review v", "review", "v", anchor)
+      anchor = button_pair(result, "entry-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 19 then do
+      anchor = button_pair(result, "mail-nav", "Older [", "mail_earlier", "[", "Newer ]", "mail_later", "]", anchor)
+      anchor = button_pair(result, "mail-list", "Inbox i", "mail_received", "i", "Sent o", "mail_sent", "o", anchor)
+      anchor = button_pair(result, "mail-exit", "Files t", "files", "t", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 3 then do
+      label = "Review v"; action = "review"; key = "v"
+      if review_current() then do
+        label = "Read +"; action = "text_more"; key = "+"
+      end
+      if _review_armed & review_current() then do
+        label = "Approve o"; action = "approve"; key = "o"
+      end
+      anchor = button_pair(result, "proposal-act", label, action, key, "Revise e", "revise", "e", anchor)
+      anchor = button_pair(result, "proposal-drop", "Discard x", "discard", "x", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "proposal-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 4 then do
+      anchor = button_pair(result, "report-nav", "Older [", "report_earlier", "[", "Newer ]", "report_later", "]", anchor)
+      anchor = button_pair(result, "report-act", "Handle h", "report_handle", "h", "Sources s", "report_source", "s", anchor)
+      anchor = button_pair(result, "report-exit", "History y", "report_history", "y", "Menu m", "menu", "m", anchor)
+    end
+    else if _screen = 10 then do
+      anchor = button_pair(result, "original-nav", "Prior [", "report_source_earlier", "[", "Next ]", "report_source_later", "]", anchor)
+      anchor = button_pair(result, "original-files", "Reports h", "reports", "h", "Alerts !", "alerts", "!", anchor)
+      anchor = button_pair(result, "original-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 11 then do
+      anchor = button_pair(result, "alert-nav", "Older [", "alert_earlier", "[", "Newer ]", "alert_later", "]", anchor)
+      anchor = button_pair(result, "alert-act", "Ack a", "alert_ack", "a", "Resume r", "alert_resume", "r", anchor)
+      anchor = button_pair(result, "alert-exit", "Version v", "alert_versions", "v", "Menu m", "menu", "m", anchor)
+    end
+    else if _screen = 12 then do
+      anchor = button_pair(result, "expect-nav", "Older [", "expectation_earlier", "[", "Newer ]", "expectation_later", "]", anchor)
+      anchor = button_pair(result, "expect-files", "Version v", "expectation_versions", "v", "Reports h", "reports", "h", anchor)
+      anchor = button_pair(result, "expect-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 18 then do
+      anchor = button_pair(result, "recovery-retry", "Staff s", "retry_staff", "s", "Turn n", "retry_officers", "n", anchor)
+      anchor = button_pair(result, "recovery-review", "Review v", "review", "v", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "recovery-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 15 then do
+      anchor = button_pair(result, "handling-history-nav", "Older [", "handling_earlier", "[", "Newer ]", "handling_later", "]", anchor)
+      anchor = button_pair(result, "handling-history-files", "Reports h", "reports", "h", "Handle e", "report_handle", "e", anchor)
+      anchor = button_pair(result, "handling-history-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 16 then do
+      anchor = button_pair(result, "expect-version-nav", "Older [", "expectation_revision_earlier", "[", "Newer ]", "expectation_revision_later", "]", anchor)
+      anchor = button_pair(result, "expect-version-files", "Current e", "expectation_current", "e", "Alerts !", "alerts", "!", anchor)
+      anchor = button_pair(result, "expect-version-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 17 then do
+      anchor = button_pair(result, "alert-version-nav", "Older [", "alert_revision_earlier", "[", "Newer ]", "alert_revision_later", "]", anchor)
+      anchor = button_pair(result, "alert-version-files", "Current !", "alert_current", "!", "Report h", "alert_report", "h", anchor)
+      anchor = button_pair(result, "alert-version-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else do
+      if _screen = 5 then anchor = button_pair(result, "order-nav", "Older [", "order_earlier", "[", "Newer ]", "order_later", "]", anchor)
+      else if _screen = 8 then anchor = button_pair(result, "source-nav", "Older [", "source_earlier", "[", "Newer ]", "source_later", "]", anchor)
+      else anchor = button_pair(result, "draft-act", "Compose a", "compose", "a", "Review v", "review", "v", anchor)
+      anchor = button_pair(result, "file-menu", "Chat f", "staffdesk", "f", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "file-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+    end
+    return result

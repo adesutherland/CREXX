@@ -1,0 +1,114 @@
+options levelg
+namespace space_campaign_ui_test
+import rxfnsb
+import rxjson
+import ui
+import ui_contract
+import space_campaign_ui
+
+session = make_space_campaign_session("campaign-test", .uicapabilities())
+step = .int
+found = .int
+call check(session.command_count() = 11, "semantic commands")
+call check(pos("union-carrier", label(session, "ship1")) > 0, "initial Union briefing")
+call check(pos("UCS Resolute", label(session, "ship1")) > 0, "named carrier missing from UI")
+call check(pos("Vale Squadron", label(session, "command")) > 0, "formation name missing from UI")
+call check(pos("Commander Iona Reed", label(session, "command")) > 0, "staff officer missing from UI")
+call check(pos("HQ disposition", label(session, "systems")) > 0, "route disposition missing from UI")
+call check(pos("age 0 ticks", label(session, "ship1")) > 0, "initial observation age missing")
+call check(pos("league-raider", label(session, "ship4")) = 0, "enemy state leaked")
+call check(session.invoke("campaign.carrier_hold") = 0, "carrier hold command")
+call check(session.pump() = 1, "carrier hold processed")
+call check(pos("accepted", label(session, "notice")) > 0, "order acceptance notice")
+call check(pos("pending radio", label(session, "order1")) > 0, "order pending state")
+call check(session.invoke("campaign.next") = 0, "next tick command")
+call check(session.pump() = 1, "next tick processed")
+call check(pos("tick 1 of 32", label(session, "clock")) > 0, "clock advanced")
+call check(pos("zone 1", label(session, "ship1")) > 0, "new hold order applied before movement")
+call check(pos("age 1 ticks", label(session, "ship1")) > 0, "unrefreshed home position lost its age")
+call check(pos("delivered", label(session, "order1")) > 0, "order delivery recorded")
+call check(session.invoke("campaign.day") = 0, "next day command")
+call check(session.pump() = 1, "next day processed")
+call check(pos("tick 5 of 32", label(session, "clock")) > 0, "four ticks advanced")
+
+message = make_space_campaign_session("campaign-message-test", .uicapabilities())
+call check(message.invoke("campaign.carrier_message") = 0, "plain message command")
+call check(message.pump() = 1, "plain message processed")
+call check(pos("pending radio", label(message, "message1")) > 0, "plain message pending state")
+call check(message.invoke("campaign.next") = 0, "plain message delivery tick")
+call check(message.pump() = 1, "plain message delivery processed")
+call check(pos("delivered", label(message, "message1")) > 0, "plain message delivery shown")
+
+feature = .space_campaign_feature()
+body = .uipayload()
+long = ""
+do step = 1 to 161
+  long = long || "x"
+end
+call body.put_text("node", "message.text")
+call body.put_text("value", long)
+unused = feature.update(.uimessage("widget.value.committed", body))
+unused = feature.update(.uimessage("campaign.carrier_message.requested", .uipayload()))
+call check(jsoncount(feature.briefing(), "sent_messages") = 0, "invalid edit sent stale message draft")
+call check(pos("Correct the message", label_feature(feature, "notice")) > 0, "invalid draft rejection not visible")
+body = .uipayload()
+call body.put_text("node", "message.text")
+call body.put_text("value", "Route may be contested")
+unused = feature.update(.uimessage("widget.value.committed", body))
+unused = feature.update(.uimessage("campaign.carrier_message.requested", .uipayload()))
+call check(jsonget(feature.briefing(), "sent_messages[1].text") = "Route may be contested", "valid edit did not replace draft")
+
+remote = make_space_campaign_session("campaign-remote-test", .uicapabilities())
+do step = 1 to 21
+  call check(remote.invoke("campaign.next") = 0, "remote journey command")
+  call check(remote.pump() = 1, "remote journey step")
+end
+call check(pos("system 2", label(remote, "ship1")) > 0, "carrier remote report reached headquarters")
+call check(pos("system 1", label(remote, "ship3")) > 0, "scout returned home with report")
+call check(pos("Reports received at HQ:", label(remote, "reports-heading")) > 0, "received report list absent")
+found = view_has_text(remote, "union-scout reports union-carrier")
+do step = 1 to 10 while \found
+  call check(remote.invoke("campaign.report_earlier") = 0, "earlier report command")
+  call check(remote.pump() = 1, "earlier report processed")
+  found = view_has_text(remote, "union-scout reports union-carrier")
+end
+call check(found, "delivered carrier report not reachable in reader")
+call check(view_has_text(remote, ", sent t"), "report dispatch time missing from disposition")
+call check(remote.invoke("campaign.carrier_hold") = 0, "remote carrier order command")
+call check(remote.pump() = 1, "remote carrier order processed")
+call check(pos("pending courier dispatch", label(remote, "order1")) > 0, "remote order queued for scout")
+call check(remote.invoke("campaign.next") = 0, "courier dispatch step")
+call check(remote.pump() = 1, "courier dispatch processed")
+call check(pos("aboard courier", label(remote, "order1")) > 0, "courier loaded remote order")
+say "PASS: space campaign session"
+exit 0
+
+label: procedure = .string
+  arg session = .uisession, id = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_text(index)
+  end
+  return ""
+
+view_has_text: procedure = .int
+  arg session = .uisession, fragment = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if pos(fragment, view.node_text(index)) > 0 then return 1
+  end
+  return 0
+
+label_feature: procedure = .string
+  arg feature = .space_campaign_feature, id = .string
+  view = feature.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_text(index)
+  end
+  return ""
+
+check: procedure = .void
+  arg ok = .int, description = .string
+  if ok then return
+  say "FAIL:" description
+  exit 1

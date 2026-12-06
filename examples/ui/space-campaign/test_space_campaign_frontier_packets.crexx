@@ -1,0 +1,215 @@
+/* Actual officer envelopes, two sealed couriers and durable custody recovery. */
+options levelg
+namespace space_campaign_frontier_packets_test
+import rxfnsb
+import rxjson
+import rxid
+import rxfs
+import space_campaign_frontier_coordinator
+import space_campaign_frontier_store
+
+path = "frontier-packets-" || rxid..uuid4()
+owner = .frontier_coordinator(0, mapping())
+store = .frontier_journal_store(path)
+loaded = store.load(); saved = 0
+call check(store.held() & jsonget(loaded, "status") = "ready", "packet store unavailable")
+call check(owner.dispatch_order(1, "hold", 1, "PRIVATE-HQ-PACKET-CONTEXT") > 0, "command trigger setup failed")
+call persist(owner, store, saved)
+opening = 0
+old_ticket = 0
+turn = .int; decision = .int
+request = .string; input = .string; response = .string; mode = .string
+captain = .int; ticket = .int; attempt = .int
+old_attempt = .int; old_request = .string; before = .string; bad = .string; witness = .string
+
+do turn = 1 to 7
+  call check(owner.begin_turn() = 1, "packet turn unavailable")
+  call persist(owner, store, saved)
+  if turn = 3 then do
+    old_ticket = ship_ticket(owner, 3)
+    old_request = owner.request(old_ticket)
+    old_attempt = jsonget(old_request, "attempt") as .int
+    call persist(owner, store, saved)
+    before = owner.referee_witness()
+    call restart(owner, store, saved, path)
+    call check(owner.referee_witness() = before & owner.retry_after_restart() = 1, "pending custody restart changed projections")
+    call persist(owner, store, saved)
+    call check(owner.accept_response(old_ticket, old_attempt, '{"course":"hold"}') = -1, "old custody completion survived restart")
+  end
+  do decision = 1 to 40
+    if \owner.resolving() then leave
+    request = owner.next_request()
+    call check(request \= "", "required packet officer request missing")
+    call persist(owner, store, saved)
+    ticket = jsonget(request, "ticket") as .int; attempt = jsonget(request, "attempt") as .int
+    input = owner.decision_input(ticket)
+    captain = 0
+    if jsonget(input, "ship") \= "" then captain = jsonget(input, "ship") as .int
+    if captain > 0 then call check(pos("PRIVATE-HQ-PACKET-CONTEXT", jsonget(request, "prompt")) = 0 & pos("PRIVATE-COMMODORE-REASON", jsonget(request, "prompt")) = 0, "captain prompt disclosed private command prose")
+    if turn = 3 & ticket = old_ticket then call check(attempt = old_attempt + 1 & jsonget(request, "prompt") = jsonget(old_request, "prompt"), "custody retry changed frozen prompt or reused attempt")
+    packets = '[]'
+    if captain = 0 & jsonget(input, "squadron") = "1" & turn = 1 then packets = '[{"action":"inquiry","recipient":"captain-4","route":1,"topic":"status","reason":"PRIVATE-COMMODORE-REASON"}]'
+    if captain = 0 & jsonget(input, "squadron") = "1" & turn = 3 then packets = '[{"action":"retransmit","message_id":' || own_message(input) || ',"reason":"Delivery remains uncertain"}]'
+    handle = held_kind(input, "inquiry")
+    if (captain = 1 & (turn = 2 | turn = 4)) | (captain = 3 & (turn = 3 | turn = 5)) then do
+      target = 3
+      if captain = 3 then target = 6
+      call check(handle > 0, "expected sealed courier copy absent")
+      packets = '[{"action":"transfer","handle":' || handle || ',"to_ship":' || target || ',"reason":"Pass the sealed routing header"}]'
+    end
+    if captain = 6 & (turn = 4 | turn = 6) then do
+      call check(handle > 0, "second courier copy absent")
+      packets = '[{"action":"deliver","handle":' || handle || ',"reason":"Attempt delivery to the named officer"}]'
+    end
+    if captain = 4 & turn = 5 then do
+      source = received_inquiry(input)
+      call check(source > 0, "delivered inquiry did not wake addressee")
+      packets = '[{"action":"reply","reply_to":' || source || ',"reply_scope":"officer","route":1,"topic":"status","reason":"PRIVATE-REPLY-REASON"}]'
+    end
+    if captain = 4 & turn = 6 then do
+      handle = held_kind(input, "reply")
+      call check(handle > 0, "new reply copy absent")
+      packets = '[{"action":"deliver","handle":' || handle || ',"reason":"Dispatch the typed reply"}]'
+    end
+    if captain > 0 then response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Keep the packet fixture local","report":"","packet_actions":' || packets || '}'
+    else if jsonget(input, "squadron") \= "" then response = '{"directives":[],"report_handling":' || handling(input) || ',"packet_actions":' || packets || '}'
+    else do
+      opening = opening + 1
+      response = '{"orders":[{"squadron":' || opening + 2 || ',"mission":"hold","destination":5,"reason":"Retain the opening League force"}]}'
+    end
+    if turn = 1 & captain = 0 & jsonget(input, "squadron") = "1" & attempt = 1 then do
+      bad = left(response, length(response) - 2) || ',{"action":"retransmit","message_id":9999999999,"reason":"Invalid final large ID"}]}'
+      before = owner.referee_witness()
+      call check(owner.accept_response(ticket, attempt, bad) = 0 & owner.referee_witness() = before, "large final packet ID threw or changed earlier packet state")
+      call persist(owner, store, saved)
+      request = owner.request(ticket); attempt = jsonget(request, "attempt") as .int
+      call persist(owner, store, saved)
+    end
+    if turn = 2 & captain = 1 & attempt = 1 then do
+      bad_packets = left(packets, length(packets) - 1) || ',{"action":"deliver","handle":' || handle || ',"reason":"Conflicting final request"}]'
+      bad = '{"course":"outward","posture":"scan","destination":0,"target":0,"reason":"Earlier tactical member","report":"","packet_actions":' || bad_packets || '}'
+      before = owner.referee_witness()
+      call check(owner.accept_response(ticket, attempt, bad) = 0 & owner.referee_witness() = before, "invalid final packet action changed custody, diary or posture")
+      call persist(owner, store, saved)
+      request = owner.request(ticket); attempt = jsonget(request, "attempt") as .int
+      call persist(owner, store, saved)
+    end
+    call check(owner.accept_response(ticket, attempt, response) = 1, "valid packet envelope refused")
+    call persist(owner, store, saved)
+  end
+  call check(\owner.resolving() & owner.tick() = turn, "packet turn did not close")
+  witness = owner.referee_witness()
+  if turn < 5 then call check(received_inquiry(jsonget(witness, "captains[4]")) = 0, "inquiry delivered before two custody legs")
+  if turn = 4 then do
+    call restart(owner, store, saved, path)
+    call check(owner.referee_witness() = witness, "committed custody restart changed projections or duplicated requests")
+  end
+  if turn >= 5 then do
+    call check(received_inquiry(jsonget(witness, "captains[4]")) > 0, "two-courier inquiry never arrived")
+    call check(pos("PRIVATE-COMMODORE-REASON", jsonget(witness, "captains[4]")) = 0 & pos("PRIVATE-HQ-PACKET-CONTEXT", jsonget(witness, "captains[4]")) = 0, "recipient learned private command rationale")
+  end
+  if turn < 6 then call check(jsonget(inquiry_outbox(jsonget(witness, "commanders[1]")), "confirmed_tick") = "-1", "sender learned remote receipt before physical confirmation")
+end
+witness = owner.referee_witness()
+call check(jsonget(inquiry_outbox(jsonget(witness, "commanders[1]")), "confirmed_tick") = "6", "physical receipt confirmation date lost")
+call check(inquiry_count(jsonget(witness, "captains[4]")) = 1, "retransmitted copy created duplicate received message")
+call check(pos("PRIVATE-REPLY-REASON", jsonget(witness, "commanders[1].messages")) = 0, "reply leaked its author's private reason")
+call check(pos("Observed t5", jsonget(witness, "commanders[1].messages")) > 0, "typed reply did not preserve frozen physical observation time")
+call restart(owner, store, saved, path)
+call check(owner.referee_witness() = witness, "final file replay changed messages, custody or role projections")
+call check(store.close() = 1 & rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0, "packet fixture files not cleaned")
+say "PASS: journalled typed vessel packets, two couriers and restart"
+exit 0
+
+persist: procedure = .void
+  arg expose owner = .frontier_coordinator, expose store = .frontier_journal_store, expose saved = .int
+  count = owner.journal_count()
+  if count = saved then return
+  entries = '['
+  do index = saved + 1 to count
+    if index > saved + 1 then entries = entries || ','
+    entries = entries || owner.journal_entry(index)
+  end
+  call check(store.append(store.sequence() + 1, entries || ']') = 1, "packet command frame append failed")
+  saved = count
+  return
+
+restart: procedure = .void
+  arg expose owner = .frontier_coordinator, expose store = .frontier_journal_store, expose saved = .int, path = .string
+  call check(store.close() = 1, "packet checkpoint close failed")
+  store = .frontier_journal_store(path)
+  loaded = store.load()
+  call check(jsonget(loaded, "status") = "ready", "packet checkpoint load failed")
+  owner = restore_frontier_coordinator(jsonget(loaded, "record")); saved = store.count()
+  return
+
+held_kind: procedure = .int
+  arg input = .string, kind = .string
+  do index = 1 to jsoncount(input, "held_packets")
+    packet = jsonget(input, "held_packets[" || index || "]")
+    if jsonget(packet, "kind") = kind & jsonget(packet, "status") = "held" then return jsonget(packet, "handle") as .int
+  end
+  return 0
+
+own_message: procedure = .int
+  arg input = .string
+  return jsonget(inquiry_outbox(input), "id") as .int
+
+inquiry_outbox: procedure = .string
+  arg input = .string
+  do index = 1 to jsoncount(input, "outbox")
+    if jsonget(input, "outbox[" || index || "].kind") = "inquiry" then return jsonget(input, "outbox[" || index || "]")
+  end
+  return '{}'
+
+received_inquiry: procedure = .int
+  arg input = .string
+  do index = 1 to jsoncount(input, "messages")
+    if jsonget(input, "messages[" || index || "].kind") = "inquiry" then return jsonget(input, "messages[" || index || "].id") as .int
+  end
+  return 0
+
+inquiry_count: procedure = .int
+  arg input = .string
+  count = 0
+  do index = 1 to jsoncount(input, "messages")
+    if jsonget(input, "messages[" || index || "].kind") = "inquiry" then count = count + 1
+  end
+  return count
+
+ship_ticket: procedure = .int
+  arg owner = .frontier_coordinator, ship = .int
+  do index = 1 to owner.decision_count()
+    ticket = owner.decision_ticket(index)
+    if jsonget(owner.decision_input(ticket), "ship") = (ship || "") then return ticket
+  end
+  call check(0, "required courier ticket missing")
+  return 0
+
+handling: procedure = .string
+  arg input = .string
+  result = '['
+  do index = 1 to jsoncount(input, "report_docket.pending.reports")
+    if index > 1 then result = result || ','
+    result = result || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Retain dated reports locally","text":"","revisit_tick":0,"attention":"routine"}'
+  end
+  return result || ']'
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

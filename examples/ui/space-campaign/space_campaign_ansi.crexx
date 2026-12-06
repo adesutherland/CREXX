@@ -1,0 +1,7 @@
+options levelg
+namespace space_campaign_ansi
+import ui_ansi
+import space_campaign_ui
+session = make_space_campaign_session("ansi-space-campaign", ui_ansi..capabilities())
+driver = .ansidriver()
+exit driver.run(session)

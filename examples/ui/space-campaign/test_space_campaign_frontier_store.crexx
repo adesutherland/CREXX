@@ -1,0 +1,134 @@
+/* Maintained wire/recovery oracle; every path belongs to one fresh directory. */
+options levelg
+namespace space_campaign_frontier_store_test
+import rxfnsb
+import rxjson
+import rxfs
+import space_campaign_frontier_store
+
+arg args = .string[]
+directory = "frontier-store-fixture-" || random(10000, 99999) || random(10000, 99999)
+if args[0] > 0 then directory = args[1]
+if rxfs..mkdir(directory) \= 0 then do
+  say "FAIL: fixture requires a fresh directory"
+  exit 1
+end
+failures = 0
+path = directory || "/commands.campaign"
+one = '[{"id":1,"kind":"init","data":{"variant":0}}]'
+long_text = copies("Dated café 🙂 report. ", 1800) || "EXACT-FINAL-TAIL"
+two = '[{"id":2,"kind":"staff_snapshot","data":{"text":' || jsonquote(long_text) || '}},' || '0A'x || '{"id":3,"kind":"commit","data":{"tick":1}}]'
+first_wire = frame(1, 1, 1, one as .binary)
+second_wire = frame(2, 2, 2, two as .binary)
+expected = binconcat(first_wire, second_wire)
+
+store = .frontier_journal_store(path)
+loaded = store.load()
+failures = failures + check(store.held() = 1 & jsonget(loaded, "status") = "ready" & jsontype(loaded, "record") = "null", "new store is not an owned empty journal")
+contender = .frontier_journal_store(path)
+failures = failures + check(contender.held() = 0 & jsonget(contender.load(), "status") = "error", "second writer acquired the same journal")
+failures = failures + check(contender.close() = 1 & store.held() = 1, "failed contender released another writer")
+failures = failures + check(store.append(1, one) = 1 & store.count() = 1 & store.sequence() = 1, "first complete command append failed")
+before = readbinary(path)
+failures = failures + check(store.append(1, one) = -1, "duplicate command sequence admitted")
+failures = failures + check(store.append(3, two) = -1, "skipped command sequence admitted")
+failures = failures + check(store.append(2, '[{"id":2,"kind":"valid","data":{}},{"id":4,"kind":"bad-final","data":{}}]') = -1, "invalid final entry admitted")
+failures = failures + check(store.append(2, '[{"id":2,"kind":"duplicate","data":{"id":1,"\u0069d":2}}]') = -1, "nested decoded duplicate member admitted")
+failures = failures + check(bincompare(readbinary(path), before) = 0 & store.count() = 1, "failed command preflight changed durable bytes or counters")
+failures = failures + check(store.append(2, two) = 1 & store.count() = 3 & store.sequence() = 2, "large Unicode/multiline command failed")
+failures = failures + check(jsonget(store.load(), "status") = "error", "startup-only load emitted an incomplete cached record after append")
+failures = failures + check(store.close() = 1 & store.close() = 1, "checked writer close is not idempotent")
+failures = failures + check(bincompare(readbinary(path), expected) = 0, "wire differs from independent byte-length frame oracle")
+failures = failures + check(rxfs..pathkind(rxfs..abspath(path)) = 1, "reopen fixture lost its existing absolute regular file")
+store = .frontier_journal_store(path)
+loaded = store.load()
+failures = failures + check(jsonget(loaded, "status") = "ready" & store.count() = 3 & store.sequence() = 2, "complete framed journal did not reload")
+failures = failures + check(jsonget(loaded, "record.schema") = "SC-COORD-1" & jsonget(loaded, "record.entries[2].data.text") = long_text, "exact full Unicode replay content lost")
+failures = failures + check(jsonget(loaded, "valid_bytes") = (binlength(expected) || "") & jsonget(loaded, "tail_bytes") = "0", "valid frame byte accounting wrong")
+failures = failures + check(store.close() = 1, "recovered writer close failed")
+
+/* A footer torn after one committed frame retains only that complete command. */
+torn_path = directory || "/torn.campaign"
+torn = binconcat(first_wire, binsubstr(second_wire, 1, binlength(second_wire) - 12))
+written = writebinary(torn_path, torn)
+store = .frontier_journal_store(torn_path)
+loaded = store.load()
+failures = failures + check(jsonget(loaded, "status") = "torn" & store.count() = 1 & store.sequence() = 1, "torn command became replay-visible")
+failures = failures + check(jsoncount(loaded, "record.entries") = 1 & jsonget(loaded, "valid_bytes") = (binlength(first_wire) || ""), "valid committed prefix lost")
+failures = failures + check(store.append(2, two) = -1, "unrepaired torn file accepted another append")
+written = writebinary(torn_path || ".repair", "interrupted repair scratch" as .binary)
+failures = failures + check(store.repair() = 1 & bincompare(readbinary(torn_path), first_wire) = 0, "tail repair did not retain exact committed prefix")
+failures = failures + check(store.append(2, two) = 1 & store.close() = 1, "repaired writer could not append the next complete command")
+failures = failures + check(bincompare(readbinary(torn_path), expected) = 0, "repaired continuation repeated or lost a command")
+
+/* An empty or interrupted FIRST append must let control create its init. */
+empty_path = directory || "/empty.campaign"
+written = writebinary(empty_path, "" as .binary)
+store = .frontier_journal_store(empty_path)
+loaded = store.load()
+failures = failures + check(jsonget(loaded, "status") = "ready" & jsontype(loaded, "record") = "null", "zero-byte journal produced an unrestorable empty coordinator record")
+failures = failures + check(store.append(1, one) = 1 & store.close() = 1, "zero-byte journal could not start its init")
+do variant = 1 to 3
+  count = 20
+  if variant = 2 then count = 45 + 7
+  if variant = 3 then count = binlength(first_wire) - 1
+  partial_path = directory || "/first-" || variant || ".campaign"
+  written = writebinary(partial_path, binsubstr(first_wire, 1, count))
+  store = .frontier_journal_store(partial_path)
+  loaded = store.load()
+  failures = failures + check(jsonget(loaded, "status") = "torn" & jsontype(loaded, "record") = "null" & store.count() = 0, "partial first command did not return a null replay prefix")
+  failures = failures + check(store.repair() = 1 & binlength(readbinary(partial_path)) = 0, "partial first command was not repaired to empty")
+  failures = failures + check(store.append(1, one) = 1 & store.close() = 1, "partial-first recovery could not admit init exactly once")
+end
+
+/* Complete malformed data and damaged middle framing are never tail repair. */
+bad_path = directory || "/bad.campaign"
+bad = binconcat(first_wire, frame(2, 2, 1, '[{"id":9,"kind":"wrong-id","data":{}}]' as .binary))
+written = writebinary(bad_path, bad)
+store = .frontier_journal_store(bad_path)
+loaded = store.load()
+failures = failures + check(jsonget(loaded, "status") = "error" & jsontype(loaded, "record") = "null" & store.repair() = -1, "malformed complete frame was treated as torn tail")
+failures = failures + check(store.close() = 1 & bincompare(readbinary(bad_path), bad) = 0, "malformed journal was changed")
+bad = binconcat(first_wire, ("SCJ1 0000000002 0000100000 0000000002 000001" || '0A'x || '[') as .binary)
+bad = binconcat(bad, frame(3, 3, 1, '[{"id":3,"kind":"surviving-later","data":{}}]' as .binary))
+written = writebinary(bad_path, bad)
+store = .frontier_journal_store(bad_path)
+loaded = store.load()
+failures = failures + check(jsonget(loaded, "status") = "error" & store.repair() = -1, "damaged middle length swallowed a surviving later frame")
+failures = failures + check(store.close() = 1 & bincompare(readbinary(bad_path), bad) = 0, "damaged middle was destructively repaired")
+bad = frame(1, 1, 1, 'FF'x as .binary)
+written = writebinary(bad_path, bad)
+store = .frontier_journal_store(bad_path)
+failures = failures + check(jsonget(store.load(), "status") = "error" & store.close() = 1, "invalid UTF8 payload escaped bounded error handling")
+
+/* Open failure poisons this owner, even if the obstacle is later removed. */
+blocked = directory || "/blocked.campaign"
+store = .frontier_journal_store(blocked)
+loaded = store.load()
+failures = failures + check(rxfs..mkdir(blocked) = 0, "cannot establish append-open failure fixture")
+failures = failures + check(store.append(1, one) = -1, "directory was opened as an append journal")
+ignored = rxfs..rmdir(blocked)
+failures = failures + check(store.append(1, one) = -1 & jsonget(store.load(), "status") = "error" & store.close() = 1, "I/O failure silently resumed this owner")
+
+files = .string[]
+file_count = rxfs..listdir(directory, files)
+do index = 1 to file_count
+  failures = failures + check(rxfs..delete(directory || "/" || files[index]) = 0, "fixture file cleanup failed")
+end
+failures = failures + check(rxfs..rmdir(directory) = 0, "fixture directory cleanup failed")
+if failures > 0 then exit 1
+say "PASS: framed journal deltas, recovery and exclusive writer"
+exit 0
+
+frame: procedure = .binary
+  arg sequence = .int, first = .int, count = .int, payload = .binary
+  fields = right(sequence, 10, "0") || " " || right(binlength(payload), 10, "0") || " " || right(first, 10, "0") || " " || right(count, 6, "0") || '0A'x
+  result = ("SCJ1 " || fields) as .binary
+  result = binconcat(result, payload)
+  return binconcat(result, ('0A'x || "SCJ1-END " || fields) as .binary)
+
+check: procedure = .int
+  arg valid = .int, message = .string
+  if valid then return 0
+  say "FAIL:" message
+  return 1

@@ -1,0 +1,268 @@
+/* Real files, command frames and deterministic recovery without a model. */
+options levelg
+namespace space_campaign_frontier_recovery_test
+import rxfnsb
+import rxjson
+import rxid
+import rxfs
+import space_campaign_frontier_control
+import space_campaign_frontier_coordinator
+import space_campaign_frontier_store
+
+base = getenv("TMPDIR")
+if base = "" then base = "."
+path = base || "/crexx-campaign-recovery-" || rxid..uuid4()
+failed_path = path || ".failure"
+call legacy_budget_restart(path || ".policy12")
+control = .frontier_control(path, 0, mapping())
+call check(control.ready() & control.storage_held() & \control.restored(), "new durable control unavailable")
+contender = .frontier_control(path)
+call check(\contender.ready() & \contender.storage_held(), "second writer entered the campaign")
+call check(contender.close() = 1, "failed contender did not close")
+request = control.staff_request("Opening estimate?")
+reply = control.accept_staff(jsonget(request, "ticket") as .int, 1, '{"advice":"RESTART-RETRIEVAL-CONTEXT","internal_notes":"PRIVATE-STAFF-RESTART"}')
+advice_entry = jsonget(reply, "entry_id") as .int
+call check(jsonget(reply, "status") = "reply", "opening advice failed")
+call check(control.begin_turn() = 1, "pending officer setup failed")
+role_request = control.next_request()
+role_ticket = jsonget(role_request, "ticket") as .int
+role_attempt = jsonget(role_request, "attempt") as .int
+request = control.staff_request("Revisit the recorded estimate?", advice_entry)
+staff_ticket = jsonget(request, "ticket") as .int
+reply = control.accept_staff(staff_ticket, 1, '{"conversation":{"id":' || advice_entry || ',"offset":1}}')
+staff_attempt = jsonget(reply, "attempt") as .int
+staff_prompt = jsonget(reply, "prompt")
+call check(pos("RESTART-RETRIEVAL-CONTEXT", staff_prompt) > 0 & pos("PRIVATE-STAFF-RESTART", staff_prompt) = 0, "frozen retrieval setup failed")
+briefing = control.human_briefing()
+conversation = control.conversation_page(0, 8)
+call check(control.close() = 1 & control.close() = 1, "initial durable close not idempotent")
+record = saved_record(path)
+expected = restore_frontier_coordinator(record)
+original_truth = expected.referee_witness()
+
+/* Loading emits no request: a distinct restart command invalidates the old
+ * attempts, preserving all projections and the private frozen consultation. */
+control = .frontier_control(path)
+call check(control.ready() & control.restored(), "pending campaign did not restore")
+call check(control.human_briefing() = briefing & control.conversation_page(0, 8) = conversation, "restart changed authorised HQ projections")
+call check(jsonget(control.recovery_status(), "staff") = "1" & jsonget(control.recovery_status(), "officers") = "1", "orphaned work was not offered explicitly")
+call check(expected.retry_after_restart() = 1 & expected.referee_witness() = original_truth, "restart retry altered physical truth or role knowledge")
+call check(jsonget(control.accept_staff(staff_ticket, staff_attempt, '{"advice":"Old completion"}'), "status") = "stale", "pre-restart staff completion admitted")
+call check(jsonget(expected.accept_staff(staff_ticket, staff_attempt, '{"advice":"Old completion"}'), "status") = "stale", "trusted restart admitted old staff completion")
+call check(control.accept_response(role_ticket, role_attempt, opening(3)) = -1 & expected.accept_response(role_ticket, role_attempt, opening(3)) = -1, "pre-restart officer completion admitted")
+retry = control.retry_staff()
+expected_retry = expected.retry_staff_after_restart()
+call check(retry = expected_retry & jsonget(retry, "prompt") = staff_prompt & (jsonget(retry, "attempt") as .int) = staff_attempt + 1, "staff restart lost frozen prompt/transcript or reused attempt")
+role_retry = control.next_request()
+call check(role_retry = expected.next_request() & jsonget(role_retry, "prompt") = jsonget(role_request, "prompt") & (jsonget(role_retry, "attempt") as .int) = role_attempt + 1, "officer retry lost frozen input or reused attempt")
+reply = control.accept_staff(staff_ticket, staff_attempt + 1, '{"advice":"The same frozen estimate remains dated."}')
+expected_reply = expected.accept_staff(staff_ticket, staff_attempt + 1, '{"advice":"The same frozen estimate remains dated."}')
+call check(reply = expected_reply & control.tick() = 0, "restored advice advanced time")
+call check(control.accept_response(role_ticket, role_attempt + 1, opening(3)) = 1 & expected.accept_response(role_ticket, role_attempt + 1, opening(3)) = 1, "first opening decision refused")
+call check(jsoncount(expected.referee_witness(), "hq2.sent_orders") = 0, "staged first decision dispatched before atomic commit")
+call check(control.close() = 1, "staged decision close failed")
+record = saved_record(path)
+call check(record = expected.journal_record(), "persisted command deltas differ before commit")
+
+/* An accepted staged member survives a second process. It is never requested
+ * again; only the remaining opening ticket reaches its commit boundary. */
+control = .frontier_control(path)
+expected = restore_frontier_coordinator(record)
+call check(expected.retry_after_restart() = 1, "second trusted restart failed")
+request = control.next_request()
+call check(request = expected.next_request() & jsonget(request, "ticket") \= (role_ticket || ""), "restart repeated the staged first ticket")
+ticket = jsonget(request, "ticket") as .int
+attempt = jsonget(request, "attempt") as .int
+call check(control.accept_response(ticket, attempt, opening(4)) = 1 & expected.accept_response(ticket, attempt, opening(4)) = 1, "opening commit refused")
+call finish_turn(control, expected)
+call check(control.tick() = 1 & \control.resolving(), "opening turn did not close")
+call check(rxfs..isfile(path || ".checkpoint"), "completed turn did not publish a private checkpoint")
+checkpoint_document = .jsondocument(readbinary(path || ".checkpoint") as .string)
+call check(checkpoint_document.valid(), "completed-turn checkpoint is malformed")
+checkpoint_root = checkpoint_document.root()
+checkpoint_state = checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "state"))
+call check(jsonget(checkpoint_state, "_count") = "0" & jsoncount(checkpoint_state, "_inputs") = 0 & jsoncount(checkpoint_state, "_frozen_inputs") = 0 & jsoncount(checkpoint_state, "_history_views") = 0, "closed-turn checkpoint retained obsolete officer snapshots")
+checkpoint_owner = .frontier_coordinator
+checkpoint_owner = restore_checkpoint_coordinator(checkpoint_state, checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "init")), checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "count")) as .int, '{"schema":"SC-COORD-1","entries":[]}')
+call check(checkpoint_owner.referee_witness() = expected.referee_witness(), "checkpoint round-trip lost referee, custody or report state")
+call check(checkpoint_owner.client_snapshot(1) = expected.client_snapshot(1) & checkpoint_owner.client_snapshot(2) = expected.client_snapshot(2), "checkpoint round-trip changed a side's authorised view")
+call check(checkpoint_owner.human_briefing() = expected.human_briefing() & checkpoint_owner.conversation_page(0, 8) = expected.conversation_page(0, 8), "checkpoint round-trip changed headquarters context")
+request = control.staff_request("Keep both Union formations at home")
+expected_request = expected.staff_request("Keep both Union formations at home")
+call check(request = expected_request, "stored staff request differs from replay")
+orders = '[' || order(1) || ',' || order(2) || ']'
+response = '{"advice":"Await the dated reports.","orders":' || orders || '}'
+reply = control.accept_staff(jsonget(request, "ticket") as .int, 1, response)
+call check(reply = expected.accept_staff(jsonget(request, "ticket") as .int, 1, response), "exact proposal staging differs from replay")
+proposal_id = jsonget(request, "proposal_id") as .int
+exact = control.proposal(proposal_id, 1)
+call check(jsonget(exact, "status") = "ready" & control.close() = 1, "pre-approval save failed")
+record = saved_record(path)
+call check(record = expected.journal_record(), "pre-approval journal changed")
+
+control = .frontier_control(path)
+expected = restore_frontier_coordinator(record)
+call check(control.checkpoint_recovered(), "completed-turn restart replayed the historical prefix")
+call check(expected.retry_after_restart() = 1 & control.proposal(proposal_id, 1) = exact, "restart retargeted the exact proposal")
+call check(control.approve_proposal(proposal_id, 1) = 1 & expected.approve_proposal(proposal_id, 1) = 1, "restored exact approval refused")
+call check(control.approve_proposal(proposal_id, 1) = -1 & expected.approve_proposal(proposal_id, 1) = -1, "duplicate approval admitted")
+call check(jsoncount(expected.referee_witness(), "hq1.sent_orders") = 2, "approval dispatched a partial or duplicate set")
+call check(control.begin_turn() = 1 & expected.begin_turn() = 1, "physical receipt boundary failed")
+witness = expected.referee_witness()
+call check(jsonget(witness, "commanders[1].command.intent") = "Await dated reports", "approved command did not physically arrive")
+call check(jsonget(witness, "hq1.sent_orders[1].confirmed_tick") = "-1", "recipient delivery instantly informed the sender")
+call check(control.close() = 1, "post-delivery pending turn close failed")
+record = saved_record(path)
+call check(record = expected.journal_record(), "physical delivery/custody journal differs")
+
+control = .frontier_control(path)
+call check(control.checkpoint_recovered(), "checkpoint plus later custody commands did not recover")
+expected = restore_frontier_coordinator(record)
+call check(expected.retry_after_restart() = 1 & expected.referee_witness() = witness, "delivery recovery changed truth, custody or authorised knowledge")
+call finish_turn(control, expected)
+call check(control.begin_turn() = 1 & expected.begin_turn() = 1, "return-confirmation turn failed")
+call check(jsonget(expected.referee_witness(), "hq1.sent_orders[1].confirmed_tick") = "3", "physical return confirmation did not retain its distinct date")
+call check(control.close() = 1, "confirmation boundary close failed")
+record = saved_record(path)
+call check(record = expected.journal_record(), "confirmation journal differs")
+
+/* A short final header is repaired to the complete prior command prefix. */
+call append_tail(path)
+control = .frontier_control(path)
+expected = restore_frontier_coordinator(record)
+call check(expected.retry_after_restart() = 1 & control.ready() & control.restored(), "torn final frame did not recover its valid prefix")
+call check(control.close() = 1 & saved_record(path) = expected.journal_record(), "tail repair lost or duplicated a complete command")
+
+/* Interrupted replacement leaves the prior complete checkpoint usable;
+ * damaged published checkpoint falls back to the authoritative journal. */
+call check(writebinary(path || ".checkpoint.tmp", '{"partial":' as .binary) > 0, "checkpoint scratch fixture failed")
+control = .frontier_control(path)
+call check(control.ready() & control.checkpoint_recovered(), "interrupted checkpoint scratch displaced the complete checkpoint")
+call check(control.close() = 1, "checkpoint scratch restart close failed")
+call check(writebinary(path || ".checkpoint", '{"partial":' as .binary) > 0, "checkpoint corruption fixture failed")
+control = .frontier_control(path)
+call check(control.ready() & control.restored() & \control.checkpoint_recovered(), "damaged checkpoint did not fall back to the journal")
+call check(control.close() = 1, "journal fallback restart close failed")
+
+/* Real append failure: preserve the committed file, replace its path by a
+ * directory, then attempt a journal-changing call. No model effect escapes. */
+control = .frontier_control(failed_path, 0, mapping())
+call check(control.ready() & control.close() = 1, "failure fixture initial save failed")
+before_failure = saved_record(failed_path)
+control = .frontier_control(failed_path)
+call check(control.ready() & control.close() = 1, "failure fixture recovery setup failed")
+before_failure = saved_record(failed_path)
+control = .frontier_control(failed_path)
+call check(control.ready() & jsonget(control.recovery_status(), "staff") = "0" & jsonget(control.recovery_status(), "officers") = "0", "idle recovery offered nonexistent work")
+call check(rxfs..move(failed_path, failed_path || ".preserved") = 0 & rxfs..mkdir(failed_path) = 0, "append failure path setup failed")
+request = control.staff_request("UNCOMMITTED-PRIVATE-INSTRUCTION")
+call check(request = "" & \control.ready() & control.human_briefing() = '{}' & control.current_proposal() = "" & control.next_request() = "" & control.begin_turn() = -1, "failed write exposed uncommitted state or another effect")
+call check(control.close() = 1, "failed writer did not release ownership")
+call check(rxfs..rmdir(failed_path) = 0 & rxfs..move(failed_path || ".preserved", failed_path) = 0, "committed failure prefix restore failed")
+failed_record = saved_record(failed_path)
+call check(pos("UNCOMMITTED-PRIVATE-INSTRUCTION", failed_record) = 0, "failed command entered durable history")
+call check(failed_record = before_failure, "idle restore or failed command appended to the committed journal")
+
+call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0 & rxfs..delete(path || ".checkpoint") = 0 & rxfs..delete(path || ".checkpoint.tmp") = 0 & rxfs..delete(failed_path) = 0 & rxfs..delete(failed_path || ".lock") = 0, "recovery fixture files were not cleaned")
+say "PASS: durable campaign command boundaries and frozen restart recovery"
+exit 0
+
+/* A real old-policy journal retains a staged answer and an abandoned request;
+ * actual control recovery fences the callback before activating policy 13. */
+legacy_budget_restart: procedure = .void
+  arg path = .string
+  legacy = .frontier_coordinator(0, mapping(), "", 12)
+  call check(legacy.begin_turn() = 1, "legacy capacity recovery opening failed")
+  first = legacy.next_request()
+  call check(legacy.accept_response(jsonget(first, "ticket") as .int, 1, opening(3)) = 1, "legacy capacity staged answer failed")
+  pending = legacy.next_request()
+  record = legacy.journal_record()
+  call check(restore_frontier_coordinator(record).journal_record() = record, "legacy capacity raw replay changed before activation")
+  store = .frontier_journal_store(path)
+  loaded = store.load()
+  call check(store.held() & jsonget(loaded, "status") = "ready" & store.append(1, jsonget(record, "entries")) = 1 & store.close() = 1, "legacy capacity journal fixture was not saved")
+  control = .frontier_control(path)
+  trusted = restore_frontier_coordinator(record)
+  call check(control.ready() & control.restored() & trusted.retry_after_restart() = 1 & trusted.activate_policy_v13() = 1, "legacy capacity actual recovery did not upgrade")
+  retry = control.next_request()
+  call check(retry = trusted.next_request() & jsonget(retry, "ticket") = jsonget(pending, "ticket") & jsonget(retry, "attempt") = "2", "legacy capacity recovery repeated staged work or lost the pending ticket")
+  call check(jsonget(retry, "prompt") = jsonget(pending, "prompt"), "capacity-only recovery changed frozen facts or history")
+  call check(control.accept_response(jsonget(pending, "ticket") as .int, 1, opening(4)) = -1, "legacy capacity recovery admitted the pre-restart callback")
+  call check(control.close() = 1 & saved_record(path) = trusted.journal_record(), "legacy capacity activation or retry was not durable")
+  call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0, "legacy capacity recovery files were not cleaned")
+  return
+
+saved_record: procedure = .string
+  arg path = .string
+  store = .frontier_journal_store(path)
+  call check(store.held(), "trusted saved-record reader could not acquire writer ownership")
+  loaded = store.load()
+  call check(jsonget(loaded, "status") = "ready" & jsontype(loaded, "record") = "object", "trusted saved-record reader found no complete journal")
+  result = jsonget(loaded, "record")
+  call check(store.close() = 1, "trusted saved-record reader close failed")
+  return result
+
+finish_turn: procedure = .void
+  arg expose control = .frontier_control, expose expected = .frontier_coordinator
+  do decision = 1 to 40
+    if \control.resolving() then return
+    request = control.next_request()
+    call check(request \= "" & request = expected.next_request(), "recovered officer request differs")
+    ticket = jsonget(request, "ticket") as .int
+    attempt = jsonget(request, "attempt") as .int
+    input = expected.decision_input(ticket)
+    response = .string
+    if jsonget(input, "ship") \= "" then response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Preserve the recovery fixture position","report":""}'
+    else do
+      report_action = "note"; report_text = ""; report_reason = "Retain received evidence locally"
+      if pos("Communications are your responsibility.", jsonget(request, "prompt")) > 0 then do
+        report_action = "forward"
+        report_text = "Dated captain evidence forwarded under the recovery fixture communications duty"
+        report_reason = "Preserve and forward the received source"
+      end
+      actions = '['
+      do index = 1 to jsoncount(input, "report_docket.pending.reports")
+        if index > 1 then actions = actions || ','
+        actions = actions || '{"action":' || jsonquote(report_action) || ',"reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":' || jsonquote(report_reason) || ',"text":' || jsonquote(report_text) || ',"revisit_tick":0,"attention":"routine"}'
+      end
+      response = '{"directives":[],"report_handling":' || actions || ']}'
+      if (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "order_handling.status") = "provisional" & jsonget(input, "command.mission") = "hold" then
+        response = left(response, length(response) - 1) || ',"order_handling":{"status":"adopted","reason":"Retain the existing holding dispositions under the delivered order","correspondence":"","text":""}}'
+    end
+    call check(control.accept_response(ticket, attempt, response) = 1 & expected.accept_response(ticket, attempt, response) = 1, "recovered officer decision refused")
+  end
+  call check(0, "recovery fixture exceeded bounded officer decisions")
+  return
+
+append_tail: procedure = .void
+  arg path = .string
+  bytes = binconcat(readbinary(path), "SCJ" as .binary)
+  call check(writebinary(path, bytes) = binlength(bytes), "torn tail fixture write failed")
+  return
+
+opening: procedure = .string
+  arg squad = .int
+  return '{"orders":[{"squadron":' || squad || ',"mission":"hold","destination":5,"reason":"Retain the opening League force"}]}'
+
+order: procedure = .string
+  arg squad = .int
+  return '{"squadron":' || squad || ',"mission":"hold","destination":1,"intent":"Await dated reports","objectives":["Preserve the initial formation"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

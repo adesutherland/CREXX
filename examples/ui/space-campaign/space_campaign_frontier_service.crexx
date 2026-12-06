@@ -1,0 +1,281 @@
+/* Single authoritative owner. Only authenticated side JSON leaves this service. */
+options levelg
+namespace space_campaign_frontier_service expose frontier_service frontier_wire_reply
+import rxfnsb
+import rxjson
+import concurrency
+import space_campaign_frontier_control
+import space_campaign_frontier_model
+import space_campaign_frontier_wire
+
+frontier_wire_reply: procedure = .string
+  arg result = .string, command_id = ""
+  if result = "" then result = '{"error":"Record unavailable."}'
+  result = frontier_json_line(result)
+  if result = "" then result = '{"error":"Invalid service result."}'
+  status = "ok"; code = ""
+  if jsonget(result, "error") \= "" then do
+    status = "error"; code = "request_refused"
+  end
+  return '{"schema":"SC-CLIENT-1","status":' || jsonquote(status) || ',"code":' || jsonquote(code) || ',"command_id":' || jsonquote(command_id) || ',"result":' || result || '}'
+
+service_keys: procedure = .int
+  arg object = .string, allowed = .string, required = ""
+  index = .int; previous = .int
+  document = .jsondocument(object)
+  if \document.valid() | document.node_type(document.root()) \= "object" | document.node_count() > 8192 then return 0
+  nodes = .int[]; children = .int[]; depths = .int[]
+  nodes[1] = document.root(); depths[1] = 1; count = 1; cursor = 1
+  do while cursor <= count
+    node = nodes[cursor]; size = document.children(node, children)
+    if size < 0 | count + size > 8192 then return 0
+    if document.node_type(node) = "object" & size > 256 then return 0
+    if document.node_type(node) = "object" then do index = 1 to size
+      name = document.node_name(children[index])
+      if cursor = 1 & wordpos(name, allowed) = 0 then return 0
+      do previous = 1 to index - 1
+        if document.node_name(children[previous]) = name then return 0
+      end
+    end
+    do index = 1 to size
+      if depths[cursor] >= 32 then return 0
+      count = count + 1; nodes[count] = children[index]; depths[count] = depths[cursor] + 1
+    end
+    cursor = cursor + 1
+  end
+  do index = 1 to words(required)
+    if document.member(document.root(), word(required, index)) = 0 then return 0
+  end
+  return 1
+
+service_elapsed: procedure = .int
+  arg now_us = .int, started_us = .int
+  elapsed = now_us - started_us
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  return elapsed
+
+frontier_service: class
+  _campaign = .frontier_control
+  _tokens = .string[]
+  _mode = .string
+  _debug = .int
+  _debug_cursor = .int
+  _ready = .int
+  _pool = .taskpool
+  _scope = .taskscope
+  _tasks_open = .int
+  _tasks = .task[]
+  _busy = .int[]
+  _expired = .int[]
+  _ticket = .int[]
+  _attempt = .int[]
+  _started = .int[]
+  _last_tick = .int
+  _turn_started = .int
+  _technical_hold = .int
+  _provider = .string
+  _model = .string
+  _timeout_ms = .int
+
+  *: factory
+    arg path = .string, mode = .string, union_token = .string, league_token = .string, debug = 0, provider = "ollama", model = "gemma4:latest", timeout_ms = 120000, scenario = ""
+    _ready = 0; _tasks_open = 0; _debug = debug; _debug_cursor = 0; _mode = mode
+    _provider = provider; _model = model; _timeout_ms = timeout_ms
+    _tokens[1] = union_token; _tokens[2] = league_token
+    if length(union_token) < 16 | length(league_token) < 16 | union_token = league_token then return
+    if timeout_ms < 1000 | timeout_ms > 600000 then return
+    _campaign = .frontier_control(path, 0, "", scenario)
+    if \_campaign.ready() then return
+    call _campaign.defer_checkpoints()
+    if _campaign.configure_client_mode(mode, timeout_ms) \= 1 then return
+    _pool = .taskpool.local(2, 4)
+    _scope = .taskscope.collectall(_pool, -1)
+    _tasks_open = 1
+    do slot = 1 to 2
+      _busy[slot] = 0; _expired[slot] = 0; _ticket[slot] = 0; _attempt[slot] = 0; _started[slot] = 0
+    end
+    _last_tick = time("us"); _turn_started = _last_tick; _technical_hold = 0; _ready = 1
+    /* The control has reissued pending officer tickets. Resume that same
+     * turn after recovery; only a real provider failure creates a hold. */
+    return
+
+  ready: method = .int
+    if \_ready then return 0
+    return _campaign.ready()
+
+  startup_notice: method = .string
+    if initialized(_campaign) then return _campaign.storage_notice()
+    return "Invalid server mode or side credentials."
+
+  diagnostic: method = .void
+    arg kind = .string, ticket = .int, attempt = .int, reason = .string, command_id = ""
+    if \_debug then return
+    tick = 0
+    if initialized(_campaign) then tick = _campaign.tick()
+    phase = "closed"
+    if initialized(_campaign) then do
+      if _campaign.resolving() then phase = "decisions"
+    end
+    message = '{"schema":"SC-DEBUG-1","stream":"host-debug","host_time":' || jsonquote(date("S") || " " || time("N")) || ',"tick":' || tick || ',"phase":' || jsonquote(phase) || ',"component":"game-server","kind":' || jsonquote(kind) || ',"command_id":' || jsonquote(command_id) || ',"decision_id":' || ticket || ',"attempt":' || attempt || ',"reason":' || jsonquote(strip(left(reason, 240))) || '}'
+    rc = lineout("stderr", message)
+    return
+
+  drain_diagnostics: method = .void
+    if \_debug | \ready() then return
+    page = _campaign.server_debug_events(_debug_cursor)
+    do index = 1 to jsoncount(page, "events")
+      rc = lineout("stderr", jsonget(page, "events[" || index || "]"))
+    end
+    _debug_cursor = jsonget(page, "cursor") as .int
+    return
+
+  handle: method = .string
+    arg wire = .string
+    result = .string
+    if \ready() then return frontier_wire_reply('{"error":"Game service unavailable."}')
+    if binlength(wire as .binary) > 65536 | \service_keys(wire, "schema token type command_id payload", "schema token type command_id payload") then return frontier_wire_reply('{"error":"Invalid client envelope."}')
+    if jsonget(wire, "schema") \= "SC-CLIENT-1" | jsontype(wire, "token") \= "string" | jsontype(wire, "type") \= "string" | jsontype(wire, "command_id") \= "string" then return frontier_wire_reply('{"error":"Unsupported client envelope."}')
+    token = jsonget(wire, "token"); side = 0
+    do candidate = 1 to 2
+      if token = _tokens[candidate] then side = candidate
+    end
+    if side = 0 then return frontier_wire_reply('{"error":"Session authentication failed."}')
+    kind = jsonget(wire, "type"); payload = jsonget(wire, "payload"); command_id = jsonget(wire, "command_id")
+    allowed = ""; required = ""
+    select
+      when kind = "connect" | kind = "snapshot" then allowed = ""
+      when kind = "events" then allowed = "after limit"
+      when kind = "chat.page" then allowed = "before limit"
+      when kind = "alerts.page" then allowed = "before limit"
+      when kind = "history.page" then allowed = "stream subject before limit query id offset"
+      when kind = "proposal.get" | kind = "proposal.approve" | kind = "proposal.discard" then do
+        allowed = "id revision"; required = allowed
+      end
+      when kind = "proposal.register" then do
+        allowed = "instruction orders hq_packets revise_id revise_revision"; required = "instruction orders"
+      end
+      when kind = "chat.append" then do
+        allowed = "kind text reply_to"; required = "kind text"
+      end
+      when kind = "reports.handle" then do
+        allowed = "actions"; required = allowed
+      end
+      when kind = "alerts.ack" then do
+        allowed = "id revision"; required = allowed
+      end
+      when kind = "clock.step" | kind = "clock.pause" | kind = "clock.resume" then do
+        allowed = "revision"; required = allowed
+      end
+      otherwise return frontier_wire_reply('{"error":"Unsupported client operation."}', command_id)
+    end
+    if \service_keys(payload, allowed, required) then return frontier_wire_reply('{"error":"Invalid operation payload."}', command_id)
+    if kind = "proposal.register" then do
+      if jsontype(payload, "instruction") \= "string" | jsontype(payload, "orders") \= "array" then return frontier_wire_reply('{"error":"Proposal instruction must be text and orders an array."}', command_id)
+      if jsontype(payload, "hq_packets") \= "missing" & jsontype(payload, "hq_packets") \= "array" then return frontier_wire_reply('{"error":"Proposal hq_packets must be an array."}', command_id)
+    end
+    numeric_fields = "after before limit id revision reply_to revise_id revise_revision offset"
+    do field = 1 to words(numeric_fields)
+      field_name = word(numeric_fields, field)
+      if jsontype(payload, field_name) = "missing" then iterate
+      text = jsonget(payload, field_name)
+      if jsontype(payload, field_name) \= "number" | text = "" | length(text) > 9 | verify(text, "0123456789") \= 0 then return frontier_wire_reply('{"error":"Operation indices must be bounded nonnegative integers."}', command_id)
+    end
+    if kind = "alerts.page" then do
+      limit = 8
+      if jsontype(payload, "limit") \= "missing" then limit = jsonget(payload, "limit") as .int
+      if limit < 1 | limit > 32 then return frontier_wire_reply('{"error":"Alert page limit must be between 1 and 32."}', command_id)
+    end
+    if wordpos(kind, "connect snapshot events history.page proposal.get chat.page alerts.page") > 0 then result = _campaign.client_read(side, kind, payload)
+    else do
+      result = _campaign.client_command(side, command_id, kind, payload)
+      if jsonget(result, "error") = "" & (kind = "clock.step" | kind = "clock.resume") then _technical_hold = 0
+      status = "admitted"
+      if jsonget(result, "error") \= "" then status = "refused"
+      call diagnostic("command." || kind, 0, 0, status, command_id)
+      call drain_diagnostics()
+    end
+    response = frontier_wire_reply(result, command_id)
+    if binlength(response as .binary) > 1048576 then return frontier_wire_reply('{"error":"Response exceeds limit; use bounded history pages."}', command_id)
+    return response
+
+  pulse: method = .void
+    arg now_us = -1
+    slot = .int; rc = .int
+    if \ready() then return
+    if now_us < 0 then now_us = time("us")
+    do slot = 1 to 2
+      if \_busy[slot] then iterate
+      completion = _tasks[slot].wait(0)
+      if completion.available() then do
+        _busy[slot] = 0
+        if _expired[slot] then iterate
+        failed = \completion.succeeded(); answer = ""
+        if \failed then do
+          result = completion.value().as_string()
+          failed = jsonget(result, "ok") \= "1"
+          answer = jsonget(result, "text")
+        end
+        if failed then do
+          if _mode = "single-player-turnbased" then do
+            rc = _campaign.fail_request(_ticket[slot], _attempt[slot]); _technical_hold = 1
+            call diagnostic("provider.held", _ticket[slot], _attempt[slot], "provider_failed")
+          end
+          else do
+            rc = _campaign.fallback_decision(_ticket[slot], _attempt[slot], "provider_failed")
+            call diagnostic("decision.fallback", _ticket[slot], _attempt[slot], "provider_failed")
+          end
+        end
+        else do
+          rc = _campaign.accept_response(_ticket[slot], _attempt[slot], answer)
+          if rc = -2 & _mode = "single-player-turnbased" then _technical_hold = 1
+          if rc = 0 | rc = 2 then
+            call diagnostic("decision.corrected", _ticket[slot], _attempt[slot], _campaign.server_decision_feedback(_ticket[slot]))
+          else
+            call diagnostic("decision.returned", _ticket[slot], _attempt[slot], "")
+        end
+      end
+      else if \_expired[slot] & service_elapsed(now_us, _started[slot]) >= _timeout_ms * 1000 & _mode \= "single-player-turnbased" then do
+        rc = _campaign.fallback_decision(_ticket[slot], _attempt[slot], "decision_deadline_expired")
+        call _tasks[slot].cancel(.channelvalue.string_value("decision deadline expired"))
+        _expired[slot] = 1
+        call diagnostic("decision.fallback", _ticket[slot], _attempt[slot], "decision_deadline_expired")
+      end
+    end
+    call drain_diagnostics()
+    if \_campaign.resolving() then rc = _campaign.maybe_checkpoint()
+    if _technical_hold then return
+    if _mode \= "single-player-turnbased" & _campaign.resolving() & service_elapsed(now_us, _turn_started) >= _timeout_ms * 1000 then do
+      rc = _campaign.server_expire_turn()
+      do slot = 1 to 2
+        if \_busy[slot] | _expired[slot] then iterate
+        call _tasks[slot].cancel(.channelvalue.string_value("turn decision deadline expired"))
+        _expired[slot] = 1
+      end
+      call diagnostic("turn.deadline", 0, 0, "decision_deadline_expired")
+    end
+    if \_campaign.resolving() & _campaign.server_should_start() & service_elapsed(now_us, _last_tick) >= 1500000 then do
+      rc = _campaign.server_advance(); _last_tick = now_us; _turn_started = now_us
+      call diagnostic("tick.started", 0, 0, "")
+    end
+    if \_campaign.resolving() then return
+    do slot = 1 to 2
+      if _busy[slot] then iterate
+      request = _campaign.next_request()
+      if request = "" then leave
+      _ticket[slot] = jsonget(request, "ticket") as .int
+      _attempt[slot] = jsonget(request, "attempt") as .int
+      _tasks[slot] = _scope.submit(task .space_campaign_frontier_model..frontier_llm_work(_provider, _model, _timeout_ms), .channelvalue.string_value(jsonget(request, "prompt")))
+      _started[slot] = now_us; _expired[slot] = 0; _busy[slot] = 1
+      call diagnostic("decision.requested", _ticket[slot], _attempt[slot], "")
+    end
+    return
+
+  close: method = .int
+    if _tasks_open then do
+      call _scope.abort(.channelvalue.string_value("server closed"))
+      call _pool.close()
+      _tasks_open = 0
+    end
+    _ready = 0
+    if initialized(_campaign) then return _campaign.close()
+    return 1

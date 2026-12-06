@@ -1,0 +1,274 @@
+/* Game-owned cREXX inference worker. Only role-filtered prompts cross this seam. */
+options levelg
+namespace space_campaign_frontier_effects expose frontier_model_executor
+import rxfnsb
+import rxjson
+import rxfnsg
+import concurrency
+import ui_contract
+import ui_ansi
+import space_campaign_frontier_model
+import space_campaign_frontier_client
+import space_campaign_frontier_staff_client
+
+frontier_staff_model: procedure = .string
+  arg driver = .string, model = .string, timeout_ms = .int, prompt = .string
+  config = .llmconfig(driver, model)
+  call config.set_int("timeout", timeout_ms)
+  model_client = .llm.open(config)
+  answer = model_client.generate(prompt)
+  status = model_client.status()
+  call model_client.close()
+  if status \= 0 | length(answer) > 8192 then return ""
+  return answer
+
+frontier_staff_consult_work: class implements .taskwork
+  _host = .string
+  _port = .int
+  _token = .string
+  _timeout_ms = .int
+  _driver = .string
+  _model = .string
+  _instruction = .string
+  _revise_id = .int
+  _revise_revision = .int
+  *: factory
+    arg host = .string, port = .int, token = .string, timeout_ms = .int, driver = .string, model = .string, instruction = .string, revise_id = .int, revise_revision = .int
+    _host = host; _port = port; _token = token; _timeout_ms = timeout_ms
+    _driver = driver; _model = model; _instruction = instruction
+    _revise_id = revise_id; _revise_revision = revise_revision
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.string_value('{"status":"error","code":"cancelled"}')
+    client = .frontier_client(_host, _port, _token, min(_timeout_ms, 15000))
+    staff = .frontier_staff_client(client)
+    pending = staff.consult(_instruction, 0, _revise_id, _revise_revision)
+    if jsonget(pending, "status") \= "request" then return .channelvalue.string_value(pending)
+    do exchange = 1 to 16
+      if context.cancellation_requested() then return .channelvalue.string_value('{"status":"error","code":"cancelled"}')
+      answer = frontier_staff_model(_driver, _model, _timeout_ms, jsonget(pending, "prompt"))
+      if answer = "" then do
+        call staff.cancel()
+        return .channelvalue.string_value('{"status":"error","code":"staff_model_unavailable"}')
+      end
+      result = staff.accept(answer)
+      if jsonget(result, "status") \= "request" then return .channelvalue.string_value(result)
+      pending = result
+    end
+    call staff.cancel()
+    return .channelvalue.string_value('{"status":"error","code":"staff_exchange_limit"}')
+
+frontier_client_work: class implements .taskwork
+  _host = .string
+  _port = .int
+  _token = .string
+  _timeout_ms = .int
+  _kind = .string
+  _payload = .string
+  _command_id = .string
+  *: factory
+    arg host = .string, port = .int, token = .string, timeout_ms = .int, kind = .string, payload = .string, command_id = .string
+    _host = host; _port = port; _token = token; _timeout_ms = timeout_ms
+    _kind = kind; _payload = payload; _command_id = command_id
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.string_value('{"status":"error","code":"cancelled"}')
+    client = .frontier_client(_host, _port, _token, min(_timeout_ms, 15000))
+    return .channelvalue.string_value(client.request(_kind, _payload, _command_id))
+
+frontier_model_executor: class implements .uiansiexecutor
+  _pool = .taskpool
+  _scope = .taskscope
+  _staff_task = .task
+  _client_task = .task
+  _client_effect = .uimessage
+  _client_busy = .int
+  _role_tasks = .task[]
+  _staff_effect = .uimessage
+  _role_effects = .uimessage[]
+  _pending = .uimessage
+  _staff_busy = .int
+  _role_busy = .int[]
+  _role_cursor = .int
+  _clock_busy = .int
+  _clock_effect = .uimessage
+  _clock_started = .int
+  _closed = .int
+  _driver = .string
+  _model = .string
+  _timeout_ms = .int
+  _host = .string
+  _port = .int
+  _token = .string
+  *: factory
+    arg driver = .string, model = .string, timeout_ms = 120000, host = "", port = 0, token = ""
+    _driver = driver
+    _model = model
+    _timeout_ms = timeout_ms
+    _host = host; _port = port; _token = token
+    _pool = .taskpool.local(4, 8)
+    _scope = .taskscope.collectall(_pool, -1)
+    _staff_busy = 0
+    _client_busy = 0
+    _role_busy[1] = 0; _role_busy[2] = 0; _role_cursor = 1
+    _clock_busy = 0
+    _closed = 0
+    _pending = .uimessage("", .uipayload())
+    return
+
+  start: method = .int
+    arg effect = .uimessage
+    slot = .int
+    if effect.name() = "campaign.client.request" then do
+      if _closed | _client_busy | _host = "" | _port = 0 | _token = "" then return 0
+      _client_effect = effect
+      _client_task = _scope.submit(task .space_campaign_frontier_effects..frontier_client_work(_host, _port, _token, _timeout_ms, effect.body().text("kind"), effect.body().text("payload"), effect.body().text("command_id")), .channelvalue.null_value())
+      _client_busy = 1
+      return 1
+    end
+    if effect.name() = "campaign.clock.wait" then do
+      if _closed | _clock_busy then return 0
+      _clock_effect = effect
+      _clock_started = time("us")
+      _clock_busy = 1
+      return 1
+    end
+    if effect.name() \= "campaign.staff.interpret" & effect.name() \= "campaign.staff.consult" & effect.name() \= "campaign.role.decide" then return 0
+    if effect.name() = "campaign.role.decide" then do
+      slot = 0
+      do index = 1 to 2
+        if \_role_busy[index] & slot = 0 then slot = index
+      end
+      if _closed | slot = 0 then do
+        _pending = role_failure(effect, "Officer worker unavailable; retry this decision.")
+        return 1
+      end
+      _role_effects[slot] = effect
+      _role_tasks[slot] = _scope.submit(task .space_campaign_frontier_model..frontier_llm_work(_driver, _model, _timeout_ms), .channelvalue.string_value(effect.body().text("prompt")))
+      _role_busy[slot] = 1
+      return 1
+    end
+    if _closed | _staff_busy then do
+      body = .uipayload()
+      code = "staff_model_busy"
+      call body.put_text("code", code)
+      call body.put_text("message", "This model role is still preparing a reply")
+      _pending = .uimessage("ui.effect.failed", body, effect.target(), "event", effect.request_id(), effect.session_id())
+      return 1
+    end
+    _staff_effect = effect
+    if effect.name() = "campaign.staff.consult" then
+      _staff_task = _scope.submit(task .space_campaign_frontier_effects..frontier_staff_consult_work(_host, _port, _token, _timeout_ms, _driver, _model, effect.body().text("instruction"), effect.body().integer("revise_id"), effect.body().integer("revise_revision")), .channelvalue.null_value())
+    else
+      _staff_task = _scope.submit(task .space_campaign_frontier_model..frontier_llm_work(_driver, _model, _timeout_ms), .channelvalue.string_value(effect.body().text("prompt")))
+    _staff_busy = 1
+    return 1
+
+  poll: method = .uimessage
+    slot = .int
+    result = .completion
+    if _pending.name() \= "" then do
+      response = _pending
+      _pending = .uimessage("", .uipayload())
+      return response
+    end
+    if _clock_busy then do
+      elapsed = time("us") - _clock_started
+      if elapsed < 0 then elapsed = elapsed + 86400000000
+      if elapsed >= 1500000 then do
+        _clock_busy = 0
+        return .uimessage("campaign.clock.pulsed", .uipayload(), _clock_effect.target(), "event", _clock_effect.request_id(), _clock_effect.session_id())
+      end
+    end
+    if _staff_busy then do
+      result = _staff_task.wait(0)
+      if result.available() then do
+        _staff_busy = 0
+        return completion(_staff_effect, result)
+      end
+    end
+    if _client_busy then do
+      result = _client_task.wait(0)
+      if result.available() then do
+        _client_busy = 0
+        body = .uipayload()
+        call body.put_text("kind", _client_effect.body().text("kind"))
+        if result.succeeded() then call body.put_text("response", result.value().as_string())
+        else call body.put_text("response", '{"status":"error","code":"client_task_failed"}')
+        return .uimessage("campaign.client.replied", body, _client_effect.target(), "event", _client_effect.request_id(), _client_effect.session_id())
+      end
+    end
+    do offset = 0 to 1
+      slot = ((_role_cursor + offset - 1) % 2) + 1
+      if \_role_busy[slot] then iterate
+      result = _role_tasks[slot].wait(0)
+      if \result.available() then iterate
+      _role_busy[slot] = 0; _role_cursor = 3 - slot
+      return completion(_role_effects[slot], result)
+    end
+    return .uimessage("", .uipayload())
+
+  role_failure: method = .uimessage
+    arg effect = .uimessage, message = .string
+    body = .uipayload()
+    call body.put_integer("ticket", effect.body().integer("ticket"))
+    call body.put_integer("attempt", effect.body().integer("attempt"))
+    call body.put_text("error", left(message, 512))
+    return .uimessage("campaign.role.decided", body, effect.target(), "event", effect.request_id(), effect.session_id())
+
+  completion: method = .uimessage
+    arg effect = .uimessage, result = .completion
+    body = .uipayload()
+    code = .string
+    wire = .string
+    name = "campaign.staff.interpreted"
+    if effect.name() = "campaign.staff.consult" then do
+      name = "campaign.staff.consulted"
+      if result.succeeded() then call body.put_text("result", result.value().as_string())
+      else call body.put_text("result", '{"status":"error","code":"staff_task_failed"}')
+      return .uimessage(name, body, effect.target(), "event", effect.request_id(), effect.session_id())
+    end
+    if effect.name() = "campaign.role.decide" then do
+      if \result.succeeded() then return role_failure(effect, result.message())
+      wire = result.value().as_string()
+      if jsonget(wire, "ok") \= "1" then return role_failure(effect, jsonget(wire, "error"))
+      call body.put_integer("ticket", effect.body().integer("ticket"))
+      call body.put_integer("attempt", effect.body().integer("attempt"))
+      call body.put_text("response", jsonget(wire, "text"))
+      return .uimessage("campaign.role.decided", body, effect.target(), "event", effect.request_id(), effect.session_id())
+    end
+    if \result.succeeded() then do
+      name = "ui.effect.failed"
+      code = "staff_model_task_failed"
+      call body.put_text("code", code)
+      call body.put_text("message", left(result.message(), 512))
+    end
+    else do
+      wire = result.value().as_string()
+      if jsonget(wire, "ok") \= "1" then do
+        name = "ui.effect.failed"
+        code = "staff_model_failed"
+        call body.put_text("code", code)
+        call body.put_text("message", left(jsonget(wire, "error"), 512))
+      end
+      else call body.put_text("response", jsonget(wire, "text"))
+    end
+    return .uimessage(name, body, effect.target(), "event", effect.request_id(), effect.session_id())
+
+  close: method = .void
+    if _closed then return
+    _closed = 1
+    if _staff_busy then call _staff_task.cancel(.channelvalue.string_value("terminal closed"))
+    if _client_busy then call _client_task.cancel(.channelvalue.string_value("terminal closed"))
+    do slot = 1 to 2
+      if _role_busy[slot] then call _role_tasks[slot].cancel(.channelvalue.string_value("terminal closed"))
+      _role_busy[slot] = 0
+    end
+    call _scope.abort(.channelvalue.string_value("terminal closed"))
+    call _pool.close()
+    _staff_busy = 0
+    _client_busy = 0
+    _clock_busy = 0
+    return

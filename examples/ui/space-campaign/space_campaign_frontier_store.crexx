@@ -1,0 +1,539 @@
+/* Host-only command frames. No model, role projection or referee dependency. */
+options levelb
+namespace space_campaign_frontier_store expose frontier_journal_store
+import rxfnsb
+import rxjson
+import rxfs
+
+store_file_limit: procedure = .int
+  constant MAX_JOURNAL_BYTES = 536870912
+  return MAX_JOURNAL_BYTES
+
+store_text: procedure = .string
+  arg bytes = .binary
+  result = .string
+  do
+    result = bytes as .string
+  on signal unicode_error
+    return ""
+  end
+  return result
+
+store_number: procedure = .int
+  arg text = .string, minimum = .int, maximum = .int
+  if text = "" | verify(text, "0123456789") \= 0 | length(text) > 10 then return -1
+  number = text as .int
+  if number < minimum | number > maximum then return -1
+  return number
+
+/* Prefix validation distinguishes an interrupted next header from foreign or
+ * damaged bytes. Unknown numeric fields still have fixed decimal positions. */
+store_header_prefix: procedure = .int
+  arg header = .string, sequence = .int, first = .int
+  expected = "SCJ1 " || right(sequence, 10, "0") || " ?????????? " || right(first, 10, "0") || " ??????" || '0A'x
+  if length(header) > 45 then return 0
+  do index = 1 to length(header)
+    actual = substr(header, index, 1); wanted = substr(expected, index, 1)
+    if wanted = "?" then do
+      if verify(actual, "0123456789") \= 0 then return 0
+    end
+    else if actual \= wanted then return 0
+  end
+  if length(header) >= 26 then do
+    if store_number(substr(header, 17, 10), 1, 8388608) < 1 then return 0
+  end
+  if length(header) >= 44 then do
+    if store_number(substr(header, 39, 6), 1, 4096) < 1 then return 0
+  end
+  return 1
+
+/* A real physical frame delimiter cannot occur in valid JSON outside a quoted
+ * string. Inside a string its newline must be escaped. Finding one in a short
+ * payload therefore proves later framing survived: never repair that middle. */
+store_later_frame: procedure = .int
+  arg bytes = .binary
+  return binpos(('0A'x || "SCJ1") as .binary, bytes) > 0
+
+store_document: procedure = .int
+  arg document = .jsondocument
+  if \document.valid() | document.node_count() > 524288 then return 0
+  nodes = .int[]; depths = .int[]; children = .int[]
+  index = .int
+  nodes[1] = document.root(); depths[1] = 1; count = 1; cursor = 1
+  do while cursor <= count
+    node = nodes[cursor]; size = document.children(node, children)
+    if size < 0 | count + size > 524288 then return 0
+    if document.node_type(node) = "object" then do
+      if size > 256 then return 0
+      do index = 1 to size
+        name = document.node_name(children[index])
+        do previous = 1 to index - 1
+          if document.node_name(children[previous]) = name then return 0
+        end
+      end
+    end
+    do index = 1 to size
+      depth = depths[cursor] + 1
+      if depth > 64 then return 0
+      count = count + 1; nodes[count] = children[index]; depths[count] = depth
+    end
+    cursor = cursor + 1
+  end
+  return 1
+
+store_entries: procedure = .int
+  arg document = .jsondocument, first = .int
+  if \store_document(document) then return 0
+  root = document.root()
+  if document.node_type(root) \= "array" then return 0
+  count = document.node_count(root)
+  if count < 1 | count > 4096 then return 0
+  do index = 1 to count
+    entry = document.element(root, index)
+    if document.node_type(entry) \= "object" | document.node_count(entry) \= 3 then return 0
+    id = document.member(entry, "id"); kind = document.member(entry, "kind"); data = document.member(entry, "data")
+    if document.node_type(id) \= "number" | document.node_type(kind) \= "string" | data < 1 then return 0
+    if store_number(document.node_get(id), first + index - 1, first + index - 1) < 1 then return 0
+    if length(document.node_get(kind)) < 1 | length(document.node_get(kind)) > 128 then return 0
+  end
+  return count
+
+/** Fixed-path host persistence. All cooperating writers use the same retained
+ * OS fileguard on path.lock; process exit releases ownership. Never unlink the
+ * lock name while held. The .repair sibling is reserved store scratch.
+ *
+ * Frames: 45 ASCII header bytes, exact UTF-8 JSON-array payload bytes, 50 ASCII
+ * footer bytes. Both ends repeat command sequence, payload byte length, first
+ * journal ID and entry count. No checksum or power-loss/fsync claim is made.
+ * One frame is one complete coordinator command, not a tick or model result.
+ * Native stdio flush AND close must succeed before append reports success. */
+frontier_journal_store: class
+  _path = .string
+  _guard = .rxfs..fileguard
+  _loaded = .int
+  _closed = .int
+  _failed = .int
+  _exists = .int
+  _torn = .int
+  _error = .string
+  _sequence = .int
+  _count = .int
+  _valid_bytes = .int
+  _tail_bytes = .int
+  _read_bytes = .int
+  _read_error = .int
+  _entries = .string[]
+  _appended = .int
+  _skip_count = .int
+  _init_entry = .string
+  _last_entry = .string
+  _anchor_entry = .string
+  _anchor_sequence = .int
+  _anchor_count = .int
+
+  *: factory
+    arg path = .string
+    _path = ""; _loaded = 0; _closed = 0; _failed = 0; _exists = 0; _torn = 0; _error = ""
+    _sequence = 0; _count = 0; _valid_bytes = 0; _tail_bytes = 0; _read_bytes = 0; _read_error = 0
+    _appended = 0
+    _skip_count = 0; _init_entry = ""; _last_entry = ""; _anchor_entry = ""; _anchor_sequence = 0; _anchor_count = 0
+    if path = "" | pos('00'x, path) > 0 | binlength(path as .binary) > 4000 then do
+      _failed = 1; _error = "Invalid journal path."
+      return
+    end
+    _path = rxfs..abspath(path)
+    if _path = "" then do
+      _failed = 1; _error = "Cannot resolve journal path."
+      return
+    end
+    _guard = .rxfs..fileguard(_path || ".lock", "exclusive")
+    guard = _guard
+    if \guard.held() then do
+      message = "Cannot acquire journal writer."
+      if guard.busy() then message = "Journal already has a writer."
+      _failed = 1; _error = message
+    end
+    return
+
+  poison: method = .void
+    arg message = .string
+    _failed = 1; _error = message
+    return
+
+  held: method = .int
+    if _path = "" | _closed then return 0
+    guard = _guard
+    return guard.held()
+  error: method = .string
+    return _error
+  sequence: method = .int
+    return _sequence
+  count: method = .int
+    return _count
+  init_entry: method = .string
+    return _init_entry
+  last_entry: method = .string
+    return _last_entry
+  anchor_entry: method = .string
+    return _anchor_entry
+  anchor_sequence: method = .int
+    return _anchor_sequence
+  entry: method = .string
+    arg index = .int
+    if index = 1 then return _init_entry
+    if index = _skip_count & index > 0 then return _anchor_entry
+    local = index - _skip_count
+    if local < 1 | local > _entries[0] then return ""
+    return _entries[local]
+
+  tail_record: method = .string
+    arg after_count = .int
+    if \_loaded | _failed | _closed | _appended | after_count < _skip_count | after_count > _count then return ""
+    out = '{"schema":"SC-COORD-1","entries":[' as .binary
+    do index = after_count + 1 to _count
+      if index > after_count + 1 then call binappend out, (',' as .binary)
+      call binappend out, entry(index) as .binary
+    end
+    call binappend out, (']}' as .binary)
+    return out as .string
+
+  /** A checkpoint is an optional same-directory optimization. Malformed or
+   * interrupted scratch is ignored; the complete journal remains authority. */
+  read_checkpoint: method = .string
+    if _closed | \held() then return ""
+    path_name = _path || ".checkpoint"
+    if rxfs..pathkind(path_name) \= 1 then return ""
+    file = 0; mode = "rb"
+    assembler fopen file,path_name,mode
+    if file = 0 then return ""
+    bytes = .binary; chunk = .binary; size = 0; failed = 0; eof = 0
+    do while eof = 0
+      wanted = 32768
+      assembler freadb chunk,file,wanted
+      length_now = binlength(chunk)
+      size = size + length_now
+      if size > 67108864 then do
+        failed = 1
+        leave
+      end
+      if length_now > 0 then assembler bappend bytes,chunk
+      read_status = 0
+      assembler ferror read_status,file
+      if read_status \= 0 then do
+        failed = 1
+        leave
+      end
+      assembler feof eof,file
+      if length_now = 0 & eof = 0 then do
+        failed = 1
+        leave
+      end
+    end
+    close_status = 0
+    assembler fclose close_status,file
+    if failed | close_status \= 0 then return ""
+    return store_text(bytes)
+
+  write_checkpoint: method = .int
+    arg checkpoint = .string
+    if _failed | _closed | \_loaded | \held() | _torn then return -1
+    bytes = checkpoint as .binary
+    if binlength(bytes) < 1 | binlength(bytes) > 67108864 | jsonvalid(checkpoint) \= 1 then return -1
+    temporary = _path || ".checkpoint.tmp"
+    target = _path || ".checkpoint"
+    kind = rxfs..pathkind(temporary)
+    if kind = 1 then do
+      if rxfs..delete(temporary) \= 0 then return -1
+    end
+    else if kind \= 0 then return -1
+    if rxfs..pathkind(target) \= 0 & rxfs..pathkind(target) \= 1 then return -1
+    written = -1
+    do
+      written = writebinary(temporary, bytes)
+    on signal as problem
+      return -1
+    end
+    if written \= binlength(bytes) then return -1
+    if rxfs..rename(temporary, target) \= 0 then return -1
+    return 1
+
+  read_piece: method = .binary
+    arg file = .int, wanted = .int
+    result = .binary; part = .binary
+    do while binlength(result) < wanted
+      /* Inline assembler consumes the integer count; MIN returns decimal. */
+      allowance = min(32768, wanted - binlength(result), store_file_limit() + 1 - _read_bytes) as .int
+      if allowance < 1 then do
+        _read_error = 1
+        return result
+      end
+      assembler freadb part,file,allowance
+      size = binlength(part); _read_bytes = _read_bytes + size
+      if size > 0 then assembler bappend result,part
+      status = 0
+      assembler ferror status,file
+      if status \= 0 | _read_bytes > store_file_limit() then do
+        _read_error = 1
+        return result
+      end
+      if size = 0 then return result
+    end
+    return result
+
+  loaded_result: method = .string
+    status = "ready"; record = "null"
+    if _torn then status = "torn"
+    if _failed | _closed | \_loaded | _appended then status = "error"
+    if status \= "error" & _count > 0 then do
+      record_bytes = '{"schema":"SC-COORD-1","entries":[' as .binary
+      separator = ',' as .binary
+      closing = ']}' as .binary
+      do index = 1 to _entries[0]
+        if index > 1 then assembler bappend record_bytes,separator
+        entry_bytes = _entries[index] as .binary
+        assembler bappend record_bytes,entry_bytes
+      end
+      assembler bappend record_bytes,closing
+      record = record_bytes as .string
+    end
+    return '{"schema":"SC-STORE-LOAD-1","status":' || jsonquote(status) || ',"record":' || record || ',"sequence":' || _sequence || ',"count":' || _count || ',"valid_bytes":' || _valid_bytes || ',"tail_bytes":' || _tail_bytes || ',"message":' || jsonquote(_error) || '}'
+
+  /** Startup only: bounded streaming load. Malformed complete or middle frames
+   * publish no replay record. An incomplete final frame returns the valid
+   * prefix with status=torn and blocks append until repair succeeds. */
+  load: method = .string
+    arg after_count = 0, anchor_count = after_count
+    if _appended & \_failed then _error = "Load is startup-only; reopen the store to recover again."
+    if _loaded | _failed | _closed then return loaded_result()
+    if after_count < 0 | after_count > 262144 | anchor_count < after_count | anchor_count > 262144 then do
+      call poison("Invalid checkpoint journal position.")
+      return loaded_result()
+    end
+    _skip_count = after_count
+    _anchor_count = anchor_count
+    if \held() then do
+      call poison("Journal writer ownership is unavailable.")
+      return loaded_result()
+    end
+    /* Materialise native arguments before the call swaps its argument frame.
+     * A linked attribute still points into that receiver frame. */
+    path_name = _path
+    kind = rxfs..pathkind(path_name)
+    if kind = 0 then do
+      _loaded = 1
+      return loaded_result()
+    end
+    if kind \= 1 then do
+      call poison("Journal must be a regular file.")
+      return loaded_result()
+    end
+    file = 0; mode = "rb"
+    assembler fopen file,_path,mode
+    if file = 0 then do
+      call poison("Cannot open journal for recovery.")
+      return loaded_result()
+    end
+    _exists = 1
+    do forever
+      start = _read_bytes
+      header_bytes = read_piece(file, 45)
+      if _read_error then do
+        call poison("Journal read failed or exceeded 512 MiB.")
+        leave
+      end
+      if binlength(header_bytes) = 0 then leave
+      header = store_text(header_bytes)
+      if \store_header_prefix(header, _sequence + 1, _count + 1) | header = "" then do
+        call poison("Malformed journal header or command sequence.")
+        leave
+      end
+      if binlength(header_bytes) < 45 then do
+        _torn = 1
+        leave
+      end
+      if _sequence >= 65536 then do
+        call poison("Journal exceeds the frame bound.")
+        leave
+      end
+      size = store_number(substr(header, 17, 10), 1, 8388608)
+      members = store_number(substr(header, 39, 6), 1, 4096)
+      if start + 45 + size + 50 > store_file_limit() then do
+        call poison("Journal frame exceeds the file bound.")
+        leave
+      end
+      payload_bytes = read_piece(file, size)
+      if _read_error then do
+        call poison("Journal payload read failed.")
+        leave
+      end
+      if binlength(payload_bytes) < size then do
+        if store_later_frame(payload_bytes) then call poison("Malformed middle journal frame; later framing survives.")
+        else _torn = 1
+        leave
+      end
+      footer = '0A'x || "SCJ1-END " || substr(header, 6)
+      footer_bytes = read_piece(file, 50)
+      if _read_error then do
+        call poison("Journal footer read failed.")
+        leave
+      end
+      actual_footer = store_text(footer_bytes)
+      if actual_footer \= left(footer, binlength(footer_bytes)) then do
+        call poison("Malformed journal footer; frame is not an interrupted tail.")
+        leave
+      end
+      if binlength(footer_bytes) < 50 then do
+        _torn = 1
+        leave
+      end
+      payload = store_text(payload_bytes)
+      document = .jsondocument(payload)
+      if store_entries(document, _count + 1) \= members then do
+        call poison("Malformed journal entries or noncontiguous IDs.")
+        leave
+      end
+      do entry = 1 to members
+        _count = _count + 1
+        item = document.node_get(document.element(document.root(), entry))
+        _last_entry = item
+        if _count = 1 then _init_entry = item
+        if _count = anchor_count then _anchor_entry = item
+        if _count > after_count then _entries[_entries[0] + 1] = item
+      end
+      _sequence = _sequence + 1; _valid_bytes = _read_bytes
+      if _count = anchor_count then _anchor_sequence = _sequence
+    end
+    close_status = 0
+    assembler fclose close_status,file
+    if close_status \= 0 then call poison("Journal recovery close failed.")
+    _loaded = 1; _tail_bytes = _read_bytes - _valid_bytes
+    if _count < anchor_count then call poison("Checkpoint journal position exceeds the saved journal.")
+    if _torn & \_failed then _error = "Incomplete final journal frame; repair required."
+    return loaded_result()
+
+  /** Append only this complete command delta, never the accumulated journal. */
+  append: method = .int
+    arg sequence = .int, entries = .string
+    if _failed | _closed | \_loaded | \held() | _torn then return -1
+    if sequence \= _sequence + 1 | sequence > 65536 then do
+      _error = "Unexpected journal command sequence."
+      return -1
+    end
+    bytes = entries as .binary; size = binlength(bytes)
+    if size < 1 | size > 8388608 then do
+      _error = "Journal command exceeds the 8 MiB frame bound."
+      return -1
+    end
+    document = .jsondocument(entries); members = store_entries(document, _count + 1)
+    if members < 1 then do
+      _error = "Journal command entries must have exact contiguous IDs."
+      return -1
+    end
+    if _valid_bytes + 45 + size + 50 > store_file_limit() then do
+      _error = "Journal exceeds the 512 MiB file bound."
+      return -1
+    end
+    header = "SCJ1 " || right(sequence, 10, "0") || " " || right(size, 10, "0") || " " || right(_count + 1, 10, "0") || " " || right(members, 6, "0") || '0A'x
+    footer = '0A'x || "SCJ1-END " || substr(header, 6)
+    wire = header as .binary
+    assembler bappend wire,bytes
+    end_bytes = footer as .binary
+    assembler bappend wire,end_bytes
+    mode = "ab"
+    if \_exists then mode = "wbx"
+    file = 0
+    assembler fopen file,_path,mode
+    if file = 0 then do
+      call poison("Cannot open journal for append.")
+      return -1
+    end
+    write_status = 0; flush_status = 0; close_status = 0
+    assembler fwriteb file,wire
+    assembler ferror write_status,file
+    assembler fflush flush_status,file
+    assembler fclose close_status,file
+    if write_status \= 0 | flush_status \= 0 | close_status \= 0 then do
+      call poison("Journal append/write/flush/close failed; restart required.")
+      return -1
+    end
+    _exists = 1; _sequence = sequence; _count = _count + members; _valid_bytes = _valid_bytes + binlength(wire); _error = ""; _appended = 1
+    if _count = members then _init_entry = document.node_get(document.element(document.root(), 1))
+    _last_entry = document.node_get(document.element(document.root(), members))
+    call arraydrop _entries
+    /* load() is a startup operation. Retain no growing replay copy on append. */
+    return 1
+
+  /** Rewrite only a proven valid prefix, once, after interrupted final append.
+   * Checked scratch close precedes atomic same-directory replacement. */
+  repair: method = .int
+    if _failed | _closed | \_loaded | \held() then return -1
+    if \_torn then return 1
+    path_name = _path
+    temporary = _path || ".repair"
+    kind = rxfs..pathkind(temporary)
+    if kind = 1 then do
+      if rxfs..delete(temporary) \= 0 then do
+        call poison("Cannot remove interrupted journal repair scratch.")
+        return -1
+      end
+    end
+    else if kind \= 0 then do
+      call poison("Journal repair scratch is not a regular file.")
+      return -1
+    end
+    input = 0; output = 0; read_mode = "rb"; write_mode = "wbx"
+    assembler fopen input,_path,read_mode
+    if input = 0 then do
+      call poison("Cannot open torn journal for repair.")
+      return -1
+    end
+    assembler fopen output,temporary,write_mode
+    if output = 0 then do
+      close_status = 0
+      assembler fclose close_status,input
+      call poison("Cannot create journal repair scratch.")
+      return -1
+    end
+    remaining = _valid_bytes; chunk = .binary; failed = 0
+    do while remaining > 0
+      wanted = min(32768, remaining) as .int
+      assembler freadb chunk,input,wanted
+      read_status = 0; write_status = 0
+      assembler ferror read_status,input
+      if binlength(chunk) \= wanted | read_status \= 0 then do
+        failed = 1
+        leave
+      end
+      assembler fwriteb output,chunk
+      assembler ferror write_status,output
+      if write_status \= 0 then do
+        failed = 1
+        leave
+      end
+      remaining = remaining - wanted
+    end
+    flush_status = 0; input_close = 0; output_close = 0
+    assembler fflush flush_status,output
+    assembler fclose input_close,input
+    assembler fclose output_close,output
+    if failed | flush_status \= 0 | input_close \= 0 | output_close \= 0 then do
+      call poison("Journal repair read/write/flush/close failed.")
+      return -1
+    end
+    if rxfs..rename(temporary, path_name) \= 0 then do
+      call poison("Journal repair replacement failed.")
+      return -1
+    end
+    _torn = 0; _tail_bytes = 0; _error = ""
+    return 1
+
+  close: method = .int
+    if _closed then return 1
+    _closed = 1
+    if _path = "" then return 1
+    guard = _guard
+    if guard.close() \= 0 then do
+      call poison("Journal writer close failed.")
+      return -1
+    end
+    return 1

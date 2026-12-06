@@ -1,0 +1,238 @@
+/* New support hulls use the same physical referee and role boundary. */
+options levelg
+namespace space_campaign_frontier_support_test
+import rxfnsb
+import rxjson
+import space_campaign_scenario
+import space_campaign_scenario_contract
+import space_campaign_frontier
+
+arg paths = .string[]
+turn = .int
+call check(paths[0] = 1, "support fixture needs the maintained scenario")
+scenario = .frontier_scenario(readbinary(paths[1]), "scenarios/three-claims.rxs")
+call check(scenario.ready(), "support scenario bootstrap failed")
+manifest = scenario.manifest()
+auxiliary = jsonget(manifest, "hulls[14]")
+bad_supply = changestr(auxiliary, manifest, changestr('"supply_fuel":2', auxiliary, '"supply_fuel":3'))
+call check(bad_supply \= manifest & space_campaign_scenario_contract..frontier_scenario_error(bad_supply) \= "", "oversize auxiliary stores were admitted")
+packet = jsonget(manifest, "hulls[13]")
+bad_endurance = changestr(packet, manifest, changestr('"endurance":32', packet, '"endurance":40'))
+call check(bad_endurance \= manifest & space_campaign_scenario_contract..frontier_scenario_error(bad_endurance) \= "", "packet exceeded its endurance cap")
+hull = jsonget(manifest, "hulls[4]")
+deployed = changestr(hull, manifest, changestr('"system":1', hull, '"system":2'))
+call check(deployed \= manifest & space_campaign_scenario_contract..frontier_scenario_error(deployed) = "", "packet recipient remote fixture is invalid")
+game = create_frontier_campaign(deployed)
+call check(game.ship_count() = 20 & game.role_limit() = 26 & game.contact_count() = 26, "expanded roster or monitor boundary is wrong")
+call check(game.configure_contacts(mapping(game.contact_count())) = 1, "support contact map failed")
+call check(jsonget(game.ship_record(13), "id") = "19" & jsonget(game.ship_record(14), "id") = "20", "support identities changed")
+call check(jsonget(game.staff_input(1), "baseline_enemy_intelligence.packet_boats") = "2" & jsonget(game.staff_input(1), "baseline_enemy_intelligence.auxiliaries") = "2", "opening enemy establishment omitted support classes")
+delegation = create_frontier_campaign(manifest)
+call check(delegation.configure_contacts(mapping(delegation.contact_count())) = 1, "five-hull delegation contacts failed")
+hold_command = '{"squadron":2,"mission":"hold","destination":1,"intent":"Hold at Aster as fleet reserve","objectives":["Maintain readiness"],"constraints":{"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+call check(delegation.issue_command(1, hold_command) > 0, "expanded reserve order refused")
+call delegation.advance()
+call check(jsonget(delegation.commander_input(2), "command.id") = "1", "expanded reserve order did not reach commodore")
+members = .int[]; members[1] = 4; members[2] = 5; members[3] = 6; members[4] = 21; members[5] = 22
+directives = '['
+do index = 1 to 5
+  if index > 1 then directives = directives || ','
+  directives = directives || '{"ship":' || members[index] || ',"parent_order_id":1,"parent_version":1,"duty":"hold","mission":"hold","destination":1,"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":[],"reason":"Maintain reserve readiness"}'
+end
+directives = directives || ']'
+before_directives = delegation.observer_transport()
+bad_directives = changestr('"duty":"hold"', directives, '"duty":"auxiliary"')
+call check(delegation.commander_directives(2, bad_directives) < 0 & pos("unsupported duty", delegation.directive_error()) > 0, "invalid auxiliary duty lacked local correction")
+call check(delegation.tick() = 1 & delegation.observer_transport() = before_directives, "refused duty changed time or transport")
+bad_directives = changestr('"reason":"Maintain reserve readiness"', directives, '"reason":"' || copies("x", 241) || '"')
+call check(delegation.commander_directives(2, bad_directives) < 0 & pos("1 to 240", delegation.directive_error()) > 0, "overlong reason lacked local correction")
+call check(delegation.tick() = 1 & delegation.observer_transport() = before_directives, "refused reason changed time or transport")
+call check(delegation.commander_directives(2, directives) > 0, "five-hull reserve delegation was refused by the referee")
+do copy = 1 to 3
+  call check(game.new_packet(7, 10, "inquiry", "SEALED-COURIER-ORDER", "Test physical express packet", "", 0, 2, "{}", 0, 0, 0) > 0, "automatic packet issue refused")
+end
+call check(game.prepare_tick() = 1, "express dispatch did not prepare")
+call check(jsonget(game.observer_transport(), "copies[1].state") = "relay", "first packet was not offered to a messenger")
+call check(game.resolve_tick() = 1, "first express tick did not resolve")
+call check(game.prepare_tick() = 1, "express handover did not prepare")
+transport = game.observer_transport()
+call check(jsonget(transport, "copies[1].holder") = "19" & jsonget(transport, "copies[2].holder") = "19" & jsonget(transport, "copies[3].holder") = "21", "packet boats did not outrank scouts or respect two-copy capacity")
+transport_events = game.observer_transport_events_since(0)
+call check(jsoncount(transport_events, "") > 1, "transport cursor fixture has too few events")
+call check(jsonget(game.observer_transport_events_since(1), "1") = jsonget(transport_events, "2"), "transport cursor repeated or skipped an event")
+call check(game.observer_transport_events_since(game.observer_transport_event_count()) = "[]", "transport cursor did not end cleanly")
+call check(pos("SEALED-COURIER-ORDER", game.captain_input(13)) = 0, "packet captain read sealed message content")
+call check(game.resolve_tick() = 1, "second express tick did not resolve")
+call check(jsonget(game.captain_input(13), "zone") = "2", "packet boat failed to move outward")
+call check(jsonget(game.staff_input(1), "resources.refit") = "8", "ready packet boat consumed a home refit allowance")
+call game.advance()
+call check(jsonget(game.captain_input(13), "zone") = "3", "packet boat failed to reach jump zone")
+call game.advance()
+call check(jsonget(game.captain_input(13), "jump_left") = "2" & jsonget(game.captain_input(13), "fuel") = "2", "express jump did not cost two fuel or halve four-tick route")
+call check(jsonget(game.captain_action_feedback(13, "jump", "scan", 2, 0, "Conserve packet fuel"), "code") = "SC_LOCAL_UNAVAILABLE", "captain could act during jump")
+call game.advance()
+call game.advance()
+call check(jsonget(game.captain_input(13), "system") = "2" & jsonget(game.captain_input(13), "jump_left") = "0", "express packet did not arrive after two transit ticks")
+call game.advance()
+call check(game.prepare_tick() = 1, "express receipt did not prepare")
+call check(game.resolve_tick() = 1, "express receipt did not resolve")
+call check(jsonget(game.observer_transport(), "messages[1].received_tick") = "8", "express packet did not deliver by the eighth tick")
+call check(jsonget(game.captain_input(13), "zone") = "3" & jsonget(game.captain_input(13), "courier_destination") = "0", "packet boat did not clear delivered duty and turn outward")
+call game.advance()
+call check(jsonget(game.captain_input(13), "jump_left") = "2" & jsonget(game.captain_input(13), "fuel") = "0", "dedicated packet boat did not start its finite-fuel return leg")
+packet = jsonget(deployed, "hulls[13]")
+scout_only = changestr(packet, deployed, changestr('"damage":0', packet, '"damage":3'))
+packet = jsonget(scout_only, "hulls[15]")
+scout_only = changestr(packet, scout_only, changestr('"damage":0', packet, '"damage":3'))
+call check(scout_only \= deployed, "scout control fixture did not disable packet boats")
+scout_control = create_frontier_campaign(scout_only)
+call check(scout_control.configure_contacts(mapping(scout_control.contact_count())) = 1, "scout control contacts failed")
+call check(scout_control.new_packet(7, 10, "inquiry", "SEALED-SCOUT-CONTROL", "Compare physical courier arrival", "", 0, 2, "{}", 0, 0, 0) > 0, "scout control packet issue refused")
+do turn = 1 to 10
+  call scout_control.advance()
+end
+call check(jsonget(scout_control.observer_transport(), "copies[1].holder") = "3" & jsonget(scout_control.observer_transport(), "messages[1].received_tick") = "10", "ordinary scout did not deliver two ticks later")
+
+/* A sealed packet still follows the old loss rule. The source does not learn
+ * the courier's fate merely because the referee knows it. */
+hull = jsonget(deployed, "hulls[4]")
+loss_manifest = changestr(hull, deployed, changestr('"system":2', hull, '"system":3'))
+monitor = jsonget(loss_manifest, "sites[1].monitors[2]")
+loss_manifest = changestr(monitor, loss_manifest, changestr('"active":0', monitor, '"active":1'))
+call check(loss_manifest \= deployed & space_campaign_scenario_contract..frontier_scenario_error(loss_manifest) = "", "packet loss fixture is invalid")
+loss_game = create_frontier_campaign(loss_manifest)
+call check(loss_game.configure_contacts(mapping(loss_game.contact_count())) = 1, "packet loss contacts failed")
+call check(loss_game.new_packet(7, 10, "inquiry", "SEALED-LOST-PACKET", "Test courier loss", "", 0, 2, "{}", 0, 0, 0) > 0, "loss packet issue refused")
+do turn = 1 to 12
+  call loss_game.advance()
+end
+call check(jsonget(loss_game.observer_transport(), "copies[1].state") = "lost" & jsonget(loss_game.observer_transport(), "messages[1].received_tick") = "-1", "destroyed courier delivered a sealed message")
+call check(pos("packet_lost", loss_game.observer_events_since(0)) > 0, "courier loss was not recorded")
+call check(jsonget(loss_game.captain_input(1), "outbox[1].confirmed_tick") = "-1", "sender learned remote loss without a returning message")
+
+/* A remote auxiliary serves a co-located flagship; home HQ keeps its dated
+ * opening view until a physical report returns. */
+flagship = jsonget(manifest, "hulls[1]")
+replacement = changestr('"system":1,"zone":1,"fuel":4,"ammo":6', flagship, '"system":2,"zone":1,"fuel":2,"ammo":3')
+call check(replacement \= flagship, "flagship remote fixture did not change")
+remote = changestr(flagship, manifest, replacement)
+auxiliary = jsonget(remote, "hulls[14]")
+replacement = changestr('"system":1', auxiliary, '"system":2')
+call check(replacement \= auxiliary, "auxiliary remote fixture did not change")
+remote = changestr(auxiliary, remote, replacement)
+call check(space_campaign_scenario_contract..frontier_scenario_error(remote) = "", "remote support fixture violated scenario contract")
+support = create_frontier_campaign(remote)
+call check(support.configure_contacts(mapping(support.contact_count())) = 1, "remote support contacts failed")
+call check(support.prepare_tick() = 1 & support.resolve_tick() = 1, "remote support tick failed")
+call check(jsonget(support.ship_record(1), "fuel") = "3" & jsonget(support.ship_record(1), "ammo") = "5", "auxiliary did not transfer bounded fuel and ammunition")
+call check(jsonget(support.ship_record(14), "supply_fuel") = "1" & jsonget(support.ship_record(14), "supply_ammo") = "2", "auxiliary did not debit carried stores")
+call check(pos("supply_transfer", support.observer_events_since(0)) > 0 & pos("supply_received", support.observer_events_since(0)) > 0, "transfer was absent from both hull histories")
+all_events = support.observer_events_since(0)
+call check(jsoncount(all_events, "") > 2, "observer pagination fixture has too few events")
+call check(jsonget(support.observer_events_since(0, 1), "1") = jsonget(all_events, "1") & jsoncount(support.observer_events_since(0, 1), "") = 1, "observer first page changed event content or width")
+call check(jsonget(support.observer_events_since(1, 1), "1") = jsonget(all_events, "2") & jsoncount(support.observer_events_since(1, 1), "") = 1, "observer cursor page repeated or skipped an event")
+call check(support.observer_events_since(support.observer_event_count(), 16) = "[]", "observer page did not end at the cursor")
+call check(jsonget(support.staff_input(1), "ships[1].fuel") = "2" & jsonget(support.staff_input(1), "ships[1].ammo") = "3", "remote supply leaked to headquarters before report")
+call check(jsonget(support.captain_input(14), "supply_fuel") = "1", "auxiliary captain missed local stores")
+auxiliary = jsonget(remote, "hulls[14]")
+empty_remote = changestr(auxiliary, remote, changestr('"supply_fuel":2,"supply_ammo":4', auxiliary, '"supply_fuel":0,"supply_ammo":0'))
+check_game = create_frontier_campaign(empty_remote)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "empty remote auxiliary contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "empty remote auxiliary tick failed")
+call check(jsonget(check_game.ship_record(14), "zone") = "2", "empty auxiliary did not start its return toward home stocks")
+
+/* Transfer requires the same zone and a surviving auxiliary, and neither
+ * enemy ships nor a second auxiliary may receive/spend the same handover. */
+auxiliary = jsonget(remote, "hulls[14]")
+far = changestr(auxiliary, remote, changestr('"zone":1', auxiliary, '"zone":2'))
+check_game = create_frontier_campaign(far)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "distant auxiliary contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "distant auxiliary tick failed")
+call check(jsonget(check_game.ship_record(1), "fuel") = "2" & jsonget(check_game.ship_record(1), "ammo") = "3", "auxiliary transferred across zones")
+destroyed = changestr(auxiliary, remote, changestr('"damage":0', auxiliary, '"damage":3'))
+check_game = create_frontier_campaign(destroyed)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "destroyed auxiliary contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "destroyed auxiliary tick failed")
+call check(jsonget(check_game.ship_record(1), "fuel") = "2", "destroyed auxiliary transferred fuel")
+enemy = jsonget(remote, "hulls[7]")
+replacement = changestr('"system":5,"zone":1,"fuel":4,"ammo":6', enemy, '"system":2,"zone":1,"fuel":2,"ammo":3')
+call check(replacement \= enemy, "enemy support fixture did not change")
+enemy_remote = changestr(enemy, remote, replacement)
+check_game = create_frontier_campaign(enemy_remote)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "enemy support contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "enemy support tick failed")
+call check(jsonget(check_game.ship_record(7), "fuel") = "2" & jsonget(check_game.ship_record(7), "ammo") = "3", "auxiliary replenished the opposing flagship")
+second_aux = jsonget(remote, "hulls[16]")
+twice = changestr(second_aux, remote, changestr('"system":1', second_aux, '"system":2'))
+check_game = create_frontier_campaign(twice)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "two auxiliary contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "two auxiliary tick failed")
+call check(jsonget(check_game.ship_record(1), "fuel") = "3" & jsonget(check_game.ship_record(16), "supply_fuel") = "2", "two auxiliaries double-served one hull")
+
+/* Home stores are finite side resources. */
+auxiliary = jsonget(manifest, "hulls[14]")
+unloaded = changestr(auxiliary, manifest, changestr('"supply_fuel":2,"supply_ammo":4', auxiliary, '"supply_fuel":0,"supply_ammo":0'))
+call check(unloaded \= manifest, "unloaded auxiliary fixture did not change")
+check_game = create_frontier_campaign(unloaded)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "home loading contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "home loading tick failed")
+call check(jsonget(check_game.ship_record(14), "supply_fuel") = "2" & jsonget(check_game.ship_record(14), "supply_ammo") = "4", "auxiliary did not load at home")
+call check(jsonget(check_game.staff_input(1), "resources.fuel") = "22" & jsonget(check_game.staff_input(1), "resources.ammo") = "20", "home loading did not debit finite reserves")
+side = jsonget(unloaded, "sides[1]")
+replacement = changestr('"fuel":24,"ammo":24', side, '"fuel":0,"ammo":0')
+call check(replacement \= side, "empty home reserve fixture did not change")
+empty = changestr(side, unloaded, replacement)
+check_game = create_frontier_campaign(empty)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "empty reserve contacts failed")
+call check(check_game.prepare_tick() = 1 & check_game.resolve_tick() = 1, "empty reserve tick failed")
+call check(jsonget(check_game.ship_record(14), "supply_fuel") = "0" & jsonget(check_game.ship_record(14), "supply_ammo") = "0", "auxiliary loaded from empty home reserves")
+
+packet = jsonget(manifest, "hulls[13]")
+one_fuel = changestr(packet, manifest, changestr('"zone":1,"fuel":4', packet, '"zone":3,"fuel":1'))
+call check(one_fuel \= manifest, "low-fuel packet fixture did not change")
+check_game = create_frontier_campaign(one_fuel)
+call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "low-fuel packet contacts failed")
+call check(jsonget(check_game.captain_action_feedback(13, "jump", "scan", 2, 0, "Obey packet fuel limit"), "code") = "SC_LOCAL_FUEL", "one-fuel packet could jump")
+
+zero_fuel = changestr('"zone":3,"fuel":1', one_fuel, '"zone":3,"fuel":0')
+call check(zero_fuel \= one_fuel, "empty packet fixture did not change")
+do hull_index = 14 to 16 by 2
+  auxiliary = jsonget(zero_fuel, "hulls[" || hull_index || "]")
+  zero_fuel = changestr(auxiliary, zero_fuel, changestr('"damage":0', auxiliary, '"damage":3'))
+end
+home_ship = create_frontier_campaign(zero_fuel)
+call check(home_ship.configure_contacts(mapping(home_ship.contact_count())) = 1 & home_ship.enable_home_port_policy() = 1, "home port policy fixture failed")
+call check(jsonget(home_ship.home_port_feedback(13, "hold", "scan"), "code") = "SC_HOME_PORT", "fuel-starved captain could hold outside the home port without local correction")
+call check(jsonget(home_ship.home_port_feedback(13, "hold", "evade"), "code") = "SC_HOME_PORT", "captain could claim an unseen threat to avoid home refit")
+call check(home_ship.home_port_feedback(13, "inward", "scan") = '{}', "legal fuel-free inward movement was refused")
+call check(jsonget(home_ship.captain_fallback(13), "course") = "inward", "standing captain did not bring a fuel-starved ship inward")
+call home_ship.advance()
+call home_ship.advance()
+call check(jsonget(home_ship.ship_record(13), "zone") = "1" & jsonget(home_ship.ship_record(13), "fuel") = "0", "fuel-starved packet boat could not reach the home port without jump fuel")
+do refit_tick = 1 to 4
+  call home_ship.advance()
+end
+call check(jsonget(home_ship.ship_record(13), "fuel") = "2", "two finite home refit steps did not restore a packet boat's jump charge")
+
+say "PASS: packet priority, express travel, finite support and dated headquarters view"
+exit 0
+
+mapping: procedure = .string
+  arg count = .int
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to count
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || side * 100000 + target * 101 || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

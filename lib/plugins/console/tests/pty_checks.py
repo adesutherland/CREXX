@@ -103,7 +103,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", required=True, type=pathlib.Path)
     parser.add_argument("--source", required=True, type=pathlib.Path)
-    parser.add_argument("--mode", choices=["console", "app", "host-edges"], required=True)
+    parser.add_argument("--mode", choices=["console", "app", "app-gui", "host-edges", "scene", "scene-editors", "process-designer", "application-packages"], required=True)
     parser.add_argument("--variant", choices=["noopt", "opt"], default="opt")
     args = parser.parse_args()
     build, source = args.build.resolve(), args.source.resolve()
@@ -147,9 +147,103 @@ def main():
             terminal.finish()
         finally:
             terminal.close()
+    elif args.mode == "scene":
+        modules = [build / "examples/ui/scene/graph_ansi", build / "examples/ui/scene/scene_examples"]
+        modules += [binary / name for name in ("ui_ansi", "ui_dialogs", "ui_terminal_view",
+                    "ui_local_resources", "ui_scene", "ui_contract", "ui_catalog", "ui", "library")]
+        terminal = Terminal([vm] + [str(path) for path in modules], source)
+        try:
+            terminal.expect(b"Graph objects")
+            terminal.expect(b"node-a")
+            terminal.send(b"m")
+            terminal.expect(b"A x: 10240")
+            terminal.send(b"a")
+            terminal.expect(b"node-c")
+            terminal.send(b"q")
+            terminal.finish()
+        finally:
+            terminal.close()
+    elif args.mode == "process-designer":
+        modules = [build / "examples/ui/process-designer/process_ansi",
+                   build / "examples/ui/process-designer/process_designer"]
+        modules += [binary / name for name in ("ui_ansi", "ui_dialogs", "ui_terminal_view",
+                    "ui_local_resources", "ui_scene", "ui_contract", "ui_catalog", "ui", "library")]
+        terminal = Terminal([vm] + [str(path) for path in modules], source)
+        try:
+            terminal.expect(b"Process steps (select 1-4)")
+            terminal.send(b"2")
+            terminal.expect(b"Step 2 of 3 (step-2)")
+            terminal.send(b"\t\t\t\t")
+            terminal.send(b"Verified")
+            terminal.expect(b"> Verified")
+            terminal.send(b"\r")
+            terminal.send(b"\t\t\t")
+            terminal.send(b"q")
+            terminal.finish()
+        finally:
+            terminal.close()
+    elif args.mode == "application-packages":
+        for app in ("graph", "map"):
+            terminal = Terminal(["node", str(source / "web/ui/run-package.mjs"),
+                                 str(source / f"examples/ui/app-effects/{app}.package.json"),
+                                 str(build), "ansi"], source)
+            try:
+                if app == "graph":
+                    terminal.expect(b"Graph objects")
+                    terminal.send(b"c")
+                    terminal.expect(b"C: 1")
+                    terminal.send(b"v")
+                    terminal.expect(b"unsupported_capability")
+                else:
+                    terminal.expect(b"Map cell viewport 4x4")
+                    terminal.send(b"t")
+                    terminal.expect(b"Turn: 2 Unit x: 20480")
+                    terminal.expect(b"unsupported_capability")
+                terminal.send(b"q")
+                terminal.finish()
+            finally:
+                terminal.close()
+    elif args.mode == "scene-editors":
+        shared = [binary / name for name in ("ui_ansi", "ui_dialogs", "ui_terminal_view",
+                  "ui_local_resources", "ui_scene", "ui_contract", "ui_catalog", "ui", "library")]
+        for app in ("graph", "map"):
+            launcher = build / f"examples/ui/scene/{app}_editor_ansi"
+            feature = build / "examples/ui/scene/scene_editors"
+            terminal = Terminal([vm] + [str(path) for path in [launcher, feature] + shared], source)
+            try:
+                if app == "graph":
+                    terminal.expect(b"Graph objects")
+                    terminal.expect(b"node-a")
+                    terminal.send(b"c")
+                    terminal.expect(b"C: 1")
+                    terminal.send(b"m")
+                    terminal.expect(b"A: 10240")
+                    terminal.send(b"u")
+                    terminal.expect(b"A: 7680")
+                else:
+                    terminal.expect(b"Map cell viewport 4x4")
+                    terminal.expect(b"+--+--+--+--+")
+                    terminal.expect(b"|B |  |  |  |")
+                    terminal.expect(b"|^^|__|__|^^|")
+                    terminal.send(b"t")
+                    terminal.expect(b"|  |B |  |  |")
+                    terminal.expect(b"Turn: 2 Unit x: 20480")
+                    terminal.send(b"z")
+                    terminal.expect(b"Scale: 128")
+                    terminal.send(b"p")
+                    terminal.expect(b"Pan: 4096")
+                terminal.send(b"q")
+                terminal.finish()
+            finally:
+                terminal.close()
     else:
-        modules = [build / "examples/ui/text-inspector/text_inspector_ansi",
-                   build / "examples/ui/text-inspector/text_inspector"]
+        if args.mode == "app-gui":
+            modules = [build / "examples/ui/text-inspector/text_inspector_gui_macro_ansi",
+                       build / "examples/ui/text-inspector/text_inspector_gui_macro",
+                       build / "examples/ui/text-inspector/text_inspector"]
+        else:
+            modules = [build / "examples/ui/text-inspector/text_inspector_ansi",
+                       build / "examples/ui/text-inspector/text_inspector"]
         modules += [binary / name for name in ("ui_ansi", "ui_dialogs", "ui_terminal_view",
                     "ui_local_resources", "ui_contract", "ui_catalog", "ui", "library")]
         terminal = Terminal([vm] + [str(path) for path in modules], source)

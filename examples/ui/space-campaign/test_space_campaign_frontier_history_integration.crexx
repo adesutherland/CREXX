@@ -1,0 +1,334 @@
+/* Captured principals, mixed-stream ingress, frozen queries and replay. */
+options levelg
+namespace space_campaign_frontier_history_integration_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_history
+import space_campaign_frontier_coordinator
+
+index = .int; turn = .int
+service_cursor = .int; transport_cursor = .int
+
+/* The physical officer can change before delayed ingestion. Its old events
+ * still belong to the captured officer, and merged learned times stay legal. */
+game = fixture()
+archive = build_campaign_history(game)
+call game.event(7, 1, "service_note", "PRIVATE-OLD-OFFICER", "PRIVATE-REASON", 0, 0)
+payload = '{"text":"Authored before later service","reason":"Dated vessel inquiry"}'
+call check(game.vessel_message(1, "captain-1", "inquiry", 10, 1, payload) = 1, "mixed-stream inquiry refused")
+do turn = 1 to 2
+  call hold_tick(game)
+end
+swap = '[{"officer_id":"captain-1","post_id":"captain:2","hull_id":"hull-2"},{"officer_id":"captain-2","post_id":"captain:1","hull_id":"hull-1"}]'
+hq_swap = '[{"officer_id":"headquarters-1","post_id":"captain:4","hull_id":"hull-4"},{"officer_id":"captain-4","post_id":"headquarters:1","office_id":"hq-1"}]'
+call check(game.reassign_roles(swap) = 1, "physical assignment batch refused")
+call check(jsonget(game.observer_events_since(0), "1.officer_id") = "captain-1", "projection reattributed an old service event")
+call check(pos("PRIVATE-OLD-OFFICER", game.captain_input(1)) = 0 & pos("PRIVATE-REASON", game.captain_input(1)) = 0, "successor raw captain input inherited private diary")
+call check(pos("PRIVATE-OLD-OFFICER", game.captain_input(2)) > 0, "officer lost personal diary after transfer")
+before_vacancy = game.captain_input(1)
+call check(game.reassign_roles('[{"officer_id":"captain-1","post_id":""}]') = -1, "vacant physical captain post admitted")
+call check(game.captain_input(1) = before_vacancy, "rejected vacancy changed assignment/input")
+service_cursor = 0; transport_cursor = 0
+call ingest_campaign_history(archive, game, service_cursor, transport_cursor)
+call check(archive.assign(swap, 2) = 1, "history assignment batch refused")
+former = archive.freeze("captain-1", 2)
+successor = archive.freeze("captain-2", 2)
+call check(jsonget(archive.page(former, "officer", "captain-1", 0, 20, "PRIVATE-REASON"), "total") = "1", "captured private service history lost")
+call check(jsonget(archive.page(successor, "all", "", 0, 20, "PRIVATE-OLD-OFFICER"), "total") = "0", "successor inherited predecessor private text")
+frozen_before = archive.overview(former, 20)
+call game.event(7, 1, "movement", "POST-TRANSFER-STATE", "PRIVATE-NEW-REASON", 0, 0)
+call ingest_campaign_history(archive, game, service_cursor, transport_cursor)
+call check(archive.overview(former, 20) = frozen_before, "same-tick later ingress rewrote frozen history")
+former_now = archive.freeze("captain-1", 2)
+successor_now = archive.freeze("captain-2", 2)
+call check(jsonget(archive.page(former_now, "hull", "hull-1", 0, 20, "POST-TRANSFER-STATE"), "total") = "0", "former officer received future hull events")
+call check(jsonget(archive.page(successor_now, "hull", "hull-1", 0, 20, "POST-TRANSFER-STATE"), "total") = "1", "current captain missed operational hull history")
+call check(jsonget(archive.page(successor_now, "hull", "hull-1", 0, 20, "PRIVATE-NEW-REASON"), "total") = "0", "private reason entered hull archive")
+
+/* A failure after the first valid fact cannot publish an archive or cursor. */
+bad_game = fixture()
+rollback = build_campaign_history(bad_game)
+future = rollback.record("future-clock", "officer", "captain-1", "service_note", 5, '{"text":"Known later"}')
+call check(rollback.learn("captain-1", future, 5, '[]') > 0, "rollback clock setup failed")
+call bad_game.event(8, 2, "service_note", "EARLY-STAGED-FACT", "first valid ingress", 0, 0)
+call bad_game.event(7, 1, "service_note", "BACKDATED-FACT", "must reject", 0, 0)
+service_cursor = 0; transport_cursor = 0
+caught = 0
+do
+  call ingest_campaign_history(rollback, bad_game, service_cursor, transport_cursor)
+on signal
+  caught = 1
+end
+call check(caught & service_cursor = 0 & transport_cursor = 0, "failed ingestion published cursor state")
+after_failure = rollback.freeze("captain-2", 5)
+call check(jsonget(rollback.page(after_failure, "all", "", 0, 20, "EARLY-STAGED-FACT"), "total") = "0", "failed final ingress left an early grant")
+call check(rollback.record("service:1:personal", "officer", "captain-2", "service_note", 0, '{"text":"Different valid replacement"}') > 0, "failed ingress retained a private fact mutation")
+
+/* Peer correspondence remains personal. A received operational report belongs
+ * to formation/HQ institutions only after its respective physical receipt. */
+mail = fixture()
+institution = build_campaign_history(mail)
+private_payload = '{"text":"PRIVATE-PEER-INQUIRY","reason":"Personal question to the commodore"}'
+call check(mail.vessel_message(1, "captain-1", "inquiry", 3, 1, private_payload) = 1, "private peer inquiry refused")
+held = jsonget(mail.captain_input(1), "held_packets[1].handle") as .int
+call check(mail.deliver_copy(1, "captain-1", held) = 1, "private inquiry dispatch refused")
+call check(mail.captain_report(1, "OPERATIONAL-REPORT", "Dated readiness report") > 0, "operational report refused")
+call check(mail.captain_report(4, "OTHER-FORMATION-REPORT", "Independent source collision") > 0, "other formation report refused")
+service_cursor = 0; transport_cursor = 0
+call ingest_campaign_history(institution, mail, service_cursor, transport_cursor)
+early = institution.freeze("commodore-1", 0)
+call check(jsonget(institution.page(early, "office", "formation-1", 0, 20, "OPERATIONAL-REPORT"), "total") = "0", "report entered formation before delivery")
+call hold_tick(mail)
+call ingest_campaign_history(institution, mail, service_cursor, transport_cursor)
+received = institution.freeze("commodore-1", 1)
+call check(jsonget(institution.page(received, "office", "formation-1", 0, 20, "OPERATIONAL-REPORT"), "total") = "1", "formation missed delivered operational report")
+call check(jsonget(institution.page(received, "office", "formation-1", 0, 20, "PRIVATE-PEER"), "total") = "0", "personal inquiry entered command office")
+before_reply = mail.observer_transport()
+call check(mail.vessel_message(1, "commodore-1", "reply", 7, 1, '{"text":"Ambiguous reply","reason":"Missing scope","reply_to":1}') = -1, "unqualified colliding reply ID admitted")
+call check(mail.observer_transport() = before_reply, "ambiguous reply changed state")
+call check(mail.vessel_message(1, "commodore-1", "reply", 7, 1, '{"text":"Reply to inquiry","reason":"Personal response","reply_to":1,"reply_scope":"officer"}') > 0, "officer-scoped reply refused")
+call check(mail.vessel_message(1, "commodore-1", "reply", 7, 1, '{"text":"Reply to report","reason":"Operational response","reply_to":1,"reply_scope":"post"}') > 0, "post-scoped reply refused")
+reply_records = mail.observer_transport()
+reply_count = 0
+do index = 1 to jsoncount(reply_records, "messages")
+  if jsonget(reply_records, "messages[" || index || "].kind") \= "reply" then iterate
+  reply_count = reply_count + 1
+  call check(jsonget(reply_records, "messages[" || index || "].confirms_message") as .int = reply_count, "reply scope linked the wrong colliding source")
+end
+call check(reply_count = 2, "scoped reply records missing")
+hq_early = institution.freeze("staff-1", 1)
+call check(jsonget(institution.page(hq_early, "office", "hq-1", 0, 20, "OPERATIONAL-REPORT"), "total") = "0", "remote report reached HQ before second hop")
+call check(mail.commander_summary(1, 1, "OPERATIONAL-REPORT", "Explicitly forward the received operational report") > 0, "explicit HQ forwarding refused")
+call hold_tick(mail)
+call ingest_campaign_history(institution, mail, service_cursor, transport_cursor)
+hq_received = institution.freeze("staff-1", 2)
+call check(jsonget(institution.overview(hq_received, 1), "name") = "Selene Ward", "staff principal was generic headquarters")
+call check(jsonget(institution.page(hq_received, "office", "hq-1", 0, 20, "OPERATIONAL-REPORT"), "total") = "1", "staff missed physically delivered HQ report")
+command_swap = '[{"officer_id":"commodore-1","post_id":"commodore:2","office_id":"formation-2"},{"officer_id":"commodore-2","post_id":"commodore:1","office_id":"formation-1"}]'
+call mail.event(3, 1, "private_note", "PRIVATE-COMMODORE-DIARY", "Private deliberation", 0, 0)
+call check(mail.reassign_roles(command_swap) = 1, "raw commander transfer refused")
+call check(pos("PRIVATE-COMMODORE-DIARY", mail.commander_input(1)) = 0, "successor raw commander input inherited private diary")
+call check(pos("OPERATIONAL-REPORT", mail.commander_input(1)) > 0, "formation working inbox lost prior received report")
+call check(pos("OTHER-FORMATION-REPORT", jsonget(mail.commander_input(1), "messages")) = 0, "incoming commander imported former report into current work list")
+call check(pos("OTHER-FORMATION-REPORT", jsonget(mail.commander_input(1), "diary")) > 0, "transferred officer lost their legitimate personal past")
+call check(pos("PRIVATE-PEER", mail.commander_input(1)) = 0, "successor raw commander input inherited peer correspondence")
+post_report = 0
+messages = jsonget(mail.commander_input(1), "messages")
+do index = 1 to jsoncount(messages, "")
+  if jsonget(messages, index || ".text") = "OPERATIONAL-REPORT" then post_report = jsonget(messages, index || ".id") as .int
+end
+call check(post_report > 0 & mail.commander_summary(1, post_report, "SOURCE-COLLISION-CHECK", "Use the current formation source") > 0, "successor could not source current post report")
+call hold_tick(mail)
+reports = jsonget(mail.staff_input(1), "received_reports")
+source_ship = 0
+do index = 1 to jsoncount(reports, "")
+  if jsonget(reports, index || ".text") = "SOURCE-COLLISION-CHECK" then do
+    call check(jsoncount(reports, index || ".report_sources") = 1 & jsontype(reports, index || ".report_sources[1].report.observation.ship") = "number", "forwarded source observation missing")
+    source_ship = jsonget(reports, index || ".report_sources[1].report.observation.ship") as .int
+  end
+end
+call check(source_ship = 1, "post-local source ID linked to former formation observation")
+received_before_hq = jsonget(mail.staff_input(1), "received_reports")
+call check(mail.reassign_roles(hq_swap) = 1, "received report HQ successor handover failed")
+call check(jsonget(mail.staff_input(1), "received_reports") = received_before_hq, "HQ successor lost institutionally received reports")
+call check(institution.assign(command_swap, 2) = 1, "command successor assignment refused")
+new_commander = institution.freeze("commodore-2", 2)
+call check(jsonget(institution.page(new_commander, "office", "formation-1", 0, 20, "OPERATIONAL-REPORT"), "total") = "1", "successor lost operational command archive")
+call check(jsonget(institution.page(new_commander, "office", "formation-1", 0, 20, "OTHER-FORMATION-REPORT"), "total") = "0", "former formation report entered new institutional archive")
+call check(jsonget(institution.page(new_commander, "all", "", 0, 20, "PRIVATE-PEER"), "total") = "0", "successor acquired addressed predecessor correspondence")
+
+/* Receipt/status learned personally after HQ handover is not office news. */
+office = fixture()
+call check(office.issue_order(1, 1, "hold", 1, "Retain prior office issue") = 1, "office status setup refused")
+call check(office.vessel_message(4, "captain-4", "inquiry", 7, 1, '{"text":"FORMER-AUTHOR-SECRET","reason":"Private peer question"}') = 1, "former post secret setup refused")
+call hold_tick(office)
+call check(office.reassign_roles(hq_swap) = 1, "HQ handover refused")
+office_source = reference office
+blocked = snapshot office_source
+call check(blocked.captain_action(4, "hold", "quiet", 0, 0, "Delay private returning receipt") = 1, "private receipt delay refused")
+call check(office.prepare_tick() = 1 & blocked.prepare_tick() = 1, "paired private receipt tick refused")
+call check(jsonget(office.captain_input(4), "outbox[1].confirmed_tick") = "2" & jsonget(blocked.captain_input(4), "outbox[1].confirmed_tick") = "-1", "paired world did not vary private confirmation")
+call check(office.staff_input(1) = blocked.staff_input(1), "former officer private confirmation changed complete HQ briefing")
+call check(pos("FORMER-AUTHOR-SECRET", office.staff_input(1)) = 0, "former personal outbox entered shared staff briefing")
+call check(office.resolve_tick() = 1 & blocked.resolve_tick() = 1, "paired private receipt resolution failed")
+call check(office.issue_order(1, 2, "hold", 1, "New office-local issue") = 2, "HQ dispatch receipt did not use continued office ID")
+call check(jsonget(office.staff_input(1), "sent_orders[2].id") = "2", "displayed order ID diverged from dispatch receipt")
+
+takeover = fixture()
+call check(takeover.issue_order(1, 1, "hold", 2, "Set declared rendezvous") = 1, "takeover route setup failed")
+call check(takeover.issue_order(1, 1, "hold", 2, "WAITING-OFFICE-ORDER") = 2, "waiting office issue failed")
+call check(takeover.reassign_roles(hq_swap) = 1, "waiting office handover failed")
+call hold_tick(takeover)
+call hold_tick(takeover)
+call check(jsonget(takeover.staff_input(1), "sent_orders[2].loaded_tick") = "2" & jsonget(takeover.staff_input(1), "sent_orders[2].sent_tick") = "2", "new HQ witness did not retain its own loading/dispatch knowledge")
+call check(jsonget(takeover.captain_input(4), "outbox[2].loaded_tick") = "-1", "former author learned unwitnessed new-office handover")
+
+known_office = fixture()
+call check(known_office.issue_order(1, 1, "hold", 1, "Known confirmation before handover") = 1, "known status setup failed")
+call hold_tick(known_office)
+call hold_tick(known_office)
+call check(jsonget(known_office.staff_input(1), "sent_orders[1].confirmed_tick") = "2", "known confirmation setup missing")
+call check(known_office.reassign_roles(hq_swap) = 1, "known office handover failed")
+call check(jsonget(known_office.staff_input(1), "sent_orders[1].confirmed_tick") = "2", "legitimate prior office knowledge disappeared on handover")
+
+late = fixture()
+call check(late.prepare_tick() = 1, "late report setup tick failed")
+call check(late.captain_action(4, "outward", "scan", 0, 0, "Change former formation observation") = 1, "late observation movement failed")
+call check(late.resolve_tick() = 1, "late observation resolution failed")
+call check(late.captain_report(4, "FORMER-FORMATION-PRIVATE", "Delivered to the named former commander") > 0, "late addressed report failed")
+late_swap = '[{"officer_id":"headquarters-1","post_id":"commodore:2","office_id":"formation-2"},{"officer_id":"commodore-2","post_id":"headquarters:1","office_id":"hq-1"}]'
+call check(late.reassign_roles(late_swap) = 1, "late commander handover failed")
+call check(late.prepare_tick() = 1, "late private report tick failed")
+call check(pos("FORMER-FORMATION-PRIVATE", late.staff_input(1)) = 0, "former post personal report entered shared HQ fields")
+call check(jsonget(late.staff_input(1), "ships[4].zone") = "1", "former post report observation automatically changed HQ knowledge")
+call check(late.resolve_tick() = 1, "late private report resolution failed")
+
+/* Staff follow-ups keep their exact snapshot after same-tick new information.
+ * Human browsing has a separate explicit refresh and no archive handle. */
+owner = .frontier_coordinator(0, test_mapping())
+staff = owner.staff_request("Review the dated headquarters record")
+staff_ticket = jsonget(staff, "ticket") as .int
+staff_attempt = jsonget(staff, "attempt") as .int
+original_prompt = jsonget(staff, "prompt")
+call check(pos('"officer_id":"staff-1"', original_prompt) > 0, "Ward consultation attributed to HQ commander")
+call check(pos("view_handle", original_prompt) = 0, "private archive handle entered model input")
+call check(owner.dispatch_order(1, "hold", 1, "SAME-TICK-NEW-ORDER") = 1, "same-tick HQ issue refused")
+follow = owner.accept_staff(staff_ticket, staff_attempt, '{"history":{"stream":"messages","query":"SAME-TICK-NEW-ORDER"}}')
+call check(jsonget(follow, "status") = "request", "staff history request not continued")
+call check(left(jsonget(follow, "prompt"), length(original_prompt)) = original_prompt, "staff history retry used a live briefing")
+call check(pos('"total":0', jsonget(follow, "prompt")) > 0, "staff frozen query saw later same-tick issue")
+forged = owner.accept_staff(staff_ticket, 2, '{"history":{"role":2,"stream":"all"}}')
+call check(pos('"error":"History unavailable."', jsonget(forged, "prompt")) > 0, "forged staff query chose another role")
+call check(owner.tick() = 0, "history requests advanced time")
+large = owner.accept_staff(staff_ticket, 3, '{"history":{"id":9999999999}}')
+call check(jsonget(large, "status") = "request" & pos('"error":"History unavailable."', jsonget(large, "prompt")) > 0, "overflowing history ID was not a bounded refusal")
+high_offset = owner.accept_staff(staff_ticket, 4, '{"history":{"offset":2147483647}}')
+call check(jsonget(high_offset, "status") = "request" & pos('"error":"History unavailable."', jsonget(high_offset, "prompt")) > 0 & owner.tick() = 0, "large history text offset overflowed or advanced time")
+reply = owner.accept_staff(staff_ticket, 5, '{"advice":"Dated public advice","internal_notes":"PRIVATE-STAFF-REASON"}')
+call check(jsonget(reply, "status") = "reply", "normal staff response refused")
+call check(pos("PRIVATE-STAFF-REASON", reply) = 0, "staff facade returned private raw model fields")
+call check(owner.human_history_refresh() = 1, "human history refresh refused")
+call check(jsonget(owner.human_history_page("all", "", 0, 20, "PRIVATE-STAFF-REASON"), "total") = "0", "private staff reasoning reached commander history")
+call check(jsonget(owner.human_history_page("all", "", 0, 20, "Dated public advice"), "total") = "1", "commander lost visible staff exchange")
+call check(owner.dispatch_order(2, "hold", 1, "REFRESHED-ORDER") > 0, "new browsing issue refused")
+call check(jsonget(owner.human_history_page("messages", "hq-1", 0, 20, "REFRESHED-ORDER"), "total") = "0", "old human view changed without refresh")
+call check(owner.human_history_refresh() = 1, "second human refresh refused")
+page = owner.human_history_page("messages", "hq-1", 0, 20, "REFRESHED-ORDER")
+call check(jsonget(page, "total") = "1", "refreshed human view missed new known order")
+entry = owner.human_history_entry("messages", "hq-1", jsonget(page, "entries[1].id") as .int)
+call check(pos("REFRESHED-ORDER", entry) > 0, "exact authorised entry unavailable")
+call check(owner.assign_officers(swap) = 1, "coordinator assignment batch refused")
+before_vacancy = owner.referee_witness()
+call check(owner.assign_officers('[{"officer_id":"captain-1","post_id":""}]') = -1, "coordinator admitted an unstaffed required role")
+call check(owner.referee_witness() = before_vacancy, "vacant-role refusal changed game projections")
+call check(owner.begin_turn() = 1, "integration opening turn unavailable")
+ticket = owner.decision_ticket(1)
+call check(owner.decision_history(ticket, '{"stream":"all","subject":"captain-1"}') = owner.decision_history(ticket, '{"stream":"all","subject":"unknown"}'), "role query disclosed a foreign subject")
+call check(jsonget(owner.decision_history(ticket, '{"stream":"all","handle":1}'), "error") \= "", "model selected a private view handle")
+record = owner.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.referee_witness() = owner.referee_witness(), "history journal replay changed physical/projection state")
+call check(restored.decision_input(ticket) = owner.decision_input(ticket), "history journal replay changed frozen model input")
+call check(restored.decision_history(ticket, '{"stream":"all"}') = owner.decision_history(ticket, '{"stream":"all"}'), "history journal replay changed exact authorised pages")
+
+/* Follow the actual assignment-triggered path into a captain model request. */
+call close_history_turn(owner)
+call check(pos("PRIVATE-PREDECESSOR-DIARY", jsonget(owner.referee_witness(), "captains[1].diary")) > 0, "predecessor private diary setup was not committed")
+original_posts = '[{"officer_id":"captain-1","post_id":"captain:1","hull_id":"hull-1"},{"officer_id":"captain-2","post_id":"captain:2","hull_id":"hull-2"}]'
+call check(owner.assign_officers(original_posts) = 1, "model-boundary successor assignment refused")
+call check(owner.begin_turn() = 1, "assignment did not open a successor decision turn")
+successor_ticket = 0
+do index = 1 to owner.decision_count()
+  ticket = owner.decision_ticket(index)
+  if jsonget(owner.decision_input(ticket), "ship") = "1" then successor_ticket = ticket
+end
+call check(successor_ticket > 0, "captain assignment failed to trigger a model decision")
+successor_input = owner.decision_input(successor_ticket)
+call check(jsonget(successor_input, "history.officer_id") = "captain-1", "successor ticket froze the predecessor identity")
+call check(pos("PRIVATE-PREDECESSOR-DIARY", successor_input) = 0 & pos("OWN-SUCCESSOR-HISTORY", successor_input) > 0, "successor frozen input crossed personal diary ownership")
+successor_request = owner.request(successor_ticket)
+call check(successor_request \= "", "successor model request unavailable")
+successor_prompt = jsonget(successor_request, "prompt")
+call check(pos("PRIVATE-PREDECESSOR-DIARY", successor_prompt) = 0 & pos("OWN-SUCCESSOR-HISTORY", successor_prompt) > 0, "successor model prompt crossed personal diary ownership")
+
+bounded = .frontier_coordinator(0, test_mapping())
+staff = bounded.staff_request("Consult a bounded history")
+do index = 1 to 13
+  reply = bounded.accept_staff(1, index, '{"history":{"stream":"messages"}}')
+end
+call check(jsonget(reply, "status") = "held" & bounded.tick() = 0, "staff history query loop was unbounded")
+call check(bounded.staff_request("Continue in a new consultation") \= "", "query cap permanently denied full history")
+
+say "PASS: three claims captured frozen history integration"
+exit 0
+
+close_history_turn: procedure = .void
+  arg expose campaign = .frontier_coordinator
+  reply = .string; reason = .string
+  opening = 0
+  do decision = 1 to 30
+    if \campaign.resolving() then return
+    request = campaign.next_request()
+    call check(request \= "", "history setup model request missing")
+    ticket = jsonget(request, "ticket") as .int
+    input = campaign.decision_input(ticket)
+    ship = jsonget(input, "ship")
+    if ship \= "" then do
+      reason = "Keep the model-boundary fixture local"
+      if ship = "1" then reason = "PRIVATE-PREDECESSOR-DIARY"
+      if ship = "2" then reason = "OWN-SUCCESSOR-HISTORY"
+      reply = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":' || jsonquote(reason) || ',"report":""}'
+    end
+    else if jsonget(input, "squadron") \= "" then do
+      reply = '{"directives":[],"report_handling":['
+      do ref = 1 to jsoncount(input, "report_docket.pending.reports")
+        if ref > 1 then reply = reply || ','
+        reply = reply || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || ref || "]") || '],"reason":"Retain dated evidence locally","text":"","revisit_tick":0,"attention":"routine"}'
+      end
+      reply = reply || ']}'
+      if (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "command.mission") = "hold" & jsonget(input, "order_handling.status") = "provisional" then reply = left(reply, length(reply) - 1) || ',"order_handling":{"status":"adopted","reason":"Retain the existing hold dispositions under the delivered order","correspondence":"","text":""}}'
+    end
+    else do
+      opening = opening + 1
+      reply = '{"orders":[{"squadron":' || 2 + opening || ',"mission":"hold","destination":5,"reason":"Retain the opening position"}]}'
+    end
+    result = campaign.accept_response(ticket, jsonget(request, "attempt") as .int, reply)
+    if result \= 1 then say "History setup response at tick" campaign.tick() "ticket" ticket "returned" result "feedback" campaign.decision_feedback(ticket)
+    call check(result = 1, "history setup model response refused")
+  end
+  call check(0, "history setup exceeded bounded decision count")
+  return
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "history tick did not prepare")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep history fixture local") = 1, "history hold refused")
+  end
+  call check(game.resolve_tick() = 1, "history tick did not resolve")
+  return
+
+fixture: procedure = .frontier_campaign
+  game = .frontier_campaign(0)
+  call check(game.configure_contacts(test_mapping()) = 1, "history fixture map refused")
+  return game
+
+test_mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

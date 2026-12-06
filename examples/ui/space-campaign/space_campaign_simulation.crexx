@@ -1,0 +1,407 @@
+/* Game-owned turn coordinator. No UI types or host dependencies enter here. */
+options levelg
+namespace space_campaign_simulation expose campaign_simulation
+import rxfnsb
+import rxjson
+import space_campaign
+
+hostile_contact: procedure = .int
+  arg input = .string
+  side = jsonget(input, "side")
+  do index = 1 to jsoncount(input, "contacts")
+    contact_side = jsonget(input, "contacts[" || index || "].side")
+    if contact_side \= "" & contact_side \= side then return 1
+  end
+  return 0
+
+league_policy: procedure = .string
+  arg briefing = .string
+  if jsonget(briefing, "side") \= "2" then return ""
+  do index = 1 to jsoncount(briefing, "ships")
+    if jsonget(briefing, "ships[" || index || "].id") = "union-carrier" then
+      return "intercept the reported carrier"
+  end
+  return "advance to Kestrel and delay the monitor"
+
+decision: procedure = .string
+  arg course = .string, posture = .string, destination = .int, reason = .string
+  return '{"course":' || jsonquote(course) || ',"posture":' || jsonquote(posture) || ',"destination":' || destination || ',"reason":' || jsonquote(reason) || '}'
+
+captain_policy: procedure = .string
+  arg input = .string
+  role = jsonget(input, "role")
+  ship = jsonget(input, "ship")
+  order = jsonget(input, "order")
+  system = jsonget(input, "system") as .int
+  zone = jsonget(input, "zone") as .int
+  tick = jsonget(input, "tick") as .int
+  ammo = jsonget(input, "ammo") as .int
+  posture = "scan"
+  if role = "escort" then posture = "screen"
+  if pos("hold", lower(order)) > 0 then return decision("hold", posture, 0, "Following delivered hold order: " || order)
+  if role = "carrier" | role = "escort" then do
+    if system = 1 then do
+      if zone < 3 then return decision("outward", posture, 0, "Moving to Aster outer zone for Kestrel mission")
+      return decision("jump", posture, 2, "Taking the Aster to Kestrel route under delivered mission")
+    end
+    if system = 2 then do
+      if zone > 1 then return decision("inward", posture, 0, "Approaching the Kestrel installation")
+      return decision("hold", posture, 0, "Holding the Kestrel installation under delivered mission")
+    end
+  end
+  if role = "scout" then do
+    home = 1
+    if jsonget(input, "side") = "2" then home = 3
+    if system = home then do
+      if jsonget(input, "packet_target") as .int > 0 then do
+        if zone < 3 then return decision("outward", "scan", 0, "Carrying a loaded headquarters packet to the jump zone")
+        return decision("jump", "scan", 2, "Taking a loaded headquarters packet to Kestrel")
+      end
+      if ship = "league-scout" & tick < 12 then do
+        if zone < 3 then return decision("outward", "scan", 0, "Starting the League survey mission")
+        return decision("jump", "scan", 2, "Surveying Kestrel under the initial League order")
+      end
+      return decision("hold", "scan", 0, "Waiting at headquarters for a courier assignment")
+    end
+    if system = 2 then do
+      if hostile_contact(input) | tick >= 12 | left(order, 6) = "return" then do
+        if zone < 3 then return decision("outward", "scan", 0, "Returning observations toward the home jump route")
+        return decision("jump", "scan", home, "Carrying Kestrel observations back to headquarters")
+      end
+    end
+  end
+  if role = "raider" then do
+    if system = 3 then do
+      if zone < 3 then return decision("outward", "scan", 0, "Moving toward the Kestrel raiding route")
+      return decision("jump", "scan", 2, "Taking the Vey to Kestrel route under raiding order")
+    end
+    if system = 2 then do
+      if hostile_contact(input) & ammo > 0 then return decision("hold", "engage", 0, "Engaging an identified hostile contact in this zone")
+      if zone > 1 then return decision("inward", "scan", 0, "Approaching the Kestrel installation to delay assembly")
+      if ammo > 0 then return decision("hold", "engage", 0, "Guarding the inner zone against monitor assembly")
+    end
+  end
+  return decision("hold", "scan", 0, "No safe movement is available under the delivered mission")
+
+contact_signature: procedure = .string
+  arg input = .string
+  signature = ""
+  do index = 1 to jsoncount(input, "contacts")
+    path = "contacts[" || index || "]"
+    signature = signature || "/" || jsonget(input, path || ".id")
+    signature = signature || ":" || jsonget(input, path || ".side")
+    signature = signature || ":" || jsonget(input, path || ".zone")
+    signature = signature || ":" || jsonget(input, path || ".adjacent")
+  end
+  return signature
+
+add_trigger: procedure = .string
+  arg triggers = .string, event = .string
+  if triggers = "" then return event
+  return triggers || "," || event
+
+campaign_simulation: class
+  _game = .campaign
+  _league_opening_handled = .int
+  _model_open = .int
+  _model_league_input = .string
+  _model_league_trigger = .string
+  _model_league_used = .int
+  _model_input = .string[]
+  _model_trigger = .string[]
+  _model_used = .int[]
+  _model_accepted = .int[]
+  _model_failed = .int[]
+  _model_origin = .string[]
+  _previous_messages = .int[]
+  _previous_contacts = .string[]
+  _previous_system = .int[]
+  _previous_jump = .int[]
+  _previous_damage = .int[]
+  _previous_ammo = .int[]
+  _previous_reports = .int
+  _effect_admissions = .string
+
+  *: factory
+    arg raider_start_zone = .int
+    _game = .campaign(raider_start_zone)
+    _league_opening_handled = 0
+    _model_open = 0
+    _model_league_used = 0
+    _effect_admissions = ""
+    _previous_reports = jsoncount(_game.staff_input(2), "received_reports")
+    do ship = 1 to 5
+      input = _game.captain_input(ship)
+      _previous_messages[ship] = jsoncount(input, "messages")
+      _previous_contacts[ship] = contact_signature(input)
+      _previous_system[ship] = jsonget(input, "system") as .int
+      _previous_jump[ship] = jsonget(input, "jump_left") as .int
+      _previous_damage[ship] = jsonget(input, "damage") as .int
+      _previous_ammo[ship] = jsonget(input, "ammo") as .int
+    end
+    return
+
+  /* Trusted playtest witness only. Role inputs use staff_input/captain_input. */
+  referee_witness: method = .string
+    arg after_service_id = .int
+    result = '{"truth":' || _game.truth() || ',"orders":' || _game.observer_orders()
+    result = result || ',"service":' || _game.observer_service_since(after_service_id)
+    result = result || ',"service_cursor":' || _game.observer_service_count() || ',"decisions":['
+    first = 1
+    do ship = 1 to 5
+      input = _game.captain_input(ship)
+      do index = 1 to jsoncount(input, "diary")
+        path = "diary[" || index || "]"
+        if jsonget(input, path || ".tick") as .int \= _game.tick() then iterate
+        if \first then result = result || ','
+        first = 0
+        result = result || '{"ship":' || jsonquote(jsonget(input, "ship"))
+        result = result || ',"name":' || jsonquote(jsonget(input, "name"))
+        result = result || ',"captain":' || jsonquote(jsonget(input, "captain.rank") || " " || jsonget(input, "captain.name"))
+        origin = _model_origin[ship]
+        if origin = "" then origin = "baseline"
+        result = result || ',"origin":' || jsonquote(origin)
+        result = result || ',"course":' || jsonquote(jsonget(input, path || ".course"))
+        result = result || ',"posture":' || jsonquote(jsonget(input, path || ".posture"))
+        result = result || ',"destination":' || jsonget(input, path || ".destination")
+        result = result || ',"reason":' || jsonquote(jsonget(input, path || ".reason")) || '}'
+      end
+    end
+    return result || '],"effect_admissions":[' || _effect_admissions || ']}'
+
+  tick: method = .int
+    return _game.tick()
+
+  outcome: method = .string
+    return _game.outcome()
+
+  human_briefing: method = .string
+    return _game.staff_input(1)
+
+  squadron_briefing: method = .string
+    arg side = .int
+    return _game.commander_input(side)
+
+  issue_headquarters_order: method = .int
+    arg side = .int, body = .string, courier = .int
+    if _model_open then return -1
+    return _game.issue_commander_order(side, body, courier)
+
+  send_captain_report: method = .int
+    arg ship = .int, body = .string, observed_tick = .int, reason = .string
+    if _model_open then return -1
+    return _game.captain_report(ship, body, observed_tick, reason)
+
+  issue_squadron_order: method = .int
+    arg side = .int, target = .int, body = .string, reason = .string
+    if _model_open then return -1
+    return _game.commander_order(side, target, body, reason)
+
+  prepare_squadron_summary: method = .int
+    arg side = .int, report = .int, body = .string, reason = .string
+    if _model_open then return -1
+    return _game.commander_summary(side, report, body, reason)
+
+  relay_squadron_packet: method = .int
+    arg side = .int, packet = .int, courier = .int, reason = .string
+    if _model_open then return -1
+    return _game.commander_relay(side, packet, courier, reason)
+
+  deliver_squadron_packet: method = .int
+    arg side = .int, packet = .int, reason = .string
+    if _model_open then return -1
+    return _game.commander_deliver(side, packet, reason)
+
+  deliver_courier_packet: method = .int
+    arg ship = .int, packet = .int, reason = .string
+    if _model_open then return -1
+    return _game.deliver_message(ship, packet, reason)
+
+  issue_human_order: method = .int
+    arg target = .int, order = .string
+    if _model_open then return -1
+    return _game.issue_order(1, target, order, 3)
+
+  issue_human_message: method = .int
+    arg target = .int, message = .string
+    if _model_open then return -1
+    return _game.issue_message(1, target, message, 3)
+
+  /* Effects are opened only after delivery and remain fixed until resolution. */
+  begin_model_tick: method = .int
+    if _model_open | _game.outcome() \= "" then return -1
+    call _game.prepare_tick()
+    _model_open = 1
+    _effect_admissions = ""
+    _model_league_used = 0
+    _model_league_input = _game.staff_input(2)
+    _model_league_trigger = ""
+    reports = jsoncount(_model_league_input, "received_reports")
+    if \_league_opening_handled then _model_league_trigger = "opening_order"
+    else if reports > _previous_reports then _model_league_trigger = "received_report"
+    _previous_reports = reports
+    do ship = 1 to 5
+      input = _game.captain_input(ship)
+      _model_input[ship] = input
+      _model_trigger[ship] = ""
+      _model_used[ship] = 0
+      _model_accepted[ship] = 0
+      _model_failed[ship] = 0
+      _model_origin[ship] = ""
+      messages = jsoncount(input, "messages")
+      contacts = contact_signature(input)
+      system = jsonget(input, "system") as .int
+      jump_left = jsonget(input, "jump_left") as .int
+      damage = jsonget(input, "damage") as .int
+      ammo = jsonget(input, "ammo") as .int
+      if jump_left = 0 & damage < 2 then do
+        if messages > _previous_messages[ship] then _model_trigger[ship] = add_trigger(_model_trigger[ship], "message_delivery")
+        if system \= _previous_system[ship] | (_previous_jump[ship] > 0 & jump_left = 0) then
+          _model_trigger[ship] = add_trigger(_model_trigger[ship], "arrival")
+        if damage > _previous_damage[ship] then _model_trigger[ship] = add_trigger(_model_trigger[ship], "damage")
+        if ammo = 0 & _previous_ammo[ship] > 0 then _model_trigger[ship] = add_trigger(_model_trigger[ship], "ammo_threshold")
+        if contacts \= _previous_contacts[ship] & contacts \= "" then _model_trigger[ship] = add_trigger(_model_trigger[ship], "contact")
+        if hostile_contact(input) then _model_trigger[ship] = add_trigger(_model_trigger[ship], "battle")
+      end
+      _previous_messages[ship] = messages
+      _previous_contacts[ship] = contacts
+      _previous_system[ship] = system
+      _previous_jump[ship] = jump_left
+      _previous_damage[ship] = damage
+      _previous_ammo[ship] = ammo
+    end
+    return 1
+
+  model_effects: method = .string
+    result = '{"tick":' || _game.tick() || ',"effects":['
+    if \_model_open then return result || ']}'
+    first = 1
+    if _model_league_trigger \= "" then do
+      result = result || '{"ticket":' || _game.tick() * 10 || ',"role":"league_commander"'
+      result = result || ',"trigger":' || jsonquote(_model_league_trigger)
+      result = result || ',"input":' || _model_league_input || '}'
+      first = 0
+    end
+    do ship = 1 to 5
+      if _model_trigger[ship] = "" then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"ticket":' || _game.tick() * 10 + ship
+      result = result || ',"role":"captain","ship":' || jsonquote(jsonget(_model_input[ship], "ship"))
+      result = result || ',"trigger":' || jsonquote(_model_trigger[ship])
+      result = result || ',"required":true'
+      result = result || ',"input":' || _model_input[ship] || '}'
+    end
+    return result || ']}'
+
+  model_tick_open: method = .int
+    return _model_open
+
+  append_effect_admission: method = .void
+    arg ticket = .int, accepted = .int, origin = .string
+    if _effect_admissions \= "" then _effect_admissions = _effect_admissions || ','
+    _effect_admissions = _effect_admissions || '{"ticket":' || ticket
+    _effect_admissions = _effect_admissions || ',"accepted":' || accepted
+    _effect_admissions = _effect_admissions || ',"origin":' || jsonquote(origin) || '}'
+    return
+
+  submit_league_order: method = .int
+    arg ticket = .int, target = .int, order = .string
+    if \_model_open | ticket \= _game.tick() * 10 | _model_league_trigger = "" | _model_league_used then return -1
+    _model_league_used = 1
+    rc = 0
+    if order \= "" then rc = _game.issue_order(2, target, order, 5)
+    if rc = 1 | (rc = 0 & order = "") then _league_opening_handled = 1
+    call append_effect_admission(ticket, rc, "model")
+    return rc
+
+  submit_captain_action: method = .int
+    arg ticket = .int, ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
+    if \_model_open | ship < 1 | ship > 5 then return -1
+    if ticket \= _game.tick() * 10 + ship | _model_trigger[ship] = "" | _model_used[ship] then return -1
+    _model_used[ship] = 1
+    if posture = "engage" & target = 0 then rc = -1
+    else rc = _game.action_targeted(ship, course, posture, destination, target, reason)
+    if rc = 1 then do
+      _model_accepted[ship] = 1
+      _model_origin[ship] = "model"
+    end
+    else _model_failed[ship] = 1
+    call append_effect_admission(ticket, rc, "model")
+    return rc
+
+  cancel_model_effect: method = .int
+    arg ticket = .int
+    if \_model_open | ticket < _game.tick() * 10 | ticket > _game.tick() * 10 + 5 then return -1
+    ship = ticket - _game.tick() * 10
+    if ship = 0 then do
+      if _model_league_used | _model_league_trigger = "" then return -1
+      _model_league_used = 1
+    end
+    else do
+      if _model_used[ship] | _model_trigger[ship] = "" then return -1
+      _model_used[ship] = 1
+      _model_failed[ship] = 1
+    end
+    call append_effect_admission(ticket, 0, "cancelled")
+    return 1
+
+  finish_model_tick: method = .int
+    rc = .int
+    ship = .int
+    if \_model_open then return -1
+    do ship = 1 to 5
+      if _model_trigger[ship] \= "" & \_model_accepted[ship] then return -1
+    end
+    if \_model_league_used & \_league_opening_handled then do
+      order = league_policy(_model_league_input)
+      if order \= "" then do
+        rc = _game.issue_order(2, 4, order, 5)
+        if rc = 1 then _league_opening_handled = 1
+      end
+    end
+    do ship = 1 to 5
+      input = _model_input[ship]
+      if jsonget(input, "jump_left") as .int > 0 | jsonget(input, "damage") as .int >= 2 then iterate
+      if _model_accepted[ship] then iterate
+      choice = captain_policy(input)
+      rc = _game.action_reasoned(ship, jsonget(choice, "course"), jsonget(choice, "posture"), jsonget(choice, "destination") as .int, jsonget(choice, "reason"))
+      if rc < 0 then rc = _game.action_reasoned(ship, "hold", "scan", 0, "Deterministic policy could not act; holding")
+      if _model_failed[ship] then _model_origin[ship] = "fallback"
+      else _model_origin[ship] = "baseline"
+    end
+    call _game.resolve_tick()
+    _model_open = 0
+    return 1
+
+  /* Every policy receives one role projection captured before any action. */
+  step: method = .void
+    rc = .int
+    ship = .int
+    inputs = .string[]
+    if _game.outcome() \= "" | _model_open then return
+    _effect_admissions = ""
+    do ship = 1 to 5
+      _model_origin[ship] = "baseline"
+    end
+    call _game.prepare_tick()
+    if \_league_opening_handled then do
+      order = league_policy(_game.staff_input(2))
+      if order \= "" then do
+        rc = _game.issue_order(2, 4, order, 0)
+        if rc = 1 then _league_opening_handled = 1
+      end
+    end
+    do ship = 1 to 5
+      inputs[ship] = _game.captain_input(ship)
+    end
+    do ship = 1 to 5
+      input = inputs[ship]
+      if jsonget(input, "jump_left") as .int > 0 then iterate
+      if jsonget(input, "damage") as .int >= 2 then iterate
+      choice = captain_policy(input)
+      rc = _game.action_reasoned(ship, jsonget(choice, "course"), jsonget(choice, "posture"), jsonget(choice, "destination") as .int, jsonget(choice, "reason"))
+      if rc < 0 then rc = _game.action_reasoned(ship, "hold", "scan", 0, "Proposed action was refused by the referee; holding")
+    end
+    call _game.resolve_tick()
+    return

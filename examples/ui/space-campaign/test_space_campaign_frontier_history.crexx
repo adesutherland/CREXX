@@ -1,0 +1,222 @@
+/* Independent archive expectations; the coordinator owns execution. */
+options levelg
+namespace space_campaign_frontier_history_test
+import rxjson
+import space_campaign_frontier_history
+
+index = .int; fact = .int
+
+/* Exact earlier records survive a bounded initial prompt and every page. */
+archive = roster()
+do index = 1 to 25
+  fact = archive.record("message:" || index, "officer", "officer-a", "message_received", index, '{"text":' || jsonquote("Dated dispatch " || index) || '}')
+  call check(fact > 0, "message occurrence refused")
+  call check(archive.learn("officer-a", fact, index + 3, '[]') = index, "officer archive IDs are not contiguous")
+end
+call archive.seal_payloads()
+frozen = archive.freeze("officer-a", 30)
+initial = archive.overview(frozen, 3)
+call check(jsonget(initial, "archive.total") = "25" & jsoncount(initial, "archive.entries") = 3, "prompt window changed retention")
+seen = .int[]
+do index = 1 to 25
+  seen[index] = 0
+end
+before = 0; retrieved = 0
+do page_number = 1 to 8
+  page = archive.page(frozen, "messages", "officer-a", before, 6, "")
+  retrieved = retrieved + jsoncount(page, "entries")
+  do item = 1 to jsoncount(page, "entries")
+    id = jsonget(page, "entries[" || item || "].id") as .int
+    call check(id >= 1 & id <= 25, "page returned a nonlocal record ID")
+    call check(seen[id] = 0, "page repeated an earlier exact record")
+    seen[id] = 1
+  end
+  before = jsonget(page, "next_before") as .int
+  if before = 0 then leave
+end
+call check(retrieved = 25, "exact pages lost or repeated an older message")
+oldest = archive.entry(frozen, "messages", "officer-a", 1)
+call check(jsonget(oldest, "data.text") = "Dated dispatch 1", "oldest full text is unavailable")
+call check(jsonget(oldest, "occurred_tick") = "1" & jsonget(oldest, "learned_tick") = "4", "occurrence and acquisition were conflated")
+search = archive.page(frozen, "messages", "", 0, 6, "dated dispatch 17")
+call check(jsonget(search, "total") = "1" & jsonget(search, "entries[1].data.text") = "Dated dispatch 17", "authorised exact search failed")
+
+/* A ticket excludes later acquisition, including same-tick information. A
+ * forged subject gets the same error as an unknown subject and no count. */
+early = archive.freeze("officer-a", 10)
+call check(jsonget(archive.page(early, "all", "", 0, 20, ""), "total") = "7", "learned-at cutoff admitted later knowledge")
+late_fact = archive.record("late-same-tick", "officer", "officer-a", "message_received", 2, '{"text":"News acquired after the decision froze"}')
+late_id = archive.learn("officer-a", late_fact, 30, '[]')
+call check(archive.overview(frozen, 3) = initial, "same-tick late news changed a frozen input")
+call check(jsonget(archive.entry(frozen, "all", "", late_id), "error") \= "", "exact entry bypassed the frozen high-water mark")
+call check(jsonget(archive.page(frozen, "all", "", 0, 6, "after the decision"), "total") = "0", "search bypassed the frozen cutoff")
+secret = archive.record("enemy-secret", "officer", "officer-e", "decision", 1, '{"reason":"Enemy private intent"}')
+call check(archive.learn("officer-e", secret, 1, '[]') = 1, "enemy private fixture refused")
+call check(archive.learn("officer-a", secret, 30, '[]') = -1, "cross-side fact grant accepted")
+call check(archive.overview(frozen, 3) = initial, "hidden archive changed another role input")
+call check(archive.page(frozen, "all", "officer-b", 0, 6, "") = archive.page(frozen, "all", "unknown-subject", 0, 6, ""), "cross-role query disclosed subject existence")
+call check(archive.page(frozen, "all", "officer-e", 0, 6, "") = archive.page(frozen, "all", "unknown-subject", 0, 6, ""), "cross-side query disclosed subject existence")
+call check(archive.entry(frozen, "all", "officer-b", 1) = archive.entry(frozen, "all", "unknown-subject", 1), "exact entry disclosed a cross-role subject")
+call check(archive.learn("officer-a", late_fact, 30, '[]') = late_id, "duplicate acquisition created another record")
+state = archive.checkpoint_state()
+restored_archive = .frontier_history()
+call check(restored_archive.checkpoint_restore(state) = 1, "sealed archive checkpoint refused")
+call check(restored_archive.checkpoint_state() = state, "sealed archive checkpoint changed fact payloads")
+call check(restored_archive.entry(frozen, "messages", "officer-a", 1) = archive.entry(frozen, "messages", "officer-a", 1), "old sealed officer record changed after restore")
+call restored_archive.seal_payloads()
+new_view = restored_archive.freeze("officer-a", 30)
+call check(jsonget(restored_archive.overview(new_view, 1), "archive.input_id") \= "", "new frozen input failed after repeated seal")
+
+/* A two-way transfer carries private experience with its officer. The new
+ * captain inherits operational hull records and no predecessor deliberation. */
+ships = roster()
+call check(ships.assign('[{"officer_id":"officer-a","post_id":"captain:a","hull_id":"hull-a"},{"officer_id":"officer-b","post_id":"captain:b","hull_id":"hull-b"}]', 0) = 1, "initial captain assignments refused")
+before_a = ships.freeze("officer-a", 0)
+before_b = ships.freeze("officer-b", 0)
+before_a_view = ships.page(before_a, "all", "", 0, 20, "")
+before_b_view = ships.page(before_b, "all", "", 0, 20, "")
+call check(ships.assign('[{"officer_id":"officer-a","post_id":"captain:b","hull_id":"hull-b"},{"officer_id":"officer-b","post_id":"captain:a","hull_id":"unknown-hull"}]', 1) = -1, "invalid final transfer member admitted")
+after_a = ships.freeze("officer-a", 1)
+after_b = ships.freeze("officer-b", 1)
+call check(jsonget(ships.overview(after_a, 20), "assignment.hull_id") = "hull-a" & jsonget(ships.overview(after_b, 20), "assignment.hull_id") = "hull-b", "failed transfer changed an officer assignment")
+call check(jsonget(ships.page(after_a, "all", "", 0, 20, ""), "entries") = jsonget(before_a_view, "entries") & jsonget(ships.page(after_b, "all", "", 0, 20, ""), "entries") = jsonget(before_b_view, "entries"), "failed transfer appended partial service/grant records")
+fact = ships.record("hull-a:damage", "hull", "hull-a", "damage", 1, '{"text":"Port battery damaged"}')
+call check(ships.publish(fact, 1, '[]') = 1, "operational hull record refused")
+private_fact = ships.record("a:decision", "officer", "officer-a", "captain_decision", 2, '{"action":"withdraw","reason":"PRIVATE doubt about the commodore"}')
+private_id = ships.learn("officer-a", private_fact, 2, '[]')
+call check(private_id > 0, "private captain decision refused")
+call check(ships.learn("officer-b", private_fact, 2, '[]') = -1, "same-side predecessor deliberation disclosed")
+old_snapshot = ships.freeze("officer-a", 2)
+old_view = ships.overview(old_snapshot, 20)
+call check(ships.assign('[{"officer_id":"officer-a","post_id":"captain:b","hull_id":"hull-b"},{"officer_id":"officer-b","post_id":"captain:a","hull_id":"hull-a"}]', 3) = 1, "atomic two-way captain transfer refused")
+new_a = ships.freeze("officer-a", 3)
+new_b = ships.freeze("officer-b", 3)
+call check(jsonget(ships.overview(new_a, 20), "assignment.hull_id") = "hull-b", "officer assignment did not move")
+call check(jsonget(ships.page(new_b, "hull", "hull-a", 0, 20, "Port battery"), "total") = "1", "successor lost the hull's operational past")
+call check(jsonget(ships.page(new_b, "all", "", 0, 20, "PRIVATE"), "total") = "0", "successor inherited private thought")
+call check(jsonget(ships.entry(new_a, "decisions", "officer-a", private_id), "data.reason") = "PRIVATE doubt about the commodore", "officer lost their private former-assignment decision")
+call check(ships.overview(old_snapshot, 20) = old_view, "later transfer rewrote a frozen assignment")
+future_fact = ships.record("hull-a:repair", "hull", "hull-a", "repair", 4, '{"text":"Port battery repaired after transfer"}')
+call check(ships.publish(future_fact, 4, '[]') = 1, "later hull event refused")
+former = ships.freeze("officer-a", 4)
+call check(jsonget(ships.page(former, "hull", "hull-a", 0, 20, "repaired after transfer"), "total") = "0", "former captain received future hull knowledge")
+call check(ships.assign('[{"officer_id":"officer-a","post_id":"captain:a","hull_id":"hull-a"},{"officer_id":"officer-b","post_id":"captain:b","hull_id":"hull-b"}]', 5) = 1, "return transfer refused")
+returned = ships.freeze("officer-a", 5)
+repair = ships.page(returned, "hull", "hull-a", 0, 20, "repaired after transfer")
+call check(jsonget(repair, "total") = "1" & jsonget(repair, "entries[1].learned_tick") = "5", "returning captain did not acquire intervening hull history at handover")
+call check(jsonget(ships.entry(returned, "decisions", "officer-a", private_id), "data.action") = "withdraw", "return transfer lost an old exact decision")
+
+/* HQ retains only its received institutional history. A staff successor gets
+ * its source-linked command archive without the predecessor's personal diary. */
+staff = roster()
+call check(staff.assign('[{"officer_id":"officer-a","post_id":"hq:staff","office_id":"hq-union"}]', 0) = 1, "HQ staff assignment refused")
+remote = staff.record("hq:received-report", "office", "hq-union", "report_received", 2, '{"text":"Delivered report of a mining site","observed_tick":2,"received_tick":5}')
+before_delivery = staff.freeze("officer-a", 4)
+call check(jsonget(staff.page(before_delivery, "office", "hq-union", 0, 20, "mining site"), "total") = "0", "remote occurrence alone entered HQ knowledge")
+call check(staff.publish(remote, 5, '[]') = 1, "delivered HQ report refused")
+bad_publication = staff.record("hq:bad-publication", "office", "hq-union", "staff_decision", 5, '{"text":"Invalid source publication"}')
+call check(staff.publish(bad_publication, 5, '[99999]') = -1, "invalid institutional source admitted")
+after_bad_publication = staff.freeze("officer-a", 5)
+call check(jsonget(staff.page(after_bad_publication, "office", "hq-union", 0, 20, "Invalid source publication"), "total") = "0", "failed publication partially granted a record")
+assessment = staff.record("hq:assessment", "office", "hq-union", "staff_decision", 6, '{"text":"Protect the reported mining route"}')
+call check(staff.publish(assessment, 6, '[' || remote || ']') = 1, "source-linked institutional decision refused")
+private_fact = staff.record("hq:private", "officer", "officer-a", "staff_decision", 6, '{"reason":"PRIVATE staff deliberation"}')
+private_id = staff.learn("officer-a", private_fact, 6, '[]')
+call check(staff.assign('[{"officer_id":"officer-a","post_id":""},{"officer_id":"officer-b","post_id":"hq:staff","office_id":"hq-union"}]', 7) = 1, "HQ staff replacement refused")
+successor = staff.freeze("officer-b", 7)
+report_page = staff.page(successor, "messages", "hq-union", 0, 20, "mining site")
+call check(jsonget(report_page, "total") = "1", "HQ office archive vanished at staff handoff")
+call check(jsonget(report_page, "entries[1].occurred_tick") = "2" & jsonget(report_page, "entries[1].learned_tick") = "7", "staff handoff reused the predecessor's acquisition time")
+call check(jsonget(staff.page(successor, "all", "", 0, 20, "PRIVATE"), "total") = "0", "staff replacement exposed predecessor deliberation")
+call check(jsonget(staff.page(successor, "office", "hq-union", 0, 20, "Invalid source publication"), "total") = "0", "failed publication partially retained an institutional record")
+/* This source exists in the institution, but the current staff officer only
+ * learned it at handover tick 7. A backdated publication cannot cite it at 6. */
+backdated = staff.record("hq:backdated-publication", "office", "hq-union", "staff_decision", 6, '{"text":"Backdated source acquisition"}')
+call check(staff.publish(backdated, 6, '[' || remote || ']') = -1, "publication skipped the assignee source-time preflight")
+after_backdated = staff.freeze("officer-b", 7)
+call check(jsonget(staff.page(after_backdated, "office", "hq-union", 0, 20, "Backdated source acquisition"), "total") = "0", "failed publication partially committed its officer grant")
+call check(staff.publish(backdated, 7, '[' || remote || ']') = 1, "failed publication left a retained partial state")
+/* Empty sources must not bypass temporal authority. A new acquisition cannot
+ * attach a pre-handover learned time to the successor's current assignment. */
+source_free = staff.record("hq:source-free-backdate", "office", "hq-union", "report_received", 2, '{"text":"Source-free delayed report"}')
+call check(staff.publish(source_free, 5, '[]') = -1, "source-free backdated publication used the successor's current assignment")
+personal_late = staff.record("staff:backdated-learn", "officer", "officer-b", "staff_decision", 3, '{"text":"Late personal acquisition"}')
+call check(staff.learn("officer-b", personal_late, 5, '[]') = -1, "direct acquisition attached an earlier time to the successor assignment")
+after_source_free = staff.freeze("officer-b", 7)
+call check(jsonget(staff.page(after_source_free, "all", "", 0, 20, "Source-free delayed"), "total") = "0" & jsonget(staff.page(after_source_free, "all", "", 0, 20, "Late personal"), "total") = "0", "failed temporal acquisitions left partial grants")
+call check(staff.publish(source_free, 7, '[]') = 1, "valid late report occurrence was refused at its actual receipt time")
+call check(staff.learn("officer-b", personal_late, 7, '[]') > 0, "valid late personal occurrence was refused at acquisition")
+valid_late = staff.freeze("officer-b", 7)
+late_page = staff.page(valid_late, "messages", "hq-union", 0, 20, "Source-free delayed")
+call check(jsonget(late_page, "entries[1].occurred_tick") = "2" & jsonget(late_page, "entries[1].learned_tick") = "7", "valid late receipt lost distinct occurrence/acquisition times")
+personal_page = staff.page(valid_late, "decisions", "officer-b", 0, 20, "Late personal")
+call check(jsonget(personal_page, "entries[1].assignment_id") = "officer-b:assignment:1", "valid late acquisition lost its actual assignment identity")
+assessment_page = staff.page(successor, "decisions", "hq-union", 0, 20, "Protect")
+source_id = jsonget(assessment_page, "entries[1].sources[1]") as .int
+source = staff.entry(successor, "messages", "hq-union", source_id)
+call check(jsonget(source, "data.text") = "Delivered report of a mining site", "source link was not rebased to the successor's authorised exact record")
+later_report = staff.record("hq:later-report", "office", "hq-union", "report_received", 8, '{"text":"Later received news"}')
+call check(staff.publish(later_report, 8, '[]') = 1, "later command report refused")
+former_staff = staff.freeze("officer-a", 8)
+call check(jsonget(staff.page(former_staff, "office", "hq-union", 0, 20, "Later received"), "total") = "0", "former staff retained live office access")
+call check(staff.assign('[{"officer_id":"officer-b","post_id":""}]', 9) = 1, "staff vacancy fixture refused")
+vacant_report = staff.record("hq:vacant-backdate", "office", "hq-union", "report_received", 2, '{"text":"Vacant office late report"}')
+call check(staff.publish(vacant_report, 5, '[]') = -1, "vacant office allowed backdated publication after its authority changed")
+call check(staff.publish(vacant_report, 9, '[]') = 1, "vacant office could not retain actual late receipt")
+call check(staff.assign('[{"officer_id":"officer-a","post_id":"hq:staff","office_id":"hq-union"}]', 8) = -1, "backdated assignment crossed a newer institutional authority boundary")
+
+/* Deterministic trusted operations reproduce exact views without a model.
+ * Invalid source or immutable-content revisions create no partial entry. */
+left = replay_fixture()
+right = replay_fixture()
+left_snapshot = left.freeze("officer-a", 5)
+right_snapshot = right.freeze("officer-a", 5)
+call check(left.overview(left_snapshot, 20) = right.overview(right_snapshot, 20), "replay changed officer IDs, assignments, sources or history")
+prior = left.overview(left_snapshot, 20)
+fact = left.record("bad-source", "officer", "officer-a", "decision", 5, '{"text":"Must be refused"}')
+call check(left.learn("officer-a", fact, 5, '[99999]') = -1, "forged source reference admitted")
+call check(left.overview(left_snapshot, 20) = prior, "invalid source changed frozen archive")
+call check(left.record("replay:message", "office", "hq-union", "report_received", 1, '{"text":"Rewritten content"}') = -1, "immutable fact key accepted rewritten content")
+
+/* A closed prefix crosses more than one physical archive chunk. */
+chunks = roster()
+do index = 1 to 70
+  fact = chunks.record("chunk:" || index, "officer", "officer-a", "message_received", index, '{"number":' || index || '}')
+  call check(chunks.learn("officer-a", fact, index, '[]') = index, "chunk fixture grant refused")
+end
+call chunks.seal_payloads()
+call chunks.seal_payloads()
+chunk_view = chunks.freeze("officer-a", 70)
+call check(jsonget(chunks.entry(chunk_view, "messages", "officer-a", 1), "data.number") = "1", "first sealed chunk changed")
+call check(jsonget(chunks.entry(chunk_view, "messages", "officer-a", 70), "data.number") = "70", "later sealed chunk changed")
+chunk_state = chunks.checkpoint_state()
+chunk_restore = .frontier_history()
+call check(chunk_restore.checkpoint_restore(chunk_state) = 1 & chunk_restore.checkpoint_state() = chunk_state, "multiple chunks changed checkpoint state")
+
+say "PASS: role-bound complete campaign history"
+exit 0
+
+roster: procedure = .frontier_history
+  result = .frontier_history()
+  call check(result.register_officer("officer-a", 1, "Aster", "Captain") = 1, "first officer refused")
+  call check(result.register_officer("officer-b", 1, "Birch", "Major") = 1, "second officer refused")
+  call check(result.register_officer("officer-e", 2, "Elm", "Captain") = 1, "opposing officer refused")
+  call check(result.register_hull("hull-a", 1, "Vigilant") = 1, "first hull refused")
+  call check(result.register_hull("hull-b", 1, "Resolute") = 1, "second hull refused")
+  call check(result.register_office("hq-union", 1, "Union headquarters") = 1, "HQ office refused")
+  return result
+
+replay_fixture: procedure = .frontier_history
+  result = roster()
+  call check(result.assign('[{"officer_id":"officer-a","post_id":"hq:staff","office_id":"hq-union"}]', 0) = 1, "replay assignment refused")
+  fact = result.record("replay:message", "office", "hq-union", "report_received", 1, '{"text":"Original delivered text"}')
+  call check(result.publish(fact, 3, '[]') = 1, "replay delivery refused")
+  decision = result.record("replay:decision", "office", "hq-union", "staff_decision", 4, '{"action":"inquire","reason":"The report is dated"}')
+  call check(result.publish(decision, 4, '[' || fact || ']') = 1, "replay source decision refused")
+  return result
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

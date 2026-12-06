@@ -1,0 +1,170 @@
+/* Actual executor admission/correlation using locally rejected driver tasks. */
+options levelg
+namespace space_campaign_frontier_effects_test
+import rxfnsb
+import rxjson
+import concurrency
+import ui_contract
+import space_campaign_frontier_effects
+import space_campaign_frontier_model
+
+/* This driver is rejected by llmconfig.validate before any provider or HTTP
+ * object is constructed. The task failure still traverses the real executor. */
+executor = .frontier_model_executor("invalid-test-driver", "no-model", 1000)
+reply = .uimessage
+first = role_effect(101, 7, "executor-first", "first-target")
+second = role_effect(202, 8, "executor-second", "second-target")
+third = role_effect(303, 9, "executor-third", "third-target")
+staff_body = .uipayload()
+call staff_body.put_text("prompt", "Local invalid-driver staff request")
+staff = .uimessage("campaign.staff.interpret", staff_body, "staff-target", "effect", "executor-staff", "executor-session")
+call check(executor.start(first) = 1, "first officer slot was not admitted")
+call check(executor.start(second) = 1, "second officer slot was not admitted")
+call check(executor.start(staff) = 1, "independent staff slot was not admitted beside both officers")
+call check(executor.start(third) = 1, "saturated officer request did not produce a correlated outcome")
+
+/* Busy flags retire only on poll, so this rejection is deterministic even when
+ * the admitted invalid-driver tasks have already finished in their workers. */
+rejected = executor.poll()
+call correlated(rejected, third)
+call check(rejected.name() = "campaign.role.decided" & rejected.body().text("error") = "Officer worker unavailable; retry this decision.", "third officer was not rejected at the two-slot admission boundary")
+seen_first = 0; seen_second = 0; seen_staff = 0
+do outcome = 1 to 3
+  reply = next_outcome(executor)
+  select
+    when reply.request_id() = first.request_id() then do
+      call check(\seen_first, "first officer completion was duplicated")
+      seen_first = 1
+      call worker_failure(reply, first)
+    end
+    when reply.request_id() = second.request_id() then do
+      call check(\seen_second, "second officer completion was duplicated")
+      seen_second = 1
+      call worker_failure(reply, second)
+    end
+    when reply.request_id() = staff.request_id() then do
+      call check(\seen_staff, "staff completion was duplicated")
+      seen_staff = 1
+      call correlated(reply, staff)
+      call check(reply.name() = "ui.effect.failed" & reply.body().text("code") \= "staff_model_busy" & reply.body().text("message") \= "", "independent staff slot did not report its actual local task failure")
+    end
+    otherwise call check(0, "executor returned an unknown or overwritten correlation")
+  end
+end
+call check(seen_first & seen_second & seen_staff & executor.poll().name() = "", "executor lost an admitted task or repeated an outcome")
+
+refill = role_effect(404, 10, "executor-refill", "refill-target")
+call check(executor.start(refill) = 1, "retired officer slot could not be reused")
+call worker_failure(next_outcome(executor), refill)
+call check(executor.poll().name() = "", "reused officer slot repeated a completion")
+
+/* Successful/provider-status mapping is exercised with a real local task that
+ * returns a controlled worker wire. This does not claim provider generation. */
+pool = .taskpool.local(1, 2)
+scope = .taskscope.collectall(pool, 10000)
+response = '{"orders":[]}'
+child = scope.submit(task .wire_work(), .channelvalue.string_value('{"ok":1,"text":' || jsonquote(response) || '}'))
+completed = child.wait(10000)
+call check(completed.available() & completed.succeeded(), "local mock success completion unavailable")
+mapped = executor.completion(first, completed)
+call correlated(mapped, first)
+call check(mapped.name() = "campaign.role.decided" & mapped.body().text("response") = response & mapped.body().text("error") = "", "successful role mapping changed host identity or response text")
+mapped = executor.completion(staff, completed)
+call correlated(mapped, staff)
+call check(mapped.name() = "campaign.staff.interpreted" & mapped.body().text("response") = response & mapped.body().integer("ticket") = 0, "staff success mapping inherited an officer correlation pair")
+child = scope.submit(task .wire_work(), .channelvalue.string_value('{"ok":0,"error":"controlled worker refusal"}'))
+completed = child.wait(10000)
+call check(completed.available() & completed.succeeded(), "local mock provider-status completion unavailable")
+mapped = executor.completion(second, completed)
+call correlated(mapped, second)
+call check(mapped.name() = "campaign.role.decided" & mapped.body().text("error") = "controlled worker refusal" & mapped.body().text("response") = "", "worker-status failure lost its typed officer correlation")
+call scope.finish()
+call pool.close()
+
+call executor.close()
+call executor.close()
+call check(executor.poll().name() = "", "closed executor retained an unreported outcome")
+call check(executor.start(third) = 1, "closed executor failed to report an officer refusal")
+rejected = executor.poll()
+call correlated(rejected, third)
+call check(rejected.name() = "campaign.role.decided" & rejected.body().text("error") \= "" & executor.poll().name() = "", "closed officer request was admitted or repeated")
+
+/* The same executor owns transport and whole staff consultations off the UI
+ * event loop. A closed local port gives a bounded negative completion. */
+executor = .frontier_model_executor("invalid-test-driver", "no-model", 1000, "127.0.0.1", 1, "union-background-test")
+body = .uipayload()
+call body.put_text("kind", "snapshot")
+call body.put_text("payload", "{}")
+call body.put_text("command_id", "")
+network = .uimessage("campaign.client.request", body, "network-target", "effect", "network-request", "executor-session")
+call check(executor.start(network) = 1, "network request was not admitted asynchronously")
+reply = next_outcome(executor)
+call correlated(reply, network)
+call check(reply.name() = "campaign.client.replied" & jsonget(reply.body().text("response"), "code") = "transport_error", "network worker lost its bounded transport result")
+body = .uipayload()
+call body.put_text("instruction", "Assess the local situation")
+call body.put_integer("revise_id", 0)
+call body.put_integer("revise_revision", 0)
+consult = .uimessage("campaign.staff.consult", body, "staff-target", "effect", "staff-request", "executor-session")
+call check(executor.start(consult) = 1, "staff consultation was not admitted asynchronously")
+reply = next_outcome(executor)
+call correlated(reply, consult)
+call check(reply.name() = "campaign.staff.consulted" & jsonget(reply.body().text("result"), "status") = "error", "staff worker did not return a typed offline result")
+call executor.close()
+
+call check(frontier_model_timeout("") = 120000 & frontier_model_timeout("1000") = 1000 & frontier_model_timeout("600000") = 600000, "model timeout defaults or boundary values changed")
+call check(frontier_model_timeout("0") = 0 & frontier_model_timeout("999") = 0 & frontier_model_timeout("600001") = 0, "model timeout accepted an out-of-range value")
+call check(frontier_model_timeout("-1000") = 0 & frontier_model_timeout("+1000") = 0 & frontier_model_timeout("1000.0") = 0 & frontier_model_timeout(" 1000") = 0, "model timeout accepted signed, fractional or whitespace input")
+call check(frontier_model_timeout("999999999999999999999999") = 0 & frontier_model_timeout("not-a-time") = 0, "model timeout did not reject huge or malformed input before conversion")
+say "PASS: bounded model executor slots and correlated local outcomes"
+exit 0
+
+wire_work: class implements .taskwork
+  *: factory
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.null_value()
+    return request
+
+role_effect: procedure = .uimessage
+  arg ticket = .int, attempt = .int, request = .string, target = .string
+  body = .uipayload()
+  call body.put_integer("ticket", ticket)
+  call body.put_integer("attempt", attempt)
+  call body.put_text("prompt", "Local invalid-driver officer request")
+  return .uimessage("campaign.role.decide", body, target, "effect", request, "executor-session")
+
+next_outcome: procedure = .uimessage
+  arg expose executor = .frontier_model_executor
+  started = time("us")
+  do forever
+    reply = executor.poll()
+    if reply.name() \= "" then return reply
+    elapsed = time("us") - started
+    if elapsed < 0 then elapsed = elapsed + 86400000000
+    if elapsed >= 10000000 then do
+      call executor.close()
+      call check(0, "local invalid-driver executor task did not finish within its bounded wait")
+    end
+  end
+  return .uimessage("", .uipayload())
+
+worker_failure: procedure = .void
+  arg reply = .uimessage, effect = .uimessage
+  call correlated(reply, effect)
+  call check(reply.name() = "campaign.role.decided" & reply.body().text("error") \= "" & reply.body().text("response") = "", "admitted officer task did not return a typed local failure")
+  call check(reply.body().text("error") \= "Officer worker unavailable; retry this decision.", "accepted officer slot was actually an admission rejection")
+  return
+
+correlated: procedure = .void
+  arg reply = .uimessage, effect = .uimessage
+  call check(reply.request_id() = effect.request_id() & reply.session_id() = effect.session_id() & reply.target() = effect.target() & reply.direction() = "event", "executor lost the original host outcome correlation")
+  if effect.name() = "campaign.role.decide" then call check(reply.body().integer("ticket") = effect.body().integer("ticket") & reply.body().integer("attempt") = effect.body().integer("attempt"), "executor mixed officer tickets or attempts")
+  return
+
+check: procedure = .void
+  arg valid = .int, text = .string
+  if valid then return
+  say "FAIL:" text
+  exit 1

@@ -1,0 +1,48 @@
+{
+  "id": "first-prospect",
+  "title": "The First Prospect",
+  "start_day": 0,
+  "end_day": 8,
+  "systems": [
+    { "id": "union-home", "name": "Aster", "role": "established-home" },
+    { "id": "prospect", "name": "Kestrel", "role": "surveyed-frontier" },
+    { "id": "league-home", "name": "Vey", "role": "established-home" }
+  ],
+  "jump_routes": [
+    { "from": "union-home", "to": "prospect", "transit_days": 2 },
+    { "from": "league-home", "to": "prospect", "transit_days": 2 }
+  ],
+  "site": {
+    "system": "prospect",
+    "resource": "jump-catalyst",
+    "survey_status": "confirmed",
+    "monitor_status": "not-delivered"
+  },
+  "sides": [
+    {
+      "id": "union",
+      "controller": "human",
+      "home": "union-home",
+      "formation": { "id": "union-squadron", "name": "Vale Squadron", "flagship": "union-escort", "commander": { "id": "officer-001", "rank": "Commodore", "name": "Mara Vale" }, "adviser": { "id": "officer-002", "rank": "Commander", "name": "Iona Reed", "post": "Operations Officer" } },
+      "objective": "Activate the Kestrel monitor by the end of day eight."
+    },
+    {
+      "id": "league",
+      "controller": "ai",
+      "home": "league-home",
+      "formation": { "id": "league-squadron", "name": "Voss Squadron", "flagship": "league-raider", "commander": { "id": "officer-006", "rank": "Commodore", "name": "Cassian Voss" }, "adviser": { "id": "officer-007", "rank": "Commander", "name": "Sera Hald", "post": "Operations Officer" } },
+      "objective": "Keep the Kestrel monitor inactive through the end of day eight."
+    }
+  ],
+  "ships": [
+    { "id": "union-carrier", "name": "UCS Resolute", "captain": { "id": "officer-003", "rank": "Captain", "name": "Nera Holt" }, "formation": "union-squadron", "side": "union", "role": "heavy-carrier", "system": "union-home", "cargo": "monitor-sections" },
+    { "id": "union-escort", "name": "UCS Vigilant", "captain": { "id": "officer-004", "rank": "Captain", "name": "Edrin Pike" }, "formation": "union-squadron", "side": "union", "role": "escort", "system": "union-home" },
+    { "id": "union-scout", "name": "UCS Farwatch", "captain": { "id": "officer-005", "rank": "Lieutenant", "name": "Anika Sol" }, "formation": "union-squadron", "side": "union", "role": "scout-courier", "system": "prospect" },
+    { "id": "league-raider", "name": "LCS Talon", "captain": { "id": "officer-008", "rank": "Captain", "name": "Rusk Thane" }, "formation": "league-squadron", "side": "league", "role": "raider", "system": "league-home" },
+    { "id": "league-scout", "name": "LCS Shade", "captain": { "id": "officer-009", "rank": "Lieutenant", "name": "Lira Venn" }, "formation": "league-squadron", "side": "league", "role": "scout-courier", "system": "league-home" }
+  ],
+  "initial_briefings": [
+    { "side": "union", "text": "Kestrel's deposit is confirmed. The monitor sections are loaded at Aster. No current League ship position is confirmed." },
+    { "side": "league", "text": "Kestrel's deposit is confirmed. The Union is preparing to fortify it. The carrier's departure time is unknown." }
+  ]
+}

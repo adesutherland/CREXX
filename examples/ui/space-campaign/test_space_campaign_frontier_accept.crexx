@@ -1,0 +1,107 @@
+/* Exercise the actual server admission helper against real loopback sockets. */
+options levelg
+namespace space_campaign_frontier_accept_test
+import rxfnsb
+import rxsocket
+import rxplatform
+import space_campaign_frontier_socket
+
+listener = -1; peer = -1; accepted = -1; failed = 0
+idle = .int
+listener_status = .int; listener_error = .string
+do
+  listener = socketcreate()
+  call check(listener > 0, "listener creation failed")
+  call check(socketbind(listener, "127.0.0.1", 0) = 0, "loopback bind failed")
+  endpoint = socketlocal(listener)
+  port = substr(endpoint, lastpos(":", endpoint) + 1) as .int
+  call check(port > 0, "listener has no ephemeral port")
+  call check(socketlisten(listener, 4) = 0 & socketblocking(listener, 0) = 0, "nonblocking listen failed")
+  raw = socketaccept(listener)
+  call check(raw = 3 & socketstatus(listener) = 3, "idle accept did not expose the positive WOULD_BLOCK contract")
+  do idle = 1 to 8
+    call check(space_campaign_frontier_socket..accept_ready(listener) = -1 & socketstatus(listener) = 3, "idle listener produced a client handle")
+  end
+
+  do connection = 1 to 2
+    peer = socketcreate()
+    call check(peer > 0, "peer creation failed")
+    peer_block = socketblocking(peer, 1)
+    peer_timeout = sockettimeout(peer, 1000)
+    call check(peer_block = 0 & peer_timeout = 0, "blocking peer setup failed")
+    connect_rc = socketconnect(peer, "127.0.0.1", port)
+    peer_status = socketstatus(peer)
+    peer_error = socketerror(peer)
+    call check(connect_rc = 0 & peer_status = 0, "real peer could not connect: " || connect_rc || "/" || peer_status || " " || peer_error)
+    admission_started = time("us")
+    accepted = space_campaign_frontier_socket..accept_ready(listener)
+    listener_status = socketstatus(listener)
+    listener_error = socketerror(listener)
+    /* Blocking connect can complete before the nonblocking listener exposes
+     * the queued peer. Retry only a genuine idle result, for at most one second. */
+    do while accepted = -1 & listener_status = 3
+      elapsed = time("us") - admission_started
+      if elapsed < 0 then elapsed = elapsed + 86400000000
+      if elapsed >= 1000000 then leave
+      delay = rxplatform..sleep(1)
+      accepted = space_campaign_frontier_socket..accept_ready(listener)
+      listener_status = socketstatus(listener)
+      listener_error = socketerror(listener)
+    end
+    call check(accepted > 0 & listener_status = 0, "real queued peer was not admitted: connection=" || connection || " returned=" || accepted || " listener=" || listener_status || " " || listener_error || " connect=" || connect_rc || "/" || peer_status || " " || peer_error)
+    call check(socketblocking(accepted, 1) = 0 & sockettimeout(accepted, 1000) = 0, "accepted peer setup failed")
+    /* A positive miss can coincide with a live accepted handle. It must not
+     * change that socket or consume a server slot. */
+    do idle = 1 to 8
+      call check(space_campaign_frontier_socket..accept_ready(listener) = -1 & socketstatus(listener) = 3, "idle accept fabricated another peer")
+    end
+    request = "peer-" || connection
+    call send_all(peer, request)
+    call check(receive_exact(accepted, length(request)) = request, "accepted peer lost request bytes after idle polling")
+    reply = "reply-" || connection
+    call send_all(accepted, reply)
+    call check(receive_exact(peer, length(reply)) = reply, "real peer lost reply bytes")
+    call check(socketclose(accepted) = 0, "accepted peer close failed")
+    accepted = -1
+    call check(socketclose(peer) = 0, "peer close failed")
+    peer = -1
+    call check(space_campaign_frontier_socket..accept_ready(listener) = -1 & socketstatus(listener) = 3, "listener did not return to an idle usable state")
+  end
+on signal as problem
+  say "FAIL:" problem.message()
+  failed = 1
+end
+if accepted > 0 then rc = socketclose(accepted)
+if peer > 0 then rc = socketclose(peer)
+if listener > 0 then do
+  rc = socketclose(listener)
+  if rc \= 0 then failed = 1
+end
+if failed then exit 1
+say "PASS: game accept rejects idle status and preserves real peers and listener"
+exit 0
+
+send_all: procedure = .void
+  arg socket = .int, text = .string
+  offset = 1
+  do while offset <= length(text)
+    sent = socketsend(socket, substr(text, offset))
+    call check(sent > 0 & socketstatus(socket) = 0, "loopback send failed")
+    offset = offset + sent
+  end
+  return
+
+receive_exact: procedure = .string
+  arg socket = .int, size = .int
+  text = ""
+  do while length(text) < size
+    chunk = socketrecv(socket, size - length(text))
+    call check(chunk \= "" & socketstatus(socket) = 0, "loopback receive failed")
+    text = text || chunk
+  end
+  return text
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if \valid then call raise "ERROR", message, ""
+  return
