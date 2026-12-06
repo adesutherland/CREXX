@@ -1,5 +1,25 @@
 /* LLVM ORC lowering, relocatable object cache, and batch compiler for CREXX_RXVM_JIT=auto. */
 
+#if LLVM_VERSION_MAJOR >= 18
+using AutoCgOptLevel = llvm::CodeGenOptLevel;
+#else
+using AutoCgOptLevel = llvm::CodeGenOpt::Level;
+#endif
+
+inline AutoCgOptLevel auto_select_cg_opt(int cg_opt) {
+    return cg_opt <= 0 ? AutoCgOptLevel::None
+         : cg_opt == 1 ? AutoCgOptLevel::Less
+                       : AutoCgOptLevel::Default;
+}
+
+inline void auto_set_module_triple(llvm::Module &mod, const llvm::Triple &triple) {
+#if LLVM_VERSION_MAJOR >= 21
+    mod.setTargetTriple(triple);
+#else
+    mod.setTargetTriple(triple.str());
+#endif
+}
+
 struct AutoJitSession {
     std::unique_ptr<llvm::TargetMachine> tm{};
     std::unique_ptr<llvm::TargetMachine> tm_fast{};
@@ -2335,13 +2355,10 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
     }
     const char *cg_env = std::getenv("CREXX_RXVM_JIT_AUTO_CGOPT");
     const int cg_opt = (cg_env && *cg_env) ? std::atoi(cg_env) : 1;
-    builder->setCodeGenOptLevel(
-        cg_opt <= 0 ? llvm::CodeGenOptLevel::None
-        : cg_opt == 1 ? llvm::CodeGenOptLevel::Less
-        : llvm::CodeGenOptLevel::Default);
+    builder->setCodeGenOptLevel(auto_select_cg_opt(cg_opt));
     builder->setRelocationModel(llvm::Reloc::PIC_);
     auto fast_builder = *builder;
-    fast_builder.setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
+    fast_builder.setCodeGenOptLevel(AutoCgOptLevel::None);
     auto tm_fast = fast_builder.createTargetMachine();
     if (!tm_fast) {
         llvm::consumeError(tm_fast.takeError());
@@ -2508,7 +2525,7 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
             auto module = std::make_unique<llvm::Module>(
                 "rxvm.auto_p_" + std::to_string(d.proc_id), *ctx);
             module->setDataLayout(session->jit->getDataLayout());
-            module->setTargetTriple(session->jit->getTargetTriple());
+            auto_set_module_triple(*module, session->jit->getTargetTriple());
 
             auto *fty = auto_fn_type(*ctx);
             auto *main_fn = llvm::Function::Create(
@@ -2620,7 +2637,7 @@ static std::unique_ptr<llvm::MemoryBuffer> emit_aot_manifest_object(
     auto ctx = std::make_unique<llvm::LLVMContext>();
     auto mod = std::make_unique<llvm::Module>("rxvm.aot_manifest", *ctx);
     mod->setDataLayout(session.tm->createDataLayout());
-    mod->setTargetTriple(session.tm->getTargetTriple());
+    auto_set_module_triple(*mod, session.tm->getTargetTriple());
 
     llvm::IRBuilder<> ir(*ctx);
     auto *i8 = ir.getInt8Ty();
@@ -2869,12 +2886,9 @@ int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
 
     auto compile_worker = [&]() {
         auto reg_b = *host_jtmb;
-        reg_b.setCodeGenOptLevel(
-            session->cg_opt <= 0 ? llvm::CodeGenOptLevel::None
-            : session->cg_opt == 1 ? llvm::CodeGenOptLevel::Less
-            : llvm::CodeGenOptLevel::Default);
+        reg_b.setCodeGenOptLevel(auto_select_cg_opt(session->cg_opt));
         auto fast_b = *host_jtmb;
-        fast_b.setCodeGenOptLevel(llvm::CodeGenOptLevel::None);
+        fast_b.setCodeGenOptLevel(AutoCgOptLevel::None);
 
         auto tm_exp = reg_b.createTargetMachine();
         if (!tm_exp) {
@@ -2907,7 +2921,7 @@ int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
             auto module = std::make_unique<llvm::Module>(
                 "rxvm.aot_chunk_" + std::to_string(ci), *ctx);
             module->setDataLayout(w_tm->createDataLayout());
-            module->setTargetTriple(w_tm->getTargetTriple());
+            auto_set_module_triple(*module, w_tm->getTargetTriple());
             auto *fty = auto_fn_type(*ctx);
 
             const bool is_coff = w_tm->getTargetTriple().isOSWindows();
