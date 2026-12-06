@@ -166,6 +166,22 @@ jobs:
           arch: x64
           toolset: '14.44'
 
+      - name: Install LLVM for RXVM JIT and AOT
+        if: matrix.platform != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y llvm-18-dev zlib1g-dev libzstd-dev
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$(llvm-config-18 --cmakedir)" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.platform }}" = "macos" ]; then
+            if ! brew --prefix llvm >/dev/null 2>&1; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install llvm
+            fi
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
+          fi
+
       - name: Configure
         if: matrix.platform != 'windows'
         shell: bash
@@ -178,6 +194,7 @@ jobs:
             -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" \
             -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF \
+            ${CREXX_CI_LLVM_CMAKE_ARGS:-} \
             ${{ matrix.cmake_args }}
 
       - name: Build Release user product
@@ -442,7 +459,7 @@ jobs:
             sign_args=(--force --timestamp --options runtime --sign "$APPLE_DEVELOPER_ID_IDENTITY")
 
             case "$file_name" in
-              crexx|rxc|rxvm|rxvme|rxbvm|rxbvme|rxpp|rxdb)
+              crexx|rxc|rxvm|rxtvm|rxvme|rxbvm|rxbvme|rxbvm_audit|rxpp|rxdb)
                 sign_args+=(--entitlements "$entitlements")
                 ;;
             esac
@@ -1133,7 +1150,7 @@ jobs:
             sign_args=(--force --timestamp --options runtime --sign "$APPLE_DEVELOPER_ID_IDENTITY")
 
             case "$file_name" in
-              crexx|rxc|rxvm|rxvme|rxbvm|rxbvme|rxpp|rxdb)
+              crexx|rxc|rxvm|rxtvm|rxvme|rxbvm|rxbvme|rxbvm_audit|rxpp|rxdb)
                 sign_args+=(--entitlements "$entitlements")
                 ;;
             esac

@@ -49,13 +49,9 @@ enum {
     AUTO_PARAM_OBJ = 2
 };
 
-/* 16-byte register-pair return ({x0, x1} on AArch64, {rax, rdx} on x86-64). */
-typedef struct rxvm_auto_ret {
-    uint64_t status;
-    int64_t val;
-} rxvm_auto_ret;
-
-typedef rxvm_auto_ret (*rxvm_auto_fn)(
+/* Universal 64-bit scalar status return (identical ABI across ARM64, SysV x86-64, and Win64);
+ * unboxed integer return values are passed via rxvm_auto_runtime_abi::ret_int_out. */
+typedef uint64_t (*rxvm_auto_fn)(
     void *rt,
     void *ret_cell,
     uint64_t argc,
@@ -253,6 +249,7 @@ typedef struct rxvm_auto_runtime_abi {
     uint32_t call_depth;
     uint32_t pad0;
     int64_t helper_int_out;
+    int64_t ret_int_out;
     int64_t call_cold_numsci;
     uint64_t global_epoch;
     uint32_t epoch_buckets[8];
@@ -278,9 +275,9 @@ typedef struct rxvm_auto_callbacks {
     void (*store_scalar_return)(void *ret_cell, int64_t val);
     int32_t (*seq_const_slow)(const void *val_cell, const char *str, uint32_t len);
     int32_t (*req_const_slow)(const void *val_cell, const char *str, uint32_t len, int32_t non_num);
-    rxvm_auto_ret (*call_cold)(void *rt, uint32_t caller_proc_id, uint32_t call_pc,
-                               uint32_t callee_id, void *ret_cell, uint64_t argc,
-                               void *a0, void *a1, void *a2, void *a3);
+    uint64_t (*call_cold)(void *rt, uint32_t caller_proc_id, uint32_t call_pc,
+                          uint32_t callee_id, void *ret_cell, uint64_t argc,
+                          void *a0, void *a1, void *a2, void *a3);
     void *(*deopt_leaf)(void *rt, uint32_t proc_id, uint32_t pc, uint32_t argc,
                         void *wf_or_null, int32_t digits, int32_t casetype, int32_t standard);
     void *(*deopt_caller)(void *rt, uint32_t proc_id, uint32_t return_pc,
@@ -337,7 +334,7 @@ typedef struct rxvm_auto_batch {
 
 /* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
 #define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 1u
+#define RXVM_NATIVE_BUNDLE_ABI_VERSION 2u
 #define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
 
 typedef struct rxvm_native_proc_meta {

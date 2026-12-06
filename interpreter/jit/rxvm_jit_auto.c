@@ -1079,9 +1079,9 @@ static void cb_deopt_bind_return(void *raw_rt, void *raw_caller, uint32_t ret_re
     st->pending_child = NULL;
 }
 
-static rxvm_auto_ret cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t return_pc,
-                                  uint32_t callee_id, void *ret_cell, uint64_t argc,
-                                  void *a0, void *a1, void *a2, void *a3) {
+static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t return_pc,
+                             uint32_t callee_id, void *ret_cell, uint64_t argc,
+                             void *a0, void *a1, void *a2, void *a3) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
     st->cold_calls_total++;
     if (__builtin_expect(AUTO_BG_HAS_DONE_ACQUIRE(st) != 0, 0)) {
@@ -1208,7 +1208,8 @@ static rxvm_auto_ret cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_
                             st->ref_returned_in_run = 1;
                         }
                         int64_t rv = eff_ret ? (int64_t)eff_ret->int_value : 0;
-                        return (rxvm_auto_ret){RXVM_AUTO_OK, rv};
+                        st->abi.ret_int_out = rv;
+                        return RXVM_AUTO_OK;
                     }
                     if (sub_rc > 0 && unwound_bot && unwound_pc &&
                         unwound_bot->procedure && unwound_bot->procedure->binarySpace &&
@@ -1222,7 +1223,7 @@ static rxvm_auto_ret cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_
                         st->pending_child = NULL;
                         st->deopt_leaf_pc = (uint32_t)(unwound_pc -
                             unwound_bot->procedure->binarySpace->module->execution_image);
-                        return (rxvm_auto_ret){RXVM_AUTO_DEOPT, 0};
+                        return RXVM_AUTO_DEOPT;
                     }
                     /* Pre-run refusal (e.g. subcall_depth >= 128): reset cf and fall through to normal deopt! */
                     cf->parent = NULL;
@@ -1240,13 +1241,13 @@ static rxvm_auto_ret cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_
                 st->deopt_top = cf;
                 st->pending_child = NULL;
                 st->deopt_leaf_pc = (uint32_t)callee->start;
-                return (rxvm_auto_ret){RXVM_AUTO_DEOPT, 0};
+                return RXVM_AUTO_DEOPT;
             }
         }
     }
     st->deopts_total++;
     st->deopt_oom = 1;
-    return (rxvm_auto_ret){RXVM_AUTO_DEOPT, 0};
+    return RXVM_AUTO_DEOPT;
 }
 
 static void cb_null_reg(void *raw_rt, void *raw_val) {
@@ -5134,16 +5135,21 @@ rxvm_jit_auto_state *rxvm_jit_auto_create(struct rxvm_context *ctx,
         snprintf(st->cache_dir_buf, sizeof(st->cache_dir_buf), "%s", cache_env);
         st->cache_dir = st->cache_dir_buf;
     } else {
+#ifdef _WIN32
+        const char *tmp_base = getenv("TEMP");
+        if (!tmp_base || !*tmp_base) tmp_base = getenv("TMP");
+        if (!tmp_base || !*tmp_base) tmp_base = ".";
+        size_t tlen = strlen(tmp_base);
+        while (tlen > 1 && (tmp_base[tlen - 1] == '/' || tmp_base[tlen - 1] == '\\')) tlen--;
+        snprintf(st->cache_dir_buf, sizeof(st->cache_dir_buf),
+                 "%.*s/crexx-rxvm-jit-cache", (int)tlen, tmp_base);
+#else
         const char *tmp_base = getenv("TMPDIR");
         if (!tmp_base || !*tmp_base) tmp_base = "/tmp";
         size_t tlen = strlen(tmp_base);
         while (tlen > 1 && tmp_base[tlen - 1] == '/') tlen--;
-#ifndef _WIN32
         snprintf(st->cache_dir_buf, sizeof(st->cache_dir_buf),
                  "%.*s/crexx-rxvm-jit-cache-%lu", (int)tlen, tmp_base, (unsigned long)getuid());
-#else
-        snprintf(st->cache_dir_buf, sizeof(st->cache_dir_buf),
-                 "%.*s/crexx-rxvm-jit-cache", (int)tlen, tmp_base);
 #endif
         st->cache_dir = st->cache_dir_buf;
     }
@@ -6353,8 +6359,8 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     st->abi.call_depth = 0;
 
     ctx->reaper.jit_pin_depth++;
-    rxvm_auto_ret ret = fn(&st->abi, result_reg, (uint64_t)count,
-                           args[0], args[1], args[2], args[3]);
+    uint64_t ret_status = fn(&st->abi, result_reg, (uint64_t)count,
+                             args[0], args[1], args[2], args[3]);
     ctx->reaper.jit_pin_depth--;
 
     int child_ref_returned = st->ref_returned_in_run;
@@ -6370,7 +6376,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         st->hooks.mark_ref_ancestors(caller);
     }
 
-    if (ret.status == RXVM_AUTO_OK) {
+    if (ret_status == RXVM_AUTO_OK) {
         if (--RXVM_REAPER_COUNTDOWN(ctx) == 0u) {
             rxvm_reaper_retirement_due(ctx);
         } else if (ctx->reaper.pending && !ctx->reaper.jit_pin_depth &&

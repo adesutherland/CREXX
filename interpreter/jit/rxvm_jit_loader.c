@@ -24,7 +24,76 @@
 #endif
 #endif
 
-#ifdef CREXX_RXVM_JIT_POSIX_DL
+static int backend_compatible(const rxvm_auto_backend_v2 *a) {
+    return a &&
+           a->layout_size == sizeof(rxvm_auto_layout) &&
+           a->batch_size == sizeof(rxvm_auto_batch) &&
+           a->proc_desc_size == sizeof(rxvm_auto_proc_desc) &&
+           a->inst_size == sizeof(rxvm_auto_inst) &&
+           a->runtime_abi_size == sizeof(rxvm_auto_runtime_abi) &&
+           a->aot_request_size == sizeof(rxvm_auto_aot_request) &&
+           a->create_session &&
+           a->destroy_session &&
+           a->compile_batch &&
+           a->emit_aot_bundle;
+}
+
+#if defined(_WIN32) && !defined(CREXX_VM_SINGLE_THREADED)
+static INIT_ONCE g_auto_backend_once = INIT_ONCE_STATIC_INIT;
+static struct {
+    HMODULE handle;
+    const rxvm_auto_backend_v2 *api;
+} g_auto_backend;
+
+static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+
+    wchar_t exe_path[32768];
+    DWORD len = GetModuleFileNameW(NULL, exe_path, (DWORD)(sizeof(exe_path) / sizeof(exe_path[0])));
+    if (len == 0 || len >= (DWORD)(sizeof(exe_path) / sizeof(exe_path[0]))) return TRUE;
+
+    wchar_t *sep = wcsrchr(exe_path, L'\\');
+    wchar_t *fsep = wcsrchr(exe_path, L'/');
+    if (!sep || (fsep && fsep > sep)) sep = fsep;
+    if (!sep) return TRUE;
+
+    wchar_t backend_name[256];
+    int nw = MultiByteToWideChar(CP_UTF8, 0, CREXX_RXVM_JIT_BACKEND_FILE, -1,
+                                 backend_name, (int)(sizeof(backend_name) / sizeof(backend_name[0])));
+    if (nw <= 0) return TRUE;
+
+    size_t prefix_len = (size_t)(sep - exe_path) + 1u;
+    if (prefix_len + (size_t)nw > sizeof(exe_path) / sizeof(exe_path[0])) return TRUE;
+    memcpy(exe_path + prefix_len, backend_name, (size_t)nw * sizeof(wchar_t));
+
+    HMODULE handle = LoadLibraryExW(exe_path, NULL,
+                                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!handle) handle = LoadLibraryW(exe_path);
+    if (!handle) return TRUE;
+
+    FARPROC sym = GetProcAddress(handle, RXVM_JIT_AUTO_BACKEND_SYMBOL);
+    if (sym) {
+        rxvm_jit_get_auto_backend_fn get_auto = (rxvm_jit_get_auto_backend_fn)(void *)sym;
+        const rxvm_auto_backend_v2 *api = get_auto();
+        if (backend_compatible(api)) {
+            g_auto_backend.handle = handle;
+            g_auto_backend.api = api;
+            return TRUE;
+        }
+    }
+    FreeLibrary(handle);
+    return TRUE;
+}
+
+static const rxvm_auto_backend_v2 *ensure_auto_backend(void) {
+    const char *prebuilt = getenv("CREXX_RXVM_JIT_PREBUILT_DIR");
+    if (prebuilt && *prebuilt) return NULL;
+    if (!InitOnceExecuteOnce(&g_auto_backend_once, load_auto_backend_win32, NULL, NULL)) return NULL;
+    return g_auto_backend.api;
+}
+#elif defined(CREXX_RXVM_JIT_POSIX_DL)
 static pthread_once_t g_auto_backend_once = PTHREAD_ONCE_INIT;
 static struct {
     void *handle;
@@ -56,20 +125,6 @@ static char *adjacent_backend_path(void) {
     }
     memcpy(adjacent + prefix_size, CREXX_RXVM_JIT_BACKEND_FILE, name_size);
     return adjacent;
-}
-
-static int backend_compatible(const rxvm_auto_backend_v2 *a) {
-    return a &&
-           a->layout_size == sizeof(rxvm_auto_layout) &&
-           a->batch_size == sizeof(rxvm_auto_batch) &&
-           a->proc_desc_size == sizeof(rxvm_auto_proc_desc) &&
-           a->inst_size == sizeof(rxvm_auto_inst) &&
-           a->runtime_abi_size == sizeof(rxvm_auto_runtime_abi) &&
-           a->aot_request_size == sizeof(rxvm_auto_aot_request) &&
-           a->create_session &&
-           a->destroy_session &&
-           a->compile_batch &&
-           a->emit_aot_bundle;
 }
 
 static void load_auto_backend_once(void) {

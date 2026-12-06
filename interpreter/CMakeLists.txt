@@ -647,8 +647,7 @@ elseif(_crexx_enable_jit_mode STREQUAL "ON")
 elseif(_crexx_enable_jit_mode STREQUAL "AUTO")
     if(_rxvmintp_any_sanitizer EQUAL -1
             AND NOT CREXX_VM_PROFILING
-            AND NOT CREXX_VM_SINGLE_THREADED
-            AND CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+            AND NOT CREXX_VM_SINGLE_THREADED)
         find_package(LLVM QUIET CONFIG
                 HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
                       /usr/local/opt/llvm/lib/cmake/llvm)
@@ -3387,6 +3386,12 @@ crexx_register_test_prep_targets(
 crexx_label_smoke_tests(rxvm_cli_input_failure_bytecode PREP_TARGETS rxbvm)
 if(TARGET rxtvm)
     crexx_label_smoke_tests(rxvm_cli_input_failure_threaded PREP_TARGETS rxtvm)
+endif()
+if(_crexx_build_jit_orc AND BUILD_TESTING)
+    crexx_label_smoke_tests(rxvm_jit_aot_rxbvm PREP_TARGETS rxas rxbvm rxvm_jit_orc)
+    if(TARGET rxtvm)
+        crexx_label_smoke_tests(rxvm_jit_aot_rxtvm PREP_TARGETS rxas rxtvm rxvm_jit_orc)
+    endif()
 endif()
 crexx_finalize_directory_qa_tiers()
 
