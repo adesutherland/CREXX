@@ -5721,18 +5721,27 @@ static uint64_t rxvm_reaper_clock(rxvm_reaper_state *reaper) {
     return 0u;
 #elif defined(_WIN32)
     {
+        DWORD saved_error = GetLastError();
         LARGE_INTEGER counter, frequency;
-        uint64_t now;
-        if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0 ||
-            !QueryPerformanceCounter(&counter) || counter.QuadPart < 0 ||
+        uint64_t now = 0u;
+        if (QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0 &&
+            QueryPerformanceCounter(&counter) && counter.QuadPart >= 0 &&
             !rxvm_reaper_counter_ns((uint64_t)counter.QuadPart,
-                                   (uint64_t)frequency.QuadPart, &now)) return 0u;
+                                    (uint64_t)frequency.QuadPart, &now)) {
+            now = 0u;
+        }
+        SetLastError(saved_error);
         return now;
     }
 #else
     {
+        int saved_errno = errno;
         struct timespec now;
-        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0u;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+            errno = saved_errno;
+            return 0u;
+        }
+        errno = saved_errno;
         return (uint64_t)now.tv_sec * UINT64_C(1000000000) +
                (uint64_t)now.tv_nsec;
     }
@@ -6548,6 +6557,19 @@ static int rxvm_prepare_execution_image(
     size_t vm_bytes__;
     size_t vm_i__ = 0;
     int vm_new_image__ = vm_module__->execution_image == 0;
+    const char *fusion_env__ = getenv("CREXX_VM_DISABLE_STATIC_FUSION");
+    int enable_r1__ = 1;
+    int enable_r2__ = 1;
+    if (fusion_env__ && *fusion_env__) {
+        if (strcmp(fusion_env__, "all") == 0 || strcmp(fusion_env__, "1") == 0) {
+            enable_r1__ = 0;
+            enable_r2__ = 0;
+        } else if (strcmp(fusion_env__, "r1") == 0) {
+            enable_r1__ = 0;
+        } else if (strcmp(fusion_env__, "r2") == 0) {
+            enable_r2__ = 0;
+        }
+    }
 
     if (!vm_module__->segment.inst_size) return 1;
     if (vm_new_image__) {
@@ -6621,7 +6643,7 @@ static int rxvm_prepare_execution_image(
                     ? (void *)handler_address_map__[vm_opcode__]
                     : (void *)handler_address_map__[OP_IUNKNOWN];
 #endif
-        if (rxvm_private_r2_copyattr1_candidate(vm_module__, vm_instruction__)) {
+        if (enable_r2__ && rxvm_private_r2_copyattr1_candidate(vm_module__, vm_instruction__)) {
 #ifdef NTHREADED
             vm_module__->execution_image[vm_instruction__].instruction.opcode =
                     RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT;
@@ -6630,7 +6652,7 @@ static int rxvm_prepare_execution_image(
                     private_r2_handler__;
 #endif
         }
-        if (rxvm_private_r1_relink_candidate(vm_module__, vm_instruction__)) {
+        if (enable_r1__ && rxvm_private_r1_relink_candidate(vm_module__, vm_instruction__)) {
 #ifdef NTHREADED
             vm_module__->execution_image[vm_instruction__].instruction.opcode =
                     RXVM_PRIVATE_R1_RELINK_REG_REG;

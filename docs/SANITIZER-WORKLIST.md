@@ -68,7 +68,7 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 
 ## SAN-016 — VM allocation lookup branches on undefined slab bytes
 
-Status: **open — repair implemented on `rxvm`; pending Linux Memcheck, diagram AC09, and hosted `daily` sanitizer gates**.
+Status: **open — repair merged to `develop`; pending Linux Memcheck, diagram AC09, and hosted `daily` sanitizer gates**.
 Owner: RXVM allocator maintainer. First observed with Valgrind Memcheck 3.26 on
 Ubuntu 26.04 ARM64, normal Debug `rxtvm`, revision `b28a8fad0`. The Stage 6
 diagram installation exposed the diagnostic; a provider-free program also

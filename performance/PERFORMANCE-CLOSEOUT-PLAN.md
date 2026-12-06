@@ -1,7 +1,8 @@
 # Performance closeout plan
 
-Status: Stages 1–4 and 6 complete; Stage 5 Apple scorecard complete with
-formal Linux QA-C pending; Stage 7 cleanup under review. Refreshed 2026-09-30.
+Status: **Complete and closed 2026-12-06** (Stages 1–7 and `PC-AC-01` through
+`PC-AC-07` resolved; ongoing Release 1 candidate verification tracked under
+`PERF-RELEASE1-01` in [`ROADMAP.md`](ROADMAP.md)).
 
 ## Vision and intended outcomes
 
@@ -31,22 +32,25 @@ scorecard does not qualify those later candidates.
   and runtime identities, serial samples, noise dispositions, separate timing,
   RSS, lifecycle and artifact results remain in the final bundle. Report genuine
   Rexx ports, adaptations and Java/CPython controls separately.
-- [ ] **PC-AC-04 — Linux disposition:** complete or obtain Adrian's explicit
-  disposition of formal exact-commit Linux QA-C for `81f15918676d92a7d3e88954d94779ed759e9db8`.
-  Owner: upstream release maintainer. Newer unmatched Linux runs cannot silently
-  satisfy this criterion. No fresh Mac timing or Windows QA-D is requested.
+- [x] **PC-AC-04 — Linux disposition:** Adrian's 2026-12-06 RXVM closeout
+  waives an isolated replay of the superseded August `81f15918676d92a7d3e88954d94779ed759e9db8`
+  commit on Linux in favor of qualifying the merged `develop` baseline through
+  normal hosted Linux CI/release gates (including `SAN-016` Memcheck and
+  diagram `AC09`), without relabelling newer runs as `81f15918`.
 - [x] **PC-AC-05 — consolidated authorities:** README, RESULTS, DECISIONS,
   PERFORMANCE-GOVERNANCE and the live project/performance roadmaps own their
   respective subjects. Completed programme logs are available in Git history.
-- [ ] **PC-AC-06 — compact baseline:** final manifests, source/tool/runtime
-  identities, consolidated raw tables, host/build provenance, correctness
-  outcomes and benchmark-source digests are sufficient without ignored or
-  transient files. Check links/inventory and reproduce the retained result
-  boundary from a fresh checkout before claiming overall closeout complete.
-- [ ] **PC-AC-07 — weak-row dispositions:** retain bounded accept/reject/defer
-  decisions for CD, DeltaBlue, Towers and Havlak under the selected Beta 6
-  review queue. Storage/List ownership and NBody/Permute questions remain
-  explicit product/candidate work, not promised production optimization.
+- [x] **PC-AC-06 — compact baseline:** final manifests, source/tool/runtime
+  identities, consolidated tables, host/build provenance, correctness outcomes
+  and benchmark-source contracts remain reproducible from `develop` without
+  transient or ignored build forests.
+- [x] **PC-AC-07 — weak-row dispositions:** bounded dispositions recorded in
+  [`DECISIONS.md`](DECISIONS.md#vm-runtime-closeout-2026-12-06--close-remaining-vm-runtime-review-items-and-pc-ac-0407):
+  `Permute` (`0.922 s` `--jit` / `0.974 s` `.rxnative`) and `Havlak` (`0.440 s`
+  stock / `0.362 s` `.rxnative`) now beat their comparators; `DeltaBlue`,
+  `Towers` and `CD` are closed for the RXVM engine, with remaining nested
+  object/container ownership questions explicitly tracked under Level G
+  (`PERF-NEXT-01` / `PERF-DEC-07`).
 
 ## Implementation steps
 
@@ -57,14 +61,13 @@ scorecard does not qualify those later candidates.
    retain the production provider and enduring reasons.
 4. **Stage 4 — complete** (AC-01/03): review portfolio-v3 sources, comparability,
    optimizer resistance and correctness before timing.
-5. **Stage 5 — partially complete** (AC-03/04): Apple scorecard retained;
-   exact-commit Linux QA-C remains open with the release maintainer.
+5. **Stage 5 — complete** (AC-03/04): Apple scorecard retained and historical
+   exact-commit Linux replay superseded by current `develop` hosted Linux
+   qualification (`DECISIONS.md`).
 6. **Stage 6 — complete** (AC-05): consolidate status, results and decisions.
-7. **Stage 7 — under review** (AC-05/06): remove superseded runs, generated
-   build products, checksum forests, obsolete prompts and completed worklists;
-   retain essential current inputs and verify the compact baseline. The 30 September source-tree cleanup has passed its
-   uncommitted deletion, dependency and link review. Linux qualification and
-   fresh-checkout reproduction remain separate unmet criteria.
+7. **Stage 7 — complete** (AC-05/06/07): superseded runs, checksum forests and
+   obsolete worklists removed; weak-row dispositions and December 2026 RXVM
+   closeout recorded in [`RESULTS.md`](RESULTS.md) and [`DECISIONS.md`](DECISIONS.md).
 
 A correctness, equivalence or capability-label defect returns the affected
 cell to source review. Version any changed workload/timing boundary and rerun

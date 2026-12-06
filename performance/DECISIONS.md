@@ -1,8 +1,9 @@
 # cREXX performance decisions and lessons
 
-Status: **enduring decision record; PERF3/POSTPERF and DECIMAL-01 durable
-decisions consolidated; Stage 6 authority consolidation complete; KeyAccess
-verdicts accepted and closed 2026-09-18**
+Status: **enduring decision record; PERF3/POSTPERF, DECIMAL-01, KeyAccess, and
+2026-12-06 RXVM engine closeout (`PERF-JIT-01`, `PERF-JIT-01-AOT`, `VM-MEMO-01`,
+`VM-FUSION-OWNERSHIP-01`, `VM-QUICKEN-REVIEW-01`, `VALUE-CACHE-01`, and
+`PC-AC-04/07`) consolidated and closed**
 
 This file records accepted mechanisms, rejected experiments, lessons and
 explicit reopening triggers. It prevents a later performance review from
@@ -40,7 +41,7 @@ current release or exact-head performance claims. Completed activity logs and su
 | PERF-DEC-05 | Reuse the immutable CFG, signal policy, sparse component/value proof, and transactional rewrite services for bounded RXAS consumers. Keep exact local normalizations in the cheap peephole. | Do not recreate dense whole-procedure scans or duplicate proof authorities for one optimization. | A selected consumer demonstrates that the shared proof lacks a required semantic fact or cannot scale. |
 | PERF-DEC-06 | Dynamic PARSE uses exit-owned compiled-pattern lowering through existing instructions; no new instruction was justified. Generic scalar access and bounded late-profitability consumers completed their governed verdicts. | Do not reopen an opcode or broad late-inline programme merely because the historical alternatives remain replayable. | A new semantic requirement or current profile establishes a material gap the existing instruction/proof surface cannot represent. |
 | PERF-DEC-07 | Storage/List and related graph deficits are product evidence for a Level G ownership/nested-container decision. They are not common-score cells or benchmark-local speed-patch authority. | Do not weaken Level B ownership, comparisons, or workload equivalence to improve a score. | Adrian selects a product ownership/lifetime contract and equivalent control. |
-| PERF-DEC-08 | Generic JIT/MIR, VM-handler placement and broad ISA migration remain deferred. The selected [LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy) is explicitly outside this deferral. | Do not turn a native capability provider into an unapproved VM/ISA replacement. | Separate VM/ISA changes require their own architecture decision. |
+| PERF-DEC-08 | Production opt-in `--jit` and zero-LLVM `.rxnative` AOT bundles (`interpreter/jit/`) are accepted across `rxtvm` and `rxbvm`, and `profile-20` remains the default handler panel (`PERF-JIT-01-DECISION-2026-12-06`). The [LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy) remains governed by its own plan; broad host-opcode ISA migration remains unselected. | Do not require LLVM at runtime for ordinary or `.rxnative` execution, and do not expand public RXBIN opcodes where `interpreter/jit` or private image fusions suffice. | Separate VM/ISA changes require their own architecture decision. |
 | PERF-DEC-09 | Concurrency product capability, portability, and publication moved to `concurrency/`; performance retains only workload and regression evidence. | Do not infer current concurrency product status from historical Gate E/F labels in the PERF3 ledger. | A selected concurrency change needs a governed performance verdict under the current concurrency contract. |
 
 ## BETA6-PERFORMANCE-DECISION-2026-09-18 — performance after functional completion
@@ -275,3 +276,93 @@ and the mandatory first Release verdict are complete for the selected local
 scope. Broad performance, platform and sanitizer campaigns are not implied.
 The accepted result establishes no general throughput, platform, sanitizer or
 release qualification.
+
+## PERF-JIT-01-DECISION-2026-12-06 — accept production `--jit` and `.rxnative` AOT, retain `profile-20`, and close `PERF-JIT-01`
+
+Adrian approved the comprehensive RXVM engine performance closeout on
+6 December 2026 after merging `rxvm` into `develop`. Retain the two-layer
+production native execution architecture in `interpreter/jit/` across both
+`rxtvm` (direct-threaded) and `rxbvm` (portable switch):
+
+1. **Zero-LLVM core runtime (`rxvm_jit_auto.c`, `rxvm_jit_loader.c`)**: pure
+   C11 runtime linked into `rxtvm`, `rxbvm`, `rxvme` and `rxbvme` with zero
+   overhead when neither `--jit` nor a matching `.rxnative` bundle is active,
+   `ctx->reaper.jit_pin_depth` frame-reaper pinning across native calls, and
+   exact frame/numeric/signal deopt reconstruction.
+2. **Optional adjacent LLVM ORC plugin (`rxvm_jit_orc`)**: enabled by
+   `CREXX_ENABLE_JIT=AUTO|ON|OFF`, serving `--jit` (hotness detection,
+   background ORC compilation, per-procedure `.o` object cache) and build-time
+   `--compile-aot[=out.rxnative]`.
+3. **Zero-LLVM precompiled `.rxnative` AOT bundles**: validated in `< 0.2 ms`
+   against VM ABI version and loaded module/constant-pool FNV-1a digests,
+   discoverable automatically as `<stem>.rxnative` sidecars or explicitly via
+   `--native <file>` (suppressed by `--no-native` or `--no-jit`). Static AOT
+   selection uses reachable call-graph cycle/loop hotness and orphan-helper
+   pruning so cold one-shot setup and helper-dominated wrappers remain in the
+   interpreter.
+4. **Handler placement (`PERF-JIT-01-AC03`)**: paired Mac ARM64 Release
+   `profile-20` vs `profile-30` measurements (`RESULTS.md`) show `profile-20`
+   keeps binaries ~110–126 KiB smaller (`2.22 MiB` vs `2.33–2.34 MiB`) and wins
+   on branch/call-dense `Richards` (`+6.1%`) and `Queens` (`+8.2%`), while
+   `profile-30`'s main uncompiled gain (`Base64 v2`) is superseded by `--jit`
+   (`12.2x`) and `.rxnative` AOT (`14.7x`). Retain `profile-20` as the default
+   handler panel (`CREXX_VM_HANDLER_PANEL` remains configurable for Linux GCC
+   or platform experiments).
+
+On the 16-workload `portfolio-v3` throughput set plus 66-module `rrxasopt`
+(`RESULTS.md`, Mac ARM64 Release), `rxtvm` achieves **1.56x** cold `--jit`,
+**1.84x** warm `--jit`, and **1.98x** `.rxnative` AOT geometric mean speedup
+(`rxbvm`: **1.57x** cold `--jit`, **1.80x** warm `--jit`, **1.93x** `.rxnative`
+AOT), with `.rxnative` adding only **~1.1 MiB** peak RSS versus **~26 MiB** for
+live LLVM ORC. `PERF-JIT-01` (`AC01–AC05`) and `PERF-JIT-01-AOT` are closed;
+hosted Linux GCC Release and `RC1` candidate verification remain part of normal
+`PERF-RELEASE1-01` qualification.
+
+## VM-MEMO-01-DECISION-2026-12-06 — satisfied via proved JIT/AOT memoization; close `VM-MEMO-01`
+
+`VM-MEMO-01` is delivered and closed inside `interpreter/jit/rxvm_jit_auto.c`:
+a bottom-up call-DAG bytecode purity analysis proves `PURE_SCALAR` and
+`PURE_READONLY` (with 8-bit attribute-write epoch invalidation) without source
+annotations or transported compiler assertions, pairing a bounded 64-slot
+direct-mapped cache with an automatic `< 32 / 256` hit-rate disable gate
+(`memo_dis` verified at zero steady-state drag on 66-module `rrxasopt`). A
+separate interpreter-only memoizer is unselected.
+
+## VM-FUSION-OWNERSHIP-DECISION-2026-12-06 — retain private `R1` and `R2` image fusions; close `VM-FUSION-OWNERSHIP-01`
+
+Matched profiling-off Release controls (`CREXX_VM_DISABLE_STATIC_FUSION` =
+`none`, `r1`, `r2`, `all` across `rxtvm` and `rxbvm`; `RESULTS.md`) show that
+retaining `R1` (`PRIVATE_R1_RELINK_REG_REG`) and `R2`
+(`PRIVATE_R2_COPYATTR1_REG_REG_INT`) speeds up `List` by **1.57x** (`rxtvm`) /
+**1.38x** (`rxbvm`), `Bounce` by **1.09x** / **1.08x**, and 66-module
+`rrxasopt` by **+3.8%** / **+2.8%**, with no regression on scalar/control
+workloads. Because `rxvm_prepare_execution_image` specializes only the
+process-local `execution_image` while keeping `segment.binary` canonical for
+disassembly, signal unwind, debug and JIT decoding, neither removal nor public
+RXBIN ISA promotion is warranted. Retain as-is and close `VM-FUSION-OWNERSHIP-01`.
+
+## VM-RUNTIME-CLOSEOUT-2026-12-06 — close remaining VM runtime review items and `PC-AC-04/07`
+
+1. **`VM-QUICKEN-REVIEW-01` — closed (no new quickener selected)**: `RXBIN 007`
+   graph-bound `srcmethodsel`/`srcfprocsel` caches plus `--jit`/`.rxnative` AOT
+   cover runtime specialization without mutating shared bytecode handlers.
+2. **`VALUE-CACHE-01` — closed (numeric runtime cache unselected)**: static
+   RXAS M01 component-derivation SSA already removes repeated `ITOS`/`FTOS`/`DTOS`
+   with zero runtime branch overhead; intrinsic UTF-8 normalization certificates
+   shipped separately via `UNICODE-CERT-01` (merged to `develop`).
+3. **`VM-PROFILER-COST-01` & `VM-REF-RETIRE-01` — closed**: production
+   `langtools/perf/rxbvm_audit` (`ITIMER_PROF` + `O(1)` deterministic census)
+   addresses practical hotspot attribution without perturbing `--profile=counts`,
+   and `VM-REF-RETIRE-01`'s ancestor-mark skip is retained without adding extra
+   physical-backing retirement state.
+4. **`PC-AC-04` & `PC-AC-07` (`PERF-CLOSEOUT-01`) — resolved**: Adrian's
+   6 December 2026 closeout waives an isolated replay of the superseded August
+   `81f15918` commit on Linux in favor of qualifying the merged `develop`
+   baseline on hosted Linux (including `SAN-016` Memcheck and diagram `AC09`).
+   Among the former weak rows, `Permute` (`0.922 s` `--jit` / `0.974 s`
+   `.rxnative` vs NetRexx `1.055 s`) and `Havlak` (`0.440 s` stock / `0.362 s`
+   `.rxnative` vs CPython `1.474 s`) now lead their comparators; `DeltaBlue`
+   (`0.349 s` `.rxnative`), `Towers` (`1.927 s` `.rxnative`) and `CD` (`3.612 s`)
+   are closed for the RXVM engine, with remaining nested-object/container
+   overhead explicitly owned by the Level G ownership track (`PERF-NEXT-01` /
+   `PERF-DEC-07`).

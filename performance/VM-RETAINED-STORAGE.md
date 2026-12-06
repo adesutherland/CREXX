@@ -365,15 +365,14 @@ validation, native/plugin/decimal checks, its full owned-tree classification
 and recursive destruction. Any one of these operations can exceed the target.
 Checking the clock after a frame cannot interrupt that frame's cleanup.
 
-The budget also requires suitable clock resolution. The current Windows
-helper uses `GetTickCount64`, whose documented typical resolution is
-[10–16 milliseconds](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64).
-It is adequate for the existing two-second gate, but cannot support a
-five-millisecond slice target reliably. A Windows slice implementation needs
-a cold high-resolution monotonic source such as
-[QueryPerformanceCounter](https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter),
-checked conversion and failure tests, while retaining native error state.
-Do not change global system timer resolution to implement this collector.
+The budget also requires suitable clock resolution. `rxvm_reaper_clock()` in
+`interpreter/rxvmintp.c` uses `clock_gettime(CLOCK_MONOTONIC)` on POSIX and
+[QueryPerformanceCounter](https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter)
+/ `QueryPerformanceFrequency` with checked nanosecond conversion
+(`rxvm_reaper_counter_ns()`) on Windows rather than `GetTickCount64`
+([10–16 milliseconds](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64)),
+saving and restoring `GetLastError()` on Windows and `errno` on POSIX across
+every probe. Do not change global system timer resolution to implement this collector.
 
 The approved first stage preserves the existing ownership/destruction
 algorithm and stops starting candidates when the slice deadline expires.

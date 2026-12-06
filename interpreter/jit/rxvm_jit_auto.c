@@ -667,11 +667,11 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
         }
         case OP_SEQ_REG_REG_REG:
             if (!v1 || !v2) return RXVM_AUTO_HELPER_DEOPT;
-            WRITE_HELPER_INT(string_cmp_value(v1, v2) == 0 ? 1 : 0);
+            WRITE_HELPER_INT(string_eq_value(v1, v2));
             return 0;
         case OP_SNE_REG_REG_REG:
             if (!v1 || !v2) return RXVM_AUTO_HELPER_DEOPT;
-            WRITE_HELPER_INT(string_cmp_value(v1, v2) != 0 ? 1 : 0);
+            WRITE_HELPER_INT(!string_eq_value(v1, v2));
             return 0;
         case OP_SLTE_REG_REG_REG:
             if (!v1 || !v2) return RXVM_AUTO_HELPER_DEOPT;
@@ -1091,7 +1091,7 @@ static rxvm_auto_ret cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_
                 cf->parent = NULL;
                 void *args[RXVM_AUTO_MAX_ARGS] = {0};
                 args[0] = a0; args[1] = a1; args[2] = a2; args[3] = a3;
-                for (size_t ak = 4; ak < RXVM_AUTO_MAX_ARGS; ++ak) {
+                for (size_t ak = 4; ak < argc && ak < RXVM_AUTO_MAX_ARGS; ++ak) {
                     args[ak] = st->abi.extra_args[ak];
                 }
                 size_t base_arg = (size_t)callee->locals + (size_t)callee->binarySpace->globals + 1u;
@@ -5557,12 +5557,17 @@ static int aot_inst_in_loop(const rxvm_auto_proc_desc *d, uint32_t call_idx) {
     return 0;
 }
 
-static int aot_proc_is_profitable(const rxvm_auto_proc_desc *d) {
+static int aot_proc_metrics(const rxvm_auto_proc_desc *d,
+                            uint32_t *out_helpers,
+                            uint32_t *out_compute,
+                            int *out_has_loop,
+                            int *out_has_mkref) {
     uint32_t helper_ops = 0;
     uint32_t compute_ops = 0;
     uint32_t max_fwd = 0;
     int seen_exit_or_cond = 0;
     int has_loop = aot_proc_has_loop(d);
+    int has_mkref = 0;
 
     for (uint32_t k = 0; k < d->inst_count; ++k) {
         const rxvm_auto_inst *ins = &d->insts[k];
@@ -5577,6 +5582,7 @@ static int aot_proc_is_profitable(const rxvm_auto_proc_desc *d) {
         }
         if (aop == AUTO_OP_VM_HELPER) {
             helper_ops++;
+            if (ins->aux == OP_MKREF_REG_REG) has_mkref = 1;
             continue;
         }
         compute_ops++;
@@ -5598,9 +5604,129 @@ static int aot_proc_is_profitable(const rxvm_auto_proc_desc *d) {
         }
     }
 
+    if (out_helpers) *out_helpers = helper_ops;
+    if (out_compute) *out_compute = compute_ops;
+    if (out_has_loop) *out_has_loop = has_loop;
+    if (out_has_mkref) *out_has_mkref = has_mkref;
+
     if (!has_loop && helper_ops >= 3u && helper_ops * 2u > compute_ops) return 0;
     if (has_loop && helper_ops >= 6u && helper_ops > compute_ops * 2u) return 0;
     return 1;
+}
+
+static void aot_compute_cycle_and_hot_flags(uint32_t cap,
+                                            const uint8_t *reachable,
+                                            const uint8_t *raw_loop,
+                                            const uint32_t *edge_u,
+                                            const uint32_t *edge_v,
+                                            size_t edge_count,
+                                            uint8_t *in_cycle,
+                                            uint8_t *hot_reachable) {
+    uint32_t *head = (uint32_t *)malloc(cap * sizeof(uint32_t));
+    uint32_t *next_e = (uint32_t *)malloc((edge_count ? edge_count : 1u) * sizeof(uint32_t));
+    uint32_t *idx_arr = (uint32_t *)calloc(cap, sizeof(uint32_t));
+    uint32_t *low_arr = (uint32_t *)calloc(cap, sizeof(uint32_t));
+    uint8_t *on_stk = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    uint32_t *stk = (uint32_t *)malloc(cap * sizeof(uint32_t));
+    uint32_t *dfs_u = (uint32_t *)malloc(cap * sizeof(uint32_t));
+    uint32_t *dfs_ei = (uint32_t *)malloc(cap * sizeof(uint32_t));
+    if (!head || !next_e || !idx_arr || !low_arr || !on_stk || !stk || !dfs_u || !dfs_ei) {
+        for (uint32_t i = 0; i < cap; ++i) hot_reachable[i] = reachable[i];
+        free(head); free(next_e); free(idx_arr); free(low_arr);
+        free(on_stk); free(stk); free(dfs_u); free(dfs_ei);
+        return;
+    }
+    for (uint32_t i = 0; i < cap; ++i) head[i] = UINT32_MAX;
+    for (size_t e = 0; e < edge_count; ++e) {
+        uint32_t u = edge_u[e];
+        uint32_t v = edge_v[e];
+        if (u < cap && v < cap) {
+            if (u == v) in_cycle[u] = 1u;
+            next_e[e] = head[u];
+            head[u] = (uint32_t)e;
+        }
+    }
+
+    /* Iterative Tarjan SCC to detect mutual recursion cycles. */
+    uint32_t cur_idx = 1u, stk_top = 0u;
+    for (uint32_t start = 0; start < cap; ++start) {
+        if (!reachable[start] || idx_arr[start] != 0u) continue;
+        uint32_t d_top = 0u;
+        idx_arr[start] = low_arr[start] = cur_idx++;
+        stk[stk_top++] = start;
+        on_stk[start] = 1u;
+        dfs_u[d_top] = start;
+        dfs_ei[d_top] = head[start];
+        d_top++;
+
+        while (d_top > 0u) {
+            uint32_t u = dfs_u[d_top - 1u];
+            uint32_t ei = dfs_ei[d_top - 1u];
+            if (ei != UINT32_MAX) {
+                dfs_ei[d_top - 1u] = next_e[ei];
+                uint32_t v = edge_v[ei];
+                if (!reachable[v]) continue;
+                if (idx_arr[v] == 0u) {
+                    idx_arr[v] = low_arr[v] = cur_idx++;
+                    stk[stk_top++] = v;
+                    on_stk[v] = 1u;
+                    dfs_u[d_top] = v;
+                    dfs_ei[d_top] = head[v];
+                    d_top++;
+                } else if (on_stk[v] && idx_arr[v] < low_arr[u]) {
+                    low_arr[u] = idx_arr[v];
+                }
+            } else {
+                d_top--;
+                if (d_top > 0u) {
+                    uint32_t p = dfs_u[d_top - 1u];
+                    if (low_arr[u] < low_arr[p]) low_arr[p] = low_arr[u];
+                }
+                if (low_arr[u] == idx_arr[u]) {
+                    uint32_t scc_sz = 0u;
+                    uint32_t scc_start = stk_top;
+                    for (;;) {
+                        uint32_t w = stk[--stk_top];
+                        on_stk[w] = 0u;
+                        scc_sz++;
+                        if (w == u) break;
+                    }
+                    if (scc_sz > 1u) {
+                        for (uint32_t k = stk_top; k < scc_start; ++k) {
+                            in_cycle[stk[k]] = 1u;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* Seed BFS from every reachable procedure with a bytecode loop or call-graph cycle. */
+    uint32_t q_head = 0u, q_tail = 0u;
+    for (uint32_t i = 0; i < cap; ++i) {
+        if (reachable[i] && (raw_loop[i] || in_cycle[i])) {
+            hot_reachable[i] = 1u;
+            stk[q_tail++] = i;
+        }
+    }
+    if (q_tail == 0u) {
+        /* Standalone straight-line micro-image with zero loops/recursion anywhere. */
+        for (uint32_t i = 0; i < cap; ++i) hot_reachable[i] = reachable[i];
+    } else {
+        while (q_head < q_tail) {
+            uint32_t u = stk[q_head++];
+            for (uint32_t ei = head[u]; ei != UINT32_MAX; ei = next_e[ei]) {
+                uint32_t v = edge_v[ei];
+                if (v < cap && reachable[v] && !hot_reachable[v]) {
+                    hot_reachable[v] = 1u;
+                    stk[q_tail++] = v;
+                }
+            }
+        }
+    }
+
+    free(head); free(next_e); free(idx_arr); free(low_arr);
+    free(on_stk); free(stk); free(dfs_u); free(dfs_ei);
 }
 
 int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
@@ -5646,7 +5772,40 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
         return 2;
     }
 
-    /* 1. Compute reachable procedure closure from primary module (plus RxGraph targets if used). */
+    /* 1. Compute reachable procedure closure from primary module (plus RxGraph targets if used),
+     * while recording bytecode backedges and call-graph edges for hot-reachability pruning. */
+    size_t edge_cap = (size_t)cap * 4u + 64u;
+    size_t edge_count = 0u;
+    uint32_t *edge_u = (uint32_t *)malloc(edge_cap * sizeof(uint32_t));
+    uint32_t *edge_v = (uint32_t *)malloc(edge_cap * sizeof(uint32_t));
+    uint8_t *raw_loop = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    uint8_t *in_cycle = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    uint8_t *is_graph_target = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    uint8_t *hot_reachable = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    if (!edge_u || !edge_v || !raw_loop || !in_cycle || !is_graph_target || !hot_reachable) {
+        free(edge_u); free(edge_v); free(raw_loop); free(in_cycle);
+        free(is_graph_target); free(hot_reachable);
+        free(reachable); free(bfs_q); free(descs); free(arenas);
+        rxvm_jit_auto_destroy(st);
+        return 2;
+    }
+
+    #define AOT_PUSH_EDGE(u_, v_) do { \
+        if (edge_count == edge_cap) { \
+            size_t nc_ = edge_cap * 2u; \
+            uint32_t *nu_ = (uint32_t *)realloc(edge_u, nc_ * sizeof(uint32_t)); \
+            uint32_t *nv_ = (uint32_t *)realloc(edge_v, nc_ * sizeof(uint32_t)); \
+            if (nu_) edge_u = nu_; \
+            if (nv_) edge_v = nv_; \
+            if (nu_ && nv_) edge_cap = nc_; \
+        } \
+        if (edge_count < edge_cap) { \
+            edge_u[edge_count] = (u_); \
+            edge_v[edge_count] = (v_); \
+            edge_count++; \
+        } \
+    } while (0)
+
     uint32_t q_head = 0, q_tail = 0;
     int seeded_any = 0;
     if (ctx->num_modules > 0 && ctx->modules[0] && ctx->modules[0]->procedures) {
@@ -5682,11 +5841,41 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
         }
         const bin_code *code = p->binarySpace->binary;
         const bin_code *eimg = m->execution_image;
+        const unsigned char *cpool = m->segment.const_pool;
         for (size_t pc = p->start; pc < p->end; ) {
             unsigned op = code[pc].instruction.opcode;
             if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
-            size_t w = fmt_word_width(g_op_info[op].fmt);
+            const char *fmt = g_op_info[op].fmt;
+            size_t w = fmt_word_width(fmt);
             if (pc + w > p->end) break;
+
+            if (!raw_loop[pid]) {
+                for (size_t fi = 0; fmt[fi]; ++fi) {
+                    if (fmt[fi] == 'L') {
+                        size_t tgt = code[pc + fi + 1u].index;
+                        if (tgt >= p->start && tgt <= pc) {
+                            raw_loop[pid] = 1u;
+                            break;
+                        }
+                    }
+                }
+                if (!raw_loop[pid] && cpool &&
+                    (op == OP_JUMPI_REG_BINARY || op == OP_JUMPB_REG_BINARY ||
+                     op == OP_JUMPR_REG_BINARY || op == OP_JUMPS_REG_BINARY)) {
+                    const string_constant *tbl = (const string_constant *)(cpool + code[pc + 2u].index);
+                    uint32_t *jt_pcs = NULL;
+                    uint32_t jt_n = 0;
+                    if (collect_jtable_targets(tbl, p->binarySpace->inst_size,
+                                               (uint32_t)p->start, (uint32_t)p->end,
+                                               (uint32_t)(pc + w), &jt_pcs, &jt_n)) {
+                        for (uint32_t ji = 0; ji < jt_n; ++ji) {
+                            if (jt_pcs[ji] <= pc) { raw_loop[pid] = 1u; break; }
+                        }
+                        free(jt_pcs);
+                    }
+                }
+            }
+
             proc_runtime *cal = NULL;
             if (op == OP_CALL_FUNC) cal = eimg[pc + 1u].handler;
             else if (op == OP_CALL_REG_FUNC || op == OP_CALL_REG_FUNC_REG ||
@@ -5695,21 +5884,25 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
                      op == OP_SWAPCALL_REG_FUNC_REG_REG_REG || op == OP_SETTPCALL_REG_FUNC_REG_REG_INT ||
                      op == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG) {
                 cal = eimg[pc + 2u].handler;
-            } else if (!seeded_all_graphs &&
-                       (op == OP_SRCMETHODSEL_REG_REG_STRING ||
-                        op == OP_SRCFPROCSEL_REG_STRING_REG ||
-                        op == OP_DCALL_REG_REG_REG)) {
-                seeded_all_graphs = 1;
-                for (size_t gi = 0; gi < ctx->graph_binding_count; ++gi) {
-                    const rxvm_graph_binding *gb = ctx->graph_bindings[gi];
-                    if (!gb || !gb->callable_targets) continue;
-                    for (uint32_t ci = 0; ci < gb->callable_count; ++ci) {
-                        proc_runtime *gt = gb->callable_targets[ci];
-                        if (gt) {
-                            uint32_t gid = ensure_proc_id(st, gt);
-                            if (gid < st->proc_count && !reachable[gid]) {
-                                reachable[gid] = 1u;
-                                bfs_q[q_tail++] = gid;
+            } else if (op == OP_SRCMETHODSEL_REG_REG_STRING ||
+                       op == OP_SRCFPROCSEL_REG_STRING_REG ||
+                       op == OP_DCALL_REG_REG_REG) {
+                if (!seeded_all_graphs) {
+                    seeded_all_graphs = 1;
+                    for (size_t gi = 0; gi < ctx->graph_binding_count; ++gi) {
+                        const rxvm_graph_binding *gb = ctx->graph_bindings[gi];
+                        if (!gb || !gb->callable_targets) continue;
+                        for (uint32_t ci = 0; ci < gb->callable_count; ++ci) {
+                            proc_runtime *gt = gb->callable_targets[ci];
+                            if (gt) {
+                                uint32_t gid = ensure_proc_id(st, gt);
+                                if (gid < cap) {
+                                    if (!reachable[gid]) {
+                                        reachable[gid] = 1u;
+                                        bfs_q[q_tail++] = gid;
+                                    }
+                                    is_graph_target[gid] = 1u;
+                                }
                             }
                         }
                     }
@@ -5717,36 +5910,62 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
             }
             if (cal) {
                 uint32_t cid = ensure_proc_id(st, cal);
-                if (cid < st->proc_count && !reachable[cid]) {
-                    reachable[cid] = 1u;
-                    bfs_q[q_tail++] = cid;
+                if (cid < cap) {
+                    if (!reachable[cid]) {
+                        reachable[cid] = 1u;
+                        bfs_q[q_tail++] = cid;
+                    }
+                    AOT_PUSH_EDGE(pid, cid);
                 }
             }
             pc += w;
         }
     }
+    #undef AOT_PUSH_EDGE
     free(bfs_q);
 
-    /* 2. Decode reachable eligible procedures within compilation budget and apply helper filter. */
+    aot_compute_cycle_and_hot_flags(cap, reachable, raw_loop, edge_u, edge_v, edge_count,
+                                    in_cycle, hot_reachable);
+    for (uint32_t i = 0; i < cap; ++i) {
+        if (is_graph_target[i] && reachable[i]) hot_reachable[i] = 1u;
+    }
+    free(is_graph_target);
+    free(edge_u);
+    free(edge_v);
+    free(raw_loop);
+
+    /* 2. Decode hot-reachable eligible procedures within compilation budget and apply helper filter. */
     uint8_t *in_aot = (uint8_t *)calloc(cap, sizeof(uint8_t));
-    if (!in_aot) {
-        free(reachable);
-        free(arenas);
-        free(descs);
+    uint8_t *has_aot_caller = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    uint32_t *d_helpers = (uint32_t *)calloc(cap, sizeof(uint32_t));
+    uint32_t *d_compute = (uint32_t *)calloc(cap, sizeof(uint32_t));
+    uint8_t *d_has_loop = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    uint8_t *d_has_mkref = (uint8_t *)calloc(cap, sizeof(uint8_t));
+    if (!in_aot || !has_aot_caller || !d_helpers || !d_compute || !d_has_loop || !d_has_mkref) {
+        free(in_aot); free(has_aot_caller); free(d_helpers);
+        free(d_compute); free(d_has_loop); free(d_has_mkref);
+        free(in_cycle); free(hot_reachable);
+        free(reachable); free(arenas); free(descs);
         rxvm_jit_auto_destroy(st);
         return 2;
     }
 
     uint32_t valid_n = 0;
     for (uint32_t i = 0; i < st->proc_count; ++i) {
-        if (!reachable[i] || st->procs[i].state != AUTO_PROC_ELIGIBLE || !st->procs[i].proc)
+        if (!hot_reachable[i] || st->procs[i].state != AUTO_PROC_ELIGIBLE || !st->procs[i].proc)
             continue;
         size_t span = st->procs[i].proc->end - st->procs[i].proc->start;
         if (span > 4500u || span * (size_t)(st->procs[i].owned_locals + 1u) > 900000u)
             continue;
         if (decode_procedure(st, &st->procs[i], &descs[valid_n], &arenas[valid_n])) {
-            if (aot_proc_is_profitable(&descs[valid_n])) {
+            uint32_t hl = 0, cmp = 0;
+            int hloop = 0, hmkref = 0;
+            if (aot_proc_metrics(&descs[valid_n], &hl, &cmp, &hloop, &hmkref)) {
                 in_aot[descs[valid_n].proc_id] = 1u;
+                d_helpers[valid_n] = hl;
+                d_compute[valid_n] = cmp;
+                d_has_loop[valid_n] = (uint8_t)hloop;
+                d_has_mkref[valid_n] = (uint8_t)hmkref;
                 valid_n++;
             } else {
                 free_decoded_arena(&arenas[valid_n]);
@@ -5756,24 +5975,47 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
         }
     }
     free(reachable);
+    free(hot_reachable);
 
-    /* 3. Fixed-point cold-call cascade filter: avoid compiling callers whose loops or
-     * straight-line bodies invoke uncompiled callees via expensive cb_call_cold re-entries. */
+    /* 3. Fixed-point cold-call cascade + orphan straight-line helper pruning:
+     *    - avoid compiling callers whose loops or straight-line bodies invoke uncompiled callees;
+     *    - avoid compiling non-loop, non-recursive procedures with no AOT caller when they
+     *      immediately bounce back to C for MKREF or multiple VM helpers. */
     for (;;) {
         int changed = 0;
+        memset(has_aot_caller, 0, cap);
         for (uint32_t idx = 0; idx < valid_n; ++idx) {
             const rxvm_auto_proc_desc *d = &descs[idx];
             if (!in_aot[d->proc_id]) continue;
-            int has_loop = aot_proc_has_loop(d);
-            int drop = 0;
             for (uint32_t k = 0; k < d->inst_count; ++k) {
                 const rxvm_auto_inst *ins = &d->insts[k];
-                if (ins->op == AUTO_OP_CALL_DIRECT) {
-                    uint32_t cid = ins->aux;
-                    if (cid >= st->proc_count || !in_aot[cid]) {
-                        if (!has_loop || aot_inst_in_loop(d, k)) {
-                            drop = 1;
-                            break;
+                if (ins->op == AUTO_OP_CALL_DIRECT && ins->aux < cap && ins->aux != d->proc_id) {
+                    has_aot_caller[ins->aux] = 1u;
+                }
+            }
+        }
+
+        for (uint32_t idx = 0; idx < valid_n; ++idx) {
+            const rxvm_auto_proc_desc *d = &descs[idx];
+            if (!in_aot[d->proc_id]) continue;
+            int has_loop = d_has_loop[idx] != 0;
+            int drop = 0;
+            if (!has_loop && !in_cycle[d->proc_id] && !has_aot_caller[d->proc_id]) {
+                if ((d_has_mkref[idx] && d_compute[idx] < 12u) ||
+                    (d_helpers[idx] >= 2u && d_compute[idx] < d_helpers[idx] * 3u)) {
+                    drop = 1;
+                }
+            }
+            if (!drop) {
+                for (uint32_t k = 0; k < d->inst_count; ++k) {
+                    const rxvm_auto_inst *ins = &d->insts[k];
+                    if (ins->op == AUTO_OP_CALL_DIRECT) {
+                        uint32_t cid = ins->aux;
+                        if (cid >= st->proc_count || !in_aot[cid]) {
+                            if (!has_loop || aot_inst_in_loop(d, k)) {
+                                drop = 1;
+                                break;
+                            }
                         }
                     }
                 }
@@ -5785,6 +6027,12 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
         }
         if (!changed) break;
     }
+    free(has_aot_caller);
+    free(d_helpers);
+    free(d_compute);
+    free(d_has_loop);
+    free(d_has_mkref);
+    free(in_cycle);
 
     uint32_t kept_n = 0;
     for (uint32_t idx = 0; idx < valid_n; ++idx) {
@@ -6067,10 +6315,12 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     uint32_t saved_call_depth = st->abi.call_depth;
     int saved_ref_returned = st->ref_returned_in_run;
     void *saved_extra_args[RXVM_AUTO_MAX_ARGS];
-    memcpy(saved_extra_args, st->abi.extra_args, sizeof(saved_extra_args));
-
-    for (int64_t k = 4; k < count; ++k) {
-        st->abi.extra_args[k] = args[k];
+    if (__builtin_expect(count > 4, 0)) {
+        memcpy(saved_extra_args + 4, st->abi.extra_args + 4,
+               (size_t)(count - 4) * sizeof(void *));
+        for (int64_t k = 4; k < count; ++k) {
+            st->abi.extra_args[k] = args[k];
+        }
     }
 
     st->abi.global_epoch++;
@@ -6094,7 +6344,10 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     st->root_caller_frame = saved_root_caller;
     st->abi.call_depth = saved_call_depth;
     st->ref_returned_in_run = saved_ref_returned | child_ref_returned;
-    memcpy(st->abi.extra_args, saved_extra_args, sizeof(saved_extra_args));
+    if (__builtin_expect(count > 4, 0)) {
+        memcpy(st->abi.extra_args + 4, saved_extra_args + 4,
+               (size_t)(count - 4) * sizeof(void *));
+    }
 
     if (child_ref_returned) {
         st->hooks.mark_ref_ancestors(caller);

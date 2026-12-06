@@ -1462,7 +1462,7 @@ RXVM_HANDLER(FLTBR_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(SEQ_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - SEQ R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REG_RETURN_INT(!string_cmp_value(op2R, op3R))
+            REG_RETURN_INT(string_eq_value(op2R, op3R))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1476,7 +1476,7 @@ RXVM_HANDLER(SEQ_REG_REG_STRING, VM_ADVANCE(3);
             DEBUG("TRACE - SEQ R%lu,R%lu,\"%.*s\"\n", REG_IDX(1),
                 REG_IDX(2), (int) (CONSTSTRING_OP(3))->string_len,
                 (CONSTSTRING_OP(3))->string);
-            REG_RETURN_INT(!string_cmp_const(op2R, op3S))
+            REG_RETURN_INT(string_eq_const(op2R, op3S))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1516,7 +1516,7 @@ RXVM_HANDLER(RSEQ_REG_REG_STRING, VM_ADVANCE(3);
 
 RXVM_HANDLER(SNE_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - SNE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REG_RETURN_INT(string_cmp_value(op2R, op3R) != 0)
+            REG_RETURN_INT(!string_eq_value(op2R, op3R))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1530,7 +1530,7 @@ RXVM_HANDLER(SNE_REG_REG_STRING, VM_ADVANCE(3);
             DEBUG("TRACE - SNE R%lu,R%lu,\"%.*s\"\n", REG_IDX(1),
                 REG_IDX(2), (int) (CONSTSTRING_OP(3))->string_len,
                 (CONSTSTRING_OP(3))->string);
-            REG_RETURN_INT(string_cmp_const(op2R, op3S) != 0)
+            REG_RETURN_INT(!string_eq_const(op2R, op3S))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------

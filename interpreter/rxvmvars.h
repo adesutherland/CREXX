@@ -2103,14 +2103,29 @@ RX_INLINE int string_cmp(char *value1, size_t length1, char *value2, size_t leng
     return ret;
 }
 
+RX_INLINE int string_eq(const char *value1, size_t length1, const char *value2, size_t length2) {
+    if (length1 != length2) return 0;
+    return length1 == 0 || memcmp(value1, value2, length1) == 0;
+}
+
 RX_INLINE int string_cmp_value(value *v1, value *v2) {
     return string_cmp(v1->string_value, v1->string_length,
                       v2->string_value, v2->string_length);
 }
 
+RX_INLINE int string_eq_value(const value *v1, const value *v2) {
+    return string_eq(v1->string_value, v1->string_length,
+                     v2->string_value, v2->string_length);
+}
+
 RX_INLINE int string_cmp_const(value *v1, string_constant *v2) {
     return string_cmp(v1->string_value, v1->string_length,
                       v2->string, v2->string_len);
+}
+
+RX_INLINE int string_eq_const(const value *v1, const string_constant *v2) {
+    return string_eq(v1->string_value, v1->string_length,
+                     v2->string, v2->string_len);
 }
 
 RX_INLINE void string_append(value *v1, value *v2) {

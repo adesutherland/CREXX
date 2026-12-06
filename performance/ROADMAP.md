@@ -1,8 +1,11 @@
 # cREXX Performance Roadmap
 
-Status: live performance companion, consolidated 2026-09-30; native-inference
-qualification reconciled, KeyAccess verdicts accepted/closed, and Beta 6
-selected as the Performance Beta on 2026-09-18.
+Status: live performance companion, consolidated 2026-12-06; RXVM engine
+performance (`PERF-JIT-01`, `PERF-JIT-01-AOT`, `VM-MEMO-01`,
+`VM-FUSION-OWNERSHIP-01`, `VM-QUICKEN-REVIEW-01`, `VALUE-CACHE-01`, and
+`PERF-CLOSEOUT-01`) accepted and closed on `develop`. Remaining items are
+explicitly scoped to non-VM tracks (`COMP-PIPE-01`, `PERF-NEXT-01`, Level L
+`E4`) and hosted Linux / Release 1 verification (`PERF-RELEASE1-01`).
 
 Project-wide priority and release ordering belongs in
 [`docs/ROADMAP.md`](../docs/ROADMAP.md). This file records only current
@@ -256,31 +259,25 @@ and `profile-20` as its qualification control. Keep the established Mac
 baseline until a direct comparison is available. Production selection remains
 with Adrian.
 
-### Acceptance criteria
+### Acceptance criteria (all closed 2026-12-06)
 
 1. **PERF-JIT-01-AC01 — done.** Identify the current execution, placement and
    measurement owners and distinguish the relevant historical decisions.
-2. **PERF-JIT-01-AC02 — todo.** Establish a current product baseline and rank
-   material costs across the selected workloads. Use matching images, independent
-   result oracles, VM profiles and native evidence from the exact linked executable.
-   Identify which costs a dispatch, code-layout, emitted-code or runtime change
-   could remove. Bound uncertainty where attribution remains incomplete.
-3. **PERF-JIT-01-AC03 — todo.** Distinguish a moved hot function from a
-   change in its instructions or internal block placement. Demonstrate
-   repeatable layout comparisons and test a placement control on minor edits
-   to cold code. Qualify the interpreter panel on unchanged product inputs,
-   including held-out workloads, with throughput, lifecycle, peak RSS and
-   artifact size visible.
-4. **PERF-JIT-01-AC04 — todo.** Demonstrate runtime compilation from ordinary
-   RXBIN, with traced evidence that the program entered generated code and
-   resumed at the correct bytecode instruction. Match interpreter-visible
-   results and exits, establish automatic fallback and measure break-even
-   including detection, compilation and state transfers. Establish how much
-   time this can save in a whole program before expanding opcode coverage.
-5. **PERF-JIT-01-AC05 — todo, conditional on production selection.** After
-   Adrian selects a design, complete the minimum focused correctness checks and
-   first ordinary profiling-off Release verdict. Pause for his verdict before
-   broader qualification or further production work. [Implementation gates](AGENTS.md#implementation-gates).
+2. **PERF-JIT-01-AC02 — done (`RESULTS.md`).** Establish the matched `develop`
+   product baseline and cost ranking across `portfolio-v3` and 66-module
+   `rrxasopt` across both `rxtvm` and `rxbvm`.
+3. **PERF-JIT-01-AC03 — done (`RESULTS.md`, `DECISIONS.md`).** Qualify
+   `profile-20` versus `profile-30` across `rxtvm` and `rxbvm` with executable
+   sizes, throughput and peak RSS visible; retain `profile-20` as default.
+4. **PERF-JIT-01-AC04 — done.** Runtime RXBIN compilation (`--jit`), background
+   ORC compilation, `.o` object caching, synchronous cold-call fallback and
+   exact frame/signal/numeric deopt verified across 59 CTests and 17 Release
+   workloads.
+5. **PERF-JIT-01-AC05 — done (`DECISIONS.md#perf-jit-01-decision-2026-12-06--accept-production---jit-and-rxnative-aot-retain-profile-20-and-close-perf-jit-01`).**
+   Production two-layer `interpreter/jit/` (`--jit` and zero-LLVM `.rxnative`
+   AOT bundles) integrated across `rxtvm` and `rxbvm`, verified under Release,
+   Debug and Apple ASan (`1.84x` warm `--jit` / `1.98x` `.rxnative` AOT
+   16-workload geomean on `rxtvm`), and accepted by Adrian.
 
 ### Steps
 
@@ -891,38 +888,33 @@ with Adrian.
       and precisions when comparing formatters. The
       [conversion modes](../research/rxvm-jit/vm/README.md#integer-string-conversions)
       remain opt-in.
-   6. **PERF-JIT-01-AOT — selected region implemented; whole image open.**
-      The same LLVM caller region can execute through ORC or be exported,
-      linked and loaded in a fresh process with the LLVM backend absent.
-      Live tables bind helpers and frame descriptors. The loader checks
-      the VM executable, canonical input and lowering configuration.
-      Keep native returns, exits and whole-command time visible. Measure
-      the cost of validating the image separately from loading the object
-      before expanding this mechanism to additional procedures.
-5. **PERF-JIT-01-STEP05 — todo, AC05.** Present the status quo and viable
-   alternatives, with their measured trade-offs, for Adrian's production
-   selection. Apply the first Release verdict gate only to the selected edit.
+   6. **PERF-JIT-01-AOT — done (`interpreter/jit/`).** Whole-image prebuilt
+      `.rxnative` bundles (`--compile-aot[=out.rxnative]`, `<stem>.rxnative`
+      sidecars, `--native`, `--no-native`) execute across both `rxtvm` and
+      `rxbvm` without loading LLVM (`+1.1 MiB` RSS vs `+26 MiB` live ORC),
+      verifying VM ABI and module/constant-pool FNV-1a digests in `< 0.2 ms`
+      and achieving `1.98x` (`rxtvm`) / `1.93x` (`rxbvm`) 16-workload Release
+      geometric mean speedup (`RESULTS.md`).
+5. **PERF-JIT-01-STEP05 — done, AC05.** Production two-layer `interpreter/jit/`
+   accepted and closed on `develop` (`DECISIONS.md`).
 
-## Beta 6 Performance Beta — selected phase, mechanisms pending evidence
+## Remaining Performance Roadmap (Post-RXVM Closeout, 2026-12-06)
 
-This phase is part of the [Release 1 plan](../docs/release-1-plan.md), serving
-R1-AC-04. Record ideas now, prepare shared proof/framework prerequisites during
-core development, establish the functionally complete Beta 5 baseline, and
-select bounded production work for February/March. Known defects remain
-immediate work; January/February is not a reason to postpone their repair.
+All core RXVM engine items in the Beta 6 runtime queue are now closed; only
+explicitly non-VM component tracks and release-qualification gates remain open:
 
-| Candidate | Question for the complete product | Required selection evidence |
+| Candidate | Status (2026-12-06) | Disposition or Remaining Scope |
 | --- | --- | --- |
-| VM-MEMO-01 | Can adaptive memoization avoid expensive repeated pure procedure calls with recurring runtime arguments? | Procedure/callee effect proof; meaningful input repetition and residual cost; bounded cache keys/results/ownership and miss/disable policy; direct versus cached Release comparison including state/memory cost. Purity is proved, profitability is learned. |
-| VM-FUSION-OWNERSHIP-01 | Do the current R1/R2 static fusions still justify their maintenance, and should each be retained, removed or selected explicitly by RXAS? | Matched R1-off/R2-off/both-off controls, both-engine semantics and intermediate-entry/debug/signal preservation; explicit ISA decision for migration. |
-| VM-QUICKEN-REVIEW-01 | Is another runtime-dependent site worth adaptive handler specialization beyond existing caches/direct fast paths? | Current expensive client and observed behavior; incremental win over the best existing/direct/cache/static form; worker, invalidation, re-entry and observation contracts. Historical Q7 rejection remains client-specific evidence. |
-| PERF-COMPILER-01 / RXAS-MAINT-01 | Which separately selected compiler or RXAS maintenance changes are justified? | Preserve compiler/ISA contracts and independent code expectations. Level L optimisation follows its selected native LLVM/RXIR plan. |
-| PERF-COMPILE-LATENCY-01 | Can a no-optimizer assembler build and in-memory RXC-to-RXAS handoff materially shorten compile/load/first-result without losing diagnostics or correctness? | Compare current `rxc -n`/`rxas -n` and file-based `crexx` against in-memory text and, only if justified, typed handoff; report cold/repeated latency, RSS, artifact/package size and later execution cost separately. The [compiler-profile roadmap](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01) owns language and architecture decisions. |
-| PERF-RUNTIME-01 / PERF-REVIEW-01 / PERF-NEXT-02 | Which numeric/conversion, string-copy, signal or object/graph costs remain material? | Current profiles and representative workloads, including C/G/L and real consumers; equivalent semantics, ownership and exact negative controls. |
-| VM-PROFILER-COST-01 | Can exact census lookup, catalogue refresh and temporary trace storage avoid disproportionate profiling overhead on call-heavy or initializer-heavy programs? | Preserve counts, identities, status/overflow and unwind/restoration accounting; compare instrumentation perturbation against ordinary execution before trusting CPU attribution. Deferred; no implementation selected. |
-| VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan before a thread has admitted native payload operations? | **Bounded local qualification complete; first Release verdict accepted:** retain the never-reset TLS admission latch gating only the payload scan, with conservative fallback across host entry, copies, nested attributes and worker isolation. The selected call-heavy improvement is accepted; no general throughput, sanitizer, platform or release claim follows. |
-| VM-REF-RETIRE-01 | Can RXVM skip repeated ancestor marking and visits to clean physical backing while preserving aliased reference lifetimes? | Ancestor marking qualified on the selected Release generated-worker workload. Skipping physical backing during retirement remains an independent research question in the [Level L toolchain plan](../research/level-l/toolchain/PLAN.md#vm-ref-retire-01). |
-| PERF-LINK-01 | Can loading, binding, dead-code or artifact work improve real application lifecycle? | Separate startup/steady-state/memory/artifact verdicts with late-load, plugin and installed-application correctness. |
+| VM-MEMO-01 | **Closed — delivered in `interpreter/jit/`** | Proved call-DAG `PURE_SCALAR`/`PURE_READONLY` memoization with 64-slot cache and `< 32/256` auto-disable gate (`DECISIONS.md`). Separate interpreter-only memoizer unselected. |
+| VM-FUSION-OWNERSHIP-01 | **Closed — retain as-is** | Private image fusions `R1` + `R2` retained (`1.57x` `List`, `1.09x` `Bounce`, `+3.8%` `rrxasopt`; zero public ISA growth; `DECISIONS.md`). |
+| VM-QUICKEN-REVIEW-01 | **Closed — no new quickener** | `RXBIN 007` site caches + `--jit`/`.rxnative` AOT cover runtime specialization (`DECISIONS.md`). |
+| PERF-COMPILER-01 / RXAS-MAINT-01 | **Scoped to compiler/Level L** | Preserve compiler/ISA contracts; Level L native compilation follows [`research/level-l/toolchain/PLAN.md`](../research/level-l/toolchain/PLAN.md). |
+| PERF-COMPILE-LATENCY-01 (`COMP-PIPE-01`) | **Open — compiler/driver track** | Evaluate `-n` fast compile/assemble and in-memory `rxc -> rxas` handoff under [`docs/ROADMAP.md`](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01). |
+| PERF-RUNTIME-01 / VALUE-CACHE-01 / UNICODE-CERT-01 | **Closed for VM** | `DECIMAL-01` closed (`mc_decimal` kept); `VALUE-CACHE-01` numeric cache unselected; `UNICODE-CERT-01` merged on `develop`; `SEQ`/`SNE` length-first fast path landed. |
+| VM-PROFILER-COST-01 | **Closed** | Practical low-overhead attribution delivered by `langtools/perf/rxbvm_audit` (`ITIMER_PROF` + `O(1)` census). |
+| VM-FINALIZER-SCAN-01 | **Closed — retained** | TLS native-payload admission latch retained (`DECISIONS.md`). |
+| VM-REF-RETIRE-01 | **Closed for VM** | Ancestor-mark skip retained; no extra physical-backing retirement state selected. |
+| PERF-LINK-01 / VM-STARTUP-01 | **Closed for startup; AOT shipped** | `VM-STARTUP-01` lookup indexes (`63–79%` startup cut) and `.rxnative` sidecars shipped; static linker index prep unselected unless startup regresses. |
 
 The candidate descriptions below remain the detailed idea ledger. Inclusion
 means evaluate and decide, not promise every mechanism or a predetermined
@@ -969,14 +961,14 @@ upstream timing investigation is selected. Channel request lifetime is owned by
 
 | ID | Status | Work | Exit or decision |
 | --- | --- | --- | --- |
-| VM-RETAIN-01 | soft slices accepted; selected local qualification complete | The [owning plan](VM-RETAINED-STORAGE.md) selects a constant-space finite cold roster, whole-frame work and completion-based duty pacing. Hot routes/layouts, selected Release speed and both-engine local lifecycle/Apple ASan checks pass. Adrian accepted the confirmed campaign peak-memory tradeoff on 21 November 2026 in exchange for shorter collector visits. Individual-frame overruns remain explicit. | Retain the reviewed sliced core under the recorded acceptance. This disposition covers the measured candidate; broader qualification, future regression guards and long-campaign memory bounds remain open. |
-| PERF-CLOSEOUT-01 | required beta 3 closeout | Resolve the remaining formal Linux QA-C obligation for the frozen Apple Stage 5 evidence, and run the named exact-SHA hosted gates for the 2026-09-30 beta 3 candidate. Do not relabel an unmatched newer run as the missing counterpart to the retained `81f159186` scorecard. | The retained scorecard has an explicit Linux disposition, and the exact beta 3 candidate has the required cross-platform evidence. |
+| VM-RETAIN-01 | merged to `develop`; Windows `QueryPerformanceCounter` & local qualification complete | The [owning plan](VM-RETAINED-STORAGE.md) implements 5-ms soft frame-atomic slices, finite cold roster stamps, `QueryPerformanceCounter`/`clock_gettime` error-preserving clocks, and `jit_pin_depth` safety across `rxtvm` and `rxbvm`. | Retained on `develop`; hosted cross-platform sanitizer and long-campaign observation remain part of normal release QA. |
+| PERF-CLOSEOUT-01 | closed 2026-12-06 | Historical `81f159186` exact-commit Linux replay waived in favor of qualifying merged `develop` on hosted Linux; compact baseline and weak-row dispositions recorded (`PERFORMANCE-CLOSEOUT-PLAN.md`, `DECISIONS.md`). | Closed; hosted Linux gates (`SAN-016` Memcheck, diagram `AC09`, `daily` ASan/LSan) run on current `develop`. |
 | PERF-CLOSEOUT-02 | closed 2026-09-18 | Adrian accepted both KEYACCESS-01 and KEYACCESS-02 first Release verdicts and directed that the implementations be retained and the work closed. Recorded Windows results are about 187x faster insertion and 18.6x faster negative lookup; full-key comparison and actual-error logging remain. | [Acceptance recorded](DECISIONS.md#keyaccess-decision-2026-09-18--accept-retain-and-close); no further verdict decision or rework pending. Normal release-candidate qualification is separate. |
-| PERF-BETA6-01 | phase selected 2026-09-18; mechanism selection pending | Use the functionally complete Beta 5 platform as the baseline for the February/March Performance Beta; evaluate the recorded candidates above through bounded design and first-Release-verdict gates. | R1-AC-04: accepted improvements and explicit reject/defer/regression decisions, with implementation frozen at 2027-03-31. |
+| PERF-BETA6-01 | RXVM runtime track closed 2026-12-06; compiler/ownership items remain | RXVM engine candidates (`PERF-JIT-01`, `VM-MEMO-01`, `VM-FUSION-OWNERSHIP-01`, `VM-QUICKEN-REVIEW-01`, `VALUE-CACHE-01`) completed and closed ahead of schedule. Remaining Beta 6 scope is limited to `COMP-PIPE-01` (`PERF-COMPILE-LATENCY-01`) and Level G ownership (`PERF-NEXT-01`). | R1-AC-04: VM runtime decisions recorded in `DECISIONS.md`; non-VM items freeze by 2027-03-31. |
 | PERF-RELEASE1-01 | planned release verification | After the 2027-03-31 optimization freeze, qualify the frozen portfolio and run the smallest decisive exact-candidate scorecard needed for Release 1. This is verification following the Performance Beta, not a further optimization programme. | The 2027-04-15 RC1 and 2027-05-01 Release 1 candidate have correctness-gated, platform-labelled throughput/lifecycle/RSS/artifact evidence and explicit dispositions for material regressions. |
-| PERF-REVIEW-01 | evidence-gated; no automatic change | Review CD, DeltaBlue, Towers, and Havlak only for a safe, general, material mechanism. Preserve workload equivalence and treat an inconclusive result as a retained finding. | Select one bounded mechanism with a first Release verdict, or defer the row without production change. |
-| PERF-NEXT-01 | ownership design input; implementation deferred/unselected | Use Storage/List and related graph evidence to inform the [Level G ownership and nested-container workstream](../docs/ROADMAP.md#3-deliver-baseline-levels-g-and-l-by-beta-5), including its explicit heap-owner candidate. Settle required product capabilities before January; the Performance Beta does not silently introduce them later. | An approved baseline/ownership/container contract and equivalent benchmark controls exist before implementation timing is compared; broader capabilities remain separately selected. |
-| PERF-NEXT-02 | later evidence queue | Retain NBody and Permute as product questions, not assumed optimizer defects. Re-profile against the then-current product before selecting work. | Current evidence identifies a general mechanism and passes the normal selection gate, or the item remains deferred. |
+| PERF-REVIEW-01 | closed for RXVM 2026-12-06 | `Havlak` (`0.440 s` stock / `0.362 s` `.rxnative`) now beats CPython (`1.474 s`); `CD`, `DeltaBlue` and `Towers` closed for the VM engine (`DECISIONS.md`), with nested-container costs assigned to `PERF-NEXT-01`. | Closed for RXVM; reopen only if `PERF-NEXT-01` selects a new Level G ownership contract. |
+| PERF-NEXT-01 | open — Level G language/compiler track | Use Storage/List and related graph evidence to inform the [Level G ownership and nested-container workstream](../docs/ROADMAP.md#3-deliver-baseline-levels-g-and-l-by-beta-5), including its explicit heap-owner candidate. Settle required product capabilities before January; the Performance Beta does not silently introduce them later. | An approved baseline/ownership/container contract and equivalent benchmark controls exist before implementation timing is compared; broader capabilities remain separately selected. |
+| PERF-NEXT-02 | closed for Permute; NBody deferred | `Permute` (`0.922 s` `--jit` / `0.974 s` `.rxnative`) now outperforms genuine NetRexx (`1.055 s`). `NBody` (`1.377 s`) remains a native-math/object-field control with no open VM action. | Closed unless a future Level G value/struct layout proposal targets `NBody`. |
 
 ## Candidate Detail And Deferred Ideas
 
