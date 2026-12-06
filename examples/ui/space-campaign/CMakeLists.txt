@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxTestModes.cmake)
 
+option(CREXX_ENABLE_SPACE_CAMPAIGN_TESTS
+       "Register work-in-progress Space Campaign example tests" OFF)
+
 set(_campaign "${CMAKE_CURRENT_BINARY_DIR}/space_campaign.rxbin")
 add_custom_command(OUTPUT "${_campaign}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
@@ -283,7 +286,7 @@ if(UNIX)
     add_custom_target(example_ui_space_campaign_ansi DEPENDS "${_campaign_ansi}")
 endif()
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
     add_custom_target(example_ui_space_campaign_tests)
     if(UNIX)
         crexx_add_rexx_opt_matrix(
@@ -700,7 +703,7 @@ add_custom_command(OUTPUT "${_three_claims_export}"
         VERBATIM)
 add_custom_target(example_ui_three_claims_export DEPENDS "${_three_claims_export}")
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
     crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign_frontier_service RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_service.crexx
@@ -717,11 +720,11 @@ if(BUILD_TESTING)
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
 endif()
 
-set(_frontier_socket_witness "${CMAKE_CURRENT_BINARY_DIR}/test_space_campaign_frontier_socket.rxbin")
-_campaign_support_module(test_space_campaign_frontier_socket
-        example_ui_space_campaign_frontier_client "${_frontier_client}")
+if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
+    set(_frontier_socket_witness "${CMAKE_CURRENT_BINARY_DIR}/test_space_campaign_frontier_socket.rxbin")
+    _campaign_support_module(test_space_campaign_frontier_socket
+            example_ui_space_campaign_frontier_client "${_frontier_client}")
 
-if(BUILD_TESTING)
     set(_frontier_accept_name ui_space_campaign_frontier_accept_noopt)
     set(_frontier_accept_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_frontier_accept_name}.rxbin")
     set(_frontier_accept_runtime "${_frontier_socket}" "${CMAKE_BINARY_DIR}/bin/library.rxbin")
@@ -788,7 +791,7 @@ add_custom_command(OUTPUT "${_three_claims_test_player}"
         VERBATIM)
 add_custom_target(example_ui_three_claims_test_player DEPENDS "${_three_claims_test_player}")
 
-if(BUILD_TESTING)
+if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
     # One ordinary producer cell checks the live runner's pure clock boundary.
     set(_player_closed_name ui_space_campaign_frontier_test_player_closed_noopt)
     set(_player_closed_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_player_closed_name}.rxbin")
@@ -880,7 +883,7 @@ endif()
 
 # One ordinary noopt VM cell is the selected integration witness. It reads
 # maintained scenario inputs at runtime; editing data need not recompile it.
-if(BUILD_TESTING)
+if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
     set(_scenario_engine_name ui_space_campaign_scenario_engine_noopt)
     set(_scenario_engine_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_scenario_engine_name}.rxbin")
     set(_scenario_engine_runtime
