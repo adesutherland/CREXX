@@ -20,6 +20,39 @@ inline void auto_set_module_triple(llvm::Module &mod, const llvm::Triple &triple
 #endif
 }
 
+template <typename TargetT>
+auto auto_create_aot_tm_impl(const TargetT *target, const llvm::Triple &tt,
+                             llvm::StringRef cpu, llvm::StringRef features,
+                             const llvm::TargetOptions &opts, AutoCgOptLevel ol, int)
+    -> decltype(target->createTargetMachine(tt, cpu, features, opts,
+                                            llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, false)) {
+    return target->createTargetMachine(tt, cpu, features, opts,
+                                       llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, /*JIT=*/false);
+}
+
+template <typename TargetT>
+auto auto_create_aot_tm_impl(const TargetT *target, const llvm::Triple &tt,
+                             llvm::StringRef cpu, llvm::StringRef features,
+                             const llvm::TargetOptions &opts, AutoCgOptLevel ol, long)
+    -> decltype(target->createTargetMachine(tt.str(), cpu, features, opts,
+                                            llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, false)) {
+    return target->createTargetMachine(tt.str(), cpu, features, opts,
+                                       llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, /*JIT=*/false);
+}
+
+static std::unique_ptr<llvm::TargetMachine> create_aot_target_machine(
+        const llvm::orc::JITTargetMachineBuilder &host_jtmb,
+        AutoCgOptLevel opt_level) {
+    llvm::Triple tt = host_jtmb.getTargetTriple();
+    std::string err;
+    const llvm::Target *target = llvm::TargetRegistry::lookupTarget("", tt, err);
+    if (!target) return nullptr;
+    llvm::TargetOptions aot_opts;
+    std::string feat_str = host_jtmb.getFeatures().getString();
+    return std::unique_ptr<llvm::TargetMachine>(
+        auto_create_aot_tm_impl(target, tt, host_jtmb.getCPU(), feat_str, aot_opts, opt_level, 0));
+}
+
 struct AutoJitSession {
     std::unique_ptr<llvm::TargetMachine> tm{};
     std::unique_ptr<llvm::TargetMachine> tm_fast{};
@@ -2631,13 +2664,13 @@ static bool write_raw_object_file(llvm::StringRef path, llvm::StringRef bytes) {
 }
 
 static std::unique_ptr<llvm::MemoryBuffer> emit_aot_manifest_object(
-        AutoJitSession &session,
+        llvm::TargetMachine &aot_tm,
         const rxvm_auto_aot_request &req) {
     const rxvm_auto_batch &batch = *req.batch;
     auto ctx = std::make_unique<llvm::LLVMContext>();
     auto mod = std::make_unique<llvm::Module>("rxvm.aot_manifest", *ctx);
-    mod->setDataLayout(session.tm->createDataLayout());
-    auto_set_module_triple(*mod, session.tm->getTargetTriple());
+    mod->setDataLayout(aot_tm.createDataLayout());
+    auto_set_module_triple(*mod, aot_tm.getTargetTriple());
 
     llvm::IRBuilder<> ir(*ctx);
     auto *i8 = ir.getInt8Ty();
@@ -2645,7 +2678,7 @@ static std::unique_ptr<llvm::MemoryBuffer> emit_aot_manifest_object(
     auto *i64 = ir.getInt64Ty();
     auto *void_ty = ir.getVoidTy();
     auto *ptr = llvm::PointerType::getUnqual(*ctx);
-    const bool is_coff = session.tm->getTargetTriple().isOSWindows();
+    const bool is_coff = aot_tm.getTargetTriple().isOSWindows();
 
     auto *cb_arr_ty = llvm::ArrayType::get(ptr, RXVM_AUTO_CALLBACK_COUNT);
     auto *cb_table = new llvm::GlobalVariable(
@@ -2804,7 +2837,7 @@ static std::unique_ptr<llvm::MemoryBuffer> emit_aot_manifest_object(
     ir.CreateRet(bundle_gv);
 
     if (llvm::verifyModule(*mod, &llvm::errs())) return nullptr;
-    llvm::orc::SimpleCompiler compiler(*session.tm);
+    llvm::orc::SimpleCompiler compiler(aot_tm);
     return unwrap_compiled_obj(compiler(*mod));
 }
 
@@ -2885,25 +2918,14 @@ int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
     std::atomic<bool> chunk_failed{false};
 
     auto compile_worker = [&]() {
-        auto reg_b = *host_jtmb;
-        reg_b.setCodeGenOptLevel(auto_select_cg_opt(session->cg_opt));
-        auto fast_b = *host_jtmb;
-        fast_b.setCodeGenOptLevel(AutoCgOptLevel::None);
-
-        auto tm_exp = reg_b.createTargetMachine();
-        if (!tm_exp) {
-            llvm::consumeError(tm_exp.takeError());
+        std::unique_ptr<llvm::TargetMachine> w_tm =
+            create_aot_target_machine(*host_jtmb, auto_select_cg_opt(session->cg_opt));
+        std::unique_ptr<llvm::TargetMachine> w_tm_fast =
+            create_aot_target_machine(*host_jtmb, AutoCgOptLevel::None);
+        if (!w_tm || !w_tm_fast) {
             chunk_failed.store(true, std::memory_order_relaxed);
             return;
         }
-        auto tm_fast_exp = fast_b.createTargetMachine();
-        if (!tm_fast_exp) {
-            llvm::consumeError(tm_fast_exp.takeError());
-            chunk_failed.store(true, std::memory_order_relaxed);
-            return;
-        }
-        std::unique_ptr<llvm::TargetMachine> w_tm = std::move(*tm_exp);
-        std::unique_ptr<llvm::TargetMachine> w_tm_fast = std::move(*tm_fast_exp);
         llvm::orc::SimpleCompiler w_compiler(*w_tm);
         llvm::orc::SimpleCompiler w_fast_compiler(*w_tm_fast);
         std::vector<llvm::Function *> local_fns(RXVM_AUTO_MAX_PROCS, nullptr);
@@ -3015,7 +3037,13 @@ int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
         return 0;
     }
 
-    auto manifest_buf = emit_aot_manifest_object(*session, *req);
+    std::unique_ptr<llvm::TargetMachine> manifest_tm =
+        create_aot_target_machine(*host_jtmb, auto_select_cg_opt(session->cg_opt));
+    if (!manifest_tm) {
+        cleanup_tmp();
+        return 0;
+    }
+    auto manifest_buf = emit_aot_manifest_object(*manifest_tm, *req);
     if (!manifest_buf || manifest_buf->getBufferSize() == 0) {
         cleanup_tmp();
         return 0;
@@ -3079,6 +3107,15 @@ int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
         link_args.push_back(imp_arg);
     } else {
         link_args.push_back("-shared");
+        if (host_jtmb->getTargetTriple().isOSDarwin()) {
+            if (host_jtmb->getTargetTriple().getArch() == llvm::Triple::x86_64) {
+                link_args.push_back("-arch");
+                link_args.push_back("x86_64");
+            } else if (host_jtmb->getTargetTriple().getArch() == llvm::Triple::aarch64) {
+                link_args.push_back("-arch");
+                link_args.push_back("arm64");
+            }
+        }
 #if defined(__linux__)
         link_args.push_back("-Wl,--no-undefined");
 #endif
