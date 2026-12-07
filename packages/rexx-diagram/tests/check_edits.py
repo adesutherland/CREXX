@@ -218,6 +218,59 @@ def layout_checks(work, vm):
             "reflow invokes native dot placement rather than reroute or refine")
 
 
+def span_width_checks(work, vm):
+    source = write(work / "span-width.json", {
+        "format": "crexx-diagram-editable-v1",
+        "nodes": [node("a", "A", 0, 0), node("b", "B", 150, 0)],
+        "edges": [],
+        "spans": [
+            {"id": "line", "source": "a", "source_offset": [10, -40], "target": "b", "target_offset": [15, -40],
+             "label": "", "line": "solid", "head": "none"},
+            {"id": "loop", "source": "b", "source_offset": [40, 4], "target": "b", "target_offset": [40, 20],
+             "reach": 24, "label": "", "line": "solid", "head": "none", "stroke_width": 16},
+            {"id": "guide", "source": "a", "source_offset": [20, 5], "target": "a", "target_offset": [20, 18],
+             "label": "", "line": "guide", "head": "none"},
+        ],
+    })
+    edit = {"op": "span-stroke-width", "id": "line", "width": 18.5}
+    selected = work / "wide-span"
+    result = branch(source, {"edits": [edit]}, selected, *vm)
+    baseline = read(result["baseline_geometry"])
+    current = read(result["geometry"])
+    spans = by_id(current["spans"])
+    require("stroke_width" not in by_id(baseline["spans"])["line"], "legacy solid width is implicit")
+    require(spans["line"]["stroke_width"] == 18.5 and spans["loop"]["stroke_width"] == 16,
+            "geometry retains edited straight and authored loop widths")
+    require("stroke_width" not in spans["guide"], "legacy guide width is implicit")
+    svg = ET.parse(result["svg"]).getroot()
+    for identifier, expected in (("line", 18.5), ("loop", 16), ("guide", 1)):
+        path = svg.find(f"./{SVG}g[@data-span-id='{identifier}']/{SVG}path")
+        require(float(path.get("stroke-width")) == expected, f"SVG stroke width for {identifier}")
+    # Straight stroke outer y is -40 - 9.25; loop miters reach x=214+8 and y=20+8.
+    # The canvas includes 16 points of padding beyond the union of the ink and nodes.
+    require(current["bounds"] == [-16, -65.25, 254, 109.25], "bounds include width and the loop's outer miters")
+    require(list(map(float, svg.get("viewBox").split())) == current["bounds"], "geometry and SVG share widened bounds")
+    delta = by_id(read(result["comparison"])["edges"])
+    require(delta["line"]["changed"] and not delta["line"]["path_changed"] and not delta["loop"]["changed"],
+            "comparison reports a width-only edit on the chosen span")
+    replay(result["manifest"], work / "replayed-span-width", *vm)
+    require(snapshot(work / "replayed-span-width") == snapshot(selected), "stroke width edit replays byte-for-byte")
+    for kind in ("editable", "geometry"):
+        recovered = render(result[kind], work / f"wide-span-from-{kind}", *vm)
+        require(Path(recovered["svg"]).read_bytes() == Path(result["svg"]).read_bytes(),
+                f"custom span widths round-trip from {kind}")
+
+    reset = branch(result["editable"], {"edits": [{**edit, "width": 1.5}]}, work / "reset-width", *vm)
+    require(Path(reset["svg"]).read_bytes() == Path(result["baseline_svg"]).read_bytes(),
+            "resetting a width reproduces the legacy SVG")
+    require("stroke_width" not in by_id(read(reset["geometry"])["spans"])["line"], "restored default stays implicit")
+
+    for invalid, expected in (({"id": "missing"}, "unknown span ID"), ({"width": 0}, "stroke width"),
+                              ({"width": float("inf")}, "finite number")):
+        output = work / "rejected-span-width"
+        require_rejected(lambda: branch(source, {"edits": [edit, {**edit, **invalid}]}, output, *vm), expected, output)
+
+
 def main(source, rxvm, replay_image):
     with TemporaryDirectory(prefix="crexx-diagram-edits-") as directory:
         work = Path(directory)
@@ -225,6 +278,7 @@ def main(source, rxvm, replay_image):
         parcel_checks(Path(source), work, vm)
         authored_checks(work, vm)
         layout_checks(work, vm)
+        span_width_checks(work, vm)
     print("RXDIAGRAM_EDITS_OK")
 
 

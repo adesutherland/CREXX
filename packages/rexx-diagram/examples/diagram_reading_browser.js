@@ -22,9 +22,11 @@
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", {willReadFrequently: true});
 
+    const strokeRadius = item => Number(item.getAttribute("stroke-width")) * scale / 2;
+
     function cropFor(...items) {
         const bounds = items.map(item => item.getBoundingClientRect());
-        const padding = Math.max(2, 18 * scale);
+        const padding = Math.max(2, 18 * scale, ...items.map(strokeRadius));
         const x = Math.floor((Math.min(...bounds.map(b => b.left)) - padding) * sampling);
         const y = Math.floor((Math.min(...bounds.map(b => b.top)) - padding) * sampling);
         const w = Math.ceil((Math.max(...bounds.map(b => b.right)) + padding) * sampling) - x;
@@ -272,9 +274,11 @@
         const findings = [];
         for (const other of routeIds) {
             const key = "route:" + other;
-            const routeBox = target(root, key).getBoundingClientRect();
-            if (routeBox.right + 2 < box.left || routeBox.left - 2 > box.right ||
-                routeBox.bottom + 2 < box.top || routeBox.top - 2 > box.bottom) continue;
+            const path = target(root, key);
+            const routeBox = path.getBoundingClientRect();
+            const margin = Math.max(2, strokeRadius(path));
+            if (routeBox.right + margin < box.left || routeBox.left - margin > box.right ||
+                routeBox.bottom + margin < box.top || routeBox.top - margin > box.bottom) continue;
             const stroke = await pixels(crop, scene => isolated(scene, [key], "stroke", false));
             let hits = 0, witness;
             for (let i = 0; i < glyph.length; i += 4) {

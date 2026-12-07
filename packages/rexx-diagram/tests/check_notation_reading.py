@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
@@ -54,6 +55,33 @@ def check_archimate(folder, svg, model):
     assert contact["status"] == "fail" and contact["evidence"]["route_contacts"][0]["route"] == mark["id"]
 
 
+def check_documentation_width(tool, source, folder):
+    draw(tool, source, folder, "service-delivery")
+    profile = folder / "reading-profile.json"
+    original = profile.read_bytes()
+    svg, geometry = folder / "diagram.svg", folder / "diagram.json"
+    for width, expected in ((640, "pass"), (320, "fail")):
+        report = json.loads(subprocess.check_output([tool, "assess", profile, svg, geometry,
+                                                     "--width", str(width)], timeout=70))
+        assert abs(report["display"]["width_px"] - width) < 1e-6
+        checks = {(c["metric"], c["id"]): c for c in report["checks"]}
+        for symbol in ("@dot-branch-assistant", "@dot-assistant-checkout"):
+            size = checks["symbol-ink-extent", symbol]
+            assert size["status"] == expected and size["threshold"] == 4, size
+            assert checks["symbol-structure", symbol]["status"] == "pass"
+    assert profile.read_bytes() == original
+
+    tree = ET.parse(svg)
+    tree.find(f"{SVG}g[@data-span-id='@dot-branch-assistant-3']/{SVG}path").set("stroke-width", "1.5")
+    tree.write(folder / "mismatched.svg", encoding="utf-8")
+    try:
+        assess(folder / "mismatched.svg", geometry, read_json(profile))
+    except ValueError as error:
+        assert "stroke width" in str(error), error
+    else:
+        raise AssertionError("Accepted a dot with different SVG and native stroke widths")
+
+
 def main(tool, examples):
     with TemporaryDirectory() as directory:
         for name, view, check in (("org-chart", None, check_org),
@@ -61,6 +89,7 @@ def main(tool, examples):
             folder = Path(directory) / name
             draw(tool, examples / f"{name}.diagram", folder, view)
             check(folder, ET.parse(folder / "diagram.svg").getroot(), read_json(folder / "diagram.json"))
+        check_documentation_width(tool, examples / "archimate-library.diagram", Path(directory) / "documentation")
     print("RXDIAGRAM_NOTATION_READING_OK")
 
 

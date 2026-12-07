@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import CHORD_MAX_ERROR, Primitive, contact_tolerances, path_contacts
 from diagram_inspector import (
-    SVG, PORT_TOLERANCE, InspectionError, Segment, collection, compare_pair, enclosing_frame_boxes,
+    SVG, PORT_TOLERANCE, InspectionError, Segment, check_span_width, collection, compare_pair, enclosing_frame_boxes,
     enclosing_frames, geometry_values, matches_point, measure_frame_clearances, orthogonal_route,
     owner_box, reject_svg_overrides, rendered_path, span_path, svg_collection, svg_frame_ports, svg_values,
 )
@@ -251,6 +251,7 @@ class Drawing:
             paths = self.span_groups[id_].findall(SVG + "path")
             if len(paths) != 1:
                 raise InspectionError(f"{context}: expected one SVG path")
+            check_span_width(paths[0], span, context)
             self.span_commands[id_] = rendered_path(paths[0], span_path(span), context)
             check_arrow(paths[0], span.get("head"), context)
             for role, point in (("source", points[0]), ("target", points[-1])):
@@ -562,7 +563,8 @@ def select(drawing, kind, value):
         commands = drawing.span_commands[value]
         points = (p for command in commands for p in zip(command[1::2], command[2::2]))
         # Keep the owners as context. Allow room for a centered native caption.
-        boxes = [bounds_for(points), *(drawing.owner_bounds[owner] for owner in owners)]
+        boxes = [pad(bounds_for(points), span.get("stroke_width", 0) / 2),
+                 *(drawing.owner_bounds[owner] for owner in owners)]
         if span["label"]:
             x, y = span["label_position"]
             width = 12 * len(span["label"])

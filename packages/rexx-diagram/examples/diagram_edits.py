@@ -36,6 +36,7 @@ EDIT_FIELDS = {
     "unpin-axis": ("id", "axis"),
     "remove-constraint": ("id",),
     "movement-weight": ("id", "weight"),
+    "span-stroke-width": ("id", "width"),
     "spacing": ("mode",),
 }
 THEME = ("canvas", "frame_fill", "frame_stroke", "connector", "text")
@@ -44,8 +45,9 @@ RECT = ("x", "y", "width", "height")
 EDGE = ("id", "source", "source_port", "target", "target_port")
 NODE = ("id", "label", "width", "height")
 SPAN = ("id", "source", "source_offset", "target", "target_offset", "label", "line", "head")
+SPAN_APPEARANCE = ("style", "axis", "caption_offset", "stroke_width")
 BOX = ("id", "owner", "offset", "width", "height", "fill", "stroke")
-NUMERIC_FIELDS = {"dx", "dy", "x", "y", "value", "gap", "length", "weight"}
+NUMERIC_FIELDS = {"dx", "dy", "x", "y", "value", "gap", "length", "weight", "width"}
 
 
 def parse_json(data):
@@ -253,7 +255,7 @@ def model_from_geometry(geometry, template=None):
     result["spans"] = []
     for span in geometry.get("spans", []):
         item = select(span, SPAN)
-        for key in ("style", "axis", "caption_offset"):
+        for key in SPAN_APPEARANCE:
             if key in span:
                 item[key] = span[key]
         if span["source"] == span["target"] and len(span["points"]) == 4:
@@ -358,7 +360,7 @@ def source_records(source):
             yield record("edge", *values)
             if "head" in edge:
                 yield record("head", edge["id"], text(edge["head"], "head"))
-    for span in objects(source, "spans", SPAN, ("reach", "style", "axis", "caption_offset")):
+    for span in objects(source, "spans", SPAN, ("reach", *SPAN_APPEARANCE)):
         identifier, source_id, target_id = (text(span[name], name) for name in ("id", "source", "target"))
         start = point(span["source_offset"], "source_offset")
         end = point(span["target_offset"], "target_offset")
@@ -376,6 +378,8 @@ def source_records(source):
             yield record("span-style", identifier, span["style"], span["axis"])
         if "caption_offset" in span:
             yield record("span-caption-offset", identifier, *point(span["caption_offset"], "caption_offset"))
+        if "stroke_width" in span:
+            yield record("span-stroke-width", identifier, number(span["stroke_width"], "stroke_width"))
     for box in objects(source, "anchored_boxes", BOX):
         yield record("box", text(box["id"], "box ID"), text(box["owner"], "owner ID"), *point(box["offset"], "offset"),
                      number(box["width"], "width"), number(box["height"], "height"),
@@ -426,7 +430,7 @@ def inventory(geometry):
             raise ValueError(f"duplicate connector ID {span['id']!r}")
         edges[span["id"]] = {"kind": "span", **select(span, ("source", "target", "head", "line", "label")),
                              "path": span_path(span)}
-        for key in ("style", "axis", "caption_offset"):
+        for key in SPAN_APPEARANCE:
             if key in span:
                 edges[span["id"]][key] = span[key]
         if "label_position" in span:

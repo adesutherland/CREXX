@@ -151,6 +151,17 @@ pieces produce a structural finding. Crossings with unrelated marks and
 captions that cut a shaft or a symbol remain eligible. Older profiles use
 the typed endpoints and strokes present in their native geometry.
 
+The assignment dot uses five strokes across a filled decagon measuring
+9.5 pt between opposite sides. Its centre follows the shaft as it leaves
+the source. The inspector also recognises the earlier five parallel strokes,
+so old drawings can be rescored at the same width.
+
+For a documentation column, pass its width in CSS pixels to `assess`. The
+scorecard fits the original SVG within that width and the profile's height
+limit. Read `symbol-ink-extent` for the smaller visible dimension of each
+dot or triangle, and `glyph-extent` for the actual height of the lettering.
+The supplied profile asks for at least 4 px and 7 px respectively.
+
 ## Gallery and commands
 
 From the configured package directory:
@@ -160,7 +171,9 @@ cmake --build cmake-build-debug --target rexx_diagram_business_suite
 tool=./cmake-build-debug/bin/crexx-diagram
 "$tool" draw examples/business/checkout-lanes.diagram checkout-lanes
 "$tool" draw examples/business/archimate-library.diagram application --view application-support
-"$tool" assess application/reading-profile.json application/diagram.svg application/diagram.json
+"$tool" assess application/reading-profile.json application/diagram.svg application/diagram.json --width 640
+"$tool" draw examples/business/archimate-library.diagram delivery --view service-delivery
+"$tool" assess delivery/reading-profile.json delivery/diagram.svg delivery/diagram.json --width 640
 ```
 
 Open `cmake-build-debug/slice/business/index.html` for the common-scale

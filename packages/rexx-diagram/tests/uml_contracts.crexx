@@ -41,6 +41,7 @@ span_appearance: procedure = .void
   revision = doc.capture(settings).revision()
   call require doc.set_span_style("elbow", "elbow", "horizontal") = 0, "repeat style"
   call require doc.set_span_caption_offset("elbow", 225.0, -70.0) = 0, "repeat offset"
+  call require doc.set_span_stroke_width("loop", 1.5) = 0, "repeat default stroke width"
   call require doc.set_span_style("elbow", "rounded", "horizontal") = -1, "unknown span style"
   call require doc.set_span_style("curve", "elbow", "diagonal") = -1, "unknown span axis"
   call require doc.set_span_style("loop", "curved", "vertical") = -1, "fixed loop style"
@@ -50,11 +51,26 @@ span_appearance: procedure = .void
   call require doc.capture(settings).revision() = revision, "failed and repeated appearance edits preserve revision"
   call require doc.last_result().geometry() = original.geometry(), "failed appearance edits preserve snapshot"
 
+  call require doc.set_span_stroke_width("loop", 1000.0) = 0, "accept maximum stroke width on loop"
+  call require doc.set_span_stroke_width("loop", 1000.0) = 0, "repeat custom stroke width"
+  call require doc.set_span_stroke_width("loop", 1000.1) = -1, "reject excessive stroke width"
+  call require doc.set_span_stroke_width("loop", 0.0) = -1, "reject zero stroke width"
+  call require doc.set_span_stroke_width("loop", -1.0) = -1, "reject negative stroke width"
+  call require doc.set_span_stroke_width("missing", 5.0) = -1, "reject unknown span ID"
+  call require doc.set_span_stroke_width("", 5.0) = -1, "reject empty span ID"
+  call require doc.capture(settings).revision() = revision + 1, "only effective width change advances revision"
+  call require doc.last_result().svg() == original.svg(), "width edits preserve the published snapshot"
+  widened = doc.reroute()
+  call require widened.status() = 0, "reroute widened loop"
+  call require pos('"stroke_width":1000', widened.geometry()) > 0, "publish effective width after reroute"
+  call require pos('"stroke_width"', original.geometry()) = 0, "old snapshot retains implicit width"
+  call require doc.set_span_stroke_width("loop", 1.5) = 0, "restore default width"
   call require doc.move("b", 30.0, -70.0) = 0, "move one anchor, aligning the elbow"
   call save doc.reroute(), directory || "/span-appearance-moved"
   call require doc.close() = 0, "close span appearance document"
   call require doc.set_span_style("curve", "curved", "vertical") = -2, "closed span style"
   call require doc.set_span_caption_offset("elbow", 0.0, 0.0) = -2, "closed span caption offset"
+  call require doc.set_span_stroke_width("loop", 5.0) = -2, "closed span width edit"
   return
 
 main: procedure = .int

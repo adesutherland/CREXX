@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from itertools import combinations
-from math import dist
+from math import cos, dist, hypot, radians, sin
 import re
 
 from diagram_inspector import PORT_TOLERANCE, geometry_values
@@ -20,6 +20,9 @@ TARGETS = {
     "triggering": {"process": {"process"}},
 }
 AUTHORED_ID = re.compile(r"[A-Za-z0-9_-]+")
+LEGACY_DOT_STROKE = 1.5
+DOT_STROKE = 3.08673711421261  # 9.5 * tan(18 degrees)
+DOT_APOTHEM = 4.75
 
 
 @dataclass(frozen=True)
@@ -107,8 +110,8 @@ def matches_offsets(span, points, nodes):
     return True
 
 
-def enters_node(point, direction, node):
-    """Match the straight portion of the native outline approached from outside."""
+def approached_axis(point, direction, node):
+    """Find the normal axis of the straight outline approached from outside."""
     x, y = point
     dx, dy = direction
     left, top = node["x"], node["y"]
@@ -116,7 +119,7 @@ def enters_node(point, direction, node):
     tolerance = PORT_TOLERANCE
     outline = node.get("drawing", {}).get("outline")
     if not isinstance(outline, list) or not outline:
-        return False
+        return None
     context = f"Node {node['id']!r} outline"
     first = geometry_values(outline[0][1:], 2, context)
     previous = first
@@ -128,32 +131,45 @@ def enters_node(point, direction, node):
                 inward = dx if end[0] == 0 else -dx
                 if (abs(x - (left + width * end[0])) <= tolerance and inward > tolerance
                         and top + height * low - tolerance <= y <= top + height * high + tolerance):
-                    return True
+                    return 0
             if previous[1] == end[1] and end[1] in (0, 1):
                 low, high = sorted((previous[0], end[0]))
                 inward = dy if end[1] == 0 else -dy
                 if (abs(y - (top + height * end[1])) <= tolerance and inward > tolerance
                         and left + width * low - tolerance <= x <= left + width * high + tolerance):
-                    return True
+                    return 1
         previous = end
-    return False
+    return None
 
 
-def expected_segments(kind, start, end, forward):
-    # The renderer normalizes by the largest coordinate component. Each band
-    # or edge keeps the same construction in all connector orientations.
-    normal = (-forward[1], forward[0])
-    if kind == "dot":
+def dot_segments(start, forward, source_axis, stroke_width):
+    if stroke_width == LEGACY_DOT_STROKE:
+        # The original renderer used the largest shaft component as unit length.
         center = move(start, forward, 3)
-        bands = []
-        for band in range(-2, 3):
-            position = move(center, normal, band)
-            radius = 2.5 - 0.5 * abs(band)
-            bands.append((move(position, forward, -radius), move(position, forward, radius)))
-        return start, center, bands
+        normal = (-forward[1], forward[0])
+        radii = (1.5, 2, 2.5, 2, 1.5)
+        axes = [(move(center, normal, band), forward) for band in range(-2, 3)]
+    else:
+        length = hypot(*forward)
+        forward = tuple(component / length for component in forward)
+        center = move(start, forward, 6 / abs(forward[source_axis]))
+        radii = (DOT_APOTHEM,) * 5
+        axes = []
+        for degrees in range(-72, 73, 36):
+            angle = radians(degrees)
+            c, s = cos(angle), sin(angle)
+            vx, vy = forward
+            axes.append((center, (vx * c - vy * s, vx * s + vy * c)))
+    segments = [(move(position, direction, -radius), move(position, direction, radius))
+                for (position, direction), radius in zip(axes, radii)]
+    return center, segments
+
+
+def triangle_segments(end, forward):
+    normal = (-forward[1], forward[0])
     tip = move(end, forward, 10)
     first, last = move(end, normal, 4.5), move(end, normal, -4.5)
-    return tip, end, [(first, tip), (tip, last), (last, first)]
+    return tip, [(first, tip), (tip, last), (last, first)]
 
 
 def audit_symbols(nodes, spans, routes, relationships=None):
@@ -191,7 +207,7 @@ def audit_symbols(nodes, spans, routes, relationships=None):
         audit.groups[symbol_id] = group
         if group["valid"]:
             audit.intended_pairs.update(map(frozenset, combinations(member_ids, 2)))
-            audit.intended_pairs.add(frozenset((parent, f"{symbol_id}-{spec.shaft_member}")))
+            audit.intended_pairs.update(frozenset((parent, member)) for member in group["shaft_member_ids"])
     return audit
 
 
@@ -208,7 +224,7 @@ def audit_group(symbol_id, prefix, spec, parent, relationship, members, nodes, s
     report = {
         "kind": spec.name, "relationship": parent, "owner": owner,
         "member_ids": members, "expected_member_ids": expected, "issues": issues,
-        "anchor_pt": None, "shaft_contact_pt": None, "valid": False,
+        "anchor_pt": None, "shaft_contact_pt": None, "shaft_member_ids": [], "valid": False,
     }
     if not relationship or relationship["kind"] != spec.relationship_kind:
         issues.append(f"Symbol has no matching {spec.relationship_kind} relationship")
@@ -236,16 +252,35 @@ def audit_group(symbol_id, prefix, spec, parent, relationship, members, nodes, s
     advance = tuple(b - a for a, b in zip(start, end))
     maximum = max(map(abs, advance))
     forward = tuple(component / maximum for component in advance)
-    anchor, contact, segments = expected_segments(prefix, start, end, forward)
-    report.update(anchor_pt=anchor, shaft_contact_pt=contact)
-    if not enters_node(start, tuple(-value for value in forward), nodes[source]):
+    source_axis = approached_axis(start, tuple(-value for value in forward), nodes[source])
+    if source_axis is None:
         issues.append("Relationship shaft does not leave the source boundary")
+    shaft_members = [f"{symbol_id}-{spec.shaft_member}"]
+    if prefix == "dot":
+        anchor, contact, segments = start, None, None
+        widths = [spans[member].get("stroke_width", LEGACY_DOT_STROKE)
+                  for member in expected if member in members]
+        stroke_width = next((width for width in (LEGACY_DOT_STROKE, DOT_STROKE)
+                             if widths and all(type(value) in (int, float) and value == width
+                                               for value in widths)), None)
+        if widths and stroke_width is None:
+            issues.append("Assignment dot strokes must share the width of one supported construction")
+        if stroke_width is not None and source_axis is not None:
+            contact, segments = dot_segments(start, forward, source_axis, stroke_width)
+            if stroke_width == DOT_STROKE:
+                shaft_members = expected
+            # The decagon's farthest corners project onto the forward endpoint
+            # of its shaft-aligned stroke. The legacy center band is also longest.
+            if dist(start, end) < dist(start, segments[2][1]) - PORT_TOLERANCE:
+                issues.append("Assignment dot extends past the relationship shaft")
+    else:
+        anchor, segments = triangle_segments(end, forward)
+        contact = end
+    report.update(anchor_pt=anchor, shaft_contact_pt=contact)
     target_contact = anchor if spec.role == "target" else end
-    if not enters_node(target_contact, forward, nodes[target]):
+    if approached_axis(target_contact, forward, nodes[target]) is None:
         issues.append("Relationship does not meet the target boundary in its direction of travel")
-    if prefix == "dot" and dist(start, end) < dist(start, segments[2][1]) - PORT_TOLERANCE:
-        issues.append("Assignment dot extends past the relationship shaft")
-    for member, wanted in zip(expected, segments):
+    for index, member in enumerate(expected):
         if member not in members:
             continue
         record = spans[member]
@@ -259,7 +294,9 @@ def audit_group(symbol_id, prefix, spec, parent, relationship, members, nodes, s
             issues.append(f"{member}: must be one solid straight unmarked stroke with no caption")
         elif not matches_offsets(record, points, nodes):
             issues.append(f"{member}: stroke does not match its owner offsets")
-        elif not all(close(actual, target) for actual, target in zip(points, wanted)):
+        elif segments is not None and not all(close(actual, target)
+                                              for actual, target in zip(points, segments[index])):
             issues.append(f"{member}: stroke is detached or distorted relative to the relationship shaft")
-    report["valid"] = not issues
+    if not issues:
+        report.update(valid=True, shaft_member_ids=shaft_members)
     return report

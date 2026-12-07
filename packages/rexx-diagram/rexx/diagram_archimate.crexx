@@ -329,6 +329,14 @@ add_element: procedure = .int
 
 add_relationship: procedure = .int
   arg document = .diagram..document, id = .string, kind = .string, source = .string, target = .string, width = .float, height = .float, dx = .float, dy = .float
+  /* The five centered strokes span opposite sides of a regular decagon.
+     Its apothem is 4.75 points and each side is 9.5 * tan(18 degrees). */
+  constant DOT_APOTHEM = 4.75
+  constant DOT_STROKE = 3.08673711421261
+  constant COS_36 = 0.8090169943749475
+  constant SIN_36 = 0.5877852522924731
+  constant COS_72 = 0.30901699437494745
+  constant SIN_72 = 0.9510565162951535
   sx = width / 2.0
   tx = sx
   sy = height / 2.0
@@ -421,13 +429,26 @@ add_relationship: procedure = .int
     return document.add_span(prefix || "-c", target, end_x - cross_x, end_y - cross_y, target, end_x + cross_x, end_y + cross_y, "", "solid", "none")
   end
   if kind == "assignment" then do
-    /* Round the source mark with short strokes one point apart. */
-    do band = -2 to 2
-      radius = 2.5 - 0.5 * intmax(band, -band)
-      cx = sx + advance_x * 3.0 - advance_y * band
-      cy = sy + advance_y * 3.0 + advance_x * band
-      status = document.add_span("@dot-" || id || "-" || (band + 3), source, cx - radius * advance_x, cy - radius * advance_y, source, cx + radius * advance_x, cy + radius * advance_y, "", "solid", "none")
+    extent = (run_x * run_x + run_y * run_y) ** 0.5
+    ux = run_x / extent
+    uy = run_y / extent
+    normal_advance = floatmax(ux, -ux)
+    if axis == "vertical" then normal_advance = floatmax(uy, -uy)
+    /* Measure the setback along the boundary normal, including on oblique shafts. */
+    center = 6.0 / normal_advance
+    cx = sx + ux * center
+    cy = sy + uy * center
+    vx = ux * COS_72 + uy * SIN_72
+    vy = uy * COS_72 - ux * SIN_72
+    do band = 1 to 5
+      band_id = "@dot-" || id || "-" || band
+      status = document.add_span(band_id, source, cx - DOT_APOTHEM * vx, cy - DOT_APOTHEM * vy, source, cx + DOT_APOTHEM * vx, cy + DOT_APOTHEM * vy, "", "solid", "none")
       if status \= 0 then return status
+      status = document.set_span_stroke_width(band_id, DOT_STROKE)
+      if status \= 0 then return status
+      next_x = vx * COS_36 - vy * SIN_36
+      vy = vx * SIN_36 + vy * COS_36
+      vx = next_x
     end
   end
   return 0

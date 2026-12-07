@@ -899,6 +899,10 @@ The public document methods used here are:
 - `set_span_caption_offset(id,dx,dy)` shifts the caption from its computed
   baseline in world points. The offset follows the caption when its owners
   move. Its value and the resulting label position are available in JSON.
+- `set_span_stroke_width(id,width)` sets the stroke width in points. Supply a
+  positive finite width up to 1000. Solid and dashed spans default to 1.5 pt
+  and guides to 1 pt. A custom width is recorded in `spans[].stroke_width`
+  and can be replayed using the `span-stroke-width` edit.
 - `add_loop_span(id,owner,sx,sy,tx,ty,reach,label,line,head)` uses two local
   endpoints on the same node. Its two bends sit `reach` points to the right of
   the farther endpoint. The endpoints must differ in height and reach must
@@ -1578,6 +1582,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC18 | Done (local slice) | Rexx strategy templates interpret typed slots and values. Verify Five Forces, SWOT, PESTLE, Ansoff and the growth-share matrix, including invalid slots and meaningful positions. A Rexx caller can supply a new template using the same Level L syntax and layout. |
 | AC19 | Done (local slice) | Two named ArchiMate views share one typed enterprise model. Check stable identities, selected membership, relationship direction and rejection of unsupported triples. |
 | AC20 | Done (local slice) | Recognise intended reporting trunks and compound ArchiMate endpoints in the reading scorecard. Diagnose split reporting bars and avoidable jogs below a manager, check symbol integrity and contrast, and retain findings for unrelated strokes. Compare the original and revised library examples at equal scale. |
+| AC21 | Done (local slice) | At a 640 CSS pixel documentation width the scorecard detects undersized legacy assignment dots. Both revised Service delivery dots meet the existing 4-pixel minimum, retain their source attachment and contrast, and preserve the other relationships. Compare both enterprise views at equal width and identify remaining reading issues. |
 
 ## Implementation steps
 
@@ -1828,6 +1833,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      reports and align the central report where possible. Assess the rendered
      branch and ArchiMate endpoint marks as groups. Keep a defective drawing
      as a regression and inspect both enterprise projections at reading size.
+   - **STEP08.7 — Done (local slice) (AC20, AC21).** Use Rexx to draw larger assignment dots
+     with the existing five strokes per mark. Support stroke width in native
+     spans and replay. Recognise both constructions and use the measured ink at
+     the documentation width to judge their size.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

@@ -104,6 +104,7 @@ struct Span {
     SpanLine line;
     ArrowHead head;
     std::optional<double> loop_reach;
+    double stroke_width;
     std::optional<SpanAppearance> appearance{};
     std::optional<Point> caption_offset{};
 };
@@ -209,6 +210,7 @@ struct Document {
         double reach, std::string label, std::string_view line, std::string_view head);
     void set_span_style(const std::string &id, std::string_view style, std::string_view axis);
     void set_span_caption_offset(const std::string &id, Point offset);
+    void set_span_stroke_width(const std::string &id, double width);
     void add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
         double height, std::string fill, std::string stroke);
     void close();

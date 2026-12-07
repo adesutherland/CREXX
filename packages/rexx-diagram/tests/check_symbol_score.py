@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+from math import atan2, cos, dist, isclose, radians, tan
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -15,6 +16,7 @@ from diagram_symbols import audit_symbols, validate_relationships
 
 DOT = "@dot-branch-assistant"
 TRIANGLE = "@triangle-checkout-lending"
+DECAGON_SIDE = 9.5 * tan(radians(18))
 
 
 def routes_for(spans, svg=None):
@@ -63,17 +65,111 @@ def translate(mark, dx, dy):
         point[1] += dy
 
 
+def set_points(mark, nodes, first, second):
+    mark["points"] = [list(first), list(second)]
+    for role, (x, y) in zip(("source", "target"), mark["points"]):
+        node = nodes[mark[role]]
+        mark[f"{role}_offset"] = [x - node["x"], y - node["y"]]
+
+
+def stroke_corners(mark):
+    first, second = mark["points"]
+    scale = mark["stroke_width"] / (2 * dist(first, second))
+    dx = (first[1] - second[1]) * scale
+    dy = (second[0] - first[0]) * scale
+    return [(x + sign * dx, y + sign * dy) for x, y in (first, second) for sign in (-1, 1)]
+
+
+def check_assignment_versions(nodes, spans, relationships, members):
+    parent = "branch-assistant"
+    start, end = spans[parent]["points"]
+    assert start[0] < end[0] and start[1] == end[1]
+    for member in members:
+        assert isclose(spans[member]["stroke_width"], DECAGON_SIDE)
+        assert isclose(dist(*spans[member]["points"]), 9.5)
+    vertices = {(round(x, 8), round(y, 8)) for member in members for x, y in stroke_corners(spans[member])}
+    center = (start[0] + 6, start[1])
+    ordered = sorted(vertices, key=lambda point: atan2(point[1] - center[1], point[0] - center[0]))
+    assert len(vertices) == 10
+    for first, second in zip(ordered, ordered[1:] + ordered[:1]):
+        assert isclose(dist(first, center), 4.75 / cos(radians(18)), abs_tol=1e-8)
+        assert isclose(dist(first, second), DECAGON_SIDE, abs_tol=1e-8)
+    assert min(point[0] for point in vertices) - start[0] > 0.5
+
+    legacy = deepcopy(spans)
+    for offset, half_length in enumerate((1.5, 2, 2.5, 2, 1.5), -2):
+        mark = legacy[f"{DOT}-{offset + 3}"]
+        del mark["stroke_width"]
+        x, y = start[0] + 3, start[1] + offset
+        set_points(mark, nodes, (x - half_length, y), (x + half_length, y))
+    old = audit_symbols(nodes, legacy, routes_for(legacy))
+    assert all(group["valid"] for group in old.groups.values()), old.groups
+    assert old.intended_contact(parent, f"{DOT}-3")
+    assert not old.intended_contact(parent, f"{DOT}-2")
+
+    mixed = deepcopy(spans)
+    mixed[f"{DOT}-1"] = deepcopy(legacy[f"{DOT}-1"])
+    invalid = fails(nodes, mixed, relationships, DOT, "width of one supported construction")
+    assert not invalid.intended_contact(parent, f"{DOT}-3")
+    assert not invalid.intended_contact(f"{DOT}-2", f"{DOT}-3")
+    mixed[f"{DOT}-1"]["stroke_width"] = spans[f"{DOT}-1"]["stroke_width"]
+    fails(nodes, mixed, relationships, DOT, "detached or distorted")
+
+    for bad_width in (0, 2.5, str(DECAGON_SIDE), True, float("inf")):
+        malformed = deepcopy(spans)
+        malformed[f"{DOT}-3"]["stroke_width"] = bad_width
+        fails(nodes, malformed, relationships, DOT, "width of one supported construction")
+
+
+def check_oblique_assignment(nodes, spans, members):
+    # Rotate the actual horizontal mark onto a 3-4-5 shaft. Its center stays
+    # six points from the vertical outline and its unrotated size is retained.
+    parent = "branch-assistant"
+    source, target = "branch", "assistant"
+    nodes = {name: deepcopy(nodes[name]) for name in (source, target)}
+    original = spans[parent]["points"][0]
+    oblique = {name: deepcopy(spans[name]) for name in (parent, *members)}
+    x, y = original
+    nodes[target].update(x=x + 80, y=y - 60 - nodes[target]["height"] / 2)
+    set_points(oblique[parent], nodes, original, (x + 80, y - 60))
+
+    def rotate(point):
+        across, through = point[1] - y, point[0] - x - 6
+        return (x + 6 + 0.8 * through + 0.6 * across,
+                y - 4.5 - 0.6 * through + 0.8 * across)
+
+    for member in members:
+        mark = oblique[member]
+        set_points(mark, nodes, *(rotate(point) for point in mark["points"]))
+    audit = audit_symbols(nodes, oblique, routes_for(oblique))
+    assert audit.groups[DOT]["valid"], audit.groups[DOT]
+    assert all(audit.intended_contact(parent, member) for member in members)
+    corners = [point for member in members for point in stroke_corners(oblique[member])]
+    assert min(point[0] for point in corners) - x > 0.5
+    assert isclose(max(0.8 * (p[0] - x) - 0.6 * (p[1] - y) for p in corners), 12.25)
+
+    short_end = (x + 12.2 * 0.8, y - 12.2 * 0.6)
+    nodes[target].update(x=short_end[0], y=short_end[1] - nodes[target]["height"] / 2)
+    set_points(oblique[parent], nodes, original, short_end)
+    failures = fails(nodes, oblique, None, DOT, "extends past the relationship shaft")
+    assert not any(failures.intended_contact(parent, member) for member in members)
+
+
 def check_service(folder):
     nodes, spans, relationships, audit = fixture(folder, "service-delivery")
     assert set(audit.groups) == {DOT, "@dot-assistant-checkout", TRIANGLE}
     assert audit.groups[DOT]["owner"] == "branch"
     assert audit.groups[TRIANGLE]["owner"] == "lending"
-    assert audit.intended_contact("branch-assistant", f"{DOT}-3")
     assert audit.intended_contact("checkout-lending", f"{TRIANGLE}-c")
     assert audit.intended_contact(f"{TRIANGLE}-a", f"{TRIANGLE}-b")
-    assert not audit.intended_contact("branch-assistant", f"{DOT}-2")
     assert not audit.intended_contact("checkout-lending", f"{TRIANGLE}-a")
     assert not audit.intended_contact("assistant-checkout", f"{DOT}-3")
+    for member in audit.groups["@dot-assistant-checkout"]["member_ids"]:
+        assert isclose(spans[member]["stroke_width"], DECAGON_SIDE)
+    members = audit.groups[DOT]["member_ids"]
+    assert all(audit.intended_contact("branch-assistant", member) for member in members)
+    check_assignment_versions(nodes, spans, relationships, members)
+    check_oblique_assignment(nodes, spans, members)
 
     # Loss of the entire mark still produces a structural failure.
     altered = {name: mark for name, mark in spans.items() if name not in audit.groups[DOT]["member_ids"]}
@@ -131,10 +227,10 @@ def check_service(folder):
     candidate = audit_symbols(nodes, altered, routes_for(altered))
     assert candidate.groups[DOT]["valid"]
 
-    # A third-party shaft shares the assignment dot's center band and
+    # A third-party shaft shares one of the assignment dot's strokes and
     # crosses all its geometry without gaining any intended contacts.
     routes = routes_for(spans)
-    band = routes[f"{DOT}-3"]
+    band = routes[f"{DOT}-2"]
     shared = Route("unrelated-shared", "branch", "assistant", band.parts, False, "none")
     start, end = band.parts[0]
     x = (start[0] + end[0]) / 2

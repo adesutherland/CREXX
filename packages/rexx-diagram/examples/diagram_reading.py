@@ -21,7 +21,7 @@ from diagram_symbols import audit_symbols, validate_relationships
 from diagram_scorecard import check_outline
 from uml_views import ALL_VIEWS
 from diagram_inspector import (
-    SVG, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
+    SVG, check_span_width, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
     svg_collection, svg_values,
 )
 
@@ -214,6 +214,7 @@ class Drawing:
             path = group.find(SVG + "path")
             if path is None:
                 raise ValueError(f"{id_}: missing SVG span path")
+            check_span_width(path, span, id_)
             commands = span_path(span)
             if span.get("line") not in ("solid", "dashed", "guide"):
                 raise ValueError(f"{id_}: unsupported sequence line")
@@ -567,7 +568,11 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
 
 
 def run(args):
-    return assess(args.svg, args.geometry, read_json(args.profile))
+    profile = read_json(args.profile)
+    if args.width is not None:
+        validate_profile(profile)
+        profile["viewport"]["width_px"] = args.width
+    return assess(args.svg, args.geometry, profile)
 
 
 def bind(subparsers):
@@ -581,6 +586,8 @@ def bind(subparsers):
     parser.add_argument("profile", type=Path, help="Rexx-authored reading profile JSON")
     parser.add_argument("svg", type=Path, help="original native SVG")
     parser.add_argument("geometry", type=Path, help="matching native geometry JSON")
+    parser.add_argument("--width", type=int, metavar="CSS_PX",
+                        help="fit to this width within the profile's height limit (1–4096 CSS pixels)")
     parser.set_defaults(handler=run)
 
 

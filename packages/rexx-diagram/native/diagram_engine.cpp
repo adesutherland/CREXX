@@ -27,6 +27,7 @@ constexpr double arrow_extent = 10; // Contains either rotated marker and its st
 constexpr double span_label_size = 12;
 constexpr double span_label_lift = 6;
 constexpr double span_label_halo = 3;
+constexpr double span_stroke_width_limit = 1000;
 constexpr double box_stroke_width = 1;
 constexpr std::size_t span_limit = 256;
 constexpr std::size_t anchored_box_limit = 256;
@@ -1361,12 +1362,15 @@ double span_label_width(std::string_view label) {
     }
     return result;
 }
+double default_span_stroke_width(SpanLine line) {
+    return line == SpanLine::Guide ? 1.0 : connector_stroke_width;
+}
 void draw_span(std::ostream &svg, const Span &span, const ResolvedSpan &resolved,
     std::size_t index, const Theme &theme) {
     const bool guide = span.line == SpanLine::Guide;
     svg << "<g id=\"s" << index << "\" data-span-id=\"" << xml(span.id)
         << "\"><path fill=\"none\" stroke=\"" << theme.connector
-        << "\" stroke-width=\"" << (guide ? 1.0 : connector_stroke_width) << '"';
+        << "\" stroke-width=\"" << span.stroke_width << '"';
     if (guide) svg << " opacity=\"0.5\"";
     if (span.line != SpanLine::Solid) svg << " stroke-dasharray=\"5 4\"";
     draw_arrow_end(svg, span.head);
@@ -1397,6 +1401,8 @@ void serialize_span(std::ostream &geometry, const std::vector<Node> &nodes,
     geometry << "],\"label\":" << json(span.label) << ",\"line\":\""
              << (span.line == SpanLine::Guide ? "guide" : span.line == SpanLine::Dashed ? "dashed" : "solid")
              << "\",\"head\":\"" << arrow_marker(span.head).name << '"';
+    if (span.stroke_width != default_span_stroke_width(span.line))
+        geometry << ",\"stroke_width\":" << span.stroke_width;
     if (span.appearance) {
         geometry << ",\"style\":\"" << span_style_name(span.appearance->style)
                  << "\",\"axis\":\"" << (span.appearance->axis == Axis::X ? "horizontal" : "vertical")
@@ -1463,7 +1469,11 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     for (std::size_t i = 0; i < spans.size(); ++i) {
         const auto &span = spans[i];
         const auto &resolved = resolved_spans[i];
-        path_bounds(resolved.path, connector_stroke_width / 2);
+        // The right-angle elbow and loop miters extend half a stroke on each axis.
+        // Keep the historical bounds for guides with their default width.
+        const auto extent = span.stroke_width == default_span_stroke_width(span.line)
+            ? connector_stroke_width / 2 : span.stroke_width / 2;
+        path_bounds(resolved.path, extent);
         if (span.head != ArrowHead::None) bounds(resolved.path.back().end, arrow_extent);
         if (!span.label.empty()) {
             const auto label = resolved.label_position;
@@ -1960,7 +1970,7 @@ void Document::add_span(std::string id, const std::string &source, Point source_
     }
     advance_revision(*this);
     spans_.push_back({std::move(id), std::move(label), source_index, target_index,
-        source_offset, target_offset, line_style, head_style, loop_reach});
+        source_offset, target_offset, line_style, head_style, loop_reach, default_span_stroke_width(line_style)});
 }
 void Document::set_span_style(const std::string &id, std::string_view style, std::string_view axis_name) {
     constexpr auto operation = "set_span_style";
@@ -1994,6 +2004,19 @@ void Document::set_span_caption_offset(const std::string &id, Point offset) {
     if (previous && previous->x == offset.x && previous->y == offset.y) return;
     advance_revision(*this);
     previous = offset;
+}
+void Document::set_span_stroke_width(const std::string &id, double width) {
+    constexpr auto operation = "set_span_stroke_width";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid span ID");
+    const auto index = object_index(spans_, id);
+    if (!index) fail(-1, operation, id, "unknown span ID");
+    if (!std::isfinite(width) || width <= 0 || width > span_stroke_width_limit)
+        fail(-1, operation, id, "stroke width must be finite and in (0,1000] pt");
+    auto &previous = spans_[*index].stroke_width;
+    if (previous == width) return;
+    advance_revision(*this);
+    previous = width;
 }
 void Document::add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
     double height, std::string fill, std::string stroke) {

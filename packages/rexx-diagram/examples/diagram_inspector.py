@@ -176,6 +176,14 @@ def span_path(span):
     return path
 
 
+def check_span_width(element, span, context):
+    default = 1.0 if span.get("line") == "guide" else 1.5
+    width, = geometry_values([span.get("stroke_width", default)], 1, f"{context} stroke width")
+    drawn, = svg_values([element.get("stroke-width", "")], 1, f"{context} SVG stroke width")
+    if not 0 < width <= 1000 or drawn != width:
+        raise InspectionError(f"{context}: SVG and native span must have the same supported stroke width")
+
+
 def rendered_path(element, expected, context):
     """Verify equivalent SVG and JSON commands without using the router's raw points."""
     prefix, *parts = re.split(r"([MLC])", element.get("d", ""))
