@@ -1,7 +1,11 @@
 # cREXX diagram generator
 
-**Stage 6 qualifies the first visual corpus. The installed Service example
-runs on macOS ARM64 and Ubuntu ARM64.** Linux memory qualification is
+**The UML gallery adds fourteen editable library-lending views.** Each view
+has a reader, a purpose and three questions to answer from the drawing.
+The [UML authoring and review guide](#choosing-and-reading-a-uml-diagram)
+includes the gallery build and commands. The Stage 6 visual corpus covers
+Service and the cache-miss sequence. The installed Service example runs
+on macOS ARM64 and Ubuntu ARM64. Linux memory qualification is
 open on [SAN-016](../../docs/SANITIZER-WORKLIST.md#san-016--vm-allocation-lookup-branches-on-undefined-slab-bytes).
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
@@ -431,6 +435,7 @@ there is no JSON parsing or native forwarding implementation of its algorithm.
 | `input.document_id`, `input.revision`, `input.seed`, `input.use_previous`, `input.has_previous`, `input.has_cycles` | Immutable scalar getters: string identity, integer revision/seed and booleans. |
 | `.diagram..positions(input=.diagram..layout_input,algorithm=.string,capabilities=.int)` | Mutable candidate bound to that exact input/settings snapshot; no pointer/identity lookup registry. |
 | `positions.set(id=.string,x=.float,y=.float)` | `.int`; one finite top-left position per known node ID. Unknown/duplicate IDs or invalid coordinates make the candidate fail explicitly. |
+| `positions.point(id=.string)` | Independent `.float[*]` array containing the assigned top-left `x` and `y` for the node. Returns an empty array for an unknown or unassigned ID, or for a failed candidate. A point can be read before reflow. |
 | `positions.reject(object_id=.string,message=.string)` | `.int`; explicit unsupported diagnostic for an algorithm/combination it cannot handle. |
 | `positions.status`, `positions.diagnostic` | Integer status and immutable diagnostic; failed candidates cannot be published. |
 | `document.reflow(input=.diagram..layout_input,positions=.diagram..positions)` | Shared validate/route/render finish, returning `.diagram..result`. Existing `layout()` remains default fresh `dot` placement. |
@@ -1055,7 +1060,7 @@ as above. Pass an existing output directory and the edited input file after `-a`
 
 Start with the configured component build above and a matching prepared
 cREXX compiler, assembler, linker, VM and standard bytecode libraries.
-Build the four Rexx modules before installing the named component. From
+Build the Rexx modules before installing the named component. From
 the repository root, a clean consumer can use separate directories for
 the diagram installation and its own working files:
 
@@ -1399,7 +1404,7 @@ slice=cmake-build-debug/slice
 **Finding a problem.** The scan ranks edges by detour and reports their
 orthogonal spine length, Manhattan distance between ports, shared endpoints,
 nearby tracks and crossings. Use `inspect` with a node, frame, named port,
-edge, directed route between owners, or world rectangle. The returned JSON
+edge, UML span, directed route between owners, or world rectangle. The returned JSON
 locates the evidence in points. The accompanying SVG crops the original
 artwork and fades surrounding marks. Reports describe which parts of a
 curved route each measure covers.
@@ -1472,6 +1477,99 @@ after building `rexx_diagram_parcel`. The target `rexx_diagram_review`
 exercises inspection, edit failure and replay, display profiles and the
 held-out graph through the configured local command.
 
+### Choosing and reading a UML diagram
+
+The gallery uses a single library-lending domain so you can choose a view by
+the question it answers. If the reader asks how long a reminder waited, the
+timing view shows the interval from day 2 to day 8. If they ask when a copy
+can be withdrawn, the state machine shows the transition from Available to
+Withdrawn and its `[damaged]` guard. Each example has a purpose, an
+audience and three questions specific to its drawing.
+
+| Family | Available views |
+| --- | --- |
+| Structure | Class, object, component, composite structure, deployment, package and profile |
+| Behavior | Use case, activity and state machine |
+| Interaction | Sequence, communication, interaction overview and timing |
+
+Build the gallery from the configured package directory and open
+`cmake-build-debug/slice/uml-suite/index.html`. Each view links to its
+editable source, full-size SVG, native geometry, reading brief and display
+profile. To render an edit, choose a fresh output directory.
+
+```sh
+cmake --build cmake-build-debug --target rexx_diagram_uml_suite
+tool=./cmake-build-debug/bin/crexx-diagram
+"$tool" brief --purpose "How long does a reminder wait before dispatch?" --audience "Circulation manager"
+"$tool" uml examples/uml/timing.uml lending-time
+"$tool" assess lending-time/reading-profile.json lending-time/diagram.svg lending-time/diagram.json
+"$tool" uml examples/uml/state-machine.uml copy-states
+"$tool" inspect copy-states/diagram.svg --span withdraw --output withdrawal.svg
+```
+
+The [structural](examples/uml/structural.md) and
+[behavioral](examples/uml/behavioral.md) guides give the supported
+vocabularies. The suite reuses the existing object and sequence readers.
+The Rexx modules use the same RXPA provider as Service. Classes can use
+`layout auto` to rank the actual relationships with dot, or specify
+coordinates and attachments. Other positioned structural views take
+authored coordinates. Behavioral graphs use an editable grid. Message
+order and event times drive the sequence and timing layouts. The examples
+exercise specific UML symbols and relationships. Full UML metamodel
+validation and interchange are outside this increment.
+
+**Selecting the important route.** The [diagram review skill](../../.agents/skills/crexx-diagram-review/SKILL.md)
+starts with the request, audience and documentation context. An LLM uses
+`brief` to compare plausible views, reads the unannotated drawing, then
+checks the source relationships and stable IDs. It can usually choose the
+priority path itself. Ask the reader when a missing fact would change the
+decision. On the parcel workflow, a release auditor follows the direct
+Release order → Order ledger entry. A dispatch supervisor follows Book
+carrier → Dispatch → Order ledger and needs the packing input to remain
+distinct.
+
+For routed graphs, record the decision in the improvement task. This
+parcel task tries straightening the booking input while protecting both
+ledger entries. The command validates the directed path, checks
+that the objective belongs to it and saves the rationale with the result.
+
+```json
+{
+  "version": 1,
+  "task": "Make the booking input to Dispatch easier to trace.",
+  "intent": {
+    "purpose": "Explain how a booking reaches the dispatch ledger",
+    "audience": "Dispatch supervisor",
+    "kind": "graph",
+    "rationale": "The booking handoff must stay distinguishable from the packing input.",
+    "priority_path": ["carrier-dispatch", "dispatch-ledger"]
+  },
+  "objective": {"metric": "route_length", "id": "carrier-dispatch"},
+  "protect_routes": {"release-ledger": 0, "dispatch-ledger": 0},
+  "candidates": [
+    {"layout": "reroute", "edits": [{"op": "move", "id": "carrier", "dx": 0, "dy": -31.5}]}
+  ]
+}
+```
+
+For a UML message, transition or timed segment, `inspect --span ID`
+isolates the original mark and its endpoint owners. Change the semantic
+source and render it again to adjust those marks. The display profile
+measures their labels and strokes at the intended reading size. A stroke
+sample at a deliberate join, such as a waveform step or a hollow arrowhead,
+can report low contrast. Check that location in the drawing before deciding
+to change its colour.
+
+**Measuring flowing connectors.** `scan` and `assess` examine the rendered
+line and cubic Bézier paths. They count transverse crossings once at a join,
+distinguish touches from crossings and report lengths of coincident runs,
+including reversed and subdivided curves. `scan` reports shared centreline
+lengths in points, numerical tolerances and any unresolved pairs.
+The search uses a 0.001 pt root box and targets 0.001 pt error in shared
+curve length. The reading profile leaves coincident dashed ink unresolved
+when dash phase matters. The improvement loop checks candidate routes for
+new crossings, additional shared length and newly unresolved contacts.
+
 ## Acceptance criteria
 
 IDs are stable. **Done (local slice)** is limited to reviewed development
@@ -1488,6 +1586,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC07 | Done (local slice) | The reusable RXPA-backed library and Service consumer use a Rexx-defined text format and independently registered shapes without changing the native layout algorithm. The local cREXX toolchain exercises file parsing, shape dispatch, named ports, palette selection and owned SVG/JSON output. |
 | AC08 | Done for the agreed two-example corpus | Same-content comparisons with Mermaid on the agreed corpus meet objective readability checks and Adrian's visual acceptance. Check label legibility, unintended overlaps, crossings, connector ambiguity and spacing; record remaining limits without a blanket superiority claim. |
 | AC09 | Open on SAN-016 | The installed example passes clean four-tool consumption on macOS ARM64 and Ubuntu ARM64. The Linux dot and snapshot-lifetime fixture passes. Memcheck reproduces an undefined read in the shared VM allocator with and without the provider. Close the memory gate after the allocator repair and focused rerun. The install section documents dependencies, licences and limits. |
+| AC10 | Done (local slice) | Render an editable representative of each of the fourteen UML diagram kinds. Each has its own authoring vocabulary, at least three reading questions and a purpose-based selection guide. Check rendered notation, stable identities, changed inputs and rejected invalid inputs. |
+| AC11 | Done (local slice) | A vision-capable LLM can choose a diagram kind and a priority route from the purpose and available model facts, explain its choice and feed it to the improvement loop. Check contrasting purposes on the same graph. |
+| AC12 | Done (local slice) | Count transverse contacts and measure shared runs on flowing connectors from the rendered paths. Distinguish coincident paths, touches and crossings, disclose numerical tolerances and unresolved cases, and verify analytic examples. |
 
 ## Implementation steps
 
@@ -1683,9 +1784,25 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    arrivals at Release proof and the unchanged dependencies of the archive
    and press. The agreed Mermaid comparison corpus stays as defined in AC08.
 
-After Stage 6, expand the range of diagram types. New notations can reuse
-the same inspection and edit tools and supply their own reading tasks and
-profiles. The choice and order of further diagram types are open.
+7. **STEP07 — Done (local slice). UML suite and purpose-led review.** Use the
+   [OMG UML 2.5.1 specification](https://www.omg.org/spec/UML/2.5.1/)
+   as the notation reference. Deliver the suite as documented authoring
+   subsets with working examples. Broader UML semantics and interchange
+   require separate qualification.
+
+   **STEP07.1 — Done (local slice) (AC12).** Extend inspection and reading checks
+   from straight runs to the visible flowing paths.
+
+   **STEP07.2 — Done (local slice) (AC10).** Add class, component, composite
+   structure, deployment, package and profile views alongside object diagrams.
+
+   **STEP07.3 — Done (local slice) (AC10).** Add use case, activity, state machine,
+   communication, interaction overview and timing views alongside sequences.
+
+   **STEP07.4 — Done (local slice) (AC10, AC11).** Give the LLM the purpose,
+   decision questions, notation-specific reading questions and route evidence.
+   Keep the reason for its choice with the executable task. Verify the suite
+   through the local command and compare contrasting purpose-led decisions.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

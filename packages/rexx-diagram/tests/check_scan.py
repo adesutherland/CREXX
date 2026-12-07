@@ -54,9 +54,14 @@ def check_parcel(parcel, scratch):
     require(any(tuple(item["edge_ids"]) == ("carrier-dispatch", "dispatch-notify")
                 and item["point"] == (288, 316) for item in lanes["crossings"]),
             "Discover the interior crossing and expose a world point suitable for inspection")
+    curved = next(item for item in lanes["crossings"]
+                  if tuple(item["edge_ids"]) == ("carrier-dispatch", "dispatch-ledger"))
+    require(curved["command_indices"] == [6, 3] and 315 < curved["point"][1] < 316,
+            "Report the native crossing of the carrier's cubic bend and the Ledger line")
+    distance(curved["point"][0], 295.2)
     require(not ports["crossings"] and ports["coverage"]["curved_edges"]
-            and "straight" in ports["coverage"]["crossings"],
-            "Separate visible straight crossing evidence from unchecked curves")
+            and not ports["coverage"]["uncertain_curve_pairs"],
+            "Check the curved named-port routes without inventing crossings")
     drawing, geometry = pair(parcel, "lanes")
     output = scratch / "detail.svg"
     parser = argparse.ArgumentParser()
@@ -132,7 +137,13 @@ def check_prepared_fixtures(slice_root, scratch):
         report = scan(*flowing)
         unsupported = report["coverage"]["unsupported_routes"]
         require(unsupported and all(item["length_pt"] is not None for item in report["routes"]),
-                "Flowing paths retain the measured spine and identify unsupported drawn curve metrics")
+                "Flowing paths retain the measured spine and identify limits on straight-run clearance metrics")
+        shared = next(item for item in report["shared_runs"]
+                      if tuple(item["edge_ids"]) == ("api-cache", "api-worker"))
+        require(shared["from_pt"] == (278, -66) and shared["to_pt"] == (288, -66)
+                and not report["crossings"] and not report["coverage"]["uncertain_curve_pairs"],
+                "The flowing departures share a straight run before the cubics diverge without crossing")
+        distance(shared["length_pt"], 10)
     frame = pair(slice_root, "positioning/frame-ports-square")
     if all(p.is_file() for p in frame):
         selection = inspect(*frame, frame="outer", output=output)["selection"]

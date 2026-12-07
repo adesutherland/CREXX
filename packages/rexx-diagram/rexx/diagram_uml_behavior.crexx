@@ -1,0 +1,686 @@
+/**
+ * Read the behavioral UML subsets demonstrated in examples/uml.
+ * @docType library
+ */
+options levelb
+namespace diagram_uml_behavior expose read_uml_behavior
+import diagram
+import diagram_text
+import rxfnsb
+
+/**
+ * @param path UTF-8 UML source
+ * @param error source location and diagnostic on invalid input
+ * @return laid-out document or an uninitialized document on failure
+ */
+read_uml_behavior: procedure = .diagram..document
+  arg path = .string, expose error = .string
+  failure = .diagram..document
+  error = ""
+  source = .string[]
+  line_number = 1
+  do
+    source = diagram_text..read_source(path, line_number)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line_number || ": " || problem.message()
+    return failure
+  end
+  line_number = 1
+  if source[0] > 1024 then do
+    error = path || ":1025: UML source exceeds 1024 lines"
+    return failure
+  end
+  if source[0] = 0 then do
+    error = path || ":1: expected uml 1 KIND"
+    return failure
+  end
+  header = source[1]
+  kind = word(header, 3)
+  if words(header) \= 3 | word(header, 1) \== "uml" | word(header, 2) \== "1" then do
+    error = path || ":1: expected uml 1 KIND"
+    return failure
+  end
+  if wordpos(kind, "use-case activity state-machine communication interaction-overview timing") = 0 then do
+    error = path || ":1: unsupported behavioral UML kind '" || kind || "'"
+    return failure
+  end
+
+  document = .diagram..document()
+  message = .string
+  do
+    if document.set_theme("#FFFFFF", "#F8FAFC", "#A1B3C4", "#38556E", "#132C40") \= 0 then
+      message = document.diagnostic().message()
+    else if kind == "timing" then
+      message = build_timing(source, document, line_number)
+    else
+      message = build_graph(source, kind, document, line_number)
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failure
+  end
+  if message == "" then return document
+  error = path || ":" || line_number || ": " || message
+  call document.close()
+  return failure
+
+build_graph: procedure = .string
+  arg source = .string[], kind = .string, document = .diagram..document, expose line_number = .int
+  select
+    when kind == "use-case" then do
+      shapes = "actor use-case"
+      relations = "association include extend"
+    end
+    when kind == "activity" then do
+      shapes = "initial action decision merge final"
+      relations = "flow"
+    end
+    when kind == "state-machine" then do
+      shapes = "initial state final"
+      relations = "transition"
+    end
+    when kind == "communication" then do
+      shapes = "participant"
+      relations = "link message"
+    end
+    otherwise do
+      shapes = "initial interaction decision merge final"
+      relations = "flow"
+    end
+  end
+
+  ids = .string[]
+  nodes = .string[]
+  node_shapes = .string[]
+  widths = .float[]
+  heights = .float[]
+  columns = .int[]
+  rows = .int[]
+  x_positions = .float[]
+  y_positions = .float[]
+  relation_lines = .int[]
+  line = .string
+  command = .string
+  id = .string
+  fields = .int
+  index = .int
+  subject = ""
+  start_count = 0
+  use_case_count = 0
+  grid_width = 184.0
+  row_height = 104.0
+  widest_caption = 0.0
+  widest_node = 0.0
+
+  do line_number = 2 to source[0]
+    line = source[line_number]
+    command = word(line, 1)
+    if command == "" | left(command, 2) == "//" then iterate
+    id = word(line, 2)
+    fields = words(line)
+    if \valid_id(id) then return "expected a model ID using letters, digits, underscore or hyphen"
+    if find_id(ids, id) > 0 then return "duplicate ID '" || id || "'"
+    ids[ids[0] + 1] = id
+    if kind == "use-case" & command == "system" then do
+      if fields < 3 then return "expected system ID LABEL"
+      if subject \== "" then return "only one system boundary is supported"
+      label = subword(line, 3)
+      if length(label) > 120 then return "system label exceeds 120 characters"
+      if document.add_container(id, label, 24.0) \= 0 then return document.diagnostic().message()
+      subject = id
+      iterate
+    end
+    if wordpos(command, relations) > 0 then do
+      relation_lines[relation_lines[0] + 1] = line_number
+      if command == "transition" | command == "message" then do
+        caption_width = measured_width(subword(line, 5))
+        if caption_width > widest_caption then widest_caption = caption_width
+      end
+      iterate
+    end
+    if wordpos(command, shapes) = 0 then return "unexpected " || kind || " declaration '" || command || "'"
+    if wordpos(command, "initial final decision merge") > 0 then do
+      if fields \= 4 then return "expected " || command || " ID COLUMN ROW"
+    end
+    else if fields < 5 then return "expected " || command || " ID COLUMN ROW LABEL"
+    if \bounded_integer(word(line, 3), 15) | \bounded_integer(word(line, 4), 15) then
+      return "COLUMN and ROW must be integers from 0 to 15"
+    column = word(line, 3) as .int
+    row = word(line, 4) as .int
+    do existing = 1 to nodes[0]
+      if columns[existing] = column & rows[existing] = row then return "grid cell is already occupied by '" || nodes[existing] || "'"
+    end
+    if command == "initial" then do
+      if start_count > 0 then return "only one initial node is supported"
+      start_count = start_count + 1
+    end
+    if command == "use-case" then do
+      if subject == "" then return "declare the system before its use cases"
+      use_case_count = use_case_count + 1
+    end
+    label = subword(line, 5)
+    if length(label) > 120 then return "node label exceeds 120 characters"
+    width = measured_width(label)
+    height = 44.0
+    select
+      when command == "initial" then do
+        width = 18.0
+        height = 18.0
+      end
+      when command == "final" then do
+        width = 25.0
+        height = 25.0
+      end
+      when command == "decision" | command == "merge" then do
+        width = 33.0
+        height = 33.0
+      end
+      when command == "actor" then height = 64.0
+      when command == "use-case" then do
+        width = width + 24.0
+        height = 58.0
+      end
+      when command == "interaction" then height = 64.0
+      otherwise nop
+    end
+    if width + 110.0 > grid_width then grid_width = width + 110.0
+    if width > widest_node then widest_node = width
+    index = nodes[0] + 1
+    nodes[index] = id
+    node_shapes[index] = command
+    widths[index] = width
+    heights[index] = height
+    columns[index] = column
+    rows[index] = row
+
+    if draw_node(document, id, command, label, width, height) \= 0 then return document.diagnostic().message()
+    if command == "use-case" then do
+      if document.set_parent(id, subject) \= 0 then return document.diagnostic().message()
+    end
+  end
+
+  line_number = 1
+  if nodes[0] = 0 | relation_lines[0] = 0 then return "expected nodes and relationships"
+  if kind == "use-case" & use_case_count = 0 then return "expected a system containing use cases"
+  if wordpos(kind, "activity state-machine interaction-overview") > 0 & start_count = 0 then
+    return "expected an initial node"
+  if kind == "use-case" then row_height = 120.0
+  if kind == "communication" then row_height = 142.0
+  if widest_node + widest_caption > grid_width then grid_width = widest_node + widest_caption
+
+  do index = 1 to nodes[0]
+    x_positions[index] = columns[index] * grid_width - widths[index] / 2.0
+    y_positions[index] = rows[index] * row_height - heights[index] / 2.0
+  end
+
+  links = .string[]
+  link_sources = .int[]
+  link_targets = .int[]
+  link_messages = .int[]
+  message_numbers = .string[]
+  sender = .int
+  receiver = .int
+  do entry = 1 to relation_lines[0]
+    line_number = relation_lines[entry]
+    line = source[line_number]
+    command = word(line, 1)
+    id = word(line, 2)
+    fields = words(line)
+    caption = subword(line, 5)
+    line_style = "solid"
+    head = "filled"
+    message_slot = 0
+    if command == "message" then do
+      if fields < 6 then return "expected message ID NUMBER LINK SENDER LABEL"
+      number = word(line, 3)
+      if \valid_number(number) then return "message NUMBER must contain positive decimal integers separated by dots"
+      if find_id(message_numbers, number) > 0 then return "duplicate message number '" || number || "'"
+      message_numbers[message_numbers[0] + 1] = number
+      link_index = find_id(links, word(line, 4))
+      if link_index = 0 then return "unknown link '" || word(line, 4) || "'"
+      sender = find_id(nodes, word(line, 5))
+      receiver = link_targets[link_index]
+      if sender = link_targets[link_index] then receiver = link_sources[link_index]
+      else if sender \= link_sources[link_index] then return "message sender must be an endpoint of link '" || links[link_index] || "'"
+      link_messages[link_index] = link_messages[link_index] + 1
+      message_slot = link_messages[link_index]
+      caption = number || ": " || subword(line, 6)
+      head = "open"
+    end
+    else do
+      if fields < 4 then return "expected " || command || " ID SOURCE TARGET"
+      sender = find_id(nodes, word(line, 3))
+      receiver = find_id(nodes, word(line, 4))
+      if sender = 0 then return "unknown node '" || word(line, 3) || "'"
+      if receiver = 0 then return "unknown node '" || word(line, 4) || "'"
+      if sender = receiver & command \== "transition" then return "source and target must be different"
+      sender_kind = node_shapes[sender]
+      receiver_kind = node_shapes[receiver]
+      select
+        when command == "link" then do
+          if fields \= 4 then return "expected link ID PARTICIPANT PARTICIPANT"
+          do index = 1 to links[0]
+            earlier = link_sources[index]
+            later = link_targets[index]
+            if (sender = earlier & receiver = later) | (sender = later & receiver = earlier) then
+              return "these participants already have a link '" || links[index] || "'"
+          end
+          index = links[0] + 1
+          links[index] = id
+          link_sources[index] = sender
+          link_targets[index] = receiver
+          link_messages[index] = 0
+          head = "none"
+        end
+        when command == "association" then do
+          if fields \= 4 then return "expected association ID ACTOR USE-CASE"
+          if sender_kind \== "actor" | receiver_kind \== "use-case" then
+            return "association must run from an actor to a use case"
+          head = "none"
+        end
+        when command == "include" | command == "extend" then do
+          if command == "include" & fields \= 4 then return "expected include ID USE-CASE USE-CASE"
+          if sender_kind \== "use-case" | receiver_kind \== "use-case" then
+            return command || " must connect two use cases"
+          if caption \== "" then do
+            if length(caption) < 3 | left(caption, 1) \== "[" | right(caption, 1) \== "]" then
+              return "an extend condition must be enclosed in brackets"
+            caption = " " || caption
+          end
+          caption = "«" || command || "»" || caption
+          line_style = "dashed"
+          head = "open"
+        end
+        otherwise do
+          if sender_kind == "final" | receiver_kind == "initial" then return "a final cannot have outgoing arrows and an initial cannot have incoming arrows"
+          if sender_kind == "initial" & caption \== "" then return "initial arrows cannot carry a label"
+          if sender_kind == "decision" then do
+            if length(caption) < 3 | left(caption, 1) \== "[" | right(caption, 1) \== "]" then
+              return "an outgoing decision flow needs a [guard]"
+          end
+        end
+      end
+    end
+    if length(caption) > 120 then return "relationship caption exceeds 120 characters"
+    if sender = receiver then do
+      status = document.add_loop_span(id, nodes[sender], widths[sender], 12.0, widths[sender], heights[sender] - 8.0, measured_width(caption), caption, line_style, head)
+      if status \= 0 then return document.diagnostic().message()
+      iterate
+    end
+    dx = (columns[receiver] - columns[sender]) * grid_width
+    dy = (rows[receiver] - rows[sender]) * row_height
+    first = endpoint(node_shapes[sender], widths[sender], heights[sender], dx, dy)
+    last = endpoint(node_shapes[receiver], widths[receiver], heights[receiver], -dx, -dy)
+    if message_slot > 0 then do
+      /* Short directed message arrows sit alongside the underlying link. */
+      length = (dx * dx + dy * dy) ** 0.5
+      if dx < 0.0 | (dx = 0.0 & dy < 0.0) then length = -length
+      shift = -30.0 - ((message_slot - 1) / 2) * 26.0
+      if message_slot % 2 = 0 then shift = -shift
+      shift_x = -dy / length * shift
+      shift_y = dx / length * shift
+      gap_x = x_positions[receiver] + last[1] - x_positions[sender] - first[1]
+      gap_y = y_positions[receiver] + last[2] - y_positions[sender] - first[2]
+      first[1] = first[1] + gap_x * 0.18 + shift_x
+      first[2] = first[2] + gap_y * 0.18 + shift_y
+      last[1] = last[1] - gap_x * 0.18 + shift_x
+      last[2] = last[2] - gap_y * 0.18 + shift_y
+    end
+    status = document.add_span(id, nodes[sender], first[1], first[2], nodes[receiver], last[1], last[2], caption, line_style, head)
+    if status \= 0 then return document.diagnostic().message()
+  end
+  line_number = 1
+  if kind == "communication" & message_numbers[0] = 0 then return "expected at least one numbered message"
+  return position_document(document, "rexx-uml-" || kind, nodes, x_positions, y_positions)
+
+draw_node: procedure = .int
+  arg document = .diagram..document, id = .string, shape = .string, label = .string, width = .float, height = .float
+  constant ROUND_BOX = "M 0.06 0 L 0.94 0 C 0.973 0 1 0.07 1 0.16 L 1 0.84 C 1 0.93 0.973 1 0.94 1 L 0.06 1 C 0.027 1 0 0.93 0 0.84 L 0 0.16 C 0 0.07 0.027 0 0.06 0 Z"
+  constant RECTANGLE = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  constant OVAL = "M 0.5 0 C 0.776 0 1 0.224 1 0.5 C 1 0.776 0.776 1 0.5 1 C 0.224 1 0 0.776 0 0.5 C 0 0.224 0.224 0 0.5 0 Z"
+  status = document.add_node(id, label, width, height)
+  if status \= 0 then return status
+  outline = ROUND_BOX
+  detail = ""
+  fill = "#EAF3FA"
+  stroke = "#6E91AE"
+  text_height = 0.5
+  select
+    when shape == "actor" then do
+      /* Use absolute head and arm dimensions even when the actor label grows. */
+      head_left = format(0.5 - 7.0 / width, 1, 6)
+      head_right = format(0.5 + 7.0 / width, 1, 6)
+      inner_left = format(0.5 - 3.9 / width, 1, 6)
+      inner_right = format(0.5 + 3.9 / width, 1, 6)
+      arm_left = format(0.5 - 15.0 / width, 1, 6)
+      arm_right = format(0.5 + 15.0 / width, 1, 6)
+      foot_left = format(0.5 - 9.0 / width, 1, 6)
+      foot_right = format(0.5 + 9.0 / width, 1, 6)
+      outline = "M 0.5 0.15 C" inner_right "0.15" head_right "0.199" head_right "0.26"
+      outline = outline "C" head_right "0.321" inner_right "0.37 0.5 0.37"
+      outline = outline "C" inner_left "0.37" head_left "0.321" head_left "0.26"
+      outline = outline "C" head_left "0.199" inner_left "0.15 0.5 0.15 Z"
+      detail = "M 0.5 0.364 L 0.5 0.63 M" arm_left "0.5 L" arm_right "0.5 M" foot_left "0.79 L 0.5 0.63 L" foot_right "0.79"
+      text_height = 0.9
+      fill = "#FFFFFF"
+      stroke = "#38556E"
+    end
+    when shape == "use-case" then outline = OVAL
+    when shape == "initial" then do
+      outline = OVAL
+      fill = "#213F56"
+      stroke = "#213F56"
+    end
+    when shape == "final" then do
+      /* The reverse-wound middle contour leaves the ring around the disk. */
+      outline = OVAL "M 0.5 0.14 C 0.301 0.14 0.14 0.301 0.14 0.5 C 0.14 0.699 0.301 0.86 0.5 0.86 C 0.699 0.86 0.86 0.699 0.86 0.5 C 0.86 0.301 0.699 0.14 0.5 0.14 Z"
+      outline = outline "M 0.5 0.25 C 0.638 0.25 0.75 0.362 0.75 0.5 C 0.75 0.638 0.638 0.75 0.5 0.75 C 0.362 0.75 0.25 0.638 0.25 0.5 C 0.25 0.362 0.362 0.25 0.5 0.25 Z"
+      fill = "#213F56"
+      stroke = "#213F56"
+    end
+    when shape == "decision" | shape == "merge" then do
+      outline = "M 0.5 0 L 1 0.5 L 0.5 1 L 0 0.5 Z"
+      fill = "#FFF2D8"
+      stroke = "#A2773F"
+    end
+    when shape == "participant" then outline = RECTANGLE
+    when shape == "interaction" then do
+      outline = RECTANGLE
+      detail = "M 0 0.37 L 0.24 0.37 L 0.30 0.23 L 0.30 0"
+      text_height = 0.68
+      fill = "#EFF2FC"
+      stroke = "#7A8DB9"
+    end
+    otherwise nop
+  end
+  status = document.set_node_drawing(id, shape, outline, detail, fill, stroke)
+  if status \= 0 | label == "" then return status
+  if shape == "interaction" then do
+    status = document.add_node_text(id, "operator", "ref", 0.13, 0.18, "middle", "heading")
+    if status \= 0 then return status
+  end
+  text_style = "normal"
+  if shape == "participant" then text_style = "underline"
+  return document.add_node_text(id, "name", label, 0.5, text_height, "middle", text_style)
+
+endpoint: procedure = .float[]
+  arg shape = .string, width = .float, height = .float, dx = .float, dy = .float
+  half_w = width / 2.0
+  half_h = height / 2.0
+  result = .float[]
+  if shape == "actor" then do
+    result[1] = half_w
+    result[2] = half_h
+    if dx < 0.0 then result[1] = half_w - 15.0
+    if dx > 0.0 then result[1] = half_w + 15.0
+    if dx = 0.0 & dy < 0.0 then result[2] = 0.15 * height
+    if dx = 0.0 & dy > 0.0 then result[2] = 0.79 * height
+    return result
+  end
+  x = dx / half_w
+  y = dy / half_h
+  ax = x
+  ay = y
+  if ax < 0.0 then ax = -ax
+  if ay < 0.0 then ay = -ay
+  if shape == "decision" | shape == "merge" then scale = ax + ay
+  else if wordpos(shape, "use-case initial final") > 0 then scale = (x * x + y * y) ** 0.5
+  else do
+    scale = ax
+    if ay > scale then scale = ay
+  end
+  result[1] = half_w + dx / scale
+  result[2] = half_h + dy / scale
+  return result
+
+build_timing: procedure = .string
+  arg source = .string[], document = .diagram..document, expose line_number = .int
+  ids = .string[]
+  lanes = .string[]
+  lane_labels = .string[]
+  levels = .string[]
+  level_labels = .string[]
+  level_lanes = .int[]
+  level_positions = .float[]
+  change_ids = .string[]
+  change_levels = .int[]
+  change_lanes = .int[]
+  change_times = .int[]
+  lane_levels = .int[]
+  last_times = .int[]
+  last_levels = .int[]
+  lane_x = .float[]
+  lane_y = .float[]
+  owner = .string
+  id = .string
+  lane = .int
+  level = .int
+  index = .int
+  y = .float
+  tick = .int
+  axis = ""
+  unit = ""
+  duration = 0
+  gutter = 112.0
+  do line_number = 2 to source[0]
+    line = source[line_number]
+    command = word(line, 1)
+    if command == "" | left(command, 2) == "//" then iterate
+    id = word(line, 2)
+    if \valid_id(id) then return "expected a model ID using letters, digits, underscore or hyphen"
+    if find_id(ids, id) > 0 then return "duplicate ID '" || id || "'"
+    ids[ids[0] + 1] = id
+    select
+      when command == "axis" then do
+        if axis \== "" then return "only one time axis is supported"
+        if words(line) < 3 then return "expected axis ID END [UNIT]"
+        if \bounded_integer(word(line, 3), 1000) then return "axis END must be an integer from 1 to 1000"
+        duration = word(line, 3) as .int
+        if duration = 0 then return "axis END must be an integer from 1 to 1000"
+        axis = id
+        unit = subword(line, 4)
+        if length(unit) > 40 then return "axis unit exceeds 40 characters"
+      end
+      when command == "lifeline" then do
+        if words(line) < 3 then return "expected lifeline ID LABEL"
+        label = subword(line, 3)
+        if length(label) > 60 then return "lifeline label exceeds 60 characters"
+        lane = lanes[0] + 1
+        lanes[lane] = id
+        lane_labels[lane] = label
+        lane_levels[lane] = 0
+        last_times[lane] = -1
+        last_levels[lane] = 0
+        if measured_width(label) > gutter then gutter = measured_width(label)
+      end
+      when command == "level" then do
+        if words(line) < 4 then return "expected level ID LIFELINE LABEL"
+        lane = find_id(lanes, word(line, 3))
+        if lane = 0 then return "unknown lifeline '" || word(line, 3) || "'"
+        if last_times[lane] >= 0 then return "declare lifeline levels before its first change"
+        label = subword(line, 4)
+        if length(label) > 60 then return "level label exceeds 60 characters"
+        index = levels[0] + 1
+        levels[index] = id
+        level_labels[index] = label
+        level_lanes[index] = lane
+        level_positions[index] = 44.0 + lane_levels[lane] * 27.0
+        lane_levels[lane] = lane_levels[lane] + 1
+        if measured_width(label) > gutter then gutter = measured_width(label)
+      end
+      when command == "change" then do
+        if words(line) \= 5 then return "expected change ID LIFELINE TIME LEVEL"
+        if axis == "" then return "declare the axis before the first state change"
+        lane = find_id(lanes, word(line, 3))
+        if lane = 0 then return "unknown lifeline '" || word(line, 3) || "'"
+        if \bounded_integer(word(line, 4), duration - 1) then return "change TIME must be an integer before axis END"
+        time = word(line, 4) as .int
+        if last_times[lane] < 0 & time \= 0 then return "a lifeline's first state starts at time zero"
+        if time <= last_times[lane] then return "change times must increase within each lifeline"
+        level = find_id(levels, word(line, 5))
+        if level = 0 then return "unknown level '" || word(line, 5) || "'"
+        if level_lanes[level] \= lane then return "state level belongs to a different lifeline"
+        if level = last_levels[lane] then return "a change must select a different level"
+        index = change_ids[0] + 1
+        change_ids[index] = id
+        change_levels[index] = level
+        change_lanes[index] = lane
+        change_times[index] = time
+        last_times[lane] = time
+        last_levels[lane] = level
+      end
+      otherwise return "unexpected timing declaration '" || command || "'"
+    end
+  end
+
+  line_number = 1
+  if axis == "" | lanes[0] = 0 then return "expected an axis and one or more lifelines"
+  axis_label = "Time"
+  if unit \== "" then axis_label = "Time (" || unit || ")"
+  if measured_width(axis_label) > gutter then gutter = measured_width(axis_label)
+  /* Label the times at which an event actually occurs. Use a common scale
+     for every lifeline and leave room even for closely spaced time labels. */
+  tick_flags = .int[]
+  do tick = 0 to duration
+    tick_flags[tick + 1] = 0
+  end
+  tick_flags[1] = 1
+  tick_flags[duration + 1] = 1
+  do index = 1 to change_ids[0]
+    tick_flags[change_times[index] + 1] = 1
+  end
+  smallest_gap = duration
+  prior_tick = 0
+  do tick = 1 to duration
+    if tick_flags[tick + 1] = 0 then iterate
+    if tick - prior_tick < smallest_gap then smallest_gap = tick - prior_tick
+    prior_tick = tick
+  end
+  time_width = 432.0
+  needed = 36.0 * duration / smallest_gap
+  if needed > time_width then time_width = needed
+  timeline = gutter + 12.0
+  top = 0.0
+  do lane = 1 to lanes[0]
+    owner = lanes[lane]
+    if last_times[lane] < 0 then return "lifeline '" || owner || "' needs its initial state"
+    height = 58.0 + (lane_levels[lane] - 1) * 27.0
+    if add_caption(document, owner, "timing-lifeline", lane_labels[lane], gutter, height) \= 0 then return document.diagnostic().message()
+    if document.add_node_text(owner, "name", lane_labels[lane], 0.04, 15.0 / height, "start", "heading") \= 0 then
+      return document.diagnostic().message()
+    do level = 1 to levels[0]
+      if level_lanes[level] \= lane then iterate
+      y = level_positions[level]
+      if document.add_node_text(owner, levels[level], level_labels[level], 0.97, y / height, "end", "normal") \= 0 then
+        return document.diagnostic().message()
+      if document.add_span(levels[level], owner, timeline, y, owner, timeline + time_width, y, "", "guide", "none") \= 0 then
+        return document.diagnostic().message()
+    end
+    lane_x[lane] = 0.0
+    lane_y[lane] = top
+    top = top + height + 18.0
+  end
+
+  /* Work backwards so the following transition in a lane closes the current
+     plateau without a second search or a special last-event record. */
+  previous_time = .int[]
+  previous_y = .float[]
+  previous_id = .string[]
+  do lane = 1 to lanes[0]
+    previous_time[lane] = duration
+    previous_y[lane] = 0.0
+    previous_id[lane] = ""
+  end
+  do index = change_ids[0] to 1 by -1
+    lane = change_lanes[index]
+    owner = lanes[lane]
+    id = change_ids[index]
+    y = level_positions[change_levels[index]]
+    start_x = timeline + change_times[index] * time_width / duration
+    end_x = timeline + previous_time[lane] * time_width / duration
+    if document.add_span(id, owner, start_x, y, owner, end_x, y, "", "solid", "none") \= 0 then
+      return document.diagnostic().message()
+    if previous_time[lane] < duration then do
+      change_id = "uml-step-" || previous_id[lane]
+      if document.add_span(change_id, owner, end_x, y, owner, end_x, previous_y[lane], "", "solid", "none") \= 0 then
+        return document.diagnostic().message()
+    end
+    previous_time[lane] = change_times[index]
+    previous_y[lane] = y
+    previous_id[lane] = id
+  end
+
+  axis_width = timeline + time_width + 24.0
+  if add_caption(document, axis, "timing-axis", axis_label, axis_width, 35.0) \= 0 then return document.diagnostic().message()
+  if document.add_node_text(axis, "name", axis_label, 0.97 * gutter / axis_width, 0.30, "end", "heading") \= 0 then
+    return document.diagnostic().message()
+  if document.add_span("uml-axis-" || axis, axis, timeline, 3.0, axis, timeline + time_width + 12.0, 3.0, "", "solid", "open") \= 0 then
+    return document.diagnostic().message()
+  do tick = 0 to duration
+    if tick_flags[tick + 1] = 0 then iterate
+    x = timeline + tick * time_width / duration
+    tick_id = "uml-tick-" || tick
+    if document.add_span(tick_id, axis, x, 3.0, axis, x, 10.0, "", "solid", "none") \= 0 then
+      return document.diagnostic().message()
+    if document.add_node_text(axis, tick_id, tick as .string, x / axis_width, 0.60, "middle", "normal") \= 0 then
+      return document.diagnostic().message()
+  end
+  index = lanes[0] + 1
+  lanes[index] = axis
+  lane_x[index] = 0.0
+  lane_y[index] = top
+  return position_document(document, "rexx-uml-timing", lanes, lane_x, lane_y)
+
+add_caption: procedure = .int
+  arg document = .diagram..document, id = .string, shape = .string, label = .string, width = .float, height = .float
+  status = document.add_node(id, label, width, height)
+  if status \= 0 then return status
+  /* A collapsed outline leaves the text and span anchors visible. */
+  return document.set_node_drawing(id, shape, "M 0 0 L 0 0", "", "#FFFFFF", "#FFFFFF")
+
+position_document: procedure = .string
+  arg document = .diagram..document, algorithm = .string, ids = .string[], x = .float[], y = .float[]
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, algorithm, 0)
+  do index = 1 to ids[0]
+    if candidate.set(ids[index], x[index], y[index]) \= 0 then return candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return result.diagnostic().message()
+  return ""
+
+measured_width: procedure = .float
+  arg label = .string
+  width = binlength(label as .binary) * 8.0 + 28.0
+  if width < 104.0 then return 104.0
+  return width
+
+find_id: procedure = .int
+  arg ids = .string[], id = .string
+  do index = 1 to ids[0]
+    if ids[index] == id then return index
+  end
+  return 0
+
+valid_id: procedure = .int
+  arg id = .string
+  if id == "" | length(id) > 80 | left(id, 4) == "uml-" then return 0
+  return verify(id, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") = 0
+
+bounded_integer: procedure = .int
+  arg value = .string, maximum = .int
+  if value == "" | length(value) > 4 | verify(value, "0123456789") \= 0 then return 0
+  return (value as .int) <= maximum
+
+valid_number: procedure = .int
+  arg value = .string
+  if length(value) > 36 | verify(value, "0123456789.") \= 0 then return 0
+  rest = value
+  do forever
+    dot = pos(".", rest)
+    part = rest
+    if dot > 0 then part = left(rest, dot - 1)
+    if part == "" | left(part, 1) == "0" then return 0
+    if dot = 0 then return 1
+    rest = substr(rest, dot + 1)
+  end

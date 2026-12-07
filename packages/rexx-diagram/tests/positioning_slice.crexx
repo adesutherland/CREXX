@@ -450,12 +450,23 @@ main: procedure = .int
   call require previous \= original, "third-party positioner supplies different real geometry"
 
   partial = .diagram..positions(input, "partial", 0)
-  call require partial.set("a", 0.0, 0.0) = 0, "build partial candidate"
+  unassigned = partial.point("a")
+  call require unassigned[0] = 0, "unassigned position is empty"
+  call require partial.set("a", 12.25, 5.5) = 0, "build partial candidate"
+  assigned = partial.point("a")
+  call require assigned[0] = 2 & assigned[1] = 12.25 & assigned[2] = 5.5, "read exact candidate coordinates"
+  missing = partial.point("missing")
+  call require missing[0] = 0 & partial.status() = 0, "unknown candidate point leaves status unchanged"
+  assigned[1] = 500.0
+  unchanged_point = partial.point("a")
+  call require unchanged_point[1] = 12.25, "point getter returns an independent array"
   call check_failure document, document.reflow(input, partial), -1, previous
   duplicate = .diagram..positions(input, "duplicate", 0)
   call require duplicate.set("a", 0.0, 0.0) = 0, "first candidate position"
   call require duplicate.set("a", 200.0, 0.0) = -1, "duplicate candidate position rejected"
   call require duplicate.set("b", 200.0, 0.0) = -1, "malformed candidate status is sticky"
+  rejected_point = duplicate.point("a")
+  call require rejected_point[0] = 0, "failed candidates expose no usable point"
   call check_failure document, document.reflow(input, duplicate), -1, previous
   overlapping = .diagram..positions(input, "overlap", 0)
   do node = 1 to unchanged_ids[0]

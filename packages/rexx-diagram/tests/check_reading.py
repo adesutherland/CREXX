@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 import json
-from math import isclose
+from math import asinh, dist, isclose, sqrt
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 
+from diagram_curve_geometry import split
 from diagram_reading import Route, SVG, assess, read_json, trace_pair, validate_profile
 
 
@@ -37,7 +38,82 @@ def trace_geometry():
     assert not coincident["proper_crossings_pt"]
     assert trace_pair(path, route("dash", (20, 10), (40, 10), dashed=True), 2)["dash_phase_unmeasured"]
     curve = Route("curve", "start", "end", [((9, 0), (9, 6), (11, 14), (11, 20))], False, "filled")
-    assert trace_pair(path, curve, 2)["uncertain_curve_contacts"]
+    crossing = trace_pair(path, curve, 2)
+    assert len(crossing["proper_crossings_pt"]) == 1
+    assert dist(crossing["proper_crossings_pt"][0], (10, 10)) < 1e-7
+    assert not crossing["uncertain_curve_contacts"]
+
+
+def flowing_geometry():
+    def contact(a, b, *, dashed=False):
+        return trace_pair(Route("a", "start", "end", a, False, "filled"),
+                          Route("b", "start", "end", b, dashed, "filled"), 2)
+
+    # Both curves have x(t)=t. The added cubic has roots .2, .5 and .8.
+    parabola = ((0, 0), (1 / 3, 0), (2 / 3, 1 / 3), (1, 1))
+    three = tuple((x, y + shift) for (x, y), shift in zip(parabola, (-.08, .14, -.14, .08)))
+    pair = contact([parabola], [three])
+    assert not pair["uncertain_curve_contacts"] and not pair["shared_runs"]
+    points = sorted(pair["proper_crossings_pt"])
+    assert len(points) == 3
+    assert all(dist(point, (x, x * x)) < 1e-7 for point, x in zip(points, (.2, .5, .8)))
+
+    # The same root at two cubic command joins is one crossing. A route
+    # ending at the point has only one incident arm and is not counted.
+    halves = split(parabola, .5)
+    other_halves = split(three, .5)
+    assert len(contact(halves, other_halves)["proper_crossings_pt"]) == 3
+    endpoint = contact([halves[0]], [((.5, -1), (.5, 1))])
+    assert not endpoint["proper_crossings_pt"] and not endpoint["uncertain_curve_contacts"]
+
+    # y=(x-.5)^2 touches the line and its reflection once. A small offset
+    # below the resolvable band preserves uncertainty without adding a crossing.
+    upper = ((0, .25), (1 / 3, -1 / 12), (2 / 3, -1 / 12), (1, .25))
+    lower = tuple((x, -y) for x, y in upper)
+    for peer in [lower, ((0, 0), (1, 0)), tuple((x, y - .01) for x, y in lower)]:
+        pair = contact([upper], [peer])
+        assert not pair["proper_crossings_pt"] and not pair["shared_runs"]
+        assert not pair["uncertain_curve_contacts"]
+    for peer in [tuple((x, y - 1e-9) for x, y in lower), ((0, -1e-9), (1, -1e-9))]:
+        pair = contact([upper], [peer])
+        assert pair["uncertain_curve_contacts"]
+        assert not pair["proper_crossings_pt"] and not pair["shared_runs"]
+
+    # Near the native coordinate bound, rounding can hide the tangent gap.
+    # The uncertainty must never turn into a set of spurious crossings.
+    def far(points):
+        return tuple((1e8 + 1e5 * x, 1e8 + 1e5 * y) for x, y in points)
+
+    pair = contact([far(upper)], [far(lower)])
+    assert not pair["proper_crossings_pt"] and not pair["shared_runs"]
+
+    # Integral of sqrt(1 + 4t^2) for the full parabola and its last half.
+    def integral(t):
+        return t * sqrt(1 + 4 * t * t) / 2 + asinh(2 * t) / 4
+
+    for peer, expected, run_count in [(halves, integral(1), 2),
+                                      ([halves[1][::-1]], integral(1) - integral(.5), 1),
+                                      ([parabola[::-1]], integral(1), 1)]:
+        pair = contact([parabola], peer, dashed=True)
+        assert not pair["proper_crossings_pt"] and not pair["uncertain_curve_contacts"]
+        assert pair["dash_phase_unmeasured"] and len(pair["shared_runs"]) == run_count
+        length = sum(run["length_px"] for run in pair["shared_runs"])
+        error = sum(run["length_error_px"] for run in pair["shared_runs"])
+        assert error <= .002 * run_count and abs(length - 2 * expected) <= error
+
+    partial = contact([split(parabola, .75)[0]], [split(parabola, .25)[1]])
+    assert not partial["proper_crossings_pt"] and not partial["uncertain_curve_contacts"]
+    assert len(partial["shared_runs"]) == 1
+    run = partial["shared_runs"][0]
+    assert abs(run["length_px"] - 2 * (integral(.75) - integral(.25))) <= run["length_error_px"]
+
+    collinear = contact([((0, 0), (.1, 0), (.6, 0), (1, 0))], [((.5, 0), (2, 0))])
+    assert not collinear["proper_crossings_pt"] and not collinear["uncertain_curve_contacts"]
+    assert collinear["shared_runs"][0]["length_px"] == 1
+
+    oversized = tuple((x + 2e9, y) for x, y in parabola)
+    pair = contact([oversized], [oversized])
+    assert pair["uncertain_curve_contacts"] and not pair["shared_runs"]
 
 
 def parcel_reading(parcel, profiles):
@@ -65,6 +141,16 @@ def parcel_reading(parcel, profiles):
         assert "Unknown reading path IDs" in str(error)
     else:
         raise AssertionError("Unknown route accepted")
+
+    folded = deepcopy(profile)
+    folded["path"] = ["carrier-dispatch"]
+    report = assess(parcel / "lanes.svg", parcel / "lanes.json", folded)
+    crossing = check_index(report)["path-crossings", "carrier-dispatch"]
+    assert crossing["status"] == "fail" and crossing["value"] == 3
+    curve = next(pair for pair in crossing["evidence"]["pairs"] if pair["peer"] == "dispatch-ledger")
+    assert not curve["uncertain_curve_contacts"] and len(curve["proper_crossings_pt"]) == 1
+    x, y = curve["proper_crossings_pt"][0]
+    assert isclose(x, 295.2, abs_tol=1e-6) and 315 < y < 316
 
     # The native font can differ across installed systems. Use a contained
     # partial clip and a white stroke against the known light-colored canvas.
@@ -144,6 +230,7 @@ def main():
         raise SystemExit("Usage: check_reading.py PARCEL_DIR UML_DIR PROFILE_DIR")
     parcel, sequence, profiles = map(Path, sys.argv[1:])
     trace_geometry()
+    flowing_geometry()
     parcel_reading(parcel, profiles)
     sequence_reading(sequence, profiles)
     print("RXDIAGRAM_READING_OK")

@@ -1,0 +1,19 @@
+uml 1 profile
+// Purpose: Explain how the LendingPolicy vocabulary extends UML for the circulation domain.
+// Audience: Domain modeller
+// Question: Which profile does Circulation apply?
+// Question: Which UML metaclass does TimeBound extend?
+// Question: Which tagged property belongs to LoanRecord?
+// Which profile does the circulation package apply, and which UML metaclasses does it extend?
+package circulation 0 0 Circulation
+profile policy 314 0 LendingPolicy
+stereotype time 314 146 policy TimeBound
+tag time maxDays : Integer
+metaclass operation 666 162 Operation
+stereotype record 314 274 policy LoanRecord
+tag record retentionDays : Integer
+metaclass class 666 290 Class
+
+apply apply-lending-policy circulation east policy west
+extension bound-operation time east operation west
+extension retain-class record east class west

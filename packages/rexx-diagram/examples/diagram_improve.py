@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 import diagram_edits
 import diagram_reading
 import diagram_scan
+from diagram_uml import validate_intent
 from authoring_gallery import NAMESPACE, SVG, common_viewport, label, place
 from refinement_gallery import crossings
 
@@ -31,14 +32,16 @@ def write(path, value):
 
 def validate_task(spec):
     required = {"version", "task", "objective"}
-    if not isinstance(spec, dict) or not required <= spec.keys() or spec.keys() - required - {"candidates", "protect_routes"}:
-        raise ValueError("Expected version, task and objective, with optional candidates and protect_routes")
+    if not isinstance(spec, dict) or not required <= spec.keys() or spec.keys() - required - {"candidates", "protect_routes", "intent"}:
+        raise ValueError("Expected version, task and objective, with optional intent, candidates and protect_routes")
     if type(spec["version"]) is not int or spec["version"] != 1 or not isinstance(spec["task"], str) or not spec["task"].strip():
         raise ValueError("Expected a version 1 reading task with a description")
     obj = spec["objective"]
     if (not isinstance(obj, dict) or obj.keys() != {"metric", "id"} or not isinstance(obj["id"], str)
             or not obj["id"] or not isinstance(obj["metric"], str) or obj["metric"] not in METRICS):
         raise ValueError("objective needs an id and one of " + ", ".join(METRICS))
+    if "intent" in spec:
+        validate_intent(spec["intent"], obj)
     limits = spec.get("protect_routes", {})
     if not isinstance(limits, dict):
         raise ValueError("protect_routes maps edge IDs to permitted length increases in points")
@@ -143,9 +146,15 @@ def evidence(directory, objective, profile):
     write(directory / "scan.json", scan)
     shared = {(owner, role, *sorted((edge1, edge2))) for (owner, role), ends in junctions.items()
               for (edge1, p), (edge2, q) in combinations(ends, 2) if p == q}
+    shared_lengths, shared_errors = Counter(), Counter()
+    for run in scan["shared_runs"]:
+        pair = tuple(sorted(run["edge_ids"]))
+        shared_lengths[pair] += run["length_pt"]
+        shared_errors[pair] += run.get("length_error_pt", 0)
     return {"value": value, "crossings": crossings(spines),
             "visible_crossings": Counter(tuple(sorted(c["edge_ids"])) for c in scan["crossings"]),
-            "shared_ends": shared,
+            "shared_lengths": shared_lengths, "shared_errors": shared_errors, "shared_ends": shared,
+            "uncertain_pairs": {tuple(sorted(ids)) for ids in scan["coverage"]["uncertain_curve_pairs"]},
             "routes": {k: r["length_pt"] for k, r in routes.items()},
             "checks": {(c["metric"], c["id"]): c["status"] for c in reading["checks"]} if reading else {},
             "model": model}
@@ -170,7 +179,13 @@ def regressions(before, after, protected):
         issues.append("More proper orthogonal spine crossings")
     for pair, count in sorted(after["visible_crossings"].items()):
         if count > before["visible_crossings"][pair]:
-            issues.append(f"{pair[0]} / {pair[1]}: more crossings between visible straight segments")
+            issues.append(f"{pair[0]} / {pair[1]}: more crossings between drawn paths")
+    for pair, length in sorted(after["shared_lengths"].items()):
+        uncertainty = before["shared_errors"][pair] + after["shared_errors"][pair]
+        if length - before["shared_lengths"][pair] > uncertainty + EPS:
+            issues.append(f"{pair[0]} / {pair[1]}: longer shared stroke")
+    for pair in sorted(after["uncertain_pairs"] - before["uncertain_pairs"]):
+        issues.append(f"{pair[0]} / {pair[1]}: route contact became unresolved")
     for owner, role, left, right in sorted(after["shared_ends"] - before["shared_ends"]):
         issues.append(f"{owner}: {left} and {right} now share an {role} attachment")
     for edge, allowance in protected.items():
@@ -226,6 +241,8 @@ def improve(source, spec, output, rxvm, replay_image, *, limit=6, profile=None):
         baseline = stage / "baseline"
         diagram_edits.render(source, baseline, rxvm, replay_image)
         first = evidence(baseline, objective, profile)
+        if "intent" in spec:
+            validate_intent(spec["intent"], objective, first["model"])
         protected = spec.get("protect_routes", {})
         if protected.keys() - first["routes"].keys():
             raise ValueError("Unknown protected route")
@@ -261,6 +278,8 @@ def improve(source, spec, output, rxvm, replay_image, *, limit=6, profile=None):
                   "candidate_limit": limit, "available_candidates": len(requests), "candidates": results,
                   "selected": "selected/diagram.svg", "comparison": "comparison.svg",
                   "editable": "selected/editable.json", "replay": "selected/replay.json"}
+        if "intent" in spec:
+            report["intent"] = spec["intent"]
         write(stage / "decision.json", report)
         stage.rename(output)
     return report

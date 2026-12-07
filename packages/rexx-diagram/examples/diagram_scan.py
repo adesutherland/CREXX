@@ -1,13 +1,13 @@
 """Scan and crop matching cREXX SVG and geometry artifacts in world points."""
 
 from collections import defaultdict
-from itertools import combinations, product
+from itertools import combinations
 import json
 from math import isfinite
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from diagram_curve_geometry import CHORD_MAX_ERROR, Primitive
+from diagram_curve_geometry import CHORD_MAX_ERROR, Primitive, contact_tolerances, path_contacts
 from diagram_inspector import (
     SVG, PORT_TOLERANCE, InspectionError, Segment, collection, compare_pair, enclosing_frame_boxes,
     enclosing_frames, geometry_values, matches_point, measure_frame_clearances, orthogonal_route,
@@ -253,6 +253,23 @@ class Drawing:
                 raise InspectionError(f"{context}: expected one SVG path")
             rendered_path(paths[0], expected, context)
             check_arrow(paths[0], span.get("head"), context)
+            for role, point in (("source", points[0]), ("target", points[-1])):
+                owner = span.get(role)
+                if not isinstance(owner, str) or owner not in self.owner_bounds:
+                    raise InspectionError(f"{context}: unknown {role} owner")
+                offset = geometry_values(span.get(role + "_offset"), 2, context)
+                origin = self.owner_bounds[owner][:2]
+                if not matches_point(point, [a + b for a, b in zip(origin, offset)]):
+                    raise InspectionError(f"{context}: {role} offset differs from drawn endpoint")
+            texts = self.span_groups[id_].findall(SVG + "text")
+            label = span.get("label")
+            if not isinstance(label, str) or len(texts) != int(bool(label)):
+                raise InspectionError(f"{context}: SVG caption differs from geometry")
+            if label:
+                pos = geometry_values(span.get("label_position"), 2, context)
+                if (texts[0].text != label
+                        or svg_values([texts[0].get(k, "") for k in ("x", "y")], 2, context) != pos):
+                    raise InspectionError(f"{context}: SVG caption differs from geometry")
         for id_, box in self.boxes.items():
             expected = geometry_values([box.get(key) for key in RECT_KEYS], 4, f"Anchored box {id_!r}")
             drawn = svg_values([self.box_elements[id_].get(key, "") for key in RECT_KEYS], 4, f"Anchored box {id_!r}")
@@ -350,19 +367,17 @@ def endpoint_crowding(drawing, near_pt):
 
 
 def pair_readings(drawing, near_pt):
-    overlaps, crossings, shared = [], [], []
+    overlaps, crossings, shared, shared_runs, uncertain = [], [], [], [], []
     for edge_ids in combinations(sorted(drawing.edges), 2):
         runs, ends = compare_pair(edge_ids, drawing.attachments, drawing.segments, drawing.primitives)
         overlaps.extend(run for run in runs if run["centreline_distance"] <= near_pt or run["ink_gap"] <= 0)
         shared.extend(ends)
-        for first, second in product(*(drawing.segments[id_] for id_ in edge_ids)):
-            if first.axis == second.axis:
-                continue
-            if first.low < second.track < first.high and second.low < first.track < second.high:
-                point = (second.track, first.track) if first.axis == 0 else (first.track, second.track)
-                crossings.append({"edge_ids": edge_ids, "point": point,
-                                  "command_indices": [first.command_index, second.command_index]})
-    return overlaps, crossings, shared
+        contacts, coincidences, unresolved = path_contacts(*(drawing.primitives[id_] for id_ in edge_ids))
+        crossings.extend({"edge_ids": edge_ids, **contact} for contact in contacts)
+        shared_runs.extend({"edge_ids": edge_ids, **run} for run in coincidences)
+        if unresolved:
+            uncertain.append(list(edge_ids))
+    return overlaps, crossings, shared, shared_runs, uncertain
 
 
 def check_distance(value, name):
@@ -372,7 +387,7 @@ def check_distance(value, name):
 
 def drawing_report(drawing, near_pt):
     check_distance(near_pt, "Near-run threshold")
-    overlaps, crossings, shared = pair_readings(drawing, near_pt)
+    overlaps, crossings, shared, shared_runs, uncertain = pair_readings(drawing, near_pt)
     crowded, neighbours = endpoint_crowding(drawing, near_pt)
     frames = {id_: tuple(enclosing_frame_boxes(drawing.svg, edge, drawing.owners, drawing.frames, drawing.groups))
               for id_, edge in drawing.edges.items()}
@@ -386,9 +401,13 @@ def drawing_report(drawing, near_pt):
         "route_length_basis": "Orthogonal routing spine; endpoint distance is Manhattan distance",
         "routes": by_detour,
         "near_pt": near_pt, "overlaps": overlaps, "crossings": crossings, "shared_endpoints": shared,
+        "shared_runs": shared_runs,
         "crowded_ports": crowded, "nearby_ports": neighbours, "frame_clearances": borders,
         "coverage": {
-            "crossings": "Proper crossings between interiors of different straight SVG path commands",
+            "crossings": "Transverse crossings in the interiors of rendered line and cubic routes, including joins",
+            "shared_runs": "Coincident rendered centerline lengths, with dash phase excluded",
+            "curve_contact_tolerances": contact_tolerances(),
+            "uncertain_curve_pairs": uncertain,
             "overlaps": "Projected straight SVG runs within near_pt or with touching strokes; gaps exclude arrowheads and joins",
             "frame_clearances": "Visible enclosing-frame borders within 12 pt of straight SVG runs",
             "curved_edges": [id_ for id_, commands in sorted(drawing.commands.items())
@@ -539,6 +558,19 @@ def select(drawing, kind, value):
                 "port_point": point, "bounds": (*point, 0, 0), "edge_ids": ids,
                 "elements": [drawing.paths[id_] for id_ in ids]
                 + ([drawing.markers[owner, port]] if (owner, port) in drawing.markers else [])}
+    if kind == "span":
+        span = lookup(drawing.spans, value, "span")
+        owners = sorted({span["source"], span["target"]})
+        points = native_points(span, value)
+        # Keep the owners as context. Allow room for a centered native caption.
+        boxes = [bounds_for(points), *(drawing.owner_bounds[owner] for owner in owners)]
+        if span["label"]:
+            x, y = span["label_position"]
+            width = 12 * len(span["label"])
+            boxes.append((x - width / 2, y - 12, width, 16))
+        return {"title": span["label"] or value, "kind": kind, "id": value, "owners": owners,
+                "span_ids": [value], "bounds": union(boxes), "edge_ids": [],
+                "elements": [drawing.span_groups[value], *(drawing.groups[owner] for owner in owners)]}
     if kind == "edge":
         lookup(drawing.edges, value, "edge")
         ids, title, path_fields = [value], value, {}
@@ -556,14 +588,14 @@ def select(drawing, kind, value):
             "elements": [drawing.paths[id_] for id_ in ids] + [drawing.groups[id_] for id_ in owners]}
 
 
-def inspect(svg, geometry, *, node=None, frame=None, edge=None, port=None, path=None, rect=None,
+def inspect(svg, geometry, *, node=None, frame=None, edge=None, span=None, port=None, path=None, rect=None,
             output, padding_pt=PADDING_PT):
     """Write an SVG crop with the original marks highlighted by one selector."""
     check_distance(padding_pt, "Crop padding")
     selectors = [(kind, value) for kind, value in (("node", node), ("frame", frame), ("edge", edge),
-                 ("port", port), ("path", path), ("rect", rect)) if value is not None]
+                 ("span", span), ("port", port), ("path", path), ("rect", rect)) if value is not None]
     if len(selectors) != 1:
-        raise InspectionError("Choose exactly one node, frame, edge, port, directed path or rectangle")
+        raise InspectionError("Choose exactly one node, frame, edge, span, port, directed path or rectangle")
     kind, value = selectors[0]
     if kind in ("port", "path") and (not isinstance(value, (tuple, list)) or len(value) != 2
                                     or any(not isinstance(id_, str) or not id_ for id_ in value)):
@@ -586,6 +618,7 @@ def inspect(svg, geometry, *, node=None, frame=None, edge=None, port=None, path=
                     "bounds": drawing.owner_bounds[id_],
                     "ports": {port: point for (owner, port), point in sorted(drawing.ports.items()) if owner == id_}}
                    for id_ in selected["owners"]],
+        "spans": [drawing.spans[id_] for id_ in selected.get("span_ids", [])],
         "routes": [{**drawing.routes[id_], "drawn_bounds": edge_bounds(drawing, id_),
                     "drawn_commands": drawing.commands[id_],
                     "straight_measurement_unsupported": drawing.unsupported.get(id_)}
@@ -599,7 +632,7 @@ def scan_command(args):
 
 def inspect_command(args):
     return inspect(args.svg, args.geometry or args.svg.with_suffix(".json"),
-                   node=args.node, frame=args.frame, edge=args.edge, port=args.port, path=args.path,
+                   node=args.node, frame=args.frame, edge=args.edge, span=args.span, port=args.port, path=args.path,
                    rect=args.rect, output=args.output, padding_pt=args.padding_pt)
 
 
@@ -616,6 +649,7 @@ def bind(subparsers):
     selector.add_argument("--node", metavar="ID", help="crop one node")
     selector.add_argument("--frame", metavar="ID", help="crop one frame")
     selector.add_argument("--edge", metavar="ID", help="show a connector and its endpoint owners")
+    selector.add_argument("--span", metavar="ID", help="show a UML relationship, message or timed segment and its owners")
     selector.add_argument("--port", nargs=2, metavar=("OWNER", "PORT"), help="show a named port and its local routes")
     selector.add_argument("--path", nargs=2, metavar=("SOURCE", "TARGET"), help="show directed routes between owners")
     selector.add_argument("--rect", nargs=4, type=float, metavar=("X", "Y", "WIDTH", "HEIGHT"),

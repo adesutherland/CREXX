@@ -70,11 +70,36 @@ if(MODE STREQUAL "tools")
     consumer(reading_profiles "${SOURCE_ROOT}/examples/rexx/reading_profiles.crexx"
         "${OUTPUT_ROOT}/profiles" RXDIAGRAM_READING_PROFILES_OK)
 endif()
-if(MODE MATCHES "^(all|compare|authoring|uml|parcel|review)$")
+if(MODE MATCHES "^(all|compare|authoring|uml|parcel|review|tools)$")
     compile_module(rexx/diagram_shapes)
 endif()
-if(MODE MATCHES "^(all|compare|authoring|uml|review)$")
+if(MODE MATCHES "^(all|compare|authoring|uml|review|tools)$")
     compile_module(rexx/diagram_text)
+endif()
+if(MODE STREQUAL "tools")
+    foreach(module diagram_uml_structure diagram_uml_behavior diagram_sequence)
+        compile_module(rexx/${module})
+    endforeach()
+    compile_module(examples/rexx/uml_objects)
+    foreach(family structure behavior)
+        prepare_program(uml_${family} "${SOURCE_ROOT}/examples/rexx/uml_${family}.crexx"
+            "${diagram_shapes}" "${diagram_text}" "${diagram_uml_${family}}")
+    endforeach()
+    prepare_program(object_example "${SOURCE_ROOT}/examples/rexx/object_example.crexx"
+        "${diagram_shapes}" "${diagram_text}" "${uml_objects}")
+    prepare_program(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx"
+        "${diagram_shapes}" "${diagram_text}" "${diagram_sequence}")
+endif()
+if(MODE STREQUAL "uml_suite")
+    set(suite_dir "${OUTPUT_ROOT}/uml-suite")
+    set(suite_command "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
+        "DIAGRAM_RXVM=${TOOLS}/rxvm" "DIAGRAM_UML_IMAGE_DIR=${OUTPUT_ROOT}" "${PYTHON}")
+    run("UML gallery" ${suite_command} "${SOURCE_ROOT}/examples/uml_gallery.py" "${SOURCE_ROOT}/examples/uml" "${suite_dir}")
+    run("UML structure" ${suite_command} "${SOURCE_ROOT}/tests/check_uml_structure.py" "${TOOLS}/rxvm"
+        "${OUTPUT_ROOT}/uml_structure-linked.rxbin" "${SOURCE_ROOT}/examples/uml" "${suite_dir}")
+    run("UML behavior" ${suite_command} "${SOURCE_ROOT}/tests/check_uml_behavior.py" "${SOURCE_ROOT}"
+        "${TOOLS}/rxvm" "${OUTPUT_ROOT}/uml_behavior-linked.rxbin" "${suite_dir}")
+    run("UML purpose and catalogue" ${suite_command} "${SOURCE_ROOT}/tests/check_uml_suite.py" "${suite_dir}")
 endif()
 if(MODE MATCHES "^(all|parcel|review)$")
     set(parcel_dir "${OUTPUT_ROOT}/parcel")

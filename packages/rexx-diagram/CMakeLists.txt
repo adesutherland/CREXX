@@ -90,7 +90,7 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     set(_diagram_module_commands)
     # Compile serially within the private import root. Shapes precede text, and
     # both precede sequence. No partially written image is scanned by another rxc.
-    foreach(_module diagram_shapes diagram_text diagram_sequence diagram_positioners)
+    foreach(_module diagram_shapes diagram_text diagram_sequence diagram_positioners diagram_uml_structure diagram_uml_behavior)
         set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
         set(_stem "${_diagram_imports}/${_module}")
         list(APPEND _diagram_module_sources "${_source}")
@@ -124,6 +124,11 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx
         examples/service.diagram examples/run_installed_service.cmake
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
+    install(FILES examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
+        examples/rexx/uml_objects.crexx examples/rexx/object_example.crexx examples/rexx/sequence_example.crexx
+        DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
+    install(DIRECTORY examples/uml/ DESTINATION share/crexx/diagram/examples/uml
+        COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.uml" PATTERN "*.sequence" PATTERN "*.objects" PATTERN "*.md")
 endif()
 
 if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
@@ -142,6 +147,9 @@ if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
         DEPENDS diagram_provider VERBATIM)
     add_custom_target(rexx_diagram_review
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=review -P "${_diagram_driver}"
+        DEPENDS rexx_diagram_tools VERBATIM)
+    add_custom_target(rexx_diagram_uml_suite
+        COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=uml_suite -P "${_diagram_driver}"
         DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_example
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=example -P "${_diagram_driver}"

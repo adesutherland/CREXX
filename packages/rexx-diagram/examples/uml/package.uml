@@ -1,0 +1,15 @@
+uml 1 package
+// Purpose: Explain import visibility and package dependencies in the circulation model.
+// Audience: Model maintainer
+// Question: Which package does SelfCheck import?
+// Question: Which package does Circulation access?
+// Question: Which other package depends on Circulation?
+// Which namespaces re-export the circulation model and which only use its names privately?
+package self-check 0 0 SelfCheck
+package circulation 319 0 Circulation
+package catalogue 642 0 Catalogue
+package staff 319 165 StaffPortal
+
+import self-check-circulation self-check east circulation west
+access circulation-catalogue circulation east catalogue west
+import staff-circulation staff north circulation south

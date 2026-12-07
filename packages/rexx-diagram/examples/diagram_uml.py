@@ -1,0 +1,176 @@
+"""Render editable UML sources with the Rexx package and prepare a purpose brief."""
+
+from pathlib import Path
+import shutil
+import subprocess
+
+from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
+from diagram_inspector import collection
+from uml_views import SELECTION, VIEWS
+
+
+def source_info(path):
+    header = None
+    info = {}
+    declarations = []
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if line.startswith("//"):
+            tag, _, value = line[2:].strip().partition(":")
+            if tag.lower() in ("purpose", "audience") and value.strip():
+                info[tag.lower()] = value.strip()
+            elif tag.lower() == "question" and value.strip():
+                info.setdefault("reading_questions", []).append(value.strip())
+        elif line and header is None:
+            header = line.split()
+        elif line:
+            declarations.append({"line": number, "declaration": line})
+    if header == ["sequence", "1"]:
+        kind = "sequence"
+    elif header == ["diagram", "1"] and Path(path).suffix == ".objects":
+        kind = "object"
+    elif header and len(header) == 3 and header[:2] == ["uml", "1"] and header[2] in VIEWS:
+        kind = header[2]
+        if kind in ("object", "sequence"):
+            raise ValueError(f"{kind} uses its existing native source format")
+    else:
+        raise ValueError("Expected uml 1 KIND, a .objects file beginning with diagram 1, or sequence 1")
+    return {"kind": kind, "declarations": declarations, **info}
+
+
+def route_inventory(geometry):
+    if not isinstance(geometry, dict) or geometry.get("units") != "pt" or geometry.get("version") != 1:
+        raise ValueError("Expected native diagram geometry in world points")
+    owners = {}
+    for key in ("nodes", "containers"):
+        for identity, obj in collection(geometry, key, required=key == "nodes").items():
+            if identity in owners:
+                raise ValueError(f"Duplicate owner ID {identity!r}")
+            owners[identity] = text(obj.get("label"), "label", empty=True)
+    relations = []
+    for key in ("edges", "spans"):
+        for edge in collection(geometry, key, required=key == "edges").values():
+            if edge.get("line") == "guide":
+                continue
+            if any(not isinstance(edge.get(role), str) or edge[role] not in owners for role in ("source", "target")):
+                raise ValueError(f"Missing owner of relation {edge['id']!r}")
+            relations.append({"id": edge["id"], "representation": "routed-edge" if key == "edges" else "span",
+                              "from": edge["source"], "to": edge["target"], "label": edge.get("label", "")})
+    return {"owners": owners, "relations": relations}
+
+
+def brief(purpose=None, audience=None, kind=None, geometry=None, source=None):
+    if kind and kind != "graph" and kind not in VIEWS:
+        raise ValueError(f"Unknown diagram kind {kind!r}")
+    data = {
+        "purpose": purpose, "audience": audience, "kind": kind,
+        "selection_questions": SELECTION,
+        "route_questions": [
+            "Which relationship or chain must the reader follow to answer the purpose?",
+            "Which visible mark makes that chain difficult to follow at the intended size?",
+            "Which other relationship would become misleading or harder to trace after this edit?",
+        ],
+    }
+    if geometry is not None:
+        data["model"] = route_inventory(geometry)
+    if kind in VIEWS:
+        data["view"] = VIEWS[kind].describe()
+        data["reading_questions"] = (source or {}).get("reading_questions", VIEWS[kind].questions)
+    elif kind is None:
+        data["available_views"] = {k: view.describe() for k, view in VIEWS.items()}
+    if source:
+        data["source_evidence"] = source["declarations"]
+    return data
+
+
+def renderer(kind):
+    if kind == "object":
+        return "object_example", "objects", "RXDIAGRAM_OBJECTS_OK"
+    if kind == "sequence":
+        return "sequence_example", "sequence", "RXDIAGRAM_SEQUENCE_OK"
+    family = "structure" if VIEWS[kind].family == "Structure" else "behavior"
+    return f"uml_{family}", "diagram", "RXDIAGRAM_UML_OK"
+
+
+def render(source, output, *, purpose=None, audience=None, rxvm=None, images=None):
+    source = Path(source).resolve()
+    info = source_info(source)
+    kind = info["kind"]
+    program, stem, marker = renderer(kind)
+    vm = runtime_path(rxvm, "DIAGRAM_RXVM")
+    image = runtime_path(images, "DIAGRAM_UML_IMAGE_DIR") / f"{program}-linked.rxbin"
+    if not image.is_file():
+        raise ValueError(f"Missing {image.name}; build rexx_diagram_tools in the configured component")
+    with stage_output(output) as (dest, _scratch):
+        args = [dest, source] if kind in ("object", "sequence") else [source, dest]
+        try:
+            result = subprocess.run([vm, image, "-a", *args], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"{kind} rendering timed out") from exc
+        if result.returncode or marker not in result.stdout.splitlines():
+            raise ValueError(f"{kind}: {(result.stdout + result.stderr).strip() or 'renderer failed'}")
+        if stem != "diagram":
+            for suffix in (".svg", ".json"):
+                (dest / (stem + suffix)).rename(dest / ("diagram" + suffix))
+        geometry = read_json(dest / "diagram.json")
+        source_name = "source" + ({"object": ".objects", "sequence": ".sequence"}.get(kind, ".uml"))
+        shutil.copyfile(source, dest / source_name)
+        context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info)
+        write_json(dest / "brief.json", context)
+        profile = read_json(image.parent / "profiles/reading-graph.json")
+        profile.update(id=f"uml-{kind}", notation=kind, task=" ".join(context["reading_questions"]), path=[])
+        write_json(dest / "reading-profile.json", profile)
+    output = Path(output)
+    return {"kind": kind, **{k: str(output / filename) for k, filename in (
+        ("svg", "diagram.svg"), ("geometry", "diagram.json"), ("source", source_name),
+        ("brief", "brief.json"), ("profile", "reading-profile.json"))}}
+
+
+def validate_intent(intent, objective, geometry=None):
+    """Check an externally reasoned purpose decision without guessing intent from labels."""
+    fields(intent, ("purpose", "rationale", "priority_path"), ("kind", "audience"), "intent")
+    for key in ("purpose", "rationale", "kind", "audience"):
+        if key in intent and not text(intent[key], key).strip():
+            raise ValueError(f"Blank intent {key}")
+    if "kind" in intent and intent["kind"] not in {*VIEWS, "graph"}:
+        raise ValueError("Unknown view in intent")
+    path = intent["priority_path"]
+    if not isinstance(path, list) or not path or any(not isinstance(k, str) or not k for k in path):
+        raise ValueError("intent.priority_path requires an ordered list of routed edge IDs")
+    if geometry is None:
+        return
+    edges = {e["id"]: e for e in geometry["edges"]}
+    if any(k not in edges for k in path):
+        raise ValueError("Unknown routed edge on intent.priority_path")
+    if any(edges[a]["target"] != edges[b]["source"] for a, b in zip(path, path[1:])):
+        raise ValueError("intent.priority_path must be a continuous directed walk")
+    if objective["metric"] == "arrival_separation":
+        aligned = any(edges[k]["target"] == objective["id"] for k in path)
+    else:
+        aligned = objective["id"] in path
+    if not aligned:
+        raise ValueError("The objective must measure a route or arrival on the chosen priority path")
+
+
+def bind(commands):
+    p = commands.add_parser("uml", help="Render one UML source and return a purpose brief.")
+    p.add_argument("source", type=Path)
+    p.add_argument("output", type=Path)
+    p.add_argument("--purpose", help="Reader's purpose, overriding the source comment")
+    p.add_argument("--audience", help="Intended audience, overriding the source comment")
+    p.set_defaults(handler=lambda a: render(a.source, a.output, purpose=a.purpose, audience=a.audience))
+
+    p = commands.add_parser("brief", help="Give an LLM view-selection questions, reading tasks and model evidence.")
+    p.add_argument("--source", type=Path, help="UML source with an optional // Purpose: or // Audience: comment")
+    p.add_argument("--geometry", type=Path, help="Native geometry JSON containing stable relationship IDs")
+    p.add_argument("--purpose", help="Purpose inferred from the request or known documentation context")
+    p.add_argument("--audience")
+    p.add_argument("--kind", choices=[*VIEWS, "graph"], help="Limit questions to a known notation")
+
+    def from_args(a):
+        info = source_info(a.source) if a.source else {}
+        if a.kind and info.get("kind", a.kind) != a.kind:
+            raise ValueError("The requested kind disagrees with the UML source")
+        return brief(a.purpose or info.get("purpose"), a.audience or info.get("audience"),
+                     a.kind or info.get("kind"), read_json(a.geometry) if a.geometry else None, info)
+    p.set_defaults(handler=from_args)

@@ -1,0 +1,16 @@
+uml 1 deployment
+// Purpose: Locate the circulation software and catalogue data on their execution nodes.
+// Audience: Library operations engineer
+// Question: Where is the kiosk client deployed?
+// Question: Which artifact runs in the circulation environment?
+// Question: Which connection links the runtime to the catalogue host?
+// Where does each executable or data artifact run, and what connects the hosts?
+device kiosk 0 0 Branch kiosk
+deployed kiosk kiosk-ui.rxbin
+environment runtime 328 0 Circulation runtime
+deployed runtime lending-api.rxbin
+device database 700 0 Catalogue host
+deployed database catalogue.db
+
+communication kiosk-runtime kiosk east runtime west HTTPS
+communication runtime-database runtime east database west TLS / PostgreSQL

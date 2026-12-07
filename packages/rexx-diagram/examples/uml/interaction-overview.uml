@@ -1,0 +1,21 @@
+uml 1 interaction-overview
+// Purpose: Select the next interaction after the membership check during lending.
+// Audience: Service designer
+// Question: Which interaction is referenced first?
+// Question: Which interaction follows an eligible result?
+// Question: Where does the restricted path go before completion?
+// Interaction nodes reference other interactions by name.
+initial start 0 0
+interaction eligibility 0 1 Check membership
+decision result 0 2
+interaction checkout 0 3 Check out a copy
+interaction explain 1 2 Explain borrowing limits
+merge finish 0 4
+final end 0 5
+flow begin start eligibility
+flow checked eligibility result
+flow eligible result checkout [eligible]
+flow restricted result explain [restricted]
+flow lent checkout finish
+flow explained explain finish
+flow complete finish end

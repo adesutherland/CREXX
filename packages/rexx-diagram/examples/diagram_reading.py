@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from html import unescape
 from itertools import combinations
 import json
-from math import hypot
 import os
 from pathlib import Path
 import re
@@ -15,8 +14,10 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
+from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
+from uml_views import VIEWS
 from diagram_inspector import (
-    SVG, collection, geometry_values, indexed, matches_point, owner_box, rendered_path,
+    SVG, collection, geometry_values, indexed, owner_box, rendered_path,
     svg_collection, svg_values,
 )
 
@@ -32,7 +33,6 @@ THRESHOLDS = {
 SVG_TAGS = {"svg", "g", "title", "defs", "marker", "clipPath", "path", "rect", "text", "circle"}
 REFERENCE = re.compile(r"url\(#([A-Za-z][A-Za-z0-9_-]*)\)")
 MARKERS = {"filled": "url(#arrow)", "open": "url(#arrow-open)", "none": None}
-EPSILON = 1e-6
 
 
 def read_json(path):
@@ -48,8 +48,8 @@ def validate_profile(profile):
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
-    if profile["notation"] not in ("graph", "sequence"):
-        raise ValueError("Reading notation must be graph or sequence")
+    if not isinstance(profile["notation"], str) or profile["notation"] not in {*VIEWS, "graph"}:
+        raise ValueError("Reading notation must be graph or a supported UML kind")
     for name in ("id", "task"):
         if not isinstance(profile[name], str) or not profile[name].strip():
             raise ValueError(f"Reading profile needs a nonempty {name}")
@@ -149,14 +149,16 @@ class Drawing:
         spans = collection(model, "spans")
         boxes = collection(model, "anchored_boxes")
         sequence = profile["notation"] == "sequence"
-        if (sequence and (edges or frames or not spans)) or (not sequence and (spans or boxes)):
+        if (sequence and (edges or frames or not spans)) or (profile["notation"] == "graph" and (spans or boxes)):
             raise ValueError("Reading supports native dependency graphs and synchronous sequences")
+        if edges.keys() & spans.keys():
+            raise ValueError("Reading path IDs must distinguish spans and routed edges")
         if nodes.keys() & frames.keys():
             raise ValueError("Node and frame IDs must be distinct")
         groups = svg_collection(self.svg, "g", "data-id", nodes.keys() | frames.keys())
         paths = svg_collection(self.svg, "path", "data-id", edges.keys())
         span_groups = svg_collection(self.svg, "g", "data-span-id", spans.keys())
-        self.boxes = boxes
+        self.boxes = boxes if sequence else {}
         self.labels = []
         self.routes = {}
         for kind, owners in (("node", nodes), ("frame", frames)):
@@ -201,11 +203,12 @@ class Drawing:
             caption = span.get("label")
             text = group.find(SVG + "text")
             if caption != "" or text is not None:
-                add_label(self.labels, f"message:{id_}", text, caption)
+                label_kind = "message" if sequence else "span"
+                add_label(self.labels, f"{label_kind}:{id_}", text, caption)
 
         rectangles = svg_collection(self.svg, "rect", "data-box-id", boxes.keys())
         for id_, box in boxes.items():
-            context = f"Activation {id_!r}"
+            context = f"Anchored rectangle {id_!r}"
             keys = ("x", "y", "width", "height")
             actual = svg_values([rectangles[id_].get(key, "") for key in keys], 4, context)
             expected = geometry_values([box.get(key) for key in keys], 4, context)
@@ -213,6 +216,8 @@ class Drawing:
             if (actual != expected or min(expected[2:]) <= 0
                     or not isinstance(owner, str) or owner not in nodes):
                 raise ValueError(f"{context}: expected a matched rectangle and participant")
+            if not sequence:
+                continue
             call = self.routes.get(id_.removeprefix("activation-"))
             if not id_.startswith("activation-") or call is None or call.head != "filled" or call.target != owner:
                 raise ValueError(f"{context}: expected a native synchronous call activation")
@@ -251,95 +256,24 @@ class Drawing:
         return result
 
 
-def cross(a, b):
-    return a[0] * b[1] - a[1] * b[0]
-
-
-def delta(a, b):
-    return (a[0] - b[0], a[1] - b[1])
-
-
-def within(a, b):
-    return (max(a) >= min(b) - EPSILON and max(b) >= min(a) - EPSILON)
-
-
-def line_contacts(a, b):
-    """Return transverse contact candidates and collinear projected intervals."""
-    av, bv = delta(a[1], a[0]), delta(b[1], b[0])
-    alen, blen = hypot(*av), hypot(*bv)
-    if min(alen, blen) <= EPSILON:
-        return None, None
-    denominator = cross(av, bv)
-    offset = delta(b[0], a[0])
-    if abs(denominator) > EPSILON * alen * blen:
-        u = cross(offset, bv) / denominator
-        v = cross(offset, av) / denominator
-        if -EPSILON / alen <= u <= 1 + EPSILON / alen and -EPSILON / blen <= v <= 1 + EPSILON / blen:
-            return tuple(p + u * d for p, d in zip(a[0], av)), None
-    elif abs(cross(offset, av)) <= EPSILON * alen:
-        axis = int(abs(av[1]) > abs(av[0]))
-        left = max(min(p[axis] for p in a), min(p[axis] for p in b))
-        right = min(max(p[axis] for p in a), max(p[axis] for p in b))
-        if right - left > EPSILON:
-            points = [tuple(p + (at - a[0][axis]) / av[axis] * d for p, d in zip(a[0], av))
-                      for at in (left, right)]
-            return None, points
-    return None, None
-
-
-def rays(point, parts):
-    result = []
-    for start, end in (part for part in parts if len(part) == 2):
-        line = delta(end, start)
-        length = hypot(*line)
-        if length <= EPSILON or abs(cross(delta(point, start), line)) > EPSILON * length:
-            continue
-        if not all(within((p,), (a, b)) for p, a, b in zip(point, start, end)):
-            continue
-        for end_point in (start, end):
-            vector = delta(end_point, point)
-            if hypot(*vector) > EPSILON:
-                result.append(vector)
-    return result
-
-
-def proper_crossing(point, a, b):
-    # Require two incident rays from each route. Mere endpoint contacts and
-    # turns through the same quadrant do not separate either route's rays.
-    ar, br = rays(point, a), rays(point, b)
-    if len(ar) != 2 or len(br) != 2:
-        return False
-    # Four rays alternate around the intersection exactly when the endpoints
-    # of four unit-radius chords cross in the interior of the common circle.
-    chord_a, chord_b = (tuple(tuple(value / hypot(*v) for value in v) for v in arms)
-                        for arms in (ar, br))
-    contact, _ = line_contacts(chord_a, chord_b)
-    return contact is not None and all(
-        not matches_point(contact, endpoint) for endpoint in (*chord_a, *chord_b)
-    )
-
-
 def trace_pair(a, b, scale):
-    candidates, shared, uncertain = [], [], False
-    for first_index, first in enumerate(a.parts):
-        for second_index, second in enumerate(b.parts):
-            if not all(within(p, q) for p, q in zip(zip(*first), zip(*second))):
-                continue
-            if len(first) != 2 or len(second) != 2:
-                uncertain = True
-                continue
-            contact, run = line_contacts(first, second)
-            if contact is not None and not any(matches_point(contact, p) for p in candidates):
-                candidates.append(contact)
-            if run is not None:
-                shared.append({"from_pt": run[0], "to_pt": run[1], "segments": [first_index, second_index],
-                               "length_px": hypot(*delta(run[1], run[0])) * scale})
+    crossings, shared, uncertain = path_contacts(
+        [Primitive(i, points) for i, points in enumerate(a.parts)],
+        [Primitive(i, points) for i, points in enumerate(b.parts)],
+    )
+    runs = []
+    for run in shared:
+        detail = {"from_pt": run["from_pt"], "to_pt": run["to_pt"], "segments": run["command_indices"],
+                  "length_px": run["length_pt"] * scale}
+        if "length_error_pt" in run:
+            detail["length_error_px"] = run["length_error_pt"] * scale
+        runs.append(detail)
     return {
         "peer": b.id,
-        "proper_crossings_pt": [p for p in candidates if proper_crossing(p, a.parts, b.parts)],
-        "shared_runs": shared,
+        "proper_crossings_pt": [contact["point"] for contact in crossings],
+        "shared_runs": runs,
         "uncertain_curve_contacts": uncertain,
-        "dash_phase_unmeasured": bool(shared) and (a.dashed or b.dashed),
+        "dash_phase_unmeasured": bool(runs) and (a.dashed or b.dashed),
     }
 
 
@@ -450,19 +384,26 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
         pairs = [trace_pair(route, other, scale) for other in drawing.routes.values() if other.id != id_]
         curve_unknown = any(pair["uncertain_curve_contacts"] for pair in pairs)
         evidence = {"pairs": [pair for pair in pairs if pair["proper_crossings_pt"] or pair["shared_runs"]
-                               or pair["uncertain_curve_contacts"]], "peer_count": len(pairs)}
+                               or pair["uncertain_curve_contacts"]], "peer_count": len(pairs),
+                    "contact_tolerances": contact_tolerances()}
         count = sum(len(pair["proper_crossings_pt"]) for pair in pairs)
         limit = limits["max_crossings"]
         check("path-crossings", id_, count, limit, "count", evidence, upper=True, reason=(
-            "Some curved command envelopes intersect another route; exact contacts are unmeasured"
+            "Some rendered path contacts could not be resolved at the reported tolerances"
         ) if curve_unknown and count <= limit else None)
-        length = sum(run["length_px"] for pair in pairs if not pair["dash_phase_unmeasured"]
-                     for run in pair["shared_runs"])
+        measured_runs = [run for pair in pairs if not pair["dash_phase_unmeasured"]
+                         for run in pair["shared_runs"]]
+        length = sum(run["length_px"] for run in measured_runs)
+        length_error = sum(run.get("length_error_px", 0) for run in measured_runs)
         limit = limits["max_shared_stroke_px"]
         unknown = curve_unknown or any(pair["dash_phase_unmeasured"] for pair in pairs)
-        check("path-shared-stroke", id_, length, limit, "css-px", evidence, upper=True, reason=(
-            "Coincidence on potential curve contacts or shared dashed runs is unmeasured"
-        ) if unknown and length <= limit else None)
+        reason = None
+        if length - length_error <= limit < length + length_error:
+            reason = "The shared-length error interval straddles the threshold"
+        elif unknown and length - length_error <= limit:
+            reason = "Some rendered path contacts or shared dashed runs are unmeasured"
+        check("path-shared-stroke", id_, length, limit, "css-px",
+              {**evidence, "length_error_px": length_error}, upper=True, reason=reason)
 
     return {
         "version": 1, "profile": profile, "inputs": {"svg": str(svg), "geometry": str(geometry)},
@@ -484,8 +425,8 @@ def run(args):
 def bind(subparsers):
     parser = subparsers.add_parser(
         "assess", help=__doc__, description=(
-            "Evaluate a Rexx-authored graph or synchronous sequence profile in local Chrome or Chromium. "
-            "An empty path selects all graph edges or sequence messages. Pass CHROME in the environment "
+            "Evaluate a graph or UML reading profile in local Chrome or Chromium. "
+            "An empty path selects all routes and notation spans. Pass CHROME in the environment "
             "if the executable is outside its usual location."
         ),
     )

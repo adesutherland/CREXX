@@ -1,0 +1,18 @@
+diagram 1
+// Purpose: Show the concrete objects participating in one active loan.
+// Audience: A developer checking a loan snapshot
+// Question: What is the state of loan42?
+// Question: Which member instance holds the loan?
+// Question: Which copy and barcode appear at the other end?
+theme daylight #F8FAFC #EFF4F5 #7B8995 #40576B #273746
+paint daylight member #E7F3F1 #467B75
+paint daylight record #F0ECF7 #7A6695
+paint daylight stock #F6F1E8 #8B7757
+routing rounded adaptive
+node reader object member ada : Member | card = M17
+node loan object record loan42 : Loan | state = active | due = 21 May
+node copy object stock copy7 : BookCopy | barcode = B7
+edge member-loan reader east loan west
+head member-loan none
+edge loan-copy loan east copy west
+head loan-copy none

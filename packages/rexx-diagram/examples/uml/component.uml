@@ -1,0 +1,17 @@
+uml 1 component
+// Purpose: Show how the self-check kiosk reaches the catalogue through software interfaces.
+// Audience: Integration engineer
+// Question: Which interface does the kiosk use?
+// Question: Which component realises ILending?
+// Question: Through which interface does Loan service depend on Catalogue?
+// What does the kiosk depend on, and which component implements each interface?
+component kiosk 0 0 Self-check kiosk
+interface lending 316 0 ILending
+component service 610 0 Loan service
+interface lookup 316 170 ICatalogLookup
+component catalogue 610 170 Catalogue
+
+usage kiosk-lending kiosk east lending west
+realization service-lending service west lending east
+usage service-lookup service south lookup north
+realization catalogue-lookup catalogue west lookup east

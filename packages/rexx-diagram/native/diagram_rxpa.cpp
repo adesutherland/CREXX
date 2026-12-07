@@ -155,7 +155,7 @@ enum class Operation { create, add_node, set_node_drawing, add_edge, rebind_edge
                        set_connector_style, set_connector_spacing, set_theme,
                        add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
                        positioner_name, positioner_capabilities, position,
-                       set_position, reject_positions, positions_status, positions_diagnostic,
+                       set_position, position_point, reject_positions, positions_status, positions_diagnostic,
                        node_ids, node_parents, container_ids, container_parents, container_padding,
                        widths, heights, edge_sources, edge_targets, edge_ids, edge_source_ids, edge_target_ids,
                        edge_source_ports, edge_target_ports, previous_x, previous_y,
@@ -387,6 +387,19 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         }
         case Operation::positions_status:
             integer(result, resource(args[0], Kind::positions).positions->diagnostic.code); break;
+        case Operation::position_point: {
+            const auto &candidate = *resource(args[0], Kind::positions).positions;
+            const auto id = input(args[1], "positions.point", 256);
+            const auto &nodes = candidate.input->nodes;
+            std::size_t index = 0;
+            while (index < nodes.size() && nodes[index].id != id) ++index;
+            const bool available = !candidate.diagnostic.code && index < nodes.size() && candidate.assigned[index];
+            array(result, available ? 2 : 0, [&](rxpa_attribute_value item, std::size_t axis) {
+                const auto &point = candidate.points[index];
+                SETFLOAT(item, axis ? point.y : point.x);
+            });
+            break;
+        }
         case Operation::positions_diagnostic:
             publish_diagnostic(result, resource(args[0], Kind::positions).positions->diagnostic); break;
         case Operation::container_ids:
@@ -575,6 +588,7 @@ DIAGRAM_METHOD(positioner_name, positioner_name)
 DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
 DIAGRAM_METHOD(native_position, position)
 DIAGRAM_METHOD(set_position, set_position)
+DIAGRAM_METHOD(position_point, position_point)
 DIAGRAM_METHOD(reject_positions, reject_positions)
 DIAGRAM_METHOD(positions_status, positions_status)
 DIAGRAM_METHOD(positions_diagnostic, positions_diagnostic)
@@ -699,6 +713,7 @@ ADDMETHODPROC(set_connector_style, "diagram.document", "set_connector_style", ".
 ADDMETHODPROC(set_connector_spacing, "diagram.document", "set_connector_spacing", ".int", "mode=.string");
 ADDMETHODPROC(set_theme, "diagram.document", "set_theme", ".int", "canvas=.string,frame_fill=.string,frame_stroke=.string,connector=.string,text=.string");
 ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
+ADDMETHODPROC(position_point, "diagram.positions", "point", ".float[*]", "id=.string");
 ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_id=.string,message=.string");
 ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");
 ADDMETHODPROC(positions_diagnostic, "diagram.positions", "diagnostic", ".diagram..diagnostic", "");

@@ -1,0 +1,16 @@
+sequence 1
+// Purpose: Trace the calls and replies when a member borrows an available copy.
+// Audience: Checkout developer
+// Question: Who checks availability?
+// Question: Which participant records the loan during a self-call?
+// Question: Which reply reaches the lending desk?
+activations on
+participant desk Lending desk
+participant loans Loan service
+participant stock Catalogue
+call borrow desk loans Borrow copy
+call check loans stock Check availability
+reply available stock loans Available
+call record loans loans Record loan
+reply saved loans loans Loan recorded
+reply confirmed loans desk Confirm due date

@@ -9,12 +9,13 @@ import diagram_edits
 import diagram_improve
 import diagram_reading
 import diagram_scan
+import diagram_uml
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, prog="crexx-diagram")
     commands = parser.add_subparsers(dest="command", required=True)
-    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve):
+    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml):
         module.bind(commands)
     describe = commands.add_parser("discover", help="List commands, parameters and edit examples as JSON.")
 
@@ -27,10 +28,13 @@ def main(argv=None):
             "layout_modes": {"reroute": "keep working positions", "refine": "apply pins, relations and preferences",
                              "reflow": "compute fresh automatic placement"},
             "objectives": list(diagram_improve.METRICS),
+            "uml_kinds": list(diagram_uml.VIEWS),
             "edit_example": {"edits": [{"op": "move", "id": "ledger", "dx": 36, "dy": 0}], "layout": "reroute"},
             "improvement_example": {
                 "version": 1, "task": "Follow the two incoming lines separately.",
                 "objective": {"metric": "arrival_separation", "id": "ledger"},
+                "intent": {"kind": "graph", "purpose": "Trace how a released order reaches the ledger.",
+                           "priority_path": ["release-ledger"], "rationale": "The reader is auditing the release event."},
                 "protect_routes": {"dispatch-ledger": 24},
             },
         }

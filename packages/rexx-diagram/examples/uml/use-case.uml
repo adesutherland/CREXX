@@ -1,0 +1,18 @@
+uml 1 use-case
+// Purpose: Describe the goals of the member and librarian at the lending system boundary.
+// Audience: Library product owner
+// Question: Which actor requests a loan?
+// Question: Which check is included when a copy is borrowed?
+// Question: Which use case extends borrowing when the copy is unavailable?
+// The system boundary contains use cases. Actors occupy cells outside it.
+system lending Library lending
+actor member 0 0 Library member
+actor librarian 3 1 Librarian
+use-case borrow 1 0 Borrow a copy
+use-case check 2 0 Check membership
+use-case hold 1 1 Offer a hold
+use-case return 2 1 Accept a return
+association request-borrow member borrow
+association accept-return librarian return
+include verify-member borrow check
+extend copy-unavailable hold borrow [copy unavailable]
