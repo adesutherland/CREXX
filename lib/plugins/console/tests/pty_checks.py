@@ -279,6 +279,9 @@ def main():
             # Click the rendered OK button (zero-based 2,4 => SGR 3,5).
             terminal.send(b"\x1b[<0;3;5M\x1b[<0;3;5m")
             terminal.expect(b"Status: Ready")
+            # At 40 columns the Quit button is clipped and its shortcut is inactive.
+            terminal.resize(80, 24)
+            terminal.expect(b"[ Quit ]")
             terminal.send(b"q")
             terminal.finish()
         finally:
