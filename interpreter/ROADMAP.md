@@ -120,33 +120,48 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
      `SUBSTRING`/`BSLICE`, `STEMGET2`/`STEMSET2`, `BMOVE`/`BMEMMOVE`), while
      keeping pure dispatch fusions private to Frontier's
      `rxvm_prepare_execution_image()`.
-3. **Prune Cryptic Prover/Flag Variants & Adopt Readable Mnemonics (`ISA-1.0-STEP03`):**
-   - Cut redundant `*TP*` bit-twiddling opcodes (`ACOPY`, `GETTP`, `SETORTP`,
-     `BRTPT`, `LOADSETTP`×3, `SETTPMASK`) and rename the surviving register
-     status-flag ops cleanly: `SETTP` -> **`SETFLAGS`**, `GETANDTP` ->
-     **`GETFLAGS`**, `BRTPANDT` -> **`BRFLAGS`**.
-   - Unify storage-reference & lifetime mnemonics under **`REF*`**: `MKREF` ->
+3. **Prune Cryptic Prover/Flag Variants & Adopt Readable Mnemonics (`ISA-1.0-STEP03` — Completed):**
+   - Pruned the 6 redundant `*TP*` bit-twiddling opcodes (`GETTP`, `SETORTP`,
+     `BRTPT`, `LOADSETTP`×3) and unified the surviving immediate and masked
+     register status-flag operations under **`SETFLAGS`** (`SETFLAGS_REG_INT`
+     and `SETFLAGS_REG_REG_INT`), **`GETFLAGS`**, and **`BRFLAGS`** (`541 -> 535`
+     opcodes).
+   - Unified storage-reference & lifetime mnemonics under **`REF*`**: `MKREF` ->
      **`REFMAKE`**, `LINKREF` -> **`REFLINK`**, `DEREF` -> **`REFCOPY`**,
      `ENDLIFE` -> **`REFEXPIRE`**, alongside **`REFVALID`** and **`REFSAME`**.
-   - Rename object/dispatch, signal, and parent-frame ops cleanly:
+   - Renamed object/dispatch, signal, and parent-frame ops cleanly:
      `SRCMETHODSEL` -> **`RESOLVEMETHOD`**, `SRCFPROCSEL` -> **`RESOLVEFACTORY`**,
      `SETOBJTYPE`/`SETOBJUNINIT` -> **`OBJTYPE`**/**`OBJUNINIT`**,
      `ASSERTINITIALIZED`/`ISINITIALIZED` -> **`CHECKINIT`**/**`ISINIT`**,
      `ASSERTTYPE` -> **`CHECKTYPE`**, `SIGBRV` -> **`SIGCATCH`**, `SIGCALLA` ->
      **`SIGTRAP`**, `SIGNALORIGIN` -> **`SIGRAISEAT`**, `METALINKPREG` ->
      **`LINKPARENT`**.
-   - Remove unused 0-based `LINKATTR`/`LINKTOATTR`/`UNLINKATTR`/`INSATTRS`/`DELATTRS`
-     duplicates, standardize 1-based attribute indexing across the ISA, and
-     adopt clean `ATTR*` mnemonics (`LINKATTR1` -> **`ATTRLINK`**,
-     `IGETATTR1`/`ISETATTR1` -> **`ATTRGETI`**/**`ATTRSETI`**, plus `F`/`S`/`D`
-     siblings in one contiguous block).
-4. **Compact Numbering & Contiguous Capability Profile Ranges (`ISA-1.0-STEP04`):**
-   - Compact opcode IDs contiguously from `0..N`, synchronize
-     [`../binutils/rxopmeta.c`](../binutils/rxopmeta.c) and generated Level L
-     catalogue tables, and partition `CAP_DECIMAL`, `CAP_FS_IO` (`FOPEN..FERROR`),
-     `CAP_NET_TLS` (`SOCK*`), `CAP_CONCURRENCY` (`CHAN*`), and `CAP_REFLECTION`
-     (`META*`) into contiguous opcode blocks mirrored by `RXBIN 1.0` capability
-     header flags.
+   - Standardized 1-based attribute indexing across the ISA with clean `ATTR*`
+     mnemonics (`ATTRLINK`, `ATTRLINKTO`, `ATTRUNLINK`, `ATTRINS`, `ATTRDEL`,
+     and contiguous typed scalar child accessors `ATTRGETI`/`ATTRGETF`/`ATTRGETS`
+     and `ATTRSETI`/`ATTRSETF`/`ATTRSETS`).
+4. **Compact Numbering & Contiguous Capability Profile Ranges (`ISA-1.0-STEP04` — Completed):**
+   - Compacted opcode IDs contiguously from `0..534` (`535` total opcodes, down
+     from `682`), synchronized [`../binutils/rxopmeta.c`](../binutils/rxopmeta.c)
+     and generated Level L catalogue tables, and partitioned [`../binutils/include/rxops.h`](../binutils/include/rxops.h)
+     into 6 contiguous capability profile blocks mirrored by `RxOpCapability` in
+     [`../binutils/include/rxdefs.h`](../binutils/include/rxdefs.h) and
+     `RXBIN007_FEATURE_CAP_*` container header flags in
+     [`../binutils/include/rxbin.h`](../binutils/include/rxbin.h):
+     - **`RXOP_CAP_CORE` (`0..435`, 436 ops):** Mandatory core ISA shared by
+       RXVM Frontier, `rxforge`, and `rxlean`.
+     - **`RXOP_CAP_DECIMAL` (`436..484`, 49 ops):** Arbitrary-precision and
+       hardware/128-bit decimal operations (`LOAD_REG_DECIMAL..DEXTR`,
+       `RXBIN007_FEATURE_CAP_DECIMAL`).
+     - **`RXOP_CAP_FS_IO` (`485..495`, 11 ops):** File stream I/O
+       (`FOPEN..FERROR`, `RXBIN007_FEATURE_CAP_FS_IO`).
+     - **`RXOP_CAP_NET_TLS` (`496..517`, 22 ops):** TCP sockets and client TLS
+       (`SOCKNEW..SOCKCONNECTTLS`, `RXBIN007_FEATURE_CAP_NET_TLS`).
+     - **`RXOP_CAP_CONCURRENCY` (`518..523`, 6 ops):** Provider channels
+       (`CHANOPEN..CHANRELEASE`, `RXBIN007_FEATURE_CAP_CONCURRENCY`).
+     - **`RXOP_CAP_REFLECTION` (`524..534`, 11 ops):** Module reflection and
+       dynamic loading (`METALOADMODULE..METALOADCALLERADDR`,
+       `RXBIN007_FEATURE_CAP_REFLECTION`).
 
 ---
 
@@ -231,7 +246,7 @@ with transparent `decNumber` promotion above hardware precision limits:
 | ID | Target Window | Deliverable & Acceptance Contract | Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 0 (`VM-ROADMAP-01`, `SAN-016`, `RXS-DIAG`)** | Dec 2026 | Land `interpreter/ROADMAP.md` and cross-links on `develop`; close open Ubuntu Valgrind check (`SAN-016`) and `rxvml_last_error()` diagnostic closeout (`RXS-DIAG-STEP08`). | in progress |
-| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode audit; purge 72 `RESERVED_*` + dead/deprecated opcodes; move asymmetric fusions to Frontier-private `execution_image`; orthogonalize 1-based typed `ATTR` ops and capability ranges; ratify `RXAS 1.0` / `RXBIN 1.0` across all 5 CI platforms. | todo |
+| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP04` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 147 compound/dead/0-based/flag opcodes removed `682 -> 535`, readable `RXAS 1.0` mnemonics adopted, 6 contiguous `RxOpCapability` blocks + `RXBIN007_FEATURE_CAP_*` flags); ratify across all 5 CI platforms. | in progress (landed on `develop`; CI multi-platform qualification next) |
 | **Phase 2 (`VM-COPY-01`, `VM-DECIMAL-02`, `VM-DECIMAL-128`)** | Jan – Feb 2027 | Ship intra-worker COW string/binary buffers, fast-mask `copy_value()`, 16-byte inline decimal slot, dirty-epoch `numeric_context`, direct static decimal dispatch, `ibm_bcd370` (S/360–S/370 BCD), `hw_dfp128` (`s390x` / POWER `_Decimal128`), and benchmarked `bid128_fast` vs. `mc_decimal_inline` on x86-64/ARM64. | todo |
 | **Phase 3 (`RXFORGE-01`, `JIT-NUMERIC-01`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Lower `OP_F*` (unboxed `f64`) and `OP_D*`/`STOD`/`DTOS` in shared JIT/AOT lowering; ship standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting `.rxnative` bundles, zero-LLVM standalone native executables, and `wasm32` AOT modules. | todo |
 | **Phase 4 (`RXLEAN-01`, `WASM-01`)** | Feb – Mar 2027 | Formalize **`rxlean`** (`librxlean`) from `ports/single-threaded` + `PORT-C89` (`< 250 KB` footprint, VM/370 CMS convergence + `ibm_bcd370`); unify `ports/ui-web-wasm` onto `rxlean` (`UTF8=ON, INT64=ON`) + `rxforge --target=wasm32`. | todo |

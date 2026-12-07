@@ -8,8 +8,8 @@ main() .locals=10
     say "Test Suite: Reflection & Introspection"
 
     /* Test 1: Opcode Decoding (METADECODEINST) */
-    /* Using ID 12 for IADD_REG_REG_REG based on current rxops.h renumbering */
-    load r1, 12
+    /* Using ID 10 for IADD_REG_REG_REG based on RXAS 1.0 numbering */
+    load r1, 10
     metadecodeinst r2, r1
     
     /* Attribute 2: Instruction Name */

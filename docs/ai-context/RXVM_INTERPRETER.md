@@ -100,23 +100,13 @@ scope and exact-contract approval; this principle authorizes no unrelated work.
 
 ### Checked ordinary invocation
 
-The typed `main() .locals=N .entry=program-default` declaration is an executable
-root-entry contract (`META_ENTRY_STATE`, RXBIN007 bit 11, version/kind 1). The
-loader binds it to `proc_runtime.entry_state_kind`; imported wrappers retain the
-exact target's kind. `rxvm_run` and `rxvml_run` supply the checked program-entry
-handshake with a
-one-shot authorization at the exact worker entry depth. Ordinary `rxvm_call`
-(implicit NULL, named main or an exposed alias), rxvml, task/native invocation
-and bytecode child entry cannot silently treat marked main as an inheriting
-child. Rejection precedes initialization or argument/result preparation; a
-dynamic child violation raises `INVALID_ARGUMENTS` at the invoking instruction.
-
-Authorized entry presents the canonical logical root signal policy and numeric
-state DIGITS 18, FUZZ 0, SCIENTIFIC, LOWER and COMMON. The contract does not imply
-clean recycled local storage or hide later callbacks, debugger policy changes
-or pending delivery. Initializer bodies receive that same observable default
-entry view through their existing typed `META_INITIALIZER` owner, with separate
-once-only readiness, failure poison and checked initialization-lineage rules.
+`rxvm_run` and `rxvml_run` establish the canonical logical root signal policy
+and numeric state DIGITS 18, FUZZ 0, SCIENTIFIC, LOWER and COMMON upon entering
+a program root frame. The contract does not imply clean recycled local storage
+or hide later callbacks, debugger policy changes or pending delivery.
+Initializer bodies receive that same observable default entry view through
+their existing typed `META_INITIALIZER` owner, with separate once-only
+readiness, failure poison and checked initialization-lineage rules.
 
 The internal default-entry data owner is `interpreter/rxvmentry.h`: complete
 31-name signal-response and five-field numeric X-macro inventories consumed

@@ -941,6 +941,22 @@ static int rxbin007_retired_opcode(int opcode) {
 }
 
 static uint32_t rxbin007_opcode_features(int opcode) {
+    switch (rxop_capability(opcode)) {
+        case RXOP_CAP_DECIMAL:
+            return RXBIN007_FEATURE_CAP_DECIMAL;
+        case RXOP_CAP_FS_IO:
+            return RXBIN007_FEATURE_CAP_FS_IO;
+        case RXOP_CAP_NET_TLS:
+            return RXBIN007_FEATURE_CAP_NET_TLS;
+        case RXOP_CAP_CONCURRENCY:
+            return opcode == OP_CHANRELEASE_REG_REG_REG
+                    ? (RXBIN007_FEATURE_CHANNELS | RXBIN007_FEATURE_CHANNEL_RELEASE)
+                    : RXBIN007_FEATURE_CHANNELS;
+        case RXOP_CAP_REFLECTION:
+            return RXBIN007_FEATURE_CAP_REFLECTION;
+        default:
+            break;
+    }
     switch (opcode) {
         case OP_CALL1_REG_FUNC_REG:
         case OP_CALL2_REG_FUNC_REG_REG:
@@ -959,14 +975,6 @@ static uint32_t rxbin007_opcode_features(int opcode) {
         case OP_STEMKEYAT_REG_REG_REG:
         case OP_STEMVALUEAT_REG_REG_REG:
             return RXBIN007_FEATURE_NATIVE_STEM;
-        case OP_CHANOPEN_REG_REG_REG_REG_REG:
-        case OP_CHANSTART_REG_REG_REG_REG_REG:
-        case OP_CHANWAIT_REG_REG_REG_REG:
-        case OP_CHANCANCEL_REG_REG_REG_REG:
-        case OP_CHANCLOSE_REG_REG_REG:
-            return RXBIN007_FEATURE_CHANNELS;
-        case OP_CHANRELEASE_REG_REG_REG:
-            return RXBIN007_FEATURE_CHANNELS | RXBIN007_FEATURE_CHANNEL_RELEASE;
         default:
             return 0u;
     }

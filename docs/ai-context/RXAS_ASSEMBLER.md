@@ -40,11 +40,13 @@ The assembler processes source files through a pipelined, pseudo-two-pass archit
      `rxasquev()` and `rxasgenv()` carry the resulting variable-length token
      vector; there is no three-operand grammar or queue limit.
    - Instruction names are derived from `binutils/include/rxops.h`, with a
-     public-source filter for bytecode/runtime-only entries. `RESERVED_*`,
-     `INULL`, `INTERRUPT`, and `IUNKNOWN` remain opcode-table entries but are
-     deliberately rejected as RXAS mnemonics. Recent core runtime additions
-     include the object/interface instructions and the `sock*` TCP socket
-     instructions.
+     public-source filter for bytecode/runtime-only entries (`INULL`,
+     `INTERRUPT`, and `IUNKNOWN` remain internal opcode-table entries and are
+     deliberately rejected as RXAS mnemonics). All 535 opcodes (`0..534`) are
+     contiguously partitioned into six `RxOpCapability` blocks (`RXOP_CAP_CORE`,
+     `RXOP_CAP_DECIMAL`, `RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`,
+     `RXOP_CAP_CONCURRENCY`, and `RXOP_CAP_REFLECTION`) mirrored by
+     `RXBIN007_FEATURE_CAP_*` header flags.
 
 3. **Instruction records and constant representation**:
    - Handled in `assembler/rxasassm.c`.
@@ -123,52 +125,13 @@ The experimental `--inline-service` adapter is retained only as
 normal assembler builds. It is not a supported `rxas` option. Exact
 provider-selection and codec/rebase primitives retain their independent contracts.
 
-The experimental `inlenter`, `linkargv` and `qglobbind` instructions are
-retired. Their opcode numbers are reserved so later RXBIN opcode identities
-do not move. Direct inlining emits ordinary instructions; a site that cannot
-be expanded retains its ordinary `CALL`. An existing `P` call operand still
-accepts typed `QPR1` `@moduleOrdinal::procedureOrdinal()` for an exact private
-provider procedure. The VM rejects unsealed qualified targets. The existing
-RXBIN 007 feature-bit identity for qualified targets remains unchanged.
-
-`.inlinedprivate rK,"exact-provider",gN` is a procedure declaration for
-linker-selected private global storage. Write it after the procedure header
-and before executable code. `.locals` is still the total R-register extent;
-the declarations must cover exactly one complete suffix, without holes or
-duplicate slots. The first borrowed slot determines the owned prefix. Each
-typed `META_INLINED_PRIVATE` record holds the owning procedure, QGR1 provider,
-local/global index and owned-prefix length under RXBIN007 feature bit 10.
-The linker resolves the exact module name and global bound, retains that
-provider and seals the image-local identity. Neither ordinary `gN` registers
-nor public exposures change. Existing sealed bindings retain their original
-image owner when relinked. Unsealed runtime bindings are rejected.
-
-Frame entry reinstates borrowed active/base pointers without a binding opcode
-or per-call allocation. Borrowed storage is excluded from frame teardown and
-reference expiry; RET from the suffix copies, while MOVE remains restricted
-to owned local base storage. LINK/SWAP/UNLINK keep normal pointer semantics.
-The current cleanup panel pins the suffix, delays peepholes for a complete
-binding census and treats borrowed/possible-carrier and implicit-window
-accesses as observation barriers. Owned-only regions still optimize;
-temporary growth across the suffix requires later provider-aware proof.
-
-`main() .locals=N .entry=program-default` declares a versioned executable
-program-root entry contract. With exposure, write `.locals=N .expose=name
-.entry=program-default` in that order on the same header. Only local `main`
-can carry one marker; an unknown value, duplicate or misplaced owner is an
-error. Marked main and module initializer are separate entry roles: the same
-procedure cannot also be named by `META_INITIALIZER`, in either record order.
-Typed `META_ENTRY_STATE` records contain the owning PROC, version 1 and
-program-default kind 1 at the procedure start, under required RXBIN007 feature
-bit 11. Linking remaps/preserves this record, including through source/inline
-stripping. Known executable P operands cannot name a marked main as an ordinary
-child, signal/breakpoint handler or logical inline activation.
-
-The existing `rxvm_run` is the checked program-entry API. Ordinary `rxvm_call`
-and dynamic child invocation cannot inherit into marked main. Entry establishes
-the canonical logical root policy and numeric defaults; it does not prove clean
-local backing, initializer success, or later effect absence. Initializers use
-their existing typed owner uniformly and need no second header marker.
+Direct inlining emits ordinary `RXAS 1.0` instructions; a site that cannot be
+expanded retains its ordinary `CALL` / `CALL1..CALL4`. Hidden-execution inline
+metadata directives and records (`.inlineexit`, `.inlineregion`, `.inlinerange`,
+`.inlinedprivate`, `@module::proc()` `QPR1`/`QGR1`, `.inlineframe`, `.inlinemap`,
+and `.entry=program-default`) are retired; the `.rxas` instruction stream is
+self-describing, and optional `META_INLINE` compiler-AST summaries remain
+purely strippable build-time metadata.
 
 Conservative component/flag may-effects describe possible access and never
 prove a definition or kill. Successful-normal definitions, transport source

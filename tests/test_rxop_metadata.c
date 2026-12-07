@@ -642,8 +642,8 @@ static void check_typed_attribute_contracts(void) {
         { OP_ATTRSETS_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
     };
     size_t i, operand;
-    check(OP_ATTRSETI_REG_INT_REG == 335 &&
-              OP_ATTRGETI_REG_INT_REG == 518 &&
+    check(OP_ATTRSETI_REG_INT_REG == 424 &&
+              OP_ATTRGETI_REG_INT_REG == 418 &&
               rxop_attribute_contract(OP_ICOPY_REG_REG).kind == RXOP_ATTRIBUTE_NONE &&
               rxop_attribute_contract(-1).kind == RXOP_ATTRIBUTE_NONE,
           "typed attributes append opcodes and do not claim unrelated instructions", NULL);
@@ -2841,7 +2841,23 @@ int main(void) {
           &op_table[OP_JUMPS_REG_BINARY]);
     effects = rxop_effects(OP_CHANOPEN_REG_REG_REG_REG_REG);
     signal = rxop_signal_contract(OP_CHANOPEN_REG_REG_REG_REG_REG);
-    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 507 &&
+    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 518 &&
+              OP_MAX_INSTRUCTIONS == 535 &&
+              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 435 &&
+              RXOP_CAP_DECIMAL_FIRST == 436 && RXOP_CAP_DECIMAL_LAST == 484 &&
+              RXOP_CAP_FS_IO_FIRST == 485 && RXOP_CAP_FS_IO_LAST == 495 &&
+              RXOP_CAP_NET_TLS_FIRST == 496 && RXOP_CAP_NET_TLS_LAST == 517 &&
+              RXOP_CAP_CONCURRENCY_FIRST == 518 && RXOP_CAP_CONCURRENCY_LAST == 523 &&
+              RXOP_CAP_REFLECTION_FIRST == 524 && RXOP_CAP_REFLECTION_LAST == 534 &&
+              rxop_capability(-1) == RXOP_CAP_INVALID &&
+              rxop_capability(OP_MAX_INSTRUCTIONS) == RXOP_CAP_INVALID &&
+              rxop_capability(OP_ATTRSETS_REG_REG_STRING) == RXOP_CAP_CORE &&
+              rxop_capability(OP_LOAD_REG_DECIMAL) == RXOP_CAP_DECIMAL &&
+              rxop_capability(OP_DEXTR_REG_REG_REG) == RXOP_CAP_DECIMAL &&
+              rxop_capability(OP_FOPEN_REG_REG_REG) == RXOP_CAP_FS_IO &&
+              rxop_capability(OP_SOCKNEW_REG) == RXOP_CAP_NET_TLS &&
+              rxop_capability(OP_CHANOPEN_REG_REG_REG_REG_REG) == RXOP_CAP_CONCURRENCY &&
+              rxop_capability(OP_METALOADMODULE_REG_REG) == RXOP_CAP_REFLECTION &&
               effects.state == RXOP_EFFECT_CLASSIFIED &&
               rxop_effect_reads_operand(&effects, 2) &&
               rxop_effect_reads_operand(&effects, 4) &&

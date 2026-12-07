@@ -25,7 +25,7 @@
 main() .locals=10
    say "Test Suite: Interface Factory Dispatch"
 
-   load r1,55
+   load r1,53
    metadecodeinst r2,r1
    attrlink r3,r2,2
    seq r4,r3,"RESOLVEFACTORY_REG_STRING_REG"

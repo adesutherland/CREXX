@@ -909,7 +909,6 @@ typedef struct {
 
 static inline int rxop_is_source_mnemonic(const char *mnemonic) {
     if (!mnemonic) return 0;
-    if (strncmp(mnemonic, "RESERVED_", 9) == 0) return 0;
     if (strcmp(mnemonic, "INULL") == 0) return 0;
     if (strcmp(mnemonic, "INTERRUPT") == 0) return 0;
     if (strcmp(mnemonic, "IUNKNOWN") == 0) return 0;
@@ -925,6 +924,42 @@ typedef enum {
     OP_MAX_INSTRUCTIONS
 } Opcode;
 #undef X
+
+/* RXAS 1.0 Contiguous Capability Profile Ranges */
+typedef enum RxOpCapability {
+    RXOP_CAP_CORE = 0,
+    RXOP_CAP_DECIMAL = 1,
+    RXOP_CAP_FS_IO = 2,
+    RXOP_CAP_NET_TLS = 3,
+    RXOP_CAP_CONCURRENCY = 4,
+    RXOP_CAP_REFLECTION = 5,
+    RXOP_CAP_INVALID = -1
+} RxOpCapability;
+
+enum {
+    RXOP_CAP_CORE_FIRST = OP_INULL,
+    RXOP_CAP_CORE_LAST = OP_ATTRSETS_REG_REG_STRING,
+    RXOP_CAP_DECIMAL_FIRST = OP_LOAD_REG_DECIMAL,
+    RXOP_CAP_DECIMAL_LAST = OP_DEXTR_REG_REG_REG,
+    RXOP_CAP_FS_IO_FIRST = OP_FOPEN_REG_REG_REG,
+    RXOP_CAP_FS_IO_LAST = OP_FERROR_REG_REG,
+    RXOP_CAP_NET_TLS_FIRST = OP_SOCKNEW_REG,
+    RXOP_CAP_NET_TLS_LAST = OP_SOCKCONNECTTLS_REG_REG_REG,
+    RXOP_CAP_CONCURRENCY_FIRST = OP_CHANOPEN_REG_REG_REG_REG_REG,
+    RXOP_CAP_CONCURRENCY_LAST = OP_CHANRELEASE_REG_REG_REG,
+    RXOP_CAP_REFLECTION_FIRST = OP_METALOADMODULE_REG_REG,
+    RXOP_CAP_REFLECTION_LAST = OP_METALOADCALLERADDR_REG
+};
+
+static inline RxOpCapability rxop_capability(int opcode) {
+    if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS) return RXOP_CAP_INVALID;
+    if (opcode <= RXOP_CAP_CORE_LAST) return RXOP_CAP_CORE;
+    if (opcode <= RXOP_CAP_DECIMAL_LAST) return RXOP_CAP_DECIMAL;
+    if (opcode <= RXOP_CAP_FS_IO_LAST) return RXOP_CAP_FS_IO;
+    if (opcode <= RXOP_CAP_NET_TLS_LAST) return RXOP_CAP_NET_TLS;
+    if (opcode <= RXOP_CAP_CONCURRENCY_LAST) return RXOP_CAP_CONCURRENCY;
+    return RXOP_CAP_REFLECTION;
+}
 
 /* Canonical equivalence between a materialized integer comparison followed by
  * BRT/BRF and the corresponding non-materializing conditional branch.  Source

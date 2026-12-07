@@ -64,7 +64,7 @@ execute_process(
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
 if(result EQUAL 0 OR NOT err MATCHES
-        "opcode 507 requires feature flag 0x00000008")
+        "opcode 518 requires feature flag 0x00000008")
     message(FATAL_ERROR
             "missing channel feature was not rejected precisely:\n${out}${err}")
 endif()
@@ -124,7 +124,7 @@ run_checked("clear required release feature" "${MUTATE_FEATURE}"
             "${WORK_DIR}/release.rxbin" "${WORK_DIR}/missing_release.rxbin" 8)
 execute_process(COMMAND "${RXDAS}" "${WORK_DIR}/missing_release.rxbin"
                 RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(result EQUAL 0 OR NOT "${out}${err}" MATCHES "opcode 516 requires feature flag 0x00000088")
+if(result EQUAL 0 OR NOT "${out}${err}" MATCHES "opcode 523 requires feature flag 0x00000088")
     message(FATAL_ERROR "missing release feature was not rejected precisely:\n${out}${err}")
 endif()
 file(WRITE "${WORK_DIR}/release_arity.rxas"
