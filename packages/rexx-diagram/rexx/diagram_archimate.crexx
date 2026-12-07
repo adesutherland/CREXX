@@ -7,7 +7,7 @@ import rxfnsb
 
 /** Resolve the complete model before selecting its view. */
 build: procedure = .string
-  arg data = .diagram_syntax..declarations, document = .diagram..document, view = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document, view = .string, expose relationships = ""
   row = .int
   index = .int
   kind = .string
@@ -139,6 +139,15 @@ build: procedure = .string
 
   message = draw_view(document, data, selected, selected_elements, selected_relations, sources, targets)
   if message \== "" then return located(data, selected, 2, message)
+  /* The scorecard consumes the relationship declarations of this projection.
+     Level L restricts these four fields to unquoted ASCII identifiers. */
+  entries = ""
+  do index = 1 to selected_relations[0]
+    row = selected_relations[index]
+    if entries \== "" then entries = entries || ","
+    entries = entries || '"' || data.field(row, 2) || '":{"kind":"' || data.field(row, 3) || '","source":"' || data.field(row, 4) || '","target":"' || data.field(row, 5) || '"}'
+  end
+  relationships = "{" || entries || "}"
   return ""
 
 /** Direct triples from ArchiMate 4, Appendix B.5, used by these views.
@@ -392,7 +401,13 @@ add_relationship: procedure = .int
   status = document.add_span(id, source, sx, sy, target, end_x, end_y, caption, line_style, endpoint)
   if status \= 0 then return status
   if axis == "vertical" then status = document.set_span_caption_offset(id, 36.0, 4.0)
-  else status = document.set_span_caption_offset(id, 0.0, -12.0)
+  else do
+    /* Clear the whole caption on an oblique link, including its white halo. */
+    caption_half = 3.5 * length(caption) + 2.0
+    slope = floatmax(run_y, -run_y) / floatmax(run_x, -run_x)
+    caption_lift = floatmax(12.0, caption_half * slope)
+    status = document.set_span_caption_offset(id, 0.0, -caption_lift)
+  end
   if status \= 0 then return status
 
   if kind == "realization" then do

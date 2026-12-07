@@ -1,0 +1,265 @@
+"""Recognize compound relationship symbols in native v1 ArchiMate drawings."""
+
+from dataclasses import dataclass
+from itertools import combinations
+from math import dist
+import re
+
+from diagram_inspector import PORT_TOLERANCE, geometry_values
+
+
+# These are the ArchiMate renderer's disjoint supported triples. They also let
+# profiles created before source relationship metadata recognize missing marks.
+TARGETS = {
+    "assignment": {
+        "business-actor": {"role"}, "application-component": {"role"},
+        "node": {"role"}, "role": {"process"},
+    },
+    "realization": {"process": {"service"}, "artifact": {"application-component"}},
+    "serving": {"service": {"role", "process", "application-component"}},
+    "triggering": {"process": {"process"}},
+}
+AUTHORED_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+@dataclass(frozen=True)
+class Decoration:
+    relationship_kind: str
+    name: str
+    role: str
+    suffixes: str
+    shaft_member: str
+    dashed: bool
+    head: str
+
+
+DECORATIONS = {
+    "dot": Decoration("assignment", "assignment-dot", "source", "12345", "3", False, "filled"),
+    "triangle": Decoration("realization", "realization-triangle", "target", "abc", "c", True, "none"),
+}
+
+
+def validate_relationships(value):
+    if not isinstance(value, dict):
+        raise ValueError("archimate_relationships must map relationship IDs to kind, source and target")
+    for id_, entry in value.items():
+        if (not isinstance(entry, dict) or entry.keys() != {"kind", "source", "target"}
+                or not isinstance(entry["kind"], str) or entry["kind"] not in TARGETS
+                or not all(isinstance(key, str) and AUTHORED_ID.fullmatch(key)
+                           for key in (id_, entry["source"], entry["target"]))
+                or entry["source"] == entry["target"]):
+            raise ValueError(f"Invalid ArchiMate relationship {id_!r}")
+
+
+@dataclass
+class SymbolAudit:
+    groups: dict
+    member_ids: set
+    intended_pairs: set
+
+    def intended_contact(self, first, second):
+        return frozenset((first, second)) in self.intended_pairs
+
+
+def native_kind(nodes, source, target):
+    origin = nodes.get(source, {}).get("shape")
+    destination = nodes.get(target, {}).get("shape")
+    return next((kind for kind, beginnings in TARGETS.items()
+                 if destination in beginnings.get(origin, ())), None)
+
+
+def fragment_parent(body, known, decoration):
+    parent, _, suffix = body.rpartition("-")
+    if parent in known and len(suffix) == 1 and suffix in decoration.suffixes:
+        return parent
+    # Prefer the longest known parent, including a member with no suffix.
+    candidate = body
+    while candidate:
+        if candidate in known:
+            return candidate
+        candidate, _, _ = candidate.rpartition("-")
+    return parent or body
+
+
+def segment(route):
+    if route is not None and len(route.parts) == 1 and len(route.parts[0]) == 2:
+        return route.parts[0]
+    return None
+
+
+def close(first, second):
+    return dist(first, second) <= PORT_TOLERANCE
+
+
+def move(point, direction, length):
+    return tuple(value + delta * length for value, delta in zip(point, direction))
+
+
+def matches_offsets(span, points, nodes):
+    for role, point in zip(("source", "target"), points):
+        owner = nodes[span[role]]
+        try:
+            offset = geometry_values(span.get(f"{role}_offset"), 2, span["id"])
+        except ValueError:
+            return False
+        if not close(point, (owner["x"] + offset[0], owner["y"] + offset[1])):
+            return False
+    return True
+
+
+def enters_node(point, direction, node):
+    """Match the straight portion of the native outline approached from outside."""
+    x, y = point
+    dx, dy = direction
+    left, top = node["x"], node["y"]
+    width, height = node["width"], node["height"]
+    tolerance = PORT_TOLERANCE
+    outline = node.get("drawing", {}).get("outline")
+    if not isinstance(outline, list) or not outline:
+        return False
+    context = f"Node {node['id']!r} outline"
+    first = geometry_values(outline[0][1:], 2, context)
+    previous = first
+    for op, *values in outline[1:]:
+        end = first if op == "Z" else geometry_values(values[-2:], 2, context)
+        if op in ("L", "Z"):
+            if previous[0] == end[0] and end[0] in (0, 1):
+                low, high = sorted((previous[1], end[1]))
+                inward = dx if end[0] == 0 else -dx
+                if (abs(x - (left + width * end[0])) <= tolerance and inward > tolerance
+                        and top + height * low - tolerance <= y <= top + height * high + tolerance):
+                    return True
+            if previous[1] == end[1] and end[1] in (0, 1):
+                low, high = sorted((previous[0], end[0]))
+                inward = dy if end[1] == 0 else -dy
+                if (abs(y - (top + height * end[1])) <= tolerance and inward > tolerance
+                        and left + width * low - tolerance <= x <= left + width * high + tolerance):
+                    return True
+        previous = end
+    return False
+
+
+def expected_segments(kind, start, end, forward):
+    # The renderer normalizes by the largest coordinate component. Each band
+    # or edge keeps the same construction in all connector orientations.
+    normal = (-forward[1], forward[0])
+    if kind == "dot":
+        center = move(start, forward, 3)
+        bands = []
+        for band in range(-2, 3):
+            position = move(center, normal, band)
+            radius = 2.5 - 0.5 * abs(band)
+            bands.append((move(position, forward, -radius), move(position, forward, radius)))
+        return start, center, bands
+    tip = move(end, forward, 10)
+    first, last = move(end, normal, 4.5), move(end, normal, -4.5)
+    return tip, end, [(first, tip), (tip, last), (last, first)]
+
+
+def audit_symbols(nodes, spans, routes, relationships=None):
+    """Resolve each expected or extra symbol against its own relationship ink."""
+    parents = {name: span for name, span in spans.items()
+               if name in routes and span.get("source") != span.get("target")
+               and not name.startswith(("@dot-", "@triangle-"))}
+    inferred = {
+        name: {"kind": native_kind(nodes, span["source"], span["target"]),
+               "source": span["source"], "target": span["target"]}
+        for name, span in parents.items()
+    }
+    relationships = inferred | (relationships or {})
+    known = relationships.keys()
+    candidates = {
+        (prefix, name): []
+        for name, relationship in relationships.items()
+        for prefix, decoration in DECORATIONS.items()
+        if relationship["kind"] == decoration.relationship_kind
+    }
+    members = set()
+    for id_ in spans:
+        prefix, separator, body = id_.removeprefix("@").partition("-")
+        if id_.startswith("@") and separator and prefix in DECORATIONS:
+            parent = fragment_parent(body, known, DECORATIONS[prefix])
+            candidates.setdefault((prefix, parent), []).append(id_)
+            members.add(id_)
+
+    audit = SymbolAudit({}, members, set())
+    for (prefix, parent), member_ids in candidates.items():
+        symbol_id = f"@{prefix}-{parent}"
+        spec = DECORATIONS[prefix]
+        relationship = relationships.get(parent)
+        group = audit_group(symbol_id, prefix, spec, parent, relationship, member_ids, nodes, spans, routes)
+        audit.groups[symbol_id] = group
+        if group["valid"]:
+            audit.intended_pairs.update(map(frozenset, combinations(member_ids, 2)))
+            audit.intended_pairs.add(frozenset((parent, f"{symbol_id}-{spec.shaft_member}")))
+    return audit
+
+
+def audit_group(symbol_id, prefix, spec, parent, relationship, members, nodes, spans, routes):
+    expected = [f"{symbol_id}-{suffix}" for suffix in spec.suffixes]
+    missing = sorted(set(expected) - set(members))
+    extra = sorted(set(members) - set(expected))
+    issues = []
+    if missing:
+        issues.append(f"Missing symbol members: {', '.join(missing)}")
+    if extra:
+        issues.append(f"Unexpected symbol members: {', '.join(extra)}")
+    owner = relationship[spec.role] if relationship else None
+    report = {
+        "kind": spec.name, "relationship": parent, "owner": owner,
+        "member_ids": members, "expected_member_ids": expected, "issues": issues,
+        "anchor_pt": None, "shaft_contact_pt": None, "valid": False,
+    }
+    if not relationship or relationship["kind"] != spec.relationship_kind:
+        issues.append(f"Symbol has no matching {spec.relationship_kind} relationship")
+        return report
+
+    route = routes.get(parent)
+    points = segment(route)
+    if route is None or parent not in spans:
+        issues.append("Relationship shaft is missing")
+        return report
+    source, target = relationship["source"], relationship["target"]
+    if ((route.source, route.target) != (source, target)
+            or native_kind(nodes, source, target) != spec.relationship_kind):
+        issues.append("Relationship shaft has incompatible endpoint ownership or direction")
+        return report
+    if route.dashed != spec.dashed or route.head != spec.head:
+        shaft = "dashed without an SVG marker" if spec.dashed else "solid with a filled target arrow"
+        issues.append(f"Relationship shaft must be {shaft}")
+    if not points or close(*points):
+        issues.append("Relationship shaft needs one nonzero straight segment")
+        return report
+    if not matches_offsets(spans[parent], points, nodes):
+        issues.append("Relationship shaft does not match its owner offsets")
+    start, end = points
+    advance = tuple(b - a for a, b in zip(start, end))
+    maximum = max(map(abs, advance))
+    forward = tuple(component / maximum for component in advance)
+    anchor, contact, segments = expected_segments(prefix, start, end, forward)
+    report.update(anchor_pt=anchor, shaft_contact_pt=contact)
+    if not enters_node(start, tuple(-value for value in forward), nodes[source]):
+        issues.append("Relationship shaft does not leave the source boundary")
+    target_contact = anchor if spec.role == "target" else end
+    if not enters_node(target_contact, forward, nodes[target]):
+        issues.append("Relationship does not meet the target boundary in its direction of travel")
+    if prefix == "dot" and dist(start, end) < dist(start, segments[2][1]) - PORT_TOLERANCE:
+        issues.append("Assignment dot extends past the relationship shaft")
+    for member, wanted in zip(expected, segments):
+        if member not in members:
+            continue
+        record = spans[member]
+        stroke = routes.get(member)
+        if (record.get("source"), record.get("target")) != (owner, owner):
+            issues.append(f"{member}: must be a stroke owned by {owner!r}")
+            continue
+        points = segment(stroke)
+        if (not points or record.get("line") != "solid" or stroke.dashed
+                or stroke.head != "none" or record.get("label") != ""):
+            issues.append(f"{member}: must be one solid straight unmarked stroke with no caption")
+        elif not matches_offsets(record, points, nodes):
+            issues.append(f"{member}: stroke does not match its owner offsets")
+        elif not all(close(actual, target) for actual, target in zip(points, wanted)):
+            issues.append(f"{member}: stroke is detached or distorted relative to the relationship shaft")
+    report["valid"] = not issues
+    return report

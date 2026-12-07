@@ -237,7 +237,12 @@ def model_from_geometry(geometry, template=None):
         if "minimum_extent" in frame:
             item["minimum_extent"] = frame["minimum_extent"]
         result["containers"].append(item)
-    result["edges"] = [{**select(edge, EDGE), "head": edge.get("head", "filled")} for edge in geometry["edges"]]
+    result["edges"] = []
+    for edge in geometry["edges"]:
+        item = {**select(edge, EDGE), "head": edge.get("head", "filled")}
+        if "reporting_group" in edge:
+            item["reporting_group"] = edge["reporting_group"]
+        result["edges"].append(item)
     result["constraints"] = []
     for constraint in geometry["constraints"]:
         kind = constraint["kind"]
@@ -341,10 +346,18 @@ def source_records(source):
             if side not in PORT_SIDES or not 0 <= fraction <= 1:
                 raise ValueError(f"{owner['id']}.{name} needs a standard side and a fraction in 0..1")
             yield record("port", owner["id"], text(name, "port name"), side, fraction)
-    for edge in objects(source, "edges", EDGE, ("head",)):
-        yield record("edge", *(text(edge[name], name) for name in EDGE))
-        if "head" in edge:
-            yield record("head", edge["id"], text(edge["head"], "head"))
+    for edge in objects(source, "edges", EDGE, ("head", "reporting_group")):
+        values = tuple(text(edge[name], name) for name in EDGE)
+        if "reporting_group" in edge:
+            identifier, source_id, source_port, target_id, target_port = values
+            if (edge["reporting_group"], source_port, target_port, edge.get("head", "none")) != (
+                    target_id, "manager", "reports", "none"):
+                raise ValueError(f"{identifier}: reporting group must name the manager and use manager and reports ports without an arrowhead")
+            yield record("reporting-edge", identifier, source_id, target_id)
+        else:
+            yield record("edge", *values)
+            if "head" in edge:
+                yield record("head", edge["id"], text(edge["head"], "head"))
     for span in objects(source, "spans", SPAN, ("reach", "style", "axis", "caption_offset")):
         identifier, source_id, target_id = (text(span[name], name) for name in ("id", "source", "target"))
         start = point(span["source_offset"], "source_offset")
@@ -403,6 +416,8 @@ def inventory(geometry):
             raise ValueError(f"duplicate connector ID {edge['id']!r}")
         state = {**select(edge, ("source", "source_port", "target", "target_port", "path")),
                  "head": edge.get("head", "filled")}
+        if "reporting_group" in edge:
+            state["reporting_group"] = edge["reporting_group"]
         edges[edge["id"]] = {"kind": "edge", **state}
         for role in ("source", "target"):
             attached[edge[role], edge[f"{role}_port"]].append({"edge": edge["id"], "role": role})

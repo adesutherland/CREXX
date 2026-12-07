@@ -1111,14 +1111,49 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
         validate_route(snapshot, edge, blocked, interior);
     }
 }
+void route_reporting_group(Snapshot &snapshot, std::size_t manager, const std::vector<std::size_t> &edges) {
+    const auto stem = attachment(snapshot, endpoints(snapshot.edges[edges.front()])[1], std::nullopt).point;
+    const auto &manager_id = snapshot.nodes[manager].id;
+    const auto report_port = [&](std::size_t index) {
+        return attachment(snapshot, endpoints(snapshot.edges[index])[0], std::nullopt).point;
+    };
+    double highest_report = std::numeric_limits<double>::infinity();
+    for (const auto index : edges) highest_report = std::min(highest_report, report_port(index).y);
+    const double gap = highest_report - stem.y;
+    const double bar = stem.y + gap / 2;
+    // Use the corridor above the highest report even if the reports have
+    // different y positions after an edit. One lane joins every branch.
+    for (const auto index : edges) {
+        auto &edge = snapshot.edges[index];
+        const auto drop = report_port(index);
+        const bool straight = near(drop.x, stem.x);
+        if (gap <= geometry_epsilon || (!straight && gap < 2 * clearance - geometry_epsilon))
+            fail(-3, "route", edge.id, "reporting group '" + manager_id + "' has insufficient vertical clearance");
+        edge.points = {drop};
+        if (!straight) {
+            edge.points.push_back({drop.x, bar});
+            edge.points.push_back({stem.x, bar});
+        }
+        edge.points.push_back(stem);
+        try {
+            validate_route(snapshot, edge, blocked_frames(snapshot, edge), std::nullopt);
+        } catch (const Error &error) {
+            fail(error.diagnostic.code, "route", edge.id,
+                 "reporting group '" + manager_id + "': " + error.diagnostic.message);
+        }
+    }
+}
 void route(Snapshot &snapshot, double ideal_distance) {
     // Endpoints sharing the same obstacle set can be routed in one transaction.
     using Scope = std::pair<std::vector<std::size_t>, std::optional<std::size_t>>;
     std::map<Scope, std::vector<std::size_t>> groups;
+    std::map<std::size_t, std::vector<std::size_t>> reporting_groups;
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
-        groups[{blocked_frames(snapshot, edge), enclosing_frame(snapshot, edge)}].push_back(i);
+        if (edge.reporting) reporting_groups[edge.target].push_back(i);
+        else groups[{blocked_frames(snapshot, edge), enclosing_frame(snapshot, edge)}].push_back(i);
     }
+    for (const auto &[manager, edges] : reporting_groups) route_reporting_group(snapshot, manager, edges);
     for (const auto &[scope, edges] : groups)
         route_group(snapshot, scope.first, edges, scope.second, ideal_distance);
 }
@@ -1415,7 +1450,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     paths.reserve(snapshot.edges.size());
     for (const auto &edge : snapshot.edges) {
         for (Point p : edge.points) bounds(p);
-        const auto &path = paths.emplace_back(connector_path(snapshot, edge, style, blocked_frames(snapshot, edge)));
+        const auto edge_style = edge.reporting ? ConnectorStyle::Square : style;
+        const auto &path = paths.emplace_back(connector_path(snapshot, edge, edge_style, blocked_frames(snapshot, edge)));
         path_bounds(path, 0);
     }
     const auto &spans = snapshot.input->spans;
@@ -1495,6 +1531,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
             << "\" fill=\"none\" stroke=\"" << theme.connector
             << "\" stroke-width=\"" << connector_stroke_width << '"';
+        if (edge.reporting) svg << " data-reporting-group=\"" << xml(snapshot.nodes[edge.target].id) << '"';
         draw_arrow_end(svg, edge.head);
         draw_world_path(svg, paths[i]);
         svg << "/>\n";
@@ -1580,6 +1617,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         geometry << "],\"path\":";
         serialize_path(geometry, paths[i]);
         if (edge.head != ArrowHead::Filled) geometry << ",\"head\":\"" << arrow_marker(edge.head).name << '"';
+        if (edge.reporting) geometry << ",\"reporting_group\":" << json(snapshot.nodes[edge.target].id);
         geometry << '}';
     }
     double route_length = 0, movement = 0;
@@ -1793,33 +1831,53 @@ void Document::set_parent(const std::string &child, const std::string &parent_id
 }
 void Document::add_edge(std::string id, std::string source, std::string source_port,
                         std::string target, std::string target_port) {
-    require_open(*this, "add_edge");
-    if (id.empty() || !valid_text(id, 256, false)) fail(-1, "add_edge", "", "invalid edge ID");
-    if (edges.size() == 256) fail(-1, "add_edge", id, "edge limit is 256");
-    if (object_index(edges, id)) fail(-1, "add_edge", id, "duplicate edge ID");
-    if (object_index(spans_, id)) fail(-1, "add_edge", id, "ID is already used by a span");
-    if (object_index(anchored_boxes_, id)) fail(-1, "add_edge", id, "ID is already used by an anchored box");
-    if (!valid_text(source, 256, false) || !valid_text(target, 256, false)) fail(-1, "add_edge", id, "invalid endpoint ID");
+    add_edge(std::move(id), std::move(source), std::move(source_port), std::move(target), std::move(target_port), false);
+}
+void Document::add_reporting_edge(std::string id, std::string report, std::string manager) {
+    add_edge(std::move(id), std::move(report), "manager", std::move(manager), "reports", true);
+}
+void Document::add_edge(std::string id, std::string source, std::string source_port,
+                        std::string target, std::string target_port, bool reporting) {
+    const auto operation = reporting ? "add_reporting_edge" : "add_edge";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid edge ID");
+    if (edges.size() == 256) fail(-1, operation, id, "edge limit is 256");
+    if (object_index(edges, id)) fail(-1, operation, id, "duplicate edge ID");
+    if (object_index(spans_, id)) fail(-1, operation, id, "ID is already used by a span");
+    if (object_index(anchored_boxes_, id)) fail(-1, operation, id, "ID is already used by an anchored box");
+    if (!valid_text(source, 256, false) || !valid_text(target, 256, false)) fail(-1, operation, id, "invalid endpoint ID");
     const auto find_endpoint = [&](const std::string &owner, const std::string &port) {
         if (const auto frame = object_index(containers, owner)) {
             if (!object_index(containers[*frame].ports, port))
-                fail(-1, "add_edge", id, "unknown port on container '" + owner + "'");
+                fail(-1, operation, id, "unknown port on container '" + owner + "'");
             return std::pair{*frame, true};
         }
         if (const auto node = object_index(nodes, owner)) {
             if (!object_index(nodes[*node].ports, port))
-                fail(-1, "add_edge", id, "unknown port on node '" + owner + "'");
+                fail(-1, operation, id, "unknown port on node '" + owner + "'");
             return std::pair{*node, false};
         }
-        fail(-1, "add_edge", owner, "unknown node or container ID");
+        fail(-1, operation, owner, "unknown node or container ID");
     };
     const auto [source_index, source_frame] = find_endpoint(source, source_port);
     const auto [target_index, target_frame] = find_endpoint(target, target_port);
     if (source_frame == target_frame && source_index == target_index)
-        fail(-1, "add_edge", id, "self-edges are not supported in this slice");
+        fail(-1, operation, id, "self-edges are not supported in this slice");
+    if (reporting) {
+        if (source_frame || target_frame) fail(-1, operation, id, "reporting requires two nodes");
+        const auto &source_ports = nodes[source_index].ports;
+        const auto &target_ports = nodes[target_index].ports;
+        if (source_ports[object_index(source_ports, source_port).value()].side != PortSide::North ||
+            target_ports[object_index(target_ports, target_port).value()].side != PortSide::South)
+            fail(-1, operation, id, "reporting requires a north manager port and a south reports port");
+        if (std::any_of(edges.begin(), edges.end(), [report = source_index](const Edge &edge) {
+            return edge.reporting && edge.source == report;
+        })) fail(-1, operation, id, "report already has a primary manager");
+    }
     advance_revision(*this);
     edges.push_back({std::move(id), std::move(source_port), std::move(target_port),
-                     source_index, target_index, {}, source_frame, target_frame});
+                     source_index, target_index, {}, source_frame, target_frame,
+                     reporting ? ArrowHead::None : ArrowHead::Filled, reporting});
 }
 void Document::rebind_edge(const std::string &id, std::string source_port, std::string target_port) {
     constexpr auto operation = "rebind_edge";
@@ -1841,6 +1899,7 @@ void Document::rebind_edge(const std::string &id, std::string source_port, std::
     const bool change_source = !source_port.empty() && source_port != edge.source_port;
     const bool change_target = !target_port.empty() && target_port != edge.target_port;
     if (!change_source && !change_target) return;
+    if (edge.reporting) fail(-1, operation, id, "reporting edge requires its manager and reports port bindings");
     advance_revision(*this);
     if (change_source) edge.source_port.swap(source_port);
     if (change_target) edge.target_port.swap(target_port);
@@ -1854,6 +1913,7 @@ void Document::set_edge_head(const std::string &id, std::string_view head) {
     const auto value = parse_arrow_head(head, operation, id);
     auto &edge = edges[*index];
     if (edge.head == value) return;
+    if (edge.reporting) fail(-1, operation, id, "reporting edge requires no arrowhead");
     advance_revision(*this);
     edge.head = value;
 }

@@ -1523,6 +1523,13 @@ sample at a deliberate join, such as a waveform step or a hollow arrowhead,
 can report low contrast. Check that location in the drawing before deciding
 to change its colour.
 
+The business reading profiles recognise shared primary reporting lines and
+compound ArchiMate relationship ends. The scorecard measures the reporting
+bar and central drop, verifies symbol ownership and construction, and checks
+relationship captions against the rendered strokes. The
+[business guide](examples/business.md) explains the evidence and the
+display-size tolerance.
+
 The activity and state-machine gallery entries let you switch a single
 relationship between straight, elbow and curved on the same node positions.
 The SVG, editable source and geometry links follow the selection. For a
@@ -1570,6 +1577,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC17 | Done (local slice) | A Gantt chart draws date-scaled tasks, milestones and finish-to-start dependencies. Check intervals, calendar dates, inconsistent dependencies and row-order independence. |
 | AC18 | Done (local slice) | Rexx strategy templates interpret typed slots and values. Verify Five Forces, SWOT, PESTLE, Ansoff and the growth-share matrix, including invalid slots and meaningful positions. A Rexx caller can supply a new template using the same Level L syntax and layout. |
 | AC19 | Done (local slice) | Two named ArchiMate views share one typed enterprise model. Check stable identities, selected membership, relationship direction and rejection of unsupported triples. |
+| AC20 | Done (local slice) | Recognise intended reporting trunks and compound ArchiMate endpoints in the reading scorecard. Diagnose split reporting bars and avoidable jogs below a manager, check symbol integrity and contrast, and retain findings for unrelated strokes. Compare the original and revised library examples at equal scale. |
 
 ## Implementation steps
 
@@ -1816,11 +1824,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP08.5 — Done (local slice) (AC19).** Render two projections of a bounded ArchiMate 4 model
      and validate its supported relationship subset.
 
-   The shared reading profile evaluates each routed stroke independently.
-   An org chart can intentionally join reports on a trunk. An ArchiMate
-   assignment dot or hollow triangle is made from several native strokes.
-   Review these marks as groups when interpreting overlap or contrast findings.
-   The gallery links each original SVG and geometry file for that inspection.
+   - **STEP08.6 — Done (local slice) (AC16, AC19, AC20).** Draw a common bar for primary
+     reports and align the central report where possible. Assess the rendered
+     branch and ArchiMate endpoint marks as groups. Keep a defective drawing
+     as a regression and inspect both enterprise projections at reading size.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

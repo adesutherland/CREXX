@@ -16,6 +16,9 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
+from diagram_reporting import reporting_review
+from diagram_symbols import audit_symbols, validate_relationships
+from diagram_scorecard import check_outline
 from uml_views import ALL_VIEWS
 from diagram_inspector import (
     SVG, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
@@ -47,12 +50,16 @@ def read_json(path):
 
 def validate_profile(profile):
     fields = {"version", "id", "notation", "task", "viewport", "path", "thresholds"}
-    if not isinstance(profile, dict) or profile.keys() - {"connector_preferences"} != fields:
+    if not isinstance(profile, dict) or profile.keys() - {"connector_preferences", "archimate_relationships"} != fields:
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
     if not isinstance(profile["notation"], str) or profile["notation"] not in {*ALL_VIEWS, "graph"}:
         raise ValueError("Reading notation must be a supported diagram kind")
+    if "archimate_relationships" in profile:
+        if profile["notation"] != "archimate":
+            raise ValueError("ArchiMate relationships require an ArchiMate reading profile")
+        validate_relationships(profile["archimate_relationships"])
     if "connector_preferences" in profile:
         choices = profile["connector_preferences"]
         if (profile["notation"] not in FLOW_NOTATIONS or not isinstance(choices, dict)
@@ -175,7 +182,12 @@ class Drawing:
         for kind, owners in (("node", nodes), ("frame", frames)):
             for id_, owner in owners.items():
                 group = groups[id_]
-                owner_box(id_, owner, group)
+                box = owner_box(id_, owner, group)
+                if kind == "node" and profile["notation"] == "archimate":
+                    body = group.find(SVG + "path[@data-part='outline']")
+                    if body is None:
+                        raise ValueError(f"{id_}: missing ArchiMate element outline")
+                    check_outline(id_, body, owner.get("drawing"), box)
                 text_runs = owner.get("texts", [])
                 texts = group.findall(".//" + SVG + "text")
                 label_id = f"{kind}:{quote(id_, safe='')}"
@@ -192,6 +204,10 @@ class Drawing:
                     raise ValueError(f"{label_id}: expected a single native label")
 
         for id_, edge in edges.items():
+            if paths[id_].get("data-reporting-group") != edge.get("reporting_group"):
+                raise ValueError(f"{id_}: SVG and geometry reporting groups differ")
+            if "reporting_group" in edge and edge["reporting_group"] != edge["target"]:
+                raise ValueError(f"{id_}: reporting group must identify the manager endpoint")
             self.add_route(id_, edge, paths[id_], edge.get("path"), nodes | frames, "filled")
         for id_, span in spans.items():
             group = span_groups[id_]
@@ -232,7 +248,33 @@ class Drawing:
             if not id_.startswith("activation-") or call is None or call.head != "filled" or call.target != owner:
                 raise ValueError(f"{context}: expected a native synchronous call activation")
 
-        self.path = profile["path"] or list(self.routes)
+        self.symbols = None
+        self.reporting = {}
+        self.group_checks = []
+        self.ink_groups = {}
+        self.symbol_members = {}
+        self.stroke_attachments = {}
+        if profile["notation"] == "archimate":
+            self.symbols = audit_symbols(nodes, spans, self.routes, profile.get("archimate_relationships"))
+            for id_, symbol in self.symbols.groups.items():
+                parent = symbol["relationship"]
+                members = [k for k in symbol["member_ids"] if k in self.routes]
+                self.symbol_members.setdefault(parent, []).extend(members)
+                joins = [k for k in members if self.symbols.intended_contact(k, parent)]
+                self.stroke_attachments.setdefault(parent, []).extend(joins)
+                self.ink_groups[id_] = {"id": id_, "kind": symbol["kind"], "relationship": parent,
+                                        "members": members, "attachments": [parent] if joins else []}
+        if profile["notation"] == "org-chart":
+            scale = min(profile["viewport"]["width_px"] / self.bounds[2],
+                        profile["viewport"]["height_px"] / self.bounds[3])
+            self.group_checks, groups = reporting_review(nodes, edges, self.routes, scale)
+            for manager, family in groups.items():
+                self.reporting.update(dict.fromkeys(family.route_ids, family))
+                key = "reporting:" + manager
+                self.ink_groups[key] = {"id": key, "kind": "reporting-bus", "manager": manager,
+                                        "members": family.route_ids, "attachments": []}
+        self.path = profile["path"] or [k for k in self.routes
+                                        if not self.symbols or k not in self.symbols.member_ids]
         if missing := set(self.path) - self.routes.keys():
             raise ValueError(f"Unknown reading path IDs: {', '.join(sorted(missing))}")
         if profile["path"]:
@@ -266,20 +308,23 @@ class Drawing:
         return result
 
 
-def trace_pair(a, b, scale):
+def trace_pair(a, b, scale, reporting_group=None):
     crossings, shared, uncertain = path_contacts(
         [Primitive(i, points) for i, points in enumerate(a.parts)],
         [Primitive(i, points) for i, points in enumerate(b.parts)],
     )
-    runs = []
+    runs, intended = [], []
     for run in shared:
         detail = {"from_pt": run["from_pt"], "to_pt": run["to_pt"], "segments": run["command_indices"],
                   "length_px": run["length_pt"] * scale}
         if "length_error_pt" in run:
             detail["length_error_px"] = run["length_error_pt"] * scale
-        runs.append(detail)
+        if reporting_group and reporting_group.intended_shared(a.id, b.id, run):
+            intended.append(detail)
+        else:
+            runs.append(detail)
     return {
-        "peer": b.id,
+        "peer": b.id, "intended_reporting_runs": intended,
         "proper_crossings_pt": [contact["point"] for contact in crossings],
         "shared_runs": runs,
         "uncertain_curve_contacts": uncertain,
@@ -303,12 +348,20 @@ def measure(drawing, profile):
     browser = browser_executable()
     helper = Path(__file__).with_name("diagram_reading_browser.js").read_text(encoding="utf-8")
     ET.register_namespace("", SVG.removeprefix("{").removesuffix("}"))
+    selected = set(drawing.path)
+    groups = [g for g in drawing.ink_groups.values()
+              if selected.intersection(g["members"]) or g.get("relationship") in selected
+              or not profile["path"]]
+    grouped = {id_ for group in groups for id_ in group["members"]}
     payload = json.dumps({
         "svg": ET.tostring(drawing.svg, encoding="unicode"),
         "bounds": drawing.bounds, "viewport": profile["viewport"],
-        "labels": drawing.labels, "routes": [
-            {"id": id_, "head": drawing.routes[id_].head} for id_ in drawing.path
+        "labels": drawing.labels, "groups": groups, "routes": [
+            {"id": id_, "head": drawing.routes[id_].head,
+             "attachments": drawing.stroke_attachments.get(id_, [])}
+            for id_ in drawing.path if id_ not in grouped or drawing.routes[id_].head != "none"
         ],
+        "caption_routes": list(drawing.routes) if drawing.symbols else None,
     }).replace("<", "\\u003c")
     page = (
         '<!doctype html><meta charset="utf-8">'
@@ -394,7 +447,9 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
     validate_profile(profile)
     drawing = Drawing(Path(svg), Path(geometry), profile)
     browser = measure(drawing, profile)
-    scale, checks = browser["scale"], []
+    scale, checks = browser["scale"], list(drawing.group_checks)
+    if profile["path"]:
+        checks = [c for c in checks if set(c["evidence"]["routes"]).intersection(drawing.path)]
     limits = profile["thresholds"]
 
     def check(metric, id_, value, threshold, units, evidence, *, upper=False, reason=None):
@@ -428,17 +483,54 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
             check("activation-obscures-label", id_, len(detail.get("obscuring_activations", [])), 0,
                   "count", detail, upper=True, reason=detail.get("reason"))
 
+        if drawing.symbols and id_.startswith("span:"):
+            contacts = detail.get("route_contacts")
+            for metric, symbol in (("caption-on-shaft", False), ("caption-on-symbol", True)):
+                hits = [hit for hit in contacts or [] if (hit["route"] in drawing.symbols.member_ids) == symbol]
+                check(metric, id_, len(hits) if contacts is not None else None, 0, "count",
+                      {"route_contacts": hits}, upper=True, reason=detail.get("reason"))
+
+    for id_, detail in browser["groups"].items():
+        group = drawing.ink_groups[id_]
+        evidence = {**group, **detail}
+        if group["kind"] == "reporting-bus":
+            ink("reporting-ink", id_, evidence)
+        else:
+            symbol = drawing.symbols.groups[id_]
+            check("symbol-structure", id_, len(symbol["issues"]), 0, "count", symbol, upper=True)
+            ink("symbol-ink", id_, evidence, "min_arrow_extent_px")
+        invisible = detail.get("invisible_members")
+        check("group-members-visible", id_, len(invisible) if invisible is not None else None, 0,
+              "invisible members", evidence, upper=True, reason=detail.get("reason"))
+
     for id_, detail in browser["routes"].items():
         ink("stroke", id_, detail["stroke"])
         if "arrow" in detail:
             ink("arrow", id_, detail["arrow"], "min_arrow_extent_px")
 
     for id_ in drawing.path:
-        route = drawing.routes[id_]
-        pairs = [trace_pair(route, other, scale) for other in drawing.routes.values() if other.id != id_]
+        # Inspect every piece of the chosen relationship against outside ink.
+        # Within a symbol, omit only joins whose complete construction was verified.
+        parts = [id_, *drawing.symbol_members.get(id_, [])]
+        pairs = []
+        seen = set()
+        for part_id in parts:
+            route = drawing.routes[part_id]
+            family = drawing.reporting.get(part_id)
+            for peer, other in drawing.routes.items():
+                pair_key = frozenset((part_id, peer))
+                if part_id == peer or pair_key in seen:
+                    continue
+                seen.add(pair_key)
+                if drawing.symbols and drawing.symbols.intended_contact(part_id, peer):
+                    continue
+                pair = trace_pair(route, other, scale, family if drawing.reporting.get(peer) is family else None)
+                if len(parts) > 1:
+                    pair["component"] = part_id
+                pairs.append(pair)
         curve_unknown = any(pair["uncertain_curve_contacts"] for pair in pairs)
         evidence = {"pairs": [pair for pair in pairs if pair["proper_crossings_pt"] or pair["shared_runs"]
-                               or pair["uncertain_curve_contacts"]], "peer_count": len(pairs),
+                               or pair["intended_reporting_runs"] or pair["uncertain_curve_contacts"]], "peer_count": len(pairs),
                     "contact_tolerances": contact_tolerances()}
         count = sum(len(pair["proper_crossings_pt"]) for pair in pairs)
         limit = limits["max_crossings"]
@@ -465,6 +557,7 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
         "eligible": {"path": drawing.path, "labels": list(browser["labels"]), "arrows": [
             id_ for id_ in drawing.path if drawing.routes[id_].head != "none"
         ]},
+        "ink_groups": [drawing.ink_groups[id_] for id_ in browser["groups"]],
         "nested_activations": drawing.nested_activations(),
         "appearance_advice": connector_review(drawing, profile),
         "checks": checks,

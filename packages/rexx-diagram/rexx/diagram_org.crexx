@@ -9,7 +9,6 @@ build: procedure = .string
   arg data = .diagram_syntax..declarations, document = .diagram..document
   constant BOX_HEIGHT = 40.0
   constant LEVEL_GAP = 52.0
-  constant SIBLING_GAP = 28.0
   constant ROOT_GAP = 44.0
   constant BOX_OUTLINE = "M 0.04 0 L 0.96 0 C 0.982 0 1 0.05 1 0.12 L 1 0.88 C 1 0.95 0.982 1 0.96 1 L 0.04 1 C 0.018 1 0 0.95 0 0.88 L 0 0.12 C 0 0.05 0.018 0 0.04 0 Z"
 
@@ -69,8 +68,9 @@ build: procedure = .string
   levels = .int[]
   deepest = 0
   widths = .float[]
-  tree_widths = .float[]
-  child_widths = .float[]
+  left_extents = .float[]
+  right_extents = .float[]
+  offsets = .float[]
   do role = 1 to count
     parent = managers[role]
     level = 0
@@ -88,42 +88,37 @@ build: procedure = .string
     width = width + wide * 4.0
     if width < 112.0 then width = 112.0
     widths[role] = width
-    tree_widths[role] = width
-    child_widths[role] = 0.0
+    left_extents[role] = -width / 2.0
+    right_extents[role] = width / 2.0
   end
 
-  /* Reserve a contiguous block for each subtree. Child blocks never cross
-     those of siblings or another root, regardless of caption widths. */
-  do level = deepest to 0 by -1
+  /* Resolve child subtrees before packing their parent's block. Each block
+     is measured from the centre of its root role. */
+  do level = deepest - 1 to 0 by -1
     do role = 1 to count
       if levels[role] \= level then iterate
-      if child_widths[role] > tree_widths[role] then tree_widths[role] = child_widths[role]
-      parent = managers[role]
-      if parent = 0 then iterate
-      if child_widths[parent] > 0.0 then child_widths[parent] = child_widths[parent] + SIBLING_GAP
-      child_widths[parent] = child_widths[parent] + tree_widths[role]
+      children = .int[]
+      do child = 1 to count
+        if managers[child] = role then children[children[0] + 1] = child
+      end
+      if children[0] > 0 then call pack_children role, children, left_extents, right_extents, offsets
     end
   end
   x = .float[]
   y = .float[]
-  child_cursor = .float[]
+  centres = .float[]
   root_cursor = 0.0
-  tree_left = .float
   do level = 0 to deepest
     do role = 1 to count
       if levels[role] \= level then iterate
       parent = managers[role]
       if parent = 0 then do
-        tree_left = root_cursor
-        root_cursor = root_cursor + tree_widths[role] + ROOT_GAP
+        centres[role] = root_cursor - left_extents[role]
+        root_cursor = centres[role] + right_extents[role] + ROOT_GAP
       end
-      else do
-        tree_left = child_cursor[parent]
-        child_cursor[parent] = tree_left + tree_widths[role] + SIBLING_GAP
-      end
-      x[role] = tree_left + (tree_widths[role] - widths[role]) / 2.0
+      else centres[role] = centres[parent] + offsets[role]
+      x[role] = centres[role] - widths[role] / 2.0
       y[role] = level * (BOX_HEIGHT + LEVEL_GAP)
-      child_cursor[role] = tree_left + (tree_widths[role] - child_widths[role]) / 2.0
     end
   end
 
@@ -150,10 +145,7 @@ build: procedure = .string
     a = sources[link]
     b = targets[link]
     id = links[link]
-    if data.field(row, 1) == "reports-to" then do
-      status = document.add_edge(id, roles[a], "manager", roles[b], "reports")
-      if status = 0 then status = document.set_edge_head(id, "none")
-    end
+    if data.field(row, 1) == "reports-to" then status = document.add_reporting_edge(id, roles[a], roles[b])
     else do
       /* Intersect the centre line with both boxes. Advisers and their
          targets can have overlapping x ranges when they lie on different ranks. */
@@ -188,6 +180,55 @@ build: procedure = .string
   result = document.reflow(input, candidate)
   if result.status() \= 0 then return header || result.diagnostic().message()
   return ""
+
+pack_children: procedure = .void
+  arg role = .int, children = .int[], expose left_extents = .float[], expose right_extents = .float[], expose offsets = .float[]
+  constant SIBLING_GAP = 28.0
+  left_distance = .float
+  right_distance = .float
+  left_slot = (children[0] + 1) / 2
+  right_slot = children[0] / 2 + 1
+  group_left = 0.0
+  group_right = 0.0
+  if left_slot = right_slot then do
+    middle = children[left_slot]
+    offsets[middle] = 0.0
+    group_left = left_extents[middle]
+    group_right = right_extents[middle]
+    left_slot = left_slot - 1
+    right_slot = right_slot + 1
+  end
+  /* Place pairs from the centre out. Allow one extra gap to balance their
+     drops without inflating the width of deeply nested asymmetric trees. */
+  do while left_slot > 0
+    a = children[left_slot]
+    b = children[right_slot]
+    if left_slot + 1 = right_slot then do
+      left_distance = (right_extents[a] + SIBLING_GAP - left_extents[b]) / 2.0
+      right_distance = left_distance
+    end
+    else do
+      left_distance = right_extents[a] + SIBLING_GAP - group_left
+      right_distance = group_right + SIBLING_GAP - left_extents[b]
+      if left_distance < right_distance then do
+        left_distance = left_distance + SIBLING_GAP
+        if left_distance > right_distance then left_distance = right_distance
+      end
+      else do
+        right_distance = right_distance + SIBLING_GAP
+        if right_distance > left_distance then right_distance = left_distance
+      end
+    end
+    offsets[a] = -left_distance
+    offsets[b] = right_distance
+    group_left = offsets[a] + left_extents[a]
+    group_right = offsets[b] + right_extents[b]
+    left_slot = left_slot - 1
+    right_slot = right_slot + 1
+  end
+  if group_left < left_extents[role] then left_extents[role] = group_left
+  if group_right > right_extents[role] then right_extents[role] = group_right
+  return
 
 insert_id: procedure = .int
   arg expose ids = .string[], expose rows = .int[], id = .string, row = .int

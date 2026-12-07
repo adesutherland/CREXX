@@ -52,6 +52,34 @@ def midpoint(node):
     return node["x"] + node["width"] / 2
 
 
+def reporting_group(geometry, svg, manager, reports, balanced=True):
+    nodes = indexed(geometry, "nodes")
+    edges = {edge["source"]: edge for edge in geometry["edges"] if edge["reporting_group"] == manager}
+    assert set(edges) == set(reports), edges
+    manager_node = nodes[manager]
+    stem_x, stem_y = midpoint(manager_node), manager_node["y"] + manager_node["height"]
+    bar_y = (stem_y + min(nodes[report]["y"] for report in reports)) / 2
+    columns = [midpoint(nodes[report]) for report in reports]
+    if balanced:
+        assert columns == sorted(columns), columns
+        assert all(math.isclose(left + right, stem_x * 2) for left, right in zip(columns, reversed(columns)))
+    for report, column in zip(reports, columns):
+        edge = edges[report]
+        assert (edge["target"], edge["source_port"], edge["target_port"], edge["head"]) == (
+            manager, "manager", "reports", "none"
+        ), edge
+        points = [[column, nodes[report]["y"]]]
+        if column != stem_x:
+            points.extend([[column, bar_y], [stem_x, bar_y]])
+        points.append([stem_x, stem_y])
+        assert edge["points"] == points, edge
+        assert edge["path"] == [["M", *points[0]], *(["L", *point] for point in points[1:])], edge
+        path = svg.find(f"./{SVG}path[@data-id='{edge['id']}']")
+        assert path is not None and path.get("data-reporting-group") == manager, edge
+        tokens = path.get("d").split()
+        assert [[x[0], float(x[1:]), float(y)] for x, y in zip(tokens[::2], tokens[1::2])] == edge["path"]
+
+
 def org_chart(tool, source, work):
     geometry, svg = render(tool, source, work / "org-chart")
     nodes = indexed(geometry, "nodes")
@@ -63,7 +91,10 @@ def org_chart(tool, source, work):
     assert nodes["archives"]["y"] == nodes["digitisation"]["y"]
     assert midpoint(nodes["archives"]) < midpoint(nodes["collections"]) < midpoint(nodes["digitisation"])
     assert midpoint(nodes["access"]) < midpoint(nodes["director"]) < midpoint(nodes["programmes"])
+    assert midpoint(nodes["director"]) == midpoint(nodes["collections"])
     assert nodes["programmes"]["x"] + nodes["programmes"]["width"] < nodes["trustees"]["x"]
+    reporting_group(geometry, svg, "director", ("access", "collections", "programmes"))
+    reporting_group(geometry, svg, "collections", ("archives", "digitisation"))
     assert len(edges) == 5
     for report, manager in (("access", "director"), ("collections", "director"), ("programmes", "director"),
                             ("archives", "collections"), ("digitisation", "collections")):
@@ -89,6 +120,64 @@ def org_chart(tool, source, work):
                                  if not line.startswith("advises ")) + "\n", encoding="utf-8")
     primary, _ = render(tool, reduced, work / "org-primary")
     assert primary["nodes"] == geometry["nodes"] and primary["edges"] == geometry["edges"]
+
+
+def reporting_forest(tool, work):
+    header = "diagram 1 org-chart"
+    body = ["role manager Manager", "role a A", "role b Wide middle section", "role c Unit C",
+            "role d A considerably wider department", "role lead Team lead", "role independent Independent role",
+            "reports-to a-line a manager", "reports-to b-line b manager", "reports-to c-line c manager",
+            "reports-to d-line d manager", "reports-to lead-line lead b"]
+    for tag, declarations in (("forest", body), ("forest-reversed", reversed(body))):
+        source = work / f"{tag}.diagram"
+        source.write_text("\n".join([header, *declarations, ""]), encoding="utf-8")
+        geometry, svg = render(tool, source, work / tag)
+        nodes = indexed(geometry, "nodes")
+        assert midpoint(nodes["b"]) + midpoint(nodes["c"]) == midpoint(nodes["manager"]) * 2
+        for left, right in (("a", "b"), ("b", "c"), ("c", "d")):
+            gap = nodes[right]["x"] - (nodes[left]["x"] + nodes[left]["width"])
+            assert 28 <= gap <= 56, (left, right, gap)
+        reporting_group(geometry, svg, "manager", ("a", "b", "c", "d"), balanced=False)
+        reporting_group(geometry, svg, "b", ("lead",))
+    for name in ("diagram.json", "diagram.svg"):
+        assert (work / "forest" / name).read_bytes() == (work / "forest-reversed" / name).read_bytes(), name
+
+
+def reporting_edits(tool, work):
+    source = work / "org-chart" / "diagram.json"
+    original = json.loads(source.read_bytes())
+    output = work / "org-moved-report"
+    result = branch(tool, source, output, [{"op": "move", "id": "access", "dx": 8, "dy": -12}])
+    assert result.returncode == 0, result
+    geometry = json.loads((output / "diagram.json").read_bytes())
+    svg = ET.parse(output / "diagram.svg").getroot()
+    assert indexed(geometry, "nodes")["access"]["y"] == indexed(original, "nodes")["access"]["y"] - 12
+    reporting_group(geometry, svg, "director", ("access", "collections", "programmes"), balanced=False)
+    reporting_group(geometry, svg, "collections", ("archives", "digitisation"))
+    assert geometry["spans"] == original["spans"]
+    assert {edge["id"] for edge in geometry["edges"]} == {edge["id"] for edge in original["edges"]}
+    assert all(edge["reporting_group"] == edge["target"]
+               for edge in json.loads((output / "editable.json").read_bytes())["edges"])
+
+    replayed = work / "org-replayed"
+    result = subprocess.run([tool, "replay", output / "replay.json", replayed],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result
+    for name in ("diagram.json", "diagram.svg"):
+        assert (output / name).read_bytes() == (replayed / name).read_bytes(), name
+
+    rejected = work / "org-rejected-rebind"
+    result = branch(tool, source, rejected, [{"op": "rebind", "id": "access-line", "source_port": "west"}])
+    assert result.returncode != 0 and "reporting edge requires" in result.stderr + result.stdout, result
+    assert not rejected.exists()
+
+    nodes = indexed(original, "nodes")
+    dx = midpoint(nodes["programmes"]) - midpoint(nodes["trustees"])
+    rejected = work / "org-obstructed-report"
+    result = branch(tool, source, rejected, [{"op": "move", "id": "trustees", "dx": dx, "dy": 48}])
+    diagnostic = result.stderr + result.stdout
+    assert result.returncode != 0 and "reporting group 'director'" in diagnostic and "node trustees" in diagnostic, result
+    assert not rejected.exists()
 
 
 def gantt_chart(tool, source, work):
@@ -262,6 +351,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="org-gantt-", dir=scratch) as path:
         work = Path(path)
         org_chart(args.tool, examples / "org-chart.diagram", work)
+        reporting_forest(args.tool, work)
+        reporting_edits(args.tool, work)
         gantt_chart(args.tool, examples / "gantt.diagram", work)
         rejection_cases(args.tool, work)
         gantt_edits(args.tool, work)

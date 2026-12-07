@@ -13,10 +13,12 @@ import rxfnsb
  * @param path UTF-8 v1 diagram source
  * @param error Source-located syntax or model diagnostic
  * @param view Optional ArchiMate view ID. The default is the first declared view.
+ * @param relationships Optional output containing the selected ArchiMate relationships as JSON
  * @return A laid-out document or an uninitialized value on failure
  */
 read_business: procedure = .diagram..document
-  arg path = .string, expose error = .string, view = ""
+  arg path = .string, expose error = .string, view = "", expose relationships = ""
+  relationships = ""
   failed = .diagram..document
   data = diagram_syntax..parse_file(path, error)
   if error \== "" then return failed
@@ -30,7 +32,7 @@ read_business: procedure = .diagram..document
       when kind == "org-chart" then message = diagram_org..build(data, document)
       when kind == "gantt" then message = diagram_gantt..build(data, document)
       when kind == "strategy" then message = diagram_strategy..build(data, document)
-      when kind == "archimate" then message = diagram_archimate..build(data, document, view)
+      when kind == "archimate" then message = diagram_archimate..build(data, document, view, relationships)
       otherwise message = where || "unsupported business diagram kind '" || kind || "'"
     end
   on signal as problem

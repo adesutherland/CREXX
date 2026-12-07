@@ -1,5 +1,6 @@
 """Render editable UML sources with the Rexx package and prepare a purpose brief."""
 
+import json
 from pathlib import Path
 import re
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 
 from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
 from diagram_inspector import collection
+from diagram_symbols import validate_relationships
 from uml_views import ALL_VIEWS, BUSINESS_VIEWS, SELECTION, VIEWS
 
 
@@ -167,6 +169,14 @@ def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None,
         profile = read_json(image.parent / "profiles/reading-graph.json")
         profile.update(id=f"uml-{kind}" if kind in VIEWS else f"reading-{kind}",
                        notation=kind, task=" ".join(context["reading_questions"]), path=[])
+        if kind == "archimate":
+            prefix = "RXDIAGRAM_ARCHIMATE_RELATIONSHIPS "
+            records = [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
+            if len(records) != 1:
+                raise ValueError("Expected one relationship inventory from the ArchiMate renderer")
+            relationships = json.loads(records[0])
+            validate_relationships(relationships)
+            profile["archimate_relationships"] = relationships
         write_json(dest / "reading-profile.json", profile)
     output = Path(output)
     return {"kind": kind, **{k: str(output / filename) for k, filename in (

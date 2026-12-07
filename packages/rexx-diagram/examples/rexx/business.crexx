@@ -18,7 +18,8 @@ main: procedure = .int
   message = .string
   view = ""
   if args[0] = 3 then view = args[3]
-  document = diagram_business..read_business(args[1], message, view)
+  relationships = .string
+  document = diagram_business..read_business(args[1], message, view, relationships)
   if message \== "" then do
     say message
     return 1
@@ -29,5 +30,6 @@ main: procedure = .int
   geometry = result.geometry() as .binary
   if writebinary(args[2] || "/diagram.svg", svg) \= binlength(svg) then return 1
   if writebinary(args[2] || "/diagram.json", geometry) \= binlength(geometry) then return 1
+  if relationships \== "" then say "RXDIAGRAM_ARCHIMATE_RELATIONSHIPS" relationships
   say "RXDIAGRAM_BUSINESS_OK"
   return 0

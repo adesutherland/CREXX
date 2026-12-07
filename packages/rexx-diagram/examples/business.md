@@ -38,6 +38,19 @@ and independent roots are allowed. IDs break ties between siblings. Follow
 the solid line upwards for accountability and the advisory arrow towards its
 recipient. [Library organisation](business/org-chart.diagram)
 
+Direct reports share one horizontal bar. With an odd number of reports,
+the middle report sits under its manager. Each relationship keeps its own
+ID, including where several branches share a stem. Moving a role and
+rerouting recalculates the bar halfway between the manager and its highest
+report. An obstructed route returns a diagnostic naming the group.
+
+`assess` measures the spread of bar heights and the horizontal jog on
+the middle drop. Both allow one CSS pixel at the profile's reading size.
+The evidence gives the coordinates in diagram points and identifies the
+affected relationships. The shared-stroke check exempts only coincident
+portions of the same primary stem or common bar. An advisory line that
+crosses a branch still counts.
+
 ## Schedule
 
 Start with `diagram 1 gantt`.
@@ -129,6 +142,15 @@ triples above refer to the ArchiMate 4 specification, Appendix B.5.
 [Shared library model](business/archimate-library.diagram) ·
 [The Open Group specification](https://publications.opengroup.org/c260)
 
+The Rexx renderer includes each selected relationship's kind and endpoints
+in the reading profile. `assess` checks that an assignment dot is attached
+to its source and that a hollow realization triangle meets its target. It
+measures the painted symbol's size and contrast as a whole, and checks
+that its component strokes remain visible. Missing, malformed or detached
+pieces produce a structural finding. Crossings with unrelated marks and
+captions that cut a shaft or a symbol remain eligible. Older profiles use
+the typed endpoints and strokes present in their native geometry.
+
 ## Gallery and commands
 
 From the configured package directory:
@@ -138,6 +160,7 @@ cmake --build cmake-build-debug --target rexx_diagram_business_suite
 tool=./cmake-build-debug/bin/crexx-diagram
 "$tool" draw examples/business/checkout-lanes.diagram checkout-lanes
 "$tool" draw examples/business/archimate-library.diagram application --view application-support
+"$tool" assess application/reading-profile.json application/diagram.svg application/diagram.json
 ```
 
 Open `cmake-build-debug/slice/business/index.html` for the common-scale
@@ -145,3 +168,5 @@ checkout comparison, the family examples, editable sources and geometry.
 From Rexx, use `diagram_uml_behavior..read_uml_behavior(path, error)` for
 either activity and `diagram_business..read_business(path, error, view)` for
 the other four kinds. The optional `view` argument selects an ArchiMate view.
+Pass a fourth string variable to receive the selected ArchiMate relationship
+inventory as JSON.

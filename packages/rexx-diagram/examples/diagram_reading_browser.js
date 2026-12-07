@@ -3,7 +3,7 @@
     const output = document.getElementById("reading-output");
     const ns = "http://www.w3.org/2000/svg";
     const sampling = 3;
-    const leaves = "rect,path,circle,text";
+    const leaves = "rect,path,circle,text,line";
     const input = JSON.parse(document.getElementById("input").textContent);
     const [left, top, width, height] = input.bounds;
     const scale = Math.min(input.viewport.width_px / width, input.viewport.height_px / height);
@@ -22,17 +22,13 @@
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", {willReadFrequently: true});
 
-    function cropFor(item) {
-        // The native renderer applies no transforms other than the nested
-        // frame-title viewports. getScreenCTM supplies their actual offsets.
-        const b = item.getBBox();
-        const m = item.getScreenCTM();
-        const p = new DOMPoint(b.x, b.y).matrixTransform(m);
+    function cropFor(...items) {
+        const bounds = items.map(item => item.getBoundingClientRect());
         const padding = Math.max(2, 18 * scale);
-        const x = Math.floor((p.x - padding) * sampling);
-        const y = Math.floor((p.y - padding) * sampling);
-        const w = Math.ceil((p.x + b.width * m.a + padding) * sampling) - x;
-        const h = Math.ceil((p.y + b.height * m.d + padding) * sampling) - y;
+        const x = Math.floor((Math.min(...bounds.map(b => b.left)) - padding) * sampling);
+        const y = Math.floor((Math.min(...bounds.map(b => b.top)) - padding) * sampling);
+        const w = Math.ceil((Math.max(...bounds.map(b => b.right)) + padding) * sampling) - x;
+        const h = Math.ceil((Math.max(...bounds.map(b => b.bottom)) + padding) * sampling) - y;
         if (![x, y, w, h].every(Number.isSafeInteger) || w <= 0 || h <= 0 || w * h > 9_000_000) {
             return null;
         }
@@ -71,24 +67,26 @@
         return context.getImageData(0, 0, w, h).data;
     }
 
-    function isolated(scene, id, kind, unclipped) {
-        const item = target(scene, id);
+    function isolated(scene, ids, kind, unclipped) {
+        const items = new Set(ids.map(id => target(scene, id)));
         for (const leaf of scene.querySelectorAll(leaves)) {
-            if (leaf !== item && !leaf.closest("defs,clipPath,marker")) leaf.setAttribute("display", "none");
+            if (!items.has(leaf) && !leaf.closest("defs,clipPath,marker")) leaf.setAttribute("display", "none");
         }
-        if (kind === "glyph") {
-            item.setAttribute("stroke", "none");
-            item.setAttribute("text-decoration", "none");
-        } else if (kind === "arrow") {
-            item.setAttribute("stroke", "none");
-        } else {
-            item.removeAttribute("marker-end");
-        }
-        if (unclipped) {
-            for (let element = item; element; element = element.parentElement) {
-                element.removeAttribute("clip-path");
-                if (element.localName === "svg") element.setAttribute("overflow", "visible");
-                if (element === scene) break;
+        for (const item of items) {
+            if (kind === "glyph") {
+                item.setAttribute("stroke", "none");
+                item.setAttribute("text-decoration", "none");
+            } else if (kind === "arrow") {
+                item.setAttribute("stroke", "none");
+            } else {
+                item.removeAttribute("marker-end");
+            }
+            if (unclipped) {
+                for (let element = item; element; element = element.parentElement) {
+                    element.removeAttribute("clip-path");
+                    if (element.localName === "svg") element.setAttribute("overflow", "visible");
+                    if (element === scene) break;
+                }
             }
         }
     }
@@ -178,10 +176,7 @@
         return {closest_activation: closest, activations_overlapping_glyphs: near, obscuring_activations: obscuring};
     }
 
-    async function readInk(id, kind, crop, cover, backing) {
-        const item = target(root, id);
-        const raw = await pixels(crop, scene => isolated(scene, id, kind, true));
-        const clipped = await pixels(crop, scene => isolated(scene, id, kind, false));
+    function inkMetrics(kind, crop, raw, clipped, cover, backing) {
         const rawBounds = glyphBounds(crop, raw);
         const inkBounds = glyphBounds(crop, clipped);
         let visible = 0, retained = 0, cut = false, samples = 0, weakest = null;
@@ -200,7 +195,6 @@
             }
             samples++;
         }
-        const activations = id.startsWith("message:") ? activationReads(item, crop, clipped) : {};
         for (let i = 3; i < clipped.length; i += 4) {
             if (cover[i] >= 128) clipped[i] = 0;
         }
@@ -212,14 +206,92 @@
             visible_bounds_px: visibleBounds, clipped: cut, visible: visible > 0,
             painted_fraction: retained ? visible / retained : 0,
             contrast: weakest?.ratio ?? null, weakest, contrast_samples: samples,
-            ...activations,
         };
+    }
+
+    async function readInk(id, kind, crop, cover, backing) {
+        const raw = await pixels(crop, scene => isolated(scene, [id], kind, true));
+        const clipped = await pixels(crop, scene => isolated(scene, [id], kind, false));
+        const activations = id.startsWith("message:") ? activationReads(target(root, id), crop, clipped) : {};
+        return {...inkMetrics(kind, crop, raw, clipped, cover, backing), ...activations};
+    }
+
+    async function readGroup(group) {
+        const keys = group.members.map(id => "route:" + id);
+        if (!keys.length) return {reason: "No symbol strokes to measure"};
+        const crop = cropFor(...keys.map(id => target(root, id)));
+        if (!crop) return {reason: "Group raster exceeds the supported crop size"};
+        const raw = await pixels(crop, scene => isolated(scene, keys, "stroke", true));
+        const clipped = await pixels(crop, scene => isolated(scene, keys, "stroke", false));
+        const backing = await pixels(crop, scene => {
+            for (const id of [...keys, ...group.attachments.map(id => "route:" + id)])
+                hideInk(scene, id, "stroke");
+        });
+        // Black and white probes preserve DOM paint order, opacity and clipping.
+        // Their difference is the visible group's coverage, even when a different
+        // mark paints between two components. Peers never obscure their own union.
+        const probe = color => pixels(crop, scene => {
+            for (const id of keys) target(scene, id).setAttribute("stroke", color);
+        });
+        const black = await probe("#000000");
+        const white = await probe("#ffffff");
+        const cover = new Uint8ClampedArray(clipped.length);
+        for (let i = 0; i < clipped.length; i += 4) {
+            const alpha = clipped[i + 3];
+            if (!alpha) continue;
+            const delta = (white[i] - black[i]) * white[i + 3] / 255;
+            cover[i + 3] = 255 * (1 - delta / alpha);
+        }
+        const invisible = [];
+        for (let k = 0; k < keys.length; k++) {
+            const member = await pixels(crop, scene => isolated(scene, [keys[k]], "stroke", false));
+            const peers = keys.filter(key => key !== keys[k]);
+            const otherInk = await pixels(crop, scene => isolated(scene, peers, "stroke", false));
+            let visible = false, hasDistinctInk = false, visibleDistinctInk = false;
+            for (let i = 3; i < member.length; i += 4) {
+                if (member[i] < 128) continue;
+                visible ||= cover[i] < 128;
+                if (otherInk[i] < 128) {
+                    hasDistinctInk = true;
+                    visibleDistinctInk ||= cover[i] < 128;
+                }
+            }
+            // A visible shared stem cannot rescue a completely covered drop.
+            if (!(hasDistinctInk ? visibleDistinctInk : visible)) {
+                invisible.push(group.members[k]);
+            }
+        }
+        return {...inkMetrics("stroke", crop, raw, clipped, cover, backing), invisible_members: invisible};
+    }
+
+    async function captionContacts(id, crop, routeIds) {
+        // Measure conflicts with the glyph ink at this display size. The white
+        // text halo can otherwise make a shaft disappear under its own caption.
+        const glyph = await pixels(crop, scene => isolated(scene, [id], "glyph", false));
+        const box = target(root, id).getBoundingClientRect();
+        const findings = [];
+        for (const other of routeIds) {
+            const key = "route:" + other;
+            const routeBox = target(root, key).getBoundingClientRect();
+            if (routeBox.right + 2 < box.left || routeBox.left - 2 > box.right ||
+                routeBox.bottom + 2 < box.top || routeBox.top - 2 > box.bottom) continue;
+            const stroke = await pixels(crop, scene => isolated(scene, [key], "stroke", false));
+            let hits = 0, witness;
+            for (let i = 0; i < glyph.length; i += 4) {
+                if (glyph[i + 3] < 128 || stroke[i + 3] < 128) continue;
+                hits++;
+                if (!witness) witness = rasterPoint(crop, i);
+            }
+            if (hits) findings.push({route: other, overlap_px2: hits / (sampling * sampling), point_px: witness});
+        }
+        return findings;
     }
 
     try {
         await document.fonts.ready;
         const labels = Object.create(null);
         const routes = Object.create(null);
+        const groups = Object.create(null);
         for (const {id, text} of input.labels) {
             const crop = cropFor(target(root, id));
             if (crop === null) {
@@ -229,8 +301,12 @@
             const backing = await pixels(crop, scene => hideInk(scene, id, "glyph"));
             const cover = await pixels(crop, scene => coveringInk(scene, id));
             labels[id] = {text, ...await readInk(id, "glyph", crop, cover, backing)};
+            if (input.caption_routes && id.startsWith("span:")) {
+                labels[id].route_contacts = await captionContacts(id, crop, input.caption_routes);
+            }
         }
-        for (const {id, head} of input.routes) {
+        for (const group of input.groups) groups[group.id] = await readGroup(group);
+        for (const {id, head, attachments} of input.routes) {
             const key = "route:" + id;
             const item = target(root, key);
             const crop = cropFor(item);
@@ -239,7 +315,10 @@
                 routes[id] = head === "none" ? {stroke: reason} : {stroke: reason, arrow: reason};
                 continue;
             }
-            const backing = await pixels(crop, scene => hideInk(scene, key, "stroke"));
+            const backing = await pixels(crop, scene => {
+                hideInk(scene, key, "stroke");
+                for (const peer of attachments) hideInk(scene, "route:" + peer, "stroke");
+            });
             const cover = await pixels(crop, scene => coveringInk(scene, key));
             const stroke = await readInk(key, "stroke", crop, cover, backing);
             routes[id] = {stroke};
@@ -251,7 +330,7 @@
         }
         output.textContent = JSON.stringify({
             scale, width_px: width * scale, height_px: height * scale, sampling_per_px: sampling,
-            browser: navigator.userAgent, labels, routes,
+            browser: navigator.userAgent, labels, routes, groups,
         });
     } catch (error) {
         output.textContent = JSON.stringify({error: String(error)});

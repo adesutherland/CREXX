@@ -94,6 +94,7 @@ struct Edge {
     // Use the container index for a frame endpoint and the node index otherwise.
     bool source_frame = false, target_frame = false;
     ArrowHead head = ArrowHead::Filled;
+    bool reporting = false;
     bool node_only() const noexcept { return !source_frame && !target_frame; }
 };
 struct Span {
@@ -198,6 +199,7 @@ struct Document {
     void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
+    void add_reporting_edge(std::string id, std::string report, std::string manager);
     void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
     void set_edge_head(const std::string &id, std::string_view head);
     void add_span(std::string id, const std::string &source, Point source_offset,
@@ -241,6 +243,8 @@ private:
     std::vector<AboveConstraint> constraints_;
     std::vector<AxisRelation> axis_relations_;
     std::vector<EdgeLength> edge_lengths_;
+    void add_edge(std::string id, std::string source, std::string source_port,
+        std::string target, std::string target_port, bool reporting);
     void add_span(std::string id, const std::string &source, Point source_offset, const std::string &target,
         Point target_offset, std::string label, std::string_view line, std::string_view head,
         std::optional<double> loop_reach);

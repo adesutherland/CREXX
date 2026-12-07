@@ -116,6 +116,9 @@ if(MODE STREQUAL "business")
     endforeach()
     run("Business gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/business_gallery.py"
         "${tool}" "${SOURCE_ROOT}/examples" "${gallery}")
+    run("Reporting branch recognition" "${PYTHON}" "${SOURCE_ROOT}/tests/check_reporting_score.py")
+    run("ArchiMate symbol recognition" "${PYTHON}" "${SOURCE_ROOT}/tests/check_symbol_score.py"
+        "${gallery}/archimate-library" "${gallery}/archimate-application")
 endif()
 if(MODE STREQUAL "uml_suite")
     set(suite_dir "${OUTPUT_ROOT}/uml-suite")
@@ -148,6 +151,8 @@ if(MODE STREQUAL "review")
     run("Whole-diagram inspection" "${PYTHON}" "${SOURCE_ROOT}/tests/check_scan.py" "${OUTPUT_ROOT}")
     run("Display-size graph and sequence readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_reading.py"
         "${parcel_dir}" "${uml_dir}" "${OUTPUT_ROOT}/profiles")
+    run("Display-size reporting and symbol readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_notation_reading.py"
+        "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples/business")
     run("Reversible diagram edits" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
         "${PYTHON}" "${SOURCE_ROOT}/tests/check_edits.py" "${parcel_dir}/ports.json"
         "${TOOLS}/rxvm" "${OUTPUT_ROOT}/diagram_replay-linked.rxbin")
