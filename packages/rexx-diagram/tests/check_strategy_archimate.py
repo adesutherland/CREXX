@@ -1,0 +1,220 @@
+"""Verify the authored strategy templates and projected ArchiMate model."""
+
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
+
+
+SVG = "{http://www.w3.org/2000/svg}"
+
+
+def draw(tool, source, output, view=None):
+    args = [str(tool), "draw", str(source), str(output)]
+    if view is not None:
+        args += ["--view", view]
+    return subprocess.run(args, capture_output=True, text=True, check=False, timeout=45)
+
+
+def render(tool, source, output, view=None):
+    run = draw(tool, source, output, view)
+    assert run.returncode == 0, (source.name, view, run.stdout, run.stderr)
+    geometry = json.loads((output / "diagram.json").read_text(encoding="utf-8"))
+    svg = ET.parse(output / "diagram.svg").getroot()
+    assert svg.tag == SVG + "svg"
+    for node in geometry["nodes"]:
+        drawing = svg.find(f"./{SVG}g[@data-id='{node['id']}']")
+        assert drawing is not None, node["id"]
+        for text in node.get("texts", []):
+            label = drawing.find(f".//{SVG}text[@data-text-id='{text['id']}']")
+            assert label is not None and label.text == text["text"], text
+    return (
+        {node["id"]: node for node in geometry["nodes"]},
+        {span["id"]: span for span in geometry.get("spans", [])},
+        {box["id"]: box for box in geometry.get("anchored_boxes", [])},
+    )
+
+
+def check_strategy(tool, sources, scratch):
+    swot, _, _ = render(tool, sources / "strategy-swot.diagram", scratch / "swot")
+    strength = swot["@slot-strength"]
+    weakness = swot["@slot-weakness"]
+    opportunity = swot["@slot-opportunity"]
+    threat = swot["@slot-threat"]
+    assert strength["x"] == opportunity["x"] < weakness["x"] == threat["x"]
+    assert strength["y"] == weakness["y"] < opportunity["y"] == threat["y"]
+    assert [text["id"] for text in strength["texts"]] == ["@heading", "catalogue", "coaches"]
+    assert [text["id"] for text in threat["texts"]] == ["@heading", "outages", "prices"]
+
+    forces, arrows, _ = render(
+        tool, sources / "strategy-five-forces.diagram", scratch / "forces"
+    )
+    middle = forces["@slot-rivalry"]
+    assert forces["@slot-entrant"]["x"] == middle["x"] == forces["@slot-substitute"]["x"]
+    assert forces["@slot-entrant"]["y"] < middle["y"] < forces["@slot-substitute"]["y"]
+    assert forces["@slot-supplier"]["y"] == middle["y"] == forces["@slot-buyer"]["y"]
+    assert forces["@slot-supplier"]["x"] < middle["x"] < forces["@slot-buyer"]["x"]
+    assert {arrow["source"] for arrow in arrows.values()} == {
+        "@slot-entrant", "@slot-substitute", "@slot-supplier", "@slot-buyer"
+    }
+    assert {arrow["target"] for arrow in arrows.values()} == {"@slot-rivalry"}
+
+    pestle, _, _ = render(tool, sources / "strategy-pestle.diagram", scratch / "pestle")
+    assert {key[6:] for key in pestle if key.startswith("@slot-")} == {
+        "political", "economic", "social", "technological", "legal", "environmental"
+    }
+    assert pestle["@slot-legal"]["texts"][1]["id"] == "privacy"
+    assert pestle["@slot-environmental"]["texts"][2]["id"] == "recycling"
+
+    ansoff, _, _ = render(tool, sources / "strategy-ansoff.diagram", scratch / "ansoff")
+    expected = {
+        "penetration": "more-branches",
+        "product-development": "mobile-loans",
+        "market-development": "colleges",
+        "diversification": "gear-lending",
+    }
+    for slot, entry in expected.items():
+        assert ansoff["@slot-" + slot]["texts"][1]["id"] == entry
+    assert ansoff["@slot-penetration"]["y"] < ansoff["@slot-market-development"]["y"]
+    assert ansoff["@slot-market-development"]["x"] < ansoff["@slot-diversification"]["x"]
+    assert {ansoff[f"@axis-{i}"]["label"] for i in range(1, 5)} == {
+        "Existing products", "New products", "Existing markets", "New markets"
+    }
+
+    portfolio, _, points = render(tool, sources / "strategy-bcg.diagram", scratch / "bcg")
+    plot = {text["id"]: text for text in portfolio["@portfolio"]["texts"]}
+    x_zero = plot["@share-3"]["point"][0]
+    x_parity = plot["@share-2"]["point"][0]
+    y_threshold = plot["@growth-2"]["point"][1]
+    y_top = plot["@growth-1"]["point"][1]
+    assert math.isclose(float(plot["@growth-2"]["text"]), 10.0)
+    assert "high to low" in plot["@share-axis"]["text"]
+    top_growth = float(plot["@growth-1"]["text"])
+    values = {
+        "mobile-checkout": (1.6, 19.0, "Stars"),
+        "equipment-loans": (0.52, 15.0, "Question marks"),
+        "desk-lending": (2.4, 5.0, "Cash cows"),
+        "locker-control": (0.3, -2.0, "Pets"),
+    }
+    key = {text["id"]: text["text"] for text in portfolio["@portfolio-key"]["texts"]}
+    for index, (entry, (share, growth, quadrant)) in enumerate(values.items(), 1):
+        mark = points[entry]
+        expected_x = x_zero + share * (x_parity - x_zero)
+        expected_y = y_threshold + (growth - 10.0) * (y_top - y_threshold) / (top_growth - 10.0)
+        assert math.isclose(mark["x"] + mark["width"] / 2.0, expected_x, abs_tol=0.003)
+        assert math.isclose(mark["y"] + mark["height"] / 2.0, expected_y, abs_tol=0.003)
+        assert key[f"@values-{index}"].endswith(quadrant)
+
+
+def check_archimate(tool, sources, scratch):
+    model = sources / "archimate-library.diagram"
+    default, default_spans, _ = render(tool, model, scratch / "service-delivery")
+    support, support_spans, _ = render(
+        tool, model, scratch / "application-support", "application-support"
+    )
+    for view in ("service-delivery", "application-support"):
+        target = scratch / view
+        saved = json.loads((target / "brief.json").read_text(encoding="utf-8"))
+        assert saved["selected_view"] == view and len(saved["reading_questions"]) == 3
+        lookup = subprocess.run([tool, "brief", "--source", model, "--view", view, "--geometry", target / "diagram.json"],
+                                text=True, capture_output=True, check=True)
+        assert json.loads(lookup.stdout) == saved
+    service_questions = json.loads((scratch / "service-delivery/brief.json").read_text())["reading_questions"]
+    support_questions = json.loads((scratch / "application-support/brief.json").read_text())["reading_questions"]
+    assert len(set(service_questions) & set(support_questions)) == 1
+    assert set(default) == {"service-delivery", "branch", "assistant", "checkout", "lending"}
+    assert set(support) == {
+        "application-support", "eligibility", "release", "circulation", "checkout", "lending"
+    }
+    for shared in ("checkout", "lending"):
+        assert (default[shared]["shape"], default[shared]["label"]) == (
+            support[shared]["shape"], support[shared]["label"]
+        )
+    expected = (
+        (default_spans, {
+            "branch-assistant": ("branch", "assistant", "assigns", "solid", "filled"),
+            "assistant-checkout": ("assistant", "checkout", "assigns", "solid", "filled"),
+            "checkout-lending": ("checkout", "lending", "realizes", "dashed", "none"),
+        }),
+        (support_spans, {
+            "checkout-lending": ("checkout", "lending", "realizes", "dashed", "none"),
+            "release-circulation": ("release", "circulation", "realizes", "dashed", "none"),
+            "eligibility-checkout": ("eligibility", "checkout", "serves", "solid", "open"),
+            "eligibility-circulation": ("eligibility", "circulation", "serves", "solid", "open"),
+        }),
+    )
+    for spans, relationships in expected:
+        assert {key for key in spans if not key.startswith("@")} == set(relationships)
+        for id_, attributes in relationships.items():
+            span = spans[id_]
+            assert tuple(span[key] for key in ("source", "target", "label", "line", "head")) == attributes
+            if span["label"] == "realizes":
+                first, second, base = [spans[f"@triangle-{id_}-{part}"]["points"] for part in "abc"]
+                assert first[1] == second[0] and second[1] == base[0] and base[1] == first[0]
+    for id_ in ("branch-assistant", "assistant-checkout"):
+        source, target = default_spans[id_]["points"]
+        assert source[1] == target[1], (id_, source, target)
+    serving = support_spans["eligibility-circulation"]["target_offset"]
+    realizing = support_spans["release-circulation"]["target_offset"]
+    assert serving[1] < realizing[1], (serving, realizing)
+    explicit = render(tool, model, scratch / "explicit-default", "service-delivery")
+    assert explicit[:2] == (default, default_spans)
+
+
+def check_errors(tool, sources, scratch):
+    invalid = (
+        ("strategy-swot", "item catalogue strength", "item catalogue internal", "internal", "swot slot"),
+        ("strategy-ansoff", "option colleges existing new", "option colleges existing mature", "mature",
+         "expected existing or new market"),
+        ("strategy-bcg", "plot locker-control 0.3 -2", "plot locker-control -0.3 -2", "-0.3",
+         "relative market share"),
+        ("strategy-bcg", "plot locker-control 0.3 -2", "plot locker-control 0.3 -101", "-101",
+         "market growth percentage"),
+        ("archimate-library", "relationship checkout-lending realization checkout lending",
+         "relationship checkout-lending realization lending checkout", "realization",
+         "unsupported ArchiMate triple service realization process"),
+        ("archimate-library", "relationship eligibility-checkout serving eligibility checkout",
+         "relationship eligibility-checkout assignment circulation checkout", "assignment",
+         "unsupported ArchiMate triple application-component assignment process"),
+        ("archimate-library", "show application-support release",
+         "show application-support eligibility", "eligibility", "duplicate view member"),
+        ("archimate-library", "show application-support circulation\n", "", "release-circulation",
+         "must show both endpoint elements"),
+    )
+    for index, (example, old, new, field, message) in enumerate(invalid):
+        code = (sources / (example + ".diagram")).read_text(encoding="utf-8")
+        offset = code.index(old)
+        code = code.replace(old, new, 1)
+        source = scratch / f"invalid-{index}.diagram"
+        source.write_text(code, encoding="utf-8")
+        if not new:
+            offset = code.index(f"show application-support {field}")
+        line = code.count("\n", 0, offset) + 1
+        column = code.splitlines()[line - 1].index(field) + 1
+        output = scratch / f"rejected-{index}"
+        run = draw(tool, source, output)
+        assert run.returncode and f":{line}:{column}: " in run.stderr and message in run.stderr, run
+        assert not (output / "diagram.svg").exists() and not (output / "diagram.json").exists()
+
+    run = draw(
+        tool, sources / "archimate-library.diagram", scratch / "unknown-view", "service-deliver"
+    )
+    assert run.returncode and "unknown ArchiMate view 'service-deliver'" in run.stderr, run
+
+
+def main():
+    tool, package, scratch = (Path(value).resolve() for value in sys.argv[1:])
+    scratch.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=scratch) as temporary:
+        sources = package / "examples" / "business"
+        check_strategy(tool, sources, Path(temporary))
+        check_archimate(tool, sources, Path(temporary))
+        check_errors(tool, sources, Path(temporary))
+    print("RXDIAGRAM_STRATEGY_ARCHIMATE_OK")
+
+
+if __name__ == "__main__":
+    main()

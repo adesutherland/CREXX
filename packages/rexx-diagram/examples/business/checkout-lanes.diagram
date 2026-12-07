@@ -1,0 +1,31 @@
+diagram 1 activity
+// Purpose: Explain who acts at library checkout and what happens when borrowing is restricted.
+// Audience: Library desk supervisor
+// Question: Who scans the membership card and who checks eligibility?
+// Question: Which action does the Desk perform after the restricted handoff?
+// Question: Where does the restricted branch rejoin the eligible branch?
+layout auto
+lane desk Desk
+lane lending-service Lending service
+inside start desk
+inside scan desk
+inside eligible lending-service
+inside issue lending-service
+inside explain desk
+inside finish lending-service
+inside end lending-service
+initial start
+action scan Scan membership card
+decision eligible
+action issue Issue the copy
+action explain Explain borrowing limits
+merge finish
+final end
+flow begin start scan
+flow read-card scan eligible
+flow can-borrow eligible issue [eligible]
+flow cannot-borrow eligible explain [restricted]
+flow issued issue finish
+flow explained explain finish
+flow complete finish end
+route explained elbow vertical

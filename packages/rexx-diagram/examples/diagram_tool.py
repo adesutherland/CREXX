@@ -29,6 +29,7 @@ def main(argv=None):
                              "reflow": "compute fresh automatic placement"},
             "objectives": list(diagram_improve.METRICS),
             "uml_kinds": list(diagram_uml.VIEWS),
+            "business_kinds": list(diagram_uml.BUSINESS_VIEWS),
             "edit_example": {"edits": [{"op": "move", "id": "ledger", "dx": 36, "dy": 0}], "layout": "reroute"},
             "improvement_example": {
                 "version": 1, "task": "Follow the two incoming lines separately.",

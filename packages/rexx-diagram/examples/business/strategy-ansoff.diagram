@@ -1,0 +1,13 @@
+diagram 1 strategy
+// Purpose: Compare ways to grow the circulation software cooperative across product and market choices.
+// Audience: The cooperative board reviewing its next investment.
+// Question: Which action grows adoption among current customers with the current product?
+// Question: Which action brings the current software to a new market?
+// Question: Which action requires both a new product and a new market?
+template ansoff
+title Growth options for the circulation software co-op
+
+option more-branches existing existing Roll out lending to more member branches
+option mobile-loans new existing Offer mobile checkout to current members
+option colleges existing new Take the lending suite to college libraries
+option gear-lending new new Develop equipment loans for community centres

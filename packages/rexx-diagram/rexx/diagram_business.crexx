@@ -1,0 +1,44 @@
+/** Build business diagrams from the shared Level L declarations. */
+options levelb
+namespace diagram_business expose read_business
+import diagram
+import diagram_syntax
+import diagram_org
+import diagram_gantt
+import diagram_strategy
+import diagram_archimate
+import rxfnsb
+
+/**
+ * @param path UTF-8 v1 diagram source
+ * @param error Source-located syntax or model diagnostic
+ * @param view Optional ArchiMate view ID. The default is the first declared view.
+ * @return A laid-out document or an uninitialized value on failure
+ */
+read_business: procedure = .diagram..document
+  arg path = .string, expose error = .string, view = ""
+  failed = .diagram..document
+  data = diagram_syntax..parse_file(path, error)
+  if error \== "" then return failed
+  kind = data.field(1, 3)
+  where = data.line(1) || ":" || data.column(1, 3) || ": "
+  document = .diagram..document()
+  message = .string
+  do
+    select
+      when view \== "" & kind \== "archimate" then message = where || "only archimate supports named views"
+      when kind == "org-chart" then message = diagram_org..build(data, document)
+      when kind == "gantt" then message = diagram_gantt..build(data, document)
+      when kind == "strategy" then message = diagram_strategy..build(data, document)
+      when kind == "archimate" then message = diagram_archimate..build(data, document, view)
+      otherwise message = where || "unsupported business diagram kind '" || kind || "'"
+    end
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failed
+  end
+  if message == "" then return document
+  error = path || ":" || message
+  call document.close()
+  return failed

@@ -152,7 +152,7 @@ enum class Operation { create, add_node, set_node_drawing, add_edge, rebind_edge
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine, add_node_text,
-                       move, pin, unpin, add_above, remove_constraint, add_container, set_parent,
+                       move, pin, unpin, add_above, remove_constraint, add_container, set_container_extent, set_parent,
                        set_connector_style, set_connector_spacing, set_theme,
                        add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
                        positioner_name, positioner_capabilities, position,
@@ -205,6 +205,9 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
             GETFLOAT(args[5]), GETFLOAT(args[6]), input(args[7], name, 7), input(args[8], name, 7));
         break;
     case Operation::add_container: doc.add_container(id(1), input(args[2], name, 4096), GETFLOAT(args[3])); break;
+    case Operation::set_container_extent:
+        doc.set_container_extent(id(1), {GETFLOAT(args[2]), GETFLOAT(args[3])}, GETFLOAT(args[4]), GETFLOAT(args[5]));
+        break;
     case Operation::set_parent: doc.set_parent(id(1), id(2)); break;
     case Operation::add_port: doc.add_port(id(1), id(2), id(3), GETFLOAT(args[4])); break;
     case Operation::move: doc.move(id(1), {GETFLOAT(args[2]), GETFLOAT(args[3])}); break;
@@ -279,6 +282,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::unpin:
         case Operation::add_above:
         case Operation::add_container:
+        case Operation::set_container_extent:
         case Operation::set_parent:
         case Operation::add_port:
         case Operation::pin_axis:
@@ -572,6 +576,7 @@ DIAGRAM_METHOD(edge_target_ids, edge_target_ids)
 DIAGRAM_METHOD(edge_source_ports, edge_source_ports)
 DIAGRAM_METHOD(edge_target_ports, edge_target_ports)
 DIAGRAM_METHOD(add_container, add_container)
+DIAGRAM_METHOD(set_container_extent, set_container_extent)
 DIAGRAM_METHOD(set_parent, set_parent)
 DIAGRAM_METHOD(layout_document, layout)
 DIAGRAM_METHOD(last_result, last_result)
@@ -699,6 +704,8 @@ ADDMETHODPROC(add_separation, "diagram.document", "add_separation", ".int", "id=
 ADDMETHODPROC(add_edge_length, "diagram.document", "add_edge_length", ".int", "id=.string,edge=.string,length=.float,weight=.float");
 ADDMETHODPROC(set_movement_weight, "diagram.document", "set_movement_weight", ".int", "id=.string,weight=.float");
 ADDMETHODPROC(add_container, "diagram.document", "add_container", ".int", "id=.string,label=.string,padding=.float");
+ADDMETHODPROC(set_container_extent, "diagram.document", "set_container_extent", ".int",
+    "id=.string,x=.float,y=.float,width=.float,height=.float");
 ADDMETHODPROC(set_parent, "diagram.document", "set_parent", ".int", "child=.string,parent=.string");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
 ADDMETHODPROC(rebind_edge, "diagram.document", "rebind_edge", ".int", "id=.string,source_port=.string,target_port=.string");

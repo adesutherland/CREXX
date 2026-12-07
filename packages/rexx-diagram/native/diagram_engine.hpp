@@ -74,13 +74,18 @@ struct Node {
     unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
 };
 struct Container {
+    struct Extent {
+        Point origin;
+        double width, height;
+    };
     std::string id, label;
     double padding;
     std::optional<std::size_t> parent;
-    // Bounds are derived from node positions for a fitted snapshot.
+    // The fitted bounds include both the children and any explicit minimum.
     Point position;
     double width = 0, height = 0;
     std::vector<Port> ports;
+    std::optional<Extent> minimum_extent{};
 };
 struct Edge {
     std::string id, source_port, target_port;
@@ -188,6 +193,7 @@ struct Document {
         std::string_view detail, std::string fill, std::string stroke);
     void add_node_text(const std::string &owner, NodeText run);
     void add_container(std::string id, std::string label, double padding);
+    void set_container_extent(const std::string &id, Point origin, double width, double height);
     void add_port(const std::string &owner, std::string name, std::string_view side, double fraction);
     void set_parent(const std::string &child, const std::string &parent);
     void add_edge(std::string id, std::string source, std::string source_port,

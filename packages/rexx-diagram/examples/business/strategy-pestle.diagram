@@ -1,0 +1,16 @@
+diagram 1 strategy
+// Purpose: Identify external factors to review before expanding the library kiosk pilot.
+// Audience: The council sponsor and the library procurement team.
+// Question: Which external factor concerns privacy duties?
+// Question: What technological condition might interrupt lending?
+// Question: Which factor affects how the kiosk fleet is disposed of?
+template pestle
+title External factors for expanding self-checkout
+
+item council political Council prioritises evening access
+item budget economic Annual equipment budget is capped
+item language social More readers need multilingual prompts
+item broadband technological Mobile coverage varies by branch
+item privacy legal Privacy rules govern loan histories
+item waste environmental Council requires repairable equipment
+item recycling environmental E-waste take-back is available locally

@@ -374,19 +374,34 @@ void fit_containers(const std::vector<Node> &nodes, std::vector<Container> &cont
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         const auto index = *it;
         auto &frame = containers[index];
-        if (!bounds[index]) {
+        std::optional<Bounds> fitted;
+        if (frame.minimum_extent) {
+            const auto &extent = *frame.minimum_extent;
+            include_bounds(fitted, extent.origin, extent.width, extent.height);
+        }
+        if (const auto &contents = bounds[index]) {
+            const auto &box = *contents;
+            const Bounds padded{
+                {box.top_left.x - frame.padding, box.top_left.y - frame.padding - container_title_height},
+                {box.bottom_right.x + frame.padding, box.bottom_right.y + frame.padding}
+            };
+            if (fitted) {
+                include_bounds(fitted, padded.top_left, 0, 0);
+                include_bounds(fitted, padded.bottom_right, 0, 0);
+            } else fitted = padded;
+        }
+        if (!fitted) {
             if (require_complete) fail(-1, operation, frame.id, "empty container has no geometry");
             frame.position = {};
             frame.width = frame.height = 0;
             continue;
         }
-        const auto &box = *bounds[index];
-        frame.position = {box.top_left.x - frame.padding, box.top_left.y - frame.padding - container_title_height};
-        const Point corner{box.bottom_right.x + frame.padding, box.bottom_right.y + frame.padding};
-        if (!bounded(frame.position) || !bounded(corner))
+        bounds[index] = fitted;
+        frame.position = fitted->top_left;
+        if (!bounded(frame.position) || !bounded(fitted->bottom_right))
             fail(-1, operation, frame.id, "container is outside the world bounds");
-        frame.width = corner.x - frame.position.x;
-        frame.height = corner.y - frame.position.y;
+        frame.width = fitted->bottom_right.x - frame.position.x;
+        frame.height = fitted->bottom_right.y - frame.position.y;
         if (frame.parent) include_bounds(bounds[*frame.parent], frame.position, frame.width, frame.height);
     }
 
@@ -1248,8 +1263,13 @@ void draw_frame(std::ostream &svg, const Container &frame, std::size_t index, co
     svg << "<g id=\"c" << index << "\" data-id=\"" << xml(frame.id)
         << "\"><title>" << label << "</title><rect x=\"" << frame.position.x
         << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width << "\" height=\"" << frame.height
-        << "\" fill=\"" << theme.frame_fill << "\" stroke=\"" << theme.frame_stroke << "\"/>"
-        << "<svg x=\"" << frame.position.x << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width
+        << "\" fill=\"" << theme.frame_fill << "\" stroke=\"" << theme.frame_stroke << "\"/>";
+    if (frame.minimum_extent) {
+        const double divider = frame.position.y + container_title_height;
+        svg << "<line x1=\"" << frame.position.x << "\" y1=\"" << divider << "\" x2=\""
+            << frame.position.x + frame.width << "\" y2=\"" << divider << "\" stroke=\"" << theme.frame_stroke << "\"/>";
+    }
+    svg << "<svg x=\"" << frame.position.x << "\" y=\"" << frame.position.y << "\" width=\"" << frame.width
         << "\" height=\"" << container_title_height << "\" overflow=\"hidden\">"
         << "<text x=\"" << (theme.canvas.empty() ? frame.width / 2 : frame.padding)
         << "\" y=\"" << container_title_height / 2 << "\" "
@@ -1448,6 +1468,11 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
                      << ",\"x\":" << frame.position.x << ",\"y\":" << frame.position.y
                      << ",\"width\":" << frame.width << ",\"height\":" << frame.height
                      << ",\"padding\":" << frame.padding;
+            if (frame.minimum_extent) {
+                const auto &extent = *frame.minimum_extent;
+                geometry << ",\"minimum_extent\":[" << extent.origin.x << ',' << extent.origin.y
+                         << ',' << extent.width << ',' << extent.height << ']';
+            }
             serialize_membership(geometry, snapshot.containers, frame.parent, frame.position);
             serialize_frame_ports(geometry, frame);
             geometry << '}';
@@ -1713,6 +1738,20 @@ void Document::add_container(std::string id, std::string label, double padding) 
     advance_revision(*this);
     containers.push_back({std::move(id), std::move(label), padding, {}, {}, 0, 0, {}});
 }
+void Document::set_container_extent(const std::string &id, Point origin, double width, double height) {
+    constexpr auto operation = "set_container_extent";
+    require_open(*this, operation);
+    const auto index = object_index(containers, id);
+    if (!index) fail(-1, operation, valid_text(id, 256, false) ? id : "", "unknown container ID");
+    const Point corner{origin.x + width, origin.y + height};
+    if (corner.x <= origin.x || height < container_title_height || !bounded(origin) || !bounded(corner))
+        fail(-1, operation, id, "minimum extent must fit the world bounds and include the title band");
+    auto &previous = containers[*index].minimum_extent;
+    if (previous && previous->origin.x == origin.x && previous->origin.y == origin.y &&
+        previous->width == width && previous->height == height) return;
+    advance_revision(*this);
+    previous = Container::Extent{origin, width, height};
+}
 void Document::add_port(const std::string &owner, std::string name, std::string_view side, double fraction) {
     constexpr auto operation = "add_port";
     require_open(*this, operation);
@@ -1931,6 +1970,7 @@ void Document::move(const std::string &id, Point delta) {
     if (delta.x == 0 && delta.y == 0) return;
 
     auto next_nodes = nodes;
+    auto next_containers = containers;
     const auto translate = [&](Node &node) {
         node.position.x += delta.x;
         node.position.y += delta.y;
@@ -1942,6 +1982,14 @@ void Document::move(const std::string &id, Point delta) {
             if (((node.pin_mask() & 1) && delta.x != 0) || ((node.pin_mask() & 2) && delta.y != 0))
                 fail(-1, operation, id, "container has pinned descendant " + node.id);
             translate(node);
+            moved = true;
+        }
+        for (std::size_t i = 0; i < next_containers.size(); ++i) {
+            auto &candidate = next_containers[i];
+            if (!candidate.minimum_extent || (i != *frame && !is_ancestor(containers, *frame, candidate.parent)))
+                continue;
+            candidate.minimum_extent->origin.x += delta.x;
+            candidate.minimum_extent->origin.y += delta.y;
             moved = true;
         }
         if (!moved) fail(-5, operation, id, "container has no positioned descendants");
@@ -1960,10 +2008,10 @@ void Document::move(const std::string &id, Point delta) {
         }
     }
     validate_nodes(next_nodes, false, operation); // Other pending anchors are enforced by reflow.
-    auto next_containers = containers;
     fit_containers(next_nodes, next_containers, false, operation);
     advance_revision(*this);
     nodes.swap(next_nodes);
+    containers.swap(next_containers);
 }
 void Document::pin(const std::string &id, Point anchor) {
     require_open(*this, "pin");

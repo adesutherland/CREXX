@@ -112,6 +112,29 @@ lifeline: token
 level: token
 change: token
 
+org_chart: token
+gantt: token
+strategy: token
+archimate: token
+lane: token
+role: token
+reports_to: token
+advises: token
+task: token
+milestone: token
+depends: token
+template: token
+title: token
+item: token
+option: token
+plot: token
+threshold: token
+element: token
+relationship: token
+view: token
+show: token
+date_iso: token
+
 scan: lexer input utf8
   space: charset = unicode.White_Space except U+000A
   visible: charset = scalar except unicode.White_Space
@@ -229,6 +252,29 @@ scan: lexer input utf8
   level.lex: rule = 'level' then emit level
   change.lex: rule = 'change' then emit change
 
+  date_iso.lex: rule = digit{4} '-' digit{2} '-' digit{2} then emit date_iso
+  org_chart.lex: rule = 'org-chart' then emit org_chart
+  gantt.lex: rule = 'gantt' then emit gantt
+  strategy.lex: rule = 'strategy' then emit strategy
+  archimate.lex: rule = 'archimate' then emit archimate
+  lane.lex: rule = 'lane' then emit lane
+  role.lex: rule = 'role' then emit role
+  reports_to.lex: rule = 'reports-to' then emit reports_to
+  advises.lex: rule = 'advises' then emit advises
+  task.lex: rule = 'task' then emit task
+  milestone.lex: rule = 'milestone' then emit milestone
+  depends.lex: rule = 'depends' then emit depends
+  template.lex: rule = 'template' then emit template
+  title.lex: rule = 'title' then emit title
+  item.lex: rule = 'item' then emit item
+  option.lex: rule = 'option' then emit option
+  plot.lex: rule = 'plot' then emit plot
+  threshold.lex: rule = 'threshold' then emit threshold
+  element.lex: rule = 'element' then emit element
+  relationship.lex: rule = 'relationship' then emit relationship
+  view.lex: rule = 'view' then emit view
+  show.lex: rule = 'show' then emit show
+
   id.lex: rule = id_character+ then emit ascii_id
   text.lex: rule = visible+ then emit text_word
 
@@ -236,6 +282,7 @@ parse: parser start document backend ll1
   document: rule = trivia (diagram version canonical | sequence version sequence_body | uml version uml_body)
   version: rule = version_one
   canonical: rule = (graph | object)? graph_body | sequence sequence_body | uml_body
+    | org_chart org_body | gantt gantt_body | strategy strategy_body | archimate archimate_body
   uml_body: rule = class class_body | component component_body | composite_structure composite_body
     | deployment deployment_body | package package_body | profile profile_body | use_case use_case_body
     | activity activity_body | state_machine state_machine_body | communication communication_body
@@ -281,7 +328,12 @@ parse: parser start document backend ll1
   use_case_body: rule = end_of_line trivia (use_case_statement end_of_line trivia)*
   use_case_statement: rule = system identifier label | (actor | use_case) cell label
     | (association | include) identifier identifier identifier | extend relation
-  activity_body: rule = end_of_line trivia (activity_statement end_of_line trivia)*
+  activity_body: rule = end_of_line trivia (automatic_layout end_of_line trivia (lane_statement end_of_line trivia)*
+    | (activity_statement end_of_line trivia)*)
+  automatic_layout: rule = layout auto
+  lane_statement: rule = lane identifier label | inside identifier identifier
+    | (initial | decision | merge | final) identifier | action identifier label
+    | flow relation | route route_modifier
   activity_statement: rule = control_node | action cell label | flow relation | route route_modifier
   state_machine_body: rule = end_of_line trivia (state_statement end_of_line trivia)*
   state_statement: rule = (initial | final) cell | state cell label | transition relation | route route_modifier
@@ -300,6 +352,19 @@ parse: parser start document backend ll1
   route_style: rule = straight | elbow | curved
   route_axis: rule = horizontal | vertical
 
+  org_body: rule = end_of_line trivia (org_statement end_of_line trivia)*
+  org_statement: rule = role identifier label | (reports_to | advises) identifier identifier identifier
+  gantt_body: rule = end_of_line trivia (gantt_statement end_of_line trivia)*
+  gantt_statement: rule = task identifier calendar_date calendar_date label | milestone identifier calendar_date label
+    | depends identifier identifier identifier
+  calendar_date: rule = date_iso
+  strategy_body: rule = end_of_line trivia (strategy_statement end_of_line trivia)*
+  strategy_statement: rule = template identifier | title label | item identifier identifier label
+    | option identifier identifier identifier label | plot identifier number number label | threshold number
+  archimate_body: rule = end_of_line trivia (archimate_statement end_of_line trivia)*
+  archimate_statement: rule = element identifier identifier label | relationship identifier identifier identifier identifier
+    | view identifier label | show identifier identifier
+
   number: rule = version_one | positive_short | positive_long | unsigned_short | unsigned_long
     | negative_short | negative_long | decimal | message_pair
   paint_color: rule = color
@@ -311,7 +376,7 @@ parse: parser start document backend ll1
   label: rule = (identifier | loose_word) word*
   word: rule = identifier | loose_word
   loose_word: rule = comment_word | text_word | color | decimal | message_pair | message_chain
-  identifier: rule = ascii_id | version_one | positive_short | positive_long | unsigned_short | unsigned_long
+  identifier: rule = ascii_id | date_iso | version_one | positive_short | positive_long | unsigned_short | unsigned_long
     | negative_short | negative_long | keyword
   keyword: rule = diagram | graph | object | sequence | uml | theme | paint | routing | square | rounded | flowing
     | compact | adaptive | node | container | inside | edge | head | none | filled | open | place | pin | above
@@ -322,6 +387,8 @@ parse: parser start document backend ll1
     | include | extend | activity | initial | action | decision | merge | final | flow | route | straight | elbow | curved
     | horizontal | vertical | state_machine | state | transition | link | message | interaction_overview | interaction
     | timing | axis | lifeline | level | change
+    | org_chart | gantt | strategy | archimate | lane | role | reports_to | advises | task | milestone | depends
+    | template | title | item | option | plot | threshold | element | relationship | view | show
 
 version_error: diagnostic rule version = 'expected version 1; found {found}'
 number_error: diagnostic rule number = 'expected a decimal number; found {found}'
@@ -332,3 +399,4 @@ message_number_error: diagnostic rule message_number = 'expected positive decima
 identifier_error: diagnostic rule identifier = 'expected an ID using ASCII letters, digits, hyphens or underscores; found {found}'
 label_error: diagnostic rule label = 'expected label text; found {found}'
 word_error: diagnostic rule word = 'expected a nonempty field; found {found}'
+date_error: diagnostic rule calendar_date = 'expected calendar date YYYY-MM-DD; found {found}'

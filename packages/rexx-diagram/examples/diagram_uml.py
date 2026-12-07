@@ -1,12 +1,13 @@
 """Render editable UML sources with the Rexx package and prepare a purpose brief."""
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
 from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
 from diagram_inspector import collection
-from uml_views import SELECTION, VIEWS
+from uml_views import ALL_VIEWS, BUSINESS_VIEWS, SELECTION, VIEWS
 
 
 def source_info(path):
@@ -19,8 +20,11 @@ def source_info(path):
             tag, _, value = line[2:].strip().partition(":")
             if tag.lower() in ("purpose", "audience") and value.strip():
                 info[tag.lower()] = value.strip()
-            elif tag.lower() == "question" and value.strip():
-                info.setdefault("reading_questions", []).append(value.strip())
+            elif value.strip() and (match := re.fullmatch(r"question(?:\[([a-zA-Z0-9_-]+)\])?", tag, re.I)):
+                if match[1]:
+                    info.setdefault("view_questions", {}).setdefault(match[1], []).append(value.strip())
+                else:
+                    info.setdefault("reading_questions", []).append(value.strip())
         elif line and header is None:
             header = line.split()
         elif line:
@@ -29,7 +33,7 @@ def source_info(path):
         kind = "sequence"
     elif header == ["diagram", "1"]:
         kind = "object" if Path(path).suffix == ".objects" else "graph"
-    elif header and len(header) == 3 and header[:2] == ["diagram", "1"] and header[2] in {*VIEWS, "graph"}:
+    elif header and len(header) == 3 and header[:2] == ["diagram", "1"] and header[2] in {*ALL_VIEWS, "graph"}:
         kind = header[2]
     elif header and len(header) == 3 and header[:2] == ["uml", "1"] and header[2] in VIEWS:
         kind = header[2]
@@ -61,8 +65,8 @@ def route_inventory(geometry):
     return {"owners": owners, "relations": relations}
 
 
-def brief(purpose=None, audience=None, kind=None, geometry=None, source=None):
-    if kind and kind != "graph" and kind not in VIEWS:
+def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, view=None):
+    if kind and kind != "graph" and kind not in ALL_VIEWS:
         raise ValueError(f"Unknown diagram kind {kind!r}")
     data = {
         "purpose": purpose, "audience": audience, "kind": kind,
@@ -75,13 +79,25 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None):
     }
     if geometry is not None:
         data["model"] = route_inventory(geometry)
-    if kind in VIEWS:
-        data["view"] = VIEWS[kind].describe()
-        data["reading_questions"] = (source or {}).get("reading_questions", VIEWS[kind].questions)
+    if kind in ALL_VIEWS:
+        data["view"] = ALL_VIEWS[kind].describe()
+        data["reading_questions"] = (source or {}).get("reading_questions", ALL_VIEWS[kind].questions)
     elif kind == "graph":
         data["reading_questions"] = (source or {}).get("reading_questions", data["route_questions"])
     elif kind is None:
-        data["available_views"] = {k: view.describe() for k, view in VIEWS.items()}
+        data["available_views"] = {k: view.describe() for k, view in ALL_VIEWS.items()}
+    if view is not None and (kind != "archimate" or not source):
+        raise ValueError("--view requires an ArchiMate source")
+    if source and kind == "archimate":
+        named = [d["declaration"].split()[1] for d in source["declarations"]
+                 if d["declaration"].split()[0] == "view" and len(d["declaration"].split()) >= 2]
+        selected = view if view is not None else next(iter(named), None)
+        if selected not in named:
+            raise ValueError(f"Unknown ArchiMate view {selected!r}")
+        data["selected_view"] = selected
+        questions = source.get("view_questions", {}).get(selected, [])
+        if questions:
+            data["reading_questions"] = [*source.get("reading_questions", []), *questions]
     if source:
         data["source_evidence"] = source["declarations"]
     return data
@@ -94,6 +110,8 @@ def renderer(kind):
         return "object_example", "objects", "RXDIAGRAM_OBJECTS_OK"
     if kind == "sequence":
         return "sequence_example", "sequence", "RXDIAGRAM_SEQUENCE_OK"
+    if kind in BUSINESS_VIEWS:
+        return "business", "diagram", "RXDIAGRAM_BUSINESS_OK"
     family = "structure" if VIEWS[kind].family == "Structure" else "behavior"
     return f"uml_{family}", "diagram", "RXDIAGRAM_UML_OK"
 
@@ -112,7 +130,7 @@ def check_syntax(source, *, rxvm=None, images=None):
     return {"source": str(source), "syntax": "valid"}
 
 
-def render(source, output, *, purpose=None, audience=None, rxvm=None, images=None):
+def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None, images=None):
     source = Path(source).resolve()
     try:
         info = source_info(source)
@@ -121,6 +139,8 @@ def render(source, output, *, purpose=None, audience=None, rxvm=None, images=Non
         check_syntax(source, rxvm=rxvm, images=images)
         raise
     kind = info["kind"]
+    if view is not None and (kind != "archimate" or not view):
+        raise ValueError("--view selects a named ArchiMate view")
     program, stem, marker = renderer(kind)
     vm = runtime_path(rxvm, "DIAGRAM_RXVM")
     image = runtime_path(images, "DIAGRAM_UML_IMAGE_DIR") / f"{program}-linked.rxbin"
@@ -128,6 +148,8 @@ def render(source, output, *, purpose=None, audience=None, rxvm=None, images=Non
         raise ValueError(f"Missing {image.name}; build rexx_diagram_tools in the configured component")
     with stage_output(output) as (dest, _scratch):
         args = [dest, source] if kind in ("graph", "object", "sequence") else [source, dest]
+        if view is not None:
+            args.append(view)
         try:
             result = subprocess.run([vm, image, "-a", *args], capture_output=True, text=True, timeout=30)
         except subprocess.TimeoutExpired as exc:
@@ -138,12 +160,12 @@ def render(source, output, *, purpose=None, audience=None, rxvm=None, images=Non
             for suffix in (".svg", ".json"):
                 (dest / (stem + suffix)).rename(dest / ("diagram" + suffix))
         geometry = read_json(dest / "diagram.json")
-        source_name = "source" + ({"graph": ".diagram", "object": ".objects", "sequence": ".sequence"}.get(kind, ".uml"))
+        source_name = "source.diagram" if kind in BUSINESS_VIEWS else "source" + ({"graph": ".diagram", "object": ".objects", "sequence": ".sequence"}.get(kind, ".uml"))
         shutil.copyfile(source, dest / source_name)
-        context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info)
+        context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info, view)
         write_json(dest / "brief.json", context)
         profile = read_json(image.parent / "profiles/reading-graph.json")
-        profile.update(id=f"reading-{kind}" if kind == "graph" else f"uml-{kind}",
+        profile.update(id=f"uml-{kind}" if kind in VIEWS else f"reading-{kind}",
                        notation=kind, task=" ".join(context["reading_questions"]), path=[])
         write_json(dest / "reading-profile.json", profile)
     output = Path(output)
@@ -158,7 +180,7 @@ def validate_intent(intent, objective, geometry=None):
     for key in ("purpose", "rationale", "kind", "audience"):
         if key in intent and not text(intent[key], key).strip():
             raise ValueError(f"Blank intent {key}")
-    if "kind" in intent and intent["kind"] not in {*VIEWS, "graph"}:
+    if "kind" in intent and intent["kind"] not in {*ALL_VIEWS, "graph"}:
         raise ValueError("Unknown view in intent")
     path = intent["priority_path"]
     if not isinstance(path, list) or not path or any(not isinstance(k, str) or not k for k in path):
@@ -183,24 +205,26 @@ def bind(commands):
     p.add_argument("source", type=Path)
     p.set_defaults(handler=lambda a: check_syntax(a.source))
 
-    p = commands.add_parser("draw", aliases=["uml"], help="Render a graph or UML source and return a purpose brief.")
+    p = commands.add_parser("draw", aliases=["uml"], help="Render a diagram source and return a purpose brief.")
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--purpose", help="Reader's purpose, overriding the source comment")
     p.add_argument("--audience", help="Intended audience, overriding the source comment")
-    p.set_defaults(handler=lambda a: render(a.source, a.output, purpose=a.purpose, audience=a.audience))
+    p.add_argument("--view", help="Named ArchiMate projection, defaulting to the first declared view")
+    p.set_defaults(handler=lambda a: render(a.source, a.output, purpose=a.purpose, audience=a.audience, view=a.view))
 
     p = commands.add_parser("brief", help="Give an LLM view-selection questions, reading tasks and model evidence.")
     p.add_argument("--source", type=Path, help="UML source with an optional // Purpose: or // Audience: comment")
     p.add_argument("--geometry", type=Path, help="Native geometry JSON containing stable relationship IDs")
+    p.add_argument("--view", help="Use reading questions for a named ArchiMate projection")
     p.add_argument("--purpose", help="Purpose inferred from the request or known documentation context")
     p.add_argument("--audience")
-    p.add_argument("--kind", choices=[*VIEWS, "graph"], help="Limit questions to a known notation")
+    p.add_argument("--kind", choices=[*ALL_VIEWS, "graph"], help="Limit questions to a known notation")
 
     def from_args(a):
         info = source_info(a.source) if a.source else {}
         if a.kind and info.get("kind", a.kind) != a.kind:
             raise ValueError("The requested kind disagrees with the UML source")
         return brief(a.purpose or info.get("purpose"), a.audience or info.get("audience"),
-                     a.kind or info.get("kind"), read_json(a.geometry) if a.geometry else None, info)
+                     a.kind or info.get("kind"), read_json(a.geometry) if a.geometry else None, info, a.view)
     p.set_defaults(handler=from_args)

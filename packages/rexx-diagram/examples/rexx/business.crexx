@@ -1,0 +1,33 @@
+/**
+ * Render one business diagram through the public diagram library.
+ * @docType example
+ */
+options levelb
+namespace business
+import diagram
+import diagram_business
+import rxfnsb
+
+/** @param args source file and output directory @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] < 2 | args[0] > 3 then do
+    say "Usage: business SOURCE OUTPUT_DIRECTORY [VIEW]"
+    return 2
+  end
+  message = .string
+  view = ""
+  if args[0] = 3 then view = args[3]
+  document = diagram_business..read_business(args[1], message, view)
+  if message \== "" then do
+    say message
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  if writebinary(args[2] || "/diagram.svg", svg) \= binlength(svg) then return 1
+  if writebinary(args[2] || "/diagram.json", geometry) \= binlength(geometry) then return 1
+  say "RXDIAGRAM_BUSINESS_OK"
+  return 0

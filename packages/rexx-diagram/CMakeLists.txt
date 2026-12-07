@@ -115,7 +115,8 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     # Compile serially within the private import root so each reader sees the
     # completed syntax adapter and its other dependencies.
     foreach(_module diagram_shapes diagram_syntax diagram_text diagram_sequence diagram_positioners
-            diagram_uml_structure diagram_uml_behavior)
+            diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
+            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business)
         set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
         set(_stem "${_diagram_imports}/${_module}")
         list(APPEND _diagram_module_sources "${_source}")
@@ -148,9 +149,13 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     install(FILES "${_diagram_grammar_image}" ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
     install(FILES "${_diagram_spec}" DESTINATION share/crexx/diagram/grammar COMPONENT rexx-diagram)
     install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx examples/rexx/diagram_check.crexx
-        examples/service.diagram examples/authoring.md examples/run_installed_service.cmake
+        examples/service.diagram examples/authoring.md examples/business.md examples/run_installed_service.cmake
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
-    install(FILES examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
+    install(FILES tests/strategy_extension.crexx tests/strategy-extension.diagram
+        DESTINATION share/crexx/diagram/tests COMPONENT rexx-diagram)
+    install(DIRECTORY examples/business/ DESTINATION share/crexx/diagram/examples/business
+        COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram")
+    install(FILES examples/rexx/business.crexx examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
         examples/rexx/uml_objects.crexx examples/rexx/object_example.crexx examples/rexx/sequence_example.crexx
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
     install(DIRECTORY examples/uml/ DESTINATION share/crexx/diagram/examples/uml
@@ -175,6 +180,9 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     add_custom_target(rexx_diagram_review
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=review -P "${_diagram_driver}"
+        DEPENDS rexx_diagram_tools VERBATIM)
+    add_custom_target(rexx_diagram_business_suite
+        COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=business -P "${_diagram_driver}"
         DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_uml_suite
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=uml_suite -P "${_diagram_driver}"

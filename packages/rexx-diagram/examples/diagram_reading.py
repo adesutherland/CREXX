@@ -16,7 +16,7 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
-from uml_views import VIEWS
+from uml_views import ALL_VIEWS
 from diagram_inspector import (
     SVG, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
     svg_collection, svg_values,
@@ -31,7 +31,7 @@ THRESHOLDS = {
     "max_crossings": (0, 100000),
     "max_shared_stroke_px": (0, 100000),
 }
-SVG_TAGS = {"svg", "g", "title", "defs", "marker", "clipPath", "path", "rect", "text", "circle"}
+SVG_TAGS = {"svg", "g", "title", "defs", "marker", "clipPath", "path", "rect", "text", "circle", "line"}
 REFERENCE = re.compile(r"url\(#([A-Za-z][A-Za-z0-9_-]*)\)")
 MARKERS = {"filled": "url(#arrow)", "open": "url(#arrow-open)", "none": None}
 FLOW_NOTATIONS = {"activity", "state-machine", "interaction-overview"}
@@ -51,8 +51,8 @@ def validate_profile(profile):
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
-    if not isinstance(profile["notation"], str) or profile["notation"] not in {*VIEWS, "graph"}:
-        raise ValueError("Reading notation must be graph or a supported UML kind")
+    if not isinstance(profile["notation"], str) or profile["notation"] not in {*ALL_VIEWS, "graph"}:
+        raise ValueError("Reading notation must be a supported diagram kind")
     if "connector_preferences" in profile:
         choices = profile["connector_preferences"]
         if (profile["notation"] not in FLOW_NOTATIONS or not isinstance(choices, dict)
@@ -480,7 +480,7 @@ def run(args):
 def bind(subparsers):
     parser = subparsers.add_parser(
         "assess", help=__doc__, description=(
-            "Evaluate a graph or UML reading profile in local Chrome or Chromium. "
+            "Evaluate a diagram reading profile in local Chrome or Chromium. "
             "An empty path selects all routes and notation spans. Pass CHROME in the environment "
             "if the executable is outside its usual location."
         ),

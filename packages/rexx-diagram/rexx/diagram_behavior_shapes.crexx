@@ -1,0 +1,122 @@
+/** Share the native behavioral node shapes, ports and positioned rendering. */
+options levelb
+namespace diagram_behavior_shapes expose draw_node endpoint position_document measured_width
+import diagram
+import rxfnsb
+
+draw_node: procedure = .int
+  arg document = .diagram..document, id = .string, shape = .string, label = .string, width = .float, height = .float
+  constant ROUND_BOX = "M 0.06 0 L 0.94 0 C 0.973 0 1 0.07 1 0.16 L 1 0.84 C 1 0.93 0.973 1 0.94 1 L 0.06 1 C 0.027 1 0 0.93 0 0.84 L 0 0.16 C 0 0.07 0.027 0 0.06 0 Z"
+  constant RECTANGLE = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  constant OVAL = "M 0.5 0 C 0.776 0 1 0.224 1 0.5 C 1 0.776 0.776 1 0.5 1 C 0.224 1 0 0.776 0 0.5 C 0 0.224 0.224 0 0.5 0 Z"
+  status = document.add_node(id, label, width, height)
+  if status \= 0 then return status
+  outline = ROUND_BOX
+  detail = ""
+  fill = "#EAF3FA"
+  stroke = "#6E91AE"
+  text_height = 0.5
+  select
+    when shape == "actor" then do
+      /* Use absolute head and arm dimensions even when the actor label grows. */
+      head_left = format(0.5 - 7.0 / width, 1, 6)
+      head_right = format(0.5 + 7.0 / width, 1, 6)
+      inner_left = format(0.5 - 3.9 / width, 1, 6)
+      inner_right = format(0.5 + 3.9 / width, 1, 6)
+      arm_left = format(0.5 - 15.0 / width, 1, 6)
+      arm_right = format(0.5 + 15.0 / width, 1, 6)
+      foot_left = format(0.5 - 9.0 / width, 1, 6)
+      foot_right = format(0.5 + 9.0 / width, 1, 6)
+      outline = "M 0.5 0.15 C" inner_right "0.15" head_right "0.199" head_right "0.26"
+      outline = outline "C" head_right "0.321" inner_right "0.37 0.5 0.37"
+      outline = outline "C" inner_left "0.37" head_left "0.321" head_left "0.26"
+      outline = outline "C" head_left "0.199" inner_left "0.15 0.5 0.15 Z"
+      detail = "M 0.5 0.364 L 0.5 0.63 M" arm_left "0.5 L" arm_right "0.5 M" foot_left "0.79 L 0.5 0.63 L" foot_right "0.79"
+      text_height = 0.9
+      fill = "#FFFFFF"
+      stroke = "#38556E"
+    end
+    when shape == "use-case" then outline = OVAL
+    when shape == "initial" then do
+      outline = OVAL
+      fill = "#213F56"
+      stroke = "#213F56"
+    end
+    when shape == "final" then do
+      /* The reverse-wound middle contour leaves the ring around the disk. */
+      outline = OVAL "M 0.5 0.14 C 0.301 0.14 0.14 0.301 0.14 0.5 C 0.14 0.699 0.301 0.86 0.5 0.86 C 0.699 0.86 0.86 0.699 0.86 0.5 C 0.86 0.301 0.699 0.14 0.5 0.14 Z"
+      outline = outline "M 0.5 0.25 C 0.638 0.25 0.75 0.362 0.75 0.5 C 0.75 0.638 0.638 0.75 0.5 0.75 C 0.362 0.75 0.25 0.638 0.25 0.5 C 0.25 0.362 0.362 0.25 0.5 0.25 Z"
+      fill = "#213F56"
+      stroke = "#213F56"
+    end
+    when shape == "decision" | shape == "merge" then do
+      outline = "M 0.5 0 L 1 0.5 L 0.5 1 L 0 0.5 Z"
+      fill = "#FFF2D8"
+      stroke = "#A2773F"
+    end
+    when shape == "participant" then outline = RECTANGLE
+    when shape == "interaction" then do
+      outline = RECTANGLE
+      detail = "M 0 0.37 L 0.24 0.37 L 0.30 0.23 L 0.30 0"
+      text_height = 0.68
+      fill = "#EFF2FC"
+      stroke = "#7A8DB9"
+    end
+    otherwise nop
+  end
+  status = document.set_node_drawing(id, shape, outline, detail, fill, stroke)
+  if status \= 0 | label == "" then return status
+  if shape == "interaction" then do
+    status = document.add_node_text(id, "operator", "ref", 0.13, 0.18, "middle", "heading")
+    if status \= 0 then return status
+  end
+  text_style = "normal"
+  if shape == "participant" then text_style = "underline"
+  return document.add_node_text(id, "name", label, 0.5, text_height, "middle", text_style)
+
+endpoint: procedure = .float[]
+  arg shape = .string, width = .float, height = .float, dx = .float, dy = .float
+  half_w = width / 2.0
+  half_h = height / 2.0
+  result = .float[]
+  if shape == "actor" then do
+    result[1] = half_w
+    result[2] = half_h
+    if dx < 0.0 then result[1] = half_w - 15.0
+    if dx > 0.0 then result[1] = half_w + 15.0
+    if dx = 0.0 & dy < 0.0 then result[2] = 0.15 * height
+    if dx = 0.0 & dy > 0.0 then result[2] = 0.79 * height
+    return result
+  end
+  x = dx / half_w
+  y = dy / half_h
+  ax = x
+  ay = y
+  if ax < 0.0 then ax = -ax
+  if ay < 0.0 then ay = -ay
+  if shape == "decision" | shape == "merge" then scale = ax + ay
+  else if wordpos(shape, "use-case initial final") > 0 then scale = (x * x + y * y) ** 0.5
+  else do
+    scale = ax
+    if ay > scale then scale = ay
+  end
+  result[1] = half_w + dx / scale
+  result[2] = half_h + dy / scale
+  return result
+
+position_document: procedure = .string
+  arg document = .diagram..document, algorithm = .string, ids = .string[], x = .float[], y = .float[]
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, algorithm, 0)
+  do index = 1 to ids[0]
+    if candidate.set(ids[index], x[index], y[index]) \= 0 then return candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return result.diagnostic().message()
+  return ""
+
+measured_width: procedure = .float
+  arg label = .string
+  width = binlength(label as .binary) * 8.0 + 28.0
+  if width < 104.0 then return 104.0
+  return width

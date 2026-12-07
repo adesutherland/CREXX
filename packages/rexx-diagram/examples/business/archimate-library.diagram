@@ -1,0 +1,43 @@
+diagram 1 archimate
+// Purpose: Trace who delivers library lending and what application dependencies support checkout.
+// Audience: Library service owners and application maintainers.
+// Question: Which service does the checkout process realize?
+// Question[service-delivery]: Which role performs checkout?
+// Question[service-delivery]: Which business actor is assigned that role?
+// Question[application-support]: Which service supports both checkout and the circulation application?
+// Question[application-support]: Which artifact realizes the circulation application?
+
+element branch business-actor Library branch
+element assistant role Circulation assistant
+element checkout process Check out a loan
+element lending service Library lending
+element circulation application-component Circulation application
+element release artifact Circulation release
+element eligibility service Eligibility check
+
+relationship branch-assistant assignment branch assistant
+relationship assistant-checkout assignment assistant checkout
+relationship checkout-lending realization checkout lending
+relationship release-circulation realization release circulation
+relationship eligibility-checkout serving eligibility checkout
+relationship eligibility-circulation serving eligibility circulation
+
+view service-delivery Service delivery
+show service-delivery branch
+show service-delivery assistant
+show service-delivery checkout
+show service-delivery lending
+show service-delivery branch-assistant
+show service-delivery assistant-checkout
+show service-delivery checkout-lending
+
+view application-support Application support
+show application-support eligibility
+show application-support release
+show application-support checkout
+show application-support circulation
+show application-support lending
+show application-support checkout-lending
+show application-support release-circulation
+show application-support eligibility-checkout
+show application-support eligibility-circulation

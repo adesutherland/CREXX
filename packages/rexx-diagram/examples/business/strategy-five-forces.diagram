@@ -1,0 +1,14 @@
+diagram 1 strategy
+// Purpose: Examine the competition facing a cooperative that supplies circulation software.
+// Audience: The cooperative board deciding whether to enter a new region.
+// Question: How does the purchasing consortium affect bargaining power?
+// Question: What could buyers use in place of the software?
+// Question: Which force captures bundled offers from incumbent vendors?
+template five-forces
+title Competition in circulation software
+
+item hosting supplier Two approved hosting vendors
+item coalition buyer Councils buy through a consortium
+item migration entrant Migration references take years to build
+item manual substitute Desk lending with a shared catalogue
+item incumbent rivalry Incumbents bundle discovery and lending

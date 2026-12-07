@@ -79,5 +79,24 @@ SELECTION = (
     "What decision will the reader make, and what evidence must the drawing make visible?",
     "Does the answer depend on types, concrete instances, internal parts, software boundaries, hosts or modelling vocabulary?",
     "Is the reader following an actor's goal, a workflow, one object's lifecycle or a collaboration?",
+    "Does the decision turn on an operational handoff, reporting authority, calendar dates, strategy, or an enterprise service?",
     "For a collaboration, do message order, participant links, flow between interactions or elapsed time carry the answer?",
 )
+
+
+BUSINESS_VIEWS = {
+    "org-chart": View("Organisation chart", "Organisation", "Trace management and advisory responsibilities.",
+                      "Do you need to see who reports to whom?",
+                      ("Who manages the selected role?", "Which roles share a manager?", "Which link is advisory?")),
+    "gantt": View("Gantt chart", "Schedule", "Locate dated work, milestones and finish-to-start dependencies.",
+                  "Do dates and the start or end of work determine the answer?",
+                  ("Which tasks overlap?", "What must finish before the milestone?", "Which date marks the handover?")),
+    "strategy": View("Strategy", "Strategy", "Organise strategic evidence by a framework's categories or axes.",
+                     "Is the decision about market pressure, classifying options or allocating investment?",
+                     ("What question does the framework answer?", "Which evidence supports the decision?",
+                      "What determines each item's placement?")),
+    "archimate": View("ArchiMate", "Enterprise architecture", "Trace services and their realisation in a shared enterprise model.",
+                      "Must different stakeholders be able to inspect views of the same architectural elements?",
+                      ("Which service is in scope?", "What realises it?", "Which element appears in both views?")),
+}
+ALL_VIEWS = {**VIEWS, **BUSINESS_VIEWS}

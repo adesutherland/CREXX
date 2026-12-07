@@ -89,3 +89,5 @@ share a scale, and ticks mark zero, the end and each distinct event time.
 The [timing example](timing.uml) puts the reminder in the queued state on
 day 2 and sends it on day 8. Editing the send time changes the width of the
 queued segment, the next transition and the tick on the axis.
+
+For activity ownership and automatic placement, see [swimlane activity](../business.md#swimlane-activity).

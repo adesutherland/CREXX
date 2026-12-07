@@ -23,6 +23,8 @@ apply_record: procedure = .int
       return document.add_node(id, field(record, 3), number(record, 4), number(record, 5))
     when command == "frame" then
       return document.add_container(id, field(record, 3), number(record, 4))
+    when command == "frame-extent" then
+      return document.set_container_extent(id, number(record, 3), number(record, 4), number(record, 5), number(record, 6))
     when command == "parent" then
       return document.set_parent(id, field(record, 3))
     when command == "port" then

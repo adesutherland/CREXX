@@ -90,25 +90,7 @@ read_v1_source: procedure = .string[]
  *  @return LF/CRLF records, up to 1025 so readers can report the 1024-line limit */
 read_source: procedure = .string[]
   arg path = .string, expose line_number = .int
-  /* Close the file before decoding individual records, including invalid UTF-8. */
-  bytes = readbinary(path)
-  lf = "0a"x as .binary
-  total = binlength(bytes)
-  source = .string[]
-  start = 1
-  do while start <= total
-    next = binpos(lf, bytes, start)
-    if next = 0 then next = total + 1
-    count = next - start
-    if count > 0 then do
-      if binbyte(bytes, next - 1) = 13 then count = count - 1
-    end
-    source[line_number] = binsubstr(bytes, start, count) as .string
-    if line_number = 1025 then leave
-    line_number = line_number + 1
-    start = next + 1
-  end
-  return source
+  return diagram_syntax..read_records(path, line_number)
 
 read_model: procedure = .string
   arg source = .string[], document = .diagram..document, shapes = .diagram_shapes..shape_registry, palette = .string, named_inputs = .int, expose line_number = .int

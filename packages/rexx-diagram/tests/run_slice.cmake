@@ -24,7 +24,8 @@ if(NOT MODE STREQUAL "example")
         message(FATAL_ERROR "Set MODULE_DIR to the prepared diagram import directory")
     endif()
     foreach(module rxfnsl diagram_shapes diagram_grammar diagram_syntax diagram_text diagram_sequence
-            diagram_positioners diagram_uml_structure diagram_uml_behavior)
+            diagram_positioners diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
+            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business)
         set(${module} "${OUTPUT_ROOT}/imports/${module}")
         configure_file("${MODULE_DIR}/${module}.rxbin" "${${module}}.rxbin" COPYONLY)
     endforeach()
@@ -84,10 +85,12 @@ endif()
 if(MODE STREQUAL "tools")
     compile_module(examples/rexx/uml_objects)
     compile_module(examples/rexx/service_shapes)
-    foreach(family structure behavior)
-        prepare_program(uml_${family} "${SOURCE_ROOT}/examples/rexx/uml_${family}.crexx"
-            ${diagram_source_libraries} "${diagram_uml_${family}}")
-    endforeach()
+    prepare_program(uml_structure "${SOURCE_ROOT}/examples/rexx/uml_structure.crexx"
+        ${diagram_source_libraries} "${diagram_uml_structure}")
+    prepare_program(uml_behavior "${SOURCE_ROOT}/examples/rexx/uml_behavior.crexx"
+        ${diagram_source_libraries} "${diagram_behavior_shapes}" "${diagram_lanes}" "${diagram_uml_behavior}")
+    prepare_program(business "${SOURCE_ROOT}/examples/rexx/business.crexx" ${diagram_source_libraries}
+        "${diagram_org}" "${diagram_gantt}" "${diagram_strategy}" "${diagram_archimate}" "${diagram_business}")
     prepare_program(object_example "${SOURCE_ROOT}/examples/rexx/object_example.crexx"
         ${diagram_source_libraries} "${uml_objects}")
     prepare_program(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx"
@@ -95,6 +98,24 @@ if(MODE STREQUAL "tools")
     prepare_program(service_authoring "${SOURCE_ROOT}/examples/rexx/service_authoring.crexx"
         ${diagram_source_libraries} "${service_shapes}")
     prepare_program(diagram_check "${SOURCE_ROOT}/examples/rexx/diagram_check.crexx" ${diagram_source_libraries})
+endif()
+if(MODE STREQUAL "business")
+    get_filename_component(component_build "${OUTPUT_ROOT}" DIRECTORY)
+    set(tool "${component_build}/bin/crexx-diagram")
+    set(gallery "${OUTPUT_ROOT}/business")
+    prepare_program(strategy_extension "${SOURCE_ROOT}/tests/strategy_extension.crexx"
+        ${diagram_source_libraries} "${diagram_strategy}")
+    run("Rexx-defined strategy template" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
+        "${TOOLS}/rxvm" "${OUTPUT_ROOT}/strategy_extension-linked" -a "${SOURCE_ROOT}/tests/strategy-extension.diagram")
+    if(NOT last_output MATCHES "RXDIAGRAM_STRATEGY_EXTENSION_OK")
+        message(FATAL_ERROR "Rexx strategy extension did not finish")
+    endif()
+    foreach(check swimlanes org_gantt strategy_archimate)
+        run("Business diagram ${check}" "${PYTHON}" "${SOURCE_ROOT}/tests/check_${check}.py"
+            "${tool}" "${SOURCE_ROOT}" "${OUTPUT_ROOT}")
+    endforeach()
+    run("Business gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/business_gallery.py"
+        "${tool}" "${SOURCE_ROOT}/examples" "${gallery}")
 endif()
 if(MODE STREQUAL "uml_suite")
     set(suite_dir "${OUTPUT_ROOT}/uml-suite")

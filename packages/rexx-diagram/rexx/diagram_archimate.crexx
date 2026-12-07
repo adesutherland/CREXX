@@ -1,0 +1,418 @@
+/** Typed ArchiMate 4 model and named projections. */
+options levelb
+namespace diagram_archimate expose build
+import diagram
+import diagram_syntax
+import rxfnsb
+
+/** Resolve the complete model before selecting its view. */
+build: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document, view = .string
+  row = .int
+  index = .int
+  kind = .string
+  id = .string
+  start_id = .string
+  end_id = .string
+  view_index = .int
+  view_row = .int
+  item_index = .int
+  item_row = .int
+  ids = ""
+  declared = .int[]
+  element_count = 0
+  relations = .int[]
+  views = .int[]
+  includes = .int[]
+  do row = 2 to data.count()
+    command = data.field(row, 1)
+    if command == "show" then do
+      includes[includes[0] + 1] = row
+      iterate
+    end
+    id = data.field(row, 2)
+    if wordpos(id, ids) > 0 then return located(data, row, 2, "duplicate ArchiMate ID '" || id || "'")
+    ids = strip(ids id)
+    declared[declared[0] + 1] = row
+    select command
+      when "element" then do
+        kind = data.field(row, 3)
+        if wordpos(kind, "business-actor role process service application-component node artifact") = 0 then
+          return located(data, row, 3, "unsupported ArchiMate 4 element type '" || kind || "'")
+        if length(data.caption(row, 4)) > 100 then return located(data, row, 4, "element label exceeds 100 characters")
+        element_count = element_count + 1
+      end
+      when "relationship" then do
+        kind = data.field(row, 3)
+        if wordpos(kind, "assignment realization serving triggering") = 0 then
+          return located(data, row, 3, "unsupported ArchiMate 4 relationship type '" || kind || "'")
+        relations[relations[0] + 1] = row
+      end
+      when "view" then do
+        if length(data.caption(row, 3)) > 100 then return located(data, row, 3, "view label exceeds 100 characters")
+        views[views[0] + 1] = row
+      end
+      otherwise return located(data, row, 1, "unexpected ArchiMate declaration '" || command || "'")
+    end
+  end
+
+  if element_count = 0 then return located(data, 1, 1, "expected at least one ArchiMate element")
+  if views[0] = 0 then return located(data, 1, 1, "expected at least one named ArchiMate view")
+  sources = .int[]
+  targets = .int[]
+  do index = 1 to relations[0]
+    row = relations[index]
+    start_id = data.field(row, 4)
+    end_id = data.field(row, 5)
+    start = wordpos(start_id, ids)
+    finish = wordpos(end_id, ids)
+    if start = 0 then return located(data, row, 4, "unknown relationship source '" || start_id || "'")
+    if finish = 0 then return located(data, row, 5, "unknown relationship target '" || end_id || "'")
+    source_row = declared[start]
+    target_row = declared[finish]
+    if data.field(source_row, 1) \== "element" then return located(data, row, 4, "relationship source must be an element")
+    if data.field(target_row, 1) \== "element" then return located(data, row, 5, "relationship target must be an element")
+    if source_row = target_row then return located(data, row, 5, "relationship needs two distinct elements")
+    source_kind = data.field(source_row, 3)
+    target_kind = data.field(target_row, 3)
+    kind = data.field(row, 3)
+    if \allowed_relationship(kind, source_kind, target_kind) then
+      return located(data, row, 3, "unsupported ArchiMate triple " || source_kind || " " || kind || " " || target_kind)
+    sources[row] = source_row
+    targets[row] = target_row
+  end
+
+  members = .string[]
+  do index = 1 to views[0]
+    row = views[index]
+    members[row] = ""
+  end
+  do index = 1 to includes[0]
+    row = includes[index]
+    view_id = data.field(row, 2)
+    view_index = wordpos(view_id, ids)
+    if view_index = 0 then return located(data, row, 2, "unknown ArchiMate view '" || view_id || "'")
+    view_row = declared[view_index]
+    if data.field(view_row, 1) \== "view" then return located(data, row, 2, "'" || view_id || "' is not a view")
+    id = data.field(row, 3)
+    item_index = wordpos(id, ids)
+    if item_index = 0 then return located(data, row, 3, "unknown view member '" || id || "'")
+    item_row = declared[item_index]
+    if data.field(item_row, 1) == "view" then return located(data, row, 3, "a view member must be an element or relationship")
+    if wordpos(id, members[view_row]) > 0 then return located(data, row, 3, "duplicate view member '" || id || "'")
+    members[view_row] = strip(members[view_row] id)
+  end
+  do index = 1 to views[0]
+    row = views[index]
+    if members[row] == "" then return located(data, row, 2, "view has no members")
+  end
+  do index = 1 to includes[0]
+    row = includes[index]
+    item_index = wordpos(data.field(row, 3), ids)
+    item_row = declared[item_index]
+    if data.field(item_row, 1) \== "relationship" then iterate
+    view_index = wordpos(data.field(row, 2), ids)
+    view_row = declared[view_index]
+    start_id = data.field(sources[item_row], 2)
+    end_id = data.field(targets[item_row], 2)
+    if wordpos(start_id, members[view_row]) = 0 | wordpos(end_id, members[view_row]) = 0 then
+      return located(data, row, 3, "a view showing a relationship must show both endpoint elements")
+  end
+
+  selected = views[1]
+  if view \== "" then do
+    view_index = wordpos(view, ids)
+    if view_index = 0 then return located(data, 1, 1, "unknown ArchiMate view '" || view || "'")
+    selected = declared[view_index]
+    if data.field(selected, 1) \== "view" then return located(data, 1, 1, "'" || view || "' is not an ArchiMate view")
+  end
+  selected_elements = .int[]
+  selected_relations = .int[]
+  selected_id = data.field(selected, 2)
+  do index = 1 to includes[0]
+    row = includes[index]
+    if data.field(row, 2) \== selected_id then iterate
+    item_row = declared[wordpos(data.field(row, 3), ids)]
+    if data.field(item_row, 1) == "element" then selected_elements[selected_elements[0] + 1] = item_row
+    else selected_relations[selected_relations[0] + 1] = item_row
+  end
+
+  message = draw_view(document, data, selected, selected_elements, selected_relations, sources, targets)
+  if message \== "" then return located(data, selected, 2, message)
+  return ""
+
+/** Direct triples from ArchiMate 4, Appendix B.5, used by these views.
+ * A lowercase (derived) relationship in the standard is never accepted here. */
+allowed_relationship: procedure = .boolean
+  arg kind = .string, source_kind = .string, target_kind = .string
+  allowed = .boolean
+  select kind
+    when "assignment" then
+      allowed = (target_kind == "role" & wordpos(source_kind, "business-actor application-component node") > 0) | (source_kind == "role" & target_kind == "process")
+    when "realization" then
+      allowed = (source_kind == "process" & target_kind == "service") | (source_kind == "artifact" & target_kind == "application-component")
+    when "serving" then
+      allowed = source_kind == "service" & wordpos(target_kind, "role process application-component") > 0
+    otherwise allowed = source_kind == "process" & target_kind == "process"
+  end
+  return allowed
+
+located: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int, message = .string
+  return data.line(row) || ":" || data.column(row, field) || ": " || message
+
+draw_view: procedure = .string
+  arg document = .diagram..document, data = .diagram_syntax..declarations, view = .int, elements = .int[], relations = .int[], sources = .int[], targets = .int[]
+  if document.set_theme("#FFFFFF", "#F7F9FB", "#C7D4DE", "#486579", "#183247") \= 0 then
+    return document.diagnostic().message()
+
+  index = .int
+  row = .int
+  level = .int
+  source = .int
+  target = .int
+  rank = .int[]
+  incoming = .int[]
+  max_rank = 1
+  ready_rows = .int[]
+  do index = 1 to elements[0]
+    row = elements[index]
+    rank[row] = 1
+    incoming[row] = 0
+  end
+  do index = 1 to relations[0]
+    target = targets[relations[index]]
+    incoming[target] = incoming[target] + 1
+  end
+  do index = 1 to elements[0]
+    row = elements[index]
+    if incoming[row] = 0 then ready_rows[ready_rows[0] + 1] = row
+  end
+  /* Rank the acyclic portion. Feedback stays at its reached rank. */
+  head = 1
+  do while head <= ready_rows[0]
+    source = ready_rows[head]
+    head = head + 1
+    do index = 1 to relations[0]
+      relation = relations[index]
+      if sources[relation] \= source then iterate
+      target = targets[relation]
+      rank[target] = intmax(rank[target], rank[source] + 1)
+      max_rank = intmax(max_rank, rank[target])
+      incoming[target] = incoming[target] - 1
+      if incoming[target] = 0 then ready_rows[ready_rows[0] + 1] = target
+    end
+  end
+
+  width = 150.0
+  height = 60.0
+  sizes = .int[]
+  ordinals = .int[]
+  do level = 1 to max_rank
+    sizes[level] = 0
+    ordinals[level] = 0
+  end
+  do index = 1 to elements[0]
+    row = elements[index]
+    sizes[rank[row]] = sizes[rank[row]] + 1
+    width = floatmax(width, 38.0 + 8.1 * binlength(data.caption(row, 4) as .binary))
+  end
+  max_stack = 1
+  do level = 1 to max_rank
+    max_stack = intmax(max_stack, sizes[level])
+  end
+  vertical = max_rank > 4
+  xs = .float[]
+  ys = .float[]
+  do index = 1 to elements[0]
+    row = elements[index]
+    level = rank[row]
+    order = ordinals[level] + (max_stack - sizes[level]) / 2.0
+    if vertical then do
+      xs[row] = order * (width + 48.0)
+      ys[row] = 48.0 + (level - 1) * (height + 49.0)
+    end
+    else do
+      xs[row] = (level - 1) * (width + 68.0)
+      ys[row] = 48.0 + order * (height + 52.0)
+    end
+    ordinals[level] = ordinals[level] + 1
+    if add_element(document, data.field(row, 2), data.field(row, 3), data.caption(row, 4), width, height) \= 0 then
+      return document.diagnostic().message()
+  end
+
+  do index = 1 to relations[0]
+    row = relations[index]
+    source = sources[row]
+    target = targets[row]
+    dx = xs[target] - xs[source]
+    dy = ys[target] - ys[source]
+    if add_relationship(document, data.field(row, 2), data.field(row, 3), data.field(source, 2), data.field(target, 2), width, height, dx, dy) \= 0 then
+      return document.diagnostic().message()
+  end
+
+  title_id = data.field(view, 2)
+  title = data.caption(view, 3)
+  title_width = floatmax(width + 40.0, 32.0 + 8.5 * binlength(title as .binary))
+  if document.add_node(title_id, title, title_width, 30.0) \= 0 then return document.diagnostic().message()
+  if document.set_node_drawing(title_id, "archimate-view", "M 0 0 L 0 0", "", "#FFFFFF", "#FFFFFF") \= 0 then return document.diagnostic().message()
+  if document.add_node_text(title_id, "title", title, 0.01, 0.5, "start", "heading") \= 0 then return document.diagnostic().message()
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, "rexx-archimate-view", 0)
+  if candidate.set(title_id, 0.0, 0.0) \= 0 then return candidate.diagnostic().message()
+  do index = 1 to elements[0]
+    row = elements[index]
+    if candidate.set(data.field(row, 2), xs[row], ys[row]) \= 0 then return candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return result.diagnostic().message()
+  return ""
+
+add_element: procedure = .int
+  arg document = .diagram..document, id = .string, kind = .string, label = .string, width = .float, height = .float
+  constant RECTANGLE = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  constant ROUND_BOX = "M 0.06 0 L 0.94 0 C 0.98 0 1 0.08 1 0.16 L 1 0.84 C 1 0.92 0.98 1 0.94 1 L 0.06 1 C 0.02 1 0 0.92 0 0.84 L 0 0.16 C 0 0.08 0.02 0 0.06 0 Z"
+  outline = RECTANGLE
+  fill = "#FFF5DD"
+  stroke = "#B29A67"
+  select kind
+    when "business-actor" then caption = "Business actor"
+    when "role" then do
+      caption = "Role"
+      fill = "#F6F1FC"
+      stroke = "#A893BA"
+    end
+    when "process" then do
+      caption = "Process"
+      outline = ROUND_BOX
+      fill = "#EFF2FC"
+      stroke = "#8494BC"
+    end
+    when "service" then do
+      caption = "Service"
+      outline = ROUND_BOX
+      fill = "#EAF5FE"
+      stroke = "#7C9DBA"
+    end
+    when "application-component" then do
+      caption = "Application component"
+      fill = "#EAF5FE"
+      stroke = "#7C9DBA"
+    end
+    when "node" then do
+      caption = "Node"
+      fill = "#E9F7F1"
+      stroke = "#7EA797"
+    end
+    otherwise do
+      caption = "Artifact"
+      fill = "#E9F7F1"
+      stroke = "#7EA797"
+    end
+  end
+  status = document.add_node(id, label, width, height)
+  if status \= 0 then return status
+  status = document.set_node_drawing(id, kind, outline, "", fill, stroke)
+  if status \= 0 then return status
+  status = document.add_node_text(id, "type", caption, 14.0 / width, 16.0 / height, "start", "normal")
+  if status \= 0 then return status
+  return document.add_node_text(id, "name", label, 14.0 / width, 39.0 / height, "start", "heading")
+
+add_relationship: procedure = .int
+  arg document = .diagram..document, id = .string, kind = .string, source = .string, target = .string, width = .float, height = .float, dx = .float, dy = .float
+  sx = width / 2.0
+  tx = sx
+  sy = height / 2.0
+  ty = sy
+  axis = "horizontal"
+  if dx = 0.0 | (dy \= 0.0 & floatmax(dy, -dy) > floatmax(dx, -dx)) then do
+    axis = "vertical"
+    if dy > 0.0 then do
+      sy = height
+      ty = 0.0
+    end
+    else do
+      sy = 0.0
+      ty = height
+    end
+    if dx > 0.0 then do
+      sx = sx + 10.0
+      tx = tx - 10.0
+    end
+    if dx < 0.0 then do
+      sx = sx - 10.0
+      tx = tx + 10.0
+    end
+  end
+  else do
+    if dx > 0.0 then do
+      sx = width
+      tx = 0.0
+    end
+    else do
+      sx = 0.0
+      tx = width
+    end
+    /* A link to another row uses a different contact from a level link. */
+    if dy > 0.0 then do
+      sy = sy + 10.0
+      ty = ty - 10.0
+    end
+    if dy < 0.0 then do
+      sy = sy - 10.0
+      ty = ty + 10.0
+    end
+  end
+
+  line_style = "solid"
+  endpoint = "filled"
+  arrow_gap = 0.0
+  select kind
+    when "assignment" then caption = "assigns"
+    when "realization" then do
+      caption = "realizes"
+      line_style = "dashed"
+      endpoint = "none"
+      arrow_gap = 10.0
+    end
+    when "serving" then do
+      caption = "serves"
+      endpoint = "open"
+    end
+    otherwise caption = "triggers"
+  end
+
+  run_x = dx + tx - sx
+  run_y = dy + ty - sy
+  longest = floatmax(floatmax(run_x, -run_x), floatmax(run_y, -run_y))
+  advance_x = run_x / longest
+  advance_y = run_y / longest
+  end_x = tx - arrow_gap * advance_x
+  end_y = ty - arrow_gap * advance_y
+  status = document.add_span(id, source, sx, sy, target, end_x, end_y, caption, line_style, endpoint)
+  if status \= 0 then return status
+  if axis == "vertical" then status = document.set_span_caption_offset(id, 36.0, 4.0)
+  else status = document.set_span_caption_offset(id, 0.0, -12.0)
+  if status \= 0 then return status
+
+  if kind == "realization" then do
+    cross_x = -advance_y * 4.5
+    cross_y = advance_x * 4.5
+    prefix = "@triangle-" || id
+    status = document.add_span(prefix || "-a", target, end_x + cross_x, end_y + cross_y, target, tx, ty, "", "solid", "none")
+    if status \= 0 then return status
+    status = document.add_span(prefix || "-b", target, tx, ty, target, end_x - cross_x, end_y - cross_y, "", "solid", "none")
+    if status \= 0 then return status
+    return document.add_span(prefix || "-c", target, end_x - cross_x, end_y - cross_y, target, end_x + cross_x, end_y + cross_y, "", "solid", "none")
+  end
+  if kind == "assignment" then do
+    /* Round the source mark with short strokes one point apart. */
+    do band = -2 to 2
+      radius = 2.5 - 0.5 * intmax(band, -band)
+      cx = sx + advance_x * 3.0 - advance_y * band
+      cy = sy + advance_y * 3.0 + advance_x * band
+      status = document.add_span("@dot-" || id || "-" || (band + 3), source, cx - radius * advance_x, cy - radius * advance_y, source, cx + radius * advance_x, cy + radius * advance_y, "", "solid", "none")
+      if status \= 0 then return status
+    end
+  end
+  return 0

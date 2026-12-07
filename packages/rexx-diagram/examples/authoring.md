@@ -9,8 +9,11 @@ so geometry and review questions still point to the same elements.
 | Service-style routed graph (`.diagram`) | `diagram 1 graph` | [Service](service.diagram) and [graph declarations](#routed-graphs-and-object-snapshots) |
 | UML object snapshot (`.objects`) | `diagram 1 object` | [Library object snapshot](uml/object.objects) and [object labels and ports](#object-cards) |
 | UML sequence (`.sequence`) | `diagram 1 sequence` | [Library loan sequence](uml/sequence.sequence) and [sequence declarations](#sequences) |
+| Business and enterprise views | `diagram 1 org-chart`, `gantt`, `strategy`, `archimate` | [Chart declarations, strategy templates and projection rules](business.md) |
 | UML structural views (`.uml`) | `diagram 1 KIND` | [Class, component, composite structure, deployment, package and profile](uml/structural.md) |
 | UML behavioral and interaction views (`.uml`) | `diagram 1 KIND` | [Use case, activity, state machine, communication, interaction overview and timing](uml/behavioral.md) |
+
+Use [swimlane activity](business.md#swimlane-activity) for a process whose handoffs matter.
 
 Use `diagram 1 KIND` as the first declaration in every new source. The kind
 selects the vocabulary and renderer. Existing sources can keep their headers:
@@ -156,13 +159,17 @@ rendering, including named endpoints, legal ownership, balanced activations
 and increasing event times. Those diagnostics identify the declaration
 responsible.
 
-The four Level B model readers construct the typed RXPA document:
+The Level B model readers construct the typed RXPA document:
 `diagram_text..read_diagram` owns the routed graph and object shapes,
 `diagram_sequence..read_sequence` owns sequences, and
 `diagram_uml_structure..read_structure` and
 `diagram_uml_behavior..read_uml_behavior` own the other UML kinds.
-The model readers use the original source fields for captions and semantic
-values. A class operation or transition effect remains display text. The
+The behavioral UML readers and business readers consume `diagram_syntax..parse_file`,
+which projects Level L’s accepted tree into ordered declarations. Its
+`field`, `caption`, `size`, `line` and `column` methods expose original
+spelling, whitespace and physical source locations. Business semantics live
+in Rexx. Graph, object, sequence and structural readers still consume the
+original records after Level L validation. A class operation or transition effect remains display text. The
 local Python command dispatches to the appropriate Rexx program and
 extracts the optional reading brief. The native provider renders that
 document into SVG and geometry.

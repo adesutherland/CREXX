@@ -1,0 +1,17 @@
+diagram 1 strategy
+// Purpose: Separate what the library can change internally from external conditions affecting self-checkout.
+// Audience: Service managers planning a self-checkout pilot.
+// Question: Which current assets support the pilot?
+// Question: Which weakness limits rollout after dark?
+// Question: Which external opportunity offers a route to expansion?
+template swot
+title Readiness for library self-checkout
+
+item catalogue strength Shared circulation catalogue
+item coaches strength Staff experienced in coaching readers
+item staffing weakness One technician for evening faults
+item access weakness Limited step-free kiosk space
+item grant opportunity Accessibility improvement grant
+item partner opportunity Nearby branches want a shared pilot
+item outages threat Regional network interruptions
+item prices threat Rising terminal replacement prices

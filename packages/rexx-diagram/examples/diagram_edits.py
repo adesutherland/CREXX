@@ -230,11 +230,13 @@ def model_from_geometry(geometry, template=None):
         if node.get("texts"):
             item["texts"] = [select(run, ("id", "text", "anchor", "align", "style")) for run in node["texts"]]
         result["nodes"].append(item)
-    result["containers"] = [
-        {**select(frame, ("id", "label", "padding", "parent")),
-         "ports": {name: select(port, ("side", "fraction")) for name, port in frame.get("ports", {}).items()}}
-        for frame in geometry.get("containers", [])
-    ]
+    result["containers"] = []
+    for frame in geometry.get("containers", []):
+        item = select(frame, ("id", "label", "padding", "parent"))
+        item["ports"] = {name: select(port, ("side", "fraction")) for name, port in frame.get("ports", {}).items()}
+        if "minimum_extent" in frame:
+            item["minimum_extent"] = frame["minimum_extent"]
+        result["containers"].append(item)
     result["edges"] = [{**select(edge, EDGE), "head": edge.get("head", "filled")} for edge in geometry["edges"]]
     result["constraints"] = []
     for constraint in geometry["constraints"]:
@@ -291,7 +293,7 @@ def source_records(source):
             "spans", "anchored_boxes"), "editable diagram")
     nodes = list(objects(source, "nodes", NODE,
                          ("x", "y", "parent", "shape", "drawing", "ports", "texts", "pin", "movement_weight")))
-    frames = list(objects(source, "containers", ("id", "label", "padding"), ("parent", "ports")))
+    frames = list(objects(source, "containers", ("id", "label", "padding"), ("parent", "ports", "minimum_extent")))
     if not nodes:
         raise ValueError("editable diagram has no nodes")
     placement = [node for node in nodes if "x" in node or "y" in node]
@@ -323,6 +325,9 @@ def source_records(source):
     for frame in frames:
         yield record("frame", text(frame["id"], "frame ID"), text(frame["label"], "frame label", empty=True),
                      number(frame["padding"], "frame padding"))
+        if "minimum_extent" in frame:
+            extent = array(frame["minimum_extent"], "frame minimum extent", 4)
+            yield record("frame-extent", frame["id"], *(number(value, "frame minimum extent") for value in extent))
     for owner in (*nodes, *frames):
         if owner.get("parent") is not None:
             yield record("parent", owner["id"], text(owner["parent"], "parent ID"))
@@ -581,6 +586,28 @@ def runtime_path(explicit, name):
     return Path(value).expanduser().resolve()
 
 
+def check_schedule_positions(before, after):
+    """Keep calendar positions and row-label associations intact when branching a native schedule."""
+    previous = {node["id"]: node for node in before["nodes"]}
+    axis, labels = previous.get("gantt:axis"), previous.get("gantt:labels")
+    if not axis or axis.get("shape") != "gantt-axis" or not labels or labels.get("shape") != "gantt-labels":
+        return
+    current = {node["id"]: node for node in after["nodes"]}
+    previous_edges = {edge["id"]: edge for edge in before["edges"]}
+    for edge in after["edges"]:
+        old = previous_edges[edge["id"]]
+        if any(edge[key] != old[key] for key in ("source", "source_port", "target", "target_port")):
+            raise ValueError(f"Gantt dependency changed for {edge['id']!r}; edit the schedule source")
+    for node in previous.values():
+        if node.get("shape") not in ("gantt-task", "gantt-milestone"):
+            continue
+        for anchor, dimension, meaning in ((axis, "x", "date"), (labels, "y", "row")):
+            original_offset = node[dimension] - anchor[dimension]
+            new_offset = current[node["id"]][dimension] - current[anchor["id"]][dimension]
+            if not math.isclose(original_offset, new_offset, abs_tol=1e-6, rel_tol=0):
+                raise ValueError(f"Gantt {meaning} changed for {node['id']!r}; edit the schedule source")
+
+
 def render_request(source, operations, output, rxvm, replay_image):
     model, legacy_geometry = load_source(source)
     records = list(source_records(model))
@@ -603,6 +630,8 @@ def render_request(source, operations, output, rxvm, replay_image):
             raise ValueError(f"Rexx diagram replay failed ({process.returncode}): {message or 'no diagnostic'}")
         current = read_json(delivery / "diagram.json")
         original = current if operations is None else read_json(delivery / "diagram-baseline.json")
+        if operations is not None:
+            check_schedule_positions(original, current)
         if legacy_geometry is not None:
             check_native_baseline(legacy_geometry, original)
         write_json(delivery / "editable.json", model_from_geometry(current, template=model))

@@ -1,0 +1,500 @@
+/** Strategy templates for categorical findings, growth options, and portfolio values. */
+options levelb
+namespace diagram_strategy expose build build_category_template
+import diagram
+import diagram_syntax
+import rxfnsb
+
+/** Build the selected strategy template from shared v1 declarations. */
+build: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document
+  empty_headings = .string[]
+  return build_from_declarations(data, document, "", "", "", empty_headings)
+
+/** Build one author-defined strategy category template.
+ * @param data parsed `diagram 1 strategy` declarations
+ * @param document fresh native diagram document
+ * @param name unique ASCII ID used by the source template declaration
+ * @param arrangement grid or radial
+ * @param slots space-separated ASCII slot IDs in drawing order
+ * @param headings labels parallel to slots
+ * @return empty on success or a source-located diagnostic
+ */
+build_category_template: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document, name = .string, arrangement = .string, slots = .string, headings = .string[]
+  if data.field(1, 1) \== "diagram" | data.field(1, 3) \== "strategy" then
+    return located(data, 1, 1, "a category template requires diagram 1 strategy")
+  problem = validate_categories(name, arrangement, slots, headings)
+  if problem \== "" then return located(data, 1, 1, problem)
+  return build_from_declarations(data, document, name, arrangement, slots, headings)
+
+built_in: procedure = .boolean
+  arg name = .string
+  return wordpos(name, "swot five-forces pestle ansoff bcg") > 0
+
+validate_categories: procedure = .string
+  arg name = .string, arrangement = .string, slots = .string, headings = .string[]
+  if \valid_id(name) | length(name) + length("rexx-strategy-") > 256 then
+    return "invalid category template name"
+  if built_in(name) then return "category template name is reserved"
+  if arrangement \== "grid" & arrangement \== "radial" then return "expected grid or radial category layout"
+  count = words(slots)
+  if arrangement == "radial" & count \= 5 then return "radial layout requires north, west, centre, east and south slots"
+  if count = 0 | count > 6 then return "expected one to six category slots"
+  if headings[0] \= count then return "each category slot needs one heading"
+  seen = ""
+  do index = 1 to count
+    id = word(slots, index)
+    if \valid_id(id) | length(id) + length("@pressure-") > 256 then return "invalid category slot '" || id || "'"
+    if wordpos(id, seen) > 0 then return "duplicate category slot '" || id || "'"
+    seen = strip(seen id)
+    heading = headings[index]
+    if strip(heading) == "" | length(heading) > 100 | pos("0a"x as .string, heading) > 0 | pos("0d"x as .string, heading) > 0 then
+      return "expected a single-line heading of up to 100 characters for '" || id || "'"
+  end
+  return ""
+
+valid_id: procedure = .boolean
+  arg id = .string
+  return id \== "" & verify(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") = 0
+
+build_from_declarations: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document, custom_name = .string, custom_arrangement = .string, custom_slots = .string, custom_headings = .string[]
+  template = ""
+  title = ""
+  threshold = 10.0
+  threshold_row = 0
+  row = .int
+  caption_field = .int
+  do row = 2 to data.count()
+    select data.field(row, 1)
+      when "template" then do
+        if template \== "" then return located(data, row, 1, "duplicate template")
+        template = data.field(row, 2)
+        if custom_name \== "" then do
+          if template \== custom_name then return located(data, row, 2, "expected category template '" || custom_name || "'")
+        end
+        else if \built_in(template) then
+          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff or bcg")
+      end
+      when "title" then do
+        if title \== "" then return located(data, row, 1, "duplicate title")
+        title = data.caption(row, 2)
+        if length(title) > 100 then return located(data, row, 2, "title exceeds 100 characters")
+      end
+      when "threshold" then do
+        if threshold_row \= 0 then return located(data, row, 1, "duplicate growth threshold")
+        if \valid_percent(data.field(row, 2)) then
+          return located(data, row, 2, "market growth percentage must be between -100 and 1000")
+        threshold = data.field(row, 2) as .float
+        threshold_row = row
+      end
+      otherwise nop
+    end
+  end
+  if template == "" then return located(data, 1, 1, "expected a strategy template")
+  if title == "" then return located(data, 1, 1, "expected a strategy title")
+  if threshold_row \= 0 & template \== "bcg" then
+    return located(data, threshold_row, 1, "threshold belongs to the bcg template")
+
+  slots = ""
+  headings = .string[]
+  statement = "item"
+  arrangement = "grid"
+  select template
+    when "swot" then do
+      slots = "strength weakness opportunity threat"
+      headings[1] = "Strengths"
+      headings[2] = "Weaknesses"
+      headings[3] = "Opportunities"
+      headings[4] = "Threats"
+    end
+    when "five-forces" then do
+      arrangement = "radial"
+      slots = "entrant supplier rivalry buyer substitute"
+      headings[1] = "Threat of new entrants"
+      headings[2] = "Power of suppliers"
+      headings[3] = "Competitive rivalry"
+      headings[4] = "Power of buyers"
+      headings[5] = "Threat of substitutes"
+    end
+    when "pestle" then do
+      slots = "political economic social technological legal environmental"
+      headings[1] = "Political"
+      headings[2] = "Economic"
+      headings[3] = "Social"
+      headings[4] = "Technological"
+      headings[5] = "Legal"
+      headings[6] = "Environmental"
+    end
+    when "ansoff" then do
+      slots = "penetration product-development market-development diversification"
+      headings[1] = "Market penetration"
+      headings[2] = "Product development"
+      headings[3] = "Market development"
+      headings[4] = "Diversification"
+      statement = "option"
+    end
+    when "bcg" then statement = "plot"
+    otherwise do
+      slots = custom_slots
+      headings = custom_headings
+      arrangement = custom_arrangement
+    end
+  end
+
+  ids = .string[]
+  labels = .string[]
+  categories = .int[]
+  shares = .float[]
+  growths = .float[]
+  do row = 2 to data.count()
+    command = data.field(row, 1)
+    if wordpos(command, "template title threshold") > 0 then iterate
+    if command \== statement then
+      return located(data, row, 1, "the " || template || " template expects " || statement || " declarations")
+    id = data.field(row, 2)
+    do index = 1 to ids[0]
+      if ids[index] == id then return located(data, row, 2, "duplicate strategy ID '" || id || "'")
+    end
+    index = ids[0] + 1
+    ids[index] = id
+    if template == "ansoff" then do
+      product_status = wordpos(data.field(row, 3), "existing new")
+      market_status = wordpos(data.field(row, 4), "existing new")
+      if product_status = 0 then return located(data, row, 3, "expected existing or new product")
+      if market_status = 0 then return located(data, row, 4, "expected existing or new market")
+      categories[index] = (market_status - 1) * 2 + product_status
+      caption_field = 5
+    end
+    else if template == "bcg" then do
+      if length(data.field(row, 3)) > 12 then
+        return located(data, row, 3, "relative market share must be between 0 and 1000")
+      relative_share = data.field(row, 3) as .float
+      if relative_share < 0.0 | relative_share > 1000.0 then
+        return located(data, row, 3, "relative market share must be between 0 and 1000")
+      if \valid_percent(data.field(row, 4)) then
+        return located(data, row, 4, "market growth percentage must be between -100 and 1000")
+      shares[index] = relative_share
+      growths[index] = data.field(row, 4) as .float
+      caption_field = 5
+    end
+    else do
+      slot = wordpos(data.field(row, 3), slots)
+      if slot = 0 then return located(data, row, 3, "expected " || template || " slot from " || slots)
+      categories[index] = slot
+      caption_field = 4
+    end
+    label = data.caption(row, caption_field)
+    if length(label) > 100 then return located(data, row, caption_field, "entry label exceeds 100 characters")
+    labels[index] = label
+  end
+  if ids[0] = 0 then return located(data, 1, 1, "expected one or more " || statement || " declarations")
+
+  if document.set_theme("#FFFFFF", "#F5F8FB", "#C4CFDA", "#58738B", "#163047") \= 0 then
+    return located(data, 1, 1, document.diagnostic().message())
+  if template == "bcg" then message = plot_portfolio(document, title, ids, labels, shares, growths, threshold)
+  else message = draw_categories(document, template, arrangement, title, slots, headings, ids, labels, categories)
+  if message \== "" then return located(data, 1, 1, message)
+  return ""
+
+valid_percent: procedure = .boolean
+  arg value = .string
+  if length(value) > 12 then return 0
+  percent = value as .float
+  return percent >= -100.0 & percent <= 1000.0
+
+located: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int, message = .string
+  return data.line(row) || ":" || data.column(row, field) || ": " || message
+
+draw_categories: procedure = .string
+  arg document = .diagram..document, template = .string, arrangement = .string, title = .string, slots = .string, headings = .string[], ids = .string[], labels = .string[], categories = .int[]
+  constant PANEL_PATH = "M 0.035 0 L 0.965 0 C 0.985 0 1 0.03 1 0.08 L 1 0.92 C 1 0.97 0.985 1 0.965 1 L 0.035 1 C 0.015 1 0 0.97 0 0.92 L 0 0.08 C 0 0.03 0.015 0 0.035 0 Z"
+  fills = "#EDF6FF #F3F2FD #ECF8F4 #FFF4E8 #F9F0F5 #F0F4F7"
+  strokes = "#A7BDD3 #BBB2D8 #9FBFB2 #D5B48D #CDB2C6 #AEBCC9"
+  x = .float[]
+  y = .float[]
+  nodes = .string[]
+  counts = .int[]
+  width = 204.0
+  slot = .int
+  index = .int
+  w = .float
+  align = .string
+  do slot = 1 to headings[0]
+    counts[slot] = 0
+    width = floatmax(width, measured_width(headings[slot]))
+  end
+  height = 88.0
+  do index = 1 to ids[0]
+    slot = categories[index]
+    counts[slot] = counts[slot] + 1
+    width = floatmax(width, measured_width(labels[index]))
+    height = floatmax(height, 58.0 + counts[slot] * 24.0)
+  end
+
+  across = intmin(2, headings[0])
+  if arrangement == "radial" | headings[0] > 4 then across = 3
+  gap = 18.0
+  if arrangement == "radial" then gap = 32.0
+  left_margin = 0.0
+  top = 48.0
+  if template == "ansoff" then do
+    left_margin = 120.0
+    top = 78.0
+  end
+  if template == "swot" then do
+    left_margin = 78.0
+    top = 71.0
+  end
+
+  do slot = 1 to headings[0]
+    row = (slot - 1) <idiv> across
+    column = (slot - 1) <mod> across
+    if arrangement == "radial" then do
+      row = word("0 1 1 1 2", slot) as .int
+      column = word("1 0 1 2 1", slot) as .int
+    end
+    panel = "@slot-" || word(slots, slot)
+    nodes[slot] = panel
+    x[slot] = left_margin + column * (width + gap)
+    y[slot] = top + row * (height + gap)
+    fill = word(fills, slot)
+    stroke = word(strokes, slot)
+    if arrangement == "radial" & slot = 3 then do
+      fill = "#DBEAF9"
+      stroke = "#6889A8"
+    end
+    if document.add_node(panel, headings[slot], width, height) \= 0 then return document.diagnostic().message()
+    if document.set_node_drawing(panel, "strategy-panel", PANEL_PATH, "", fill, stroke) \= 0 then
+      return document.diagnostic().message()
+    if document.add_node_text(panel, "@heading", headings[slot], 17.0 / width, 23.0 / height, "start", "heading") \= 0 then
+      return document.diagnostic().message()
+    counts[slot] = 0
+  end
+  do index = 1 to ids[0]
+    slot = categories[index]
+    offset = 50.0 + counts[slot] * 24.0
+    if document.add_node_text(nodes[slot], ids[index], labels[index], 17.0 / width, offset / height, "start", "normal") \= 0 then
+      return document.diagnostic().message()
+    counts[slot] = counts[slot] + 1
+  end
+
+  title_width = floatmax(measured_width(title), left_margin + across * width + (across - 1) * gap)
+  if add_caption(document, "@title", title, title_width, 34.0, "start", "heading") \= 0 then
+    return document.diagnostic().message()
+  index = nodes[0] + 1
+  nodes[index] = "@title"
+  x[index] = 0.0
+  y[index] = 0.0
+
+  if template == "ansoff" | template == "swot" then do
+    axes = .string[]
+    if template == "ansoff" then do
+      axes[1] = "Existing products"
+      axes[2] = "New products"
+      axes[3] = "Existing markets"
+      axes[4] = "New markets"
+    end
+    else do
+      axes[1] = "Helpful"
+      axes[2] = "Harmful"
+      axes[3] = "Internal"
+      axes[4] = "External"
+    end
+    do axis = 1 to 4
+      index = nodes[0] + 1
+      nodes[index] = "@axis-" || axis
+      if axis <= 2 then do
+        w = width
+        align = "middle"
+        x[index] = left_margin + (axis - 1) * (width + gap)
+        y[index] = top - 31.0
+      end
+      else do
+        w = left_margin - 10.0
+        align = "end"
+        x[index] = 0.0
+        y[index] = top + (axis - 3) * (height + gap) + height / 2.0 - 12.0
+      end
+      if add_caption(document, nodes[index], axes[axis], w, 24.0, align, "normal") \= 0 then
+        return document.diagnostic().message()
+    end
+  end
+  if arrangement == "radial" then do
+    north_link = "@pressure-" || word(slots, 1)
+    west_link = "@pressure-" || word(slots, 2)
+    east_link = "@pressure-" || word(slots, 4)
+    south_link = "@pressure-" || word(slots, 5)
+    if template == "five-forces" then do
+      north_link = "@entrance-pressure"
+      west_link = "@supplier-pressure"
+      east_link = "@buyer-pressure"
+      south_link = "@substitution-pressure"
+    end
+    center_x = width / 2.0
+    center_y = height / 2.0
+    if document.add_span(north_link, nodes[1], center_x, height, nodes[3], center_x, 0.0, "", "solid", "open") \= 0 then
+      return document.diagnostic().message()
+    if document.add_span(west_link, nodes[2], width, center_y, nodes[3], 0.0, center_y, "", "solid", "open") \= 0 then
+      return document.diagnostic().message()
+    if document.add_span(east_link, nodes[4], 0.0, center_y, nodes[3], width, center_y, "", "solid", "open") \= 0 then
+      return document.diagnostic().message()
+    if document.add_span(south_link, nodes[5], center_x, 0.0, nodes[3], center_x, height, "", "solid", "open") \= 0 then
+      return document.diagnostic().message()
+  end
+  return position_document(document, "rexx-strategy-" || template, nodes, x, y)
+
+plot_portfolio: procedure = .string
+  arg document = .diagram..document, title = .string, ids = .string[], labels = .string[], shares = .float[], growths = .float[], threshold = .float
+  chart_width = 586.0
+  chart_height = 384.0
+  left_axis = 52.0
+  top_axis = 40.0
+  plot_width = 510.0
+  plot_height = 280.0
+  index = .int
+  quadrant = .int
+  share_max = 2.0
+  growth_half = 10.0
+  key_width = 212.0
+  do index = 1 to ids[0]
+    share_max = floatmax(share_max, shares[index] + 0.1)
+    delta = growths[index] - threshold
+    growth_half = floatmax(growth_half, floatmax(delta, -delta) + 2.0)
+    key_width = floatmax(key_width, measured_width(labels[index]) + 23.0)
+  end
+  split_x = left_axis + plot_width * (share_max - 1.0) / share_max
+  split_y = top_axis + plot_height / 2.0
+
+  chart = "@portfolio"
+  key = "@portfolio-key"
+  if document.add_node(chart, "Growth-share matrix", chart_width, chart_height) \= 0 then return document.diagnostic().message()
+  if document.set_node_drawing(chart, "strategy-plot", "M 0 0 L 0 0", "", "#FFFFFF", "#FFFFFF") \= 0 then
+    return document.diagnostic().message()
+  if document.add_anchored_box("@stars", chart, left_axis, top_axis, split_x - left_axis, plot_height / 2.0, "#ECF8F4", "#A4B9B1") \= 0 then
+    return document.diagnostic().message()
+  if document.add_anchored_box("@question-marks", chart, split_x, top_axis, left_axis + plot_width - split_x, plot_height / 2.0, "#F3F2FD", "#A4B9B1") \= 0 then
+    return document.diagnostic().message()
+  if document.add_anchored_box("@cash-cows", chart, left_axis, split_y, split_x - left_axis, plot_height / 2.0, "#EDF6FF", "#A4B9B1") \= 0 then
+    return document.diagnostic().message()
+  if document.add_anchored_box("@pets", chart, split_x, split_y, left_axis + plot_width - split_x, plot_height / 2.0, "#FFF4E8", "#A4B9B1") \= 0 then
+    return document.diagnostic().message()
+
+  headings = .string[]
+  headings[1] = "Stars"
+  headings[2] = "Question marks"
+  headings[3] = "Cash cows"
+  headings[4] = "Pets"
+  if split_x <= left_axis + plot_width - 104.0 then do
+    do quadrant = 1 to 4
+      row = (quadrant - 1) <idiv> 2
+      if quadrant <mod> 2 = 1 then x_pos = left_axis + 10.0
+      else x_pos = split_x + 10.0
+      y_pos = top_axis + row * plot_height / 2.0 + 13.0
+      if document.add_node_text(chart, "@quadrant-" || quadrant, headings[quadrant], x_pos / chart_width, y_pos / chart_height, "start", "heading") \= 0 then
+        return document.diagnostic().message()
+    end
+  end
+
+  if document.add_node_text(chart, "@growth-axis", "Market growth (%)", left_axis / chart_width, 17.0 / chart_height, "start", "heading") \= 0 then
+    return document.diagnostic().message()
+  if document.add_node_text(chart, "@share-axis", "Relative market share (×), high to low", (left_axis + plot_width / 2.0) / chart_width, 365.0 / chart_height, "middle", "heading") \= 0 then
+    return document.diagnostic().message()
+  growth_ticks = .float[]
+  growth_ticks[1] = threshold + growth_half
+  growth_ticks[2] = threshold
+  growth_ticks[3] = threshold - growth_half
+  share_ticks = .float[]
+  share_ticks[1] = share_max
+  share_ticks[2] = 1.0
+  share_ticks[3] = 0.0
+  ticks_x = .float[]
+  ticks_x[1] = left_axis
+  ticks_x[2] = split_x
+  ticks_x[3] = left_axis + plot_width
+  do tick = 1 to 3
+    value = display_value(growth_ticks[tick])
+    tick_y = top_axis + (tick - 1) * plot_height / 2.0
+    if document.add_node_text(chart, "@growth-" || tick, value, (left_axis - 9.0) / chart_width, tick_y / chart_height, "end", "normal") \= 0 then
+      return document.diagnostic().message()
+    value = display_value(share_ticks[tick])
+    align = "middle"
+    if tick = 2 & split_x > left_axis + plot_width - 26.0 then align = "end"
+    if document.add_node_text(chart, "@share-" || tick, value, ticks_x[tick] / chart_width, 338.0 / chart_height, align, "normal") \= 0 then
+      return document.diagnostic().message()
+  end
+
+  key_height = 51.0 + 42.0 * ids[0]
+  if document.add_node(key, "Portfolio", key_width, key_height) \= 0 then return document.diagnostic().message()
+  if document.set_node_drawing(key, "strategy-key", "M 0 0 L 1 0 L 1 1 L 0 1 Z", "", "#F7F9FC", "#CCD9E5") \= 0 then
+    return document.diagnostic().message()
+  if document.add_node_text(key, "@heading", "Portfolio", 16.0 / key_width, 22.0 / key_height, "start", "heading") \= 0 then
+    return document.diagnostic().message()
+  do index = 1 to ids[0]
+    point_x = left_axis + plot_width * (share_max - shares[index]) / share_max
+    point_y = split_y - (growths[index] - threshold) * (plot_height / 2.0) / growth_half
+    if document.add_anchored_box(ids[index], chart, point_x - 8.0, point_y - 8.0, 16.0, 16.0, "#FFFFFF", "#2A587E") \= 0 then
+      return document.diagnostic().message()
+    if document.add_node_text(chart, "@point-" || index, index as .string, point_x / chart_width, point_y / chart_height, "middle", "normal") \= 0 then
+      return document.diagnostic().message()
+
+    quadrant = 1
+    if shares[index] < 1.0 then quadrant = quadrant + 1
+    if growths[index] < threshold then quadrant = quadrant + 2
+    entry = index || "   " || labels[index]
+    values = display_value(shares[index]) || "×  ·  " || display_value(growths[index]) || "%  ·  " || headings[quadrant]
+    text_y = 48.0 + (index - 1) * 42.0
+    if document.add_node_text(key, ids[index], entry, 16.0 / key_width, text_y / key_height, "start", "heading") \= 0 then
+      return document.diagnostic().message()
+    if document.add_node_text(key, "@values-" || index, values, 16.0 / key_width, (text_y + 17.0) / key_height, "start", "normal") \= 0 then
+      return document.diagnostic().message()
+  end
+
+  title_width = floatmax(measured_width(title), chart_width + 18.0 + key_width)
+  if add_caption(document, "@title", title, title_width, 34.0, "start", "heading") \= 0 then
+    return document.diagnostic().message()
+  nodes = .string[]
+  x = .float[]
+  y = .float[]
+  nodes[1] = "@title"
+  nodes[2] = chart
+  nodes[3] = key
+  x[1] = 0.0
+  y[1] = 0.0
+  x[2] = 0.0
+  y[2] = 48.0
+  x[3] = chart_width + 18.0
+  y[3] = 48.0
+  return position_document(document, "rexx-strategy-bcg", nodes, x, y)
+
+display_value: procedure = .string
+  arg value = .float
+  return value as .string
+
+add_caption: procedure = .int
+  arg document = .diagram..document, id = .string, label = .string, width = .float, height = .float, align = .string, style = .string
+  status = document.add_node(id, label, width, height)
+  if status \= 0 then return status
+  status = document.set_node_drawing(id, "strategy-caption", "M 0 0 L 0 0", "", "#FFFFFF", "#FFFFFF")
+  if status \= 0 then return status
+  x = 0.5
+  if align == "start" then x = 0.01
+  if align == "end" then x = 0.99
+  return document.add_node_text(id, "@caption", label, x, 0.5, align, style)
+
+position_document: procedure = .string
+  arg document = .diagram..document, algorithm = .string, nodes = .string[], x = .float[], y = .float[]
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, algorithm, 0)
+  do index = 1 to nodes[0]
+    if candidate.set(nodes[index], x[index], y[index]) \= 0 then return candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return result.diagnostic().message()
+  return ""
+
+measured_width: procedure = .float
+  arg label = .string
+  return 38.0 + 8.2 * binlength(label as .binary)

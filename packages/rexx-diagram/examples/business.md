@@ -1,0 +1,147 @@
+# Business diagram source reference
+
+Use the same UTF-8, version, whole-line comments, IDs and caption conventions as
+the [common diagram source](authoring.md). The Level L parser supplies the
+Rexx builders with the accepted declarations, field boundaries and source
+locations. Declare purpose, audience and questions in comments as shown in
+the examples. Use `check` for syntax and `draw` for semantic validation,
+SVG, native geometry and a reading brief.
+
+## Swimlane activity
+
+Start with `diagram 1 activity` and put `layout auto` first. In this mode
+`initial ID`, `decision ID`, `merge ID`, `final ID` and `action ID LABEL`
+omit grid coordinates. Use the usual `flow ID FROM TO [LABEL]` and
+`route FLOW_ID straight|elbow|curved [horizontal|vertical]` declarations.
+Write a literal bracketed guard on each outgoing decision flow.
+
+Add `lane ID LABEL` in the desired left-to-right order. Use `inside NODE LANE`
+once per activity node, including control symbols. Memberships may refer
+forward. An empty lane remains visible. Without lane declarations, automatic
+placement produces a single unpartitioned activity. Existing hand-positioned
+activities retain their grid syntax. The checkout uses the same seven nodes,
+seven flows and two guards in both views. [Plain checkout](uml/activity.uml) ·
+[Partitioned checkout](business/checkout-lanes.diagram)
+
+## Organisation
+
+Start with `diagram 1 org-chart`.
+
+| Declaration | Meaning |
+| --- | --- |
+| `role ID LABEL` | A position in the organisation. |
+| `reports-to ID REPORT MANAGER` | A primary management relationship, drawn as a solid line. The manager sits above the report. |
+| `advises ID ADVISER RECIPIENT` | A dashed directed advisory link. Its endpoints do not determine hierarchy rank. |
+
+The primary relationships form a forest. A role has at most one manager,
+and independent roots are allowed. IDs break ties between siblings. Follow
+the solid line upwards for accountability and the advisory arrow towards its
+recipient. [Library organisation](business/org-chart.diagram)
+
+## Schedule
+
+Start with `diagram 1 gantt`.
+
+| Declaration | Meaning |
+| --- | --- |
+| `task ID START FINISH LABEL` | Work occupies the interval from START up to FINISH, which must be later. |
+| `milestone ID DATE LABEL` | A diamond centred on a calendar date. |
+| `depends ID PREDECESSOR SUCCESSOR` | The predecessor must finish by the successor’s start. Both endpoints may be milestones. |
+
+Write four-digit Gregorian dates as `YYYY-MM-DD`. A task from 2028-02-28 to
+2028-03-01 spans two days. The date axis has a uniform scale, including weekends.
+Declared dates are authoritative. Dependency cycles are errors, including
+cycles of milestones on the same date. Rows use start date, dependency order
+and ID for ties. Dependencies reaching the same task attach at separate heights
+along its calendar start edge. Reroute links on an existing drawing, or edit the
+source and redraw to revise the schedule. [Catalogue migration](business/gantt.diagram)
+
+## Strategy templates
+
+Start with `diagram 1 strategy`. Supply one `template NAME`, one `title LABEL`,
+and at least one finding or option. Template names, categories and values
+determine which arrangement the Rexx builder draws. Supply the underlying
+evidence in each caption.
+
+| Template and example | Declarations |
+| --- | --- |
+| [SWOT](business/strategy-swot.diagram) | `item ID SLOT LABEL`, with slots `strength weakness opportunity threat`. |
+| [Five Forces](business/strategy-five-forces.diagram) | `item ID SLOT LABEL`, with `rivalry` in the centre and `entrant supplier buyer substitute` around it. |
+| [PESTLE](business/strategy-pestle.diagram) | `item ID SLOT LABEL`, with slots `political economic social technological legal environmental`. |
+| [Ansoff](business/strategy-ansoff.diagram) | `option ID PRODUCT MARKET LABEL`. Use `existing` or `new` independently for each axis. |
+| [BCG growth-share](business/strategy-bcg.diagram) | `plot ID RELATIVE_SHARE GROWTH_PERCENT LABEL`, with optional `threshold GROWTH_PERCENT`. |
+
+A plot value of `1.6 19` means 1.6× relative share and 19% growth. Relative
+share increases to the left and growth increases upwards. The vertical
+division is 1× share. The example's configurable horizontal division defaults
+to 10% growth. A value on a boundary counts towards the high side. Numbered
+points link to their printed values in the key. The BCG and Five Forces
+examples use their respective framework conventions.
+[BCG](https://www.bcg.com/about/overview/our-history/growth-share-matrix) ·
+[Harvard Business School](https://www.isc.hbs.edu/strategy/business-strategy/Pages/the-five-forces.aspx)
+
+### Define categories from Rexx
+
+Use `diagram_strategy..build_category_template(data, document, name, arrangement,
+slots, headings)` with the declarations returned by
+`diagram_syntax..parse_file(path, error)` and a fresh `.diagram..document()`.
+Use a distinct ASCII ID for `name` and the matching `template NAME` in the
+source. Supply a space-separated list of slot IDs and a parallel `.string[]`
+of display headings. Each finding uses `item ID SLOT LABEL`.
+
+A `grid` takes one to six slots in row order. A `radial` template takes five
+slots ordered north, west, centre, east and south. The four outer panels connect
+to the centre. The builder returns an empty string on success and a
+line-and-column diagnostic on failure. Read SVG and geometry through
+`document.last_result()`. The standard CLI offers the built-in templates.
+
+The [Rexx caller](../tests/strategy_extension.crexx) renders the
+[four-pressure library example](../tests/strategy-extension.diagram) as
+both a radial view and a grid.
+
+## ArchiMate enterprise views
+
+Start with `diagram 1 archimate`. Author a single model and select the
+elements and relationships each audience needs. The first declared view is the
+default. Use `--view ID` with `draw` or `brief --source FILE` to select
+another view. Use `// Question: …` for a shared reading question and
+`// Question[VIEW_ID]: …` for questions answerable from a particular view.
+
+| Declaration | Meaning |
+| --- | --- |
+| `element ID TYPE LABEL` | Define an enterprise element. |
+| `relationship ID TYPE FROM TO` | Declare a directed relationship. |
+| `view ID LABEL` | Define a named projection of the model. |
+| `show VIEW_ID MEMBER_ID` | Include an element or relationship. A visible relationship requires both endpoints in the same view. |
+
+The supported ArchiMate 4 direct relationship subset is listed below. All
+views are validated, including those outside the requested projection.
+
+| Relationship | Supported source → target |
+| --- | --- |
+| `assignment` | `business-actor`, `application-component` or `node` → `role`. Also `role` → `process`. |
+| `realization` | `process` → `service`, or `artifact` → `application-component`. |
+| `serving` | `service` → `role`, `process` or `application-component`. |
+| `triggering` | `process` → `process`. |
+
+The `1` in the header identifies the cREXX source format. Element types and
+triples above refer to the ArchiMate 4 specification, Appendix B.5.
+[Shared library model](business/archimate-library.diagram) ·
+[The Open Group specification](https://publications.opengroup.org/c260)
+
+## Gallery and commands
+
+From the configured package directory:
+
+```sh
+cmake --build cmake-build-debug --target rexx_diagram_business_suite
+tool=./cmake-build-debug/bin/crexx-diagram
+"$tool" draw examples/business/checkout-lanes.diagram checkout-lanes
+"$tool" draw examples/business/archimate-library.diagram application --view application-support
+```
+
+Open `cmake-build-debug/slice/business/index.html` for the common-scale
+checkout comparison, the family examples, editable sources and geometry.
+From Rexx, use `diagram_uml_behavior..read_uml_behavior(path, error)` for
+either activity and `diagram_business..read_business(path, error, view)` for
+the other four kinds. The optional `view` argument selects an ArchiMate view.

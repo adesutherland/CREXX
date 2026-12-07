@@ -1,6 +1,8 @@
 # cREXX diagram generator
 
-**The UML gallery adds fourteen editable library-lending views.** Each view
+The [business gallery and language guide](examples/business.md) cover checkout
+swimlanes, org charts, Gantt schedules, strategy templates and named ArchiMate
+views. The UML gallery contains fourteen editable library-lending views. Each view
 has a reader, a purpose and three questions to answer from the drawing.
 The [diagram source reference](examples/authoring.md) covers Service graphs,
 all UML views and how the readers work. The
@@ -32,7 +34,9 @@ Automatic positioning and connector routing must work alongside absolute and
 relative anchors, nested child objects and deliberate manual adjustments.
 The intended workflow is **describe → render → see → nudge, anchor or adjust
 forces → render again**. Humans and LLMs should be able to improve a diagram
-without losing its content, identities or earlier constraints.
+without losing its content, identities or earlier constraints. Beyond UML,
+show responsibility transfers, management, work over calendar time, strategic
+choices and enterprise dependencies in a common authoring language.
 
 The quality goal is better-looking diagrams than Mermaid on an agreed
 representative corpus. Adrian accepted the Service flowchart and the
@@ -655,8 +659,13 @@ checked when moving objects or publishing the resulting layout.
 
 Size each frame to the union of its direct children with the given padding
 on each side and a further 20-point title band at the top. Nested frames
-are measured from the inside out. Empty containers can be assembled over
-several edits and need a child before publishing geometry. Frames must fit
+are measured from the inside out. A fitted frame needs a child before
+publishing geometry. An optional `document.set_container_extent(id,x,y,width,height)`
+gives a frame minimum world bounds, including its title band. The frame
+encloses the union of those bounds and its padded children, so empty lanes
+remain visible. Moving the frame translates its minimum extent as well as
+its descendants. Snapshots and replay retain the `minimum_extent` rectangle.
+Frames must fit
 the world coordinate range and may enclose only their descendants.
 `document.move(container,dx,dy)` translates every descendant exactly once.
 Child offsets are measured from the immediate frame's top-left. A nonzero
@@ -1555,6 +1564,12 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC11 | Done (local slice) | A vision-capable LLM can choose a diagram kind and a priority route from the purpose and available model facts, explain its choice and feed it to the improvement loop. Check contrasting purposes on the same graph. |
 | AC12 | Done (local slice) | Count transverse contacts and measure shared runs on flowing connectors from the rendered paths. Distinguish coincident paths, touches and crossings, disclose numerical tolerances and unresolved cases, and verify analytic examples. |
 | AC13 | Done (local slice) | One Level L syntax front end serves the graph and UML sources. All views support the same versioned header and source conventions, preserve existing sources, and identify syntax errors with physical source locations. Verify direct Rexx and command-line input, malformed files and a clean installed consumer. |
+| AC14 | Done (local slice) | Level L supplies parsed declarations and field locations to the new Rexx readers. Verify field boundaries, UTF-8 captions and source-located failures through the CLI. |
+| AC15 | Done (local slice) | The plain and partitioned library checkout have the same activity and flow identities, guards and outcomes. Check membership, rejected assignments, handoff routes and a side-by-side reading at the same scale. |
+| AC16 | Done (local slice) | An org chart places primary reports under their managers and distinguishes advisory connections. Check multiple levels, parent uniqueness and reporting cycles. |
+| AC17 | Done (local slice) | A Gantt chart draws date-scaled tasks, milestones and finish-to-start dependencies. Check intervals, calendar dates, inconsistent dependencies and row-order independence. |
+| AC18 | Done (local slice) | Rexx strategy templates interpret typed slots and values. Verify Five Forces, SWOT, PESTLE, Ansoff and the growth-share matrix, including invalid slots and meaningful positions. A Rexx caller can supply a new template using the same Level L syntax and layout. |
+| AC19 | Done (local slice) | Two named ArchiMate views share one typed enterprise model. Check stable identities, selected membership, relationship direction and rejection of unsupported triples. |
 
 ## Implementation steps
 
@@ -1784,6 +1799,28 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    semantic checks. Document common conventions, exercise malformed input
    through the public readers and verify that diagnostics identify the
    source location and the expected syntax.
+
+8. **STEP08 — Done (local slice). Process, organisation, schedule, strategy and enterprise views.**
+   Extend the common Level L language and native diagram output. Preserve the
+   meaning of ownership, reporting lines, time, strategic categories and
+   enterprise relationships as the presentation changes.
+   - **STEP08.1 — Done (local slice) (AC14, AC15).** Pass source-located declarations to Rexx. Add
+     lanes and automatic activity placement. Compare the library checkout with
+     its partitioned version and trace the restricted handoff.
+   - **STEP08.2 — Done (local slice) (AC16).** Add an automatically placed reporting hierarchy with
+     secondary advisory relationships.
+   - **STEP08.3 — Done (local slice) (AC17).** Add calendar-date bars, milestones and finish-to-start
+     links with schedule validation.
+   - **STEP08.4 — Done (local slice) (AC18).** Add category, radial and matrix strategy layouts with
+     named Rexx templates.
+   - **STEP08.5 — Done (local slice) (AC19).** Render two projections of a bounded ArchiMate 4 model
+     and validate its supported relationship subset.
+
+   The shared reading profile evaluates each routed stroke independently.
+   An org chart can intentionally join reports on a trunk. An ArchiMate
+   assignment dot or hollow triangle is made from several native strokes.
+   Review these marks as groups when interpreting overlap or contrast findings.
+   The gallery links each original SVG and geometry file for that inspection.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,
