@@ -1897,6 +1897,40 @@ static int rx_graph_taskwork_run_adapter(
     return 1;
 }
 
+void rx_graph_task_placeholder(
+        const char *symbol,
+        unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE]) {
+    unsigned char digest[32];
+    size_t i;
+
+    if (!placeholder) return;
+    if (!symbol) symbol = "";
+    rx_sha256(symbol, strlen(symbol), digest);
+    for (i = 0u; i < RX_GRAPH_TASK_BINDING_SIZE; i++) {
+        placeholder[i] = (unsigned char)(
+                digest[i & 31u] ^ (unsigned char)(i * 0x5bu + 0x31u));
+    }
+}
+
+void rx_graph_task_placeholder_hex(
+        const char *symbol,
+        char hex[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u]) {
+    static const char digits[] = "0123456789abcdef";
+    unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE];
+    size_t i;
+
+    if (!hex) return;
+    rx_graph_task_placeholder(symbol, placeholder);
+    hex[0] = '0';
+    hex[1] = 'x';
+    for (i = 0u; i < RX_GRAPH_TASK_BINDING_SIZE; i++) {
+        unsigned char byte = placeholder[i];
+        hex[2u + i * 2u] = digits[byte >> 4u];
+        hex[3u + i * 2u] = digits[byte & 0x0fu];
+    }
+    hex[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u] = '\0';
+}
+
 int rx_graph_task_binding(const RxGraph *graph,
                           const char *symbol,
                           unsigned int kind,

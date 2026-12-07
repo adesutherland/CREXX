@@ -447,18 +447,6 @@ typedef struct rxbin007_task_binding_patch {
     unsigned char binding[RX_GRAPH_TASK_BINDING_SIZE];
 } rxbin007_task_binding_patch;
 
-static void rxbin007_task_placeholder(const char *symbol,
-                                      unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE]) {
-    unsigned char digest[32];
-    size_t i;
-
-    rx_sha256(symbol, strlen(symbol), digest);
-    for (i = 0u; i < RX_GRAPH_TASK_BINDING_SIZE; i++) {
-        placeholder[i] = (unsigned char)(
-                digest[i & 31u] ^ (unsigned char)(i * 0x5bu + 0x31u));
-    }
-}
-
 static int rxbin007_record_task_binding_patch(
         rxbin007_task_binding_patch **patches,
         size_t *patch_count,
@@ -577,7 +565,7 @@ static int rxbin007_materialize_task_bindings(rxbin007_pool *pools,
              * placeholder but do not own the target's META_TASK_TARGET record.
              * Reseal every matching use-site constant across all pools against
              * the final graph, just as the defining metadata binding is resealed. */
-            rxbin007_task_placeholder(symbol->string, placeholder);
+            rx_graph_task_placeholder(symbol->string, placeholder);
             for (candidate_pool_index = 0u;
                  candidate_pool_index < pool_count;
                  candidate_pool_index++) {

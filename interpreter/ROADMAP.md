@@ -61,43 +61,87 @@ Compilers & Frontends (rxc B/C/G, rxlang Level L, rexxscript1)
 
 ---
 
-## 2. Workstream 1 — `RXAS 1.0` Instruction Set Rationalization (`ISA-1.0`)
+## 2. Workstream 1 — `RXAS 1.0` Instruction Set & Metadata Rationalization (`ISA-1.0`)
 
 Current [`../binutils/include/rxops.h`](../binutils/include/rxops.h) spans 682
-slots (`0..681`), including 72 `RESERVED_*` tombstones and experimental
-superinstructions. Before Beta 5 freezes the Release 1 platform baseline:
+slots (`0..681`), including 72 `RESERVED_*` tombstones, ~37 compound
+superinstructions, redundant status-flag/prover variants, and research-only
+hidden-execution metadata directives. Before Beta 5 freezes the Release 1
+platform baseline, `RXAS 1.0` enforces the **Handwritten-Assembly &
+Three-Engine Design Rule**:
 
-1. **Purge Tombstones and Dead/Deprecated Opcodes (`ISA-1.0-STEP01`):**
+- **No hidden execution in metadata:** Every runtime action (calls, unwinding,
+  aliasing, numeric restoration, reference expiry) must be expressed in visible
+  RXAS instructions—never in hidden metadata unwind/aliasing side-tables.
+- **Human-authorable directives & essential ABI metadata only:** `RXBIN 1.0`
+  metadata covers exported module/class/interface/callable/provider signatures,
+  constant/jump tables (`.const`, `.jtable`/`.jcase`), and optional strippable
+  debug/source mappings (including a human-writable `.line` shorthand).
+- **One clean instruction per real runtime duty, with readable mnemonics:**
+  Pure dispatch fusions belong privately inside Frontier's load-time
+  `execution_image`, never in the public ISA, `rxlean`, or `rxforge`.
+
+Concrete `ISA-1.0` steps approved on 2026-12-07:
+
+1. **Retire Metadata Cheats & Human-Hostile Directives (`ISA-1.0-STEP01`):**
+   - Retire the research-only hidden-execution/inliner directives and `RXBIN`
+     records (`.inlineexit`, `.inlineregion`, `.inlinerange`,
+     `.inlinedprivate`, `.inlineframe`, `.inlinemap`, and
+     `.entry=program-default`), which have zero production `rxc` emissions and
+     force hidden unwind/suffix-aliasing machinery onto every VM.
+   - Replace the 80-byte raw hex placeholder `.meta "sym" = ".task1" 0x00...`
+     with a clean human-writable `.task` directive where `rxas` allocates the
+     linker binding slot automatically.
+   - Keep `META_INLINE` compiler-AST templates strictly optional/strippable
+     outside VM runtime pools, and add a simple `.line <num> ["file"]` assembly
+     shorthand alongside optional compiler `.srcstep`/`.traceevent` debug rows.
+2. **Purge Tombstones, Dead Opcodes, & ~37 Compound Big Instructions (`ISA-1.0-STEP02`):**
    - Remove all 72 `RESERVED_*` placeholders, deprecated `FFORMAT_REG_REG_REG`
      (superseded by `FEXTR`), retired `ACOPY_REG_REG`, legacy non-symbolic
-     `LOAD_INT_INT` / `LOAD_INT_REG`, and test-only `CNOP_REG_...`.
+     `LOAD_INT_INT` / `LOAD_INT_REG`, 9-register test dummy `CNOP` (`#87`), and
+     zero-emitter opcodes (`UNREF`, `SETREF`, `GETABUFS`, `ISEX`/`FSEX`/`DSEX`,
+     `DECPLNM`, `SIGNALF`, `SIGSHALT`, `METALOADEDEPROCS`, `SGET`, `IRAND`,
+     unused byte/codepoint `FREAD*`/`FWRITE*` variants).
+   - Cut the ~37 compound call-shuffle, link-access-unlink, and micro-fusion
+     opcodes (`SWAPN` 4/6/8-reg, `SETTPSWAP`, `LOADSETTP2`, `LOADSETTPSWAP`,
+     `SWAPSETTP`, `SWAPSETTPSWAP`, `SETTPSWAPSETTPSWAP`, `NULLN` 2/3/4-reg,
+     `SWAPCALL`, `SETTPSWAPCALL`, `SETTPCALL`; `UNLINKN`, `ISETUNLINK`,
+     `IGETUNLINK`, `ILOADSETUNLINK`, `ISETUNLINKN`, `UNLINKBR`, duplicate
+     `ILOADSETUNLINKN` `#289/#422`, `SETLINKATTR1`, `MINLINKATTR1`, 7-operand
+     `LINKSETATTRSLINKADD`, 6-operand `SETLINKILOAD`; `FDIVSUB`, `FMULTICOPY`;
+     `PARSEWORDS3`, `PARSEWORDS3D`, `PARSEPOS2`, `PARSEPLAN`).
+   - Retain clean RISC-style multi-operand primitives that eliminate heap
+     allocations, alias links, or `O(N)` loops across all engines (`CALL1..CALL4`,
+     direct typed child accessors, `SUBSTRING`/`BSLICE`, `STEMGET2`/`STEMSET2`,
+     `BMOVE`/`BMEMMOVE`), while keeping pure dispatch fusions private to
+     Frontier's `rxvm_prepare_execution_image()`.
+3. **Prune Cryptic Prover/Flag Variants & Adopt Readable Mnemonics (`ISA-1.0-STEP03`):**
+   - Cut redundant `*TP*` bit-twiddling opcodes (`ACOPY`, `GETTP`, `SETORTP`,
+     `BRTPT`, `LOADSETTP`×3, `SETTPMASK`) and rename the surviving register
+     status-flag ops cleanly: `SETTP` -> **`SETFLAGS`**, `GETANDTP` ->
+     **`GETFLAGS`**, `BRTPANDT` -> **`BRFLAGS`**.
+   - Unify storage-reference & lifetime mnemonics under **`REF*`**: `MKREF` ->
+     **`REFMAKE`**, `LINKREF` -> **`REFLINK`**, `DEREF` -> **`REFCOPY`**,
+     `ENDLIFE` -> **`REFEXPIRE`**, alongside **`REFVALID`** and **`REFSAME`**.
+   - Rename object/dispatch, signal, and parent-frame ops cleanly:
+     `SRCMETHODSEL` -> **`RESOLVEMETHOD`**, `SRCFPROCSEL` -> **`RESOLVEFACTORY`**,
+     `SETOBJTYPE`/`SETOBJUNINIT` -> **`OBJTYPE`**/**`OBJUNINIT`**,
+     `ASSERTINITIALIZED`/`ISINITIALIZED` -> **`CHECKINIT`**/**`ISINIT`**,
+     `ASSERTTYPE` -> **`CHECKTYPE`**, `SIGBRV` -> **`SIGCATCH`**, `SIGCALLA` ->
+     **`SIGTRAP`**, `SIGNALORIGIN` -> **`SIGRAISEAT`**, `METALINKPREG` ->
+     **`LINKPARENT`**.
+   - Remove unused 0-based `LINKATTR`/`LINKTOATTR`/`UNLINKATTR`/`INSATTRS`/`DELATTRS`
+     duplicates, standardize 1-based attribute indexing across the ISA, and
+     adopt clean `ATTR*` mnemonics (`LINKATTR1` -> **`ATTRLINK`**,
+     `IGETATTR1`/`ISETATTR1` -> **`ATTRGETI`**/**`ATTRSETI`**, plus `F`/`S`/`D`
+     siblings in one contiguous block).
+4. **Compact Numbering & Contiguous Capability Profile Ranges (`ISA-1.0-STEP04`):**
    - Compact opcode IDs contiguously from `0..N`, synchronize
-     [`../binutils/rxopmeta.c`](../binutils/rxopmeta.c) and Level L `llbinmeta`,
-     and bump the binary container version to `RXBIN 1.0`.
-2. **Move Asymmetric Superinstructions to Frontier-Private Fusions (`ISA-1.0-STEP02`):**
-   - Retire public opcodes that leak caller-temporary mutation or combinatorial
-     call-prep permutations: `FDIVSUB_REG_REG_REG_FLOAT` (mutates divisor; see
-     [`../performance/NR-09-MAPPING-REGISTER.md`](../performance/NR-09-MAPPING-REGISTER.md)),
-     `FMULTICOPY_REG_FLOAT_REG_REG`, duplicate `ILOADSETUNLINKN` entries,
-     `LINKSETATTRSLINKADD`, `SETLINKILOAD`, and redundant `SWAPSETTP*` forms.
-   - Fuse profitable multi-opcode sequences privately at load time inside
-     Frontier's `rxvm_prepare_execution_image()` (matching `PRIVATE_R1` /
-     `PRIVATE_R2`), keeping `rxlean` and `rxforge` free of superinstruction bloat.
-3. **Orthogonalize Attribute, Array, and Typed Child Access (`ISA-1.0-STEP03`):**
-   - Consolidate 0-based (`LINKATTR`, `INSATTRS`, `DELATTRS`) vs. 1-based
-     (`LINKATTR1`, `INSATTRS1`, `DELATTRS1`) attribute instructions onto one
-     canonical indexing family.
-   - Group split `ISETATTR1` entries into one contiguous typed child-access
-     family (`IGETATTR1`/`ISETATTR1`, `FGETATTR1`/`FSETATTR1`,
-     `SGETATTR1`/`SSETATTR1`, plus `DGETATTR1`/`DSETATTR1` once inline decimal
-     lands) and verify `I*`/`F*`/`D*`/`S*`/`B*` operator symmetry and metadata
-     descriptions.
-4. **Contiguous Capability Profile Ranges (`ISA-1.0-STEP04`):**
-   - Partition `CAP_DECIMAL`, `CAP_FS_IO` (`FOPEN..FERROR`), `CAP_NET_TLS`
-     (`SOCK*`), `CAP_CONCURRENCY` (`CHAN*`), and `CAP_REFLECTION` (`META*`)
-     into contiguous opcode blocks mirrored by `RXBIN 1.0` capability flags so
-     `rxlean` profiles can omit disabled blocks cleanly (raising catchable
-     `NOT_IMPLEMENTED` `12` or rejecting unsupported images at load time).
+     [`../binutils/rxopmeta.c`](../binutils/rxopmeta.c) and generated Level L
+     catalogue tables, and partition `CAP_DECIMAL`, `CAP_FS_IO` (`FOPEN..FERROR`),
+     `CAP_NET_TLS` (`SOCK*`), `CAP_CONCURRENCY` (`CHAN*`), and `CAP_REFLECTION`
+     (`META*`) into contiguous opcode blocks mirrored by `RXBIN 1.0` capability
+     header flags.
 
 ---
 

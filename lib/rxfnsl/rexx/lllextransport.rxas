@@ -14,9 +14,9 @@ worker() .expose=llregular.worker
 .meta "lllextransport.close"="b" ".void" lexclose() "channel=.int,cancel=.int"
 .meta "llregular.worker"="b" ".binary" worker() "request=.binary"
 .meta "lllextransport.worker"="b" ".binary" lexworker() "request=.binary"
-/* The symbol-derived 80-byte relocation placeholder is never an RXTB value.
- * RXAS seals this constant; RXBIN reseals its matching use after linking. */
-.meta "lllextransport.worker"=".task1" 0x85afb003ae3cdfad9d1b5c028b34cfb16483b573b2c0136042a384c42ceb9ced25cf10e3ce9c3f0dfdbbfc622bd46fd1c423d5d352607380e2c324248c8b7c4d456ff0436e7c9f6d5d5b9cc2cb740f71
+/* RXAS allocates the task relocation slot; RXBIN reseals its matching use after linking. */
+.task "lllextransport.worker"
+.const worker_binding task "lllextransport.worker"
 
 lexworker() .locals=1 .expose=lllextransport.worker
     call1 r0,worker(),a1
@@ -43,7 +43,7 @@ lexstart() .locals=16 .expose=lllextransport.start
     call2 r15,lexerror(),r3,r4
 lexstart_size:
     /* Only final-link-owned callable ID and digests enter the RXCV target. */
-    load r1,0x85afb003ae3cdfad9d1b5c028b34cfb16483b573b2c0136042a384c42ceb9ced25cf10e3ce9c3f0dfdbbfc622bd46fd1c423d5d352607380e2c324248c8b7c4d456ff0436e7c9f6d5d5b9cc2cb740f71
+    load r1,worker_binding
     load r2,0
     bcmpb r2,r1,0x5258544201010000
     beq lexstart_sealed,r2,0

@@ -40,28 +40,15 @@
 #include "rxcp_sym.h"
 #include "rxcp_ctx.h"
 #include "rxcp_val.h"
-#include "rxsha256.h"
+#include "rxgraph.h"
 
 char* rxcp_task_placeholder_hex(const char* callable_identity) {
-    static const char digits[] = "0123456789abcdef";
-    unsigned char digest[32];
-    unsigned char byte;
     char *result;
-    size_t i;
 
     if (!callable_identity) return 0;
-    result = (char *)malloc(2u + 80u * 2u + 1u);
+    result = (char *)malloc(2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u);
     if (!result) return 0;
-    rx_sha256(callable_identity, strlen(callable_identity), digest);
-    result[0] = '0';
-    result[1] = 'x';
-    for (i = 0u; i < 80u; i++) {
-        byte = (unsigned char)(digest[i & 31u] ^
-                               (unsigned char)(i * 0x5bu + 0x31u));
-        result[2u + i * 2u] = digits[byte >> 4u];
-        result[3u + i * 2u] = digits[byte & 0x0fu];
-    }
-    result[162] = 0;
+    rx_graph_task_placeholder_hex(callable_identity, result);
     return result;
 }
 

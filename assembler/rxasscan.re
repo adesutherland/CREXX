@@ -110,6 +110,8 @@ int rx_scan(Assembler_Context* s, char *buff_end) {
     '.expose' { return(KW_EXPOSE); }
     '.traceevent' { return(KW_TRACEEVENT); }
     '.srcstep' { return(KW_SRCSTEP); }
+    '.line' { return(KW_LINE); }
+    '.task' { return(KW_TASK); }
     '.inlineframe' { return(KW_INLINEFRAME); }
     '.inlinemap' { return(KW_INLINEMAP); }
     '.inlineregion' { return(KW_INLINEREGION); }

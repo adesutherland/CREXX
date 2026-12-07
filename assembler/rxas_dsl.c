@@ -99,6 +99,8 @@ static CB_NodeType map_c_token_to_cb_type(Assembler_Token *t) {
         case KW_INLINERANGE:
         case KW_INLINEEXIT:
         case KW_INLINEDPRIVATE:
+        case KW_TASK:
+        case KW_LINE:
         case KW_SRCSTEP: return LEXER_PREPROCESSOR; // Directives -> Magenta
         case EQUAL: return LEXER_OPERATOR_ASSIGN;
         case COMMA: return LEXER_SEPARATOR;

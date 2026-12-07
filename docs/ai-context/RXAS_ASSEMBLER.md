@@ -24,7 +24,8 @@ The assembler processes source files through a pipelined, pseudo-two-pass archit
 
 1. **Lexical Analysis (`re2c`)**:
    - Source defined in `assembler/rxasscan.re`.
-   - Tokenizes input into REXX Assembly primitives: registers (`RREG`, `GREG`, `AREG`), literal types (`STRING`, `INT`, `FLOAT`, `DECIMAL`, `HEX`), symbols (`ID`, `LABEL`, `FUNC`), and assembler directives (e.g., `.locals`, `.globals`, `.expose`, `.meta`).
+   - Tokenizes input into REXX Assembly primitives: registers (`RREG`, `GREG`, `AREG`), literal types (`STRING`, `INT`, `FLOAT`, `DECIMAL`, `HEX`), symbols (`ID`, `LABEL`, `FUNC`), and assembler directives (e.g., `.locals`, `.globals`, `.expose`, `.meta`, `.const`, `.task`, `.line`).
+   - `.task "<qualified-symbol>" [procedure|method|factory]` declares a sealed task-callable target without requiring an 80-byte raw hex relocation placeholder; `.const <alias> task "<qualified-symbol>"` binds the matching task relocation constant symbolically for handwritten callers; and `.line <line> ["<file>"]` emits an authored exact `META_SOURCE_STEP` source-location anchor inside procedures.
    - `HEX` is the RXAS binary-literal token. It accepts byte-paired
      `0x...`/`0X...` text, including empty `0x`, and is stored as
      `OP_BINARY` rather than as an integer literal.

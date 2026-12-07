@@ -71,6 +71,7 @@ typedef struct Assembler_Context {
     int token_counter;
     Assembler_Token* token_head;
     Assembler_Token* token_tail;
+    Assembler_Token* synth_token_head;
     Assembler_Error* error_tail;
     int severity;
     bin_space binary;
@@ -109,6 +110,8 @@ typedef struct Assembler_Context {
     int debug_mode;
     int quiet;
     Assembler_Token *last_label_token;
+    uint32_t next_line_step_id;
+    Assembler_Token *last_line_file;
 } Assembler_Context;
 
 /* Assembler_Token Functions */
@@ -146,6 +149,8 @@ const char* rxas_tpn(int type);
  * MUST be a ID Assembler_Token
  * Returns a new token which is a copy of the input token but with the new_id */
 Assembler_Token* rxas_tid(Assembler_Context* context, Assembler_Token *from_token, char* new_id);
+Assembler_Token* rxas_tint(Assembler_Context* context, Assembler_Token *from_token, rxinteger value);
+Assembler_Token* rxas_tstr(Assembler_Context* context, Assembler_Token *from_token, const char *str);
 
 /* Scanner */
 int rx_scan(Assembler_Context* s, char *buff_end);

@@ -274,10 +274,23 @@ static void output_meta_task_target_line(FILE *stream,
                                          const char *indent) {
     char symbol_buffer[MAX_LINE_SIZE];
     char binding_buffer[MAX_LINE_SIZE];
+    string_constant *symbol_const;
     string_constant *binding;
+    unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE];
+    const char *kind_name = mentry->kind == 3u ? "factory"
+                          : mentry->kind == 2u ? "method" : "procedure";
 
     get_const_string(pgm, symbol_buffer, sizeof(symbol_buffer), mentry->symbol);
+    symbol_const = (string_constant *)(pgm->const_pool + mentry->symbol);
     binding = (string_constant *)(pgm->const_pool + mentry->binding);
+    rx_graph_task_placeholder(symbol_const->string, placeholder);
+    if (mentry->kind >= 1u && mentry->kind <= 3u &&
+        binding->string_len == RX_GRAPH_TASK_BINDING_SIZE &&
+        (memcmp(binding->string, "RXTB\x01", 5u) == 0 ||
+         memcmp(binding->string, placeholder, RX_GRAPH_TASK_BINDING_SIZE) == 0)) {
+        fprintf(stream, "%s.task %s %s\n", indent, symbol_buffer, kind_name);
+        return;
+    }
     encode_binary_to_hex(binding_buffer,
                          sizeof(binding_buffer),
                          binding->string,

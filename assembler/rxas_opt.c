@@ -1873,6 +1873,84 @@ void rxasqmstp(Assembler_Context *context, Assembler_Token *step, Assembler_Toke
     else rxasmestp(context, step, clause, flags, file, line, start, end, source);
 }
 
+static int rxas_ascii_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return *a == 0 && *b == 0;
+}
+
+void rxasqmline(Assembler_Context *context, Assembler_Token *lineToken, Assembler_Token *fileToken) {
+    uint32_t step_num;
+    Assembler_Token *step, *clause, *flags, *zero, *empty;
+
+    if (!lineToken || lineToken->token_value.integer < 1 ||
+        (uint64_t)lineToken->token_value.integer > UINT32_MAX) {
+        rxaserat(context, lineToken, ".line number must be in 1..4294967295");
+        return;
+    }
+    if (fileToken) {
+        context->last_line_file = fileToken;
+    } else if (!context->last_line_file) {
+        context->last_line_file = rxas_tstr(
+                context, lineToken, context->file_name ? context->file_name : "");
+    }
+    if (context->next_line_step_id < UINT32_MAX) {
+        context->next_line_step_id++;
+    }
+    step_num = context->next_line_step_id;
+    step = rxas_tint(context, lineToken, (rxinteger)step_num);
+    clause = rxas_tint(context, lineToken, (rxinteger)step_num);
+    flags = rxas_tint(context, lineToken,
+                      (rxinteger)(RXBIN_SOURCE_AUTHORED | RXBIN_SOURCE_EXACT));
+    zero = rxas_tint(context, lineToken, 0);
+    empty = rxas_tstr(context, lineToken, "");
+    rxasqmstp(context, step, clause, flags, context->last_line_file,
+              lineToken, zero, zero, empty);
+}
+
+void rxasqmtask(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *kindToken) {
+    const char *option_str = ".task1";
+    Assembler_Token *option_tok;
+
+    if (!symbol || ((const char *)symbol->token_value.string)[0] == '\0') {
+        rxaserat(context, symbol, ".task requires a non-empty callable symbol");
+        return;
+    }
+    if (kindToken) {
+        if (kindToken->token_type == INT) {
+            if (kindToken->token_value.integer == 1) option_str = ".task1";
+            else if (kindToken->token_value.integer == 2) option_str = ".task2";
+            else if (kindToken->token_value.integer == 3) option_str = ".task3";
+            else {
+                rxaserat(context, kindToken,
+                         "Task target kind must be 1 (procedure), 2 (method) or 3 (factory)");
+                return;
+            }
+        } else {
+            const char *k = (const char *)kindToken->token_value.string;
+            if (rxas_ascii_eq_ci(k, "procedure") || strcmp(k, "1") == 0 || strcmp(k, ".task1") == 0) {
+                option_str = ".task1";
+            } else if (rxas_ascii_eq_ci(k, "method") || strcmp(k, "2") == 0 || strcmp(k, ".task2") == 0) {
+                option_str = ".task2";
+            } else if (rxas_ascii_eq_ci(k, "factory") || strcmp(k, "3") == 0 || strcmp(k, ".task3") == 0) {
+                option_str = ".task3";
+            } else {
+                rxaserat(context, kindToken,
+                         "Task target kind must be procedure, method, factory or 1..3");
+                return;
+            }
+        }
+    }
+    option_tok = rxas_tstr(context, symbol, option_str);
+    rxasqmil(context, symbol, option_tok, 0);
+}
+
 void rxasqmifr(Assembler_Context *context, Assembler_Token *id, Assembler_Token *parent,
                 Assembler_Token *module, Assembler_Token *procedure, Assembler_Token *step) {
     if (context->optimise) queue_instruction(context,INLINE_FRAME_META,id,parent,module,procedure,step,0);

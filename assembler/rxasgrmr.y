@@ -70,12 +70,15 @@ headers ::= headers header.
 header ::= globals.
 header ::= global_reg.
 header ::= global_meta.
+header ::= task_directive.
 header ::= const_alias.
 header ::= NEWLINE.
 
 // Header error messages
 header ::= KW_JTABLE(T) error NEWLINE. {rxaserat(context, T, "Jump tables can only be declared inside a procedure");}
 header ::= KW_JCASE(T) error NEWLINE. {rxaserat(context, T, "Jump table cases can only be declared inside a procedure");}
+header ::= KW_LINE(T) error NEWLINE. {rxaserat(context, T, "Source line directives can only be declared inside a procedure");}
+header ::= KW_TASK(T) error NEWLINE. {rxaseaft(context, T, "Expecting {string} [procedure|method|factory]");}
 header ::= ANYTHING(T) error NEWLINE. {rxaserat(context, T, "Invalid header directive");}
 
 // Global directive
@@ -92,6 +95,7 @@ global_reg ::= GREG KW_EXPOSE(T) error NEWLINE. {rxaseaft(context, T, "Expecting
 // Global metadata
 global_meta ::= KW_META STRING EQUAL STRING STRING reg(E) NEWLINE. {rxaserat(context, E, "Cannot set register metadata here");}
 global_meta ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) FUNC(F) STRING(A) NEWLINE. {rxasqmfu(context,V,OP,T,F,A);}
+global_meta ::= KW_META STRING(V) EQUAL STRING(OP) NEWLINE. {rxasqmil(context,V,OP,0);}
 global_meta ::= KW_META STRING(V) EQUAL STRING(OP) STRING(P) NEWLINE. {rxasqmil(context,V,OP,P);}
 global_meta ::= KW_META STRING(V) EQUAL STRING(OP) HEX(P) NEWLINE. {rxasqmil(context,V,OP,P);}
 global_meta ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) KW_CLASS NEWLINE. {rxasqmclss(context,V,OP,T);}
@@ -106,7 +110,15 @@ global_meta ::= KW_META(T) error NEWLINE. {rxaseaft(context, T, "Expecting {stri
 // Constant aliases
 const_alias ::= KW_CONST ID(N) ID(K) HEX(V) NEWLINE. {rxasconst(context,N,K,V);}
 const_alias ::= KW_CONST ID(N) ID(K) STRING(V) NEWLINE. {rxasconst(context,N,K,V);}
-const_alias ::= KW_CONST(T) error NEWLINE. {rxaseaft(context, T, "Expecting {id} binary {hex} or {id} string {string}");}
+const_alias ::= KW_CONST(T) error NEWLINE. {rxaseaft(context, T, "Expecting {id} binary {hex}, {id} string {string} or {id} task {string}");}
+
+// Task target declarations
+task_directive ::= KW_TASK STRING(S) NEWLINE. {rxasqmtask(context,S,0);}
+task_directive ::= KW_TASK STRING(S) task_kind(K) NEWLINE. {rxasqmtask(context,S,K);}
+task_directive ::= KW_TASK STRING(S) COMMA task_kind(K) NEWLINE. {rxasqmtask(context,S,K);}
+task_kind(K) ::= ID(T). {K=T;}
+task_kind(K) ::= STRING(T). {K=T;}
+task_kind(K) ::= INT(T). {K=T;}
 
 // Function list and Declarations and Definitions
 functions ::= function.
@@ -147,6 +159,11 @@ instruction ::= KW_JTABLE ID(T) ID(A) NEWLINE. {rxasjtab(context,T,A);}
 instruction ::= KW_JCASE(J) ID(T) jcase_literal(V) NEWLINE. {rxasjcase_after_label(context,J,T,V);}
 instruction ::= KW_SRCSTEP INT(ST) INT(CL) INT(FL) STRING(F) INT(L) INT(SC) INT(EC) STRING(S) NEWLINE.
                 {rxasqmstp(context, ST, CL, FL, F, L, SC, EC, S);}
+instruction ::= KW_LINE INT(L) NEWLINE. {rxasqmline(context,L,0);}
+instruction ::= KW_LINE INT(L) STRING(F) NEWLINE. {rxasqmline(context,L,F);}
+instruction ::= KW_LINE INT(L) COMMA STRING(F) NEWLINE. {rxasqmline(context,L,F);}
+instruction ::= task_directive.
+instruction ::= const_alias.
 instruction ::= KW_TRACEEVENT STRING(K) INT(M) STRING(VS) STRING(VT) STRING(RT) INT(VR) INT(ST) INT(CL) INT(FL) STRING(SYM) STRING(RN) NEWLINE.
                 {rxasqmte(context, K, M, VS, VT, RT, VR, ST, CL, FL, SYM, RN);}
 instruction ::= KW_INLINEFRAME INT(I) INT(P) STRING(M) STRING(N) INT(S) NEWLINE.
@@ -167,6 +184,7 @@ instruction ::= KW_INLINEDPRIVATE RREG(R) COMMA STRING(M) COMMA GREG(G) NEWLINE.
                 {rxasqminp(context,R,M,G);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) reg(R) NEWLINE. {rxasqmre(context,V,OP,T,R);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) FUNC(F) STRING(A) NEWLINE. {rxasqmfu(context,V,OP,T,F,A);}
+instruction ::= KW_META STRING(V) EQUAL STRING(OP) NEWLINE. {rxasqmil(context,V,OP,0);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(P) NEWLINE. {rxasqmil(context,V,OP,P);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) HEX(P) NEWLINE. {rxasqmil(context,V,OP,P);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) STRING(C) NEWLINE. {rxasqmct(context,V,OP,T,C);}
@@ -184,6 +202,8 @@ instruction ::= ANYTHING(T) error NEWLINE. {rxaserat(context, T, "Invalid label,
 instruction ::= KW_JTABLE(T) error NEWLINE. {rxaseaft(context, T, "Expecting {id} [auto|linear|openhash|acph]");}
 instruction ::= KW_JCASE(T) error NEWLINE. {rxaserat(context, T, ".jcase must decorate a same-line label");}
 instruction ::= KW_SRCSTEP(T) error NEWLINE. {rxaserat(context, T, "Expecting .srcstep {step} {clause} {flags} \"{file}\" {line} {start-col} {end-col} \"{source line}\"");}
+instruction ::= KW_LINE(T) error NEWLINE. {rxaserat(context, T, "Expecting .line {line} [\"{file}\"]");}
+instruction ::= KW_TASK(T) error NEWLINE. {rxaseaft(context, T, "Expecting {string} [procedure|method|factory]");}
 instruction ::= KW_TRACEEVENT(T) error NEWLINE. {rxaserat(context, T, "Expecting .traceevent \"{kind}\" {mode-mask} \"{value-source}\" \"{value-type}\" \"{register-type}\" {value-ref} {source-step} {clause} {flags} \"{symbol}\" \"{resolved-name}\"");}
 instruction ::= KW_INLINEDPRIVATE(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlinedprivate rK,\"exact-provider\",gN before procedure code");}
 instruction ::= KW_INLINEFRAME(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlineframe {id} {parent} \"{module}\" \"{procedure}\" {source-step}");}
@@ -196,8 +216,11 @@ instruction ::= KW_INLINEEXIT(T) error NEWLINE. {rxaserat(context,T,"Expecting .
 decl_instructions ::= decl_instruction.
 decl_instructions ::= decl_instructions decl_instruction.
 decl_instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) FUNC(F) STRING(A) NEWLINE. {rxasqmfu(context,V,OP,T,F,A);}
+decl_instruction ::= KW_META STRING(V) EQUAL STRING(OP) NEWLINE. {rxasqmil(context,V,OP,0);}
 decl_instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(P) NEWLINE. {rxasqmil(context,V,OP,P);}
 decl_instruction ::= KW_META STRING(V) EQUAL STRING(OP) HEX(P) NEWLINE. {rxasqmil(context,V,OP,P);}
+decl_instruction ::= task_directive.
+decl_instruction ::= const_alias.
 decl_instruction ::= NEWLINE.
 
 // Declaration instruction error messages
@@ -205,6 +228,8 @@ decl_instruction ::= ANYTHING(T) error NEWLINE. {rxaserat(context, T, "Invalid l
 decl_instruction ::= KW_JTABLE(T) error NEWLINE. {rxaserat(context, T, "Cannot define jump table here");}
 decl_instruction ::= KW_JCASE(T) error NEWLINE. {rxaserat(context, T, "Cannot define jump table case here");}
 decl_instruction ::= KW_SRCSTEP(T) error NEWLINE. {rxaserat(context, T, "Cannot define source step here");}
+decl_instruction ::= KW_LINE(T) error NEWLINE. {rxaserat(context, T, "Cannot define source line here");}
+decl_instruction ::= KW_TASK(T) error NEWLINE. {rxaseaft(context, T, "Expecting {string} [procedure|method|factory]");}
 decl_instruction ::= KW_TRACEEVENT(T) error NEWLINE. {rxaserat(context, T, "Cannot define trace event here");}
 decl_instruction ::= KW_META STRING EQUAL STRING STRING reg(E) NEWLINE. {rxaserat(context, E, "Cannot set register metadata here");}
 decl_instruction ::= KW_META STRING(E) NEWLINE. {rxaserat(context, E, "Cannot clear metadata here");}

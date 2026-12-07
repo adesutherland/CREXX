@@ -2093,8 +2093,22 @@ void rxasconst(Assembler_Context *context, Assembler_Token *nameToken, Assembler
         if (pool_index == SIZE_MAX) return;
         operand_type = OP_STRING;
     }
+    else if (strcmp(kind, "task") == 0) {
+        char hex_buf[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u];
+        Assembler_Token *hex_tok;
+        if (valueToken->token_type != STRING ||
+            ((const char *)valueToken->token_value.string)[0] == '\0') {
+            rxaserat(context, valueToken, "task constant alias requires a non-empty callable symbol string");
+            return;
+        }
+        rx_graph_task_placeholder_hex((const char *)valueToken->token_value.string, hex_buf);
+        hex_tok = rxas_tstr(context, valueToken, hex_buf);
+        hex_tok->token_type = HEX;
+        pool_index = add_binary_to_pool(context, (char *)hex_tok->token_value.string);
+        operand_type = OP_BINARY;
+    }
     else {
-        rxaserat(context, kindToken, "constant alias kind must be binary or string");
+        rxaserat(context, kindToken, "constant alias kind must be binary, string or task");
         return;
     }
 
@@ -3294,8 +3308,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         const unsigned char *p;
         size_t s_artifact;
 
-        if (payload->token_type != STRING) {
-            rxaserat(context, payload, "Autoload metadata requires a string RXBIN artifact stem");
+        if (!payload || payload->token_type != STRING) {
+            rxaserat(context, payload ? payload : option, "Autoload metadata requires a string RXBIN artifact stem");
             return;
         }
         p = (const unsigned char *)payload->token_value.string;
@@ -3331,8 +3345,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         const unsigned char *p;
         size_t s_provider;
 
-        if (payload->token_type != STRING) {
-            rxaserat(context, payload, "Provider metadata requires a string provider ID");
+        if (!payload || payload->token_type != STRING) {
+            rxaserat(context, payload ? payload : option, "Provider metadata requires a string provider ID");
             return;
         }
         p = (const unsigned char *)payload->token_value.string;
@@ -3369,17 +3383,26 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         meta_task_target_constant *target;
         size_t binding;
 
-        if (payload->token_type != HEX) {
-            rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
-            return;
+        if (!payload) {
+            char hex_buf[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u];
+            Assembler_Token *hex_tok;
+            rx_graph_task_placeholder_hex((const char *)symbol->token_value.string, hex_buf);
+            hex_tok = rxas_tstr(context, symbol, hex_buf);
+            hex_tok->token_type = HEX;
+            binding = add_binary_to_pool(context, (char *)hex_tok->token_value.string);
+        } else {
+            if (payload->token_type != HEX) {
+                rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
+                return;
+            }
+            if (strlen((const char *)payload->token_value.string) !=
+                2u + RX_GRAPH_TASK_BINDING_SIZE * 2u) {
+                rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
+                return;
+            }
+            binding = add_binary_to_pool(
+                    context, (char *)payload->token_value.string);
         }
-        if (strlen((const char *)payload->token_value.string) !=
-            2u + RX_GRAPH_TASK_BINDING_SIZE * 2u) {
-            rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
-            return;
-        }
-        binding = add_binary_to_pool(
-                context, (char *)payload->token_value.string);
         entry = add_meta_entry(
                 context, sizeof(meta_task_target_constant), META_TASK_TARGET);
         s_sym = add_string_to_pool(
@@ -3395,8 +3418,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         rxaserat(context, option, "Expecting .autoload, .inline, .provider[.required|.optional] or .task1/.task2/.task3 metadata option");
         return;
     }
-    if (payload->token_type != STRING) {
-        rxaserat(context, payload, "Inline metadata requires a string payload");
+    if (!payload || payload->token_type != STRING) {
+        rxaserat(context, payload ? payload : option, "Inline metadata requires a string payload");
         return;
     }
 

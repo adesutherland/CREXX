@@ -458,15 +458,11 @@ void emit_proc(ASTNode *node, void *pl) {
                     }
                 }
                 if (node->is_task_callable || node_is_taskwork_factory(node)) {
-                    char *placeholder = rxcp_task_placeholder_hex(proc_fqn);
-                    const char *task_option = node_is_taskwork_factory(node)
-                            ? ".task3"
-                            : (node->node_type == METHOD ? ".task2" : ".task1");
-                    char *with_task = placeholder
-                        ? mprintf("%s   .meta \"%s\"=\"%s\" %s\n",
-                                  buf, proc_fqn, task_option, placeholder)
-                        : 0;
-                    free(placeholder);
+                    const char *task_kind = node_is_taskwork_factory(node)
+                            ? "factory"
+                            : (node->node_type == METHOD ? "method" : "procedure");
+                    char *with_task = mprintf("%s   .task \"%s\" %s\n",
+                                              buf, proc_fqn, task_kind);
                     if (with_task) {
                         free(buf);
                         buf = with_task;
@@ -547,15 +543,11 @@ void emit_proc(ASTNode *node, void *pl) {
                     buf = with_payload;
                 }
                 if (node->is_task_callable || node_is_taskwork_factory(node)) {
-                    char *placeholder = rxcp_task_placeholder_hex(proc_fqn);
-                    const char *task_option = node_is_taskwork_factory(node)
-                            ? ".task3"
-                            : (node->node_type == METHOD ? ".task2" : ".task1");
-                    char *with_task = placeholder
-                        ? mprintf("%s   .meta \"%s\"=\"%s\" %s\n",
-                                  buf, proc_fqn, task_option, placeholder)
-                        : 0;
-                    free(placeholder);
+                    const char *task_kind = node_is_taskwork_factory(node)
+                            ? "factory"
+                            : (node->node_type == METHOD ? "method" : "procedure");
+                    char *with_task = mprintf("%s   .task \"%s\" %s\n",
+                                              buf, proc_fqn, task_kind);
                     if (with_task) {
                         free(buf);
                         buf = with_task;

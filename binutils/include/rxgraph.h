@@ -309,6 +309,12 @@ int rx_graph_task_binding(const RxGraph *graph,
                           const char *symbol,
                           unsigned int kind,
                           unsigned char binding[RX_GRAPH_TASK_BINDING_SIZE]);
+void rx_graph_task_placeholder(
+        const char *symbol,
+        unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE]);
+void rx_graph_task_placeholder_hex(
+        const char *symbol,
+        char hex[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u]);
 int rx_graph_task_binding_validate(
         const RxGraph *graph,
         const unsigned char binding[RX_GRAPH_TASK_BINDING_SIZE],

@@ -2946,9 +2946,10 @@ if(NOT res EQUAL 0)
   message(FATAL_ERROR \"Imported taskwork library rxc failure:\\n\${out}\\n\${err}\")
 endif()
 file(READ \"${WORK_DIR}/taskwork_lib.rxas\" taskwork_rxas)
-string(FIND \"\${taskwork_rxas}\" \".task3\" taskwork_meta)
-if(taskwork_meta EQUAL -1)
-  message(FATAL_ERROR \"Imported taskwork library omitted sealed .task3 metadata\")
+string(FIND \"\${taskwork_rxas}\" \".task \\\"\" taskwork_meta)
+string(FIND \"\${taskwork_rxas}\" \"\\\" factory\" taskwork_factory)
+if(taskwork_meta EQUAL -1 OR taskwork_factory EQUAL -1)
+  message(FATAL_ERROR \"Imported taskwork library omitted sealed .task factory metadata\")
 endif()
 execute_process(
   COMMAND \"$<TARGET_FILE:rxas>\" ${RXAS_FLAGS}
