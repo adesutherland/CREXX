@@ -19,6 +19,52 @@ def xy(element):
     return [float(element.get(key)) for key in ("x", "y")]
 
 
+def check_span_appearance(directory):
+    for stage, end_x, end_y in (("original", 150, 90), ("moved", 180, 20)):
+        model, svg = outputs(directory, "span-appearance-" + stage)
+        spans = {span["id"]: span for span in model["spans"]}
+        left, top, width, height = map(float, svg.get("viewBox").split())
+        require([left, top, width, height] == model["bounds"], "shared span viewBox")
+        for id_, style, axis in (("elbow", "elbow", "horizontal"), ("curve", "curved", "vertical"),
+                                 ("straight", "straight", "vertical")):
+            span = spans[id_]
+            group = svg.find(f".//{S}g[@data-span-id='{id_}']")
+            drawn = group.find(S + "path")
+            path = parse_svg_path(drawn, id_)
+            require(span["style"] == style and span["axis"] == axis, "retained span appearance")
+            require([list(cmd) for cmd in path] == span["path"], "span path agrees with SVG")
+            require([list(cmd[-2:]) for cmd in path] == span["points"], "span points are path endpoints")
+            for command in span["path"]:
+                for x, y in zip(command[1::2], command[2::2]):
+                    require(left < x < left + width and top < y < top + height, "viewBox contains span path")
+            if span["label"]:
+                text = group.find(S + "text")
+                require(text.text == span["label"], "authored span caption")
+                equal_point(xy(text), span["label_position"], "span caption is drawn at its reported position")
+            if id_ == "elbow":
+                require(drawn.get("marker-end") == "url(#arrow-open)" and drawn.get("stroke-dasharray") == "5 4",
+                        "styled span keeps its head and line pattern")
+        elbow = spans["elbow"]
+        end = [end_x + 40, end_y]
+        turn = [["L", end[0], 20]] if stage == "original" else []
+        require(elbow["path"] == [["M", 80, 20], *turn, ["L", *end]], "horizontal-first elbow and collinear fold")
+        require(elbow["caption_offset"] == [225, -70], "explicit offset persists across reroute")
+        label = [(80 + end[0]) / 2 + 225, -56]
+        equal_point(elbow["label_position"], label, "offset from the horizontal leg's caption baseline")
+        require(left + width > label[0] + 60 and top < label[1] - 12, "viewBox contains the shifted caption")
+        require(spans["straight"]["path"] == [["M", 80, 30], ["L", end_x, end_y + 5]], "explicit straight span")
+
+        curve = spans["curve"]
+        start, cubic = curve["path"]
+        require(start == ["M", 60, 40] and cubic[0] == "C" and cubic[-2:] == [end_x, end_y + 25],
+                "curve keeps its anchors through movement")
+        _, x1, y1, x2, y2, x, y = cubic
+        require(x1 == 60 and 40 < y1 < y and y2 == y and 60 < x2 < x, "vertical departure and horizontal arrival tangents")
+        midpoint = [(60 + 3 * x1 + 3 * x2 + x) / 8, (40 + 3 * y1 + 3 * y2 + y) / 8 - 6]
+        equal_point(curve["label_position"], midpoint, "curve caption follows the visible cubic")
+        require("path" not in spans["loop"] and "style" not in spans["loop"], "fixed loop keeps its legacy geometry")
+
+
 def check_objects(directory):
     model, svg = outputs(directory, "objects")
     require(model["layout"]["algorithm"] == "dot", "object diagram uses automatic placement")
@@ -227,6 +273,7 @@ reply first_done b a Finished
         run, = data["nodes"][1]["texts"]
         equal_point(run["point"], (220, 20 + shift), "text follows its owner")
         require(svg.find(f".//{S}text[@data-text-id='caption']").text == "B & <C>", "escaped text run")
+    check_span_appearance(directory)
     print("RXDIAGRAM_UML_GEOMETRY_OK")
 
 

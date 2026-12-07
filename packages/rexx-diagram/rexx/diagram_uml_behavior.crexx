@@ -19,29 +19,26 @@ read_uml_behavior: procedure = .diagram..document
   error = ""
   source = .string[]
   line_number = 1
-  do
-    source = diagram_text..read_source(path, line_number)
-  on signal notready, unicode_error as problem
-    error = path || ":" || line_number || ": " || problem.message()
-    return failure
-  end
-  line_number = 1
-  if source[0] > 1024 then do
-    error = path || ":1025: UML source exceeds 1024 lines"
-    return failure
-  end
+  source = diagram_text..read_v1_source(path, error)
+  if error \== "" then return failure
   if source[0] = 0 then do
     error = path || ":1: expected uml 1 KIND"
     return failure
   end
-  header = source[1]
+  header_line = .int
+  header = .string
+  do header_line = 1 to source[0]
+    header = source[header_line]
+    first_word = word(header, 1)
+    if first_word \== "" & left(first_word, 2) \== "//" then leave
+  end
   kind = word(header, 3)
   if words(header) \= 3 | word(header, 1) \== "uml" | word(header, 2) \== "1" then do
-    error = path || ":1: expected uml 1 KIND"
+    error = path || ":" || header_line || ": expected uml 1 KIND"
     return failure
   end
   if wordpos(kind, "use-case activity state-machine communication interaction-overview timing") = 0 then do
-    error = path || ":1: unsupported behavioral UML kind '" || kind || "'"
+    error = path || ":" || header_line || ": unsupported behavioral UML kind '" || kind || "'"
     return failure
   end
 
@@ -51,9 +48,9 @@ read_uml_behavior: procedure = .diagram..document
     if document.set_theme("#FFFFFF", "#F8FAFC", "#A1B3C4", "#38556E", "#132C40") \= 0 then
       message = document.diagnostic().message()
     else if kind == "timing" then
-      message = build_timing(source, document, line_number)
+      message = build_timing(source, document, header_line, line_number)
     else
-      message = build_graph(source, kind, document, line_number)
+      message = build_graph(source, kind, document, header_line, line_number)
   on signal as problem
     call document.close()
     call signalrelay problem
@@ -65,7 +62,7 @@ read_uml_behavior: procedure = .diagram..document
   return failure
 
 build_graph: procedure = .string
-  arg source = .string[], kind = .string, document = .diagram..document, expose line_number = .int
+  arg source = .string[], kind = .string, document = .diagram..document, header_line = .int, expose line_number = .int
   select
     when kind == "use-case" then do
       shapes = "actor use-case"
@@ -98,10 +95,18 @@ build_graph: procedure = .string
   rows = .int[]
   x_positions = .float[]
   y_positions = .float[]
+  relation_ids = .string[]
   relation_lines = .int[]
+  route_ids = .string[]
+  route_styles = .string[]
+  route_axes = .string[]
+  route_lines = .int[]
+  message_links = .string[]
+  message_counts = .int[]
   line = .string
   command = .string
   id = .string
+  caption = .string
   fields = .int
   index = .int
   subject = ""
@@ -112,13 +117,30 @@ build_graph: procedure = .string
   widest_caption = 0.0
   widest_node = 0.0
 
-  do line_number = 2 to source[0]
+  do line_number = header_line + 1 to source[0]
     line = source[line_number]
     command = word(line, 1)
     if command == "" | left(command, 2) == "//" then iterate
     id = word(line, 2)
     fields = words(line)
     if \valid_id(id) then return "expected a model ID using letters, digits, underscore or hyphen"
+    if command == "route" then do
+      if wordpos(kind, "activity state-machine interaction-overview") = 0 then
+        return "route is unsupported for " || kind
+      style = word(line, 3)
+      axis = word(line, 4)
+      if fields < 3 | fields > 4 then return "expected route RELATION_ID straight|elbow|curved [horizontal|vertical]"
+      if wordpos(style, "straight elbow curved") = 0 then return "route style must be straight, elbow or curved"
+      if axis == "" then axis = "horizontal"
+      if wordpos(axis, "horizontal vertical") = 0 then return "route axis must be horizontal or vertical"
+      if find_id(route_ids, id) > 0 then return "duplicate route for '" || id || "'"
+      index = route_ids[0] + 1
+      route_ids[index] = id
+      route_styles[index] = style
+      route_axes[index] = axis
+      route_lines[index] = line_number
+      iterate
+    end
     if find_id(ids, id) > 0 then return "duplicate ID '" || id || "'"
     ids[ids[0] + 1] = id
     if kind == "use-case" & command == "system" then do
@@ -131,9 +153,24 @@ build_graph: procedure = .string
       iterate
     end
     if wordpos(command, relations) > 0 then do
-      relation_lines[relation_lines[0] + 1] = line_number
-      if command == "transition" | command == "message" then do
-        caption_width = measured_width(subword(line, 5))
+      index = relation_ids[0] + 1
+      relation_ids[index] = id
+      relation_lines[index] = line_number
+      if command == "transition" then caption = subword(line, 5)
+      else if command == "message" then do
+        caption = word(line, 3) || ": " || subword(line, 6)
+        owner = word(line, 4)
+        index = find_id(message_links, owner)
+        if index = 0 then do
+          index = message_links[0] + 1
+          message_links[index] = owner
+          message_counts[index] = 0
+        end
+        message_counts[index] = message_counts[index] + 1
+      end
+      else caption = ""
+      if caption \== "" then do
+        caption_width = measured_width(caption)
         if caption_width > widest_caption then widest_caption = caption_width
       end
       iterate
@@ -199,13 +236,26 @@ build_graph: procedure = .string
     end
   end
 
-  line_number = 1
+  line_number = header_line
   if nodes[0] = 0 | relation_lines[0] = 0 then return "expected nodes and relationships"
   if kind == "use-case" & use_case_count = 0 then return "expected a system containing use cases"
   if wordpos(kind, "activity state-machine interaction-overview") > 0 & start_count = 0 then
     return "expected an initial node"
+  do index = 1 to route_ids[0]
+    if find_id(relation_ids, route_ids[index]) = 0 then do
+      line_number = route_lines[index]
+      return "unknown route relationship '" || route_ids[index] || "'"
+    end
+  end
   if kind == "use-case" then row_height = 120.0
-  if kind == "communication" then row_height = 142.0
+  if kind == "communication" then do
+    row_height = 142.0
+    do index = 1 to message_counts[0]
+      /* Leave room for the two parallel sets of message arrows. */
+      required = 44.0 + (message_counts[index] + 1) * 25.0
+      if required > row_height then row_height = required
+    end
+  end
   if widest_node + widest_caption > grid_width then grid_width = widest_node + widest_caption
 
   do index = 1 to nodes[0]
@@ -220,6 +270,11 @@ build_graph: procedure = .string
   message_numbers = .string[]
   sender = .int
   receiver = .int
+  link_index = .int
+  first = .float[]
+  last = .float[]
+  caption_x = .float
+  caption_y = .float
   do entry = 1 to relation_lines[0]
     line_number = relation_lines[entry]
     line = source[line_number]
@@ -230,6 +285,9 @@ build_graph: procedure = .string
     line_style = "solid"
     head = "filled"
     message_slot = 0
+    route_index = find_id(route_ids, id)
+    route_style = "straight"
+    if route_index > 0 then route_style = route_styles[route_index]
     if command == "message" then do
       if fields < 6 then return "expected message ID NUMBER LINK SENDER LABEL"
       number = word(line, 3)
@@ -303,33 +361,81 @@ build_graph: procedure = .string
     end
     if length(caption) > 120 then return "relationship caption exceeds 120 characters"
     if sender = receiver then do
+      if route_index > 0 then do
+        line_number = route_lines[route_index]
+        return "route requires different nodes; self-transitions use loops"
+      end
       status = document.add_loop_span(id, nodes[sender], widths[sender], 12.0, widths[sender], heights[sender] - 8.0, measured_width(caption), caption, line_style, head)
       if status \= 0 then return document.diagnostic().message()
       iterate
     end
     dx = (columns[receiver] - columns[sender]) * grid_width
     dy = (rows[receiver] - rows[sender]) * row_height
-    first = endpoint(node_shapes[sender], widths[sender], heights[sender], dx, dy)
-    last = endpoint(node_shapes[receiver], widths[receiver], heights[receiver], -dx, -dy)
+    if route_style \== "straight" & dx \= 0.0 & dy \= 0.0 then do
+      if route_axes[route_index] == "horizontal" then do
+        first = endpoint(node_shapes[sender], widths[sender], heights[sender], dx, 0.0)
+        last = endpoint(node_shapes[receiver], widths[receiver], heights[receiver], 0.0, -dy)
+      end
+      else do
+        first = endpoint(node_shapes[sender], widths[sender], heights[sender], 0.0, dy)
+        last = endpoint(node_shapes[receiver], widths[receiver], heights[receiver], -dx, 0.0)
+      end
+    end
+    else do
+      first = endpoint(node_shapes[sender], widths[sender], heights[sender], dx, dy)
+      last = endpoint(node_shapes[receiver], widths[receiver], heights[receiver], -dx, -dy)
+    end
     if message_slot > 0 then do
-      /* Short directed message arrows sit alongside the underlying link. */
-      length = (dx * dx + dy * dy) ** 0.5
-      if dx < 0.0 | (dx = 0.0 & dy < 0.0) then length = -length
-      shift = -30.0 - ((message_slot - 1) / 2) * 26.0
-      if message_slot % 2 = 0 then shift = -shift
-      shift_x = -dy / length * shift
-      shift_y = dx / length * shift
+      /* Keep the same sides of the link when the message direction reverses. */
+      link_length = (dx * dx + dy * dy) ** 0.5
+      reversed = dx < 0.0 | (dx = 0.0 & dy < 0.0)
+      if reversed then link_length = -link_length
+      side = -1.0
+      parity = message_slot % 2
+      if parity = 0 then side = 1.0
+      nx = -dy / link_length * side
+      ny = dx / link_length * side
+      pair = (message_slot - 2 + parity) / 2
+      distance = 10.0
+      start = 0.18
+      finish = 0.82
+      if dy = 0.0 then distance = distance + pair * 25.0
+      else do
+        count = message_counts[find_id(message_links, links[link_index])] + parity
+        count = (count - count % 2) / 2
+        start = (pair + 0.18) / count
+        finish = (pair + 0.82) / count
+        if reversed then do
+          swapped = 1.0 - finish
+          finish = 1.0 - start
+          start = swapped
+        end
+      end
       gap_x = x_positions[receiver] + last[1] - x_positions[sender] - first[1]
       gap_y = y_positions[receiver] + last[2] - y_positions[sender] - first[2]
-      first[1] = first[1] + gap_x * 0.18 + shift_x
-      first[2] = first[2] + gap_y * 0.18 + shift_y
-      last[1] = last[1] - gap_x * 0.18 + shift_x
-      last[2] = last[2] - gap_y * 0.18 + shift_y
+      first[1] = first[1] + gap_x * start + nx * distance
+      first[2] = first[2] + gap_y * start + ny * distance
+      last[1] = last[1] - gap_x * (1.0 - finish) + nx * distance
+      last[2] = last[2] - gap_y * (1.0 - finish) + ny * distance
+      /* Keep horizontal captions beyond their arrows, including on sloped links. */
+      ax = nx
+      ay = ny
+      if ax < 0.0 then ax = -ax
+      if ay < 0.0 then ay = -ay
+      clearance = (measured_width(caption) - 28.0) / 2.0 * ax + 6.5 * ay + 3.5
+      caption_x = nx * clearance
+      caption_y = ny * clearance + 10.0
     end
     status = document.add_span(id, nodes[sender], first[1], first[2], nodes[receiver], last[1], last[2], caption, line_style, head)
     if status \= 0 then return document.diagnostic().message()
+    if route_index > 0 then do
+      if document.set_span_style(id, route_style, route_axes[route_index]) \= 0 then return document.diagnostic().message()
+    end
+    if message_slot > 0 then do
+      if document.set_span_caption_offset(id, caption_x, caption_y) \= 0 then return document.diagnostic().message()
+    end
   end
-  line_number = 1
+  line_number = header_line
   if kind == "communication" & message_numbers[0] = 0 then return "expected at least one numbered message"
   return position_document(document, "rexx-uml-" || kind, nodes, x_positions, y_positions)
 
@@ -434,7 +540,7 @@ endpoint: procedure = .float[]
   return result
 
 build_timing: procedure = .string
-  arg source = .string[], document = .diagram..document, expose line_number = .int
+  arg source = .string[], document = .diagram..document, header_line = .int, expose line_number = .int
   ids = .string[]
   lanes = .string[]
   lane_labels = .string[]
@@ -462,7 +568,7 @@ build_timing: procedure = .string
   unit = ""
   duration = 0
   gutter = 112.0
-  do line_number = 2 to source[0]
+  do line_number = header_line + 1 to source[0]
     line = source[line_number]
     command = word(line, 1)
     if command == "" | left(command, 2) == "//" then iterate
@@ -533,7 +639,7 @@ build_timing: procedure = .string
     end
   end
 
-  line_number = 1
+  line_number = header_line
   if axis == "" | lanes[0] = 0 then return "expected an axis and one or more lifelines"
   axis_label = "Time"
   if unit \== "" then axis_label = "Time (" || unit || ")"

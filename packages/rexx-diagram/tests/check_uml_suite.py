@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "examples"))
 from diagram_edits import read_json
-from diagram_reading import Drawing, validate_profile
+from diagram_reading import Drawing, connector_review, validate_profile
+from diagram_curve_geometry import Primitive
 from uml_views import VIEWS
 
 
@@ -54,6 +55,34 @@ def check(directory):
         missing = scratch / "missing.svg"
         invoke(cli, "inspect", state / "diagram.svg", "--span", "unknown", "--output", missing, fails=True)
         assert not missing.exists()
+        # The inspector, edits and browser reader must all follow the curved
+        # transition; an endpoint-to-endpoint chord misses its midpoint.
+        profile = read_json(state / "reading-profile.json")
+        profile.update(path=["cancelled"], connector_preferences={"cancelled": "elbow"})
+        validate_profile(profile)
+        drawing = Drawing(state / "diagram.svg", state / "diagram.json", profile)
+        advice, = connector_review(drawing, profile)
+        assert advice["style"] == "curved" and advice["preference_match"] is False
+        parts, = drawing.routes["cancelled"].parts
+        assert len(parts) == 4
+        px, py = Primitive(1, parts).point(.5)
+        hit = invoke(cli, "inspect", state / "diagram.svg", "--rect", px-1, py-1, 2, 2, "--output", scratch / "curve.svg")
+        assert "cancelled" in hit["selection"]["span_ids"]
+        cx, cy = [(a + b)/2 for a, b in zip(parts[0], parts[-1])]
+        miss = invoke(cli, "inspect", state / "diagram.svg", "--rect", cx-1, cy-1, 2, 2, "--output", scratch / "chord.svg")
+        assert "cancelled" not in miss["selection"]["span_ids"]
+        for kind in ("state-machine", "communication"):
+            folder = directory / kind
+            result_dir = scratch / kind
+            invoke(cli, "render", folder / "diagram.json", result_dir)
+            assert read_json(result_dir / "diagram.json")["spans"] == read_json(folder / "diagram.json")["spans"]
+        communication = directory / "communication"
+        profile = read_json(communication / "reading-profile.json")
+        drawing = Drawing(communication / "diagram.svg", communication / "diagram.json", profile)
+        spacing = {note["id"]: note for note in connector_review(drawing, profile)}
+        assert {k: v["link"] for k,v in spacing.items()} == {
+            "request":"counter", "receipt":"counter", "create":"record", "stored":"record"}
+        assert all(0 < n["arrow_midpoint_to_link_line_pt"] < 15 for n in spacing.values())
         source = PACKAGE / "examples/print-proof.json"
         cases = (
             ("Explain how a cleared proof reaches the press", "production operator", "release-press"),

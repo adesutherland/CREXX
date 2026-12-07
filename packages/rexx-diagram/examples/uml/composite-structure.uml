@@ -1,4 +1,4 @@
-uml 1 composite-structure
+diagram 1 composite-structure
 // Purpose: Trace the checkout request and receipt inside a self-check station.
 // Audience: Kiosk designer
 // Question: Which whole contains the reader and the printer?

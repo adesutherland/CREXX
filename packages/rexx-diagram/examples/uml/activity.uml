@@ -1,4 +1,4 @@
-uml 1 activity
+diagram 1 activity
 // Purpose: Explain what happens at checkout when borrowing is allowed or restricted.
 // Audience: Library desk supervisor
 // Question: What action precedes the eligibility decision?
@@ -19,3 +19,4 @@ flow cannot-borrow eligible explain [restricted]
 flow issued issue finish
 flow explained explain finish
 flow complete finish end
+route explained elbow vertical

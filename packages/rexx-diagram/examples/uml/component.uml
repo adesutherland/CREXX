@@ -1,4 +1,4 @@
-uml 1 component
+diagram 1 component
 // Purpose: Show how the self-check kiosk reaches the catalogue through software interfaces.
 // Audience: Integration engineer
 // Question: Which interface does the kiosk use?

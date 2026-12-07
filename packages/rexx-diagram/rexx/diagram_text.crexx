@@ -4,9 +4,10 @@
  * @docType library
  */
 options levelb
-namespace diagram_text expose read_diagram read_source
+namespace diagram_text expose read_diagram read_source read_v1_source
 import diagram
 import diagram_shapes
+import diagram_syntax
 import rxfnsb
 
 /**
@@ -28,16 +29,8 @@ read_diagram: procedure = .diagram..document
 
   source = .string[]
   line_number = 1
-  do
-    source = read_source(path, line_number)
-  on signal notready, unicode_error as problem
-    error = path || ":" || line_number || ": " || problem.message()
-    return failure
-  end
-  if source[0] > 1024 then do
-    error = path || ":1025: diagram text exceeds 1024 lines"
-    return failure
-  end
+  source = read_v1_source(path, error)
+  if error \== "" then return failure
 
   document = .diagram..document()
   line_number = 1
@@ -53,6 +46,45 @@ read_diagram: procedure = .diagram..document
   error = path || ":" || line_number || ": " || message
   call document.close()
   return failure
+
+/**
+ * Read a v1 diagram using the shared Level L grammar. Keep physical lines
+ * for model diagnostics and adapt the accepted header for the owning reader.
+ * @param path source path
+ * @param error empty on success, otherwise the first input diagnostic
+ * @return records for the notation-specific model builder
+ */
+read_v1_source: procedure = .string[]
+  arg path = .string, expose error = .string
+  records = .string[]
+  line_number = 1
+  do
+    records = read_source(path, line_number)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line_number || ": " || problem.message()
+    return records
+  end
+  if records[0] > 1024 then do
+    error = path || ":1025:1: diagram source exceeds 1024 lines"
+    return records
+  end
+  error = diagram_syntax..validate(records, path)
+  if error \== "" then return records
+  do line_number = 1 to records[0]
+    line = records[line_number]
+    first = word(line, 1)
+    if first == "" | left(first, 2) == "//" then iterate
+    if first == "diagram" & words(line) = 3 then do
+      kind = word(line, 3)
+      select
+        when kind == "graph" | kind == "object" then records[line_number] = "diagram 1"
+        when kind == "sequence" then records[line_number] = "sequence 1"
+        otherwise records[line_number] = "uml 1" kind
+      end
+    end
+    leave
+  end
+  return records
 
 /** @param path UTF-8 file @param line_number physical input line, initially 1
  *  @return LF/CRLF records, up to 1025 so readers can report the 1024-line limit */

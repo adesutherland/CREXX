@@ -147,7 +147,8 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
 }
 
 enum class Operation { create, add_node, set_node_drawing, add_edge, rebind_edge, set_edge_head, add_span,
-                       add_loop_span, add_anchored_box, layout, last_result, doc_diagnostic, close,
+                       add_loop_span, set_span_style, set_span_caption_offset,
+                       add_anchored_box, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine, add_node_text,
@@ -189,6 +190,14 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.add_loop_span(id(1), id(2), {GETFLOAT(args[3]), GETFLOAT(args[4])},
             {GETFLOAT(args[5]), GETFLOAT(args[6])}, GETFLOAT(args[7]), input(args[8], name, 4096), id(9), id(10));
+        break;
+    case Operation::set_span_style:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.set_span_style(id(1), id(2), id(3));
+        break;
+    case Operation::set_span_caption_offset:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.set_span_caption_offset(id(1), {GETFLOAT(args[2]), GETFLOAT(args[3])});
         break;
     case Operation::add_anchored_box:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
@@ -262,6 +271,8 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::set_edge_head:
         case Operation::add_span:
         case Operation::add_loop_span:
+        case Operation::set_span_style:
+        case Operation::set_span_caption_offset:
         case Operation::add_anchored_box:
         case Operation::move:
         case Operation::pin:
@@ -544,6 +555,8 @@ DIAGRAM_METHOD(rebind_edge, rebind_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
 DIAGRAM_METHOD(add_span, add_span)
 DIAGRAM_METHOD(add_loop_span, add_loop_span)
+DIAGRAM_METHOD(set_span_style, set_span_style)
+DIAGRAM_METHOD(set_span_caption_offset, set_span_caption_offset)
 DIAGRAM_METHOD(add_anchored_box, add_anchored_box)
 DIAGRAM_METHOD(add_port, add_port)
 DIAGRAM_METHOD(pin_axis, pin_axis)
@@ -694,6 +707,8 @@ ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
     "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");
 ADDMETHODPROC(add_loop_span, "diagram.document", "add_loop_span", ".int",
     "id=.string,owner=.string,sx=.float,sy=.float,tx=.float,ty=.float,reach=.float,label=.string,line=.string,head=.string");
+ADDMETHODPROC(set_span_style, "diagram.document", "set_span_style", ".int", "id=.string,style=.string,axis=.string");
+ADDMETHODPROC(set_span_caption_offset, "diagram.document", "set_span_caption_offset", ".int", "id=.string,dx=.float,dy=.float");
 ADDMETHODPROC(add_anchored_box, "diagram.document", "add_anchored_box", ".int",
     "id=.string,owner=.string,x=.float,y=.float,width=.float,height=.float,fill=.string,stroke=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");

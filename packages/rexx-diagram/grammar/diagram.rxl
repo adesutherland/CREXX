@@ -1,0 +1,334 @@
+/* Common v1 source syntax. Each declaration ends at its physical LF record.
+ * Fixed fields are recognized here. References, shape-specific labels,
+ * ranges, constraints and cross-record semantics belong to the Rexx builders. */
+namespace diagram_grammar
+
+end_of_line: token
+comment_word: token
+text_word: token
+ascii_id: token
+color: token
+version_one: token
+positive_short: token
+positive_long: token
+unsigned_short: token
+unsigned_long: token
+negative_short: token
+negative_long: token
+message_pair: token
+message_chain: token
+decimal: token
+
+diagram: token
+graph: token
+object: token
+sequence: token
+uml: token
+theme: token
+paint: token
+routing: token
+square: token
+rounded: token
+flowing: token
+compact: token
+adaptive: token
+node: token
+container: token
+inside: token
+edge: token
+head: token
+none: token
+filled: token
+open: token
+place: token
+pin: token
+above: token
+participant: token
+activations: token
+on: token
+call: token
+reply: token
+class: token
+layout: token
+auto: token
+attribute: token
+operation: token
+association: token
+generalization: token
+component: token
+interface: token
+usage: token
+realization: token
+composite_structure: token
+structure: token
+part: token
+connector: token
+deployment: token
+device: token
+environment: token
+deployed: token
+communication: token
+package: token
+import: token
+access: token
+profile: token
+stereotype: token
+metaclass: token
+tag: token
+apply: token
+extension: token
+north: token
+east: token
+south: token
+west: token
+use_case: token
+system: token
+actor: token
+include: token
+extend: token
+activity: token
+initial: token
+action: token
+decision: token
+merge: token
+final: token
+flow: token
+route: token
+straight: token
+elbow: token
+curved: token
+horizontal: token
+vertical: token
+state_machine: token
+state: token
+transition: token
+link: token
+message: token
+interaction_overview: token
+interaction: token
+timing: token
+axis: token
+lifeline: token
+level: token
+change: token
+
+scan: lexer input utf8
+  space: charset = unicode.White_Space except U+000A
+  visible: charset = scalar except unicode.White_Space
+  digit: charset = '0' to '9'
+  nonzero: charset = '1' to '9'
+  hex: charset = digit | 'A' to 'F' | 'a' to 'f'
+  id_character: charset = 'A' to 'Z' | 'a' to 'z' | digit | '_' | '-'
+  positive: pattern = nonzero digit*
+
+  newline.lex: rule = U+000A then emit end_of_line
+  spaces.lex: rule = space+ then skip
+  comment.lex: rule = '//' visible* then emit comment_word
+  color.lex: rule = '#' hex{6} then emit color
+  version.lex: rule = '1' then emit version_one
+  pos_short.lex: rule = nonzero digit{0,3} then emit positive_short
+  pos_long.lex: rule = positive then emit positive_long
+  unsigned.lex: rule = digit{1,4} then emit unsigned_short
+  unsigned_long.lex: rule = digit+ then emit unsigned_long
+  neg_short.lex: rule = '-' digit{1,4} then emit negative_short
+  neg_long.lex: rule = '-' digit+ then emit negative_long
+  pair.lex: rule = positive '.' positive then emit message_pair
+  chain.lex: rule = positive ('.' positive){2,} then emit message_chain
+  decimal.lex: rule = ('+' | '-')? (digit+ ('.' digit*)? | '.' digit+) then emit decimal
+
+  diagram.lex: rule = 'diagram' then emit diagram
+  graph.lex: rule = 'graph' then emit graph
+  object.lex: rule = 'object' then emit object
+  sequence.lex: rule = 'sequence' then emit sequence
+  uml.lex: rule = 'uml' then emit uml
+  theme.lex: rule = 'theme' then emit theme
+  paint.lex: rule = 'paint' then emit paint
+  routing.lex: rule = 'routing' then emit routing
+  square.lex: rule = 'square' then emit square
+  rounded.lex: rule = 'rounded' then emit rounded
+  flowing.lex: rule = 'flowing' then emit flowing
+  compact.lex: rule = 'compact' then emit compact
+  adaptive.lex: rule = 'adaptive' then emit adaptive
+  node.lex: rule = 'node' then emit node
+  container.lex: rule = 'container' then emit container
+  inside.lex: rule = 'inside' then emit inside
+  edge.lex: rule = 'edge' then emit edge
+  head.lex: rule = 'head' then emit head
+  none.lex: rule = 'none' then emit none
+  filled.lex: rule = 'filled' then emit filled
+  open.lex: rule = 'open' then emit open
+  place.lex: rule = 'place' then emit place
+  pin.lex: rule = 'pin' then emit pin
+  above.lex: rule = 'above' then emit above
+  participant.lex: rule = 'participant' then emit participant
+  activations.lex: rule = 'activations' then emit activations
+  on.lex: rule = 'on' then emit on
+  call.lex: rule = 'call' then emit call
+  reply.lex: rule = 'reply' then emit reply
+  class.lex: rule = 'class' then emit class
+  layout.lex: rule = 'layout' then emit layout
+  auto.lex: rule = 'auto' then emit auto
+  attribute.lex: rule = 'attribute' then emit attribute
+  operation.lex: rule = 'operation' then emit operation
+  association.lex: rule = 'association' then emit association
+  generalization.lex: rule = 'generalization' then emit generalization
+  component.lex: rule = 'component' then emit component
+  interface.lex: rule = 'interface' then emit interface
+  usage.lex: rule = 'usage' then emit usage
+  realization.lex: rule = 'realization' then emit realization
+  composite_structure.lex: rule = 'composite-structure' then emit composite_structure
+  structure.lex: rule = 'structure' then emit structure
+  part.lex: rule = 'part' then emit part
+  connector.lex: rule = 'connector' then emit connector
+  deployment.lex: rule = 'deployment' then emit deployment
+  device.lex: rule = 'device' then emit device
+  environment.lex: rule = 'environment' then emit environment
+  deployed.lex: rule = 'deployed' then emit deployed
+  communication.lex: rule = 'communication' then emit communication
+  package.lex: rule = 'package' then emit package
+  import.lex: rule = 'import' then emit import
+  access.lex: rule = 'access' then emit access
+  profile.lex: rule = 'profile' then emit profile
+  stereotype.lex: rule = 'stereotype' then emit stereotype
+  metaclass.lex: rule = 'metaclass' then emit metaclass
+  tag.lex: rule = 'tag' then emit tag
+  apply.lex: rule = 'apply' then emit apply
+  extension.lex: rule = 'extension' then emit extension
+  north.lex: rule = 'north' then emit north
+  east.lex: rule = 'east' then emit east
+  south.lex: rule = 'south' then emit south
+  west.lex: rule = 'west' then emit west
+  use_case.lex: rule = 'use-case' then emit use_case
+  system.lex: rule = 'system' then emit system
+  actor.lex: rule = 'actor' then emit actor
+  include.lex: rule = 'include' then emit include
+  extend.lex: rule = 'extend' then emit extend
+  activity.lex: rule = 'activity' then emit activity
+  initial.lex: rule = 'initial' then emit initial
+  action.lex: rule = 'action' then emit action
+  decision.lex: rule = 'decision' then emit decision
+  merge.lex: rule = 'merge' then emit merge
+  final.lex: rule = 'final' then emit final
+  flow.lex: rule = 'flow' then emit flow
+  route.lex: rule = 'route' then emit route
+  straight.lex: rule = 'straight' then emit straight
+  elbow.lex: rule = 'elbow' then emit elbow
+  curved.lex: rule = 'curved' then emit curved
+  horizontal.lex: rule = 'horizontal' then emit horizontal
+  vertical.lex: rule = 'vertical' then emit vertical
+  state_machine.lex: rule = 'state-machine' then emit state_machine
+  state.lex: rule = 'state' then emit state
+  transition.lex: rule = 'transition' then emit transition
+  link.lex: rule = 'link' then emit link
+  message.lex: rule = 'message' then emit message
+  interaction_overview.lex: rule = 'interaction-overview' then emit interaction_overview
+  interaction.lex: rule = 'interaction' then emit interaction
+  timing.lex: rule = 'timing' then emit timing
+  axis.lex: rule = 'axis' then emit axis
+  lifeline.lex: rule = 'lifeline' then emit lifeline
+  level.lex: rule = 'level' then emit level
+  change.lex: rule = 'change' then emit change
+
+  id.lex: rule = id_character+ then emit ascii_id
+  text.lex: rule = visible+ then emit text_word
+
+parse: parser start document backend ll1
+  document: rule = trivia (diagram version canonical | sequence version sequence_body | uml version uml_body)
+  version: rule = version_one
+  canonical: rule = (graph | object)? graph_body | sequence sequence_body | uml_body
+  uml_body: rule = class class_body | component component_body | composite_structure composite_body
+    | deployment deployment_body | package package_body | profile profile_body | use_case use_case_body
+    | activity activity_body | state_machine state_machine_body | communication communication_body
+    | interaction_overview interaction_body | timing timing_body
+  trivia: rule = (end_of_line | comment_word label? end_of_line)*
+
+  graph_body: rule = end_of_line trivia (graph_statement end_of_line trivia)*
+  graph_statement: rule = theme word paint_color paint_color paint_color paint_color paint_color
+    | paint word word paint_color paint_color
+    | routing connector_style connector_spacing | node word word word label | container word number label
+    | inside word word | edge word word word word word word? | head word arrowhead
+    | place word number number | pin word number number | above word word word number
+  connector_style: rule = square | rounded | flowing
+  connector_spacing: rule = compact | adaptive
+  arrowhead: rule = filled | open | none
+
+  sequence_body: rule = end_of_line trivia (sequence_statement end_of_line trivia)*
+  sequence_statement: rule = participant word label | activations on | (call | reply) word word word label
+
+  class_body: rule = end_of_line trivia (layout auto end_of_line trivia (class_auto end_of_line trivia)*
+    | (class_positioned end_of_line trivia)*)
+  class_positioned: rule = class positioned | class_member | (association | generalization) explicit_relation
+  class_auto: rule = class identifier label | class_member | (association | generalization) relation
+  class_member: rule = (attribute | operation) identifier label
+  component_body: rule = end_of_line trivia (component_statement end_of_line trivia)*
+  component_statement: rule = (component | interface) positioned | (usage | realization) explicit_relation
+  composite_body: rule = end_of_line trivia (composite_statement end_of_line trivia)*
+  composite_statement: rule = structure identifier label | part identifier coordinate coordinate identifier label
+    | connector explicit_relation
+  deployment_body: rule = end_of_line trivia (deployment_statement end_of_line trivia)*
+  deployment_statement: rule = (device | environment) positioned | deployed identifier label
+    | communication explicit_relation
+  package_body: rule = end_of_line trivia (package_statement end_of_line trivia)*
+  package_statement: rule = package positioned | (import | access) explicit_relation
+  profile_body: rule = end_of_line trivia (profile_statement end_of_line trivia)*
+  profile_statement: rule = (profile | package | metaclass) positioned
+    | stereotype identifier coordinate coordinate identifier label | tag identifier label
+    | (apply | extension) explicit_relation
+  positioned: rule = identifier coordinate coordinate label
+  explicit_relation: rule = identifier identifier side identifier side label?
+  side: rule = north | east | south | west
+
+  use_case_body: rule = end_of_line trivia (use_case_statement end_of_line trivia)*
+  use_case_statement: rule = system identifier label | (actor | use_case) cell label
+    | (association | include) identifier identifier identifier | extend relation
+  activity_body: rule = end_of_line trivia (activity_statement end_of_line trivia)*
+  activity_statement: rule = control_node | action cell label | flow relation | route route_modifier
+  state_machine_body: rule = end_of_line trivia (state_statement end_of_line trivia)*
+  state_statement: rule = (initial | final) cell | state cell label | transition relation | route route_modifier
+  communication_body: rule = end_of_line trivia (communication_statement end_of_line trivia)*
+  communication_statement: rule = participant cell label | link identifier identifier identifier
+    | message identifier message_number identifier identifier label
+  interaction_body: rule = end_of_line trivia (interaction_statement end_of_line trivia)*
+  interaction_statement: rule = control_node | interaction cell label | flow relation | route route_modifier
+  control_node: rule = (initial | decision | merge | final) cell
+  timing_body: rule = end_of_line trivia (timing_statement end_of_line trivia)*
+  timing_statement: rule = axis identifier unsigned_integer label? | lifeline identifier label
+    | level identifier identifier label | change identifier identifier unsigned_integer identifier
+  cell: rule = identifier unsigned_integer unsigned_integer
+  relation: rule = identifier identifier identifier label?
+  route_modifier: rule = identifier route_style route_axis?
+  route_style: rule = straight | elbow | curved
+  route_axis: rule = horizontal | vertical
+
+  number: rule = version_one | positive_short | positive_long | unsigned_short | unsigned_long
+    | negative_short | negative_long | decimal | message_pair
+  paint_color: rule = color
+  coordinate: rule = unsigned_integer | negative_short
+  unsigned_integer: rule = version_one | positive_short | unsigned_short
+  message_number: rule = version_one | positive_short | positive_long | message_pair | message_chain
+
+  /* Exact directive spellings can also be used as IDs and words in labels. */
+  label: rule = (identifier | loose_word) word*
+  word: rule = identifier | loose_word
+  loose_word: rule = comment_word | text_word | color | decimal | message_pair | message_chain
+  identifier: rule = ascii_id | version_one | positive_short | positive_long | unsigned_short | unsigned_long
+    | negative_short | negative_long | keyword
+  keyword: rule = diagram | graph | object | sequence | uml | theme | paint | routing | square | rounded | flowing
+    | compact | adaptive | node | container | inside | edge | head | none | filled | open | place | pin | above
+    | participant | activations | on | call | reply | class | layout | auto | attribute | operation | association
+    | generalization | component | interface | usage | realization | composite_structure | structure | part | connector
+    | deployment | device | environment | deployed | communication | package | import | access | profile
+    | stereotype | metaclass | tag | apply | extension | north | east | south | west | use_case | system | actor
+    | include | extend | activity | initial | action | decision | merge | final | flow | route | straight | elbow | curved
+    | horizontal | vertical | state_machine | state | transition | link | message | interaction_overview | interaction
+    | timing | axis | lifeline | level | change
+
+version_error: diagnostic rule version = 'expected version 1; found {found}'
+number_error: diagnostic rule number = 'expected a decimal number; found {found}'
+color_error: diagnostic rule paint_color = 'expected a color in #RRGGBB form; found {found}'
+coordinate_error: diagnostic rule coordinate = 'expected one to four digits with an optional minus sign; found {found}'
+unsigned_error: diagnostic rule unsigned_integer = 'expected one to four unsigned decimal digits; found {found}'
+message_number_error: diagnostic rule message_number = 'expected positive decimal integers separated by dots; found {found}'
+identifier_error: diagnostic rule identifier = 'expected an ID using ASCII letters, digits, hyphens or underscores; found {found}'
+label_error: diagnostic rule label = 'expected label text; found {found}'
+word_error: diagnostic rule word = 'expected a nonempty field; found {found}'

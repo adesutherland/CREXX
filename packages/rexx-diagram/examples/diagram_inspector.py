@@ -146,6 +146,36 @@ def owner_box(owner_id, owner, group):
     return bounds
 
 
+def span_path(span):
+    """Read the authored commands, including legacy straight and self-call spans."""
+    context = f"Span {span.get('id')!r}"
+    points = span.get("points")
+    if not isinstance(points, list) or len(points) < 2:
+        raise InspectionError(f"{context}: expected two or more span points")
+    endpoints = [geometry_values(p, 2, context) for p in points]
+    if not any(k in span for k in ("path", "style", "axis")):
+        return [["M" if i == 0 else "L", *p] for i, p in enumerate(endpoints)]
+    style = span.get("style")
+    if style not in ("straight", "elbow", "curved") or span.get("axis") not in ("horizontal", "vertical"):
+        raise InspectionError(f"{context}: unknown span style or axis")
+    path = span.get("path")
+    if not isinstance(path, list) or len(path) != len(endpoints):
+        raise InspectionError(f"{context}: path must match span points")
+    ops = []
+    for command, end in zip(path, endpoints):
+        if not isinstance(command, list) or not command or command[0] not in ("M", "L", "C"):
+            raise InspectionError(f"{context}: invalid path command")
+        op = command[0]
+        values = geometry_values(command[1:], COMMAND_ARITY[op], context)
+        if tuple(values[-2:]) != tuple(end):
+            raise InspectionError(f"{context}: path endpoint differs from span points")
+        ops.append(op)
+    if ops != ["M", "L"] and not (style == "elbow" and ops == ["M", "L", "L"]
+                                  or style == "curved" and ops == ["M", "C"]):
+        raise InspectionError(f"{context}: commands do not match the stated span style")
+    return path
+
+
 def rendered_path(element, expected, context):
     """Verify equivalent SVG and JSON commands without using the router's raw points."""
     prefix, *parts = re.split(r"([MLC])", element.get("d", ""))

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from html import unescape
 from itertools import combinations
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ import xml.etree.ElementTree as ET
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
 from uml_views import VIEWS
 from diagram_inspector import (
-    SVG, collection, geometry_values, indexed, owner_box, rendered_path,
+    SVG, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
     svg_collection, svg_values,
 )
 
@@ -33,6 +34,8 @@ THRESHOLDS = {
 SVG_TAGS = {"svg", "g", "title", "defs", "marker", "clipPath", "path", "rect", "text", "circle"}
 REFERENCE = re.compile(r"url\(#([A-Za-z][A-Za-z0-9_-]*)\)")
 MARKERS = {"filled": "url(#arrow)", "open": "url(#arrow-open)", "none": None}
+FLOW_NOTATIONS = {"activity", "state-machine", "interaction-overview"}
+SPAN_STYLES = ("straight", "elbow", "curved")
 
 
 def read_json(path):
@@ -44,12 +47,17 @@ def read_json(path):
 
 def validate_profile(profile):
     fields = {"version", "id", "notation", "task", "viewport", "path", "thresholds"}
-    if not isinstance(profile, dict) or profile.keys() != fields:
+    if not isinstance(profile, dict) or profile.keys() - {"connector_preferences"} != fields:
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
     if not isinstance(profile["notation"], str) or profile["notation"] not in {*VIEWS, "graph"}:
         raise ValueError("Reading notation must be graph or a supported UML kind")
+    if "connector_preferences" in profile:
+        choices = profile["connector_preferences"]
+        if (profile["notation"] not in FLOW_NOTATIONS or not isinstance(choices, dict)
+                or any(not isinstance(k, str) or not k or v not in SPAN_STYLES for k, v in choices.items())):
+            raise ValueError("Connector preferences map flow or transition IDs to straight, elbow or curved")
     for name in ("id", "task"):
         if not isinstance(profile[name], str) or not profile[name].strip():
             raise ValueError(f"Reading profile needs a nonempty {name}")
@@ -146,7 +154,10 @@ class Drawing:
         nodes = collection(model, "nodes", required=True)
         frames = collection(model, "containers")
         edges = collection(model, "edges", required=True)
-        spans = collection(model, "spans")
+        spans = self.spans = collection(model, "spans")
+        for id_ in profile.get("connector_preferences", {}):
+            if id_ not in spans or spans[id_].get("source") == spans[id_].get("target"):
+                raise ValueError(f"Connector preference requires a flow or transition between distinct owners: {id_!r}")
         boxes = collection(model, "anchored_boxes")
         sequence = profile["notation"] == "sequence"
         if (sequence and (edges or frames or not spans)) or (profile["notation"] == "graph" and (spans or boxes)):
@@ -187,11 +198,7 @@ class Drawing:
             path = group.find(SVG + "path")
             if path is None:
                 raise ValueError(f"{id_}: missing SVG span path")
-            points = span.get("points")
-            if not isinstance(points, list):
-                raise ValueError(f"{id_}: expected span points")
-            commands = [["M" if i == 0 else "L", *geometry_values(point, 2, id_)]
-                        for i, point in enumerate(points)]
+            commands = span_path(span)
             if span.get("line") not in ("solid", "dashed", "guide"):
                 raise ValueError(f"{id_}: unsupported sequence line")
             if span["line"] == "guide":
@@ -205,6 +212,9 @@ class Drawing:
             if caption != "" or text is not None:
                 label_kind = "message" if sequence else "span"
                 add_label(self.labels, f"{label_kind}:{id_}", text, caption)
+                if caption and geometry_values(span.get("label_position"), 2, id_) != svg_values(
+                        [text.get(key, "") for key in ("x", "y")], 2, id_):
+                    raise ValueError(f"{id_}: SVG and geometry caption positions differ")
 
         rectangles = svg_collection(self.svg, "rect", "data-box-id", boxes.keys())
         for id_, box in boxes.items():
@@ -335,6 +345,50 @@ def measure(drawing, profile):
     return result
 
 
+def connector_review(drawing, profile):
+    """Expose stylistic choices and communication spacing without grading taste."""
+    notes = []
+    if profile["notation"] in FLOW_NOTATIONS:
+        preferences = profile.get("connector_preferences", {})
+        for id_ in drawing.path:
+            span = drawing.spans.get(id_)
+            if not span or span["source"] == span["target"]:
+                continue
+            parts = drawing.routes[id_].parts
+            start, end = parts[0][0], parts[-1][-1]
+            oblique = len(parts) == 1 and len(parts[0]) == 2 and all(
+                abs(a - b) > 1e-6 for a, b in zip(start, end))
+            if id_ in preferences or "style" in span or oblique:
+                style = span.get("style", "straight")
+                preferred = preferences.get(id_)
+                notes.append({"id": id_, "kind": "connector-style", "style": style,
+                              "preferred": preferred, "axis": span.get("axis"),
+                              "preference_match": style == preferred if preferred else None,
+                              "straight_diagonal": oblique,
+                              "question": "Which line makes the branch and its destination easier to trace?"})
+    elif profile["notation"] == "communication":
+        links = {frozenset((r.source, r.target)): r for r in drawing.routes.values() if r.head == "none"}
+        for id_ in drawing.path:
+            message = drawing.routes[id_]
+            link = links.get(frozenset((message.source, message.target)))
+            if (message.head == "none" or not drawing.spans.get(id_, {}).get("label")
+                    or not link or len(link.parts) != 1 or len(link.parts[0]) != 2):
+                continue
+            a, b = link.parts[0]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length = math.hypot(dx, dy)
+            if length == 0:
+                continue
+            def normal_distance(point):
+                return abs(dx * (point[1] - a[1]) - dy * (point[0] - a[0])) / length
+            start, end = message.parts[0][0], message.parts[-1][-1]
+            middle = [(x + y) / 2 for x, y in zip(start, end)]
+            notes.append({"id": id_, "kind": "message-spacing", "link": link.id,
+                          "arrow_midpoint_to_link_line_pt": normal_distance(middle),
+                          "caption_baseline_to_link_line_pt": normal_distance(drawing.spans[id_]["label_position"])})
+    return notes
+
+
 def assess(svg: Path, geometry: Path, profile: dict) -> dict:
     """Evaluate display checks against the original native SVG and its matching JSON."""
     validate_profile(profile)
@@ -412,6 +466,7 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
             id_ for id_ in drawing.path if drawing.routes[id_].head != "none"
         ]},
         "nested_activations": drawing.nested_activations(),
+        "appearance_advice": connector_review(drawing, profile),
         "checks": checks,
         "counts": {status: sum(item["status"] == status for item in checks)
                    for status in ("pass", "fail", "unmeasured")},

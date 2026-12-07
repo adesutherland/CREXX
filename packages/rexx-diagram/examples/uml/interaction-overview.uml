@@ -1,4 +1,4 @@
-uml 1 interaction-overview
+diagram 1 interaction-overview
 // Purpose: Select the next interaction after the membership check during lending.
 // Audience: Service designer
 // Question: Which interaction is referenced first?

@@ -18,6 +18,45 @@ save: procedure = .void
   call require writebinary(stem || ".json", geometry) = binlength(geometry), "write geometry"
   return
 
+span_appearance: procedure = .void
+  arg directory = .string
+  doc = .diagram..document()
+  call require doc.add_node("a", "A", 80.0, 40.0) = 0, "appearance node A"
+  call require doc.add_node("b", "B", 80.0, 40.0) = 0, "appearance node B"
+  call require doc.add_span("elbow", "a", 80.0, 20.0, "b", 40.0, 0.0, "elbow caption", "dashed", "open") = 0, "elbow span"
+  call require doc.add_span("curve", "a", 60.0, 40.0, "b", 0.0, 25.0, "curve caption", "solid", "filled") = 0, "curve span"
+  call require doc.add_span("straight", "a", 80.0, 30.0, "b", 0.0, 5.0, "", "solid", "none") = 0, "straight span"
+  call require doc.add_loop_span("loop", "b", 80.0, 15.0, 80.0, 30.0, 18.0, "", "solid", "filled") = 0, "fixed loop"
+  call require doc.set_span_style("elbow", "elbow", "horizontal") = 0, "horizontal-first elbow"
+  call require doc.set_span_style("curve", "curved", "vertical") = 0, "vertical-first curve"
+  call require doc.set_span_style("straight", "straight", "vertical") = 0, "explicit straight"
+  call require doc.set_span_caption_offset("elbow", 225.0, -70.0) = 0, "offset elbow caption"
+  settings = .diagram..layout_settings(1, 0)
+  input = doc.capture(settings)
+  positions = .diagram..positions(input, "test", 7)
+  call require positions.set("a", 0.0, 0.0) = 0 & positions.set("b", 150.0, 90.0) = 0, "place span nodes"
+  original = doc.reflow(input, positions)
+  call save original, directory || "/span-appearance-original"
+
+  revision = doc.capture(settings).revision()
+  call require doc.set_span_style("elbow", "elbow", "horizontal") = 0, "repeat style"
+  call require doc.set_span_caption_offset("elbow", 225.0, -70.0) = 0, "repeat offset"
+  call require doc.set_span_style("elbow", "rounded", "horizontal") = -1, "unknown span style"
+  call require doc.set_span_style("curve", "elbow", "diagonal") = -1, "unknown span axis"
+  call require doc.set_span_style("loop", "curved", "vertical") = -1, "fixed loop style"
+  call require doc.set_span_style("missing", "straight", "horizontal") = -1, "unknown span ID"
+  call require doc.set_span_caption_offset("missing", 0.0, 0.0) = -1, "unknown caption span"
+  call require doc.set_span_caption_offset("elbow", 100000001.0, -70.0) = -1, "out-of-range caption offset"
+  call require doc.capture(settings).revision() = revision, "failed and repeated appearance edits preserve revision"
+  call require doc.last_result().geometry() = original.geometry(), "failed appearance edits preserve snapshot"
+
+  call require doc.move("b", 30.0, -70.0) = 0, "move one anchor, aligning the elbow"
+  call save doc.reroute(), directory || "/span-appearance-moved"
+  call require doc.close() = 0, "close span appearance document"
+  call require doc.set_span_style("curve", "curved", "vertical") = -2, "closed span style"
+  call require doc.set_span_caption_offset("elbow", 0.0, 0.0) = -2, "closed span caption offset"
+  return
+
 main: procedure = .int
   arg args = .string[]
   directory = args[1]
@@ -55,5 +94,6 @@ main: procedure = .int
   call require doc.close() = 0, "close document"
   call require doc.add_node_text("b", "closed", "closed", 0.5, 0.5, "middle", "normal") = -2, "closed edit"
   call require pos("x &lt; y", original.svg()) > 0, "owned and escaped caption"
+  call span_appearance directory
   say "RXDIAGRAM_UML_CONTRACTS_OK"
   return 0

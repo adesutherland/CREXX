@@ -1,4 +1,4 @@
-uml 1 timing
+diagram 1 timing
 // Purpose: Relate copy status and reminder status over twelve days of a loan.
 // Audience: Lending policy analyst
 // Question: On which day does the copy go on loan?

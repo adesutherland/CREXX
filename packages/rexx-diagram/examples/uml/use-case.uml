@@ -1,4 +1,4 @@
-uml 1 use-case
+diagram 1 use-case
 // Purpose: Describe the goals of the member and librarian at the lending system boundary.
 // Audience: Library product owner
 // Question: Which actor requests a loan?

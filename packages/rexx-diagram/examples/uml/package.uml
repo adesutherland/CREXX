@@ -1,4 +1,4 @@
-uml 1 package
+diagram 1 package
 // Purpose: Explain import visibility and package dependencies in the circulation model.
 // Audience: Model maintainer
 // Question: Which package does SelfCheck import?

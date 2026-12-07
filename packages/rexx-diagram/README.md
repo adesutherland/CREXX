@@ -2,8 +2,10 @@
 
 **The UML gallery adds fourteen editable library-lending views.** Each view
 has a reader, a purpose and three questions to answer from the drawing.
-The [UML authoring and review guide](#choosing-and-reading-a-uml-diagram)
-includes the gallery build and commands. The Stage 6 visual corpus covers
+The [diagram source reference](examples/authoring.md) covers Service graphs,
+all UML views and how the readers work. The
+[UML review guide](#choosing-and-reading-a-uml-diagram) includes the gallery
+build and commands. The Stage 6 visual corpus covers
 Service and the cache-miss sequence. The installed Service example runs
 on macOS ARM64 and Ubuntu ARM64. Linux memory qualification is
 open on [SAN-016](../../docs/SANITIZER-WORKLIST.md#san-016--vm-allocation-lookup-branches-on-undefined-slab-bytes).
@@ -813,34 +815,11 @@ The Daylight and Midnight renders use identical port assignments and coordinates
 
 ### Author a text diagram
 
-Start a UTF-8 file with `diagram 1`. Each declaration occupies one line. Blank
-lines and whole lines beginning with `//` are ignored. The reader accepts
-up to 1,024 lines with LF or CRLF endings. Names are case-sensitive.
-Declare a theme and its paint roles before using them. Labels occupy the rest
-of their line. The [reader](rexx/diagram_text.crexx) returns a laid-out document
-or reports the file, line and reason a declaration failed.
-
-```text
-diagram 1
-theme daylight #F8FAFC #EEF3F7 #8EA2B2 #38536A #152D40
-paint daylight box #FFFFFF #638197
-paint daylight storage #D6F1E9 #20796B
-routing rounded adaptive
-node cache rectangle box Cache
-node db cylinder storage Database
-edge cache-db cache east db from-cache
-```
-
-| Declaration | Meaning |
-| --- | --- |
-| `theme NAME CANVAS FRAME_FILL FRAME_STROKE CONNECTOR TEXT` | Set the five diagram colours. Lines and their arrowheads use the same ink. |
-| `paint THEME ROLE FILL STROKE` | Assign colours to a reusable node role, independently of shape. All colours use `#RRGGBB`. |
-| `routing STYLE SPACING` | Select square, rounded or flowing paths and compact or adaptive spacing. |
-| `node ID SHAPE ROLE LABEL…` | Ask the registered Rexx shape to add the measured node, drawing and ports. |
-| `container ID PADDING LABEL…`, `inside CHILD CONTAINER` | Declare a fitted frame and assign previously declared objects to it. |
-| `edge ID SOURCE PORT TARGET PORT [ALTERNATE_PORT]` | Route between declared ports. The optional last field selects an alternate target for a comparison. A single named target port is sufficient for ordinary use. |
-| `head EDGE none\|filled\|open` | Select the arrowhead of an existing routed edge. Instance links use `none`. |
-| `place ID X Y`, `pin ID X Y`, `above ID UPPER LOWER GAP` | Use dot placement when `place` is omitted. Supply one position per node to replay a placement. Coordinates are top-left world points. Pins and above constraints are independently checked. |
+Copy the [Service source](examples/service.diagram) and use the
+[graph declarations](examples/authoring.md#routed-graphs-and-object-snapshots)
+to edit shapes, paint, ports, positions and constraints. The Level B
+[text reader](rexx/diagram_text.crexx) returns a laid-out document or
+reports the file, line and reason a declaration failed.
 
 ### Register another shape or format
 
@@ -871,53 +850,18 @@ same registry and document methods.
 ### UML objects and sequences (STEP05.1–STEP05.2)
 
 The [Service object snapshot](examples/service.objects) declares four named
-instances. The [Rexx object shape](examples/rexx/uml_objects.crexx) reads
-`instance : Class | slot = value | …`, draws an underlined heading, and
-sizes the attribute compartment for one to three slots. Plain links are
-ordinary port-to-port graph edges with arrowheads disabled. Dot arranges
-the objects. [UML instance specifications](https://www.ibm.com/docs/en/dma?topic=diagrams-instance-specifications-in-uml)
+instances with underlined headings and slot rows. Plain links are ordinary
+port-to-port graph edges with arrowheads disabled. Dot arranges the objects.
+[Object authoring](examples/authoring.md#object-cards) ·
+[UML instance specifications](https://www.ibm.com/docs/en/dma?topic=diagrams-instance-specifications-in-uml)
 
-The [cache-miss interaction](examples/service.sequence) uses a separate
-[Rexx sequence reader](rexx/diagram_sequence.crexx). Each `participant`
-introduces a column. Each `call` or `reply` introduces a time row. IDs remain
-stable when a message changes rows. This excerpt follows the API lifeline:
-
-```text
-sequence 1
-activations on
-participant client Client
-participant api API
-participant cache Cache
-call request client api Fetch summary
-call lookup api cache Look up summary
-reply miss cache api Cache miss
-call assemble api api Assemble summary
-reply assembled api api Summary ready
-reply response api client Account summary
-```
-
-Headers sit above dashed lifelines. A call uses a solid line and filled
-arrowhead, and a reply uses a dashed line and open arrowhead. A message
-crossing another participant's column keeps its time row. The reader spaces
-columns for header sizes, estimated caption widths and self-call loops. It
-accepts whole-line `//` comments. Declare participants before referencing them.
+The [cache-miss interaction](examples/service.sequence) shows API's
+`assemble` self-call as a loop from the outer execution bar to the darker
+bar on its right. The Cache write leaves that inner bar. After the Cache
+acknowledgement, the dashed `assembled` reply returns control to the outer
+bar. In geometry JSON the inner bar has ID `activation-assemble` and owner
+`api`. [Sequence authoring](examples/authoring.md#sequences) ·
 [UML sequence notation](https://developer.ibm.com/articles/the-sequence-diagram/)
-
-`activations on` before the first message opts into a synchronous call stack.
-A call opens an execution bar on the receiver at the arrow tip. Its matching
-reply closes the bar where the reply starts. In the geometry export, the
-bar for `call assemble` has the stable ID `activation-assemble` and names
-`api` as its owner. While a call is open, its
-receiver can make another call or reply to its caller. The reader diagnoses an
-out-of-order message at its source line and an unanswered call at its opening
-line. Omit the directive for a free sequence of messages without bars.
-
-Using the same participant for sender and receiver draws a rightward loop.
-In the Service example, `assemble` leaves API's outer bar, steps down, and
-enters the darker bar to its right. The Cache write leaves this inner bar.
-After Cache acknowledges the write, the dashed `assembled` loop hands control
-back to the outer bar before API replies to Client. Combined fragments and
-concurrent executions remain outside this reader.
 
 The public document methods used here are:
 
@@ -937,6 +881,15 @@ The public document methods used here are:
   selected theme, follow their owners, and can cross other lines or boxes.
   An authored span retains its own ID, owner IDs, offsets and world endpoints
   in `spans[]`.
+- `set_span_style(id,style,axis)` selects a straight line, one elbow, or a
+  cubic arc using `straight`, `elbow` or `curved`. The first leg or tangent
+  follows the `horizontal` or `vertical` axis. Aligned endpoints give a
+  straight path. An explicitly styled span exports its requested style,
+  axis and rendered `path` commands alongside the world points. Fixed
+  self-call loops have their own geometry.
+- `set_span_caption_offset(id,dx,dy)` shifts the caption from its computed
+  baseline in world points. The offset follows the caption when its owners
+  move. Its value and the resulting label position are available in JSON.
 - `add_loop_span(id,owner,sx,sy,tx,ty,reach,label,line,head)` uses two local
   endpoints on the same node. Its two bends sit `reach` points to the right of
   the farther endpoint. The endpoints must differ in height and reach must
@@ -989,6 +942,7 @@ The library and its examples have the following responsibilities:
 packages/rexx-diagram/
   README.md          scope, contracts, decisions and current plan
   native/            C/C++ engine integration and RXPA class provider
+  grammar/           Level L grammar shared by all authored diagram sources
   rexx/              Rexx positioners, shape registry and text reader
   examples/rexx/     first RXPA consumer and evolving iteration example
   tests/             fixtures/oracles, lifecycle checks and optional native harness
@@ -996,7 +950,9 @@ packages/rexx-diagram/
 
 ## Local component build and run
 
-Use prepared owning cREXX tools/libraries and the selected external dependencies.
+Use CMake 3.24 or later, the owning cREXX tools and the selected external
+dependencies. The source readers also require `rxlang` to generate the grammar
+and the matching `rxfnsl.rxbin` Level L runtime in the tools directory.
 Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagrams
 `cola` include root, and `AVOID_LIBRARY`/`VPSC_LIBRARY` to prepared archives.
 Graphviz must be discoverable through `libgvc` pkg-config. The component uses
@@ -1059,7 +1015,9 @@ as above. Pass an existing output directory and the edited input file after `-a`
 ### Installing the dynamic provider and using the Service example
 
 Start with the configured component build above and a matching prepared
-cREXX compiler, assembler, linker, VM and standard bytecode libraries.
+cREXX compiler, assembler, linker, VM and standard bytecode libraries,
+including the Level L SDK. The diagram component installs the compiled
+grammar and the adapter used by the readers.
 Build the Rexx modules before installing the named component. From
 the repository root, a clean consumer can use separate directories for
 the diagram installation and its own working files:
@@ -1507,16 +1465,12 @@ tool=./cmake-build-debug/bin/crexx-diagram
 "$tool" inspect copy-states/diagram.svg --span withdraw --output withdrawal.svg
 ```
 
-The [structural](examples/uml/structural.md) and
-[behavioral](examples/uml/behavioral.md) guides give the supported
-vocabularies. The suite reuses the existing object and sequence readers.
-The Rexx modules use the same RXPA provider as Service. Classes can use
-`layout auto` to rank the actual relationships with dot, or specify
-coordinates and attachments. Other positioned structural views take
-authored coordinates. Behavioral graphs use an editable grid. Message
-order and event times drive the sequence and timing layouts. The examples
-exercise specific UML symbols and relationships. Full UML metamodel
-validation and interchange are outside this increment.
+The [diagram source reference](examples/authoring.md) links all fourteen
+examples to their supported declarations. Classes can use `layout auto`
+to rank their relationships with dot or specify coordinates and attachments.
+Other positioned structural views use authored coordinates. Behavioral
+graphs use an editable grid. Message order and event times drive the
+sequence and timing layouts.
 
 **Selecting the important route.** The [diagram review skill](../../.agents/skills/crexx-diagram-review/SKILL.md)
 starts with the request, audience and documentation context. An LLM uses
@@ -1560,6 +1514,17 @@ sample at a deliberate join, such as a waveform step or a hollow arrowhead,
 can report low contrast. Check that location in the drawing before deciding
 to change its colour.
 
+The activity and state-machine gallery entries let you switch a single
+relationship between straight, elbow and curved on the same node positions.
+The SVG, editable source and geometry links follow the selection. For a
+style preference, add e.g. `"connector_preferences": {"cancelled": "curved"}`
+to the state-machine reading profile. `assess` reports the match in
+`appearance_advice` and can flag a straight diagonal for visual comparison.
+Readability checks such as crossings and shared strokes still use the actual
+path. In a communication view, the advisory identifies each numbered
+arrow's underlying link and measures the perpendicular distances of its
+midpoint and caption baseline anchor from the link line, in world points.
+
 **Measuring flowing connectors.** `scan` and `assess` examine the rendered
 line and cubic Bézier paths. They count transverse crossings once at a join,
 distinguish touches from crossings and report lengths of coincident runs,
@@ -1589,6 +1554,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC10 | Done (local slice) | Render an editable representative of each of the fourteen UML diagram kinds. Each has its own authoring vocabulary, at least three reading questions and a purpose-based selection guide. Check rendered notation, stable identities, changed inputs and rejected invalid inputs. |
 | AC11 | Done (local slice) | A vision-capable LLM can choose a diagram kind and a priority route from the purpose and available model facts, explain its choice and feed it to the improvement loop. Check contrasting purposes on the same graph. |
 | AC12 | Done (local slice) | Count transverse contacts and measure shared runs on flowing connectors from the rendered paths. Distinguish coincident paths, touches and crossings, disclose numerical tolerances and unresolved cases, and verify analytic examples. |
+| AC13 | Done (local slice) | One Level L syntax front end serves the graph and UML sources. All views support the same versioned header and source conventions, preserve existing sources, and identify syntax errors with physical source locations. Verify direct Rexx and command-line input, malformed files and a clean installed consumer. |
 
 ## Implementation steps
 
@@ -1803,6 +1769,21 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    decision questions, notation-specific reading questions and route evidence.
    Keep the reason for its choice with the executable task. Verify the suite
    through the local command and compare contrasting purpose-led decisions.
+
+   **STEP07.5 — Done (local slice) (AC10, AC11).** Audit the v1 source reference
+   against the Rexx readers and identify their relationship to the Level L
+   toolkit. Give authors a choice of straight, elbow and curved lines on
+   activity flows and state transitions. Let reviewers weigh that choice
+   against the reading task. Bring numbered communication arrows closer
+   to their link while preserving direction, order and legibility. Check
+   the three rendered examples and the geometry used by the inspector.
+
+   **STEP07.6 — Done (local slice) (AC10, AC13).** Use Level L to read the authored
+   diagram languages through a common syntax front end. Preserve the
+   existing source examples, Rexx extension points and notation-specific
+   semantic checks. Document common conventions, exercise malformed input
+   through the public readers and verify that diagnostics identify the
+   source location and the expected syntax.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

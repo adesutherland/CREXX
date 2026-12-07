@@ -24,16 +24,8 @@ read_sequence: procedure = .diagram..document
   end
   source = .string[]
   line_number = 1
-  do
-    source = diagram_text..read_source(path, line_number)
-  on signal notready, unicode_error as problem
-    error = path || ":" || line_number || ": " || problem.message()
-    return failure
-  end
-  if source[0] > 1024 then do
-    error = path || ":1025: sequence text exceeds 1024 lines"
-    return failure
-  end
+  source = diagram_text..read_v1_source(path, error)
+  if error \== "" then return failure
 
   document = .diagram..document()
   line_number = 1

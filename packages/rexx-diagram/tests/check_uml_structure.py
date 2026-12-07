@@ -208,7 +208,7 @@ def check_alternate_inputs(vm, program, scratch, original):
     cases = {
         "wrong-kind": (
             "uml 1 package\nclass copy 0 0 BookCopy\n",
-            "2: declaration 'class' is invalid for package",
+            "2:1: unexpected 'class'",
         ),
         "wrong-endpoints": (
             "uml 1 component\ncomponent kiosk 0 0 Kiosk\ninterface api 300 0 ILending\n"
@@ -223,7 +223,7 @@ def check_alternate_inputs(vm, program, scratch, original):
         ),
         "late-layout": (
             "uml 1 class\nclass loan 0 0 Loan\nlayout auto\n",
-            "3: layout auto must be the first class declaration",
+            "3:1: unexpected 'layout'",
         ),
     }
     for name, (source, error) in cases.items():

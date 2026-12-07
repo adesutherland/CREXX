@@ -1,0 +1,22 @@
+/** Check an authored diagram against the common Level L syntax.
+ * @docType example
+ */
+options levelb
+namespace diagram_check
+import diagram_text
+
+/** @param args source path @return zero for syntactically valid input */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] \= 1 then do
+    say "Usage: diagram_check SOURCE"
+    return 2
+  end
+  error = .string
+  records = diagram_text..read_v1_source(args[1], error)
+  if error \== "" then do
+    say error
+    return 1
+  end
+  say "RXDIAGRAM_SYNTAX_OK"
+  return 0

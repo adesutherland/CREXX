@@ -46,6 +46,10 @@ apply_record: procedure = .int
     when command == "span" then
       return document.add_span(id, field(record, 3), number(record, 4), number(record, 5), field(record, 6), ,
           number(record, 7), number(record, 8), field(record, 9), field(record, 10), field(record, 11))
+    when command == "span-style" then
+      return document.set_span_style(id, field(record, 3), field(record, 4))
+    when command == "span-caption-offset" then
+      return document.set_span_caption_offset(id, number(record, 3), number(record, 4))
     when command == "loop" then
       return document.add_loop_span(id, field(record, 3), number(record, 4), number(record, 5), ,
           number(record, 6), number(record, 7), number(record, 8), field(record, 9), field(record, 10), field(record, 11))

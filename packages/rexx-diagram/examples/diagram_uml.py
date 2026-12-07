@@ -27,14 +27,16 @@ def source_info(path):
             declarations.append({"line": number, "declaration": line})
     if header == ["sequence", "1"]:
         kind = "sequence"
-    elif header == ["diagram", "1"] and Path(path).suffix == ".objects":
-        kind = "object"
+    elif header == ["diagram", "1"]:
+        kind = "object" if Path(path).suffix == ".objects" else "graph"
+    elif header and len(header) == 3 and header[:2] == ["diagram", "1"] and header[2] in {*VIEWS, "graph"}:
+        kind = header[2]
     elif header and len(header) == 3 and header[:2] == ["uml", "1"] and header[2] in VIEWS:
         kind = header[2]
         if kind in ("object", "sequence"):
             raise ValueError(f"{kind} uses its existing native source format")
     else:
-        raise ValueError("Expected uml 1 KIND, a .objects file beginning with diagram 1, or sequence 1")
+        raise ValueError("Expected diagram 1 KIND or a supported v1 header")
     return {"kind": kind, "declarations": declarations, **info}
 
 
@@ -76,6 +78,8 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None):
     if kind in VIEWS:
         data["view"] = VIEWS[kind].describe()
         data["reading_questions"] = (source or {}).get("reading_questions", VIEWS[kind].questions)
+    elif kind == "graph":
+        data["reading_questions"] = (source or {}).get("reading_questions", data["route_questions"])
     elif kind is None:
         data["available_views"] = {k: view.describe() for k, view in VIEWS.items()}
     if source:
@@ -84,6 +88,8 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None):
 
 
 def renderer(kind):
+    if kind == "graph":
+        return "service_authoring", "diagram", None
     if kind == "object":
         return "object_example", "objects", "RXDIAGRAM_OBJECTS_OK"
     if kind == "sequence":
@@ -92,9 +98,28 @@ def renderer(kind):
     return f"uml_{family}", "diagram", "RXDIAGRAM_UML_OK"
 
 
+def check_syntax(source, *, rxvm=None, images=None):
+    vm = runtime_path(rxvm, "DIAGRAM_RXVM")
+    image = runtime_path(images, "DIAGRAM_UML_IMAGE_DIR") / "diagram_check-linked.rxbin"
+    if not image.is_file():
+        raise ValueError(f"Missing {image.name}; build rexx_diagram_tools")
+    try:
+        result = subprocess.run([vm, image, "-a", source], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Diagram syntax check timed out") from exc
+    if result.returncode or "RXDIAGRAM_SYNTAX_OK" not in result.stdout.splitlines():
+        raise ValueError((result.stdout + result.stderr).strip() or "Diagram syntax check failed")
+    return {"source": str(source), "syntax": "valid"}
+
+
 def render(source, output, *, purpose=None, audience=None, rxvm=None, images=None):
     source = Path(source).resolve()
-    info = source_info(source)
+    try:
+        info = source_info(source)
+    except ValueError:
+        # Let the grammar report a malformed header or encoding at its source location.
+        check_syntax(source, rxvm=rxvm, images=images)
+        raise
     kind = info["kind"]
     program, stem, marker = renderer(kind)
     vm = runtime_path(rxvm, "DIAGRAM_RXVM")
@@ -102,23 +127,24 @@ def render(source, output, *, purpose=None, audience=None, rxvm=None, images=Non
     if not image.is_file():
         raise ValueError(f"Missing {image.name}; build rexx_diagram_tools in the configured component")
     with stage_output(output) as (dest, _scratch):
-        args = [dest, source] if kind in ("object", "sequence") else [source, dest]
+        args = [dest, source] if kind in ("graph", "object", "sequence") else [source, dest]
         try:
             result = subprocess.run([vm, image, "-a", *args], capture_output=True, text=True, timeout=30)
         except subprocess.TimeoutExpired as exc:
             raise ValueError(f"{kind} rendering timed out") from exc
-        if result.returncode or marker not in result.stdout.splitlines():
+        if result.returncode or marker and marker not in result.stdout.splitlines():
             raise ValueError(f"{kind}: {(result.stdout + result.stderr).strip() or 'renderer failed'}")
         if stem != "diagram":
             for suffix in (".svg", ".json"):
                 (dest / (stem + suffix)).rename(dest / ("diagram" + suffix))
         geometry = read_json(dest / "diagram.json")
-        source_name = "source" + ({"object": ".objects", "sequence": ".sequence"}.get(kind, ".uml"))
+        source_name = "source" + ({"graph": ".diagram", "object": ".objects", "sequence": ".sequence"}.get(kind, ".uml"))
         shutil.copyfile(source, dest / source_name)
         context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info)
         write_json(dest / "brief.json", context)
         profile = read_json(image.parent / "profiles/reading-graph.json")
-        profile.update(id=f"uml-{kind}", notation=kind, task=" ".join(context["reading_questions"]), path=[])
+        profile.update(id=f"reading-{kind}" if kind == "graph" else f"uml-{kind}",
+                       notation=kind, task=" ".join(context["reading_questions"]), path=[])
         write_json(dest / "reading-profile.json", profile)
     output = Path(output)
     return {"kind": kind, **{k: str(output / filename) for k, filename in (
@@ -153,7 +179,11 @@ def validate_intent(intent, objective, geometry=None):
 
 
 def bind(commands):
-    p = commands.add_parser("uml", help="Render one UML source and return a purpose brief.")
+    p = commands.add_parser("check", help="Check source syntax using the shared diagram grammar.")
+    p.add_argument("source", type=Path)
+    p.set_defaults(handler=lambda a: check_syntax(a.source))
+
+    p = commands.add_parser("draw", aliases=["uml"], help="Render a graph or UML source and return a purpose brief.")
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--purpose", help="Reader's purpose, overriding the source comment")

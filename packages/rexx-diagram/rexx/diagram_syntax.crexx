@@ -1,0 +1,51 @@
+/** Validate the shared v1 source syntax before constructing a diagram. */
+options levelb
+namespace diagram_syntax expose validate
+import diagram_grammar
+import lllanguage
+import lllimits
+import llsource
+import rxfnsb
+
+/**
+ * @param records Physical source records, already decoded as UTF-8
+ * @param path Source path for error reporting
+ * @return An empty string on success or a source-located Level L diagnostic
+ */
+validate: procedure = .string
+  arg records = .string[], path = .string
+  source = ""x as .binary
+  newline = "0a"x as .binary
+  do line = 1 to records[0]
+    call binappend source, records[line] as .binary
+    call binappend source, newline
+  end
+
+  grammar = diagram_grammar..language()
+  limits = .lllimits..policy()
+  call limits.set("grammar.clauses", 1024)
+  request = .lllanguage..request(grammar, source, limits)
+  status = request.parse()
+  if status = 0 then return ""
+
+  message = display_error(request.error())
+  offsets = .llsource..index(source)
+  point = offsets.position(request.offset())
+  if point.error() \== "" then return path || ":1:1: " || message
+  return path || ":" || point.line() || ":" || point.column() || ": " || message
+
+/** Spell generated token names as authors see them in the source. */
+display_error: procedure = .string
+  arg message = .string
+  message = changestr("unexpected '\x0A'", message, "unexpected end of line")
+  message = changestr("; found '\x0A'", message, "; found end of line")
+  separator = pos("; expected ", message)
+  if separator = 0 then return message
+  expected = substr(message, separator)
+  expected = changestr("end_of_line", expected, "end of line")
+  expected = changestr("comment_word", expected, "a // comment")
+  expected = changestr("composite_structure", expected, "composite-structure")
+  expected = changestr("interaction_overview", expected, "interaction-overview")
+  expected = changestr("state_machine", expected, "state-machine")
+  expected = changestr("use_case", expected, "use-case")
+  return left(message, separator - 1) || expected

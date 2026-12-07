@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(CrexxDiagram LANGUAGES C CXX)
     include(CTest)
@@ -71,26 +71,51 @@ add_rxpa_provider_package(diagram_provider PROVIDER_ID rxdiagram
 
 set(_diagram_rxc "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
 set(_diagram_rxas "${REXX_DIAGRAM_TOOLS_DIR}/rxas${CMAKE_EXECUTABLE_SUFFIX}")
+set(_diagram_rxlang "${REXX_DIAGRAM_TOOLS_DIR}/rxlang${CMAKE_EXECUTABLE_SUFFIX}")
 set(_diagram_core_targets)
+set(_diagram_consumer_targets)
+set(_diagram_generator_target)
 if(TARGET rxc AND REXX_DIAGRAM_TOOLS_DIR STREQUAL "${CMAKE_BINARY_DIR}/bin")
     set(_diagram_rxc "$<TARGET_FILE:rxc>")
     set(_diagram_rxas "$<TARGET_FILE:rxas>")
-    set(_diagram_core_targets rxc rxas library classlib rxfnsg compiler_exit_bin)
+    set(_diagram_rxlang "$<TARGET_FILE:rxlang>")
+    set(_diagram_core_targets rxc rxas library classlib rxfnsg rxfnsl compiler_exit_bin)
+    set(_diagram_consumer_targets rxlink rxvm)
+    set(_diagram_generator_target rxlang)
 endif()
 
 if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     set(_diagram_imports "${CMAKE_CURRENT_BINARY_DIR}/install-imports")
+    set(_diagram_spec "${CMAKE_CURRENT_SOURCE_DIR}/grammar/diagram.rxl")
+    set(_diagram_generate "${_diagram_repository}/langtools/cmake/generate.cmake")
+    set(_diagram_grammar "${CMAKE_CURRENT_BINARY_DIR}/grammar/diagram_grammar")
+    set(_diagram_grammar_image "${_diagram_imports}/diagram_grammar.rxbin")
+    add_custom_command(OUTPUT "${_diagram_grammar}.rxas"
+        COMMAND ${CMAKE_COMMAND} "-DLEVEL_L=${_diagram_rxlang}" "-DSPEC=${_diagram_spec}"
+            "-DOUTPUT=${_diagram_grammar}.rxas" -DFORMAT=rxas -DGENERATOR_LIMITS=grammar.clauses=1024
+            -P "${_diagram_generate}"
+        DEPENDS ${_diagram_generator_target} "${_diagram_rxlang}" "${_diagram_spec}" "${_diagram_generate}"
+        COMMENT "Generating the Level L diagram grammar"
+        VERBATIM)
+    add_custom_command(OUTPUT "${_diagram_grammar_image}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_diagram_imports}"
+        COMMAND "${_diagram_rxas}" -o "${_diagram_grammar}-staged" "${_diagram_grammar}"
+        COMMAND ${CMAKE_COMMAND} -E rename "${_diagram_grammar}-staged.rxbin" "${_diagram_grammar_image}"
+        DEPENDS "${_diagram_rxas}" "${_diagram_grammar}.rxas"
+        COMMENT "Assembling the Level L diagram grammar"
+        VERBATIM)
     set(_diagram_core_files)
-    foreach(_module library classlib rxfnsg rxcexits)
+    foreach(_module library classlib rxfnsg rxfnsl rxcexits)
         list(APPEND _diagram_core_files "${REXX_DIAGRAM_TOOLS_DIR}/${_module}.rxbin")
     endforeach()
     set(_diagram_module_sources)
     set(_diagram_module_images)
     set(_diagram_module_assembly)
     set(_diagram_module_commands)
-    # Compile serially within the private import root. Shapes precede text, and
-    # both precede sequence. No partially written image is scanned by another rxc.
-    foreach(_module diagram_shapes diagram_text diagram_sequence diagram_positioners diagram_uml_structure diagram_uml_behavior)
+    # Compile serially within the private import root so each reader sees the
+    # completed syntax adapter and its other dependencies.
+    foreach(_module diagram_shapes diagram_syntax diagram_text diagram_sequence diagram_positioners
+            diagram_uml_structure diagram_uml_behavior)
         set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
         set(_stem "${_diagram_imports}/${_module}")
         list(APPEND _diagram_module_sources "${_source}")
@@ -108,7 +133,7 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
             ${_diagram_core_files} "$<TARGET_FILE:diagram_provider>" "${_diagram_imports}"
         ${_diagram_module_commands}
         DEPENDS diagram_provider ${_diagram_core_targets} "${_diagram_rxc}" "${_diagram_rxas}"
-            ${_diagram_core_files} ${_diagram_module_sources}
+            "${_diagram_grammar_image}" ${_diagram_core_files} ${_diagram_module_sources}
         COMMENT "Compiling and assembling the diagram library modules"
         VERBATIM)
     add_custom_target(rexx_diagram_install_artifacts ALL DEPENDS ${_diagram_module_images})
@@ -120,9 +145,10 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     install(TARGETS diagram_provider
         LIBRARY DESTINATION bin/providers COMPONENT rexx-diagram
         RUNTIME DESTINATION bin/providers COMPONENT rexx-diagram)
-    install(FILES ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
-    install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx
-        examples/service.diagram examples/run_installed_service.cmake
+    install(FILES "${_diagram_grammar_image}" ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
+    install(FILES "${_diagram_spec}" DESTINATION share/crexx/diagram/grammar COMPONENT rexx-diagram)
+    install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx examples/rexx/diagram_check.crexx
+        examples/service.diagram examples/authoring.md examples/run_installed_service.cmake
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
     install(FILES examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
         examples/rexx/uml_objects.crexx examples/rexx/object_example.crexx examples/rexx/sequence_example.crexx
@@ -131,20 +157,22 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.uml" PATTERN "*.sequence" PATTERN "*.objects" PATTERN "*.md")
 endif()
 
-if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
+if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_diagram_driver "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_slice.cmake")
     set(_diagram_arguments
         "-DTOOLS=${REXX_DIAGRAM_TOOLS_DIR}"
         "-DPROVIDER=$<TARGET_FILE:diagram_provider>"
+        "-DMODULE_DIR=${_diagram_imports}"
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
         "-DOUTPUT_ROOT=${CMAKE_CURRENT_BINARY_DIR}/slice"
         "-DPYTHON=${Python3_EXECUTABLE}")
+    set(_diagram_consumer_dependencies rexx_diagram_install_artifacts ${_diagram_consumer_targets})
     get_target_property(_review_provider_dir diagram_provider LIBRARY_OUTPUT_DIRECTORY)
     configure_file(examples/crexx-diagram.in "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" @ONLY)
     add_custom_target(rexx_diagram_tools
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=tools -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     add_custom_target(rexx_diagram_review
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=review -P "${_diagram_driver}"
         DEPENDS rexx_diagram_tools VERBATIM)
@@ -153,29 +181,29 @@ if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
         DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_example
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=example -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS diagram_provider ${_diagram_core_targets} ${_diagram_consumer_targets} VERBATIM)
     add_custom_target(rexx_diagram_compare
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=compare -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     add_custom_target(rexx_diagram_authoring
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=authoring -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     add_custom_target(rexx_diagram_uml
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=uml -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     add_custom_target(rexx_diagram_parcel
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=parcel -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     add_custom_target(rexx_diagram_check
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=all -P "${_diagram_driver}"
-        DEPENDS diagram_provider VERBATIM)
+        DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
     if(BUILD_TESTING)
         add_test(NAME rexx_diagram_slice
             COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=all -P "${_diagram_driver}")
         set_tests_properties(rexx_diagram_slice PROPERTIES TIMEOUT 120
             LABELS "rxpa;diagram;component")
         if(COMMAND crexx_register_test_prep_targets)
-            crexx_register_test_prep_targets(TESTS rexx_diagram_slice TARGETS diagram_provider)
+            crexx_register_test_prep_targets(TESTS rexx_diagram_slice TARGETS ${_diagram_consumer_dependencies})
         endif()
     endif()
 elseif(NOT _diagram_core_targets)

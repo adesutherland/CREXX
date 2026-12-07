@@ -19,16 +19,8 @@ read_structure: procedure = .diagram..document
   error = ""
   line_number = 1
   source = .string[]
-  do
-    source = diagram_text..read_source(path, line_number)
-  on signal notready, unicode_error as problem
-    error = path || ":" || line_number || ": " || problem.message()
-    return failure
-  end
-  if source[0] > 1024 then do
-    error = path || ":1025: UML source exceeds 1024 lines"
-    return failure
-  end
+  source = diagram_text..read_v1_source(path, error)
+  if error \== "" then return failure
 
   document = .diagram..document()
   do

@@ -13,10 +13,10 @@ set(imports "${output_root}/imports")
 
 # Admit only the matching core metadata and the installed diagram inputs.
 file(MAKE_DIRECTORY "${imports}")
-foreach(module library classlib rxfnsg rxcexits)
+foreach(module library classlib rxfnsg rxfnsl rxcexits)
     configure_file("${tools}/${module}.rxbin" "${imports}/${module}.rxbin" COPYONLY)
 endforeach()
-foreach(module diagram_shapes diagram_text diagram_sequence diagram_positioners)
+foreach(module diagram_shapes diagram_text diagram_syntax diagram_grammar)
     configure_file("${prefix}/bin/${module}.rxbin" "${imports}/${module}.rxbin" COPYONLY)
 endforeach()
 configure_file("${providers}/rxdiagram.rxplugin" "${imports}/rxdiagram.rxplugin" COPYONLY)
@@ -44,8 +44,9 @@ set(program "${output_root}/service_authoring")
 compile(service_shapes "${imports}/service_shapes")
 compile(service_authoring "${program}")
 run("Service link" "${tools}/rxlink" -o "${program}-linked" "${program}"
-    "${imports}/library" "${imports}/classlib" "${imports}/rxfnsg"
-    "${imports}/diagram_shapes" "${imports}/diagram_text" "${imports}/service_shapes")
+    "${imports}/library" "${imports}/classlib" "${imports}/rxfnsg" "${imports}/rxfnsl"
+    "${imports}/diagram_shapes" "${imports}/diagram_text" "${imports}/diagram_syntax"
+    "${imports}/diagram_grammar" "${imports}/service_shapes")
 run("Service run" "${CMAKE_COMMAND}" -E env --unset=CREXX_PROVIDER_PATH
     "${tools}/rxvm" --provider-path "${providers}" "${program}-linked" -a "${output_root}")
 if(NOT last_output MATCHES "RXDIAGRAM_AUTHORING_OK")

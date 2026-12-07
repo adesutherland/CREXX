@@ -36,6 +36,11 @@ enum class ConnectorStyle { Square, Rounded, Flowing };
 enum class ConnectorSpacing { Compact, Adaptive };
 enum class ArrowHead { None, Filled, Open };
 enum class SpanLine { Solid, Dashed, Guide };
+enum class SpanStyle { Straight, Elbow, Curved };
+struct SpanAppearance {
+    SpanStyle style;
+    Axis axis;
+};
 struct PathCommand {
     char op;
     Point end, control1, control2;
@@ -93,6 +98,8 @@ struct Span {
     SpanLine line;
     ArrowHead head;
     std::optional<double> loop_reach;
+    std::optional<SpanAppearance> appearance{};
+    std::optional<Point> caption_offset{};
 };
 struct AnchoredBox {
     std::string id, fill, stroke;
@@ -192,6 +199,8 @@ struct Document {
         std::string_view line, std::string_view head);
     void add_loop_span(std::string id, const std::string &owner, Point source_offset, Point target_offset,
         double reach, std::string label, std::string_view line, std::string_view head);
+    void set_span_style(const std::string &id, std::string_view style, std::string_view axis);
+    void set_span_caption_offset(const std::string &id, Point offset);
     void add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
         double height, std::string fill, std::string stroke);
     void close();

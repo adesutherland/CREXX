@@ -1,4 +1,4 @@
-sequence 1
+diagram 1 sequence
 // Purpose: Trace the calls and replies when a member borrows an available copy.
 // Audience: Checkout developer
 // Question: Who checks availability?

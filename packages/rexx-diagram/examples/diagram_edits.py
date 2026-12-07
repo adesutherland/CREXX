@@ -14,6 +14,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
+from diagram_inspector import span_path
 
 SOURCE_FORMAT = "crexx-diagram-editable-v1"
 REPLAY_FORMAT = "crexx-diagram-replay-v1"
@@ -245,6 +246,9 @@ def model_from_geometry(geometry, template=None):
     result["spans"] = []
     for span in geometry.get("spans", []):
         item = select(span, SPAN)
+        for key in ("style", "axis", "caption_offset"):
+            if key in span:
+                item[key] = span[key]
         if span["source"] == span["target"] and len(span["points"]) == 4:
             if span["id"] in loop_reaches:
                 item["reach"] = loop_reaches[span["id"]]
@@ -336,7 +340,7 @@ def source_records(source):
         yield record("edge", *(text(edge[name], name) for name in EDGE))
         if "head" in edge:
             yield record("head", edge["id"], text(edge["head"], "head"))
-    for span in objects(source, "spans", SPAN, ("reach",)):
+    for span in objects(source, "spans", SPAN, ("reach", "style", "axis", "caption_offset")):
         identifier, source_id, target_id = (text(span[name], name) for name in ("id", "source", "target"))
         start = point(span["source_offset"], "source_offset")
         end = point(span["target_offset"], "target_offset")
@@ -347,6 +351,13 @@ def source_records(source):
             raise ValueError(f"reach is only supported for a loop span: {identifier}")
         else:
             yield record("span", identifier, source_id, *start, target_id, *end, *appearance)
+        if "style" in span or "axis" in span:
+            if (span.get("style") not in ("straight", "elbow", "curved")
+                    or span.get("axis") not in ("horizontal", "vertical")):
+                raise ValueError(f"{identifier}: expected a span style and first-leg axis")
+            yield record("span-style", identifier, span["style"], span["axis"])
+        if "caption_offset" in span:
+            yield record("span-caption-offset", identifier, *point(span["caption_offset"], "caption_offset"))
     for box in objects(source, "anchored_boxes", BOX):
         yield record("box", text(box["id"], "box ID"), text(box["owner"], "owner ID"), *point(box["offset"], "offset"),
                      number(box["width"], "width"), number(box["height"], "height"),
@@ -394,8 +405,10 @@ def inventory(geometry):
         if span["id"] in edges:
             raise ValueError(f"duplicate connector ID {span['id']!r}")
         edges[span["id"]] = {"kind": "span", **select(span, ("source", "target", "head", "line", "label")),
-                             "path": [["M" if index == 0 else "L", *point]
-                                      for index, point in enumerate(span["points"])]}
+                             "path": span_path(span)}
+        for key in ("style", "axis", "caption_offset"):
+            if key in span:
+                edges[span["id"]][key] = span[key]
         if "label_position" in span:
             edges[span["id"]]["label_position"] = span["label_position"]
     for key, kind in (("containers", "frame"), ("nodes", "node"), ("anchored_boxes", "box")):

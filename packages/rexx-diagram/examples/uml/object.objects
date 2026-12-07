@@ -1,4 +1,4 @@
-diagram 1
+diagram 1 object
 // Purpose: Show the concrete objects participating in one active loan.
 // Audience: A developer checking a loan snapshot
 // Question: What is the state of loan42?

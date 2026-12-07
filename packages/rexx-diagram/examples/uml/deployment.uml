@@ -1,4 +1,4 @@
-uml 1 deployment
+diagram 1 deployment
 // Purpose: Locate the circulation software and catalogue data on their execution nodes.
 // Audience: Library operations engineer
 // Question: Where is the kiosk client deployed?

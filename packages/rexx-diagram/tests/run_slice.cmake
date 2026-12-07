@@ -19,6 +19,17 @@ foreach(library library classlib rxfnsg rxcexits)
 endforeach()
 configure_file("${PROVIDER}" "${OUTPUT_ROOT}/imports/rxdiagram.rxplugin" COPYONLY)
 get_filename_component(provider_directory "${PROVIDER}" DIRECTORY)
+if(NOT MODE STREQUAL "example")
+    if(NOT DEFINED MODULE_DIR)
+        message(FATAL_ERROR "Set MODULE_DIR to the prepared diagram import directory")
+    endif()
+    foreach(module rxfnsl diagram_shapes diagram_grammar diagram_syntax diagram_text diagram_sequence
+            diagram_positioners diagram_uml_structure diagram_uml_behavior)
+        set(${module} "${OUTPUT_ROOT}/imports/${module}")
+        configure_file("${MODULE_DIR}/${module}.rxbin" "${${module}}.rxbin" COPYONLY)
+    endforeach()
+    set(diagram_source_libraries "${diagram_shapes}" "${diagram_text}" "${diagram_syntax}" "${diagram_grammar}" "${rxfnsl}")
+endif()
 
 function(run label)
     execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${OUTPUT_ROOT}"
@@ -70,28 +81,24 @@ if(MODE STREQUAL "tools")
     consumer(reading_profiles "${SOURCE_ROOT}/examples/rexx/reading_profiles.crexx"
         "${OUTPUT_ROOT}/profiles" RXDIAGRAM_READING_PROFILES_OK)
 endif()
-if(MODE MATCHES "^(all|compare|authoring|uml|parcel|review|tools)$")
-    compile_module(rexx/diagram_shapes)
-endif()
-if(MODE MATCHES "^(all|compare|authoring|uml|review|tools)$")
-    compile_module(rexx/diagram_text)
-endif()
 if(MODE STREQUAL "tools")
-    foreach(module diagram_uml_structure diagram_uml_behavior diagram_sequence)
-        compile_module(rexx/${module})
-    endforeach()
     compile_module(examples/rexx/uml_objects)
+    compile_module(examples/rexx/service_shapes)
     foreach(family structure behavior)
         prepare_program(uml_${family} "${SOURCE_ROOT}/examples/rexx/uml_${family}.crexx"
-            "${diagram_shapes}" "${diagram_text}" "${diagram_uml_${family}}")
+            ${diagram_source_libraries} "${diagram_uml_${family}}")
     endforeach()
     prepare_program(object_example "${SOURCE_ROOT}/examples/rexx/object_example.crexx"
-        "${diagram_shapes}" "${diagram_text}" "${uml_objects}")
+        ${diagram_source_libraries} "${uml_objects}")
     prepare_program(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx"
-        "${diagram_shapes}" "${diagram_text}" "${diagram_sequence}")
+        ${diagram_source_libraries} "${diagram_sequence}")
+    prepare_program(service_authoring "${SOURCE_ROOT}/examples/rexx/service_authoring.crexx"
+        ${diagram_source_libraries} "${service_shapes}")
+    prepare_program(diagram_check "${SOURCE_ROOT}/examples/rexx/diagram_check.crexx" ${diagram_source_libraries})
 endif()
 if(MODE STREQUAL "uml_suite")
     set(suite_dir "${OUTPUT_ROOT}/uml-suite")
+    get_filename_component(component_build "${OUTPUT_ROOT}" DIRECTORY)
     set(suite_command "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
         "DIAGRAM_RXVM=${TOOLS}/rxvm" "DIAGRAM_UML_IMAGE_DIR=${OUTPUT_ROOT}" "${PYTHON}")
     run("UML gallery" ${suite_command} "${SOURCE_ROOT}/examples/uml_gallery.py" "${SOURCE_ROOT}/examples/uml" "${suite_dir}")
@@ -99,6 +106,8 @@ if(MODE STREQUAL "uml_suite")
         "${OUTPUT_ROOT}/uml_structure-linked.rxbin" "${SOURCE_ROOT}/examples/uml" "${suite_dir}")
     run("UML behavior" ${suite_command} "${SOURCE_ROOT}/tests/check_uml_behavior.py" "${SOURCE_ROOT}"
         "${TOOLS}/rxvm" "${OUTPUT_ROOT}/uml_behavior-linked.rxbin" "${suite_dir}")
+    run("Diagram syntax" ${suite_command} "${SOURCE_ROOT}/tests/check_dsl_syntax.py" "${TOOLS}/rxvm" "${OUTPUT_ROOT}"
+        "${component_build}/bin/crexx-diagram")
     run("UML purpose and catalogue" ${suite_command} "${SOURCE_ROOT}/tests/check_uml_suite.py" "${suite_dir}")
 endif()
 if(MODE MATCHES "^(all|parcel|review)$")
@@ -109,12 +118,11 @@ if(MODE MATCHES "^(all|parcel|review)$")
     run("Parcel iteration checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_parcel.py" "${parcel_dir}")
 endif()
 if(MODE STREQUAL "review")
-    compile_module(rexx/diagram_sequence)
     set(uml_dir "${OUTPUT_ROOT}/uml")
     file(MAKE_DIRECTORY "${uml_dir}")
     configure_file("${SOURCE_ROOT}/examples/service.sequence" "${uml_dir}/service.sequence" COPYONLY)
     consumer(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx" "${uml_dir}"
-        RXDIAGRAM_SEQUENCE_OK "${diagram_shapes}" "${diagram_text}" "${diagram_sequence}")
+        RXDIAGRAM_SEQUENCE_OK ${diagram_source_libraries} "${diagram_sequence}")
     get_filename_component(component_build "${OUTPUT_ROOT}" DIRECTORY)
     run("Whole-diagram inspection" "${PYTHON}" "${SOURCE_ROOT}/tests/check_scan.py" "${OUTPUT_ROOT}")
     run("Display-size graph and sequence readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_reading.py"
@@ -130,7 +138,7 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare" OR MODE STREQUAL "authoring")
     file(MAKE_DIRECTORY "${authoring_dir}")
     configure_file("${SOURCE_ROOT}/examples/service.diagram" "${authoring_dir}/service.diagram" COPYONLY)
     compile_module(examples/rexx/service_shapes)
-    set(authoring_modules "${diagram_shapes}" "${diagram_text}" "${service_shapes}")
+    set(authoring_modules ${diagram_source_libraries} "${service_shapes}")
     consumer(service_authoring "${SOURCE_ROOT}/examples/rexx/service_authoring.crexx"
         "${authoring_dir}" RXDIAGRAM_AUTHORING_OK ${authoring_modules})
     run("Service authoring gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/authoring_gallery.py" "${authoring_dir}")
@@ -142,11 +150,10 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "uml")
         configure_file("${SOURCE_ROOT}/examples/${fixture}" "${uml_dir}/${fixture}" COPYONLY)
     endforeach()
     compile_module(examples/rexx/uml_objects)
-    compile_module(rexx/diagram_sequence)
     consumer(object_example "${SOURCE_ROOT}/examples/rexx/object_example.crexx" "${uml_dir}"
-        RXDIAGRAM_OBJECTS_OK "${diagram_shapes}" "${diagram_text}" "${uml_objects}")
+        RXDIAGRAM_OBJECTS_OK ${diagram_source_libraries} "${uml_objects}")
     consumer(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx" "${uml_dir}"
-        RXDIAGRAM_SEQUENCE_OK "${diagram_shapes}" "${diagram_text}" "${diagram_sequence}")
+        RXDIAGRAM_SEQUENCE_OK ${diagram_source_libraries} "${diagram_sequence}")
 endif()
 if(MODE STREQUAL "all")
     consumer(uml_contracts "${SOURCE_ROOT}/tests/uml_contracts.crexx" "${uml_dir}" RXDIAGRAM_UML_CONTRACTS_OK)
@@ -168,12 +175,8 @@ if(MODE STREQUAL "all")
     run("Rexx authoring geometry checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_authoring.py" "${authoring_dir}")
 endif()
 if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
-    set(positioners "${OUTPUT_ROOT}/imports/diagram_positioners")
-    run("Rexx positioner compile" "${TOOLS}/rxc" --no-exe-import -i "${OUTPUT_ROOT}/imports"
-        -o "${positioners}" "${SOURCE_ROOT}/rexx/diagram_positioners.crexx")
-    run("Rexx positioner assemble" "${TOOLS}/rxas" -o "${positioners}" "${positioners}")
     consumer(compare_positioners "${SOURCE_ROOT}/examples/rexx/compare_positioners.crexx"
-        "${OUTPUT_ROOT}/compare" RXDIAGRAM_COMPARE_OK "${positioners}")
+        "${OUTPUT_ROOT}/compare" RXDIAGRAM_COMPARE_OK "${diagram_positioners}")
     consumer(controlled_layout "${SOURCE_ROOT}/examples/rexx/controlled_layout.crexx"
         "${OUTPUT_ROOT}/compare" RXDIAGRAM_CONTROLLED_OK)
     run("refinement comparison gallery" "${PYTHON}" "${SOURCE_ROOT}/examples/refinement_gallery.py"
@@ -197,11 +200,11 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
         "${OUTPUT_ROOT}/compare/connector-styles.html" COPYONLY)
     if(MODE STREQUAL "all")
         consumer(positioning_slice "${SOURCE_ROOT}/tests/positioning_slice.crexx"
-            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_POSITIONING_OK "${positioners}")
+            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_POSITIONING_OK "${diagram_positioners}")
         consumer(frame_ports "${SOURCE_ROOT}/tests/frame_ports.crexx"
             "${OUTPUT_ROOT}/positioning" RXDIAGRAM_FRAME_PORTS_OK)
         consumer(compound_layout "${SOURCE_ROOT}/tests/compound_layout.crexx"
-            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_COMPOUND_OK "${positioners}")
+            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_COMPOUND_OK "${diagram_positioners}")
         consumer(constraint_refinement "${SOURCE_ROOT}/tests/constraint_refinement.crexx"
             "${OUTPUT_ROOT}/positioning" RXDIAGRAM_CONSTRAINT_REFINEMENT_OK)
         run("frame port geometry checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_frame_ports.py"

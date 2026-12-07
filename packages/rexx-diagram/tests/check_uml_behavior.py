@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -40,8 +41,16 @@ def artifacts(path):
         path_element = group.find(SVG + "path")
         assert ("marker-end" in path_element.attrib) == (span["head"] != "none")
         assert ("stroke-dasharray" in path_element.attrib) == (span["line"] != "solid")
+        if "path" in span:
+            commands = re.findall(r"([MLC])\s*([^MLC]+)", path_element.attrib["d"])
+            assert len(commands) == len(span["path"])
+            for (command, coordinates), (expected, *values) in zip(commands, span["path"]):
+                assert command == expected
+                assert list(map(float, coordinates.split())) == values
         label = group.find(SVG + "text")
         assert (label.text if label is not None else "") == span["label"]
+        if label is not None:
+            assert [float(label.attrib[axis]) for axis in ("x", "y")] == span["label_position"]
     return geometry, svg, nodes, spans
 
 
@@ -93,6 +102,16 @@ def check_activity(_geometry, _svg, nodes, spans):
     relation(spans["cannot-borrow"], "eligible", "explain", "[restricted]")
     relation(spans["issued"], "issue", "finish", "")
     relation(spans["explained"], "explain", "finish", "")
+    span = spans["explained"]
+    assert (span["style"], span["axis"]) == ("elbow", "vertical")
+    explain, merge = nodes["explain"], nodes["finish"]
+    x = explain["x"] + explain["width"] / 2
+    y = merge["y"] + merge["height"] / 2
+    assert span["path"] == [
+        ["M", x, explain["y"] + explain["height"]],
+        ["L", x, y],
+        ["L", merge["x"] + merge["width"], y],
+    ]
 
 
 def check_state_machine(_geometry, _svg, nodes, spans):
@@ -100,8 +119,18 @@ def check_state_machine(_geometry, _svg, nodes, spans):
     relation(spans["catalogued"], "start", "available", "")
     relation(spans["checkout"], "available", "borrowed", "checkout [eligible] / set due date")
     relation(spans["returned"], "borrowed", "awaiting", "check in [hold exists] / notify member")
+    relation(spans["cancelled"], "awaiting", "available", "hold expires / release copy")
     relation(spans["withdraw"], "available", "retired", "withdraw [damaged]")
     relation(spans["remove"], "retired", "end", "remove record")
+    span = spans["cancelled"]
+    assert (span["style"], span["axis"]) == ("curved", "horizontal")
+    (move, sx, sy), (curve, c1x, c1y, c2x, c2y, tx, ty) = span["path"]
+    awaiting, available = nodes["awaiting"], nodes["available"]
+    assert (move, curve) == ("M", "C")
+    assert sx == awaiting["x"] and sy == awaiting["y"] + awaiting["height"] / 2
+    assert tx == available["x"] + available["width"] / 2 and ty == available["y"] + available["height"]
+    assert c1y == sy and tx < c1x < sx
+    assert c2x == tx and ty < c2y < sy
 
 
 def check_communication(_geometry, _svg, nodes, spans):
@@ -113,9 +142,33 @@ def check_communication(_geometry, _svg, nodes, spans):
     relation(spans["create"], "desk", "ledger", "1.1: record checkout", head="open")
     relation(spans["stored"], "ledger", "desk", "1.2: confirm loan", head="open")
     relation(spans["receipt"], "desk", "member", "2: issue receipt", head="open")
-    assert spans["create"]["points"][0][1] < spans["record"]["points"][0][1] < spans["stored"]["points"][0][1]
-    assert spans["create"]["points"][0][0] < spans["create"]["points"][1][0]
-    assert spans["stored"]["points"][0][0] > spans["stored"]["points"][1][0]
+    for link, first, reverse in (("counter", "request", "receipt"), ("record", "create", "stored")):
+        for id_, side, direction in ((first, -1, 1), (reverse, 1, -1)):
+            lo, hi = message_on_link(spans[link], spans[id_], side, direction, 10)
+            assert math.isclose(lo, 0.18) and math.isclose(hi, 0.82)
+            # Both numbered captions have clear air on the outside of their arrows.
+            x, y = spans[id_]["label_position"]
+            assert math.isclose(x, sum(point[0] for point in spans[id_]["points"]) / 2)
+            assert math.isclose(y, spans[link]["points"][0][1] + (-16 if side < 0 else 24))
+
+
+def message_on_link(link, message, side, direction, distance):
+    (x, y), (end_x, end_y) = link["points"]
+    length = math.hypot(end_x - x, end_y - y)
+    ux, uy = (end_x - x) / length, (end_y - y) / length
+    nx, ny = -uy * side, ux * side
+    start, end = message["points"]
+    for px, py in (start, end):
+        assert math.isclose((px - x) * nx + (py - y) * ny, distance, abs_tol=1e-8), message
+    t1, t2 = ((ux * (px - x) + uy * (py - y)) / length for px, py in (start, end))
+    assert 0 < t1 < 1 and 0 < t2 < 1 and (t2 - t1) * direction > 0, message
+    cx, cy = message["label_position"]
+    dx = cx - (start[0] + end[0]) / 2
+    dy = cy - 4 - (start[1] + end[1]) / 2
+    assert math.isclose(dx * ux + dy * uy, 0, abs_tol=1e-8), message
+    assert dx * nx + dy * ny >= 10, message
+    assert message["head"] == "open"
+    return min(t1, t2), max(t1, t2)
 
 
 def check_interaction_overview(_geometry, _svg, nodes, spans):
@@ -210,6 +263,98 @@ def render_success(vm, image, source, output):
     return artifacts(output)
 
 
+def render_failure(vm, image, source, output, line, diagnostic, column=None):
+    process = run(vm, image, source, output)
+    assert process.returncode != 0 and "RXDIAGRAM_UML_OK" not in process.stdout, process
+    location = f"{source}:{line}:" + (f"{column}:" if column is not None else "")
+    assert location + " " in process.stdout and diagnostic in process.stdout, process
+    assert list(output.iterdir()) == []
+
+
+def check_route_edits(source_root, vm, image, work):
+    content = (source_root / "examples" / "uml" / "activity.uml").read_text(encoding="utf-8")
+    old = "route explained elbow vertical\n"
+    edited = work / "activity-routes.uml"
+    edited.write_text(content.replace(old, ""), encoding="utf-8")
+    _, _, _, legacy = render_success(vm, image, edited, work / "activity-route-omitted")
+    for style, commands in (("straight", ["M", "L"]), ("elbow", ["M", "L", "L"]), ("curved", ["M", "C"])):
+        replacement = f"route explained {style} horizontal\nroute read-card curved vertical\n"
+        header, body = content.replace(old, "").split("\n", 1)
+        authored = header + "\n" + replacement + body
+        edited.write_text(authored, encoding="utf-8")
+        _, _, nodes, spans = render_success(vm, image, edited, work / f"activity-route-{style}")
+        route = spans["explained"]
+        relation(route, "explain", "finish", "")
+        assert (route["style"], route["axis"]) == (style, "horizontal")
+        assert [part[0] for part in route["path"]] == commands
+        if style == "straight":
+            assert route["points"] == legacy["explained"]["points"]
+        if style == "elbow":
+            (_, sx, sy), (_, bx, by), (_, tx, ty) = route["path"]
+            assert sx == nodes["explain"]["x"] and sy == nodes["explain"]["y"] + nodes["explain"]["height"] / 2
+            assert tx == nodes["finish"]["x"] + nodes["finish"]["width"] / 2 and ty == nodes["finish"]["y"]
+            assert (bx, by) == (tx, sy)
+        aligned = spans["read-card"]
+        assert (aligned["style"], aligned["axis"]) == ("curved", "vertical")
+        assert [part[0] for part in aligned["path"]] == ["M", "L"]
+        assert [part[1:] for part in aligned["path"]] == aligned["points"]
+        assert aligned["points"][0][0] == aligned["points"][1][0]
+
+    for index, (directive, diagnostic, column) in enumerate((
+        ("route scan curved", "unknown route relationship 'scan'", None),
+        ("route explained curved", "duplicate route for 'explained'", None),
+        ("route explained spline", "expected straight, elbow, curved", 17),
+        ("route explained elbow diagonal", "expected end of line, horizontal, vertical", 23),
+        ("route explained elbow vertical spare", "unexpected 'spare'", 32),
+    )):
+        failed = work / f"activity-invalid-route-{index}.uml"
+        failed.write_text(content + directive + "\n", encoding="utf-8")
+        render_failure(vm, image, failed, work / f"activity-invalid-route-{index}", content.count("\n") + 1, diagnostic, column)
+
+    state = (source_root / "examples" / "uml" / "state-machine.uml").read_text(encoding="utf-8")
+    loop = state + "transition pause borrowed borrowed renew\n"
+    authored = work / "state-machine-loop.uml"
+    authored.write_text(loop, encoding="utf-8")
+    _, _, _, spans = render_success(vm, image, authored, work / "state-machine-loop")
+    relation(spans["pause"], "borrowed", "borrowed", "renew")
+    assert len(spans["pause"]["points"]) == 4
+    authored.write_text(loop + "route pause curved\n", encoding="utf-8")
+    render_failure(vm, image, authored, work / "state-machine-invalid-loop", loop.count("\n") + 1, "self-transitions use loops")
+
+    communication = (source_root / "examples" / "uml" / "communication.uml").read_text(encoding="utf-8")
+    authored = work / "communication-invalid-route.uml"
+    authored.write_text(communication + "route request elbow\n", encoding="utf-8")
+    render_failure(vm, image, authored, work / "communication-invalid-route", communication.count("\n") + 1,
+                   "participant, link, message", 1)
+
+
+def check_communication_lanes(source_root, vm, image, work):
+    content = (source_root / "examples" / "uml" / "communication.uml").read_text(encoding="utf-8")
+    content += "message reconcile 3 counter desk reconcile loan\nmessage archive 4 record desk archive checkout\n"
+    for rotated in (False, True):
+        authored = work / f"communication-lanes-{rotated}.uml"
+        text = content
+        if rotated:
+            text = text.replace("participant desk 1 0", "participant desk 0 1")
+            text = text.replace("participant ledger 2 0", "participant ledger 1 2")
+        authored.write_text(text, encoding="utf-8")
+        _, _, _, spans = render_success(vm, image, authored, work / f"communication-lanes-{rotated}")
+        relation(spans["reconcile"], "desk", "member", "3: reconcile loan", head="open")
+        relation(spans["archive"], "desk", "ledger", "4: archive checkout", head="open")
+        for link, first, second, third, direction in (
+            ("counter", "request", "receipt", "reconcile", -1),
+            ("record", "create", "stored", "archive", 1),
+        ):
+            start, finish = spans[link]["points"]
+            if rotated:
+                assert finish[1] > start[1] and (finish[0] == start[0]) == (link == "counter")
+            _, first_tip = message_on_link(spans[link], spans[first], -1, 1, 10)
+            message_on_link(spans[link], spans[second], 1, -1, 10)
+            third_start, _ = message_on_link(spans[link], spans[third], -1, direction, 10 if rotated else 35)
+            if rotated:
+                assert first_tip < third_start
+
+
 def check_cases(source_root, vm, image, existing):
     with tempfile.TemporaryDirectory(prefix="crexx-uml-behavior-") as temporary:
         work = Path(temporary)
@@ -246,10 +391,9 @@ def check_cases(source_root, vm, image, existing):
             failed.write_text(content.replace(old, new), encoding="utf-8")
             line = content[:content.index(old)].count("\n") + 1
             output = work / f"{kind}-invalid"
-            process = run(vm, image, failed, output)
-            assert process.returncode != 0 and "RXDIAGRAM_UML_OK" not in process.stdout, process
-            assert f"{failed}:{line}: " in process.stdout and diagnostic in process.stdout, process
-            assert list(output.iterdir()) == []
+            render_failure(vm, image, failed, output, line, diagnostic)
+        check_route_edits(source_root, vm, image, work)
+        check_communication_lanes(source_root, vm, image, work)
 
 
 def main():

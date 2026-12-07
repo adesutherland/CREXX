@@ -1,4 +1,4 @@
-uml 1 communication
+diagram 1 communication
 // Purpose: Follow the numbered loan messages on the links between the reader, desk and ledger.
 // Audience: Integration developer
 // Question: Who initiates message 1?

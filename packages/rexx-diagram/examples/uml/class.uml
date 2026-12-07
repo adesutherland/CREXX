@@ -1,4 +1,4 @@
-uml 1 class
+diagram 1 class
 // Purpose: Explain the types involved in recording a loan and the student specialisation.
 // Audience: Library application developer
 // Question: Which class records the due date?

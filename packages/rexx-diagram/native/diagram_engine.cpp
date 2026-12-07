@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <locale>
 #include <map>
@@ -34,6 +35,11 @@ constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"square", ConnectorStyle::Square},
     {"rounded", ConnectorStyle::Rounded},
     {"flowing", ConnectorStyle::Flowing},
+};
+constexpr std::pair<std::string_view, SpanStyle> span_styles[] = {
+    {"straight", SpanStyle::Straight},
+    {"elbow", SpanStyle::Elbow},
+    {"curved", SpanStyle::Curved},
 };
 struct SpacingPreset {
     std::string_view name;
@@ -208,9 +214,34 @@ std::vector<Point> resolve_anchored_boxes(const Snapshot &snapshot, const char *
     return origins;
 }
 struct ResolvedSpan {
-    std::vector<Point> points;
+    std::vector<PathCommand> path;
     Point label_position;
 };
+ResolvedSpan resolve_span_path(const Span &span, Point source, Point target) {
+    ResolvedSpan resolved{{{'M', source, {}, {}}, {'L', target, {}, {}}},
+        {(source.x + target.x) / 2, (source.y + target.y) / 2 - span_label_lift}};
+    if (!span.appearance || span.appearance->style == SpanStyle::Straight ||
+        near(source.x, target.x) || near(source.y, target.y))
+        return resolved;
+
+    const bool horizontal = span.appearance->axis == Axis::X;
+    const Point bend = horizontal ? Point{target.x, source.y} : Point{source.x, target.y};
+    if (span.appearance->style == SpanStyle::Elbow) {
+        resolved.path.insert(resolved.path.begin() + 1, PathCommand{'L', bend, {}, {}});
+        resolved.label_position.y = bend.y - span_label_lift;
+    } else {
+        // Place the controls along their respective legs toward the bend.
+        const auto toward_bend = [bend](Point endpoint) {
+            return Point{endpoint.x + (bend.x - endpoint.x) * (2.0 / 3.0),
+                         endpoint.y + (bend.y - endpoint.y) * (2.0 / 3.0)};
+        };
+        const auto control1 = toward_bend(source), control2 = toward_bend(target);
+        resolved.path.back() = {'C', target, control1, control2};
+        resolved.label_position = {(source.x + 3 * control1.x + 3 * control2.x + target.x) / 8,
+                                   (source.y + 3 * control1.y + 3 * control2.y + target.y) / 8 - span_label_lift};
+    }
+    return resolved;
+}
 std::vector<ResolvedSpan> resolve_spans(const Snapshot &snapshot, const char *operation) {
     const auto &spans = snapshot.input->spans;
     std::vector<ResolvedSpan> result;
@@ -227,13 +258,18 @@ std::vector<ResolvedSpan> resolve_spans(const Snapshot &snapshot, const char *op
                 fail(-1, operation, span.id, "resolved loop span turn is out of range");
             if (near(source.y, target.y) || outer <= rightmost)
                 fail(-1, operation, span.id, "resolved loop span has coincident bends");
-            result.push_back({{source, {outer, source.y}, {outer, target.y}, target},
+            result.push_back({{{'M', source, {}, {}}, {'L', {outer, source.y}, {}, {}},
+                {'L', {outer, target.y}, {}, {}}, {'L', target, {}, {}}},
                 {(source.x + outer) / 2, source.y - span_label_lift}});
         } else {
             if (near(source, target))
                 fail(-1, operation, span.id, "resolved span endpoints coincide");
-            result.push_back({{source, target},
-                {(source.x + target.x) / 2, (source.y + target.y) / 2 - span_label_lift}});
+            result.push_back(resolve_span_path(span, source, target));
+        }
+        if (span.caption_offset) {
+            auto &label = result.back().label_position;
+            label.x += span.caption_offset->x;
+            label.y += span.caption_offset->y;
         }
     }
     return result;
@@ -1103,6 +1139,11 @@ std::string_view connector_style_name(ConnectorStyle style) {
         if (value == style) return name;
     throw std::logic_error("invalid connector style");
 }
+std::string_view span_style_name(SpanStyle style) {
+    for (const auto &[name, value] : span_styles)
+        if (value == style) return name;
+    throw std::logic_error("invalid span style");
+}
 const SpacingPreset &connector_spacing_preset(ConnectorSpacing mode) {
     for (const auto &preset : connector_spacing_presets)
         if (preset.mode == mode) return preset;
@@ -1137,6 +1178,19 @@ void serialize_path(std::ostream &geometry, const std::vector<PathCommand> &path
         geometry << ']';
     }
     geometry << ']';
+}
+void draw_world_path(std::ostream &svg, const std::vector<PathCommand> &path) {
+    svg << " d=\"";
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (i) svg << ' ';
+        const auto &command = path[i];
+        svg << command.op;
+        if (command.op == 'C')
+            svg << command.control1.x << ' ' << command.control1.y << ' '
+                << command.control2.x << ' ' << command.control2.y << ' ';
+        svg << command.end.x << ' ' << command.end.y;
+    }
+    svg << '"';
 }
 void serialize_node_drawing(std::ostream &geometry, const NodeDrawing &drawing) {
     geometry << ",\"shape\":" << json(drawing.shape) << ",\"drawing\":{\"outline\":";
@@ -1261,10 +1315,8 @@ void draw_span(std::ostream &svg, const Span &span, const ResolvedSpan &resolved
     if (guide) svg << " opacity=\"0.5\"";
     if (span.line != SpanLine::Solid) svg << " stroke-dasharray=\"5 4\"";
     draw_arrow_end(svg, span.head);
-    svg << " d=\"M" << resolved.points.front().x << ' ' << resolved.points.front().y;
-    for (std::size_t i = 1; i < resolved.points.size(); ++i)
-        svg << " L" << resolved.points[i].x << ' ' << resolved.points[i].y;
-    svg << "\"/>";
+    draw_world_path(svg, resolved.path);
+    svg << "/>";
     if (!span.label.empty()) {
         const auto label = resolved.label_position;
         svg << "<text x=\"" << label.x << "\" y=\"" << label.y << "\" text-anchor=\"middle\" font-family=\""
@@ -1282,13 +1334,22 @@ void serialize_span(std::ostream &geometry, const std::vector<Node> &nodes,
              << ",\"source_offset\":[" << span.source_offset.x << ',' << span.source_offset.y
              << "],\"target_offset\":[" << span.target_offset.x << ',' << span.target_offset.y
              << "],\"points\":[";
-    for (std::size_t i = 0; i < resolved.points.size(); ++i) {
+    for (std::size_t i = 0; i < resolved.path.size(); ++i) {
         if (i) geometry << ',';
-        geometry << '[' << resolved.points[i].x << ',' << resolved.points[i].y << ']';
+        const auto point = resolved.path[i].end;
+        geometry << '[' << point.x << ',' << point.y << ']';
     }
     geometry << "],\"label\":" << json(span.label) << ",\"line\":\""
              << (span.line == SpanLine::Guide ? "guide" : span.line == SpanLine::Dashed ? "dashed" : "solid")
              << "\",\"head\":\"" << arrow_marker(span.head).name << '"';
+    if (span.appearance) {
+        geometry << ",\"style\":\"" << span_style_name(span.appearance->style)
+                 << "\",\"axis\":\"" << (span.appearance->axis == Axis::X ? "horizontal" : "vertical")
+                 << "\",\"path\":";
+        serialize_path(geometry, resolved.path);
+    }
+    if (span.caption_offset)
+        geometry << ",\"caption_offset\":[" << span.caption_offset->x << ',' << span.caption_offset->y << ']';
     if (!span.label.empty())
         geometry << ",\"label_position\":[" << resolved.label_position.x << ',' << resolved.label_position.y << ']';
     geometry << '}';
@@ -1312,6 +1373,16 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         left = std::min(left, p.x - extent); top = std::min(top, p.y - extent);
         right = std::max(right, p.x + extent); bottom = std::max(bottom, p.y + extent);
     };
+    const auto path_bounds = [&](const std::vector<PathCommand> &path, double extent) {
+        for (const auto &command : path) {
+            bounds(command.end, extent);
+            // The control polygon contains the full Bézier segment.
+            if (command.op == 'C') {
+                bounds(command.control1, extent);
+                bounds(command.control2, extent);
+            }
+        }
+    };
     for (const auto &frame : snapshot.containers) {
         bounds(frame.position);
         bounds({frame.position.x + frame.width, frame.position.y + frame.height});
@@ -1325,14 +1396,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     for (const auto &edge : snapshot.edges) {
         for (Point p : edge.points) bounds(p);
         const auto &path = paths.emplace_back(connector_path(snapshot, edge, style, blocked_frames(snapshot, edge)));
-        for (const auto &command : path) {
-            bounds(command.end);
-            // The control polygon contains the full Bézier segment.
-            if (command.op == 'C') {
-                bounds(command.control1);
-                bounds(command.control2);
-            }
-        }
+        path_bounds(path, 0);
     }
     const auto &spans = snapshot.input->spans;
     const auto &boxes = snapshot.input->anchored_boxes;
@@ -1343,8 +1407,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     for (std::size_t i = 0; i < spans.size(); ++i) {
         const auto &span = spans[i];
         const auto &resolved = resolved_spans[i];
-        for (const auto point : resolved.points) bounds(point, connector_stroke_width / 2);
-        if (span.head != ArrowHead::None) bounds(resolved.points.back(), arrow_extent);
+        path_bounds(resolved.path, connector_stroke_width / 2);
+        if (span.head != ArrowHead::None) bounds(resolved.path.back().end, arrow_extent);
         if (!span.label.empty()) {
             const auto label = resolved.label_position;
             const auto half_width = span_label_width(span.label) / 2;
@@ -1407,16 +1471,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             << "\" fill=\"none\" stroke=\"" << theme.connector
             << "\" stroke-width=\"" << connector_stroke_width << '"';
         draw_arrow_end(svg, edge.head);
-        svg << " d=\"";
-        for (const auto &command : paths[i]) {
-            if (command.op != 'M') svg << ' ';
-            svg << command.op;
-            if (command.op == 'C')
-                svg << command.control1.x << ' ' << command.control1.y << ' '
-                    << command.control2.x << ' ' << command.control2.y << ' ';
-            svg << command.end.x << ' ' << command.end.y;
-        }
-        svg << "\"/>\n";
+        draw_world_path(svg, paths[i]);
+        svg << "/>\n";
     }
     if (!spans.empty()) {
         geometry << ",\"spans\":[";
@@ -1806,6 +1862,39 @@ void Document::add_span(std::string id, const std::string &source, Point source_
     advance_revision(*this);
     spans_.push_back({std::move(id), std::move(label), source_index, target_index,
         source_offset, target_offset, line_style, head_style, loop_reach});
+}
+void Document::set_span_style(const std::string &id, std::string_view style, std::string_view axis_name) {
+    constexpr auto operation = "set_span_style";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid span ID");
+    const auto index = object_index(spans_, id);
+    if (!index) fail(-1, operation, id, "unknown span ID");
+    auto &span = spans_[*index];
+    if (span.loop_reach) fail(-1, operation, id, "loop span has a fixed path");
+    const auto found = std::find_if(std::begin(span_styles), std::end(span_styles),
+        [style](const auto &entry) { return entry.first == style; });
+    if (found == std::end(span_styles))
+        fail(-1, operation, id, "unknown span style (use straight, elbow or curved)");
+    if (axis_name != "horizontal" && axis_name != "vertical")
+        fail(-1, operation, id, "unknown span axis (use horizontal or vertical)");
+    const auto axis = axis_name == "horizontal" ? Axis::X : Axis::Y;
+    const auto value = found->second;
+    if (span.appearance && span.appearance->style == value && span.appearance->axis == axis) return;
+    advance_revision(*this);
+    span.appearance = SpanAppearance{value, axis};
+}
+void Document::set_span_caption_offset(const std::string &id, Point offset) {
+    constexpr auto operation = "set_span_caption_offset";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid span ID");
+    const auto index = object_index(spans_, id);
+    if (!index) fail(-1, operation, id, "unknown span ID");
+    if (!bounded(offset))
+        fail(-1, operation, id, "caption offset must be finite and within the world limit");
+    auto &previous = spans_[*index].caption_offset;
+    if (previous && previous->x == offset.x && previous->y == offset.y) return;
+    advance_revision(*this);
+    previous = offset;
 }
 void Document::add_anchored_box(std::string id, const std::string &owner, Point offset, double width,
     double height, std::string fill, std::string stroke) {

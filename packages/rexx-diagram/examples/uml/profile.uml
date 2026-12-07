@@ -1,4 +1,4 @@
-uml 1 profile
+diagram 1 profile
 // Purpose: Explain how the LendingPolicy vocabulary extends UML for the circulation domain.
 // Audience: Domain modeller
 // Question: Which profile does Circulation apply?

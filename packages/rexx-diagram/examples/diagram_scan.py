@@ -11,7 +11,7 @@ from diagram_curve_geometry import CHORD_MAX_ERROR, Primitive, contact_tolerance
 from diagram_inspector import (
     SVG, PORT_TOLERANCE, InspectionError, Segment, collection, compare_pair, enclosing_frame_boxes,
     enclosing_frames, geometry_values, matches_point, measure_frame_clearances, orthogonal_route,
-    owner_box, reject_svg_overrides, rendered_path, svg_collection, svg_frame_ports, svg_values,
+    owner_box, reject_svg_overrides, rendered_path, span_path, svg_collection, svg_frame_ports, svg_values,
 )
 from diagram_scorecard import check_outline
 
@@ -173,6 +173,7 @@ class Drawing:
             self.read_owner(id_)
         if self.markers.keys() != {key for key in self.ports if key[0] in self.frames}:
             raise InspectionError("SVG frame marker IDs differ from geometry frame ports")
+        self.span_commands = {}
         self.read_overlays()
         self.routes, self.segments, self.primitives = {}, {}, {}
         self.attachments, self.commands = {}, {}
@@ -247,11 +248,10 @@ class Drawing:
         for id_, span in self.spans.items():
             context = f"Span {id_!r}"
             points = native_points(span, context)
-            expected = [["M" if i == 0 else "L", *point] for i, point in enumerate(points)]
             paths = self.span_groups[id_].findall(SVG + "path")
             if len(paths) != 1:
                 raise InspectionError(f"{context}: expected one SVG path")
-            rendered_path(paths[0], expected, context)
+            self.span_commands[id_] = rendered_path(paths[0], span_path(span), context)
             check_arrow(paths[0], span.get("head"), context)
             for role, point in (("source", points[0]), ("target", points[-1])):
                 owner = span.get(role)
@@ -522,17 +522,15 @@ def select_region(drawing, region):
     hits = {id_: region_hit(commands, region) for id_, commands in drawing.commands.items()}
     ids = sorted(id_ for id_, hit in hits.items() if hit)
     uncertain = sorted(id_ for id_, hit in hits.items() if hit is None)
-    spans = []
-    for id_, span in sorted(drawing.spans.items()):
-        points = native_points(span, f"Span {id_!r}")
-        if any(line_hits_box(first, second, region) for first, second in zip(points, points[1:])):
-            spans.append(id_)
+    span_hits = {id_: region_hit(commands, region) for id_, commands in drawing.span_commands.items()}
+    spans = sorted(id_ for id_, hit in span_hits.items() if hit)
     boxes = sorted(id_ for id_, box in drawing.boxes.items()
                    if intersect(tuple(box[key] for key in RECT_KEYS), region) is not None)
     ports = sorted(key for key, point in drawing.ports.items() if line_hits_box(point, point, region))
     return {"title": "Diagram region", "kind": "rect", "bounds": region, "region": region,
             "owners": owners, "edge_ids": ids,
             "possible_edge_ids": uncertain, "span_ids": spans, "anchored_box_ids": boxes,
+            "possible_span_ids": sorted(id_ for id_, hit in span_hits.items() if hit is None),
             "port_ids": ports, "elements": [drawing.groups[id_] for id_ in owners]
             + [drawing.paths[id_] for id_ in ids] + [drawing.span_groups[id_] for id_ in spans]
             + [drawing.box_elements[id_] for id_ in boxes]
@@ -561,7 +559,8 @@ def select(drawing, kind, value):
     if kind == "span":
         span = lookup(drawing.spans, value, "span")
         owners = sorted({span["source"], span["target"]})
-        points = native_points(span, value)
+        commands = drawing.span_commands[value]
+        points = (p for command in commands for p in zip(command[1::2], command[2::2]))
         # Keep the owners as context. Allow room for a centered native caption.
         boxes = [bounds_for(points), *(drawing.owner_bounds[owner] for owner in owners)]
         if span["label"]:
