@@ -207,8 +207,6 @@ int rxas_optimisation_census(Assembler_Context *context,
             pass_add_candidate(census, RXAS_PASS_LOCAL_FIXED_REGISTER);
         if (opcode == OP_CNOP)
             pass_add_candidate(census, RXAS_PASS_LOCAL_CNOP);
-        if (opcode == OP_SWAP_REG_REG)
-            pass_add_candidate(census, RXAS_PASS_LOCAL_SWAP_PACK);
         if (opcode == OP_SETFLAGS_REG_INT || opcode == OP_LOAD_REG_INT)
             pass_add_candidate(census, RXAS_PASS_LOCAL_CALL_PACK);
         if (opcode == OP_NULL_REG)
@@ -245,8 +243,6 @@ int rxas_optimisation_census(Assembler_Context *context,
             pass_add_candidate(census, RXAS_PASS_M07_STORAGE_DIAGNOSTIC);
             pass_add_candidate(census, RXAS_PASS_DIAGNOSTIC_FLOW_DUMP);
         }
-        if (opcode == OP_SWAP_REG_REG)
-            pass_add_candidate(census, RXAS_PASS_K01_STORAGE_PERMUTATION);
         if (pass_is_linked_read_candidate(opcode))
             pass_add_candidate(census, RXAS_PASS_K02_K03_LINKED_READ);
         if (pass_is_compare_candidate(opcode))

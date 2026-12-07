@@ -153,7 +153,7 @@ replacePayloadLocal() .locals=5
    copy r0,a1
    br l95d
 l95c:
-   swap r0,a1
+   link r0,a1
 l95d:
    .srcstep 24 24 17 "object_reference_regression.crexx" 32 29 44 "  arg item = .LargePayload, label = .string"
    .meta "object_reference_regression.replacepayloadlocal.label"="b" ".string" a2

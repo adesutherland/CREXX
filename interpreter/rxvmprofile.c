@@ -943,11 +943,10 @@ void rxvm_profile_record_branch_at(rxvm_profile_state *state,
 static size_t rxvm_profile_trace_swap_pairs(
         const rxvm_profile_trace_record *record, size_t pairs[][2],
         size_t capacity) {
-    if (!record || !record->pc || !pairs || !capacity) return 0;
-    if (record->opcode != OP_SWAP_REG_REG) return 0;
-    pairs[0][0] = (record->pc + 1)->index;
-    pairs[0][1] = (record->pc + 2)->index;
-    return 1;
+    (void)record;
+    (void)pairs;
+    (void)capacity;
+    return 0;
 }
 
 static rxvm_profile_activation *rxvm_profile_find_activation(

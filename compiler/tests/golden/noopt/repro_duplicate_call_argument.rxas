@@ -33,12 +33,12 @@ main() .locals=6
    .traceevent "V" 6 "R" "S" "r" 1 5 5 0 "text" ""
    .traceevent "V" 6 "R" "S" "r" 1 5 5 0 "text" ""
    load r3,2
-   setflags r1,256
-   swap r4,r1
+   link r4,r1
+   setflags r4,256
    copy r5,r4
    setflags r5,256
    call r2,combine_text(),r3
-   swap r1,r4
+   unlink r4
    .traceevent "F" 4 "R" "S" "r" 2 5 5 0 "combine_text" ""
    say r2
    .srcstep 6 6 17 "repro_duplicate_call_argument.crexx" 10 3 11 "  say text"

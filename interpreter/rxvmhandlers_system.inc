@@ -1155,7 +1155,10 @@ RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
             if ((ARITY_) > 3) explicit_args__[3] = REG_OP(6);                  \
             if (explicit_called__->start == SIZE_MAX) {                        \
                 RXVM_INSTRUMENTATION_CALL(                                      \
-                        RXVM_PROFILE_CALL_DIRECT_BYTECODE, explicit_called__,  \
+                        explicit_called__->binarySpace                          \
+                            ? RXVM_PROFILE_CALL_DIRECT_BYTECODE                 \
+                            : RXVM_PROFILE_CALL_DIRECT_NATIVE,                  \
+                        explicit_called__,                                      \
                         (ARITY_), RXVM_PROFILE_FRAME_NONE_FAILED,               \
                         RXVM_PROFILE_CALL_UNRESOLVED, current_frame,            \
                         current_module->module_number, VM_CANONICAL_INDEX(pc),  \
@@ -1165,13 +1168,18 @@ RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
             }                                                                   \
             if (!explicit_called__->binarySpace) {                             \
                 RXVM_INSTRUMENTATION_CALL(                                      \
-                        RXVM_PROFILE_CALL_DIRECT_NATIVE, explicit_called__,    \
-                        (ARITY_), RXVM_PROFILE_FRAME_NONE_FAILED,               \
-                        RXVM_PROFILE_CALL_INVALID, current_frame,               \
+                        RXVM_PROFILE_CALL_DIRECT_NATIVE, explicit_called__,     \
+                        (ARITY_), RXVM_PROFILE_FRAME_NO_CHILD_NATIVE,           \
+                        RXVM_PROFILE_CALL_SUCCESS, current_frame,               \
                         current_module->module_number, VM_CANONICAL_INDEX(pc),  \
                         0, 0);                                                  \
-                SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED,                       \
-                               "fixed direct calls require a bytecode target"); \
+                RXVM_INSTRUMENTATION_NATIVE_BEGIN(explicit_called__);           \
+                RXVM_SCOPED_NATIVE_CALL(explicit_called__, (ARITY_),            \
+                                           explicit_args__, explicit_result__,  \
+                                           signal_value);                       \
+                RXVM_INSTRUMENTATION_NATIVE_END();                              \
+                INTERRUPT_FROM_RXPA_SIGNAL(signal_value);                       \
+                RXVM_EXTERNAL_SAFEPOINT();                                      \
                 DISPATCH;                                                       \
             }                                                                   \
             if (context->initialized_module_count != context->num_modules &&  \

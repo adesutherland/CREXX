@@ -296,13 +296,12 @@ struct stack_frame {
     struct uniplugin *unicode;
     char unicode_loaded_here;
     value **baselocals; /* Initial / base / fixed local pointers */
-    value **locals;     /* Locals pointer mapping (after swaps / links) */
-    uint32_t *local_identity; /* Unique slot permutation, independent of linked value pointers */
+    value **locals;     /* Locals pointer mapping (after links) */
 };
 
 #if UINTPTR_MAX == UINT64_MAX
-typedef char rxvm_stack_frame_must_remain_184_bytes[
-        sizeof(stack_frame) == 184u ? 1 : -1];
+typedef char rxvm_stack_frame_must_remain_176_bytes[
+        sizeof(stack_frame) == 176u ? 1 : -1];
 #endif
 
 #ifdef NDEBUG  // RELEASE

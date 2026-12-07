@@ -42,11 +42,8 @@ main() .locals=6
    minattrs r2,r1
    attrlink r5,r2,r1
    .traceevent "V" 6 "R" "S" "r" 5 5 5 0 "s" ""
-   load r3,1
    setflags r5,256
-   swap r4,r5
-   call r0,rxfnsb.upper(),r3
-   swap r5,r4
+   call1 r0,rxfnsb.upper(),r5
    unlink r5
    .traceevent "F" 4 "R" "S" "r" 0 5 5 0 "upper" ""
    .traceevent "A" 6 "R" "S" "r" 0 5 5 0 "c" ""

@@ -21,14 +21,11 @@ main() .locals=11
    .traceevent "L" 4 "R" "S" "r" 3 3 3 0 "" ""
    load r4,"echo EXPOSE_OK"
    .traceevent "L" 4 "R" "S" "r" 4 3 3 0 "" ""
-   load r10,0
-   call r5,_rxsysb._noredir(),r10
+   call r5,_rxsysb._noredir()
    .traceevent "F" 4 "R" "O" "r" 5 3 3 0 "_noredir" ""
-   load r10,0
-   call r6,_rxsysb._noredir(),r10
+   call r6,_rxsysb._noredir()
    .traceevent "F" 4 "R" "O" "r" 6 3 3 0 "_noredir" ""
-   load r10,0
-   call r7,_rxsysb._noredir(),r10
+   call r7,_rxsysb._noredir()
    .traceevent "F" 4 "R" "O" "r" 7 3 3 0 "_noredir" ""
    load r8,"userid"
    .traceevent "L" 4 "R" "S" "r" 8 3 3 0 "" ""
@@ -39,9 +36,9 @@ main() .locals=11
    setflags r5,256
    setflags r6,256
    setflags r7,256
-   swap r9,r1
+   link r9,r1
    call r0,_rxsysb._address(),r2
-   swap r1,r9
+   unlink r9
    .traceevent "F" 4 "R" "I" "r" 0 3 3 0 "_address" ""
    .traceevent "A" 6 "R" "I" "r" 0 3 3 0 "rc" ""
    .srcstep 4 4 17 "address_expose.crexx" 6 3 9 "  return"

@@ -124,7 +124,7 @@ mutateArrayLocal() .locals=6
    copy r0,a1
    br l82d
 l82c:
-   swap r0,a1
+   link r0,a1
 l82d:
    .srcstep 16 16 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
    minattrs r0,1
@@ -132,11 +132,8 @@ l82d:
    minattrs r0,1
    attrlink r4,r0,1
    .traceevent "V" 6 "R" "S" "r" 4 16 16 0 "value" ""
-   load r2,1
    setflags r4,256
-   swap r3,r4
-   call r5,rxfnsb.upper(),r2
-   swap r4,r3
+   call1 r5,rxfnsb.upper(),r4
    unlink r4
    .traceevent "F" 4 "R" "S" "r" 5 16 16 0 "upper" ""
    scopy r1,r5
@@ -186,11 +183,8 @@ mutateArrayRef() .locals=6
    minattrs a1,2
    attrlink r1,a1,2
    .traceevent "V" 6 "R" "S" "r" 1 22 22 0 "value" ""
-   load r3,1
    setflags r1,256
-   swap r4,r1
-   call r5,rxfnsb.upper(),r3
-   swap r1,r4
+   call1 r5,rxfnsb.upper(),r1
    unlink r1
    .traceevent "F" 4 "R" "S" "r" 5 22 22 0 "upper" ""
    scopy r2,r5

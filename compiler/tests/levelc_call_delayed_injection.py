@@ -32,15 +32,12 @@ def run(command, cwd, log_path, expect_failure=False):
 
 def queue_snippet(base, line, description, condition=2):
     return (
-        f'   load r{base},4\n'
+        f'   load r{base},{condition}\n'
+        f'   load r{base + 1},"{description}"\n'
+        f'   load r{base + 2},{line}\n'
         f'   setflags a3,256\n'
-        f'   swap r{base + 1},a3\n'
-        f'   load r{base + 2},{condition}\n'
-        f'   load r{base + 3},"{description}"\n'
-        f'   load r{base + 4},{line}\n'
-        f'   setflags r{base + 3},768\n'
-        f'   call r{base + 5},§rexxactivation.rexxactivationarguments.queuecallcondition(),r{base}\n'
-        f'   swap a3,r{base + 1}\n')
+        f'   setflags r{base + 1},768\n'
+        f'   call4 r{base + 3},§rexxactivation.rexxactivationarguments.queuecallcondition(),a3,r{base},r{base + 1},r{base + 2}\n')
 
 
 def append_queue_import(assembly):
@@ -62,8 +59,7 @@ def inject_policy(assembly):
         "__rxcp_levelc_call_trap_dispatch() .locals=", body_start)
     body = assembly[body_start:body_end]
     pattern = re.compile(
-        r"   call r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),r\d+\n"
-        r"   swap a3,r\d+\n")
+        r"   call3 r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),[^\n]+\n")
     matches = list(pattern.finditer(body))
     if len(matches) != 2:
         raise RuntimeError(f"expected two CALL ON policy sites, found {len(matches)}")
@@ -86,7 +82,7 @@ def inject_boundaries(assembly, sites_description):
         "__rxcp_levelc_call_trap_dispatch() .locals=", body_start)
     body = assembly[body_start:body_end]
     policies = list(re.finditer(
-        r"   call r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),r\d+\n",
+        r"   call3 r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),[^\n]+\n",
         body))
     if len(policies) != len(sites_description):
         raise RuntimeError(
@@ -118,7 +114,7 @@ def inject_after_signal_override(assembly, line, description):
         "__rxcp_levelc_call_trap_dispatch() .locals=", body_start)
     body = assembly[body_start:body_end]
     policies = list(re.finditer(
-        r"   call r\d+,§rexxactivation\.rexxactivationarguments\.setsignalpolicy\(\),r\d+\n",
+        r"   call3 r\d+,§rexxactivation\.rexxactivationarguments\.setsignalpolicy\(\),[^\n]+\n",
         body))
     if not policies:
         raise RuntimeError("SIGNAL override has no policy write")
@@ -142,11 +138,9 @@ def inject_lifecycle(assembly):
         "__rxcp_levelc_call_trap_dispatch() .locals=", body_start)
     body = assembly[body_start:body_end]
     on = re.search(
-        r"   call r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),r\d+\n"
-        r"   swap a3,r\d+\n", body)
+        r"   call3 r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),[^\n]+\n", body)
     off = re.search(
-        r"   call r\d+,§rexxactivation\.rexxactivationarguments\.setsignalpolicy\(\),r\d+\n"
-        r"   swap a3,r\d+\n", body)
+        r"   call3 r\d+,§rexxactivation\.rexxactivationarguments\.setsignalpolicy\(\),[^\n]+\n", body)
     first = re.search(r'   load r\d+,"first"\n', body)
     after_first = first and re.search(r"   say r\d+\n", body[first.end():])
     body_calls = list(re.finditer(
@@ -213,7 +207,7 @@ def inject_buffered_halt(assembly):
         "__rxcp_levelc_call_trap_dispatch() .locals=", body_start)
     body = assembly[body_start:body_end]
     policy = re.search(
-        r"   call r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),r\d+\n",
+        r"   call3 r\d+,§rexxactivation\.rexxactivationarguments\.setcallpolicy\(\),[^\n]+\n",
         body)
     if policy is None:
         raise RuntimeError("HALT fixture has no CALL ON policy")

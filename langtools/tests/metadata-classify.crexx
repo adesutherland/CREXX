@@ -34,9 +34,9 @@ formatprojection: procedure = .void
   arg image_ref = reference .binary
   image = dereference image_ref
   /* Published execution features do not change the selected callable ABI. */
-  broken = image; <at..u32>(12) broken = 255
+  broken = image; <at..u32>(12) broken = 4095
   call ordinary(reference broken,'known RXBIN007 execution feature bits accepted')
-  broken = image; <at..u32>(12) broken = <at..u32>(12) image <or> 256
+  broken = image; <at..u32>(12) broken = <at..u32>(12) image <or> 4096
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
   call check(pos('invalid RXBIN007 header',reader.error()) > 0,'unknown RXBIN007 feature bit refuses')
   opaque = record(reference image,15,'classify.other','unrelated')

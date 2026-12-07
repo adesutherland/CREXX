@@ -42,7 +42,7 @@ The assembler processes source files through a pipelined, pseudo-two-pass archit
    - Instruction names are derived from `binutils/include/rxops.h`, with a
      public-source filter for bytecode/runtime-only entries (`INULL`,
      `INTERRUPT`, and `IUNKNOWN` remain internal opcode-table entries and are
-     deliberately rejected as RXAS mnemonics). All 535 opcodes (`0..534`) are
+     deliberately rejected as RXAS mnemonics). All 534 opcodes (`0..533`) are
      contiguously partitioned into six `RxOpCapability` blocks (`RXOP_CAP_CORE`,
      `RXOP_CAP_DECIMAL`, `RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`,
      `RXOP_CAP_CONCURRENCY`, and `RXOP_CAP_REFLECTION`) mirrored by

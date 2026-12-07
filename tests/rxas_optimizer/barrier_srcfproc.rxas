@@ -1,7 +1,0 @@
-* srcfprocsel consumes an opaque factory argument register block.
-
-main() .locals=4
-    swap r1,r2
-    resolvefactory r0,"rxsig1|example.iface|.example..iface|",r3
-    swap r1,r2
-    ret

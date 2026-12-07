@@ -193,15 +193,16 @@ static char *format_direct_call_instruction(char ret_type,
                    ret_type, ret_num, call_name, count_register);
 }
 
-static int fixed_call_local_bytecode(ASTNode *node) {
+static int fixed_call_target_eligible(ASTNode *node) {
     Symbol *symbol;
     SymbolNode *definition;
-    ASTNode *body;
 
-    if (!node || !node->symbolNode || !node->symbolNode->symbol ||
-        is_interface_member_call(node) || is_interface_factory_call(node)) return 0;
+    if (!node || is_interface_member_call(node) || is_interface_factory_call(node)) return 0;
+    if (!node->symbolNode || !node->symbolNode->symbol) {
+        return node->node_string != 0 && node->node_string_length > 0;
+    }
     symbol = node->symbolNode->symbol;
-    if (sym_nond(symbol) <= 0) return 0;
+    if (sym_nond(symbol) <= 0) return 1;
     definition = sym_trnd(symbol, 0);
     if (!definition || !definition->node) return 0;
     switch (definition->node->node_type) {
@@ -209,12 +210,60 @@ static int fixed_call_local_bytecode(ASTNode *node) {
         case METHOD:
         case FACTORY:
         case MATCH:
-            break;
+            return 1;
         default:
             return 0;
     }
-    body = ast_chld(definition->node, INSTRUCTIONS, NOP);
-    return body && body->node_type != NOP;
+}
+
+static char *resolve_direct_call_name(ASTNode *node) {
+    if (node->symbolNode) {
+        int use_mangled = 0;
+        Symbol *fsym = node->symbolNode->symbol;
+        if (fsym && sym_nond(fsym) > 0) {
+            SymbolNode *defsn = sym_trnd(fsym, 0);
+            if (defsn && defsn->node &&
+                (defsn->node->node_type == METHOD ||
+                 defsn->node->node_type == FACTORY ||
+                 defsn->node->node_type == MATCH)) {
+                use_mangled = 1;
+            }
+        }
+        if (use_mangled) return sym_mngd_frnm(fsym);
+        {
+            int is_imported = 0;
+            if (fsym) {
+                SymbolNode *defsn = sym_trnd(fsym, 0);
+                if (defsn && defsn->node && defsn->node->node_type == PROCEDURE) {
+                    if (ast_chld(defsn->node, INSTRUCTIONS, NOP)->node_type == NOP) {
+                        is_imported = 1;
+                    }
+                }
+            }
+            if (is_imported) return sym_frnm(fsym);
+            if (node->node_string &&
+                rxcp_source_symbol_is_qualified(node->node_string, node->node_string_length)) {
+                return strdup(fsym->name);
+            }
+            if (node->node_string) {
+                size_t start = 0;
+                size_t len = node->node_string_length;
+                char *call_name;
+                if (len >= 2 &&
+                    (node->node_string[0] == '\'' || node->node_string[0] == '\"') &&
+                    node->node_string[len - 1] == node->node_string[0]) {
+                    start = 1;
+                    len -= 2;
+                }
+                call_name = malloc(len + 1);
+                memcpy(call_name, node->node_string + start, len);
+                call_name[len] = 0;
+                return call_name;
+            }
+            return strdup(fsym->name);
+        }
+    }
+    return mprintf("%.*s", (int)node->node_string_length, node->node_string);
 }
 
 static int fixed_call_argument_status(ASTNode *argument, int *flags) {
@@ -241,7 +290,7 @@ static int fixed_call_eligible(ASTNode *node) {
     ASTNode *earlier;
     int arity = 0;
 
-    if (!fixed_call_local_bytecode(node)) return 0;
+    if (!fixed_call_target_eligible(node)) return 0;
     for (argument = node->child; argument; argument = argument->sibling) {
         arity++;
         if (arity > 4) return 0;
@@ -924,77 +973,59 @@ void emit_expression(ASTNode *node, void *payload) {
                 n = n->sibling;
             }
 
-            /* Now step through the arguments - marshalling them in order and
-             * setting argument flags as required */
+            /* Now step through the arguments - marshalling them in order via
+             * link/unlink into dedicated window slots and setting flags */
             n = child1;
             i = node->additional_registers + 1; /* The first one is the number of arguments */
             while (!use_fixed_call && n) {
                 ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
-                int needs_swap = n->register_type != 'r' || n->register_num != i;
+                int needs_link = n->register_type != 'r' || n->register_num != i;
                 if (primary && primary != n) {
                     n = n->sibling;
                     i++;
                     continue;
                 }
-                k = 0; /* 1 if we need to settp */
-                j = 0; /* The required value of settp */
+                k = 0; /* 1 if we need to setflags */
+                j = 0; /* The required value of setflags */
 
                 /* Set value provided flag */
                 if (n->node_type != NOVAL) j |= REGTP_VAL;
 
-                /* Used for "pass be value" large (strings, objects) registers ONLY
+                /* Used for "pass by value" large (strings, objects) registers ONLY
                  * set (2) means that it is not a symbol so its value does not need
                  * preserving */
                 if (!n->is_ref_arg &&
                     (n->value_dims || n->target_type == TP_STRING || n->target_type == TP_OBJECT ||
                      n->target_type == TP_BINARY || n->target_type == TP_REFERENCE)) {
-                    k = 1; /* This means we will settp */
+                    k = 1;
                     if (!n->symbolNode) j |= REGTP_NOTSYM; /* Mark it as not a symbol */
                 }
 
-                /* Optional arguments need to use the settp flag */
+                /* Optional arguments need to use the setflags flag */
                 if (n->is_opt_arg) {
-                    k = 1; /* means we have to settp */
+                    k = 1;
                 }
 
-                if (k) { /* We need to settp */
-                    temp1 = mprintf("   setflags %c%d,%d\n",
-                                    n->register_type,
-                                    n->register_num,
-                                    j);
-                    output_append_text(node->output, temp1);
-                    free(temp1);
-                }
-
-                if (needs_swap) {
-                    /* We need to swap registers to get it right for the call */
-                    temp1 = mprintf("   swap r%d,%c%d\n",
+                if (needs_link) {
+                    temp1 = mprintf("   link r%d,%c%d\n",
                                     i, n->register_type, n->register_num);
                     output_append_text(node->output, temp1);
                     free(temp1);
+                }
 
-                    /* Map the call result through the restore-swap sequence so
-                     * it lands in the node's final register after marshalling
-                     * is unwound. */
-                    if (ret_type == 'r' && ret_num == i) {
-                        ret_type = n->register_type;
-                        ret_num = n->register_num;
-                    } else if (ret_type == n->register_type &&
-                               ret_num == n->register_num) {
-                        ret_type = 'r';
-                        ret_num = (int)i;
-                    }
+                if (k) {
+                    temp1 = mprintf("   setflags r%d,%d\n", i, j);
+                    output_append_text(node->output, temp1);
+                    free(temp1);
                 }
 
                 n = n->sibling; i++;
             }
 
-            /* A by-value occurrence may itself have been the shared source's
-             * original slot. Copy only after the primary has moved to its
-             * call slot, otherwise a later swap would discard that snapshot.
-             * Apply per-formal status after COPY, which copies value flags. */
+            /* Repeated arguments are snapshotted into their own unlinked call
+             * slots after primary marshalling. */
             n = child1;
             i = node->additional_registers + 1;
             while (!use_fixed_call && has_repeated_arguments && n) {
@@ -1019,31 +1050,7 @@ void emit_expression(ASTNode *node, void *payload) {
 
             /* Actual Call */
             if (use_fixed_call) {
-                char *call_name;
-                Symbol *fsym = node->symbolNode->symbol;
-                SymbolNode *defsn = sym_trnd(fsym, 0);
-                int use_mangled = defsn && defsn->node &&
-                                  (defsn->node->node_type == METHOD ||
-                                   defsn->node->node_type == FACTORY ||
-                                   defsn->node->node_type == MATCH);
-                if (use_mangled) call_name = sym_mngd_frnm(fsym);
-                else if (node->node_string &&
-                         rxcp_source_symbol_is_qualified(node->node_string,
-                                                         node->node_string_length)) {
-                    call_name = strdup(fsym->name);
-                } else if (node->node_string) {
-                    size_t start = 0;
-                    size_t len = node->node_string_length;
-                    if (len >= 2 &&
-                        (node->node_string[0] == '\'' || node->node_string[0] == '"') &&
-                        node->node_string[len - 1] == node->node_string[0]) {
-                        start = 1;
-                        len -= 2;
-                    }
-                    call_name = malloc(len + 1);
-                    memcpy(call_name, node->node_string + start, len);
-                    call_name[len] = 0;
-                } else call_name = strdup(fsym->name);
+                char *call_name = resolve_direct_call_name(node);
                 temp1 = format_fixed_call_instruction(ret_type,
                                                       ret_num,
                                                       call_name,
@@ -1092,58 +1099,8 @@ void emit_expression(ASTNode *node, void *payload) {
                                 ret_type, ret_num,
                                 node->additional_registers);
             }
-            else if (node->symbolNode) {
-                char *call_name;
-                int use_mangled = 0;
-                Symbol *fsym = node->symbolNode->symbol;
-                if (fsym && sym_nond(fsym) > 0) {
-                    SymbolNode *defsn = sym_trnd(fsym, 0);
-                    if (defsn && defsn->node &&
-                        (defsn->node->node_type == METHOD ||
-                         defsn->node->node_type == FACTORY ||
-                         defsn->node->node_type == MATCH)) {
-                        use_mangled = 1;
-                    }
-                }
-                if (use_mangled) call_name = sym_mngd_frnm(node->symbolNode->symbol);
-                else {
-                    int is_imported = 0;
-                    if (node->symbolNode->symbol) {
-                        SymbolNode *defsn = sym_trnd(node->symbolNode->symbol, 0);
-                        if (defsn && defsn->node && defsn->node->node_type == PROCEDURE) {
-                            if (ast_chld(defsn->node, INSTRUCTIONS, NOP)->node_type == NOP) {
-                                is_imported = 1;
-                            }
-                        }
-                    }
-                    if (is_imported) {
-                        call_name = sym_frnm(node->symbolNode->symbol);
-                    } else {
-                        /* For PROCEDURE, preserve case if possible */
-                        if (node->node_string && rxcp_source_symbol_is_qualified(node->node_string, node->node_string_length)) {
-                            call_name = strdup(node->symbolNode->symbol->name);
-                        } else if (node->node_string) {
-                            size_t start = 0;
-                            size_t len = node->node_string_length;
-                            if (len >= 2 && (node->node_string[0] == '\'' || node->node_string[0] == '\"') && node->node_string[len - 1] == node->node_string[0]) {
-                                start = 1;
-                                len -= 2;
-                            }
-                            call_name = malloc(len + 1);
-                            memcpy(call_name, node->node_string + start, len);
-                            call_name[len] = 0;
-                        } else call_name = strdup(node->symbolNode->symbol->name);
-                    }
-                }
-                temp1 = format_direct_call_instruction(ret_type,
-                                                       ret_num,
-                                                       call_name,
-                                                       node->additional_registers);
-                free(call_name);
-            } else {
-                char *call_name = mprintf("%.*s",
-                                          (int)node->node_string_length,
-                                          node->node_string);
+            else {
+                char *call_name = resolve_direct_call_name(node);
                 temp1 = format_direct_call_instruction(ret_type,
                                                        ret_num,
                                                        call_name,
@@ -1153,7 +1110,7 @@ void emit_expression(ASTNode *node, void *payload) {
             output_append_text(node->output, temp1);
             free(temp1);
 
-            /* Step through for swapping registers back */
+            /* Unlink staged call-window slots */
             n = child1;
             i = node->additional_registers + 1; /* First one is the number of arguments */
             while (n) {
@@ -1163,10 +1120,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 int staged_duplicate = primary && primary != n;
                 if (!use_fixed_call && !staged_duplicate &&
                     (n->register_type != 'r' || n->register_num != i)) {
-                    /* We need to swap registers */
-                    /* I have reversed arguments just for readability */
-                    temp1 = mprintf("   swap %c%d,r%d\n",
-                                    n->register_type, n->register_num, i);
+                    temp1 = mprintf("   unlink r%d\n", i);
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }

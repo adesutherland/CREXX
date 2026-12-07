@@ -19,7 +19,7 @@ void rxvm_addfunc(rxpa_libfunc, char *, char *, char *, char *);
 #if UINTPTR_MAX == UINT64_MAX
 /* Audited baseline geometry, independent of the reaper's layout decisions. */
 _Static_assert(sizeof(value) == 176, "retain baseline value geometry");
-_Static_assert(sizeof(stack_frame) == 184, "retain baseline frame geometry");
+_Static_assert(sizeof(stack_frame) == 176, "retain baseline frame geometry");
 _Static_assert(sizeof(rxvm_worker) == 40, "retain baseline worker prefix");
 _Static_assert(offsetof(rxvm_worker, reaper_countdown) == 36,
                "counter occupies former worker padding");
@@ -926,12 +926,12 @@ int main(int argc, char **argv) {
 #if UINTPTR_MAX == UINT64_MAX
     {
         /* One owned local plus a0; two globals are pointer mappings. The
-         * established nominal twenty-argument window yields 1,016 bytes. */
+         * established nominal twenty-argument window yields 912 bytes. */
         size_t frame_bytes = sizeof(stack_frame) + 24u *
-                (2u * sizeof(value *) + sizeof(uint32_t)) + 2u * sizeof(value);
+                (2u * sizeof(value *)) + 2u * sizeof(value);
         rxvm_memory_worker *previous = rxvm_memory_enter(context->worker.memory_worker);
         void *frame_class = rxvm_memory_alloc_bytes(NULL, frame_bytes);
-        CHECK(frame_bytes == 1016u && frame_class &&
+        CHECK(frame_bytes == 912u && frame_class &&
               rxvm_memory_capacity(frame_class) == 1024u,
               "baseline one-local/two-global frame remains in the one-KiB class");
         if (frame_class)

@@ -234,6 +234,22 @@ def bucket_field_controls():
 
 def linked_cfg_query(window, cfg, query):
     """Exact scalar call ABI after linking the retained tables._cfg field."""
+    if len(window) >= 2 and window[0][0] == "call2":
+        call, cleanup_cfg = window[:2]
+        if len(call[1]) != 4:
+            return False
+        _, target, recv_arg, _ = call[1]
+        return (target.lstrip("§") == f"llcfg.productions.{query}()"
+                and recv_arg == cfg
+                and cleanup_cfg == ("unlink", (cfg,)))
+    if len(window) >= 3 and window[0] == ("setflags", (cfg, "256")) and window[1][0] == "call2":
+        _, call, cleanup_cfg = window[:3]
+        if len(call[1]) != 4:
+            return False
+        _, target, recv_arg, _ = call[1]
+        return (target.lstrip("§") == f"llcfg.productions.{query}()"
+                and recv_arg == cfg
+                and cleanup_cfg == ("unlink", (cfg,)))
     if len(window) >= 6 and window[0][0] == "icopy":
         arg, load, bind, call, cleanup_recv, cleanup_cfg = window[:6]
         if load[0] != "load" or len(load[1]) != 2:
@@ -252,41 +268,46 @@ def linked_cfg_query(window, cfg, query):
                 and cleanup_cfg == ("unlink", (cfg,)))
     if len(window) < 6:
         return False
-    (load, flags, bind) = window[:3]
+    load, bind, flags = window[:3]
     if load[0] != "load" or len(load[1]) != 2 or load[1][1] != "2":
         return False
     count = load[1][0]
     if not re.fullmatch(r"r[0-9]+", count):
         return False
     receiver = f"r{int(count[1:]) + 1}"
-    if flags != ("setflags", (cfg, "256")) or bind != ("swap", (receiver, cfg)):
+    if bind != ("link", (receiver, cfg)) or flags != ("setflags", (receiver, "256")):
         return False
-    # A counted call needs no scalar swap when the actual already occupies
-    # count+2. Its receiver still moves into count+1 and is restored before
-    # unlinking the borrowed CFG field.
     if window[3][0] == "call" and len(window[3][1]) == 3:
         call, restore, unlink = window[3:6]
         _, target, actual_count = call[1]
         return (target.lstrip("§") == f"llcfg.productions.{query}()"
                 and actual_count == count
-                and restore == ("swap", (cfg, receiver))
+                and restore == ("unlink", (receiver,))
                 and unlink == ("unlink", (cfg,)))
-    if len(window) < 8 or window[3][0] != "swap" or len(window[3][1]) != 2:
+    if len(window) < 8 or window[3][0] != "link" or len(window[3][1]) != 2:
         return False
-    arg_swap, call, restore, unlink, arg_restore = window[3:8]
+    arg_link, call, restore, arg_restore, unlink = window[3:8]
     if call[0] != "call" or len(call[1]) != 3:
         return False
-    saved, production = arg_swap[1]
+    saved, _ = arg_link[1]
     _, target, actual_count = call[1]
     return (target.lstrip("§") == f"llcfg.productions.{query}()"
             and actual_count == count
             and saved == f"r{int(count[1:]) + 2}"
-            and restore == ("swap", (cfg, receiver))
-            and unlink == ("unlink", (cfg,))
-            and arg_restore == ("swap", (production, saved)))
+            and restore == ("unlink", (receiver,))
+            and arg_restore == ("unlink", (saved,))
+            and unlink == ("unlink", (cfg,)))
 
 
 def query_window_controls():
+    fixed = [("setflags", ("r2", "256")),
+             ("call2", ("r0", "§llcfg.productions.length()", "r2", "r8")),
+             ("unlink", ("r2",))]
+    require(linked_cfg_query(fixed, "r2", "length"), "fixed call2 linked CFG scalar control")
+    bad_fixed = fixed.copy()
+    bad_fixed[2] = ("unlink", ("r7",))
+    require(not linked_cfg_query(bad_fixed, "r2", "length"), "fixed call2 linked CFG scalar negative")
+
     direct = [("icopy", ("r6", "r8")), ("load", ("r4", "2")), ("link", ("r5", "r2")),
               ("call", ("r0", "§llcfg.productions.length()", "r4")),
               ("unlink", ("r5",)), ("unlink", ("r2",))]
@@ -298,25 +319,25 @@ def query_window_controls():
         bad[i] = change
         require(not linked_cfg_query(bad, "r2", "length"), f"direct linked CFG scalar negative {i}")
 
-    window = [("load", ("r4", "2")), ("setflags", ("r2", "256")),
-              ("swap", ("r5", "r2")), ("swap", ("r6", "r7")),
+    window = [("load", ("r4", "2")), ("link", ("r5", "r2")),
+              ("setflags", ("r5", "256")), ("link", ("r6", "r7")),
               ("call", ("r0", "§llcfg.productions.length()", "r4")),
-              ("swap", ("r2", "r5")), ("unlink", ("r2",)),
-              ("swap", ("r7", "r6"))]
+              ("unlink", ("r5",)), ("unlink", ("r6",)),
+              ("unlink", ("r2",))]
     require(linked_cfg_query(window, "r2", "length"), "linked CFG scalar control")
     counted = [*window[:3], ("call", ("r0", "§llcfg.productions.length()", "r4")),
-               *window[5:7]]
+               ("unlink", ("r5",)), ("unlink", ("r2",))]
     require(linked_cfg_query(counted, "r2", "length")
             and linked_cfg_query([*counted, ("icopy", ("r9", "r0"))], "r2", "length"),
             "counted CFG query retains its linked receiver when the scalar is already in place")
     for position, replacement in (
         (0, ("load", ("r4", "1"))),
-        (1, ("setflags", ("r2", "0"))),
-        (2, ("copy", ("r5", "r2"))),
-        (2, ("swap", ("r5", "r3"))),
+        (1, ("copy", ("r5", "r2"))),
+        (1, ("link", ("r5", "r3"))),
+        (2, ("setflags", ("r5", "0"))),
         (3, ("call", ("r0", "§foreign.length()", "r4"))),
         (3, ("call", ("r0", "§llcfg.productions.length()", "r7"))),
-        (4, ("copy", ("r2", "r5"))),
+        (4, ("unlink", ("r3",))),
         (5, ("unlink", ("r3",))),
     ):
         bad = counted.copy(); bad[position] = replacement
@@ -326,19 +347,19 @@ def query_window_controls():
             "counted CFG scalar must release its linked owner")
     for position, replacement in (
         (0, ("load", ("r4", "1"))),
-        (1, ("setflags", ("r2", "0"))),
-        (2, ("swap", ("r5", "r3"))),
+        (1, ("link", ("r5", "r3"))),
+        (2, ("setflags", ("r5", "0"))),
         (4, ("call", ("r0", "§foreign.length()", "r4"))),
-        (5, ("copy", ("r2", "r5"))),
-        (6, ("unlink", ("r3",))),
-        (7, ("swap", ("r7", "r9"))),
+        (5, ("unlink", ("r3",))),
+        (6, ("unlink", ("r9",))),
+        (7, ("unlink", ("r3",))),
     ):
         bad = window.copy(); bad[position] = replacement
         require(not linked_cfg_query(bad, "r2", "length"),
                 f"linked CFG scalar negative {position}")
     bad = window.copy()
-    bad[3] = ("swap", ("r9", "r7"))
-    bad[7] = ("swap", ("r7", "r9"))
+    bad[3] = ("link", ("r9", "r7"))
+    bad[6] = ("unlink", ("r9",))
     require(not linked_cfg_query(bad, "r2", "length"),
             "linked CFG scalar negative argument window")
 
@@ -505,7 +526,7 @@ def check(directory):
         first = signature[1].split("=", 1)[0]
         binding = re.search(rf'\.meta "{re.escape(name)}\.{re.escape(first)}"="b" "reference \.[^"]+" ([ar]\d+)\b', text)
         require(binding and (binding[1] == "a1" or any(
-                op in {"copy", "swap"} and args == (binding[1], "a1") for op, args in instructions(body(name)))),
+                op in {"copy", "link", "move"} and args == (binding[1], "a1") for op, args in instructions(body(name)))),
                 f"{name} must bind the incoming reference handle")
         require("LL_BORROW_OWNER:" in text, f"{name} lacks checked-owner refusal")
         forbidden = {"lllanguage.definition.automaton", "lllanguage.definition.tables",

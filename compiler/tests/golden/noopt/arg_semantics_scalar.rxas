@@ -153,15 +153,12 @@ shoutText() .locals=3
    scopy r0,a1
    br l103d
 l103c:
-   swap r0,a1
+   link r0,a1
 l103d:
    .srcstep 29 29 17 "arg_semantics_scalar.crexx" 39 3 21 "  text = upper(text)"
    .traceevent "V" 6 "R" "S" "r" 0 29 29 0 "text" ""
-   load r1,1
    setflags r0,256
-   swap r2,r0
-   call r2,rxfnsb.upper(),r1
-   swap r0,r2
+   call1 r0,rxfnsb.upper(),r0
    .traceevent "F" 4 "R" "S" "r" 0 29 29 0 "upper" ""
    .traceevent "A" 6 "R" "S" "r" 0 29 29 0 "text" ""
    .srcstep 30 30 17 "arg_semantics_scalar.crexx" 40 3 26 "  return text || \":local\""

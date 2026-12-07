@@ -45,6 +45,7 @@ canonicalpending: procedure = .binary
   /* Sort full integer values before the existing i32 key encoding. Packed
    * work buffers avoid boxed-array copies after every merge pass; keys is
    * read-only, preserving its ordinary public argument contract. */
+  result = .binary
   do while width < size
     first = 0
     do while first < size
@@ -74,11 +75,13 @@ canonicalpending: procedure = .binary
       end
       first = last
     end
-    assembler swap current,scratch
+    assembler move result,current
+    assembler move current,scratch
+    assembler move scratch,result
     if width >= size - width then width = size
     else width = width * 2
   end
-  result = .binary; call binresize result,size * 4
+  call binresize result,size * 4
   do out = 0 to size - 1
     value = <at..i64>(out * 8) current
     <at..i32>(out * 4) result = value

@@ -45,10 +45,10 @@ low_loop:
 
     /* Borrowed argument mutation must survive later frame destruction. */
     load r9,7
-    swap r32,r9
+    link r32,r9
     load r31,1
     call r0,mutate(),r31
-    swap r9,r32
+    unlink r32
     ieq r0,r9,12
     brf fail,r0
 

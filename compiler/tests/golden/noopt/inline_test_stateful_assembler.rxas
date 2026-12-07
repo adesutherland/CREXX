@@ -120,7 +120,7 @@ left_copy() .locals=2
    scopy r1,a1
    br l70d
 l70c:
-   swap r1,a1
+   link r1,a1
 l70d:
    .srcstep 18 18 17 "inline_test_stateful_assembler.crexx" 21 23 33 "  arg text = .string, len = .int"
    .meta "inline_test_stateful_assembler.left_copy.len"="b" ".int" a2

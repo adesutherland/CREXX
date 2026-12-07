@@ -6190,37 +6190,11 @@ int rxas_flow_prove_storage_permutation_round_trip(
     first_item = first_record ? first_record->queue_record : 0;
     second_item = second_record ? second_record->queue_record : 0;
     encoded_round_trip = first_instruction == second_instruction;
-    if (!first || !second || !first_record || !second_record ||
-        !first_item || !second_item || encoded_round_trip ||
-        !(flow_proof_exact_mapping_instruction(
-                first, first_item, OP_SWAP_REG_REG, 2) &&
-          flow_proof_exact_mapping_instruction(
-                second, second_item, OP_SWAP_REG_REG, 2))) {
-        plan->reason = RXAS_FLOW_PROOF_NOT_EXACT_STORAGE_PERMUTATION;
-        goto complete;
-    }
-    plan->first_record_id = first->record_id;
-    plan->second_record_id = second->record_id;
-    plan->expected_first_opcode = first->op->opcode;
-    plan->expected_second_opcode = second->op->opcode;
-    plan->deletion_count = encoded_round_trip ? 1 : 2;
-    if (!flow_proof_register(flow_proof_operand(first_item, 0),
-                             &plan->first_left) ||
-        !flow_proof_register(flow_proof_operand(first_item, 1),
-                             &plan->first_right) ||
-        !flow_proof_register(
-                flow_proof_operand(second_item, encoded_round_trip ? 2 : 0),
-                &plan->second_left) ||
-        !flow_proof_register(
-                flow_proof_operand(second_item, encoded_round_trip ? 3 : 1),
-                &plan->second_right) ||
-        flow_proof_same_register(plan->first_left, plan->first_right) ||
-        !flow_proof_same_unordered_register_pair(
-                plan->first_left, plan->first_right,
-                plan->second_left, plan->second_right)) {
-        plan->reason = RXAS_FLOW_PROOF_NOT_EXACT_STORAGE_PERMUTATION;
-        goto complete;
-    }
+    (void)first_item;
+    (void)second_item;
+    (void)encoded_round_trip;
+    plan->reason = RXAS_FLOW_PROOF_NOT_EXACT_STORAGE_PERMUTATION;
+    goto complete;
     if (!encoded_round_trip &&
         (first->record_id >= second->record_id ||
          !flow_proof_instruction_dominates(service, first, second))) {

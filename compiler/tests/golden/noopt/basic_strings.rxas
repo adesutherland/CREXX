@@ -43,11 +43,8 @@ main() .locals=10
    say r3
    .srcstep 7 7 17 "basic_strings.crexx" 11 1 14 "say length(c)"
    .traceevent "V" 6 "R" "S" "r" 2 7 7 0 "c" ""
-   load r4,1
    setflags r2,256
-   swap r5,r2
-   call r6,rxfnsb.length(),r4
-   swap r2,r5
+   call1 r6,rxfnsb.length(),r2
    itos r6
    .traceevent "F" 4 "R" "S" "r" 6 7 7 0 "length" ""
    say r6
@@ -57,26 +54,20 @@ main() .locals=10
    .traceevent "L" 4 "R" "I" "r" 6 8 8 0 "" ""
    load r7,5
    .traceevent "L" 4 "R" "I" "r" 7 8 8 0 "" ""
-   load r4,4
    setflags r2,256
-   swap r5,r2
    setflags r7,256
    setflags r8,512
-   call r9,rxfnsb.substr(),r4
-   swap r2,r5
+   call4 r9,rxfnsb.substr(),r2,r6,r7,r8
    .traceevent "F" 4 "R" "S" "r" 9 8 8 0 "substr" ""
    say r9
    .srcstep 9 9 17 "basic_strings.crexx" 13 1 20 "say pos(\"World\", c)"
    load r7,"World"
    .traceevent "L" 4 "R" "S" "r" 7 9 9 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 2 9 9 0 "c" ""
-   load r6,3
    setflags r7,768
    setflags r2,256
-   swap r8,r2
    setflags r9,0
-   call r5,rxfnsb.pos(),r6
-   swap r2,r8
+   call3 r5,rxfnsb.pos(),r7,r2,r9
    itos r5
    .traceevent "F" 4 "R" "S" "r" 5 9 9 0 "pos" ""
    say r5

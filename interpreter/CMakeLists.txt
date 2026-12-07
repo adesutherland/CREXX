@@ -2147,7 +2147,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
 endif()
 
 # With compacted RXAS 1.0 opcodes (no RESERVED_* tombstones), any opcode ID >=
-# OP_MAX_INSTRUCTIONS (535) in a stale or corrupted RXBIN 007 image must be
+# OP_MAX_INSTRUCTIONS (534) in a stale or corrupted RXBIN 007 image must be
 # rejected cleanly during module decoding before execution begins.
 add_custom_command(
         OUTPUT tests_retired_process_opcode_base.rxbin
@@ -2157,7 +2157,7 @@ add_custom_command(
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Assembling out-of-range opcode base fixture ...")
 set(_retired_process_opcode_bins)
-foreach(_retired_process_opcode IN ITEMS 535 682)
+foreach(_retired_process_opcode IN ITEMS 534 682)
     set(_retired_process_opcode_bin
             "tests_retired_process_opcode_${_retired_process_opcode}.rxbin")
     add_custom_command(
@@ -2176,7 +2176,7 @@ endforeach()
 add_custom_target(test_retired_process_opcode_bin ALL
         DEPENDS ${_retired_process_opcode_bins})
 add_dependencies(test_retired_process_opcode_bin rxbvm)
-foreach(_retired_process_opcode IN ITEMS 535 682)
+foreach(_retired_process_opcode IN ITEMS 534 682)
     crexx_add_vm_expected_failure_test(
             NAME retired_process_opcode_${_retired_process_opcode}_rxbvm
             RUNNER $<TARGET_FILE:rxbvm>

@@ -1,7 +1,0 @@
-* asserttype can signal, so it is an optimiser barrier.
-
-main() .locals=3
-    swap r1,r2
-    checktype r0,".object"
-    swap r1,r2
-    ret

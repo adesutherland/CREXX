@@ -120,7 +120,7 @@ CallEmitter: class
     arg destination = .string, symbol = .string, count = .int, receiver = ''
     index = .int
     if destination = '' then destination = 'r31'
-    if receiver <> '' then call line('swap r33,' || receiver)
+    if receiver <> '' then call line('link r33,' || receiver)
     call line('load r32,' || count)
     do index = 1 to count
       flags = 768
@@ -128,7 +128,7 @@ CallEmitter: class
       call line('setflags r' || (32 + index) || ',' || flags)
     end
     call line('call ' || destination || ',' || symbol || '(),r32')
-    if receiver <> '' then call line('swap r33,' || receiver)
+    if receiver <> '' then call line('unlink r33')
     do index = 1 to count
       call line('null r' || (32 + index))
     end
@@ -209,9 +209,9 @@ CallEmitter: class
       if kind = 6 then do
         call argument(2,'r3'); call line('setflags r34,768'); count = 2
       end
-      call line('swap r8,r33'); call line('load r32,' || count); call line('setflags r33,768')
+      call line('link r33,r8'); call line('load r32,' || count); call line('setflags r33,768')
       call line('call r31,' || symbol || '(),r32')
-      call line('swap r8,r33'); call line('null r33')
+      call line('unlink r33')
       if kind = 6 then call line('null r34')
     end
     else do

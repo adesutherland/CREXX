@@ -4537,7 +4537,6 @@ RX_INLINE stack_frame *frame_f(
     size_t pointer_bytes;
     size_t value_count;
     size_t value_bytes;
-    size_t identity_bytes;
     int i, j;
     size_t frame_size;
     value *value_buffer;
@@ -4630,10 +4629,8 @@ RX_INLINE stack_frame *frame_f(
             !rxvm_checked_size_mul(sizeof(value*), pointer_count, &pointer_bytes) ||
             !rxvm_checked_size_add(local_count, 1, &value_count) ||
             !rxvm_checked_size_mul(sizeof(value), value_count, &value_bytes) ||
-            !rxvm_checked_size_mul(sizeof(uint32_t), nominal_num_locals, &identity_bytes) ||
             !rxvm_checked_size_add(sizeof(stack_frame), pointer_bytes, &frame_size) ||
-            !rxvm_checked_size_add(frame_size, value_bytes, &frame_size) ||
-            !rxvm_checked_size_add(frame_size, identity_bytes, &frame_size)) {
+            !rxvm_checked_size_add(frame_size, value_bytes, &frame_size)) {
             return 0;
         }
 
@@ -4649,9 +4646,6 @@ RX_INLINE stack_frame *frame_f(
         this->baselocals = (value**)(this + 1);
         this->locals = this->baselocals + nominal_num_locals;
         value_buffer = (value*)(this->locals + nominal_num_locals);
-        /* value contains uint32_t members, so its array's end also aligns the
-         * identity array. Keep values at their existing alignment/offset. */
-        this->local_identity = (uint32_t*)(value_buffer + value_count);
 
         /* Link Locals */
 #ifdef CREXX_VM_PROFILING
@@ -4808,9 +4802,6 @@ RX_INLINE stack_frame *frame_f(
     this->procedure = procedure;
     this->reference_lifetime_flags = 0;
     this->caller_arg_base = UINT32_MAX;
-    /* Both complete frame extents were checked against INT_MAX above. Reset
-     * every active slot on reuse, including globals, a0 and incoming aliases. */
-    for (i = 0; i < num_locals; i++) this->local_identity[i] = (uint32_t)i;
 #ifdef CREXX_VM_PROFILING
     rxvm_profile_record_frame_phase(
             RXVM_PROFILE_FRAME_FINALIZE,
@@ -4940,167 +4931,6 @@ static void complete_root_arguments(rxvm_context *context, stack_frame *frame) {
     free_external_entry_arguments(frame);
 }
 
-/* Reverse canonical compiler call-window swaps using unique slot identities.
- * LINK/UNLINK rebind a slot without changing its permutation identity; SWAP
- * moves that identity with the binding. Value pointers can be duplicated or
- * replace owned bases, so they cannot identify the inverse permutation.
- * Values are not copied or reset: arg expose and reference mutations survive. */
-static int rxvm_restore_call_argument_mapping(
-        stack_frame *caller, size_t arg_base, size_t arg_count
-#ifdef CREXX_VM_PROFILING
-        , size_t *restored_slots
-#endif
-        ) {
-    size_t arg;
-    size_t source;
-
-#ifdef CREXX_VM_PROFILING
-    if (restored_slots) *restored_slots = 0;
-#endif
-    if (!caller || !arg_count) return 1;
-    if (arg_base > caller->number_locals ||
-        arg_count > caller->number_locals - arg_base) return 0;
-
-    for (arg = 0; arg < arg_count; arg++) {
-        size_t slot = arg_base + arg;
-        if (caller->local_identity[slot] == slot) continue;
-
-        for (source = 0; source < caller->number_locals; source++) {
-            if (caller->local_identity[source] == slot) break;
-        }
-        if (source == caller->number_locals) return 0;
-
-        {
-            value *mapped = caller->locals[slot];
-            uint32_t identity = caller->local_identity[slot];
-            caller->locals[slot] = caller->locals[source];
-            caller->locals[source] = mapped;
-            caller->local_identity[slot] = caller->local_identity[source];
-            caller->local_identity[source] = identity;
-#ifdef CREXX_VM_PROFILING
-            if (restored_slots) (*restored_slots)++;
-#endif
-        }
-    }
-
-    return 1;
-}
-
-/* A native call has no child frame to carry caller_arg_base.  If a branch
- * handler remains in the interrupted frame, recover the call window from the
- * canonical CALL/DCALL, factory-selector or fused-call count operand on that
- * cold signal path. Factory selection can fail before a child frame exists. */
-static int rxsignal_restore_interrupted_call_argument_mapping(
-        stack_frame *frame, rxinteger interrupted_module,
-        rxinteger interrupted_address
-#ifdef CREXX_VM_PROFILING
-        , int *window_observed, size_t *restored_slots
-#endif
-        ) {
-    bin_space *space;
-    size_t address;
-    size_t count_reg;
-    rxinteger count;
-    int opcode;
-
-#ifdef CREXX_VM_PROFILING
-    if (window_observed) *window_observed = 0;
-    if (restored_slots) *restored_slots = 0;
-#endif
-    if (!frame || !frame->procedure || !frame->procedure->binarySpace) return 1;
-    space = frame->procedure->binarySpace;
-    if (!space->module || interrupted_module != (rxinteger)space->module->module_number) return 1;
-    if (interrupted_address < 0) return 1;
-
-    address = (size_t)interrupted_address;
-    if (address >= space->inst_size) return 0;
-    opcode = space->binary[address].instruction.opcode;
-    if (opcode != OP_CALL_REG_FUNC_REG &&
-        opcode != OP_RESOLVEFACTORY_REG_STRING_REG &&
-        opcode != OP_DCALL_REG_REG_REG) return 1;
-#ifdef CREXX_VM_PROFILING
-    if (window_observed) *window_observed = 1;
-#endif
-    if (space->inst_size - address < 4) return 0;
-
-    count_reg = space->binary[address + 3].index;
-    if (count_reg >= frame->number_locals || !frame->locals[count_reg]) return 0;
-    count = frame->locals[count_reg]->int_value;
-    if (count < 0 || (uintmax_t)count > (uintmax_t)SIZE_MAX) return 0;
-
-    return rxvm_restore_call_argument_mapping(frame, count_reg + 1,
-                                               (size_t)count
-#ifdef CREXX_VM_PROFILING
-                                               , restored_slots
-#endif
-                                               );
-}
-
-static int rxvm_restore_caller_call_argument_mapping(stack_frame *callee
-#ifdef CREXX_VM_PROFILING
-        , size_t *restored_slots
-#endif
-        ) {
-#ifdef CREXX_VM_PROFILING
-    if (restored_slots) *restored_slots = 0;
-#endif
-    if (!callee || !callee->parent) return 1;
-    if (callee->invocation) {
-        int64_t call_module, call_address;
-        rxvm_invoke_origin(callee->invocation, &call_module, &call_address);
-        /* The owned target window has no caller-register base. Restore the
-         * coordinator's interrupted native-service window by its real opcode,
-         * including fused forms, using the existing identity permutation owner. */
-        return rxsignal_restore_interrupted_call_argument_mapping(
-                callee->parent, (rxinteger)call_module, (rxinteger)call_address
-#ifdef CREXX_VM_PROFILING
-                , NULL, restored_slots
-#endif
-                );
-    }
-    if (callee->caller_arg_base == UINT32_MAX) return 1;
-    return rxvm_restore_call_argument_mapping(callee->parent,
-                                              (size_t)callee->caller_arg_base,
-                                              callee->number_args
-#ifdef CREXX_VM_PROFILING
-                                              ,
-                                              restored_slots);
-#else
-                                              );
-#endif
-}
-
-static int rxsignal_restore_branch_call_argument_mapping(
-        stack_frame *current, const interrupt_entry *handler,
-        rxinteger interrupted_module, rxinteger interrupted_address
-#ifdef CREXX_VM_PROFILING
-        , rxvm_profile_state *profile
-#endif
-        ) {
-    int mapping_restored;
-#ifdef CREXX_VM_PROFILING
-    int window_observed = 0;
-    size_t restored_slots = 0;
-#endif
-
-    if (!current || !handler || current != handler->frame) return 1;
-    mapping_restored = rxsignal_restore_interrupted_call_argument_mapping(
-            current, interrupted_module, interrupted_address
-#ifdef CREXX_VM_PROFILING
-            ,
-            &window_observed, &restored_slots);
-#else
-            );
-#endif
-#ifdef CREXX_VM_PROFILING
-    if (profile && profile->enabled)
-        rxvm_profile_record_signal_native_restore_at(
-                profile, window_observed, (uint64_t)restored_slots,
-                !mapping_restored);
-#endif
-    return mapping_restored;
-}
-
 static void rxvm_checked_frame_fault(stack_frame *, unsigned char, rxinteger, rxinteger, value *, const value *);
 
 static stack_frame *rxsignal_unwind_to_frame(
@@ -5116,36 +4946,16 @@ static stack_frame *rxsignal_unwind_to_frame(
     size_t retirements = 0u;
 #ifdef CREXX_VM_PROFILING
     uint64_t frames_discarded = 0;
-    uint64_t windows_restored = 0;
-    uint64_t slots_restored = 0;
-    int restoration_failed = 0;
     uint64_t unwind_time_ns = 0;
 #endif
 
     if (!target) return current;
 
     while (current && current != target) {
-        int mapping_restored;
-#ifdef CREXX_VM_PROFILING
-        size_t restored_slots = 0;
-#endif
         discard = current;
         current = current->parent;
-        mapping_restored = rxvm_restore_caller_call_argument_mapping(
-                discard
-#ifdef CREXX_VM_PROFILING
-                , &restored_slots
-#endif
-                );
 #ifdef CREXX_VM_PROFILING
         frames_discarded++;
-        if (discard->invocation || discard->caller_arg_base != UINT32_MAX) windows_restored++;
-        slots_restored += restored_slots;
-        if (!mapping_restored) restoration_failed = 1;
-#endif
-        assert(mapping_restored);
-        (void)mapping_restored;
-#ifdef CREXX_VM_PROFILING
         if (profile && profile->enabled) {
             if (!unwind_time_ns) unwind_time_ns = rxvm_profile_timestamp(profile);
             if (profile->panel) rxvm_profile_panel_cancel_return();
@@ -5162,8 +4972,7 @@ static stack_frame *rxsignal_unwind_to_frame(
 #ifdef CREXX_VM_PROFILING
     if (profile && profile->enabled)
         rxvm_profile_record_signal_unwind_at(
-                profile, frames_discarded, windows_restored, slots_restored,
-                restoration_failed);
+                profile, frames_discarded, 0, 0, 0);
 #endif
 
     return current ? current : target;
@@ -6293,33 +6102,9 @@ typedef int instructions;
 #ifdef RXVM_RESEARCH_JIT_SWITCH
 RX_INLINE void rxvm_jit_swap_frame_slots(stack_frame *frame, size_t first, size_t second) {
     value *saved_value = frame->locals[first];
-    uint32_t saved_identity = frame->local_identity[first];
     frame->locals[first] = frame->locals[second];
     frame->locals[second] = saved_value;
-    frame->local_identity[first] = frame->local_identity[second];
-    frame->local_identity[second] = saved_identity;
 }
-
-#define RXVM_SWAP_PAIR(first_, second_)                                        \
-    do {                                                                       \
-        rxvm_jit_swap_frame_slots(current_frame, REG_IDX(first_), REG_IDX(second_)); \
-        RXVM_INSTRUMENTATION_SWAP(current_frame, REG_IDX(first_),               \
-                                  REG_IDX(second_));                            \
-    } while (0)
-#else
-#define RXVM_SWAP_PAIR(first_, second_)                                        \
-    do {                                                                       \
-        value *swap_value__ = REG_OP(first_);                                  \
-        uint32_t swap_identity__ =                                             \
-                current_frame->local_identity[REG_IDX(first_)];                \
-        REG_OP(first_) = REG_OP(second_);                                      \
-        REG_OP(second_) = swap_value__;                                        \
-        current_frame->local_identity[REG_IDX(first_)] =                       \
-                current_frame->local_identity[REG_IDX(second_)];               \
-        current_frame->local_identity[REG_IDX(second_)] = swap_identity__;      \
-        RXVM_INSTRUMENTATION_SWAP(current_frame, REG_IDX(first_),               \
-                                  REG_IDX(second_));                            \
-    } while (0)
 #endif
 
 typedef enum rxvm_handler_result {
@@ -6473,7 +6258,6 @@ static RXVM_HELPER_NOINLINE int rxvm_jit_enter_native_call(
         rxvm_jit_call_boundary *boundary__ = (boundary_);                       \
         if (boundary__ && (!boundary__->native_call_filter || pc == boundary__->native_call_filter) && \
             boundary__->native_entries->published &&                            \
-            ((form_) != RXVM_JIT_SWAPPED_CALL || boundary__->native_entries->report) && \
             boundary__->generation == context->semantic_generation &&           \
             boundary__->module_count == context->num_modules && !context->link_dirty) { \
             rxvm_jit_call_entry_cache *cache__ = boundary__->native_entries;     \
@@ -9114,12 +8898,6 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     if (signal_handler.response == RXSIGNAL_RESPONSE_BRANCH ||
         signal_handler.response == RXSIGNAL_RESPONSE_BRANCH_VALUE ||
         signal_handler.response == RXSIGNAL_RESPONSE_CALL_BRANCH) {
-        if (!rxsignal_restore_branch_call_argument_mapping(
-                current_frame, &signal_handler, (rxinteger)current_module->module_number,
-                (rxinteger)diagnostic_address RXVM_PROFILE_UNWIND_STATE)) {
-            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_RXBIN_CORRUPTION,
-                                          "Invalid interrupted call mapping");
-        }
         VM_ACTIVATE_FRAME(rxsignal_unwind_to_frame(context, current_frame, signal_handler.frame,
                 last_interrupt, last_interrupted_module[last_interrupt],
                 last_interrupted_address[last_interrupt], interrupt_object[last_interrupt],

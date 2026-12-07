@@ -2719,17 +2719,9 @@ RXVM_HANDLER(RET_STRING,
 
 )
 
-RXVM_HANDLER(MOVE_REG_REG, VM_ADVANCE(2); /* Deprecated */
+RXVM_HANDLER(MOVE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MOVE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             move_value(op1R, op2R);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SWAP_REG_REG, VM_ADVANCE(2); /* Deprecated */
-            DEBUG("TRACE - SWAP R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            RXVM_SWAP_PAIR(1, 2);
             DISPATCH;
 
 

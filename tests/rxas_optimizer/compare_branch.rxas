@@ -216,11 +216,11 @@ join_retained_call_value:
     call r8,consume_bool(),r3
     ret
 
-* On the false path SWAP moves the result into the one-register window r4.
+* On the false path LINK aliases the result into the one-register window r4.
 case_call_window_swap_observes_result() .locals=9
     ieq r5,r1,39
     brt retain_unswapped_call_value,r5
-    swap r4,r5
+    link r4,r5
 retain_unswapped_call_value:
     load r3,1
     call r8,consume_bool(),r3

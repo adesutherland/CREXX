@@ -312,6 +312,19 @@ static int call_argument_symbol_register(ASTNode *argument) {
     return symbol->register_num;
 }
 
+static int call_argument_symbol_register_repeated(ASTNode *first,
+                                                  ASTNode *argument,
+                                                  int reg) {
+    ASTNode *current;
+
+    if (reg < 0) return 0;
+    for (current = first; current; current = current->sibling) {
+        if (current == argument) continue;
+        if (call_argument_symbol_register(current) == reg) return 1;
+    }
+    return 0;
+}
+
 static int reserve_call_window_at(ASTNode *call, int base) {
     ASTNode *argument;
     int *reserved;
@@ -328,7 +341,8 @@ static int reserve_call_window_at(ASTNode *call, int base) {
 
     for (argument = call->child; argument; argument = argument->sibling, position++) {
         slot = base + position;
-        if (call_argument_symbol_register(argument) == slot) continue;
+        if (call_argument_symbol_register(argument) == slot &&
+            !call_argument_symbol_register_repeated(call->child, argument, slot)) continue;
         if (!take_reg_exact(call->scope, slot)) goto failed;
         reserved[reserved_count++] = slot;
     }

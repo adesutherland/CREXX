@@ -319,7 +319,6 @@ RxOpBindingAction rxop_binding_action(int opcode) {
         case OP_LOAD_REG_REG:
         case OP_LINK_REG_REG: return RXOP_BINDING_LINK;
         case OP_UNLINK_REG: return RXOP_BINDING_UNLINK;
-        case OP_SWAP_REG_REG: return RXOP_BINDING_SWAP;
         case OP_LINKARG_REG_INT:
         case OP_LINKARG_REG_REG_INT:
             return RXOP_BINDING_ARGUMENT;
@@ -1223,13 +1222,6 @@ static const RxOpCallCause call_counted_causes[] = {
     CALL_CAUSE_CALLBACKS(PROVIDER, PROPAGATED_CALL, NULL, PROVIDER, PROVIDER_INVOKED, \
                          RXOP_CALLBACK_INVOCATION)
 };
-static const RxOpCallCause call_fixed_causes[] = {
-    CALL_TARGET_CAUSE,
-    CALL_CAUSE(TARGET_KIND, STATIC_NAMES, "NOT_IMPLEMENTED", TARGET, FIXED_TARGET_NATIVE),
-    CALL_FRAME_CAUSES,
-    CALL_CAUSE_CALLBACKS(PROVIDER, PROPAGATED_CALL, NULL, PROVIDER, BYTECODE_PROVIDER_INVOKED, \
-                         RXOP_CALLBACK_INVOCATION)
-};
 #undef CALL_FRAME_CAUSES
 #undef CALL_TARGET_CAUSE
 #undef CALL_CAUSE
@@ -1246,10 +1238,7 @@ RxOpCallCauseContract rxop_call_cause_contract(int opcode) {
         return result;
     }
     result.state = RXOP_CALL_CAUSES_KNOWN;
-    if (call.actual_operands[0]) {
-        result.causes = call_fixed_causes;
-        result.count = sizeof(call_fixed_causes) / sizeof(*call_fixed_causes);
-    } else if (opcode == OP_CALL_REG_FUNC_REG || opcode == OP_DCALL_REG_REG_REG) {
+    if (opcode == OP_CALL_REG_FUNC_REG || opcode == OP_DCALL_REG_REG_REG) {
         /* These handlers check rxvm_call_count_fits after initializer return.
          * Legacy fused mapped calls currently have no such separate check;
          * their invalid frame extent remains the FRAME_LAYOUT obligation. */
@@ -1856,7 +1845,6 @@ static int callback_binding_only(int opcode) {
         n = (size_t)(colon - recipe);
         if (!((n == 4u && !memcmp(recipe, "link", n)) ||
               (n == 6u && !memcmp(recipe, "unlink", n)) ||
-              (n == 4u && !memcmp(recipe, "swap", n)) ||
               (n == 9u && !memcmp(recipe, "linkindex", n)) ||
               (n == 12u && !memcmp(recipe, "linkindexreg", n)) ||
               (n == 8u && !memcmp(recipe, "argument", n)) ||
@@ -2055,7 +2043,6 @@ const char *rxop_binding_recipe(int opcode) {
         case OP_LOAD_REG_REG:
         case OP_LINK_REG_REG: return "link:1:2";
         case OP_UNLINK_REG: return "unlink:1";
-        case OP_SWAP_REG_REG: return "swap:1:2";
         case OP_LINKARG_REG_INT: return "argument:1:2";
         case OP_LINKARG_REG_REG_INT: return "argumentadd:1:2:3";
         case OP_REFLINK_REG_REG: return "reference:1:2";

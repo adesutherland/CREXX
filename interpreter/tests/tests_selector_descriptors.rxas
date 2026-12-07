@@ -16,11 +16,11 @@ main() .locals=6
    dcall r0,r0,r1
 
    load r1,1
-   setflags r0,256
-   swap r2,r0
+   link r2,r0
+   setflags r2,256
    resolvemethod r3,r2,"rxsig1|describe|.string|"
    dcall r3,r3,r1
-   swap r0,r2
+   unlink r2
 
    seq r4,r3,"dynamic-ok"
    brf fail,r4

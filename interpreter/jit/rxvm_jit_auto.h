@@ -18,8 +18,6 @@ enum {
 typedef enum rxvm_jit_general_call_form {
     RXVM_JIT_FIXED_CALL = 0,
     RXVM_JIT_COUNTED_CALL,
-    RXVM_JIT_SWAPPED_CALL,
-    RXVM_JIT_TYPED_SWAPPED_CALL,
     RXVM_JIT_TYPED_COUNTED_CALL
 } rxvm_jit_general_call_form;
 #endif
@@ -111,7 +109,7 @@ typedef enum rxvm_auto_op {
     AUTO_OP_CMP_RRI,
     AUTO_OP_CMP_RIR,
     AUTO_OP_ICHKRNG,
-    /* Object attributes, links, references, flags, swaps */
+    /* Object attributes, links, references, flags */
     AUTO_OP_ASSERT_INIT,
     AUTO_OP_IS_INIT,
     AUTO_OP_LINKATTR1,
@@ -129,12 +127,12 @@ typedef enum rxvm_auto_op {
     AUTO_OP_MINATTRS,
     AUTO_OP_SETATTRS,
     AUTO_OP_ELIDED_LINKREF,
+    AUTO_OP_LINK,
     AUTO_OP_LINKREF,
     AUTO_OP_REFVALID,
     AUTO_OP_REFSAME,
     AUTO_OP_SETTP,
     AUTO_OP_GETANDTP,
-    AUTO_OP_SWAP,
     AUTO_OP_NULL_INT,
     AUTO_OP_NULL_BOXED,
     AUTO_OP_LOAD_STR,
@@ -184,9 +182,7 @@ typedef enum rxvm_auto_cmp {
 typedef enum rxvm_auto_call_kind {
     AUTO_CALL_FIXED = 0,
     AUTO_CALL_COUNTED,
-    AUTO_CALL_SWAPPED,
-    AUTO_CALL_TYPED_COUNTED,
-    AUTO_CALL_TYPED_SWAPPED
+    AUTO_CALL_TYPED_COUNTED
 } rxvm_auto_call_kind;
 
 typedef struct rxvm_auto_inst {
@@ -227,7 +223,6 @@ typedef struct rxvm_auto_proc_desc {
     uint32_t min_written_args; /* max written/linked formal arg ordinal (0..16) */
     uint32_t nominal_slots;  /* total slots in warm stack_frame */
     uint8_t needs_warm_frame;
-    uint8_t has_swaps;
     uint8_t pure_int_return;
     uint8_t small_inlineable;
     uint8_t has_explicit_deopt;
@@ -310,7 +305,6 @@ typedef struct rxvm_auto_layout {
     size_t ref_cell_target_offset;
     size_t frame_baselocals_offset;
     size_t frame_locals_offset;
-    size_t frame_local_id_offset;
     size_t frame_ref_flags_offset;
     uint32_t ref_valid_state;
     uint32_t flag_obj_uninit;
@@ -336,7 +330,7 @@ typedef struct rxvm_auto_batch {
 
 /* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
 #define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 2u
+#define RXVM_NATIVE_BUNDLE_ABI_VERSION 3u
 #define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
 
 typedef struct rxvm_native_proc_meta {

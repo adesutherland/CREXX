@@ -64,12 +64,13 @@ itos_link_transfer() .locals=14
     unlink r7
     ret r13
 
-itos_swap_transfer() .locals=14
+itos_chained_link_transfer() .locals=14
     load r8,41
     itos r8
-    swap r8,r9
+    link r9,r8
     itos r9
     sconcat r13,r9,""
+    unlink r9
     ret r13
 
 itos_unescaped_indirect() .locals=14

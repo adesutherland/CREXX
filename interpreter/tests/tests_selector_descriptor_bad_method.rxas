@@ -10,9 +10,10 @@ main() .locals=4
    null r0
    objtype r0,"selector_bad_method.box"
    load r1,1
-   setflags r0,256
-   swap r2,r0
+   link r2,r0
+   setflags r2,256
    resolvemethod r3,r2,"rxsig1|describe|.string|"
+   unlink r2
    ret 0
 
 §selector_bad_method.box.describe() .locals=2

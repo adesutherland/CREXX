@@ -49,10 +49,10 @@ def mapped_calls(body, symbol):
 # and the result-controlled unwind edge; do not admit arbitrary call lookahead.
 INTERNAL_QUERY = re.compile(
     r'reflink (?P<receiver>r\d+),(?P<activation>r\d+)\n'
-    r'swap (?P=receiver),(?P<argument>r\d+)\n'
-    r'load (?P<count>r\d+),1\nsettp (?P=argument),256\n'
+    r'link (?P<argument>r\d+),(?P=receiver)\n'
+    r'load (?P<count>r\d+),1\nsetflags (?P=argument),256\n'
     r'call (?P<result>r\d+),rexxactivation\.rexxactivationarguments\.programexitrequested\(\),(?P=count)\n'
-    r'swap (?P=receiver),(?P=argument)\nnull (?P=argument)\n'
+    r'unlink (?P=argument)\nnull (?P=argument)\n'
     r'unlink (?P=receiver)\nnull (?P=activation)\n'
     r'brt (?P<unwind>llb\d+),(?P=result)')
 
@@ -88,9 +88,9 @@ def source_cache_controls():
     # the selected raw graph. The window is register-independent.
     mapping = '.srcstep 3 0 34 "call.crexx" 1 1 4 "P()"\n'
     query = mapping.replace('.srcstep 3 ', '.srcstep 31 ')
-    window = ('reflink r8,r7\nswap r8,r12\nload r11,1\nsettp r12,256\n'
+    window = ('reflink r8,r7\nlink r12,r8\nload r11,1\nsetflags r12,256\n'
               'call r9,rexxactivation.rexxactivationarguments.programexitrequested(),r11\n'
-              'swap r8,r12\nnull r12\nunlink r8\nnull r7\nbrt llb2,r9\n')
+              'unlink r12\nnull r12\nunlink r8\nnull r7\nbrt llb2,r9\n')
     valid = mapping + 'copy r3,r4\n' + query + window + 'llb2:\n'
     no_repeated_source(valid)
     no_repeated_source(valid.replace(' 34 ', ' 98 '))

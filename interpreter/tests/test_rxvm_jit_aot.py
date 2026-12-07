@@ -78,19 +78,19 @@ string_probe() .locals=6
     iadd r0, r0, r5
     ret r0
 
-step_entry() .locals=10
-    null r8
+step_entry() .locals=11
+    null r10
     load r1, 2
     icopy r2, a1
     icopy r3, a2
     call r4, leaf_add(), r1
 
     load r5, 3
-    icopy r6, a2
+    link r6, r10
     icopy r7, r4
-    swap r6, r8
+    icopy r8, a2
     call r9, grow_and_check(), r5
-    swap r6, r8
+    unlink r6
 
     load r1, "ok"
     beq str_call, a2, 5

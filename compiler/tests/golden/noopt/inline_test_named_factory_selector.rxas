@@ -70,11 +70,11 @@ assignedNamed() .locals=5
    .meta "inline_test_named_factory_selector.assignednamed.current"="b" ".vehicle" r0
    .traceevent "V" 6 "R" "S" "a" 1 9 9 0 "name" ""
    load r2,1
-   setflags a1,256
-   swap r3,a1
+   link r3,a1
+   setflags r3,256
    resolvefactory r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
-   swap a1,r3
+   unlink r3
    .traceevent "F" 4 "R" "O" "r" 4 9 9 0 "§factory.from_name" ""
    copy r0,r4
    .traceevent "A" 6 "R" "O" "r" 0 9 9 0 "current" ""
@@ -107,22 +107,22 @@ describedNamed() .locals=5
    .meta "inline_test_named_factory_selector.describednamed.current"="b" ".vehicle" r0
    .traceevent "V" 6 "R" "S" "a" 1 16 16 0 "name" ""
    load r2,1
-   setflags a1,256
-   swap r3,a1
+   link r3,a1
+   setflags r3,256
    resolvefactory r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
-   swap a1,r3
+   unlink r3
    .traceevent "F" 4 "R" "O" "r" 4 16 16 0 "§factory.from_name" ""
    copy r0,r4
    .traceevent "A" 6 "R" "O" "r" 0 16 16 0 "current" ""
    .srcstep 17 17 17 "inline_test_named_factory_selector.crexx" 24 3 26 "  return current.describe()"
    .traceevent "V" 6 "R" "O" "r" 0 17 17 0 "current" ""
    load r3,1
-   setflags r0,256
-   swap r4,r0
+   link r4,r0
+   setflags r4,256
    resolvemethod r2,r4,"rxsig1|describe|.string|"
    dcall r2,r2,r3
-   swap r0,r4
+   unlink r4
    .traceevent "F" 4 "R" "S" "r" 2 17 17 0 "describe" ""
    ret r2
    .meta "inline_test_named_factory_selector.describednamed.current"

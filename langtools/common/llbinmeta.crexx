@@ -168,8 +168,8 @@ catalog: class
     if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx007' as .binary then do
       call fail('expected bounded RXBIN007 image'); return
     end
-    /* rxbin.h RXBIN007_SUPPORTED_FEATURES contains bits 0 through 7. */
-    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 255 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
+    /* rxbin.h RXBIN007_SUPPORTED_FEATURES contains bits 0 through 11 (4095). */
+    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 4095 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
       call fail('invalid RXBIN007 header'); return
     end
     if bin2x(<at..binary>(40,24) image) <> copies('00',24) then do

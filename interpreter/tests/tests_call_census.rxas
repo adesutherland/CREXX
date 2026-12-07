@@ -29,25 +29,17 @@ main() .locals=18
 
     load r1,"argument"
     load r2,1
-    swap r3,r1
+    link r3,r1
     call r4,return_argument(),r2
-    swap r1,r3
+    unlink r3
 
     load r5,2
     copy r6,r1
     copy r7,r1
     call r8,consume_two(),r5
 
-    /* These are deliberately outside a call window. */
+    /* This copy is deliberately outside a call window. */
     copy r9,r1
-    load r10,"left"
-    load r11,"right"
-    swap r10,r11
-    seq r0,r10,"right"
-    brf fail,r0
-    swap r10,r11
-    seq r0,r10,"left"
-    brf fail,r0
 
     setattrs g0,1
     attrlink r15,g0,1

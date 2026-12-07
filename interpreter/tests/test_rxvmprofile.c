@@ -400,61 +400,6 @@ static void test_call_census_overflow(void) {
     free(state.call_rows);
 }
 
-static void test_restoration_sequence_accounting(void) {
-    rxvm_profile_state state;
-    rxvm_profile_activation activation;
-    rxvm_profile_call_row row;
-    rxvm_profile_trace_record trace[3];
-    size_t mapping[4] = {0, 3, 1, 2};
-    size_t trace_indices[3];
-    int frame;
-
-    memset(&state, 0, sizeof(state));
-    memset(&activation, 0, sizeof(activation));
-    memset(&row, 0, sizeof(row));
-    memset(trace, 0, sizeof(trace));
-    state.enabled = 1;
-    state.activations = &activation;
-    state.activation_count = 1;
-    state.activation_capacity = 1;
-    state.call_rows = &row;
-    state.call_row_count = 1;
-    state.call_row_capacity = 1;
-    activation.frame = &frame;
-    activation.trace = trace;
-    activation.trace_capacity = 3;
-    activation.trace_count = 1;
-    activation.restoration_mapping = mapping;
-    activation.restoration_mapping_capacity = 4;
-    activation.restoration_mapping_count = 4;
-    activation.restoration_trace_indices = trace_indices;
-    activation.restoration_trace_capacity = 3;
-    activation.restoration_call_row = 0;
-    activation.restoration_pending = 1;
-    activation.restoration_ready = 1;
-    trace[0].opcode = OP_SWAP_REG_REG;
-    trace[1].opcode = OP_SWAP_REG_REG;
-    trace[2].opcode = OP_SWAP_REG_REG;
-
-    rxvm_profile_record_swap_at(&state, &frame, 1, 2);
-    assert(state.normal_restoration_swaps == 0);
-    assert(row.normal_restoration_swaps == 0);
-    assert(activation.restoration_pending);
-
-    activation.trace_count = 2;
-    rxvm_profile_record_swap_at(&state, &frame, 2, 3);
-    assert(state.normal_restoration_swaps == 2);
-    assert(row.normal_restoration_swaps == 2);
-    assert(!activation.restoration_pending);
-    assert((trace[0].attribution & RXVM_PROFILE_ATTR_RESTORE_SWAP) != 0);
-    assert((trace[1].attribution & RXVM_PROFILE_ATTR_RESTORE_SWAP) != 0);
-
-    activation.trace_count = 3;
-    rxvm_profile_record_swap_at(&state, &frame, 3, 1);
-    assert(state.normal_restoration_swaps == 2);
-    assert(row.normal_restoration_swaps == 2);
-}
-
 static void test_branch_site_accounting(void) {
     rxvm_profile_state state;
     size_t site;
@@ -672,7 +617,6 @@ int main(void) {
     test_allocation_and_frame_accounting();
     test_call_census_accounting();
     test_call_census_overflow();
-    test_restoration_sequence_accounting();
     test_branch_site_accounting();
     test_value_census_reinitialization();
     test_reference_cleanup_accounting();

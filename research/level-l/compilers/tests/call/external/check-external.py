@@ -56,12 +56,11 @@ def caller_shape(text):
         before = rows[max(0, index - 12):index]
         assert 'load ' + count + ',1' in before, ('one counted provider argument', row, before)
         assert 'setflags ' + argument + ',768' in before, ('disposable by-value activation', row, before)
-        swaps = [re.fullmatch(r'swap ([^,]+),([^,]+)', entry) for entry in before]
-        swaps = [entry for entry in swaps if entry and argument in entry.groups()]
-        assert swaps, ('caller owns invocation through SWAP', row, before)
-        pair = set(swaps[-1].groups())
-        after = re.fullmatch(r'swap ([^,]+),([^,]+)', rows[index + 1])
-        assert after and set(after.groups()) == pair, ('inverse SWAP immediately recovers completion before NULL/helper', row, rows[index + 1:index + 5])
+        links = [re.fullmatch(r'link ' + re.escape(argument) + r',([^,]+)', entry) for entry in before]
+        links = [entry for entry in links if entry]
+        assert links, ('caller owns invocation through LINK', row, before)
+        after = re.fullmatch(r'unlink ' + re.escape(argument), rows[index + 1])
+        assert after, ('UNLINK immediately releases argument alias before move/cleanup', row, rows[index + 1:index + 5])
     assert calls >= 4 and all(called(body, target) for target in targets), 'all selected provider families use direct exports'
     assert not called(body, 'llctarget.status'), 'no status conversion in provider call body'
     traps = re.findall(r'^\s*sigcatch\s+llerror1_(\d+),[^\n]*"FUNCTION_NOT_FOUND"', text, re.M)
@@ -91,7 +90,7 @@ def provider_shape(text):
     assert not re.search(r'^\s*\.main\b|^\s*exit\s', text, re.M), 'routine image has no main/VM exit'
     assert not called(text, 'llctarget.status'), 'routine wrapper has no command status bridge'
     assert re.search(r'^\s*brflags\s+[^,]+,a1,512\s*$', text, re.M), 'wrapper distinguishes named from disposable input'
-    assert re.search(r'^\s*copy\s+[^,]+,a1\s*$', text, re.M) and re.search(r'^\s*swap\s+[^,]+,a1\s*$', text, re.M), 'named COPY and disposable SWAP paths are both retained'
+    assert re.search(r'^\s*copy\s+[^,]+,a1\s*$', text, re.M) and re.search(r'^\s*link\s+[^,]+,a1\s*$', text, re.M), 'named COPY and disposable LINK paths are both retained'
     assert called(text, 'rexxactivation.rexxactivationarguments.consumefirstinstruction'), 'wrapper entry0 normalizes PROCEDURE eligibility once'
     assert called(text, 'llctarget.poolnew') and called(text, 'rexxclassicconfig.rexxclassicconfig.§factory'), 'wrapper owns fresh private pool/config'
     installed = called(text, 'rexxactivation.rexxactivationarguments.setreturnvalue')

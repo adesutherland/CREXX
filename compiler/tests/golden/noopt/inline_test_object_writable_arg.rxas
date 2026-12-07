@@ -48,7 +48,7 @@ replaceBox() .locals=4
    copy r0,a1
    br l26d
 l26c:
-   swap r0,a1
+   link r0,a1
 l26d:
    .srcstep 9 9 17 "inline_test_object_writable_arg.crexx" 13 3 24 "  value = .Box(\"local\")"
    load r2,"local"

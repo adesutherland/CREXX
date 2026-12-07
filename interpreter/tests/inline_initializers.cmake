@@ -81,17 +81,20 @@ boot() .locals=8
   setflags r2,0
   setflags r3,0
   sigignore "FAILURE"
-  setflags r2,256
-  swap r2,r3
+  link r3,r2
+  setflags r3,256
 @FAILURE_CALL@
   ieq r6,r0,77
   brf failed,r6
-  ieq r6,r2,200
+  ieq r6,r2,100
   brf failed,r6
   ieq r6,r3,100
   brf failed,r6
   getflags r6,r3,256
   ieq r6,r6,256
+  brf failed,r6
+  unlink r3
+  ieq r6,r3,200
   brf failed,r6
   ieq r6,r4,44
   brf failed,r6

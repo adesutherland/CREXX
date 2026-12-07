@@ -86,11 +86,11 @@ assignedNamed() .locals=5
    .meta "inline_test_named_factory_selector.assignednamed.current"="b" ".vehicle" r2
    .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "name" ""
    load r3,1
-   setflags a1,256
-   swap r4,a1
+   link r4,a1
+   setflags r4,256
    resolvefactory r0,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r3
    dcall r0,r0,r3
-   swap a1,r4
+   unlink r4
    .traceevent "F" 4 "R" "O" "r" 0 12 12 0 "§factory.from_name" ""
    copy r2,r0
    .traceevent "A" 6 "R" "O" "r" 2 12 12 0 "current" ""

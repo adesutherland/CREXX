@@ -351,7 +351,7 @@ void rxvm_profile_panel_instruction(rxvm_profile_state *state, int opcode, size_
     if (activation->staging_count && ++activation->staged_age <= RXVM_PANEL_STAGE_WINDOW) {
         switch (opcode) {
             case OP_COPY_REG_REG:
-            case OP_SWAP_REG_REG:
+            case OP_LINK_REG_REG:
             case OP_CALL_REG_FUNC_REG:
             case OP_DCALL_REG_REG_REG:
                 return;

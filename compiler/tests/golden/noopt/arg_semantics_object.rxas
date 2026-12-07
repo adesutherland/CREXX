@@ -94,7 +94,7 @@ replaceBox() .locals=4
    copy r0,a1
    br l58d
 l58c:
-   swap r0,a1
+   link r0,a1
 l58d:
    .srcstep 14 14 17 "arg_semantics_object.crexx" 19 3 24 "  value = .Box(\"local\")"
    load r2,"local"

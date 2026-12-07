@@ -481,7 +481,7 @@ compilation: class
     do i = count + 1 to physical
       call emit('null',reg(_callbase + i))
     end
-    if receiver <> '' then call emit('swap',receiver || ',' || reg(_callbase + 1))
+    if receiver <> '' then call emit('link',reg(_callbase + 1) || ',' || receiver)
     call emit('load',reg(_callbase) || ',' || physical)
     do i = 1 to physical
       flags = 768
@@ -490,7 +490,7 @@ compilation: class
       call emit('setflags',reg(_callbase + i) || ',' || flags)
     end
     call emit('call',destination || ',' || name || '(),' || reg(_callbase))
-    if receiver <> '' then call emit('swap',receiver || ',' || reg(_callbase + 1))
+    if receiver <> '' then call emit('unlink',reg(_callbase + 1))
     do i = 1 to physical
       call emit('null',reg(_callbase + i))
     end
@@ -1487,7 +1487,7 @@ compilation: class
     call emit('copy',activation || ',a1')
     call emit('br','llprovider_bound')
     call emit('llprovider_disposable:')
-    call emit('swap',activation || ',a1')
+    call emit('link',activation || ',a1')
     call emit('llprovider_bound:')
     call emit('link',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','beginexternalconditionscope','.void')
@@ -1528,8 +1528,9 @@ compilation: class
     call emit('null',value); call emit('null',present)
     call emit('null',bundle); call emit('null',configref)
     call emit('null',pool); call emit('null',config)
-    /* Do not NULL the writable disposable frame: its value is caller-owned.
-     * The existing ARG permutation restores it through normal VM return. */
+    /* Unlink before clearing local storage so a caller-owned disposable frame
+     * remains intact while a copied non-disposable frame is released. */
+    call emit('unlink',activation); call emit('null',activation)
     call emit('ret')
     return
   /** The caller owns the fresh activation and separate bundle throughout the
@@ -1621,12 +1622,11 @@ compilation: class
     symbol = _names[_externalindices[op.id()]]
     if _sizing then _maxargs = max(_maxargs,1)
     else do
-      call emit('swap',activation || ',' || reg(_callbase + 1))
+      call emit('link',reg(_callbase + 1) || ',' || activation)
       call emit('load',reg(_callbase) || ',1')
       call emit('setflags',reg(_callbase + 1) || ',768')
       call emit('call',reg(_scratch) || ',' || symbol || '(),' || reg(_callbase))
-      call emit('swap',activation || ',' || reg(_callbase + 1))
-      call emit('null',reg(_callbase + 1))
+      call emit('unlink',reg(_callbase + 1))
       call emit('move',result(op) || ',' || activation)
     end
     if _dynamicscope >= 0 then do
@@ -3036,9 +3036,9 @@ compilation: class
           callable = providers.callable(index)
           if _sizing then _maxargs = max(_maxargs,1)
           else do
-            call emit('swap',reg(_dynamicarguments) || ',' || reg(_callbase + 1)); call emit('load',reg(_callbase) || ',1')
+            call emit('link',reg(_callbase + 1) || ',' || reg(_dynamicarguments)); call emit('load',reg(_callbase) || ',1')
             call emit('setflags',reg(_callbase + 1) || ',768'); call emit('call',reg(_scratch) || ',' || callable || '(),' || reg(_callbase))
-            call emit('swap',reg(_dynamicarguments) || ',' || reg(_callbase + 1)); call emit('null',reg(_callbase + 1))
+            call emit('unlink',reg(_callbase + 1))
             call emit('move',reg(_dynamicreturned) || ',' || reg(_dynamicarguments))
           end
         end

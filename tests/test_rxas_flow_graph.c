@@ -1167,9 +1167,9 @@ static void test_sparse_storage_and_components(Assembler_Context *context) {
     fixture_op(&fixture, "itos", operands, 1);
     operands[0] = fixture_register(&fixture, 1);
     fixture_op(&fixture, "itos", operands, 1);
-    operands[0] = fixture_register(&fixture, 1);
-    operands[1] = fixture_register(&fixture, 2);
-    fixture_op(&fixture, "swap", operands, 2);
+    operands[0] = fixture_register(&fixture, 2);
+    operands[1] = fixture_register(&fixture, 1);
+    fixture_op(&fixture, "link", operands, 2);
     operands[0] = fixture_register(&fixture, 2);
     fixture_op(&fixture, "unlink", operands, 1);
     operands[0] = fixture_register(&fixture, 2);
@@ -1268,8 +1268,8 @@ static void test_sparse_storage_and_components(Assembler_Context *context) {
               rxas_flow_storage_at_instruction(
                     first_analysis, 14, swap_instruction, 1,
                     fixture_local_register(1), &r1_storage) &&
-              r1_storage.storage_id == r2_base.storage_id,
-              "SWAP did not follow storage identities");
+              r1_storage.storage_id == r0_storage.storage_id,
+              "transitive LINK did not follow storage identities");
         check(rxas_flow_storage_at_instruction(
                     first_analysis, 14, unlink_instruction, 1,
                     fixture_local_register(2), &r2_storage) &&
@@ -1922,104 +1922,6 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
               normal_value.kind == RXAS_FLOW_VALUE_WRITE &&
               fixture_value_is_uncertain(analysis, 19, &skip_value),
               "partial-write signal edge did not invalidate its component");
-        rxas_flow_procedure_destroy(procedure);
-    }
-    fixture_destroy(&fixture);
-}
-
-static void test_ordered_swap_mappings(Assembler_Context *context) {
-    FlowFixture fixture;
-    RxasFlowProcedure *procedure;
-    Assembler_Token *operands[2];
-    const RxasFlowSsaAnalysis *analysis;
-    RxasFlowStorageFact before0;
-    RxasFlowStorageFact before1;
-    RxasFlowStorageFact before2;
-    RxasFlowStorageFact after0;
-    RxasFlowStorageFact after1;
-    RxasFlowStorageFact after2;
-    size_t first_swap;
-    size_t second_swap;
-
-    memset(&fixture, 0, sizeof(fixture));
-    operands[0] = fixture_register(&fixture, 0);
-    operands[1] = fixture_register(&fixture, 1);
-    fixture_op(&fixture, "swap", operands, 2);
-    operands[0] = fixture_register(&fixture, 1);
-    operands[1] = fixture_register(&fixture, 2);
-    fixture_op(&fixture, "swap", operands, 2);
-    fixture_op(&fixture, "ret", 0, 0);
-    procedure = rxas_flow_procedure_build(context, fixture.items,
-                                          fixture.item_count, 35);
-    check(procedure != 0,
-          "ordered overlapping SWAP fixture construction failed");
-    if (procedure) {
-        analysis = rxas_flow_require_ssa_analysis(procedure, 35, 0);
-        first_swap = rxas_flow_procedure_record(
-                procedure, 35, 0)->instruction_id;
-        second_swap = rxas_flow_procedure_record(
-                procedure, 35, 1)->instruction_id;
-        check(analysis &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 35, first_swap, 0,
-                    fixture_local_register(0), &before0) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 35, first_swap, 0,
-                    fixture_local_register(1), &before1) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 35, first_swap, 0,
-                    fixture_local_register(2), &before2) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 35, second_swap, 1,
-                    fixture_local_register(0), &after0) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 35, second_swap, 1,
-                    fixture_local_register(1), &after1) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 35, second_swap, 1,
-                    fixture_local_register(2), &after2) &&
-              after0.storage_id == before1.storage_id &&
-              after1.storage_id == before2.storage_id &&
-              after2.storage_id == before0.storage_id,
-              "overlapping SWAP pairs were not composed in instruction order");
-        rxas_flow_procedure_destroy(procedure);
-    }
-    fixture_destroy(&fixture);
-
-    memset(&fixture, 0, sizeof(fixture));
-    operands[0] = fixture_register(&fixture, 0);
-    operands[1] = fixture_register(&fixture, 1);
-    fixture_op(&fixture, "swap", operands, 2);
-    operands[0] = fixture_register(&fixture, 0);
-    operands[1] = fixture_register(&fixture, 1);
-    fixture_op(&fixture, "swap", operands, 2);
-    fixture_op(&fixture, "ret", 0, 0);
-    procedure = rxas_flow_procedure_build(context, fixture.items,
-                                          fixture.item_count, 36);
-    check(procedure != 0,
-          "self-cancelling SWAP fixture construction failed");
-    if (procedure) {
-        analysis = rxas_flow_require_ssa_analysis(procedure, 36, 0);
-        first_swap = rxas_flow_procedure_record(
-                procedure, 36, 0)->instruction_id;
-        second_swap = rxas_flow_procedure_record(
-                procedure, 36, 1)->instruction_id;
-        check(analysis &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 36, first_swap, 0,
-                    fixture_local_register(0), &before0) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 36, first_swap, 0,
-                    fixture_local_register(1), &before1) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 36, second_swap, 1,
-                    fixture_local_register(0), &after0) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 36, second_swap, 1,
-                    fixture_local_register(1), &after1) &&
-              after0.storage_id == before0.storage_id &&
-              after1.storage_id == before1.storage_id,
-              "repeated SWAP pair did not restore its input mapping");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -4442,7 +4344,6 @@ int main(int argc, char **argv) {
     test_propagated_call_failure_state(&context);
     test_storage_joins_and_loops(&context);
     test_signal_phase_component_edges(&context);
-    test_ordered_swap_mappings(&context);
     test_derivation_contexts(&context);
     test_proof_service(&context);
     test_range_resume_guard_proof(&context);

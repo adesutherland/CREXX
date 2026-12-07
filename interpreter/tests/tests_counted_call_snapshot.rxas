@@ -9,8 +9,9 @@ direct() .locals=1 .expose=callcapture.direct
   call r0,warm()
   sayx "arm"
   load r0,77
-  swap g1,g4
+  link g1,g4
   call r0,target(),g0
+  unlink g1
   icopy g7,r0
   sayx "verify"
   ret 0
@@ -19,8 +20,9 @@ dynamic() .locals=1 .expose=callcapture.dynamic
   call r0,warm()
   sayx "arm"
   load r0,77
-  swap g1,g4
+  link g1,g4
   dcall r0,g6,g0
+  unlink g1
   icopy g7,r0
   sayx "verify"
   ret 0
@@ -29,8 +31,9 @@ fixed() .locals=1 .expose=callcapture.fixed
   call r0,warm()
   sayx "arm"
   load r0,77
-  swap g1,g4
+  link g1,g4
   call1 r0,target(),g1
+  unlink g1
   icopy g7,r0
   sayx "verify"
   ret 0

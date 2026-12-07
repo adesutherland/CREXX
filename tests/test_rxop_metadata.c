@@ -642,8 +642,8 @@ static void check_typed_attribute_contracts(void) {
         { OP_ATTRSETS_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
     };
     size_t i, operand;
-    check(OP_ATTRSETI_REG_INT_REG == 424 &&
-              OP_ATTRGETI_REG_INT_REG == 418 &&
+    check(OP_ATTRSETI_REG_INT_REG == 423 &&
+              OP_ATTRGETI_REG_INT_REG == 417 &&
               rxop_attribute_contract(OP_ICOPY_REG_REG).kind == RXOP_ATTRIBUTE_NONE &&
               rxop_attribute_contract(-1).kind == RXOP_ATTRIBUTE_NONE,
           "typed attributes append opcodes and do not claim unrelated instructions", NULL);
@@ -1088,7 +1088,7 @@ static void check_callback_execution_contracts(void) {
               !rxop_callback_obligations(OP_OBJTYPE_REG_STRING) &&
               !rxop_callback_obligations(OP_GETNUMDGTS_REG) &&
               !rxop_callback_obligations(OP_ICOPY_REG_REG) &&
-              !rxop_callback_obligations(OP_SWAP_REG_REG),
+              !rxop_callback_obligations(OP_MOVE_REG_REG),
           "reviewed field/formatting/context/pointer operations preserve no-hook positives", NULL);
     check(rxop_component_may_reads(OP_SETFLAGS_REG_INT, 0) == RXOP_COMPONENT_NONE &&
               rxop_component_writes(OP_SETFLAGS_REG_INT, 0) == RXOP_COMPONENT_NONE &&
@@ -1521,10 +1521,9 @@ static void check_call_cause_contracts(void) {
         check(kinds[RXOP_CALL_CAUSE_WINDOW] ==
                   (unsigned int)(opcode == OP_CALL_REG_FUNC_REG || opcode == OP_DCALL_REG_REG_REG),
               "only handlers with an actual count/window check publish that cause", &op_table[opcode]);
-        check(kinds[RXOP_CALL_CAUSE_TARGET_KIND] ==
-                  (unsigned int)!!rxop_call_contract(opcode).actual_operands[0] &&
+        check(kinds[RXOP_CALL_CAUSE_TARGET_KIND] == 0u &&
                   kinds[RXOP_CALL_CAUSE_PREPARATION_CALLBACK] == 0u,
-              "fixed native-target validation remains while result clear adds no callback cause", &op_table[opcode]);
+              "fixed and plain direct calls share native/bytecode target dispatch without extra callback causes", &op_table[opcode]);
         check(rxop_signal_contract(opcode).source == RXOP_SIGNAL_SOURCE_PROPAGATED_CALL &&
                   rxop_execution_signal_contract(opcode).state == RXOP_SIGNAL_STATE_UNKNOWN,
               "additive cause inventory does not weaken aggregate call execution control", &op_table[opcode]);
@@ -2363,7 +2362,7 @@ int main(void) {
               !rxop_callback_outputs(OP_LOAD_REG_REG, 0) &&
               !rxop_callback_inputs(OP_LINK_REG_REG, 1) &&
               !rxop_callback_outputs(OP_LINK_REG_REG, 0) &&
-              !rxop_callback_outputs(OP_SWAP_REG_REG, 0),
+              !rxop_callback_outputs(OP_MOVE_REG_REG, 0),
           "pure ordered pointer bindings do not invoke value copy/finalizer hooks", NULL);
     check(!rxop_callback_capacity(OP_COPY_REG_REG, 0) &&
               !rxop_callback_capacity(OP_MOVE_REG_REG, 0) &&
@@ -2841,14 +2840,14 @@ int main(void) {
           &op_table[OP_JUMPS_REG_BINARY]);
     effects = rxop_effects(OP_CHANOPEN_REG_REG_REG_REG_REG);
     signal = rxop_signal_contract(OP_CHANOPEN_REG_REG_REG_REG_REG);
-    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 518 &&
-              OP_MAX_INSTRUCTIONS == 535 &&
-              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 435 &&
-              RXOP_CAP_DECIMAL_FIRST == 436 && RXOP_CAP_DECIMAL_LAST == 484 &&
-              RXOP_CAP_FS_IO_FIRST == 485 && RXOP_CAP_FS_IO_LAST == 495 &&
-              RXOP_CAP_NET_TLS_FIRST == 496 && RXOP_CAP_NET_TLS_LAST == 517 &&
-              RXOP_CAP_CONCURRENCY_FIRST == 518 && RXOP_CAP_CONCURRENCY_LAST == 523 &&
-              RXOP_CAP_REFLECTION_FIRST == 524 && RXOP_CAP_REFLECTION_LAST == 534 &&
+    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 517 &&
+              OP_MAX_INSTRUCTIONS == 534 &&
+              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 434 &&
+              RXOP_CAP_DECIMAL_FIRST == 435 && RXOP_CAP_DECIMAL_LAST == 483 &&
+              RXOP_CAP_FS_IO_FIRST == 484 && RXOP_CAP_FS_IO_LAST == 494 &&
+              RXOP_CAP_NET_TLS_FIRST == 495 && RXOP_CAP_NET_TLS_LAST == 516 &&
+              RXOP_CAP_CONCURRENCY_FIRST == 517 && RXOP_CAP_CONCURRENCY_LAST == 522 &&
+              RXOP_CAP_REFLECTION_FIRST == 523 && RXOP_CAP_REFLECTION_LAST == 533 &&
               rxop_capability(-1) == RXOP_CAP_INVALID &&
               rxop_capability(OP_MAX_INSTRUCTIONS) == RXOP_CAP_INVALID &&
               rxop_capability(OP_ATTRSETS_REG_REG_STRING) == RXOP_CAP_CORE &&
@@ -3000,11 +2999,11 @@ int main(void) {
     check(rxop_return_result_component_invalidations(-1) == RXOP_COMPONENT_ALL &&
               rxop_return_result_flag_invalidations(OP_MAX_INSTRUCTIONS) == RXFLAG_READABLE_MASK,
           "unknown return result effects cannot preserve earlier facts", NULL);
-    check(!strcmp(rxop_binding_recipe(OP_SWAP_REG_REG),
-                      "swap:1:2") &&
+    check(!strcmp(rxop_binding_recipe(OP_UNLINK_REG),
+                      "unlink:1") &&
               !strcmp(rxop_binding_recipe(OP_LINK_REG_REG),
                       "link:1:2"),
-          "binding recipes preserve pointer swap and link operations", NULL);
+          "binding recipes preserve pointer unlink and link operations", NULL);
     check(rxop_operand_relocation(OP_LOAD_REG_REG, 1) == RXOP_RELOC_REGISTER &&
               rxop_operand_relocation(OP_SIGCALLBR_ID_FUNC_STRING, 0) == RXOP_RELOC_LABEL &&
               rxop_operand_relocation(OP_SIGCALLBR_ID_FUNC_STRING, 1) == RXOP_RELOC_PROCEDURE &&

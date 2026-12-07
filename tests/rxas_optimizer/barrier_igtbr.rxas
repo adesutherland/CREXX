@@ -1,8 +1,0 @@
-* Fused integer branch opcodes are control-flow barriers.
-
-main() .locals=5
-    swap r1,r2
-    igtbr done,r3,r4
-    swap r1,r2
-done:
-    ret

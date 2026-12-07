@@ -364,10 +364,10 @@ def classic_packets(text, body):
     windows = list(re.finditer(
         r'^link (?P<receiver>r\d+),(?P<owner>r\d+)\n'
         r'copy (?P<valuearg>r\d+),r\d+\nicopy (?P<presentarg>r\d+),r\d+\n'
-        r'swap (?P=receiver),(?P<receiverarg>r\d+)\nload (?P<count>r\d+),3\n'
-        r'setflags (?P=receiverarg),256\nsettp (?P=valuearg),768\nsettp (?P=presentarg),768\n'
+        r'link (?P<receiverarg>r\d+),(?P=receiver)\nload (?P<count>r\d+),3\n'
+        r'setflags (?P=receiverarg),256\nsetflags (?P=valuearg),768\nsetflags (?P=presentarg),768\n'
         r'call r\d+,' + re.escape(target) + r'\(\),(?P=count)\n'
-        r'swap (?P=receiver),(?P=receiverarg)\nnull (?P=receiverarg)\n'
+        r'unlink (?P=receiverarg)\nnull (?P=receiverarg)\n'
         r'null (?P=valuearg)\nnull (?P=presentarg)\nunlink (?P=receiver)$', body, re.M))
     assert mutations and len(windows) == len(mutations), 'all fresh appends retain exact value/presence/receiver windows'
     for window in windows:
@@ -380,10 +380,10 @@ def classic_packets(text, body):
 
 def classic_packet_controls():
     seed = 'call r3,llctarget.arguments(),r20\n'
-    window = ('link r8,r3\ncopy r22,r4\nicopy r23,r5\nswap r8,r21\nload r20,3\n'
-              'setflags r21,256\nsettp r22,768\nsettp r23,768\n'
+    window = ('link r8,r3\ncopy r22,r4\nicopy r23,r5\nlink r21,r8\nload r20,3\n'
+              'setflags r21,256\nsetflags r22,768\nsetflags r23,768\n'
               'call r9,rexxactivation.rexxactivationarguments.append(),r20\n'
-              'swap r8,r21\nnull r21\nnull r22\nnull r23\nunlink r8\n')
+              'unlink r21\nnull r21\nnull r22\nnull r23\nunlink r8\n')
     metadata = (' .meta "rexxactivation.rexxactivationarguments.append"="b" ".void" '
                 'rexxactivation.rexxactivationarguments.append() "value=.rexxvalue,exists=.boolean"\n')
     body = seed + window

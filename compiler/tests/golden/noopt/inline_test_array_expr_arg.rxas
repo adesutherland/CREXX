@@ -29,7 +29,7 @@ bumpFirst() .locals=4
    copy r0,a1
    br l14d
 l14c:
-   swap r0,a1
+   link r0,a1
 l14d:
    .srcstep 5 5 17 "inline_test_array_expr_arg.crexx" 9 3 24 "  pair[1] = pair[1] + 5"
    setattrs r0,2

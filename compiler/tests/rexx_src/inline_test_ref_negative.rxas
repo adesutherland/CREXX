@@ -19,12 +19,9 @@ main() .locals=5
    load r2,10
    icopy r1,r2
    unlink r1
-   load r1,1
    setattrs r0,3
    attrlink r3,r0,1
-   swap r2,r3
-   call r4,refBump(),r1
-   swap r3,r2
+   call1 r4,refBump(),r3
    unlink r3
    itos r4
    say r4

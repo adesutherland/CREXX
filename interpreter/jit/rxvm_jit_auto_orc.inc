@@ -105,7 +105,6 @@ static void hash_proc_desc(AutoHash128 &h,
     h.pod(d.min_written_args);
     h.pod(d.nominal_slots);
     h.pod(d.needs_warm_frame);
-    h.pod(d.has_swaps);
     h.pod(d.pure_int_return);
     h.pod(d.small_inlineable);
     h.pod(d.has_explicit_deopt);
@@ -319,7 +318,6 @@ struct AutoProcLower {
 
     std::vector<llvm::Value *> unboxed_vars{};
     std::vector<llvm::Value *> slot_ptrs{};
-    std::vector<llvm::Value *> slot_ids{};
     std::vector<llvm::BasicBlock *> inst_blocks{};
 
     struct DeoptEdge {
@@ -802,7 +800,6 @@ struct AutoProcLower {
         open = true;
         unboxed_vars.resize(n_slots, nullptr);
         slot_ptrs.resize(n_slots, nullptr);
-        if (desc.has_swaps) slot_ids.resize(n_slots, nullptr);
 
         for (uint32_t r = 0; r < n_slots; ++r) {
             if (!is_used(r) || is_const_ptr(r)) continue;
@@ -810,9 +807,6 @@ struct AutoProcLower {
                 unboxed_vars[r] = ir.CreateAlloca(i64, nullptr, "u");
             } else {
                 slot_ptrs[r] = ir.CreateAlloca(ptr, nullptr, "p");
-            }
-            if (desc.has_swaps) {
-                slot_ids[r] = ir.CreateAlloca(i32, nullptr, "id");
             }
         }
         inc_cd_var = ir.CreateAlloca(ir.getInt1Ty(), nullptr, "inc.cd");
@@ -877,7 +871,6 @@ struct AutoProcLower {
             } else {
                 ir.CreateStore(llvm::ConstantPointerNull::get(ptr), slot_ptrs[r]);
             }
-            if (desc.has_swaps) ir.CreateStore(ir.getInt32(r), slot_ids[r]);
         }
 
         auto *cd_ptr = byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, call_depth));
@@ -1595,6 +1588,11 @@ struct AutoProcLower {
                     }
                     break;
                 }
+                case AUTO_OP_LINK: {
+                    auto *tgt = read_ptr(ins.r1, ins.pc, true);
+                    ir.CreateStore(tgt, slot_ptrs[ins.r0]);
+                    break;
+                }
                 case AUTO_OP_LINKREF: {
                     auto *src = read_ptr(ins.r1, ins.pc, true);
                     auto *refc = ir.CreateLoad(ptr, byte_gep(src, lay.ref_payload_offset));
@@ -1818,21 +1816,6 @@ struct AutoProcLower {
                     uint32_t m = static_cast<uint32_t>(ins.imm) & lay.flag_readable_mask;
                     auto *res = ir.CreateZExt(ir.CreateAnd(st, ir.getInt32(m)), i64);
                     write_int_raw(ins.r0, res, ins.pc, true);
-                    break;
-                }
-                case AUTO_OP_SWAP: {
-                    emit_slot_write_epoch(ins.r0);
-                    emit_slot_write_epoch(ins.r1);
-                    auto *pa = ir.CreateLoad(ptr, slot_ptrs[ins.r0]);
-                    auto *pb = ir.CreateLoad(ptr, slot_ptrs[ins.r1]);
-                    ir.CreateStore(pb, slot_ptrs[ins.r0]);
-                    ir.CreateStore(pa, slot_ptrs[ins.r1]);
-                    if (desc.has_swaps) {
-                        auto *ia = ir.CreateLoad(i32, slot_ids[ins.r0]);
-                        auto *ib = ir.CreateLoad(i32, slot_ids[ins.r1]);
-                        ir.CreateStore(ib, slot_ids[ins.r0]);
-                        ir.CreateStore(ia, slot_ids[ins.r1]);
-                    }
                     break;
                 }
                 case AUTO_OP_SEQ_CONST: {
@@ -2156,37 +2139,20 @@ struct AutoProcLower {
                         }
                     } else {
                         const uint32_t count_reg_orig = ins.r1;
-                        uint32_t eff_count_reg = count_reg_orig;
-                        if (kind == AUTO_CALL_SWAPPED || kind == AUTO_CALL_TYPED_SWAPPED) {
-                            if (count_reg_orig == ins.r2) eff_count_reg = ins.r3;
-                            else if (count_reg_orig == ins.r3) eff_count_reg = ins.r2;
-                        }
-                        auto *cnt_v = read_int(eff_count_reg, ins.pc);
+                        auto *cnt_v = read_int(count_reg_orig, ins.pc);
                         const uint32_t win_base = count_reg_orig + 1;
                         caller_arg_base = win_base;
                         const uint32_t max_win = n_slots > win_base
                             ? std::min<uint32_t>(n_slots - win_base, RXVM_AUTO_MAX_ARGS) : 0;
                         guard_true(ir.CreateAnd(ir.CreateICmpSGE(cnt_v, ir.getInt64(0)),
                                                 ir.CreateICmpULE(cnt_v, ir.getInt64(max_win))), ins.pc);
-                        if (kind == AUTO_CALL_TYPED_COUNTED || kind == AUTO_CALL_TYPED_SWAPPED) {
+                        if (kind == AUTO_CALL_TYPED_COUNTED) {
                             const uint32_t uimm = static_cast<uint32_t>(ins.imm);
                             if (!((uimm & 0x300u) != 0u && (uimm & ~0x300u) == 0u)) {
                                 emit_slot_write_epoch(ins.r2);
                             }
                             auto *tc = read_ptr(ins.r2, ins.pc, true);
                             emit_settp(tc, ins.imm);
-                        }
-                        if (kind == AUTO_CALL_SWAPPED || kind == AUTO_CALL_TYPED_SWAPPED) {
-                            auto *pa = ir.CreateLoad(ptr, slot_ptrs[ins.r2]);
-                            auto *pb = ir.CreateLoad(ptr, slot_ptrs[ins.r3]);
-                            ir.CreateStore(pb, slot_ptrs[ins.r2]);
-                            ir.CreateStore(pa, slot_ptrs[ins.r3]);
-                            if (desc.has_swaps) {
-                                auto *ia = ir.CreateLoad(i32, slot_ids[ins.r2]);
-                                auto *ib = ir.CreateLoad(i32, slot_ids[ins.r3]);
-                                ir.CreateStore(ib, slot_ids[ins.r2]);
-                                ir.CreateStore(ia, slot_ids[ins.r3]);
-                            }
                         }
                         call_argc = cnt_v;
                         const uint32_t load_win = std::min<uint32_t>(max_win, ins.flags);
@@ -2393,8 +2359,6 @@ struct AutoProcLower {
             ir.SetInsertPoint(have_f);
             auto *f_base = ir.CreateLoad(ptr, byte_gep(f_phi, lay.frame_baselocals_offset));
             auto *f_locs = ir.CreateLoad(ptr, byte_gep(f_phi, lay.frame_locals_offset));
-            llvm::Value *f_ids = desc.has_swaps
-                ? ir.CreateLoad(ptr, byte_gep(f_phi, lay.frame_local_id_offset)) : nullptr;
 
             for (uint32_t r = 0; r < n_slots; ++r) {
                 const bool is_arg_slot = (r >= desc.arg_reg && (r - desc.arg_reg) < max_formal &&
@@ -2433,10 +2397,6 @@ struct AutoProcLower {
                         auto *eff = ir.CreateSelect(ir.CreateIsNotNull(sp), sp, bc);
                         ir.CreateStore(eff, ir.CreateConstInBoundsGEP1_64(ptr, f_locs, r));
                     }
-                }
-                if (desc.has_swaps) {
-                    ir.CreateStore(ir.CreateLoad(i32, slot_ids[r]),
-                                   ir.CreateConstInBoundsGEP1_64(i32, f_ids, r));
                 }
             }
             const uint32_t a0 = desc.arg_reg - 1;

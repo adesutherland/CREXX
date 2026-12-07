@@ -602,7 +602,7 @@ static walker_result emit_walker(walker_direction direction,
                                         "   setflags %c%d,%d\n"
                                         "   br l%dd\n"
                                         "l%dc:\n"
-                                        "   swap %c%d,%c%d\n"
+                                        "   link %c%d,%c%d\n"
                                         "l%dd:\n",
                                         child1->node_number,
                                         child1->node_number,
@@ -652,7 +652,7 @@ static walker_result emit_walker(walker_direction direction,
                                             "   %scopy %c%d,%c%d\n"
                                             "   br l%dd\n"
                                             "l%dc:\n"
-                                            "   swap %c%d,%c%d\n"
+                                            "   link %c%d,%c%d\n"
                                             "l%dd:\n",
                                             child1->node_number,
                                             node->register_type, node->register_num,

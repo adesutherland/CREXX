@@ -14,10 +14,7 @@ main() .locals=5
    say "Starting ref/opt inline test..."
    .meta "inline_test_ref_opt.main.x"="b" ".int" r0
    load r0,10
-   load r1,1
-   swap r2,r0
-   call r3,refBump(),r1
-   swap r0,r2
+   call1 r3,refBump(),r0
    itos r3
    say r3
    itos r0

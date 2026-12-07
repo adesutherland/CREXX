@@ -2,7 +2,7 @@
 
 identity_straight() .locals=5
     link r1,r0
-    swap r1,r2
+    link r2,r1
     link r3,r2
     unlink r2
     ret
@@ -85,20 +85,4 @@ identity_lifetime_forgets_dynamic() .locals=5
     link r2,r1
     copy r3,r0
     link r4,r1
-    ret
-
-identity_swap_roundtrip() .locals=5
-    swap r0,r1
-    swap r2,r3
-    load r4,1
-    swap r0,r1
-    swap r2,r3
-    ret
-
-identity_swap_observed() .locals=5
-    swap r0,r1
-    swap r2,r3
-    load r0,1
-    swap r0,r1
-    swap r2,r3
     ret
