@@ -55,13 +55,16 @@ leaf_add() .locals=3
     ret r0
 
 grow_and_check() .locals=6
-    minlinkattr1 r1, a1, a2, 0
-    isetunlink r1, a3
+    minattrs a1, a2, 0
+    linkattr1 r1, a1, a2
+    icopy r1, a3
+    unlink r1
     linkattr1 r2, a1, 1
     mkref r3, r2
     unlink r2
     linkref r4, r3
-    igetunlink r5, r4
+    icopy r5, r4
+    unlink r4
     iadd r0, r5, a3
     ret r0
 
@@ -85,7 +88,9 @@ step_entry() .locals=10
     load r5, 3
     icopy r6, a2
     icopy r7, r4
-    swapcall r9, grow_and_check(), r5, r8, r6
+    swap r6, r8
+    call r9, grow_and_check(), r5
+    swap r6, r8
 
     load r1, "ok"
     beq str_call, a2, 5

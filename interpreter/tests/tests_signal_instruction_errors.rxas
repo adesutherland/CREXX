@@ -124,16 +124,16 @@ case_16:
   signalt "BAD",r1
   br after
 case_17:
-  load r1,0
-  signalf "BAD",r1
+  load r1,1
+  signalt "BAD",r1
   br after
 case_18:
   load r1,1
   signalt "BAD","message",r1
   br after
 case_19:
-  load r1,0
-  signalf "BAD","message",r1
+  load r1,1
+  signalt "BAD","message",r1
   br after
 case_20:
   null r1
@@ -206,9 +206,6 @@ good() .locals=2 .expose=signaltest.good
   load r1,0
   signalt "BAD",r1
   signalt "BAD","untaken",r1
-  load r1,1
-  signalf "BAD",r1
-  signalf "BAD","untaken",r1
   ret 0
 
 native_normal() .locals=0 .expose=signaltest.native.normal

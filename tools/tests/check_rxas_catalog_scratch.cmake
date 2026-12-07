@@ -239,7 +239,6 @@ check_frame_row("load RI" "none none none none none none none none none ${entry_
 check_frame_row("say R" "none none none none none none none bytes-snapshot none ${entry_none} known 768 0 0 0 none 0 0 0 0 0")
 check_frame_row("sayx S" "none none none none none none none bytes-snapshot none ${entry_none} known 768 0 0 0 none 0 0 0 0 0")
 check_frame_row("getnumdgts R" "none none none none none none none none none ${entry_none} known 0 0 0 0 none 0 0 0 0 0")
-check_frame_row("reserved -" "unknown unknown unknown unknown unknown unknown unknown unknown unknown ${entry_unknown} unknown 1024 0 0 0 unknown 0 0 0 0 0")
 check_frame_row("ble LRI" "none none none none none none none none none ${entry_none} known 0 3 2 3 none 0 0 0 0 0")
 check_frame_row("bne LRR" "none none none none none none none none none ${entry_none} known 0 5 2 3 none 0 0 0 0 0")
 check_frame_row("settp RI" "band-replace 1 0 2 0 2147483392")

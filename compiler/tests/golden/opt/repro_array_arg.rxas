@@ -11,7 +11,8 @@ main() .locals=6
    .srcstep 1 1 17 "repro_array_arg.crexx" 4 1 14 "s.1 = \"first\""
    null r1
    .srcstep 2 2 17 "repro_array_arg.crexx" 4 1 14 "s.1 = \"first\""
-   minlinkattr1 r2,r1,1
+   minattrs r1,1
+   linkattr1 r2,r1,1
    load r3,"first"
    .traceevent "L" 4 "R" "S" "r" 3 2 2 0 "" ""
    scopy r2,r3
@@ -19,7 +20,8 @@ main() .locals=6
    unlink r2
    .srcstep 3 3 17 "repro_array_arg.crexx" 6 1 22 "say \"Before: [\"s.i\"]\""
    .meta "repro_array_arg.main.i"="b" ".int" "1"
-   minlinkattr1 r3,r1,1
+   minattrs r1,1
+   linkattr1 r3,r1,1
    .traceevent "V" 6 "R" "S" "r" 3 3 3 0 "s" ""
    concat r2,"Before: [",r3
    unlink r3
@@ -31,7 +33,8 @@ main() .locals=6
    .meta "repro_array_arg.main.result"="b" ".string" r4
    .srcstep 4 4 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 5 5 33 "repro_array_arg.crexx" 8 15 15 "c = upper(s.i)"
-   minlinkattr1 r3,r1,1
+   minattrs r1,1
+   linkattr1 r3,r1,1
    .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "s" ""
    scopy r5,r3
    .traceevent "A" 6 "R" "S" "r" 5 5 5 0 "string" ""
@@ -52,7 +55,8 @@ main() .locals=6
    .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
    say r3
    .srcstep 9 9 17 "repro_array_arg.crexx" 10 1 22 "say \"After:  [\"s.i\"]\""
-   minlinkattr1 r3,r1,1
+   minattrs r1,1
+   linkattr1 r3,r1,1
    .traceevent "V" 6 "R" "S" "r" 3 9 9 0 "s" ""
    concat r2,"After:  [",r3
    unlink r3
@@ -61,7 +65,8 @@ main() .locals=6
    .traceevent "O" 4 "R" "S" "r" 2 9 9 0 "" ""
    say r2
    .srcstep 12 12 17 "repro_array_arg.crexx" 12 1 18 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
-   minlinkattr1 r3,r1,1
+   minattrs r1,1
+   linkattr1 r3,r1,1
    .traceevent "V" 6 "R" "S" "r" 3 12 12 0 "s" ""
    rne r2,r3,"first"
    unlink r3

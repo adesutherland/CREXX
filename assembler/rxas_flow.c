@@ -407,10 +407,7 @@ static size_t flow_remove_unreachable(flow_graph *graph, flow_stats *stats) {
     return removed;
 }
 static int flow_storage_is_pure_swap_opcode(int opcode) {
-    return opcode == OP_SWAP_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG;
+    return opcode == OP_SWAP_REG_REG;
 }
 
 static void flow_set_operand(instruction_queue *item, size_t operand_index,
@@ -726,19 +723,13 @@ static size_t flow_remove_swap_round_trips(
     size_t second_instruction;
     char left_type;
     char right_type;
-    char encoded_left_type;
-    char encoded_right_type;
     size_t left_number;
     size_t right_number;
-    size_t encoded_left_number;
-    size_t encoded_right_number;
     swap_count = 0;
     for (index = 0; index < graph->item_count; index++)
         if (graph->items[index].instrType == OP_CODE &&
             graph->nodes[index].reachable && graph->nodes[index].op &&
-            (graph->nodes[index].op->opcode == OP_SWAP_REG_REG ||
-             graph->nodes[index].op->opcode ==
-                    OP_SWAPN_REG_REG_REG_REG))
+            graph->nodes[index].op->opcode == OP_SWAP_REG_REG)
             swap_count++;
     if (!swap_count) return 0;
     if (swap_count > ((size_t)-1 - 1) / 2) return 0;
@@ -758,58 +749,6 @@ static size_t flow_remove_swap_round_trips(
         if (graph->items[index].instrType != OP_CODE ||
             !graph->nodes[index].reachable || !graph->nodes[index].op)
             continue;
-        if (graph->nodes[index].op->opcode ==
-                OP_SWAPN_REG_REG_REG_REG &&
-            flow_swap_pair_from_operands(
-                    &graph->items[index], 0,
-                    &left_type, &left_number,
-                    &right_type, &right_number) &&
-            flow_swap_pair_from_operands(
-                    &graph->items[index], 2,
-                    &encoded_left_type, &encoded_left_number,
-                    &encoded_right_type, &encoded_right_number) &&
-            left_type == encoded_left_type &&
-            left_number == encoded_left_number &&
-            right_type == encoded_right_type &&
-            right_number == encoded_right_number) {
-            proof = flow_proof_session_require(
-                    session, graph, RXAS_PASS_K01_STORAGE_PERMUTATION);
-            first_record = session->procedure ? rxas_flow_procedure_record(
-                    session->procedure, session->epoch, index) : 0;
-            first_instruction = first_record
-                    ? first_record->instruction_id : RXAS_FLOW_ID_NONE;
-            if (!proof || first_instruction == RXAS_FLOW_ID_NONE ||
-                !rxas_flow_prove_storage_permutation_round_trip(
-                        proof, session->epoch, first_instruction,
-                        first_instruction, &plan)) {
-                stats->storage_permutation_rejected++;
-                continue;
-            }
-            stats->storage_permutation_queries++;
-            if (plan.proved &&
-                flow_storage_permutation_plan_matches(graph, &plan)) {
-                graph->items[index].instrType = EMPTY;
-                stats->storage_permutation_proved++;
-                stats->swap_round_trip_instructions_removed++;
-                flow_debug_accept(
-                        graph, index, "storage-permutation-round-trip", 0);
-                free(slots);
-                return 1;
-            }
-            stats->storage_permutation_rejected++;
-            if (graph->context->debug_mode)
-                fprintf(stderr,
-                        "PERF3 storage-permutation-proof procedure=%s "
-                        "first=%llu:swapn second=%llu:swapn proved=0 "
-                        "reason=%s\n",
-                        graph->context->current_proc_name
-                                ? graph->context->current_proc_name
-                                : "(directives)",
-                        (unsigned long long)index,
-                        (unsigned long long)index,
-                        rxas_flow_proof_reason_name(plan.reason));
-            continue;
-        }
         if (graph->nodes[index].op->opcode != OP_SWAP_REG_REG ||
             !flow_swap_pair_from_operands(
                     &graph->items[index], 0,
@@ -2953,14 +2892,7 @@ static int flow_opcode_may_remap_storage(const flow_node *node) {
         (RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE))
         return 1;
     opcode = node->op->opcode;
-    return flow_storage_is_pure_swap_opcode(opcode) ||
-           opcode == OP_SETTPSWAP_REG_INT_REG ||
-           opcode == OP_LOADSETTPSWAP_REG_INT_REG_INT_REG ||
-           opcode == OP_SWAPSETTP_REG_REG_REG_INT ||
-           opcode == OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG ||
-           opcode == OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG ||
-           opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG ||
-           opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG;
+    return flow_storage_is_pure_swap_opcode(opcode);
 }
 
 static int flow_token_matches_local_register(

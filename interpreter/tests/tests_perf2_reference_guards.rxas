@@ -14,10 +14,11 @@ main() .locals=16
 
     /* Adjacent pair over an owned physical child. */
     setattrs r1,1
-    linkattr r3,r1,0
+    linkattr1 r3,r1,1
     load r3,"owned"
     unlink r3
-    minlinkattr1 r3,r1,r2,0
+    minattrs r1,r2,0
+    linkattr1 r3,r1,r2
     mkref r4,r3
     unlink r3
     deref r7,r4
@@ -32,7 +33,8 @@ main() .locals=16
     setattrs r1,1
     load r5,"external"
     linktoattr1 1,r1,r5
-    minlinkattr1 r3,r1,r2,0
+    minattrs r1,r2,0
+    linkattr1 r3,r1,r2
     mkref r4,r3
     unlink r3
     endlife r1

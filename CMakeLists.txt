@@ -596,7 +596,6 @@ if(BUILD_TESTING)
                 run_tests_jump_table_openhash_sources
                 run_tests_jump_table_rexx_strings
                 run_tests_logic_flow
-                run_tests_nr09_superinstructions
                 run_tests_object_initialization
                 run_tests_objects
                 run_tests_panic_source

@@ -11,7 +11,7 @@ main: procedure = .int
   say first || "|" || second || "|" || third
 
   source = "alpha beta gamma tail"
-  assembler parsewords3 source,second,third,source
+  parse var source source second third
   say source || "|" || second || "|" || third
 
   source = "alpha beta gamma tail"

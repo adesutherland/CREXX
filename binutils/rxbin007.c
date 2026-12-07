@@ -936,7 +936,8 @@ static int rxbin007_pool_operand_type(OperandType type) {
 }
 
 static int rxbin007_retired_opcode(int opcode) {
-    return opcode == 502 || (opcode >= OP_RESERVED_661 && opcode <= OP_RESERVED_664);
+    (void)opcode;
+    return 0;
 }
 
 static uint32_t rxbin007_opcode_features(int opcode) {
@@ -946,9 +947,6 @@ static uint32_t rxbin007_opcode_features(int opcode) {
         case OP_CALL3_REG_FUNC_REG_REG_REG:
         case OP_CALL4_REG_FUNC_REG_REG_REG_REG:
             return RXBIN007_FEATURE_FIXED_CALLS;
-        case OP_PARSEWORDS3_REG_REG_REG_REG:
-        case OP_PARSEPOS2_REG_REG_REG_INT:
-        case OP_PARSEWORDS3D_REG_REG_REG_REG:
         case OP_PARSEPLAN_REG_REG_STRING:
             return RXBIN007_FEATURE_FROZEN_PARSE;
         case OP_STEMINIT_REG:

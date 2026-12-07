@@ -1248,9 +1248,8 @@ static walker_result emit_walker(walker_direction direction,
                             }
                         } else temp2 = 0;
 
-                        /* Capacity and one-based link are one semantic array access.
-                         * Keep the compiler-only adjusted index out of the emitted
-                         * register file and let the VM perform the unit directly. */
+                        /* Emit explicit capacity/count preparation and one-based
+                         * attribute linking using standard core instructions. */
                         if (child1->node_type == INTEGER ||
                             child1->node_type == CONSTANT ||
                             child1->node_type == STRING) {
@@ -1266,32 +1265,58 @@ static walker_result emit_walker(walker_direction direction,
                                                 from_reg_type, from_reg_num,
                                                 temp2);
                             } else {
-                                temp1 = mprintf("   minlinkattr1 r%d,%c%d,%s\n",
+                                temp1 = mprintf("   minattrs %c%d,%s\n"
+                                                "   linkattr1 r%d,%c%d,%s\n",
+                                                from_reg_type, from_reg_num,
+                                                temp2,
                                                 node->register_num,
                                                 from_reg_type, from_reg_num,
                                                 temp2);
                             }
                         } else if (node->symbolNode->symbol->dim_elements[ast_chdi(child1)]) {
                             if (base == 1) {
-                                temp1 = mprintf("   setlinkattr1 r%d,%c%d,%d,%c%d\n",
-                                                node->register_num,
+                                temp1 = mprintf("   setattrs %c%d,%d\n"
+                                                "   linkattr1 r%d,%c%d,%c%d\n",
                                                 from_reg_type, from_reg_num,
                                                 node->symbolNode->symbol->dim_elements[ast_chdi(child1)],
+                                                node->register_num,
+                                                from_reg_type, from_reg_num,
                                                 child1->register_type, child1->register_num);
                             } else {
-                                temp1 = mprintf("   setlinkattr1 r%d,%c%d,%d,%c%d,%d\n",
-                                                node->register_num,
+                                temp1 = mprintf("   setattrs %c%d,%d\n"
+                                                "   iadd r%d,%c%d,%d\n"
+                                                "   linkattr1 r%d,%c%d,r%d\n",
                                                 from_reg_type, from_reg_num,
                                                 node->symbolNode->symbol->dim_elements[ast_chdi(child1)],
+                                                math_reg,
                                                 child1->register_type, child1->register_num,
-                                                1 - base);
+                                                1 - base,
+                                                node->register_num,
+                                                from_reg_type, from_reg_num,
+                                                math_reg);
                             }
                         } else {
-                            temp1 = mprintf("   minlinkattr1 r%d,%c%d,%c%d,%d\n",
-                                            node->register_num,
-                                            from_reg_type, from_reg_num,
-                                            child1->register_type, child1->register_num,
-                                            1 - base);
+                            if (base == 1) {
+                                temp1 = mprintf("   minattrs %c%d,%c%d\n"
+                                                "   linkattr1 r%d,%c%d,%c%d\n",
+                                                from_reg_type, from_reg_num,
+                                                child1->register_type, child1->register_num,
+                                                node->register_num,
+                                                from_reg_type, from_reg_num,
+                                                child1->register_type, child1->register_num);
+                            } else {
+                                temp1 = mprintf("   iadd r%d,%c%d,%d\n"
+                                                "   minattrs %c%d,r%d\n"
+                                                "   linkattr1 r%d,%c%d,r%d\n",
+                                                math_reg,
+                                                child1->register_type, child1->register_num,
+                                                1 - base,
+                                                from_reg_type, from_reg_num,
+                                                math_reg,
+                                                node->register_num,
+                                                from_reg_type, from_reg_num,
+                                                math_reg);
+                            }
                         }
 
                         unlink_needed = 1; /* We will need to define a cleanup action to unlink */

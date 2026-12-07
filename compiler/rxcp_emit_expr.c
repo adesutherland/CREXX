@@ -185,40 +185,12 @@ static int semantic_context_is_internal_operand(ASTSemanticContextKind kind) {
     return kind == AST_SEMANTIC_CONTEXT_INTERNAL_OPERAND;
 }
 
-enum direct_call_prep_kind {
-    DIRECT_CALL_PREP_NONE,
-    DIRECT_CALL_PREP_SWAP,
-    DIRECT_CALL_PREP_SETTP_SWAP,
-    DIRECT_CALL_PREP_SETTP
-};
-
 static char *format_direct_call_instruction(char ret_type,
                                             int ret_num,
                                             const char *call_name,
-                                            int count_register,
-                                            enum direct_call_prep_kind prep_kind,
-                                            char prep_type,
-                                            int prep_num,
-                                            int prep_flags,
-                                            int prep_window) {
-    switch (prep_kind) {
-        case DIRECT_CALL_PREP_SWAP:
-            return mprintf("   swapcall %c%d,%s(),r%d,%c%d,r%d\n",
-                           ret_type, ret_num, call_name, count_register,
-                           prep_type, prep_num, prep_window);
-        case DIRECT_CALL_PREP_SETTP_SWAP:
-            return mprintf("   settpswapcall %c%d,%s(),r%d,%c%d,%d,r%d\n",
-                           ret_type, ret_num, call_name, count_register,
-                           prep_type, prep_num, prep_flags, prep_window);
-        case DIRECT_CALL_PREP_SETTP:
-            return mprintf("   settpcall %c%d,%s(),r%d,r%d,%d\n",
-                           ret_type, ret_num, call_name, count_register,
-                           prep_window, prep_flags);
-        case DIRECT_CALL_PREP_NONE:
-        default:
-            return mprintf("   call %c%d,%s(),r%d\n",
-                           ret_type, ret_num, call_name, count_register);
-    }
+                                            int count_register) {
+    return mprintf("   call %c%d,%s(),r%d\n",
+                   ret_type, ret_num, call_name, count_register);
 }
 
 static int fixed_call_local_bytecode(ASTNode *node) {
@@ -865,11 +837,6 @@ void emit_expression(ASTNode *node, void *payload) {
     char trace_kind;
     unsigned int trace_mode_mask;
     int ret_num;
-    enum direct_call_prep_kind direct_prep_kind = DIRECT_CALL_PREP_NONE;
-    char direct_prep_type = 'r';
-    int direct_prep_num = -1;
-    int direct_prep_flags = 0;
-    int direct_prep_window = -1;
     ASTNode *child1 = node->child;
     ASTNode *child2 = node->child ? node->child->sibling : 0;
     ASTNode *child3 = node->child && node->child->sibling ? node->child->sibling->sibling : 0;
@@ -883,9 +850,6 @@ void emit_expression(ASTNode *node, void *payload) {
             {
             if (node->node_type == MEMBER_CALL && emit_native_stem_call(node))
                 break;
-            int can_fuse_direct_call =
-                    !is_interface_member_call(node) &&
-                    !is_interface_factory_call(node);
             int use_fixed_call = fixed_call_eligible(node);
             int has_repeated_arguments = 0;
             /* Return Registers */
@@ -969,8 +933,6 @@ void emit_expression(ASTNode *node, void *payload) {
                                                                n,
                                                                node->additional_registers + 1);
                 int needs_swap = n->register_type != 'r' || n->register_num != i;
-                int can_fuse_this_prep = can_fuse_direct_call &&
-                                         !has_repeated_arguments && !n->sibling;
                 if (primary && primary != n) {
                     n = n->sibling;
                     i++;
@@ -996,21 +958,8 @@ void emit_expression(ASTNode *node, void *payload) {
                 if (n->is_opt_arg) {
                     k = 1; /* means we have to settp */
                 }
-                if (can_fuse_this_prep && (k || needs_swap)) {
-                    direct_prep_type = n->register_type;
-                    direct_prep_num = n->register_num;
-                    direct_prep_flags = j;
-                    direct_prep_window = i;
-                    if (k && needs_swap) {
-                        direct_prep_kind = DIRECT_CALL_PREP_SETTP_SWAP;
-                    } else if (needs_swap) {
-                        direct_prep_kind = DIRECT_CALL_PREP_SWAP;
-                    } else {
-                        direct_prep_kind = DIRECT_CALL_PREP_SETTP;
-                    }
-                }
 
-                if (k && direct_prep_kind == DIRECT_CALL_PREP_NONE) { /* We need to settp */
+                if (k) { /* We need to settp */
                     temp1 = mprintf("   settp %c%d,%d\n",
                                     n->register_type,
                                     n->register_num,
@@ -1021,12 +970,10 @@ void emit_expression(ASTNode *node, void *payload) {
 
                 if (needs_swap) {
                     /* We need to swap registers to get it right for the call */
-                    if (direct_prep_kind == DIRECT_CALL_PREP_NONE) {
-                        temp1 = mprintf("   swap r%d,%c%d\n",
-                                        i, n->register_type, n->register_num);
-                        output_append_text(node->output, temp1);
-                        free(temp1);
-                    }
+                    temp1 = mprintf("   swap r%d,%c%d\n",
+                                    i, n->register_type, n->register_num);
+                    output_append_text(node->output, temp1);
+                    free(temp1);
 
                     /* Map the call result through the restore-swap sequence so
                      * it lands in the node's final register after marshalling
@@ -1191,12 +1138,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 temp1 = format_direct_call_instruction(ret_type,
                                                        ret_num,
                                                        call_name,
-                                                       node->additional_registers,
-                                                       direct_prep_kind,
-                                                       direct_prep_type,
-                                                       direct_prep_num,
-                                                       direct_prep_flags,
-                                                       direct_prep_window);
+                                                       node->additional_registers);
                 free(call_name);
             } else {
                 char *call_name = mprintf("%.*s",
@@ -1205,12 +1147,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 temp1 = format_direct_call_instruction(ret_type,
                                                        ret_num,
                                                        call_name,
-                                                       node->additional_registers,
-                                                       direct_prep_kind,
-                                                       direct_prep_type,
-                                                       direct_prep_num,
-                                                       direct_prep_flags,
-                                                       direct_prep_window);
+                                                       node->additional_registers);
                 free(call_name);
             }
             output_append_text(node->output, temp1);
@@ -1464,53 +1401,6 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!op) op="mod";
 
             if (!node->output) node->output = output_f();
-
-            /* The float expression (a / b) - constant commonly reuses b as
-             * the compiler-only division destination. Preserve that
-             * intermediate write for source TRACE, but execute the complete
-             * arithmetic unit in one dispatch. */
-            if (node->node_type == OP_MINUS &&
-                node->target_type == TP_FLOAT &&
-                child1->node_type == OP_DIV &&
-                child1->target_type == TP_FLOAT &&
-                child1->child && child1->child->sibling &&
-                same_register(child1, child1->child->sibling) &&
-                child2->register_num == DONT_ASSIGN_REGISTER) {
-                ASTNode *numerator = child1->child;
-                ASTNode *divisor = child1->child->sibling;
-                char *constant = format_constant(TP_FLOAT, child2);
-                char *old_div = mprintf("   fdiv %c%d,%c%d,%c%d\n",
-                                        child1->register_type,
-                                        child1->register_num,
-                                        numerator->register_type,
-                                        numerator->register_num,
-                                        divisor->register_type,
-                                        divisor->register_num);
-                char *new_div = mprintf("   fdivsub %c%d,%c%d,%c%d,%s\n",
-                                        node->register_type,
-                                        node->register_num,
-                                        numerator->register_type,
-                                        numerator->register_num,
-                                        divisor->register_type,
-                                        divisor->register_num,
-                                        constant);
-                int replaced = output_replace_text_once(child1->output,
-                                                        old_div,
-                                                        new_div);
-                free(constant);
-                free(old_div);
-                free(new_div);
-                if (replaced) {
-                    output_concat(node->output, child1->output);
-                    if (child1->cleanup) output_concat(node->output, child1->cleanup);
-                    type_promotion(node);
-                    append_semantic_operation_trace_event(node->output,
-                                                          RXBIN_TRACE_KIND_BINARY_OP,
-                                                          semantic_kind,
-                                                          node);
-                    break;
-                }
-            }
 
             /* One or other of the operands may be a constant */
             /* If the register is not set then the child is a constant */

@@ -296,14 +296,12 @@ RexxValue: class
    */
   parseThreeWords: method = .RexxValue[]
     source = asString()
-    first = .string
-    second = .string
-    tail = .string
-    assembler parsewords3 first,second,tail,source
+    parts = .string[]
+    assembler parseplan parts,source,"50010800060003000300010000000000000001010600010106000101"x
     fields = .RexxValue[]
-    fields[1] = .RexxValue(first)
-    fields[2] = .RexxValue(second)
-    fields[3] = .RexxValue(tail)
+    fields[1] = .RexxValue(parts[1])
+    fields[2] = .RexxValue(parts[2])
+    fields[3] = .RexxValue(parts[3])
     return fields
 
   /**
@@ -312,17 +310,13 @@ RexxValue: class
    */
   parseFourWords: method = .RexxValue[]
     source = asString()
-    first = .string
-    second = .string
-    tail = .string
-    assembler parsewords3 first,second,tail,source
-    remaining = .RexxValue(tail)
-    last_fields = remaining.parseWordAndRest()
+    parts = .string[]
+    assembler parseplan parts,source,"5001080008000400030001000000000000000101060001010600010106000101"x
     fields = .RexxValue[]
-    fields[1] = .RexxValue(first)
-    fields[2] = .RexxValue(second)
-    fields[3] = last_fields[1]
-    fields[4] = last_fields[2]
+    fields[1] = .RexxValue(parts[1])
+    fields[2] = .RexxValue(parts[2])
+    fields[3] = .RexxValue(parts[3])
+    fields[4] = .RexxValue(parts[4])
     return fields
 
   /**
@@ -331,14 +325,12 @@ RexxValue: class
    */
   parseThreeWordsDrop: method = .RexxValue[]
     source = asString()
-    first = .string
-    second = .string
-    third = .string
-    assembler parsewords3d first,second,third,source
+    parts = .string[]
+    assembler parseplan parts,source,"5001080008000300030001000000000000000101060001010600010106000100"x
     fields = .RexxValue[]
-    fields[1] = .RexxValue(first)
-    fields[2] = .RexxValue(second)
-    fields[3] = .RexxValue(third)
+    fields[1] = .RexxValue(parts[1])
+    fields[2] = .RexxValue(parts[2])
+    fields[3] = .RexxValue(parts[3])
     return fields
 
   /**
@@ -347,19 +339,11 @@ RexxValue: class
    */
   parseWordAndRest: method = .RexxValue[]
     source = asString()
-    first = .string
-    unused_second = .string
-    unused_tail = .string
-    assembler parsewords3 first,unused_second,unused_tail,source
-    rest = .string
-    if length(first) > 0 then do
-      rest_start = .int
-      rest_start = pos(first,source) + length(first) + 1
-      rest = substr(source,rest_start)
-    end
+    parts = .string[]
+    assembler parseplan parts,source,"500108000400020003000100000000000000010106000101"x
     fields = .RexxValue[]
-    fields[1] = .RexxValue(first)
-    fields[2] = .RexxValue(rest)
+    fields[1] = .RexxValue(parts[1])
+    fields[2] = .RexxValue(parts[2])
     return fields
 
   /**

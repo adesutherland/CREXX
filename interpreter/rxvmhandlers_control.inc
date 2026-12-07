@@ -302,11 +302,6 @@ RXVM_HANDLER(SIGCALLBR_ID_FUNC_STRING, VM_ADVANCE(3);
 )
 
 /* Reserved dispatch sentinel; source/codec validation rejects opcode 502. */
-RXVM_HANDLER(RESERVED_502,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
 RXVM_HANDLER(SIGPUSH_STRING, VM_ADVANCE(1);
             DEBUG("TRACE - SIGPUSH \"%.*s\"\n", (int)op1S->string_len, op1S->string);
             {
@@ -362,17 +357,6 @@ RXVM_HANDLER(SIGNALT_STRING_REG, VM_ADVANCE(2);
             DISPATCH;
 
         /* SIGNALF_STRING_REG Signal type op1 if op2 true */
-
-)
-
-RXVM_HANDLER(SIGNALF_STRING_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SIGNALF \"%.*s\",R%d\n", (int)op1S->string_len, op1S->string, (int)REG_IDX(2));
-            if (!op2RI) {
-                SET_SIGNAL_FROM_NAME(op1S->string, op1S->string_len);
-            }
-            DISPATCH;
-
-        /* SIGNAL_STRING_STRING Signal type op1 (message op2) */
 
 )
 
@@ -446,19 +430,6 @@ RXVM_HANDLER(SIGNALT_STRING_STRING_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(SIGNALF_STRING_STRING_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SIGNALF \"%.*s\",\"%.*s\"\",R%d\n", (int)op1S->string_len, op1S->string, (int)op2S->string_len, op2S->string, (int)REG_IDX(2));
-            if (!op3RI) {
-                SET_SIGNAL_MSG_FROM_NAME(op1S->string, op1S->string_len, op2S->string);
-            }
-            DISPATCH;
-
-        /* Meta Instructions */
-
-        /* Load Module (op1 = module num of loaded op2) */
-
-)
-
 RXVM_HANDLER(METALOADMODULE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - METALOADMODULE R%d,R%d\n", (int) REG_IDX(1), (int) REG_IDX(2));
             {
@@ -514,69 +485,6 @@ RXVM_HANDLER(METALOADEDMODULES_REG, VM_ADVANCE(1);
             DISPATCH;
 
         /* Loaded Exposed Procedures (op1 = array procedures in module op2) */
-
-)
-
-RXVM_HANDLER(METALOADEDEPROCS_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - METALOADEDEPROCS R%d\n", (int) REG_IDX(1));
-            {
-                chameleon_constant *c_entry;
-                proc_constant *p_entry;
-                expose_proc_constant *e_entry;
-                int i;
-                size_t entries;
-                value *entry;
-
-                /* Module to be listed */
-                size_t mod = op2R->int_value - 1;
-
-                /* op1R will become an array of procedure names and pointers */
-                value_zero(op1R);
-
-                /* How many entries are needed? */
-                i = context->modules[mod]->expose_head;
-                entries = 0;
-                while (i != -1) {
-                    c_entry = (chameleon_constant *) (context->modules[mod]->segment.const_pool + i);
-                    if (c_entry->type == EXPOSE_PROC_CONST) {
-                        if (!((expose_proc_constant *) c_entry)->imported) entries++;
-                    }
-                    i = ((expose_proc_constant *) c_entry)->next;
-                }
-
-                /* Set up array */
-                set_num_attributes(op1R, entries);
-                op1R->int_value = (rxinteger) entries; /* The cREXX convention for arrays */
-
-                /* Populate array */
-                i = context->modules[mod]->expose_head;
-                entries = 0;
-                while (i != -1) {
-                    c_entry = (chameleon_constant *) (context->modules[mod]->segment.const_pool + i);
-                    if (c_entry->type == EXPOSE_PROC_CONST) {
-                        /* Exposed Procedure */
-                        e_entry = (expose_proc_constant *) c_entry;
-                        p_entry = (proc_constant *) (
-                                context->modules[mod]->segment.const_pool
-                                + e_entry->procedure);
-                        if (!e_entry->imported) {
-                            /* Exported - Procedure - populate object and add to array  */
-                            entry = op1R->attributes[entries];
-                            set_num_attributes(entry, 2);
-                            set_null_string(entry->attributes[0], e_entry->index);
-                            entry->attributes[1]->int_value =
-                                    (rxinteger)(uintptr_t) rxvm_get_module_runtime_procedure(context->modules[mod],
-                                                                                  e_entry->procedure);
-
-                            entries++;
-                        }
-                    }
-                    i = e_entry->next;
-                }
-            }
-            DISPATCH;
-
-        /* Loaded Procedures (op1 = array procedures in module op2) */
 
 )
 
@@ -1034,25 +942,6 @@ RXVM_HANDLER(LOAD_REG_REG, VM_ADVANCE(2);
             op1R=op2R;
             DISPATCH;
 
-
-)
-
-RXVM_HANDLER(LOAD_INT_INT, VM_ADVANCE(2); // TODO - review instruction
-            DEBUG("TRACE - LOAD R%lu,R%lu\n",
-                  (long) op1I, (long) op2I);
-            REG_OP(op1I)=REG_OP(op2I);
-        DISPATCH;
-
-
-)
-
-RXVM_HANDLER(LOAD_INT_REG, VM_ADVANCE(2); // TODO - review instruction
-    DEBUG("TRACE - LOAD R%lu, R%d\n",
-          REG_IDX(1), (int) op2I);
-          REG_OP(op1I)=op2R;
-    DISPATCH;
-
-            /* Readline - Read a line from stdin to a register */
 
 )
 
@@ -1560,19 +1449,6 @@ RXVM_HANDLER(NUMENG_INT_INT_INT, VM_ADVANCE(3);
  * DECPLNM_REG_REG_REG Get Decimal Plugin Name op1=name op2=description op3=version
  *  -----------------------------------------------------------------------------------
  */
-
-)
-
-RXVM_HANDLER(DECPLNM_REG_REG_REG, VM_ADVANCE(3);
-    DEBUG("TRACE - DECPLNM R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_null_string(op1R, current_frame->decimal->base.name);
-    set_null_string(op2R, current_frame->decimal->base.description);
-    set_null_string(op3R, current_frame->decimal->base.version);
-    DISPATCH;
-/* ------------------------------------------------------------------------------------
- *  LOAD_REG_DECIMAL Load op1 with op2
- *  -----------------------------------------------------------------------------------
-*/
 
 )
 
@@ -2195,23 +2071,6 @@ RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
     DISPATCH;
 /* ------------------------------------------------------------------------------------
  *  DSEX_REG  Decimal op1 = -op1 (sign change)              pej 17 Aug 2024
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(DSEX_REG,
-    VM_ADVANCE(1);
-    DEBUG("TRACE - DSEX R%lu\n", REG_IDX(1));
-    if (rxvm_value_decimal_data(op1R) == NULL) {
-        // Signal error
-        SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS, "No Source Decimal Value")
-        DISPATCH;
-    }
-    current_frame->decimal->decimalNeg(current_frame->decimal, op1R, op1R);
-    DISPATCH;
-/* ------------------------------------------------------------------------------------
- *  DPOW_REG_REG_REG  op1=op2**op3              pej 17 Aug 2024
  *  -----------------------------------------------------------------------------------
  */
 
@@ -2881,33 +2740,38 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
             {
                 size_t site_index = VM_CANONICAL_INDEX(pc);
                 const bin_code *pair = 0;
-                int minlinkattr1_pair = 0;
+                int linkattr1_pair = 0;
                 void *owner = 0;
                 rxvm_ref_owner_kind owner_kind;
                 rxvm_reference_cell *cell;
                 int current_frame_owner = 0;
 
-                if (site_index >= 5u) {
-                    pair = current_canonical_base + site_index - 5u;
-                    minlinkattr1_pair =
-                            pair[0].instruction.opcode ==
-                                    OP_MINLINKATTR1_REG_REG_REG_INT &&
-                            pair[0].instruction.no_ops == 4 &&
+                if (site_index >= 4u) {
+                    pair = current_canonical_base + site_index - 4u;
+                    linkattr1_pair =
+                            (pair[0].instruction.opcode == OP_LINKATTR1_REG_REG_REG ||
+                             pair[0].instruction.opcode == OP_LINKATTR1_REG_REG_INT) &&
+                            pair[0].instruction.no_ops == 3 &&
                             pair[1].index == REG_IDX(2);
                 }
 
-                if (minlinkattr1_pair) {
+                if (linkattr1_pair) {
                     size_t root_register = pair[2].index;
-                    size_t index_register = pair[3].index;
-                    rxinteger index;
+                    rxinteger index = 0;
+                    int index_ok = 0;
                     value *root = 0;
 
-                    if (root_register < (size_t)rxvm_owned_local_count(current_frame->procedure) &&
-                        root_register < current_frame->number_locals &&
-                        index_register < current_frame->number_locals &&
-                        rxinteger_checked_add(current_locals[index_register]->int_value,
-                                              pair[4].iconst,
-                                              &index)) {
+                    if (pair[0].instruction.opcode == OP_LINKATTR1_REG_REG_INT) {
+                        index = pair[3].iconst;
+                        index_ok = 1;
+                    } else if (pair[3].index < current_frame->number_locals) {
+                        index = current_locals[pair[3].index]->int_value;
+                        index_ok = 1;
+                    }
+
+                    if (index_ok &&
+                        root_register < (size_t)rxvm_owned_local_count(current_frame->procedure) &&
+                        root_register < current_frame->number_locals) {
                         root = current_locals[root_register];
                         if (root == current_frame->baselocals[root_register] &&
                             index >= 1 && (size_t)index <= root->num_attributes &&
@@ -2984,22 +2848,6 @@ RXVM_HANDLER(LINKREF_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SETREF_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SETREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            {
-                rxvm_reference_cell *cell = rxvm_reference_payload_cell(op1R);
-                value *target = rxvm_reference_cell_target(cell);
-                if (!target) {
-                    SET_SIGNAL_MSG(RXSIGNAL_REFERENCE_INVALID, "Reference is invalid");
-                    DISPATCH;
-                }
-                copy_value(target, op2R);
-            }
-            DISPATCH;
-
-
-)
-
 RXVM_HANDLER(REFVALID_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - REFVALID R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
@@ -3026,54 +2874,12 @@ RXVM_HANDLER(REFSAME_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(UNREF_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - UNREF R%lu\n", REG_IDX(1));
-            clear_value_contents(op1R);
-            DISPATCH;
-
-
-)
-
 RXVM_HANDLER(ENDLIFE_REG, VM_ADVANCE(1);
             DEBUG("TRACE - ENDLIFE R%lu\n", REG_IDX(1));
             release_value_reference_lifetime(op1R);
             DISPATCH;
 
         /* Link attribute op3 of op2 to op1 */
-
-)
-
-RXVM_HANDLER(LINKATTR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op3R->int_value < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op3R->int_value >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[op3R->int_value];
-            DISPATCH;
-
-        /* Link attribute op3 of op2 to op1 */
-
-)
-
-RXVM_HANDLER(LINKATTR_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
-            if ((int)op3I < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op3I >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[(int)op3I];
-            DISPATCH;
-
-        /* Link attribute op3 (1 base) of op2 to op1 */
 
 )
 
@@ -3152,40 +2958,6 @@ RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT
 
 )
 
-RXVM_HANDLER(LINKTOATTR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op1R->int_value < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value] = op3R;
-            DISPATCH;
-
-        /* Link op3 to attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(LINKTOATTR_INT_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR %d,R%lu,R%lu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
-            if ((int)op1I < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I] = op3R;
-            DISPATCH;
-
-        /* Link op3 to attribute op1 (1 base) of op2 */
-
-)
-
 RXVM_HANDLER(LINKTOATTR1_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - LINKTOATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
             if (op1R->int_value - 1 < 0) {
@@ -3217,40 +2989,6 @@ RXVM_HANDLER(LINKTOATTR1_INT_REG_REG, VM_ADVANCE(3);
             DISPATCH;
 
         /* Unlink attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(UNLINKATTR_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            if (op1R->int_value < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value] = op2R->unlinked_attributes[op1R->int_value];
-            DISPATCH;
-
-        /* Unlink attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(UNLINKATTR_INT_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR %d,R%lu\n", (int)op1I, REG_IDX(2));
-            if ((int)op1I < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I] = op2R->unlinked_attributes[(int)op1I];
-            DISPATCH;
-
-        /* Unlink attribute op1 (1 base) of op2 */
 
 )
 

@@ -64,7 +64,6 @@ optAdd() .locals=3
    br l41b
 l41a:
    icopy r0,a1
-   acopy r0,a1
 l41b:
    .meta "inline_test_ref_opt.optadd.b"="b" ".int" r1
    brtpandt l45a,a2,256
@@ -72,7 +71,6 @@ l41b:
    br l45b
 l45a:
    icopy r1,a2
-   acopy r1,a2
 l45b:
    iadd r2,r0,r1
    ret r2

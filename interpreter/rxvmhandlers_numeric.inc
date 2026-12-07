@@ -51,54 +51,6 @@ RXVM_HANDLER(MINATTRS_REG_INT_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(GETABUFS_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - GETABUFS R%lu,R%lu\n", REG_IDX(1),REG_IDX(1));
-            REG_RETURN_INT(rxvm_value_max_attributes(op2R))
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
-            if (rxvm_insert_attributes_checked(op1R, op2RI, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
-            if (rxvm_insert_attributes_checked(op1R, op2RI, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_INT_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
-            if (rxvm_insert_attributes_checked(op1R, op2I, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_INT_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
-            if (rxvm_insert_attributes_checked(op1R, op2I, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
 RXVM_HANDLER(INSATTRS1_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
             if (rxvm_insert_attributes1_checked(op1R, op2RI, op3RI) != 0) {
@@ -132,46 +84,6 @@ RXVM_HANDLER(INSATTRS1_REG_INT_REG, VM_ADVANCE(3);
 RXVM_HANDLER(INSATTRS1_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
             if (rxvm_insert_attributes1_checked(op1R, op2I, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
-            if (rxvm_delete_attributes_checked(op1R, op2RI, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
-            if (rxvm_delete_attributes_checked(op1R, op2RI, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_INT_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
-            if (rxvm_delete_attributes_checked(op1R, op2I, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_INT_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
-            if (rxvm_delete_attributes_checked(op1R, op2I, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
             }
             DISPATCH;
@@ -917,33 +829,6 @@ RXVM_HANDLER(INC2, VM_ADVANCE(0);
             }
 /* ------------------------------------------------------------------------------------
  *  ISEX   op1 = -op1  decimal                                    pej 2. September 2021
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(ISEX_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - INC R%lu\n", REG_IDX(1));
-            if (!rxinteger_checked_neg(current_locals[REG_IDX(1)]->int_value,
-                                       &current_locals[REG_IDX(1)]->int_value)) {
-                SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-            }
-        DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  FSEX   op1 = -op1  decimal                                    pej 2. September 2021
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(FSEX_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - INC R%lu\n", REG_IDX(1));
-            (current_locals[REG_IDX(1)]->float_value)=0-(current_locals[REG_IDX(1)]->float_value);
-        DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  ISUB_REG_REG_INT: Integer Subtract (op1=op2-op3)               pej 8. April 2021
  *  -----------------------------------------------------------------------------------
  */
 
@@ -1917,22 +1802,6 @@ RXVM_HANDLER(FCOPY_REG_REG, VM_ADVANCE(2);
 
 /* ------------------------------------------------------------------------------------
  *  ACOPY_REG_REG Copy status Attributes op2 to op1
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(ACOPY_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - ACOPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            RXVM_INSTRUMENTATION_VALUE_TYPED(
-                    RXVM_PROFILE_VALUE_STATUS_COPY,
-                    RXVM_PROFILE_VALUE_SCALAR,
-                    sizeof(op2R->status.all_type_flags));
-            op1R->status.all_type_flags = op2R->status.all_type_flags;
-            DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  INC_REG  Increment Int (op1++)                                      pej 10 Apr 2021
  *  -----------------------------------------------------------------------------------
  */
 

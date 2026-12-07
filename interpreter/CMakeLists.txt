@@ -1752,15 +1752,11 @@ if(BUILD_TESTING)
     crexx_configure_signal_diagnostic_test(signal_diagnostic_faults ON)
 endif()
 
-# NR-09 large-instruction batch
 crexx_add_rxas_vm_binary(tests_inline_entry_resume_call "ordinary failed call resumption")
 crexx_add_vm_test(NAME rxasinlineentryresumecall
         PREP_TARGETS run_tests_inline_entry_resume_call
         RXVM_ARGS tests_inline_entry_resume_call
         PASS_REGULAR_EXPRESSION "PASS: ordinary rejected entry resume")
-
-crexx_add_rxas_vm_binary(tests_nr09_superinstructions "NR-09 large instructions")
-crexx_add_vm_test(NAME rxasnr09superinstructiontests PREP_TARGETS run_tests_nr09_superinstructions RXVM_ARGS tests_nr09_superinstructions PASS_REGULAR_EXPRESSION "PASS: NR-09 Superinstructions")
 
 # Basic Instruction Tests
 add_custom_command(
@@ -2150,18 +2146,18 @@ if(CREXX_THREADED_VM_SUPPORTED)
     crexx_label_concurrency_tests(SP08 gate_f_channel_process_rxtvm)
 endif()
 
-# Gate F replaces the pre-release spawn/redirect opcodes with the five channel
-# operations.  Source assembly rejects the retired mnemonics, while a stale
-# binary retaining numeric slot 466 must halt explicitly in both VM dispatches.
+# With compacted RXAS 1.0 opcodes (no RESERVED_* tombstones), any opcode ID >=
+# OP_MAX_INSTRUCTIONS (541) in a stale or corrupted RXBIN 007 image must be
+# rejected cleanly during module decoding before execution begins.
 add_custom_command(
         OUTPUT tests_retired_process_opcode_base.rxbin
         COMMAND $<TARGET_FILE:rxas> -o tests_retired_process_opcode_base
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_retired_process_opcode
         DEPENDS tests/tests_retired_process_opcode.rxas rxas
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "Assembling retired process-opcode base fixture ...")
+        COMMENT "Assembling out-of-range opcode base fixture ...")
 set(_retired_process_opcode_bins)
-foreach(_retired_process_opcode RANGE 466 471)
+foreach(_retired_process_opcode IN ITEMS 541 682)
     set(_retired_process_opcode_bin
             "tests_retired_process_opcode_${_retired_process_opcode}.rxbin")
     add_custom_command(
@@ -2173,22 +2169,22 @@ foreach(_retired_process_opcode RANGE 466 471)
             DEPENDS tests_retired_process_opcode_base.rxbin
                     mutate_retired_process_opcode
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-            COMMENT "Injecting retired process opcode ${_retired_process_opcode} into stale RXBIN fixture ...")
+            COMMENT "Injecting out-of-range opcode ${_retired_process_opcode} into RXBIN fixture ...")
     list(APPEND _retired_process_opcode_bins
             "${_retired_process_opcode_bin}")
 endforeach()
 add_custom_target(test_retired_process_opcode_bin ALL
         DEPENDS ${_retired_process_opcode_bins})
 add_dependencies(test_retired_process_opcode_bin rxbvm)
-foreach(_retired_process_opcode RANGE 466 471)
+foreach(_retired_process_opcode IN ITEMS 541 682)
     crexx_add_vm_expected_failure_test(
             NAME retired_process_opcode_${_retired_process_opcode}_rxbvm
             RUNNER $<TARGET_FILE:rxbvm>
             PREP_TARGETS rxbvm test_retired_process_opcode_bin
             RXVM_ARGS tests_retired_process_opcode_${_retired_process_opcode}
-            EXPECTED_EXIT_CODE 10
-            EXPECTED_FAILURE_DESCRIPTION "retired process opcode fails explicitly"
-            REQUIRED_OUTPUT_REGEX "UNKNOWN_INSTRUCTION"
+            EXPECTED_EXIT_CODE 2
+            EXPECTED_FAILURE_DESCRIPTION "out-of-range opcode is rejected by RXBIN decoding"
+            REQUIRED_OUTPUT_REGEX "ERROR reading module file"
             TEST_LABELS "interpreter;rxas;gate-f;f1d;compatibility")
     crexx_label_concurrency_tests(SP02
             retired_process_opcode_${_retired_process_opcode}_rxbvm)
@@ -2198,9 +2194,9 @@ foreach(_retired_process_opcode RANGE 466 471)
                 RUNNER $<TARGET_FILE:rxtvm>
                 PREP_TARGETS rxtvm test_retired_process_opcode_bin
                 RXVM_ARGS tests_retired_process_opcode_${_retired_process_opcode}
-                EXPECTED_EXIT_CODE 10
-                EXPECTED_FAILURE_DESCRIPTION "retired process opcode fails explicitly"
-                REQUIRED_OUTPUT_REGEX "UNKNOWN_INSTRUCTION"
+                EXPECTED_EXIT_CODE 2
+                EXPECTED_FAILURE_DESCRIPTION "out-of-range opcode is rejected by RXBIN decoding"
+                REQUIRED_OUTPUT_REGEX "ERROR reading module file"
                 TEST_LABELS "interpreter;rxas;gate-f;f1d;compatibility")
         crexx_label_concurrency_tests(SP02
                 retired_process_opcode_${_retired_process_opcode}_rxtvm)
@@ -2209,39 +2205,6 @@ endforeach()
 if(CREXX_THREADED_VM_SUPPORTED)
     add_dependencies(test_retired_process_opcode_bin rxtvm)
 endif()
-
-# The abandoned logical-scope opcode family retains its RXBIN numeric slots.
-# Mutate a valid zero-operand instruction so stale binaries cannot execute
-# any of the former entry/argument/global-binding operations.
-set(_retired_inline_opcode_bins)
-foreach(_retired_inline_opcode IN ITEMS 502 661 662 663 664)
-    set(_retired_inline_opcode_bin
-            "tests_retired_inline_opcode_${_retired_inline_opcode}.rxbin")
-    add_custom_command(
-            OUTPUT "${_retired_inline_opcode_bin}"
-            COMMAND $<TARGET_FILE:mutate_retired_process_opcode>
-                    ${CMAKE_CURRENT_BINARY_DIR}/tests_retired_process_opcode_base.rxbin
-                    ${CMAKE_CURRENT_BINARY_DIR}/${_retired_inline_opcode_bin}
-                    ${_retired_inline_opcode}
-            DEPENDS tests_retired_process_opcode_base.rxbin
-                    mutate_retired_process_opcode
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-            COMMENT "Injecting retired inline opcode ${_retired_inline_opcode} into stale RXBIN fixture ...")
-    list(APPEND _retired_inline_opcode_bins "${_retired_inline_opcode_bin}")
-endforeach()
-add_custom_target(test_retired_inline_opcode_bin
-        DEPENDS ${_retired_inline_opcode_bins})
-foreach(_retired_inline_opcode IN ITEMS 502 661 662 663 664)
-    crexx_add_vm_expected_failure_test(
-            NAME retired_inline_opcode_${_retired_inline_opcode}_rxbvm
-            RUNNER $<TARGET_FILE:rxbvm>
-            PREP_TARGETS rxbvm test_retired_inline_opcode_bin
-            RXVM_ARGS tests_retired_inline_opcode_${_retired_inline_opcode}
-            EXPECTED_EXIT_CODE 2
-            EXPECTED_FAILURE_DESCRIPTION "retired inline opcode is rejected by RXBIN decoding"
-            REQUIRED_OUTPUT_REGEX "ERROR reading module file"
-            TEST_LABELS "interpreter;rxas;inline;compatibility")
-endforeach()
 
 add_custom_command(
         OUTPUT test_gate_f_channel_benchmark.rxbin

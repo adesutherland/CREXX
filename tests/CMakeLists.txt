@@ -110,12 +110,8 @@ crexx_add_rxas_optimizer_check(fixed_registers_opt fixed_registers.rxas fixed_re
 crexx_add_rxas_optimizer_check(fixed_registers_noopt fixed_registers.rxas fixed_registers_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(implicit_inc0_relevant implicit_inc0_relevant.rxas implicit_inc0_relevant)
 crexx_add_rxas_optimizer_check(implicit_inc0_unrelated implicit_inc0_unrelated.rxas implicit_inc0_unrelated)
-crexx_add_rxas_optimizer_check(loadint_relevant loadint_relevant.rxas loadint_relevant)
-crexx_add_rxas_optimizer_check(loadint_unrelated loadint_unrelated.rxas loadint_unrelated)
 crexx_add_rxas_optimizer_check(linkarg_relevant linkarg_relevant.rxas linkarg_relevant)
 crexx_add_rxas_optimizer_check(linkarg_unrelated linkarg_unrelated.rxas linkarg_unrelated)
-crexx_add_rxas_optimizer_check(copy_acopy_opt copy_acopy.rxas copy_acopy_opt RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(copy_acopy_noopt copy_acopy.rxas copy_acopy_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(compare_branch compare_branch.rxas compare_branch RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(compare_branch_noopt compare_branch.rxas compare_branch_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas semantic_batch_flow RXAS_FLAGS -d)
@@ -174,9 +170,6 @@ crexx_add_rxas_optimizer_check(barrier_dgtbr barrier_dgtbr.rxas barrier_dgtbr)
 crexx_add_rxas_optimizer_check(barrier_dltbr barrier_dltbr.rxas barrier_dltbr)
 crexx_add_rxas_optimizer_check(barrier_deqbr barrier_deqbr.rxas barrier_deqbr)
 crexx_add_rxas_optimizer_check(barrier_metaloadmodule barrier_metaloadmodule.rxas barrier_metaloadmodule)
-crexx_add_rxas_optimizer_check(nr09_class1 nr09_class1.rxas nr09_class1)
-crexx_add_rxas_optimizer_check(nr09_class1_noopt nr09_class1.rxas nr09_class1_noopt RXAS_FLAGS -n)
-crexx_add_rxas_optimizer_check(nr09_class1_boundaries nr09_class1_boundaries.rxas nr09_class1_boundaries)
 crexx_add_rxas_optimizer_check(whole_procedure_flow whole_procedure_flow.rxas whole_procedure_flow)
 crexx_add_rxas_optimizer_check(whole_procedure_flow_noopt whole_procedure_flow.rxas whole_procedure_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(whole_procedure_panel whole_procedure_panel.rxas whole_procedure_panel)
@@ -376,7 +369,7 @@ foreach(_k05_runner IN ITEMS rxvm)
 endforeach()
 
 crexx_label_smoke_tests(
-        rxas_optimizer_copy_acopy_opt
+        rxas_optimizer_redundant_self_copy_flow
         PREP_TARGETS rxas_optimizer_test_prereqs)
 
 add_custom_target(linked_opt_sweep

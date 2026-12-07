@@ -51,11 +51,11 @@ ordinary_call() .locals=0
 sighandler() .locals=1
     say " ... Signal Function Handler"
 
-    linkattr r0,a1,3 /* link the 4th attribute of the first argument to r0 so we can print it */
+    linkattr1 r0,a1,4 /* link the 4th attribute of the first argument to r0 so we can print it */
     sayx " ... Called with signal: "
     sayx r0
 
-    linkattr r0,a1,4
+    linkattr1 r0,a1,5
     sayx ", and message: "
     sayx r0
 

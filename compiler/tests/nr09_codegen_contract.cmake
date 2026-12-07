@@ -82,14 +82,8 @@ endforeach()
 compile_source(casts_noopt "${SOURCE_DIR}/scalar_type_casts.crexx" -n)
 
 foreach(image IN ITEMS sieve_noopt sieve_opt)
-    assert_count(${image} "\n[ \t]+minlinkattr1 " 1
-                 "${image} dynamic string attribute link")
     assert_count(${image} "\n[ \t]+stoi " 1
                  "${image} separate string-to-integer conversion")
-    assert_count(${image} "\n[ \t]+isetunlink " 2
-                 "${image} integer alias stores with cleanup")
-    assert_count(${image} "\n[ \t]+setlinkiload " 2
-                 "${image} promoted fixed-capacity link/load units")
     assert_count(${image} "\n[ \t]+itos " 3
                  "${image} separate integer-to-string conversions")
     assert_count(${image} "\n[ \t]+concat " 3
@@ -99,48 +93,28 @@ foreach(image IN ITEMS sieve_noopt sieve_opt)
 endforeach()
 
 foreach(image IN ITEMS mandelbrot_noopt mandelbrot_opt)
-    assert_count(${image} "\n[ \t]+fdivsub " 2
-                 "${image} float divide/subtract semantic units")
     assert_count(${image} "\n[ \t]+itos " 5
                  "${image} separate integer-to-string conversions")
     assert_count(${image} "\n[ \t]+concat " 6
                  "${image} separate general concatenations")
-    assert_count(${image} "\n[ \t]+minlinkattr1 " 1
-                 "${image} argv attribute link")
     assert_count(${image} "\n[ \t]+stoi " 1
                  "${image} separate argv conversion")
     assert_count(${image} "\n[ \t]+itof [arg][0-9]+,[arg][0-9]+" 4
                  "${image} direct integer-to-float destinations")
-    assert_not_matches(${image}
-            "\n[ \t]+fdiv ([arg][0-9]+),[^\n]+,\\1\n([^\n]*\n)*[ \t]+fsub "
-            "${image} expanded divide/subtract chain")
 endforeach()
 
 foreach(image IN ITEMS permute_noopt permute_opt)
     assert_matches(${image} "\n[ \t]+isetattr1 "
                    "${image} direct integer class-attribute write")
-    assert_count(${image} "\n[ \t]+minlinkattr1 " 1
-                 "${image} argv attribute link")
     assert_count(${image} "\n[ \t]+stoi " 1
                  "${image} separate argv conversion")
 endforeach()
-assert_count(permute_noopt "\n[ \t]+linksetattrslinkadd " 4
-             "permute_noopt promoted link/setattrs/link/add units")
-# POSTPERF-05 stops recursive expansion once the cleaned site no longer beats
-# the bounded call-plus-body reference. The retained two-level shape has twelve
-# promoted units rather than the former recursively unrolled twenty.
-assert_count(permute_opt "\n[ \t]+linksetattrslinkadd " 12
-             "permute_opt promoted link/setattrs/link/add units")
-assert_count(permute_noopt "\n[ \t]+setlinkattr1 " 0
-             "permute_noopt unpromoted link/setattrs/link/add prefixes")
-assert_count(permute_opt "\n[ \t]+setlinkattr1 " 0
-             "permute_opt unpromoted link/setattrs/link/add prefixes")
 
 foreach(image IN ITEMS sieve_noopt sieve_opt permute_noopt permute_opt
                        mandelbrot_noopt mandelbrot_opt)
     assert_not_matches(${image}
-            "\n[ \t]+(minstoiattr1|itosconcat|sconcatitos) "
-            "${image} withdrawn NR-09 opcode")
+            "\n[ \t]+(minstoiattr1|itosconcat|sconcatitos|minlinkattr1|setlinkattr1|setlinkiload|linksetattrslinkadd|isetunlink|igetunlink|fdivsub) "
+            "${image} retired compound opcode")
 endforeach()
 
 foreach(image IN ITEMS sieve_noopt sieve_opt permute_noopt permute_opt

@@ -13,7 +13,8 @@ main() .locals=9
     load r1,22
     load r2,33
     load r3,44
-    swapn r0,r1,r2,r3
+    swap r0,r1
+    swap r2,r3
     ieq r8,r0,22
     brf failed,r8
     ieq r8,r1,11
@@ -22,7 +23,8 @@ main() .locals=9
     brf failed,r8
     ieq r8,r3,33
     brf failed,r8
-    swapn r0,r1,r2,r3
+    swap r0,r1
+    swap r2,r3
 
     setattrs r4,1
     linkattr1 r5,r4,1

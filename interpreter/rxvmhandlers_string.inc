@@ -501,25 +501,6 @@ RXVM_HANDLER(STOF_REG, VM_ADVANCE(1);
 
 )
 
-RXVM_HANDLER(FFORMAT_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - FFORMAT R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            prep_string_buffer(op1R,SMALLEST_STRING_BUFFER_LENGTH); // Large enough for a float
-            null_terminate_string_buffer(op3R);    // terminate format string explicitly, rexx vars aren't!
-            finish_ascii_string_write(op1R,
-                    rxvm_format_float_with_checked_format(op1R->string_value,SMALLEST_STRING_BUFFER_LENGTH,op3R->string_value,op2R->float_value));
-            DISPATCH;
-/* ------------------------------------------------------------------------------------
- * FEXTR_REG_REG_REG Extract float to string coefficient and decimal exponent integer
- * R3 contains the float value
- * R1 will store the coefficient as a string (or nan, inf, -inf)
- * R2 will store the decimal exponent as an integer
- * Output normalised, rounded to DBL_DIG (typically 15) decimal places (i.e. DBL_DIG-1 fractional digits), and
- * trimmed of trailing zeros
- * This instruction is designed to allow the user to format the float as they wish
- */
-
-)
-
 RXVM_HANDLER(FEXTR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - FEXTR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             extract_double_decimal(&(current_frame->num_context), op1R, op2R, op3R->float_value);
@@ -2040,41 +2021,6 @@ RXVM_HANDLER(BSETS_REG_REG_STRING, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(SGET_REG_STRING_REG, VM_ADVANCE(3);
-    DEBUG("TRACE - SGET R%d,string[%zu],R%d\n",
-          (int)REG_IDX(1), (size_t)(pc + 2)->index, (int)REG_IDX(3));
-    {
-        size_t requested;
-        size_t offset;
-        size_t byte_length;
-        int slice_rc;
-        RXVM_UTF8_ONLY(
-        if (!has_utf8_valid_count_or_empty(op1R)) refresh_utf8_flags(op1R);
-        if (!has_utf8_valid_count_or_empty(op1R)) {
-            SET_SIGNAL(RXSIGNAL_UNICODE_ERROR);
-            DISPATCH;
-        }
-        requested = op1R->string_chars;
-        )
-        RXVM_BYTE_ONLY(
-        requested = op1R->string_length;
-        )
-        slice_rc = rxvm_string_const_slice(op2S, op3R->int_value, requested, &offset, &byte_length);
-        if (slice_rc == 0) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-        }
-        else if (slice_rc < 0) {
-            SET_SIGNAL(RXSIGNAL_UNICODE_ERROR);
-        }
-        else if (set_string_validated(op1R, op2S->string + offset, byte_length) != 0) {
-            SET_SIGNAL(RXSIGNAL_UNICODE_ERROR);
-        }
-    }
-    DISPATCH;
-
-
-)
-
 RXVM_HANDLER(BMOVE_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BMOVE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
@@ -2897,55 +2843,6 @@ RXVM_HANDLER(BRTPANDT_ID_REG_INT, VM_ADVANCE(3);
     } while (0)
 #endif
 
-RXVM_HANDLER(IRAND_REG_REG, VM_ADVANCE(2);
-             DEBUG("TRACE - IRAND R%d R%d \n", (int)REG_IDX(1), (int)REG_IDX(2));
-
-            if (op2R->int_value<0) {                 // no seed set
-                if (!hasSeed)  {       // seed still initial, set time based seed
-                   RXVM_INITIAL_RANDOM_SEED();
-                   srand((unsigned) initSeed);
-                   hasSeed = 1;
-                }
-            } else {                                 // seed set re-init with new seed
-                initSeed=op2R->int_value;
-                srand((unsigned) initSeed);
-                hasSeed = 1;
-            }
-            set_int(op1R, rand());   // receive new random value
-        DISPATCH;
-/* ------------------------------------------------------------------------------------
- *  IRAND_REG_REG Random Number with seed register                 pej 27 February 2022
- *   op1=irand(op2)
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(IRAND_REG_INT, VM_ADVANCE(2);
-             DEBUG("TRACE - IRAND R%d R%d \n", (int)REG_IDX(1), (int)op2I);
-             if (op2I<0) {                                // no seed set
-                if (!hasSeed)  {            // seed still initial, set time based seed
-                    RXVM_INITIAL_RANDOM_SEED();
-                    srand(initSeed);
-                    hasSeed = 1;
-                }
-             } else {                                     // seed set and NE old seed, set it new
-                initSeed=op2I;
-                srand( initSeed);
-                hasSeed = 1;
-            }
-            set_int(op1R, rand());   // receive new random value
-        DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  rxvers  returns os information                                    pej 20. June 2023
- *  -----------------------------------------------------------------------------------
- */
-
-// MACRO
-
-
-)
 #undef RXVM_INITIAL_RANDOM_SEED
 
 #define FDATE (char const[]){ __DATE__[7], __DATE__[8], ..., ' ', ... , '\0' }
@@ -3160,11 +3057,3 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(FREADBYTE_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FREADBYTE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-        op1R->int_value = fgetc((FILE *)(uintptr_t)op2R->int_value);
-        DISPATCH;
-
-    /* freadcdpt - op1 (string and int) = read codepoint op2 file*(int) */
-
-)

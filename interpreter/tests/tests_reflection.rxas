@@ -8,12 +8,12 @@ main() .locals=10
     say "Test Suite: Reflection & Introspection"
 
     /* Test 1: Opcode Decoding (METADECODEINST) */
-    /* Using ID 15 for IADD_REG_REG_REG based on current rxops.h renumbering */
-    load r1, 15
+    /* Using ID 12 for IADD_REG_REG_REG based on current rxops.h renumbering */
+    load r1, 12
     metadecodeinst r2, r1
     
-    /* Attribute 1: Instruction Name */
-    linkattr r3, r2, 1
+    /* Attribute 2: Instruction Name */
+    linkattr1 r3, r2, 2
     seq r0, r3, "IADD_REG_REG_REG"
     brt t1_name_pass, r0
     say "FAIL: METADECODEINST Name"
@@ -22,8 +22,8 @@ main() .locals=10
 t1_name_pass:
     say "PASS: METADECODEINST Name"
 
-    /* Attribute 3: Operand Count */
-    linkattr r4, r2, 3
+    /* Attribute 4: Operand Count */
+    linkattr1 r4, r2, 4
     ieq r0, r4, 3
     brt t1_ops_pass, r0
     say "FAIL: METADECODEINST Operand Count"
@@ -47,8 +47,8 @@ t2_start:
 t2_count_pass:
     say "PASS: METALOADEDMODULES Count"
 
-    /* Link first module name (index 0) */
-    linkattr r2, r1, 0
+    /* Link first module name (1-based index 1) */
+    linkattr1 r2, r1, 1
     sne r0, r2, ""
     brt t2_name_pass, r0
     say "FAIL: METALOADEDMODULES First Name"

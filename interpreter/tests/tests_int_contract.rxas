@@ -64,15 +64,6 @@ dec_overflow:
     ieq r0,r1,-9223372036854775808
     brf failed,r0
 
-    sigbr neg_overflow,"OVERFLOW_UNDERFLOW"
-    load r1,-9223372036854775808
-    isex r1
-    br failed
-neg_overflow:
-    sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,-9223372036854775808
-    brf failed,r0
-
     sigbr div_overflow,"OVERFLOW_UNDERFLOW"
     load r1,-9223372036854775808
     idiv r1,r1,-1
@@ -169,7 +160,7 @@ checked_power_overflow:
     ipow r1,r2,r3
     ieq r0,r1,8
     brf setter_failed,r0
-    isex r1
+    isub r1,0,r1
     inc r1
     dec r1
     ieq r0,r1,-8

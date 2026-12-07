@@ -11,10 +11,10 @@ main() .locals=10
     load r1, "Parent"
     setattrs r1, 2
     
-    linkattr r2, r1, 0
+    linkattr1 r2, r1, 1
     load r2, "AttributeValue"
     
-    linkattr r3, r1, 0
+    linkattr1 r3, r1, 1
     seq r0, r3, "AttributeValue"
     brt test1_pass, r0
     say "FAIL: Basic Linking & Aliasing"
@@ -24,7 +24,7 @@ test1_pass:
 
 test2_start:
     /* Test 2: Multiple Attributes */
-    linkattr r4, r1, 1
+    linkattr1 r4, r1, 2
     load r4, "SecondValue"
     
     /* Verify r2 and r4 are distinct */
@@ -39,8 +39,8 @@ test3_start:
     /* Test 3: Out-of-Bounds Safety (Negative Test) */
     sigbr catch_oob, "OUT_OF_RANGE"
     
-    /* Attempt linkattr r5, r1, 9999 - Should signal */
-    linkattr r5, r1, 9999
+    /* Attempt linkattr1 r5, r1, 9999 - Should signal */
+    linkattr1 r5, r1, 9999
     
     /* If we get here, it didn't signal */
     say "FAIL: Out-of-Bounds Safety (No signal raised)"

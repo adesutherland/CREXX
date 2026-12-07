@@ -95,26 +95,31 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
    - Keep `META_INLINE` compiler-AST templates strictly optional/strippable
      outside VM runtime pools, and add a simple `.line <num> ["file"]` assembly
      shorthand alongside optional compiler `.srcstep`/`.traceevent` debug rows.
-2. **Purge Tombstones, Dead Opcodes, & ~37 Compound Big Instructions (`ISA-1.0-STEP02`):**
+2. **Purge Tombstones, Dead Opcodes, 0-Based Attribute Duplicates, & 34 Compound Big Instructions (`ISA-1.0-STEP02`):**
    - Remove all 72 `RESERVED_*` placeholders, deprecated `FFORMAT_REG_REG_REG`
-     (superseded by `FEXTR`), retired `ACOPY_REG_REG`, legacy non-symbolic
-     `LOAD_INT_INT` / `LOAD_INT_REG`, 9-register test dummy `CNOP` (`#87`), and
-     zero-emitter opcodes (`UNREF`, `SETREF`, `GETABUFS`, `ISEX`/`FSEX`/`DSEX`,
-     `DECPLNM`, `SIGNALF`, `SIGSHALT`, `METALOADEDEPROCS`, `SGET`, `IRAND`,
-     unused byte/codepoint `FREAD*`/`FWRITE*` variants).
-   - Cut the ~37 compound call-shuffle, link-access-unlink, and micro-fusion
+     (superseded by `FEXTR`), retired `ACOPY_REG_REG`, `TRIML`/`TRIMR`/`TRUNC`,
+     9-register test dummy `CNOP` (`#87`), 14 zero-based `LINKATTR`/`LINKTOATTR`/
+     `UNLINKATTR`/`INSATTRS`/`DELATTRS` duplicates, and 16 zero-emitter opcodes
+     (`UNREF`, `SETREF`, `GETABUFS`, `ISEX`/`FSEX`/`DSEX`, `DECPLNM`, `SIGNALF`,
+     `METALOADEDEPROCS`, `SGET`, `IRAND`, `FREADBYTE`, `FWRITEBYTE`, `FCLEARERR`),
+     while retaining `SIGSHALT` (silent-halt policy mode) and `FWRITECDPT`
+     (symmetric codepoint pair to `FREADCDPT`).
+   - Cut the 34 compound call-shuffle, link-access-unlink, and micro-fusion
      opcodes (`SWAPN` 4/6/8-reg, `SETTPSWAP`, `LOADSETTP2`, `LOADSETTPSWAP`,
      `SWAPSETTP`, `SWAPSETTPSWAP`, `SETTPSWAPSETTPSWAP`, `NULLN` 2/3/4-reg,
      `SWAPCALL`, `SETTPSWAPCALL`, `SETTPCALL`; `UNLINKN`, `ISETUNLINK`,
      `IGETUNLINK`, `ILOADSETUNLINK`, `ISETUNLINKN`, `UNLINKBR`, duplicate
      `ILOADSETUNLINKN` `#289/#422`, `SETLINKATTR1`, `MINLINKATTR1`, 7-operand
      `LINKSETATTRSLINKADD`, 6-operand `SETLINKILOAD`; `FDIVSUB`, `FMULTICOPY`;
-     `PARSEWORDS3`, `PARSEWORDS3D`, `PARSEPOS2`, `PARSEPLAN`).
-   - Retain clean RISC-style multi-operand primitives that eliminate heap
-     allocations, alias links, or `O(N)` loops across all engines (`CALL1..CALL4`,
-     direct typed child accessors, `SUBSTRING`/`BSLICE`, `STEMGET2`/`STEMSET2`,
-     `BMOVE`/`BMEMMOVE`), while keeping pure dispatch fusions private to
-     Frontier's `rxvm_prepare_execution_image()`.
+     `PARSEWORDS3`, `PARSEWORDS3D`, `PARSEPOS2`), compacting `rxops.h` from 682
+     down to 541 opcodes (`0..540`).
+   - Retain `PARSEPLAN` (the single compiled `PARSE`/`ARG` template primitive
+     shared by Level B/G and Level C `rxc-c`) and clean RISC-style multi-operand
+     primitives that eliminate heap allocations, alias links, or `O(N)` loops
+     across all engines (`CALL1..CALL4`, direct typed child accessors,
+     `SUBSTRING`/`BSLICE`, `STEMGET2`/`STEMSET2`, `BMOVE`/`BMEMMOVE`), while
+     keeping pure dispatch fusions private to Frontier's
+     `rxvm_prepare_execution_image()`.
 3. **Prune Cryptic Prover/Flag Variants & Adopt Readable Mnemonics (`ISA-1.0-STEP03`):**
    - Cut redundant `*TP*` bit-twiddling opcodes (`ACOPY`, `GETTP`, `SETORTP`,
      `BRTPT`, `LOADSETTP`×3, `SETTPMASK`) and rename the surviving register

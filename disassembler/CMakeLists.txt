@@ -98,7 +98,7 @@ crexx_add_rxdas_roundtrip(
 crexx_add_rxdas_roundtrip(
         NAME rxdas_roundtrip_wide_operands
         SOURCE ${CMAKE_SOURCE_DIR}/interpreter/tests/tests_wide_operands.rxas
-        EXPECT_DISASSEMBLY_TEXT_1 "cnop r0,r1,r2,r3,r4,r5,r6,r7,r8"
+        EXPECT_DISASSEMBLY_TEXT_1 "call4 r0,wide_callee(),r1,r2,r3,r4"
 )
 
 add_executable(test_inline_quote tests/test_inline_quote.c)

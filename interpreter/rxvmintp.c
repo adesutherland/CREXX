@@ -225,88 +225,6 @@ typedef char rxvm_execution_slot_must_hold_pointer[
 
 int rxvm_link(rxvm_context *ctx);
 
-#define RXVM_FFORMAT_MAX_FIELD 1000
-
-typedef struct rxvm_parse_span {
-    size_t start;
-    size_t length;
-} rxvm_parse_span;
-
-static void rxvm_parse_words3_spans(const value *source,
-                                    rxvm_parse_span spans[3]) {
-    const char *text = source->string_value;
-    size_t length = source->string_length;
-    size_t cursor = 0;
-    size_t field;
-
-    for (field = 0; field < 2; field++) {
-        while (cursor < length && text[cursor] == ' ') cursor++;
-        spans[field].start = cursor;
-        while (cursor < length && text[cursor] != ' ') cursor++;
-        spans[field].length = cursor - spans[field].start;
-        if (cursor < length) cursor++;
-    }
-    spans[2].start = cursor;
-    spans[2].length = length - cursor;
-}
-
-static void rxvm_parse_words3_drop_spans(const value *source,
-                                         rxvm_parse_span spans[3]) {
-    const char *text = source->string_value;
-    size_t length = source->string_length;
-    size_t cursor = 0;
-    size_t field;
-
-    for (field = 0; field < 3; field++) {
-        while (cursor < length && text[cursor] == ' ') cursor++;
-        spans[field].start = cursor;
-        while (cursor < length && text[cursor] != ' ') cursor++;
-        spans[field].length = cursor - spans[field].start;
-        if (cursor < length) cursor++;
-    }
-}
-
-static void rxvm_parse_set_span_bytes(value *target,
-                                      const char *source,
-                                      const rxvm_parse_span *span) {
-    set_string(target, (char *)source + span->start, span->length);
-}
-
-static size_t rxvm_parse_byte_offset(const value *source, size_t character_offset) {
-#ifndef NUTF8
-    size_t byte_offset = 0;
-    size_t current_character = 0;
-
-    if (character_offset >= source->string_chars) return source->string_length;
-#if ASCII_FAST_PATH
-    if (source->string_chars == source->string_length) return character_offset;
-#endif
-    while (current_character < character_offset && byte_offset < source->string_length) {
-        byte_offset += utf8codepointcalcsize(source->string_value + byte_offset);
-        current_character++;
-    }
-    return byte_offset;
-#else
-    return character_offset < source->string_length ? character_offset : source->string_length;
-#endif
-}
-
-static void rxvm_parse_position2_spans(const value *source,
-                                       rxinteger split,
-                                       rxvm_parse_span spans[2]) {
-    const char *text = source->string_value;
-    size_t length = source->string_length;
-    size_t character_offset = split > 0 ? (size_t)split : 0;
-    size_t cursor = rxvm_parse_byte_offset(source, character_offset);
-
-    spans[0].start = 0;
-    spans[0].length = cursor;
-    while (cursor < length && text[cursor] == ' ') cursor++;
-    spans[1].start = cursor;
-    while (cursor < length && text[cursor] != ' ') cursor++;
-    spans[1].length = cursor - spans[1].start;
-}
-
 static int rxvm_padded_string_compare(const char *left, size_t left_len, const char *right, size_t right_len) {
     size_t max_len = left_len > right_len ? left_len : right_len;
     size_t i;
@@ -1023,174 +941,6 @@ static int rxvm_string_const_slice(string_constant *source, rxinteger offset_val
     if (byte_length) *byte_length = requested_chars;
     return 1;
 #endif
-}
-
-static int rxvm_format_parse_field_number(const char **cursor, const char *end, int *present, int *value) {
-    const char *p = *cursor;
-    int parsed_value = 0;
-
-    *present = 0;
-    while (p < end && *p >= '0' && *p <= '9') {
-        int digit = *p - '0';
-        *present = 1;
-        if (parsed_value <= (RXVM_FFORMAT_MAX_FIELD - digit) / 10) {
-            parsed_value = parsed_value * 10 + digit;
-        }
-        else {
-            parsed_value = RXVM_FFORMAT_MAX_FIELD;
-        }
-        p++;
-    }
-    *value = parsed_value;
-    *cursor = p;
-    return 1;
-}
-
-static int rxvm_format_is_float_conversion(char ch) {
-    return ch == 'a' || ch == 'A' ||
-           ch == 'e' || ch == 'E' ||
-           ch == 'f' || ch == 'F' ||
-           ch == 'g' || ch == 'G';
-}
-
-static int rxvm_format_parse_float_conversion(const char *format,
-                                              size_t format_len,
-                                              size_t percent_index,
-                                              size_t *next_index,
-                                              int *width_present,
-                                              int *width,
-                                              int *precision_present,
-                                              int *precision,
-                                              char *conversion) {
-    const char *p = format + percent_index + 1;
-    const char *end = format + format_len;
-
-    if (p >= end) return 0;
-    if (*p == '*') return 0;
-
-    rxvm_format_parse_field_number(&p, end, width_present, width);
-
-    if (p < end && *p == '.') {
-        p++;
-        *precision_present = 1;
-        *precision = 0;
-        if (p < end && *p == '*') return 0;
-        rxvm_format_parse_field_number(&p, end, precision_present, precision);
-        *precision_present = 1;
-    }
-    else {
-        *precision_present = 0;
-        *precision = 0;
-    }
-
-    if (p >= end || !rxvm_format_is_float_conversion(*p)) return 0;
-    *conversion = *p++;
-    *next_index = (size_t)(p - format);
-    return 1;
-}
-
-static size_t rxvm_format_append_double(char *buffer,
-                                        size_t buffer_len,
-                                        size_t used,
-                                        int width_present,
-                                        int width,
-                                        int precision_present,
-                                        int precision,
-                                        char conversion,
-                                        double value) {
-    char *out = rxvm_format_buffer_at(buffer, buffer_len, used);
-    size_t remaining = rxvm_format_buffer_remaining(buffer_len, used);
-    int written = -1;
-
-#define RXVM_APPEND_DOUBLE_CASE(ch, no_width, with_width, with_precision, with_width_precision) \
-    case ch: \
-        if (width_present && precision_present) written = snprintf(out, remaining, with_width_precision, width, precision, value); \
-        else if (width_present) written = snprintf(out, remaining, with_width, width, value); \
-        else if (precision_present) written = snprintf(out, remaining, with_precision, precision, value); \
-        else written = snprintf(out, remaining, no_width, value); \
-        break
-
-    switch (conversion) {
-        RXVM_APPEND_DOUBLE_CASE('a', "%a", "%*a", "%.*a", "%*.*a");
-        RXVM_APPEND_DOUBLE_CASE('A', "%A", "%*A", "%.*A", "%*.*A");
-        RXVM_APPEND_DOUBLE_CASE('e', "%e", "%*e", "%.*e", "%*.*e");
-        RXVM_APPEND_DOUBLE_CASE('E', "%E", "%*E", "%.*E", "%*.*E");
-        RXVM_APPEND_DOUBLE_CASE('f', "%f", "%*f", "%.*f", "%*.*f");
-        RXVM_APPEND_DOUBLE_CASE('F', "%F", "%*F", "%.*F", "%*.*F");
-        RXVM_APPEND_DOUBLE_CASE('g', "%g", "%*g", "%.*g", "%*.*g");
-        RXVM_APPEND_DOUBLE_CASE('G', "%G", "%*G", "%.*G", "%*.*G");
-        default:
-            break;
-    }
-
-#undef RXVM_APPEND_DOUBLE_CASE
-
-    return written < 0 ? used : used + (size_t)written;
-}
-
-static size_t rxvm_format_float_with_checked_format(char *buffer,
-                                                    size_t buffer_len,
-                                                    const char *format,
-                                                    double value) {
-    size_t format_len;
-    size_t i = 0;
-    size_t used = 0;
-    int converted = 0;
-
-    if (buffer_len > 0) buffer[0] = 0;
-    if (!format) return 0;
-
-    format_len = strlen(format);
-    while (i < format_len) {
-        if (format[i] != '%') {
-            used = rxvm_format_append_literal(buffer, buffer_len, used, format + i, 1);
-            i++;
-            continue;
-        }
-
-        if (i + 1 < format_len && format[i + 1] == '%') {
-            used = rxvm_format_append_literal(buffer, buffer_len, used, "%", 1);
-            i += 2;
-            continue;
-        }
-
-        if (!converted) {
-            size_t next_index;
-            int width_present;
-            int width;
-            int precision_present;
-            int precision;
-            char conversion;
-
-            if (rxvm_format_parse_float_conversion(format,
-                                                   format_len,
-                                                   i,
-                                                   &next_index,
-                                                   &width_present,
-                                                   &width,
-                                                   &precision_present,
-                                                   &precision,
-                                                   &conversion)) {
-                used = rxvm_format_append_double(buffer,
-                                                 buffer_len,
-                                                 used,
-                                                 width_present,
-                                                 width,
-                                                 precision_present,
-                                                 precision,
-                                                 conversion,
-                                                 value);
-                converted = 1;
-                i = next_index;
-                continue;
-            }
-        }
-
-        used = rxvm_format_append_literal(buffer, buffer_len, used, format + i, format_len - i);
-        break;
-    }
-
-    return used;
 }
 
 static int rxvm_insert_attributes_checked(value *array, rxinteger index, rxinteger count) {
@@ -5267,10 +5017,7 @@ static int rxsignal_restore_interrupted_call_argument_mapping(
     opcode = space->binary[address].instruction.opcode;
     if (opcode != OP_CALL_REG_FUNC_REG &&
         opcode != OP_SRCFPROCSEL_REG_STRING_REG &&
-        opcode != OP_DCALL_REG_REG_REG &&
-        opcode != OP_SWAPCALL_REG_FUNC_REG_REG_REG &&
-        opcode != OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG &&
-        opcode != OP_SETTPCALL_REG_FUNC_REG_REG_INT) return 1;
+        opcode != OP_DCALL_REG_REG_REG) return 1;
 #ifdef CREXX_VM_PROFILING
     if (window_observed) *window_observed = 1;
 #endif
@@ -8238,7 +7985,6 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
     if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
         opcode != OP_ASSERTTYPE_REG_STRING && opcode != OP_SETOBJUNINIT_REG_STRING &&
         opcode != OP_INSATTRS1_REG_REG_REG && opcode != OP_INSATTRS1_REG_REG_INT &&
-        opcode != OP_DELATTRS_REG_REG_REG && opcode != OP_DELATTRS_REG_REG_INT &&
         opcode != OP_DELATTRS1_REG_REG_REG && opcode != OP_DELATTRS1_REG_REG_INT) {
         if (!v0 || !rxvm_auto_can_replace(v0)) return -1;
     }
@@ -8246,8 +7992,7 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         if (!v0 || !v1 || v0 == v1 || v0->num_attributes) return -1;
     } else if (opcode == OP_SETOBJTYPE_REG_STRING || opcode == OP_ASSERTTYPE_REG_STRING ||
                opcode == OP_SETOBJUNINIT_REG_STRING || opcode == OP_INSATTRS1_REG_REG_REG ||
-               opcode == OP_INSATTRS1_REG_REG_INT || opcode == OP_DELATTRS_REG_REG_REG ||
-               opcode == OP_DELATTRS_REG_REG_INT || opcode == OP_DELATTRS1_REG_REG_REG ||
+               opcode == OP_INSATTRS1_REG_REG_INT || opcode == OP_DELATTRS1_REG_REG_REG ||
                opcode == OP_DELATTRS1_REG_REG_INT) {
         if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return -1;
     } else if (opcode == OP_STEMSET_REG_REG_REG) {
@@ -8348,8 +8093,6 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_ASSERTTYPE_REG_STRING: rxvm_handler_ASSERTTYPE_REG_STRING(&hs); break;
         case OP_INSATTRS1_REG_REG_REG: rxvm_handler_INSATTRS1_REG_REG_REG(&hs); break;
         case OP_INSATTRS1_REG_REG_INT: rxvm_handler_INSATTRS1_REG_REG_INT(&hs); break;
-        case OP_DELATTRS_REG_REG_REG: rxvm_handler_DELATTRS_REG_REG_REG(&hs); break;
-        case OP_DELATTRS_REG_REG_INT: rxvm_handler_DELATTRS_REG_REG_INT(&hs); break;
         case OP_DELATTRS1_REG_REG_REG: rxvm_handler_DELATTRS1_REG_REG_REG(&hs); break;
         case OP_DELATTRS1_REG_REG_INT: rxvm_handler_DELATTRS1_REG_REG_INT(&hs); break;
         default: return -1;
@@ -8474,7 +8217,6 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
     RXVM_SPARSE_BACKEDGE(BEQ_ID_REG_INT),
     RXVM_SPARSE_BACKEDGE(BNE_ID_REG_REG),
     RXVM_SPARSE_BACKEDGE(BNE_ID_REG_INT),
-    RXVM_SPARSE_BACKEDGE(UNLINKBR_REG_ID),
     RXVM_SPARSE_BACKEDGE(FGTBR_ID_REG_REG),
     RXVM_SPARSE_BACKEDGE(FLTBR_ID_REG_REG),
     RXVM_SPARSE_BACKEDGE(IGTBR_ID_REG_REG),
@@ -8509,9 +8251,6 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
     RXVM_SPARSE_BOUNDARY(CALL_REG_FUNC),
     RXVM_SPARSE_BOUNDARY(CALL_REG_FUNC_REG),
     RXVM_SPARSE_BOUNDARY(DCALL_REG_REG_REG),
-    RXVM_SPARSE_BOUNDARY(SWAPCALL_REG_FUNC_REG_REG_REG),
-    RXVM_SPARSE_BOUNDARY(SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG),
-    RXVM_SPARSE_BOUNDARY(SETTPCALL_REG_FUNC_REG_REG_INT),
     RXVM_SPARSE_BOUNDARY(CALL1_REG_FUNC_REG),
     RXVM_SPARSE_BOUNDARY(CALL2_REG_FUNC_REG_REG),
     RXVM_SPARSE_BOUNDARY(CALL3_REG_FUNC_REG_REG_REG),

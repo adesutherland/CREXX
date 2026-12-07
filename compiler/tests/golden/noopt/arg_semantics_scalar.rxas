@@ -158,7 +158,9 @@ l103d:
    .srcstep 29 29 17 "arg_semantics_scalar.crexx" 39 3 21 "  text = upper(text)"
    .traceevent "V" 6 "R" "S" "r" 0 29 29 0 "text" ""
    load r1,1
-   settpswapcall r2,rxfnsb.upper(),r1,r0,256,r2
+   settp r0,256
+   swap r2,r0
+   call r2,rxfnsb.upper(),r1
    swap r0,r2
    .traceevent "F" 4 "R" "S" "r" 0 29 29 0 "upper" ""
    .traceevent "A" 6 "R" "S" "r" 0 29 29 0 "text" ""

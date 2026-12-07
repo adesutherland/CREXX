@@ -60,42 +60,48 @@ selectArray() .locals=6
    .srcstep 11 11 17 "inline_test_array_multi_return_expr.crexx" 14 3 17 "  zero = .string[]"
    null r3
    .srcstep 12 12 17 "inline_test_array_multi_return_expr.crexx" 16 3 17 "  neg[1] = \"neg\""
-   minlinkattr1 r4,r1,1
+   minattrs r1,1
+   linkattr1 r4,r1,1
    load r5,"neg"
    .traceevent "L" 4 "R" "S" "r" 5 12 12 0 "" ""
    scopy r4,r5
    .traceevent "A" 6 "R" "S" "r" 4 12 12 0 "neg" ""
    unlink r4
    .srcstep 13 13 17 "inline_test_array_multi_return_expr.crexx" 17 3 18 "  neg[2] = \"path\""
-   minlinkattr1 r5,r1,2
+   minattrs r1,2
+   linkattr1 r5,r1,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 13 13 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 13 13 0 "neg" ""
    unlink r5
    .srcstep 14 14 17 "inline_test_array_multi_return_expr.crexx" 18 3 19 "  zero[1] = \"zero\""
-   minlinkattr1 r5,r3,1
+   minattrs r3,1
+   linkattr1 r5,r3,1
    load r4,"zero"
    .traceevent "L" 4 "R" "S" "r" 4 14 14 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 14 14 0 "zero" ""
    unlink r5
    .srcstep 15 15 17 "inline_test_array_multi_return_expr.crexx" 19 3 19 "  zero[2] = \"path\""
-   minlinkattr1 r5,r3,2
+   minattrs r3,2
+   linkattr1 r5,r3,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 15 15 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 15 15 0 "zero" ""
    unlink r5
    .srcstep 16 16 17 "inline_test_array_multi_return_expr.crexx" 20 3 17 "  pos[1] = \"pos\""
-   minlinkattr1 r5,r2,1
+   minattrs r2,1
+   linkattr1 r5,r2,1
    load r4,"pos"
    .traceevent "L" 4 "R" "S" "r" 4 16 16 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 16 16 0 "pos" ""
    unlink r5
    .srcstep 17 17 17 "inline_test_array_multi_return_expr.crexx" 21 3 18 "  pos[2] = \"path\""
-   minlinkattr1 r5,r2,2
+   minattrs r2,2
+   linkattr1 r5,r2,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 17 17 0 "" ""
    scopy r5,r4
@@ -136,12 +142,14 @@ renderArray() .locals=4
    .srcstep 26 26 17 "inline_test_array_multi_return_expr.crexx" 27 7 22 "  arg value = .string[]"
    .meta "inline_test_array_multi_return_expr.renderarray.value"="b" ".string[*]" a1
    .srcstep 27 27 17 "inline_test_array_multi_return_expr.crexx" 28 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r1,a1,1
+   minattrs a1,1
+   linkattr1 r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 27 27 0 "value" ""
    concat r2,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 27 27 0 "" ""
-   minlinkattr1 r3,a1,2
+   minattrs a1,2
+   linkattr1 r3,a1,2
    .traceevent "V" 6 "R" "S" "r" 3 27 27 0 "value" ""
    concat r2,r2,r3
    unlink r3

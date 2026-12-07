@@ -943,75 +943,11 @@ void rxvm_profile_record_branch_at(rxvm_profile_state *state,
 static size_t rxvm_profile_trace_swap_pairs(
         const rxvm_profile_trace_record *record, size_t pairs[][2],
         size_t capacity) {
-    static const unsigned char swapn2[][2] = {{1, 2}, {3, 4}};
-    static const unsigned char swapn3[][2] = {{1, 2}, {3, 4}, {5, 6}};
-    static const unsigned char swapn4[][2] = {
-        {1, 2}, {3, 4}, {5, 6}, {7, 8}};
-    static const unsigned char settpswap[][2] = {{1, 3}};
-    static const unsigned char loadsettpswap[][2] = {{3, 5}};
-    static const unsigned char swapsettp[][2] = {{1, 2}};
-    static const unsigned char swapsettpswap[][2] = {{1, 2}, {3, 5}};
-    static const unsigned char settpswap2[][2] = {{1, 3}, {4, 5}};
-    static const unsigned char swapcall[][2] = {{4, 5}};
-    static const unsigned char settpswapcall[][2] = {{4, 6}};
-    const unsigned char (*operands)[2] = 0;
-    size_t count = 0;
-    size_t i;
     if (!record || !record->pc || !pairs || !capacity) return 0;
-    switch (record->opcode) {
-        case OP_SWAP_REG_REG:
-            operands = swapn2;
-            count = 1;
-            break;
-        case OP_SWAPN_REG_REG_REG_REG:
-            operands = swapn2;
-            count = 2;
-            break;
-        case OP_SWAPN_REG_REG_REG_REG_REG_REG:
-            operands = swapn3;
-            count = 3;
-            break;
-        case OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG:
-            operands = swapn4;
-            count = 4;
-            break;
-        case OP_SETTPSWAP_REG_INT_REG:
-            operands = settpswap;
-            count = 1;
-            break;
-        case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
-            operands = loadsettpswap;
-            count = 1;
-            break;
-        case OP_SWAPSETTP_REG_REG_REG_INT:
-            operands = swapsettp;
-            count = 1;
-            break;
-        case OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG:
-            operands = swapsettpswap;
-            count = 2;
-            break;
-        case OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG:
-            operands = settpswap2;
-            count = 2;
-            break;
-        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-            operands = swapcall;
-            count = 1;
-            break;
-        case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-            operands = settpswapcall;
-            count = 1;
-            break;
-        default:
-            return 0;
-    }
-    if (count > capacity) count = capacity;
-    for (i = 0; i < count; i++) {
-        pairs[i][0] = (record->pc + operands[i][0])->index;
-        pairs[i][1] = (record->pc + operands[i][1])->index;
-    }
-    return count;
+    if (record->opcode != OP_SWAP_REG_REG) return 0;
+    pairs[0][0] = (record->pc + 1)->index;
+    pairs[0][1] = (record->pc + 2)->index;
+    return 1;
 }
 
 static rxvm_profile_activation *rxvm_profile_find_activation(

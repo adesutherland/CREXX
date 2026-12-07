@@ -125,20 +125,5 @@ caught_service_23:
     mtime r0
     ret 74
 caught_service_24:
-    sigbr caught_seed_reg,"NOT_IMPLEMENTED"
-    load r1,-1
-    irand r0,r1
-    ret 90
-caught_seed_reg:
-    sigbr caught_seed_int,"NOT_IMPLEMENTED"
-    irand r0,-1
-    ret 91
-caught_seed_int:
-    irand r0,17
-    irand r1,17
-    ieq r2,r0,r1
-    brf failed_seed,r2
-    say "PASS: 33 unavailable operations caught; explicit random seed retained"
+    say "PASS: 31 unavailable operations caught"
     ret 0
-failed_seed:
-    ret 92

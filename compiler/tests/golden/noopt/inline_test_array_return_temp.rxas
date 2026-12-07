@@ -68,8 +68,9 @@ buildPair() .locals=4
    .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "seed" ""
    iadd r3,a1,1
    .traceevent "O" 4 "R" "I" "r" 3 13 13 0 "" ""
-   isetunlink r2,r3
-   .traceevent "A" 6 "R" "I" "r" 3 13 13 0 "pair" ""
+   icopy r2,r3
+   .traceevent "A" 6 "R" "I" "r" 2 13 13 0 "pair" ""
+   unlink r2
    .srcstep 14 14 17 "inline_test_array_return_temp.crexx" 19 3 14 "  return pair"
    .traceevent "V" 6 "R" "I" "r" 0 14 14 0 "pair" ""
    ret r0

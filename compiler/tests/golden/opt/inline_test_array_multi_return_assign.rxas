@@ -31,12 +31,14 @@ main() .locals=8
    .traceevent "V" 6 "R" "S" "r" 0 9 9 0 "left" ""
    copy r4,r0
    .srcstep 7 7 17 "inline_test_array_multi_return_assign.crexx" 31 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r3,r4,1
+   minattrs r4,1
+   linkattr1 r3,r4,1
    .traceevent "V" 6 "R" "S" "r" 3 9 9 0 "value" ""
    concat r5,r3,":"
    unlink r3
    .traceevent "O" 4 "R" "S" "r" 5 9 9 0 "" ""
-   minlinkattr1 r6,r4,2
+   minattrs r4,2
+   linkattr1 r6,r4,2
    .traceevent "V" 6 "R" "S" "r" 6 9 9 0 "value" ""
    concat r5,r5,r6
    unlink r6
@@ -57,12 +59,14 @@ l183bexprend:
    .traceevent "V" 6 "R" "S" "r" 1 14 14 0 "mid" ""
    copy r7,r1
    .srcstep 12 12 17 "inline_test_array_multi_return_assign.crexx" 31 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r6,r7,1
+   minattrs r7,1
+   linkattr1 r6,r7,1
    .traceevent "V" 6 "R" "S" "r" 6 14 14 0 "value" ""
    concat r5,r6,":"
    unlink r6
    .traceevent "O" 4 "R" "S" "r" 5 14 14 0 "" ""
-   minlinkattr1 r4,r7,2
+   minattrs r7,2
+   linkattr1 r4,r7,2
    .traceevent "V" 6 "R" "S" "r" 4 14 14 0 "value" ""
    concat r5,r5,r4
    unlink r4
@@ -83,12 +87,14 @@ l260bexprend:
    .traceevent "V" 6 "R" "S" "r" 2 19 19 0 "right" ""
    copy r7,r2
    .srcstep 17 17 17 "inline_test_array_multi_return_assign.crexx" 31 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r6,r7,1
+   minattrs r7,1
+   linkattr1 r6,r7,1
    .traceevent "V" 6 "R" "S" "r" 6 19 19 0 "value" ""
    concat r5,r6,":"
    unlink r6
    .traceevent "O" 4 "R" "S" "r" 5 19 19 0 "" ""
-   minlinkattr1 r4,r7,2
+   minattrs r7,2
+   linkattr1 r4,r7,2
    .traceevent "V" 6 "R" "S" "r" 4 19 19 0 "value" ""
    concat r5,r5,r4
    unlink r4
@@ -121,42 +127,48 @@ selectArray() .locals=6
    .srcstep 26 26 17 "inline_test_array_multi_return_assign.crexx" 17 3 17 "  zero = .string[]"
    null r3
    .srcstep 27 27 17 "inline_test_array_multi_return_assign.crexx" 19 3 17 "  neg[1] = \"neg\""
-   minlinkattr1 r4,r1,1
+   minattrs r1,1
+   linkattr1 r4,r1,1
    load r5,"neg"
    .traceevent "L" 4 "R" "S" "r" 5 27 27 0 "" ""
    scopy r4,r5
    .traceevent "A" 6 "R" "S" "r" 4 27 27 0 "neg" ""
    unlink r4
    .srcstep 28 28 17 "inline_test_array_multi_return_assign.crexx" 20 3 18 "  neg[2] = \"path\""
-   minlinkattr1 r5,r1,2
+   minattrs r1,2
+   linkattr1 r5,r1,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 28 28 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 28 28 0 "neg" ""
    unlink r5
    .srcstep 29 29 17 "inline_test_array_multi_return_assign.crexx" 21 3 19 "  zero[1] = \"zero\""
-   minlinkattr1 r5,r3,1
+   minattrs r3,1
+   linkattr1 r5,r3,1
    load r4,"zero"
    .traceevent "L" 4 "R" "S" "r" 4 29 29 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 29 29 0 "zero" ""
    unlink r5
    .srcstep 30 30 17 "inline_test_array_multi_return_assign.crexx" 22 3 19 "  zero[2] = \"path\""
-   minlinkattr1 r5,r3,2
+   minattrs r3,2
+   linkattr1 r5,r3,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 30 30 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 30 30 0 "zero" ""
    unlink r5
    .srcstep 31 31 17 "inline_test_array_multi_return_assign.crexx" 23 3 17 "  pos[1] = \"pos\""
-   minlinkattr1 r5,r2,1
+   minattrs r2,1
+   linkattr1 r5,r2,1
    load r4,"pos"
    .traceevent "L" 4 "R" "S" "r" 4 31 31 0 "" ""
    scopy r5,r4
    .traceevent "A" 6 "R" "S" "r" 5 31 31 0 "pos" ""
    unlink r5
    .srcstep 32 32 17 "inline_test_array_multi_return_assign.crexx" 24 3 18 "  pos[2] = \"path\""
-   minlinkattr1 r5,r2,2
+   minattrs r2,2
+   linkattr1 r5,r2,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 32 32 0 "" ""
    scopy r5,r4

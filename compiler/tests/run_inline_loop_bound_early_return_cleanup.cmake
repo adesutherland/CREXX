@@ -19,28 +19,20 @@ endif()
 # The block-expression result is live across the copied cleanup.  It must not
 # be allocated to the linked loop-bound register that UNLINK restores.
 string(REGEX MATCH
-       "icopy r([0-9]+),r[0-9]+[\r\n]+[ \t]+unlinkbr r([0-9]+),l[0-9]+bexprend"
+       "icopy r([0-9]+),r[0-9]+([\r\n]+[ \t]+[.][^\n\r]*)*[\r\n]+[ \t]+unlink r([0-9]+)([\r\n]+[ \t]+[.][^\n\r]*)*[\r\n]+[ \t]+br l[0-9]+bexprend"
        result_cleanup_path "${image}")
-if(NOT result_cleanup_path)
-    string(REGEX MATCH
-           "icopy r([0-9]+),r[0-9]+[\r\n]+[ \t]+unlink r([0-9]+)[\r\n]+[ \t]+br l[0-9]+bexprend"
-           result_cleanup_path "${image}")
-endif()
 if(NOT result_cleanup_path)
     message(FATAL_ERROR
             "could not identify the inlined result-copy/cleanup path:\n${image}")
 endif()
-if(CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_2)
+if(CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_3)
     message(FATAL_ERROR
-            "block result r${CMAKE_MATCH_1} overlaps crossed loop cleanup r${CMAKE_MATCH_2}:\n${image}")
+            "block result r${CMAKE_MATCH_1} overlaps crossed loop cleanup r${CMAKE_MATCH_3}:\n${image}")
 endif()
 
 # The early return is rewritten to a branch out of the inline block expression.
-# It must release the linked counted-loop bound on that path.  Optimized output
-# normally fuses the pair to unlinkbr; retain the unfused form in the contract
-# so the test remains valid when superinstruction combination is disabled.
-if(NOT image MATCHES "[\n\r][ \t]+unlinkbr r[0-9]+,l[0-9]+bexprend" AND
-   NOT image MATCHES "[\n\r][ \t]+unlink r[0-9]+[\n\r]+[ \t]+br l[0-9]+bexprend")
+# It must release the linked counted-loop bound on that path.
+if(NOT image MATCHES "[\n\r][ \t]+unlink r[0-9]+([\n\r]+[ \t]+[.][^\n\r]*)*[\n\r]+[ \t]+br l[0-9]+bexprend")
     message(FATAL_ERROR
             "inlined early return did not clean up its crossed loop bound before leaving:\n${image}")
 endif()

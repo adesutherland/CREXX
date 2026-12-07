@@ -1177,12 +1177,6 @@ static void test_sparse_storage_and_components(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_register(&fixture, 2);
     fixture_op(&fixture, "dcopy", operands, 2);
-    operands[0] = fixture_integer(&fixture, 1);
-    operands[1] = fixture_integer(&fixture, 0);
-    fixture_op(&fixture, "load", operands, 2);
-    operands[0] = fixture_integer(&fixture, 2);
-    operands[1] = fixture_register(&fixture, 0);
-    fixture_op(&fixture, "load", operands, 2);
     fixture_op(&fixture, "inc0", 0, 0);
     fixture_op(&fixture, "ret", 0, 0);
 
@@ -1229,12 +1223,8 @@ static void test_sparse_storage_and_components(Assembler_Context *context) {
                 first, 14, 6)->instruction_id;
         copy_instruction = rxas_flow_procedure_record(
                 first, 14, 7)->instruction_id;
-        implicit_copy_instruction = rxas_flow_procedure_record(
-                first, 14, 8)->instruction_id;
-        implicit_target_instruction = rxas_flow_procedure_record(
-                first, 14, 9)->instruction_id;
         implicit_increment_instruction = rxas_flow_procedure_record(
-                first, 14, 10)->instruction_id;
+                first, 14, 8)->instruction_id;
         check(first_analysis &&
               rxas_flow_storage_at_instruction(
                     first_analysis, 14, link_instruction, 1,
@@ -1308,24 +1298,6 @@ static void test_sparse_storage_and_components(Assembler_Context *context) {
               copy_fact.presence == RXAS_FLOW_COMPONENT_ABSENT &&
               copy_fact.source_value_id == absent_decimal.value_id,
               "DCOPY did not preserve the source component's null state");
-        check(rxas_flow_component_at_instruction(
-                    first_analysis, 14, implicit_copy_instruction, 1,
-                    fixture_local_register(0), RXOP_COMPONENT_INTEGER,
-                    &implicit_source) &&
-              rxas_flow_component_at_instruction(
-                    first_analysis, 14, implicit_copy_instruction, 1,
-                    fixture_local_register(1), RXOP_COMPONENT_INTEGER,
-                    &implicit_copy) &&
-              implicit_copy.kind == RXAS_FLOW_VALUE_COPY &&
-              implicit_copy.source_value_id == implicit_source.value_id,
-              "integer-coded local copy did not create component ValueIds");
-        check(rxas_flow_component_at_instruction(
-                    first_analysis, 14, implicit_target_instruction, 1,
-                    fixture_local_register(2), RXOP_COMPONENT_INTEGER,
-                    &implicit_target) &&
-              implicit_target.kind == RXAS_FLOW_VALUE_COPY &&
-              implicit_target.source_value_id == implicit_source.value_id,
-              "integer-coded local target did not create component ValueIds");
         check(rxas_flow_component_at_instruction(
                     first_analysis, 14, implicit_increment_instruction, 0,
                     fixture_local_register(0), RXOP_COMPONENT_INTEGER,
@@ -1842,8 +1814,8 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
     memset(&fixture, 0, sizeof(fixture));
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_register(&fixture, 1);
-    operands[2] = fixture_integer(&fixture, 0);
-    fixture_op(&fixture, "linkattr", operands, 3);
+    operands[2] = fixture_register(&fixture, 2);
+    fixture_op(&fixture, "linkattr1", operands, 3);
     operands[0] = fixture_text_token(&fixture, FUNC, "callee");
     fixture_op(&fixture, "call", operands, 1);
     fixture_op(&fixture, "ret", 0, 0);
@@ -1955,10 +1927,10 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
     fixture_destroy(&fixture);
 }
 
-static void test_ordered_swapn_mappings(Assembler_Context *context) {
+static void test_ordered_swap_mappings(Assembler_Context *context) {
     FlowFixture fixture;
     RxasFlowProcedure *procedure;
-    Assembler_Token *operands[4];
+    Assembler_Token *operands[2];
     const RxasFlowSsaAnalysis *analysis;
     RxasFlowStorageFact before0;
     RxasFlowStorageFact before1;
@@ -1966,46 +1938,50 @@ static void test_ordered_swapn_mappings(Assembler_Context *context) {
     RxasFlowStorageFact after0;
     RxasFlowStorageFact after1;
     RxasFlowStorageFact after2;
-    size_t instruction;
+    size_t first_swap;
+    size_t second_swap;
 
     memset(&fixture, 0, sizeof(fixture));
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_register(&fixture, 1);
-    operands[2] = fixture_register(&fixture, 1);
-    operands[3] = fixture_register(&fixture, 2);
-    fixture_op(&fixture, "swapn", operands, 4);
+    fixture_op(&fixture, "swap", operands, 2);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 2);
+    fixture_op(&fixture, "swap", operands, 2);
     fixture_op(&fixture, "ret", 0, 0);
     procedure = rxas_flow_procedure_build(context, fixture.items,
                                           fixture.item_count, 35);
     check(procedure != 0,
-          "ordered overlapping SWAPN fixture construction failed");
+          "ordered overlapping SWAP fixture construction failed");
     if (procedure) {
         analysis = rxas_flow_require_ssa_analysis(procedure, 35, 0);
-        instruction = rxas_flow_procedure_record(
+        first_swap = rxas_flow_procedure_record(
                 procedure, 35, 0)->instruction_id;
+        second_swap = rxas_flow_procedure_record(
+                procedure, 35, 1)->instruction_id;
         check(analysis &&
               rxas_flow_storage_at_instruction(
-                    analysis, 35, instruction, 0,
+                    analysis, 35, first_swap, 0,
                     fixture_local_register(0), &before0) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 35, instruction, 0,
+                    analysis, 35, first_swap, 0,
                     fixture_local_register(1), &before1) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 35, instruction, 0,
+                    analysis, 35, first_swap, 0,
                     fixture_local_register(2), &before2) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 35, instruction, 1,
+                    analysis, 35, second_swap, 1,
                     fixture_local_register(0), &after0) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 35, instruction, 1,
+                    analysis, 35, second_swap, 1,
                     fixture_local_register(1), &after1) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 35, instruction, 1,
+                    analysis, 35, second_swap, 1,
                     fixture_local_register(2), &after2) &&
               after0.storage_id == before1.storage_id &&
               after1.storage_id == before2.storage_id &&
               after2.storage_id == before0.storage_id,
-              "overlapping SWAPN pairs were not composed in operand order");
+              "overlapping SWAP pairs were not composed in instruction order");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -2013,34 +1989,37 @@ static void test_ordered_swapn_mappings(Assembler_Context *context) {
     memset(&fixture, 0, sizeof(fixture));
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_register(&fixture, 1);
-    operands[2] = fixture_register(&fixture, 0);
-    operands[3] = fixture_register(&fixture, 1);
-    fixture_op(&fixture, "swapn", operands, 4);
+    fixture_op(&fixture, "swap", operands, 2);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_register(&fixture, 1);
+    fixture_op(&fixture, "swap", operands, 2);
     fixture_op(&fixture, "ret", 0, 0);
     procedure = rxas_flow_procedure_build(context, fixture.items,
                                           fixture.item_count, 36);
     check(procedure != 0,
-          "self-cancelling SWAPN fixture construction failed");
+          "self-cancelling SWAP fixture construction failed");
     if (procedure) {
         analysis = rxas_flow_require_ssa_analysis(procedure, 36, 0);
-        instruction = rxas_flow_procedure_record(
+        first_swap = rxas_flow_procedure_record(
                 procedure, 36, 0)->instruction_id;
+        second_swap = rxas_flow_procedure_record(
+                procedure, 36, 1)->instruction_id;
         check(analysis &&
               rxas_flow_storage_at_instruction(
-                    analysis, 36, instruction, 0,
+                    analysis, 36, first_swap, 0,
                     fixture_local_register(0), &before0) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 36, instruction, 0,
+                    analysis, 36, first_swap, 0,
                     fixture_local_register(1), &before1) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 36, instruction, 1,
+                    analysis, 36, second_swap, 1,
                     fixture_local_register(0), &after0) &&
               rxas_flow_storage_at_instruction(
-                    analysis, 36, instruction, 1,
+                    analysis, 36, second_swap, 1,
                     fixture_local_register(1), &after1) &&
               after0.storage_id == before0.storage_id &&
               after1.storage_id == before1.storage_id,
-              "repeated SWAPN pair did not restore its input mapping");
+              "repeated SWAP pair did not restore its input mapping");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -2202,127 +2181,6 @@ static void test_derivation_contexts(Assembler_Context *context) {
               two_register_float.source_value_id ==
                     two_register_source.value_id,
               "two-register derivation used the destination as its source");
-        rxas_flow_procedure_destroy(procedure);
-    }
-    fixture_destroy(&fixture);
-}
-
-static void test_fused_failure_mappings(Assembler_Context *context) {
-    FlowFixture fixture;
-    RxasFlowProcedure *procedure;
-    Assembler_Token *operands[7];
-    const RxasFlowSsaAnalysis *analysis;
-    RxasFlowStorageFact before_left;
-    RxasFlowStorageFact before_right;
-    RxasFlowStorageFact failure_left;
-    RxasFlowStorageFact failure_right;
-    RxasFlowStorageFact success_left;
-    RxasFlowStorageFact success_right;
-    RxasFlowStorageFact normal_link;
-    RxasFlowStorageFact failure_link;
-    RxasFlowComponentFact joined_component;
-    RxasFlowComponentFact fused_value;
-    size_t instruction_id;
-    size_t instruction_block;
-    size_t following_block;
-    size_t normal_edge;
-    size_t skip_edge;
-    memset(&fixture, 0, sizeof(fixture));
-    operands[0] = fixture_register(&fixture, 0);
-    operands[1] = fixture_text_token(&fixture, FUNC, "callee");
-    operands[2] = fixture_register(&fixture, 1);
-    operands[3] = fixture_register(&fixture, 2);
-    operands[4] = fixture_register(&fixture, 3);
-    fixture_op(&fixture, "swapcall", operands, 5);
-    fixture_op(&fixture, "ret", 0, 0);
-    procedure = rxas_flow_procedure_build(context, fixture.items,
-                                          fixture.item_count, 21);
-    check(procedure != 0, "swap-call failure fixture construction failed");
-    if (procedure) {
-        analysis = rxas_flow_require_ssa_analysis(procedure, 21, 0);
-        instruction_id = rxas_flow_procedure_record(
-                procedure, 21, 0)->instruction_id;
-        instruction_block = fixture_block_for_record(procedure, 21, 0);
-        following_block = fixture_block_for_record(procedure, 21, 1);
-        skip_edge = fixture_edge_id(
-                procedure, 21, instruction_block, following_block,
-                RXAS_FLOW_EDGE_SIGNAL_SKIP);
-        check(analysis && rxas_flow_storage_at_instruction(
-                    analysis, 21, instruction_id, 0,
-                    fixture_local_register(2), &before_left) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 21, instruction_id, 0,
-                    fixture_local_register(3), &before_right) &&
-              rxas_flow_storage_on_edge(
-                    analysis, 21, skip_edge,
-                    fixture_local_register(2), &failure_left) &&
-              rxas_flow_storage_on_edge(
-                    analysis, 21, skip_edge,
-                    fixture_local_register(3), &failure_right) &&
-              failure_left.kind == RXAS_FLOW_STORAGE_UNKNOWN &&
-              failure_right.kind == RXAS_FLOW_STORAGE_UNKNOWN,
-              "combined swap-call failure invented whether the checked prefix ran");
-        check(rxas_flow_storage_at_instruction(
-                    analysis, 21, instruction_id, 1,
-                    fixture_local_register(2), &success_left) &&
-              rxas_flow_storage_at_instruction(
-                    analysis, 21, instruction_id, 1,
-                    fixture_local_register(3), &success_right) &&
-              success_left.storage_id == before_right.storage_id &&
-              success_right.storage_id == before_left.storage_id,
-              "successful swap-call did not retain its exact prefix mapping");
-        check(rxas_flow_component_at_instruction(
-                    analysis, 21, instruction_id, 1,
-                    fixture_local_register(0), RXOP_COMPONENT_INTEGER,
-                    &fused_value) &&
-              fixture_value_is_uncertain(analysis, 21, &fused_value),
-              "fused remap/value opcode invented an intra-instruction order");
-        rxas_flow_procedure_destroy(procedure);
-    }
-    fixture_destroy(&fixture);
-
-    memset(&fixture, 0, sizeof(fixture));
-    operands[0] = fixture_register(&fixture, 0);
-    operands[1] = fixture_register(&fixture, 1);
-    operands[2] = fixture_integer(&fixture, 0);
-    operands[3] = fixture_integer(&fixture, 0);
-    operands[4] = fixture_register(&fixture, 2);
-    operands[5] = fixture_register(&fixture, 3);
-    operands[6] = fixture_integer(&fixture, 0);
-    fixture_op(&fixture, "linksetattrslinkadd", operands, 7);
-    fixture_op(&fixture, "ret", 0, 0);
-    procedure = rxas_flow_procedure_build(context, fixture.items,
-                                          fixture.item_count, 22);
-    check(procedure != 0, "fused-link failure fixture construction failed");
-    if (procedure) {
-        analysis = rxas_flow_require_ssa_analysis(procedure, 22, 0);
-        instruction_block = fixture_block_for_record(procedure, 22, 0);
-        following_block = fixture_block_for_record(procedure, 22, 1);
-        normal_edge = fixture_edge_id(
-                procedure, 22, instruction_block, following_block,
-                RXAS_FLOW_EDGE_NORMAL);
-        skip_edge = fixture_edge_id(
-                procedure, 22, instruction_block, following_block,
-                RXAS_FLOW_EDGE_SIGNAL_SKIP);
-        check(analysis && rxas_flow_storage_on_edge(
-                    analysis, 22, normal_edge,
-                    fixture_local_register(0), &normal_link) &&
-              rxas_flow_storage_on_edge(
-                    analysis, 22, skip_edge,
-                    fixture_local_register(0), &failure_link) &&
-              normal_link.kind == RXAS_FLOW_STORAGE_SITE &&
-              failure_link.kind == RXAS_FLOW_STORAGE_UNKNOWN,
-              "fused-link partial failure did not meet its mapping to unknown");
-        instruction_id = rxas_flow_procedure_record(
-                procedure, 22, 1)->instruction_id;
-        check(rxas_flow_component_at_instruction(
-                    analysis, 22, instruction_id, 0,
-                    fixture_local_register(0), RXOP_COMPONENT_STRING,
-                    &joined_component) &&
-              joined_component.kind == RXAS_FLOW_VALUE_PHI &&
-              joined_component.presence ==
-                    RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN,
-              "unknown mapping input was conflated with ValueId zero");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -4198,18 +4056,16 @@ static void test_callback_fused_invocation(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 1);
     operands[1] = fixture_text_token(&fixture, FUNC, "callee");
     operands[2] = fixture_register(&fixture, 0);
-    operands[3] = fixture_register(&fixture, 2);
-    operands[4] = fixture_register(&fixture, 3);
-    fixture_op(&fixture, "swapcall", operands, 5);
+    fixture_op(&fixture, "call1", operands, 3);
     fixture_op(&fixture, "ret", NULL, 0);
     procedure = rxas_flow_procedure_build(context, fixture.items, fixture.item_count, 92);
-    check(procedure != NULL, "fused callback invocation fixture did not build");
+    check(procedure != NULL, "fixed-arity callback invocation fixture did not build");
     if (!procedure) { fixture_destroy(&fixture); return; }
     instruction = rxas_flow_procedure_record(procedure, 92, 1)->instruction_id;
     call = rxas_flow_procedure_instruction(procedure, 92, instruction);
     check(call && (call->callback_obligations & RXOP_CALLBACK_INVOCATION) &&
               call->signal.state == RXOP_SIGNAL_STATE_UNKNOWN,
-          "pointer-only SWAPCALL prefix hid whole-op invocation control");
+          "fixed-arity CALL1 lost whole-op invocation control");
     ssa = rxas_flow_require_ssa_analysis(procedure, 92, 0);
     check(ssa && rxas_flow_storage_at_instruction(ssa, 92, instruction, 0,
               fixture_local_register(0), &before) && before.storage_id &&
@@ -4586,9 +4442,8 @@ int main(int argc, char **argv) {
     test_propagated_call_failure_state(&context);
     test_storage_joins_and_loops(&context);
     test_signal_phase_component_edges(&context);
-    test_ordered_swapn_mappings(&context);
+    test_ordered_swap_mappings(&context);
     test_derivation_contexts(&context);
-    test_fused_failure_mappings(&context);
     test_proof_service(&context);
     test_range_resume_guard_proof(&context);
     test_redundant_constant_proof(&context);

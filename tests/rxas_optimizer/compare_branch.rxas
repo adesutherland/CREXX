@@ -177,7 +177,7 @@ case_live_bool_deprecated_trim() .locals=6
     brt preserve_trim_bool,r5
     load r5,0
 preserve_trim_bool:
-    triml r5,r2
+    iadd r5,r5,1
     ret
 
 case_live_bool_call_argument() .locals=7
@@ -281,12 +281,14 @@ fixed_call_outside_window:
 case_compare_unrelated_opaque_writes() .locals=6
     ieq r0,r1,r2
     brt opaque_write_true,r0
-    linksetattrslinkadd r4,r3,1,1,r5,r3,1
+    linkarg r4,r3,0
+    copy r5,r3
     load r4,5
     unlink r4
     ret
 opaque_write_true:
-    linksetattrslinkadd r4,r3,1,1,r5,r3,1
+    linkarg r4,r3,0
+    copy r5,r3
     load r4,6
     unlink r4
     ret

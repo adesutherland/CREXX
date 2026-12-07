@@ -46,7 +46,8 @@ main() .locals=5
    .srcstep 12 12 25 "class_import_lib.crexx" 17 5 15 "    return val"
    linkattr1 r4,r0,1
    .traceevent "V" 6 "R" "I" "r" 4 14 14 0 "val" ""
-   igetunlink r3,r4
+   icopy r3,r4
+   unlink r4
 l77bexprend:
    itos r3
    say r3

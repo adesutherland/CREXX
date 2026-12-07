@@ -752,16 +752,10 @@ int rxas_flow_opcode_is_plain_mapping(int opcode) {
     return opcode == OP_LINK_REG_REG || opcode == OP_LINKARG_REG_INT ||
            opcode == OP_LINKARG_REG_REG_INT ||
            opcode == OP_METALINKPREG_REG_REG ||
-           opcode == OP_LINKATTR_REG_REG_REG ||
-           opcode == OP_LINKATTR_REG_REG_INT ||
            opcode == OP_LINKATTR1_REG_REG_REG ||
            opcode == OP_LINKATTR1_REG_REG_INT ||
            opcode == OP_LINKREF_REG_REG || opcode == OP_SWAP_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG ||
-           opcode == OP_UNLINK_REG || opcode == OP_UNLINKN_REG_REG ||
-           opcode == OP_UNLINKBR_REG_ID;
+           opcode == OP_UNLINK_REG;
 }
 
 static int flow_ssa_swap_source(
@@ -854,31 +848,12 @@ static size_t flow_ssa_call_argument_register_count(
                     instruction->op->opcode) : 0;
 }
 
-static int flow_ssa_same_register_operands(
-        RxasFlowSsaAnalysis *analysis, const instruction_queue *item,
-        size_t left_operand, size_t right_operand) {
-    size_t left;
-    size_t right;
-    left = flow_ssa_operand_register(analysis, item, left_operand);
-    right = flow_ssa_operand_register(analysis, item, right_operand);
-    return left != RXAS_FLOW_ID_NONE && left == right;
-}
-
-/* These fused calls permute registers before reading the count operand.  A
- * hand-written instruction may repeat a physical register operand; in that
- * case the pre-call count ValueId is not the value actually consumed and an
- * exact range must fail closed. */
 static int flow_ssa_fused_call_swaps_count(
         RxasFlowSsaAnalysis *analysis, const RxasFlowInstruction *instruction,
         const instruction_queue *item) {
-    if (!instruction || !instruction->op) return 0;
-    if (instruction->op->opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG)
-        return flow_ssa_same_register_operands(analysis, item, 2, 3) ||
-               flow_ssa_same_register_operands(analysis, item, 2, 4);
-    if (instruction->op->opcode ==
-            OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG)
-        return flow_ssa_same_register_operands(analysis, item, 2, 3) ||
-               flow_ssa_same_register_operands(analysis, item, 2, 5);
+    (void)analysis;
+    (void)instruction;
+    (void)item;
     return 0;
 }
 
@@ -999,8 +974,7 @@ static size_t flow_ssa_build_normal_transfer(
         dynamic_value_components = attribute.kind == RXOP_ATTRIBUTE_SET
                 ? attribute.component | (attribute.flag_mask
                         ? RXOP_COMPONENT_ATTRIBUTES : RXOP_COMPONENT_NONE)
-                : opcode == OP_IGETUNLINK_REG_REG
-                ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_ALL;
+                : RXOP_COMPONENT_ALL;
     }
     if (!instruction->op ||
         instruction->effects.state != RXOP_EFFECT_CLASSIFIED) {
@@ -1036,8 +1010,6 @@ static size_t flow_ssa_build_normal_transfer(
                 else flow_build_map_add(map, &map_count, map_capacity, first,
                                         FLOW_MAP_SET_BASE, 0, second + 1);
                 break;
-            case OP_LINKATTR_REG_REG_REG:
-            case OP_LINKATTR_REG_REG_INT:
             case OP_LINKATTR1_REG_REG_REG:
             case OP_LINKREF_REG_REG:
             case OP_LINKARG_REG_REG_INT:
@@ -1071,122 +1043,14 @@ static size_t flow_ssa_build_normal_transfer(
                                        FLOW_MAP_SET_SITE, 0, site);
                 }
                 break;
-            case OP_SETLINKATTR1_REG_REG_INT_REG:
-            case OP_SETLINKATTR1_REG_REG_INT_REG_INT:
-            case OP_MINLINKATTR1_REG_REG_INT:
-            case OP_MINLINKATTR1_REG_REG_REG_INT:
-            case OP_SETLINKILOAD_REG_REG_INT_REG_REG_INT:
-                flags |= FLOW_SSA_MAP_CLOBBER_DYNAMIC |
-                         FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                first = flow_ssa_operand_register(analysis, item, 0);
-                site = flow_ssa_create_site(analysis, instruction->id,
-                                            instruction->block_id, first);
-                flow_build_map_add(map, &map_count, map_capacity, first,
-                                   FLOW_MAP_SET_SITE, 0, site);
-                break;
-            case OP_LINKSETATTRSLINKADD_REG_REG_INT_INT_REG_REG_INT:
-                flags |= FLOW_SSA_MAP_CLOBBER_DYNAMIC |
-                         FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                for (operand = 0; operand <= 4; operand += 4) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    site = flow_ssa_create_site(analysis, instruction->id,
-                                                instruction->block_id, first);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_SITE, 0, site);
-                }
-                break;
             case OP_SWAP_REG_REG:
                 flow_ssa_add_swap(analysis, item, map, &map_count,
                                   map_capacity, 0, 1);
                 break;
-            case OP_SWAPN_REG_REG_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 2, 3);
-                break;
-            case OP_SWAPN_REG_REG_REG_REG_REG_REG:
-                for (operand = 0; operand < 6; operand += 2)
-                    flow_ssa_add_swap(analysis, item, map, &map_count,
-                                      map_capacity, operand, operand + 1);
-                break;
-            case OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG:
-                for (operand = 0; operand < 8; operand += 2)
-                    flow_ssa_add_swap(analysis, item, map, &map_count,
-                                      map_capacity, operand, operand + 1);
-                break;
-            case OP_SETTPSWAP_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 2);
-                break;
-            case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 2, 4);
-                break;
-            case OP_SWAPSETTP_REG_REG_REG_INT:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                break;
-            case OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 2, 4);
-                break;
-            case OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 2);
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 3, 4);
-                break;
-            case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 3, 4);
-                flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                break;
-            case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 3, 5);
-                flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                break;
             case OP_UNLINK_REG:
-            case OP_UNLINKBR_REG_ID:
                 first = flow_ssa_operand_register(analysis, item, 0);
                 flow_build_map_add(map, &map_count, map_capacity, first,
                                    FLOW_MAP_SET_BASE, 0, first + 1);
-                break;
-            case OP_UNLINKN_REG_REG:
-                for (operand = 0; operand < 2; operand++) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_BASE, 0, first + 1);
-                }
-                break;
-            case OP_ISETUNLINK_REG_REG:
-            case OP_ILOADSETUNLINK_REG_INT:
-                first = flow_ssa_operand_register(analysis, item, 0);
-                flow_build_map_add(map, &map_count, map_capacity, first,
-                                   FLOW_MAP_SET_BASE, 0, first + 1);
-                break;
-            case OP_IGETUNLINK_REG_REG:
-                first = flow_ssa_operand_register(analysis, item, 1);
-                flow_build_map_add(map, &map_count, map_capacity, first,
-                                   FLOW_MAP_SET_BASE, 0, first + 1);
-                break;
-            case OP_ISETUNLINKN_REG_REG_REG:
-            case OP_ILOADSETUNLINKN_REG_INT_REG:
-                for (operand = 0; operand <= 2; operand += 2) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_BASE, 0, first + 1);
-                }
-                break;
-            case OP_ILOADSETUNLINKN_REG_REG_INT_REG:
-                for (operand = 1; operand <= 3; operand += 2) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_BASE, 0, first + 1);
-                }
                 break;
             default:
                 break;
@@ -1194,10 +1058,8 @@ static size_t flow_ssa_build_normal_transfer(
         if (instruction->effects.semantics &
                 (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL))
             flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-        else if (opcode == OP_COPY_REG_REG || opcode == OP_ACOPY_REG_REG ||
-            opcode == OP_NULL_REG || opcode == OP_NULLN_REG_REG ||
-            opcode == OP_NULLN_REG_REG_REG ||
-            opcode == OP_NULLN_REG_REG_REG_REG ||
+        else if (opcode == OP_COPY_REG_REG ||
+            opcode == OP_NULL_REG ||
             (instruction->effects.semantics &
              (RXOP_SEM_LIFETIME_END | RXOP_SEM_REFERENCE_RELEASE |
               RXOP_SEM_INDIRECT_WRITE | RXOP_SEM_OPAQUE)))
@@ -1226,11 +1088,6 @@ static size_t flow_ssa_build_normal_transfer(
                 const Assembler_Token *constant_token;
                 if (!rxop_effect_writes_operand(&instruction->effects, operand))
                     continue;
-                /* IGETUNLINK's second write restores the register mapping;
-                 * it does not write the linked value.  The switch above owns
-                 * that mapping update. */
-                if (opcode == OP_IGETUNLINK_REG_REG && operand == 1)
-                    continue;
                 target = flow_ssa_operand_register(analysis, item, operand);
                 if (target == RXAS_FLOW_ID_NONE) continue;
                 components = rxop_component_writes(opcode, operand);
@@ -1245,9 +1102,7 @@ static size_t flow_ssa_build_normal_transfer(
                 kind = RXAS_FLOW_VALUE_WRITE;
                 presence = RXAS_FLOW_COMPONENT_PRESENT;
                 constant_token = 0;
-                if (opcode == OP_NULL_REG || opcode == OP_NULLN_REG_REG ||
-                    opcode == OP_NULLN_REG_REG_REG ||
-                    opcode == OP_NULLN_REG_REG_REG_REG) {
+                if (opcode == OP_NULL_REG) {
                     kind = RXAS_FLOW_VALUE_ABSENT;
                     presence = RXAS_FLOW_COMPONENT_ABSENT;
                     components = RXOP_COMPONENT_ALL;
@@ -1263,8 +1118,7 @@ static size_t flow_ssa_build_normal_transfer(
                           opcode == OP_FCOPY_REG_REG ||
                           opcode == OP_SCOPY_REG_REG ||
                           opcode == OP_DCOPY_REG_REG ||
-                          opcode == OP_BCOPY_REG_REG ||
-                          opcode == OP_ACOPY_REG_REG) &&
+                          opcode == OP_BCOPY_REG_REG) &&
                          item->operandCount > 1) {
                     kind = RXAS_FLOW_VALUE_COPY;
                     presence = RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN;
@@ -1396,22 +1250,8 @@ static size_t flow_ssa_build_normal_transfer(
      * metadata, retain the exact mapping result but do not attach the write to
      * an invented pre- or post-mapping storage. */
     if (map_count && value_count) {
-        size_t fused_destination;
-        size_t fused_mapping;
-        fused_destination = opcode == OP_IGETUNLINK_REG_REG
-                ? flow_ssa_operand_register(analysis, item, 0)
-                : RXAS_FLOW_ID_NONE;
-        fused_mapping = opcode == OP_IGETUNLINK_REG_REG
-                ? flow_ssa_operand_register(analysis, item, 1)
-                : RXAS_FLOW_ID_NONE;
-        if (fused_destination == RXAS_FLOW_ID_NONE ||
-            fused_mapping == RXAS_FLOW_ID_NONE ||
-            fused_destination == fused_mapping) {
-            value_count = 0;
-            if (opcode == OP_IGETUNLINK_REG_REG)
-                flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-            else flags |= FLOW_SSA_VALUE_CLOBBER_ALL;
-        }
+        value_count = 0;
+        flags |= FLOW_SSA_VALUE_CLOBBER_ALL;
     }
     if (!map_count && !value_count && !flags) {
         free(map);
@@ -1536,28 +1376,6 @@ static size_t flow_ssa_build_failure_transfer(
                     RXAS_FLOW_REGISTER_LOCAL)
             flags |= FLOW_SSA_VALUE_CLOBBER_ALL;
         else flags |= FLOW_SSA_VALUE_CLOBBER_CALL_RANGE;
-    }
-    switch (instruction->op->opcode) {
-        case OP_LINKSETATTRSLINKADD_REG_REG_INT_INT_REG_REG_INT:
-            flow_build_map_add(
-                    map, &map_count, map_capacity,
-                    flow_ssa_operand_register(analysis, item, 0),
-                    FLOW_MAP_UNKNOWN, 0, 0);
-            break;
-        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-        case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-            /* Program-entry rejection precedes the prefix; later failures
-             * follow it. A combined raw failure meets both mapping states. */
-            flow_build_map_add(map, &map_count, map_capacity,
-                    flow_ssa_operand_register(analysis, item, 3),
-                    FLOW_MAP_UNKNOWN, 0, 0);
-            flow_build_map_add(map, &map_count, map_capacity,
-                    flow_ssa_operand_register(analysis, item,
-                            instruction->op->opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG ? 4 : 5),
-                    FLOW_MAP_UNKNOWN, 0, 0);
-            break;
-        default:
-            break;
     }
     for (operand = 0; operand < item->operandCount; operand++) {
         size_t target;

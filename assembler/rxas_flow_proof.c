@@ -6191,15 +6191,11 @@ int rxas_flow_prove_storage_permutation_round_trip(
     second_item = second_record ? second_record->queue_record : 0;
     encoded_round_trip = first_instruction == second_instruction;
     if (!first || !second || !first_record || !second_record ||
-        !first_item || !second_item ||
-        !(encoded_round_trip
-                ? flow_proof_exact_mapping_instruction(
-                        first, first_item,
-                        OP_SWAPN_REG_REG_REG_REG, 4)
-                : flow_proof_exact_mapping_instruction(
-                        first, first_item, OP_SWAP_REG_REG, 2) &&
-                  flow_proof_exact_mapping_instruction(
-                        second, second_item, OP_SWAP_REG_REG, 2))) {
+        !first_item || !second_item || encoded_round_trip ||
+        !(flow_proof_exact_mapping_instruction(
+                first, first_item, OP_SWAP_REG_REG, 2) &&
+          flow_proof_exact_mapping_instruction(
+                second, second_item, OP_SWAP_REG_REG, 2))) {
         plan->reason = RXAS_FLOW_PROOF_NOT_EXACT_STORAGE_PERMUTATION;
         goto complete;
     }
@@ -7054,10 +7050,7 @@ static int flow_proof_string_literal_link_lifetime_safe(
                         service->procedure, expected_epoch,
                         use->instruction_id);
         exact_null = instruction && instruction->op &&
-                (instruction->op->opcode == OP_NULL_REG ||
-                 instruction->op->opcode == OP_NULLN_REG_REG ||
-                 instruction->op->opcode == OP_NULLN_REG_REG_REG ||
-                 instruction->op->opcode == OP_NULLN_REG_REG_REG_REG);
+                instruction->op->opcode == OP_NULL_REG;
         if (!exact_null ||
             !flow_proof_instruction_dominates(
                     service, instruction, seed))
@@ -7176,10 +7169,7 @@ static int flow_proof_instruction_preserves_register_component(
                     flow_proof_operand(item, operand_index), &operand) ||
             !flow_proof_same_register(operand, reg))
             continue;
-        if (instruction->op->opcode == OP_NULL_REG ||
-            instruction->op->opcode == OP_NULLN_REG_REG ||
-            instruction->op->opcode == OP_NULLN_REG_REG_REG ||
-            instruction->op->opcode == OP_NULLN_REG_REG_REG_REG)
+        if (instruction->op->opcode == OP_NULL_REG)
             continue;
         if (rxas_flow_opcode_is_plain_mapping(
                     instruction->op->opcode))
@@ -7262,10 +7252,7 @@ static int flow_proof_cleanup_absent_since_dominating_null(
         item = record ? record->queue_record : 0;
         if (!initialization || !initialization->op || !item)
             continue;
-        exact_null = initialization->op->opcode == OP_NULL_REG ||
-                initialization->op->opcode == OP_NULLN_REG_REG ||
-                initialization->op->opcode == OP_NULLN_REG_REG_REG ||
-                initialization->op->opcode == OP_NULLN_REG_REG_REG_REG;
+        exact_null = initialization->op->opcode == OP_NULL_REG;
         if (!exact_null ||
             initialization->effects.state != RXOP_EFFECT_CLASSIFIED ||
             initialization->effects.reads != RXOP_OP_NONE ||

@@ -39,25 +39,35 @@ if(marker_start LESS 0)
 endif()
 string(SUBSTRING "${rxas}" ${marker_start} -1 assignment_tail)
 string(REGEX MATCH
-  "minlinkattr1[ \t]+(r[0-9]+),(r[0-9]+),r[0-9]+,0"
+  "minattrs[ \t]+(r[0-9]+),r[0-9]+[\r\n]+[ \t]+linkattr1[ \t]+(r[0-9]+),r[0-9]+,r[0-9]+"
   link_match "${assignment_tail}")
 if(NOT link_match)
-  message(FATAL_ERROR "indexed factory assignment lacks its minlinkattr1 owner pair")
+  message(FATAL_ERROR "indexed factory assignment lacks its minattrs/linkattr1 owner pair:\n${assignment_tail}")
 endif()
-set(destination "${CMAKE_MATCH_1}")
-set(owner "${CMAKE_MATCH_2}")
+set(owner "${CMAKE_MATCH_1}")
+set(destination "${CMAKE_MATCH_2}")
 string(FIND "${assignment_tail}" "${link_match}" link_start)
-string(FIND "${assignment_tail}" "unlinkn ${destination},${owner}" unlink_start)
+string(REGEX MATCH
+  "unlink[ \t]+${destination}[\r\n]+[ \t]+unlink[ \t]+${owner}"
+  unlink_match "${assignment_tail}")
+if(NOT unlink_match)
+  message(FATAL_ERROR
+    "indexed factory assignment lost balanced unlink ${destination} / unlink ${owner}")
+endif()
+string(FIND "${assignment_tail}" "${unlink_match}" unlink_start)
 if(unlink_start LESS_EQUAL link_start)
   message(FATAL_ERROR
-    "indexed factory assignment lost balanced unlinkn ${destination},${owner}")
+    "indexed factory assignment unlink precedes link")
 endif()
-math(EXPR protected_length "${unlink_start} - ${link_start}")
-string(SUBSTRING "${assignment_tail}" ${link_start} ${protected_length} protected_window)
+math(EXPR window_start "${link_start}")
+string(LENGTH "${link_match}" link_match_length)
+math(EXPR window_start "${link_start} + ${link_match_length}")
+math(EXPR protected_length "${unlink_start} - ${window_start}")
+string(SUBSTRING "${assignment_tail}" ${window_start} ${protected_length} protected_window)
 if(protected_window MATCHES
    "[\r\n][ \t]+[a-z][a-z0-9]*[ \t]+${owner}(,|[\r\n])")
   message(FATAL_ERROR
-    "indexed aggregate owner ${owner} is overwritten before unlinkn:\n${protected_window}")
+    "indexed aggregate owner ${owner} is overwritten before unlink:\n${protected_window}")
 endif()
 
 message(STATUS

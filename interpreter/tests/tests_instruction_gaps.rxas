@@ -90,7 +90,7 @@ test_data_movement() .locals=20
 
     loadsettp r1,1,256
     setortp r1,512
-    acopy r2,r1
+    copy r2,r1
     getandtp r3,r2,768
     ieq r0,r3,768
     brf data_fail, r0
@@ -185,12 +185,6 @@ test_numeric_misc() .locals=30
     ieq r0,r4,1
     brf numeric_fail, r0
 
-    load r1,12.5
-    load r2,"%.1f"
-    fformat r3,r1,r2
-    seq r0,r3,"12.5"
-    brf numeric_fail, r0
-
     numsci 9,1,1
     getnumdgts r5
     ieq r0,r5,9
@@ -276,12 +270,6 @@ test_string_misc() .locals=30
     load r3,3
     padstr r1,r2,r3
     seq r0,r1,"***"
-    brf string_fail, r0
-
-    load r1,"abcdef"
-    load r2,3
-    trunc r3,r1,r2
-    seq r0,r3,"abc"
     brf string_fail, r0
 
     load r1,"ABC"
@@ -378,11 +366,6 @@ test_signal_misc() .locals=10
     signalt "OTHER",r1
     br signal_fail
 signalt_hit:
-    sigbr signalf_hit,"OTHER"
-    load r1,0
-    signalf "OTHER","conditional message",r1
-    br signal_fail
-signalf_hit:
     sigignore "OTHER"
     ret 1
 signal_fail:
@@ -412,9 +395,6 @@ test_attribute_misc() .locals=30
     minattrs r3,r5,4
     getattrs r4,r3
     ieq r0,r4,5
-    brf attr_fail, r0
-    getabufs r4,r3
-    igte r0,r4,5
     brf attr_fail, r0
 
     setattrs r6,2
@@ -458,10 +438,6 @@ test_meta_misc() .locals=30
     igt r0,r4,0
     brf meta_fail, r0
 
-    metaloadedeprocs r5,r1
-    igte r0,r5,0
-    brf meta_fail, r0
-
     load r6,"__definitely_missing_crexx_module_586__"
     metaloadmodule r7,r6
     ilte r0,r7,0
@@ -483,10 +459,10 @@ caller_probe() .locals=10
     brf caller_fail, r0
 
     metaloadcalleraddr r3
-    linkattr r4,r3,0
+    linkattr1 r4,r3,1
     igt r0,r4,0
     brf caller_fail, r0
-    linkattr r4,r3,1
+    linkattr1 r4,r3,2
     igte r0,r4,0
     brf caller_fail, r0
 
@@ -505,10 +481,6 @@ test_system_misc() .locals=30
 
     getenv r1,"__CREXX_TEST_ENV_VALUE_THAT_SHOULD_NOT_EXIST_586__"
     seq r0,r1,""
-    brf system_fail, r0
-
-    irand r1,1
-    igte r0,r1,0
     brf system_fail, r0
 
     load r2,"abc"
@@ -539,7 +511,7 @@ test_system_misc() .locals=30
     brf system_fail, r0
     icopy r4,r3
     load r5,65
-    fwritebyte r3,r5
+    fwritecdpt r3,r5
     load r5,233
     fwritecdpt r3,r5
     fflush r3,r3
@@ -549,7 +521,7 @@ test_system_misc() .locals=30
     fopen r3,r1,r2
     ine r0,r3,0
     brf system_fail, r0
-    freadbyte r5,r3
+    freadcdpt r5,r3
     ieq r0,r5,65
     brf system_fail, r0
     freadcdpt r5,r3
@@ -558,15 +530,9 @@ test_system_misc() .locals=30
     ferror r6,r3
     ieq r0,r6,0
     brf system_fail, r0
-    freadbyte r5,r3
-    ieq r0,r5,-1
-    brf system_fail, r0
+    freadcdpt r5,r3
     feof r6,r3
     ine r0,r6,0
-    brf system_fail, r0
-    fclearerr r3
-    feof r6,r3
-    ieq r0,r6,0
     brf system_fail, r0
     fclose r0,r3
 

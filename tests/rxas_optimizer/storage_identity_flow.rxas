@@ -40,7 +40,8 @@ identity_attribute_loop() .locals=4
 identity_attribute_loop_head:
     link r2,r1
     brt identity_attribute_loop_head,a0
-    unlinkn r1,r2
+    unlink r1
+    unlink r2
     ret
 
 identity_tainted_copy_base() .locals=4
@@ -79,12 +80,6 @@ identity_reference_unknown() .locals=3
     unlink r1
     ret
 
-identity_fused_partial_signal() .locals=6
-    link r5,r0
-    minlinkattr1 r1,r2,r3,0
-    link r4,r1
-    ret
-
 identity_lifetime_forgets_dynamic() .locals=5
     linkarg r1,r0,0
     link r2,r1
@@ -93,13 +88,17 @@ identity_lifetime_forgets_dynamic() .locals=5
     ret
 
 identity_swap_roundtrip() .locals=5
-    swapn r0,r1,r2,r3
+    swap r0,r1
+    swap r2,r3
     load r4,1
-    swapn r0,r1,r2,r3
+    swap r0,r1
+    swap r2,r3
     ret
 
 identity_swap_observed() .locals=5
-    swapn r0,r1,r2,r3
+    swap r0,r1
+    swap r2,r3
     load r0,1
-    swapn r0,r1,r2,r3
+    swap r0,r1
+    swap r2,r3
     ret

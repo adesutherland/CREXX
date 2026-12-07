@@ -35,7 +35,9 @@ main() .locals=32
 
     /* The copied descriptor retains the same reference-cell behavior. */
     load r9,"target-b"
-    setref r5,r9
+    linkref r10,r5
+    copy r10,r9
+    unlink r10
     seq r0,r1,"target-b"
     brf fail_reference_identity,r0
     endlife r1

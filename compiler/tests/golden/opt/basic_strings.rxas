@@ -27,7 +27,8 @@ main() .locals=5
    load r0,3
    settp r1,768
    settp r2,256
-   settpcall r4,rxfnsb.pos(),r0,r3,0
+   settp r3,0
+   call r4,rxfnsb.pos(),r0
    itos r4
    .traceevent "F" 4 "R" "S" "r" 4 5 5 0 "pos" ""
    say r4

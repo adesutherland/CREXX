@@ -25,12 +25,12 @@
 main() .locals=10
    say "Test Suite: Interface Factory Dispatch"
 
-   load r1,58
+   load r1,55
    metadecodeinst r2,r1
-   linkattr r3,r2,1
+   linkattr1 r3,r2,2
    seq r4,r3,"SRCFPROCSEL_REG_STRING_REG"
    brf fail_opcode_name,r4
-   linkattr r3,r2,3
+   linkattr1 r3,r2,4
    ieq r4,r3,3
    brf fail_opcode_arity,r4
 

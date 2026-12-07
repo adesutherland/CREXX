@@ -27,7 +27,9 @@ main() .locals=6
     settp r3,0
     sigcall failure_return(),"FAILURE"
     sigcall failure_return(),"OUT_OF_RANGE"
-    settpswapcall r0,helper(),r1,r2,256,r3
+    settp r2,256
+    swap r2,r3
+    call r0,helper(),r1
     ieq r5,r0,77
     brf fail,r5
     ieq r5,r2,200

@@ -18,7 +18,8 @@ main() .locals=20
     load r5,1
     load r9,0
 external_loop:
-    minlinkattr1 r6,r3,r5,0
+    minattrs r3,r5,0
+    linkattr1 r6,r3,r5
     mkref r7,r6
     unlink r6
     refvalid r8,r7

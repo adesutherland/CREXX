@@ -967,8 +967,8 @@ static int indexed_variable_helper_count(ASTNode *node) {
     if (!node || !node->child || !node->symbolNode ||
         !node->symbolNode->symbol) return 0;
 
-    base = node->symbolNode->symbol->dim_base[ast_chdi(node->child)];
     for (index = node->child; index && !needs_extra_reg; index = index->sibling) {
+        base = node->symbolNode->symbol->dim_base[ast_chdi(index)];
         if (node->node_type == VAR_SYMBOL && index->node_type == NOVAL) {
             if (unlink_needed &&
                 !node->symbolNode->symbol->dim_elements[ast_chdi(index)]) {

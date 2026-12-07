@@ -35,11 +35,6 @@ main() .locals=32
     seq r0, r4, "beta"
     brf fail_overwrite_visible, r0
 
-    load r5, "gamma"
-    setref r2, r5
-    seq r0, r1, "gamma"
-    brf fail_setref, r0
-
     linkref r6, r2
     load r6, "delta"
     unlink r6
@@ -56,7 +51,7 @@ main() .locals=32
     seq r0, r1, "delta"
     brf fail_endlife_contents, r0
 
-    unref r2
+    null r2
     refsame r29, r2, r28
     ieq r0, r29, 0
     brf fail_empty_refsame, r0
@@ -71,36 +66,36 @@ main() .locals=32
     brf fail_load_clears_reference_value, r0
 
     setattrs r7, 1
-    linkattr r8, r7, 0
+    linkattr1 r8, r7, 1
     load r8, "obj-a"
     unlink r8
     mkref r9, r7
     deref r10, r9
-    linkattr r8, r7, 0
+    linkattr1 r8, r7, 1
     load r8, "obj-b"
     unlink r8
-    linkattr r8, r10, 0
+    linkattr1 r8, r10, 1
     seq r0, r8, "obj-a"
     unlink r8
     brf fail_object_snapshot, r0
 
     setattrs r7, 2
-    linkattr r8, r7, 0
+    linkattr1 r8, r7, 1
     load r8, "slot-a"
     mkref r9, r8
     unlink r8
 
-    linkattr r8, r7, 1
+    linkattr1 r8, r7, 2
     load r8, "slot-b"
     unlink r8
 
-    delattrs r7, 0, 1
+    delattrs1 r7, 1, 1
     refvalid r10, r9
     ieq r0, r10, 0
     brf fail_deleted_attribute_valid, r0
 
     setattrs r12, 1
-    linkattr r13, r12, 0
+    linkattr1 r13, r12, 1
     load r13, "parent-slot"
     mkref r14, r13
     unlink r13
@@ -110,11 +105,11 @@ main() .locals=32
     brf fail_parent_clear_valid, r0
 
     setattrs r12, 128
-    linkattr r13, r12, 0
+    linkattr1 r13, r12, 1
     load r13, "trim-active"
     mkref r14, r13
     unlink r13
-    linkattr r13, r12, 64
+    linkattr1 r13, r12, 65
     load r13, "trim-removed"
     mkref r15, r13
     unlink r13
@@ -173,13 +168,6 @@ invalid_deref_caught:
 
 invalid_linkref_caught:
     say "caught-reference-invalid-linkref"
-    load r27, "new-value"
-    sigbr invalid_setref_caught, "REFERENCE_INVALID"
-    setref r9, r27
-    br fail_invalid_setref_signal
-
-invalid_setref_caught:
-    say "caught-reference-invalid-setref"
     sigbr invalid_nonref_caught, "REFERENCE_INVALID"
     deref r27, r1
     br fail_nonref_signal
@@ -291,7 +279,7 @@ local_ref() .locals=2
 
 local_attr_ref() .locals=3
     setattrs r1, 1
-    linkattr r2, r1, 0
+    linkattr1 r2, r1, 1
     load r2, "dead-attr"
     mkref r0, r2
     unlink r2

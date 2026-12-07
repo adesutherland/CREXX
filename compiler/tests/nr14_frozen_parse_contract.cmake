@@ -74,18 +74,8 @@ run_checked("no-opt rxc"
 
 foreach(mode IN ITEMS parse_opt parse_noopt)
     file(READ "${WORK_DIR}/${mode}.rxas" rxas_text)
-    foreach(opcode IN ITEMS parsewords3 parsewords3d parsepos2 parseplan)
-        assert_matches(rxas_text "\n[ \t]+${opcode} "
-                       "${mode} ${opcode} form")
-    endforeach()
-    assert_match_count(rxas_text "\n[ \t]+parsewords3 " 7
-                       "${mode} exact and chained parsewords3 forms")
-    assert_match_count(rxas_text "\n[ \t]+parsewords3d " 1
-                       "${mode} exact parsewords3d form")
-    assert_match_count(rxas_text "\n[ \t]+parsepos2 " 1
-                       "${mode} exact parsepos2 form")
-    assert_match_count(rxas_text "\n[ \t]+parseplan " 5
-                       "${mode} generic prepared forms")
+    assert_match_count(rxas_text "\n[ \t]+parseplan " 12
+                       "${mode} canonical prepared parseplan forms")
     assert_matches(rxas_text "50010800"
                    "${mode} prepared descriptor header")
     run_checked("${mode} rxas"
@@ -134,10 +124,8 @@ run_checked("frozen-PARSE disassembly"
             "${RXDAS}" -o "${WORK_DIR}/parse_roundtrip.rxas"
             "${WORK_DIR}/parse_opt.rxbin")
 file(READ "${WORK_DIR}/parse_roundtrip.rxas" disassembly)
-foreach(opcode IN ITEMS parsewords3 parsewords3d parsepos2 parseplan)
-    assert_matches(disassembly "\n[ \t]+${opcode} "
-                   "disassembled ${opcode} form")
-endforeach()
+assert_matches(disassembly "\n[ \t]+parseplan "
+               "disassembled parseplan form")
 run_checked("frozen-PARSE reassembly"
             "${RXAS}" -o "${WORK_DIR}/parse_roundtrip"
             "${WORK_DIR}/parse_roundtrip.rxas")
@@ -154,7 +142,7 @@ execute_process(
         ERROR_VARIABLE err
         RESULT_VARIABLE result
         ENCODING UTF-8)
-if(result EQUAL 0 OR NOT err MATCHES "opcode 405 requires feature flag 0x00000002")
+if(result EQUAL 0 OR NOT err MATCHES "opcode 336 requires feature flag 0x00000002")
     message(FATAL_ERROR "missing frozen-PARSE feature was not rejected precisely:\n${out}${err}")
 endif()
 
@@ -188,7 +176,7 @@ execute_process(
         ERROR_VARIABLE err
         RESULT_VARIABLE result
         ENCODING UTF-8)
-if(result EQUAL 0 OR NOT err MATCHES "opcode 410 requires feature flag 0x00000002")
+if(result EQUAL 0 OR NOT err MATCHES "opcode 336 requires feature flag 0x00000002")
     message(FATAL_ERROR
             "missing prepared-plan feature was not rejected precisely:\n${out}${err}")
 endif()

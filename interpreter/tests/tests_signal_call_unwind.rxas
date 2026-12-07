@@ -148,7 +148,8 @@ linked_receiver() .locals=7
     linkref r5,r2
     load r4,1
     sigbr linked_receiver_caught,"INVALID_ARGUMENTS"
-    settpcall r0,mutate_one(),r4,r5,256
+    settp r5,256
+    call r0,mutate_one(),r4
     ret 0
 linked_receiver_caught:
     seq r0,r1,"callee"
@@ -194,9 +195,11 @@ duplicate_linked_window() .locals=9
     load r3,"right"
     load r4,2
     sigbr duplicate_linked_caught,"INVALID_ARGUMENTS"
-    swapn r5,r2,r6,r3
+    swap r5,r2
+    swap r6,r3
     call r0,mutate_two(),r4
-    swapn r5,r2,r6,r3
+    swap r5,r2
+    swap r6,r3
     ret 0
 duplicate_linked_caught:
     seq r0,r2,"left-callee"
@@ -315,11 +318,14 @@ fused_linked_window() .locals=8
     load r4,1
     sigbr fused_caught,"INVALID_ARGUMENTS"
     brf fused_plain,a1
-    settpswapcall r0,mutate_one(),r4,r5,256,r2
+    settp r5,256
+    swap r5,r2
+    call r0,mutate_one(),r4
     swap r5,r2
     ret 0
 fused_plain:
-    swapcall r0,mutate_one(),r4,r5,r2
+    swap r5,r2
+    call r0,mutate_one(),r4
     swap r5,r2
     ret 0
 fused_caught:

@@ -44,16 +44,19 @@ direct_object_guard_after_igetunlink() .locals=4
     setattrs r0,1
     setobjtype r0,"successful_guard_flow.box"
     linkattr1 r2,r0,1
-    igetunlink r3,r2
+    icopy r3,r2
+    unlink r2
     assertinitialized r0
     ret
 
-direct_object_guard_after_same_register_igetunlink() .locals=3
+direct_object_guard_after_same_register_igetunlink() .locals=4
     sighalt "OUT_OF_RANGE"
     setattrs r0,1
     setobjtype r0,"successful_guard_flow.box"
     linkattr1 r2,r0,1
-    igetunlink r2,r2
+    icopy r3,r2
+    unlink r2
+    icopy r2,r3
     assertinitialized r0
     ret
 

@@ -271,17 +271,6 @@ main() .locals=40
     seq r0,r13,"ok"
     brf fail_bsets_const,r0
 
-    load r12,"xx"
-    load r2,2
-    sget r12,"abcdef",r2
-    seq r0,r12,"cd"
-    brf fail_sget_const,r0
-    load r12,"xx"
-    load r2,1
-    sget r12,"A🔥éZ",r2
-    seq r0,r12,"🔥é"
-    brf fail_sget_utf8,r0
-
     load r13,0x000000000000
     load r13,2
     load r14,0xaabbccdd
@@ -481,20 +470,6 @@ catch_bcmps_bad_utf8:
     br fail_bmove_same_reg_signal
 
 catch_bmove_same_reg:
-    sigbr catch_sget_boundary,"UNICODE_ERROR"
-    load r12,"x"
-    load r2,2
-    sget r12,"A🔥éZ",r2
-    br fail_sget_boundary_signal
-
-catch_sget_boundary:
-    sigbr catch_sget_oob,"OUT_OF_RANGE"
-    load r12,"xxx"
-    load r2,2
-    sget r12,"abc",r2
-    br fail_sget_oob_signal
-
-catch_sget_oob:
     say "PASS: Binary Memory Typed Ops"
     ret 0
 

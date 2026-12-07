@@ -316,28 +316,14 @@ int rxop_ignored_successor_operand(int opcode) {
 RxOpBindingAction rxop_binding_action(int opcode) {
     RxOpEffects effects = rxop_effects(opcode);
     switch (opcode) {
-        case OP_LOAD_INT_INT:
-        case OP_LOAD_INT_REG: return RXOP_BINDING_COMPOUND;
         case OP_LOAD_REG_REG:
         case OP_LINK_REG_REG: return RXOP_BINDING_LINK;
         case OP_UNLINK_REG: return RXOP_BINDING_UNLINK;
         case OP_SWAP_REG_REG: return RXOP_BINDING_SWAP;
-        case OP_SWAPN_REG_REG_REG_REG:
-        case OP_SWAPN_REG_REG_REG_REG_REG_REG:
-        case OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG:
-            return RXOP_BINDING_COMPOUND;
         case OP_LINKARG_REG_INT:
         case OP_LINKARG_REG_REG_INT:
             return RXOP_BINDING_ARGUMENT;
         case OP_ENDLIFE_REG: return RXOP_BINDING_LIFETIME;
-        case OP_SETTPSWAP_REG_INT_REG:
-        case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
-        case OP_SWAPSETTP_REG_REG_REG_INT:
-        case OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG:
-        case OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG:
-        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-        case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-            return RXOP_BINDING_COMPOUND;
         default: break;
     }
     if (effects.state == RXOP_EFFECT_CLASSIFIED &&
@@ -437,9 +423,6 @@ int rxop_component_write_is_known(int opcode, size_t operand_index) {
      * projection is a proved empty set, not a missing classification. */
     if (operand_index == 0 &&
         (opcode == OP_SETTP_REG_INT || opcode == OP_SETORTP_REG_INT)) return 1;
-    /* The conservative write mask includes the source slot restored by
-     * IGETUNLINK. That binding write never changes the source pointee. */
-    if (opcode == OP_IGETUNLINK_REG_REG && operand_index == 1) return 1;
     /* The component helpers intentionally have an unknown-write default of
      * NONE. Do not confuse that absent projection with a proved no-op. */
     return rxop_component_writes(opcode, operand_index) != RXOP_COMPONENT_NONE;
@@ -526,9 +509,9 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
      * are transported whole; SIGNALORIGIN separately validates its event tree. */
     if ((opcode == OP_SIGNAL_REG || opcode == OP_SIGNAL_REG_REG) && operand_index == 0)
         return RXOP_COMPONENT_STRING;
-    if ((opcode == OP_SIGNALT_STRING_REG || opcode == OP_SIGNALF_STRING_REG) && operand_index == 1)
+    if (opcode == OP_SIGNALT_STRING_REG && operand_index == 1)
         return RXOP_COMPONENT_INTEGER;
-    if ((opcode == OP_SIGNALT_STRING_STRING_REG || opcode == OP_SIGNALF_STRING_STRING_REG) && operand_index == 2)
+    if (opcode == OP_SIGNALT_STRING_STRING_REG && operand_index == 2)
         return RXOP_COMPONENT_INTEGER;
     if (operand_index == 0 &&
         (opcode == OP_SETNUMDGTS_REG || opcode == OP_SETNUMFUZ_REG ||
@@ -603,12 +586,8 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
     if (opcode == OP_FCOPY_REG_REG && operand_index == 1) return RXOP_COMPONENT_FLOAT;
     if (opcode == OP_SCOPY_REG_REG && operand_index == 1) return RXOP_COMPONENT_STRING;
     if (opcode == OP_DCOPY_REG_REG && operand_index == 1) return RXOP_COMPONENT_DECIMAL;
-    if (opcode == OP_ACOPY_REG_REG && operand_index == 1) return RXOP_COMPONENT_ATTRIBUTES;
     if (opcode == OP_BCOPY_REG_REG && operand_index == 1)
         return RXOP_COMPONENT_BINARY | RXOP_COMPONENT_NATIVE_PAYLOAD;
-    if ((opcode == OP_IGETUNLINK_REG_REG ||
-         opcode == OP_ISETUNLINK_REG_REG) && operand_index == 1)
-        return RXOP_COMPONENT_INTEGER;
 
     if (opcode == OP_GETATTRS_REG_REG ||
         opcode == OP_GETATTRS_REG_REG_INT)
@@ -628,12 +607,10 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
     if (opcode == OP_MINATTRS_REG_INT ||
         opcode == OP_MINATTRS_REG_INT_INT)
         return RXOP_COMPONENT_ATTRIBUTE_COUNT;
-    if (opcode == OP_LINKATTR_REG_REG_REG ||
-        opcode == OP_LINKATTR1_REG_REG_REG)
+    if (opcode == OP_LINKATTR1_REG_REG_REG)
         return operand_index == 1 ? RXOP_COMPONENT_ATTRIBUTE_COUNT
                                   : RXOP_COMPONENT_INTEGER;
-    if (opcode == OP_LINKATTR_REG_REG_INT ||
-        opcode == OP_LINKATTR1_REG_REG_INT)
+    if (opcode == OP_LINKATTR1_REG_REG_INT)
         return RXOP_COMPONENT_ATTRIBUTE_COUNT;
 
     if (opcode == OP_STRLEN_REG_REG && operand_index == 1)
@@ -667,7 +644,7 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
         opcode <= OP_DMOD_REG_DECIMAL_REG)
         return RXOP_COMPONENT_DECIMAL;
     if (opcode >= OP_DPOW_REG_REG_REG &&
-        opcode <= OP_DSEX_REG)
+        opcode <= OP_DPOW_REG_DECIMAL_REG)
         return RXOP_COMPONENT_DECIMAL;
 
     /* Native stem keys and stored values are strings.  The receiver remains
@@ -690,7 +667,7 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
                                   : RXOP_COMPONENT_ALL;
 
     if ((opcode >= OP_IADD_REG_REG_REG && opcode <= OP_DEC_REG) ||
-        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_ISEX_REG))
+        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG))
         return RXOP_COMPONENT_INTEGER;
     /* The bitwise and logical integer family has one typed result and only
      * integer inputs. The effects inventory decides which operand is read;
@@ -874,7 +851,6 @@ int rxop_same_storage_copy_is_noop(int opcode) {
         case OP_FCOPY_REG_REG:
         case OP_SCOPY_REG_REG:
         case OP_DCOPY_REG_REG:
-        case OP_ACOPY_REG_REG:
         case OP_BCOPY_REG_REG:
         case OP_MOVE_REG_REG:
             return 1;
@@ -918,9 +894,6 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     if (opcode == OP_PSETI_REG_REG_REG || opcode == OP_PSETF_REG_REG_REG)
         return operand_index == 0 ? RXOP_COMPONENT_BINARY
                                   : RXOP_COMPONENT_NONE;
-    if (opcode == OP_NULLN_REG_REG || opcode == OP_NULLN_REG_REG_REG ||
-        opcode == OP_NULLN_REG_REG_REG_REG)
-        return RXOP_COMPONENT_ALL;
     if (opcode == OP_MOVE_REG_REG && operand_index == 1)
         return RXOP_COMPONENT_ALL;
     if (operand_index != 0) return RXOP_COMPONENT_NONE;
@@ -954,13 +927,10 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     if (opcode >= OP_DADD_REG_REG_REG &&
         opcode <= OP_DMOD_REG_DECIMAL_REG)
         return RXOP_COMPONENT_DECIMAL;
-    if (opcode >= OP_DPOW_REG_REG_REG && opcode <= OP_DSEX_REG)
+    if (opcode >= OP_DPOW_REG_REG_REG && opcode <= OP_DPOW_REG_DECIMAL_REG)
         return RXOP_COMPONENT_DECIMAL;
-    if (opcode == OP_ACOPY_REG_REG) return RXOP_COMPONENT_ATTRIBUTES;
     if (opcode == OP_SETOBJTYPE_REG_STRING)
         return RXOP_COMPONENT_OBJECT_TYPE | RXOP_COMPONENT_ATTRIBUTES;
-    if (opcode == OP_IGETUNLINK_REG_REG || opcode == OP_ISETUNLINK_REG_REG)
-        return RXOP_COMPONENT_INTEGER;
     if (opcode == OP_BCOPY_REG_REG)
         return RXOP_COMPONENT_BINARY | RXOP_COMPONENT_NATIVE_PAYLOAD;
     if (opcode == OP_SETATTRS_REG_REG ||
@@ -986,7 +956,7 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     if (opcode == OP_STEMSIZE_REG_REG)
         return RXOP_COMPONENT_INTEGER;
     if ((opcode >= OP_IADD_REG_REG_REG && opcode <= OP_DEC_REG) ||
-        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_ISEX_REG))
+        (opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG))
         return RXOP_COMPONENT_INTEGER;
     if (opcode >= OP_IAND_REG_REG_REG && opcode <= OP_NOT_REG_REG)
         return RXOP_COMPONENT_INTEGER;
@@ -1025,8 +995,6 @@ unsigned int rxop_component_clears(int opcode, size_t operand_index) {
     if (selection.kind != RXOP_SELECTION_NONE &&
         operand_index + 1 == selection.result_operand)
         return RXOP_COMPONENT_ALL;
-    if (opcode == OP_NULLN_REG_REG || opcode == OP_NULLN_REG_REG_REG ||
-        opcode == OP_NULLN_REG_REG_REG_REG) return RXOP_COMPONENT_ALL;
     if (opcode == OP_MOVE_REG_REG && operand_index == 1)
         return RXOP_COMPONENT_ALL;
     if (operand_index == 0) {
@@ -1193,18 +1161,9 @@ RxOpCallContract rxop_call_contract(int opcode) {
             call.kind = RXOP_CALL_DIRECT; call.target_operand = 2;
             call.result_operand = 1; call.prefix = "clear:1"; break;
         case OP_CALL_REG_FUNC_REG:
-        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-        case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-        case OP_SETTPCALL_REG_FUNC_REG_REG_INT:
             call.kind = RXOP_CALL_DIRECT; call.target_operand = 2;
             call.result_operand = 1; call.count_operand = 3;
             call.window_operand = 3;
-            if (opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG)
-                call.prefix = "swap:4:5";
-            if (opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG)
-                call.prefix = "flags:4:5;swap:4:6";
-            if (opcode == OP_SETTPCALL_REG_FUNC_REG_REG_INT)
-                call.prefix = "flags:4:5";
             break;
         case OP_DCALL_REG_REG_REG:
             call.kind = RXOP_CALL_DYNAMIC; call.target_operand = 2;
@@ -1601,8 +1560,8 @@ int rxop_intrinsic_value_footprint_is_known(int opcode) {
         case OP_SIGCALLBR_ID_FUNC_STRING: case OP_SIGPUSH_STRING: case OP_SIGPOP_STRING:
         case OP_SIGNAL_STRING: case OP_SIGNAL_REG: case OP_SIGNAL_REG_REG:
         case OP_SIGNAL_STRING_STRING: case OP_SIGNAL_STRING_REG:
-        case OP_SIGNALT_STRING_REG: case OP_SIGNALF_STRING_REG:
-        case OP_SIGNALT_STRING_STRING_REG: case OP_SIGNALF_STRING_STRING_REG:
+        case OP_SIGNALT_STRING_REG:
+        case OP_SIGNALT_STRING_STRING_REG:
         case OP_SIGNALORIGIN_STRING_REG_REG: return 1;
         /* Direct context getters observe no Rexx value operand. Their
          * numeric context read and integer field write remain separate. */
@@ -2096,68 +2055,18 @@ const char *rxop_binding_recipe(int opcode) {
     switch (opcode) {
         case OP_LOAD_REG_REG:
         case OP_LINK_REG_REG: return "link:1:2";
-        case OP_LOAD_INT_INT: return "linkindex:1:2";
-        case OP_LOAD_INT_REG: return "linkindexreg:1:2";
         case OP_UNLINK_REG: return "unlink:1";
         case OP_SWAP_REG_REG: return "swap:1:2";
-        case OP_SWAPN_REG_REG_REG_REG: return "swap:1:2;swap:3:4";
-        case OP_SWAPN_REG_REG_REG_REG_REG_REG:
-            return "swap:1:2;swap:3:4;swap:5:6";
-        case OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG:
-            return "swap:1:2;swap:3:4;swap:5:6;swap:7:8";
         case OP_LINKARG_REG_INT: return "argument:1:2";
         case OP_LINKARG_REG_REG_INT: return "argumentadd:1:2:3";
         case OP_LINKREF_REG_REG: return "reference:1:2";
         case OP_ENDLIFE_REG: return "endlife:1";
-        case OP_LINKATTR_REG_REG_REG:
-        case OP_LINKATTR_REG_REG_INT: return "attribute:1:2:3";
         case OP_LINKATTR1_REG_REG_REG:
         case OP_LINKATTR1_REG_REG_INT: return "attribute1:1:2:3";
-        case OP_LINKTOATTR_REG_REG_REG:
-        case OP_LINKTOATTR_INT_REG_REG: return "linktoattribute:1:2:3";
         case OP_LINKTOATTR1_REG_REG_REG:
         case OP_LINKTOATTR1_INT_REG_REG: return "linktoattribute1:1:2:3";
-        case OP_UNLINKATTR_REG_REG:
-        case OP_UNLINKATTR_INT_REG: return "unlinkattribute:1:2";
         case OP_UNLINKATTR1_REG_REG:
         case OP_UNLINKATTR1_INT_REG: return "unlinkattribute1:1:2";
-        case OP_SETTPSWAP_REG_INT_REG: return "flags:1:2;swap:1:3";
-        case OP_LOADSETTP2_REG_INT_REG_INT: return "setint:1:2;flags:3:4";
-        case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
-            return "setint:1:2;flags:3:4;swap:3:5";
-        case OP_SWAPSETTP_REG_REG_REG_INT: return "swap:1:2;flags:3:4";
-        case OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG:
-            return "swap:1:2;flags:3:4;swap:3:5";
-        case OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG:
-            return "flags:1:2;swap:1:3;flags:4:2;swap:4:5";
-        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-        case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-            return rxop_call_contract(opcode).prefix;
-        case OP_UNLINKN_REG_REG: return "unlink:1;unlink:2";
-        case OP_ISETUNLINK_REG_REG: return "icopy:1:2;unlink:1";
-        /* IGETUNLINK captures the source before restoring its binding, then
-         * resolves the destination. Aliased operand slots make order material. */
-        case OP_IGETUNLINK_REG_REG: return "captureint:2;unlink:2;putint:1";
-        case OP_ILOADSETUNLINK_REG_INT: return "setint:1:2;unlink:1";
-        case OP_ISETUNLINKN_REG_REG_REG:
-            return "icopy:1:2;unlink:1;unlink:3";
-        case OP_UNLINKBR_REG_ID: return "unlink:1;branch:2";
-        case OP_ILOADSETUNLINKN_REG_INT_REG:
-            return "setint:1:2;unlink:1;unlink:3";
-        case OP_ILOADSETUNLINKN_REG_REG_INT_REG:
-            return "setint:1:3;icopy:2:1;unlink:2;unlink:4";
-        case OP_SETLINKATTR1_REG_REG_INT_REG:
-            return "setattrs:2:3;attribute1:1:2:4";
-        case OP_SETLINKATTR1_REG_REG_INT_REG_INT:
-            return "setattrs:2:3;attribute1add:1:2:4:5";
-        case OP_MINLINKATTR1_REG_REG_INT:
-            return "minattrs:2:3;attribute1:1:2:3";
-        case OP_MINLINKATTR1_REG_REG_REG_INT:
-            return "captureindex:3:4;minattrscaptured:2;attribute1captured:1:2";
-        case OP_LINKSETATTRSLINKADD_REG_REG_INT_INT_REG_REG_INT:
-            return "attribute1:1:2:3;setattrs:1:4;attribute1add:5:1:6:7";
-        case OP_SETLINKILOAD_REG_REG_INT_REG_REG_INT:
-            return "setattrs:2:3;attribute1:1:2:4;setint:5:6";
         case OP_METALINKPREG_REG_REG: return "parent:1:2";
         default: break;
     }
@@ -2223,8 +2132,6 @@ unsigned int rxop_recipe_operand(int opcode) {
 
 int rxop_explicit_variant(int opcode) {
     switch (opcode) {
-        case OP_LOAD_INT_INT:
-        case OP_LOAD_INT_REG: return OP_LINK_REG_REG;
         case OP_INC0:
         case OP_INC1:
         case OP_INC2: return OP_INC_REG;
@@ -2242,9 +2149,6 @@ RxOpRelocationKind rxop_operand_relocation(int opcode, size_t operand_index) {
          rxop_effects(opcode).state != RXOP_EFFECT_CONSERVATIVE))
         return RXOP_RELOC_UNKNOWN;
     type = rxop_format_operand_type(op_table[opcode].format, operand_index);
-    if ((opcode == OP_LOAD_INT_INT && operand_index < 2) ||
-        (opcode == OP_LOAD_INT_REG && operand_index == 0))
-        return RXOP_RELOC_LOCAL_INDEX;
     switch (type) {
         case OP_REG: return RXOP_RELOC_REGISTER;
         case OP_ID: return RXOP_RELOC_LABEL;
@@ -2302,7 +2206,7 @@ unsigned int rxop_context_read_mask(int opcode) {
         default: break;
     }
     if ((opcode >= OP_DADD_REG_REG_REG && opcode <= OP_DMOD_REG_DECIMAL_REG) ||
-        (opcode >= OP_DPOW_REG_REG_REG && opcode <= OP_DSEX_REG) ||
+        (opcode >= OP_DPOW_REG_REG_REG && opcode <= OP_DPOW_REG_DECIMAL_REG) ||
         (opcode >= OP_DEQ_REG_REG_REG && opcode <= OP_DLTE_REG_DECIMAL_REG))
         mask |= RXOP_CONTEXT_ALL_NUMERIC | RXOP_CONTEXT_PLUGIN;
     if (signal.dependencies & RXOP_SIGNAL_DEP_NUMERIC_CONTEXT)
