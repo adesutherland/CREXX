@@ -652,12 +652,13 @@ import candidate.
 
 Within a binary root, same-stem artifacts are collapsed to the freshest
 candidate. If timestamps tie, `.rxbin` is preferred over `.rxas`.
-Directory entries are sorted by name, and discovery prefers two consecutive
-scans with the same entry set. If a root stays active, discovery merges a
-bounded number of scans and drops entries that no longer exist. This prevents
-native filesystem enumeration order or concurrent generated-library
-publication from silently changing the imported contract set without letting
-continuous unrelated activity block compilation.
+Discovery sorts filenames within each source root and extension before
+processing candidates. Source root and extension precedence follow the order
+above. For binary roots, discovery prefers two consecutive sorted scans with
+the same entry set. If a binary root stays active, discovery merges a bounded
+number of scans and drops entries that no longer exist. This keeps import order
+independent of native directory enumeration and handles concurrent generated
+binary publication without blocking indefinitely.
 
 `rxc --import-resolution-report <path>` writes an observe-only JSON record of
 those discovery decisions. The v1 report records ordered logical roots,

@@ -4433,21 +4433,19 @@ static void list_source_files_in_dir(Context *context, char *directory, const ch
                                      importable_file ***list, size_t *number, int debug_mode, char source_root,
                                      RxcpImportRootKind root_kind, size_t root_index) {
 
-    void *dir_ptr;
-    char* name;
-    importable_file *file;
+    char **names;
+    size_t name_count;
+    size_t i;
 
     if (!extension || !extension[0]) return;
 
-    dir_ptr = NULL;
-    errno = 0;
-    name = dirfstfl(directory, 0, (char*) extension, &dir_ptr);
-    if (!name && !dir_ptr && (errno == ENOENT || errno == ENOTDIR)) errno = 0;
-    while (name) {
+    names = scan_directory_names(context, directory, NULL, (char *)extension, &name_count);
+    for (i = 0; i < name_count; i++) {
+        char *name = names[i];
         if ((!skip_name || strcmp(name, skip_name) != 0) &&
             (!skip_module || !module_name_equals(name, skip_module))) {
             if (debug_mode >= 2) fprintf(stderr, "Found importable source file: %s in %s\n", name, directory);
-            file = importable_file_f(name, REXX_FILE, directory);
+            importable_file *file = importable_file_f(name, REXX_FILE, directory);
             if (file) {
                 file->source_root = source_root;
                 file->source_default_level = default_level;
@@ -4456,10 +4454,8 @@ static void list_source_files_in_dir(Context *context, char *directory, const ch
                 add_file_to_list(file, number, list);
             }
         }
-        name = dirnxtfl(&dir_ptr);
     }
-    dirclose(&dir_ptr);
-    import_directory_error(context, directory, errno);
+    free_directory_names(names, name_count);
 }
 
 static importable_file *find_stage_module(importable_file **list, int stage, const char *name) {
