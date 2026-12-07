@@ -184,6 +184,12 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     add_custom_target(rexx_diagram_business_suite
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=business -P "${_diagram_driver}"
         DEPENDS rexx_diagram_tools VERBATIM)
+    add_custom_target(rexx_diagram_kubernetes
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/examples/kubernetes_gallery.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" "${CMAKE_CURRENT_BINARY_DIR}/slice/kubernetes"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_kubernetes.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/slice/kubernetes"
+        DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_uml_suite
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=uml_suite -P "${_diagram_driver}"
         DEPENDS rexx_diagram_tools VERBATIM)

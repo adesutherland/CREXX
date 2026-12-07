@@ -1,0 +1,113 @@
+"""Check the architecture relationships, scheduling outcomes and links in the rendered example."""
+
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+class Page(HTMLParser):
+    def __init__(self, filename):
+        super().__init__()
+        self.links = []
+        self.ids = set()
+        self.scheduler_link = None
+        self.current_link = None
+        self.feed(filename.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids.add(attrs["id"])
+        if tag == "a":
+            self.current_link = attrs
+            self.links.append(attrs["href"])
+        if tag == "g" and attrs.get("data-id") == "scheduler":
+            self.scheduler_link = self.current_link
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.current_link = None
+
+
+def check_links(root):
+    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html")}
+    link = pages["index.html"].scheduler_link
+    require(link and link.get("href") == "scheduler.html#placement" and link.get("aria-label")
+            and link.get("tabindex") == "0", "The drawn scheduler must be an accessible link to its detail")
+    require("index.html#scheduler" in pages["scheduler.html"].links, "Missing return link to the component")
+    for page in pages.values():
+        for href in page.links:
+            url = urlsplit(href)
+            if not url.scheme:
+                require((root / url.path).is_file(), f"Missing local file {href}")
+                if url.fragment:
+                    require(url.path in pages and url.fragment in pages[url.path].ids, f"Missing location {href}")
+
+
+def geometry(root, slug):
+    return json.loads((root / slug / "diagram.json").read_text(encoding="utf-8"))
+
+
+def check_overview(root):
+    spans = geometry(root, "overview")["spans"]
+    dependencies = {(s["source"], s["target"]) for s in spans if s["source"] != s["target"]}
+    expected = {
+        ("kubectl", "kubernetes-api"), ("controller-manager", "kubernetes-api"),
+        ("scheduler", "kubernetes-api"), ("kubelet", "kubernetes-api"),
+        ("api-server", "kubernetes-api"), ("api-server", "etcd-api"), ("etcd", "etcd-api"),
+        ("kubelet", "cri"), ("runtime", "cri"),
+    }
+    require(dependencies == expected, "Component dependencies must preserve the API, storage and CRI boundaries")
+    by_id = {s["id"]: s for s in spans}
+    tips = [by_id[name]["points"][-1] for name in
+            ("submit-deployment", "reconcile-workload", "bind-pods", "watch-pods")]
+    tips.append(by_id["serve-kubernetes-api/tip-left"]["points"][0])
+    require(len({tuple(point) for point in tips}) == len(tips), "Two arrow tips meet at the Kubernetes API")
+
+
+def check_activity(root):
+    spans = geometry(root, "scheduler")["spans"]
+    successors = {}
+    for span in spans:
+        successors.setdefault(span["source"], set()).add(span["target"])
+    # Check each alternative, including the difference between no fit and an aborted reservation.
+    for decision, outcomes in {
+        "feasible": {"postfilter", "select"}, "cleared": {"bind", "failure"},
+        "recorded": {"assigned", "failure"},
+    }.items():
+        require(successors[decision] == outcomes, f"Incorrect outcomes for {decision}")
+        require(all(s["label"].startswith("[") for s in spans if s["source"] == decision),
+                f"Decision {decision} needs a guard on every outcome")
+    for route in (
+        ("start", "dequeue", "filter", "feasible"),
+        ("postfilter", "no-fit", "no-fit-end"),
+        ("select", "reserve-permit", "permit-wait", "cleared"),
+        ("bind", "recorded"), ("assigned", "bound-end"), ("failure", "cleanup", "retry-end"),
+    ):
+        for source, target in zip(route, route[1:]):
+            require(successors.get(source) == {target}, f"Broken or ambiguous scheduling path at {source}")
+
+
+def check_display(root):
+    for slug in ("overview", "scheduler"):
+        score = json.loads((root / slug / "score-640.json").read_text(encoding="utf-8"))
+        require(abs(score["display"]["width_px"] - 640) < 1, f"{slug} did not render at 640 CSS px")
+        for check in score["checks"]:
+            if check["metric"] in {"glyph-clipped", "glyph-visible", "path-crossings"}:
+                require(check["status"] == "pass", f"{slug}: {check['id']} {check['metric']}")
+    print("Kubernetes overview, scheduling outcomes, component links and 640 px reading checks passed")
+
+
+if __name__ == "__main__":
+    target = Path(sys.argv[1])
+    check_overview(target)
+    check_activity(target)
+    check_links(target)
+    check_display(target)

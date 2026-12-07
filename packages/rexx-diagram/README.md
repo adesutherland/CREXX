@@ -1448,6 +1448,27 @@ after building `rexx_diagram_parcel`. The target `rexx_diagram_review`
 exercises inspection, edit failure and replay, display profiles and the
 held-out graph through the configured local command.
 
+### Following a workload through Kubernetes
+
+Open `cmake-build-debug/slice/kubernetes/index.html` after running this command
+from the configured package directory. The target uses local Chrome or Chromium
+to check both figures at a 640 CSS pixel documentation width.
+
+```sh
+cmake --build cmake-build-debug --target rexx_diagram_kubernetes
+```
+
+The [component source](examples/kubernetes/overview.diagram) follows a Deployment
+from the API client to a representative worker. Select **kube-scheduler** in
+the figure to open the [placement activity](examples/kubernetes/scheduler.diagram).
+It shows where a Pod can stay unbound, when a reservation must be released,
+and when the API records the selected node. The return link lands on the same
+component. Both pages include editable source, native SVG, geometry, reading
+questions and a scorecard. Networking, volumes and cluster provisioning are
+outside this workload trace. The upstream references describe the
+[Kubernetes components](https://kubernetes.io/docs/concepts/overview/components/)
+and [scheduling framework](https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/).
+
 ### Choosing and reading a UML diagram
 
 The gallery uses a single library-lending domain so you can choose a view by
@@ -1583,6 +1604,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC19 | Done (local slice) | Two named ArchiMate views share one typed enterprise model. Check stable identities, selected membership, relationship direction and rejection of unsupported triples. |
 | AC20 | Done (local slice) | Recognise intended reporting trunks and compound ArchiMate endpoints in the reading scorecard. Diagnose split reporting bars and avoidable jogs below a manager, check symbol integrity and contrast, and retain findings for unrelated strokes. Compare the original and revised library examples at equal scale. |
 | AC21 | Done (local slice) | At a 640 CSS pixel documentation width the scorecard detects undersized legacy assignment dots. Both revised Service delivery dots meet the existing 4-pixel minimum, retain their source attachment and contrast, and preserve the other relationships. Compare both enterprise views at equal width and identify remaining reading issues. |
+| AC22 | Done (local slice) | A reader can trace a workload through a public system architecture, select the scheduler in the overview, follow a placement decision and a retry in the detail, and return to the same component. Verify the editable sources, projected relationships, navigation and readability at documentation width against the upstream architecture. |
 
 ## Implementation steps
 
@@ -1837,6 +1859,11 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      with the existing five strokes per mark. Support stroke width in native
      spans and replay. Recognise both constructions and use the measured ink at
      the documentation width to judge their size.
+   - **STEP08.8 — Done (local slice) (AC22).** Use the Kubernetes control plane and a worker
+     as a published example. Pair a component overview with an activity view
+     for scheduling, link them by component ID and qualify the reader's path.
+     Distribute coincident arrivals along a shared side of a UML component interface
+     so usage chevrons and provider triangles retain distinct tips.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

@@ -152,6 +152,39 @@ def check_example(kind, output):
     return geometry
 
 
+def check_interface_arrivals(vm, program, scratch):
+    declarations = """diagram 1 component
+interface api 400 400 Cluster API
+component upper 0 0 Upper
+component middle -150 100 Middle
+component peer -500 100 Peer
+component lower 650 800 Lower
+component left 100 800 Left
+"""
+    relationships = [
+        "usage top upper east api west",
+        "realization a-peer peer east api west",
+        "usage z-middle middle east api west",
+        "realization right lower north api south",
+        "usage leftward left north api south",
+    ]
+    for index, order in enumerate((relationships, reversed(relationships))):
+        source = scratch / f"interface-{index}.diagram"
+        source.write_text(declarations + "\n".join(order) + "\n", encoding="utf-8")
+        output = scratch / f"interface-{index}"
+        execute(vm, program, source, output)
+        geometry, _ = read_render(output)
+        spans = {span["id"]: span for span in geometry["spans"]}
+        api = next(node for node in geometry["nodes"] if node["id"] == "api")
+        x, y, w, h = (api[key] for key in ("x", "y", "width", "height"))
+        # Upper source first, then the two sources at equal height sorted by relationship ID.
+        assert spans["top"]["points"][-1] == [x, y + h / 4]
+        triangle(spans, "a-peer", [x, y + h / 2])
+        assert spans["z-middle"]["points"][-1] == [x, y + 3 * h / 4]
+        assert spans["leftward"]["points"][-1] == [x + w / 3, y + h]
+        triangle(spans, "right", [x + 2 * w / 3, y + h])
+
+
 def check_alternate_inputs(vm, program, scratch, original):
     operation = "+ recordReturnWithCondition(condition : String)"
     changed = scratch / "changed.uml"
@@ -241,6 +274,7 @@ def main(vm, program, examples, output):
             execute(vm, program, examples / f"{kind}.uml", destination)
         geometries[kind] = check_example(kind, destination)
     with tempfile.TemporaryDirectory(prefix="uml-structure-", dir=output) as directory:
+        check_interface_arrivals(vm, program, Path(directory))
         check_alternate_inputs(vm, program, Path(directory), geometries["class"])
     print("RXDIAGRAM_UML_STRUCTURE_OK")
 

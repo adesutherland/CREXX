@@ -245,6 +245,10 @@ build_structure: procedure = .string
     if message \== "" then return message
     algorithm = "rexx-uml-class-dot"
   end
+  arrival_fractions = .float[]
+  if kind == "component" then
+    arrival_fractions = component_arrival_fractions(source, relationships, relationship_ids, relationship_sources, ,
+      relationship_targets, origins_x, origins_y, widths, heights)
 
   do row = 1 to relationships[0]
     line_number = relationships[row]
@@ -266,7 +270,12 @@ build_structure: procedure = .string
     end
     else do
       call attachment shapes[from_node], widths[from_node], heights[from_node], word(line, 4), sx, sy
-      call attachment shapes[to_node], widths[to_node], heights[to_node], word(line, 6), tx, ty
+      target_side = word(line, 6)
+      call attachment shapes[to_node], widths[to_node], heights[to_node], target_side, tx, ty
+      if kind == "component" then do
+        if in_list(target_side, "north south") then tx = widths[to_node] * arrival_fractions[row]
+        else ty = heights[to_node] * arrival_fractions[row]
+      end
     end
     dx = origins_x[from_node] + sx - origins_x[to_node] - tx
     dy = origins_y[from_node] + sy - origins_y[to_node] - ty
@@ -532,6 +541,40 @@ attachment: procedure = .void
     otherwise x = 0.0
   end
   return
+
+component_arrival_fractions: procedure = .float[]
+  arg source = .string[], relationships = .int[], relationship_ids = .string[], sources = .int[], targets = .int[], ,
+    origins_x = .float[], origins_y = .float[], widths = .float[], heights = .float[]
+  row = .int
+  sides = .string[]
+  projections = .float[]
+  sx = .float
+  sy = .float
+  do row = 1 to relationships[0]
+    record = source[relationships[row]]
+    side = word(record, 6)
+    sides[row] = side
+    slot = sources[row]
+    call attachment "component", widths[slot], heights[slot], word(record, 4), sx, sy
+    if in_list(side, "north south") then projections[row] = origins_x[slot] + sx
+    else projections[row] = origins_y[slot] + sy
+  end
+
+  /* Rank by the far attachment so nearby paths stay in the same order on
+     arrival. The relationship ID keeps equal projections order-independent. */
+  fractions = .float[]
+  do row = 1 to relationships[0]
+    arrivals = 0
+    rank = 1
+    do peer = 1 to relationships[0]
+      if targets[peer] \= targets[row] | sides[peer] \== sides[row] then iterate
+      arrivals = arrivals + 1
+      if projections[peer] < projections[row] | ,
+        (projections[peer] = projections[row] & relationship_ids[peer] << relationship_ids[row]) then rank = rank + 1
+    end
+    fractions[row] = rank / (arrivals + 1.0)
+  end
+  return fractions
 
 facing_attachment: procedure = .void
   arg width = .float, height = .float, dx = .float, dy = .float, expose x = .float, expose y = .float

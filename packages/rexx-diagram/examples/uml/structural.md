@@ -29,6 +29,13 @@ than 15 points between them for a generalization or realization triangle.
 The renderer draws straight spans at those attachments, so adjust coordinates
 and sides to clear other boxes and lines.
 
+In component diagrams, a single relationship arrives at the middle of the
+requested interface side. Multiple usage or realization tips on the same
+side are spaced evenly, leaving the same gap at each corner. The renderer
+orders tips left to right on north and south sides and top to bottom on
+east and west sides, using the source attachment projected along that edge.
+The case-sensitive relationship ID breaks ties.
+
 Each `structure` fits around one or more of its `part` elements. A part's
 label needs a role and type separated by a colon. Class, deployment and
 stereotype compartment rows use the owning element's ID and display the
