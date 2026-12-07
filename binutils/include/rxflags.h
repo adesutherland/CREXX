@@ -97,6 +97,10 @@ static inline uint32_t rxflags_public_write(uint32_t current_flags,
 #define RXFLAGS_PUBLIC_OR(current_flags, requested_flags) \
     ((current_flags) | ((requested_flags) & RXFLAG_PUBLIC_WRITABLE_MASK))
 
+#define RXFLAGS_PUBLIC_MASKED_REPLACE(current_flags, requested_flags, mask) \
+    (((current_flags) & ~((uint32_t)(mask) & RXFLAG_PUBLIC_WRITABLE_MASK)) | \
+     ((requested_flags) & ((uint32_t)(mask) & RXFLAG_PUBLIC_WRITABLE_MASK)))
+
 #define RXFLAGS_SOURCE_MASKED_REPLACE(current_flags, requested_flags, mask) \
     (((current_flags) & ~((uint32_t)(mask) & RXFLAG_SOURCE_WRITABLE_MASK)) | \
      ((requested_flags) & ((uint32_t)(mask) & RXFLAG_SOURCE_WRITABLE_MASK)))

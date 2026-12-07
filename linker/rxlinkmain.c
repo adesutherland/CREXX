@@ -1147,7 +1147,7 @@ static int load_module_metadata(link_module_info *info) {
 
         opcode = ((bin_code *)module->instructions)[code_index].instruction.opcode;
         operand_count = rxop_format_operand_count(rxbin_opcode_format(opcode));
-        if (opcode == OP_SRCFPROCSEL_REG_STRING_REG) {
+        if (opcode == OP_RESOLVEFACTORY_REG_STRING_REG) {
             for (operand_index = 0; operand_index < operand_count; operand_index++) {
                 if (rxop_format_operand_type(rxbin_opcode_format(opcode), operand_index) == OP_STRING) {
                     size_t descriptor_offset;
@@ -1192,7 +1192,7 @@ static int load_module_metadata(link_module_info *info) {
                     if (!ok) return 0;
                 }
             }
-        } else if (opcode == OP_SRCMETHODSEL_REG_REG_STRING) {
+        } else if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING) {
             for (operand_index = 0; operand_index < operand_count; operand_index++) {
                 if (rxop_format_operand_type(rxbin_opcode_format(opcode), operand_index) == OP_STRING) {
                     size_t descriptor_offset;

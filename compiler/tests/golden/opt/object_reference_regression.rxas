@@ -26,13 +26,13 @@ main() .locals=11
    .meta "object_reference_regression.main.payload"="b" ".largepayload" r1
    load r4,"seed"
    .traceevent "L" 4 "R" "S" "r" 4 1 1 0 "" ""
-   settp r4,768
+   setflags r4,768
    call1 r1,§object_reference_regression.largepayload.§factory(),r4
    .traceevent "F" 4 "R" "O" "r" 1 1 1 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 1 1 1 0 "payload" ""
    .srcstep 2 2 17 "object_reference_regression.crexx" 6 3 44 "  say \"factory-summary=\" || payload.summary()"
    .traceevent "V" 6 "R" "O" "r" 1 2 2 0 "payload" ""
-   settp r1,256
+   setflags r1,256
    call1 r4,§object_reference_regression.largepayload.summary(),r1
    .traceevent "F" 4 "R" "S" "r" 4 2 2 0 "summary" ""
    concat r4,"factory-summary=",r4
@@ -40,7 +40,7 @@ main() .locals=11
    say r4
    .srcstep 3 3 17 "object_reference_regression.crexx" 7 3 40 "  say \"factory-check=\" || payload.check()"
    .traceevent "V" 6 "R" "O" "r" 1 3 3 0 "payload" ""
-   settp r1,256
+   setflags r1,256
    call1 r4,§object_reference_regression.largepayload.check(),r1
    .traceevent "F" 4 "R" "S" "r" 4 3 3 0 "check" ""
    concat r4,"factory-check=",r4
@@ -50,13 +50,13 @@ main() .locals=11
    .srcstep 4 4 17 "object_reference_regression.crexx" 23 3 30 "  item = .LargePayload(label)"
    load r4,"rebound"
    .traceevent "L" 4 "R" "S" "r" 4 4 4 0 "" ""
-   settp r4,256
+   setflags r4,256
    call1 r1,§object_reference_regression.largepayload.§factory(),r4
    .traceevent "F" 4 "R" "O" "r" 1 4 4 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 1 4 4 0 "payload" ""
    .srcstep 6 6 17 "object_reference_regression.crexx" 10 3 39 "  say \"ref-rebind=\" || payload.summary()"
    .traceevent "V" 6 "R" "O" "r" 1 6 6 0 "payload" ""
-   settp r1,256
+   setflags r1,256
    call1 r4,§object_reference_regression.largepayload.summary(),r1
    .traceevent "F" 4 "R" "S" "r" 4 6 6 0 "summary" ""
    concat r4,"ref-rebind=",r4
@@ -67,13 +67,13 @@ main() .locals=11
    .traceevent "V" 6 "R" "O" "r" 1 7 7 0 "payload" ""
    load r9,"mutated"
    .traceevent "L" 4 "R" "S" "r" 9 7 7 0 "" ""
-   settp r1,256
-   settp r9,256
+   setflags r1,256
+   setflags r9,256
    call2 r4,§object_reference_regression.largepayload.rename(),r1,r9
    .traceevent "F" 4 "R" "V" "r" 4 7 7 0 "rename" ""
    .srcstep 9 9 17 "object_reference_regression.crexx" 13 3 39 "  say \"ref-mutate=\" || payload.summary()"
    .traceevent "V" 6 "R" "O" "r" 1 9 9 0 "payload" ""
-   settp r1,256
+   setflags r1,256
    call1 r9,§object_reference_regression.largepayload.summary(),r1
    .traceevent "F" 4 "R" "S" "r" 9 9 9 0 "summary" ""
    concat r9,"ref-mutate=",r9
@@ -86,13 +86,13 @@ main() .locals=11
    .srcstep 11 11 17 "object_reference_regression.crexx" 33 3 30 "  item = .LargePayload(label)"
    load r9,"local"
    .traceevent "L" 4 "R" "S" "r" 9 11 11 0 "" ""
-   settp r9,256
+   setflags r9,256
    call1 r10,§object_reference_regression.largepayload.§factory(),r9
    .traceevent "F" 4 "R" "O" "r" 10 11 11 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 10 11 11 0 "item" ""
    .srcstep 12 12 33 "object_reference_regression.crexx" 34 3 9 "  return item.summary()"
    .traceevent "V" 6 "R" "O" "r" 10 12 12 0 "item" ""
-   settp r10,256
+   setflags r10,256
    call1 r2,§object_reference_regression.largepayload.summary(),r10
    .traceevent "F" 4 "R" "S" "r" 2 12 12 0 "summary" ""
    .traceevent "A" 6 "R" "S" "r" 2 12 12 0 "local_summary" ""
@@ -104,7 +104,7 @@ main() .locals=11
    say r9
    .srcstep 15 15 17 "object_reference_regression.crexx" 17 3 40 "  say \"local-after=\" || payload.summary()"
    .traceevent "V" 6 "R" "O" "r" 1 15 15 0 "payload" ""
-   settp r1,256
+   setflags r1,256
    call1 r9,§object_reference_regression.largepayload.summary(),r1
    .traceevent "F" 4 "R" "S" "r" 9 15 15 0 "summary" ""
    concat r9,"local-after=",r9
@@ -120,14 +120,14 @@ main() .locals=11
    .srcstep 33 33 17 "object_reference_regression.crexx" 39 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"object_reference_regression.smallpayload"
+   objtype r1,"object_reference_regression.smallpayload"
    numsci 18,1,1
    .srcstep 30 30 17 "object_reference_regression.crexx" 40 9 24 "    arg label = .string"
    .meta "object_reference_regression.smallpayload.§factory.label"="b" ".string" a1
    .meta "object_reference_regression.smallpayload.§factory.§factory"="b" ".smallpayload" r1
    .srcstep 31 31 17 "object_reference_regression.crexx" 41 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 31 31 0 "label" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 32 32 17 "object_reference_regression.crexx" 42 5 11 "    return"
@@ -139,11 +139,11 @@ main() .locals=11
 §object_reference_regression.smallpayload.getname() .locals=2
    .meta "object_reference_regression.smallpayload.getname"="b" ".string" §object_reference_regression.smallpayload.getname() ""
    .srcstep 35 35 17 "object_reference_regression.crexx" 44 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 34 34 17 "object_reference_regression.crexx" 45 5 16 "    return name"
    .meta "object_reference_regression.smallpayload.getname.§this"="b" ".smallpayload" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 34 34 0 "name" ""
    ret r1
    .meta "object_reference_regression.smallpayload.getname.§this"
@@ -151,14 +151,14 @@ main() .locals=11
 §object_reference_regression.smallpayload.setname() .locals=3
    .meta "object_reference_regression.smallpayload.setname"="b" ".void" §object_reference_regression.smallpayload.setname() "label=.string"
    .srcstep 39 39 17 "object_reference_regression.crexx" 47 3 26 "  setName: method = .void"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 36 36 17 "object_reference_regression.crexx" 48 9 24 "    arg label = .string"
    .meta "object_reference_regression.smallpayload.setname.label"="b" ".string" a2
    .meta "object_reference_regression.smallpayload.setname.§this"="b" ".smallpayload" a1
    .srcstep 37 37 17 "object_reference_regression.crexx" 49 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 2 37 37 0 "label" ""
-   linkattr1 r2,a1,1
+   attrlink r2,a1,1
    scopy r2,a2
    unlink r2
    .srcstep 38 38 17 "object_reference_regression.crexx" 50 5 11 "    return"
@@ -171,7 +171,7 @@ main() .locals=11
    .srcstep 66 66 17 "object_reference_regression.crexx" 65 3 13 "  *: factory"
    null r2
    setattrs r2,12
-   setobjtype r2,"object_reference_regression.largepayload"
+   objtype r2,"object_reference_regression.largepayload"
    numsci 18,1,1
    .srcstep 40 40 17 "object_reference_regression.crexx" 66 9 24 "    arg label = .string"
    .meta "object_reference_regression.largepayload.§factory.label"="b" ".string" a1
@@ -181,7 +181,7 @@ main() .locals=11
    null r1
    .srcstep 42 42 17 "object_reference_regression.crexx" 68 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 42 42 0 "label" ""
-   linkattr1 r3,r2,10
+   attrlink r3,r2,10
    scopy r3,a1
    unlink r3
    .srcstep 47 47 17 "object_reference_regression.crexx" 69 5 7 "    do i = 1 to 40"
@@ -201,7 +201,7 @@ l191dostart:
    .traceevent "V" 6 "R" "I" "r" 3 46 46 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 3 46 46 0 "t_values" ""
    setattrs r1,64
-   linkattr1 r6,r1,r3
+   attrlink r6,r1,r3
    .traceevent "V" 6 "R" "S" "a" 1 46 46 0 "label" ""
    concat r7,a1,":"
    .traceevent "O" 4 "R" "S" "r" 7 46 46 0 "" ""
@@ -221,7 +221,7 @@ l191doend:
    .meta "object_reference_regression.largepayload.§factory.i"
    .srcstep 49 49 17 "object_reference_regression.crexx" 72 5 22 "    values = t_values"
    .traceevent "V" 6 "R" "S" "r" 1 49 49 0 "t_values" ""
-   linkattr1 r7,r2,11
+   attrlink r7,r2,11
    copy r7,r1
    unlink r7
    .srcstep 56 56 17 "object_reference_regression.crexx" 73 5 45 "    child = .SmallPayload(label || \":child\")"
@@ -230,7 +230,7 @@ l191doend:
    .srcstep 51 51 6 "object_reference_regression.crexx" 39 3 13 "  *: factory"
    setattrs r9,2
    .srcstep 52 52 6 "object_reference_regression.crexx" 39 3 13 "  *: factory"
-   setobjtype r9,"object_reference_regression.smallpayload"
+   objtype r9,"object_reference_regression.smallpayload"
    .srcstep 53 53 33 "object_reference_regression.crexx" 40 9 14 "    arg label = .string"
    .traceevent "V" 6 "R" "S" "a" 1 53 53 0 "label" ""
    concat r8,a1,":child"
@@ -238,68 +238,68 @@ l191doend:
    .traceevent "A" 6 "R" "S" "r" 8 53 53 0 "label" ""
    .srcstep 54 54 17 "object_reference_regression.crexx" 41 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "r" 8 54 54 0 "label" ""
-   linkattr1 r7,r9,1
+   attrlink r7,r9,1
    scopy r7,r8
    unlink r7
    .srcstep 55 55 33 "object_reference_regression.crexx" 42 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 9 55 55 0 "§factory" ""
-   linkattr1 r7,r2,1
+   attrlink r7,r2,1
    copy r7,r9
    unlink r7
    .srcstep 57 57 17 "object_reference_regression.crexx" 74 5 29 "    marker1 = label || \":m1\""
    .traceevent "V" 6 "R" "S" "a" 1 57 57 0 "label" ""
    concat r6,a1,":m1"
    .traceevent "O" 4 "R" "S" "r" 6 57 57 0 "" ""
-   linkattr1 r7,r2,2
+   attrlink r7,r2,2
    scopy r7,r6
    unlink r7
    .srcstep 58 58 17 "object_reference_regression.crexx" 75 5 29 "    marker2 = label || \":m2\""
    .traceevent "V" 6 "R" "S" "a" 1 58 58 0 "label" ""
    concat r6,a1,":m2"
    .traceevent "O" 4 "R" "S" "r" 6 58 58 0 "" ""
-   linkattr1 r7,r2,3
+   attrlink r7,r2,3
    scopy r7,r6
    unlink r7
    .srcstep 59 59 17 "object_reference_regression.crexx" 76 5 29 "    marker3 = label || \":m3\""
    .traceevent "V" 6 "R" "S" "a" 1 59 59 0 "label" ""
    concat r6,a1,":m3"
    .traceevent "O" 4 "R" "S" "r" 6 59 59 0 "" ""
-   linkattr1 r7,r2,4
+   attrlink r7,r2,4
    scopy r7,r6
    unlink r7
    .srcstep 60 60 17 "object_reference_regression.crexx" 77 5 29 "    marker4 = label || \":m4\""
    .traceevent "V" 6 "R" "S" "a" 1 60 60 0 "label" ""
    concat r6,a1,":m4"
    .traceevent "O" 4 "R" "S" "r" 6 60 60 0 "" ""
-   linkattr1 r7,r2,5
+   attrlink r7,r2,5
    scopy r7,r6
    unlink r7
    .srcstep 61 61 17 "object_reference_regression.crexx" 78 5 29 "    marker5 = label || \":m5\""
    .traceevent "V" 6 "R" "S" "a" 1 61 61 0 "label" ""
    concat r6,a1,":m5"
    .traceevent "O" 4 "R" "S" "r" 6 61 61 0 "" ""
-   linkattr1 r7,r2,6
+   attrlink r7,r2,6
    scopy r7,r6
    unlink r7
    .srcstep 62 62 17 "object_reference_regression.crexx" 79 5 29 "    marker6 = label || \":m6\""
    .traceevent "V" 6 "R" "S" "a" 1 62 62 0 "label" ""
    concat r6,a1,":m6"
    .traceevent "O" 4 "R" "S" "r" 6 62 62 0 "" ""
-   linkattr1 r7,r2,7
+   attrlink r7,r2,7
    scopy r7,r6
    unlink r7
    .srcstep 63 63 17 "object_reference_regression.crexx" 80 5 29 "    marker7 = label || \":m7\""
    .traceevent "V" 6 "R" "S" "a" 1 63 63 0 "label" ""
    concat r6,a1,":m7"
    .traceevent "O" 4 "R" "S" "r" 6 63 63 0 "" ""
-   linkattr1 r7,r2,8
+   attrlink r7,r2,8
    scopy r7,r6
    unlink r7
    .srcstep 64 64 17 "object_reference_regression.crexx" 81 5 29 "    marker8 = label || \":m8\""
    .traceevent "V" 6 "R" "S" "a" 1 64 64 0 "label" ""
    concat r6,a1,":m8"
    .traceevent "O" 4 "R" "S" "r" 6 64 64 0 "" ""
-   linkattr1 r7,r2,9
+   attrlink r7,r2,9
    scopy r7,r6
    unlink r7
    .srcstep 65 65 17 "object_reference_regression.crexx" 82 5 11 "    return"
@@ -312,7 +312,7 @@ l191doend:
 §object_reference_regression.largepayload.rename() .locals=6
    .meta "object_reference_regression.largepayload.rename"="b" ".void" §object_reference_regression.largepayload.rename() "label=.string"
    .srcstep 82 82 17 "object_reference_regression.crexx" 84 3 25 "  rename: method = .void"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 67 67 17 "object_reference_regression.crexx" 85 9 24 "    arg label = .string"
    .meta "object_reference_regression.largepayload.rename.label"="b" ".string" a2
@@ -321,19 +321,19 @@ l191doend:
    .srcstep 68 68 17 "object_reference_regression.crexx" 86 5 22 "    t_values = values"
    null r1
    .srcstep 69 69 17 "object_reference_regression.crexx" 86 5 22 "    t_values = values"
-   linkattr1 r3,a1,11
+   attrlink r3,a1,11
    .traceevent "V" 6 "R" "S" "r" 3 69 69 0 "values" ""
    copy r1,r3
    .traceevent "A" 6 "R" "S" "r" 1 69 69 0 "t_values" ""
    unlink r3
    .srcstep 70 70 17 "object_reference_regression.crexx" 87 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 2 70 70 0 "label" ""
-   linkattr1 r3,a1,10
+   attrlink r3,a1,10
    scopy r3,a2
    unlink r3
    .srcstep 71 71 17 "object_reference_regression.crexx" 88 5 32 "    t_values[1] = label || \":1\""
    minattrs r1,1
-   linkattr1 r3,r1,1
+   attrlink r3,r1,1
    .traceevent "V" 6 "R" "S" "a" 2 71 71 0 "label" ""
    concat r4,a2,":1"
    .traceevent "O" 4 "R" "S" "r" 4 71 71 0 "" ""
@@ -342,7 +342,7 @@ l191doend:
    unlink r3
    .srcstep 72 72 17 "object_reference_regression.crexx" 89 5 34 "    t_values[40] = label || \":40\""
    minattrs r1,40
-   linkattr1 r4,r1,40
+   attrlink r4,r1,40
    .traceevent "V" 6 "R" "S" "a" 2 72 72 0 "label" ""
    concat r3,a2,":40"
    .traceevent "O" 4 "R" "S" "r" 3 72 72 0 "" ""
@@ -351,13 +351,13 @@ l191doend:
    unlink r4
    .srcstep 73 73 17 "object_reference_regression.crexx" 90 5 22 "    values = t_values"
    .traceevent "V" 6 "R" "S" "r" 1 73 73 0 "t_values" ""
-   linkattr1 r4,a1,11
+   attrlink r4,a1,11
    copy r4,r1
    unlink r4
    .srcstep 79 79 17 "object_reference_regression.crexx" 91 5 42 "    call child.setName(label || \":child\")"
    .srcstep 74 74 6 "object_reference_regression.crexx" 91 10 15 "    call child.setName(label || \":child\")"
    .traceevent "V" 6 "R" "O" "a" 1 0 0 0 "§this" ""
-   linkattr1 r4,a1,1
+   attrlink r4,a1,1
    .srcstep 75 75 33 "object_reference_regression.crexx" 48 9 14 "    arg label = .string"
    .traceevent "V" 6 "R" "S" "a" 2 75 75 0 "label" ""
    concat r5,a2,":child"
@@ -365,10 +365,10 @@ l191doend:
    .traceevent "A" 6 "R" "S" "r" 5 75 75 0 "label" ""
    .srcstep 76 76 6 "object_reference_regression.crexx" 47 3 26 "  setName: method = .void"
    .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "§this" ""
-   assertinitialized r4
+   checkinit r4
    .srcstep 77 77 17 "object_reference_regression.crexx" 49 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "r" 5 77 77 0 "label" ""
-   linkattr1 r3,r4,1
+   attrlink r3,r4,1
    scopy r3,r5
    unlink r3
    .srcstep 78 78 6 "object_reference_regression.crexx" 91 10 42 "    call child.setName(label || \":child\")"
@@ -377,7 +377,7 @@ l191doend:
    .traceevent "V" 6 "R" "S" "a" 2 80 80 0 "label" ""
    concat r3,a2,":m8"
    .traceevent "O" 4 "R" "S" "r" 3 80 80 0 "" ""
-   linkattr1 r4,a1,9
+   attrlink r4,a1,9
    scopy r4,r3
    unlink r4
    .srcstep 81 81 17 "object_reference_regression.crexx" 93 5 11 "    return"
@@ -389,17 +389,17 @@ l191doend:
 §object_reference_regression.largepayload.summary() .locals=10
    .meta "object_reference_regression.largepayload.summary"="b" ".string" §object_reference_regression.largepayload.summary() ""
    .srcstep 90 90 17 "object_reference_regression.crexx" 95 3 28 "  summary: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 88 88 17 "object_reference_regression.crexx" 96 5 31 "    child_name = child.getName()"
    .srcstep 83 83 6 "object_reference_regression.crexx" 96 18 23 "    child_name = child.getName()"
    .traceevent "V" 6 "R" "O" "a" 1 0 0 0 "§this" ""
-   linkattr1 r3,a1,1
+   attrlink r3,a1,1
    .srcstep 84 84 6 "object_reference_regression.crexx" 44 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§this" ""
-   assertinitialized r3
+   checkinit r3
    .srcstep 85 85 33 "object_reference_regression.crexx" 45 12 16 "    return name"
-   linkattr1 r4,r3,1
+   attrlink r4,r3,1
    .traceevent "V" 6 "R" "S" "r" 4 85 85 0 "name" ""
    scopy r2,r4
    .traceevent "A" 6 "R" "S" "r" 2 85 85 0 "__inline_ret_127_128" ""
@@ -413,14 +413,14 @@ l191doend:
    .srcstep 89 89 17 "object_reference_regression.crexx" 97 5 96 "    return name || \"|\" || values[1] || \"|\" || values[40] || \"|\" || child_name || \"|\" || marker8"
    .meta "object_reference_regression.largepayload.summary.child_name"="b" ".string" r0
    .meta "object_reference_regression.largepayload.summary.§this"="b" ".largepayload" a1
-   linkattr1 r4,a1,10
+   attrlink r4,a1,10
    .traceevent "V" 6 "R" "S" "r" 4 89 89 0 "name" ""
    concat r3,r4,"|"
    unlink r4
    .traceevent "O" 4 "R" "S" "r" 3 89 89 0 "" ""
-   linkattr1 r5,a1,11
+   attrlink r5,a1,11
    minattrs r5,1
-   linkattr1 r6,r5,1
+   attrlink r6,r5,1
    .traceevent "V" 6 "R" "S" "r" 6 89 89 0 "values" ""
    concat r3,r3,r6
    unlink r6
@@ -428,9 +428,9 @@ l191doend:
    .traceevent "O" 4 "R" "S" "r" 3 89 89 0 "" ""
    concat r3,r3,"|"
    .traceevent "O" 4 "R" "S" "r" 3 89 89 0 "" ""
-   linkattr1 r7,a1,11
+   attrlink r7,a1,11
    minattrs r7,40
-   linkattr1 r8,r7,40
+   attrlink r8,r7,40
    .traceevent "V" 6 "R" "S" "r" 8 89 89 0 "values" ""
    concat r3,r3,r8
    unlink r8
@@ -443,7 +443,7 @@ l191doend:
    .traceevent "O" 4 "R" "S" "r" 3 89 89 0 "" ""
    concat r3,r3,"|"
    .traceevent "O" 4 "R" "S" "r" 3 89 89 0 "" ""
-   linkattr1 r9,a1,9
+   attrlink r9,a1,9
    .traceevent "V" 6 "R" "S" "r" 9 89 89 0 "marker8" ""
    concat r3,r3,r9
    unlink r9
@@ -455,14 +455,14 @@ l191doend:
 §object_reference_regression.largepayload.check() .locals=5
    .meta "object_reference_regression.largepayload.check"="b" ".string" §object_reference_regression.largepayload.check() ""
    .srcstep 101 101 17 "object_reference_regression.crexx" 99 3 26 "  check: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 92 92 17 "object_reference_regression.crexx" 100 5 35 "    if values[17] \\= name || \":17\" then return \"bad-17\""
-   linkattr1 r1,a1,11
+   attrlink r1,a1,11
    minattrs r1,17
-   linkattr1 r2,r1,17
+   attrlink r2,r1,17
    .traceevent "V" 6 "R" "S" "r" 2 92 92 0 "values" ""
-   linkattr1 r3,a1,10
+   attrlink r3,a1,10
    .traceevent "V" 6 "R" "S" "r" 3 92 92 0 "name" ""
    concat r4,r3,":17"
    unlink r3
@@ -478,9 +478,9 @@ l191doend:
    ret "bad-17"
 l335iffalse:
    .srcstep 95 95 17 "object_reference_regression.crexx" 101 5 32 "    if marker1 \\= name || \":m1\" then return \"bad-m1\""
-   linkattr1 r4,a1,2
+   attrlink r4,a1,2
    .traceevent "V" 6 "R" "S" "r" 4 95 95 0 "marker1" ""
-   linkattr1 r3,a1,10
+   attrlink r3,a1,10
    .traceevent "V" 6 "R" "S" "r" 3 95 95 0 "name" ""
    concat r2,r3,":m1"
    unlink r3
@@ -494,9 +494,9 @@ l335iffalse:
    ret "bad-m1"
 l343iffalse:
    .srcstep 98 98 17 "object_reference_regression.crexx" 102 5 32 "    if marker8 \\= name || \":m8\" then return \"bad-m8\""
-   linkattr1 r4,a1,9
+   attrlink r4,a1,9
    .traceevent "V" 6 "R" "S" "r" 4 98 98 0 "marker8" ""
-   linkattr1 r3,a1,10
+   attrlink r3,a1,10
    .traceevent "V" 6 "R" "S" "r" 3 98 98 0 "name" ""
    concat r2,r3,":m8"
    unlink r3

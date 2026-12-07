@@ -33,11 +33,11 @@ main() .locals=10
    .traceevent "L" 4 "R" "S" "r" 6 3 3 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 7 3 3 0 "userid" ""
    load r0,7
-   settp r1,768
-   settp r2,768
-   settp r3,256
-   settp r4,256
-   settp r5,256
+   setflags r1,768
+   setflags r2,768
+   setflags r3,256
+   setflags r4,256
+   setflags r5,256
    call r8,_rxsysb._address(),r0
    .traceevent "F" 4 "R" "I" "r" 8 3 3 0 "_address" ""
    .traceevent "A" 6 "R" "I" "r" 8 3 3 0 "rc" ""

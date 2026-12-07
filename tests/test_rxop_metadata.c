@@ -522,7 +522,7 @@ static void check_root_abi_contracts(void) {
 }
 
 static void check_observation_masks(void) {
-    check(rxop_observation_mask(OP_METALINKPREG_REG_REG) == RXOP_ACTIVATION_FRAME &&
+    check(rxop_observation_mask(OP_LINKPARENT_REG_REG) == RXOP_ACTIVATION_FRAME &&
               rxop_observation_mask(OP_METALOADMODULE_REG_REG) == RXOP_ACTIVATION_MODULE &&
               rxop_observation_mask(OP_METALOADINST_REG_REG_REG) == RXOP_ACTIVATION_CODE &&
               rxop_observation_mask(OP_METALOADCALLERADDR_REG) == RXOP_ACTIVATION_CODE &&
@@ -531,7 +531,7 @@ static void check_observation_masks(void) {
           "named observation bits distinguish frame/module/code/debug/unknown", NULL);
     check(rxop_clone_category(OP_METALOADINST_REG_REG_REG) == RXOP_CLONE_ORDINARY &&
               rxop_clone_category(OP_METALOADCALLERADDR_REG) == RXOP_CLONE_ORDINARY &&
-              rxop_clone_category(OP_METALINKPREG_REG_REG) == RXOP_CLONE_RETAINED &&
+              rxop_clone_category(OP_LINKPARENT_REG_REG) == RXOP_CLONE_RETAINED &&
               rxop_clone_category(OP_METALOADMODULE_REG_REG) == RXOP_CLONE_RETAINED,
           "current-image descriptions do not freeze code while actual frame/module effects remain", NULL);
     check(rxop_observation_mask(OP_BPON) == RXOP_ACTIVATION_NONE &&
@@ -622,28 +622,28 @@ static void check_typed_attribute_contracts(void) {
         RxOpAttributeKind kind;
         unsigned int component;
     } cases[] = {
-        { OP_IGETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_INTEGER },
-        { OP_IGETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_INTEGER },
-        { OP_FGETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_FLOAT },
-        { OP_FGETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_FLOAT },
-        { OP_SGETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_STRING },
-        { OP_SGETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_STRING },
-        { OP_ISETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
-        { OP_ISETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
-        { OP_ISETATTR1_REG_INT_INT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
-        { OP_ISETATTR1_REG_REG_INT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
-        { OP_FSETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
-        { OP_FSETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
-        { OP_FSETATTR1_REG_INT_FLOAT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
-        { OP_FSETATTR1_REG_REG_FLOAT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
-        { OP_SSETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
-        { OP_SSETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
-        { OP_SSETATTR1_REG_INT_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
-        { OP_SSETATTR1_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
+        { OP_ATTRGETI_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_INTEGER },
+        { OP_ATTRGETI_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_INTEGER },
+        { OP_ATTRGETF_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_FLOAT },
+        { OP_ATTRGETF_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_FLOAT },
+        { OP_ATTRGETS_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_STRING },
+        { OP_ATTRGETS_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_STRING },
+        { OP_ATTRSETI_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ATTRSETI_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ATTRSETI_REG_INT_INT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ATTRSETI_REG_REG_INT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ATTRSETF_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_ATTRSETF_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_ATTRSETF_REG_INT_FLOAT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_ATTRSETF_REG_REG_FLOAT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_ATTRSETS_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
+        { OP_ATTRSETS_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
+        { OP_ATTRSETS_REG_INT_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
+        { OP_ATTRSETS_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
     };
     size_t i, operand;
-    check(OP_ISETATTR1_REG_INT_REG == 335 &&
-              OP_IGETATTR1_REG_INT_REG == 524 &&
+    check(OP_ATTRSETI_REG_INT_REG == 335 &&
+              OP_ATTRGETI_REG_INT_REG == 518 &&
               rxop_attribute_contract(OP_ICOPY_REG_REG).kind == RXOP_ATTRIBUTE_NONE &&
               rxop_attribute_contract(-1).kind == RXOP_ATTRIBUTE_NONE,
           "typed attributes append opcodes and do not claim unrelated instructions", NULL);
@@ -665,7 +665,7 @@ static void check_typed_attribute_contracts(void) {
                   attribute.component == cases[i].component &&
                   attribute.flag_mask == flag_mask,
               "typed attribute selected-child projection differs from its authored contract", op);
-        if (code == OP_IGETATTR1_REG_INT_REG || code == OP_IGETATTR1_REG_REG_REG) {
+        if (code == OP_ATTRGETI_REG_INT_REG || code == OP_ATTRGETI_REG_REG_REG) {
             check(signal.state == RXOP_SIGNAL_STATE_NONE &&
                       signal.phase == RXOP_SIGNAL_PHASE_NONE &&
                       signal.source == RXOP_SIGNAL_SOURCE_NONE && !signal.static_names &&
@@ -913,7 +913,7 @@ static void check_callback_execution_contracts(void) {
     static const int exits[] = { OP_EXIT, OP_EXIT_REG, OP_EXIT_INT };
     static const int byte_appends[] = { OP_APPEND_REG_REG, OP_SAPPEND_REG_REG };
     static const int intrinsic_only[] = {
-        OP_LINKATTR1_REG_REG_INT, OP_STOI_REG_REG, OP_STOI_REG,
+        OP_ATTRLINK_REG_REG_INT, OP_STOI_REG_REG, OP_STOI_REG,
         OP_STOF_REG, OP_BSETI64_REG_REG_REG, OP_BSETF32_REG_REG_REG
     };
     size_t member;
@@ -956,7 +956,7 @@ static void check_callback_execution_contracts(void) {
                       execution.continuations == intrinsic.continuations,
                   "complete no-hook inventory preserves intrinsic execution control", &op_table[opcode]);
     }
-    opcode = OP_LINKREF_REG_REG;
+    opcode = OP_REFLINK_REG_REG;
     execution = rxop_execution_signal_contract(opcode);
     check(rxop_effects(opcode).callback_inventory_complete &&
               rxop_callback_obligations(opcode) == RXOP_CALLBACK_NONE &&
@@ -1051,13 +1051,13 @@ static void check_callback_execution_contracts(void) {
         static const int pure[] = {
             OP_BPON_FUNC, OP_BPON, OP_BPOFF, OP_SIGIGNORE_STRING,
             OP_SIGHALT_STRING, OP_SIGSHALT_STRING, OP_SIGBR_ID_STRING,
-            OP_SIGBRV_ID_REG_STRING, OP_SIGCALL_FUNC_STRING,
-            OP_SIGCALLA_FUNC_STRING, OP_SIGCALLBR_ID_FUNC_STRING,
+            OP_SIGCATCH_ID_REG_STRING, OP_SIGCALL_FUNC_STRING,
+            OP_SIGTRAP_FUNC_STRING, OP_SIGCALLBR_ID_FUNC_STRING,
             OP_SIGPUSH_STRING, OP_SIGPOP_STRING,
             OP_INC0, OP_DEC0, OP_INC1, OP_DEC1, OP_INC2, OP_DEC2,
             OP_ITOF_REG_REG, OP_SUBSTRING_REG_REG_REG_REG,
-            OP_LINKATTR1_REG_REG_INT,
-            OP_LINKTOATTR1_REG_REG_REG, OP_UNLINKATTR1_REG_REG
+            OP_ATTRLINK_REG_REG_INT,
+            OP_ATTRLINKTO_REG_REG_REG, OP_ATTRUNLINK_REG_REG
         };
         size_t index;
         for (index = 0; index < sizeof(pure) / sizeof(pure[0]); index++) {
@@ -1085,20 +1085,17 @@ static void check_callback_execution_contracts(void) {
     check(!rxop_callback_obligations(OP_ITOS_REG) &&
               !rxop_callback_obligations(OP_FTOS_REG) &&
               !rxop_callback_obligations(OP_FTOI_REG) &&
-              !rxop_callback_obligations(OP_SETOBJTYPE_REG_STRING) &&
+              !rxop_callback_obligations(OP_OBJTYPE_REG_STRING) &&
               !rxop_callback_obligations(OP_GETNUMDGTS_REG) &&
               !rxop_callback_obligations(OP_ICOPY_REG_REG) &&
               !rxop_callback_obligations(OP_SWAP_REG_REG),
           "reviewed field/formatting/context/pointer operations preserve no-hook positives", NULL);
-    check(rxop_component_may_reads(OP_SETTP_REG_INT, 0) == RXOP_COMPONENT_NONE &&
-              rxop_component_writes(OP_SETTP_REG_INT, 0) == RXOP_COMPONENT_NONE &&
-              rxop_component_write_is_known(OP_SETTP_REG_INT, 0) &&
-              !rxop_callback_obligations(OP_SETTP_REG_INT) &&
-              rxop_component_may_reads(OP_SETORTP_REG_INT, 0) == RXOP_COMPONENT_NONE &&
-              rxop_component_write_is_known(OP_SETORTP_REG_INT, 0) &&
-              !rxop_callback_obligations(OP_SETORTP_REG_INT) &&
-              rxop_component_may_reads(OP_GETTP_REG_REG, 1) == RXOP_COMPONENT_NONE &&
-              rxop_component_may_reads(OP_BRTPT_ID_REG, 1) == RXOP_COMPONENT_NONE,
+    check(rxop_component_may_reads(OP_SETFLAGS_REG_INT, 0) == RXOP_COMPONENT_NONE &&
+              rxop_component_writes(OP_SETFLAGS_REG_INT, 0) == RXOP_COMPONENT_NONE &&
+              rxop_component_write_is_known(OP_SETFLAGS_REG_INT, 0) &&
+              !rxop_callback_obligations(OP_SETFLAGS_REG_INT) &&
+              rxop_component_may_reads(OP_GETFLAGS_REG_REG_INT, 1) == RXOP_COMPONENT_NONE &&
+              rxop_component_may_reads(OP_BRFLAGS_ID_REG_INT, 1) == RXOP_COMPONENT_NONE,
           "public status operations leave value components and payload hooks untouched", NULL);
     check(rxop_signal_contract(OP_FTOI_REG).state == RXOP_SIGNAL_STATE_KNOWN &&
               rxop_execution_signal_contract(OP_FTOI_REG).state == RXOP_SIGNAL_STATE_KNOWN,
@@ -1149,7 +1146,7 @@ static void check_callback_execution_contracts(void) {
           "public bytes-output callbacks preserve policy; COPY needs no callback premise", NULL);
     check(!rxop_callback_preserves_signal_policy(-1) &&
               !rxop_callback_preserves_signal_policy(OP_MAX_INSTRUCTIONS) &&
-              !rxop_callback_preserves_signal_policy(OP_SRCFPROCSEL_REG_STRING_REG) &&
+              !rxop_callback_preserves_signal_policy(OP_RESOLVEFACTORY_REG_STRING_REG) &&
               !rxop_callback_preserves_signal_policy(OP_CALL_FUNC) &&
               !rxop_callback_preserves_signal_policy(OP_CALL1_REG_FUNC_REG) &&
               !rxop_callback_preserves_signal_policy(OP_SETNUMDGTS_INT) &&
@@ -1246,7 +1243,7 @@ static void check_callback_value_surfaces(void) {
     };
     static const int unknown[] = {
         OP_CALL3_REG_FUNC_REG_REG_REG, OP_DCALL_REG_REG_REG,
-        OP_SRCFPROCSEL_REG_STRING_REG
+        OP_RESOLVEFACTORY_REG_STRING_REG
     };
     size_t index, byte_routes = 0u;
     int opcode;
@@ -1368,7 +1365,7 @@ static void check_frame_control_contracts(void) {
           "published frame plugin nonownership is typed and invalid states remain unknown", NULL);
     check(!rxop_callback_obligations(OP_LOAD_REG_INT) && rxop_host_callbacks(OP_SAY_REG) &&
               !rxop_context_sync_callbacks(OP_SETNUMDGTS_INT) &&
-              (rxop_observation_mask(OP_METALINKPREG_REG_REG) & RXOP_ACTIVATION_FRAME),
+              (rxop_observation_mask(OP_LINKPARENT_REG_REG) & RXOP_ACTIVATION_FRAME),
           "provider convention removes only cleanup/sync callbacks and retains host/physical observations", NULL);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         RxOpCallFrameState state = rxop_call_frame_control_state(opcode);
@@ -1409,7 +1406,7 @@ static void check_frame_control_contracts(void) {
               rxop_frame_control_contract(OP_LOAD_REG_INT).mask == RXOP_FRAME_CONTROL_NONE &&
               (rxop_frame_control_contract(OP_SAY_REG).mask & RXOP_FRAME_CONTROL_FOREIGN),
           "getter and cleanup-only setter have no callback while byte host output keeps its route", NULL);
-    check((rxop_frame_control_contract(OP_MKREF_REG_REG).mask &
+    check((rxop_frame_control_contract(OP_REFMAKE_REG_REG).mask &
               (RXOP_FRAME_CONTROL_REFERENCES | RXOP_FRAME_CONTROL_ANCESTOR_REFERENCES)) ==
               (RXOP_FRAME_CONTROL_REFERENCES | RXOP_FRAME_CONTROL_ANCESTOR_REFERENCES) &&
               (rxop_frame_control_contract(OP_RET_REG).mask & RXOP_FRAME_CONTROL_ANCESTOR_REFERENCES) &&
@@ -1544,15 +1541,9 @@ static void check_flag_contracts(void) {
         unsigned int target, source, literal, mask_operand;
         uint32_t mask, may_flags;
     } expected[] = {
-        { OP_SETTP_REG_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 2u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
-        { OP_SETORTP_REG_INT, RXOP_FLAG_OR, 1u, 0u, 2u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
-        { OP_LOADSETTP_REG_INT_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 3u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
-        { OP_LOADSETTP_REG_FLOAT_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 3u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
-        { OP_LOADSETTP_REG_STRING_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 3u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_READABLE_MASK },
-        { OP_GETTP_REG_REG, RXOP_FLAG_MASKED_READ, 1u, 2u, 0u, 0u, RXFLAG_READABLE_MASK, 0u },
-        { OP_GETANDTP_REG_REG_INT, RXOP_FLAG_MASKED_READ, 1u, 2u, 0u, 3u, RXFLAG_READABLE_MASK, 0u },
-        { OP_BRTPT_ID_REG, RXOP_FLAG_ANY_SET, 0u, 2u, 0u, 0u, RXFLAG_PUBLIC_TEST_MASK, 0u },
-        { OP_BRTPANDT_ID_REG_INT, RXOP_FLAG_ANY_SET, 0u, 2u, 0u, 3u, RXFLAG_READABLE_MASK, 0u }
+        { OP_SETFLAGS_REG_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 2u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
+        { OP_GETFLAGS_REG_REG_INT, RXOP_FLAG_MASKED_READ, 1u, 2u, 0u, 3u, RXFLAG_READABLE_MASK, 0u },
+        { OP_BRFLAGS_ID_REG_INT, RXOP_FLAG_ANY_SET, 0u, 2u, 0u, 3u, RXFLAG_READABLE_MASK, 0u }
     };
     size_t i;
     RxOpFlagContract flag;
@@ -1587,15 +1578,9 @@ static void check_flag_contracts(void) {
               rxop_flag_mask_named("unknown") == 0u &&
               !(rxop_flag_mask_named("readable") & RXFLAG_RESERVED_SIGN_MASK),
           "named public bands and ABI flags come from the native status owner", NULL);
-    check(rxop_flag_may_writes(OP_SETTP_REG_INT, 0u) == RXFLAG_PUBLIC_WRITABLE_MASK &&
-              rxop_flag_may_writes(OP_SETORTP_REG_INT, 0u) == RXFLAG_PUBLIC_WRITABLE_MASK &&
-              !rxop_flag_may_writes(OP_GETTP_REG_REG, 0u) &&
-              !rxop_flag_may_writes(OP_GETANDTP_REG_REG_INT, 0u),
+    check(rxop_flag_may_writes(OP_SETFLAGS_REG_INT, 0u) == RXFLAG_PUBLIC_WRITABLE_MASK &&
+              !rxop_flag_may_writes(OP_GETFLAGS_REG_REG_INT, 0u),
           "public flag writes exclude private state and integer status getters preserve every flag", NULL);
-    check(rxop_component_writes(OP_LOADSETTP_REG_INT_INT, 0u) == RXOP_COMPONENT_INTEGER &&
-              rxop_component_writes(OP_LOADSETTP_REG_FLOAT_INT, 0u) == RXOP_COMPONENT_FLOAT &&
-              rxop_component_writes(OP_LOADSETTP_REG_STRING_INT, 0u) == RXOP_COMPONENT_STRING,
-          "fused load/status forms retain typed payload fields and prior setter ordering", NULL);
 }
 
 int main(void) {
@@ -1921,7 +1906,7 @@ int main(void) {
               rxop_literal_components(OP_SETATTRS_REG_INT) == RXOP_COMPONENT_ATTRIBUTE_COUNT &&
               !rxop_literal_operand(OP_SETATTRS_REG_INT_INT) &&
               !rxop_literal_operand(OP_SETATTRS_REG_REG_INT) &&
-              rxop_component_reads(OP_LINKATTR1_REG_REG_INT, 1) ==
+              rxop_component_reads(OP_ATTRLINK_REG_REG_INT, 1) ==
                   RXOP_COMPONENT_ATTRIBUTE_COUNT &&
               rxop_component_reads(OP_GETATTRS_REG_REG, 1) ==
                   RXOP_COMPONENT_ATTRIBUTE_COUNT,
@@ -2261,20 +2246,20 @@ int main(void) {
     check(effects.reads == RXOP_OP_2 && effects.writes == RXOP_OP_1 &&
               (effects.semantics & RXOP_SEM_ALIAS_CREATE),
           "alias-create effects regression", &op_table[OP_LINK_REG_REG]);
-    effects = rxop_effects(OP_DEREF_REG_REG);
+    effects = rxop_effects(OP_REFCOPY_REG_REG);
     check(effects.reads == RXOP_OP_2 && effects.kills == RXOP_OP_1 &&
               (effects.semantics & RXOP_SEM_REFERENCE_READ),
-          "reference-read effects regression", &op_table[OP_DEREF_REG_REG]);
+          "reference-read effects regression", &op_table[OP_REFCOPY_REG_REG]);
     effects = rxop_effects(OP_NULL_REG);
     check(effects.reads == RXOP_OP_NONE && effects.kills == RXOP_OP_1,
           "NULL kill effects regression", &op_table[OP_NULL_REG]);
-    effects = rxop_effects(OP_ASSERTINITIALIZED_REG);
-    signal = rxop_signal_contract(OP_ASSERTINITIALIZED_REG);
+    effects = rxop_effects(OP_CHECKINIT_REG);
+    signal = rxop_signal_contract(OP_CHECKINIT_REG);
     check(effects.reads == RXOP_OP_1 &&
               effects.writes == RXOP_OP_NONE &&
               effects.semantics == RXOP_SEM_NONE &&
               effects.optimizer_barrier &&
-              rxop_component_reads(OP_ASSERTINITIALIZED_REG, 0) ==
+              rxop_component_reads(OP_CHECKINIT_REG, 0) ==
                     RXOP_COMPONENT_OBJECT_TYPE &&
               signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
@@ -2282,16 +2267,16 @@ int main(void) {
               strcmp(signal.static_names, "OBJECT_NOT_INITIALIZED") == 0 &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "initialized guard contract regression",
-          &op_table[OP_ASSERTINITIALIZED_REG]);
-    signal = rxop_signal_contract(OP_ASSERTTYPE_REG_STRING);
-    check(rxop_component_reads(OP_ASSERTTYPE_REG_STRING, 0) ==
+          &op_table[OP_CHECKINIT_REG]);
+    signal = rxop_signal_contract(OP_CHECKTYPE_REG_STRING);
+    check(rxop_component_reads(OP_CHECKTYPE_REG_STRING, 0) ==
                     RXOP_COMPONENT_OBJECT_TYPE &&
               signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.static_names &&
               strcmp(signal.static_names, "CONVERSION_ERROR") == 0 &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "type guard contract regression",
-          &op_table[OP_ASSERTTYPE_REG_STRING]);
+          &op_table[OP_CHECKTYPE_REG_STRING]);
     effects = rxop_effects(OP_ICHKRNG_REG_REG_REG);
     signal = rxop_signal_contract(OP_ICHKRNG_REG_REG_REG);
     check(effects.semantics == RXOP_SEM_NONE &&
@@ -2318,49 +2303,49 @@ int main(void) {
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
           "binary range guard contract regression",
           &op_table[OP_BCHECKRANGE_REG_REG_REG]);
-    signal = rxop_signal_contract(OP_SETOBJTYPE_REG_STRING);
+    signal = rxop_signal_contract(OP_OBJTYPE_REG_STRING);
     check(signal.state == RXOP_SIGNAL_STATE_NONE &&
-              rxop_component_reads(OP_SETOBJTYPE_REG_STRING, 0) ==
+              rxop_component_reads(OP_OBJTYPE_REG_STRING, 0) ==
                     RXOP_COMPONENT_ATTRIBUTES &&
-              rxop_component_writes(OP_SETOBJTYPE_REG_STRING, 0) ==
+              rxop_component_writes(OP_OBJTYPE_REG_STRING, 0) ==
                     (RXOP_COMPONENT_OBJECT_TYPE | RXOP_COMPONENT_ATTRIBUTES) &&
-              rxop_definition_components(OP_SETOBJTYPE_REG_STRING, 0) ==
+              rxop_definition_components(OP_OBJTYPE_REG_STRING, 0) ==
                     RXOP_COMPONENT_OBJECT_TYPE &&
-              rxop_observed_components(OP_SETOBJTYPE_REG_STRING, 0) == RXOP_COMPONENT_NONE,
+              rxop_observed_components(OP_OBJTYPE_REG_STRING, 0) == RXOP_COMPONENT_NONE,
           "object type producer contract regression",
-          &op_table[OP_SETOBJTYPE_REG_STRING]);
+          &op_table[OP_OBJTYPE_REG_STRING]);
     check(rxop_component_reads(OP_TYPEOF_REG_REG, 1) == RXOP_COMPONENT_OBJECT_TYPE &&
               rxop_component_reads(OP_ISTYPE_REG_REG_STRING, 1) == RXOP_COMPONENT_OBJECT_TYPE &&
-              rxop_component_reads(OP_SRCMETHODSEL_REG_REG_STRING, 1) == RXOP_COMPONENT_OBJECT_TYPE &&
+              rxop_component_reads(OP_RESOLVEMETHOD_REG_REG_STRING, 1) == RXOP_COMPONENT_OBJECT_TYPE &&
               (rxop_transport_components(OP_COPY_REG_REG) & RXOP_COMPONENT_OBJECT_TYPE),
           "type stamp is read by type predicates and transported by whole COPY", NULL);
     check(rxop_component_clears(OP_NULL_REG, 0) == RXOP_COMPONENT_ALL &&
-              rxop_component_clears(OP_SETOBJUNINIT_REG_STRING, 0) ==
+              rxop_component_clears(OP_OBJUNINIT_REG_STRING, 0) ==
                   (RXOP_COMPONENT_ALL & ~RXOP_COMPONENT_OBJECT_TYPE) &&
-              rxop_definition_components(OP_SETOBJUNINIT_REG_STRING, 0) == RXOP_COMPONENT_OBJECT_TYPE &&
+              rxop_definition_components(OP_OBJUNINIT_REG_STRING, 0) == RXOP_COMPONENT_OBJECT_TYPE &&
               rxop_component_clears(OP_TYPEOF_REG_REG, 0) == RXOP_COMPONENT_ALL &&
               rxop_component_clears(OP_ISTYPE_REG_REG_STRING, 0) == RXOP_COMPONENT_ALL &&
-              rxop_component_clears(OP_ISINITIALIZED_REG_REG, 0) == RXOP_COMPONENT_ALL &&
+              rxop_component_clears(OP_ISINIT_REG_REG, 0) == RXOP_COMPONENT_ALL &&
               !(rxop_component_writes(OP_LOAD_REG_INT, 0) & RXOP_COMPONENT_OBJECT_TYPE) &&
               !(rxop_component_clears(OP_LOAD_REG_INT, 0) & RXOP_COMPONENT_OBJECT_TYPE),
           "whole resets clear type; uninitialized stamp restores it; scalar setters preserve it", NULL);
-    check(rxop_selection_window_components(OP_SRCFPROCSEL_REG_STRING_REG) == RXOP_COMPONENT_ALL &&
-              rxop_selection_window_components(OP_SRCMETHODSEL_REG_REG_STRING) == RXOP_COMPONENT_NONE &&
+    check(rxop_selection_window_components(OP_RESOLVEFACTORY_REG_STRING_REG) == RXOP_COMPONENT_ALL &&
+              rxop_selection_window_components(OP_RESOLVEMETHOD_REG_REG_STRING) == RXOP_COMPONENT_NONE &&
               rxop_selection_window_components(-1) == RXOP_COMPONENT_ALL,
           "factory match callbacks observe actual type and payload through the canonical window descriptor", NULL);
-    check(rxop_selection_callbacks(OP_SRCFPROCSEL_REG_STRING_REG) &&
-              !rxop_selection_callbacks(OP_SRCMETHODSEL_REG_REG_STRING) &&
+    check(rxop_selection_callbacks(OP_RESOLVEFACTORY_REG_STRING_REG) &&
+              !rxop_selection_callbacks(OP_RESOLVEMETHOD_REG_REG_STRING) &&
               rxop_host_callbacks(OP_SAYX_STRING) && rxop_host_callbacks(OP_SAY_REG) &&
-              !rxop_host_callbacks(OP_MKREF_REG_REG) &&
+              !rxop_host_callbacks(OP_REFMAKE_REG_REG) &&
               rxop_signal_contract(OP_SAYX_STRING).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "resolver and legacy host callback routes remain separate from inert opaque residuals", NULL);
-    check(rxop_effects(OP_MKREF_REG_REG).callback_inventory_complete &&
-              !rxop_callback_obligations(OP_MKREF_REG_REG) &&
-              (rxop_effects(OP_MKREF_REG_REG).semantics & RXOP_SEM_REFERENCE_CREATE) &&
-              rxop_effects(OP_MKREF_REG_REG).optimizer_barrier &&
-              rxop_context_read_mask(OP_MKREF_REG_REG) == RXOP_CONTEXT_EXTERNAL &&
-              rxop_context_write_mask(OP_MKREF_REG_REG) == RXOP_CONTEXT_READ_NONE &&
-              rxop_signal_contract(OP_MKREF_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
+    check(rxop_effects(OP_REFMAKE_REG_REG).callback_inventory_complete &&
+              !rxop_callback_obligations(OP_REFMAKE_REG_REG) &&
+              (rxop_effects(OP_REFMAKE_REG_REG).semantics & RXOP_SEM_REFERENCE_CREATE) &&
+              rxop_effects(OP_REFMAKE_REG_REG).optimizer_barrier &&
+              rxop_context_read_mask(OP_REFMAKE_REG_REG) == RXOP_CONTEXT_EXTERNAL &&
+              rxop_context_write_mask(OP_REFMAKE_REG_REG) == RXOP_CONTEXT_READ_NONE &&
+              rxop_signal_contract(OP_REFMAKE_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "MKREF creates a reference identity without numeric access or a COPY hook while retaining unresolved intrinsic control", NULL);
     check(!rxop_callback_inputs(OP_COPY_REG_REG, 1) &&
               !rxop_callback_inputs(OP_BCOPY_REG_REG, 1) &&
@@ -2383,9 +2368,9 @@ int main(void) {
     check(!rxop_callback_capacity(OP_COPY_REG_REG, 0) &&
               !rxop_callback_capacity(OP_MOVE_REG_REG, 0) &&
               !rxop_callback_capacity(OP_NULL_REG, 0) &&
-              !rxop_callback_capacity(OP_SRCMETHODSEL_REG_REG_STRING, 0) &&
+              !rxop_callback_capacity(OP_RESOLVEMETHOD_REG_REG_STRING, 0) &&
               !rxop_callback_outputs(OP_NULL_REG, 0) &&
-              !rxop_callback_outputs(OP_SRCMETHODSEL_REG_REG_STRING, 0) &&
+              !rxop_callback_outputs(OP_RESOLVEMETHOD_REG_REG_STRING, 0) &&
               rxop_component_clears(OP_NULL_REG, 0) == RXOP_COMPONENT_ALL,
           "cleanup-only output/capacity routes are empty without erasing resource effects", NULL);
     check(!rxop_abi_callbacks(OP_RET) && !rxop_abi_callbacks(OP_RET_INT) &&
@@ -2394,7 +2379,7 @@ int main(void) {
               !rxop_departure_callbacks(OP_RET) && !rxop_departure_callbacks(OP_RET_INT) &&
               !rxop_departure_callbacks(OP_ICOPY_REG_REG),
           "result/copyback ownership hooks do not turn departure into Rexx reentry", NULL);
-    signal = rxop_signal_contract(OP_ISETATTR1_REG_INT_REG);
+    signal = rxop_signal_contract(OP_ATTRSETI_REG_INT_REG);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
               signal.static_names &&
@@ -2402,12 +2387,12 @@ int main(void) {
               signal.failure_writes == RXOP_OP_NONE &&
               signal.failure_component_writes == RXOP_COMPONENT_NONE &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE) &&
-              rxop_component_writes(OP_ISETATTR1_REG_INT_REG, 0) ==
+              rxop_component_writes(OP_ATTRSETI_REG_INT_REG, 0) ==
                     RXOP_COMPONENT_NONE &&
-              rxop_attribute_contract(OP_ISETATTR1_REG_INT_REG).component ==
+              rxop_attribute_contract(OP_ATTRSETI_REG_INT_REG).component ==
                     RXOP_COMPONENT_INTEGER,
           "direct integer attribute store contract regression",
-          &op_table[OP_ISETATTR1_REG_INT_REG]);
+          &op_table[OP_ATTRSETI_REG_INT_REG]);
     signal = rxop_signal_contract(OP_LOAD_REG_DECIMAL);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.source == RXOP_SIGNAL_SOURCE_PLUGIN &&
@@ -2425,8 +2410,8 @@ int main(void) {
               signal.policy_source_operand == 1,
           "branch-handler policy metadata regression",
           &op_table[OP_SIGBR_ID_STRING]);
-    check(rxop_signal_contract(OP_ENDLIFE_REG).state == RXOP_SIGNAL_STATE_NONE &&
-              rxop_callback_obligations(OP_ENDLIFE_REG) == 0,
+    check(rxop_signal_contract(OP_REFEXPIRE_REG).state == RXOP_SIGNAL_STATE_NONE &&
+              rxop_callback_obligations(OP_REFEXPIRE_REG) == 0,
           "ENDLIFE cannot synchronously signal or callback", NULL);
     signal = rxop_signal_contract(OP_SIGPUSH_STRING);
     check(signal.policy_effect == RXOP_POLICY_EFFECT_PUSH &&
@@ -2647,13 +2632,13 @@ int main(void) {
               signal.failure_component_writes == RXOP_COMPONENT_STRING,
           "partial UTF-8 read signal metadata regression",
           &op_table[OP_FREADCDPT_REG_REG]);
-    effects = rxop_effects(OP_ENDLIFE_REG);
+    effects = rxop_effects(OP_REFEXPIRE_REG);
     check(effects.reads == RXOP_OP_1 && effects.writes == RXOP_OP_1 &&
               effects.kills == RXOP_OP_NONE &&
               (effects.semantics & (RXOP_SEM_REFERENCE_RELEASE |
                                      RXOP_SEM_LIFETIME_END)) ==
                   (RXOP_SEM_REFERENCE_RELEASE | RXOP_SEM_LIFETIME_END),
-          "ENDLIFE lifetime effects regression", &op_table[OP_ENDLIFE_REG]);
+          "ENDLIFE lifetime effects regression", &op_table[OP_REFEXPIRE_REG]);
     effects = rxop_effects(OP_TRANSCHAR_REG_REG_REG);
     check(effects.reads == RXOP_OP_ALL && effects.writes == RXOP_OP_1 &&
               effects.kills == RXOP_OP_NONE,
@@ -2856,7 +2841,7 @@ int main(void) {
           &op_table[OP_JUMPS_REG_BINARY]);
     effects = rxop_effects(OP_CHANOPEN_REG_REG_REG_REG_REG);
     signal = rxop_signal_contract(OP_CHANOPEN_REG_REG_REG_REG_REG);
-    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 513 &&
+    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 507 &&
               effects.state == RXOP_EFFECT_CLASSIFIED &&
               rxop_effect_reads_operand(&effects, 2) &&
               rxop_effect_reads_operand(&effects, 4) &&
@@ -2948,7 +2933,7 @@ int main(void) {
     check(rxop_clone_category(OP_SAY_REG) == RXOP_CLONE_ORDINARY &&
               rxop_clone_category(OP_TIME_REG) == RXOP_CLONE_ORDINARY &&
               rxop_clone_category(OP_METALOADCALLERADDR_REG) == RXOP_CLONE_ORDINARY &&
-              rxop_clone_category(OP_METALINKPREG_REG_REG) == RXOP_CLONE_RETAINED,
+              rxop_clone_category(OP_LINKPARENT_REG_REG) == RXOP_CLONE_RETAINED,
           "external/image descriptions are distinct from operational parent-storage observation", NULL);
     check(rxop_component_write_is_known(OP_LOAD_REG_INT, 0) &&
               !rxop_component_write_is_known(OP_FADD_REG_REG_REG, 0) &&
@@ -2979,13 +2964,13 @@ int main(void) {
               rxop_observed_components(OP_DCALL_REG_REG_REG, 1) == RXOP_COMPONENT_INTEGER &&
               rxop_call_target_components(OP_CALL1_REG_FUNC_REG) == RXOP_COMPONENT_NONE,
           "dynamic target is an integer procedure pointer; typed direct target is not a scalar", NULL);
-    check(rxop_call_contract(OP_SRCFPROCSEL_REG_STRING_REG).kind == RXOP_CALL_FACTORY &&
-              !rxop_call_invokes(OP_SRCFPROCSEL_REG_STRING_REG) &&
-              !rxop_call_invokes(OP_SRCMETHODSEL_REG_REG_STRING) &&
-              rxop_selection_contract(OP_SRCFPROCSEL_REG_STRING_REG).kind == RXOP_SELECTION_FACTORY &&
-              rxop_selection_contract(OP_SRCMETHODSEL_REG_REG_STRING).kind == RXOP_SELECTION_METHOD &&
-              rxop_selection_contract(OP_SRCMETHODSEL_REG_REG_STRING).descriptor_operand == 3 &&
-              rxop_selection_contract(OP_SRCFPROCSEL_REG_STRING_REG).count_operand == 3,
+    check(rxop_call_contract(OP_RESOLVEFACTORY_REG_STRING_REG).kind == RXOP_CALL_FACTORY &&
+              !rxop_call_invokes(OP_RESOLVEFACTORY_REG_STRING_REG) &&
+              !rxop_call_invokes(OP_RESOLVEMETHOD_REG_REG_STRING) &&
+              rxop_selection_contract(OP_RESOLVEFACTORY_REG_STRING_REG).kind == RXOP_SELECTION_FACTORY &&
+              rxop_selection_contract(OP_RESOLVEMETHOD_REG_REG_STRING).kind == RXOP_SELECTION_METHOD &&
+              rxop_selection_contract(OP_RESOLVEMETHOD_REG_REG_STRING).descriptor_operand == 3 &&
+              rxop_selection_contract(OP_RESOLVEFACTORY_REG_STRING_REG).count_operand == 3,
           "legacy factory layout and canonical method/factory selection remain distinct from invocation", NULL);
     check(rxop_return_result_component_invalidations(OP_RET_STRING) == RXOP_COMPONENT_ALL &&
               rxop_return_result_flag_invalidations(OP_RET_STRING) == RXFLAG_READABLE_MASK &&
@@ -3047,34 +3032,34 @@ int main(void) {
               rxop_observed_components(OP_RET_REG, 0) == RXOP_COMPONENT_NONE &&
               rxop_observation_is_known(OP_RET_REG, 0),
           "RET transports a complete register without reading unused components", NULL);
-    check(rxop_component_may_reads(OP_SIGBRV_ID_REG_STRING, 1) == RXOP_COMPONENT_NONE &&
-              rxop_component_reads(OP_SIGBRV_ID_REG_STRING, 1) == RXOP_COMPONENT_NONE &&
-              rxop_effects(OP_SIGBRV_ID_REG_STRING).reads == RXOP_OP_NONE &&
-              rxop_observed_components(OP_SIGBRV_ID_REG_STRING, 1) == RXOP_COMPONENT_NONE &&
-              rxop_observed_flags(OP_SIGBRV_ID_REG_STRING, 1) == 0 &&
-              rxop_observation_is_known(OP_SIGBRV_ID_REG_STRING, 1),
+    check(rxop_component_may_reads(OP_SIGCATCH_ID_REG_STRING, 1) == RXOP_COMPONENT_NONE &&
+              rxop_component_reads(OP_SIGCATCH_ID_REG_STRING, 1) == RXOP_COMPONENT_NONE &&
+              rxop_effects(OP_SIGCATCH_ID_REG_STRING).reads == RXOP_OP_NONE &&
+              rxop_observed_components(OP_SIGCATCH_ID_REG_STRING, 1) == RXOP_COMPONENT_NONE &&
+              rxop_observed_flags(OP_SIGCATCH_ID_REG_STRING, 1) == 0 &&
+              rxop_observation_is_known(OP_SIGCATCH_ID_REG_STRING, 1),
           "SIGBRV retains a destination slot without observing its payload", NULL);
     check(rxop_observed_components(OP_SAY_REG, 0) == RXOP_COMPONENT_STRING &&
               rxop_observation_is_known(OP_SAY_REG, 0) &&
-              rxop_observed_components(OP_SIGNALORIGIN_STRING_REG_REG, 2) == RXOP_COMPONENT_ALL &&
-              rxop_observation_is_known(OP_SIGNALORIGIN_STRING_REG_REG, 2),
+              rxop_observed_components(OP_SIGRAISEAT_STRING_REG_REG, 2) == RXOP_COMPONENT_ALL &&
+              rxop_observation_is_known(OP_SIGRAISEAT_STRING_REG_REG, 2),
           "slot-only policy installation preserves scalar and complete origin-structure observations", NULL);
-    check(rxop_component_may_reads(OP_SIGNALORIGIN_STRING_REG_REG, 1) == RXOP_COMPONENT_ALL &&
-              rxop_observed_components(OP_SIGNALORIGIN_STRING_REG_REG, 1) == RXOP_COMPONENT_NONE &&
-              rxop_observation_is_known(OP_SIGNALORIGIN_STRING_REG_REG, 1),
+    check(rxop_component_may_reads(OP_SIGRAISEAT_STRING_REG_REG, 1) == RXOP_COMPONENT_ALL &&
+              rxop_observed_components(OP_SIGRAISEAT_STRING_REG_REG, 1) == RXOP_COMPONENT_NONE &&
+              rxop_observation_is_known(OP_SIGRAISEAT_STRING_REG_REG, 1),
           "SIGNALORIGIN transports a complete payload without inspecting unused scalar components", NULL);
-    check(rxop_policy_binding_operand(OP_SIGBRV_ID_REG_STRING) == 2u &&
-              rxop_format_operand_type(op_table[OP_SIGBRV_ID_REG_STRING].format, 1) == OP_REG &&
-              !strcmp(rxop_signal_delivery_type_name(OP_SIGBRV_ID_REG_STRING), RXVM_RUNTIME_SIGNAL_TYPE_NAME) &&
-              rxop_signal_delivery_attribute_count(OP_SIGBRV_ID_REG_STRING) == RXVM_RUNTIME_SIGNAL_ATTRIBUTE_COUNT &&
-              rxop_signal_delivery_initialized_flag(OP_SIGBRV_ID_REG_STRING) == RXFLAG_VM_OBJECT_UNINITIALIZED &&
+    check(rxop_policy_binding_operand(OP_SIGCATCH_ID_REG_STRING) == 2u &&
+              rxop_format_operand_type(op_table[OP_SIGCATCH_ID_REG_STRING].format, 1) == OP_REG &&
+              !strcmp(rxop_signal_delivery_type_name(OP_SIGCATCH_ID_REG_STRING), RXVM_RUNTIME_SIGNAL_TYPE_NAME) &&
+              rxop_signal_delivery_attribute_count(OP_SIGCATCH_ID_REG_STRING) == RXVM_RUNTIME_SIGNAL_ATTRIBUTE_COUNT &&
+              rxop_signal_delivery_initialized_flag(OP_SIGCATCH_ID_REG_STRING) == RXFLAG_VM_OBJECT_UNINITIALIZED &&
               !rxop_policy_binding_operand(OP_SIGBR_ID_STRING) &&
               !rxop_signal_delivery_type_name(OP_SIGBR_ID_STRING) &&
               !rxop_signal_delivery_attribute_count(-1) &&
               !rxop_signal_delivery_initialized_flag(OP_MAX_INSTRUCTIONS),
           "bound delivery names a saved slot and one shared initialized runtime-signal shell contract", NULL);
-    signal = rxop_signal_contract(OP_SIGNALORIGIN_STRING_REG_REG);
-    effects = rxop_effects(OP_SIGNALORIGIN_STRING_REG_REG);
+    signal = rxop_signal_contract(OP_SIGRAISEAT_STRING_REG_REG);
+    effects = rxop_effects(OP_SIGRAISEAT_STRING_REG_REG);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.source == RXOP_SIGNAL_SOURCE_LITERAL_OPERAND &&
               signal.source_operand == 0 && signal.static_names &&
@@ -3095,13 +3080,13 @@ int main(void) {
             OP_SIGNALT_STRING_REG, OP_SIGNALT_STRING_STRING_REG,
             OP_BPON_FUNC, OP_BPON, OP_BPOFF, OP_SIGIGNORE_STRING,
             OP_SIGHALT_STRING, OP_SIGSHALT_STRING, OP_SIGBR_ID_STRING,
-            OP_SIGBRV_ID_REG_STRING, OP_SIGCALL_FUNC_STRING,
-            OP_SIGCALLA_FUNC_STRING, OP_SIGCALLBR_ID_FUNC_STRING,
+            OP_SIGCATCH_ID_REG_STRING, OP_SIGCALL_FUNC_STRING,
+            OP_SIGTRAP_FUNC_STRING, OP_SIGCALLBR_ID_FUNC_STRING,
             OP_SIGPUSH_STRING, OP_SIGPOP_STRING
         };
         static const int payload_signal[] = {
             OP_SIGNAL_STRING_REG, OP_SIGNAL_REG_REG,
-            OP_SIGNALORIGIN_STRING_REG_REG
+            OP_SIGRAISEAT_STRING_REG_REG
         };
         size_t ordinal;
         for (ordinal = 0; ordinal < sizeof(direct_signal) / sizeof(direct_signal[0]); ++ordinal) {
@@ -3132,7 +3117,7 @@ int main(void) {
         check(rxop_observed_components(OP_SIGNAL_REG, 0) == RXOP_COMPONENT_STRING &&
                   rxop_observed_components(OP_SIGNALT_STRING_REG, 1) == RXOP_COMPONENT_INTEGER &&
                   rxop_observed_components(OP_SIGNALT_STRING_STRING_REG, 2) == RXOP_COMPONENT_INTEGER &&
-                  rxop_observed_components(OP_SIGNALORIGIN_STRING_REG_REG, 2) == RXOP_COMPONENT_ALL,
+                  rxop_observed_components(OP_SIGRAISEAT_STRING_REG_REG, 2) == RXOP_COMPONENT_ALL,
               "signal names, conditions and origin structure retain distinct typed observations", NULL);
         check(rxop_effects(OP_ITOF_REG).callback_inventory_complete &&
                   rxop_value_writer(OP_ITOF_REG, 0) == RXOP_VALUE_WRITER_FIELD &&

@@ -19,27 +19,27 @@ main() .locals=5
    call r1,directNamed()
    .traceevent "F" 4 "R" "O" "r" 1 1 1 0 "directnamed" ""
    load r0,1
-   settp r1,256
-   srcmethodsel r2,r1,"rxsig1|describe|.string|"
+   setflags r1,256
+   resolvemethod r2,r1,"rxsig1|describe|.string|"
    dcall r2,r2,r0
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "describe" ""
    say r2
    .srcstep 2 2 17 "inline_test_named_factory_selector.crexx" 6 3 37 "  say assignedNamed(\"beta\").describe()"
    load r4,"beta"
    .traceevent "L" 4 "R" "S" "r" 4 2 2 0 "" ""
-   settp r4,768
+   setflags r4,768
    call1 r2,assignedNamed(),r4
    .traceevent "F" 4 "R" "O" "r" 2 2 2 0 "assignednamed" ""
    load r1,1
-   settp r2,256
-   srcmethodsel r4,r2,"rxsig1|describe|.string|"
+   setflags r2,256
+   resolvemethod r4,r2,"rxsig1|describe|.string|"
    dcall r4,r4,r1
    .traceevent "F" 4 "R" "S" "r" 4 2 2 0 "describe" ""
    say r4
    .srcstep 3 3 17 "inline_test_named_factory_selector.crexx" 7 3 30 "  say describedNamed(\"gamma\")"
    load r4,"gamma"
    .traceevent "L" 4 "R" "S" "r" 4 3 3 0 "" ""
-   settp r4,768
+   setflags r4,768
    call1 r2,describedNamed(),r4
    .traceevent "F" 4 "R" "S" "r" 2 3 3 0 "describednamed" ""
    say r2
@@ -54,8 +54,8 @@ directNamed() .locals=3
    load r1,"alpha"
    .traceevent "L" 4 "R" "S" "r" 1 6 6 0 "" ""
    load r0,1
-   settp r1,768
-   srcfprocsel r2,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r0
+   setflags r1,768
+   resolvefactory r2,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r0
    dcall r2,r2,r0
    .traceevent "F" 4 "R" "O" "r" 2 6 6 0 "§factory.from_name" ""
    ret r2
@@ -70,9 +70,9 @@ assignedNamed() .locals=5
    .meta "inline_test_named_factory_selector.assignednamed.current"="b" ".vehicle" r0
    .traceevent "V" 6 "R" "S" "a" 1 9 9 0 "name" ""
    load r2,1
-   settp a1,256
+   setflags a1,256
    swap r3,a1
-   srcfprocsel r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
+   resolvefactory r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
    swap a1,r3
    .traceevent "F" 4 "R" "O" "r" 4 9 9 0 "§factory.from_name" ""
@@ -107,9 +107,9 @@ describedNamed() .locals=5
    .meta "inline_test_named_factory_selector.describednamed.current"="b" ".vehicle" r0
    .traceevent "V" 6 "R" "S" "a" 1 16 16 0 "name" ""
    load r2,1
-   settp a1,256
+   setflags a1,256
    swap r3,a1
-   srcfprocsel r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
+   resolvefactory r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
    swap a1,r3
    .traceevent "F" 4 "R" "O" "r" 4 16 16 0 "§factory.from_name" ""
@@ -118,9 +118,9 @@ describedNamed() .locals=5
    .srcstep 17 17 17 "inline_test_named_factory_selector.crexx" 24 3 26 "  return current.describe()"
    .traceevent "V" 6 "R" "O" "r" 0 17 17 0 "current" ""
    load r3,1
-   settp r0,256
+   setflags r0,256
    swap r4,r0
-   srcmethodsel r2,r4,"rxsig1|describe|.string|"
+   resolvemethod r2,r4,"rxsig1|describe|.string|"
    dcall r2,r2,r3
    swap r0,r4
    .traceevent "F" 4 "R" "S" "r" 2 17 17 0 "describe" ""
@@ -133,7 +133,7 @@ describedNamed() .locals=5
    .srcstep 24 24 17 "inline_test_named_factory_selector.crexx" 36 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_named_factory_selector.car"
+   objtype r1,"inline_test_named_factory_selector.car"
    numsci 18,1,1
    .srcstep 21 21 17 "inline_test_named_factory_selector.crexx" 37 9 23 "    arg name = .string"
    .meta "inline_test_named_factory_selector.car.§factory.name"="b" ".string" a1
@@ -142,7 +142,7 @@ describedNamed() .locals=5
    .traceevent "V" 6 "R" "S" "a" 1 22 22 0 "name" ""
    concat r3,"default:",a1
    .traceevent "O" 4 "R" "S" "r" 3 22 22 0 "" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,r3
    unlink r2
    .srcstep 23 23 17 "inline_test_named_factory_selector.crexx" 39 5 11 "    return"
@@ -156,7 +156,7 @@ describedNamed() .locals=5
    .srcstep 28 28 17 "inline_test_named_factory_selector.crexx" 41 3 21 "  from_name: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_named_factory_selector.car"
+   objtype r1,"inline_test_named_factory_selector.car"
    numsci 18,1,1
    .srcstep 25 25 17 "inline_test_named_factory_selector.crexx" 42 9 23 "    arg name = .string"
    .meta "inline_test_named_factory_selector.car.§factory.from_name.name"="b" ".string" a1
@@ -165,7 +165,7 @@ describedNamed() .locals=5
    .traceevent "V" 6 "R" "S" "a" 1 26 26 0 "name" ""
    concat r3,"named:",a1
    .traceevent "O" 4 "R" "S" "r" 3 26 26 0 "" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,r3
    unlink r2
    .srcstep 27 27 17 "inline_test_named_factory_selector.crexx" 44 5 11 "    return"
@@ -177,11 +177,11 @@ describedNamed() .locals=5
 §inline_test_named_factory_selector.car.describe() .locals=2
    .meta "inline_test_named_factory_selector.car.describe"="b" ".string" §inline_test_named_factory_selector.car.describe() ""
    .srcstep 30 30 17 "inline_test_named_factory_selector.crexx" 46 3 29 "  describe: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 29 29 17 "inline_test_named_factory_selector.crexx" 47 5 17 "    return _name"
    .meta "inline_test_named_factory_selector.car.describe.§this"="b" ".car" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 29 29 0 "_name" ""
    ret r1
    .meta "inline_test_named_factory_selector.car.describe.§this"

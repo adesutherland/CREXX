@@ -57,7 +57,7 @@ def instrument(source: str) -> str:
         source += f"        on signal {name.lower()} as original\n"
         source += "          call pool.setString('_TEST_RAW_MODULE',original.module() as .string)\n"
         source += "          call pool.setString('_TEST_RAW_ADDRESS',original.address() as .string)\n"
-        source += f'          assembler signalorigin "{name}",message,original\n'
+        source += f'          assembler sigraiseat "{name}",message,original\n'
         source += "          return\n        end\n      end\n"
     source += "      otherwise nop\n    end\n    return\n"
     if handlers not in source:
@@ -66,7 +66,7 @@ def instrument(source: str) -> str:
 
 
 def consumer(builder: str) -> str:
-    installs = "\n".join(f'  assembler sigcalla caught(),"{name}"' for name in NAMES)
+    installs = "\n".join(f'  assembler sigtrap caught(),"{name}"' for name in NAMES)
     return f'''/* TEST ONLY: synthetic errors, unchanged production relay handlers. */
 options levelb comments_dash numeric_classic
 import rxfnsb

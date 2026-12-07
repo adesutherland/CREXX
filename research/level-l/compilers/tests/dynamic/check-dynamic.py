@@ -130,8 +130,8 @@ def catalogue_shape(text):
     for use in uses:
         scope, base = use.groups(); base = int(base)
         setup = before[max(0, use.start() - 400):use.start()]
-        assert re.search(rf'^mkref r{base + 2},g[1-9]\d*$', setup, re.M), 'scope borrows a stable catalogue global'
-        assert f'load r{base},3' in setup and f'settp r{base + 3},512' in setup, 'resource-base optional argument remains absent'
+        assert re.search(rf'^refmake r{base + 2},g[1-9]\d*$', setup, re.M), 'scope borrows a stable catalogue global'
+        assert f'load r{base},3' in setup and f'setflags r{base + 3},512' in setup, 'resource-base optional argument remains absent'
         tail = before[use.end():]
         bound = re.search(r'^call r\d+,llcdynamic\.scope\.bindcatalogue\(\),r\d+$', tail, re.M)
         if declarations:
@@ -159,7 +159,7 @@ def dynamic_shape(text):
         flag, base = re.fullmatch(r'call (r\d+),llctarget\.clausepending\(\),(r\d+)', rows[index]).groups()
         argument = 'r' + str(int(base[1:]) + 1)
         assert re.fullmatch(r'copy ' + argument + r',r\d+', rows[index - 3]), 'one existing context-reference copy'
-        assert rows[index - 2:index] == [f'load {base},1', f'settp {argument},768'], 'one required predicate argument'
+        assert rows[index - 2:index] == [f'load {base},1', f'setflags {argument},768'], 'one required predicate argument'
         assert rows[index + 1] == f'null {argument}', 'predicate argument cleanup'
         idle = re.fullmatch(r'brf (llcomplete\d+_\d+_idle),' + flag, rows[index + 2])
         assert idle and rows[index + 3] == 'bpoff', 'idle branches before TRACE suspension'

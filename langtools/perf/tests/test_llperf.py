@@ -90,7 +90,7 @@ def main() -> int:
             "§demo.cls.hot() .locals=4\n"
             "   copy r2,a1\n"
             "   copy a1,r2\n"
-            "   linkattr1 r1,a1,3\n"
+            "   attrlink r1,a1,3\n"
             "   copy r3,r1\n"
             "   ret\n",
             encoding="utf-8",

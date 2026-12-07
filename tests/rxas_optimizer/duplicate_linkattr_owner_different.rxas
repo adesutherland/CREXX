@@ -2,22 +2,22 @@
 
 main() .locals=10
     setattrs r0,1
-    linkattr1 r5,r0,1
+    attrlink r5,r0,1
     load r6,"payload"
     scopy r5,r6
     unlink r5
 
     setattrs r7,1
-    linkattr1 r8,r7,1
+    attrlink r8,r7,1
     load r9,"payload"
     scopy r8,r9
     unlink r8
 
-    linkattr1 r1,r0,1
+    attrlink r1,r0,1
     scopy r2,r1
     unlink r1
 
-    linkattr1 r3,r7,1
+    attrlink r3,r7,1
     scopy r4,r3
     unlink r3
 

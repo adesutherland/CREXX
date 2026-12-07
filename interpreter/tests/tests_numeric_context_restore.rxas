@@ -56,7 +56,7 @@ branch_caught:
     brf fail_branch,r0
 
     setnumdgts 9
-    sigbrv branch_value_caught,r4,"OTHER"
+    sigcatch branch_value_caught,r4,"OTHER"
     call signal_child()
     br fail_branch_value
 branch_value_caught:

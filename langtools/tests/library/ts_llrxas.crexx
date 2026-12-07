@@ -65,7 +65,7 @@ main: procedure = .int
   call target.recordline('load r2,5'); call target.recordline('say r2')
   call target.window(5,3)
   call target.recordline('load r5,1'); call target.recordline('copy r6,r2')
-  call target.recordline('settp r6,768'); call target.recordline('call r0,callee(),r5')
+  call target.recordline('setflags r6,768'); call target.recordline('call r0,callee(),r5')
   call target.recordline('null r6'); call target.recordline('ret')
   result = target.finish()
   failures = failures + check(result.valid(),'count/argument call window accepted')

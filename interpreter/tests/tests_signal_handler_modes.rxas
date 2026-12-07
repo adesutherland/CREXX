@@ -28,7 +28,7 @@ branch_hit:
     br branch_after
 
 mode_handler() .locals=1
-    linkattr1 r0,a1,5
+    attrlink r0,a1,5
     sayx "mode-callbr-handler: "
     say r0
     ret

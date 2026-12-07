@@ -3,7 +3,7 @@
 main() .locals=2
     sigbr caught,"INVALID_ARGUMENTS"
     load r1,"not an event"
-    signalorigin "OTHER",r0,r1
+    sigraiseat "OTHER",r0,r1
     say "FAIL: invalid origin resumed"
     ret 1
 caught:

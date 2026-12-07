@@ -35,12 +35,12 @@ bind: procedure = .void
   arg expose owner = .packedholder, expose replacement = .binary
   /* packedholder has exactly one field. This replaces attribute binding,
    * rather than assigning new binary bytes into its original storage. */
-  assembler linktoattr1 1,owner,replacement
+  assembler attrlinkto 1,owner,replacement
   return
 
 restore: procedure = .void
   arg expose owner = .packedholder
-  assembler unlinkattr1 1,owner
+  assembler attrunlink 1,owner
   return
 
 packedholder: class

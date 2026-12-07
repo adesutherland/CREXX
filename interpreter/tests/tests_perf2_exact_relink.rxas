@@ -8,15 +8,15 @@
 main() .locals=32
     /* Exact R1a shape preserves valid reference alias/write-through behavior. */
     load r1,"target-a"
-    mkref r2,r1
+    refmake r2,r1
     load r3,"destination-base"
     load r4,"old-target"
-    mkref r5,r4
-    linkref r3,r5
+    refmake r5,r4
+    reflink r3,r5
     .srcstep 1 1 14 "perf2_exact_relink.rxas" 20 5 28 "exact reference relink"
     unlink r3
     .traceevent "V" 3 "R" "R" "r" 3 1 1 0 "unlinked_destination" ""
-    linkref r3,r2
+    reflink r3,r2
     .traceevent "V" 3 "R" "R" "r" 3 1 1 0 "relinked_destination" ""
     load r3,"target-a-updated"
     seq r0,r1,"target-a-updated"
@@ -29,15 +29,15 @@ main() .locals=32
 
     /* Invalid references fail after the destination has been unlinked. */
     load r6,"invalid-target"
-    mkref r7,r6
-    endlife r6
+    refmake r7,r6
+    refexpire r6
     load r8,"invalid-base"
     load r9,"previous-target"
-    mkref r10,r9
-    linkref r8,r10
+    refmake r10,r9
+    reflink r8,r10
     sigbr invalid_reference_caught,"REFERENCE_INVALID"
     unlink r8
-    linkref r8,r7
+    reflink r8,r7
     br fail_invalid_reference_signal
 invalid_reference_caught:
     seq r0,r8,"invalid-base"
@@ -48,11 +48,11 @@ invalid_reference_caught:
 
     /* A non-reference source has the same unlink-first failure state. */
     load r11,"nonref-base"
-    linkref r11,r10
+    reflink r11,r10
     load r12,"plain-source"
     sigbr nonreference_caught,"REFERENCE_INVALID"
     unlink r11
-    linkref r11,r12
+    reflink r11,r12
     br fail_nonreference_signal
 nonreference_caught:
     seq r0,r11,"nonref-base"
@@ -60,10 +60,10 @@ nonreference_caught:
 
     /* A different LINKREF destination is not an R1a candidate. */
     load r13,"separate-unlink-base"
-    linkref r13,r10
+    reflink r13,r10
     load r14,"separate-link-base"
     unlink r13
-    linkref r14,r2
+    reflink r14,r2
     seq r0,r13,"separate-unlink-base"
     brf fail_nonmatching_unlink,r0
     load r14,"nonmatching-write"
@@ -75,7 +75,7 @@ nonreference_caught:
     load r15,"same-register-base"
     sigbr same_register_caught,"REFERENCE_INVALID"
     unlink r15
-    linkref r15,r15
+    reflink r15,r15
     br fail_same_register_signal
 same_register_caught:
     seq r0,r15,"same-register-base"
@@ -84,12 +84,12 @@ same_register_caught:
     /* Breakpoint mode must observe UNLINK and LINKREF independently. */
     load r16,"breakpoint-base"
     load r18,"breakpoint-target"
-    mkref r19,r18
+    refmake r19,r18
     load g0,0
     sigcall breakpoint_handler(),"BREAKPOINT"
     bpon
     unlink r16
-    linkref r16,r19
+    reflink r16,r19
     bpoff
     ieq r0,g0,3
     brf fail_breakpoint_fallback,r0

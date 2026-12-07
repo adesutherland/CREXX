@@ -52,7 +52,7 @@ main() .locals=5
    .traceevent "A" 6 "R" "S" "r" 1 7 7 0 "text" ""
    .srcstep 8 8 17 "arg_semantics_scalar.crexx" 13 3 36 "  say \"str-read=\" || readText(text)"
    .traceevent "V" 6 "R" "S" "r" 1 8 8 0 "text" ""
-   settp r1,256
+   setflags r1,256
    call1 r2,readText(),r1
    .traceevent "F" 4 "R" "S" "r" 2 8 8 0 "readtext" ""
    concat r4,"str-read=",r2
@@ -60,7 +60,7 @@ main() .locals=5
    say r4
    .srcstep 9 9 17 "arg_semantics_scalar.crexx" 14 3 36 "  say \"str-mut=\" || shoutText(text)"
    .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "text" ""
-   settp r1,256
+   setflags r1,256
    call1 r2,shoutText(),r1
    .traceevent "F" 4 "R" "S" "r" 2 9 9 0 "shouttext" ""
    concat r4,"str-mut=",r2
@@ -74,7 +74,7 @@ main() .locals=5
    .srcstep 11 11 17 "arg_semantics_scalar.crexx" 16 3 39 "  say \"str-temp=\" || shoutText(\"temp\")"
    load r4,"temp"
    .traceevent "L" 4 "R" "S" "r" 4 11 11 0 "" ""
-   settp r4,768
+   setflags r4,768
    call1 r2,shoutText(),r4
    .traceevent "F" 4 "R" "S" "r" 2 11 11 0 "shouttext" ""
    concat r4,"str-temp=",r2
@@ -149,7 +149,7 @@ shoutText() .locals=3
    numsci 18,1,1
    .srcstep 28 28 17 "arg_semantics_scalar.crexx" 38 7 21 "  arg text = .string"
    .meta "arg_semantics_scalar.shouttext.text"="b" ".string" r0
-   brtpandt l103c,a1,512
+   brflags l103c,a1,512
    scopy r0,a1
    br l103d
 l103c:
@@ -158,7 +158,7 @@ l103d:
    .srcstep 29 29 17 "arg_semantics_scalar.crexx" 39 3 21 "  text = upper(text)"
    .traceevent "V" 6 "R" "S" "r" 0 29 29 0 "text" ""
    load r1,1
-   settp r0,256
+   setflags r0,256
    swap r2,r0
    call r2,rxfnsb.upper(),r1
    swap r0,r2

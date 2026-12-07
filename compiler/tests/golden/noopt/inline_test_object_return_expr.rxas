@@ -15,20 +15,20 @@ main() .locals=4
    .srcstep 2 2 17 "inline_test_object_return_expr.crexx" 5 3 36 "  say describeBox(buildBox(\"seed\"))"
    load r3,"seed"
    .traceevent "L" 4 "R" "S" "r" 3 2 2 0 "" ""
-   settp r3,768
+   setflags r3,768
    call1 r1,buildBox(),r3
    .traceevent "F" 4 "R" "O" "r" 1 2 2 0 "buildbox" ""
-   settp r1,256
+   setflags r1,256
    call1 r3,describeBox(),r1
    .traceevent "F" 4 "R" "S" "r" 3 2 2 0 "describebox" ""
    say r3
    .srcstep 3 3 17 "inline_test_object_return_expr.crexx" 6 3 36 "  say describeBox(buildBox(\"temp\"))"
    load r1,"temp"
    .traceevent "L" 4 "R" "S" "r" 1 3 3 0 "" ""
-   settp r1,768
+   setflags r1,768
    call1 r3,buildBox(),r1
    .traceevent "F" 4 "R" "O" "r" 3 3 3 0 "buildbox" ""
-   settp r3,256
+   setflags r3,256
    call1 r1,describeBox(),r3
    .traceevent "F" 4 "R" "S" "r" 1 3 3 0 "describebox" ""
    say r1
@@ -46,7 +46,7 @@ buildBox() .locals=4
    .srcstep 8 8 17 "inline_test_object_return_expr.crexx" 12 3 24 "  value = .Box(initial)"
    .meta "inline_test_object_return_expr.buildbox.value"="b" ".box" r1
    .traceevent "V" 6 "R" "S" "a" 1 8 8 0 "initial" ""
-   settp a1,256
+   setflags a1,256
    call1 r1,§inline_test_object_return_expr.box.§factory(),a1
    .traceevent "F" 4 "R" "O" "r" 1 8 8 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 1 8 8 0 "value" ""
@@ -64,7 +64,7 @@ describeBox() .locals=4
    .meta "inline_test_object_return_expr.describebox.value"="b" ".box" a1
    .srcstep 12 12 17 "inline_test_object_return_expr.crexx" 17 3 23 "  return value.getName()"
    .traceevent "V" 6 "R" "O" "a" 1 12 12 0 "value" ""
-   settp a1,256
+   setflags a1,256
    call1 r3,§inline_test_object_return_expr.box.getname(),a1
    .traceevent "F" 4 "R" "S" "r" 3 12 12 0 "getname" ""
    ret r3
@@ -75,14 +75,14 @@ describeBox() .locals=4
    .srcstep 17 17 17 "inline_test_object_return_expr.crexx" 22 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_object_return_expr.box"
+   objtype r1,"inline_test_object_return_expr.box"
    numsci 18,1,1
    .srcstep 14 14 17 "inline_test_object_return_expr.crexx" 23 9 26 "    arg initial = .string"
    .meta "inline_test_object_return_expr.box.§factory.initial"="b" ".string" a1
    .meta "inline_test_object_return_expr.box.§factory.§factory"="b" ".box" r1
    .srcstep 15 15 17 "inline_test_object_return_expr.crexx" 24 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 15 15 0 "initial" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 16 16 17 "inline_test_object_return_expr.crexx" 25 5 11 "    return"
@@ -94,11 +94,11 @@ describeBox() .locals=4
 §inline_test_object_return_expr.box.getname() .locals=2
    .meta "inline_test_object_return_expr.box.getname"="b" ".string" §inline_test_object_return_expr.box.getname() ""
    .srcstep 19 19 17 "inline_test_object_return_expr.crexx" 27 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 18 18 17 "inline_test_object_return_expr.crexx" 28 5 16 "    return name"
    .meta "inline_test_object_return_expr.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "name" ""
    ret r1
    .meta "inline_test_object_return_expr.box.getname.§this"

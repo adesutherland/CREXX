@@ -552,7 +552,7 @@ static walker_result emit_walker(walker_direction direction,
 
                     if (node->is_opt_arg) { /* Optional Argument */
                         /* If the register flag is set then an argument was specified */
-                        temp1 = mprintf("   brtpandt l%da,%c%d,%d\n",
+                        temp1 = mprintf("   brflags l%da,%c%d,%d\n",
                                         child1->node_number,
                                         node->register_type,
                                         node->register_num,
@@ -573,7 +573,7 @@ static walker_result emit_walker(walker_direction direction,
                             output_append_text(node->output, temp1);
                             free(temp1);
                         }
-                        temp1 = mprintf("   settp %c%d,0\n",
+                        temp1 = mprintf("   setflags %c%d,0\n",
                                         child1->register_type,
                                         child1->register_num);
                         output_append_text(node->output, temp1);
@@ -597,9 +597,9 @@ static walker_result emit_walker(walker_direction direction,
                                 temp1 = mprintf(
                                         "   br l%dd\n"
                                         "l%da:\n"
-                                        "   brtpandt l%dc,%c%d,%d\n"
+                                        "   brflags l%dc,%c%d,%d\n"
                                         "   %scopy %c%d,%c%d\n"
-                                        "   settp %c%d,%d\n"
+                                        "   setflags %c%d,%d\n"
                                         "   br l%dd\n"
                                         "l%dc:\n"
                                         "   swap %c%d,%c%d\n"
@@ -622,7 +622,7 @@ static walker_result emit_walker(walker_direction direction,
                                 temp1 = mprintf("   br l%db\n"
                                                 "l%da:\n"
                                                 "   %scopy %c%d,%c%d\n"
-                                                "   settp %c%d,%d\n"
+                                                "   setflags %c%d,%d\n"
                                                 "l%db:\n",
                                                 child1->node_number, /* br l%db */
                                                 child1->node_number, /* l%da: */
@@ -648,7 +648,7 @@ static walker_result emit_walker(walker_direction direction,
 
                         /* Only worry about it if it is a big register */
                         if (is_large_value(node)) {
-                            temp1 = mprintf("   brtpandt l%dc,%c%d,%d\n"
+                            temp1 = mprintf("   brflags l%dc,%c%d,%d\n"
                                             "   %scopy %c%d,%c%d\n"
                                             "   br l%dd\n"
                                             "l%dc:\n"
@@ -751,7 +751,7 @@ static walker_result emit_walker(walker_direction direction,
 
             case OP_ARG_EXISTS:
                 if (!node->output) node->output = output_f();
-                temp1 = mprintf("   getandtp %c%d,%c%d,%d\n",
+                temp1 = mprintf("   getflags %c%d,%c%d,%d\n",
                                 node->register_type,
                                 node->register_num,
                                 node->symbolNode->symbol->register_type,
@@ -795,7 +795,7 @@ static walker_result emit_walker(walker_direction direction,
                         temp2 = format_constant(child1->value_type, child1);
                         temp1 = mprintf("   getattrs %c%d,a1,0\n"
                                         "   ichkrng %s,1,%c%d\n"
-                                        "   linkattr1 %c%d,a1,%s\n",
+                                        "   attrlink %c%d,a1,%s\n",
                                         node->register_type, node->register_num,
                                         temp2,
                                         node->register_type, node->register_num,
@@ -806,7 +806,7 @@ static walker_result emit_walker(walker_direction direction,
                         /* Child is a register. */
                         temp1 = mprintf("   getattrs %c%d,a1,0\n"
                                         "   ichkrng %c%d,1,%c%d\n"
-                                        "   linkattr1 %c%d,a1,%c%d\n",
+                                        "   attrlink %c%d,a1,%c%d\n",
                                         node->register_type, node->register_num,
                                         child1->register_type, child1->register_num,
                                         node->register_type, node->register_num,
@@ -1002,13 +1002,13 @@ static walker_result emit_walker(walker_direction direction,
                         unsigned int mask = class_attribute_flag_mask(node->symbolNode->symbol);
 
                         if (index == 0) {
-                            temp1 = mprintf("   getandtp %c%d,%c%d,%u\n",
+                            temp1 = mprintf("   getflags %c%d,%c%d,%u\n",
                                             node->register_type, node->register_num,
                                             this_type, this_num,
                                             mask);
                         } else {
-                            temp1 = mprintf("   linkattr1 r%d,%c%d,%d\n"
-                                            "   getandtp %c%d,r%d,%u\n"
+                            temp1 = mprintf("   attrlink r%d,%c%d,%d\n"
+                                            "   getflags %c%d,r%d,%u\n"
                                             "   unlink r%d\n",
                                             node->additional_registers,
                                             this_type, this_num, index,
@@ -1057,7 +1057,7 @@ static walker_result emit_walker(walker_direction direction,
                             output_append_text(node->output, temp1);
                             free(temp1);
                         } else {
-                            temp1 = mprintf("   linkattr1 %c%d,%c%d,%d\n",
+                            temp1 = mprintf("   attrlink %c%d,%c%d,%d\n",
                                             link_reg_type, link_reg_num,
                                             this_type, this_num, index);
                             output_append_text(node->output, temp1);
@@ -1139,7 +1139,7 @@ static walker_result emit_walker(walker_direction direction,
                                             link_reg_num,
                                             this_type, this_num);
                         } else {
-                            temp1 = mprintf("   linkattr1 r%d,%c%d,%d\n",
+                            temp1 = mprintf("   attrlink r%d,%c%d,%d\n",
                                             link_reg_num,
                                             this_type, this_num, index);
                         }
@@ -1258,7 +1258,7 @@ static walker_result emit_walker(walker_direction direction,
                             }
                             if (node->symbolNode->symbol->dim_elements[ast_chdi(child1)]) {
                                 temp1 = mprintf("   setattrs %c%d,%d\n"
-                                                "   linkattr1 r%d,%c%d,%s\n",
+                                                "   attrlink r%d,%c%d,%s\n",
                                                 from_reg_type, from_reg_num,
                                                 node->symbolNode->symbol->dim_elements[ast_chdi(child1)],
                                                 node->register_num,
@@ -1266,7 +1266,7 @@ static walker_result emit_walker(walker_direction direction,
                                                 temp2);
                             } else {
                                 temp1 = mprintf("   minattrs %c%d,%s\n"
-                                                "   linkattr1 r%d,%c%d,%s\n",
+                                                "   attrlink r%d,%c%d,%s\n",
                                                 from_reg_type, from_reg_num,
                                                 temp2,
                                                 node->register_num,
@@ -1276,7 +1276,7 @@ static walker_result emit_walker(walker_direction direction,
                         } else if (node->symbolNode->symbol->dim_elements[ast_chdi(child1)]) {
                             if (base == 1) {
                                 temp1 = mprintf("   setattrs %c%d,%d\n"
-                                                "   linkattr1 r%d,%c%d,%c%d\n",
+                                                "   attrlink r%d,%c%d,%c%d\n",
                                                 from_reg_type, from_reg_num,
                                                 node->symbolNode->symbol->dim_elements[ast_chdi(child1)],
                                                 node->register_num,
@@ -1285,7 +1285,7 @@ static walker_result emit_walker(walker_direction direction,
                             } else {
                                 temp1 = mprintf("   setattrs %c%d,%d\n"
                                                 "   iadd r%d,%c%d,%d\n"
-                                                "   linkattr1 r%d,%c%d,r%d\n",
+                                                "   attrlink r%d,%c%d,r%d\n",
                                                 from_reg_type, from_reg_num,
                                                 node->symbolNode->symbol->dim_elements[ast_chdi(child1)],
                                                 math_reg,
@@ -1298,7 +1298,7 @@ static walker_result emit_walker(walker_direction direction,
                         } else {
                             if (base == 1) {
                                 temp1 = mprintf("   minattrs %c%d,%c%d\n"
-                                                "   linkattr1 r%d,%c%d,%c%d\n",
+                                                "   attrlink r%d,%c%d,%c%d\n",
                                                 from_reg_type, from_reg_num,
                                                 child1->register_type, child1->register_num,
                                                 node->register_num,
@@ -1307,7 +1307,7 @@ static walker_result emit_walker(walker_direction direction,
                             } else {
                                 temp1 = mprintf("   iadd r%d,%c%d,%d\n"
                                                 "   minattrs %c%d,r%d\n"
-                                                "   linkattr1 r%d,%c%d,r%d\n",
+                                                "   attrlink r%d,%c%d,r%d\n",
                                                 math_reg,
                                                 child1->register_type, child1->register_num,
                                                 1 - base,
@@ -1391,7 +1391,7 @@ static walker_result emit_walker(walker_direction direction,
                                                               node->node_string_length,
                                                               1,
                                                               0);
-                    temp1 = mprintf("   setobjuninit %c%d,\"%s\"\n",
+                    temp1 = mprintf("   objuninit %c%d,\"%s\"\n",
                                     ret_type,
                                     ret_num,
                                     class_name ? class_name : "");
@@ -1498,9 +1498,9 @@ static walker_result emit_walker(walker_direction direction,
                     node->child && node->child->register_type == 'r' &&
                     node->child->register_num >= 0 && node->node_string &&
                     ((node->node_string_length == 7 &&
-                      strncasecmp(node->node_string, "linkref", 7) == 0) ||
-                     (node->node_string_length == 9 &&
-                      strncasecmp(node->node_string, "linkattr1", 9) == 0))) {
+                      strncasecmp(node->node_string, "reflink", 7) == 0) ||
+                     (node->node_string_length == 8 &&
+                      strncasecmp(node->node_string, "attrlink", 8) == 0))) {
                     char *unlink_line;
 
                     if (node->branch_cleanup) f_output(node->branch_cleanup);
@@ -1535,7 +1535,7 @@ static walker_result emit_walker(walker_direction direction,
                                                               child2->node_string_length,
                                                               1,
                                                               0);
-                    temp1 = mprintf("   setobjuninit %c%d,\"%s\"\n",
+                    temp1 = mprintf("   objuninit %c%d,\"%s\"\n",
                                     child1->register_num < 0 && child1->symbolNode && child1->symbolNode->symbol ?
                                             child1->symbolNode->symbol->register_type : child1->register_type,
                                     child1->register_num < 0 && child1->symbolNode && child1->symbolNode->symbol ?
@@ -1621,13 +1621,13 @@ static walker_result emit_walker(walker_direction direction,
                         unsigned int mask = class_attribute_flag_mask(child1->symbolNode->symbol);
 
                         if (index == 0) {
-                            temp1 = mprintf("   settpmask %c%d,%c%d,%u\n",
+                            temp1 = mprintf("   setflags %c%d,%c%d,%u\n",
                                             this_type, this_num,
                                             child2->register_type, child2->register_num,
                                             mask);
                         } else {
-                            temp1 = mprintf("   linkattr1 %c%d,%c%d,%d\n"
-                                            "   settpmask %c%d,%c%d,%u\n"
+                            temp1 = mprintf("   attrlink %c%d,%c%d,%d\n"
+                                            "   setflags %c%d,%c%d,%u\n"
                                             "   unlink %c%d\n",
                                             child1->register_type, child1->register_num,
                                             this_type, this_num,
@@ -1660,13 +1660,13 @@ static walker_result emit_walker(walker_direction direction,
                                             child1->register_type, child1->register_num);
                         }
                     } else if (strcmp(tp_prefix, "i") == 0) {
-                        temp1 = mprintf("   isetattr1 %c%d,%d,%c%d\n",
+                        temp1 = mprintf("   attrseti %c%d,%d,%c%d\n",
                                         this_type, this_num,
                                         index,
                                         child2->register_type, child2->register_num);
                     } else {
                         if (class_attribute_is_complex(child1->symbolNode->symbol)) {
-                            temp1 = mprintf("   linkattr1 %c%d,%c%d,%d\n"
+                            temp1 = mprintf("   attrlink %c%d,%c%d,%d\n"
                                             "   %scopy %c%d,%c%d\n"
                                             "   unlink %c%d\n",
                                             child1->register_type, child1->register_num,
@@ -1677,7 +1677,7 @@ static walker_result emit_walker(walker_direction direction,
                                             child2->register_type, child2->register_num,
                                             child1->register_type, child1->register_num);
                         } else {
-                            temp1 = mprintf("   linkattr1 %c%d,%c%d,%d\n"
+                            temp1 = mprintf("   attrlink %c%d,%c%d,%d\n"
                                             "   %scopy %c%d,%c%d\n"
                                             "   unlink %c%d\n",
                                             child1->register_type, child1->register_num,
@@ -1753,8 +1753,8 @@ static walker_result emit_walker(walker_direction direction,
                     value_prefix = array_value_copy_prefix(child2, child1);
                     temp1 = mprintf("   getattrs r%d,%c%d,0\n"
                                     "   iadd r%d,r%d,1\n"
-                                    "   insattrs1 %c%d,r%d,1\n"
-                                    "   linkattr1 r%d,%c%d,r%d\n"
+                                    "   attrins %c%d,r%d,1\n"
+                                    "   attrlink r%d,%c%d,r%d\n"
                                     "   %scopy r%d,%c%d\n"
                                     "   unlink r%d\n",
                                     index_reg,
@@ -1785,8 +1785,8 @@ static walker_result emit_walker(walker_direction direction,
                     link_reg = node->additional_registers;
                     value_prefix = array_value_copy_prefix(child2, child1);
                     index = register_operand(child3, TP_INTEGER);
-                    temp1 = mprintf("   insattrs1 %c%d,%s,1\n"
-                                    "   linkattr1 r%d,%c%d,%s\n"
+                    temp1 = mprintf("   attrins %c%d,%s,1\n"
+                                    "   attrlink r%d,%c%d,%s\n"
                                     "   %scopy r%d,%c%d\n"
                                     "   unlink r%d\n",
                                     child1->register_type, child1->register_num, index,
@@ -1814,7 +1814,7 @@ static walker_result emit_walker(walker_direction direction,
 
                     index = register_operand(child2, TP_INTEGER);
                     count = child3 ? register_operand(child3, TP_INTEGER) : strdup("1");
-                    temp1 = mprintf("   delattrs1 %c%d,%s,%s\n",
+                    temp1 = mprintf("   attrdel %c%d,%s,%s\n",
                                     child1->register_type, child1->register_num,
                                     index, count);
                     output_append_text(node->output, temp1);
@@ -1847,7 +1847,7 @@ static walker_result emit_walker(walker_direction direction,
                                     "   iadd r%d,r%d,1\n"
                                     "   ilte r%d,r%d,0\n"
                                     "   brt l%darrayremoveend,r%d\n"
-                                    "   delattrs1 %c%d,%s,r%d\n"
+                                    "   attrdel %c%d,%s,r%d\n"
                                     "l%darrayremoveend:\n",
                                     count_reg, last, first,
                                     count_reg, count_reg,

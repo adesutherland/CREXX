@@ -51,7 +51,7 @@ RXVM_HANDLER(MINATTRS_REG_INT_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
             if (rxvm_insert_attributes1_checked(op1R, op2RI, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -61,7 +61,7 @@ RXVM_HANDLER(INSATTRS1_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
             if (rxvm_insert_attributes1_checked(op1R, op2RI, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -71,7 +71,7 @@ RXVM_HANDLER(INSATTRS1_REG_REG_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_INT_REG, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
             if (rxvm_insert_attributes1_checked(op1R, op2I, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -81,7 +81,7 @@ RXVM_HANDLER(INSATTRS1_REG_INT_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_INT_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
             if (rxvm_insert_attributes1_checked(op1R, op2I, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -91,7 +91,7 @@ RXVM_HANDLER(INSATTRS1_REG_INT_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
             if (rxvm_delete_attributes1_checked(op1R, op2RI, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -101,7 +101,7 @@ RXVM_HANDLER(DELATTRS1_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
             if (rxvm_delete_attributes1_checked(op1R, op2RI, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -111,7 +111,7 @@ RXVM_HANDLER(DELATTRS1_REG_REG_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_INT_REG, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
             if (rxvm_delete_attributes1_checked(op1R, op2I, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -121,7 +121,7 @@ RXVM_HANDLER(DELATTRS1_REG_INT_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_INT_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
             if (rxvm_delete_attributes1_checked(op1R, op2I, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);

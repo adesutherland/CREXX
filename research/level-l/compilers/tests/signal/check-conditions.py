@@ -37,7 +37,7 @@ def shapes(text, source, target):
     body = unit(text)
     all_pushes = list(re.finditer(r'^\s*sigpush\s+"([^"\n]+)"\s*$', body, re.M))
     pushes = [item for item in all_pushes if item[1] != 'BREAKPOINT']
-    installs = list(re.finditer(r'^\s*sigbrv\s+[^,\n]+,[^,\n]+,"([^"\n]+)"\s*$', body, re.M))
+    installs = list(re.finditer(r'^\s*sigcatch\s+[^,\n]+,[^,\n]+,"([^"\n]+)"\s*$', body, re.M))
     assert pushes and installs and {item[1] for item in pushes} == {item[1] for item in installs}, 'save and branch-install the same source-frame condition tags'
     assert max(item.start() for item in pushes) < min(item.start() for item in installs), 'save every outer condition policy before any branch handler snapshots the stack'
     observer_pushes = [item for item in all_pushes if item[1] == 'BREAKPOINT']
@@ -55,8 +55,8 @@ def shapes(text, source, target):
         assert re.search(r'^\s*sigpush\s+"' + tag + r'"\s*$', body, re.M), ('save the outer VM policy', tag)
         assert re.search(r'^\s*sigpop\s+"' + tag + r'"\s*$', text, re.M), ('restore the outer VM policy', tag)
         assert re.search(r'^\s*sighalt\s+"' + tag + r'"\s*$', text, re.M), ('unhandled C relay is nonresumable after saved policy restoration', tag)
-    assert re.search(r'^\s*sigbrv\s', body, re.M), 'VM entry binds the original event for the visible cold dispatch'
-    assert re.search(r'^\s*signalorigin\s+"CLASSIC_CONDITION",', text, re.M), 'unselected/untyped event relays its owned payload and source'
+    assert re.search(r'^\s*sigcatch\s', body, re.M), 'VM entry binds the original event for the visible cold dispatch'
+    assert re.search(r'^\s*sigraiseat\s+"CLASSIC_CONDITION",', text, re.M), 'unselected/untyped event relays its owned payload and source'
     assert not called(body, 'rexxclassicbifs.rexxclassicbif_call'), 'no runtime BIF name dispatcher'
     assert not called(body, 'llctarget.status') and not re.search(r'^\s*exit\s', body, re.M), 'source frame returns full optional completion'
     assert not called(body, 'rexxactivation.rexxactivationarguments.beginclausetime'), 'clock-free condition unit gains no lazy-reset calls'

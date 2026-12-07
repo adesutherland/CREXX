@@ -29,7 +29,7 @@ l109bexprend:
    null r4
    .srcstep 6 6 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    setattrs r4,2
-   linkattr1 r3,r4,1
+   attrlink r3,r4,1
    load r2,20
    .traceevent "L" 4 "R" "I" "r" 2 6 6 0 "" ""
    icopy r3,r2
@@ -37,7 +37,7 @@ l109bexprend:
    unlink r3
    .srcstep 7 7 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    setattrs r4,2
-   linkattr1 r3,r4,2
+   attrlink r3,r4,2
    load r5,30
    .traceevent "L" 4 "R" "I" "r" 5 7 7 0 "" ""
    icopy r3,r5
@@ -59,7 +59,7 @@ l118bexprend:
    null r7
    .srcstep 12 12 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    setattrs r7,2
-   linkattr1 r6,r7,1
+   attrlink r6,r7,1
    load r3,7
    .traceevent "L" 4 "R" "I" "r" 3 12 12 0 "" ""
    icopy r6,r3
@@ -67,7 +67,7 @@ l118bexprend:
    unlink r6
    .srcstep 13 13 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    setattrs r7,2
-   linkattr1 r6,r7,2
+   attrlink r6,r7,2
    load r8,11
    .traceevent "L" 4 "R" "I" "r" 8 13 13 0 "" ""
    icopy r6,r8
@@ -93,7 +93,7 @@ l141bexprend:
    null r10
    .srcstep 19 19 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r10,2
-   linkattr1 r9,r10,1
+   attrlink r9,r10,1
    load r6,1
    .traceevent "L" 4 "R" "I" "r" 6 19 19 0 "" ""
    icopy r9,r6
@@ -101,7 +101,7 @@ l141bexprend:
    unlink r9
    .srcstep 20 20 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r10,2
-   linkattr1 r9,r10,2
+   attrlink r9,r10,2
    load r11,2
    .traceevent "L" 4 "R" "I" "r" 11 20 20 0 "" ""
    icopy r9,r11
@@ -122,7 +122,7 @@ l164bexprend:
    null r13
    .srcstep 25 25 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r13,3
-   linkattr1 r12,r13,1
+   attrlink r12,r13,1
    load r9,1
    .traceevent "L" 4 "R" "I" "r" 9 25 25 0 "" ""
    icopy r12,r9
@@ -130,7 +130,7 @@ l164bexprend:
    unlink r12
    .srcstep 26 26 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r13,3
-   linkattr1 r12,r13,2
+   attrlink r12,r13,2
    load r14,2
    .traceevent "L" 4 "R" "I" "r" 14 26 26 0 "" ""
    icopy r12,r14
@@ -138,7 +138,7 @@ l164bexprend:
    unlink r12
    .srcstep 27 27 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r13,3
-   linkattr1 r12,r13,3
+   attrlink r12,r13,3
    load r15,3
    .traceevent "L" 4 "R" "I" "r" 15 27 27 0 "" ""
    icopy r12,r15
@@ -158,7 +158,7 @@ l182bexprend:
    null r17
    .srcstep 32 32 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
    setattrs r17,2
-   linkattr1 r16,r17,1
+   attrlink r16,r17,1
    load r12,9
    .traceevent "L" 4 "R" "I" "r" 12 32 32 0 "" ""
    icopy r16,r12
@@ -166,7 +166,7 @@ l182bexprend:
    unlink r16
    .srcstep 33 33 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
    setattrs r17,2
-   linkattr1 r16,r17,2
+   attrlink r16,r17,2
    load r18,12
    .traceevent "L" 4 "R" "I" "r" 18 33 33 0 "" ""
    icopy r16,r18

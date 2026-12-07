@@ -50,7 +50,7 @@ main() .locals=18
     brf fail,r0
 
     setattrs g0,1
-    linkattr1 r15,g0,1
+    attrlink r15,g0,1
     load r15,"linked"
     unlink r15
     call r4,global_result()
@@ -93,7 +93,7 @@ global_result() .locals=0
     ret g0
 
 linked_result() .locals=2
-    linkattr1 r1,g0,1
+    attrlink r1,g0,1
     ret r1
 
 recurse() .locals=4

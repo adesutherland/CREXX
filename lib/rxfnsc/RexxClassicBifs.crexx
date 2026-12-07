@@ -551,7 +551,7 @@ rexxclassicbif_checked: procedure = .RexxValue
  *
  * @param pool_ref the installing activation's visible variable pool
  * @param activation_ref the current Classic invocation
- * @param condition the VM event bound by sigbrv
+ * @param condition the VM event bound by sigcatch
  * @return no value; SIGL and a SYNTAX RC are written to the pool
  */
 rexxclassic_signal_record: procedure = .void
@@ -718,7 +718,7 @@ _classic_named_insert: procedure = .string
 /**
  * Identify a typed non-SYNTAX Classic condition from a bound VM event.
  * Zero rejects an untyped or malformed event before policy dispatch.
- * @param condition the VM event bound by sigbrv
+ * @param condition the VM event bound by sigcatch
  * @return Classic policy ID 2..7, or zero for an invalid payload
  */
 rexxclassic_signal_event_id: procedure = .int

@@ -3,17 +3,17 @@
 main() .locals=8
     sighalt "OUT_OF_RANGE"
     setattrs r0,1
-    linkattr1 r5,r0,1
+    attrlink r5,r0,1
     load r6,"payload"
     scopy r5,r6
     unlink r5
     link r7,r0
 
-    linkattr1 r1,r0,1
+    attrlink r1,r0,1
     scopy r2,r1
     unlink r1
 
-    linkattr1 r3,r7,1
+    attrlink r3,r7,1
     scopy r4,r3
     unlink r3
 

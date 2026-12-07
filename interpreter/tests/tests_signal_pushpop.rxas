@@ -68,7 +68,7 @@ non_top_marker_pop() .locals=4
     sigignore "OTHER"
     sigpush "OUT_OF_RANGE"
     sigpush "INVALID_ARGUMENTS"
-    sigbrv non_top_marker_caught,r1,"OUT_OF_RANGE"
+    sigcatch non_top_marker_caught,r1,"OUT_OF_RANGE"
     sigpush "OTHER"
     sighalt "OTHER"
     sigpop "INVALID_ARGUMENTS"
@@ -79,8 +79,8 @@ non_top_marker_caught:
     signal "OTHER"
     signal "OUT_OF_RANGE"
     signal "INVALID_ARGUMENTS"
-    linkattr1 r2,r1,5
-    linkattr1 r3,r2,5
+    attrlink r2,r1,5
+    attrlink r3,r2,5
     seq r0,r3,"non-top marker payload"
     unlink r3
     unlink r2

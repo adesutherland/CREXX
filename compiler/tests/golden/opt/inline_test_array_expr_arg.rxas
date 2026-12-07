@@ -20,7 +20,7 @@ main() .locals=5
    null r2
    .srcstep 3 3 17 "inline_test_array_expr_arg.crexx" 26 3 14 "  pair[1] = 7"
    setattrs r2,2
-   linkattr1 r3,r2,1
+   attrlink r3,r2,1
    load r4,7
    .traceevent "L" 4 "R" "I" "r" 4 3 3 0 "" ""
    icopy r3,r4
@@ -28,7 +28,7 @@ main() .locals=5
    unlink r3
    .srcstep 4 4 17 "inline_test_array_expr_arg.crexx" 27 3 14 "  pair[2] = 9"
    setattrs r2,2
-   linkattr1 r4,r2,2
+   attrlink r4,r2,2
    load r3,9
    .traceevent "L" 4 "R" "I" "r" 3 4 4 0 "" ""
    icopy r4,r3
@@ -38,7 +38,7 @@ main() .locals=5
    .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "pair" ""
    copy r4,r2
 l129bexprend:
-   endlife r2
+   refexpire r2
    .meta "inline_test_array_expr_arg.main.pair"
    copy r0,r4
    .traceevent "A" 6 "R" "I" "r" 0 7 7 0 "__inline_bind_105_0" ""
@@ -47,9 +47,9 @@ l129bexprend:
    copy r1,r0
    .srcstep 9 9 17 "inline_test_array_expr_arg.crexx" 9 3 24 "  pair[1] = pair[1] + 5"
    setattrs r1,2
-   linkattr1 r4,r1,1
+   attrlink r4,r1,1
    setattrs r1,2
-   linkattr1 r3,r1,1
+   attrlink r3,r1,1
    .traceevent "V" 6 "R" "I" "r" 3 9 9 0 "pair" ""
    iadd r2,r3,5
    unlink r3
@@ -59,12 +59,12 @@ l129bexprend:
    unlink r4
    .srcstep 10 10 17 "inline_test_array_expr_arg.crexx" 10 3 16 "  return pair[1]"
    setattrs r1,2
-   linkattr1 r4,r1,1
+   attrlink r4,r1,1
    .traceevent "V" 6 "R" "I" "r" 4 12 12 0 "pair" ""
    icopy r3,r4
    unlink r4
 l123bexprend:
-   endlife r1
+   refexpire r1
    .meta "inline_test_array_expr_arg.main.__inline_bind_105_0"
    itos r3
    say r3

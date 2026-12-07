@@ -114,7 +114,7 @@ unreachable_source_step_reachable:
     ret
 
 endlife_then_independent() .locals=39
-    endlife r36
+    refexpire r36
     load r37,83
     icopy r38,r37
     ieq r9,r38,83
@@ -123,7 +123,7 @@ endlife_then_independent() .locals=39
 copy_before_endlife() .locals=43
     load r39,89
     icopy r40,r39
-    endlife r41
+    refexpire r41
     ieq r42,r40,89
     ret r42
 

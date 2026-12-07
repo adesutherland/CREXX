@@ -191,7 +191,7 @@ def check_provider_shape(text):
     assert methods.count('rexxclassicconfig.rexxclassicconfig.§factory') == 1
     assert methods.count('rexxclassiccontext.rexxclassiccontext.config') >= 1
     assert methods.count('rexxclassiccontext.rexxclassiccontext.pool') >= 2
-    assert not re.search(r'^deref ', text, re.M), 'copied authoritative owner'
+    assert not re.search(r'^refcopy ', text, re.M), 'copied authoritative owner'
     assert '.expose=dropfixture.run' in text
     assert 'context=reference .rexxclassiccontext..rexxclassiccontext,entry=.int' in text
     # Source records remain authored; no compiler-side word/tail loop is emitted.

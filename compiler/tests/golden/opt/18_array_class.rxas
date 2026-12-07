@@ -20,11 +20,11 @@ main() .locals=6
    .srcstep 5 5 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
    setattrs r3,2
    .srcstep 6 6 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   setobjtype r3,"array_class_lib.item"
+   objtype r3,"array_class_lib.item"
    .srcstep 7 7 25 "array_class_lib.crexx" 8 9 16 "        val = v"
    load r4,"Hello"
    .traceevent "L" 4 "R" "S" "r" 4 7 7 0 "" ""
-   linkattr1 r0,r3,1
+   attrlink r0,r3,1
    scopy r0,r4
    unlink r0
    .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§factory" ""
@@ -37,7 +37,7 @@ main() .locals=6
    say "Created ary"
    .srcstep 11 11 17 "18_array_class_main.crexx" 10 1 13 "ary[1] = it1"
    setattrs r1,1
-   linkattr1 r0,r1,1
+   attrlink r0,r1,1
    .traceevent "V" 6 "R" "O" "r" 2 11 11 0 "it1" ""
    copy r0,r2
    .traceevent "A" 6 "R" "O" "r" 0 11 11 0 "ary" ""
@@ -48,7 +48,7 @@ main() .locals=6
    say "Calling process"
    .srcstep 14 14 17 "18_array_class_main.crexx" 13 1 17 "say process(ary)"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "ary" ""
-   settp r1,256
+   setflags r1,256
    call1 r5,process(),r1
    .traceevent "F" 4 "R" "S" "r" 5 14 14 0 "process" ""
    say r5
@@ -85,7 +85,7 @@ l59iffalse:
    .srcstep 22 22 17 "18_array_class_main.crexx" 22 5 17 "    it = items.1"
    .meta "18_array_class_main.process.it"="b" ".item" r0
    minattrs a1,1
-   linkattr1 r4,a1,1
+   attrlink r4,a1,1
    .traceevent "V" 6 "R" "O" "r" 4 22 22 0 "items" ""
    copy r0,r4
    .traceevent "A" 6 "R" "O" "r" 0 22 22 0 "it" ""
@@ -96,8 +96,8 @@ l59iffalse:
    .traceevent "A" 6 "R" "O" "r" 0 23 23 0 "§this" ""
    .srcstep 24 24 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 0 0 0 "§this" ""
-   assertinitialized r0
-   linkattr1 r4,r0,1
+   checkinit r0
+   attrlink r4,r0,1
    .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "val" ""
    copy r2,r4
    .traceevent "A" 6 "R" "S" "r" 2 0 0 0 "val" ""
@@ -121,7 +121,7 @@ l70dostart:
    .traceevent "V" 6 "R" "I" "r" 4 29 29 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 4 29 29 0 "items" ""
    minattrs a1,r4
-   linkattr1 r9,a1,r4
+   attrlink r9,a1,r4
    .traceevent "V" 6 "R" "O" "r" 9 29 29 0 "items" ""
    copy r3,r9
    .traceevent "A" 6 "R" "O" "r" 3 29 29 0 "it_i" ""
@@ -132,8 +132,8 @@ l70dostart:
    .traceevent "A" 6 "R" "O" "r" 3 30 30 0 "§this" ""
    .srcstep 31 31 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
    .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§this" ""
-   assertinitialized r3
-   linkattr1 r9,r3,1
+   checkinit r3
+   attrlink r9,r3,1
    .traceevent "V" 6 "R" "S" "r" 9 0 0 0 "val" ""
    copy r5,r9
    .traceevent "A" 6 "R" "S" "r" 5 0 0 0 "val_i" ""
@@ -148,7 +148,7 @@ l70doinc:
    .srcstep 35 35 17 "18_array_class_main.crexx" 29 5 8 "    end"
    br l70dostart
 l70doend:
-   endlife r3
+   refexpire r3
    .meta "18_array_class_main.process.i"
    .meta "18_array_class_main.process.it_i"
    .meta "18_array_class_main.process.val_i"

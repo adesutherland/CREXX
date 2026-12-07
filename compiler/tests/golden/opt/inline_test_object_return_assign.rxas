@@ -23,14 +23,14 @@ main() .locals=16
    .srcstep 4 4 6 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
    setattrs r5,2
    .srcstep 5 5 6 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
-   setobjtype r5,"inline_test_object_return_assign.box"
+   objtype r5,"inline_test_object_return_assign.box"
    .srcstep 6 6 33 "inline_test_object_return_assign.crexx" 32 9 16 "    arg initial = .string"
    .traceevent "V" 6 "R" "S" "r" 2 6 6 0 "initial" ""
    scopy r4,r2
    .traceevent "A" 6 "R" "S" "r" 4 6 6 0 "initial" ""
    .srcstep 7 7 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 4 7 7 0 "initial" ""
-   linkattr1 r6,r5,1
+   attrlink r6,r5,1
    scopy r6,r4
    unlink r6
    .srcstep 8 8 33 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
@@ -52,16 +52,16 @@ main() .locals=16
    .traceevent "A" 6 "R" "O" "r" 6 12 12 0 "§this" ""
    .srcstep 13 13 6 "inline_test_object_return_assign.crexx" 36 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 6 18 18 0 "§this" ""
-   assertinitialized r6
+   checkinit r6
    .srcstep 14 14 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
-   linkattr1 r7,r6,1
+   attrlink r7,r6,1
    .traceevent "V" 6 "R" "S" "r" 7 18 18 0 "name" ""
    scopy r8,r7
    unlink r7
 l176bexprend:
    scopy r9,r8
 l173bexprend:
-   endlife r6
+   refexpire r6
    say r9
    .srcstep 28 28 17 "inline_test_object_return_assign.crexx" 7 3 27 "  other = buildBox(\"temp\")"
    .srcstep 19 19 33 "inline_test_object_return_assign.crexx" 15 7 14 "  arg initial = .string"
@@ -74,14 +74,14 @@ l173bexprend:
    .srcstep 21 21 6 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
    setattrs r13,2
    .srcstep 22 22 6 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
-   setobjtype r13,"inline_test_object_return_assign.box"
+   objtype r13,"inline_test_object_return_assign.box"
    .srcstep 23 23 33 "inline_test_object_return_assign.crexx" 32 9 16 "    arg initial = .string"
    .traceevent "V" 6 "R" "S" "r" 10 23 23 0 "initial" ""
    scopy r12,r10
    .traceevent "A" 6 "R" "S" "r" 12 23 23 0 "initial" ""
    .srcstep 24 24 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 12 24 24 0 "initial" ""
-   linkattr1 r9,r13,1
+   attrlink r9,r13,1
    scopy r9,r12
    unlink r9
    .srcstep 25 25 33 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
@@ -103,16 +103,16 @@ l173bexprend:
    .traceevent "A" 6 "R" "O" "r" 9 29 29 0 "§this" ""
    .srcstep 30 30 6 "inline_test_object_return_assign.crexx" 36 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 9 35 35 0 "§this" ""
-   assertinitialized r9
+   checkinit r9
    .srcstep 31 31 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
-   linkattr1 r8,r9,1
+   attrlink r8,r9,1
    .traceevent "V" 6 "R" "S" "r" 8 35 35 0 "name" ""
    scopy r7,r8
    unlink r8
 l213bexprend:
    scopy r6,r7
 l210bexprend:
-   endlife r9
+   refexpire r9
    say r6
    .srcstep 42 42 17 "inline_test_object_return_assign.crexx" 9 3 26 "  call replaceBoxRef(box)"
    .srcstep 41 41 17 "inline_test_object_return_assign.crexx" 25 3 22 "  value = .Box(\"ref\")"
@@ -121,11 +121,11 @@ l210bexprend:
    .srcstep 37 37 6 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
    setattrs r15,2
    .srcstep 38 38 6 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
-   setobjtype r15,"inline_test_object_return_assign.box"
+   objtype r15,"inline_test_object_return_assign.box"
    .srcstep 39 39 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    load r8,"ref"
    .traceevent "L" 4 "R" "S" "r" 8 39 39 0 "" ""
-   linkattr1 r9,r15,1
+   attrlink r9,r15,1
    scopy r9,r8
    unlink r9
    .srcstep 40 40 33 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
@@ -139,9 +139,9 @@ l210bexprend:
    .traceevent "A" 6 "R" "O" "r" 0 43 43 0 "§this" ""
    .srcstep 44 44 6 "inline_test_object_return_assign.crexx" 36 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 47 47 0 "§this" ""
-   assertinitialized r0
+   checkinit r0
    .srcstep 45 45 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
-   linkattr1 r9,r0,1
+   attrlink r9,r0,1
    .traceevent "V" 6 "R" "S" "r" 9 47 47 0 "name" ""
    scopy r7,r9
    unlink r9
@@ -159,14 +159,14 @@ l241bexprend:
    .srcstep 77 77 17 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_object_return_assign.box"
+   objtype r1,"inline_test_object_return_assign.box"
    numsci 18,1,1
    .srcstep 74 74 17 "inline_test_object_return_assign.crexx" 32 9 26 "    arg initial = .string"
    .meta "inline_test_object_return_assign.box.§factory.initial"="b" ".string" a1
    .meta "inline_test_object_return_assign.box.§factory.§factory"="b" ".box" r1
    .srcstep 75 75 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 75 75 0 "initial" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 76 76 17 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
@@ -178,11 +178,11 @@ l241bexprend:
 §inline_test_object_return_assign.box.getname() .locals=2
    .meta "inline_test_object_return_assign.box.getname"="b" ".string" §inline_test_object_return_assign.box.getname() ""
    .srcstep 79 79 17 "inline_test_object_return_assign.crexx" 36 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 78 78 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
    .meta "inline_test_object_return_assign.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 78 78 0 "name" ""
    ret r1
    .meta "inline_test_object_return_assign.box.getname.§this"

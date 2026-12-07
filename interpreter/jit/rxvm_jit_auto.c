@@ -539,12 +539,12 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             st->abi.global_epoch++;
             value_zero(v0);
             return 0;
-        case OP_ENDLIFE_REG:
+        case OP_REFEXPIRE_REG:
             if (!v0) return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
             release_value_reference_lifetime(v0);
             return 0;
-        case OP_MKREF_REG_REG: {
+        case OP_REFMAKE_REG_REG: {
             if (!v0 || !v1 || rxvm_value_native_ops(v0))
                 return RXVM_AUTO_HELPER_DEOPT;
             uint32_t d = st->abi.proc_depth[proc_id];
@@ -567,8 +567,8 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                     if (pc >= proc->start + 4u) {
                         const bin_code *p4 = mod->segment.binary + pc - 4u;
                         unsigned pop4 = p4[0].instruction.opcode;
-                        if ((pop4 == OP_LINKATTR1_REG_REG_INT ||
-                             pop4 == OP_LINKATTR1_REG_REG_REG) && p4[1].index == inst[2].index) {
+                        if ((pop4 == OP_ATTRLINK_REG_REG_INT ||
+                             pop4 == OP_ATTRLINK_REG_REG_REG) && p4[1].index == inst[2].index) {
                             root_idx = p4[2].index;
                         }
                     }
@@ -941,9 +941,9 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 opcode == OP_BSETU32_REG_REG_REG || opcode == OP_BSETI32_REG_REG_REG ||
                 opcode == OP_BSETI64_REG_REG_REG || opcode == OP_BUPDATE_REG_REG_REG ||
                 opcode == OP_BRESIZE_REG_REG || opcode == OP_STEMSET_REG_REG_REG ||
-                opcode == OP_SETOBJTYPE_REG_STRING || opcode == OP_SETOBJUNINIT_REG_STRING ||
-                opcode == OP_INSATTRS1_REG_REG_REG || opcode == OP_INSATTRS1_REG_REG_INT ||
-                opcode == OP_DELATTRS1_REG_REG_REG || opcode == OP_DELATTRS1_REG_REG_INT) {
+                opcode == OP_OBJTYPE_REG_STRING || opcode == OP_OBJUNINIT_REG_STRING ||
+                opcode == OP_ATTRINS_REG_REG_REG || opcode == OP_ATTRINS_REG_REG_INT ||
+                opcode == OP_ATTRDEL_REG_REG_REG || opcode == OP_ATTRDEL_REG_REG_INT) {
                 st->abi.global_epoch++;
             }
             int rc = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3);
@@ -1619,7 +1619,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         /* Reject frame-local signal setup, dynamic calls, or I/O; cold decimal paths use deopt + circuit breaker */
         switch (op) {
             case OP_SIGBR_ID_STRING:
-            case OP_SIGBRV_ID_REG_STRING:
+            case OP_SIGCATCH_ID_REG_STRING:
             case OP_SIGCALL_FUNC_STRING:
             case OP_SIGCALLBR_ID_FUNC_STRING:
             case OP_SIGIGNORE_STRING:
@@ -1685,27 +1685,27 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         #define MARK_INT_USE(r_) do { uint32_t rr_ = (uint32_t)(r_); if (rr_ < n_slots) link_only_owned[rr_] = 0; } while (0)
 
         switch (op) {
-            case OP_MKREF_REG_REG:
+            case OP_REFMAKE_REG_REG:
                 reg_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 MARK_BOXED(code[pc + 1].index);
                 MARK_LINK_ONLY_CAND(code[pc + 2].index);
                 break;
-            case OP_LINKREF_REG_REG:
+            case OP_REFLINK_REG_REG:
                 reg_writes[code[pc + 1].index]++;
                 link_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_BOXED(code[pc + 2].index);
                 break;
-            case OP_LINKATTR1_REG_REG_INT:
+            case OP_ATTRLINK_REG_REG_INT:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_LINK_ONLY_CAND(code[pc + 2].index);
                 reg_writes[code[pc + 1].index]++;
                 link_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 break;
-            case OP_LINKATTR1_REG_REG_REG:
+            case OP_ATTRLINK_REG_REG_REG:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_LINK_ONLY_CAND(code[pc + 2].index);
                 MARK_INT_USE(code[pc + 3].index);
@@ -1717,23 +1717,23 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_UNLINK_REG:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 break;
-            case OP_ISETATTR1_REG_INT_REG:
+            case OP_ATTRSETI_REG_INT_REG:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_INT_USE(code[pc + 3].index);
                 reg_reads[code[pc + 1].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_ISETATTR1_REG_INT_INT:
+            case OP_ATTRSETI_REG_INT_INT:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 reg_reads[code[pc + 1].index]++;
                 break;
-            case OP_ISETATTR1_REG_REG_INT:
+            case OP_ATTRSETI_REG_REG_INT:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_INT_USE(code[pc + 2].index);
                 reg_reads[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 break;
-            case OP_ISETATTR1_REG_REG_REG:
+            case OP_ATTRSETI_REG_REG_REG:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_INT_USE(code[pc + 2].index);
                 MARK_INT_USE(code[pc + 3].index);
@@ -1741,13 +1741,13 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_IGETATTR1_REG_INT_REG:
+            case OP_ATTRGETI_REG_INT_REG:
                 MARK_INT_USE(code[pc + 1].index);
                 MARK_LINK_ONLY_CAND(code[pc + 3].index);
                 reg_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_IGETATTR1_REG_REG_REG:
+            case OP_ATTRGETI_REG_REG_REG:
                 MARK_INT_USE(code[pc + 1].index);
                 MARK_INT_USE(code[pc + 2].index);
                 MARK_LINK_ONLY_CAND(code[pc + 3].index);
@@ -1761,8 +1761,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             case OP_GETATTRS_REG_REG:
             case OP_GETATTRS_REG_REG_INT:
-            case OP_ASSERTINITIALIZED_REG:
-            case OP_ISINITIALIZED_REG_REG:
+            case OP_CHECKINIT_REG:
+            case OP_ISINIT_REG_REG:
             case OP_REFVALID_REG_REG:
             case OP_STRLEN_REG_REG:
             case OP_BLEN_REG_REG:
@@ -1771,7 +1771,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_REQ_REG_REG_STRING:
             case OP_RNE_REG_REG_STRING:
             case OP_ISTYPE_REG_REG_STRING:
-                if (op == OP_ASSERTINITIALIZED_REG) {
+                if (op == OP_CHECKINIT_REG) {
                     MARK_LINK_ONLY_CAND(code[pc + 1].index);
                     reg_reads[code[pc + 1].index]++;
                 } else {
@@ -1846,21 +1846,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_SETTP_REG_INT:
-            case OP_BRTPANDT_ID_REG_INT:
-            case OP_BRTPT_ID_REG: {
-                size_t r = (op == OP_SETTP_REG_INT) ? code[pc + 1].index : code[pc + 2].index;
+            case OP_SETFLAGS_REG_INT:
+            case OP_BRFLAGS_ID_REG_INT: {
+                size_t r = (op == OP_SETFLAGS_REG_INT) ? code[pc + 1].index : code[pc + 2].index;
                 MARK_BOXED(r);
                 reg_reads[r]++;
                 break;
             }
-            case OP_LOADSETTP_REG_INT_INT:
-            case OP_LOADSETTP_REG_STRING_INT:
-                MARK_BOXED(code[pc + 1].index);
-                reg_reads[code[pc + 1].index]++;
-                reg_writes[code[pc + 1].index]++;
-                break;
-            case OP_GETANDTP_REG_REG_INT:
+            case OP_GETFLAGS_REG_REG_INT:
                 MARK_INT_USE(code[pc + 1].index);
                 MARK_BOXED(code[pc + 2].index);
                 reg_writes[code[pc + 1].index]++;
@@ -2058,7 +2051,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_writes[code[pc + 1].index]++;
                 null_writes[code[pc + 1].index]++;
                 break;
-            case OP_ENDLIFE_REG:
+            case OP_REFEXPIRE_REG:
                 MARK_BOXED(code[pc + 1].index);
                 reg_reads[code[pc + 1].index]++;
                 reg_writes[code[pc + 1].index]++;
@@ -2118,11 +2111,11 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         for (uint32_t pc = start; pc < end; ) {
             unsigned op = code[pc].instruction.opcode;
             size_t w1 = fmt_word_width(g_op_info[op].fmt);
-            if ((op == OP_LINKATTR1_REG_REG_INT ||
-                 op == OP_LINKATTR1_REG_REG_REG) &&
+            if ((op == OP_ATTRLINK_REG_REG_INT ||
+                 op == OP_ATTRLINK_REG_REG_REG) &&
                 pc + w1 < end && !pc_is_target[pc + w1 - start]) {
                 uint32_t pc2 = pc + (uint32_t)w1;
-                if (code[pc2].instruction.opcode == OP_MKREF_REG_REG) {
+                if (code[pc2].instruction.opcode == OP_REFMAKE_REG_REG) {
                     size_t r_tmp = code[pc + 1].index;
                     size_t r_ref = code[pc2 + 1].index;
                     size_t r_mk_src = code[pc2 + 2].index;
@@ -2134,7 +2127,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                             pc3 += (uint32_t)fmt_word_width(g_op_info[code[pc3].instruction.opcode].fmt);
                         }
                         if (pc3 < end && !pc_is_target[pc3 - start] &&
-                            code[pc3].instruction.opcode == OP_LINKREF_REG_REG &&
+                            code[pc3].instruction.opcode == OP_REFLINK_REG_REG &&
                             code[pc3 + 2].index == r_ref && code[pc3 + 1].index != r_ref) {
                             if (subpass == 0) {
                                 cand_mkref_cnt[r_ref]++;
@@ -2189,15 +2182,15 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 unsigned op = code[pc].instruction.opcode;
                 size_t w1 = fmt_word_width(g_op_info[op].fmt);
                 if (!elided_mkref_pc[pc - start] && !elided_linkref_pc[pc - start]) {
-                    if (op == OP_LINKATTR1_REG_REG_INT) {
+                    if (op == OP_ATTRLINK_REG_REG_INT) {
                         size_t d = code[pc + 1].index;
                         int64_t idx = code[pc + 3].iconst;
                         if (d < owned) {
                             if (idx >= 1) slot_bmask[d] |= (uint8_t)(1u << (((uint64_t)(idx - 1)) & 7u));
                             else slot_unk[d] = 1u;
                         }
-                    } else if (op == OP_LINKATTR1_REG_REG_REG ||
-                               op == OP_LINKREF_REG_REG) {
+                    } else if (op == OP_ATTRLINK_REG_REG_REG ||
+                               op == OP_REFLINK_REG_REG) {
                         size_t d = code[pc + 1].index;
                         if (d < owned) slot_unk[d] = 1u;
                     }
@@ -2252,7 +2245,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         for (uint32_t pc = start; pc < end; ) {
             unsigned op = code[pc].instruction.opcode;
             size_t w = fmt_word_width(g_op_info[op].fmt);
-            if (op == OP_MKREF_REG_REG && !elided_mkref_pc[pc - start]) {
+            if (op == OP_REFMAKE_REG_REG && !elided_mkref_pc[pc - start]) {
                 needs_wf = 1;
                 break;
             }
@@ -2282,8 +2275,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 continue;
             }
             switch (op) {
-                case OP_LINKATTR1_REG_REG_INT:
-                case OP_LINKREF_REG_REG: {
+                case OP_ATTRLINK_REG_REG_INT:
+                case OP_REFLINK_REG_REG: {
                     size_t src = code[pc + 2].index;
                     size_t dst = code[pc + 1].index;
                     if (src < owned && !(arena->reg_flags[src] & RXVM_AUTO_REG_UNBOXED) && !linked_now[src])
@@ -2291,7 +2284,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     if (dst < owned) linked_now[dst] = 1;
                     break;
                 }
-                case OP_LINKATTR1_REG_REG_REG: {
+                case OP_ATTRLINK_REG_REG_REG: {
                     size_t src = code[pc + 2].index;
                     size_t idxr = code[pc + 3].index;
                     size_t dst = code[pc + 1].index;
@@ -2438,17 +2431,11 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                              (op == OP_BGT_ID_REG_INT) ? AUTO_CMP_GT : AUTO_CMP_GE;
                 break;
             }
-            case OP_BRTPANDT_ID_REG_INT: {
+            case OP_BRFLAGS_ID_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_BRTPANDT);
                 ins->target0 = (uint32_t)code[pc + 1].index;
                 ins->r0 = (uint32_t)code[pc + 2].index;
                 ins->imm = code[pc + 3].iconst;
-                break;
-            }
-            case OP_BRTPT_ID_REG: {
-                rxvm_auto_inst *ins = EMIT(AUTO_OP_BRTPT);
-                ins->target0 = (uint32_t)code[pc + 1].index;
-                ins->r0 = (uint32_t)code[pc + 2].index;
                 break;
             }
             case OP_JUMPI_REG_BINARY:
@@ -2669,18 +2656,18 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 2u;
                 break;
             }
-            case OP_ASSERTINITIALIZED_REG: {
+            case OP_CHECKINIT_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ASSERT_INIT);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 break;
             }
-            case OP_ISINITIALIZED_REG_REG: {
+            case OP_ISINIT_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_IS_INIT);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 break;
             }
-            case OP_LINKATTR1_REG_REG_INT: {
+            case OP_ATTRLINK_REG_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_LINKATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2688,7 +2675,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = save_target_pc[pc - start] ? 1u : 0u;
                 break;
             }
-            case OP_LINKATTR1_REG_REG_REG: {
+            case OP_ATTRLINK_REG_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_LINKATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2702,7 +2689,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 break;
             }
-            case OP_ISETATTR1_REG_INT_REG: {
+            case OP_ATTRSETI_REG_INT_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ISETATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->imm = code[pc + 2].iconst;
@@ -2710,7 +2697,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 0u;
                 break;
             }
-            case OP_ISETATTR1_REG_REG_REG: {
+            case OP_ATTRSETI_REG_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ISETATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2718,7 +2705,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 1u;
                 break;
             }
-            case OP_ISETATTR1_REG_INT_INT: {
+            case OP_ATTRSETI_REG_INT_INT: {
                 int64_t idx = code[pc + 2].iconst;
                 if (idx < 1 || idx > INT32_MAX) { EMIT(AUTO_OP_DEOPT); break; }
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ISETATTR1);
@@ -2728,7 +2715,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 2u;
                 break;
             }
-            case OP_ISETATTR1_REG_REG_INT: {
+            case OP_ATTRSETI_REG_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ISETATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2736,7 +2723,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 3u;
                 break;
             }
-            case OP_IGETATTR1_REG_INT_REG: {
+            case OP_ATTRGETI_REG_INT_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_IGETATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->imm = code[pc + 2].iconst;
@@ -2744,7 +2731,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 0u;
                 break;
             }
-            case OP_IGETATTR1_REG_REG_REG: {
+            case OP_ATTRGETI_REG_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_IGETATTR1);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2760,7 +2747,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->imm = (op == OP_GETATTRS_REG_REG_INT) ? code[pc + 3].iconst : 0;
                 break;
             }
-            case OP_LINKREF_REG_REG: {
+            case OP_REFLINK_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_LINKREF);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2779,32 +2766,13 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r2 = (uint32_t)code[pc + 3].index;
                 break;
             }
-            case OP_SETTP_REG_INT: {
+            case OP_SETFLAGS_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_SETTP);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->imm = code[pc + 2].iconst;
                 break;
             }
-            case OP_LOADSETTP_REG_INT_INT: {
-                rxvm_auto_inst *i1 = EMIT(AUTO_OP_LOAD_INT);
-                i1->r0 = (uint32_t)code[pc + 1].index;
-                i1->imm = code[pc + 2].iconst;
-                rxvm_auto_inst *i2 = EMIT(AUTO_OP_SETTP);
-                i2->r0 = (uint32_t)code[pc + 1].index;
-                i2->imm = code[pc + 3].iconst;
-                break;
-            }
-            case OP_LOADSETTP_REG_STRING_INT: {
-                rxvm_auto_inst *i1 = EMIT(AUTO_OP_LOAD_STR);
-                i1->r0 = (uint32_t)code[pc + 1].index;
-                i1->cpool_off = (uint32_t)code[pc + 2].index;
-                i1->str_ptr = (const char *)(cpool + code[pc + 2].index);
-                rxvm_auto_inst *i2 = EMIT(AUTO_OP_SETTP);
-                i2->r0 = (uint32_t)code[pc + 1].index;
-                i2->imm = code[pc + 3].iconst;
-                break;
-            }
-            case OP_GETANDTP_REG_REG_INT: {
+            case OP_GETFLAGS_REG_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_GETANDTP);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
@@ -2996,7 +2964,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->subop = AUTO_CALL_COUNTED;
                 break;
             }
-            case OP_MKREF_REG_REG: {
+            case OP_REFMAKE_REG_REG: {
                 /* Check if preceded in same BB by LINKATTR1 on same reg */
                 uint32_t root_reg = UINT32_MAX;
                 uint32_t idx_reg = UINT32_MAX;
@@ -3005,11 +2973,11 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 if (pc >= start + 4u && !pc_is_target[pc - start]) {
                     uint32_t prev4 = pc - 4u;
                     unsigned pop4 = code[prev4].instruction.opcode;
-                    if (pop4 == OP_LINKATTR1_REG_REG_INT &&
+                    if (pop4 == OP_ATTRLINK_REG_REG_INT &&
                         code[prev4 + 1].index == code[pc + 2].index) {
                         root_reg = (uint32_t)code[prev4 + 2].index;
                         attr_imm = code[prev4 + 3].iconst;
-                    } else if (pop4 == OP_LINKATTR1_REG_REG_REG &&
+                    } else if (pop4 == OP_ATTRLINK_REG_REG_REG &&
                                code[prev4 + 1].index == code[pc + 2].index) {
                         root_reg = (uint32_t)code[prev4 + 2].index;
                         idx_reg = (uint32_t)code[prev4 + 3].index;
@@ -3046,7 +3014,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 break;
             }
-            case OP_ENDLIFE_REG:
+            case OP_REFEXPIRE_REG:
                 if (arena->reg_flags[code[pc + 1].index] & RXVM_AUTO_REG_UNBOXED) {
                     EMIT(AUTO_OP_NOP);
                     break;
@@ -3068,9 +3036,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_RGT_REG_REG_REG:
             case OP_RGTE_REG_REG_REG:
             case OP_ISTYPE_REG_REG_STRING:
-            case OP_SETOBJTYPE_REG_STRING:
-            case OP_SETOBJUNINIT_REG_STRING:
-            case OP_ASSERTTYPE_REG_STRING:
+            case OP_OBJTYPE_REG_STRING:
+            case OP_OBJUNINIT_REG_STRING:
+            case OP_CHECKTYPE_REG_STRING:
             case OP_SETATTRS_REG_INT:
             case OP_SETATTRS_REG_REG:
             case OP_SETATTRS_REG_REG_INT:
@@ -3078,10 +3046,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_MINATTRS_REG_INT:
             case OP_MINATTRS_REG_REG_INT:
             case OP_MINATTRS_REG_INT_INT:
-            case OP_INSATTRS1_REG_REG_REG:
-            case OP_INSATTRS1_REG_REG_INT:
-            case OP_DELATTRS1_REG_REG_REG:
-            case OP_DELATTRS1_REG_REG_INT:
+            case OP_ATTRINS_REG_REG_REG:
+            case OP_ATTRINS_REG_REG_INT:
+            case OP_ATTRDEL_REG_REG_REG:
+            case OP_ATTRDEL_REG_REG_INT:
             case OP_FNDBLNK_REG_REG_REG:
             case OP_FNDNBLNK_REG_REG_REG:
             case OP_SUBSTRING_REG_REG_REG_REG:
@@ -3367,9 +3335,9 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 size_t r = code[pc + k + 1u].index;
                 if (r >= s->nominal_slots) goto done;
                 if (op == OP_NULL_REG ||
-                    op == OP_ENDLIFE_REG) {
+                    op == OP_REFEXPIRE_REG) {
                     /* Tracked separately when checking dead local MKREF */
-                } else if (k == 0 && op == OP_MKREF_REG_REG) {
+                } else if (k == 0 && op == OP_REFMAKE_REG_REG) {
                     r_writes[r]++;
                 } else {
                     r_reads[r]++;
@@ -3390,10 +3358,10 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
     for (uint32_t pc = start; pc < end; ) {
         unsigned op = code[pc].instruction.opcode;
         size_t w1 = fmt_word_width(g_op_info[op].fmt);
-        if (op == OP_LINKATTR1_REG_REG_INT &&
+        if (op == OP_ATTRLINK_REG_REG_INT &&
             pc + w1 < end && !pc_is_tgt[pc + w1 - start]) {
             uint32_t pc2 = pc + (uint32_t)w1;
-            if (code[pc2].instruction.opcode == OP_MKREF_REG_REG) {
+            if (code[pc2].instruction.opcode == OP_REFMAKE_REG_REG) {
                 size_t r_tmp = code[pc + 1].index;
                 size_t r_ref = code[pc2 + 1].index;
                 if (code[pc2 + 2].index == r_tmp && r_ref < owned &&
@@ -3404,7 +3372,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                         pc3 += (uint32_t)fmt_word_width(g_op_info[code[pc3].instruction.opcode].fmt);
                     }
                     if (pc3 < end && !pc_is_tgt[pc3 - start] &&
-                        code[pc3].instruction.opcode == OP_LINKREF_REG_REG &&
+                        code[pc3].instruction.opcode == OP_REFLINK_REG_REG &&
                         code[pc3 + 2].index == r_ref && code[pc3 + 1].index != r_ref) {
                         elided_mkref[pc2 - start] = 1;
                         elided_ref_reg[r_ref] = 1;
@@ -3434,7 +3402,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
             const char *fmt = g_op_info[op].fmt;
             size_t w = fmt_word_width(fmt);
             if (!elided_mkref[pc - start]) {
-                if (op == OP_LINKATTR1_REG_REG_INT || op == OP_LINKREF_REG_REG) {
+                if (op == OP_ATTRLINK_REG_REG_INT || op == OP_REFLINK_REG_REG) {
                     size_t d = code[pc + 1].index;
                     if (d < owned) cur_lnk |= (UINT64_C(1) << d);
                 } else if (op == OP_UNLINK_REG) {
@@ -3537,25 +3505,19 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
             case OP_NULL_REG:
                 for (size_t k = 1; k < w; ++k) CHECK_WRITE_LOCAL(code[pc + k].index, 1);
                 break;
-            case OP_ENDLIFE_REG:
+            case OP_REFEXPIRE_REG:
                 if (code[pc + 1].index >= owned || !elided_ref_reg[code[pc + 1].index]) {
                     effect_free = 0;
                     goto finish_scan;
                 }
                 break;
-            case OP_SETTP_REG_INT: {
+            case OP_SETFLAGS_REG_INT: {
                 uint32_t uimm = (uint32_t)code[pc + 2].iconst;
                 if (!((uimm & 0x300u) != 0u && (uimm & ~0x300u) == 0u)) {
                     CHECK_WRITE_LOCAL(code[pc + 1].index, slot_is_int[code[pc + 1].index]);
                 }
                 break;
             }
-            case OP_LOADSETTP_REG_INT_INT:
-                CHECK_WRITE_LOCAL(code[pc + 1].index, 1);
-                break;
-            case OP_LOADSETTP_REG_STRING_INT:
-                CHECK_WRITE_LOCAL(code[pc + 1].index, 0);
-                break;
             case OP_ICOPY_REG_REG:
             case OP_NOT_REG_REG:
             case OP_IADD_REG_REG_INT: case OP_ISUB_REG_REG_INT:
@@ -3618,10 +3580,10 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 CHECK_READ_REG(code[pc + 1].index, AUTO_PARAM_INT);
                 CHECK_READ_REG(code[pc + 3].index, AUTO_PARAM_INT);
                 break;
-            case OP_ASSERTINITIALIZED_REG:
+            case OP_CHECKINIT_REG:
                 CHECK_READ_REG(code[pc + 1].index, AUTO_PARAM_OBJ);
                 break;
-            case OP_ISINITIALIZED_REG_REG:
+            case OP_ISINIT_REG_REG:
             case OP_REFVALID_REG_REG:
             case OP_GETATTRS_REG_REG_INT:
                 reads_heap = 1;
@@ -3634,7 +3596,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 CHECK_READ_REG(code[pc + 3].index, AUTO_PARAM_OBJ);
                 CHECK_WRITE_LOCAL(code[pc + 1].index, 1);
                 break;
-            case OP_LINKATTR1_REG_REG_INT: {
+            case OP_ATTRLINK_REG_REG_INT: {
                 uint32_t dst = (uint32_t)code[pc + 1].index;
                 int64_t idx = code[pc + 3].iconst;
                 if (dst >= owned || idx < 1) { effect_free = 0; goto finish_scan; }
@@ -3645,7 +3607,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 CHECK_READ_REG(code[pc + 2].index, AUTO_PARAM_OBJ);
                 break;
             }
-            case OP_LINKREF_REG_REG: {
+            case OP_REFLINK_REG_REG: {
                 uint32_t dst = (uint32_t)code[pc + 1].index;
                 if (dst >= owned) { effect_free = 0; goto finish_scan; }
                 reads_heap = 1;
@@ -3654,7 +3616,7 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
                 CHECK_READ_REG(code[pc + 2].index, AUTO_PARAM_OBJ);
                 break;
             }
-            case OP_IGETATTR1_REG_INT_REG: {
+            case OP_ATTRGETI_REG_INT_REG: {
                 int64_t idx = code[pc + 2].iconst;
                 if (idx < 1) { effect_free = 0; goto finish_scan; }
                 reads_heap = 1;
@@ -5024,7 +4986,7 @@ static int aot_proc_metrics(const rxvm_auto_proc_desc *d,
         }
         if (aop == AUTO_OP_VM_HELPER) {
             helper_ops++;
-            if (ins->aux == OP_MKREF_REG_REG) has_mkref = 1;
+            if (ins->aux == OP_REFMAKE_REG_REG) has_mkref = 1;
             continue;
         }
         compute_ops++;
@@ -5324,8 +5286,8 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
                      op == OP_CALL1_REG_FUNC_REG || op == OP_CALL2_REG_FUNC_REG_REG ||
                      op == OP_CALL3_REG_FUNC_REG_REG_REG || op == OP_CALL4_REG_FUNC_REG_REG_REG_REG) {
                 cal = eimg[pc + 2u].handler;
-            } else if (op == OP_SRCMETHODSEL_REG_REG_STRING ||
-                       op == OP_SRCFPROCSEL_REG_STRING_REG ||
+            } else if (op == OP_RESOLVEMETHOD_REG_REG_STRING ||
+                       op == OP_RESOLVEFACTORY_REG_STRING_REG ||
                        op == OP_DCALL_REG_REG_REG) {
                 if (!seeded_all_graphs) {
                     seeded_all_graphs = 1;

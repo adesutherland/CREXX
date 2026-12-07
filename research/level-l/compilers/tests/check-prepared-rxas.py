@@ -38,7 +38,7 @@ def instructions(body):
 
 def calls(body):
     return [arg.lstrip('§')[:-2] for op, args in instructions(body)
-            if re.fullmatch(r'(?:settp)?(?:swap)?call[1-4]?', op)
+            if re.fullmatch(r'(?:setflags)?(?:swap)?call[1-4]?', op)
             for arg in args if arg.endswith('()')]
 
 
@@ -74,7 +74,7 @@ def delegates_symbol(body):
             if setup is None:
                 continue
             setup_op, setup_args = setup
-            if setup_op == 'settp' and len(setup_args) == 2 and setup_args[0] not in expected:
+            if setup_op == 'setflags' and len(setup_args) == 2 and setup_args[0] not in expected:
                 continue
             if setup_op != 'load' or len(setup_args) != 2 or setup_args[0] not in expected:
                 return False
@@ -159,7 +159,7 @@ def check(directory):
             'publish the complete local owner only after scanner/parser checks, then mark ready')
     require(any(op == 'load' and args == (state, '1') for op, args in rows[:factory]),
             'first use must mark construction in progress before entering generated code')
-    require(any(op == 'mkref' and len(args) == 2 and args[1] == definition
+    require(any(op == 'refmake' and len(args) == 2 and args[1] == definition
                 for op, args in rows[:factory]), 'ready requests return the anchored owner before construction')
     require(any(op == 'load' and args == (state, '3') for op, args in rows)
             and 'rxfnsb.signalrelay' in calls(accessor)

@@ -31,7 +31,7 @@ l8dostart:
    .srcstep 6 6 6 "inline_test_call_like_arg_expr.crexx" 19 3 13 "  *: factory"
    setattrs r5,2
    .srcstep 7 7 6 "inline_test_call_like_arg_expr.crexx" 19 3 13 "  *: factory"
-   setobjtype r5,"inline_test_call_like_arg_expr.box"
+   objtype r5,"inline_test_call_like_arg_expr.box"
    .srcstep 11 11 33 "inline_test_call_like_arg_expr.crexx" 20 9 21 "    arg initialValue = .int"
    .srcstep 10 10 17 "inline_test_call_like_arg_expr.crexx" 6 16 22 "    box = .Box(addOne(i))"
    .srcstep 8 8 33 "inline_test_call_like_arg_expr.crexx" 13 7 10 "  arg val = .int"
@@ -47,7 +47,7 @@ l96bexprend:
    .traceevent "A" 6 "R" "I" "r" 4 11 11 0 "initialvalue" ""
    .srcstep 12 12 17 "inline_test_call_like_arg_expr.crexx" 21 5 23 "    val = initialValue"
    .traceevent "V" 6 "R" "I" "r" 4 12 12 0 "initialvalue" ""
-   isetattr1 r5,1,r4
+   attrseti r5,1,r4
    .srcstep 13 13 33 "inline_test_call_like_arg_expr.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 5 13 13 0 "§factory" ""
    copy r0,r5
@@ -73,9 +73,9 @@ l127bexprend:
    .traceevent "A" 6 "R" "I" "r" 7 19 19 0 "amount" ""
    .srcstep 20 20 6 "inline_test_call_like_arg_expr.crexx" 24 3 22 "  bump: method = .int"
    .traceevent "V" 6 "R" "O" "r" 0 23 23 0 "§this" ""
-   assertinitialized r0
+   checkinit r0
    .srcstep 21 21 17 "inline_test_call_like_arg_expr.crexx" 26 5 24 "    return val + amount"
-   linkattr1 r8,r0,1
+   attrlink r8,r0,1
    .traceevent "V" 6 "R" "I" "r" 8 23 23 0 "val" ""
    .traceevent "V" 6 "R" "I" "r" 7 23 23 0 "amount" ""
    iadd r6,r8,r7
@@ -91,7 +91,7 @@ l8doinc:
    .srcstep 25 25 17 "inline_test_call_like_arg_expr.crexx" 8 3 6 "  end"
    br l8dostart
 l8doend:
-   endlife r0
+   refexpire r0
    .meta "inline_test_call_like_arg_expr.main.box"
    .meta "inline_test_call_like_arg_expr.main.i"
    .srcstep 26 26 17 "inline_test_call_like_arg_expr.crexx" 9 3 49 "  say \"Call-like arg inline expr test finished.\""
@@ -104,14 +104,14 @@ l8doend:
    .srcstep 34 34 17 "inline_test_call_like_arg_expr.crexx" 19 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_call_like_arg_expr.box"
+   objtype r1,"inline_test_call_like_arg_expr.box"
    numsci 18,1,1
    .srcstep 31 31 17 "inline_test_call_like_arg_expr.crexx" 20 9 28 "    arg initialValue = .int"
    .meta "inline_test_call_like_arg_expr.box.§factory.initialvalue"="b" ".int" a1
    .meta "inline_test_call_like_arg_expr.box.§factory.§factory"="b" ".box" r1
    .srcstep 32 32 17 "inline_test_call_like_arg_expr.crexx" 21 5 23 "    val = initialValue"
    .traceevent "V" 6 "R" "I" "a" 1 32 32 0 "initialvalue" ""
-   isetattr1 r1,1,a1
+   attrseti r1,1,a1
    .srcstep 33 33 17 "inline_test_call_like_arg_expr.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 33 33 0 "§factory" ""
    ret r1
@@ -121,13 +121,13 @@ l8doend:
 §inline_test_call_like_arg_expr.box.bump() .locals=4
    .meta "inline_test_call_like_arg_expr.box.bump"="b" ".int" §inline_test_call_like_arg_expr.box.bump() "amount=.int"
    .srcstep 37 37 17 "inline_test_call_like_arg_expr.crexx" 24 3 22 "  bump: method = .int"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 35 35 17 "inline_test_call_like_arg_expr.crexx" 25 9 22 "    arg amount = .int"
    .meta "inline_test_call_like_arg_expr.box.bump.amount"="b" ".int" a2
    .meta "inline_test_call_like_arg_expr.box.bump.§this"="b" ".box" a1
    .srcstep 36 36 17 "inline_test_call_like_arg_expr.crexx" 26 5 24 "    return val + amount"
-   linkattr1 r2,a1,1
+   attrlink r2,a1,1
    .traceevent "V" 6 "R" "I" "r" 2 36 36 0 "val" ""
    .traceevent "V" 6 "R" "I" "a" 2 36 36 0 "amount" ""
    iadd r3,r2,a2

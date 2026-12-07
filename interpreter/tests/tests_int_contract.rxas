@@ -115,7 +115,7 @@ failed:
  * component; like the other direct integer operations, they retain it. */
 check_integer_setters() .locals=8
     load r4,55
-    mkref r1,r4
+    refmake r1,r4
     load r5,73
     icopy r1,r5
     load r2,9223372036854775807
@@ -177,13 +177,13 @@ checked_power_overflow:
     brf setter_failed,r0
 
     load r1,"retained-side-component"
-    settp r1,256
+    setflags r1,256
     iadd r1,r1,1
     ieq r0,r1,8
     brf setter_failed,r0
     seq r0,r1,"retained-side-component"
     brf setter_failed,r0
-    getandtp r6,r1,256
+    getflags r6,r1,256
     ieq r0,r6,256
     brf setter_failed,r0
     ret 0

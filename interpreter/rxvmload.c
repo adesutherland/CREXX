@@ -936,8 +936,8 @@ static void build_module_dynamic_site_caches(module *mod) {
         size_t operand_count;
         opcode = (unsigned int)mod->segment.binary[instruction_index].instruction.opcode;
         operand_count = (size_t)mod->segment.binary[instruction_index].instruction.no_ops;
-        if (opcode == OP_SRCMETHODSEL_REG_REG_STRING ||
-            opcode == OP_SRCFPROCSEL_REG_STRING_REG) cache_count++;
+        if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING ||
+            opcode == OP_RESOLVEFACTORY_REG_STRING_REG) cache_count++;
         if (operand_count >= mod->segment.inst_size - instruction_index) break;
         instruction_index += operand_count + 1u;
     }
@@ -970,8 +970,8 @@ static void build_module_dynamic_site_caches(module *mod) {
         size_t operand_count;
         opcode = (unsigned int)mod->segment.binary[instruction_index].instruction.opcode;
         operand_count = (size_t)mod->segment.binary[instruction_index].instruction.no_ops;
-        if (opcode == OP_SRCMETHODSEL_REG_REG_STRING ||
-            opcode == OP_SRCFPROCSEL_REG_STRING_REG) {
+        if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING ||
+            opcode == OP_RESOLVEFACTORY_REG_STRING_REG) {
             mod->dynamic_site_cache_slots[instruction_index] = (uint32_t)cache_slot++;
         }
         if (operand_count >= mod->segment.inst_size - instruction_index) break;

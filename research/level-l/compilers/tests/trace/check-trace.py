@@ -121,7 +121,7 @@ def shapes(text, source, disabled, target, lean_query):
     body = unit(text); quiet = unit(disabled)
     assert called(body, 'rexxactivation.rexxactivationarguments.settraceoption'), 'instruction uses the sole activation trace parser'
     assert called(body, 'rexxclassicbiftrace.rexxclassicbif_trace_frame'), 'BIF retains its existing activation binding'
-    assert re.search(r'^\s*metalinkpreg\s', text, re.M), 'generated handler reads event-named registers in the interrupted frame'
+    assert re.search(r'^\s*linkparent\s', text, re.M), 'generated handler reads event-named registers in the interrupted frame'
     assert re.search(r'^__rxtrace_handler\(\) \.locals=\d+', text, re.M) and not re.search(r'^\s*\.meta\s+"__rxtrace_handler"\s*=', text, re.M), 'private handler keeps its module-local body without a conflicting global callable descriptor'
     handler = re.search(r'^__rxtrace_handler\(\) \.locals=\d+\n([\s\S]*?)(?=^\S+\(\) |\Z)', text, re.M)[1]
     gates = [called(handler, name) for name in (
@@ -145,10 +145,10 @@ def shapes(text, source, disabled, target, lean_query):
     assert re.fullmatch(r'copy (?P<argument>r\d+),' + re.escape(raw[1].strip()) + r'\nsettp (?P=argument),768\nload r\d+,1\n', guard[prefix.end():]), 'nonhelpers retain the same full controller check'
     assert handler.rstrip().endswith('__rxt_done:\nret 0'), 'both rejection paths retain ordinary frame cleanup'
     assert '.traceevent ' in text and re.search(r'^\s*\.srcstep\s+\d+\s+[1-9]\d*\s', body, re.M), 'authored nonzero clause identities and retained semantic events'
-    assert not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^\n]*llc(?:trace|clause|procedure|do)protocol', text, re.M | re.I), 'compiler proofs do not execute in the target'
+    assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^\n]*llc(?:trace|clause|procedure|do)protocol', text, re.M | re.I), 'compiler proofs do not execute in the target'
     begins = called(body, 'rexxactivation.rexxactivationarguments.beginclausetime')
     assert len(begins) == 1, 'only the authored TIME operand requests its clause clock'
-    assert not re.search(r'^\s*(?:bpon|bpoff|metalinkpreg|sigcall|sigsave|sigrestore)\b', quiet, re.M), 'plain constant source has no trace-only VM operations'
+    assert not re.search(r'^\s*(?:bpon|bpoff|linkparent|sigcall|sigsave|sigrestore)\b', quiet, re.M), 'plain constant source has no trace-only VM operations'
     assert not re.search(r'(?:_trace_|tracecontroller|tracecontext|settraceoption|tracesetting)', disabled, re.I), 'plain source has no trace-only imports/setup/value conversions'
     definitions = re.findall(r'^\S+\([^\n]*\s\.locals=\d+[^\n]*\.expose=(llctarget\.[^\s]+)\s*$', target, re.M)
     assert len(definitions) == len(set(definitions)) == 39, 'target API including clausepending'

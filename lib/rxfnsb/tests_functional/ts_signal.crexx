@@ -62,7 +62,7 @@ main: procedure = .int expose handled failures stripped
   action = .signalaction.fail()
   failures = failures + check(action.kind() = "fail", "fail action")
 
-  assembler sigcalla handle_runtime(),"OTHER"
+  assembler sigtrap handle_runtime(),"OTHER"
   assembler signal "OTHER","runtime payload"
   failures = failures + check(handled = 1, "runtime signal handled")
 

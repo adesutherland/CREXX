@@ -160,7 +160,7 @@ int main(void) {
     check_output(branch, "br l", NULL);
     check_output(label, "frame:", "\"frame_control.crexx\" 2 1 6 \"next:\"");
     check_output(on, "sigbr l", "\"CLASSIC_SYNTAX\"");
-    check_output(on_bound, "sigbrv l", "r7,\"CLASSIC_SYNTAX\"");
+    check_output(on_bound, "sigcatch l", "r7,\"CLASSIC_SYNTAX\"");
     check_output(off, "sighalt \"CLASSIC_SYNTAX\"", NULL);
     for (path = 0; path < 3; path++) {
         check_condition_exit(context, procedure, ITERATE, path);

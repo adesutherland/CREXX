@@ -14,17 +14,17 @@ main() .locals=16
 
     /* Adjacent pair over an owned physical child. */
     setattrs r1,1
-    linkattr1 r3,r1,1
+    attrlink r3,r1,1
     load r3,"owned"
     unlink r3
     minattrs r1,r2,0
-    linkattr1 r3,r1,r2
-    mkref r4,r3
+    attrlink r3,r1,r2
+    refmake r4,r3
     unlink r3
-    deref r7,r4
+    refcopy r7,r4
     seq r0,r7,"owned"
     brf fail_owned_value,r0
-    endlife r1
+    refexpire r1
     refvalid r6,r4
     ieq r0,r6,0
     brf fail_owned_lifetime,r0
@@ -32,31 +32,31 @@ main() .locals=16
     /* Adjacent pair over caller-independent external storage: fallback. */
     setattrs r1,1
     load r5,"external"
-    linktoattr1 1,r1,r5
+    attrlinkto 1,r1,r5
     minattrs r1,r2,0
-    linkattr1 r3,r1,r2
-    mkref r4,r3
+    attrlink r3,r1,r2
+    refmake r4,r3
     unlink r3
-    endlife r1
+    refexpire r1
     refvalid r6,r4
     ieq r0,r6,1
     brf fail_external_survives_root,r0
     load r5,"external-updated"
-    deref r7,r4
+    refcopy r7,r4
     seq r0,r7,"external-updated"
     brf fail_external_value,r0
-    endlife r5
+    refexpire r5
     refvalid r6,r4
     ieq r0,r6,0
     brf fail_external_lifetime,r0
 
     /* Direct own local. */
     load r8,"local"
-    mkref r9,r8
-    deref r7,r9
+    refmake r9,r8
+    refcopy r7,r9
     seq r0,r7,"local"
     brf fail_local_value,r0
-    endlife r8
+    refexpire r8
     refvalid r6,r9
     ieq r0,r6,0
     brf fail_local_lifetime,r0

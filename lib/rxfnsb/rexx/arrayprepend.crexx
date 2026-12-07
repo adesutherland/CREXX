@@ -49,7 +49,7 @@ arrayprepend: procedure = .int
   if count = 0 then return hi
 
   from = 1
-  assembler INSATTRS1 array,from,count
+  assembler ATTRINS array,from,count
 
   i = 1
   do count

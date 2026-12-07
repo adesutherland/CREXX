@@ -39,10 +39,10 @@ if(marker_start LESS 0)
 endif()
 string(SUBSTRING "${rxas}" ${marker_start} -1 assignment_tail)
 string(REGEX MATCH
-  "minattrs[ \t]+(r[0-9]+),r[0-9]+[\r\n]+[ \t]+linkattr1[ \t]+(r[0-9]+),r[0-9]+,r[0-9]+"
+  "minattrs[ \t]+(r[0-9]+),r[0-9]+[\r\n]+[ \t]+attrlink[ \t]+(r[0-9]+),r[0-9]+,r[0-9]+"
   link_match "${assignment_tail}")
 if(NOT link_match)
-  message(FATAL_ERROR "indexed factory assignment lacks its minattrs/linkattr1 owner pair:\n${assignment_tail}")
+  message(FATAL_ERROR "indexed factory assignment lacks its minattrs/attrlink owner pair:\n${assignment_tail}")
 endif()
 set(owner "${CMAKE_MATCH_1}")
 set(destination "${CMAKE_MATCH_2}")

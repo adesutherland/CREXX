@@ -21,11 +21,11 @@ main() .locals=8
    call r5,_noredir(),r7
    load r7,0
    call r6,_noredir(),r7
-   settp r2,768
-   settp r3,768
-   settp r4,256
-   settp r5,256
-   settp r6,256
+   setflags r2,768
+   setflags r3,768
+   setflags r4,256
+   setflags r5,256
+   setflags r6,256
    call r0,_address(),r1
    load r2,5
    load r3,"SYSTEM"
@@ -37,11 +37,11 @@ main() .locals=8
    call r6,_noredir(),r1
    load r1,0
    call r7,_noredir(),r1
-   settp r3,768
-   settp r4,256
-   settp r5,256
-   settp r6,256
-   settp r7,256
+   setflags r3,768
+   setflags r4,256
+   setflags r5,256
+   setflags r6,256
+   setflags r7,256
    call r0,_address(),r2
    ret
    .meta "test_implicit_address.main.cmd"

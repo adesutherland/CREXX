@@ -330,16 +330,16 @@ char *rx_graph_type_source_name(const char *canonical_name) {
 
 RxGraphOperandKind rx_graph_operand_kind(int opcode, unsigned int operand_index) {
     switch (opcode) {
-        case OP_SETOBJTYPE_REG_STRING:
-        case OP_SETOBJUNINIT_REG_STRING:
+        case OP_OBJTYPE_REG_STRING:
+        case OP_OBJUNINIT_REG_STRING:
             return operand_index == 1u ? RX_GRAPH_OPERAND_TYPE : RX_GRAPH_OPERAND_NONE;
         case OP_ISTYPE_REG_REG_STRING:
             return operand_index == 2u ? RX_GRAPH_OPERAND_TYPE : RX_GRAPH_OPERAND_NONE;
-        case OP_ASSERTTYPE_REG_STRING:
+        case OP_CHECKTYPE_REG_STRING:
             return operand_index == 1u ? RX_GRAPH_OPERAND_TYPE : RX_GRAPH_OPERAND_NONE;
-        case OP_SRCMETHODSEL_REG_REG_STRING:
+        case OP_RESOLVEMETHOD_REG_REG_STRING:
             return operand_index == 2u ? RX_GRAPH_OPERAND_MEMBER : RX_GRAPH_OPERAND_NONE;
-        case OP_SRCFPROCSEL_REG_STRING_REG:
+        case OP_RESOLVEFACTORY_REG_STRING_REG:
             return operand_index == 1u ? RX_GRAPH_OPERAND_FACTORY : RX_GRAPH_OPERAND_NONE;
         default:
             return RX_GRAPH_OPERAND_NONE;

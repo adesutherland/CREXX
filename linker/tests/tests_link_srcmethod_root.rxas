@@ -6,11 +6,11 @@
 
 main() .locals=6
    null r0
-   setobjtype r0,"link_dyn.box"
+   objtype r0,"link_dyn.box"
    load r1,1
-   settp r0,256
+   setflags r0,256
    swap r2,r0
-   srcmethodsel r3,r2,"rxsig1|describe|.string|"
+   resolvemethod r3,r2,"rxsig1|describe|.string|"
    dcall r3,r3,r1
    swap r0,r2
    seq r4,r3,"dynamic-box"

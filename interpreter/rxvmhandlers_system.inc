@@ -407,7 +407,7 @@ RXVM_HANDLER(EXIT_REG,
 
 )
 
-RXVM_HANDLER(SETOBJTYPE_REG_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(OBJTYPE_REG_STRING, VM_ADVANCE(2);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
@@ -422,7 +422,7 @@ RXVM_HANDLER(SETOBJTYPE_REG_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SETOBJUNINIT_REG_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(OBJUNINIT_REG_STRING, VM_ADVANCE(2);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
@@ -438,7 +438,7 @@ RXVM_HANDLER(SETOBJUNINIT_REG_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(ASSERTINITIALIZED_REG, VM_ADVANCE(1);
+RXVM_HANDLER(CHECKINIT_REG, VM_ADVANCE(1);
             DEBUG("TRACE - ASSERTINITIALIZED R%lu\n", REG_IDX(1));
             if (value_is_uninitialized_object(op1R)) {
                 char *error_message = build_runtime_uninitialized_object_error(op1R);
@@ -455,7 +455,7 @@ RXVM_HANDLER(ASSERTINITIALIZED_REG, VM_ADVANCE(1);
 
 )
 
-RXVM_HANDLER(ISINITIALIZED_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(ISINIT_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - ISINITIALIZED R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             value_zero(op1R);
             set_int(op1R, value_is_uninitialized_object(op2R) ? 0 : 1);
@@ -464,7 +464,7 @@ RXVM_HANDLER(ISINITIALIZED_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
+RXVM_HANDLER(RESOLVEMETHOD_REG_REG_STRING, VM_ADVANCE(3);
             {
                 proc_runtime *called_function;
                 const char *class_name;
@@ -505,7 +505,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
 
                 if (!class_name || !class_name_length) {
                     descriptor = rx_graph_operand_text(graph,
-                                                       OP_SRCMETHODSEL_REG_REG_STRING,
+                                                       OP_RESOLVEMETHOD_REG_REG_STRING,
                                                        2u,
                                                        member);
                     if (descriptor) {
@@ -532,7 +532,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
                     : (RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0), NULL);
                 if (!called_function) {
                     descriptor = rx_graph_operand_text(graph,
-                                                       OP_SRCMETHODSEL_REG_REG_STRING,
+                                                       OP_RESOLVEMETHOD_REG_REG_STRING,
                                                        2u,
                                                        member);
                     if (descriptor) {
@@ -571,7 +571,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
+RXVM_HANDLER(RESOLVEFACTORY_REG_STRING_REG, VM_ADVANCE(3);
             {
                 proc_runtime *called_function;
                 char *error_message;
@@ -652,7 +652,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 }
                 if (graph_result < 0) {
                     descriptor = rx_graph_operand_text(graph,
-                                                       OP_SRCFPROCSEL_REG_STRING_REG,
+                                                       OP_RESOLVEFACTORY_REG_STRING_REG,
                                                        1u,
                                                        factory);
                     if (descriptor &&
@@ -741,7 +741,7 @@ RXVM_HANDLER(ISTYPE_REG_REG_STRING, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(ASSERTTYPE_REG_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(CHECKTYPE_REG_STRING, VM_ADVANCE(2);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
@@ -1246,7 +1246,7 @@ RXVM_HANDLER(CALL4_REG_FUNC_REG_REG_REG_REG, VM_ADVANCE(6);
 )
 #undef RXVM_FIXED_CALL_BODY
 
-RXVM_HANDLER(ISETATTR1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETI_REG_INT_REG, VM_ADVANCE(3);
             if (INT_OP(2) < 1 || INT_OP(2) > REG_OP(1)->num_attributes) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
                 DISPATCH;
@@ -1318,7 +1318,7 @@ RXVM_HANDLER(PARSEPLAN_REG_REG_STRING, VM_ADVANCE(3);
 
 
 
-RXVM_HANDLER(IGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRGETI_REG_INT_REG, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
@@ -1330,7 +1330,7 @@ RXVM_HANDLER(IGETATTR1_REG_INT_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(IGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRGETI_REG_REG_REG, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(3);
@@ -1342,7 +1342,7 @@ RXVM_HANDLER(IGETATTR1_REG_REG_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(FGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRGETF_REG_INT_REG, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
@@ -1358,7 +1358,7 @@ RXVM_HANDLER(FGETATTR1_REG_INT_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(FGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRGETF_REG_REG_REG, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(3);
@@ -1374,7 +1374,7 @@ RXVM_HANDLER(FGETATTR1_REG_REG_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(SGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRGETS_REG_INT_REG, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(3);
@@ -1389,7 +1389,7 @@ RXVM_HANDLER(SGETATTR1_REG_INT_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(SGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRGETS_REG_REG_REG, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(3);
@@ -1404,7 +1404,7 @@ RXVM_HANDLER(SGETATTR1_REG_REG_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(ISETATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETI_REG_REG_REG, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(1);
@@ -1420,7 +1420,7 @@ RXVM_HANDLER(ISETATTR1_REG_REG_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(ISETATTR1_REG_INT_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETI_REG_INT_INT, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(1);
@@ -1436,7 +1436,7 @@ RXVM_HANDLER(ISETATTR1_REG_INT_INT, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(ISETATTR1_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETI_REG_REG_INT, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(1);
@@ -1452,7 +1452,7 @@ RXVM_HANDLER(ISETATTR1_REG_REG_INT, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(FSETATTR1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETF_REG_INT_REG, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(1);
@@ -1468,7 +1468,7 @@ RXVM_HANDLER(FSETATTR1_REG_INT_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(FSETATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETF_REG_REG_REG, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(1);
@@ -1484,7 +1484,7 @@ RXVM_HANDLER(FSETATTR1_REG_REG_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(FSETATTR1_REG_INT_FLOAT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETF_REG_INT_FLOAT, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(1);
@@ -1500,7 +1500,7 @@ RXVM_HANDLER(FSETATTR1_REG_INT_FLOAT, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(FSETATTR1_REG_REG_FLOAT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETF_REG_REG_FLOAT, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(1);
@@ -1516,7 +1516,7 @@ RXVM_HANDLER(FSETATTR1_REG_REG_FLOAT, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(SSETATTR1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETS_REG_INT_REG, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(1);
@@ -1532,7 +1532,7 @@ RXVM_HANDLER(SSETATTR1_REG_INT_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(SSETATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETS_REG_REG_REG, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(1);
@@ -1548,7 +1548,7 @@ RXVM_HANDLER(SSETATTR1_REG_REG_REG, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(SSETATTR1_REG_INT_STRING, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETS_REG_INT_STRING, VM_ADVANCE(3);
     {
         rxinteger index = INT_OP(2);
         value *object = REG_OP(1);
@@ -1564,7 +1564,7 @@ RXVM_HANDLER(SSETATTR1_REG_INT_STRING, VM_ADVANCE(3);
     DISPATCH;
 )
 
-RXVM_HANDLER(SSETATTR1_REG_REG_STRING, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRSETS_REG_REG_STRING, VM_ADVANCE(3);
     {
         rxinteger index = REG_OP(2)->int_value;
         value *object = REG_OP(1);

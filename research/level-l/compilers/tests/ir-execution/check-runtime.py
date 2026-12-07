@@ -50,7 +50,7 @@ def main():
         assert text.count(',classicbridge.targetfinish(),') == 1
         assert 'call ' in text and ',fixture2(),' in text
         assert '0x4100C3A9' in text and '0x00FF' in text
-        assert 'mkref r1,r0' in text
+        assert 'refmake r1,r0' in text
         if args.rxas_out:
             args.rxas_out.parent.mkdir(parents=True, exist_ok=True)
             args.rxas_out.write_text(text, encoding='utf-8')

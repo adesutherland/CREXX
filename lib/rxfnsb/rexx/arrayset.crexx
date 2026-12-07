@@ -52,7 +52,7 @@ arrayset: procedure=.int
   if index > hi then do
     from = hi + 1
     count = index - hi
-    assembler INSATTRS1 array,from,count
+    assembler ATTRINS array,from,count
     gap_count = count - 1
     if fill <> "" then do
       i = from

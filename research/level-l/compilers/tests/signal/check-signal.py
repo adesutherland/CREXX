@@ -50,7 +50,7 @@ def exit_bypass(body, source):
     _, end, value = queries[0]
     tail = body[end:]
     branch = re.search(r'^\s*brt\s+([^,\s]+),' + re.escape(value) + r'\s*\n\s*br\s+(\S+)\s*$', tail, re.M)
-    assert branch and not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s', tail[:branch.start()], re.M), 'operand query directly controls unwind'
+    assert branch and not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s', tail[:branch.start()], re.M), 'operand query directly controls unwind'
     blocks = block_map(body)
     exiting = linear_path(branch[1], blocks); continuing = linear_path(branch[2], blocks)
     assert all(not called(exiting, name) for name in (STRING, UPPER, MARK)), 'operand EXIT bypasses conversion, fold and mark'
@@ -131,7 +131,7 @@ def generated_signal_mapping(body, source, search_owner, loop_owners):
 def shapes(text, source, target):
     data = source.read_bytes(); body = unit(text)
     pushes = list(re.finditer(r'^\s*sigpush\s+"([^"\n]+)"\s*$', body, re.M))
-    installs = list(re.finditer(r'^\s*sigbrv\s+[^,\n]+,[^,\n]+,"([^"\n]+)"\s*$', body, re.M))
+    installs = list(re.finditer(r'^\s*sigcatch\s+[^,\n]+,[^,\n]+,"([^"\n]+)"\s*$', body, re.M))
     assert pushes and installs and {item[1] for item in pushes} == {item[1] for item in installs}, 'save and branch-install the same source-frame signal tags'
     assert max(item.start() for item in pushes) < min(item.start() for item in installs), 'save every outer policy before any branch handler snapshots the stack'
     assert 'CSIG2' not in text and 'llcsignalprotocol' not in text, 'compiler-only table/proof has no runtime payload or import'
@@ -181,7 +181,7 @@ def shapes(text, source, target):
     transfer = re.search(r'^\s*br\s+llb\d+\s*$', successful, re.M)
     assert released and transfer and released.start() < transfer.start(), 'successful edge clears runtime name before real source transfer'
     fatal = text[text.index('llerror1_1:'):]
-    relay = re.search(r'^\s*signalorigin\s', fatal, re.M)
+    relay = re.search(r'^\s*sigraiseat\s', fatal, re.M)
     assert relay and re.search(r'^\s*null\s+' + re.escape(owner) + r'\s*$', fatal[:relay.start()], re.M), 'fatal cleanup releases the stable runtime name before relay'
     assert re.search(r'^\s*seq\s+r\d+,r\d+,"1\.20"\s*$', body, re.M) and re.search(r'^\s*seq\s+r\d+,r\d+,"1\.2"\s*$', body, re.M), 'numeric-looking targets use strict text comparisons'
     _, outer_line, _ = source_position(data, b'do OUTER = 1 to 3')

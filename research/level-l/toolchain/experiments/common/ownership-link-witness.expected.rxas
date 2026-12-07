@@ -15,8 +15,8 @@ main() .locals=8
     load r6,8
     load r7,0
     setattrs r0,1
-    setobjtype r0,"ownershiplinkwitness.packedholder"
-    linkattr1 r1,r0,1
+    objtype r0,"ownershiplinkwitness.packedholder"
+    attrlink r1,r0,1
     bresize r1,r6
     load r2,7
     pseti r1,r7,r2
@@ -40,10 +40,10 @@ main() .locals=8
     pseti r4,r7,r5
     /* All earlier borrows have ended. This really changes the attribute's
      * selected storage pointer to independent, live caller backing. */
-    linktoattr1 1,r0,r4
+    attrlinkto 1,r0,r4
     call2 r3,readtimes(),r0,r2
     bne failed,r3,9
-    unlinkattr1 1,r0
+    attrunlink 1,r0
     call2 r3,readtimes(),r0,r2
     bne failed,r3,7
     pgeti r3,r4,r7
@@ -56,8 +56,8 @@ failed:
 
 readtimes() .locals=7
     .meta "ownershiplinkwitness.readtimes"="b" ".int" readtimes() "expose owner=.packedholder,repetitions=.int"
-    assertinitialized a1
-    linkattr1 r0,a1,1
+    checkinit a1
+    attrlink r0,a1,1
     link r1,r0
     unlink r0
     load r2,0
@@ -76,8 +76,8 @@ read_done:
 
 early() .locals=5
     .meta "ownershiplinkwitness.early"="b" ".int" early() "expose owner=.packedholder,chooseearly=.int"
-    assertinitialized a1
-    linkattr1 r0,a1,1
+    checkinit a1
+    attrlink r0,a1,1
     link r1,r0
     unlink r0
     load r4,0
@@ -93,8 +93,8 @@ continued:
 
 bounds() .locals=7
     .meta "ownershiplinkwitness.bounds"="b" ".int" bounds() "expose owner=.packedholder"
-    assertinitialized a1
-    linkattr1 r0,a1,1
+    checkinit a1
+    attrlink r0,a1,1
     link r1,r0
     unlink r0
     load r2,91
@@ -114,7 +114,7 @@ bounds_caught:
     pseti r1,r6,r3
     sigpop "OUT_OF_RANGE"
     bne invalid_destination,r2,91
-    linkattr1 r0,a1,1
+    attrlink r0,a1,1
     pgeti r2,r0,r6
     unlink r0
     ret r2

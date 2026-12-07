@@ -122,7 +122,7 @@ static void check_self_error(const char *image, int selector, int expected, int 
     }
     if (selector >= 27 && selector <= 29) {
         int opcode = selector == 27 ? OP_SIGBR_ID_STRING :
-                     selector == 28 ? OP_SIGBRV_ID_REG_STRING : OP_SIGCALLBR_ID_FUNC_STRING;
+                     selector == 28 ? OP_SIGCATCH_ID_REG_STRING : OP_SIGCALLBR_ID_FUNC_STRING;
         proc_runtime *main_proc = find_procedure(owner, "main");
         size_t bad_target;
         CHECK(main_proc);

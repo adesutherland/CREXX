@@ -18,11 +18,11 @@ main() .locals=9
    .srcstep 3 3 6 "inline_test_object_writable_arg.crexx" 19 3 13 "  *: factory"
    setattrs r1,2
    .srcstep 4 4 6 "inline_test_object_writable_arg.crexx" 19 3 13 "  *: factory"
-   setobjtype r1,"inline_test_object_writable_arg.box"
+   objtype r1,"inline_test_object_writable_arg.box"
    .srcstep 5 5 17 "inline_test_object_writable_arg.crexx" 21 5 19 "    name = initial"
    load r3,"alpha"
    .traceevent "L" 4 "R" "S" "r" 3 5 5 0 "" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,r3
    unlink r2
    .srcstep 6 6 33 "inline_test_object_writable_arg.crexx" 22 5 11 "    return"
@@ -41,11 +41,11 @@ main() .locals=9
    .srcstep 10 10 6 "inline_test_object_writable_arg.crexx" 19 3 13 "  *: factory"
    setattrs r4,2
    .srcstep 11 11 6 "inline_test_object_writable_arg.crexx" 19 3 13 "  *: factory"
-   setobjtype r4,"inline_test_object_writable_arg.box"
+   objtype r4,"inline_test_object_writable_arg.box"
    .srcstep 12 12 17 "inline_test_object_writable_arg.crexx" 21 5 19 "    name = initial"
    load r6,"local"
    .traceevent "L" 4 "R" "S" "r" 6 12 12 0 "" ""
-   linkattr1 r5,r4,1
+   attrlink r5,r4,1
    scopy r5,r6
    unlink r5
    .srcstep 13 13 33 "inline_test_object_writable_arg.crexx" 22 5 11 "    return"
@@ -54,12 +54,12 @@ main() .locals=9
    .traceevent "A" 6 "R" "O" "r" 2 13 13 0 "value" ""
    .srcstep 15 15 17 "inline_test_object_writable_arg.crexx" 14 3 23 "  return value.getName()"
    .traceevent "V" 6 "R" "O" "r" 2 17 17 0 "value" ""
-   settp r2,256
+   setflags r2,256
    call1 r5,§inline_test_object_writable_arg.box.getname(),r2
    .traceevent "F" 4 "R" "S" "r" 5 17 17 0 "getname" ""
    scopy r8,r5
 l104bexprend:
-   endlife r2
+   refexpire r2
    say r8
    .srcstep 22 22 17 "inline_test_object_writable_arg.crexx" 7 3 18 "  say box.getName()"
    .srcstep 21 21 17 "inline_test_object_writable_arg.crexx" 7 7 10 "  say box.getName()"
@@ -68,9 +68,9 @@ l104bexprend:
    .traceevent "A" 6 "R" "O" "r" 0 18 18 0 "§this" ""
    .srcstep 19 19 6 "inline_test_object_writable_arg.crexx" 24 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 22 22 0 "§this" ""
-   assertinitialized r0
+   checkinit r0
    .srcstep 20 20 17 "inline_test_object_writable_arg.crexx" 25 5 16 "    return name"
-   linkattr1 r8,r0,1
+   attrlink r8,r0,1
    .traceevent "V" 6 "R" "S" "r" 8 22 22 0 "name" ""
    scopy r7,r8
    unlink r8
@@ -87,14 +87,14 @@ l133bexprend:
    .srcstep 41 41 17 "inline_test_object_writable_arg.crexx" 19 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_object_writable_arg.box"
+   objtype r1,"inline_test_object_writable_arg.box"
    numsci 18,1,1
    .srcstep 38 38 17 "inline_test_object_writable_arg.crexx" 20 9 26 "    arg initial = .string"
    .meta "inline_test_object_writable_arg.box.§factory.initial"="b" ".string" a1
    .meta "inline_test_object_writable_arg.box.§factory.§factory"="b" ".box" r1
    .srcstep 39 39 17 "inline_test_object_writable_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 39 39 0 "initial" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 40 40 17 "inline_test_object_writable_arg.crexx" 22 5 11 "    return"
@@ -106,11 +106,11 @@ l133bexprend:
 §inline_test_object_writable_arg.box.getname() .locals=2
    .meta "inline_test_object_writable_arg.box.getname"="b" ".string" §inline_test_object_writable_arg.box.getname() ""
    .srcstep 43 43 17 "inline_test_object_writable_arg.crexx" 24 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 42 42 17 "inline_test_object_writable_arg.crexx" 25 5 16 "    return name"
    .meta "inline_test_object_writable_arg.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 42 42 0 "name" ""
    ret r1
    .meta "inline_test_object_writable_arg.box.getname.§this"

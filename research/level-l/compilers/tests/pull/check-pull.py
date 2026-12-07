@@ -19,7 +19,7 @@ import tempfile
 
 
 def called(row, symbol):
-    return re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^,\n]+,§?' +
+    return re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^,\n]+,§?' +
                      re.escape(symbol) + r'\(\)(?:,|\s*$)', row)
 
 

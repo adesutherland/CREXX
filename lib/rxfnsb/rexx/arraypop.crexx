@@ -41,5 +41,5 @@ arraypop: procedure=.string
   if hi < 1 then return default
 
   item = array[hi]
-  assembler DELATTRS1 array,hi,1
+  assembler ATTRDEL array,hi,1
   return item

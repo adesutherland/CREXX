@@ -40,5 +40,5 @@ arrayshift: procedure=.string
   if array[0] < 1 then return default
 
   item = array[1]
-  assembler DELATTRS1 array,1,1
+  assembler ATTRDEL array,1,1
   return item

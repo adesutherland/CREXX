@@ -84,7 +84,7 @@ l737bexprend:
    .srcstep 18 18 17 "select_dispatch_general.crexx" 20 3 21 "  say string_if(\"b\")"
    load r6,"b"
    .traceevent "L" 4 "R" "S" "r" 6 18 18 0 "" ""
-   settp r6,768
+   setflags r6,768
    call1 r4,string_if(),r6
    itos r4
    .traceevent "F" 4 "R" "S" "r" 4 18 18 0 "string_if" ""
@@ -430,7 +430,7 @@ referenced_if() .locals=7
    .traceevent "A" 6 "R" "I" "r" 1 113 113 0 "value" ""
    .srcstep 114 114 17 "select_dispatch_general.crexx" 85 3 30 "  value_ref = reference value"
    .traceevent "V" 6 "R" "I" "r" 1 114 114 0 "value" ""
-   mkref r2,r1
+   refmake r2,r1
    .traceevent "A" 6 "R" "R" "r" 2 114 114 0 "value_ref" ""
    .srcstep 125 125 17 "select_dispatch_general.crexx" 87 3 15 "  if value = 1 then return 601"
    .traceevent "V" 6 "R" "I" "r" 1 125 125 0 "value" ""

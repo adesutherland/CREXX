@@ -59,7 +59,7 @@ objectarraymove: procedure = .int
   if tto > hi + 1 then tto = hi + 1
   if tto >= from & tto <= from + count then return hi
 
-  assembler INSATTRS1 array,tto,count
+  assembler ATTRINS array,tto,count
   if tto < from then source_start = from + count
   else source_start = from
 
@@ -69,5 +69,5 @@ objectarraymove: procedure = .int
     array[target_index] = array[source_index]
   end
 
-  assembler DELATTRS1 array,source_start,count
+  assembler ATTRDEL array,source_start,count
   return array[0]

@@ -15,13 +15,13 @@ main() .locals=5
    null r0
    say "Starting ref inline negative test..."
    setattrs r0,3
-   linkattr1 r1,r0,1
+   attrlink r1,r0,1
    load r2,10
    icopy r1,r2
    unlink r1
    load r1,1
    setattrs r0,3
-   linkattr1 r3,r0,1
+   attrlink r3,r0,1
    swap r2,r3
    call r4,refBump(),r1
    swap r3,r2
@@ -29,7 +29,7 @@ main() .locals=5
    itos r4
    say r4
    setattrs r0,3
-   linkattr1 r4,r0,1
+   attrlink r4,r0,1
    itos r4
    say r4
    unlink r4

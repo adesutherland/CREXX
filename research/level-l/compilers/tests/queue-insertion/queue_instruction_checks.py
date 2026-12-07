@@ -18,7 +18,7 @@ import tempfile
 
 
 def calls(text, symbol):
-    return list(re.finditer(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
+    return list(re.finditer(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
                            re.escape(symbol) + r'\(\)(?:,|\s*$)', text, re.M))
 
 
@@ -113,7 +113,7 @@ def shapes(instruction, text, source):
     releases = [match for match in re.finditer(r'^\s*null\s+(\S+)\s*$', fatal, re.M)
                 if match[1] in owners]
     assert fatal_restores and releases and fatal_restores[0].end() < releases[0].start(), 'restore original live pool before private owner release'
-    assert 'signalorigin' in fatal, 'fatal cleanup preserves original event/source'
+    assert 'sigraiseat' in fatal, 'fatal cleanup preserves original event/source'
 
 
 def main(instruction, fixtures):

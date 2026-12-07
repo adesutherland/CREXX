@@ -78,10 +78,10 @@ boot() .locals=8
   load r3,200
   load r4,44
   load r5,55
-  settp r2,0
-  settp r3,0
+  setflags r2,0
+  setflags r3,0
   sigignore "FAILURE"
-  settp r2,256
+  setflags r2,256
   swap r2,r3
 @FAILURE_CALL@
   ieq r6,r0,77
@@ -90,7 +90,7 @@ boot() .locals=8
   brf failed,r6
   ieq r6,r3,100
   brf failed,r6
-  getandtp r6,r3,256
+  getflags r6,r3,256
   ieq r6,r6,256
   brf failed,r6
   ieq r6,r4,44

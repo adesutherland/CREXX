@@ -1195,8 +1195,8 @@ write_call_census_markdown: procedure = .int
   reused_frames = aggregate_count("census|frame_disposition|reused", keys, counts)
   moved_returns = aggregate_count("return|placement|ret_reg_move_local", keys, counts)
   copied_returns = aggregate_count("return|placement|ret_reg_copy", keys, counts)
-  dynamic_selections = aggregate_count("dynamic|srcmethodsel|attempt", keys, counts) + ,
-      aggregate_count("dynamic|srcfprocsel|attempt", keys, counts)
+  dynamic_selections = aggregate_count("dynamic|resolvemethod|attempt", keys, counts) + ,
+      aggregate_count("dynamic|resolvefactory|attempt", keys, counts)
   unwind_events = aggregate_count("unwind|signal|events", keys, counts)
 
   output = .string[]
@@ -1279,10 +1279,10 @@ write_call_census_markdown: procedure = .int
   output[output[0] + 1] = ""
   output[output[0] + 1] = "| Counter | Count |"
   output[output[0] + 1] = "|---|---:|"
-  call append_census_row output, "method selections", "dynamic|srcmethodsel|attempt", keys, counts
-  call append_census_row output, "method selection failures", "dynamic|srcmethodsel|failure", keys, counts
-  call append_census_row output, "factory selections", "dynamic|srcfprocsel|attempt", keys, counts
-  call append_census_row output, "factory selection failures", "dynamic|srcfprocsel|failure", keys, counts
+  call append_census_row output, "method selections", "dynamic|resolvemethod|attempt", keys, counts
+  call append_census_row output, "method selection failures", "dynamic|resolvemethod|failure", keys, counts
+  call append_census_row output, "factory selections", "dynamic|resolvefactory|attempt", keys, counts
+  call append_census_row output, "factory selection failures", "dynamic|resolvefactory|failure", keys, counts
   call append_census_row output, "signal unwind events", "unwind|signal|events", keys, counts
   call append_census_row output, "bytecode frames discarded", "unwind|signal|bytecode_frames_discarded", keys, counts
   call append_census_row output, "bytecode windows restored", "unwind|signal|argument_windows_restored", keys, counts

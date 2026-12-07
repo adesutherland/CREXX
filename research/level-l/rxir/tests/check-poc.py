@@ -122,7 +122,7 @@ def condition_shape(graph, assembly):
     end = header.end() + following.start() if following else len(assembly)
     body = assembly[header.start():end]
     pushes = list(re.finditer(r'^\s*sigpush\s+"([^"\n]+)"\s*$', body, re.M))
-    installs = list(re.finditer(r'^\s*sigbrv\s+[^,\n]+,[^,\n]+,"([^"\n]+)"\s*$', body, re.M))
+    installs = list(re.finditer(r'^\s*sigcatch\s+[^,\n]+,[^,\n]+,"([^"\n]+)"\s*$', body, re.M))
     saved = [item for item in pushes if item[1] != 'BREAKPOINT']
     assert saved and installs and {item[1] for item in saved} == {item[1] for item in installs}
     assert max(item.start() for item in pushes) < min(item.start() for item in installs), 'push all policies before installing any branch handler'
@@ -130,9 +130,9 @@ def condition_shape(graph, assembly):
                    'rexxactivation.rexxactivationarguments.signalpolicy',
                    'rexxclassicbifs.rexxclassic_signal_event_id',
                    'rexxclassicbifs.rexxclassic_signal_record_at_line'):
-        assert re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^,\n]+,§?' +
+        assert re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^,\n]+,§?' +
                          re.escape(symbol) + r'\(\)(?:,|\s*$)', body, re.M | re.I), ('shared runtime owner', symbol)
-    assert re.search(r'^\s*signalorigin\s+"CLASSIC_CONDITION",', assembly, re.M), 'original event outward relay'
+    assert re.search(r'^\s*sigraiseat\s+"CLASSIC_CONDITION",', assembly, re.M), 'original event outward relay'
 
 
 def main():

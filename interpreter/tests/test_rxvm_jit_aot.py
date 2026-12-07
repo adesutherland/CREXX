@@ -56,13 +56,13 @@ leaf_add() .locals=3
 
 grow_and_check() .locals=6
     minattrs a1, a2, 0
-    linkattr1 r1, a1, a2
+    attrlink r1, a1, a2
     icopy r1, a3
     unlink r1
-    linkattr1 r2, a1, 1
-    mkref r3, r2
+    attrlink r2, a1, 1
+    refmake r3, r2
     unlink r2
-    linkref r4, r3
+    reflink r4, r3
     icopy r5, r4
     unlink r4
     iadd r0, r5, a3

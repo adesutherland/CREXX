@@ -59,7 +59,7 @@ twice() .locals=2
   ret r1
 choose() .locals=3
   .meta "hand.choose"="b" ".int" choose() "?first=.int,second=.int"
-  brtpandt choose_present,a1,256
+  brflags choose_present,a1,256
   load r1,2
   br choose_value
 choose_present:

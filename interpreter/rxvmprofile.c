@@ -64,7 +64,7 @@ static const char *const rxvm_profile_return_placement_names[
 
 static const char *const rxvm_profile_dynamic_kind_names[
         RXVM_PROFILE_DYNAMIC_KIND_COUNT] = {
-        "srcmethodsel", "srcfprocsel"
+        "resolvemethod", "resolvefactory"
 };
 
 static const char *const rxvm_profile_dynamic_outcome_names[

@@ -3,7 +3,7 @@ import _rxsysb
 import rxfnsb
 
 main: procedure = .int
-  assembler sigcalla caught_invalid(),"INVALID_SIGNAL_CODE"
+  assembler sigtrap caught_invalid(),"INVALID_SIGNAL_CODE"
   call raise "NOT_A_SIGNAL", "invalid name", ""
   say "FAIL: invalid signal name returned"
   return 1

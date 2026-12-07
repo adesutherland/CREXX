@@ -355,7 +355,7 @@ void emit_scope_reference_lifetimes(OutputFragment *output, ASTNode *node) {
 
         if (!flow_symbol_owns_scope_lifetime(symbol)) continue;
         if (flow_symbol_is_reference_lifetime_free_scalar(symbol)) continue;
-        line = mprintf("   endlife %c%d\n", symbol->register_type, symbol->register_num);
+        line = mprintf("   refexpire %c%d\n", symbol->register_type, symbol->register_num);
         output_append_text(output, line);
         free(line);
     }
@@ -684,7 +684,7 @@ void emit_flow(ASTNode *node, void *pl) {
                     }
 
                     if (binding) {
-                        temp1 = mprintf("   sigbrv l%dsignalhandler%zu,%c%d,\"%s\"\n",
+                        temp1 = mprintf("   sigcatch l%dsignalhandler%zu,%c%d,\"%s\"\n",
                                         node->node_number,
                                         handler_index,
                                         binding_register_type,
@@ -805,7 +805,7 @@ void emit_flow(ASTNode *node, void *pl) {
                     binding_register = binding->symbolNode->symbol->register_num;
                     binding_register_type = binding->symbolNode->symbol->register_type;
                 }
-                temp1 = mprintf("   sigbrv l%dframe,%c%d,\"%s\"\n",
+                temp1 = mprintf("   sigcatch l%dframe,%c%d,\"%s\"\n",
                                 node->association->node_number,
                                 binding_register_type,
                                 binding_register,

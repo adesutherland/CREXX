@@ -2691,23 +2691,12 @@ RXVM_HANDLER(STRLEN_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SETTPMASK_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - SETTPMASK R%d R%d %d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+RXVM_HANDLER(SETFLAGS_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - SETFLAGS R%d R%d %d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
             op1R->status.all_type_flags =
-                RXFLAGS_SOURCE_MASKED_REPLACE(op1R->status.all_type_flags,
+                RXFLAGS_PUBLIC_MASKED_REPLACE(op1R->status.all_type_flags,
                                               (uint32_t)op2R->int_value,
                                               (uint32_t)op3I);
-            DISPATCH;
-
-/*
- * GETTP_REG_REG gets readable register status flags (op1 = op2.flags)
- */
-
-)
-
-RXVM_HANDLER(GETTP_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - GETTP R%d R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-            op1R->int_value = (rxinteger)(op2R->status.all_type_flags & RXFLAG_READABLE_MASK);
             DISPATCH;
 
 /*
@@ -2716,68 +2705,9 @@ RXVM_HANDLER(GETTP_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SETTP_REG_INT, VM_ADVANCE(2);
+RXVM_HANDLER(SETFLAGS_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - SETTP R%d %d\n", (int)REG_IDX(1), (int)op2I);
             op1R->status.all_type_flags = RXFLAGS_PUBLIC_WRITE(op1R->status.all_type_flags, (uint32_t)op2I);
-            DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  LOADSETTP_REG_INT load register and set externally writable status flags
- *   op1=op2 and (op1.flags = op3)
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(LOADSETTP_REG_INT_INT, VM_ADVANCE(3);
-        DEBUG("TRACE - LOADSETTP R%d %d %d\n", (int)REG_IDX(1),(int)op2I,(int)op3I);
-
-            op1R->int_value = op2I;
-            op1R->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(op1R->status.all_type_flags,
-                                         (uint32_t)op3I);
-            DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  LOADSETTP_REG_string load string to register and set externally writable status flags
- *   op1=op2 and (op1.flags = op3)
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(LOADSETTP_REG_STRING_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - LOADSETTP R%d %s %d\n", (int)REG_IDX(1),op2S->string,(int) op3I);
-
-            set_const_string(op1R, op2S);
-            op1R->status.all_type_flags = RXFLAGS_PUBLIC_WRITE(op1R->status.all_type_flags, (uint32_t)op3I);
-            DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  LOADSETTP_REG_FLOAT float to load register and set externally writable status flags
- *   op1=op2 and (op1.flags = op3)
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(LOADSETTP_REG_FLOAT_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - LOADSETTP R%d %.15g %d\n", (int)REG_IDX(1), op2F,(int) op3I);
-            op1R->float_value = op2F;
-            op1R->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(op1R->status.all_type_flags,
-                                         (uint32_t)op3I);
-            DISPATCH;
-
-/*
- * SETORTP_REG_INT or externally writable register status flags
- */
-
-)
-
-RXVM_HANDLER(SETORTP_REG_INT, VM_ADVANCE(2);
-            DEBUG("TRACE - SETORTP R%d %d\n", (int)REG_IDX(1), (int)op2I);
-            op1R->status.all_type_flags = RXFLAGS_PUBLIC_OR(op1R->status.all_type_flags, (uint32_t)op2I);
             DISPATCH;
 
 /*
@@ -2786,23 +2716,9 @@ RXVM_HANDLER(SETORTP_REG_INT, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(GETANDTP_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(GETFLAGS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - GETANDTP R%d R%d %d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
             op1R->int_value = (rxinteger)((op2R->status.all_type_flags & RXFLAG_READABLE_MASK) & (uint32_t)op3I);
-            DISPATCH;
-
-/*
- * BRTPT_ID_REG if op2 has public status flags then goto op1
- */
-
-)
-
-RXVM_HANDLER(BRTPT_ID_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - BRTPT_ID_REG 0x%x R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2));
-            if (op2R->status.all_type_flags & RXFLAG_PUBLIC_TEST_MASK) {
-                VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
-            }
             DISPATCH;
 
 /*
@@ -2811,7 +2727,7 @@ RXVM_HANDLER(BRTPT_ID_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(BRTPANDT_ID_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(BRFLAGS_ID_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - BRTPANDT_ID_REG_INT 0x%x R%d %d\n",
                   (unsigned int)REG_IDX(1),
                   (int)REG_IDX(2),(int)op3I);

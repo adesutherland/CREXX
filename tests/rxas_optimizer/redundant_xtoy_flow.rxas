@@ -58,7 +58,7 @@ itod_context_write() .locals=24
     ret r7
 
 itod_skip_continuation() .locals=24
-    sigcalla xtoy_skip_signal(),"FAILURE"
+    sigtrap xtoy_skip_signal(),"FAILURE"
     load r8,12
     itod r8
     itod r8

@@ -19,7 +19,7 @@ main() .locals=6
    .traceevent "A" 6 "R" "I" "g" 0 2 2 0 "idx" ""
    .srcstep 3 3 17 "inline_test_ref_computed.crexx" 7 3 17 "  values[1] = 10"
    setattrs r0,3
-   linkattr1 r1,r0,1
+   attrlink r1,r0,1
    load r2,10
    .traceevent "L" 4 "R" "I" "r" 2 3 3 0 "" ""
    icopy r1,r2
@@ -27,7 +27,7 @@ main() .locals=6
    unlink r1
    .srcstep 4 4 17 "inline_test_ref_computed.crexx" 8 3 17 "  values[2] = 20"
    setattrs r0,3
-   linkattr1 r2,r0,2
+   attrlink r2,r0,2
    load r1,20
    .traceevent "L" 4 "R" "I" "r" 1 4 4 0 "" ""
    icopy r2,r1
@@ -51,11 +51,11 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 3 7 7 0 "__inline_ref_31_0" ""
    .traceevent "C" 4 "R" "I" "r" 3 7 7 0 "values" ""
    setattrs r0,3
-   linkattr1 r2,r0,r3
+   attrlink r2,r0,r3
    .traceevent "V" 6 "R" "I" "r" 3 7 7 0 "__inline_ref_31_0" ""
    .traceevent "C" 4 "R" "I" "r" 3 7 7 0 "values" ""
    setattrs r0,3
-   linkattr1 r1,r0,r3
+   attrlink r1,r0,r3
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "values" ""
    .traceevent "V" 6 "R" "I" "g" 0 7 7 0 "idx" ""
    iadd r5,r1,g0
@@ -68,7 +68,7 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 3 10 10 0 "__inline_ref_31_0" ""
    .traceevent "C" 4 "R" "I" "r" 3 10 10 0 "values" ""
    setattrs r0,3
-   linkattr1 r5,r0,r3
+   attrlink r5,r0,r3
    .traceevent "V" 6 "R" "I" "r" 5 10 10 0 "values" ""
    icopy r2,r5
    unlink r5
@@ -81,7 +81,7 @@ l65bexprend:
    say g0
    .srcstep 12 12 17 "inline_test_ref_computed.crexx" 12 3 15 "  say values[2]"
    setattrs r0,3
-   linkattr1 r5,r0,2
+   attrlink r5,r0,2
    itos r5
    .traceevent "V" 6 "R" "S" "r" 5 12 12 0 "values" ""
    say r5

@@ -52,7 +52,7 @@ linked_absent_storage() .locals=10
 
 reference_cleanup_required() .locals=10
     null r7
-    mkref r7,r8
+    refmake r7,r8
     null r7
     ret
 

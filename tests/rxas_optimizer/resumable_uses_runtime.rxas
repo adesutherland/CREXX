@@ -3,9 +3,9 @@
 main() .locals=6
     setattrs r0,1
     load r1,41
-    isetattr1 r0,1,r1
+    attrseti r0,1,r1
     load r5,99
-    mkref r4,r5
+    refmake r4,r5
     call2 r2,check(),r0,r4
     ieq r3,r2,58
     brf failed,r3
@@ -17,9 +17,9 @@ failed:
 
 check() .locals=16
     load r14,1
-    linkref r1,a2
+    reflink r1,a2
     copy r13,r14
-    igetattr1 r10,1,a1
+    attrgeti r10,1,a1
     unlink r1
     load r0,7
     load r3,8

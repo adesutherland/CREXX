@@ -62,7 +62,7 @@ graph: procedure = .lltarget..module
   else if fixture = 3 then do
     body = draft.procedure('leaf',4,at)
     do i = 0 to 3; ignored = one(body,'null',body.reg('r',i),at); end
-    ignored = two(body,'mkref',body.reg('r',0),body.reg('r',3),at)
+    ignored = two(body,'refmake',body.reg('r',0),body.reg('r',3),at)
     ignored = two(body,'link',body.reg('r',1),body.reg('r',0),at)
     ignored = two(body,'copy',body.reg('r',2),body.reg('r',1),at)
     ignored = one(body,'ret',.lltarget..operand.integer(0),at)
@@ -74,7 +74,7 @@ graph: procedure = .lltarget..module
       ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
     end
     if fixture = 2 then do
-      ignored = two(body,'mkref',body.reg('r',1),body.reg('r',0),at)
+      ignored = two(body,'refmake',body.reg('r',1),body.reg('r',0),at)
       ignored = one(body,'ret',body.reg('r',1),at)
     end
     else ignored = one(body,'ret',body.reg('r',0),at)

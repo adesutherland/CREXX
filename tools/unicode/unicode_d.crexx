@@ -1077,10 +1077,10 @@ unicodednormalizer: class
     _bucket_flushes = 0
     certificate = 0
     select
-      when _form = 1 then assembler getandtp certificate,source,2048
-      when _form = 2 then assembler getandtp certificate,source,8192
-      when _form = 3 then assembler getandtp certificate,source,1024
-      when _form = 4 then assembler getandtp certificate,source,4096
+      when _form = 1 then assembler getflags certificate,source,2048
+      when _form = 2 then assembler getflags certificate,source,8192
+      when _form = 3 then assembler getflags certificate,source,1024
+      when _form = 4 then assembler getflags certificate,source,4096
       otherwise certificate = 0
     end
     if certificate \= 0 then return source
@@ -1140,11 +1140,12 @@ unicodednormalizer: class
     end
     if _pending_count > 0 then call _flush_pending_string result
     if _compose then call _flush_composer_string result
+    certificate = 15360
     select
-      when _form = 1 then assembler setortp result,2048
-      when _form = 2 then assembler setortp result,10240
-      when _form = 3 then assembler setortp result,1024
-      when _form = 4 then assembler setortp result,5120
+      when _form = 1 then assembler setflags result,certificate,2048
+      when _form = 2 then assembler setflags result,certificate,10240
+      when _form = 3 then assembler setflags result,certificate,1024
+      when _form = 4 then assembler setflags result,certificate,5120
       otherwise nop
     end
     return result
@@ -1174,10 +1175,10 @@ unicodednormalizer: class
     _error = ""
     certificate = 0
     select
-      when _form = 1 then assembler getandtp certificate,source,2048
-      when _form = 2 then assembler getandtp certificate,source,8192
-      when _form = 3 then assembler getandtp certificate,source,1024
-      when _form = 4 then assembler getandtp certificate,source,4096
+      when _form = 1 then assembler getflags certificate,source,2048
+      when _form = 2 then assembler getflags certificate,source,8192
+      when _form = 3 then assembler getflags certificate,source,1024
+      when _form = 4 then assembler getflags certificate,source,4096
       otherwise certificate = 0
     end
     if certificate \= 0 then return 1
@@ -1228,11 +1229,12 @@ unicodednormalizer: class
     normalized = 1
     if _compose & maybe then normalized = _check_composed_string(source)
     if normalized = 0 then return 0
+    certificate = 15360
     select
-      when _form = 1 then assembler setortp source,2048
-      when _form = 2 then assembler setortp source,10240
-      when _form = 3 then assembler setortp source,1024
-      when _form = 4 then assembler setortp source,5120
+      when _form = 1 then assembler setflags source,certificate,2048
+      when _form = 2 then assembler setflags source,certificate,10240
+      when _form = 3 then assembler setflags source,certificate,1024
+      when _form = 4 then assembler setflags source,certificate,5120
       otherwise nop
     end
     return 1

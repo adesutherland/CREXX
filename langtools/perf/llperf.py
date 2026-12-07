@@ -53,7 +53,7 @@ def opcode_family(name: str) -> str:
     if name.startswith(("REQ_", "RNE_", "SEQ_", "SNE_", "SGT_", "SLT_", "CONCAT", "APPEND",
                         "STRLEN", "SUBSTR", "PARSE", "FNDBLNK", "FNDNBLNK", "STR", "TRIM", "ITOS", "STOI")):
         return "strings_parsing_loose_cmp"
-    if name.startswith(("COPY_", "ICOPY_", "SCOPY_", "BCOPY_", "MOVE_", "NULL", "SWAP", "SETTP", "LOADSETTP")):
+    if name.startswith(("COPY_", "ICOPY_", "SCOPY_", "BCOPY_", "MOVE_", "NULL", "SWAP", "SETFLAGS")):
         return "copies_swaps_resets_flags"
     if name.startswith(("BR", "BEQ", "BNE", "BGT", "BGE", "BLT", "BLE", "BCT", "BCF", "IGTBR", "ILTBR", "JUMP")):
         return "branches_jumps"
@@ -577,7 +577,7 @@ def resolve_audit_vm(explicit: str | None) -> str:
 
 RE_RXAS_COPY_FROM_A1 = re.compile(r"^copy\s+r\d+,a1$")
 RE_RXAS_COPY_TO_A1 = re.compile(r"^copy\s+a1,r\d+$")
-RE_RXAS_LINKATTR_A1 = re.compile(r"^linkattr1\s+(r\d+),a1,\d+$")
+RE_RXAS_LINKATTR_A1 = re.compile(r"^attrlink\s+(r\d+),a1,\d+$")
 
 
 def scan_rxas_file(path: Path, root: Path) -> dict:

@@ -7,64 +7,65 @@
 main() .locals=8
    load r0,"A©"
 
-   getandtp r1,r0,3
+   getflags r1,r0,3
    ieq r2,r1,3
    brf fail_load_flags,r2
 
-   brtpt fail_low_branch,r0
+   brflags fail_low_branch,r0,2147418880
 
    scopy r3,r0
-   getandtp r1,r3,3
+   getflags r1,r3,3
    ieq r2,r1,3
    brf fail_scopy_flags,r2
 
    concat r4,r3,"!"
-   getandtp r1,r4,3
+   getflags r1,r4,3
    ieq r2,r1,3
    brf fail_const_concat_flags,r2
 
    concat r4,r4,"?"
-   getandtp r1,r4,3
+   getflags r1,r4,3
    ieq r2,r1,3
    brf fail_alias_concat_flags,r2
 
    load r5,1
    load r2,2
    substring r6,r4,r5,r2
-   getandtp r1,r6,3
+   getflags r1,r6,3
    ieq r2,r1,3
    brf fail_substr_flags,r2
 
-   loadsettp r7,"ok",256
-   getandtp r1,r7,259
+   load r7,"ok"
+   setflags r7,256
+   getflags r1,r7,259
    ieq r2,r1,259
    brf fail_loadsettp_flags,r2
 
-   brtpt public_branch,r7
+   brflags public_branch,r7,2147418880
    br fail_public_branch
 
 public_branch:
-   settp r7,512
-   getandtp r1,r7,3
+   setflags r7,512
+   getflags r1,r7,3
    ieq r2,r1,3
    brf fail_settp_preserve_flags,r2
 
-   getandtp r1,r7,768
+   getflags r1,r7,768
    ieq r2,r1,512
    brf fail_settp_public_replace,r2
 
-   getandtp r1,r7,15360
+   getflags r1,r7,15360
    ieq r2,r1,15360
    brf fail_ascii_certificates,r2
 
-   settp r0,1024
+   setflags r0,1024
    scopy r3,r0
-   getandtp r1,r3,15360
+   getflags r1,r3,15360
    ieq r2,r1,1024
    brf fail_scopy_certificates,r2
 
    strlower r4,r3
-   getandtp r1,r4,15360
+   getflags r1,r4,15360
    ieq r2,r1,0
    brf fail_case_invalidation,r2
 

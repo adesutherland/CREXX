@@ -17,7 +17,7 @@ import tempfile
 
 
 def named_calls(text, symbol):
-    return list(re.finditer(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
+    return list(re.finditer(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
                            re.escape(symbol) + r'\(\)(?:,|\s*$)', text, re.M))
 
 
@@ -70,7 +70,7 @@ def guard_shapes(body):
         assert step not in query_steps, 'each root query has a distinct presentation step'
         query_steps.add(step)
         transport = body[call.end():query.start()]
-        assert not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s', transport, re.M), 'no hidden helper before root query'
+        assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s', transport, re.M), 'no hidden helper before root query'
         assert not re.search(r'^\s*load\s+[^,\n]+,"[^"\n]*generated code in ', transport, re.M), 'paired query preserves authored call diagnostic state'
         result = call.group(1).strip()
         stores = re.findall(r'^\s*copy\s+([^,\n]+),' + re.escape(result) + r'\s*$', transport, re.M)
@@ -82,7 +82,7 @@ def guard_shapes(body):
         synthetic = source_at(query.end() + branch.start())
         assert synthetic.group(3) == '6', 'other synthetic guard transport remains without source coordinates'
         assert derived.group(1) != synthetic.group(1), 'root query presentation differs from its co-origin synthetic branch'
-        assert not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s', after[:branch.start()], re.M), 'no helper between query and branch'
+        assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s', after[:branch.start()], re.M), 'no helper between query and branch'
         target = re.search(r'^' + re.escape(branch.group(1)) + r':\s*$', body, re.M)
         assert target, 'visible program-unwind destination'
         suffix = body[target.end():]

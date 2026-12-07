@@ -2004,9 +2004,9 @@ typedef enum FlowProofGuardKind {
 } FlowProofGuardKind;
 
 static FlowProofGuardKind flow_proof_guard_kind(int opcode) {
-    if (opcode == OP_ASSERTINITIALIZED_REG)
+    if (opcode == OP_CHECKINIT_REG)
         return FLOW_PROOF_GUARD_INITIALIZED;
-    if (opcode == OP_ASSERTTYPE_REG_STRING)
+    if (opcode == OP_CHECKTYPE_REG_STRING)
         return FLOW_PROOF_GUARD_TYPE;
     if (opcode >= OP_ICHKRNG_REG_INT_INT &&
         opcode <= OP_ICHKRNG_INT_REG_REG)
@@ -2485,7 +2485,7 @@ static FlowProofValueWalkResult flow_proof_guard_type_producer_leaves(
             producer_item = producer_record
                     ? producer_record->queue_record : 0;
             if (!producer || !producer->op || !producer_item ||
-                producer->op->opcode != OP_SETOBJTYPE_REG_STRING ||
+                producer->op->opcode != OP_OBJTYPE_REG_STRING ||
                 producer_item->operandCount != 2 ||
                 producer->signal.state != RXOP_SIGNAL_STATE_NONE ||
                 rxop_component_writes(producer->op->opcode, 0) !=
@@ -4319,7 +4319,7 @@ static int flow_proof_storage_referenced_before(
         instruction = rxas_flow_procedure_instruction(
                 service->procedure, expected_epoch, instruction_id);
         if (!instruction || !instruction->op ||
-            instruction->op->opcode != OP_MKREF_REG_REG)
+            instruction->op->opcode != OP_REFMAKE_REG_REG)
             continue;
         record = rxas_flow_procedure_record(
                 service->procedure, expected_epoch, instruction->record_id);
@@ -5717,7 +5717,7 @@ int rxas_flow_prove_duplicate_linked_read(
         first_link->record_id + 2 >= second_link->record_id ||
         first_link->op->opcode != second_link->op->opcode ||
         (first_link->op->opcode != OP_LINK_REG_REG &&
-         first_link->op->opcode != OP_LINKATTR1_REG_REG_INT) ||
+         first_link->op->opcode != OP_ATTRLINK_REG_REG_INT) ||
         first_link_item->operandCount !=
                 (first_link->op->opcode == OP_LINK_REG_REG ? 2 : 3) ||
         second_link_item->operandCount != first_link_item->operandCount ||
@@ -5748,7 +5748,7 @@ int rxas_flow_prove_duplicate_linked_read(
         (first_link->op->opcode == OP_LINK_REG_REG &&
          (first_link->signal.state != RXOP_SIGNAL_STATE_NONE ||
           second_link->signal.state != RXOP_SIGNAL_STATE_NONE)) ||
-        (first_link->op->opcode == OP_LINKATTR1_REG_REG_INT &&
+        (first_link->op->opcode == OP_ATTRLINK_REG_REG_INT &&
          (first_link->signal.state != RXOP_SIGNAL_STATE_KNOWN ||
           second_link->signal.state != RXOP_SIGNAL_STATE_KNOWN))) {
         plan->reason = RXAS_FLOW_PROOF_NOT_EXACT_DUPLICATE_LINKED_READ;
@@ -5804,7 +5804,7 @@ int rxas_flow_prove_duplicate_linked_read(
         plan->reason = RXAS_FLOW_PROOF_NOT_DOMINATED;
         goto complete;
     }
-    if (first_link->op->opcode == OP_LINKATTR1_REG_REG_INT) {
+    if (first_link->op->opcode == OP_ATTRLINK_REG_REG_INT) {
         const Assembler_Token *first_slot;
         const Assembler_Token *second_slot;
         first_slot = flow_proof_operand(first_link_item, 2);
@@ -5848,14 +5848,14 @@ int rxas_flow_prove_duplicate_linked_read(
                 service->ssa, expected_epoch, second_link_instruction, 1,
                 plan->second_temporary, &second_linked) ||
         !first_linked.storage_id) {
-        plan->reason = first_link->op->opcode == OP_LINKATTR1_REG_REG_INT
+        plan->reason = first_link->op->opcode == OP_ATTRLINK_REG_REG_INT
                 ? RXAS_FLOW_PROOF_ATTRIBUTE_PATH_CHANGED
                 : RXAS_FLOW_PROOF_STORAGE_CHANGED;
         goto complete;
     }
     plan->linked_storage_id = first_linked.storage_id;
     plan->candidate_linked_storage_id = second_linked.storage_id;
-    if (first_link->op->opcode == OP_LINKATTR1_REG_REG_INT) {
+    if (first_link->op->opcode == OP_ATTRLINK_REG_REG_INT) {
         RxasFlowStorageNode first_path;
         RxasFlowStorageNode second_path;
         if (!rxas_flow_storage_node(
@@ -5879,7 +5879,7 @@ int rxas_flow_prove_duplicate_linked_read(
         plan->candidate_reference_effect_id = second_path.reference_effect_id;
     }
     if (first_linked.storage_id != second_linked.storage_id) {
-        plan->reason = first_link->op->opcode == OP_LINKATTR1_REG_REG_INT
+        plan->reason = first_link->op->opcode == OP_ATTRLINK_REG_REG_INT
                 ? RXAS_FLOW_PROOF_ATTRIBUTE_PATH_CHANGED
                 : RXAS_FLOW_PROOF_STORAGE_CHANGED;
         goto complete;
@@ -5907,7 +5907,7 @@ int rxas_flow_prove_duplicate_linked_read(
         size_t equivalent_id;
         FlowProofValueWalkResult walk;
         if (!(read_components & components[component_index])) continue;
-        if (!(first_link->op->opcode == OP_LINKATTR1_REG_REG_INT
+        if (!(first_link->op->opcode == OP_ATTRLINK_REG_REG_INT
                     ? rxas_flow_component_on_edge(
                             service->ssa, expected_epoch,
                             first_source_edge, plan->first_temporary,
@@ -5917,7 +5917,7 @@ int rxas_flow_prove_duplicate_linked_read(
                             first_link_instruction, 1,
                             plan->first_temporary,
                             components[component_index], &first_source)) ||
-            !(second_link->op->opcode == OP_LINKATTR1_REG_REG_INT
+            !(second_link->op->opcode == OP_ATTRLINK_REG_REG_INT
                     ? rxas_flow_component_on_edge(
                             service->ssa, expected_epoch,
                             second_source_edge, plan->second_temporary,

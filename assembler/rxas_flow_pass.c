@@ -115,7 +115,7 @@ static int pass_is_component_placement_candidate(
 
 static int pass_is_linked_read_candidate(int opcode) {
     return opcode == OP_LINK_REG_REG ||
-           opcode == OP_LINKATTR1_REG_REG_INT;
+           opcode == OP_ATTRLINK_REG_REG_INT;
 }
 
 static int pass_is_branch_thread_candidate(int opcode) {
@@ -129,8 +129,8 @@ static int pass_is_compare_candidate(int opcode) {
 }
 
 static int pass_is_successful_guard_candidate(int opcode) {
-    return opcode == OP_ASSERTINITIALIZED_REG ||
-           opcode == OP_ASSERTTYPE_REG_STRING ||
+    return opcode == OP_CHECKINIT_REG ||
+           opcode == OP_CHECKTYPE_REG_STRING ||
            (opcode >= OP_ICHKRNG_REG_INT_INT &&
             opcode <= OP_ICHKRNG_INT_REG_REG) ||
            opcode == OP_BCHECKRANGE_REG_REG_REG;
@@ -209,7 +209,7 @@ int rxas_optimisation_census(Assembler_Context *context,
             pass_add_candidate(census, RXAS_PASS_LOCAL_CNOP);
         if (opcode == OP_SWAP_REG_REG)
             pass_add_candidate(census, RXAS_PASS_LOCAL_SWAP_PACK);
-        if (opcode == OP_SETTP_REG_INT || opcode == OP_LOAD_REG_INT)
+        if (opcode == OP_SETFLAGS_REG_INT || opcode == OP_LOAD_REG_INT)
             pass_add_candidate(census, RXAS_PASS_LOCAL_CALL_PACK);
         if (opcode == OP_NULL_REG)
             pass_add_candidate(census, RXAS_PASS_LOCAL_NULL_PACK);

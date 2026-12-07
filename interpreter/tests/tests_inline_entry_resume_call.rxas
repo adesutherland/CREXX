@@ -23,11 +23,11 @@ main() .locals=6
     load r1,-1
     load r2,100
     load r3,200
-    settp r2,0
-    settp r3,0
+    setflags r2,0
+    setflags r3,0
     sigcall failure_return(),"FAILURE"
     sigcall failure_return(),"OUT_OF_RANGE"
-    settp r2,256
+    setflags r2,256
     swap r2,r3
     call r0,helper(),r1
     ieq r5,r0,77
@@ -36,7 +36,7 @@ main() .locals=6
     brf fail,r5
     ieq r5,r3,100
     brf fail,r5
-    getandtp r5,r3,256
+    getflags r5,r3,256
     ieq r5,r5,256
     brf fail,r5
     ieq r5,g0,1

@@ -1,7 +1,7 @@
 * PERF3-02-C2E2 optimized/no-opt link/swap/unlink semantic oracle.
 
 main() .locals=9
-    sigcalla identity_skip_handler(),"OUT_OF_RANGE"
+    sigtrap identity_skip_handler(),"OUT_OF_RANGE"
 
     load r0,11
     link r1,r0
@@ -27,10 +27,10 @@ main() .locals=9
     swap r2,r3
 
     setattrs r4,1
-    linkattr1 r5,r4,1
+    attrlink r5,r4,1
     load r5,55
     unlink r5
-    linkattr1 r6,r4,1
+    attrlink r6,r4,1
     ieq r8,r6,55
     unlink r6
     brf failed,r8
@@ -39,7 +39,7 @@ main() .locals=9
      * continuation must therefore retain r7's original base storage/value. */
     load r7,77
     setattrs r4,0
-    linkattr1 r7,r4,1
+    attrlink r7,r4,1
     ieq r8,r7,77
     brf failed,r8
 

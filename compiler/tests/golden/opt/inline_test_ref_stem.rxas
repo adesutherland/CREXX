@@ -15,7 +15,7 @@ main() .locals=4
    say "Starting stem ref inline test..."
    .srcstep 2 2 17 "inline_test_ref_stem.crexx" 6 1 24 "outbuf[2] = \"untouched\""
    minattrs g1,2
-   linkattr1 r0,g1,2
+   attrlink r0,g1,2
    load r1,"untouched"
    .traceevent "L" 4 "R" "S" "r" 1 2 2 0 "" ""
    scopy r0,r1
@@ -39,7 +39,7 @@ main() .locals=4
    .traceevent "V" 6 "R" "I" "r" 2 6 6 0 "__inline_ref_24_0" ""
    .traceevent "C" 4 "R" "I" "r" 2 6 6 0 "outbuf" ""
    minattrs g1,r2
-   linkattr1 r1,g1,r2
+   attrlink r1,g1,r2
    load r0,"slot-one"
    .traceevent "L" 4 "R" "S" "r" 0 6 6 0 "" ""
    scopy r1,r0
@@ -47,13 +47,13 @@ main() .locals=4
    unlink r1
    .srcstep 8 8 17 "inline_test_ref_stem.crexx" 10 1 13 "say outbuf[1]"
    minattrs g1,1
-   linkattr1 r1,g1,1
+   attrlink r1,g1,1
    .traceevent "V" 6 "R" "S" "r" 1 8 8 0 "outbuf" ""
    say r1
    unlink r1
    .srcstep 9 9 17 "inline_test_ref_stem.crexx" 11 1 13 "say outbuf[2]"
    minattrs g1,2
-   linkattr1 r1,g1,2
+   attrlink r1,g1,2
    .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "outbuf" ""
    say r1
    unlink r1

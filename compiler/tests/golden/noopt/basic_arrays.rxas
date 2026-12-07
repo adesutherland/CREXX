@@ -27,7 +27,7 @@ l10dostart:
    .traceevent "V" 6 "R" "I" "r" 2 5 5 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 2 5 5 0 "s" ""
    setattrs r1,10
-   linkattr1 r5,r1,r2
+   attrlink r5,r1,r2
    itos r2
    .traceevent "V" 6 "R" "S" "r" 2 5 5 0 "i" ""
    concat r6,"Item ",r2
@@ -67,7 +67,7 @@ l76dostart:
    .traceevent "V" 6 "R" "I" "r" 6 12 12 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 6 12 12 0 "s" ""
    setattrs r1,10
-   linkattr1 r2,r1,r6
+   attrlink r2,r1,r6
    .traceevent "V" 6 "R" "S" "r" 2 12 12 0 "s" ""
    concat r3,r3,r2
    unlink r2
@@ -89,7 +89,7 @@ l76doend:
    .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "idx" ""
    .traceevent "C" 4 "R" "I" "r" 0 16 16 0 "s" ""
    setattrs r1,10
-   linkattr1 r6,r1,r0
+   attrlink r6,r1,r0
    load r5,"Item 4"
    .traceevent "L" 4 "R" "S" "r" 5 16 16 0 "" ""
    scopy r6,r5
@@ -97,7 +97,7 @@ l76doend:
    unlink r6
    .srcstep 17 17 17 "basic_arrays.crexx" 14 1 21 "say \"Arr 4: \" || s.4"
    setattrs r1,10
-   linkattr1 r6,r1,4
+   attrlink r6,r1,4
    .traceevent "V" 6 "R" "S" "r" 6 17 17 0 "s" ""
    concat r5,"Arr 4: ",r6
    unlink r6
@@ -105,7 +105,7 @@ l76doend:
    say r5
    .srcstep 18 18 17 "basic_arrays.crexx" 17 1 15 "s.5 = \"Item 5\""
    setattrs r1,10
-   linkattr1 r6,r1,5
+   attrlink r6,r1,5
    load r5,"Item 5"
    .traceevent "L" 4 "R" "S" "r" 5 18 18 0 "" ""
    scopy r6,r5
@@ -113,7 +113,7 @@ l76doend:
    unlink r6
    .srcstep 19 19 17 "basic_arrays.crexx" 18 1 21 "say \"Arr 5: \" || s.5"
    setattrs r1,10
-   linkattr1 r6,r1,5
+   attrlink r6,r1,5
    .traceevent "V" 6 "R" "S" "r" 6 19 19 0 "s" ""
    concat r5,"Arr 5: ",r6
    unlink r6

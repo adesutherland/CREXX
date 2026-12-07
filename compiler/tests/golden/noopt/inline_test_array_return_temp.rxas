@@ -19,14 +19,14 @@ main() .locals=3
    .traceevent "A" 6 "R" "I" "r" 0 2 2 0 "pair" ""
    .srcstep 3 3 17 "inline_test_array_return_temp.crexx" 6 3 13 "  say pair[1]"
    setattrs r0,2
-   linkattr1 r2,r0,1
+   attrlink r2,r0,1
    itos r2
    .traceevent "V" 6 "R" "S" "r" 2 3 3 0 "pair" ""
    say r2
    unlink r2
    .srcstep 4 4 17 "inline_test_array_return_temp.crexx" 7 3 13 "  say pair[2]"
    setattrs r0,2
-   linkattr1 r2,r0,2
+   attrlink r2,r0,2
    itos r2
    .traceevent "V" 6 "R" "S" "r" 2 4 4 0 "pair" ""
    say r2
@@ -59,12 +59,12 @@ buildPair() .locals=4
    null r0
    .srcstep 12 12 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
    setattrs r0,2
-   isetattr1 r0,1,a1
+   attrseti r0,1,a1
    .traceevent "V" 6 "R" "I" "a" 1 12 12 0 "seed" ""
    .traceevent "A" 6 "R" "I" "a" 1 12 12 0 "pair" ""
    .srcstep 13 13 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
    setattrs r0,2
-   linkattr1 r2,r0,2
+   attrlink r2,r0,2
    .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "seed" ""
    iadd r3,a1,1
    .traceevent "O" 4 "R" "I" "r" 3 13 13 0 "" ""

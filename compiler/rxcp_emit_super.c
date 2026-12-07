@@ -274,12 +274,12 @@ static int super_combine_three(super_line *lines, super_line **item) {
     super_line *c = item[2];
     if (!super_same_block(item, 3)) return 0;
 
-    if (super_is(a, "linkattr1", 3) && super_integer(a->operand[2]) &&
+    if (super_is(a, "attrlink", 3) && super_integer(a->operand[2]) &&
         super_is(b, "icopy", 2) && super_equal(a, 0, b, 0) &&
         super_is(c, "unlink", 1) && super_equal(a, 0, c, 0) &&
         !super_trace_references(lines, (size_t)(a - lines + 1),
                                 (size_t)(b - lines - 1), a->operand[0])) {
-        super_replace(a, mprintf("   isetattr1 %s,%s,%s\n",
+        super_replace(a, mprintf("   attrseti %s,%s,%s\n",
                                  a->operand[1], a->operand[2], b->operand[1]));
         super_retarget_trace(lines, (size_t)(b - lines + 1),
                              (size_t)(c - lines), a->operand[0], b->operand[1]);

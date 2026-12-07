@@ -122,11 +122,11 @@ trace_observes_temporary_input() .locals=4
 
 referenced_source_observed() .locals=5
     load r0,12
-    mkref r2,r0
+    refmake r2,r0
     icopy r1,r0
     itos r1
     strlen r3,r1
-    deref r4,r2
+    refcopy r4,r2
     ret r3
 
 component_placement_consumer() .locals=1

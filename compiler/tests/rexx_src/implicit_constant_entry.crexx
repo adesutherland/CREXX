@@ -144,7 +144,7 @@ rawcaptured: procedure = .int expose NO_INLINE
   flag = .int
   handle = reference .int
   flag = 47
-  assembler mkref handle,flag
+  assembler refmake handle,flag
   call replacecaptured(handle)
   return flag
 

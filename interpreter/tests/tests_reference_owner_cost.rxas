@@ -7,20 +7,20 @@
 
 main() .locals=20
     setattrs r1,1024
-    linkattr1 r2,r1,1
+    attrlink r2,r1,1
     setattrs r2,128
     unlink r2
     setattrs r1,1
 
     setattrs r3,1
     load r4,"external"
-    linktoattr1 1,r3,r4
+    attrlinkto 1,r3,r4
     load r5,1
     load r9,0
 external_loop:
     minattrs r3,r5,0
-    linkattr1 r6,r3,r5
-    mkref r7,r6
+    attrlink r6,r3,r5
+    refmake r7,r6
     unlink r6
     refvalid r8,r7
     ieq r0,r8,1
@@ -29,24 +29,24 @@ external_loop:
     ilt r0,r9,64
     brt external_loop,r0
 
-    endlife r3
+    refexpire r3
     refvalid r8,r7
     ieq r0,r8,1
     brf fail_external_root,r0
     load r4,"updated"
-    deref r10,r7
+    refcopy r10,r7
     seq r0,r10,"updated"
     brf fail_external_value,r0
-    endlife r4
+    refexpire r4
     refvalid r8,r7
     ieq r0,r8,0
     brf fail_external_lifetime,r0
 
     /* A helper borrows the caller's nested physical child through a1. */
     setattrs r11,1
-    linkattr1 r12,r11,1
+    attrlink r12,r11,1
     setattrs r12,1
-    linkattr1 r13,r12,1
+    attrlink r13,r12,1
     load r13,"nested"
     unlink r13
     unlink r12
@@ -57,10 +57,10 @@ external_loop:
     refvalid r17,r16
     ieq r0,r17,1
     brf fail_borrowed_early,r0
-    deref r18,r16
+    refcopy r18,r16
     seq r0,r18,"nested"
     brf fail_borrowed_value,r0
-    endlife r11
+    refexpire r11
     refvalid r17,r16
     ieq r0,r17,0
     brf fail_borrowed_lifetime,r0
@@ -78,9 +78,9 @@ external_loop:
 
     /* A nested physical global child survives the borrowing helper's exit. */
     setattrs g0,1
-    linkattr1 r12,g0,1
+    attrlink r12,g0,1
     setattrs r12,1
-    linkattr1 r13,r12,1
+    attrlink r13,r12,1
     load r13,"global-nested"
     unlink r13
     unlink r12
@@ -91,19 +91,19 @@ external_loop:
     refvalid r17,r16
     ieq r0,r17,1
     brf fail_global_early,r0
-    deref r18,r16
+    refcopy r18,r16
     seq r0,r18,"global-nested"
     brf fail_global_value,r0
-    endlife g0
+    refexpire g0
     refvalid r17,r16
     ieq r0,r17,0
     brf fail_global_lifetime,r0
 
     /* A signal discards the borrowing frame after it stores the reference. */
     setattrs r11,1
-    linkattr1 r12,r11,1
+    attrlink r12,r11,1
     setattrs r12,1
-    linkattr1 r13,r12,1
+    attrlink r13,r12,1
     load r13,"unwind-nested"
     unlink r13
     unlink r12
@@ -117,10 +117,10 @@ unwind_caught:
     refvalid r17,g1
     ieq r0,r17,1
     brf fail_unwind_early,r0
-    deref r18,g1
+    refcopy r18,g1
     seq r0,r18,"unwind-nested"
     brf fail_unwind_value,r0
-    endlife r11
+    refexpire r11
     refvalid r17,g1
     ieq r0,r17,0
     brf fail_unwind_lifetime,r0
@@ -178,21 +178,21 @@ fail_unwind_lifetime:
     ret 1
 
 borrowed_nested() .locals=3
-    linkattr1 r1,a1,1
-    linkattr1 r2,r1,1
-    mkref r0,r2
+    attrlink r1,a1,1
+    attrlink r2,r1,1
+    refmake r0,r2
     unlink r2
     unlink r1
     ret r0
 
 own_a0() .locals=1
-    mkref r0,a0
+    refmake r0,a0
     ret r0
 
 unwind_borrowed() .locals=3
-    linkattr1 r1,a1,1
-    linkattr1 r2,r1,1
-    mkref r0,r2
+    attrlink r1,a1,1
+    attrlink r2,r1,1
+    refmake r0,r2
     copy g1,r0
     unlink r2
     unlink r1

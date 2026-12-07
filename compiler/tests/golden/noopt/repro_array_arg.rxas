@@ -12,7 +12,7 @@ main() .locals=6
    null r2
    .srcstep 2 2 17 "repro_array_arg.crexx" 4 1 14 "s.1 = \"first\""
    minattrs r2,1
-   linkattr1 r3,r2,1
+   attrlink r3,r2,1
    load r4,"first"
    .traceevent "L" 4 "R" "S" "r" 4 2 2 0 "" ""
    scopy r3,r4
@@ -27,7 +27,7 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 1 4 4 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 1 4 4 0 "s" ""
    minattrs r2,r1
-   linkattr1 r4,r2,r1
+   attrlink r4,r2,r1
    .traceevent "V" 6 "R" "S" "r" 4 4 4 0 "s" ""
    concat r3,"Before: [",r4
    unlink r4
@@ -40,10 +40,10 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 1 5 5 0 "s" ""
    minattrs r2,r1
-   linkattr1 r5,r2,r1
+   attrlink r5,r2,r1
    .traceevent "V" 6 "R" "S" "r" 5 5 5 0 "s" ""
    load r3,1
-   settp r5,256
+   setflags r5,256
    swap r4,r5
    call r0,rxfnsb.upper(),r3
    swap r5,r4
@@ -61,7 +61,7 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 1 7 7 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 1 7 7 0 "s" ""
    minattrs r2,r1
-   linkattr1 r5,r2,r1
+   attrlink r5,r2,r1
    .traceevent "V" 6 "R" "S" "r" 5 7 7 0 "s" ""
    concat r4,"After:  [",r5
    unlink r5
@@ -73,7 +73,7 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 1 10 10 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 1 10 10 0 "s" ""
    minattrs r2,r1
-   linkattr1 r5,r2,r1
+   attrlink r5,r2,r1
    .traceevent "V" 6 "R" "S" "r" 5 10 10 0 "s" ""
    rne r4,r5,"first"
    unlink r5

@@ -104,7 +104,7 @@ foreach(image IN ITEMS mandelbrot_noopt mandelbrot_opt)
 endforeach()
 
 foreach(image IN ITEMS permute_noopt permute_opt)
-    assert_matches(${image} "\n[ \t]+isetattr1 "
+    assert_matches(${image} "\n[ \t]+attrseti "
                    "${image} direct integer class-attribute write")
     assert_count(${image} "\n[ \t]+stoi " 1
                  "${image} separate argv conversion")

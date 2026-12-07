@@ -48,7 +48,7 @@ def mapped_calls(body, symbol):
 # Match only its existing saved-activation window, including receiver cleanup
 # and the result-controlled unwind edge; do not admit arbitrary call lookahead.
 INTERNAL_QUERY = re.compile(
-    r'linkref (?P<receiver>r\d+),(?P<activation>r\d+)\n'
+    r'reflink (?P<receiver>r\d+),(?P<activation>r\d+)\n'
     r'swap (?P=receiver),(?P<argument>r\d+)\n'
     r'load (?P<count>r\d+),1\nsettp (?P=argument),256\n'
     r'call (?P<result>r\d+),rexxactivation\.rexxactivationarguments\.programexitrequested\(\),(?P=count)\n'
@@ -88,7 +88,7 @@ def source_cache_controls():
     # the selected raw graph. The window is register-independent.
     mapping = '.srcstep 3 0 34 "call.crexx" 1 1 4 "P()"\n'
     query = mapping.replace('.srcstep 3 ', '.srcstep 31 ')
-    window = ('linkref r8,r7\nswap r8,r12\nload r11,1\nsettp r12,256\n'
+    window = ('reflink r8,r7\nswap r8,r12\nload r11,1\nsettp r12,256\n'
               'call r9,rexxactivation.rexxactivationarguments.programexitrequested(),r11\n'
               'swap r8,r12\nnull r12\nunlink r8\nnull r7\nbrt llb2,r9\n')
     valid = mapping + 'copy r3,r4\n' + query + window + 'llb2:\n'
@@ -117,7 +117,7 @@ def shapes(text, source, target):
     assert len(begins) == 8, 'one lazy reset per selected ordinary/loop occurrence'
     assert len(called(body, DATE)) == 2 and len(called(body, TIME)) == 11, 'quoted DATE/TIME bind shared entries once per authored expression'
     assert not re.search(r'^\s*(?:time|mtime|xtime|date)\s', body, re.M), 'C caller never samples the platform clock eagerly'
-    assert not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^\n]*llc(?:clause|procedure|do)protocol', body, re.M | re.I), 'proofs and owner indices have no runtime representation'
+    assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^\n]*llc(?:clause|procedure|do)protocol', body, re.M | re.I), 'proofs and owner indices have no runtime representation'
     assert not called(body, 'rexxtimedate.rexxdatetimestate.beginclause'), 'caller reuses activation lazy invalidation'
 
     expected = {
@@ -153,7 +153,7 @@ def shapes(text, source, target):
         getters = called(prefix, ACTIVATION)
         assert getters, 'lazy reset obtains current activation from canonical context'
         getter = getters[-1]; reference = getter[1].strip(); tail = prefix[getter.end():]
-        linked = re.search(r'^\s*linkref\s+([^,\s]+),' + re.escape(reference) + r'\s*$', tail, re.M)
+        linked = re.search(r'^\s*reflink\s+([^,\s]+),' + re.escape(reference) + r'\s*$', tail, re.M)
         assert linked, 'begin borrows the returned activation reference'
         assert not re.search(r'^\s*copy\s+[^,\n]+,' + re.escape(reference) + r'\s*$', tail, re.M), 'no full activation copy for a clause begin'
         following = body[begin.end():]

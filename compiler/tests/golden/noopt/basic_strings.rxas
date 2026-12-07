@@ -44,7 +44,7 @@ main() .locals=10
    .srcstep 7 7 17 "basic_strings.crexx" 11 1 14 "say length(c)"
    .traceevent "V" 6 "R" "S" "r" 2 7 7 0 "c" ""
    load r4,1
-   settp r2,256
+   setflags r2,256
    swap r5,r2
    call r6,rxfnsb.length(),r4
    swap r2,r5
@@ -58,10 +58,10 @@ main() .locals=10
    load r7,5
    .traceevent "L" 4 "R" "I" "r" 7 8 8 0 "" ""
    load r4,4
-   settp r2,256
+   setflags r2,256
    swap r5,r2
-   settp r7,256
-   settp r8,512
+   setflags r7,256
+   setflags r8,512
    call r9,rxfnsb.substr(),r4
    swap r2,r5
    .traceevent "F" 4 "R" "S" "r" 9 8 8 0 "substr" ""
@@ -71,10 +71,10 @@ main() .locals=10
    .traceevent "L" 4 "R" "S" "r" 7 9 9 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 2 9 9 0 "c" ""
    load r6,3
-   settp r7,768
-   settp r2,256
+   setflags r7,768
+   setflags r2,256
    swap r8,r2
-   settp r9,0
+   setflags r9,0
    call r5,rxfnsb.pos(),r6
    swap r2,r8
    itos r5

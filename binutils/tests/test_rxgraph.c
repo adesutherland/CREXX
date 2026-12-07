@@ -402,7 +402,7 @@ int main(void) {
     ok &= require(factory != RX_GRAPH_NONE && rx_graph_factory_count(graph) == 1u,
                   "find factory bucket");
     factory_text = rx_graph_operand_text(graph,
-                                         OP_SRCFPROCSEL_REG_STRING_REG,
+                                         OP_RESOLVEFACTORY_REG_STRING_REG,
                                          1u,
                                          factory);
     ok &= require(factory_text &&
@@ -412,7 +412,7 @@ int main(void) {
     if (factory_text) {
         uint32_t resolved_factory = RX_GRAPH_NONE;
         ok &= require(rx_graph_resolve_operand(graph,
-                                               OP_SRCFPROCSEL_REG_STRING_REG,
+                                               OP_RESOLVEFACTORY_REG_STRING_REG,
                                                1u,
                                                factory_text,
                                                &resolved_factory,
@@ -426,7 +426,7 @@ int main(void) {
         uint32_t resolved_factory = RX_GRAPH_NONE;
         ok &= require(rx_graph_resolve_operand(
                           graph,
-                          OP_SRCFPROCSEL_REG_STRING_REG,
+                          OP_RESOLVEFACTORY_REG_STRING_REG,
                           1u,
                           "rxsig1|graph_test.shape|.shape|",
                           &resolved_factory,

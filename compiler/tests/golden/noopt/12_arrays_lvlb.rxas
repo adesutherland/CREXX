@@ -12,7 +12,7 @@ main() .locals=3
    null r0
    .srcstep 2 2 17 "12_arrays_lvlb.crexx" 4 1 12 "ary[1] = 10"
    setattrs r0,5
-   linkattr1 r1,r0,1
+   attrlink r1,r0,1
    load r2,10
    .traceevent "L" 4 "R" "I" "r" 2 2 2 0 "" ""
    icopy r1,r2
@@ -20,7 +20,7 @@ main() .locals=3
    unlink r1
    .srcstep 3 3 17 "12_arrays_lvlb.crexx" 5 1 10 "say ary[1]"
    setattrs r0,5
-   linkattr1 r2,r0,1
+   attrlink r2,r0,1
    itos r2
    .traceevent "V" 6 "R" "S" "r" 2 3 3 0 "ary" ""
    say r2

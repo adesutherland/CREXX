@@ -42,7 +42,7 @@ foreach(compiler_mode opt noopt)
       endif()
       # a1 is the Session receiver under the method ABI. The captured _plan
       # must use that owner before entering either foreign inline receiver.
-      if(NOT body MATCHES "linkattr1[ \t]+[ra][0-9]+,a1,1")
+      if(NOT body MATCHES "attrlink[ \t]+[ra][0-9]+,a1,1")
         message(FATAL_ERROR "${method} lost the Session-owned _plan capture:\n${body}")
       endif()
     endforeach()

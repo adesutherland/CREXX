@@ -45,7 +45,7 @@ endif()
 math(EXPR main_length "${main_end} - ${main_start}")
 string(SUBSTRING "${opt_rxbin_rxas}" ${main_start} ${main_length} main_rxas)
 # Publicly callable main inherits signal policy. A resumed handler can mutate
-# even an otherwise private receiver through METALINKPREG. Only these final
+# even an otherwise private receiver through LINKPARENT. Only these final
 # validation reads therefore retain required guards; the measured loops must
 # remain guard-free. The signal-contract runtime separately exercises both the
 # inherited-handler negative and an exact no-resume zero-guard positive.
@@ -78,7 +78,7 @@ foreach(receiver IN ITEMS int_box float_box)
     math(EXPR validation_body_start "${validation_start} + ${validation_marker_length}")
     string(SUBSTRING "${main_rxas}" ${validation_body_start} -1 validation_tail)
     string(REGEX MATCH
-            "^([ \t]*[.](srcstep|traceevent)[^\n]*\n)*[ \t]*assertinitialized[ \t]+${receiver_register}([ \t]+[*][^\n]*)?\n"
+            "^([ \t]*[.](srcstep|traceevent)[^\n]*\n)*[ \t]*checkinit[ \t]+${receiver_register}([ \t]+[*][^\n]*)?\n"
             guarded_validation_entry "${validation_tail}")
     if(guarded_validation_entry STREQUAL "")
         message(FATAL_ERROR "POSTPERF-04 validation read must guard its exact ${receiver} receiver")
@@ -86,7 +86,7 @@ foreach(receiver IN ITEMS int_box float_box)
     string(REPLACE "${validation_markers}${guarded_validation_entry}" ""
             unexpected_guard_rxas "${unexpected_guard_rxas}")
 endforeach()
-string(REGEX MATCHALL "(^|\n)[ \t]*([^ \t\n]+:[ \t]*)?assertinitialized[ \t]+"
+string(REGEX MATCHALL "(^|\n)[ \t]*([^ \t\n]+:[ \t]*)?checkinit[ \t]+"
         unexpected_initialization_guards "${unexpected_guard_rxas}")
 list(LENGTH unexpected_initialization_guards unexpected_initialization_guard_count)
 if(NOT unexpected_initialization_guard_count EQUAL 0)

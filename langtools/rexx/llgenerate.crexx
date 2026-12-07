@@ -549,7 +549,7 @@ request: class
     call asmload(7,asmquote(graph.profile()),768)
     call asmcall(1,'llcore.grammar.§factory',1)
     do i = 1 to graph.size()
-      call line('  settp r1,256')
+      call line('  setflags r1,256')
       call line('  swap r7,r1')
       op = graph.op(i)
       if op = 13 then do
@@ -576,7 +576,7 @@ request: class
       call line('  swap r1,r7')
     end
     if doc.root() > 0 & doc.backend() = 'lr1' then do
-      call line('  settp r1,256')
+      call line('  setflags r1,256')
       call line('  swap r7,r1')
       call asmload(8,doc.root() as .string)
       call asmload(9,'0x' || bin2x(table.image()),256)
@@ -587,13 +587,13 @@ request: class
     if doc.backend() = 'pratt' | doc.regiontoken() >= 0 then call asmoperators(doc)
     call asmload(7,'0x' || bin2x(dfa.image()),256)
     call asmcall(3,'llmunch.automaton.§factory.loaded',1)
-    call line('  settp r3,256')
+    call line('  setflags r3,256')
     call line('  swap r7,r3')
     if doc.root() > 0 & doc.backend() = 'lr1' then do
-      call line('  settp r2,256')
+      call line('  setflags r2,256')
       call line('  swap r8,r2')
       if doc.regiontoken() >= 0 then do
-        call line('  settp r5,256')
+        call line('  setflags r5,256')
         call line('  swap r9,r5')
         call asmload(10,doc.regiontoken() as .string)
         call asmload(11,doc.regionopen() as .string)
@@ -613,7 +613,7 @@ request: class
       call line('  swap r2,r8')
     end
     else if doc.root() > 0 & doc.backend() = 'pratt' then do
-      call line('  settp r5,256')
+      call line('  setflags r5,256')
       call line('  swap r8,r5')
       call asmload(9,asmquote(doc.operatorname()),768)
       call asmload(10,asmquote(doc.encoding()),768)
@@ -623,7 +623,7 @@ request: class
       call line('  swap r5,r8')
     end
     else if doc.root() > 0 then do
-      call line('  settp r1,256')
+      call line('  setflags r1,256')
       call line('  swap r8,r1')
       call asmload(9,doc.root() as .string)
       call asmload(10,asmquote(doc.backend()),768)
@@ -642,7 +642,7 @@ request: class
     call line('  swap r3,r7')
     call asmcall(5,'llcomments.rules.§factory',0)
     do entry = 1 to policies.size()
-      call line('  settp r5,256')
+      call line('  setflags r5,256')
       call line('  swap r7,r5')
       call asmload(8,asmquote(policies.name(entry)),768)
       call asmload(9,asmquote(policies.form(entry)),768)
@@ -656,37 +656,37 @@ request: class
       if policies.custom(entry) then do
         call asmload(7,'0x' || bin2x(shields[entry]),256)
         call asmcall(3,'llmunch.automaton.§factory.loaded',1)
-        call line('  settp r5,256')
+        call line('  setflags r5,256')
         call line('  swap r7,r5')
         call asmload(8,entry as .string)
-        call line('  settp r3,256')
+        call line('  setflags r3,256')
         call line('  swap r9,r3')
         call asmcall(0,'llcomments.rules.shielding',3)
         call line('  swap r5,r7')
         call line('  swap r3,r9')
       end
     end
-    call line('  settp r4,256')
+    call line('  setflags r4,256')
     call line('  swap r7,r4')
-    call line('  settp r5,256')
+    call line('  setflags r5,256')
     call line('  swap r8,r5')
     call asmcall(0,'lllanguage.definition.usecomments',2)
     call line('  swap r4,r7')
     call line('  swap r5,r8')
-    call line('  settp r4,256')
+    call line('  setflags r4,256')
     call line('  swap r7,r4')
     call asmload(8,asmquote(doc.malformed()),768)
     call asmload(9,asmquote(doc.unmatched()),768)
     call asmload(10,doc.eof() as .string)
     call asmcall(0,'lllanguage.definition.lexical',4)
     call line('  swap r4,r7')
-    call line('  settp r4,256')
+    call line('  setflags r4,256')
     call line('  swap r7,r4')
     call asmload(8,asmquote(llproperties..version()),768)
     call asmcall(0,'lllanguage.definition.unicode',2)
     call line('  swap r4,r7')
     if doc.sync() >= 0 then do
-      call line('  settp r4,256')
+      call line('  setflags r4,256')
       call line('  swap r7,r4')
       call asmload(8,doc.sync() as .string)
       call asmcall(0,'lllanguage.definition.recovery',2)
@@ -694,7 +694,7 @@ request: class
     end
     schema = doc.schema()
     do item = 1 to schema.size()
-      call line('  settp r4,256')
+      call line('  setflags r4,256')
       call line('  swap r7,r4')
       call asmload(8,asmquote(schema.name(item)),768)
       call asmload(9,schema.kind(item) as .string)
@@ -704,7 +704,7 @@ request: class
     end
     astschema = doc.astschema()
     do item = 1 to astschema.size()
-      call line('  settp r4,256')
+      call line('  setflags r4,256')
       call line('  swap r7,r4')
       call asmload(8,asmquote(astschema.rule(item)),768)
       call asmload(9,asmquote(astschema.kind(item)),768)
@@ -712,7 +712,7 @@ request: class
       call line('  swap r4,r7')
     end
     do item = 1 to astschema.fields()
-      call line('  settp r4,256')
+      call line('  setflags r4,256')
       call line('  swap r7,r4')
       call asmload(8,asmquote(astschema.rule(astschema.owner(item))),768)
       call asmload(9,asmquote(astschema.name(item)),768)
@@ -725,7 +725,7 @@ request: class
     do d = 1 to doc.declarations()
       name = doc.declarationname(d); type = doc.declarationtype(d)
       if type = 'token' then do
-        call line('  settp r4,256')
+        call line('  setflags r4,256')
         call line('  swap r7,r4')
         call asmload(8,graph.left(doc.declarationhandle(d)) as .string)
         call asmload(9,asmquote(name),768)
@@ -738,7 +738,7 @@ request: class
         call asmload(8,'2147483647')
         call asmcall(5,'llstage.rules.§factory',2)
         do rule = 1 to stage.count()
-          call line('  settp r5,256')
+          call line('  setflags r5,256')
           call line('  swap r7,r5')
           call asmload(8,asmquote(stage.label(rule)),768)
           call asmload(9,stage.field(rule,'state') as .string)
@@ -752,9 +752,9 @@ request: class
           call asmcall(0,'llstage.rules.add',10)
           call line('  swap r5,r7')
         end
-        call line('  settp r4,256')
+        call line('  setflags r4,256')
         call line('  swap r7,r4')
-        call line('  settp r5,256')
+        call line('  setflags r5,256')
         call line('  swap r8,r5')
         call asmcall(0,'lllanguage.definition.addstage',2)
         call line('  swap r4,r7')
@@ -762,7 +762,7 @@ request: class
       end
       else if type = 'diagnostic' & doc.diagnosticrule(d) > 0 then do
         rule = doc.diagnosticrule(d)
-        call line('  settp r4,256')
+        call line('  setflags r4,256')
         call line('  swap r7,r4')
         call asmload(8,asmquote(name),768)
         call asmload(9,asmquote(graph.label(rule)),768)
@@ -817,7 +817,7 @@ request: class
     call asmcall(5,'llpratt.operators.§factory',4)
     do symbol = 0 to 255
       if ops.power(symbol) > 0 then do
-        call line('  settp r5,256')
+        call line('  setflags r5,256')
         call line('  swap r7,r5')
         call asmload(8,symbol as .string)
         call asmload(9,ops.power(symbol) as .string)
@@ -827,7 +827,7 @@ request: class
         call line('  swap r5,r7')
       end
       if ops.prefixpower(symbol) > 0 then do
-        call line('  settp r5,256')
+        call line('  setflags r5,256')
         call line('  swap r7,r5')
         call asmload(8,symbol as .string)
         call asmload(9,asmquote(ops.prefixname(symbol)),768)
@@ -845,7 +845,7 @@ request: class
     call line('  load r' || slot || ',' || literal)
     /* Every occupied argument is provided, including optional integer values.
      * Leaving REGTP_VAL unset silently substitutes the callee's default. */
-    call line('  settp r' || slot || ',' || typebits)
+    call line('  setflags r' || slot || ',' || typebits)
     return
   asmcall: method = .void
     arg result = .int, symbol = .string, count = .int
@@ -964,16 +964,16 @@ request: class
         call asmdefault(2,full)
         call asmcall(1,'llannotation.contract.§factory',0)
         do p = 1 to shape.size()
-          call line('  link r5,r1'); call line('  settp r5,256'); call line('  swap r7,r5')
+          call line('  link r5,r1'); call line('  setflags r5,256'); call line('  swap r7,r5')
           call asmload(8,asmquote(shape.name(p)),768)
           call asmload(9,asmquote(shape.type(p)),768)
           call asmload(10,asmquote(shape.defaultvalue(p)),768)
           call asmcall(0,'llannotation.contract.add',4)
           call line('  swap r5,r7'); call line('  unlink r5')
         end
-        call line('  copy r7,a1'); call line('  settp r7,256')
-        call line('  copy r8,r1'); call line('  settp r8,256')
-        call line('  icopy r9,a2'); call line('  settp r9,256')
+        call line('  copy r7,a1'); call line('  setflags r7,256')
+        call line('  copy r8,r1'); call line('  setflags r8,256')
+        call line('  icopy r9,a2'); call line('  setflags r9,256')
         call asmcall(2,'llannotation.store.§factory',3)
         call asmwrap(full,2)
         call asmheader(full || '.§factory.frozen','.' || lower(doc.module()) || '..' || name,'data=.llannotation..store')
@@ -981,46 +981,46 @@ request: class
         call line('  copy r2,a1')
         call asmwrap(full,2)
         call asmheader(full || '.finish','.' || lower(doc.module()) || '..' || name,'')
-        call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
+        call line('  attrlink r5,a1,1'); call line('  setflags r5,256'); call line('  swap r7,r5')
         call asmcall(2,'llannotation.store.finish',1)
         call line('  swap r5,r7'); call line('  unlink r5')
         call asmwrap(full,2)
         call asmheader(full || '.at','.' || lower(doc.module()) || '..' || name || '_entry','node=.llast..node')
-        call line('  linkattr1 r3,a1,1'); call line('  mkref r7,r3'); call line('  unlink r3'); call line('  settp r7,256')
-        call line('  copy r8,a2'); call line('  settp r8,256')
+        call line('  attrlink r3,a1,1'); call line('  refmake r7,r3'); call line('  unlink r3'); call line('  setflags r7,256')
+        call line('  copy r8,a2'); call line('  setflags r8,256')
         call asmcall(2,'llannotation.entry.§factory',2)
         call asmwrap(full || '_entry',2)
         call asmheader(full || '_entry.§factory','.' || lower(doc.module()) || '..' || name || '_entry','data=reference .llannotation..store,node=.llast..node')
-        call line('  copy r7,a1'); call line('  settp r7,256')
-        call line('  copy r8,a2'); call line('  settp r8,256')
+        call line('  copy r7,a1'); call line('  setflags r7,256')
+        call line('  copy r8,a2'); call line('  setflags r8,256')
         call asmcall(2,'llannotation.entry.§factory',2)
         call asmwrap(full || '_entry',2)
         do operation = 1 to 2
           if operation = 1 then do; member = 'error'; resulttype = '.string'; end
           else do; member = 'size'; resulttype = '.int'; end
           call asmheader(full || '.' || member,resulttype,'')
-          call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
+          call line('  attrlink r5,a1,1'); call line('  setflags r5,256'); call line('  swap r7,r5')
           call asmcall(0,'llannotation.store.' || member,1)
           call line('  swap r5,r7'); call line('  unlink r5'); call line('  ret r0')
         end
         do p = 1 to shape.size()
           call asmheader(full || '.set' || shape.name(p),'.int','node=.llast..node,value=' || shape.type(p))
-          call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
-          call line('  copy r8,a2'); call line('  settp r8,256')
+          call line('  attrlink r5,a1,1'); call line('  setflags r5,256'); call line('  swap r7,r5')
+          call line('  copy r8,a2'); call line('  setflags r8,256')
           call asmload(9,p as .string)
           call asmload(10,asmquote(shape.type(p)),768)
           if shape.type(p) = '.int' then do
             call line('  icopy r11,a3'); call line('  itos r11')
           end
           else call line('  scopy r11,a3')
-          call line('  settp r11,768')
+          call line('  setflags r11,768')
           call asmcall(0,'llannotation.store.put',5)
           call line('  swap r5,r7'); call line('  unlink r5'); call line('  ret r0')
           do operation = 1 to 2
             if operation = 1 then do; member = 'get'; resulttype = shape.type(p); end
             else do; member = 'has'; resulttype = '.int'; end
             call asmheader(full || '_entry.' || member || shape.name(p),resulttype,'')
-            call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
+            call line('  attrlink r5,a1,1'); call line('  setflags r5,256'); call line('  swap r7,r5')
             call asmload(8,p as .string)
             call asmcall(0,'llannotation.entry.' || member,2)
             call line('  swap r5,r7'); call line('  unlink r5')
@@ -1035,16 +1035,16 @@ request: class
         call asmdefault(2,full)
         call asmcall(1,'llflow.mapping.§factory',0)
         do m = 1 to flow.size()
-          call line('  link r5,r1'); call line('  settp r5,256'); call line('  swap r7,r5')
+          call line('  link r5,r1'); call line('  setflags r5,256'); call line('  swap r7,r5')
           call asmload(8,asmquote(flow.kind(m)),768)
           call asmload(9,asmquote(flow.op(m)),768)
           call asmload(10,asmquote(flow.fields(m)),768)
           call asmcall(0,'llflow.mapping.add',4)
           call line('  swap r5,r7'); call line('  unlink r5')
         end
-        call line('  copy r7,a1'); call line('  settp r7,256')
-        call line('  copy r8,r1'); call line('  settp r8,256')
-        call line('  icopy r9,a2'); call line('  settp r9,256')
+        call line('  copy r7,a1'); call line('  setflags r7,256')
+        call line('  copy r8,r1'); call line('  setflags r8,256')
+        call line('  icopy r9,a2'); call line('  setflags r9,256')
         call asmcall(0,'llflow.graph.§factory',3)
         call line('  ret r0')
       end
@@ -1075,14 +1075,14 @@ request: class
     return
   asmwrap: method = .void
     arg full = .string, data = .int
-    call line('  setattrs r3,2'); call line('  setobjtype r3,' || asmquote(full))
-    call line('  linkattr1 r4,r3,1'); call line('  copy r4,r' || data); call line('  unlink r4')
+    call line('  setattrs r3,2'); call line('  objtype r3,' || asmquote(full))
+    call line('  attrlink r4,r3,1'); call line('  copy r4,r' || data); call line('  unlink r4')
     call line('  ret r3')
     return
   asmdefault: method = .void
     arg argument = .int, label = .string
     label = 'provided.' || label
-    call line('  brtpandt ' || label || ',a' || argument || ',256')
+    call line('  brflags ' || label || ',a' || argument || ',256')
     call line('  load a' || argument || ',1000000')
     call line(label || ':')
     return

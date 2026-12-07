@@ -483,8 +483,8 @@ static int flow_is_compare_opcode(int opcode) {
 }
 
 static int flow_successful_guard_family(int opcode) {
-    if (opcode == OP_ASSERTINITIALIZED_REG) return 1;
-    if (opcode == OP_ASSERTTYPE_REG_STRING) return 2;
+    if (opcode == OP_CHECKINIT_REG) return 1;
+    if (opcode == OP_CHECKTYPE_REG_STRING) return 2;
     if (opcode >= OP_ICHKRNG_REG_INT_INT &&
         opcode <= OP_ICHKRNG_INT_REG_REG) return 3;
     if (opcode == OP_BCHECKRANGE_REG_REG_REG) return 4;
@@ -1436,7 +1436,7 @@ static size_t flow_reuse_duplicate_linked_read(
         link_opcode = graph->nodes[record_id].op->opcode;
         copy_opcode = graph->nodes[record_id + 1].op->opcode;
         if ((link_opcode != OP_LINK_REG_REG &&
-             link_opcode != OP_LINKATTR1_REG_REG_INT) ||
+             link_opcode != OP_ATTRLINK_REG_REG_INT) ||
             !flow_duplicate_linked_read_copy_opcode(copy_opcode) ||
             graph->nodes[record_id + 2].op->opcode != OP_UNLINK_REG)
             continue;

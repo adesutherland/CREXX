@@ -982,7 +982,7 @@ foreach(_mode IN ITEMS noopt opt)
            "endif()\n"
            "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/constants_levelb_${_mode}.rxas\" rxas_${_mode}_out)\n"
            "string(REPLACE \"\\r\\n\" \"\\n\" rxas_${_mode}_out \"${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settp r[0-9]+,196608]=])\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags r[0-9]+,196608]=])\n"
            "  message(FATAL_ERROR \"Named constants did not fold to an assembler immediate in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
            "if(NOT rxas_${_mode}_out MATCHES [=[(load r[0-9]+,196608|ret 196608)]=])\n"
@@ -1018,11 +1018,11 @@ foreach(_mode IN ITEMS noopt opt)
            "endif()\n"
            "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/register_flag_views_${_mode}.rxas\" rxas_${_mode}_out)\n"
            "string(REPLACE \"\\r\\n\" \"\\n\" rxas_${_mode}_out \"${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[getandtp r[0-9]+,a1,768]=])\n"
-           "  message(FATAL_ERROR \"Compiler flag view did not lower to masked getandtp in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[getflags r[0-9]+,a1,768]=])\n"
+           "  message(FATAL_ERROR \"Compiler flag view did not lower to masked getflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[getandtp r[0-9]+,a1,64512]=])\n"
-           "  message(FATAL_ERROR \"Language flag view did not lower to masked getandtp in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[getflags r[0-9]+,a1,64512]=])\n"
+           "  message(FATAL_ERROR \"Language flag view did not lower to masked getflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
            "if(NOT rxas_${_mode}_out MATCHES [=[bcopy r[0-9]+,(a1|r[0-9]+)]=])\n"
            "  message(FATAL_ERROR \"Binary register view did not lower through bcopy in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
@@ -1030,11 +1030,11 @@ foreach(_mode IN ITEMS noopt opt)
            "if(rxas_${_mode}_out MATCHES [=[(^|\\n)[ \\t]*acopy[ \\t]]=])\n"
            "  message(FATAL_ERROR \"Register view codegen emitted acopy in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settpmask a1,r[0-9]+,16711680]=])\n"
-           "  message(FATAL_ERROR \"Library flag view write did not lower to settpmask in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags a1,r[0-9]+,16711680]=])\n"
+           "  message(FATAL_ERROR \"Library flag view write did not lower to setflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settpmask a1,r[0-9]+,2147418112]=])\n"
-           "  message(FATAL_ERROR \"Public flag view write did not lower to source-writable settpmask in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags a1,r[0-9]+,2147418112]=])\n"
+           "  message(FATAL_ERROR \"Public flag view write did not lower to source-writable setflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n")
 endforeach()
 file(GENERATE OUTPUT "${RXC_REGISTER_FLAG_VIEWS_SCRIPT}" CONTENT "${RXC_REGISTER_FLAG_VIEWS_CONTENT}")
@@ -1148,7 +1148,7 @@ string(APPEND RXC_SCOPED_REGISTER_REUSE_CONTENT
        "  endif()\n"
        "  math(EXPR scope_length \"${RXAS_DIAG_DOLLAR}{scope_end} - ${RXAS_DIAG_DOLLAR}{scope_start}\")\n"
        "  string(SUBSTRING \"${RXAS_DIAG_DOLLAR}{rxas_noopt_out}\" ${RXAS_DIAG_DOLLAR}{scope_start} ${RXAS_DIAG_DOLLAR}{scope_length} scope_block)\n"
-       "  string(FIND \"${RXAS_DIAG_DOLLAR}{scope_block}\" \"endlife r${RXAS_DIAG_DOLLAR}{reg}\" endlife_pos)\n"
+       "  string(FIND \"${RXAS_DIAG_DOLLAR}{scope_block}\" \"refexpire r${RXAS_DIAG_DOLLAR}{reg}\" endlife_pos)\n"
        "  if(expected STREQUAL \"absent\" AND NOT endlife_pos EQUAL -1)\n"
        "    message(FATAL_ERROR \"Reference-lifetime-free scalar ${RXAS_DIAG_DOLLAR}{symbol} retained endlife.\\nBlock:\\n${RXAS_DIAG_DOLLAR}{scope_block}\")\n"
        "  elseif(expected STREQUAL \"present\" AND endlife_pos EQUAL -1)\n"
@@ -2025,13 +2025,13 @@ function(add_crexx_reference_source_test FIXTURE RUNNER MODE)
     if(FIXTURE STREQUAL "reference_source_dereference_live" OR
        FIXTURE STREQUAL "reference_source_iterator" OR
        FIXTURE STREQUAL "reference_source_inline_lifetime")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref linkref refvalid)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy reflink refvalid)\n")
     elseif(FIXTURE STREQUAL "reference_source_qualified")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref linkref refvalid refsame)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake reflink refvalid refsame)\n")
     elseif(FIXTURE STREQUAL "reference_source_contract")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref refvalid refsame)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy refvalid refsame)\n")
     else()
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref refvalid)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy refvalid)\n")
     endif()
     string(APPEND CONTENT "  string(FIND \"\${rxas}\" \"\${op} \" op_pos)\n")
     string(APPEND CONTENT "  if(op_pos EQUAL -1)\n")

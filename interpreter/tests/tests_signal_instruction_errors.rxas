@@ -85,13 +85,13 @@ case_4:
   sigbr after,"BAD"
   br after
 case_5:
-  sigbrv after,r1,"BAD"
+  sigcatch after,r1,"BAD"
   br after
 case_6:
   sigcall target(),"BAD"
   br after
 case_7:
-  sigcalla target(),"BAD"
+  sigtrap target(),"BAD"
   br after
 case_8:
   sigcallbr after,target(),"BAD"
@@ -137,11 +137,11 @@ case_19:
   br after
 case_20:
   null r1
-  signalorigin "OTHER",r1,r1
+  sigraiseat "OTHER",r1,r1
   br after
 case_21:
   null r1
-  signalorigin "BAD",r1,r1
+  sigraiseat "BAD",r1,r1
   br after
 case_22:
   sigignore "KILL"
@@ -162,7 +162,7 @@ case_27:
   sigbr after,"OTHER"
   br after
 case_28:
-  sigbrv after,r1,"OTHER"
+  sigcatch after,r1,"OTHER"
   br after
 case_29:
   sigcallbr after,target(),"OTHER"
@@ -239,7 +239,7 @@ native_escape() .locals=0
 extent_alias() .locals=1 .expose=signaltest.extent.alias
 
 extent_owner() .locals=1 .expose=signaltest.extent.owner
-  sigbrv extent_handler,r0,"OTHER"
+  sigcatch extent_handler,r0,"OTHER"
   signal "OTHER"
 extent_handler:
   ret 0

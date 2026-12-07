@@ -136,7 +136,7 @@ def inspect_shape(path):
     field = block("§rexx_csv.csvdocument.field()")
     assert "bgetu8" in parse and "_csv_append_span()" in parse
     assert "bcopy" in span and "bappend a1," in span
-    assert "linkattr1" in field and "minlinkattr1" in field
+    assert "attrlink" in field and "minattrs" in field
     assert not re.search(r"\bcopy\s+[^,\n]+,a1\b", field), "field access copied the table receiver"
     assert str(ROOT) not in text and str(path.parent) not in text, "host path leaked into emitted source"
 

@@ -76,8 +76,8 @@ symbol: procedure = .string
     /* Look for the symbol in the metadata */
     address_object = 0
     assembler metaloadcalleraddr address_object /* Address from where are we called */
-    assembler linkattr1 module,address_object,1  /* 1 = Module number */
-    assembler linkattr1 addr,address_object,2 /* 2 = Address in module */
+    assembler attrlink module,address_object,1  /* 1 = Module number */
+    assembler attrlink addr,address_object,2 /* 2 = Address in module */
 
     /* Read the addresses backwards */
     result = "LIT" /* Assume an unused variable name */
@@ -85,9 +85,9 @@ symbol: procedure = .string
         /* Get the metadata for that address */
         assembler metaloaddata meta_array,module,a
         do i = .int(1) to meta_array
-            assembler linkattr1 meta_entry,meta_array,i
+            assembler attrlink meta_entry,meta_array,i
             if meta_entry = ".meta_clear" then do /* Object type */
-                assembler linkattr1 sym,meta_entry,1
+                assembler attrlink sym,meta_entry,1
                 if pos(needle, sym || "@") > 0 then do /* Metadata symbol list membership */
                     /* result = "LIT" */ /* We have found a unused variable name */
                     leave a /* Leave the address loop - we have found the previous procedure in the module */
@@ -95,7 +95,7 @@ symbol: procedure = .string
             end
 
             else if meta_entry = ".meta_const" then do /* Object type */
-                assembler linkattr1 sym,meta_entry,1
+                assembler attrlink sym,meta_entry,1
                 if pos(needle, sym || "@") > 0 then do /* Metadata symbol list membership */
                     result = "VAR" /* We have found a constant - but in this context it is a variable */
                     leave a
@@ -103,7 +103,7 @@ symbol: procedure = .string
             end
 
             else if meta_entry = ".meta_reg" then do /* Object type */
-                assembler linkattr1 sym,meta_entry,1
+                assembler attrlink sym,meta_entry,1
                 if pos(needle, sym || "@") > 0 then do /* Metadata symbol list membership */
                     result = "VAR" /* We have found a variable */
                     leave a

@@ -892,7 +892,7 @@ void emit_expression(ASTNode *node, void *payload) {
             if (use_fixed_call) {
                 for (n = child1; n; n = n->sibling) {
                     if (fixed_call_argument_status(n, &j)) {
-                        temp1 = mprintf("   settp %c%d,%d\n",
+                        temp1 = mprintf("   setflags %c%d,%d\n",
                                         n->register_type,
                                         n->register_num,
                                         j);
@@ -960,7 +960,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 }
 
                 if (k) { /* We need to settp */
-                    temp1 = mprintf("   settp %c%d,%d\n",
+                    temp1 = mprintf("   setflags %c%d,%d\n",
                                     n->register_type,
                                     n->register_num,
                                     j);
@@ -1008,7 +1008,7 @@ void emit_expression(ASTNode *node, void *payload) {
                     output_append_text(node->output, temp1);
                     free(temp1);
                     if (fixed_call_argument_status(n, &j)) {
-                        temp1 = mprintf("   settp r%d,%d\n", i, j);
+                        temp1 = mprintf("   setflags r%d,%d\n", i, j);
                         output_append_text(node->output, temp1);
                         free(temp1);
                     }
@@ -1054,7 +1054,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 Symbol *fsym = node->symbolNode->symbol;
                 char *descriptor = build_dynamic_callable_descriptor(fsym, fsym->name);
 
-                temp1 = mprintf("   srcmethodsel %c%d,r%d,\"%s\"\n",
+                temp1 = mprintf("   resolvemethod %c%d,r%d,\"%s\"\n",
                                 ret_type, ret_num,
                                 node->additional_registers + 1,
                                 descriptor ? descriptor : "");
@@ -1077,7 +1077,7 @@ void emit_expression(ASTNode *node, void *payload) {
                                                                                  selector ? selector : "",
                                                                                  resolved_return);
 
-                temp1 = mprintf("   srcfprocsel %c%d,\"%s\",r%d\n",
+                temp1 = mprintf("   resolvefactory %c%d,\"%s\",r%d\n",
                                 ret_type, ret_num,
                                 descriptor ? descriptor : "",
                                 node->additional_registers);
@@ -1874,7 +1874,7 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_REFERENCE:
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
-            temp1 = mprintf("   mkref %c%d,%c%d\n",
+            temp1 = mprintf("   refmake %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             child1->register_type,
@@ -1889,7 +1889,7 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
             temp1 = mprintf("   unlink %c%d\n"
-                            "   linkref %c%d,%c%d\n",
+                            "   reflink %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             node->register_type,
@@ -1906,7 +1906,7 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_SNAPSHOT:
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
-            temp1 = mprintf("   deref %c%d,%c%d\n",
+            temp1 = mprintf("   refcopy %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             child1->register_type,
@@ -1956,7 +1956,7 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_INITIALIZED:
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
-            temp1 = mprintf("   isinitialized %c%d,%c%d\n",
+            temp1 = mprintf("   isinit %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             child1->register_type,
@@ -2012,7 +2012,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 !is_builtin_object_contract_name(node->value_class)) {
                 temp2 = resolve_object_contract_name(child2);
                 if (!temp2) temp2 = strdup(node->value_class);
-                temp1 = mprintf("   asserttype %c%d,\"%s\"\n",
+                temp1 = mprintf("   checktype %c%d,\"%s\"\n",
                                 node->register_type,
                                 node->register_num,
                                 temp2 ? temp2 : node->value_class);

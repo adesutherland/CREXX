@@ -21,20 +21,20 @@ main() .locals=5
    .traceevent "L" 4 "R" "S" "r" 3 4 4 0 "" ""
    load r4,"blue"
    .traceevent "L" 4 "R" "S" "r" 4 4 4 0 "" ""
-   settp r3,768
-   settp r4,768
+   setflags r3,768
+   setflags r4,768
    call2 r1,buildArray(),r3,r4
    .traceevent "F" 4 "R" "S" "r" 1 4 4 0 "buildarray" ""
    .traceevent "A" 6 "R" "S" "r" 1 4 4 0 "values" ""
    .srcstep 5 5 17 "inline_test_array_return_assign.crexx" 6 3 35 "  say values[1] || \":\" || values[2]"
    minattrs r1,1
-   linkattr1 r4,r1,1
+   attrlink r4,r1,1
    .traceevent "V" 6 "R" "S" "r" 4 5 5 0 "values" ""
    concat r3,r4,":"
    unlink r4
    .traceevent "O" 4 "R" "S" "r" 3 5 5 0 "" ""
    minattrs r1,2
-   linkattr1 r2,r1,2
+   attrlink r2,r1,2
    .traceevent "V" 6 "R" "S" "r" 2 5 5 0 "values" ""
    concat r3,r3,r2
    unlink r2
@@ -45,14 +45,14 @@ main() .locals=5
    .traceevent "L" 4 "R" "S" "r" 3 6 6 0 "" ""
    load r4,"gold"
    .traceevent "L" 4 "R" "S" "r" 4 6 6 0 "" ""
-   settp r3,768
-   settp r4,768
+   setflags r3,768
+   setflags r4,768
    call2 r0,buildArray(),r3,r4
    .traceevent "F" 4 "R" "S" "r" 0 6 6 0 "buildarray" ""
    .traceevent "A" 6 "R" "S" "r" 0 6 6 0 "more" ""
    .srcstep 7 7 17 "inline_test_array_return_assign.crexx" 8 3 24 "  say renderArray(more)"
    .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "more" ""
-   settp r0,256
+   setflags r0,256
    call1 r2,renderArray(),r0
    .traceevent "F" 4 "R" "S" "r" 2 7 7 0 "renderarray" ""
    say r2
@@ -76,14 +76,14 @@ buildArray() .locals=4
    null r2
    .srcstep 14 14 17 "inline_test_array_return_assign.crexx" 15 3 17 "  temp[1] = left"
    minattrs r2,1
-   linkattr1 r3,r2,1
+   attrlink r3,r2,1
    .traceevent "V" 6 "R" "S" "a" 1 14 14 0 "left" ""
    scopy r3,a1
    .traceevent "A" 6 "R" "S" "r" 3 14 14 0 "temp" ""
    unlink r3
    .srcstep 15 15 17 "inline_test_array_return_assign.crexx" 16 3 18 "  temp[2] = right"
    minattrs r2,2
-   linkattr1 r3,r2,2
+   attrlink r3,r2,2
    .traceevent "V" 6 "R" "S" "a" 2 15 15 0 "right" ""
    scopy r3,a2
    .traceevent "A" 6 "R" "S" "r" 3 15 15 0 "temp" ""
@@ -103,13 +103,13 @@ renderArray() .locals=4
    .meta "inline_test_array_return_assign.renderarray.value"="b" ".string[*]" a1
    .srcstep 19 19 17 "inline_test_array_return_assign.crexx" 21 3 36 "  return value[1] || \":\" || value[2]"
    minattrs a1,1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 19 19 0 "value" ""
    concat r2,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 19 19 0 "" ""
    minattrs a1,2
-   linkattr1 r3,a1,2
+   attrlink r3,a1,2
    .traceevent "V" 6 "R" "S" "r" 3 19 19 0 "value" ""
    concat r2,r2,r3
    unlink r3

@@ -8,14 +8,14 @@ main() .locals=32
     say "Test Suite: Reference RXAS Operations"
 
     load r1, "alpha"
-    mkref r2, r1
+    refmake r2, r1
     copy r28, r2
     refsame r29, r2, r28
     ieq r0, r29, 1
     brf fail_copied_refsame, r0
 
     load r30, "alpha"
-    mkref r31, r30
+    refmake r31, r30
     refsame r29, r2, r31
     ieq r0, r29, 0
     brf fail_distinct_refsame, r0
@@ -24,24 +24,24 @@ main() .locals=32
     ieq r0, r3, 1
     brf fail_initial_refvalid, r0
 
-    deref r4, r2
+    refcopy r4, r2
     seq r0, r4, "alpha"
     brf fail_initial_deref, r0
 
     load r1, "beta"
     seq r0, r4, "alpha"
     brf fail_scalar_snapshot, r0
-    deref r4, r2
+    refcopy r4, r2
     seq r0, r4, "beta"
     brf fail_overwrite_visible, r0
 
-    linkref r6, r2
+    reflink r6, r2
     load r6, "delta"
     unlink r6
     seq r0, r1, "delta"
     brf fail_linkref_write, r0
 
-    endlife r1
+    refexpire r1
     refsame r29, r2, r28
     ieq r0, r29, 1
     brf fail_dead_refsame, r0
@@ -59,45 +59,45 @@ main() .locals=32
     ieq r0, r3, 0
     brf fail_unref, r0
 
-    mkref r2, r1
+    refmake r2, r1
     load r2, "plain-ref-register"
     refvalid r3, r2
     ieq r0, r3, 0
     brf fail_load_clears_reference_value, r0
 
     setattrs r7, 1
-    linkattr1 r8, r7, 1
+    attrlink r8, r7, 1
     load r8, "obj-a"
     unlink r8
-    mkref r9, r7
-    deref r10, r9
-    linkattr1 r8, r7, 1
+    refmake r9, r7
+    refcopy r10, r9
+    attrlink r8, r7, 1
     load r8, "obj-b"
     unlink r8
-    linkattr1 r8, r10, 1
+    attrlink r8, r10, 1
     seq r0, r8, "obj-a"
     unlink r8
     brf fail_object_snapshot, r0
 
     setattrs r7, 2
-    linkattr1 r8, r7, 1
+    attrlink r8, r7, 1
     load r8, "slot-a"
-    mkref r9, r8
+    refmake r9, r8
     unlink r8
 
-    linkattr1 r8, r7, 2
+    attrlink r8, r7, 2
     load r8, "slot-b"
     unlink r8
 
-    delattrs1 r7, 1, 1
+    attrdel r7, 1, 1
     refvalid r10, r9
     ieq r0, r10, 0
     brf fail_deleted_attribute_valid, r0
 
     setattrs r12, 1
-    linkattr1 r13, r12, 1
+    attrlink r13, r12, 1
     load r13, "parent-slot"
-    mkref r14, r13
+    refmake r14, r13
     unlink r13
     setattrs r12, 0
     refvalid r15, r14
@@ -105,19 +105,19 @@ main() .locals=32
     brf fail_parent_clear_valid, r0
 
     setattrs r12, 128
-    linkattr1 r13, r12, 1
+    attrlink r13, r12, 1
     load r13, "trim-active"
-    mkref r14, r13
+    refmake r14, r13
     unlink r13
-    linkattr1 r13, r12, 65
+    attrlink r13, r12, 65
     load r13, "trim-removed"
-    mkref r15, r13
+    refmake r15, r13
     unlink r13
     setattrs r12, 4
     refvalid r16, r14
     ieq r0, r16, 1
     brf fail_trim_active_valid, r0
-    deref r17, r14
+    refcopy r17, r14
     seq r0, r17, "trim-active"
     brf fail_trim_active_value, r0
     refvalid r16, r15
@@ -125,9 +125,9 @@ main() .locals=32
     brf fail_trim_removed_valid, r0
 
     load g0, "global-a"
-    mkref r18, g0
+    refmake r18, g0
     load g0, "global-b"
-    deref r19, r18
+    refcopy r19, r18
     seq r0, r19, "global-b"
     brf fail_global_ref, r0
 
@@ -138,7 +138,7 @@ main() .locals=32
     ieq r0, r23, 1
     brf fail_argument_ref_valid, r0
     load r21, "arg-b"
-    deref r24, r22
+    refcopy r24, r22
     seq r0, r24, "arg-b"
     brf fail_argument_ref_value, r0
 
@@ -157,19 +157,19 @@ main() .locals=32
     brf fail_nonref_refvalid, r0
 
     sigbr invalid_deref_caught, "REFERENCE_INVALID"
-    deref r27, r9
+    refcopy r27, r9
     br fail_invalid_deref_signal
 
 invalid_deref_caught:
     say "caught-reference-invalid-deref"
     sigbr invalid_linkref_caught, "REFERENCE_INVALID"
-    linkref r27, r9
+    reflink r27, r9
     br fail_invalid_linkref_signal
 
 invalid_linkref_caught:
     say "caught-reference-invalid-linkref"
     sigbr invalid_nonref_caught, "REFERENCE_INVALID"
-    deref r27, r1
+    refcopy r27, r1
     br fail_nonref_signal
 
 invalid_nonref_caught:
@@ -269,18 +269,18 @@ fail_nonref_signal:
     ret 1
 
 arg_ref() .locals=1
-    mkref r0, a1
+    refmake r0, a1
     ret r0
 
 local_ref() .locals=2
     load r1, "dead-local"
-    mkref r0, r1
+    refmake r0, r1
     ret r0
 
 local_attr_ref() .locals=3
     setattrs r1, 1
-    linkattr1 r2, r1, 1
+    attrlink r2, r1, 1
     load r2, "dead-attr"
-    mkref r0, r2
+    refmake r0, r2
     unlink r2
     ret r0

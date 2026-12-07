@@ -47,7 +47,7 @@ main() .locals=8
    .traceevent "V" 6 "R" "O" "r" 0 5 5 0 "o" ""
    load r7,20
    .traceevent "L" 4 "R" "I" "r" 7 5 5 0 "" ""
-   settp r0,256
+   setflags r0,256
    call2 r4,§inline_test2.myclass.mymethod(),r0,r7
    itos r4
    .traceevent "F" 4 "R" "S" "r" 4 5 5 0 "mymethod" ""
@@ -177,7 +177,7 @@ helper() .locals=2
    .srcstep 33 33 17 "inline_test2.crexx" 47 3 13 "  *: factory"
    null r0
    setattrs r0,0
-   setobjtype r0,"inline_test2.myclass"
+   objtype r0,"inline_test2.myclass"
    numsci 18,1,1
    .srcstep 32 32 17 "inline_test2.crexx" 48 5 11 "    return"
    .meta "inline_test2.myclass.§factory.§factory"="b" ".myclass" r0
@@ -188,7 +188,7 @@ helper() .locals=2
 §inline_test2.myclass.mymethod() .locals=3
    .meta "inline_test2.myclass.mymethod"="b" ".int" §inline_test2.myclass.mymethod() "v=.int"
    .srcstep 36 36 17 "inline_test2.crexx" 50 3 26 "  myMethod: method = .int"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 34 34 17 "inline_test2.crexx" 51 9 17 "    arg v = .int"
    .meta "inline_test2.myclass.mymethod.v"="b" ".int" a2

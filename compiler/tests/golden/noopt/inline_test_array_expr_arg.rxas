@@ -11,7 +11,7 @@ main() .locals=3
    .srcstep 1 1 17 "inline_test_array_expr_arg.crexx" 4 3 25 "  say bumpFirst(makePair())"
    call r1,makePair()
    .traceevent "F" 4 "R" "I" "r" 1 1 1 0 "makepair" ""
-   settp r1,256
+   setflags r1,256
    call1 r2,bumpFirst(),r1
    itos r2
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "bumpfirst" ""
@@ -25,7 +25,7 @@ bumpFirst() .locals=4
    numsci 18,1,1
    .srcstep 4 4 17 "inline_test_array_expr_arg.crexx" 8 7 20 "  arg pair = .int[2]"
    .meta "inline_test_array_expr_arg.bumpfirst.pair"="b" ".int[2]" r0
-   brtpandt l14c,a1,512
+   brflags l14c,a1,512
    copy r0,a1
    br l14d
 l14c:
@@ -33,9 +33,9 @@ l14c:
 l14d:
    .srcstep 5 5 17 "inline_test_array_expr_arg.crexx" 9 3 24 "  pair[1] = pair[1] + 5"
    setattrs r0,2
-   linkattr1 r1,r0,1
+   attrlink r1,r0,1
    setattrs r0,2
-   linkattr1 r2,r0,1
+   attrlink r2,r0,1
    .traceevent "V" 6 "R" "I" "r" 2 5 5 0 "pair" ""
    iadd r3,r2,5
    unlink r2
@@ -45,7 +45,7 @@ l14d:
    unlink r1
    .srcstep 6 6 17 "inline_test_array_expr_arg.crexx" 10 3 16 "  return pair[1]"
    setattrs r0,2
-   linkattr1 r3,r0,1
+   attrlink r3,r0,1
    .traceevent "V" 6 "R" "I" "r" 3 6 6 0 "pair" ""
    ret r3
    .meta "inline_test_array_expr_arg.bumpfirst.pair"
@@ -106,7 +106,7 @@ makePair() .locals=9
    .traceevent "A" 6 "R" "I" "r" 5 20 20 0 "f" ""
    .srcstep 21 21 17 "inline_test_array_expr_arg.crexx" 26 3 14 "  pair[1] = 7"
    setattrs r6,2
-   linkattr1 r7,r6,1
+   attrlink r7,r6,1
    load r8,7
    .traceevent "L" 4 "R" "I" "r" 8 21 21 0 "" ""
    icopy r7,r8
@@ -114,7 +114,7 @@ makePair() .locals=9
    unlink r7
    .srcstep 22 22 17 "inline_test_array_expr_arg.crexx" 27 3 14 "  pair[2] = 9"
    setattrs r6,2
-   linkattr1 r8,r6,2
+   attrlink r8,r6,2
    load r7,9
    .traceevent "L" 4 "R" "I" "r" 7 22 22 0 "" ""
    icopy r8,r7

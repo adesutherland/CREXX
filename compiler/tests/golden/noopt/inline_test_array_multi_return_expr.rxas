@@ -17,7 +17,7 @@ main() .locals=5
    .traceevent "P" 4 "R" "I" "r" 3 2 2 0 "" ""
    call1 r1,selectArray(),r3
    .traceevent "F" 4 "R" "S" "r" 1 2 2 0 "selectarray" ""
-   settp r1,256
+   setflags r1,256
    call1 r3,renderArray(),r1
    .traceevent "F" 4 "R" "S" "r" 3 2 2 0 "renderarray" ""
    say r3
@@ -26,7 +26,7 @@ main() .locals=5
    .traceevent "L" 4 "R" "I" "r" 2 3 3 0 "" ""
    call1 r4,selectArray(),r2
    .traceevent "F" 4 "R" "S" "r" 4 3 3 0 "selectarray" ""
-   settp r4,256
+   setflags r4,256
    call1 r2,renderArray(),r4
    .traceevent "F" 4 "R" "S" "r" 2 3 3 0 "renderarray" ""
    say r2
@@ -35,7 +35,7 @@ main() .locals=5
    .traceevent "L" 4 "R" "I" "r" 2 4 4 0 "" ""
    call1 r4,selectArray(),r2
    .traceevent "F" 4 "R" "S" "r" 4 4 4 0 "selectarray" ""
-   settp r4,256
+   setflags r4,256
    call1 r2,renderArray(),r4
    .traceevent "F" 4 "R" "S" "r" 2 4 4 0 "renderarray" ""
    say r2
@@ -61,7 +61,7 @@ selectArray() .locals=6
    null r3
    .srcstep 12 12 17 "inline_test_array_multi_return_expr.crexx" 16 3 17 "  neg[1] = \"neg\""
    minattrs r1,1
-   linkattr1 r4,r1,1
+   attrlink r4,r1,1
    load r5,"neg"
    .traceevent "L" 4 "R" "S" "r" 5 12 12 0 "" ""
    scopy r4,r5
@@ -69,7 +69,7 @@ selectArray() .locals=6
    unlink r4
    .srcstep 13 13 17 "inline_test_array_multi_return_expr.crexx" 17 3 18 "  neg[2] = \"path\""
    minattrs r1,2
-   linkattr1 r5,r1,2
+   attrlink r5,r1,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 13 13 0 "" ""
    scopy r5,r4
@@ -77,7 +77,7 @@ selectArray() .locals=6
    unlink r5
    .srcstep 14 14 17 "inline_test_array_multi_return_expr.crexx" 18 3 19 "  zero[1] = \"zero\""
    minattrs r3,1
-   linkattr1 r5,r3,1
+   attrlink r5,r3,1
    load r4,"zero"
    .traceevent "L" 4 "R" "S" "r" 4 14 14 0 "" ""
    scopy r5,r4
@@ -85,7 +85,7 @@ selectArray() .locals=6
    unlink r5
    .srcstep 15 15 17 "inline_test_array_multi_return_expr.crexx" 19 3 19 "  zero[2] = \"path\""
    minattrs r3,2
-   linkattr1 r5,r3,2
+   attrlink r5,r3,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 15 15 0 "" ""
    scopy r5,r4
@@ -93,7 +93,7 @@ selectArray() .locals=6
    unlink r5
    .srcstep 16 16 17 "inline_test_array_multi_return_expr.crexx" 20 3 17 "  pos[1] = \"pos\""
    minattrs r2,1
-   linkattr1 r5,r2,1
+   attrlink r5,r2,1
    load r4,"pos"
    .traceevent "L" 4 "R" "S" "r" 4 16 16 0 "" ""
    scopy r5,r4
@@ -101,7 +101,7 @@ selectArray() .locals=6
    unlink r5
    .srcstep 17 17 17 "inline_test_array_multi_return_expr.crexx" 21 3 18 "  pos[2] = \"path\""
    minattrs r2,2
-   linkattr1 r5,r2,2
+   attrlink r5,r2,2
    load r4,"path"
    .traceevent "L" 4 "R" "S" "r" 4 17 17 0 "" ""
    scopy r5,r4
@@ -143,13 +143,13 @@ renderArray() .locals=4
    .meta "inline_test_array_multi_return_expr.renderarray.value"="b" ".string[*]" a1
    .srcstep 27 27 17 "inline_test_array_multi_return_expr.crexx" 28 3 36 "  return value[1] || \":\" || value[2]"
    minattrs a1,1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 27 27 0 "value" ""
    concat r2,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 27 27 0 "" ""
    minattrs a1,2
-   linkattr1 r3,a1,2
+   attrlink r3,a1,2
    .traceevent "V" 6 "R" "S" "r" 3 27 27 0 "value" ""
    concat r2,r2,r3
    unlink r3

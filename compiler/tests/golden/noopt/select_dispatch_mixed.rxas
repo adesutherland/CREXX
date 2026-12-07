@@ -19,7 +19,7 @@ main() .locals=10
    null r2
    .srcstep 4 4 17 "select_dispatch_mixed.crexx" 8 3 16 "  values[1] = 2"
    setattrs r2,8
-   linkattr1 r3,r2,1
+   attrlink r3,r2,1
    load r4,2
    .traceevent "L" 4 "R" "I" "r" 4 4 4 0 "" ""
    icopy r3,r4
@@ -27,7 +27,7 @@ main() .locals=10
    unlink r3
    .srcstep 5 5 17 "select_dispatch_mixed.crexx" 9 3 16 "  values[2] = 9"
    setattrs r2,8
-   linkattr1 r4,r2,2
+   attrlink r4,r2,2
    load r3,9
    .traceevent "L" 4 "R" "I" "r" 3 5 5 0 "" ""
    icopy r4,r3
@@ -35,7 +35,7 @@ main() .locals=10
    unlink r4
    .srcstep 6 6 17 "select_dispatch_mixed.crexx" 10 3 17 "  values[3] = 11"
    setattrs r2,8
-   linkattr1 r4,r2,3
+   attrlink r4,r2,3
    load r3,11
    .traceevent "L" 4 "R" "I" "r" 3 6 6 0 "" ""
    icopy r4,r3
@@ -43,7 +43,7 @@ main() .locals=10
    unlink r4
    .srcstep 7 7 17 "select_dispatch_mixed.crexx" 11 3 17 "  values[4] = 25"
    setattrs r2,8
-   linkattr1 r4,r2,4
+   attrlink r4,r2,4
    load r3,25
    .traceevent "L" 4 "R" "I" "r" 3 7 7 0 "" ""
    icopy r4,r3
@@ -51,7 +51,7 @@ main() .locals=10
    unlink r4
    .srcstep 8 8 17 "select_dispatch_mixed.crexx" 12 3 17 "  values[5] = 21"
    setattrs r2,8
-   linkattr1 r4,r2,5
+   attrlink r4,r2,5
    load r3,21
    .traceevent "L" 4 "R" "I" "r" 3 8 8 0 "" ""
    icopy r4,r3
@@ -59,7 +59,7 @@ main() .locals=10
    unlink r4
    .srcstep 9 9 17 "select_dispatch_mixed.crexx" 13 3 17 "  values[6] = 30"
    setattrs r2,8
-   linkattr1 r4,r2,6
+   attrlink r4,r2,6
    load r3,30
    .traceevent "L" 4 "R" "I" "r" 3 9 9 0 "" ""
    icopy r4,r3
@@ -67,7 +67,7 @@ main() .locals=10
    unlink r4
    .srcstep 10 10 17 "select_dispatch_mixed.crexx" 14 3 17 "  values[7] = 99"
    setattrs r2,8
-   linkattr1 r4,r2,7
+   attrlink r4,r2,7
    load r3,99
    .traceevent "L" 4 "R" "I" "r" 3 10 10 0 "" ""
    icopy r4,r3
@@ -75,7 +75,7 @@ main() .locals=10
    unlink r4
    .srcstep 11 11 17 "select_dispatch_mixed.crexx" 15 3 17 "  values[8] = 15"
    setattrs r2,8
-   linkattr1 r4,r2,8
+   attrlink r4,r2,8
    load r3,15
    .traceevent "L" 4 "R" "I" "r" 3 11 11 0 "" ""
    icopy r4,r3
@@ -101,7 +101,7 @@ l50dostart:
    .traceevent "V" 6 "R" "I" "r" 1 16 16 0 "index" ""
    .traceevent "C" 4 "R" "I" "r" 1 16 16 0 "values" ""
    setattrs r2,8
-   linkattr1 r8,r2,r1
+   attrlink r8,r2,r1
    .traceevent "V" 6 "R" "I" "r" 8 16 16 0 "values" ""
    .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "counter" ""
    call2 r9,mixed_classify(),r8,r0

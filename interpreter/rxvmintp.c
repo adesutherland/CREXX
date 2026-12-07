@@ -1993,7 +1993,7 @@ static int rxvm_private_r2_copyattr1_candidate(const module *mod,
         return 0;
 
     code = mod->segment.binary + instruction_index;
-    if (code[0].instruction.opcode != OP_LINKATTR1_REG_REG_INT ||
+    if (code[0].instruction.opcode != OP_ATTRLINK_REG_REG_INT ||
             code[0].instruction.no_ops != 3 ||
             code[4].instruction.opcode != OP_COPY_REG_REG ||
             code[4].instruction.no_ops != 2 ||
@@ -2032,7 +2032,7 @@ static int rxvm_private_r1_relink_candidate(const module *mod,
     code = mod->segment.binary + instruction_index;
     if (code[0].instruction.opcode != OP_UNLINK_REG ||
             code[0].instruction.no_ops != 1 ||
-            code[2].instruction.opcode != OP_LINKREF_REG_REG ||
+            code[2].instruction.opcode != OP_REFLINK_REG_REG ||
             code[2].instruction.no_ops != 2)
         return 0;
 
@@ -5016,7 +5016,7 @@ static int rxsignal_restore_interrupted_call_argument_mapping(
     if (address >= space->inst_size) return 0;
     opcode = space->binary[address].instruction.opcode;
     if (opcode != OP_CALL_REG_FUNC_REG &&
-        opcode != OP_SRCFPROCSEL_REG_STRING_REG &&
+        opcode != OP_RESOLVEFACTORY_REG_STRING_REG &&
         opcode != OP_DCALL_REG_REG_REG) return 1;
 #ifdef CREXX_VM_PROFILING
     if (window_observed) *window_observed = 1;
@@ -7983,17 +7983,17 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         return -1;
     bin_code *inst = mod->execution_image + pc_idx;
     if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
-        opcode != OP_ASSERTTYPE_REG_STRING && opcode != OP_SETOBJUNINIT_REG_STRING &&
-        opcode != OP_INSATTRS1_REG_REG_REG && opcode != OP_INSATTRS1_REG_REG_INT &&
-        opcode != OP_DELATTRS1_REG_REG_REG && opcode != OP_DELATTRS1_REG_REG_INT) {
+        opcode != OP_CHECKTYPE_REG_STRING && opcode != OP_OBJUNINIT_REG_STRING &&
+        opcode != OP_ATTRINS_REG_REG_REG && opcode != OP_ATTRINS_REG_REG_INT &&
+        opcode != OP_ATTRDEL_REG_REG_REG && opcode != OP_ATTRDEL_REG_REG_INT) {
         if (!v0 || !rxvm_auto_can_replace(v0)) return -1;
     }
     if (opcode == OP_ISTYPE_REG_REG_STRING) {
         if (!v0 || !v1 || v0 == v1 || v0->num_attributes) return -1;
-    } else if (opcode == OP_SETOBJTYPE_REG_STRING || opcode == OP_ASSERTTYPE_REG_STRING ||
-               opcode == OP_SETOBJUNINIT_REG_STRING || opcode == OP_INSATTRS1_REG_REG_REG ||
-               opcode == OP_INSATTRS1_REG_REG_INT || opcode == OP_DELATTRS1_REG_REG_REG ||
-               opcode == OP_DELATTRS1_REG_REG_INT) {
+    } else if (opcode == OP_OBJTYPE_REG_STRING || opcode == OP_CHECKTYPE_REG_STRING ||
+               opcode == OP_OBJUNINIT_REG_STRING || opcode == OP_ATTRINS_REG_REG_REG ||
+               opcode == OP_ATTRINS_REG_REG_INT || opcode == OP_ATTRDEL_REG_REG_REG ||
+               opcode == OP_ATTRDEL_REG_REG_INT) {
         if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return -1;
     } else if (opcode == OP_STEMSET_REG_REG_REG) {
         if (!v1 || !v2 || !rxvm_auto_can_set_stem(v0, v1)) return -1;
@@ -8088,13 +8088,13 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_STEMGET_REG_REG_REG: rxvm_handler_STEMGET_REG_REG_REG(&hs); break;
         case OP_STEMSET_REG_REG_REG: rxvm_handler_STEMSET_REG_REG_REG(&hs); break;
         case OP_ISTYPE_REG_REG_STRING: rxvm_handler_ISTYPE_REG_REG_STRING(&hs); break;
-        case OP_SETOBJTYPE_REG_STRING: rxvm_handler_SETOBJTYPE_REG_STRING(&hs); break;
-        case OP_SETOBJUNINIT_REG_STRING: rxvm_handler_SETOBJUNINIT_REG_STRING(&hs); break;
-        case OP_ASSERTTYPE_REG_STRING: rxvm_handler_ASSERTTYPE_REG_STRING(&hs); break;
-        case OP_INSATTRS1_REG_REG_REG: rxvm_handler_INSATTRS1_REG_REG_REG(&hs); break;
-        case OP_INSATTRS1_REG_REG_INT: rxvm_handler_INSATTRS1_REG_REG_INT(&hs); break;
-        case OP_DELATTRS1_REG_REG_REG: rxvm_handler_DELATTRS1_REG_REG_REG(&hs); break;
-        case OP_DELATTRS1_REG_REG_INT: rxvm_handler_DELATTRS1_REG_REG_INT(&hs); break;
+        case OP_OBJTYPE_REG_STRING: rxvm_handler_OBJTYPE_REG_STRING(&hs); break;
+        case OP_OBJUNINIT_REG_STRING: rxvm_handler_OBJUNINIT_REG_STRING(&hs); break;
+        case OP_CHECKTYPE_REG_STRING: rxvm_handler_CHECKTYPE_REG_STRING(&hs); break;
+        case OP_ATTRINS_REG_REG_REG: rxvm_handler_ATTRINS_REG_REG_REG(&hs); break;
+        case OP_ATTRINS_REG_REG_INT: rxvm_handler_ATTRINS_REG_REG_INT(&hs); break;
+        case OP_ATTRDEL_REG_REG_REG: rxvm_handler_ATTRDEL_REG_REG_REG(&hs); break;
+        case OP_ATTRDEL_REG_REG_INT: rxvm_handler_ATTRDEL_REG_REG_INT(&hs); break;
         default: return -1;
     }
 
@@ -8239,8 +8239,7 @@ rxvm_sparse_safepoint_kinds[RXVM_PRIVATE_R1_RELINK_REG_REG + 1] = {
     RXVM_SPARSE_BACKEDGE(DGTBR_ID_REG_REG),
     RXVM_SPARSE_BACKEDGE(DLTBR_ID_REG_REG),
     RXVM_SPARSE_BACKEDGE(DEQBR_ID_REG_REG),
-    RXVM_SPARSE_BACKEDGE(BRTPT_ID_REG),
-    RXVM_SPARSE_BACKEDGE(BRTPANDT_ID_REG_INT),
+    RXVM_SPARSE_BACKEDGE(BRFLAGS_ID_REG_INT),
     RXVM_SPARSE_BACKEDGE(JUMPS_REG_BINARY),
     RXVM_SPARSE_BACKEDGE(JUMPB_REG_BINARY),
     RXVM_SPARSE_BACKEDGE(JUMPBS_REG_REG_BINARY),
@@ -10059,7 +10058,7 @@ START_OF_INSTRUCTIONS
 #endif
             unsigned int profile_opcode = dispatch_opcode;
             if (dispatch_opcode == RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT) {
-                profile_opcode = OP_LINKATTR1_REG_REG_INT;
+                profile_opcode = OP_ATTRLINK_REG_REG_INT;
             } else if (dispatch_opcode == RXVM_PRIVATE_R1_RELINK_REG_REG) {
                 profile_opcode = OP_UNLINK_REG;
             }
@@ -10086,7 +10085,7 @@ START_OF_INSTRUCTIONS
                 RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT];
         RXVM_INSTRUMENTATION_INSTRUCTION_BEGIN(
                 current_module->module_number, VM_CANONICAL_INDEX(pc),
-                OP_LINKATTR1_REG_REG_INT,
+                OP_ATTRLINK_REG_REG_INT,
                 RXVM_HANDLER_IS_INLINE(PRIVATE_R2_COPYATTR1));
         goto rxvm_handler_state_call;
 

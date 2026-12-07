@@ -15,8 +15,8 @@ load r4,7
 copy r1,r4
 copy r14,r4
 load r13,2
-settp r14,768
-settp r15,512
+setflags r14,768
+setflags r15,512
 call r5,llf2(),r13
 null r14
 null r15
@@ -35,8 +35,8 @@ copy r3,r8
 copy r14,r7
 copy r15,r8
 load r13,2
-settp r14,768
-settp r15,768
+setflags r14,768
+setflags r15,768
 call r9,llf2(),r13
 null r14
 null r15
@@ -59,7 +59,7 @@ llb2:
 copy r4,a1
 copy r1,r4
 .srcstep 63 0 17 "scale-g.crexx" 6 30 31 "  arg value = .int, factor = 2"
-brtpandt llarg20_present,a2,256
+brflags llarg20_present,a2,256
 load r5,2
 copy r6,r5
 br llarg20_done

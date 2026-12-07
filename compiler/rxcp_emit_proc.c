@@ -609,14 +609,14 @@ void emit_proc(ASTNode *node, void *pl) {
 
                     if (cls && cls->symbolNode && cls->symbolNode->symbol) {
                         class_fq = sym_frnm(cls->symbolNode->symbol);
-                        temp1 = mprintf("   setobjtype r%d,\"%s\"\n", r_this, class_fq);
+                        temp1 = mprintf("   objtype r%d,\"%s\"\n", r_this, class_fq);
                         output_append_text(node->output, temp1);
                         free(temp1);
                         free(class_fq);
                     }
                 } else if (node->node_type == METHOD) {
                     /* Methods require an initialized receiver in a1. */
-                    temp1 = mprintf("   assertinitialized a1\n");
+                    temp1 = mprintf("   checkinit a1\n");
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }

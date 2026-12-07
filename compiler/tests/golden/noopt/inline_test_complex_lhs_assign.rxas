@@ -24,7 +24,7 @@ main() .locals=7
    .traceevent "O" 4 "R" "I" "r" 2 4 4 0 "" ""
    .traceevent "C" 4 "R" "I" "r" 2 4 4 0 "values" ""
    setattrs r1,3
-   linkattr1 r3,r1,r2
+   attrlink r3,r1,r2
    load r5,4
    .traceevent "L" 4 "R" "I" "r" 5 4 4 0 "" ""
    call1 r6,addOne(),r5
@@ -34,7 +34,7 @@ main() .locals=7
    unlink r3
    .srcstep 5 5 17 "inline_test_complex_lhs_assign.crexx" 8 3 15 "  say values[2]"
    setattrs r1,3
-   linkattr1 r6,r1,2
+   attrlink r6,r1,2
    itos r6
    .traceevent "V" 6 "R" "S" "r" 6 5 5 0 "values" ""
    say r6

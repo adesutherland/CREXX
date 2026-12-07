@@ -7,8 +7,8 @@ main: procedure = .int expose handled failures
   handled = 0
   failures = 0
 
-  assembler sigcalla handle_raise(),"ERROR"
-  assembler sigcalla handle_raise(),"INVALID_SIGNAL_CODE"
+  assembler sigtrap handle_raise(),"ERROR"
+  assembler sigtrap handle_raise(),"INVALID_SIGNAL_CODE"
   call raise "SYNTAX", "Error 40.28", "BAD"
   call raise "syntax", "plain message", ""
   call raise "error", "lower error", "context"

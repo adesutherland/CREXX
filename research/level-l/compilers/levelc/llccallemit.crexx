@@ -102,7 +102,7 @@ CallEmitter: class
   argument: method = .void
     arg ordinal = .int, value = .string, borrow = 0
     mnemonic = 'copy'
-    if borrow then mnemonic = 'mkref'
+    if borrow then mnemonic = 'refmake'
     call line(mnemonic || ' r' || (32 + ordinal) || ',' || value)
     return
 
@@ -125,7 +125,7 @@ CallEmitter: class
     do index = 1 to count
       flags = 768
       if index = 1 & receiver <> '' then flags = 256
-      call line('settp r' || (32 + index) || ',' || flags)
+      call line('setflags r' || (32 + index) || ',' || flags)
     end
     call line('call ' || destination || ',' || symbol || '(),r32')
     if receiver <> '' then call line('swap r33,' || receiver)
@@ -136,14 +136,14 @@ CallEmitter: class
 
   bind: method = .void
     arg destination = .string, member = .string
-    call line('linkref r30,a1')
+    call line('reflink r30,a1')
     call invoke(destination,'rexxclassiccontext.rexxclassiccontext.' || member,1,'r30')
     call line('unlink r30')
     return
 
   parent: method = .void
     arg destination = .string, member = .string, count = 1
-    call line('linkref r30,r1')
+    call line('reflink r30,r1')
     call invoke(destination,'rexxactivation.rexxactivationarguments.' || member,count,'r30')
     call line('unlink r30')
     return
@@ -182,7 +182,7 @@ CallEmitter: class
   target: method = .void
     arg row = .int, condition = .int, kind = .int, entry = .int, name = .string, symbol = .string
     call line(_prefix || '_case' || row || ':')
-    call line('linkref r30,a2'); call line('load r30,1'); call line('unlink r30')
+    call line('reflink r30,a2'); call line('load r30,1'); call line('unlink r30')
     if kind = 4 | kind = 5 then do
       detail = 'RXC-LC-16.1: Label not found: ' || _trace_escape_text(name)
       if kind = 5 then detail = 'RXC-LC-16.2: CALL handler is inside a DO or SELECT group: ' || _trace_escape_text(name)
@@ -198,7 +198,7 @@ CallEmitter: class
     call child('','begininternalcall')
     if kind = 3 | kind = 6 then call child('','beginexternalprogram')
     call argument(2,'r5'); call argument(3,'r6'); call child('','begincalltrap',3)
-    call line('linkref r30,r2')
+    call line('reflink r30,r2')
     call argument(2,'r7')
     call invoke('','rexxpool.rexxvariablepool.setcalltrapsigl',2,'r30')
     call line('unlink r30')
@@ -207,9 +207,9 @@ CallEmitter: class
        * anchor before clearing it, matching the ordinary external caller. */
       count = 1
       if kind = 6 then do
-        call argument(2,'r3'); call line('settp r34,768'); count = 2
+        call argument(2,'r3'); call line('setflags r34,768'); count = 2
       end
-      call line('swap r8,r33'); call line('load r32,' || count); call line('settp r33,768')
+      call line('swap r8,r33'); call line('load r32,' || count); call line('setflags r33,768')
       call line('call r31,' || symbol || '(),r32')
       call line('swap r8,r33'); call line('null r33')
       if kind = 6 then call line('null r34')
@@ -294,7 +294,7 @@ CallEmitter: class
     call line('br ' || _prefix || '_next')
     call line(_prefix || '_root:')
     call parent('r17','programroot')
-    call line('linkref r30,r17')
+    call line('reflink r30,r17')
     call invoke('r15','rexxactivation.rexxactivationarguments.returnvalue',1,'r30')
     call invoke('r16','rexxactivation.rexxactivationarguments.hasreturnvalue',1,'r30')
     call line('unlink r30'); call line('null r17')

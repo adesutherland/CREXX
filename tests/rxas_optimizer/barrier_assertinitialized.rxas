@@ -2,6 +2,6 @@
 
 main() .locals=3
     swap r1,r2
-    assertinitialized r0
+    checkinit r0
     swap r1,r2
     ret

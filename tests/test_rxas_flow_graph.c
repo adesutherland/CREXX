@@ -1346,13 +1346,13 @@ static void test_attribute_path_storage(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 1);
     operands[1] = fixture_register(&fixture, 0);
     operands[2] = fixture_integer(&fixture, 1);
-    fixture_op(&fixture, "linkattr1", operands, 3);
+    fixture_op(&fixture, "attrlink", operands, 3);
     operands[0] = fixture_register(&fixture, 1);
     fixture_op(&fixture, "unlink", operands, 1);
     operands[0] = fixture_register(&fixture, 2);
     operands[1] = fixture_register(&fixture, 0);
     operands[2] = fixture_integer(&fixture, 1);
-    fixture_op(&fixture, "linkattr1", operands, 3);
+    fixture_op(&fixture, "attrlink", operands, 3);
     operands[0] = fixture_register(&fixture, 2);
     fixture_op(&fixture, "unlink", operands, 1);
     operands[0] = fixture_register(&fixture, 0);
@@ -1361,7 +1361,7 @@ static void test_attribute_path_storage(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 3);
     operands[1] = fixture_register(&fixture, 0);
     operands[2] = fixture_integer(&fixture, 1);
-    fixture_op(&fixture, "linkattr1", operands, 3);
+    fixture_op(&fixture, "attrlink", operands, 3);
     fixture_op(&fixture, "ret", 0, 0);
 
     procedure = rxas_flow_procedure_build(context, fixture.items,
@@ -1815,7 +1815,7 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_register(&fixture, 1);
     operands[2] = fixture_register(&fixture, 2);
-    fixture_op(&fixture, "linkattr1", operands, 3);
+    fixture_op(&fixture, "attrlink", operands, 3);
     operands[0] = fixture_text_token(&fixture, FUNC, "callee");
     fixture_op(&fixture, "call", operands, 1);
     fixture_op(&fixture, "ret", 0, 0);
@@ -2464,7 +2464,7 @@ static void test_redundant_constant_proof(Assembler_Context *context) {
     fixture_op(&fixture, "load", operands, 2);
     operands[0] = fixture_register(&fixture, 2);
     operands[1] = fixture_register(&fixture, 0);
-    fixture_op(&fixture, "mkref", operands, 2);
+    fixture_op(&fixture, "refmake", operands, 2);
     operands[0] = fixture_register(&fixture, 2);
     operands[1] = fixture_integer(&fixture, 0);
     fixture_op(&fixture, "load", operands, 2);
@@ -2571,7 +2571,7 @@ static void test_redundant_absent_proof(Assembler_Context *context) {
     fixture_op(&fixture, "null", operands, 1);
     operands[0] = fixture_register(&fixture, 4);
     operands[1] = fixture_register(&fixture, 5);
-    fixture_op(&fixture, "mkref", operands, 2);
+    fixture_op(&fixture, "refmake", operands, 2);
     operands[0] = fixture_register(&fixture, 4);
     fixture_op(&fixture, "null", operands, 1);
     operands[0] = fixture_register(&fixture, 6);
@@ -4306,7 +4306,7 @@ static void test_entry_policy_growth(Assembler_Context *context) {
         if (mode == 0 || mode == 3) {
             operands[0] = fixture_text_token(&fixture, FUNC, "handler");
             operands[1] = fixture_string(&fixture, mode == 3 ? "BREAKPOINT" : "error");
-            fixture_op(&fixture, "sigcalla", operands, 2);
+            fixture_op(&fixture, "sigtrap", operands, 2);
             if (mode == 3) fixture_op(&fixture, "bpoff", NULL, 0);
         }
         if (mode == 1) {

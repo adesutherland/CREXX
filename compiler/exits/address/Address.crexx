@@ -470,7 +470,7 @@ emitGeneratedRequestResult: procedure = .exitresult
             call result.add_replacement_line("call " || stem_var || ".set(" || loop_var || " || ''," || name || "[" || loop_var || "])")
             call result.add_replacement_line("end")
             call result.add_replacement_line(binding_var || "=.addressbinding('stem','" || name || "','" || name || "','','')")
-            call result.add_replacement_line("assembler linktoattr1 6, " || binding_var || ", " || stem_var)
+            call result.add_replacement_line("assembler attrlinkto 6, " || binding_var || ", " || stem_var)
             call result.add_replacement_line("call " || request_var || ".add_binding_plan(" || binding_var || ")")
         end
         else do
@@ -499,7 +499,7 @@ emitGeneratedRequestResult: procedure = .exitresult
             call result.add_replacement_line("call " || stem_var || ".set(" || loop_var || " || ''," || name || "[" || loop_var || "])")
             call result.add_replacement_line("end")
             call result.add_replacement_line(binding_var || "=.addressbinding('stem','" || name || "','" || name || "','','')")
-            call result.add_replacement_line("assembler linktoattr1 6, " || binding_var || ", " || stem_var)
+            call result.add_replacement_line("assembler attrlinkto 6, " || binding_var || ", " || stem_var)
             call result.add_replacement_line("call " || request_var || ".add_binding_plan(" || binding_var || ")")
         end
         else do

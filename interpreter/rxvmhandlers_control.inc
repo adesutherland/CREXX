@@ -174,7 +174,7 @@ RXVM_HANDLER(SIGBR_ID_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SIGBRV_ID_REG_STRING, VM_ADVANCE(3);
+RXVM_HANDLER(SIGCATCH_ID_REG_STRING, VM_ADVANCE(3);
             DEBUG("TRACE - SIGBRV 0x%x,R%d,\"%.*s\"\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)op3S->string_len, op3S->string);
             {
                 size_t sig = rxsignal_operand_code(op3S->string, op3S->string_len);
@@ -236,7 +236,7 @@ RXVM_HANDLER(SIGCALL_FUNC_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SIGCALLA_FUNC_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(SIGTRAP_FUNC_STRING, VM_ADVANCE(2);
             {
                 proc_runtime *signal_function = PROC_OP(1);
                 if (!rxsignal_valid_handler(signal_function)) {
@@ -378,7 +378,7 @@ RXVM_HANDLER(SIGNAL_STRING_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SIGNALORIGIN_STRING_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(SIGRAISEAT_STRING_REG_REG, VM_ADVANCE(3);
             {
                 rxinteger source_module;
                 rxinteger source_address;
@@ -387,7 +387,7 @@ RXVM_HANDLER(SIGNALORIGIN_STRING_REG_REG, VM_ADVANCE(3);
                     RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 } else if (!rxsignal_runtime_origin(op3R, &source_module,
                                                     &source_address)) {
-                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid SIGNALORIGIN event");
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid SIGRAISEAT event");
                 } else {
                     value diagnostic = {0};
                     /* Retain before copying the payload: both operands can
@@ -2735,7 +2735,7 @@ RXVM_HANDLER(SWAP_REG_REG, VM_ADVANCE(2); /* Deprecated */
 
 )
 
-RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(REFMAKE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MKREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 size_t site_index = VM_CANONICAL_INDEX(pc);
@@ -2749,8 +2749,8 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
                 if (site_index >= 4u) {
                     pair = current_canonical_base + site_index - 4u;
                     linkattr1_pair =
-                            (pair[0].instruction.opcode == OP_LINKATTR1_REG_REG_REG ||
-                             pair[0].instruction.opcode == OP_LINKATTR1_REG_REG_INT) &&
+                            (pair[0].instruction.opcode == OP_ATTRLINK_REG_REG_REG ||
+                             pair[0].instruction.opcode == OP_ATTRLINK_REG_REG_INT) &&
                             pair[0].instruction.no_ops == 3 &&
                             pair[1].index == REG_IDX(2);
                 }
@@ -2761,7 +2761,7 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
                     int index_ok = 0;
                     value *root = 0;
 
-                    if (pair[0].instruction.opcode == OP_LINKATTR1_REG_REG_INT) {
+                    if (pair[0].instruction.opcode == OP_ATTRLINK_REG_REG_INT) {
                         index = pair[3].iconst;
                         index_ok = 1;
                     } else if (pair[3].index < current_frame->number_locals) {
@@ -2816,7 +2816,7 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(DEREF_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(REFCOPY_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - DEREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 rxvm_reference_cell *cell = rxvm_reference_payload_cell(op2R);
@@ -2832,7 +2832,7 @@ RXVM_HANDLER(DEREF_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(LINKREF_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(REFLINK_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - LINKREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 rxvm_reference_cell *cell = rxvm_reference_payload_cell(op2R);
@@ -2874,7 +2874,7 @@ RXVM_HANDLER(REFSAME_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(ENDLIFE_REG, VM_ADVANCE(1);
+RXVM_HANDLER(REFEXPIRE_REG, VM_ADVANCE(1);
             DEBUG("TRACE - ENDLIFE R%lu\n", REG_IDX(1));
             release_value_reference_lifetime(op1R);
             DISPATCH;
@@ -2883,7 +2883,7 @@ RXVM_HANDLER(ENDLIFE_REG, VM_ADVANCE(1);
 
 )
 
-RXVM_HANDLER(LINKATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRLINK_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - LINKATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
             if (op3R->int_value - 1 < 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -2900,7 +2900,7 @@ RXVM_HANDLER(LINKATTR1_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(LINKATTR1_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRLINK_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - LINKATTR1 R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
             if ((int)op3I - 1 < 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -2916,7 +2916,7 @@ RXVM_HANDLER(LINKATTR1_REG_REG_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT, OP_LINKATTR1_REG_REG_INT,
+RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT, OP_ATTRLINK_REG_REG_INT,
             DEBUG("TRACE - LINKATTR1 R%lu,R%lu,%d\n",
                   REG_IDX(1), REG_IDX(2), (int)op3I);
             {
@@ -2958,7 +2958,7 @@ RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT
 
 )
 
-RXVM_HANDLER(LINKTOATTR1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRLINKTO_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - LINKTOATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
             if (op1R->int_value - 1 < 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -2975,7 +2975,7 @@ RXVM_HANDLER(LINKTOATTR1_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(LINKTOATTR1_INT_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRLINKTO_INT_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - LINKTOATTR1 %d,R%lu,R%lu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
             if ((int)op1I - 1 < 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -2992,7 +2992,7 @@ RXVM_HANDLER(LINKTOATTR1_INT_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(UNLINKATTR1_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(ATTRUNLINK_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - UNLINKATTR1 R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             if (op1R->int_value - 1 < 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -3009,7 +3009,7 @@ RXVM_HANDLER(UNLINKATTR1_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(UNLINKATTR1_INT_REG, VM_ADVANCE(2);
+RXVM_HANDLER(ATTRUNLINK_INT_REG, VM_ADVANCE(2);
             DEBUG("TRACE - UNLINKATTR1 %d,R%lu\n", (int)op1I, REG_IDX(2));
             if ((int)op1I - 1 < 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -3035,7 +3035,7 @@ RXVM_HANDLER(LINK_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(METALINKPREG_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(LINKPARENT_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - METALINKPREG R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             op1R = current_frame->parent->locals[op2R->int_value];
             DISPATCH;

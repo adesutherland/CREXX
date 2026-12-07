@@ -53,8 +53,8 @@ main: procedure = .int expose errors handled
   errors = errors + check(_trace_current_format() = "TEXT", "text format")
   call _trace_set("off")
 
-  assembler sigcalla handle_trace_error(),"INVALID_ARGUMENTS"
-  assembler sigcalla handle_trace_error(),"NOTREADY"
+  assembler sigtrap handle_trace_error(),"INVALID_ARGUMENTS"
+  assembler sigtrap handle_trace_error(),"NOTREADY"
   call _trace_set("not-a-mode")
   errors = errors + check(_trace_current_mode() = "OFF", "invalid mode preserves state")
   call _trace_set_output("__crexx_trace_missing_directory__/trace.log")
@@ -97,7 +97,7 @@ main: procedure = .int expose errors handled
   names = 0
   expected_name = ""
   assembler metaloadedmodules names
-  assembler linkattr1 expected_name, names, 1
+  assembler attrlink expected_name, names, 1
   name = controller.module_name(1)
   errors = errors + check(name == expected_name, "initial module name")
   errors = errors + check(controller.module_name(1) == expected_name, "repeated module name")
@@ -122,7 +122,7 @@ main: procedure = .int expose errors handled
   if loaded_module >= future_module then do
     errors = errors + check(controller.loaded_module_count() = loaded_module, "live module count")
     assembler metaloadedmodules names
-    assembler linkattr1 expected_name, names, future_module
+    assembler attrlink expected_name, names, future_module
     errors = errors + check(controller.module_name(future_module) == expected_name, "future miss becomes visible")
     errors = errors + check(other_controller.module_name(future_module) == expected_name, "independent late module")
     errors = errors + check(controller.should_trace_module(module_count) = 0, "old latest module rejected")

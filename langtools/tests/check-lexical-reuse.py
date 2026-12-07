@@ -92,7 +92,7 @@ def service_shape(path):
                           source, re.M)[1]
     capacity_attr = re.search(r'^\.meta "llgenerate\.lexicalbuffer\._capacity"[^\n]*\.attr (\d+)$',
                               source, re.M)[1]
-    assert any(line == f'linkattr1 {destination},a1,{data_attr}' for line in integer[:write])
+    assert any(line == f'attrlink {destination},a1,{data_attr}' for line in integer[:write])
     assert any(line.startswith(('unlink ', 'unlinkn ')) and
                destination in line.split(' ', 1)[1].split(',') for line in integer[write + 1:])
     assert sum('rxfnsb.bincopy()' in line for line in put) == 1
@@ -103,7 +103,7 @@ def service_shape(path):
         assert len(resizes) == 1, resizes
         resize = resizes[0]
         destination = lines[resize].split()[1].split(',')[0]
-        assert any(line == f'linkattr1 {destination},a1,{data_attr}'
+        assert any(line == f'attrlink {destination},a1,{data_attr}'
                    for line in lines[:resize])
         assert any(line == f'unlink {destination}' for line in lines[resize + 1:])
         assert any(re.match(r'^imult [^,]+,[^,]+,2$', line)
@@ -115,10 +115,10 @@ def service_shape(path):
         linked_capacity = None
         for index in range(resize + 1, len(lines)):
             line = lines[index]
-            if re.match(rf'^isetattr1 a1,{capacity_attr},', line):
+            if re.match(rf'^attrseti a1,{capacity_attr},', line):
                 capacity = index
                 break
-            binding = re.fullmatch(rf'linkattr1 (r[0-9]+),a1,{capacity_attr}', line)
+            binding = re.fullmatch(rf'attrlink (r[0-9]+),a1,{capacity_attr}', line)
             if binding:
                 linked_capacity = binding[1]
             elif linked_capacity:

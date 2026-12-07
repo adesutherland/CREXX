@@ -56,7 +56,7 @@ trace_equivalent_constant() .locals=10
 
 reference_cleanup_required() .locals=10
     load r8,0
-    mkref r8,r9
+    refmake r8,r9
     load r8,0
     ret r8
 

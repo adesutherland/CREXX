@@ -33,12 +33,12 @@ def run(command, cwd, log_path, expect_failure=False):
 def queue_snippet(base, line, description, condition=2):
     return (
         f'   load r{base},4\n'
-        f'   settp a3,256\n'
+        f'   setflags a3,256\n'
         f'   swap r{base + 1},a3\n'
         f'   load r{base + 2},{condition}\n'
         f'   load r{base + 3},"{description}"\n'
         f'   load r{base + 4},{line}\n'
-        f'   settp r{base + 3},768\n'
+        f'   setflags r{base + 3},768\n'
         f'   call r{base + 5},§rexxactivation.rexxactivationarguments.queuecallcondition(),r{base}\n'
         f'   swap a3,r{base + 1}\n')
 

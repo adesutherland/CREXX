@@ -12,13 +12,13 @@
 
 main() .locals=6
    load r1,0
-   srcfprocsel r0,"rxsig1|selector_descriptor.shape|.shape|",r1
+   resolvefactory r0,"rxsig1|selector_descriptor.shape|.shape|",r1
    dcall r0,r0,r1
 
    load r1,1
-   settp r0,256
+   setflags r0,256
    swap r2,r0
-   srcmethodsel r3,r2,"rxsig1|describe|.string|"
+   resolvemethod r3,r2,"rxsig1|describe|.string|"
    dcall r3,r3,r1
    swap r0,r2
 
@@ -35,7 +35,7 @@ fail:
 §selector_descriptor.box.§factory() .locals=2
    .meta "selector_descriptor.box.§factory"="b" ".shape" §selector_descriptor.box.§factory() ""
    setattrs r1,1
-   setobjtype r1,"selector_descriptor.box"
+   objtype r1,"selector_descriptor.box"
    ret r1
 
 §selector_descriptor.box.describe() .locals=2

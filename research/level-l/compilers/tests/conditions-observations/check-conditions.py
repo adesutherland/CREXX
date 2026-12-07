@@ -144,7 +144,7 @@ def function_extent(text):
 
 
 def called(text, name):
-    return list(re.finditer(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^,\n]+,§?'
+    return list(re.finditer(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^,\n]+,§?'
                            + re.escape(name) + r'\(\)(?:,[^\n]*)?$', text, re.M))
 
 
@@ -154,20 +154,20 @@ def rxas_string(value):
 
 def queue_snippet(base, line, description, condition=2):
     """Existing queue API, borrowing the canonical context a1; no VM event API."""
-    return (f'   linkref r{base + 1},a1\n'
+    return (f'   reflink r{base + 1},a1\n'
             f'   load r{base},1\n'
-            f'   settp r{base + 1},256\n'
+            f'   setflags r{base + 1},256\n'
             f'   call r{base + 6},rexxclassiccontext.rexxclassiccontext.activation(),r{base}\n'
             f'   unlink r{base + 1}\n'
-            f'   linkref r{base + 1},r{base + 6}\n'
+            f'   reflink r{base + 1},r{base + 6}\n'
             f'   load r{base},4\n'
             f'   load r{base + 2},{condition}\n'
             f'   load r{base + 3},{rxas_string(description)}\n'
             f'   load r{base + 4},{line}\n'
-            f'   settp r{base + 1},256\n'
-            f'   settp r{base + 2},768\n'
-            f'   settp r{base + 3},768\n'
-            f'   settp r{base + 4},768\n'
+            f'   setflags r{base + 1},256\n'
+            f'   setflags r{base + 2},768\n'
+            f'   setflags r{base + 3},768\n'
+            f'   setflags r{base + 4},768\n'
             f'   call r{base + 5},rexxactivation.rexxactivationarguments.queuecallcondition(),r{base}\n'
             f'   unlink r{base + 1}\n'
             f'   null r{base + 6}\n')
@@ -243,7 +243,7 @@ def dispatcher(text):
 
 def call_at_line(text, filename, line, target):
     header, end = function_extent(text); source = None; result = []
-    pattern = re.compile(r'^\s*\.srcstep[^\n]*$|^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^\n]*$', re.M)
+    pattern = re.compile(r'^\s*\.srcstep[^\n]*$|^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^\n]*$', re.M)
     for match in pattern.finditer(text, header.end(), end):
         if match[0].lstrip().startswith('.srcstep '):
             fields = shlex.split(match[0]); source = (fields[4], int(fields[5]))
@@ -340,7 +340,7 @@ def initial_shapes(text, source):
     assert called(text, 'rexxactivation.rexxactivationarguments.begincalltrap'), 'existing handler DELAY owner'
     assert called(text, 'rexxpool.rexxvariablepool.setcalltrapsigl'), 'CALL updates ordinary SIGL through its existing owner'
     assert not called(text, 'rexxpool.rexxvariablepool.setsignalline'), 'delayed CALL does not acquire SIGNAL .SIGL updates'
-    assert not re.search(r'^\s*sigcalla\b', text, re.M), 'no new arbitrary-event resumption route'
+    assert not re.search(r'^\s*sigtrap\b', text, re.M), 'no new arbitrary-event resumption route'
     assert not called(text, 'rexxactivation.rexxactivationarguments.beginclausetime'), 'clock-free native fixture stays clock-free'
     assert not re.search(r'^\s*\.meta\s+"__rxcalltrap_[^"\n]*"=', text, re.M | re.I), 'private delayed helper has no conflicting global callable descriptor'
     assert source.read_bytes() == (SOURCES / source.name).read_bytes(), 'native fixture is read unchanged'

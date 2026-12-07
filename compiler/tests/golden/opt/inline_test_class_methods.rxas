@@ -16,11 +16,11 @@ main() .locals=16
    .srcstep 2 2 6 "inline_test_class_methods.crexx" 28 3 13 "  *: factory"
    setattrs r4,2
    .srcstep 3 3 6 "inline_test_class_methods.crexx" 28 3 13 "  *: factory"
-   setobjtype r4,"inline_test_class_methods.box"
+   objtype r4,"inline_test_class_methods.box"
    .srcstep 4 4 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
    load r0,"alpha"
    .traceevent "L" 4 "R" "S" "r" 0 4 4 0 "" ""
-   linkattr1 r2,r4,1
+   attrlink r2,r4,1
    scopy r2,r0
    unlink r2
    .srcstep 5 5 33 "inline_test_class_methods.crexx" 31 5 11 "    return"
@@ -35,9 +35,9 @@ main() .locals=16
    .traceevent "A" 6 "R" "O" "r" 1 7 7 0 "§this" ""
    .srcstep 8 8 6 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 11 11 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 9 9 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    .traceevent "V" 6 "R" "S" "r" 2 11 11 0 "name" ""
    scopy r5,r2
    unlink r2
@@ -49,11 +49,11 @@ l200bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 12 12 0 "§this" ""
    .srcstep 13 13 6 "inline_test_class_methods.crexx" 36 3 27 "  setLabel: method = .void"
    .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 14 14 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    load r2,"beta"
    .traceevent "L" 4 "R" "S" "r" 2 14 14 0 "" ""
-   linkattr1 r5,r1,1
+   attrlink r5,r1,1
    scopy r5,r2
    unlink r5
    .srcstep 15 15 6 "inline_test_class_methods.crexx" 7 8 28 "  call box.setLabel(\"beta\")"
@@ -65,9 +65,9 @@ l200bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 17 17 0 "§this" ""
    .srcstep 18 18 6 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 21 21 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 19 19 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   linkattr1 r5,r1,1
+   attrlink r5,r1,1
    .traceevent "V" 6 "R" "S" "r" 5 21 21 0 "name" ""
    scopy r6,r5
    unlink r5
@@ -77,8 +77,8 @@ l235bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 22 22 0 "box" ""
    load r7,"p"
    .traceevent "L" 4 "R" "S" "r" 7 22 22 0 "" ""
-   settp r1,256
-   settp r7,768
+   setflags r1,256
+   setflags r7,768
    call2 r8,§inline_test_class_methods.box.prefix(),r1,r7
    .traceevent "F" 4 "R" "S" "r" 8 22 22 0 "prefix" ""
    say r8
@@ -90,11 +90,11 @@ l235bexprend:
    .traceevent "A" 6 "R" "O" "r" 9 23 23 0 "§this" ""
    .srcstep 24 24 6 "inline_test_class_methods.crexx" 36 3 27 "  setLabel: method = .void"
    .traceevent "V" 6 "R" "O" "r" 9 0 0 0 "§this" ""
-   assertinitialized r9
+   checkinit r9
    .srcstep 25 25 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    load r7,"gamma"
    .traceevent "L" 4 "R" "S" "r" 7 25 25 0 "" ""
-   linkattr1 r8,r9,1
+   attrlink r8,r9,1
    scopy r8,r7
    unlink r8
    .srcstep 26 26 6 "inline_test_class_methods.crexx" 22 8 28 "  call item.setLabel(value)"
@@ -107,9 +107,9 @@ l235bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 29 29 0 "§this" ""
    .srcstep 30 30 6 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 33 33 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 31 31 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   linkattr1 r8,r1,1
+   attrlink r8,r1,1
    .traceevent "V" 6 "R" "S" "r" 8 33 33 0 "name" ""
    scopy r6,r8
    unlink r8
@@ -121,15 +121,15 @@ l323bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 34 34 0 "§this" ""
    .srcstep 35 35 6 "inline_test_class_methods.crexx" 45 3 33 "  setAndReport: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 36 36 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    load r6,"delta"
    .traceevent "L" 4 "R" "S" "r" 6 36 36 0 "" ""
-   linkattr1 r8,r1,1
+   attrlink r8,r1,1
    scopy r8,r6
    unlink r8
    .srcstep 37 37 33 "inline_test_class_methods.crexx" 48 12 16 "    return name"
-   linkattr1 r8,r1,1
+   attrlink r8,r1,1
    .traceevent "V" 6 "R" "S" "r" 8 37 37 0 "name" ""
    scopy r10,r8
    .traceevent "A" 6 "R" "S" "r" 10 37 37 0 "__inline_ret_136_137" ""
@@ -151,9 +151,9 @@ l323bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 42 42 0 "§this" ""
    .srcstep 43 43 6 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 46 46 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 44 44 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   linkattr1 r8,r1,1
+   attrlink r8,r1,1
    .traceevent "V" 6 "R" "S" "r" 8 46 46 0 "name" ""
    scopy r5,r8
    unlink r8
@@ -166,15 +166,15 @@ l385bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 47 47 0 "§this" ""
    .srcstep 48 48 6 "inline_test_class_methods.crexx" 45 3 33 "  setAndReport: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 54 54 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 49 49 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    load r5,"epsilon"
    .traceevent "L" 4 "R" "S" "r" 5 49 49 0 "" ""
-   linkattr1 r8,r1,1
+   attrlink r8,r1,1
    scopy r8,r5
    unlink r8
    .srcstep 50 50 33 "inline_test_class_methods.crexx" 48 12 16 "    return name"
-   linkattr1 r8,r1,1
+   attrlink r8,r1,1
    .traceevent "V" 6 "R" "S" "r" 8 50 50 0 "name" ""
    scopy r11,r8
    .traceevent "A" 6 "R" "S" "r" 11 50 50 0 "__inline_leave_408_407" ""
@@ -193,9 +193,9 @@ l394bexprend:
    .traceevent "A" 6 "R" "O" "r" 1 55 55 0 "§this" ""
    .srcstep 56 56 6 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
    .traceevent "V" 6 "R" "O" "r" 1 59 59 0 "§this" ""
-   assertinitialized r1
+   checkinit r1
    .srcstep 57 57 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   linkattr1 r11,r1,1
+   attrlink r11,r1,1
    .traceevent "V" 6 "R" "S" "r" 11 59 59 0 "name" ""
    scopy r8,r11
    unlink r11
@@ -204,13 +204,13 @@ l418bexprend:
    .srcstep 60 60 17 "inline_test_class_methods.crexx" 17 3 33 "  say .Box(\"direct\").prefix(\"q\")"
    load r15,"direct"
    .traceevent "L" 4 "R" "S" "r" 15 60 60 0 "" ""
-   settp r15,768
+   setflags r15,768
    call1 r12,§inline_test_class_methods.box.§factory(),r15
    .traceevent "F" 4 "R" "O" "r" 12 60 60 0 "§factory" ""
    load r13,"q"
    .traceevent "L" 4 "R" "S" "r" 13 60 60 0 "" ""
-   settp r12,256
-   settp r13,768
+   setflags r12,256
+   setflags r13,768
    call2 r15,§inline_test_class_methods.box.prefix(),r12,r13
    .traceevent "F" 4 "R" "S" "r" 15 60 60 0 "prefix" ""
    say r15
@@ -224,14 +224,14 @@ l418bexprend:
    .srcstep 75 75 17 "inline_test_class_methods.crexx" 28 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_class_methods.box"
+   objtype r1,"inline_test_class_methods.box"
    numsci 18,1,1
    .srcstep 72 72 17 "inline_test_class_methods.crexx" 29 9 26 "    arg initial = .string"
    .meta "inline_test_class_methods.box.§factory.initial"="b" ".string" a1
    .meta "inline_test_class_methods.box.§factory.§factory"="b" ".box" r1
    .srcstep 73 73 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 73 73 0 "initial" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 74 74 17 "inline_test_class_methods.crexx" 31 5 11 "    return"
@@ -243,11 +243,11 @@ l418bexprend:
 §inline_test_class_methods.box.label() .locals=2
    .meta "inline_test_class_methods.box.label"="b" ".string" §inline_test_class_methods.box.label() ""
    .srcstep 77 77 17 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 76 76 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
    .meta "inline_test_class_methods.box.label.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 76 76 0 "name" ""
    ret r1
    .meta "inline_test_class_methods.box.label.§this"
@@ -255,14 +255,14 @@ l418bexprend:
 §inline_test_class_methods.box.setlabel() .locals=3
    .meta "inline_test_class_methods.box.setlabel"="b" ".void" §inline_test_class_methods.box.setlabel() "next=.string"
    .srcstep 81 81 17 "inline_test_class_methods.crexx" 36 3 27 "  setLabel: method = .void"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 78 78 17 "inline_test_class_methods.crexx" 37 9 23 "    arg next = .string"
    .meta "inline_test_class_methods.box.setlabel.next"="b" ".string" a2
    .meta "inline_test_class_methods.box.setlabel.§this"="b" ".box" a1
    .srcstep 79 79 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 79 79 0 "next" ""
-   linkattr1 r2,a1,1
+   attrlink r2,a1,1
    scopy r2,a2
    unlink r2
    .srcstep 80 80 17 "inline_test_class_methods.crexx" 39 5 11 "    return"
@@ -273,7 +273,7 @@ l418bexprend:
 §inline_test_class_methods.box.prefix() .locals=6
    .meta "inline_test_class_methods.box.prefix"="b" ".string" §inline_test_class_methods.box.prefix() "tag=.string"
    .srcstep 91 91 17 "inline_test_class_methods.crexx" 41 3 27 "  prefix: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 82 82 17 "inline_test_class_methods.crexx" 42 9 22 "    arg tag = .string"
    .meta "inline_test_class_methods.box.prefix.tag"="b" ".string" a2
@@ -293,9 +293,9 @@ l418bexprend:
    .traceevent "A" 6 "R" "O" "a" 1 84 84 0 "§this" ""
    .srcstep 85 85 6 "inline_test_class_methods.crexx" 33 3 26 "  label: method = .string"
    .traceevent "V" 6 "R" "O" "a" 1 90 90 0 "§this" ""
-   assertinitialized a1
+   checkinit a1
    .srcstep 86 86 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   linkattr1 r3,a1,1
+   attrlink r3,a1,1
    .traceevent "V" 6 "R" "S" "r" 3 90 90 0 "name" ""
    scopy r4,r3
    unlink r3
@@ -311,18 +311,18 @@ l188bexprend:
 §inline_test_class_methods.box.setandreport() .locals=3
    .meta "inline_test_class_methods.box.setandreport"="b" ".string" §inline_test_class_methods.box.setandreport() "next=.string"
    .srcstep 95 95 17 "inline_test_class_methods.crexx" 45 3 33 "  setAndReport: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 92 92 17 "inline_test_class_methods.crexx" 46 9 23 "    arg next = .string"
    .meta "inline_test_class_methods.box.setandreport.next"="b" ".string" a2
    .meta "inline_test_class_methods.box.setandreport.§this"="b" ".box" a1
    .srcstep 93 93 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 93 93 0 "next" ""
-   linkattr1 r2,a1,1
+   attrlink r2,a1,1
    scopy r2,a2
    unlink r2
    .srcstep 94 94 17 "inline_test_class_methods.crexx" 48 5 16 "    return name"
-   linkattr1 r2,a1,1
+   attrlink r2,a1,1
    .traceevent "V" 6 "R" "S" "r" 2 94 94 0 "name" ""
    ret r2
    .meta "inline_test_class_methods.box.setandreport.next"

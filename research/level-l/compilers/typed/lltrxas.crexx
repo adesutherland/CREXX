@@ -353,7 +353,7 @@ compilation: class
       if ?presence then do
         if <at..u8>(i - 1) presence = 0 then flags = 512
       end
-      call emit('settp',reg(_callbase + i) || ',' || flags)
+      call emit('setflags',reg(_callbase + i) || ',' || flags)
     end
     call emit('call',destination || ',' || name || '(),' || reg(_callbase))
     do i = 1 to count
@@ -362,7 +362,7 @@ compilation: class
     return
   argcopy: method = .void
     arg ordinal = .int, value = .string, borrow = 0
-    mnemonic = 'copy'; if borrow then mnemonic = 'mkref'
+    mnemonic = 'copy'; if borrow then mnemonic = 'refmake'
     call emit(mnemonic,reg(_callbase + ordinal) || ',' || value)
     return
   argtext: method = .void
@@ -690,11 +690,11 @@ compilation: class
       end
       when name = 'core.argument' then call emit('copy',dest || ',a' || store.get(3,id,12))
       when name = 'core.hasarg' then do
-        call emit('getandtp',dest || ',a' || store.get(3,id,12) || ',256')
+        call emit('getflags',dest || ',a' || store.get(3,id,12) || ',256')
       end
       when name = 'core.optionalargument' then do
         label = 'llarg' || id; ordinal = store.get(3,id,12)
-        call emit('brtpandt',label || '_present,a' || ordinal || ',256')
+        call emit('brflags',label || '_present,a' || ordinal || ',256')
         producer = store.get(4,op.input(1).id(),1)
         if _deferred[producer] = id then do
           _deferred[producer] = 0

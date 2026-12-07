@@ -17,18 +17,18 @@ worker() .locals=5
     load g1, 1
     /* The nested integer values use five logical slots in sixteen owned slots. */
     setattrs r0, 3
-    linkattr1 r4, r0, 1
+    attrlink r4, r0, 1
     setattrs r4, 2
-    linkattr1 r2, r4, 1
+    attrlink r2, r4, 1
     load r2, 17
     unlink r2
-    linkattr1 r2, r4, 2
+    attrlink r2, r4, 2
     load r2, 99
     unlink r2
     unlink r4
-    mkref r1, r0
+    refmake r1, r0
     /* Global references mark both frames, then stop at the covered worker. */
-    mkref r2, g0
-    mkref r3, g0
+    refmake r2, g0
+    refmake r3, g0
 clean:
     ret

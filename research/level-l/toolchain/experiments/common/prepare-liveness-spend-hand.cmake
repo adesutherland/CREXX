@@ -101,17 +101,17 @@ elseif(ARM STREQUAL "fields")
   # This sealed prepared-solver consumer has a valid receiver with attr21.
   # On its successful fast path no call, layout change or write to _work can
   # invalidate the retained integer. r7 is unused and outside r8's call
-  # window. IGETATTR1 and ICOPY are field writes, not resource-retiring setters.
+  # window. ATTRGETI and ICOPY are field writes, not resource-retiring setters.
   # Generic malformed/resuming getter paths are outside this counterfactual.
-  _spend_replace([=[   igetattr1 r5,21,a1
+  _spend_replace([=[   attrgeti r5,21,a1
    .traceevent "V" 6 "R" "I" "r" 5 6136 6136 0 "_work" ""
    igte r5,r5,0
-]=] [=[   igetattr1 r7,21,a1
+]=] [=[   attrgeti r7,21,a1
    .traceevent "V" 6 "R" "I" "r" 7 6136 6136 0 "_work" ""
    igte r5,r7,0
 ]=])
-  _spend_replace("\n   igetattr1 r3,21,a1\n" "\n   icopy r3,r7\n")
-  _spend_replace([=[   igetattr1 r2,21,a1
+  _spend_replace("\n   attrgeti r3,21,a1\n" "\n   icopy r3,r7\n")
+  _spend_replace([=[   attrgeti r2,21,a1
    .traceevent "V" 6 "R" "I" "r" 2 6133 6133 0 "_work" ""
 ]=] [=[   icopy r2,r7
    .traceevent "V" 6 "R" "I" "r" 2 6133 6133 0 "_work" ""
@@ -123,10 +123,10 @@ elseif(ARM STREQUAL "fields")
   _spend_replace([=[l16365iffalse:
 l16367iffalse:
    .srcstep 6153 6153 17 "llirgraph.crexx" 2669 5 27 "    _work = _work + amount; return 1"
-   igetattr1 r13,21,a1
+   attrgeti r13,21,a1
 ]=] [=[l16365iffalse:
    .srcstep 6153 6153 17 "llirgraph.crexx" 2669 5 27 "    _work = _work + amount; return 1"
-   igetattr1 r13,21,a1
+   attrgeti r13,21,a1
    br lspendhandfieldsadd
 l16367iffalse:
    icopy r13,r7

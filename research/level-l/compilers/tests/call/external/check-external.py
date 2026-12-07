@@ -16,7 +16,7 @@ import tempfile
 
 
 def called(text, symbol):
-    return list(re.finditer(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
+    return list(re.finditer(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
                            re.escape(symbol) + r'\(\)(?:,|\s*$)', text, re.M | re.I))
 
 
@@ -55,7 +55,7 @@ def caller_shape(text):
         count = match[2]; argument = 'r' + str(int(count[1:]) + 1)
         before = rows[max(0, index - 12):index]
         assert 'load ' + count + ',1' in before, ('one counted provider argument', row, before)
-        assert 'settp ' + argument + ',768' in before, ('disposable by-value activation', row, before)
+        assert 'setflags ' + argument + ',768' in before, ('disposable by-value activation', row, before)
         swaps = [re.fullmatch(r'swap ([^,]+),([^,]+)', entry) for entry in before]
         swaps = [entry for entry in swaps if entry and argument in entry.groups()]
         assert swaps, ('caller owns invocation through SWAP', row, before)
@@ -64,7 +64,7 @@ def caller_shape(text):
         assert after and set(after.groups()) == pair, ('inverse SWAP immediately recovers completion before NULL/helper', row, rows[index + 1:index + 5])
     assert calls >= 4 and all(called(body, target) for target in targets), 'all selected provider families use direct exports'
     assert not called(body, 'llctarget.status'), 'no status conversion in provider call body'
-    traps = re.findall(r'^\s*sigbrv\s+llerror1_(\d+),[^\n]*"FUNCTION_NOT_FOUND"', text, re.M)
+    traps = re.findall(r'^\s*sigcatch\s+llerror1_(\d+),[^\n]*"FUNCTION_NOT_FOUND"', text, re.M)
     assert len(traps) == 1, 'external unit installs one core missing-function cleanup relay'
     fatal = text[text.index('llerror1:'):]
     cleanup = fatal[:re.search(r'^llraise1_\d+:', fatal, re.M).start()]
@@ -74,9 +74,9 @@ def caller_shape(text):
     owners = {match[1].strip() for match in called(body, 'llctarget.poolnew')}
     releases = [match for match in re.finditer(r'^\s*null\s+(\S+)\s*$', fatal, re.M) if match[1] in owners]
     assert restored and releases and masks[0].end() < restored[0].start() and restored[0].end() < releases[0].start(), 'fatal external call masks cleanup, restores original binding, then releases private owner'
-    relay = r'^llraise1_' + traps[0] + r':\s*sighalt\s+"FUNCTION_NOT_FOUND"\s+signalorigin\s+"FUNCTION_NOT_FOUND",[^\n]+\s+ret\s*$'
+    relay = r'^llraise1_' + traps[0] + r':\s*sighalt\s+"FUNCTION_NOT_FOUND"\s+sigraiseat\s+"FUNCTION_NOT_FOUND",[^\n]+\s+ret\s*$'
     assert len(re.findall(relay, fatal, re.M)) == 1, 'matching fatal relay masks the tag before preserving its original event/location'
-    assert not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^,]+,§?ll(?:binmeta|cbindings|ccompiler)\.', text, re.M), 'static runtime never reads compiler metadata/images'
+    assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^,]+,§?ll(?:binmeta|cbindings|ccompiler)\.', text, re.M), 'static runtime never reads compiler metadata/images'
 
 
 def provider_shape(text):
@@ -90,7 +90,7 @@ def provider_shape(text):
     assert metadata and re.fullmatch(r'[^=,?]+=(?:\.rexxactivationarguments|\.rexxactivation\.\.rexxactivationarguments)', metadata[1], re.I), 'one required by-value activation, void ABI'
     assert not re.search(r'^\s*\.main\b|^\s*exit\s', text, re.M), 'routine image has no main/VM exit'
     assert not called(text, 'llctarget.status'), 'routine wrapper has no command status bridge'
-    assert re.search(r'^\s*brtpandt\s+[^,]+,a1,512\s*$', text, re.M), 'wrapper distinguishes named from disposable input'
+    assert re.search(r'^\s*brflags\s+[^,]+,a1,512\s*$', text, re.M), 'wrapper distinguishes named from disposable input'
     assert re.search(r'^\s*copy\s+[^,]+,a1\s*$', text, re.M) and re.search(r'^\s*swap\s+[^,]+,a1\s*$', text, re.M), 'named COPY and disposable SWAP paths are both retained'
     assert called(text, 'rexxactivation.rexxactivationarguments.consumefirstinstruction'), 'wrapper entry0 normalizes PROCEDURE eligibility once'
     assert called(text, 'llctarget.poolnew') and called(text, 'rexxclassicconfig.rexxclassicconfig.§factory'), 'wrapper owns fresh private pool/config'

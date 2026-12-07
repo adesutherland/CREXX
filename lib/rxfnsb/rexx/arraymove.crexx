@@ -59,7 +59,7 @@ arraymove: procedure=.int
   if tto > hi + 1 then tto = hi + 1
   if tto >= from & tto - from <= count then return hi
 
-  assembler INSATTRS1 array,tto,count
+  assembler ATTRINS array,tto,count
   if tto < from then source_start = from + count
   else source_start = from
 
@@ -68,8 +68,8 @@ arraymove: procedure=.int
   source_value = ""
   target_value = ""
   do count
-    assembler linkattr1 source_value,array,source_index
-    assembler linkattr1 target_value,array,target_index
+    assembler attrlink source_value,array,source_index
+    assembler attrlink target_value,array,target_index
     assembler scopy target_value,source_value
     assembler unlink source_value
     assembler unlink target_value
@@ -77,5 +77,5 @@ arraymove: procedure=.int
     assembler inc target_index
   end
 
-  assembler DELATTRS1 array,source_start,count
+  assembler ATTRDEL array,source_start,count
   return array[0]

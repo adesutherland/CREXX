@@ -60,11 +60,11 @@ l49iffalse:
    .srcstep 22 22 14 "data_dictionary.crexx" 19 3 13 "  *: factory"
    setattrs r835,3
    .srcstep 23 23 14 "data_dictionary.crexx" 19 3 13 "  *: factory"
-   setobjtype r835,"data_datadictionary.datadictionary"
+   objtype r835,"data_datadictionary.datadictionary"
    .srcstep 24 24 25 "data_dictionary.crexx" 20 5 14 "    open_ = 0"
    load r830,0
    .traceevent "L" 4 "R" "I" "r" 830 24 24 0 "" ""
-   isetattr1 r835,2,r830
+   attrseti r835,2,r830
    .traceevent "V" 6 "R" "O" "r" 835 0 0 0 "§factory" ""
    copy r1,r835
    .traceevent "A" 6 "R" "O" "r" 1 0 0 0 "dictionary" ""
@@ -72,7 +72,7 @@ l49iffalse:
    .srcstep 26 26 14 "data_dictionary_report.crexx" 10 3 13 "  *: factory"
    setattrs r836,0
    .srcstep 27 27 14 "data_dictionary_report.crexx" 10 3 13 "  *: factory"
-   setobjtype r836,"data_datadictionaryreport.datadictionaryreport"
+   objtype r836,"data_datadictionaryreport.datadictionaryreport"
    .traceevent "V" 6 "R" "O" "r" 836 0 0 0 "§factory" ""
    copy r773,r836
    .traceevent "A" 6 "R" "O" "r" 773 0 0 0 "report" ""
@@ -90,7 +90,7 @@ l49iffalse:
    .traceevent "V" 6 "R" "O" "r" 1 30 30 0 "dictionary" ""
    .traceevent "V" 6 "R" "S" "r" 2 30 30 0 "filename" ""
    load r0,2
-   settp r1,256
+   setflags r1,256
    settpcall r828,§data_datadictionary.datadictionary.open(),r0,r2,256
    .traceevent "F" 4 "R" "I" "r" 828 30 30 0 "open" ""
    ieq r831,r828,0
@@ -775,11 +775,11 @@ l78iffalse:
    .traceevent "L" 4 "R" "S" "r" 7 168 168 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 8 168 168 0 "m_customer_record" ""
    load r3,5
-   settp r1,256
+   setflags r1,256
    swap r4,r1
-   settp r5,768
-   settp r6,768
-   settp r7,768
+   setflags r5,768
+   setflags r6,768
+   setflags r7,768
    call r828,§data_datadictionary.datadictionary.addmember(),r3
    swap r1,r4
    .traceevent "F" 4 "R" "I" "r" 828 168 168 0 "addmember" ""
@@ -821,11 +821,11 @@ l8909bexprend:
    .traceevent "L" 4 "R" "S" "r" 13 176 176 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 14 176 176 0 "m_supplier_record" ""
    load r9,5
-   settp r1,256
+   setflags r1,256
    swap r10,r1
-   settp r11,768
-   settp r12,768
-   settp r13,768
+   setflags r11,768
+   setflags r12,768
+   setflags r13,768
    call r828,§data_datadictionary.datadictionary.addmember(),r9
    swap r1,r10
    .traceevent "F" 4 "R" "I" "r" 828 176 176 0 "addmember" ""
@@ -867,11 +867,11 @@ l8936bexprend:
    .traceevent "L" 4 "R" "S" "r" 19 184 184 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 20 184 184 0 "m_product_record" ""
    load r15,5
-   settp r1,256
+   setflags r1,256
    swap r16,r1
-   settp r17,768
-   settp r18,768
-   settp r19,768
+   setflags r17,768
+   setflags r18,768
+   setflags r19,768
    call r828,§data_datadictionary.datadictionary.addmember(),r15
    swap r1,r16
    .traceevent "F" 4 "R" "I" "r" 828 184 184 0 "addmember" ""
@@ -913,11 +913,11 @@ l8963bexprend:
    .traceevent "L" 4 "R" "S" "r" 25 192 192 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 26 192 192 0 "m_warehouse_record" ""
    load r21,5
-   settp r1,256
+   setflags r1,256
    swap r22,r1
-   settp r23,768
-   settp r24,768
-   settp r25,768
+   setflags r23,768
+   setflags r24,768
+   setflags r25,768
    call r828,§data_datadictionary.datadictionary.addmember(),r21
    swap r1,r22
    .traceevent "F" 4 "R" "I" "r" 828 192 192 0 "addmember" ""
@@ -959,11 +959,11 @@ l8990bexprend:
    .traceevent "L" 4 "R" "S" "r" 31 200 200 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 32 200 200 0 "m_inventory_record" ""
    load r27,5
-   settp r1,256
+   setflags r1,256
    swap r28,r1
-   settp r29,768
-   settp r30,768
-   settp r31,768
+   setflags r29,768
+   setflags r30,768
+   setflags r31,768
    call r828,§data_datadictionary.datadictionary.addmember(),r27
    swap r1,r28
    .traceevent "F" 4 "R" "I" "r" 828 200 200 0 "addmember" ""
@@ -1005,11 +1005,11 @@ l9017bexprend:
    .traceevent "L" 4 "R" "S" "r" 37 208 208 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 38 208 208 0 "m_purchase_order_record" ""
    load r33,5
-   settp r1,256
+   setflags r1,256
    swap r34,r1
-   settp r35,768
-   settp r36,768
-   settp r37,768
+   setflags r35,768
+   setflags r36,768
+   setflags r37,768
    call r828,§data_datadictionary.datadictionary.addmember(),r33
    swap r1,r34
    .traceevent "F" 4 "R" "I" "r" 828 208 208 0 "addmember" ""
@@ -1051,11 +1051,11 @@ l9044bexprend:
    .traceevent "L" 4 "R" "S" "r" 43 216 216 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 44 216 216 0 "m_purchase_line_record" ""
    load r39,5
-   settp r1,256
+   setflags r1,256
    swap r40,r1
-   settp r41,768
-   settp r42,768
-   settp r43,768
+   setflags r41,768
+   setflags r42,768
+   setflags r43,768
    call r828,§data_datadictionary.datadictionary.addmember(),r39
    swap r1,r40
    .traceevent "F" 4 "R" "I" "r" 828 216 216 0 "addmember" ""
@@ -1097,11 +1097,11 @@ l9071bexprend:
    .traceevent "L" 4 "R" "S" "r" 49 224 224 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 50 224 224 0 "m_sales_order_record" ""
    load r45,5
-   settp r1,256
+   setflags r1,256
    swap r46,r1
-   settp r47,768
-   settp r48,768
-   settp r49,768
+   setflags r47,768
+   setflags r48,768
+   setflags r49,768
    call r828,§data_datadictionary.datadictionary.addmember(),r45
    swap r1,r46
    .traceevent "F" 4 "R" "I" "r" 828 224 224 0 "addmember" ""
@@ -1143,11 +1143,11 @@ l9098bexprend:
    .traceevent "L" 4 "R" "S" "r" 55 232 232 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 56 232 232 0 "m_sales_line_record" ""
    load r51,5
-   settp r1,256
+   setflags r1,256
    swap r52,r1
-   settp r53,768
-   settp r54,768
-   settp r55,768
+   setflags r53,768
+   setflags r54,768
+   setflags r55,768
    call r828,§data_datadictionary.datadictionary.addmember(),r51
    swap r1,r52
    .traceevent "F" 4 "R" "I" "r" 828 232 232 0 "addmember" ""
@@ -1189,11 +1189,11 @@ l9125bexprend:
    .traceevent "L" 4 "R" "S" "r" 61 240 240 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 62 240 240 0 "m_invoice_record" ""
    load r57,5
-   settp r1,256
+   setflags r1,256
    swap r58,r1
-   settp r59,768
-   settp r60,768
-   settp r61,768
+   setflags r59,768
+   setflags r60,768
+   setflags r61,768
    call r828,§data_datadictionary.datadictionary.addmember(),r57
    swap r1,r58
    .traceevent "F" 4 "R" "I" "r" 828 240 240 0 "addmember" ""
@@ -1235,11 +1235,11 @@ l9152bexprend:
    .traceevent "L" 4 "R" "S" "r" 67 248 248 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 68 248 248 0 "m_invoice_line_record" ""
    load r63,5
-   settp r1,256
+   setflags r1,256
    swap r64,r1
-   settp r65,768
-   settp r66,768
-   settp r67,768
+   setflags r65,768
+   setflags r66,768
+   setflags r67,768
    call r828,§data_datadictionary.datadictionary.addmember(),r63
    swap r1,r64
    .traceevent "F" 4 "R" "I" "r" 828 248 248 0 "addmember" ""
@@ -1281,11 +1281,11 @@ l9179bexprend:
    .traceevent "L" 4 "R" "S" "r" 73 256 256 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 74 256 256 0 "m_payment_record" ""
    load r69,5
-   settp r1,256
+   setflags r1,256
    swap r70,r1
-   settp r71,768
-   settp r72,768
-   settp r73,768
+   setflags r71,768
+   setflags r72,768
+   setflags r73,768
    call r828,§data_datadictionary.datadictionary.addmember(),r69
    swap r1,r70
    .traceevent "F" 4 "R" "I" "r" 828 256 256 0 "addmember" ""
@@ -1327,11 +1327,11 @@ l9206bexprend:
    .traceevent "L" 4 "R" "S" "r" 79 264 264 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 80 264 264 0 "m_shipment_record" ""
    load r75,5
-   settp r1,256
+   setflags r1,256
    swap r76,r1
-   settp r77,768
-   settp r78,768
-   settp r79,768
+   setflags r77,768
+   setflags r78,768
+   setflags r79,768
    call r828,§data_datadictionary.datadictionary.addmember(),r75
    swap r1,r76
    .traceevent "F" 4 "R" "I" "r" 828 264 264 0 "addmember" ""
@@ -1373,11 +1373,11 @@ l9233bexprend:
    .traceevent "L" 4 "R" "S" "r" 85 272 272 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 86 272 272 0 "m_shipment_line_record" ""
    load r81,5
-   settp r1,256
+   setflags r1,256
    swap r82,r1
-   settp r83,768
-   settp r84,768
-   settp r85,768
+   setflags r83,768
+   setflags r84,768
+   setflags r85,768
    call r828,§data_datadictionary.datadictionary.addmember(),r81
    swap r1,r82
    .traceevent "F" 4 "R" "I" "r" 828 272 272 0 "addmember" ""
@@ -1419,11 +1419,11 @@ l9260bexprend:
    .traceevent "L" 4 "R" "S" "r" 91 280 280 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 92 280 280 0 "m_return_record" ""
    load r87,5
-   settp r1,256
+   setflags r1,256
    swap r88,r1
-   settp r89,768
-   settp r90,768
-   settp r91,768
+   setflags r89,768
+   setflags r90,768
+   setflags r91,768
    call r828,§data_datadictionary.datadictionary.addmember(),r87
    swap r1,r88
    .traceevent "F" 4 "R" "I" "r" 828 280 280 0 "addmember" ""
@@ -1465,11 +1465,11 @@ l9287bexprend:
    .traceevent "L" 4 "R" "S" "r" 97 288 288 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 98 288 288 0 "m_return_line_record" ""
    load r93,5
-   settp r1,256
+   setflags r1,256
    swap r94,r1
-   settp r95,768
-   settp r96,768
-   settp r97,768
+   setflags r95,768
+   setflags r96,768
+   setflags r97,768
    call r828,§data_datadictionary.datadictionary.addmember(),r93
    swap r1,r94
    .traceevent "F" 4 "R" "I" "r" 828 288 288 0 "addmember" ""
@@ -1511,11 +1511,11 @@ l9314bexprend:
    .traceevent "L" 4 "R" "S" "r" 103 296 296 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 104 296 296 0 "m_employee_record" ""
    load r99,5
-   settp r1,256
+   setflags r1,256
    swap r100,r1
-   settp r101,768
-   settp r102,768
-   settp r103,768
+   setflags r101,768
+   setflags r102,768
+   setflags r103,768
    call r828,§data_datadictionary.datadictionary.addmember(),r99
    swap r1,r100
    .traceevent "F" 4 "R" "I" "r" 828 296 296 0 "addmember" ""
@@ -1557,11 +1557,11 @@ l9341bexprend:
    .traceevent "L" 4 "R" "S" "r" 109 304 304 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 110 304 304 0 "m_department_record" ""
    load r105,5
-   settp r1,256
+   setflags r1,256
    swap r106,r1
-   settp r107,768
-   settp r108,768
-   settp r109,768
+   setflags r107,768
+   setflags r108,768
+   setflags r109,768
    call r828,§data_datadictionary.datadictionary.addmember(),r105
    swap r1,r106
    .traceevent "F" 4 "R" "I" "r" 828 304 304 0 "addmember" ""
@@ -1603,11 +1603,11 @@ l9368bexprend:
    .traceevent "L" 4 "R" "S" "r" 115 312 312 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 116 312 312 0 "m_stock_movement_record" ""
    load r111,5
-   settp r1,256
+   setflags r1,256
    swap r112,r1
-   settp r113,768
-   settp r114,768
-   settp r115,768
+   setflags r113,768
+   setflags r114,768
+   setflags r115,768
    call r828,§data_datadictionary.datadictionary.addmember(),r111
    swap r1,r112
    .traceevent "F" 4 "R" "I" "r" 828 312 312 0 "addmember" ""
@@ -1649,11 +1649,11 @@ l9395bexprend:
    .traceevent "L" 4 "R" "S" "r" 121 320 320 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 122 320 320 0 "m_price_agreement_record" ""
    load r117,5
-   settp r1,256
+   setflags r1,256
    swap r118,r1
-   settp r119,768
-   settp r120,768
-   settp r121,768
+   setflags r119,768
+   setflags r120,768
+   setflags r121,768
    call r828,§data_datadictionary.datadictionary.addmember(),r117
    swap r1,r118
    .traceevent "F" 4 "R" "I" "r" 828 320 320 0 "addmember" ""
@@ -1695,11 +1695,11 @@ l9422bexprend:
    .traceevent "L" 4 "R" "S" "r" 127 328 328 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 128 328 328 0 "m_address_group" ""
    load r123,5
-   settp r1,256
+   setflags r1,256
    swap r124,r1
-   settp r125,768
-   settp r126,768
-   settp r127,768
+   setflags r125,768
+   setflags r126,768
+   setflags r127,768
    call r828,§data_datadictionary.datadictionary.addmember(),r123
    swap r1,r124
    .traceevent "F" 4 "R" "I" "r" 828 328 328 0 "addmember" ""
@@ -1741,11 +1741,11 @@ l9449bexprend:
    .traceevent "L" 4 "R" "S" "r" 133 336 336 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 134 336 336 0 "m_contact_group" ""
    load r129,5
-   settp r1,256
+   setflags r1,256
    swap r130,r1
-   settp r131,768
-   settp r132,768
-   settp r133,768
+   setflags r131,768
+   setflags r132,768
+   setflags r133,768
    call r828,§data_datadictionary.datadictionary.addmember(),r129
    swap r1,r130
    .traceevent "F" 4 "R" "I" "r" 828 336 336 0 "addmember" ""
@@ -1787,11 +1787,11 @@ l9476bexprend:
    .traceevent "L" 4 "R" "S" "r" 139 344 344 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 140 344 344 0 "m_audit_group" ""
    load r135,5
-   settp r1,256
+   setflags r1,256
    swap r136,r1
-   settp r137,768
-   settp r138,768
-   settp r139,768
+   setflags r137,768
+   setflags r138,768
+   setflags r139,768
    call r828,§data_datadictionary.datadictionary.addmember(),r135
    swap r1,r136
    .traceevent "F" 4 "R" "I" "r" 828 344 344 0 "addmember" ""
@@ -1833,11 +1833,11 @@ l9503bexprend:
    .traceevent "L" 4 "R" "S" "r" 145 352 352 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 146 352 352 0 "m_money_group" ""
    load r141,5
-   settp r1,256
+   setflags r1,256
    swap r142,r1
-   settp r143,768
-   settp r144,768
-   settp r145,768
+   setflags r143,768
+   setflags r144,768
+   setflags r145,768
    call r828,§data_datadictionary.datadictionary.addmember(),r141
    swap r1,r142
    .traceevent "F" 4 "R" "I" "r" 828 352 352 0 "addmember" ""
@@ -1879,11 +1879,11 @@ l9530bexprend:
    .traceevent "L" 4 "R" "S" "r" 151 360 360 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 152 360 360 0 "m_agreement_number" ""
    load r147,5
-   settp r1,256
+   setflags r1,256
    swap r148,r1
-   settp r149,768
-   settp r150,768
-   settp r151,768
+   setflags r149,768
+   setflags r150,768
+   setflags r151,768
    call r828,§data_datadictionary.datadictionary.addmember(),r147
    swap r1,r148
    .traceevent "F" 4 "R" "I" "r" 828 360 360 0 "addmember" ""
@@ -1925,11 +1925,11 @@ l9557bexprend:
    .traceevent "L" 4 "R" "S" "r" 157 368 368 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 158 368 368 0 "m_agreement_status" ""
    load r153,5
-   settp r1,256
+   setflags r1,256
    swap r154,r1
-   settp r155,768
-   settp r156,768
-   settp r157,768
+   setflags r155,768
+   setflags r156,768
+   setflags r157,768
    call r828,§data_datadictionary.datadictionary.addmember(),r153
    swap r1,r154
    .traceevent "F" 4 "R" "I" "r" 828 368 368 0 "addmember" ""
@@ -1971,11 +1971,11 @@ l9584bexprend:
    .traceevent "L" 4 "R" "S" "r" 163 376 376 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 164 376 376 0 "m_amount" ""
    load r159,5
-   settp r1,256
+   setflags r1,256
    swap r160,r1
-   settp r161,768
-   settp r162,768
-   settp r163,768
+   setflags r161,768
+   setflags r162,768
+   setflags r163,768
    call r828,§data_datadictionary.datadictionary.addmember(),r159
    swap r1,r160
    .traceevent "F" 4 "R" "I" "r" 828 376 376 0 "addmember" ""
@@ -2017,11 +2017,11 @@ l9611bexprend:
    .traceevent "L" 4 "R" "S" "r" 169 384 384 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 170 384 384 0 "m_approval_code" ""
    load r165,5
-   settp r1,256
+   setflags r1,256
    swap r166,r1
-   settp r167,768
-   settp r168,768
-   settp r169,768
+   setflags r167,768
+   setflags r168,768
+   setflags r169,768
    call r828,§data_datadictionary.datadictionary.addmember(),r165
    swap r1,r166
    .traceevent "F" 4 "R" "I" "r" 828 384 384 0 "addmember" ""
@@ -2063,11 +2063,11 @@ l9638bexprend:
    .traceevent "L" 4 "R" "S" "r" 175 392 392 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 176 392 392 0 "m_bank_reference" ""
    load r171,5
-   settp r1,256
+   setflags r1,256
    swap r172,r1
-   settp r173,768
-   settp r174,768
-   settp r175,768
+   setflags r173,768
+   setflags r174,768
+   setflags r175,768
    call r828,§data_datadictionary.datadictionary.addmember(),r171
    swap r1,r172
    .traceevent "F" 4 "R" "I" "r" 828 392 392 0 "addmember" ""
@@ -2109,11 +2109,11 @@ l9665bexprend:
    .traceevent "L" 4 "R" "S" "r" 181 400 400 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 182 400 400 0 "m_billed_quantity" ""
    load r177,5
-   settp r1,256
+   setflags r1,256
    swap r178,r1
-   settp r179,768
-   settp r180,768
-   settp r181,768
+   setflags r179,768
+   setflags r180,768
+   setflags r181,768
    call r828,§data_datadictionary.datadictionary.addmember(),r177
    swap r1,r178
    .traceevent "F" 4 "R" "I" "r" 828 400 400 0 "addmember" ""
@@ -2155,11 +2155,11 @@ l9692bexprend:
    .traceevent "L" 4 "R" "S" "r" 187 408 408 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 188 408 408 0 "m_bin_location" ""
    load r183,5
-   settp r1,256
+   setflags r1,256
    swap r184,r1
-   settp r185,768
-   settp r186,768
-   settp r187,768
+   setflags r185,768
+   setflags r186,768
+   setflags r187,768
    call r828,§data_datadictionary.datadictionary.addmember(),r183
    swap r1,r184
    .traceevent "F" 4 "R" "I" "r" 828 408 408 0 "addmember" ""
@@ -2201,11 +2201,11 @@ l9719bexprend:
    .traceevent "L" 4 "R" "S" "r" 193 416 416 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 194 416 416 0 "m_budget_amount" ""
    load r189,5
-   settp r1,256
+   setflags r1,256
    swap r190,r1
-   settp r191,768
-   settp r192,768
-   settp r193,768
+   setflags r191,768
+   setflags r192,768
+   setflags r193,768
    call r828,§data_datadictionary.datadictionary.addmember(),r189
    swap r1,r190
    .traceevent "F" 4 "R" "I" "r" 828 416 416 0 "addmember" ""
@@ -2247,11 +2247,11 @@ l9746bexprend:
    .traceevent "L" 4 "R" "S" "r" 199 424 424 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 200 424 424 0 "m_buyer_number" ""
    load r195,5
-   settp r1,256
+   setflags r1,256
    swap r196,r1
-   settp r197,768
-   settp r198,768
-   settp r199,768
+   setflags r197,768
+   setflags r198,768
+   setflags r199,768
    call r828,§data_datadictionary.datadictionary.addmember(),r195
    swap r1,r196
    .traceevent "F" 4 "R" "I" "r" 828 424 424 0 "addmember" ""
@@ -2293,11 +2293,11 @@ l9773bexprend:
    .traceevent "L" 4 "R" "S" "r" 205 432 432 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 206 432 432 0 "m_capacity" ""
    load r201,5
-   settp r1,256
+   setflags r1,256
    swap r202,r1
-   settp r203,768
-   settp r204,768
-   settp r205,768
+   setflags r203,768
+   setflags r204,768
+   setflags r205,768
    call r828,§data_datadictionary.datadictionary.addmember(),r201
    swap r1,r202
    .traceevent "F" 4 "R" "I" "r" 828 432 432 0 "addmember" ""
@@ -2339,11 +2339,11 @@ l9800bexprend:
    .traceevent "L" 4 "R" "S" "r" 211 440 440 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 212 440 440 0 "m_carrier" ""
    load r207,5
-   settp r1,256
+   setflags r1,256
    swap r208,r1
-   settp r209,768
-   settp r210,768
-   settp r211,768
+   setflags r209,768
+   setflags r210,768
+   setflags r211,768
    call r828,§data_datadictionary.datadictionary.addmember(),r207
    swap r1,r208
    .traceevent "F" 4 "R" "I" "r" 828 440 440 0 "addmember" ""
@@ -2385,11 +2385,11 @@ l9827bexprend:
    .traceevent "L" 4 "R" "S" "r" 217 448 448 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 218 448 448 0 "m_city" ""
    load r213,5
-   settp r1,256
+   setflags r1,256
    swap r214,r1
-   settp r215,768
-   settp r216,768
-   settp r217,768
+   setflags r215,768
+   setflags r216,768
+   setflags r217,768
    call r828,§data_datadictionary.datadictionary.addmember(),r213
    swap r1,r214
    .traceevent "F" 4 "R" "I" "r" 828 448 448 0 "addmember" ""
@@ -2431,11 +2431,11 @@ l9854bexprend:
    .traceevent "L" 4 "R" "S" "r" 223 456 456 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 224 456 456 0 "m_contact_email" ""
    load r219,5
-   settp r1,256
+   setflags r1,256
    swap r220,r1
-   settp r221,768
-   settp r222,768
-   settp r223,768
+   setflags r221,768
+   setflags r222,768
+   setflags r223,768
    call r828,§data_datadictionary.datadictionary.addmember(),r219
    swap r1,r220
    .traceevent "F" 4 "R" "I" "r" 828 456 456 0 "addmember" ""
@@ -2477,11 +2477,11 @@ l9881bexprend:
    .traceevent "L" 4 "R" "S" "r" 229 464 464 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 230 464 464 0 "m_contact_name" ""
    load r225,5
-   settp r1,256
+   setflags r1,256
    swap r226,r1
-   settp r227,768
-   settp r228,768
-   settp r229,768
+   setflags r227,768
+   setflags r228,768
+   setflags r229,768
    call r828,§data_datadictionary.datadictionary.addmember(),r225
    swap r1,r226
    .traceevent "F" 4 "R" "I" "r" 828 464 464 0 "addmember" ""
@@ -2523,11 +2523,11 @@ l9908bexprend:
    .traceevent "L" 4 "R" "S" "r" 235 472 472 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 236 472 472 0 "m_contact_phone" ""
    load r231,5
-   settp r1,256
+   setflags r1,256
    swap r232,r1
-   settp r233,768
-   settp r234,768
-   settp r235,768
+   setflags r233,768
+   setflags r234,768
+   setflags r235,768
    call r828,§data_datadictionary.datadictionary.addmember(),r231
    swap r1,r232
    .traceevent "F" 4 "R" "I" "r" 828 472 472 0 "addmember" ""
@@ -2569,11 +2569,11 @@ l9935bexprend:
    .traceevent "L" 4 "R" "S" "r" 241 480 480 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 242 480 480 0 "m_cost_center" ""
    load r237,5
-   settp r1,256
+   setflags r1,256
    swap r238,r1
-   settp r239,768
-   settp r240,768
-   settp r241,768
+   setflags r239,768
+   setflags r240,768
+   setflags r241,768
    call r828,§data_datadictionary.datadictionary.addmember(),r237
    swap r1,r238
    .traceevent "F" 4 "R" "I" "r" 828 480 480 0 "addmember" ""
@@ -2615,11 +2615,11 @@ l9962bexprend:
    .traceevent "L" 4 "R" "S" "r" 247 488 488 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 248 488 488 0 "m_country" ""
    load r243,5
-   settp r1,256
+   setflags r1,256
    swap r244,r1
-   settp r245,768
-   settp r246,768
-   settp r247,768
+   setflags r245,768
+   setflags r246,768
+   setflags r247,768
    call r828,§data_datadictionary.datadictionary.addmember(),r243
    swap r1,r244
    .traceevent "F" 4 "R" "I" "r" 828 488 488 0 "addmember" ""
@@ -2661,11 +2661,11 @@ l9989bexprend:
    .traceevent "L" 4 "R" "S" "r" 253 496 496 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 254 496 496 0 "m_created_by" ""
    load r249,5
-   settp r1,256
+   setflags r1,256
    swap r250,r1
-   settp r251,768
-   settp r252,768
-   settp r253,768
+   setflags r251,768
+   setflags r252,768
+   setflags r253,768
    call r828,§data_datadictionary.datadictionary.addmember(),r249
    swap r1,r250
    .traceevent "F" 4 "R" "I" "r" 828 496 496 0 "addmember" ""
@@ -2707,11 +2707,11 @@ l10016bexprend:
    .traceevent "L" 4 "R" "S" "r" 259 504 504 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 260 504 504 0 "m_credit_limit" ""
    load r255,5
-   settp r1,256
+   setflags r1,256
    swap r256,r1
-   settp r257,768
-   settp r258,768
-   settp r259,768
+   setflags r257,768
+   setflags r258,768
+   setflags r259,768
    call r828,§data_datadictionary.datadictionary.addmember(),r255
    swap r1,r256
    .traceevent "F" 4 "R" "I" "r" 828 504 504 0 "addmember" ""
@@ -2753,11 +2753,11 @@ l10043bexprend:
    .traceevent "L" 4 "R" "S" "r" 265 512 512 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 266 512 512 0 "m_currency_code" ""
    load r261,5
-   settp r1,256
+   setflags r1,256
    swap r262,r1
-   settp r263,768
-   settp r264,768
-   settp r265,768
+   setflags r263,768
+   setflags r264,768
+   setflags r265,768
    call r828,§data_datadictionary.datadictionary.addmember(),r261
    swap r1,r262
    .traceevent "F" 4 "R" "I" "r" 828 512 512 0 "addmember" ""
@@ -2799,11 +2799,11 @@ l10070bexprend:
    .traceevent "L" 4 "R" "S" "r" 271 520 520 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 272 520 520 0 "m_customer_category" ""
    load r267,5
-   settp r1,256
+   setflags r1,256
    swap r268,r1
-   settp r269,768
-   settp r270,768
-   settp r271,768
+   setflags r269,768
+   setflags r270,768
+   setflags r271,768
    call r828,§data_datadictionary.datadictionary.addmember(),r267
    swap r1,r268
    .traceevent "F" 4 "R" "I" "r" 828 520 520 0 "addmember" ""
@@ -2845,11 +2845,11 @@ l10097bexprend:
    .traceevent "L" 4 "R" "S" "r" 277 528 528 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 278 528 528 0 "m_customer_name" ""
    load r273,5
-   settp r1,256
+   setflags r1,256
    swap r274,r1
-   settp r275,768
-   settp r276,768
-   settp r277,768
+   setflags r275,768
+   setflags r276,768
+   setflags r277,768
    call r828,§data_datadictionary.datadictionary.addmember(),r273
    swap r1,r274
    .traceevent "F" 4 "R" "I" "r" 828 528 528 0 "addmember" ""
@@ -2891,11 +2891,11 @@ l10124bexprend:
    .traceevent "L" 4 "R" "S" "r" 283 536 536 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 284 536 536 0 "m_customer_number" ""
    load r279,5
-   settp r1,256
+   setflags r1,256
    swap r280,r1
-   settp r281,768
-   settp r282,768
-   settp r283,768
+   setflags r281,768
+   setflags r282,768
+   setflags r283,768
    call r828,§data_datadictionary.datadictionary.addmember(),r279
    swap r1,r280
    .traceevent "F" 4 "R" "I" "r" 828 536 536 0 "addmember" ""
@@ -2937,11 +2937,11 @@ l10151bexprend:
    .traceevent "L" 4 "R" "S" "r" 289 544 544 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 290 544 544 0 "m_customer_status" ""
    load r285,5
-   settp r1,256
+   setflags r1,256
    swap r286,r1
-   settp r287,768
-   settp r288,768
-   settp r289,768
+   setflags r287,768
+   setflags r288,768
+   setflags r289,768
    call r828,§data_datadictionary.datadictionary.addmember(),r285
    swap r1,r286
    .traceevent "F" 4 "R" "I" "r" 828 544 544 0 "addmember" ""
@@ -2983,11 +2983,11 @@ l10178bexprend:
    .traceevent "L" 4 "R" "S" "r" 295 552 552 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 296 552 552 0 "m_date" ""
    load r291,5
-   settp r1,256
+   setflags r1,256
    swap r292,r1
-   settp r293,768
-   settp r294,768
-   settp r295,768
+   setflags r293,768
+   setflags r294,768
+   setflags r295,768
    call r828,§data_datadictionary.datadictionary.addmember(),r291
    swap r1,r292
    .traceevent "F" 4 "R" "I" "r" 828 552 552 0 "addmember" ""
@@ -3029,11 +3029,11 @@ l10205bexprend:
    .traceevent "L" 4 "R" "S" "r" 301 560 560 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 302 560 560 0 "m_department_name" ""
    load r297,5
-   settp r1,256
+   setflags r1,256
    swap r298,r1
-   settp r299,768
-   settp r300,768
-   settp r301,768
+   setflags r299,768
+   setflags r300,768
+   setflags r301,768
    call r828,§data_datadictionary.datadictionary.addmember(),r297
    swap r1,r298
    .traceevent "F" 4 "R" "I" "r" 828 560 560 0 "addmember" ""
@@ -3075,11 +3075,11 @@ l10232bexprend:
    .traceevent "L" 4 "R" "S" "r" 307 568 568 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 308 568 568 0 "m_department_number" ""
    load r303,5
-   settp r1,256
+   setflags r1,256
    swap r304,r1
-   settp r305,768
-   settp r306,768
-   settp r307,768
+   setflags r305,768
+   setflags r306,768
+   setflags r307,768
    call r828,§data_datadictionary.datadictionary.addmember(),r303
    swap r1,r304
    .traceevent "F" 4 "R" "I" "r" 828 568 568 0 "addmember" ""
@@ -3121,11 +3121,11 @@ l10259bexprend:
    .traceevent "L" 4 "R" "S" "r" 313 576 576 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 314 576 576 0 "m_department_status" ""
    load r309,5
-   settp r1,256
+   setflags r1,256
    swap r310,r1
-   settp r311,768
-   settp r312,768
-   settp r313,768
+   setflags r311,768
+   setflags r312,768
+   setflags r313,768
    call r828,§data_datadictionary.datadictionary.addmember(),r309
    swap r1,r310
    .traceevent "F" 4 "R" "I" "r" 828 576 576 0 "addmember" ""
@@ -3167,11 +3167,11 @@ l10286bexprend:
    .traceevent "L" 4 "R" "S" "r" 319 584 584 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 320 584 584 0 "m_destination_location" ""
    load r315,5
-   settp r1,256
+   setflags r1,256
    swap r316,r1
-   settp r317,768
-   settp r318,768
-   settp r319,768
+   setflags r317,768
+   setflags r318,768
+   setflags r319,768
    call r828,§data_datadictionary.datadictionary.addmember(),r315
    swap r1,r316
    .traceevent "F" 4 "R" "I" "r" 828 584 584 0 "addmember" ""
@@ -3213,11 +3213,11 @@ l10313bexprend:
    .traceevent "L" 4 "R" "S" "r" 325 592 592 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 326 592 592 0 "m_discount_rate" ""
    load r321,5
-   settp r1,256
+   setflags r1,256
    swap r322,r1
-   settp r323,768
-   settp r324,768
-   settp r325,768
+   setflags r323,768
+   setflags r324,768
+   setflags r325,768
    call r828,§data_datadictionary.datadictionary.addmember(),r321
    swap r1,r322
    .traceevent "F" 4 "R" "I" "r" 828 592 592 0 "addmember" ""
@@ -3259,11 +3259,11 @@ l10340bexprend:
    .traceevent "L" 4 "R" "S" "r" 331 600 600 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 332 600 600 0 "m_employee_name" ""
    load r327,5
-   settp r1,256
+   setflags r1,256
    swap r328,r1
-   settp r329,768
-   settp r330,768
-   settp r331,768
+   setflags r329,768
+   setflags r330,768
+   setflags r331,768
    call r828,§data_datadictionary.datadictionary.addmember(),r327
    swap r1,r328
    .traceevent "F" 4 "R" "I" "r" 828 600 600 0 "addmember" ""
@@ -3305,11 +3305,11 @@ l10367bexprend:
    .traceevent "L" 4 "R" "S" "r" 337 608 608 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 338 608 608 0 "m_employee_number" ""
    load r333,5
-   settp r1,256
+   setflags r1,256
    swap r334,r1
-   settp r335,768
-   settp r336,768
-   settp r337,768
+   setflags r335,768
+   setflags r336,768
+   setflags r337,768
    call r828,§data_datadictionary.datadictionary.addmember(),r333
    swap r1,r334
    .traceevent "F" 4 "R" "I" "r" 828 608 608 0 "addmember" ""
@@ -3351,11 +3351,11 @@ l10394bexprend:
    .traceevent "L" 4 "R" "S" "r" 343 616 616 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 344 616 616 0 "m_employment_status" ""
    load r339,5
-   settp r1,256
+   setflags r1,256
    swap r340,r1
-   settp r341,768
-   settp r342,768
-   settp r343,768
+   setflags r341,768
+   setflags r342,768
+   setflags r343,768
    call r828,§data_datadictionary.datadictionary.addmember(),r339
    swap r1,r340
    .traceevent "F" 4 "R" "I" "r" 828 616 616 0 "addmember" ""
@@ -3397,11 +3397,11 @@ l10421bexprend:
    .traceevent "L" 4 "R" "S" "r" 349 624 624 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 350 624 624 0 "m_inventory_status" ""
    load r345,5
-   settp r1,256
+   setflags r1,256
    swap r346,r1
-   settp r347,768
-   settp r348,768
-   settp r349,768
+   setflags r347,768
+   setflags r348,768
+   setflags r349,768
    call r828,§data_datadictionary.datadictionary.addmember(),r345
    swap r1,r346
    .traceevent "F" 4 "R" "I" "r" 828 624 624 0 "addmember" ""
@@ -3443,11 +3443,11 @@ l10448bexprend:
    .traceevent "L" 4 "R" "S" "r" 355 632 632 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 356 632 632 0 "m_invoice_number" ""
    load r351,5
-   settp r1,256
+   setflags r1,256
    swap r352,r1
-   settp r353,768
-   settp r354,768
-   settp r355,768
+   setflags r353,768
+   setflags r354,768
+   setflags r355,768
    call r828,§data_datadictionary.datadictionary.addmember(),r351
    swap r1,r352
    .traceevent "F" 4 "R" "I" "r" 828 632 632 0 "addmember" ""
@@ -3489,11 +3489,11 @@ l10475bexprend:
    .traceevent "L" 4 "R" "S" "r" 361 640 640 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 362 640 640 0 "m_invoice_status" ""
    load r357,5
-   settp r1,256
+   setflags r1,256
    swap r358,r1
-   settp r359,768
-   settp r360,768
-   settp r361,768
+   setflags r359,768
+   setflags r360,768
+   setflags r361,768
    call r828,§data_datadictionary.datadictionary.addmember(),r357
    swap r1,r358
    .traceevent "F" 4 "R" "I" "r" 828 640 640 0 "addmember" ""
@@ -3535,11 +3535,11 @@ l10502bexprend:
    .traceevent "L" 4 "R" "S" "r" 367 648 648 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 368 648 648 0 "m_job_title" ""
    load r363,5
-   settp r1,256
+   setflags r1,256
    swap r364,r1
-   settp r365,768
-   settp r366,768
-   settp r367,768
+   setflags r365,768
+   setflags r366,768
+   setflags r367,768
    call r828,§data_datadictionary.datadictionary.addmember(),r363
    swap r1,r364
    .traceevent "F" 4 "R" "I" "r" 828 648 648 0 "addmember" ""
@@ -3581,11 +3581,11 @@ l10529bexprend:
    .traceevent "L" 4 "R" "S" "r" 373 656 656 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 374 656 656 0 "m_line_amount" ""
    load r369,5
-   settp r1,256
+   setflags r1,256
    swap r370,r1
-   settp r371,768
-   settp r372,768
-   settp r373,768
+   setflags r371,768
+   setflags r372,768
+   setflags r373,768
    call r828,§data_datadictionary.datadictionary.addmember(),r369
    swap r1,r370
    .traceevent "F" 4 "R" "I" "r" 828 656 656 0 "addmember" ""
@@ -3627,11 +3627,11 @@ l10556bexprend:
    .traceevent "L" 4 "R" "S" "r" 379 664 664 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 380 664 664 0 "m_line_number" ""
    load r375,5
-   settp r1,256
+   setflags r1,256
    swap r376,r1
-   settp r377,768
-   settp r378,768
-   settp r379,768
+   setflags r377,768
+   setflags r378,768
+   setflags r379,768
    call r828,§data_datadictionary.datadictionary.addmember(),r375
    swap r1,r376
    .traceevent "F" 4 "R" "I" "r" 828 664 664 0 "addmember" ""
@@ -3673,11 +3673,11 @@ l10583bexprend:
    .traceevent "L" 4 "R" "S" "r" 385 672 672 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 386 672 672 0 "m_line_status" ""
    load r381,5
-   settp r1,256
+   setflags r1,256
    swap r382,r1
-   settp r383,768
-   settp r384,768
-   settp r385,768
+   setflags r383,768
+   setflags r384,768
+   setflags r385,768
    call r828,§data_datadictionary.datadictionary.addmember(),r381
    swap r1,r382
    .traceevent "F" 4 "R" "I" "r" 828 672 672 0 "addmember" ""
@@ -3719,11 +3719,11 @@ l10610bexprend:
    .traceevent "L" 4 "R" "S" "r" 391 680 680 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 392 680 680 0 "m_manager" ""
    load r387,5
-   settp r1,256
+   setflags r1,256
    swap r388,r1
-   settp r389,768
-   settp r390,768
-   settp r391,768
+   setflags r389,768
+   setflags r390,768
+   setflags r391,768
    call r828,§data_datadictionary.datadictionary.addmember(),r387
    swap r1,r388
    .traceevent "F" 4 "R" "I" "r" 828 680 680 0 "addmember" ""
@@ -3765,11 +3765,11 @@ l10637bexprend:
    .traceevent "L" 4 "R" "S" "r" 397 688 688 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 398 688 688 0 "m_manager_number" ""
    load r393,5
-   settp r1,256
+   setflags r1,256
    swap r394,r1
-   settp r395,768
-   settp r396,768
-   settp r397,768
+   setflags r395,768
+   setflags r396,768
+   setflags r397,768
    call r828,§data_datadictionary.datadictionary.addmember(),r393
    swap r1,r394
    .traceevent "F" 4 "R" "I" "r" 828 688 688 0 "addmember" ""
@@ -3811,11 +3811,11 @@ l10664bexprend:
    .traceevent "L" 4 "R" "S" "r" 403 696 696 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 404 696 696 0 "m_minimum_quantity" ""
    load r399,5
-   settp r1,256
+   setflags r1,256
    swap r400,r1
-   settp r401,768
-   settp r402,768
-   settp r403,768
+   setflags r401,768
+   setflags r402,768
+   setflags r403,768
    call r828,§data_datadictionary.datadictionary.addmember(),r399
    swap r1,r400
    .traceevent "F" 4 "R" "I" "r" 828 696 696 0 "addmember" ""
@@ -3857,11 +3857,11 @@ l10691bexprend:
    .traceevent "L" 4 "R" "S" "r" 409 704 704 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 410 704 704 0 "m_movement_number" ""
    load r405,5
-   settp r1,256
+   setflags r1,256
    swap r406,r1
-   settp r407,768
-   settp r408,768
-   settp r409,768
+   setflags r407,768
+   setflags r408,768
+   setflags r409,768
    call r828,§data_datadictionary.datadictionary.addmember(),r405
    swap r1,r406
    .traceevent "F" 4 "R" "I" "r" 828 704 704 0 "addmember" ""
@@ -3903,11 +3903,11 @@ l10718bexprend:
    .traceevent "L" 4 "R" "S" "r" 415 712 712 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 416 712 712 0 "m_movement_quantity" ""
    load r411,5
-   settp r1,256
+   setflags r1,256
    swap r412,r1
-   settp r413,768
-   settp r414,768
-   settp r415,768
+   setflags r413,768
+   setflags r414,768
+   setflags r415,768
    call r828,§data_datadictionary.datadictionary.addmember(),r411
    swap r1,r412
    .traceevent "F" 4 "R" "I" "r" 828 712 712 0 "addmember" ""
@@ -3949,11 +3949,11 @@ l10745bexprend:
    .traceevent "L" 4 "R" "S" "r" 421 720 720 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 422 720 720 0 "m_movement_type" ""
    load r417,5
-   settp r1,256
+   setflags r1,256
    swap r418,r1
-   settp r419,768
-   settp r420,768
-   settp r421,768
+   setflags r419,768
+   setflags r420,768
+   setflags r421,768
    call r828,§data_datadictionary.datadictionary.addmember(),r417
    swap r1,r418
    .traceevent "F" 4 "R" "I" "r" 828 720 720 0 "addmember" ""
@@ -3995,11 +3995,11 @@ l10772bexprend:
    .traceevent "L" 4 "R" "S" "r" 427 728 728 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 428 728 728 0 "m_ordered_quantity" ""
    load r423,5
-   settp r1,256
+   setflags r1,256
    swap r424,r1
-   settp r425,768
-   settp r426,768
-   settp r427,768
+   setflags r425,768
+   setflags r426,768
+   setflags r427,768
    call r828,§data_datadictionary.datadictionary.addmember(),r423
    swap r1,r424
    .traceevent "F" 4 "R" "I" "r" 828 728 728 0 "addmember" ""
@@ -4041,11 +4041,11 @@ l10799bexprend:
    .traceevent "L" 4 "R" "S" "r" 433 736 736 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 434 736 736 0 "m_order_status" ""
    load r429,5
-   settp r1,256
+   setflags r1,256
    swap r430,r1
-   settp r431,768
-   settp r432,768
-   settp r433,768
+   setflags r431,768
+   setflags r432,768
+   setflags r433,768
    call r828,§data_datadictionary.datadictionary.addmember(),r429
    swap r1,r430
    .traceevent "F" 4 "R" "I" "r" 828 736 736 0 "addmember" ""
@@ -4087,11 +4087,11 @@ l10826bexprend:
    .traceevent "L" 4 "R" "S" "r" 439 744 744 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 440 744 744 0 "m_package_number" ""
    load r435,5
-   settp r1,256
+   setflags r1,256
    swap r436,r1
-   settp r437,768
-   settp r438,768
-   settp r439,768
+   setflags r437,768
+   setflags r438,768
+   setflags r439,768
    call r828,§data_datadictionary.datadictionary.addmember(),r435
    swap r1,r436
    .traceevent "F" 4 "R" "I" "r" 828 744 744 0 "addmember" ""
@@ -4133,11 +4133,11 @@ l10853bexprend:
    .traceevent "L" 4 "R" "S" "r" 445 752 752 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 446 752 752 0 "m_payment_amount" ""
    load r441,5
-   settp r1,256
+   setflags r1,256
    swap r442,r1
-   settp r443,768
-   settp r444,768
-   settp r445,768
+   setflags r443,768
+   setflags r444,768
+   setflags r445,768
    call r828,§data_datadictionary.datadictionary.addmember(),r441
    swap r1,r442
    .traceevent "F" 4 "R" "I" "r" 828 752 752 0 "addmember" ""
@@ -4179,11 +4179,11 @@ l10880bexprend:
    .traceevent "L" 4 "R" "S" "r" 451 760 760 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 452 760 760 0 "m_payment_method" ""
    load r447,5
-   settp r1,256
+   setflags r1,256
    swap r448,r1
-   settp r449,768
-   settp r450,768
-   settp r451,768
+   setflags r449,768
+   setflags r450,768
+   setflags r451,768
    call r828,§data_datadictionary.datadictionary.addmember(),r447
    swap r1,r448
    .traceevent "F" 4 "R" "I" "r" 828 760 760 0 "addmember" ""
@@ -4225,11 +4225,11 @@ l10907bexprend:
    .traceevent "L" 4 "R" "S" "r" 457 768 768 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 458 768 768 0 "m_payment_number" ""
    load r453,5
-   settp r1,256
+   setflags r1,256
    swap r454,r1
-   settp r455,768
-   settp r456,768
-   settp r457,768
+   setflags r455,768
+   setflags r456,768
+   setflags r457,768
    call r828,§data_datadictionary.datadictionary.addmember(),r453
    swap r1,r454
    .traceevent "F" 4 "R" "I" "r" 828 768 768 0 "addmember" ""
@@ -4271,11 +4271,11 @@ l10934bexprend:
    .traceevent "L" 4 "R" "S" "r" 463 776 776 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 464 776 776 0 "m_payment_status" ""
    load r459,5
-   settp r1,256
+   setflags r1,256
    swap r460,r1
-   settp r461,768
-   settp r462,768
-   settp r463,768
+   setflags r461,768
+   setflags r462,768
+   setflags r463,768
    call r828,§data_datadictionary.datadictionary.addmember(),r459
    swap r1,r460
    .traceevent "F" 4 "R" "I" "r" 828 776 776 0 "addmember" ""
@@ -4317,11 +4317,11 @@ l10961bexprend:
    .traceevent "L" 4 "R" "S" "r" 469 784 784 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 470 784 784 0 "m_payment_terms" ""
    load r465,5
-   settp r1,256
+   setflags r1,256
    swap r466,r1
-   settp r467,768
-   settp r468,768
-   settp r469,768
+   setflags r467,768
+   setflags r468,768
+   setflags r469,768
    call r828,§data_datadictionary.datadictionary.addmember(),r465
    swap r1,r466
    .traceevent "F" 4 "R" "I" "r" 828 784 784 0 "addmember" ""
@@ -4363,11 +4363,11 @@ l10988bexprend:
    .traceevent "L" 4 "R" "S" "r" 475 792 792 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 476 792 792 0 "m_postcode" ""
    load r471,5
-   settp r1,256
+   setflags r1,256
    swap r472,r1
-   settp r473,768
-   settp r474,768
-   settp r475,768
+   setflags r473,768
+   setflags r474,768
+   setflags r475,768
    call r828,§data_datadictionary.datadictionary.addmember(),r471
    swap r1,r472
    .traceevent "F" 4 "R" "I" "r" 828 792 792 0 "addmember" ""
@@ -4409,11 +4409,11 @@ l11015bexprend:
    .traceevent "L" 4 "R" "S" "r" 481 800 800 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 482 800 800 0 "m_product_category" ""
    load r477,5
-   settp r1,256
+   setflags r1,256
    swap r478,r1
-   settp r479,768
-   settp r480,768
-   settp r481,768
+   setflags r479,768
+   setflags r480,768
+   setflags r481,768
    call r828,§data_datadictionary.datadictionary.addmember(),r477
    swap r1,r478
    .traceevent "F" 4 "R" "I" "r" 828 800 800 0 "addmember" ""
@@ -4455,11 +4455,11 @@ l11042bexprend:
    .traceevent "L" 4 "R" "S" "r" 487 808 808 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 488 808 808 0 "m_product_name" ""
    load r483,5
-   settp r1,256
+   setflags r1,256
    swap r484,r1
-   settp r485,768
-   settp r486,768
-   settp r487,768
+   setflags r485,768
+   setflags r486,768
+   setflags r487,768
    call r828,§data_datadictionary.datadictionary.addmember(),r483
    swap r1,r484
    .traceevent "F" 4 "R" "I" "r" 828 808 808 0 "addmember" ""
@@ -4501,11 +4501,11 @@ l11069bexprend:
    .traceevent "L" 4 "R" "S" "r" 493 816 816 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 494 816 816 0 "m_product_number" ""
    load r489,5
-   settp r1,256
+   setflags r1,256
    swap r490,r1
-   settp r491,768
-   settp r492,768
-   settp r493,768
+   setflags r491,768
+   setflags r492,768
+   setflags r493,768
    call r828,§data_datadictionary.datadictionary.addmember(),r489
    swap r1,r490
    .traceevent "F" 4 "R" "I" "r" 828 816 816 0 "addmember" ""
@@ -4547,11 +4547,11 @@ l11096bexprend:
    .traceevent "L" 4 "R" "S" "r" 499 824 824 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 500 824 824 0 "m_product_status" ""
    load r495,5
-   settp r1,256
+   setflags r1,256
    swap r496,r1
-   settp r497,768
-   settp r498,768
-   settp r499,768
+   setflags r497,768
+   setflags r498,768
+   setflags r499,768
    call r828,§data_datadictionary.datadictionary.addmember(),r495
    swap r1,r496
    .traceevent "F" 4 "R" "I" "r" 828 824 824 0 "addmember" ""
@@ -4593,11 +4593,11 @@ l11123bexprend:
    .traceevent "L" 4 "R" "S" "r" 505 832 832 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 506 832 832 0 "m_purchase_order_number" ""
    load r501,5
-   settp r1,256
+   setflags r1,256
    swap r502,r1
-   settp r503,768
-   settp r504,768
-   settp r505,768
+   setflags r503,768
+   setflags r504,768
+   setflags r505,768
    call r828,§data_datadictionary.datadictionary.addmember(),r501
    swap r1,r502
    .traceevent "F" 4 "R" "I" "r" 828 832 832 0 "addmember" ""
@@ -4639,11 +4639,11 @@ l11150bexprend:
    .traceevent "L" 4 "R" "S" "r" 511 840 840 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 512 840 840 0 "m_purchase_region" ""
    load r507,5
-   settp r1,256
+   setflags r1,256
    swap r508,r1
-   settp r509,768
-   settp r510,768
-   settp r511,768
+   setflags r509,768
+   setflags r510,768
+   setflags r511,768
    call r828,§data_datadictionary.datadictionary.addmember(),r507
    swap r1,r508
    .traceevent "F" 4 "R" "I" "r" 828 840 840 0 "addmember" ""
@@ -4685,11 +4685,11 @@ l11177bexprend:
    .traceevent "L" 4 "R" "S" "r" 517 848 848 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 518 848 848 0 "m_purchase_status" ""
    load r513,5
-   settp r1,256
+   setflags r1,256
    swap r514,r1
-   settp r515,768
-   settp r516,768
-   settp r517,768
+   setflags r515,768
+   setflags r516,768
+   setflags r517,768
    call r828,§data_datadictionary.datadictionary.addmember(),r513
    swap r1,r514
    .traceevent "F" 4 "R" "I" "r" 828 848 848 0 "addmember" ""
@@ -4731,11 +4731,11 @@ l11204bexprend:
    .traceevent "L" 4 "R" "S" "r" 523 856 856 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 524 856 856 0 "m_quantity_on_hand" ""
    load r519,5
-   settp r1,256
+   setflags r1,256
    swap r520,r1
-   settp r521,768
-   settp r522,768
-   settp r523,768
+   setflags r521,768
+   setflags r522,768
+   setflags r523,768
    call r828,§data_datadictionary.datadictionary.addmember(),r519
    swap r1,r520
    .traceevent "F" 4 "R" "I" "r" 828 856 856 0 "addmember" ""
@@ -4777,11 +4777,11 @@ l11231bexprend:
    .traceevent "L" 4 "R" "S" "r" 529 864 864 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 530 864 864 0 "m_quantity_reserved" ""
    load r525,5
-   settp r1,256
+   setflags r1,256
    swap r526,r1
-   settp r527,768
-   settp r528,768
-   settp r529,768
+   setflags r527,768
+   setflags r528,768
+   setflags r529,768
    call r828,§data_datadictionary.datadictionary.addmember(),r525
    swap r1,r526
    .traceevent "F" 4 "R" "I" "r" 828 864 864 0 "addmember" ""
@@ -4823,11 +4823,11 @@ l11258bexprend:
    .traceevent "L" 4 "R" "S" "r" 535 872 872 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 536 872 872 0 "m_rating" ""
    load r531,5
-   settp r1,256
+   setflags r1,256
    swap r532,r1
-   settp r533,768
-   settp r534,768
-   settp r535,768
+   setflags r533,768
+   setflags r534,768
+   setflags r535,768
    call r828,§data_datadictionary.datadictionary.addmember(),r531
    swap r1,r532
    .traceevent "F" 4 "R" "I" "r" 828 872 872 0 "addmember" ""
@@ -4869,11 +4869,11 @@ l11285bexprend:
    .traceevent "L" 4 "R" "S" "r" 541 880 880 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 542 880 880 0 "m_reference_number" ""
    load r537,5
-   settp r1,256
+   setflags r1,256
    swap r538,r1
-   settp r539,768
-   settp r540,768
-   settp r541,768
+   setflags r539,768
+   setflags r540,768
+   setflags r541,768
    call r828,§data_datadictionary.datadictionary.addmember(),r537
    swap r1,r538
    .traceevent "F" 4 "R" "I" "r" 828 880 880 0 "addmember" ""
@@ -4915,11 +4915,11 @@ l11312bexprend:
    .traceevent "L" 4 "R" "S" "r" 547 888 888 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 548 888 888 0 "m_refund_amount" ""
    load r543,5
-   settp r1,256
+   setflags r1,256
    swap r544,r1
-   settp r545,768
-   settp r546,768
-   settp r547,768
+   setflags r545,768
+   setflags r546,768
+   setflags r547,768
    call r828,§data_datadictionary.datadictionary.addmember(),r543
    swap r1,r544
    .traceevent "F" 4 "R" "I" "r" 828 888 888 0 "addmember" ""
@@ -4961,11 +4961,11 @@ l11339bexprend:
    .traceevent "L" 4 "R" "S" "r" 553 896 896 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 554 896 896 0 "m_reorder_level" ""
    load r549,5
-   settp r1,256
+   setflags r1,256
    swap r550,r1
-   settp r551,768
-   settp r552,768
-   settp r553,768
+   setflags r551,768
+   setflags r552,768
+   setflags r553,768
    call r828,§data_datadictionary.datadictionary.addmember(),r549
    swap r1,r550
    .traceevent "F" 4 "R" "I" "r" 828 896 896 0 "addmember" ""
@@ -5007,11 +5007,11 @@ l11366bexprend:
    .traceevent "L" 4 "R" "S" "r" 559 904 904 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 560 904 904 0 "m_reorder_quantity" ""
    load r555,5
-   settp r1,256
+   setflags r1,256
    swap r556,r1
-   settp r557,768
-   settp r558,768
-   settp r559,768
+   setflags r557,768
+   setflags r558,768
+   setflags r559,768
    call r828,§data_datadictionary.datadictionary.addmember(),r555
    swap r1,r556
    .traceevent "F" 4 "R" "I" "r" 828 904 904 0 "addmember" ""
@@ -5053,11 +5053,11 @@ l11393bexprend:
    .traceevent "L" 4 "R" "S" "r" 565 912 912 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 566 912 912 0 "m_returned_quantity" ""
    load r561,5
-   settp r1,256
+   setflags r1,256
    swap r562,r1
-   settp r563,768
-   settp r564,768
-   settp r565,768
+   setflags r563,768
+   setflags r564,768
+   setflags r565,768
    call r828,§data_datadictionary.datadictionary.addmember(),r561
    swap r1,r562
    .traceevent "F" 4 "R" "I" "r" 828 912 912 0 "addmember" ""
@@ -5099,11 +5099,11 @@ l11420bexprend:
    .traceevent "L" 4 "R" "S" "r" 571 920 920 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 572 920 920 0 "m_return_number" ""
    load r567,5
-   settp r1,256
+   setflags r1,256
    swap r568,r1
-   settp r569,768
-   settp r570,768
-   settp r571,768
+   setflags r569,768
+   setflags r570,768
+   setflags r571,768
    call r828,§data_datadictionary.datadictionary.addmember(),r567
    swap r1,r568
    .traceevent "F" 4 "R" "I" "r" 828 920 920 0 "addmember" ""
@@ -5145,11 +5145,11 @@ l11447bexprend:
    .traceevent "L" 4 "R" "S" "r" 577 928 928 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 578 928 928 0 "m_return_reason" ""
    load r573,5
-   settp r1,256
+   setflags r1,256
    swap r574,r1
-   settp r575,768
-   settp r576,768
-   settp r577,768
+   setflags r575,768
+   setflags r576,768
+   setflags r577,768
    call r828,§data_datadictionary.datadictionary.addmember(),r573
    swap r1,r574
    .traceevent "F" 4 "R" "I" "r" 828 928 928 0 "addmember" ""
@@ -5191,11 +5191,11 @@ l11474bexprend:
    .traceevent "L" 4 "R" "S" "r" 583 936 936 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 584 936 936 0 "m_return_status" ""
    load r579,5
-   settp r1,256
+   setflags r1,256
    swap r580,r1
-   settp r581,768
-   settp r582,768
-   settp r583,768
+   setflags r581,768
+   setflags r582,768
+   setflags r583,768
    call r828,§data_datadictionary.datadictionary.addmember(),r579
    swap r1,r580
    .traceevent "F" 4 "R" "I" "r" 828 936 936 0 "addmember" ""
@@ -5237,11 +5237,11 @@ l11501bexprend:
    .traceevent "L" 4 "R" "S" "r" 589 944 944 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 590 944 944 0 "m_salesperson_number" ""
    load r585,5
-   settp r1,256
+   setflags r1,256
    swap r586,r1
-   settp r587,768
-   settp r588,768
-   settp r589,768
+   setflags r587,768
+   setflags r588,768
+   setflags r589,768
    call r828,§data_datadictionary.datadictionary.addmember(),r585
    swap r1,r586
    .traceevent "F" 4 "R" "I" "r" 828 944 944 0 "addmember" ""
@@ -5283,11 +5283,11 @@ l11528bexprend:
    .traceevent "L" 4 "R" "S" "r" 595 952 952 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 596 952 952 0 "m_sales_order_number" ""
    load r591,5
-   settp r1,256
+   setflags r1,256
    swap r592,r1
-   settp r593,768
-   settp r594,768
-   settp r595,768
+   setflags r593,768
+   setflags r594,768
+   setflags r595,768
    call r828,§data_datadictionary.datadictionary.addmember(),r591
    swap r1,r592
    .traceevent "F" 4 "R" "I" "r" 828 952 952 0 "addmember" ""
@@ -5329,11 +5329,11 @@ l11555bexprend:
    .traceevent "L" 4 "R" "S" "r" 601 960 960 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 602 960 960 0 "m_sales_region" ""
    load r597,5
-   settp r1,256
+   setflags r1,256
    swap r598,r1
-   settp r599,768
-   settp r600,768
-   settp r601,768
+   setflags r599,768
+   setflags r600,768
+   setflags r601,768
    call r828,§data_datadictionary.datadictionary.addmember(),r597
    swap r1,r598
    .traceevent "F" 4 "R" "I" "r" 828 960 960 0 "addmember" ""
@@ -5375,11 +5375,11 @@ l11582bexprend:
    .traceevent "L" 4 "R" "S" "r" 607 968 968 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 608 968 968 0 "m_shipment_number" ""
    load r603,5
-   settp r1,256
+   setflags r1,256
    swap r604,r1
-   settp r605,768
-   settp r606,768
-   settp r607,768
+   setflags r605,768
+   setflags r606,768
+   setflags r607,768
    call r828,§data_datadictionary.datadictionary.addmember(),r603
    swap r1,r604
    .traceevent "F" 4 "R" "I" "r" 828 968 968 0 "addmember" ""
@@ -5421,11 +5421,11 @@ l11609bexprend:
    .traceevent "L" 4 "R" "S" "r" 613 976 976 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 614 976 976 0 "m_shipment_status" ""
    load r609,5
-   settp r1,256
+   setflags r1,256
    swap r610,r1
-   settp r611,768
-   settp r612,768
-   settp r613,768
+   setflags r611,768
+   setflags r612,768
+   setflags r613,768
    call r828,§data_datadictionary.datadictionary.addmember(),r609
    swap r1,r610
    .traceevent "F" 4 "R" "I" "r" 828 976 976 0 "addmember" ""
@@ -5467,11 +5467,11 @@ l11636bexprend:
    .traceevent "L" 4 "R" "S" "r" 619 984 984 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 620 984 984 0 "m_shipped_quantity" ""
    load r615,5
-   settp r1,256
+   setflags r1,256
    swap r616,r1
-   settp r617,768
-   settp r618,768
-   settp r619,768
+   setflags r617,768
+   setflags r618,768
+   setflags r619,768
    call r828,§data_datadictionary.datadictionary.addmember(),r615
    swap r1,r616
    .traceevent "F" 4 "R" "I" "r" 828 984 984 0 "addmember" ""
@@ -5513,11 +5513,11 @@ l11663bexprend:
    .traceevent "L" 4 "R" "S" "r" 625 992 992 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 626 992 992 0 "m_shipping_cost" ""
    load r621,5
-   settp r1,256
+   setflags r1,256
    swap r622,r1
-   settp r623,768
-   settp r624,768
-   settp r625,768
+   setflags r623,768
+   setflags r624,768
+   setflags r625,768
    call r828,§data_datadictionary.datadictionary.addmember(),r621
    swap r1,r622
    .traceevent "F" 4 "R" "I" "r" 828 992 992 0 "addmember" ""
@@ -5559,11 +5559,11 @@ l11690bexprend:
    .traceevent "L" 4 "R" "S" "r" 631 1000 1000 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 632 1000 1000 0 "m_source_location" ""
    load r627,5
-   settp r1,256
+   setflags r1,256
    swap r628,r1
-   settp r629,768
-   settp r630,768
-   settp r631,768
+   setflags r629,768
+   setflags r630,768
+   setflags r631,768
    call r828,§data_datadictionary.datadictionary.addmember(),r627
    swap r1,r628
    .traceevent "F" 4 "R" "I" "r" 828 1000 1000 0 "addmember" ""
@@ -5605,11 +5605,11 @@ l11717bexprend:
    .traceevent "L" 4 "R" "S" "r" 637 1008 1008 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 638 1008 1008 0 "m_standard_cost" ""
    load r633,5
-   settp r1,256
+   setflags r1,256
    swap r634,r1
-   settp r635,768
-   settp r636,768
-   settp r637,768
+   setflags r635,768
+   setflags r636,768
+   setflags r637,768
    call r828,§data_datadictionary.datadictionary.addmember(),r633
    swap r1,r634
    .traceevent "F" 4 "R" "I" "r" 828 1008 1008 0 "addmember" ""
@@ -5651,11 +5651,11 @@ l11744bexprend:
    .traceevent "L" 4 "R" "S" "r" 643 1016 1016 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 644 1016 1016 0 "m_street" ""
    load r639,5
-   settp r1,256
+   setflags r1,256
    swap r640,r1
-   settp r641,768
-   settp r642,768
-   settp r643,768
+   setflags r641,768
+   setflags r642,768
+   setflags r643,768
    call r828,§data_datadictionary.datadictionary.addmember(),r639
    swap r1,r640
    .traceevent "F" 4 "R" "I" "r" 828 1016 1016 0 "addmember" ""
@@ -5697,11 +5697,11 @@ l11771bexprend:
    .traceevent "L" 4 "R" "S" "r" 649 1024 1024 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 650 1024 1024 0 "m_subtotal" ""
    load r645,5
-   settp r1,256
+   setflags r1,256
    swap r646,r1
-   settp r647,768
-   settp r648,768
-   settp r649,768
+   setflags r647,768
+   setflags r648,768
+   setflags r649,768
    call r828,§data_datadictionary.datadictionary.addmember(),r645
    swap r1,r646
    .traceevent "F" 4 "R" "I" "r" 828 1024 1024 0 "addmember" ""
@@ -5743,11 +5743,11 @@ l11798bexprend:
    .traceevent "L" 4 "R" "S" "r" 655 1032 1032 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 656 1032 1032 0 "m_supplier_category" ""
    load r651,5
-   settp r1,256
+   setflags r1,256
    swap r652,r1
-   settp r653,768
-   settp r654,768
-   settp r655,768
+   setflags r653,768
+   setflags r654,768
+   setflags r655,768
    call r828,§data_datadictionary.datadictionary.addmember(),r651
    swap r1,r652
    .traceevent "F" 4 "R" "I" "r" 828 1032 1032 0 "addmember" ""
@@ -5789,11 +5789,11 @@ l11825bexprend:
    .traceevent "L" 4 "R" "S" "r" 661 1040 1040 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 662 1040 1040 0 "m_supplier_name" ""
    load r657,5
-   settp r1,256
+   setflags r1,256
    swap r658,r1
-   settp r659,768
-   settp r660,768
-   settp r661,768
+   setflags r659,768
+   setflags r660,768
+   setflags r661,768
    call r828,§data_datadictionary.datadictionary.addmember(),r657
    swap r1,r658
    .traceevent "F" 4 "R" "I" "r" 828 1040 1040 0 "addmember" ""
@@ -5835,11 +5835,11 @@ l11852bexprend:
    .traceevent "L" 4 "R" "S" "r" 667 1048 1048 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 668 1048 1048 0 "m_supplier_number" ""
    load r663,5
-   settp r1,256
+   setflags r1,256
    swap r664,r1
-   settp r665,768
-   settp r666,768
-   settp r667,768
+   setflags r665,768
+   setflags r666,768
+   setflags r667,768
    call r828,§data_datadictionary.datadictionary.addmember(),r663
    swap r1,r664
    .traceevent "F" 4 "R" "I" "r" 828 1048 1048 0 "addmember" ""
@@ -5881,11 +5881,11 @@ l11879bexprend:
    .traceevent "L" 4 "R" "S" "r" 673 1056 1056 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 674 1056 1056 0 "m_supplier_status" ""
    load r669,5
-   settp r1,256
+   setflags r1,256
    swap r670,r1
-   settp r671,768
-   settp r672,768
-   settp r673,768
+   setflags r671,768
+   setflags r672,768
+   setflags r673,768
    call r828,§data_datadictionary.datadictionary.addmember(),r669
    swap r1,r670
    .traceevent "F" 4 "R" "I" "r" 828 1056 1056 0 "addmember" ""
@@ -5927,11 +5927,11 @@ l11906bexprend:
    .traceevent "L" 4 "R" "S" "r" 679 1064 1064 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 680 1064 1064 0 "m_tax_amount" ""
    load r675,5
-   settp r1,256
+   setflags r1,256
    swap r676,r1
-   settp r677,768
-   settp r678,768
-   settp r679,768
+   setflags r677,768
+   setflags r678,768
+   setflags r679,768
    call r828,§data_datadictionary.datadictionary.addmember(),r675
    swap r1,r676
    .traceevent "F" 4 "R" "I" "r" 828 1064 1064 0 "addmember" ""
@@ -5973,11 +5973,11 @@ l11933bexprend:
    .traceevent "L" 4 "R" "S" "r" 685 1072 1072 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 686 1072 1072 0 "m_tax_number" ""
    load r681,5
-   settp r1,256
+   setflags r1,256
    swap r682,r1
-   settp r683,768
-   settp r684,768
-   settp r685,768
+   setflags r683,768
+   setflags r684,768
+   setflags r685,768
    call r828,§data_datadictionary.datadictionary.addmember(),r681
    swap r1,r682
    .traceevent "F" 4 "R" "I" "r" 828 1072 1072 0 "addmember" ""
@@ -6019,11 +6019,11 @@ l11960bexprend:
    .traceevent "L" 4 "R" "S" "r" 691 1080 1080 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 692 1080 1080 0 "m_tax_rate" ""
    load r687,5
-   settp r1,256
+   setflags r1,256
    swap r688,r1
-   settp r689,768
-   settp r690,768
-   settp r691,768
+   setflags r689,768
+   setflags r690,768
+   setflags r691,768
    call r828,§data_datadictionary.datadictionary.addmember(),r687
    swap r1,r688
    .traceevent "F" 4 "R" "I" "r" 828 1080 1080 0 "addmember" ""
@@ -6065,11 +6065,11 @@ l11987bexprend:
    .traceevent "L" 4 "R" "S" "r" 697 1088 1088 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 698 1088 1088 0 "m_tax_registration" ""
    load r693,5
-   settp r1,256
+   setflags r1,256
    swap r694,r1
-   settp r695,768
-   settp r696,768
-   settp r697,768
+   setflags r695,768
+   setflags r696,768
+   setflags r697,768
    call r828,§data_datadictionary.datadictionary.addmember(),r693
    swap r1,r694
    .traceevent "F" 4 "R" "I" "r" 828 1088 1088 0 "addmember" ""
@@ -6111,11 +6111,11 @@ l12014bexprend:
    .traceevent "L" 4 "R" "S" "r" 703 1096 1096 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 704 1096 1096 0 "m_time" ""
    load r699,5
-   settp r1,256
+   setflags r1,256
    swap r700,r1
-   settp r701,768
-   settp r702,768
-   settp r703,768
+   setflags r701,768
+   setflags r702,768
+   setflags r703,768
    call r828,§data_datadictionary.datadictionary.addmember(),r699
    swap r1,r700
    .traceevent "F" 4 "R" "I" "r" 828 1096 1096 0 "addmember" ""
@@ -6157,11 +6157,11 @@ l12041bexprend:
    .traceevent "L" 4 "R" "S" "r" 709 1104 1104 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 710 1104 1104 0 "m_total_amount" ""
    load r705,5
-   settp r1,256
+   setflags r1,256
    swap r706,r1
-   settp r707,768
-   settp r708,768
-   settp r709,768
+   setflags r707,768
+   setflags r708,768
+   setflags r709,768
    call r828,§data_datadictionary.datadictionary.addmember(),r705
    swap r1,r706
    .traceevent "F" 4 "R" "I" "r" 828 1104 1104 0 "addmember" ""
@@ -6203,11 +6203,11 @@ l12068bexprend:
    .traceevent "L" 4 "R" "S" "r" 715 1112 1112 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 716 1112 1112 0 "m_tracking_number" ""
    load r711,5
-   settp r1,256
+   setflags r1,256
    swap r712,r1
-   settp r713,768
-   settp r714,768
-   settp r715,768
+   setflags r713,768
+   setflags r714,768
+   setflags r715,768
    call r828,§data_datadictionary.datadictionary.addmember(),r711
    swap r1,r712
    .traceevent "F" 4 "R" "I" "r" 828 1112 1112 0 "addmember" ""
@@ -6249,11 +6249,11 @@ l12095bexprend:
    .traceevent "L" 4 "R" "S" "r" 721 1120 1120 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 722 1120 1120 0 "m_unit_of_measure" ""
    load r717,5
-   settp r1,256
+   setflags r1,256
    swap r718,r1
-   settp r719,768
-   settp r720,768
-   settp r721,768
+   setflags r719,768
+   setflags r720,768
+   setflags r721,768
    call r828,§data_datadictionary.datadictionary.addmember(),r717
    swap r1,r718
    .traceevent "F" 4 "R" "I" "r" 828 1120 1120 0 "addmember" ""
@@ -6295,11 +6295,11 @@ l12122bexprend:
    .traceevent "L" 4 "R" "S" "r" 727 1128 1128 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 728 1128 1128 0 "m_unit_price" ""
    load r723,5
-   settp r1,256
+   setflags r1,256
    swap r724,r1
-   settp r725,768
-   settp r726,768
-   settp r727,768
+   setflags r725,768
+   setflags r726,768
+   setflags r727,768
    call r828,§data_datadictionary.datadictionary.addmember(),r723
    swap r1,r724
    .traceevent "F" 4 "R" "I" "r" 828 1128 1128 0 "addmember" ""
@@ -6341,11 +6341,11 @@ l12149bexprend:
    .traceevent "L" 4 "R" "S" "r" 733 1136 1136 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 734 1136 1136 0 "m_updated_by" ""
    load r729,5
-   settp r1,256
+   setflags r1,256
    swap r730,r1
-   settp r731,768
-   settp r732,768
-   settp r733,768
+   setflags r731,768
+   setflags r732,768
+   setflags r733,768
    call r828,§data_datadictionary.datadictionary.addmember(),r729
    swap r1,r730
    .traceevent "F" 4 "R" "I" "r" 828 1136 1136 0 "addmember" ""
@@ -6387,11 +6387,11 @@ l12176bexprend:
    .traceevent "L" 4 "R" "S" "r" 739 1144 1144 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 740 1144 1144 0 "m_warehouse_name" ""
    load r735,5
-   settp r1,256
+   setflags r1,256
    swap r736,r1
-   settp r737,768
-   settp r738,768
-   settp r739,768
+   setflags r737,768
+   setflags r738,768
+   setflags r739,768
    call r828,§data_datadictionary.datadictionary.addmember(),r735
    swap r1,r736
    .traceevent "F" 4 "R" "I" "r" 828 1144 1144 0 "addmember" ""
@@ -6433,11 +6433,11 @@ l12203bexprend:
    .traceevent "L" 4 "R" "S" "r" 745 1152 1152 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 746 1152 1152 0 "m_warehouse_number" ""
    load r741,5
-   settp r1,256
+   setflags r1,256
    swap r742,r1
-   settp r743,768
-   settp r744,768
-   settp r745,768
+   setflags r743,768
+   setflags r744,768
+   setflags r745,768
    call r828,§data_datadictionary.datadictionary.addmember(),r741
    swap r1,r742
    .traceevent "F" 4 "R" "I" "r" 828 1152 1152 0 "addmember" ""
@@ -6479,11 +6479,11 @@ l12230bexprend:
    .traceevent "L" 4 "R" "S" "r" 751 1160 1160 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 752 1160 1160 0 "m_warehouse_status" ""
    load r747,5
-   settp r1,256
+   setflags r1,256
    swap r748,r1
-   settp r749,768
-   settp r750,768
-   settp r751,768
+   setflags r749,768
+   setflags r750,768
+   setflags r751,768
    call r828,§data_datadictionary.datadictionary.addmember(),r747
    swap r1,r748
    .traceevent "F" 4 "R" "I" "r" 828 1160 1160 0 "addmember" ""
@@ -6525,11 +6525,11 @@ l12257bexprend:
    .traceevent "L" 4 "R" "S" "r" 757 1168 1168 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 758 1168 1168 0 "m_warehouse_type" ""
    load r753,5
-   settp r1,256
+   setflags r1,256
    swap r754,r1
-   settp r755,768
-   settp r756,768
-   settp r757,768
+   setflags r755,768
+   setflags r756,768
+   setflags r757,768
    call r828,§data_datadictionary.datadictionary.addmember(),r753
    swap r1,r754
    .traceevent "F" 4 "R" "I" "r" 828 1168 1168 0 "addmember" ""
@@ -6571,11 +6571,11 @@ l12284bexprend:
    .traceevent "L" 4 "R" "S" "r" 763 1176 1176 0 "" ""
    .traceevent "V" 6 "R" "I" "r" 764 1176 1176 0 "m_weight" ""
    load r759,5
-   settp r1,256
+   setflags r1,256
    swap r760,r1
-   settp r761,768
-   settp r762,768
-   settp r763,768
+   setflags r761,768
+   setflags r762,768
+   setflags r763,768
    call r828,§data_datadictionary.datadictionary.addmember(),r759
    swap r1,r760
    .traceevent "F" 4 "R" "I" "r" 828 1176 1176 0 "addmember" ""
@@ -6636,7 +6636,7 @@ l2381iffalse:
    load r297,"CALENDAR_DATE"
    .traceevent "L" 4 "R" "S" "r" 297 1189 1189 0 "" ""
    load r294,3
-   settp r1,256
+   setflags r1,256
    swap r295,r1
    settpcall r828,§data_datadictionary.datadictionary.addalias(),r294,r297,768
    swap r1,r295
@@ -6675,7 +6675,7 @@ l12338bexprend:
    load r297,"DAY"
    .traceevent "L" 4 "R" "S" "r" 297 1197 1197 0 "" ""
    load r294,3
-   settp r1,256
+   setflags r1,256
    swap r295,r1
    settpcall r828,§data_datadictionary.datadictionary.addalias(),r294,r297,768
    swap r1,r295
@@ -6714,7 +6714,7 @@ l12363bexprend:
    load r285,"ACCOUNT_NUMBER"
    .traceevent "L" 4 "R" "S" "r" 285 1205 1205 0 "" ""
    load r282,3
-   settp r1,256
+   setflags r1,256
    swap r283,r1
    settpcall r828,§data_datadictionary.datadictionary.addalias(),r282,r285,768
    swap r1,r283
@@ -6753,7 +6753,7 @@ l12388bexprend:
    load r669,"ACCOUNT_NUMBER"
    .traceevent "L" 4 "R" "S" "r" 669 1213 1213 0 "" ""
    load r666,3
-   settp r1,256
+   setflags r1,256
    swap r667,r1
    settpcall r828,§data_datadictionary.datadictionary.addalias(),r666,r669,768
    swap r1,r667
@@ -6792,7 +6792,7 @@ l12413bexprend:
    load r495,"ITEM_NUMBER"
    .traceevent "L" 4 "R" "S" "r" 495 1221 1221 0 "" ""
    load r492,3
-   settp r1,256
+   setflags r1,256
    swap r493,r1
    settpcall r828,§data_datadictionary.datadictionary.addalias(),r492,r495,768
    swap r1,r493
@@ -6831,7 +6831,7 @@ l12438bexprend:
    load r489,"ITEM_NAME"
    .traceevent "L" 4 "R" "S" "r" 489 1229 1229 0 "" ""
    load r486,3
-   settp r1,256
+   setflags r1,256
    swap r487,r1
    settpcall r828,§data_datadictionary.datadictionary.addalias(),r486,r489,768
    swap r1,r487
@@ -6875,11 +6875,11 @@ l12463bexprend:
    load r132,""
    .traceevent "L" 4 "R" "S" "r" 132 1237 1237 0 "" ""
    load r126,6
-   settp r1,256
+   setflags r1,256
    swap r127,r1
    swap r129,r644
-   settp r130,768
-   settp r131,256
+   setflags r130,768
+   setflags r131,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r126,r132,768
    swap r1,r127
    swap r644,r129
@@ -6923,11 +6923,11 @@ l12488bexprend:
    load r132,""
    .traceevent "L" 4 "R" "S" "r" 132 1245 1245 0 "" ""
    load r126,6
-   settp r1,256
+   setflags r1,256
    swap r127,r1
    swap r129,r218
-   settp r130,768
-   settp r131,256
+   setflags r130,768
+   setflags r131,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r126,r132,768
    swap r1,r127
    swap r218,r129
@@ -6971,11 +6971,11 @@ l12516bexprend:
    load r132,""
    .traceevent "L" 4 "R" "S" "r" 132 1253 1253 0 "" ""
    load r126,6
-   settp r1,256
+   setflags r1,256
    swap r127,r1
    swap r129,r476
-   settp r130,768
-   settp r131,256
+   setflags r130,768
+   setflags r131,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r126,r132,768
    swap r1,r127
    swap r476,r129
@@ -7019,11 +7019,11 @@ l12544bexprend:
    load r132,""
    .traceevent "L" 4 "R" "S" "r" 132 1261 1261 0 "" ""
    load r126,6
-   settp r1,256
+   setflags r1,256
    swap r127,r1
    swap r129,r248
-   settp r130,768
-   settp r131,256
+   setflags r130,768
+   setflags r131,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r126,r132,768
    swap r1,r127
    swap r248,r129
@@ -7067,11 +7067,11 @@ l12572bexprend:
    load r138,""
    .traceevent "L" 4 "R" "S" "r" 138 1269 1269 0 "" ""
    load r132,6
-   settp r1,256
+   setflags r1,256
    swap r133,r1
    swap r135,r230
-   settp r136,768
-   settp r137,256
+   setflags r136,768
+   setflags r137,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r132,r138,768
    swap r1,r133
    swap r230,r135
@@ -7115,11 +7115,11 @@ l12600bexprend:
    load r138,""
    .traceevent "L" 4 "R" "S" "r" 138 1277 1277 0 "" ""
    load r132,6
-   settp r1,256
+   setflags r1,256
    swap r133,r1
    swap r135,r236
-   settp r136,768
-   settp r137,256
+   setflags r136,768
+   setflags r137,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r132,r138,768
    swap r1,r133
    swap r236,r135
@@ -7163,11 +7163,11 @@ l12628bexprend:
    load r138,""
    .traceevent "L" 4 "R" "S" "r" 138 1285 1285 0 "" ""
    load r132,6
-   settp r1,256
+   setflags r1,256
    swap r133,r1
    swap r135,r224
-   settp r136,768
-   settp r137,256
+   setflags r136,768
+   setflags r137,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r132,r138,768
    swap r1,r133
    swap r224,r135
@@ -7211,11 +7211,11 @@ l12656bexprend:
    load r144,""
    .traceevent "L" 4 "R" "S" "r" 144 1293 1293 0 "" ""
    load r138,6
-   settp r1,256
+   setflags r1,256
    swap r139,r1
    swap r141,r254
-   settp r142,768
-   settp r143,256
+   setflags r142,768
+   setflags r143,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r138,r144,768
    swap r1,r139
    swap r254,r141
@@ -7259,11 +7259,11 @@ l12684bexprend:
    load r144,""
    .traceevent "L" 4 "R" "S" "r" 144 1301 1301 0 "" ""
    load r138,6
-   settp r1,256
+   setflags r1,256
    swap r139,r1
    swap r141,r734
-   settp r142,768
-   settp r143,256
+   setflags r142,768
+   setflags r143,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r138,r144,768
    swap r1,r139
    swap r734,r141
@@ -7307,11 +7307,11 @@ l12712bexprend:
    load r150,""
    .traceevent "L" 4 "R" "S" "r" 150 1309 1309 0 "" ""
    load r144,6
-   settp r1,256
+   setflags r1,256
    swap r145,r1
    swap r147,r266
-   settp r148,768
-   settp r149,256
+   setflags r148,768
+   setflags r149,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r144,r150,768
    swap r1,r145
    swap r266,r147
@@ -7355,11 +7355,11 @@ l12740bexprend:
    load r150,""
    .traceevent "L" 4 "R" "S" "r" 150 1317 1317 0 "" ""
    load r144,6
-   settp r1,256
+   setflags r1,256
    swap r145,r1
    swap r147,r164
-   settp r148,768
-   settp r149,256
+   setflags r148,768
+   setflags r149,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r144,r150,768
    swap r1,r145
    swap r164,r147
@@ -7403,11 +7403,11 @@ l12768bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1325 1325 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r284
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r284,r9
@@ -7451,11 +7451,11 @@ l12796bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1333 1333 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r278
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r278,r9
@@ -7499,11 +7499,11 @@ l12824bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1341 1341 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r290
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r290,r9
@@ -7547,11 +7547,11 @@ l12852bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1349 1349 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r272
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r272,r9
@@ -7595,11 +7595,11 @@ l12880bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1357 1357 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r686
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r686,r9
@@ -7643,11 +7643,11 @@ l12908bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1365 1365 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r260
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r260,r9
@@ -7691,11 +7691,11 @@ l12936bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1373 1373 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r470
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r470,r9
@@ -7739,11 +7739,11 @@ l12964bexprend:
    load r12,""
    .traceevent "L" 4 "R" "S" "r" 12 1381 1381 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r602
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r602,r9
@@ -7787,11 +7787,11 @@ l12992bexprend:
    load r12,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 12 1389 1389 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r296
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r296,r9
@@ -7835,11 +7835,11 @@ l13020bexprend:
    load r12,"review_date"
    .traceevent "L" 4 "R" "S" "r" 12 1397 1397 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r296
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r296,r9
@@ -7883,11 +7883,11 @@ l13048bexprend:
    load r12,"primary_address"
    .traceevent "L" 4 "R" "S" "r" 12 1405 1405 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r128
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r128,r9
@@ -7931,11 +7931,11 @@ l13076bexprend:
    load r12,"secondary_address"
    .traceevent "L" 4 "R" "S" "r" 12 1413 1413 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r128
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r128,r9
@@ -7979,11 +7979,11 @@ l13104bexprend:
    load r12,"contact"
    .traceevent "L" 4 "R" "S" "r" 12 1421 1421 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r134
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r134,r9
@@ -8027,11 +8027,11 @@ l13132bexprend:
    load r12,"audit"
    .traceevent "L" 4 "R" "S" "r" 12 1429 1429 0 "" ""
    load r6,6
-   settp r1,256
+   setflags r1,256
    swap r7,r1
    swap r9,r140
-   settp r10,768
-   settp r11,256
+   setflags r10,768
+   setflags r11,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r6,r12,768
    swap r1,r7
    swap r140,r9
@@ -8075,11 +8075,11 @@ l13160bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1437 1437 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r668
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r668,r15
@@ -8123,11 +8123,11 @@ l13188bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1445 1445 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r662
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r662,r15
@@ -8171,11 +8171,11 @@ l13216bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1453 1453 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r674
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r674,r15
@@ -8219,11 +8219,11 @@ l13244bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1461 1461 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r656
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r656,r15
@@ -8267,11 +8267,11 @@ l13272bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1469 1469 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r698
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r698,r15
@@ -8315,11 +8315,11 @@ l13300bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1477 1477 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r470
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r470,r15
@@ -8363,11 +8363,11 @@ l13328bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1485 1485 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r512
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r512,r15
@@ -8411,11 +8411,11 @@ l13356bexprend:
    load r18,""
    .traceevent "L" 4 "R" "S" "r" 18 1493 1493 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r536
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r536,r15
@@ -8459,11 +8459,11 @@ l13384bexprend:
    load r18,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 18 1501 1501 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r296
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r296,r15
@@ -8507,11 +8507,11 @@ l13412bexprend:
    load r18,"review_date"
    .traceevent "L" 4 "R" "S" "r" 18 1509 1509 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r296
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r296,r15
@@ -8555,11 +8555,11 @@ l13440bexprend:
    load r18,"primary_address"
    .traceevent "L" 4 "R" "S" "r" 18 1517 1517 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r128
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r128,r15
@@ -8603,11 +8603,11 @@ l13468bexprend:
    load r18,"secondary_address"
    .traceevent "L" 4 "R" "S" "r" 18 1525 1525 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r128
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r128,r15
@@ -8651,11 +8651,11 @@ l13496bexprend:
    load r18,"contact"
    .traceevent "L" 4 "R" "S" "r" 18 1533 1533 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r134
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r134,r15
@@ -8699,11 +8699,11 @@ l13524bexprend:
    load r18,"audit"
    .traceevent "L" 4 "R" "S" "r" 18 1541 1541 0 "" ""
    load r12,6
-   settp r1,256
+   setflags r1,256
    swap r13,r1
    swap r15,r140
-   settp r16,768
-   settp r17,256
+   setflags r16,768
+   setflags r17,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r12,r18,768
    swap r1,r13
    swap r140,r15
@@ -8747,11 +8747,11 @@ l13552bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1549 1549 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r494
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r494,r21
@@ -8795,11 +8795,11 @@ l13580bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1557 1557 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r488
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r488,r21
@@ -8843,11 +8843,11 @@ l13608bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1565 1565 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r482
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r482,r21
@@ -8891,11 +8891,11 @@ l13636bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1573 1573 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r500
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r500,r21
@@ -8939,11 +8939,11 @@ l13664bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1581 1581 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r722
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r722,r21
@@ -8987,11 +8987,11 @@ l13692bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1589 1589 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r728
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r728,r21
@@ -9035,11 +9035,11 @@ l13720bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1597 1597 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r638
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r638,r21
@@ -9083,11 +9083,11 @@ l13748bexprend:
    load r24,""
    .traceevent "L" 4 "R" "S" "r" 24 1605 1605 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r764
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r764,r21
@@ -9131,11 +9131,11 @@ l13776bexprend:
    load r24,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 24 1613 1613 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r296
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r296,r21
@@ -9179,11 +9179,11 @@ l13804bexprend:
    load r24,"review_date"
    .traceevent "L" 4 "R" "S" "r" 24 1621 1621 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r296
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r296,r21
@@ -9227,11 +9227,11 @@ l13832bexprend:
    load r24,"audit"
    .traceevent "L" 4 "R" "S" "r" 24 1629 1629 0 "" ""
    load r18,6
-   settp r1,256
+   setflags r1,256
    swap r19,r1
    swap r21,r140
-   settp r22,768
-   settp r23,256
+   setflags r22,768
+   setflags r23,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r18,r24,768
    swap r1,r19
    swap r140,r21
@@ -9275,11 +9275,11 @@ l13860bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1637 1637 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r746
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r746,r27
@@ -9323,11 +9323,11 @@ l13888bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1645 1645 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r740
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r740,r27
@@ -9371,11 +9371,11 @@ l13916bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1653 1653 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r752
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r752,r27
@@ -9419,11 +9419,11 @@ l13944bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1661 1661 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r758
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r758,r27
@@ -9467,11 +9467,11 @@ l13972bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1669 1669 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r206
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r206,r27
@@ -9515,11 +9515,11 @@ l14000bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1677 1677 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r392
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r392,r27
@@ -9563,11 +9563,11 @@ l14028bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1685 1685 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r236
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r236,r27
@@ -9611,11 +9611,11 @@ l14056bexprend:
    load r30,""
    .traceevent "L" 4 "R" "S" "r" 30 1693 1693 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r224
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r224,r27
@@ -9659,11 +9659,11 @@ l14084bexprend:
    load r30,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 30 1701 1701 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r296
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r296,r27
@@ -9707,11 +9707,11 @@ l14112bexprend:
    load r30,"review_date"
    .traceevent "L" 4 "R" "S" "r" 30 1709 1709 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r296
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r296,r27
@@ -9755,11 +9755,11 @@ l14140bexprend:
    load r30,"primary_address"
    .traceevent "L" 4 "R" "S" "r" 30 1717 1717 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r128
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r128,r27
@@ -9803,11 +9803,11 @@ l14168bexprend:
    load r30,"secondary_address"
    .traceevent "L" 4 "R" "S" "r" 30 1725 1725 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r128
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r128,r27
@@ -9851,11 +9851,11 @@ l14196bexprend:
    load r30,"contact"
    .traceevent "L" 4 "R" "S" "r" 30 1733 1733 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r134
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r134,r27
@@ -9899,11 +9899,11 @@ l14224bexprend:
    load r30,"audit"
    .traceevent "L" 4 "R" "S" "r" 30 1741 1741 0 "" ""
    load r24,6
-   settp r1,256
+   setflags r1,256
    swap r25,r1
    swap r27,r140
-   settp r28,768
-   settp r29,256
+   setflags r28,768
+   setflags r29,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r24,r30,768
    swap r1,r25
    swap r140,r27
@@ -9947,11 +9947,11 @@ l14252bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1749 1749 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r494
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r494,r33
@@ -9995,11 +9995,11 @@ l14280bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1757 1757 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r746
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r746,r33
@@ -10043,11 +10043,11 @@ l14308bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1765 1765 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r524
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r524,r33
@@ -10091,11 +10091,11 @@ l14336bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1773 1773 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r530
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r530,r33
@@ -10139,11 +10139,11 @@ l14364bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1781 1781 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r554
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r554,r33
@@ -10187,11 +10187,11 @@ l14392bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1789 1789 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r560
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r560,r33
@@ -10235,11 +10235,11 @@ l14420bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1797 1797 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r188
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r188,r33
@@ -10283,11 +10283,11 @@ l14448bexprend:
    load r36,""
    .traceevent "L" 4 "R" "S" "r" 36 1805 1805 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r350
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r350,r33
@@ -10331,11 +10331,11 @@ l14476bexprend:
    load r36,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 36 1813 1813 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r296
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r296,r33
@@ -10379,11 +10379,11 @@ l14504bexprend:
    load r36,"review_date"
    .traceevent "L" 4 "R" "S" "r" 36 1821 1821 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r296
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r296,r33
@@ -10427,11 +10427,11 @@ l14532bexprend:
    load r36,"audit"
    .traceevent "L" 4 "R" "S" "r" 36 1829 1829 0 "" ""
    load r30,6
-   settp r1,256
+   setflags r1,256
    swap r31,r1
    swap r33,r140
-   settp r34,768
-   settp r35,256
+   setflags r34,768
+   setflags r35,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r30,r36,768
    swap r1,r31
    swap r140,r33
@@ -10475,11 +10475,11 @@ l14560bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1837 1837 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r506
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r506,r39
@@ -10523,11 +10523,11 @@ l14588bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1845 1845 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r668
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r668,r39
@@ -10571,11 +10571,11 @@ l14616bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1853 1853 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r200
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r200,r39
@@ -10619,11 +10619,11 @@ l14644bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1861 1861 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r518
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r518,r39
@@ -10667,11 +10667,11 @@ l14672bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1869 1869 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r266
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r266,r39
@@ -10715,11 +10715,11 @@ l14700bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1877 1877 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r650
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r650,r39
@@ -10763,11 +10763,11 @@ l14728bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1885 1885 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r680
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r680,r39
@@ -10811,11 +10811,11 @@ l14756bexprend:
    load r42,""
    .traceevent "L" 4 "R" "S" "r" 42 1893 1893 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r710
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r710,r39
@@ -10859,11 +10859,11 @@ l14784bexprend:
    load r42,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 42 1901 1901 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r296
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r296,r39
@@ -10907,11 +10907,11 @@ l14812bexprend:
    load r42,"review_date"
    .traceevent "L" 4 "R" "S" "r" 42 1909 1909 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r296
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r296,r39
@@ -10955,11 +10955,11 @@ l14840bexprend:
    load r42,"settlement_amount"
    .traceevent "L" 4 "R" "S" "r" 42 1917 1917 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r146
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r146,r39
@@ -11003,11 +11003,11 @@ l14868bexprend:
    load r42,"audit"
    .traceevent "L" 4 "R" "S" "r" 42 1925 1925 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r140
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r140,r39
@@ -11051,11 +11051,11 @@ l14896bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1933 1933 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r506
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r506,r45
@@ -11099,11 +11099,11 @@ l14924bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1941 1941 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r380
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r380,r45
@@ -11147,11 +11147,11 @@ l14952bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1949 1949 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r494
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r494,r45
@@ -11195,11 +11195,11 @@ l14980bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1957 1957 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r428
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r428,r45
@@ -11243,11 +11243,11 @@ l15008bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1965 1965 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r728
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r728,r45
@@ -11291,11 +11291,11 @@ l15036bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1973 1973 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r692
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r692,r45
@@ -11339,11 +11339,11 @@ l15064bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1981 1981 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r374
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r374,r45
@@ -11387,11 +11387,11 @@ l15092bexprend:
    load r48,""
    .traceevent "L" 4 "R" "S" "r" 48 1989 1989 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r386
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r386,r45
@@ -11435,11 +11435,11 @@ l15120bexprend:
    load r48,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 48 1997 1997 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r296
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r296,r45
@@ -11483,11 +11483,11 @@ l15148bexprend:
    load r48,"review_date"
    .traceevent "L" 4 "R" "S" "r" 48 2005 2005 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r296
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r296,r45
@@ -11531,11 +11531,11 @@ l15176bexprend:
    load r48,"audit"
    .traceevent "L" 4 "R" "S" "r" 48 2013 2013 0 "" ""
    load r42,6
-   settp r1,256
+   setflags r1,256
    swap r43,r1
    swap r45,r140
-   settp r46,768
-   settp r47,256
+   setflags r46,768
+   setflags r47,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r42,r48,768
    swap r1,r43
    swap r140,r45
@@ -11579,11 +11579,11 @@ l15204bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2021 2021 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r596
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r596,r51
@@ -11627,11 +11627,11 @@ l15232bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2029 2029 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r284
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r284,r51
@@ -11675,11 +11675,11 @@ l15260bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2037 2037 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r590
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r590,r51
@@ -11723,11 +11723,11 @@ l15288bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2045 2045 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r434
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r434,r51
@@ -11771,11 +11771,11 @@ l15316bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2053 2053 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r266
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r266,r51
@@ -11819,11 +11819,11 @@ l15344bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2061 2061 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r650
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r650,r51
@@ -11867,11 +11867,11 @@ l15372bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2069 2069 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r680
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r680,r51
@@ -11915,11 +11915,11 @@ l15400bexprend:
    load r54,""
    .traceevent "L" 4 "R" "S" "r" 54 2077 2077 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r710
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r710,r51
@@ -11963,11 +11963,11 @@ l15428bexprend:
    load r54,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 54 2085 2085 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r296
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r296,r51
@@ -12011,11 +12011,11 @@ l15456bexprend:
    load r54,"review_date"
    .traceevent "L" 4 "R" "S" "r" 54 2093 2093 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r296
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r296,r51
@@ -12059,11 +12059,11 @@ l15484bexprend:
    load r54,"settlement_amount"
    .traceevent "L" 4 "R" "S" "r" 54 2101 2101 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r146
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r146,r51
@@ -12107,11 +12107,11 @@ l15512bexprend:
    load r54,"audit"
    .traceevent "L" 4 "R" "S" "r" 54 2109 2109 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r140
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r140,r51
@@ -12155,11 +12155,11 @@ l15540bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2117 2117 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r596
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r596,r57
@@ -12203,11 +12203,11 @@ l15568bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2125 2125 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r380
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r380,r57
@@ -12251,11 +12251,11 @@ l15596bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2133 2133 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r494
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r494,r57
@@ -12299,11 +12299,11 @@ l15624bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2141 2141 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r428
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r428,r57
@@ -12347,11 +12347,11 @@ l15652bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2149 2149 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r728
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r728,r57
@@ -12395,11 +12395,11 @@ l15680bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2157 2157 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r326
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r326,r57
@@ -12443,11 +12443,11 @@ l15708bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2165 2165 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r374
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r374,r57
@@ -12491,11 +12491,11 @@ l15736bexprend:
    load r60,""
    .traceevent "L" 4 "R" "S" "r" 60 2173 2173 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r386
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r386,r57
@@ -12539,11 +12539,11 @@ l15764bexprend:
    load r60,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 60 2181 2181 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r296
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r296,r57
@@ -12587,11 +12587,11 @@ l15792bexprend:
    load r60,"review_date"
    .traceevent "L" 4 "R" "S" "r" 60 2189 2189 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r296
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r296,r57
@@ -12635,11 +12635,11 @@ l15820bexprend:
    load r60,"audit"
    .traceevent "L" 4 "R" "S" "r" 60 2197 2197 0 "" ""
    load r54,6
-   settp r1,256
+   setflags r1,256
    swap r55,r1
    swap r57,r140
-   settp r58,768
-   settp r59,256
+   setflags r58,768
+   setflags r59,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r54,r60,768
    swap r1,r55
    swap r140,r57
@@ -12683,11 +12683,11 @@ l15848bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2205 2205 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r356
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r356,r63
@@ -12731,11 +12731,11 @@ l15876bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2213 2213 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r284
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r284,r63
@@ -12779,11 +12779,11 @@ l15904bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2221 2221 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r596
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r596,r63
@@ -12827,11 +12827,11 @@ l15932bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2229 2229 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r362
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r362,r63
@@ -12875,11 +12875,11 @@ l15960bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2237 2237 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r266
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r266,r63
@@ -12923,11 +12923,11 @@ l15988bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2245 2245 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r650
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r650,r63
@@ -12971,11 +12971,11 @@ l16016bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2253 2253 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r680
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r680,r63
@@ -13019,11 +13019,11 @@ l16044bexprend:
    load r66,""
    .traceevent "L" 4 "R" "S" "r" 66 2261 2261 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r710
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r710,r63
@@ -13067,11 +13067,11 @@ l16072bexprend:
    load r66,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 66 2269 2269 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r296
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r296,r63
@@ -13115,11 +13115,11 @@ l16100bexprend:
    load r66,"review_date"
    .traceevent "L" 4 "R" "S" "r" 66 2277 2277 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r296
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r296,r63
@@ -13163,11 +13163,11 @@ l16128bexprend:
    load r66,"settlement_amount"
    .traceevent "L" 4 "R" "S" "r" 66 2285 2285 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r146
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r146,r63
@@ -13211,11 +13211,11 @@ l16156bexprend:
    load r66,"audit"
    .traceevent "L" 4 "R" "S" "r" 66 2293 2293 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r140
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r140,r63
@@ -13259,11 +13259,11 @@ l16184bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2301 2301 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r356
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r356,r69
@@ -13307,11 +13307,11 @@ l16212bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2309 2309 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r380
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r380,r69
@@ -13355,11 +13355,11 @@ l16240bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2317 2317 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r494
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r494,r69
@@ -13403,11 +13403,11 @@ l16268bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2325 2325 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r182
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r182,r69
@@ -13451,11 +13451,11 @@ l16296bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2333 2333 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r728
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r728,r69
@@ -13499,11 +13499,11 @@ l16324bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2341 2341 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r692
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r692,r69
@@ -13547,11 +13547,11 @@ l16352bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2349 2349 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r374
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r374,r69
@@ -13595,11 +13595,11 @@ l16380bexprend:
    load r72,""
    .traceevent "L" 4 "R" "S" "r" 72 2357 2357 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r386
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r386,r69
@@ -13643,11 +13643,11 @@ l16408bexprend:
    load r72,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 72 2365 2365 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r296
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r296,r69
@@ -13691,11 +13691,11 @@ l16436bexprend:
    load r72,"review_date"
    .traceevent "L" 4 "R" "S" "r" 72 2373 2373 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r296
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r296,r69
@@ -13739,11 +13739,11 @@ l16464bexprend:
    load r72,"audit"
    .traceevent "L" 4 "R" "S" "r" 72 2381 2381 0 "" ""
    load r66,6
-   settp r1,256
+   setflags r1,256
    swap r67,r1
    swap r69,r140
-   settp r70,768
-   settp r71,256
+   setflags r70,768
+   setflags r71,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r66,r72,768
    swap r1,r67
    swap r140,r69
@@ -13787,11 +13787,11 @@ l16492bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2389 2389 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r458
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r458,r75
@@ -13835,11 +13835,11 @@ l16520bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2397 2397 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r356
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r356,r75
@@ -13883,11 +13883,11 @@ l16548bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2405 2405 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r284
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r284,r75
@@ -13931,11 +13931,11 @@ l16576bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2413 2413 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r464
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r464,r75
@@ -13979,11 +13979,11 @@ l16604bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2421 2421 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r452
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r452,r75
@@ -14027,11 +14027,11 @@ l16632bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2429 2429 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r266
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r266,r75
@@ -14075,11 +14075,11 @@ l16660bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2437 2437 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r446
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r446,r75
@@ -14123,11 +14123,11 @@ l16688bexprend:
    load r78,""
    .traceevent "L" 4 "R" "S" "r" 78 2445 2445 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r176
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r176,r75
@@ -14171,11 +14171,11 @@ l16716bexprend:
    load r78,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 78 2453 2453 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r296
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r296,r75
@@ -14219,11 +14219,11 @@ l16744bexprend:
    load r78,"review_date"
    .traceevent "L" 4 "R" "S" "r" 78 2461 2461 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r296
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r296,r75
@@ -14267,11 +14267,11 @@ l16772bexprend:
    load r78,"settlement_amount"
    .traceevent "L" 4 "R" "S" "r" 78 2469 2469 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r146
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r146,r75
@@ -14315,11 +14315,11 @@ l16800bexprend:
    load r78,"audit"
    .traceevent "L" 4 "R" "S" "r" 78 2477 2477 0 "" ""
    load r72,6
-   settp r1,256
+   setflags r1,256
    swap r73,r1
    swap r75,r140
-   settp r76,768
-   settp r77,256
+   setflags r76,768
+   setflags r77,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r72,r78,768
    swap r1,r73
    swap r140,r75
@@ -14363,11 +14363,11 @@ l16828bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2485 2485 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r608
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r608,r81
@@ -14411,11 +14411,11 @@ l16856bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2493 2493 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r596
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r596,r81
@@ -14459,11 +14459,11 @@ l16884bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2501 2501 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r746
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r746,r81
@@ -14507,11 +14507,11 @@ l16912bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2509 2509 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r614
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r614,r81
@@ -14555,11 +14555,11 @@ l16940bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2517 2517 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r212
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r212,r81
@@ -14603,11 +14603,11 @@ l16968bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2525 2525 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r716
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r716,r81
@@ -14651,11 +14651,11 @@ l16996bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2533 2533 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r626
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r626,r81
@@ -14699,11 +14699,11 @@ l17024bexprend:
    load r84,""
    .traceevent "L" 4 "R" "S" "r" 84 2541 2541 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r764
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r764,r81
@@ -14747,11 +14747,11 @@ l17052bexprend:
    load r84,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 84 2549 2549 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r296
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r296,r81
@@ -14795,11 +14795,11 @@ l17080bexprend:
    load r84,"review_date"
    .traceevent "L" 4 "R" "S" "r" 84 2557 2557 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r296
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r296,r81
@@ -14843,11 +14843,11 @@ l17108bexprend:
    load r84,"audit"
    .traceevent "L" 4 "R" "S" "r" 84 2565 2565 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r140
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r140,r81
@@ -14891,11 +14891,11 @@ l17136bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2573 2573 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r608
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r608,r87
@@ -14939,11 +14939,11 @@ l17164bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2581 2581 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r380
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r380,r87
@@ -14987,11 +14987,11 @@ l17192bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2589 2589 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r494
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r494,r87
@@ -15035,11 +15035,11 @@ l17220bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2597 2597 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r620
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r620,r87
@@ -15083,11 +15083,11 @@ l17248bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2605 2605 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r722
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r722,r87
@@ -15131,11 +15131,11 @@ l17276bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2613 2613 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r440
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r440,r87
@@ -15179,11 +15179,11 @@ l17304bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2621 2621 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r386
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r386,r87
@@ -15227,11 +15227,11 @@ l17332bexprend:
    load r90,""
    .traceevent "L" 4 "R" "S" "r" 90 2629 2629 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r188
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r188,r87
@@ -15275,11 +15275,11 @@ l17360bexprend:
    load r90,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 90 2637 2637 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r296
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r296,r87
@@ -15323,11 +15323,11 @@ l17388bexprend:
    load r90,"review_date"
    .traceevent "L" 4 "R" "S" "r" 90 2645 2645 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r296
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r296,r87
@@ -15371,11 +15371,11 @@ l17416bexprend:
    load r90,"audit"
    .traceevent "L" 4 "R" "S" "r" 90 2653 2653 0 "" ""
    load r84,6
-   settp r1,256
+   setflags r1,256
    swap r85,r1
    swap r87,r140
-   settp r88,768
-   settp r89,256
+   setflags r88,768
+   setflags r89,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r84,r90,768
    swap r1,r85
    swap r140,r87
@@ -15419,11 +15419,11 @@ l17444bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2661 2661 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r572
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r572,r93
@@ -15467,11 +15467,11 @@ l17472bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2669 2669 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r596
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r596,r93
@@ -15515,11 +15515,11 @@ l17500bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2677 2677 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r284
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r284,r93
@@ -15563,11 +15563,11 @@ l17528bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2685 2685 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r584
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r584,r93
@@ -15611,11 +15611,11 @@ l17556bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2693 2693 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r578
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r578,r93
@@ -15659,11 +15659,11 @@ l17584bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2701 2701 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r548
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r548,r93
@@ -15707,11 +15707,11 @@ l17612bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2709 2709 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r266
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r266,r93
@@ -15755,11 +15755,11 @@ l17640bexprend:
    load r96,""
    .traceevent "L" 4 "R" "S" "r" 96 2717 2717 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r170
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r170,r93
@@ -15803,11 +15803,11 @@ l17668bexprend:
    load r96,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 96 2725 2725 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r296
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r296,r93
@@ -15851,11 +15851,11 @@ l17696bexprend:
    load r96,"review_date"
    .traceevent "L" 4 "R" "S" "r" 96 2733 2733 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r296
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r296,r93
@@ -15899,11 +15899,11 @@ l17724bexprend:
    load r96,"audit"
    .traceevent "L" 4 "R" "S" "r" 96 2741 2741 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r140
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r140,r93
@@ -15947,11 +15947,11 @@ l17752bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2749 2749 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r572
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r572,r99
@@ -15995,11 +15995,11 @@ l17780bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2757 2757 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r380
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r380,r99
@@ -16043,11 +16043,11 @@ l17808bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2765 2765 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r494
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r494,r99
@@ -16091,11 +16091,11 @@ l17836bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2773 2773 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r566
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r566,r99
@@ -16139,11 +16139,11 @@ l17864bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2781 2781 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r578
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r578,r99
@@ -16187,11 +16187,11 @@ l17892bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2789 2789 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r374
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r374,r99
@@ -16235,11 +16235,11 @@ l17920bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2797 2797 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r386
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r386,r99
@@ -16283,11 +16283,11 @@ l17948bexprend:
    load r102,""
    .traceevent "L" 4 "R" "S" "r" 102 2805 2805 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r188
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r188,r99
@@ -16331,11 +16331,11 @@ l17976bexprend:
    load r102,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 102 2813 2813 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r296
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r296,r99
@@ -16379,11 +16379,11 @@ l18004bexprend:
    load r102,"review_date"
    .traceevent "L" 4 "R" "S" "r" 102 2821 2821 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r296
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r296,r99
@@ -16427,11 +16427,11 @@ l18032bexprend:
    load r102,"audit"
    .traceevent "L" 4 "R" "S" "r" 102 2829 2829 0 "" ""
    load r96,6
-   settp r1,256
+   setflags r1,256
    swap r97,r1
    swap r99,r140
-   settp r100,768
-   settp r101,256
+   setflags r100,768
+   setflags r101,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r96,r102,768
    swap r1,r97
    swap r140,r99
@@ -16475,11 +16475,11 @@ l18060bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2837 2837 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r338
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r338,r105
@@ -16523,11 +16523,11 @@ l18088bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2845 2845 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r332
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r332,r105
@@ -16571,11 +16571,11 @@ l18116bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2853 2853 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r308
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r308,r105
@@ -16619,11 +16619,11 @@ l18144bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2861 2861 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r368
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r368,r105
@@ -16667,11 +16667,11 @@ l18172bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2869 2869 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r344
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r344,r105
@@ -16715,11 +16715,11 @@ l18200bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2877 2877 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r398
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r398,r105
@@ -16763,11 +16763,11 @@ l18228bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2885 2885 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r236
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r236,r105
@@ -16811,11 +16811,11 @@ l18256bexprend:
    load r108,""
    .traceevent "L" 4 "R" "S" "r" 108 2893 2893 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r224
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r224,r105
@@ -16859,11 +16859,11 @@ l18284bexprend:
    load r108,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 108 2901 2901 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r296
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r296,r105
@@ -16907,11 +16907,11 @@ l18312bexprend:
    load r108,"review_date"
    .traceevent "L" 4 "R" "S" "r" 108 2909 2909 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r296
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r296,r105
@@ -16955,11 +16955,11 @@ l18340bexprend:
    load r108,"primary_address"
    .traceevent "L" 4 "R" "S" "r" 108 2917 2917 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r128
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r128,r105
@@ -17003,11 +17003,11 @@ l18368bexprend:
    load r108,"secondary_address"
    .traceevent "L" 4 "R" "S" "r" 108 2925 2925 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r128
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r128,r105
@@ -17051,11 +17051,11 @@ l18396bexprend:
    load r108,"contact"
    .traceevent "L" 4 "R" "S" "r" 108 2933 2933 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r134
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r134,r105
@@ -17099,11 +17099,11 @@ l18424bexprend:
    load r108,"audit"
    .traceevent "L" 4 "R" "S" "r" 108 2941 2941 0 "" ""
    load r102,6
-   settp r1,256
+   setflags r1,256
    swap r103,r1
    swap r105,r140
-   settp r106,768
-   settp r107,256
+   setflags r106,768
+   setflags r107,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r102,r108,768
    swap r1,r103
    swap r140,r105
@@ -17147,11 +17147,11 @@ l18452bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2949 2949 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r308
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r308,r111
@@ -17195,11 +17195,11 @@ l18480bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2957 2957 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r302
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r302,r111
@@ -17243,11 +17243,11 @@ l18508bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2965 2965 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r314
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r314,r111
@@ -17291,11 +17291,11 @@ l18536bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2973 2973 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r398
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r398,r111
@@ -17339,11 +17339,11 @@ l18564bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2981 2981 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r242
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r242,r111
@@ -17387,11 +17387,11 @@ l18592bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2989 2989 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r194
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r194,r111
@@ -17435,11 +17435,11 @@ l18620bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 2997 2997 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r236
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r236,r111
@@ -17483,11 +17483,11 @@ l18648bexprend:
    load r114,""
    .traceevent "L" 4 "R" "S" "r" 114 3005 3005 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r224
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r224,r111
@@ -17531,11 +17531,11 @@ l18676bexprend:
    load r114,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 114 3013 3013 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r296
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r296,r111
@@ -17579,11 +17579,11 @@ l18704bexprend:
    load r114,"review_date"
    .traceevent "L" 4 "R" "S" "r" 114 3021 3021 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r296
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r296,r111
@@ -17627,11 +17627,11 @@ l18732bexprend:
    load r114,"audit"
    .traceevent "L" 4 "R" "S" "r" 114 3029 3029 0 "" ""
    load r108,6
-   settp r1,256
+   setflags r1,256
    swap r109,r1
    swap r111,r140
-   settp r112,768
-   settp r113,256
+   setflags r112,768
+   setflags r113,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r108,r114,768
    swap r1,r109
    swap r140,r111
@@ -17675,11 +17675,11 @@ l18760bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3037 3037 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r410
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r410,r117
@@ -17723,11 +17723,11 @@ l18788bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3045 3045 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r494
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r494,r117
@@ -17771,11 +17771,11 @@ l18816bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3053 3053 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r746
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r746,r117
@@ -17819,11 +17819,11 @@ l18844bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3061 3061 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r422
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r422,r117
@@ -17867,11 +17867,11 @@ l18872bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3069 3069 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r416
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r416,r117
@@ -17915,11 +17915,11 @@ l18900bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3077 3077 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r632
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r632,r117
@@ -17963,11 +17963,11 @@ l18928bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3085 3085 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r320
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r320,r117
@@ -18011,11 +18011,11 @@ l18956bexprend:
    load r120,""
    .traceevent "L" 4 "R" "S" "r" 120 3093 3093 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r542
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r542,r117
@@ -18059,11 +18059,11 @@ l18984bexprend:
    load r120,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 120 3101 3101 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r296
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r296,r117
@@ -18107,11 +18107,11 @@ l19012bexprend:
    load r120,"review_date"
    .traceevent "L" 4 "R" "S" "r" 120 3109 3109 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r296
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r296,r117
@@ -18155,11 +18155,11 @@ l19040bexprend:
    load r120,"audit"
    .traceevent "L" 4 "R" "S" "r" 120 3117 3117 0 "" ""
    load r114,6
-   settp r1,256
+   setflags r1,256
    swap r115,r1
    swap r117,r140
-   settp r118,768
-   settp r119,256
+   setflags r118,768
+   setflags r119,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r114,r120,768
    swap r1,r115
    swap r140,r117
@@ -18203,11 +18203,11 @@ l19068bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3125 3125 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r152
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r152,r123
@@ -18251,11 +18251,11 @@ l19096bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3133 3133 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r284
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r284,r123
@@ -18299,11 +18299,11 @@ l19124bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3141 3141 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r494
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r494,r123
@@ -18347,11 +18347,11 @@ l19152bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3149 3149 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r158
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r158,r123
@@ -18395,11 +18395,11 @@ l19180bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3157 3157 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r266
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r266,r123
@@ -18443,11 +18443,11 @@ l19208bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3165 3165 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r728
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r728,r123
@@ -18491,11 +18491,11 @@ l19236bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3173 3173 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r404
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r404,r123
@@ -18539,11 +18539,11 @@ l19264bexprend:
    load r126,""
    .traceevent "L" 4 "R" "S" "r" 126 3181 3181 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r326
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r326,r123
@@ -18587,11 +18587,11 @@ l19292bexprend:
    load r126,"effective_date"
    .traceevent "L" 4 "R" "S" "r" 126 3189 3189 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r296
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r296,r123
@@ -18635,11 +18635,11 @@ l19320bexprend:
    load r126,"review_date"
    .traceevent "L" 4 "R" "S" "r" 126 3197 3197 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r296
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r296,r123
@@ -18683,11 +18683,11 @@ l19348bexprend:
    load r126,"settlement_amount"
    .traceevent "L" 4 "R" "S" "r" 126 3205 3205 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r146
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r146,r123
@@ -18731,11 +18731,11 @@ l19376bexprend:
    load r126,"audit"
    .traceevent "L" 4 "R" "S" "r" 126 3213 3213 0 "" ""
    load r120,6
-   settp r1,256
+   setflags r1,256
    swap r121,r1
    swap r123,r140
-   settp r124,768
-   settp r125,256
+   setflags r124,768
+   setflags r125,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r120,r126,768
    swap r1,r121
    swap r140,r123
@@ -18779,11 +18779,11 @@ l19404bexprend:
    load r42,"line"
    .traceevent "L" 4 "R" "S" "r" 42 3221 3221 0 "" ""
    load r36,6
-   settp r1,256
+   setflags r1,256
    swap r37,r1
    swap r39,r44
-   settp r40,768
-   settp r41,256
+   setflags r40,768
+   setflags r41,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r36,r42,768
    swap r1,r37
    swap r44,r39
@@ -18827,11 +18827,11 @@ l19432bexprend:
    load r54,"line"
    .traceevent "L" 4 "R" "S" "r" 54 3229 3229 0 "" ""
    load r48,6
-   settp r1,256
+   setflags r1,256
    swap r49,r1
    swap r51,r56
-   settp r52,768
-   settp r53,256
+   setflags r52,768
+   setflags r53,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r48,r54,768
    swap r1,r49
    swap r56,r51
@@ -18875,11 +18875,11 @@ l19460bexprend:
    load r66,"line"
    .traceevent "L" 4 "R" "S" "r" 66 3237 3237 0 "" ""
    load r60,6
-   settp r1,256
+   setflags r1,256
    swap r61,r1
    swap r63,r68
-   settp r64,768
-   settp r65,256
+   setflags r64,768
+   setflags r65,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r60,r66,768
    swap r1,r61
    swap r68,r63
@@ -18923,11 +18923,11 @@ l19488bexprend:
    load r84,"line"
    .traceevent "L" 4 "R" "S" "r" 84 3245 3245 0 "" ""
    load r78,6
-   settp r1,256
+   setflags r1,256
    swap r79,r1
    swap r81,r86
-   settp r82,768
-   settp r83,256
+   setflags r82,768
+   setflags r83,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r78,r84,768
    swap r1,r79
    swap r86,r81
@@ -18971,11 +18971,11 @@ l19516bexprend:
    load r96,"line"
    .traceevent "L" 4 "R" "S" "r" 96 3253 3253 0 "" ""
    load r90,6
-   settp r1,256
+   setflags r1,256
    swap r91,r1
    swap r93,r98
-   settp r94,768
-   settp r95,256
+   setflags r94,768
+   setflags r95,256
    settpcall r828,§data_datadictionary.datadictionary.addreference(),r90,r96,768
    swap r1,r91
    swap r98,r93
@@ -19046,11 +19046,11 @@ l6524iffalse:
    .traceevent "L" 4 "R" "S" "r" 768 3269 3269 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 769 3269 3269 0 "rows" ""
    load r765,6
-   settp r1,256
+   setflags r1,256
    swap r766,r1
-   settp r767,768
-   settp r768,768
-   settp r770,0
+   setflags r767,768
+   setflags r768,768
+   setflags r770,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r765,r771,512
    swap r1,r766
    .traceevent "F" 4 "R" "I" "r" 834 3269 3269 0 "executecommand" ""
@@ -19100,8 +19100,8 @@ l19572bexprend:
    .traceevent "V" 6 "R" "S" "r" 769 3279 3279 0 "rows" ""
    .traceevent "V" 6 "R" "S" "r" 828 3279 3279 0 "formatted" ""
    load r772,3
-   settp r773,256
-   settp r769,256
+   setflags r773,256
+   setflags r769,256
    swap r774,r769
    swapcall r830,§data_datadictionaryreport.datadictionaryreport.formatmembers(),r772,r828,r775
    swap r769,r774
@@ -19172,7 +19172,7 @@ l6585doinc:
 l6585doend:
    .meta "data_dictionary_trading.main.i"
 l6598iffalse:
-   endlife r828
+   refexpire r828
    .meta "data_dictionary_trading.main.format_rc"
    .meta "data_dictionary_trading.main.formatted"
 l6599iffalse:
@@ -19188,11 +19188,11 @@ l6599iffalse:
    .traceevent "L" 4 "R" "S" "r" 779 3300 3300 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 780 3300 3300 0 "record_rows" ""
    load r776,6
-   settp r1,256
+   setflags r1,256
    swap r777,r1
-   settp r778,768
-   settp r779,768
-   settp r781,0
+   setflags r778,768
+   setflags r779,768
+   setflags r781,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r776,r782,512
    swap r1,r777
    .traceevent "F" 4 "R" "I" "r" 834 3300 3300 0 "executecommand" ""
@@ -19242,8 +19242,8 @@ l19616bexprend:
    .traceevent "V" 6 "R" "S" "r" 780 3310 3310 0 "record_rows" ""
    .traceevent "V" 6 "R" "S" "r" 828 3310 3310 0 "formatted" ""
    load r772,3
-   settp r773,256
-   settp r780,256
+   setflags r773,256
+   setflags r780,256
    swap r774,r780
    swapcall r830,§data_datadictionaryreport.datadictionaryreport.formatmembers(),r772,r828,r775
    swap r780,r774
@@ -19314,7 +19314,7 @@ l6656doinc:
 l6656doend:
    .meta "data_dictionary_trading.main.i"
 l6669iffalse:
-   endlife r828
+   refexpire r828
    .meta "data_dictionary_trading.main.format_rc"
    .meta "data_dictionary_trading.main.formatted"
 l6670iffalse:
@@ -19330,11 +19330,11 @@ l6670iffalse:
    .traceevent "L" 4 "R" "S" "r" 786 3331 3331 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 787 3331 3331 0 "alias_rows" ""
    load r783,6
-   settp r1,256
+   setflags r1,256
    swap r784,r1
-   settp r785,768
-   settp r786,768
-   settp r788,0
+   setflags r785,768
+   setflags r786,768
+   setflags r788,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r783,r789,512
    swap r1,r784
    .traceevent "F" 4 "R" "I" "r" 834 3331 3331 0 "executecommand" ""
@@ -19417,11 +19417,11 @@ l6716iffalse:
    .traceevent "L" 4 "R" "S" "r" 793 3350 3350 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 794 3350 3350 0 "successors" ""
    load r790,6
-   settp r1,256
+   setflags r1,256
    swap r791,r1
-   settp r792,768
-   settp r793,768
-   settp r795,0
+   setflags r792,768
+   setflags r793,768
+   setflags r795,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r790,r796,512
    swap r1,r791
    .traceevent "F" 4 "R" "I" "r" 834 3350 3350 0 "executecommand" ""
@@ -19504,11 +19504,11 @@ l6762iffalse:
    .traceevent "L" 4 "R" "S" "r" 800 3369 3369 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 801 3369 3369 0 "callers" ""
    load r797,6
-   settp r1,256
+   setflags r1,256
    swap r798,r1
-   settp r799,768
-   settp r800,768
-   settp r802,0
+   setflags r799,768
+   setflags r800,768
+   setflags r802,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r797,r803,512
    swap r1,r798
    .traceevent "F" 4 "R" "I" "r" 834 3369 3369 0 "executecommand" ""
@@ -19591,11 +19591,11 @@ l6808iffalse:
    .traceevent "L" 4 "R" "S" "r" 807 3388 3388 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 808 3388 3388 0 "customer_links" ""
    load r804,6
-   settp r1,256
+   setflags r1,256
    swap r805,r1
-   settp r806,768
-   settp r807,768
-   settp r809,0
+   setflags r806,768
+   setflags r807,768
+   setflags r809,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r804,r810,512
    swap r1,r805
    .traceevent "F" 4 "R" "I" "r" 834 3388 3388 0 "executecommand" ""
@@ -19645,8 +19645,8 @@ l19726bexprend:
    .traceevent "V" 6 "R" "S" "r" 808 3398 3398 0 "customer_links" ""
    .traceevent "V" 6 "R" "S" "r" 828 3398 3398 0 "formatted" ""
    load r772,3
-   settp r773,256
-   settp r808,256
+   setflags r773,256
+   setflags r808,256
    swap r774,r808
    swapcall r830,§data_datadictionaryreport.datadictionaryreport.formatoccurrences(),r772,r828,r775
    swap r808,r774
@@ -19717,7 +19717,7 @@ l6865doinc:
 l6865doend:
    .meta "data_dictionary_trading.main.i"
 l6878iffalse:
-   endlife r828
+   refexpire r828
    .meta "data_dictionary_trading.main.format_rc"
    .meta "data_dictionary_trading.main.formatted"
 l6879iffalse:
@@ -19733,11 +19733,11 @@ l6879iffalse:
    .traceevent "L" 4 "R" "S" "r" 814 3419 3419 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 815 3419 3419 0 "address_links" ""
    load r811,6
-   settp r1,256
+   setflags r1,256
    swap r812,r1
-   settp r813,768
-   settp r814,768
-   settp r816,0
+   setflags r813,768
+   setflags r814,768
+   setflags r816,0
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r811,r817,512
    swap r1,r812
    .traceevent "F" 4 "R" "I" "r" 834 3419 3419 0 "executecommand" ""
@@ -19787,8 +19787,8 @@ l19770bexprend:
    .traceevent "V" 6 "R" "S" "r" 815 3429 3429 0 "address_links" ""
    .traceevent "V" 6 "R" "S" "r" 828 3429 3429 0 "formatted" ""
    load r772,3
-   settp r773,256
-   settp r815,256
+   setflags r773,256
+   setflags r815,256
    swap r774,r815
    swapcall r830,§data_datadictionaryreport.datadictionaryreport.formatoccurrences(),r772,r828,r775
    swap r815,r774
@@ -19859,7 +19859,7 @@ l6936doinc:
 l6936doend:
    .meta "data_dictionary_trading.main.i"
 l6949iffalse:
-   endlife r828
+   refexpire r828
    .meta "data_dictionary_trading.main.format_rc"
    .meta "data_dictionary_trading.main.formatted"
 l6950iffalse:
@@ -19879,11 +19879,11 @@ l6950iffalse:
    load r824,"contains"
    .traceevent "L" 4 "R" "S" "r" 824 3450 3450 0 "" ""
    load r818,6
-   settp r1,256
+   setflags r1,256
    swap r819,r1
-   settp r820,768
-   settp r821,768
-   settp r823,256
+   setflags r820,768
+   setflags r821,768
+   setflags r823,256
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r818,r824,768
    swap r1,r819
    .traceevent "F" 4 "R" "I" "r" 834 3450 3450 0 "executecommand" ""
@@ -19935,8 +19935,8 @@ l19814bexprend:
    load r776,8
    .traceevent "L" 4 "R" "I" "r" 776 3460 3460 0 "" ""
    load r772,4
-   settp r773,256
-   settp r822,256
+   setflags r773,256
+   setflags r822,256
    swap r774,r822
    swap r775,r828
    settpcall r830,§data_datadictionaryreport.datadictionaryreport.formatnested(),r772,r776,256
@@ -20008,7 +20008,7 @@ l7010doinc:
 l7010doend:
    .meta "data_dictionary_trading.main.i"
 l7023iffalse:
-   endlife r828
+   refexpire r828
    .meta "data_dictionary_trading.main.format_rc"
    .meta "data_dictionary_trading.main.formatted"
 l7024iffalse:
@@ -20030,11 +20030,11 @@ l7024iffalse:
    load r831,"contains"
    .traceevent "L" 4 "R" "S" "r" 831 3482 3482 0 "" ""
    load r825,6
-   settp r1,256
+   setflags r1,256
    swap r826,r1
-   settp r827,768
-   settp r828,768
-   settp r830,256
+   setflags r827,768
+   setflags r828,768
+   setflags r830,256
    settpcall r834,§data_datadictionary.datadictionary.executecommand(),r825,r831,768
    swap r1,r826
    .traceevent "F" 4 "R" "I" "r" 834 3482 3482 0 "executecommand" ""
@@ -20086,8 +20086,8 @@ l19858bexprend:
    load r776,8
    .traceevent "L" 4 "R" "I" "r" 776 3492 3492 0 "" ""
    load r772,4
-   settp r773,256
-   settp r829,256
+   setflags r773,256
+   setflags r829,256
    swap r774,r829
    swap r775,r828
    settpcall r830,§data_datadictionaryreport.datadictionaryreport.formatnested(),r772,r776,256
@@ -20159,7 +20159,7 @@ l7086doinc:
 l7086doend:
    .meta "data_dictionary_trading.main.i"
 l7099iffalse:
-   endlife r828
+   refexpire r828
    .meta "data_dictionary_trading.main.format_rc"
    .meta "data_dictionary_trading.main.formatted"
 l7100iffalse:

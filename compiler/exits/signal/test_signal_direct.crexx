@@ -100,7 +100,7 @@ test_handler: procedure = .int
   result = sx.process(tokens)
   if check_equal("signal handler process", "REPLACE", result.get_status()) = 0 then failures = failures + 1
   replacement = join_result_lines(result)
-  if check_contains("signal handler sigcalla", replacement, 'assembler sigcalla __rxsignal_handle_problem(),"ERROR"') = 0 then failures = failures + 1
+  if check_contains("signal handler sigtrap", replacement, 'assembler sigtrap __rxsignal_handle_problem(),"ERROR"') = 0 then failures = failures + 1
 
   return failures
 

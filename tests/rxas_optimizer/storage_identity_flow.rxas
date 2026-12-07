@@ -36,7 +36,7 @@ identity_loop_stable_head:
     ret
 
 identity_attribute_loop() .locals=4
-    linkattr1 r1,r0,1
+    attrlink r1,r0,1
 identity_attribute_loop_head:
     link r2,r1
     brt identity_attribute_loop_head,a0
@@ -57,7 +57,7 @@ identity_alias_self_copy() .locals=3
     ret
 
 identity_cri13_shape() .locals=43
-    linkattr1 r39,a1,8
+    attrlink r39,a1,8
     copy r31,r39
     unlink r39
     copy r40,r31
@@ -75,7 +75,7 @@ identity_signal_handler_done:
     ret
 
 identity_reference_unknown() .locals=3
-    linkref r1,r0
+    reflink r1,r0
     link r2,r1
     unlink r1
     ret

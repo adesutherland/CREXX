@@ -16,7 +16,7 @@ main() .locals=16
     /* The CLI root receives one argv array, including when it is empty. */
     getattrs r0,a1,0
     bne linked_cases,r0,1
-    linkattr1 r15,a1,1
+    attrlink r15,a1,1
     seq r0,r15,"census"
     unlink r15
     brt canonical_cases,r0
@@ -53,12 +53,12 @@ canonical_cases:
     load r1,"scalar"
 
     setattrs r2,1
-    linkattr1 r3,r2,1
+    attrlink r3,r2,1
     load r3,"attribute"
 
     load r4,"referent"
-    mkref r5,r4
-    linkref r6,r5
+    refmake r5,r4
+    reflink r6,r5
 
     load r7,3
     sigbr caught,"INVALID_ARGUMENTS"
@@ -77,7 +77,7 @@ caught:
 
     load r3,"attribute-updated"
     unlink r3
-    linkattr1 r11,r2,1
+    attrlink r11,r2,1
     seq r0,r11,"attribute-updated"
     unlink r11
     brf fail_attribute,r0
@@ -144,11 +144,11 @@ nested_argument_caught:
  * Its owned base is absent, and no call preparation swap needs reversing. */
 linked_receiver() .locals=7
     load r1,"receiver"
-    mkref r2,r1
-    linkref r5,r2
+    refmake r2,r1
+    reflink r5,r2
     load r4,1
     sigbr linked_receiver_caught,"INVALID_ARGUMENTS"
-    settp r5,256
+    setflags r5,256
     call r0,mutate_one(),r4
     ret 0
 linked_receiver_caught:
@@ -318,7 +318,7 @@ fused_linked_window() .locals=8
     load r4,1
     sigbr fused_caught,"INVALID_ARGUMENTS"
     brf fused_plain,a1
-    settp r5,256
+    setflags r5,256
     swap r5,r2
     call r0,mutate_one(),r4
     swap r5,r2
@@ -346,7 +346,7 @@ factory_linked_window() .locals=8
     load r4,1
     sigbr factory_caught,"FUNCTION_NOT_FOUND"
     swap r5,r2
-    srcfprocsel r0,"rxsig1|unwind_missing.shape|.shape|value=.string",r4
+    resolvefactory r0,"rxsig1|unwind_missing.shape|.shape|value=.string",r4
     swap r5,r2
     ret 0
 factory_caught:

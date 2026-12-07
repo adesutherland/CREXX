@@ -13,7 +13,7 @@ main() .locals=8
    null r0
    .srcstep 2 2 17 "arg_semantics_array.crexx" 6 3 17 "  arr[1] = \"red\""
    minattrs r0,1
-   linkattr1 r1,r0,1
+   attrlink r1,r0,1
    load r2,"red"
    .traceevent "L" 4 "R" "S" "r" 2 2 2 0 "" ""
    scopy r1,r2
@@ -21,7 +21,7 @@ main() .locals=8
    unlink r1
    .srcstep 3 3 17 "arg_semantics_array.crexx" 7 3 18 "  arr[2] = \"blue\""
    minattrs r0,2
-   linkattr1 r2,r0,2
+   attrlink r2,r0,2
    load r1,"blue"
    .traceevent "L" 4 "R" "S" "r" 1 3 3 0 "" ""
    scopy r2,r1
@@ -34,20 +34,20 @@ main() .locals=8
    copy r2,r0
    .srcstep 5 5 17 "arg_semantics_array.crexx" 19 3 36 "  return value[1] || \":\" || value[2]"
    minattrs r2,1
-   linkattr1 r1,r2,1
+   attrlink r1,r2,1
    .traceevent "V" 6 "R" "S" "r" 1 7 7 0 "value" ""
    concat r3,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""
    minattrs r2,2
-   linkattr1 r4,r2,2
+   attrlink r4,r2,2
    .traceevent "V" 6 "R" "S" "r" 4 7 7 0 "value" ""
    concat r3,r3,r4
    unlink r4
    .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""
    scopy r5,r3
 l184bexprend:
-   endlife r2
+   refexpire r2
    concat r5,"array-read=",r5
    .traceevent "O" 4 "R" "S" "r" 5 7 7 0 "" ""
    say r5
@@ -58,13 +58,13 @@ l184bexprend:
    copy r5,r0
    .srcstep 14 14 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
    minattrs r5,1
-   linkattr1 r4,r5,1
+   attrlink r4,r5,1
    .srcstep 13 13 17 "arg_semantics_array.crexx" 23 14 19 "  value[1] = upper(value[1])"
    .meta "arg_semantics_array.main.result"="b" ".string" r3
    .srcstep 9 9 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 10 10 33 "arg_semantics_array.crexx" 23 19 19 "  value[1] = upper(value[1])"
    minattrs r5,1
-   linkattr1 r1,r5,1
+   attrlink r1,r5,1
    .traceevent "V" 6 "R" "S" "r" 1 10 10 0 "value" ""
    scopy r2,r1
    .traceevent "A" 6 "R" "S" "r" 2 10 10 0 "string" ""
@@ -82,7 +82,7 @@ l329bexprend:
    unlink r4
    .srcstep 15 15 17 "arg_semantics_array.crexx" 24 3 21 "  value[2] = \"local\""
    minattrs r5,2
-   linkattr1 r4,r5,2
+   attrlink r4,r5,2
    load r3,"local"
    .traceevent "L" 4 "R" "S" "r" 3 15 15 0 "" ""
    scopy r4,r3
@@ -90,26 +90,26 @@ l329bexprend:
    unlink r4
    .srcstep 16 16 17 "arg_semantics_array.crexx" 25 3 36 "  return value[1] || \":\" || value[2]"
    minattrs r5,1
-   linkattr1 r4,r5,1
+   attrlink r4,r5,1
    .traceevent "V" 6 "R" "S" "r" 4 18 18 0 "value" ""
    concat r3,r4,":"
    unlink r4
    .traceevent "O" 4 "R" "S" "r" 3 18 18 0 "" ""
    minattrs r5,2
-   linkattr1 r2,r5,2
+   attrlink r2,r5,2
    .traceevent "V" 6 "R" "S" "r" 2 18 18 0 "value" ""
    concat r3,r3,r2
    unlink r2
    .traceevent "O" 4 "R" "S" "r" 3 18 18 0 "" ""
    scopy r1,r3
 l200bexprend:
-   endlife r5
+   refexpire r5
    concat r5,"array-mut=",r1
    .traceevent "O" 4 "R" "S" "r" 5 18 18 0 "" ""
    say r5
    .srcstep 19 19 17 "arg_semantics_array.crexx" 11 3 47 "  say \"array-after=\" || arr[1] || \":\" || arr[2]"
    minattrs r0,1
-   linkattr1 r5,r0,1
+   attrlink r5,r0,1
    .traceevent "V" 6 "R" "S" "r" 5 19 19 0 "arr" ""
    concat r4,"array-after=",r5
    unlink r5
@@ -117,7 +117,7 @@ l200bexprend:
    concat r4,r4,":"
    .traceevent "O" 4 "R" "S" "r" 4 19 19 0 "" ""
    minattrs r0,2
-   linkattr1 r3,r0,2
+   attrlink r3,r0,2
    .traceevent "V" 6 "R" "S" "r" 3 19 19 0 "arr" ""
    concat r4,r4,r3
    unlink r3
@@ -135,7 +135,7 @@ l200bexprend:
    null r4
    .srcstep 22 22 17 "arg_semantics_array.crexx" 35 3 19 "  temp[1] = \"temp\""
    minattrs r4,1
-   linkattr1 r3,r4,1
+   attrlink r3,r4,1
    load r2,"temp"
    .traceevent "L" 4 "R" "S" "r" 2 22 22 0 "" ""
    scopy r3,r2
@@ -143,7 +143,7 @@ l200bexprend:
    unlink r3
    .srcstep 23 23 17 "arg_semantics_array.crexx" 36 3 19 "  temp[2] = \"seed\""
    minattrs r4,2
-   linkattr1 r3,r4,2
+   attrlink r3,r4,2
    load r2,"seed"
    .traceevent "L" 4 "R" "S" "r" 2 23 23 0 "" ""
    scopy r3,r2
@@ -153,7 +153,7 @@ l200bexprend:
    .traceevent "V" 6 "R" "S" "r" 4 26 26 0 "temp" ""
    copy r3,r4
 l250bexprend:
-   endlife r4
+   refexpire r4
    .meta "arg_semantics_array.main.temp"
    copy r6,r3
    .traceevent "A" 6 "R" "S" "r" 6 26 26 0 "__inline_bind_226_0" ""
@@ -162,13 +162,13 @@ l250bexprend:
    copy r5,r6
    .srcstep 33 33 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
    minattrs r5,1
-   linkattr1 r4,r5,1
+   attrlink r4,r5,1
    .srcstep 32 32 17 "arg_semantics_array.crexx" 23 14 19 "  value[1] = upper(value[1])"
    .meta "arg_semantics_array.main.result"="b" ".string" r3
    .srcstep 28 28 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 29 29 33 "arg_semantics_array.crexx" 23 19 19 "  value[1] = upper(value[1])"
    minattrs r5,1
-   linkattr1 r1,r5,1
+   attrlink r1,r5,1
    .traceevent "V" 6 "R" "S" "r" 1 29 29 0 "value" ""
    scopy r2,r1
    .traceevent "A" 6 "R" "S" "r" 2 29 29 0 "string" ""
@@ -186,7 +186,7 @@ l343bexprend:
    unlink r4
    .srcstep 34 34 17 "arg_semantics_array.crexx" 24 3 21 "  value[2] = \"local\""
    minattrs r5,2
-   linkattr1 r4,r5,2
+   attrlink r4,r5,2
    load r3,"local"
    .traceevent "L" 4 "R" "S" "r" 3 34 34 0 "" ""
    scopy r4,r3
@@ -194,20 +194,20 @@ l343bexprend:
    unlink r4
    .srcstep 35 35 17 "arg_semantics_array.crexx" 25 3 36 "  return value[1] || \":\" || value[2]"
    minattrs r5,1
-   linkattr1 r4,r5,1
+   attrlink r4,r5,1
    .traceevent "V" 6 "R" "S" "r" 4 37 37 0 "value" ""
    concat r3,r4,":"
    unlink r4
    .traceevent "O" 4 "R" "S" "r" 3 37 37 0 "" ""
    minattrs r5,2
-   linkattr1 r2,r5,2
+   attrlink r2,r5,2
    .traceevent "V" 6 "R" "S" "r" 2 37 37 0 "value" ""
    concat r3,r3,r2
    unlink r2
    .traceevent "O" 4 "R" "S" "r" 3 37 37 0 "" ""
    scopy r1,r3
 l244bexprend:
-   endlife r5
+   refexpire r5
    .meta "arg_semantics_array.main.__inline_bind_226_0"
    concat r5,"array-temp=",r1
    .traceevent "O" 4 "R" "S" "r" 5 37 37 0 "" ""
@@ -215,7 +215,7 @@ l244bexprend:
    .srcstep 45 45 17 "arg_semantics_array.crexx" 13 3 27 "  call mutateArrayRef(arr)"
    .srcstep 38 38 17 "arg_semantics_array.crexx" 29 3 19 "  value[1] = \"ref\""
    minattrs r0,1
-   linkattr1 r5,r0,1
+   attrlink r5,r0,1
    load r4,"ref"
    .traceevent "L" 4 "R" "S" "r" 4 38 38 0 "" ""
    scopy r5,r4
@@ -223,13 +223,13 @@ l244bexprend:
    unlink r5
    .srcstep 44 44 17 "arg_semantics_array.crexx" 30 3 27 "  value[2] = upper(value[2])"
    minattrs r0,2
-   linkattr1 r5,r0,2
+   attrlink r5,r0,2
    .srcstep 43 43 17 "arg_semantics_array.crexx" 30 14 19 "  value[2] = upper(value[2])"
    .meta "arg_semantics_array.main.result"="b" ".string" r4
    .srcstep 39 39 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 40 40 33 "arg_semantics_array.crexx" 30 19 19 "  value[2] = upper(value[2])"
    minattrs r0,2
-   linkattr1 r2,r0,2
+   attrlink r2,r0,2
    .traceevent "V" 6 "R" "S" "r" 2 40 40 0 "arr" ""
    scopy r3,r2
    .traceevent "A" 6 "R" "S" "r" 3 40 40 0 "string" ""
@@ -247,7 +247,7 @@ l357bexprend:
    unlink r5
    .srcstep 46 46 17 "arg_semantics_array.crexx" 14 3 45 "  say \"array-ref=\" || arr[1] || \":\" || arr[2]"
    minattrs r0,1
-   linkattr1 r5,r0,1
+   attrlink r5,r0,1
    .traceevent "V" 6 "R" "S" "r" 5 46 46 0 "arr" ""
    concat r4,"array-ref=",r5
    unlink r5
@@ -255,7 +255,7 @@ l357bexprend:
    concat r4,r4,":"
    .traceevent "O" 4 "R" "S" "r" 4 46 46 0 "" ""
    minattrs r0,2
-   linkattr1 r3,r0,2
+   attrlink r3,r0,2
    .traceevent "V" 6 "R" "S" "r" 3 46 46 0 "arr" ""
    concat r4,r4,r3
    unlink r3

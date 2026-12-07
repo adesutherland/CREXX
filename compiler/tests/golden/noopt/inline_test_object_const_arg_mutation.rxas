@@ -16,18 +16,18 @@ main() .locals=4
    .meta "inline_test_object_const_arg_mutation.main.box"="b" ".box" r0
    load r2,"seed"
    .traceevent "L" 4 "R" "S" "r" 2 2 2 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,§inline_test_object_const_arg_mutation.box.§factory(),r2
    .traceevent "F" 4 "R" "O" "r" 0 2 2 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 0 2 2 0 "box" ""
    .srcstep 3 3 17 "inline_test_object_const_arg_mutation.crexx" 6 3 22 "  call mutateBox(box)"
    .traceevent "V" 6 "R" "O" "r" 0 3 3 0 "box" ""
-   settp r0,256
+   setflags r0,256
    call1 r3,mutateBox(),r0
    .traceevent "F" 4 "R" "V" "r" 3 3 3 0 "mutatebox" ""
    .srcstep 4 4 17 "inline_test_object_const_arg_mutation.crexx" 7 3 18 "  say box.getName()"
    .traceevent "V" 6 "R" "O" "r" 0 4 4 0 "box" ""
-   settp r0,256
+   setflags r0,256
    call1 r1,§inline_test_object_const_arg_mutation.box.getname(),r0
    .traceevent "F" 4 "R" "S" "r" 1 4 4 0 "getname" ""
    say r1
@@ -47,8 +47,8 @@ mutateBox() .locals=5
    .traceevent "V" 6 "R" "O" "a" 1 9 9 0 "value" ""
    load r3,"changed"
    .traceevent "L" 4 "R" "S" "r" 3 9 9 0 "" ""
-   settp a1,256
-   settp r3,768
+   setflags a1,256
+   setflags r3,768
    call2 r4,§inline_test_object_const_arg_mutation.box.setname(),a1,r3
    .traceevent "F" 4 "R" "V" "r" 4 9 9 0 "setname" ""
    .srcstep 10 10 17 "inline_test_object_const_arg_mutation.crexx" 14 3 9 "  return"
@@ -60,14 +60,14 @@ mutateBox() .locals=5
    .srcstep 15 15 17 "inline_test_object_const_arg_mutation.crexx" 19 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_object_const_arg_mutation.box"
+   objtype r1,"inline_test_object_const_arg_mutation.box"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_object_const_arg_mutation.crexx" 20 9 26 "    arg initial = .string"
    .meta "inline_test_object_const_arg_mutation.box.§factory.initial"="b" ".string" a1
    .meta "inline_test_object_const_arg_mutation.box.§factory.§factory"="b" ".box" r1
    .srcstep 13 13 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 13 13 0 "initial" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 14 14 17 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
@@ -79,14 +79,14 @@ mutateBox() .locals=5
 §inline_test_object_const_arg_mutation.box.setname() .locals=3
    .meta "inline_test_object_const_arg_mutation.box.setname"="b" ".void" §inline_test_object_const_arg_mutation.box.setname() "next=.string"
    .srcstep 19 19 17 "inline_test_object_const_arg_mutation.crexx" 24 3 26 "  setName: method = .void"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 16 16 17 "inline_test_object_const_arg_mutation.crexx" 25 9 23 "    arg next = .string"
    .meta "inline_test_object_const_arg_mutation.box.setname.next"="b" ".string" a2
    .meta "inline_test_object_const_arg_mutation.box.setname.§this"="b" ".box" a1
    .srcstep 17 17 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 17 17 0 "next" ""
-   linkattr1 r2,a1,1
+   attrlink r2,a1,1
    scopy r2,a2
    unlink r2
    .srcstep 18 18 17 "inline_test_object_const_arg_mutation.crexx" 27 5 11 "    return"
@@ -97,11 +97,11 @@ mutateBox() .locals=5
 §inline_test_object_const_arg_mutation.box.getname() .locals=2
    .meta "inline_test_object_const_arg_mutation.box.getname"="b" ".string" §inline_test_object_const_arg_mutation.box.getname() ""
    .srcstep 21 21 17 "inline_test_object_const_arg_mutation.crexx" 29 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 20 20 17 "inline_test_object_const_arg_mutation.crexx" 30 5 16 "    return name"
    .meta "inline_test_object_const_arg_mutation.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 20 20 0 "name" ""
    ret r1
    .meta "inline_test_object_const_arg_mutation.box.getname.§this"

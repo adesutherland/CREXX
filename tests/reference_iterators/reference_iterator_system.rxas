@@ -8,27 +8,27 @@ main() .locals=48
     say "Test Suite: Reference Iterator Fixtures"
 
     setattrs r1, 2
-    linkattr1 r2, r1, 1
+    attrlink r2, r1, 1
     load r2, 3
     unlink r2
-    linkattr1 r2, r1, 2
+    attrlink r2, r1, 2
     setattrs r2, 3
-    linkattr1 r3, r2, 1
+    attrlink r3, r2, 1
     load r3, 10
     unlink r3
-    linkattr1 r3, r2, 2
+    attrlink r3, r2, 2
     load r3, 20
     unlink r3
-    linkattr1 r3, r2, 3
+    attrlink r3, r2, 3
     load r3, 30
     unlink r3
     unlink r2
 
     setattrs r10, 2
-    linkattr1 r11, r10, 1
-    mkref r11, r1
+    attrlink r11, r10, 1
+    refmake r11, r1
     unlink r11
-    linkattr1 r11, r10, 2
+    attrlink r11, r10, 2
     load r11, 0
     unlink r11
 
@@ -37,8 +37,8 @@ main() .locals=48
     ieq r0, r12, 10
     brf fail_parent_first, r0
 
-    linkattr1 r2, r1, 2
-    linkattr1 r3, r2, 2
+    attrlink r2, r1, 2
+    attrlink r3, r2, 2
     load r3, 22
     unlink r3
     unlink r2
@@ -54,24 +54,24 @@ main() .locals=48
     brf fail_parent_third, r0
 
     setattrs r20, 2
-    linkattr1 r2, r1, 2
-    linkattr1 r21, r20, 1
-    mkref r21, r2
+    attrlink r2, r1, 2
+    attrlink r21, r20, 1
+    refmake r21, r2
     unlink r21
     unlink r2
-    linkattr1 r21, r20, 2
+    attrlink r21, r20, 2
     load r21, 0
     unlink r21
 
-    linkattr1 r2, r1, 2
-    mkref r23, r2
-    deref r24, r23
-    linkattr1 r3, r2, 1
+    attrlink r2, r1, 2
+    refmake r23, r2
+    refcopy r24, r23
+    attrlink r3, r2, 1
     load r3, 11
     unlink r3
     unlink r2
 
-    linkattr1 r25, r24, 1
+    attrlink r25, r24, 1
     ieq r0, r25, 10
     unlink r25
     brf fail_snapshot_copy, r0
@@ -81,8 +81,8 @@ main() .locals=48
     ieq r0, r22, 11
     brf fail_backing_live_first, r0
 
-    linkattr1 r2, r1, 2
-    linkattr1 r3, r2, 2
+    attrlink r2, r1, 2
+    attrlink r3, r2, 2
     load r3, 44
     unlink r3
     unlink r2
@@ -92,14 +92,14 @@ main() .locals=48
     ieq r0, r22, 44
     brf fail_backing_live_second, r0
 
-    linkattr1 r21, r20, 1
+    attrlink r21, r20, 1
     refvalid r26, r21
     unlink r21
     ieq r0, r26, 1
     brf fail_backing_refvalid_before_delete, r0
 
     setattrs r1, 1
-    linkattr1 r21, r20, 1
+    attrlink r21, r20, 1
     refvalid r26, r21
     copy r32, r21
     unlink r21
@@ -112,7 +112,7 @@ main() .locals=48
     brf fail_backing_invalid_signal, r0
 
     call r30, make_dead_parent_iterator()
-    linkattr1 r31, r30, 1
+    attrlink r31, r30, 1
     refvalid r32, r31
     copy r34, r31
     unlink r31
@@ -162,12 +162,12 @@ fail_dead_parent_signal:
     ret 1
 
 parent_next() .locals=8
-    linkattr1 r0, a1, 1
-    linkattr1 r1, a1, 2
-    linkref r2, r0
-    linkattr1 r3, r2, 2
+    attrlink r0, a1, 1
+    attrlink r1, a1, 2
+    reflink r2, r0
+    attrlink r3, r2, 2
     iadd r6, r1, 1
-    linkattr1 r4, r3, r6
+    attrlink r4, r3, r6
     copy r5, r4
     inc r1
     unlink r4
@@ -178,11 +178,11 @@ parent_next() .locals=8
     ret r5
 
 backing_next() .locals=7
-    linkattr1 r0, a1, 1
-    linkattr1 r1, a1, 2
-    linkref r2, r0
+    attrlink r0, a1, 1
+    attrlink r1, a1, 2
+    reflink r2, r0
     iadd r5, r1, 1
-    linkattr1 r3, r2, r5
+    attrlink r3, r2, r5
     copy r4, r3
     inc r1
     unlink r3
@@ -193,7 +193,7 @@ backing_next() .locals=7
 
 expect_reference_invalid() .locals=3
     sigbr reference_invalid_caught, "REFERENCE_INVALID"
-    linkref r0, a1
+    reflink r0, a1
     unlink r0
     ret 0
 
@@ -202,24 +202,24 @@ reference_invalid_caught:
 
 make_dead_parent_iterator() .locals=16
     setattrs r1, 2
-    linkattr1 r2, r1, 1
+    attrlink r2, r1, 1
     load r2, 2
     unlink r2
-    linkattr1 r2, r1, 2
+    attrlink r2, r1, 2
     setattrs r2, 2
-    linkattr1 r3, r2, 1
+    attrlink r3, r2, 1
     load r3, 7
     unlink r3
-    linkattr1 r3, r2, 2
+    attrlink r3, r2, 2
     load r3, 8
     unlink r3
     unlink r2
 
     setattrs r4, 2
-    linkattr1 r5, r4, 1
-    mkref r5, r1
+    attrlink r5, r4, 1
+    refmake r5, r1
     unlink r5
-    linkattr1 r5, r4, 2
+    attrlink r5, r4, 2
     load r5, 0
     unlink r5
     ret r4

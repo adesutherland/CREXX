@@ -26,7 +26,7 @@ main() .locals=9
 bad:
     ret 1
 try_bad_move:
-    linkattr1 r0,a1,1
+    attrlink r0,a1,1
     seq r1,r0,"recursion"
     unlink r0
     brt recursion_panel,r1

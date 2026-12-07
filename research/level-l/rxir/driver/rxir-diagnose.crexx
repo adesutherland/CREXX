@@ -28,7 +28,7 @@ main: procedure = .int
   say 'RXIR_BRIDGE_CLOCK|wall=local-midnight-microseconds|cpu=unconverted-process-ticks|ticks_per_second=' || frequency
   do
     /* The source graph stays alive through publication, as in the product
-     * driver. Inner groups expose lexical lifetime boundaries. ENDLIFE expires
+     * driver. Inner groups expose lexical lifetime boundaries. REFEXPIRE expires
      * references; ordinary payload cleanup can wait for overwrite/frame exit.
      * Scope-exit markers must not be mistaken for isolated destruction time. */
     do

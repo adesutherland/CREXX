@@ -105,7 +105,7 @@ processSignalOn: procedure = .exitresult
         name = canonicalSignalName(text)
         if name = "" then return error_result(i, "UNKNOWN_SIGNAL_NAME")
         if canMaskSignal(name) = 0 then return error_result(i, "SIGNAL_CANNOT_BE_MASKED")
-        call result.add_replacement_line("assembler sigcalla " || helper || "(),""" || name || """")
+        call result.add_replacement_line("assembler sigtrap " || helper || "(),""" || name || """")
         emitted = emitted + 1
     end
 

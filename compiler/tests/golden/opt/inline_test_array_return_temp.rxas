@@ -24,14 +24,14 @@ l69bexprend:
    .traceevent "A" 6 "R" "I" "r" 0 4 4 0 "pair" ""
    .srcstep 5 5 17 "inline_test_array_return_temp.crexx" 6 3 13 "  say pair[1]"
    setattrs r0,2
-   linkattr1 r3,r0,1
+   attrlink r3,r0,1
    itos r3
    .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "pair" ""
    say r3
    unlink r3
    .srcstep 6 6 17 "inline_test_array_return_temp.crexx" 7 3 13 "  say pair[2]"
    setattrs r0,2
-   linkattr1 r3,r0,2
+   attrlink r3,r0,2
    itos r3
    .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "pair" ""
    say r3
@@ -51,12 +51,12 @@ buildPair() .locals=4
    null r0
    .srcstep 19 19 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
    setattrs r0,2
-   isetattr1 r0,1,a1
+   attrseti r0,1,a1
    .traceevent "V" 6 "R" "I" "a" 1 19 19 0 "seed" ""
    .traceevent "A" 6 "R" "I" "a" 1 19 19 0 "pair" ""
    .srcstep 20 20 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
    setattrs r0,2
-   linkattr1 r2,r0,2
+   attrlink r2,r0,2
    .traceevent "V" 6 "R" "I" "a" 1 20 20 0 "seed" ""
    iadd r3,a1,1
    .traceevent "O" 4 "R" "I" "r" 3 20 20 0 "" ""

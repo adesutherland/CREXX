@@ -30,13 +30,13 @@ def unit(text):
 
 
 def named_call(text, name):
-    return re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^,\n]+,' +
+    return re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^,\n]+,' +
                      r'§?' + re.escape(name) + r'\(\)(?:,|\s*$)', text, re.M)
 
 
 def bif_checks(text):
     """Every direct BIF checks its context and raises after releasing aliases."""
-    call = r'^[ \t]*(?:settp)?(?:swap)?call[1-4]?[ \t]+'
+    call = r'^[ \t]*(?:setflags)?(?:swap)?call[1-4]?[ \t]+'
     entries = list(re.finditer(call + r'[^,\n]+,§?'
                               r'(rexxclassicbif[a-z0-9]+\.rexxclassicbif_[a-z0-9_]+)\(\)', text, re.M))
     assert entries, 'direct BIF error-check paths are present'
@@ -86,7 +86,7 @@ def shared_dispatch(text):
     assert len(re.findall(r'^llterminal1:$', body, re.M)) == 1, 'one normal invocation epilogue'
     closes = re.findall(r'^\s*call\s+[^,\n]+,llcdynamic\.scope\.close\(\)', body, re.M)
     assert len(closes) == 3, ('one normal close and two distinct fatal close paths', len(closes))
-    guards = re.findall(r'^sigbrv lldispatch1_childfailure,r0,"([^"]+)"$', body, re.M)
+    guards = re.findall(r'^sigcatch lldispatch1_childfailure,r0,"([^"]+)"$', body, re.M)
     assert len(guards) == 25 and len(set(guards)) == 25, 'one complete child signal guard set'
     assert len(text.splitlines()) <= 40000, 'bounded maintained CALL target records'
     assert len(text.encode('utf-8')) <= 1600000, 'bounded maintained CALL target bytes'
@@ -134,11 +134,11 @@ def shapes(text, helper_text):
         parameters = re.findall(r'^\s*\.meta "llctarget\.bifarguments\.[^"]+"="b" "' +
                                 spelling + r'" (a\d+)\s*$', transport, re.M)
         assert len(parameters) == 1, ('raw vector reference argument', kind, parameters)
-        assert re.search(r'^\s*linkref\s+[^,\n]+,' + parameters[0] + r'\s*$', transport, re.M), ('scoped raw vector alias', kind)
+        assert re.search(r'^\s*reflink\s+[^,\n]+,' + parameters[0] + r'\s*$', transport, re.M), ('scoped raw vector alias', kind)
     assert not re.search(r'^\s*\.meta "llctarget\.bifarguments\.[^"]+"="b" '
                          r'"reference \.rexxactivation[^"\n]*" a\d+\s*$', transport, re.M), 'no full packet reference formal'
-    vector_links = re.findall(r'^\s*linkattr1\s+([^,\n]+),([^,\n]+),(\d+)\s*\n'
-                             r'\s*mkref\s+[^,\n]+,\1\s*\n\s*unlink\s+\1\s*$', body, re.M)
+    vector_links = re.findall(r'^\s*attrlink\s+([^,\n]+),([^,\n]+),(\d+)\s*\n'
+                             r'\s*refmake\s+[^,\n]+,\1\s*\n\s*unlink\s+\1\s*$', body, re.M)
     assert any(packet == other_packet and int(index) > 0 and int(other_index) > 0 and index != other_index
                for _, packet, index in vector_links for _, other_packet, other_index in vector_links), 'distinct raw vector attributes are borrowed and detached before transport'
     for forbidden in ('rexxpool.rexxvariablepool.§factory', 'rexxclassicconfig.rexxclassicconfig.§factory'):

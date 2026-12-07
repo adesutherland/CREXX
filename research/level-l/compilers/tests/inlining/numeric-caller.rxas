@@ -10,7 +10,7 @@ main() .locals=4
   setnumfrm 2
   load r1,3d
   load r0,1
-  settp r1,768
+  setflags r1,768
   call r2,quotient(),r0
   say r2
   getnumdgts r3
@@ -28,7 +28,7 @@ main() .locals=4
   sigbr numeric_caught,"DIVISION_BY_ZERO"
   load r1,0d
   load r0,1
-  settp r1,768
+  setflags r1,768
   call r2,quotient(),r0
   load r3,"missing-division-by-zero"
   say r3

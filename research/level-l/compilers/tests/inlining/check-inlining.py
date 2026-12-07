@@ -107,7 +107,7 @@ def main():
                     assert [line.split()[0] for line in leaf] == ['copy', 'iadd', 'copy', 'ret'], leaf
                     assert leaf[-1] == 'ret' and sum(line == 'ret' for line in leaf) == 1, leaf
                     assert any(line.startswith('copy a0,') for line in leaf), leaf
-                    assert not any(re.match(r'(?:call[1-4]?|link|swap|numsci|numeng|getnum\w+|setnum\w+|endlife|null)\b', line) for line in leaf), leaf
+                    assert not any(re.match(r'(?:call[1-4]?|link|swap|numsci|numeng|getnum\w+|setnum\w+|refexpire|null)\b', line) for line in leaf), leaf
                     # The authored sumto hand target branches directly on its
                     # integer operands and increments by the immediate one.
                     # Check both construction routes before native assembly.

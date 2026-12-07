@@ -11,30 +11,30 @@ main() .locals=56
     say "Test Suite: Reference Iterator Performance Smoke"
 
     setattrs r1, 2
-    linkattr1 r2, r1, 1
+    attrlink r2, r1, 1
     load r2, 3
     unlink r2
-    linkattr1 r2, r1, 2
+    attrlink r2, r1, 2
     setattrs r2, 3
-    linkattr1 r3, r2, 1
+    attrlink r3, r2, 1
     load r3, 1
     unlink r3
-    linkattr1 r3, r2, 2
+    attrlink r3, r2, 2
     load r3, 2
     unlink r3
-    linkattr1 r3, r2, 3
+    attrlink r3, r2, 3
     load r3, 3
     unlink r3
     unlink r2
 
     setattrs r19, 3
-    linkattr1 r3, r19, 1
+    attrlink r3, r19, 1
     load r3, 1
     unlink r3
-    linkattr1 r3, r19, 2
+    attrlink r3, r19, 2
     load r3, 2
     unlink r3
-    linkattr1 r3, r19, 3
+    attrlink r3, r19, 3
     load r3, 3
     unlink r3
 
@@ -64,10 +64,10 @@ direct_done:
     say r25
 
     setattrs r10, 2
-    linkattr1 r11, r10, 1
-    mkref r11, r1
+    attrlink r11, r10, 1
+    refmake r11, r1
     unlink r11
-    linkattr1 r11, r10, 2
+    attrlink r11, r10, 2
     load r11, 0
     unlink r11
 
@@ -96,12 +96,12 @@ parent_done:
     say r25
 
     setattrs r30, 2
-    linkattr1 r2, r1, 2
-    linkattr1 r31, r30, 1
-    mkref r31, r2
+    attrlink r2, r1, 2
+    attrlink r31, r30, 1
+    refmake r31, r2
     unlink r31
     unlink r2
-    linkattr1 r31, r30, 2
+    attrlink r31, r30, 2
     load r31, 0
     unlink r31
 
@@ -149,24 +149,24 @@ direct_next_wrapped() .locals=8
     load a2, 0
 direct_no_reset:
     iadd r4, a2, 1
-    linkattr1 r2, a1, r4
+    attrlink r2, a1, r4
     copy r3, r2
     inc a2
     unlink r2
     ret r3
 
 parent_next_wrapped() .locals=12
-    linkattr1 r0, a1, 1
-    linkattr1 r1, a1, 2
-    linkref r2, r0
-    linkattr1 r3, r2, 1
+    attrlink r0, a1, 1
+    attrlink r1, a1, 2
+    reflink r2, r0
+    attrlink r3, r2, 1
     ieq r6, r1, r3
     brf parent_no_reset, r6
     load r1, 0
 parent_no_reset:
-    linkattr1 r4, r2, 2
+    attrlink r4, r2, 2
     iadd r8, r1, 1
-    linkattr1 r5, r4, r8
+    attrlink r5, r4, r8
     copy r7, r5
     inc r1
     unlink r5
@@ -178,16 +178,16 @@ parent_no_reset:
     ret r7
 
 backing_next_wrapped() .locals=10
-    linkattr1 r0, a1, 1
-    linkattr1 r1, a1, 2
-    linkref r2, r0
+    attrlink r0, a1, 1
+    attrlink r1, a1, 2
+    reflink r2, r0
     getattrs r3, r2
     ieq r6, r1, r3
     brf backing_no_reset, r6
     load r1, 0
 backing_no_reset:
     iadd r7, r1, 1
-    linkattr1 r4, r2, r7
+    attrlink r4, r2, r7
     copy r5, r4
     inc r1
     unlink r4

@@ -6,16 +6,16 @@ seed() .expose=returnretirement.seed
 
 identity() .locals=0 .expose=returnretirement.identity
   load g1,9
-  mkref g3,g1
+  refmake g3,g1
   call g1,identityvalue()
   refvalid g4,g2
   refvalid g5,g3
-  deref g8,g3
+  refcopy g8,g3
   ret 0
 
 identityvalue() .locals=1
   load r0,41
-  mkref g2,r0
+  refmake g2,r0
   ret r0
 
 localref() .locals=1 .expose=returnretirement.localref
@@ -25,7 +25,7 @@ localref() .locals=1 .expose=returnretirement.localref
 
 localrefvalue() .locals=2
   load r0,19
-  mkref r1,r0
+  refmake r1,r0
   ret r1
 
 globalref() .locals=1 .expose=returnretirement.globalref
@@ -34,7 +34,7 @@ globalref() .locals=1 .expose=returnretirement.globalref
   ret 0
 
 globalrefvalue() .locals=1
-  mkref r0,g8
+  refmake r0,g8
   ret r0
 
 /* The descriptor first enters a frame that never executed MKREF itself. */

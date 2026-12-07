@@ -13,16 +13,16 @@ main() .locals=1
     ret 0
 
 trace() .locals=8
-    linkattr1 r0,a1,2
-    linkattr1 r1,a1,3
+    attrlink r0,a1,2
+    attrlink r1,a1,3
     metaloaddata r2,r0,r1
-    linkattr1 r3,r2,1
-    linkattr1 r4,r3,8
+    attrlink r3,r2,1
+    attrlink r4,r3,8
     sayx "bp-source: "
     say r4
-    linkattr1 r5,r2,2
-    linkattr1 r6,r5,1
-    linkattr1 r7,r5,10
+    attrlink r5,r2,2
+    attrlink r6,r5,1
+    attrlink r7,r5,10
     sayx "bp-event: "
     say r6
     sayx "bp-symbol: "

@@ -16,11 +16,11 @@ main() .locals=15
    .srcstep 2 2 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
    setattrs r1,2
    .srcstep 3 3 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
-   setobjtype r1,"arg_semantics_object.box"
+   objtype r1,"arg_semantics_object.box"
    .srcstep 4 4 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    load r3,"alpha"
    .traceevent "L" 4 "R" "S" "r" 3 4 4 0 "" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,r3
    unlink r2
    .srcstep 5 5 33 "arg_semantics_object.crexx" 33 5 11 "    return"
@@ -38,16 +38,16 @@ main() .locals=15
    .traceevent "A" 6 "R" "O" "r" 2 7 7 0 "§this" ""
    .srcstep 8 8 6 "arg_semantics_object.crexx" 35 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 2 13 13 0 "§this" ""
-   assertinitialized r2
+   checkinit r2
    .srcstep 9 9 17 "arg_semantics_object.crexx" 36 5 16 "    return name"
-   linkattr1 r4,r2,1
+   attrlink r4,r2,1
    .traceevent "V" 6 "R" "S" "r" 4 13 13 0 "name" ""
    scopy r5,r4
    unlink r4
 l179bexprend:
    scopy r6,r5
 l176bexprend:
-   endlife r2
+   refexpire r2
    concat r6,"object-read=",r6
    .traceevent "O" 4 "R" "S" "r" 6 13 13 0 "" ""
    say r6
@@ -62,11 +62,11 @@ l176bexprend:
    .srcstep 16 16 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
    setattrs r7,2
    .srcstep 17 17 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
-   setobjtype r7,"arg_semantics_object.box"
+   objtype r7,"arg_semantics_object.box"
    .srcstep 18 18 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    load r4,"local"
    .traceevent "L" 4 "R" "S" "r" 4 18 18 0 "" ""
-   linkattr1 r5,r7,1
+   attrlink r5,r7,1
    scopy r5,r4
    unlink r5
    .srcstep 19 19 33 "arg_semantics_object.crexx" 33 5 11 "    return"
@@ -75,12 +75,12 @@ l176bexprend:
    .traceevent "A" 6 "R" "O" "r" 6 19 19 0 "value" ""
    .srcstep 21 21 17 "arg_semantics_object.crexx" 20 3 23 "  return value.getName()"
    .traceevent "V" 6 "R" "O" "r" 6 23 23 0 "value" ""
-   settp r6,256
+   setflags r6,256
    call1 r2,§arg_semantics_object.box.getname(),r6
    .traceevent "F" 4 "R" "S" "r" 2 23 23 0 "getname" ""
    scopy r5,r2
 l188bexprend:
-   endlife r6
+   refexpire r6
    concat r6,"object-mut=",r5
    .traceevent "O" 4 "R" "S" "r" 6 23 23 0 "" ""
    say r6
@@ -91,9 +91,9 @@ l188bexprend:
    .traceevent "A" 6 "R" "O" "r" 0 24 24 0 "§this" ""
    .srcstep 25 25 6 "arg_semantics_object.crexx" 35 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 28 28 0 "§this" ""
-   assertinitialized r0
+   checkinit r0
    .srcstep 26 26 17 "arg_semantics_object.crexx" 36 5 16 "    return name"
-   linkattr1 r6,r0,1
+   attrlink r6,r0,1
    .traceevent "V" 6 "R" "S" "r" 6 28 28 0 "name" ""
    scopy r5,r6
    unlink r6
@@ -110,11 +110,11 @@ l217bexprend:
    .srcstep 30 30 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
    setattrs r9,2
    .srcstep 31 31 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
-   setobjtype r9,"arg_semantics_object.box"
+   objtype r9,"arg_semantics_object.box"
    .srcstep 32 32 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    load r2,"temp"
    .traceevent "L" 4 "R" "S" "r" 2 32 32 0 "" ""
-   linkattr1 r5,r9,1
+   attrlink r5,r9,1
    scopy r5,r2
    unlink r5
    .srcstep 33 33 17 "arg_semantics_object.crexx" 33 5 11 "    return"
@@ -132,11 +132,11 @@ l250bexprend:
    .srcstep 38 38 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
    setattrs r10,2
    .srcstep 39 39 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
-   setobjtype r10,"arg_semantics_object.box"
+   objtype r10,"arg_semantics_object.box"
    .srcstep 40 40 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    load r11,"local"
    .traceevent "L" 4 "R" "S" "r" 11 40 40 0 "" ""
-   linkattr1 r5,r10,1
+   attrlink r5,r10,1
    scopy r5,r11
    unlink r5
    .srcstep 41 41 33 "arg_semantics_object.crexx" 33 5 11 "    return"
@@ -145,12 +145,12 @@ l250bexprend:
    .traceevent "A" 6 "R" "O" "r" 6 41 41 0 "value" ""
    .srcstep 43 43 17 "arg_semantics_object.crexx" 20 3 23 "  return value.getName()"
    .traceevent "V" 6 "R" "O" "r" 6 45 45 0 "value" ""
-   settp r6,256
+   setflags r6,256
    call1 r12,§arg_semantics_object.box.getname(),r6
    .traceevent "F" 4 "R" "S" "r" 12 45 45 0 "getname" ""
    scopy r5,r12
 l244bexprend:
-   endlife r6
+   refexpire r6
    concat r6,"object-temp=",r5
    .traceevent "O" 4 "R" "S" "r" 6 45 45 0 "" ""
    say r6
@@ -161,11 +161,11 @@ l244bexprend:
    .srcstep 47 47 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
    setattrs r14,2
    .srcstep 48 48 6 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
-   setobjtype r14,"arg_semantics_object.box"
+   objtype r14,"arg_semantics_object.box"
    .srcstep 49 49 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    load r6,"ref"
    .traceevent "L" 4 "R" "S" "r" 6 49 49 0 "" ""
-   linkattr1 r12,r14,1
+   attrlink r12,r14,1
    scopy r12,r6
    unlink r12
    .srcstep 50 50 33 "arg_semantics_object.crexx" 33 5 11 "    return"
@@ -179,9 +179,9 @@ l244bexprend:
    .traceevent "A" 6 "R" "O" "r" 0 53 53 0 "§this" ""
    .srcstep 54 54 6 "arg_semantics_object.crexx" 35 3 28 "  getName: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 57 57 0 "§this" ""
-   assertinitialized r0
+   checkinit r0
    .srcstep 55 55 17 "arg_semantics_object.crexx" 36 5 16 "    return name"
-   linkattr1 r12,r0,1
+   attrlink r12,r0,1
    .traceevent "V" 6 "R" "S" "r" 12 57 57 0 "name" ""
    scopy r5,r12
    unlink r12
@@ -198,14 +198,14 @@ l321bexprend:
    .srcstep 89 89 17 "arg_semantics_object.crexx" 30 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"arg_semantics_object.box"
+   objtype r1,"arg_semantics_object.box"
    numsci 18,1,1
    .srcstep 86 86 17 "arg_semantics_object.crexx" 31 9 26 "    arg initial = .string"
    .meta "arg_semantics_object.box.§factory.initial"="b" ".string" a1
    .meta "arg_semantics_object.box.§factory.§factory"="b" ".box" r1
    .srcstep 87 87 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 87 87 0 "initial" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 88 88 17 "arg_semantics_object.crexx" 33 5 11 "    return"
@@ -217,11 +217,11 @@ l321bexprend:
 §arg_semantics_object.box.getname() .locals=2
    .meta "arg_semantics_object.box.getname"="b" ".string" §arg_semantics_object.box.getname() ""
    .srcstep 91 91 17 "arg_semantics_object.crexx" 35 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 90 90 17 "arg_semantics_object.crexx" 36 5 16 "    return name"
    .meta "arg_semantics_object.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 90 90 0 "name" ""
    ret r1
    .meta "arg_semantics_object.box.getname.§this"

@@ -24,7 +24,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    null r20
    .meta "sqlite_address_demo.main.total"="b" ".string" r25
    .srcstep 7 7 17 "sqlite_address_demo.crexx" 9 3 18 "  total = .string"
-   setobjuninit r28,"addressenvironment"
+   objuninit r28,"addressenvironment"
    .srcstep 8 8 17 "sqlite_address_demo.crexx" 12 3 36 "  say \"cREXX rxsqlite ADDRESS demo\""
    say "cREXX rxsqlite ADDRESS demo"
    .srcstep 9 9 17 "sqlite_address_demo.crexx" 14 3 22 "  dbpath = \":memory:\""
@@ -40,7 +40,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .meta "sqlite_address_demo.main.__rxaddr_response"="b" ".addressresponse" r32
    .srcstep 12 12 33 "exit_fragment" 7 1 35 "__rxaddr_response=.addressresponse"
    null r32
-   setobjuninit r31,"addressrequest"
+   objuninit r31,"addressrequest"
    .srcstep 13 13 33 "exit_fragment" 3 1 95 "__rxaddr_request=_address_new_request('sqlite',\"OPEN ${dbpath}\",_noredir(),_noredir(),_noredir())"
    load r34,"sqlite"
    .traceevent "L" 4 "R" "S" "r" 34 13 13 0 "" ""
@@ -56,14 +56,14 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r38,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 38 13 13 0 "_noredir" ""
    load r33,5
-   settp r34,768
-   settp r35,768
-   settp r36,256
-   settp r37,256
+   setflags r34,768
+   setflags r35,768
+   setflags r36,256
+   setflags r37,256
    settpcall r31,_rxsysb._address_new_request(),r33,r38,256
    .traceevent "F" 4 "R" "O" "r" 31 13 13 0 "_address_new_request" ""
    .traceevent "A" 6 "R" "O" "r" 31 13 13 0 "__rxaddr_request" ""
-   setobjuninit r30,"addressbinding"
+   objuninit r30,"addressbinding"
    .srcstep 14 14 33 "exit_fragment" 5 1 69 "__rxaddr_binding_1=.addressbinding('var','dbpath','dbpath',dbpath,'')"
    load r1,"var"
    .traceevent "L" 4 "R" "S" "r" 1 14 14 0 "" ""
@@ -75,10 +75,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r5,""
    .traceevent "L" 4 "R" "S" "r" 5 14 14 0 "" ""
    load r0,5
-   settp r1,768
-   settp r2,768
-   settp r3,768
-   settp r4,256
+   setflags r1,768
+   setflags r2,768
+   setflags r3,768
+   setflags r4,256
    settpcall r30,§_rxsysb.addressbinding.§factory(),r0,r5,768
    .traceevent "F" 4 "R" "O" "r" 30 14 14 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 30 14 14 0 "__rxaddr_binding_1" ""
@@ -91,9 +91,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 31 16 16 0 "§this" ""
    .srcstep 17 17 6 "_address@library.rxbin" 6 22 22 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 31 0 0 0 "§this" ""
-   assertinitialized r31
+   checkinit r31
    .srcstep 18 18 25 "_address.crexx" 582 5 27 "    i = _binding_count + 1"
-   linkattr1 r38,r31,1
+   attrlink r38,r31,1
    .traceevent "V" 6 "R" "I" "r" 38 18 18 0 "_binding_count" ""
    iadd r37,r38,1
    unlink r38
@@ -102,9 +102,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "I" "r" 40 18 18 0 "i" ""
    .srcstep 19 19 25 "_address.crexx" 583 5 23 "    _binding_count = i"
    .traceevent "V" 6 "R" "I" "r" 40 19 19 0 "i" ""
-   isetattr1 r31,1,r40
+   attrseti r31,1,r40
    .srcstep 20 20 25 "_address.crexx" 584 5 27 "    _bindings[i] = binding"
-   linkattr1 r38,r31,2
+   attrlink r38,r31,2
    .traceevent "V" 6 "R" "I" "r" 40 20 20 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 40 20 20 0 "_bindings" ""
    minlinkattr1 r37,r38,r40,0
@@ -114,7 +114,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    unlinkn r37,r38
    .srcstep 21 21 6 "exit_fragment" 6 6 59 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 31 0 0 0 "§this" ""
-   setobjuninit r32,"addressresponse"
+   objuninit r32,"addressresponse"
    .srcstep 23 23 33 "exit_fragment" 8 1 62 "__rxaddr_response=_address_dispatch_request(__rxaddr_request)"
    .traceevent "V" 6 "R" "O" "r" 31 23 23 0 "__rxaddr_request" ""
    load r37,1
@@ -128,9 +128,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "L" 4 "R" "S" "r" 3 24 24 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 4 24 24 0 "dbpath" ""
    load r1,3
-   settp r32,256
+   setflags r32,256
    swap r2,r32
-   settp r3,768
+   setflags r3,768
    call r38,_rxsysb._address_apply_response_var(),r1
    swap r32,r2
    .traceevent "F" 4 "R" "V" "r" 38 24 24 0 "_address_apply_response_var" ""
@@ -140,9 +140,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 32 25 25 0 "§this" ""
    .srcstep 26 26 6 "_address@library.rxbin" 10 21 21 "rc=__rxaddr_response.get_rc()"
    .traceevent "V" 6 "R" "O" "r" 32 0 0 0 "§this" ""
-   assertinitialized r32
+   checkinit r32
    .srcstep 27 27 33 "sqlite_address_demo.crexx" 10 21 21 "rc=__rxaddr_response.get_rc()"
-   linkattr1 r38,r32,4
+   attrlink r38,r32,4
    .traceevent "V" 6 "R" "I" "r" 38 27 27 0 "_rc" ""
    .traceevent "A" 6 "R" "I" "r" 38 27 27 0 "rc" ""
    unlink r38
@@ -161,10 +161,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r38,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 38 29 29 0 "_noredir" ""
    load r33,5
-   settp r34,768
-   settp r35,768
-   settp r36,256
-   settp r37,256
+   setflags r34,768
+   setflags r35,768
+   setflags r36,256
+   setflags r37,256
    settpcall r29,_rxsysb._address(),r33,r38,256
    .traceevent "F" 4 "R" "I" "r" 29 29 29 0 "_address" ""
    .traceevent "A" 6 "R" "I" "r" 29 29 29 0 "rc" ""
@@ -188,7 +188,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .meta "sqlite_address_demo.main.__rxaddr_response"="b" ".addressresponse" r44
    .srcstep 35 35 33 "exit_fragment" 10 1 35 "__rxaddr_response=.addressresponse"
    null r44
-   setobjuninit r43,"addressrequest"
+   objuninit r43,"addressrequest"
    .srcstep 36 36 33 "exit_fragment" 3 1 137 "__rxaddr_request=_address_new_request('sqlite',\"EXEC INSERT INTO people(name, role) VALUES(:name, :role)\",_noredir(),_noredir(),_noredir())"
    load r34,"sqlite"
    .traceevent "L" 4 "R" "S" "r" 34 36 36 0 "" ""
@@ -204,14 +204,14 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r38,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 38 36 36 0 "_noredir" ""
    load r33,5
-   settp r34,768
-   settp r35,768
-   settp r36,256
-   settp r37,256
+   setflags r34,768
+   setflags r35,768
+   setflags r36,256
+   setflags r37,256
    settpcall r43,_rxsysb._address_new_request(),r33,r38,256
    .traceevent "F" 4 "R" "O" "r" 43 36 36 0 "_address_new_request" ""
    .traceevent "A" 6 "R" "O" "r" 43 36 36 0 "__rxaddr_request" ""
-   setobjuninit r41,"addressbinding"
+   objuninit r41,"addressbinding"
    .srcstep 37 37 33 "exit_fragment" 5 1 63 "__rxaddr_binding_1=.addressbinding('var','name','name',name,'')"
    load r7,"var"
    .traceevent "L" 4 "R" "S" "r" 7 37 37 0 "" ""
@@ -223,10 +223,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r11,""
    .traceevent "L" 4 "R" "S" "r" 11 37 37 0 "" ""
    load r6,5
-   settp r7,768
-   settp r8,768
-   settp r9,768
-   settp r10,256
+   setflags r7,768
+   setflags r8,768
+   setflags r9,768
+   setflags r10,256
    settpcall r41,§_rxsysb.addressbinding.§factory(),r6,r11,768
    .traceevent "F" 4 "R" "O" "r" 41 37 37 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 41 37 37 0 "__rxaddr_binding_1" ""
@@ -239,9 +239,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 43 39 39 0 "§this" ""
    .srcstep 40 40 6 "_address@library.rxbin" 6 22 22 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 43 0 0 0 "§this" ""
-   assertinitialized r43
+   checkinit r43
    .srcstep 41 41 25 "_address.crexx" 582 5 27 "    i = _binding_count + 1"
-   linkattr1 r38,r43,1
+   attrlink r38,r43,1
    .traceevent "V" 6 "R" "I" "r" 38 41 41 0 "_binding_count" ""
    iadd r37,r38,1
    unlink r38
@@ -250,9 +250,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "I" "r" 46 41 41 0 "i" ""
    .srcstep 42 42 25 "_address.crexx" 583 5 23 "    _binding_count = i"
    .traceevent "V" 6 "R" "I" "r" 46 42 42 0 "i" ""
-   isetattr1 r43,1,r46
+   attrseti r43,1,r46
    .srcstep 43 43 25 "_address.crexx" 584 5 27 "    _bindings[i] = binding"
-   linkattr1 r38,r43,2
+   attrlink r38,r43,2
    .traceevent "V" 6 "R" "I" "r" 46 43 43 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 46 43 43 0 "_bindings" ""
    minlinkattr1 r37,r38,r46,0
@@ -262,7 +262,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    unlinkn r37,r38
    .srcstep 44 44 6 "exit_fragment" 6 6 59 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 43 0 0 0 "§this" ""
-   setobjuninit r42,"addressbinding"
+   objuninit r42,"addressbinding"
    .srcstep 46 46 33 "exit_fragment" 8 1 63 "__rxaddr_binding_2=.addressbinding('var','role','role',role,'')"
    load r13,"var"
    .traceevent "L" 4 "R" "S" "r" 13 46 46 0 "" ""
@@ -274,10 +274,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r17,""
    .traceevent "L" 4 "R" "S" "r" 17 46 46 0 "" ""
    load r12,5
-   settp r13,768
-   settp r14,768
-   settp r15,768
-   settp r16,256
+   setflags r13,768
+   setflags r14,768
+   setflags r15,768
+   setflags r16,256
    settpcall r42,§_rxsysb.addressbinding.§factory(),r12,r17,768
    .traceevent "F" 4 "R" "O" "r" 42 46 46 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 42 46 46 0 "__rxaddr_binding_2" ""
@@ -290,9 +290,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 43 48 48 0 "§this" ""
    .srcstep 49 49 6 "_address@library.rxbin" 9 22 22 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_2)"
    .traceevent "V" 6 "R" "O" "r" 43 0 0 0 "§this" ""
-   assertinitialized r43
+   checkinit r43
    .srcstep 50 50 25 "_address.crexx" 582 5 27 "    i = _binding_count + 1"
-   linkattr1 r38,r43,1
+   attrlink r38,r43,1
    .traceevent "V" 6 "R" "I" "r" 38 50 50 0 "_binding_count" ""
    iadd r37,r38,1
    unlink r38
@@ -301,9 +301,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "I" "r" 48 50 50 0 "i" ""
    .srcstep 51 51 25 "_address.crexx" 583 5 23 "    _binding_count = i"
    .traceevent "V" 6 "R" "I" "r" 48 51 51 0 "i" ""
-   isetattr1 r43,1,r48
+   attrseti r43,1,r48
    .srcstep 52 52 25 "_address.crexx" 584 5 27 "    _bindings[i] = binding"
-   linkattr1 r38,r43,2
+   attrlink r38,r43,2
    .traceevent "V" 6 "R" "I" "r" 48 52 52 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 48 52 52 0 "_bindings" ""
    minlinkattr1 r37,r38,r48,0
@@ -313,7 +313,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    unlinkn r37,r38
    .srcstep 53 53 6 "exit_fragment" 9 6 59 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_2)"
    .traceevent "V" 6 "R" "O" "r" 43 0 0 0 "§this" ""
-   setobjuninit r44,"addressresponse"
+   objuninit r44,"addressresponse"
    .srcstep 55 55 33 "exit_fragment" 11 1 62 "__rxaddr_response=_address_dispatch_request(__rxaddr_request)"
    .traceevent "V" 6 "R" "O" "r" 43 55 55 0 "__rxaddr_request" ""
    load r37,1
@@ -327,9 +327,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "L" 4 "R" "S" "r" 9 56 56 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 10 56 56 0 "name" ""
    load r7,3
-   settp r44,256
+   setflags r44,256
    swap r8,r44
-   settp r9,768
+   setflags r9,768
    call r38,_rxsysb._address_apply_response_var(),r7
    swap r44,r8
    .traceevent "F" 4 "R" "V" "r" 38 56 56 0 "_address_apply_response_var" ""
@@ -339,9 +339,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "L" 4 "R" "S" "r" 15 57 57 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 16 57 57 0 "role" ""
    load r13,3
-   settp r44,256
+   setflags r44,256
    swap r14,r44
-   settp r15,768
+   setflags r15,768
    call r38,_rxsysb._address_apply_response_var(),r13
    swap r44,r14
    .traceevent "F" 4 "R" "V" "r" 38 57 57 0 "_address_apply_response_var" ""
@@ -351,9 +351,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 44 58 58 0 "§this" ""
    .srcstep 59 59 6 "_address@library.rxbin" 14 21 21 "rc=__rxaddr_response.get_rc()"
    .traceevent "V" 6 "R" "O" "r" 44 0 0 0 "§this" ""
-   assertinitialized r44
+   checkinit r44
    .srcstep 60 60 33 "sqlite_address_demo.crexx" 14 21 21 "rc=__rxaddr_response.get_rc()"
-   linkattr1 r38,r44,4
+   attrlink r38,r44,4
    .traceevent "V" 6 "R" "I" "r" 38 60 60 0 "_rc" ""
    .traceevent "A" 6 "R" "I" "r" 38 60 60 0 "rc" ""
    unlink r38
@@ -377,7 +377,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .meta "sqlite_address_demo.main.__rxaddr_response"="b" ".addressresponse" r52
    .srcstep 67 67 33 "exit_fragment" 10 1 35 "__rxaddr_response=.addressresponse"
    null r52
-   setobjuninit r51,"addressrequest"
+   objuninit r51,"addressrequest"
    .srcstep 68 68 33 "exit_fragment" 3 1 137 "__rxaddr_request=_address_new_request('sqlite',\"EXEC INSERT INTO people(name, role) VALUES(:name, :role)\",_noredir(),_noredir(),_noredir())"
    load r34,"sqlite"
    .traceevent "L" 4 "R" "S" "r" 34 68 68 0 "" ""
@@ -393,14 +393,14 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r38,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 38 68 68 0 "_noredir" ""
    load r33,5
-   settp r34,768
-   settp r35,768
-   settp r36,256
-   settp r37,256
+   setflags r34,768
+   setflags r35,768
+   setflags r36,256
+   setflags r37,256
    settpcall r51,_rxsysb._address_new_request(),r33,r38,256
    .traceevent "F" 4 "R" "O" "r" 51 68 68 0 "_address_new_request" ""
    .traceevent "A" 6 "R" "O" "r" 51 68 68 0 "__rxaddr_request" ""
-   setobjuninit r49,"addressbinding"
+   objuninit r49,"addressbinding"
    .srcstep 69 69 33 "exit_fragment" 5 1 63 "__rxaddr_binding_1=.addressbinding('var','name','name',name,'')"
    load r7,"var"
    .traceevent "L" 4 "R" "S" "r" 7 69 69 0 "" ""
@@ -412,10 +412,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r11,""
    .traceevent "L" 4 "R" "S" "r" 11 69 69 0 "" ""
    load r6,5
-   settp r7,768
-   settp r8,768
-   settp r9,768
-   settp r10,256
+   setflags r7,768
+   setflags r8,768
+   setflags r9,768
+   setflags r10,256
    settpcall r49,§_rxsysb.addressbinding.§factory(),r6,r11,768
    .traceevent "F" 4 "R" "O" "r" 49 69 69 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 49 69 69 0 "__rxaddr_binding_1" ""
@@ -428,9 +428,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 51 71 71 0 "§this" ""
    .srcstep 72 72 6 "_address@library.rxbin" 6 22 22 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 51 0 0 0 "§this" ""
-   assertinitialized r51
+   checkinit r51
    .srcstep 73 73 25 "_address.crexx" 582 5 27 "    i = _binding_count + 1"
-   linkattr1 r38,r51,1
+   attrlink r38,r51,1
    .traceevent "V" 6 "R" "I" "r" 38 73 73 0 "_binding_count" ""
    iadd r37,r38,1
    unlink r38
@@ -439,9 +439,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "I" "r" 54 73 73 0 "i" ""
    .srcstep 74 74 25 "_address.crexx" 583 5 23 "    _binding_count = i"
    .traceevent "V" 6 "R" "I" "r" 54 74 74 0 "i" ""
-   isetattr1 r51,1,r54
+   attrseti r51,1,r54
    .srcstep 75 75 25 "_address.crexx" 584 5 27 "    _bindings[i] = binding"
-   linkattr1 r38,r51,2
+   attrlink r38,r51,2
    .traceevent "V" 6 "R" "I" "r" 54 75 75 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 54 75 75 0 "_bindings" ""
    minlinkattr1 r37,r38,r54,0
@@ -451,7 +451,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    unlinkn r37,r38
    .srcstep 76 76 6 "exit_fragment" 6 6 59 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 51 0 0 0 "§this" ""
-   setobjuninit r50,"addressbinding"
+   objuninit r50,"addressbinding"
    .srcstep 78 78 33 "exit_fragment" 8 1 63 "__rxaddr_binding_2=.addressbinding('var','role','role',role,'')"
    load r13,"var"
    .traceevent "L" 4 "R" "S" "r" 13 78 78 0 "" ""
@@ -463,10 +463,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r17,""
    .traceevent "L" 4 "R" "S" "r" 17 78 78 0 "" ""
    load r12,5
-   settp r13,768
-   settp r14,768
-   settp r15,768
-   settp r16,256
+   setflags r13,768
+   setflags r14,768
+   setflags r15,768
+   setflags r16,256
    settpcall r50,§_rxsysb.addressbinding.§factory(),r12,r17,768
    .traceevent "F" 4 "R" "O" "r" 50 78 78 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 50 78 78 0 "__rxaddr_binding_2" ""
@@ -479,9 +479,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 51 80 80 0 "§this" ""
    .srcstep 81 81 6 "_address@library.rxbin" 9 22 22 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_2)"
    .traceevent "V" 6 "R" "O" "r" 51 0 0 0 "§this" ""
-   assertinitialized r51
+   checkinit r51
    .srcstep 82 82 25 "_address.crexx" 582 5 27 "    i = _binding_count + 1"
-   linkattr1 r38,r51,1
+   attrlink r38,r51,1
    .traceevent "V" 6 "R" "I" "r" 38 82 82 0 "_binding_count" ""
    iadd r37,r38,1
    unlink r38
@@ -490,9 +490,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "I" "r" 56 82 82 0 "i" ""
    .srcstep 83 83 25 "_address.crexx" 583 5 23 "    _binding_count = i"
    .traceevent "V" 6 "R" "I" "r" 56 83 83 0 "i" ""
-   isetattr1 r51,1,r56
+   attrseti r51,1,r56
    .srcstep 84 84 25 "_address.crexx" 584 5 27 "    _bindings[i] = binding"
-   linkattr1 r38,r51,2
+   attrlink r38,r51,2
    .traceevent "V" 6 "R" "I" "r" 56 84 84 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 56 84 84 0 "_bindings" ""
    minlinkattr1 r37,r38,r56,0
@@ -502,7 +502,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    unlinkn r37,r38
    .srcstep 85 85 6 "exit_fragment" 9 6 59 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_2)"
    .traceevent "V" 6 "R" "O" "r" 51 0 0 0 "§this" ""
-   setobjuninit r52,"addressresponse"
+   objuninit r52,"addressresponse"
    .srcstep 87 87 33 "exit_fragment" 11 1 62 "__rxaddr_response=_address_dispatch_request(__rxaddr_request)"
    .traceevent "V" 6 "R" "O" "r" 51 87 87 0 "__rxaddr_request" ""
    load r37,1
@@ -516,9 +516,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "L" 4 "R" "S" "r" 9 88 88 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 10 88 88 0 "name" ""
    load r7,3
-   settp r52,256
+   setflags r52,256
    swap r8,r52
-   settp r9,768
+   setflags r9,768
    call r38,_rxsysb._address_apply_response_var(),r7
    swap r52,r8
    .traceevent "F" 4 "R" "V" "r" 38 88 88 0 "_address_apply_response_var" ""
@@ -528,9 +528,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "L" 4 "R" "S" "r" 15 89 89 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 16 89 89 0 "role" ""
    load r13,3
-   settp r52,256
+   setflags r52,256
    swap r14,r52
-   settp r15,768
+   setflags r15,768
    call r38,_rxsysb._address_apply_response_var(),r13
    swap r52,r14
    .traceevent "F" 4 "R" "V" "r" 38 89 89 0 "_address_apply_response_var" ""
@@ -540,9 +540,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 52 90 90 0 "§this" ""
    .srcstep 91 91 6 "_address@library.rxbin" 14 21 21 "rc=__rxaddr_response.get_rc()"
    .traceevent "V" 6 "R" "O" "r" 52 0 0 0 "§this" ""
-   assertinitialized r52
+   checkinit r52
    .srcstep 92 92 33 "sqlite_address_demo.crexx" 14 21 21 "rc=__rxaddr_response.get_rc()"
-   linkattr1 r38,r52,4
+   attrlink r38,r52,4
    .traceevent "V" 6 "R" "I" "r" 38 92 92 0 "_rc" ""
    .traceevent "A" 6 "R" "I" "r" 38 92 92 0 "rc" ""
    unlink r38
@@ -555,7 +555,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r36,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 36 94 94 0 "_noredir" ""
    .traceevent "V" 6 "R" "S" "r" 20 94 94 0 "rows" ""
-   mkref r27,r20
+   refmake r27,r20
    load r26,1
    settpcall r37,_rxsysb._redir2array(),r26,r27,768
    .traceevent "F" 4 "R" "O" "r" 37 94 94 0 "_redir2array" ""
@@ -563,10 +563,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r38,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 38 94 94 0 "_noredir" ""
    load r33,5
-   settp r34,768
-   settp r35,768
-   settp r36,256
-   settp r37,256
+   setflags r34,768
+   setflags r35,768
+   setflags r36,256
+   setflags r37,256
    settpcall r29,_rxsysb._address(),r33,r38,256
    .traceevent "F" 4 "R" "I" "r" 29 94 94 0 "_address" ""
    .traceevent "A" 6 "R" "I" "r" 29 94 94 0 "rc" ""
@@ -574,8 +574,8 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r19,"QUERY people"
    .traceevent "L" 4 "R" "S" "r" 19 95 95 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 20 95 95 0 "rows" ""
-   settp r19,768
-   settp r20,256
+   setflags r19,768
+   setflags r20,256
    call2 r38,show_lines(),r19,r20
    .traceevent "F" 4 "R" "V" "r" 38 95 95 0 "show_lines" ""
    .srcstep 96 96 17 "sqlite_address_demo.crexx" 30 3 13 "  total = \"\""
@@ -592,7 +592,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .meta "sqlite_address_demo.main.__rxaddr_response"="b" ".addressresponse" r59
    .srcstep 99 99 33 "exit_fragment" 7 1 35 "__rxaddr_response=.addressresponse"
    null r59
-   setobjuninit r58,"addressrequest"
+   objuninit r58,"addressrequest"
    .srcstep 100 100 33 "exit_fragment" 3 1 128 "__rxaddr_request=_address_new_request('sqlite',\"VALUE SELECT count(*) FROM people INTO ${total}\",_noredir(),_noredir(),_noredir())"
    load r34,"sqlite"
    .traceevent "L" 4 "R" "S" "r" 34 100 100 0 "" ""
@@ -608,14 +608,14 @@ main() .locals=63 .expose=sqlite_address_demo.main
    call r38,_rxsysb._noredir(),r27
    .traceevent "F" 4 "R" "O" "r" 38 100 100 0 "_noredir" ""
    load r33,5
-   settp r34,768
-   settp r35,768
-   settp r36,256
-   settp r37,256
+   setflags r34,768
+   setflags r35,768
+   setflags r36,256
+   setflags r37,256
    settpcall r58,_rxsysb._address_new_request(),r33,r38,256
    .traceevent "F" 4 "R" "O" "r" 58 100 100 0 "_address_new_request" ""
    .traceevent "A" 6 "R" "O" "r" 58 100 100 0 "__rxaddr_request" ""
-   setobjuninit r57,"addressbinding"
+   objuninit r57,"addressbinding"
    .srcstep 101 101 33 "exit_fragment" 5 1 66 "__rxaddr_binding_1=.addressbinding('var','total','total',total,'')"
    load r22,"var"
    .traceevent "L" 4 "R" "S" "r" 22 101 101 0 "" ""
@@ -627,10 +627,10 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r26,""
    .traceevent "L" 4 "R" "S" "r" 26 101 101 0 "" ""
    load r21,5
-   settp r22,768
-   settp r23,768
-   settp r24,768
-   settp r25,256
+   setflags r22,768
+   setflags r23,768
+   setflags r24,768
+   setflags r25,256
    settpcall r57,§_rxsysb.addressbinding.§factory(),r21,r26,768
    .traceevent "F" 4 "R" "O" "r" 57 101 101 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 57 101 101 0 "__rxaddr_binding_1" ""
@@ -643,9 +643,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 58 103 103 0 "§this" ""
    .srcstep 104 104 6 "_address@library.rxbin" 6 22 22 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 58 0 0 0 "§this" ""
-   assertinitialized r58
+   checkinit r58
    .srcstep 105 105 25 "_address.crexx" 582 5 27 "    i = _binding_count + 1"
-   linkattr1 r38,r58,1
+   attrlink r38,r58,1
    .traceevent "V" 6 "R" "I" "r" 38 105 105 0 "_binding_count" ""
    iadd r37,r38,1
    unlink r38
@@ -654,9 +654,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "I" "r" 61 105 105 0 "i" ""
    .srcstep 106 106 25 "_address.crexx" 583 5 23 "    _binding_count = i"
    .traceevent "V" 6 "R" "I" "r" 61 106 106 0 "i" ""
-   isetattr1 r58,1,r61
+   attrseti r58,1,r61
    .srcstep 107 107 25 "_address.crexx" 584 5 27 "    _bindings[i] = binding"
-   linkattr1 r38,r58,2
+   attrlink r38,r58,2
    .traceevent "V" 6 "R" "I" "r" 61 107 107 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 61 107 107 0 "_bindings" ""
    minlinkattr1 r37,r38,r61,0
@@ -666,7 +666,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    unlinkn r37,r38
    .srcstep 108 108 6 "exit_fragment" 6 6 59 "call __rxaddr_request.add_binding_plan(__rxaddr_binding_1)"
    .traceevent "V" 6 "R" "O" "r" 58 0 0 0 "§this" ""
-   setobjuninit r59,"addressresponse"
+   objuninit r59,"addressresponse"
    .srcstep 110 110 33 "exit_fragment" 8 1 62 "__rxaddr_response=_address_dispatch_request(__rxaddr_request)"
    .traceevent "V" 6 "R" "O" "r" 58 110 110 0 "__rxaddr_request" ""
    load r37,1
@@ -680,9 +680,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "L" 4 "R" "S" "r" 24 111 111 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 25 111 111 0 "total" ""
    load r22,3
-   settp r59,256
+   setflags r59,256
    swap r23,r59
-   settp r24,768
+   setflags r24,768
    call r38,_rxsysb._address_apply_response_var(),r22
    swap r59,r23
    .traceevent "F" 4 "R" "V" "r" 38 111 111 0 "_address_apply_response_var" ""
@@ -692,9 +692,9 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "A" 6 "R" "O" "r" 59 112 112 0 "§this" ""
    .srcstep 113 113 6 "_address@library.rxbin" 10 21 21 "rc=__rxaddr_response.get_rc()"
    .traceevent "V" 6 "R" "O" "r" 59 0 0 0 "§this" ""
-   assertinitialized r59
+   checkinit r59
    .srcstep 114 114 33 "sqlite_address_demo.crexx" 10 21 21 "rc=__rxaddr_response.get_rc()"
-   linkattr1 r38,r59,4
+   attrlink r38,r59,4
    .traceevent "V" 6 "R" "I" "r" 38 114 114 0 "_rc" ""
    .traceevent "A" 6 "R" "I" "r" 38 114 114 0 "rc" ""
    unlink r38
@@ -714,7 +714,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r38,"driver"
    .traceevent "L" 4 "R" "S" "r" 38 119 119 0 "" ""
    load r36,2
-   settp r37,768
+   setflags r37,768
    settpcall r35,_rxsysb.addresscall(),r36,r38,768
    .traceevent "F" 4 "R" "S" "r" 35 119 119 0 "addresscall" ""
    concat r38,"DRIVER() => ",r35
@@ -726,7 +726,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r38,"version"
    .traceevent "L" 4 "R" "S" "r" 38 120 120 0 "" ""
    load r36,2
-   settp r37,768
+   setflags r37,768
    settpcall r35,_rxsysb.addresscall(),r36,r38,768
    .traceevent "F" 4 "R" "S" "r" 35 120 120 0 "addresscall" ""
    concat r38,"VERSION() => ",r35
@@ -740,8 +740,8 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r38,"SELECT count(*) FROM people"
    .traceevent "L" 4 "R" "S" "r" 38 121 121 0 "" ""
    load r35,3
-   settp r36,768
-   settp r37,768
+   setflags r36,768
+   setflags r37,768
    settpcall r34,_rxsysb.addresscall(),r35,r38,768
    .traceevent "F" 4 "R" "S" "r" 34 121 121 0 "addresscall" ""
    concat r38,"SCALAR(count) => ",r34
@@ -753,7 +753,7 @@ main() .locals=63 .expose=sqlite_address_demo.main
    load r38,"changes"
    .traceevent "L" 4 "R" "S" "r" 38 122 122 0 "" ""
    load r36,2
-   settp r37,768
+   setflags r37,768
    settpcall r35,_rxsysb.addresscall(),r36,r38,768
    .traceevent "F" 4 "R" "S" "r" 35 122 122 0 "addresscall" ""
    concat r38,"CHANGES() => ",r35
@@ -772,8 +772,8 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .srcstep 126 126 17 "sqlite_address_demo.crexx" 41 3 110 "  say \"ADDRESS instance => name=\" || env_instance.environment_name() || \" id=\" || env_instance.environment_id()"
    .traceevent "V" 6 "R" "O" "r" 28 126 126 0 "env_instance" ""
    load r27,1
-   settp r28,256
-   srcmethodsel r38,r28,"rxsig1|environment_name|.string|"
+   setflags r28,256
+   resolvemethod r38,r28,"rxsig1|environment_name|.string|"
    dcall r38,r38,r27
    .traceevent "F" 4 "R" "S" "r" 38 126 126 0 "environment_name" ""
    concat r38,"ADDRESS instance => name=",r38
@@ -782,8 +782,8 @@ main() .locals=63 .expose=sqlite_address_demo.main
    .traceevent "O" 4 "R" "S" "r" 38 126 126 0 "" ""
    .traceevent "V" 6 "R" "O" "r" 28 126 126 0 "env_instance" ""
    load r27,1
-   settp r28,256
-   srcmethodsel r37,r28,"rxsig1|environment_id|.string|"
+   setflags r28,256
+   resolvemethod r37,r28,"rxsig1|environment_id|.string|"
    dcall r37,r37,r27
    .traceevent "F" 4 "R" "S" "r" 37 126 126 0 "environment_id" ""
    concat r38,r38,r37

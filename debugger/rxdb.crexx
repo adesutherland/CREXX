@@ -175,17 +175,17 @@ stephandler: procedure = .int expose controller gui next_instruction last_instru
       if isint(reg) then do
         /* Register Print */
         r = reg
-        assembler metalinkpreg ires,r       /* Link parent-frame-register */
+        assembler linkparent ires,r       /* Link parent-frame-register */
         ires_copy = ires /* Don't want to alter ires with any side effects */
         assembler unlink ires
         value = "int=" || ires_copy
 
-        assembler metalinkpreg fres,r       /* Link parent-frame-register */
+        assembler linkparent fres,r       /* Link parent-frame-register */
         fres_copy = fres
         assembler unlink fres
         value = value "float=" || fres_copy
 
-        assembler metalinkpreg sres,r       /* Link parent-frame-register */
+        assembler linkparent sres,r       /* Link parent-frame-register */
         sres_copy = sres
         assembler unlink sres
         value = value "string='" || sres_copy || "'"
@@ -207,33 +207,33 @@ stephandler: procedure = .int expose controller gui next_instruction last_instru
           /* Get the metadata for that addr */
           assembler metaloaddata meta_array,module,a
           do i = 1 to meta_array
-            assembler linkattr1 meta_entry,meta_array,i
+            assembler attrlink meta_entry,meta_array,i
 
             if meta_entry = ".meta_clear" then do /* Object type */
-              assembler linkattr1 symbol,meta_entry,1
+              assembler attrlink symbol,meta_entry,1
               if pos("."reg"@",symbol"@") > 0 then do /* TODO - Rough and ready find */
                 leave a
               end
             end
 
             else if meta_entry = ".meta_const" then do /* Object type */
-              assembler linkattr1 symbol,meta_entry,1
+              assembler attrlink symbol,meta_entry,1
               if pos("."reg"@",symbol"@") > 0 then do /* TODO - Rough and ready find */
-                assembler linkattr1 type,meta_entry,3
-                assembler linkattr1 v,meta_entry,4
+                assembler attrlink type,meta_entry,3
+                assembler attrlink v,meta_entry,4
                 value = "(CONSTANT" type")" v
                 leave a
               end
             end
 
             else if meta_entry = ".meta_reg" then do /* Object type */
-              assembler linkattr1 symbol,meta_entry,1
+              assembler attrlink symbol,meta_entry,1
               if pos("."reg"@",symbol"@") > 0 then do /* TODO - Rough and ready find */
-                assembler linkattr1 type,meta_entry,3
-                assembler linkattr1 r_num,meta_entry,4
+                assembler attrlink type,meta_entry,3
+                assembler attrlink r_num,meta_entry,4
 
                 if type = ".int" then do
-                  assembler metalinkpreg ires,r_num       /* Link parent-frame-register */
+                  assembler linkparent ires,r_num       /* Link parent-frame-register */
                   ires_copy = .int
                   ires_copy = ires /* Don't want to alter ires with any side effects */
                   assembler unlink ires
@@ -241,7 +241,7 @@ stephandler: procedure = .int expose controller gui next_instruction last_instru
                 end
 
                 else if type = ".float" then do
-                  assembler metalinkpreg fres,r_num       /* Link parent-frame-register */
+                  assembler linkparent fres,r_num       /* Link parent-frame-register */
                   fres_copy = .float
                   fres_copy = fres
                   assembler unlink fres
@@ -249,7 +249,7 @@ stephandler: procedure = .int expose controller gui next_instruction last_instru
                 end
 
                 else do
-                  assembler metalinkpreg sres,r_num       /* Link parent-frame-register */
+                  assembler linkparent sres,r_num       /* Link parent-frame-register */
                   sres_copy = .string
                   sres_copy = sres
                   assembler unlink sres

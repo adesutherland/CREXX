@@ -7094,7 +7094,7 @@ static int levelc_append_signal_trampolines(Context *context,
                 context, handler->source, detail_name,
                 rxcp_remap_create_string_constant(
                     context, handler->source, detail));
-            signal = ast_ftt(context, ASSEMBLER, strdup("signalorigin"));
+            signal = ast_ftt(context, ASSEMBLER, strdup("sigraiseat"));
             if (signal) {
                 signal->free_node_string = 1;
                 signal->is_compiler_added = 1;

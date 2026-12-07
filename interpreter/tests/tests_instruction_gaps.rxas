@@ -88,10 +88,10 @@ test_data_movement() .locals=20
     feq r0,r2,2.5
     brf data_fail, r0
 
-    loadsettp r1,1,256
-    setortp r1,512
+    load r1,1
+    setflags r1,768
     copy r2,r1
-    getandtp r3,r2,768
+    getflags r3,r2,768
     ieq r0,r3,768
     brf data_fail, r0
 
@@ -101,7 +101,8 @@ test_data_movement() .locals=20
     brf data_fail, r0
 
     load r1,0x0041ff
-    loadsettp r2,999,16711680
+    load r2,999
+    setflags r2,16711680
     bcopy r2,r1
     blen r3,r2
     ieq r0,r3,3
@@ -110,14 +111,15 @@ test_data_movement() .locals=20
     getbyte r3,r2,r4
     ieq r0,r3,255
     brf data_fail,r0
-    getandtp r3,r2,16711680
+    getflags r3,r2,16711680
     ieq r0,r3,16711680
     brf data_fail,r0
 
-    loadsettp r1,7,256
+    load r1,7
+    setflags r1,256
     erase r1
     /* ERASE leaves the empty string's protected normalization facts known. */
-    getandtp r2,r1,2147418880
+    getflags r2,r1,2147418880
     ieq r0,r2,0
     brf data_fail, r0
     ieq r0,r1,0
@@ -399,16 +401,16 @@ test_attribute_misc() .locals=30
 
     setattrs r6,2
     load r7,"external"
-    linktoattr1 2,r6,r7
-    linkattr1 r8,r6,2
+    attrlinkto 2,r6,r7
+    attrlink r8,r6,2
     seq r0,r8,"external"
     brf attr_fail, r0
     load r7,"updated"
     seq r0,r8,"updated"
     brf attr_fail, r0
-    unlinkattr1 2,r6
+    attrunlink 2,r6
     load r7,"after-unlink"
-    linkattr1 r8,r6,2
+    attrlink r8,r6,2
     seq r0,r8,""
     brf attr_fail, r0
 
@@ -454,15 +456,15 @@ meta_fail:
 
 caller_probe() .locals=10
     load r1,10
-    metalinkpreg r2,r1
+    linkparent r2,r1
     seq r0,r2,"parent-visible"
     brf caller_fail, r0
 
     metaloadcalleraddr r3
-    linkattr1 r4,r3,1
+    attrlink r4,r3,1
     igt r0,r4,0
     brf caller_fail, r0
-    linkattr1 r4,r3,2
+    attrlink r4,r3,2
     igte r0,r4,0
     brf caller_fail, r0
 

@@ -19,13 +19,13 @@ main() .locals=4
    .meta "inline_test_block_expr_live_sibling.main.holder"="b" ".holder" r0
    load r2,"seed"
    .traceevent "L" 4 "R" "S" "r" 2 1 1 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,§inline_test_block_expr_live_sibling.holder.§factory(),r2
    .traceevent "F" 4 "R" "O" "r" 0 1 1 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 0 1 1 0 "holder" ""
    .srcstep 2 2 17 "inline_test_block_expr_live_sibling.crexx" 5 3 21 "  say holder.summary()"
    .traceevent "V" 6 "R" "O" "r" 0 2 2 0 "holder" ""
-   settp r0,256
+   setflags r0,256
    call1 r3,§inline_test_block_expr_live_sibling.holder.summary(),r0
    .traceevent "F" 4 "R" "S" "r" 3 2 2 0 "summary" ""
    say r3
@@ -38,38 +38,38 @@ main() .locals=4
    .srcstep 11 11 17 "inline_test_block_expr_live_sibling.crexx" 14 3 13 "  *: factory"
    null r1
    setattrs r1,5
-   setobjtype r1,"inline_test_block_expr_live_sibling.holder"
+   objtype r1,"inline_test_block_expr_live_sibling.holder"
    numsci 18,1,1
    .srcstep 5 5 17 "inline_test_block_expr_live_sibling.crexx" 15 9 24 "    arg label = .string"
    .meta "inline_test_block_expr_live_sibling.holder.§factory.label"="b" ".string" a1
    .meta "inline_test_block_expr_live_sibling.holder.§factory.§factory"="b" ".holder" r1
    .srcstep 6 6 17 "inline_test_block_expr_live_sibling.crexx" 16 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 6 6 0 "label" ""
-   linkattr1 r2,r1,3
+   attrlink r2,r1,3
    scopy r2,a1
    unlink r2
    .srcstep 7 7 17 "inline_test_block_expr_live_sibling.crexx" 17 5 28 "    left = label || \":left\""
    .traceevent "V" 6 "R" "S" "a" 1 7 7 0 "label" ""
    concat r3,a1,":left"
    .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""
-   linkattr1 r2,r1,2
+   attrlink r2,r1,2
    scopy r2,r3
    unlink r2
    .srcstep 8 8 17 "inline_test_block_expr_live_sibling.crexx" 18 5 30 "    right = label || \":right\""
    .traceevent "V" 6 "R" "S" "a" 1 8 8 0 "label" ""
    concat r2,a1,":right"
    .traceevent "O" 4 "R" "S" "r" 2 8 8 0 "" ""
-   linkattr1 r3,r1,4
+   attrlink r3,r1,4
    scopy r3,r2
    unlink r3
    .srcstep 9 9 17 "inline_test_block_expr_live_sibling.crexx" 19 5 38 "    child = .Child(label || \":child\")"
    .traceevent "V" 6 "R" "S" "a" 1 9 9 0 "label" ""
    concat r5,a1,":child"
    .traceevent "O" 4 "R" "S" "r" 5 9 9 0 "" ""
-   settp r5,768
+   setflags r5,768
    call1 r2,§inline_test_block_expr_live_sibling.child.§factory(),r5
    .traceevent "F" 4 "R" "O" "r" 2 9 9 0 "§factory" ""
-   linkattr1 r3,r1,1
+   attrlink r3,r1,1
    copy r3,r2
    unlink r3
    .srcstep 10 10 17 "inline_test_block_expr_live_sibling.crexx" 20 5 11 "    return"
@@ -81,15 +81,15 @@ main() .locals=4
 §inline_test_block_expr_live_sibling.holder.summary() .locals=8
    .meta "inline_test_block_expr_live_sibling.holder.summary"="b" ".string" §inline_test_block_expr_live_sibling.holder.summary() ""
    .srcstep 13 13 17 "inline_test_block_expr_live_sibling.crexx" 22 3 28 "  summary: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_block_expr_live_sibling.crexx" 23 5 73 "    return name || \"|\" || left || \"|\" || child.getName() || \"|\" || right"
-   linkattr1 r1,a1,3
+   attrlink r1,a1,3
    .traceevent "V" 6 "R" "S" "r" 1 12 12 0 "name" ""
    concat r2,r1,"|"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 12 12 0 "" ""
-   linkattr1 r3,a1,2
+   attrlink r3,a1,2
    .traceevent "V" 6 "R" "S" "r" 3 12 12 0 "left" ""
    concat r2,r2,r3
    unlink r3
@@ -97,9 +97,9 @@ main() .locals=4
    concat r2,r2,"|"
    .traceevent "O" 4 "R" "S" "r" 2 12 12 0 "" ""
    .meta "inline_test_block_expr_live_sibling.holder.summary.§this"="b" ".holder" a1
-   linkattr1 r6,a1,1
+   attrlink r6,a1,1
    .traceevent "V" 6 "R" "O" "r" 6 12 12 0 "child" ""
-   settp r6,256
+   setflags r6,256
    call1 r7,§inline_test_block_expr_live_sibling.child.getname(),r6
    unlink r6
    .traceevent "F" 4 "R" "S" "r" 7 12 12 0 "getname" ""
@@ -107,7 +107,7 @@ main() .locals=4
    .traceevent "O" 4 "R" "S" "r" 7 12 12 0 "" ""
    concat r7,r7,"|"
    .traceevent "O" 4 "R" "S" "r" 7 12 12 0 "" ""
-   linkattr1 r5,a1,4
+   attrlink r5,a1,4
    .traceevent "V" 6 "R" "S" "r" 5 12 12 0 "right" ""
    concat r7,r7,r5
    unlink r5
@@ -120,14 +120,14 @@ main() .locals=4
    .srcstep 17 17 17 "inline_test_block_expr_live_sibling.crexx" 28 3 13 "  *: factory"
    null r1
    setattrs r1,2
-   setobjtype r1,"inline_test_block_expr_live_sibling.child"
+   objtype r1,"inline_test_block_expr_live_sibling.child"
    numsci 18,1,1
    .srcstep 14 14 17 "inline_test_block_expr_live_sibling.crexx" 29 9 24 "    arg label = .string"
    .meta "inline_test_block_expr_live_sibling.child.§factory.label"="b" ".string" a1
    .meta "inline_test_block_expr_live_sibling.child.§factory.§factory"="b" ".child" r1
    .srcstep 15 15 17 "inline_test_block_expr_live_sibling.crexx" 30 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 15 15 0 "label" ""
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    scopy r2,a1
    unlink r2
    .srcstep 16 16 17 "inline_test_block_expr_live_sibling.crexx" 31 5 11 "    return"
@@ -139,11 +139,11 @@ main() .locals=4
 §inline_test_block_expr_live_sibling.child.getname() .locals=2
    .meta "inline_test_block_expr_live_sibling.child.getname"="b" ".string" §inline_test_block_expr_live_sibling.child.getname() ""
    .srcstep 19 19 17 "inline_test_block_expr_live_sibling.crexx" 33 3 28 "  getName: method = .string"
-   assertinitialized a1
+   checkinit a1
    numsci 18,1,1
    .srcstep 18 18 17 "inline_test_block_expr_live_sibling.crexx" 34 5 16 "    return name"
    .meta "inline_test_block_expr_live_sibling.child.getname.§this"="b" ".child" a1
-   linkattr1 r1,a1,1
+   attrlink r1,a1,1
    .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "name" ""
    ret r1
    .meta "inline_test_block_expr_live_sibling.child.getname.§this"

@@ -5,59 +5,59 @@
 .globals=0
 
 main() .locals=4
-   settp r0,1
-   getandtp r1,r0,255
+   setflags r0,1
+   getflags r1,r0,255
    ieq r2,r1,0
    brf fail_low_write,r2
 
-   brtpt fail_low_branch,r0
+   brflags fail_low_branch,r0,2147418880
 
-   settp r0,256
-   getandtp r1,r0,768
+   setflags r0,256
+   getflags r1,r0,768
    ieq r2,r1,256
    brf fail_public_write,r2
 
-   getandtp r1,r0,256
+   getflags r1,r0,256
    ieq r2,r1,256
    brf fail_public_mask,r2
 
-   brtpandt public_branch,r0,256
+   brflags public_branch,r0,256
    br fail_public_branch
 
 public_branch:
-   settp r0,2162688
-   settp r0,256
-   getandtp r1,r0,2162944
+   setflags r0,2162688
+   setflags r0,256
+   getflags r1,r0,2162944
    ieq r2,r1,2162944
    brf fail_band_preserve,r2
 
-   settp r0,512
-   getandtp r1,r0,2163456
+   setflags r0,512
+   getflags r1,r0,2163456
    ieq r2,r1,2163200
    brf fail_band_replace,r2
 
-   settp r0,0
-   getandtp r1,r0,2147418880
+   setflags r0,0
+   getflags r1,r0,2147418880
    ieq r2,r1,0
    brf fail_public_clear,r2
 
-   settp r0,1024
-   getandtp r1,r0,64512
+   setflags r0,1024
+   getflags r1,r0,64512
    ieq r2,r1,1024
    brf fail_language_write,r2
 
-   brtpt fail_language_public_branch,r0
-   brtpandt language_branch,r0,1024
+   brflags fail_language_public_branch,r0,2147418880
+   brflags language_branch,r0,1024
    br fail_language_mask_branch
 
 language_branch:
-   settp r0,256
-   getandtp r1,r0,1280
+   setflags r0,256
+   getflags r1,r0,1280
    ieq r2,r1,1280
    brf fail_language_preserve,r2
 
-   settp r0,0
-   gettp r1,r0
+   setflags r0,0
+   getflags r1,r0,2147483647
    ieq r2,r1,1024
    brf fail_language_zero_preserve,r2
 

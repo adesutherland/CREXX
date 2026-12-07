@@ -751,10 +751,10 @@ static size_t flow_ssa_create_site(RxasFlowSsaAnalysis *analysis,
 int rxas_flow_opcode_is_plain_mapping(int opcode) {
     return opcode == OP_LINK_REG_REG || opcode == OP_LINKARG_REG_INT ||
            opcode == OP_LINKARG_REG_REG_INT ||
-           opcode == OP_METALINKPREG_REG_REG ||
-           opcode == OP_LINKATTR1_REG_REG_REG ||
-           opcode == OP_LINKATTR1_REG_REG_INT ||
-           opcode == OP_LINKREF_REG_REG || opcode == OP_SWAP_REG_REG ||
+           opcode == OP_LINKPARENT_REG_REG ||
+           opcode == OP_ATTRLINK_REG_REG_REG ||
+           opcode == OP_ATTRLINK_REG_REG_INT ||
+           opcode == OP_REFLINK_REG_REG || opcode == OP_SWAP_REG_REG ||
            opcode == OP_UNLINK_REG;
 }
 
@@ -1010,17 +1010,17 @@ static size_t flow_ssa_build_normal_transfer(
                 else flow_build_map_add(map, &map_count, map_capacity, first,
                                         FLOW_MAP_SET_BASE, 0, second + 1);
                 break;
-            case OP_LINKATTR1_REG_REG_REG:
-            case OP_LINKREF_REG_REG:
+            case OP_ATTRLINK_REG_REG_REG:
+            case OP_REFLINK_REG_REG:
             case OP_LINKARG_REG_REG_INT:
-            case OP_METALINKPREG_REG_REG:
+            case OP_LINKPARENT_REG_REG:
                 first = flow_ssa_operand_register(analysis, item, 0);
                 site = flow_ssa_create_site(analysis, instruction->id,
                                             instruction->block_id, first);
                 flow_build_map_add(map, &map_count, map_capacity, first,
                                    FLOW_MAP_SET_SITE, 0, site);
                 break;
-            case OP_LINKATTR1_REG_REG_INT:
+            case OP_ATTRLINK_REG_REG_INT:
                 first = flow_ssa_operand_register(analysis, item, 0);
                 second = flow_ssa_operand_register(analysis, item, 1);
                 if (second != RXAS_FLOW_ID_NONE && item->operand3Token &&

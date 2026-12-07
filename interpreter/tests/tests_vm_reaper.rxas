@@ -234,7 +234,7 @@ victim_a() .locals=14
     load r10,1
     load r11,1
     call r1,fill(),r10
-    mkref g2,r1
+    refmake g2,r1
     load g1,1
 victim_a_small:
     load r1,1

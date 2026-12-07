@@ -321,7 +321,7 @@ in_place_loop:
     ilt r0,17,r0
     brf leave_in_place_loop,r0
     call r4,consume_no_args()
-    mkref r0,r3
+    refmake r0,r3
     br in_place_loop
 leave_in_place_loop:
     load r0,1
@@ -340,7 +340,7 @@ preserve_live_overlap:
 * Releasing a dead, unescaped descriptor is cleanup-only. The fused branch
 * retains its incoming integer read and physical retirement releases the owner.
 case_compare_cleanup_only_reference() .locals=5
-    mkref r0,r3
+    refmake r0,r3
     ieq r0,r0,r2
     brt preserve_reference_cleanup,r0
     ret
