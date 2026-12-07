@@ -4272,7 +4272,8 @@ add_test(NAME san007_imported_inline_payload_lifetime
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san007_imported_inline_payload_lifetime.cmake)
 set_tests_properties(san007_imported_inline_payload_lifetime PROPERTIES
         LABELS "sanitizer;san-007;compiler;imports;inlining;regression"
-        TIMEOUT 60)
+        # Apple ASan compiles the full HTTP core import chain alongside other tests.
+        TIMEOUT 180)
 crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_import_discovery_snapshot)
 crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
 crexx_register_test_prep_targets(
