@@ -3345,6 +3345,9 @@ multi-threaded builds), embed the lightweight bytecode-to-SSA runtime and
   Loaded lazily via `dlopen()` strictly from the directory adjacent to the
   running VM executable (`exefqname()`), never from `cwd` or untrusted search
   paths. If absent, runtime JIT falls back silently to bytecode interpretation.
+  Linux product and comprehensive QA builds select LLVM 18 explicitly. With
+  Ubuntu's static LLVM 17, ORC session creation cannot resolve its EH-frame
+  registration wrapper with the backend loaded in local symbol scope.
 - **Runtime JIT CLI / Environment**:
   - `--jit` (or `CREXX_RXVM_JIT=auto`): enables hotness tracking, background ORC
     compilation, pure-function memoization, and content-addressed `.o` caching
