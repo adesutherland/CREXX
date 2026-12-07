@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-foreach(_required VM ASSEMBLER MUTATOR WORK)
+foreach(_required VM ASSEMBLER LINKER WORK)
   if(NOT DEFINED ${_required})
     message(FATAL_ERROR "Missing ${_required}")
   endif()
@@ -22,19 +22,19 @@ foreach(_mode counted fixed)
   set(_dir "${WORK}/${_mode}")
   file(MAKE_DIRECTORY "${_dir}")
   if(_mode STREQUAL "counted")
-    set(_entry "  call r0,@1::0(),g0\n")
+    set(_entry "  call r0,hidden(),g0\n")
     set(_expected 0)
   else()
-    set(_entry "  call1 r0,@1::0(),g1\n")
+    set(_entry "  call1 r0,hidden(),g1\n")
     set(_expected 1)
   endif()
   file(WRITE "${_dir}/root.rxas"
-    ".globals=3\ng0 .expose=inlineinit.count\ng1 .expose=inlineinit.actual\ng2 .expose=inlineinit.starts\nboot() .locals=6\n  .meta \"inlineinit.root.boot\"=\"b\" \".void\" boot() \"\"\n  .meta \"inlineinit.root.boot\"=\".initializer\" \".void\" boot() \"\"\n  load g0,1\n  load g1,10\n${_entry}  ieq r1,r0,${_expected}\n  brf failed,r1\n  ieq r1,g0,0\n  brf failed,r1\n  ieq r1,g1,20\n  brf failed,r1\n  ieq r1,g2,1\n  brf failed,r1\n  call r0,@1::0(),g0\n  ieq r1,r0,0\n  brf failed,r1\n  ieq r1,g2,1\n  brf failed,r1\n  ret\nfailed:\n  signal \"OTHER\",\"initializer capture oracle\"\n  ret\nmain() .locals=0\n  sayx \"PASS: ${_mode} initializer capture and once-only state\"\n  ret 0\n")
+    ".globals=3\ng0 .expose=inlineinit.count\ng1 .expose=inlineinit.actual\ng2 .expose=inlineinit.starts\nhidden() .expose=inlineinit.hidden\nboot() .locals=6\n  .meta \"inlineinit.root.boot\"=\"b\" \".void\" boot() \"\"\n  .meta \"inlineinit.root.boot\"=\".initializer\" \".void\" boot() \"\"\n  load g0,1\n  load g1,10\n${_entry}  ieq r1,r0,${_expected}\n  brf failed,r1\n  ieq r1,g0,0\n  brf failed,r1\n  ieq r1,g1,20\n  brf failed,r1\n  ieq r1,g2,1\n  brf failed,r1\n  call r0,hidden(),g0\n  ieq r1,r0,0\n  brf failed,r1\n  ieq r1,g2,1\n  brf failed,r1\n  ret\nfailed:\n  signal \"OTHER\",\"initializer capture oracle\"\n  ret\nmain() .locals=0\n  sayx \"PASS: ${_mode} initializer capture and once-only state\"\n  ret 0\n")
   file(WRITE "${_dir}/provider.rxas" [=[.globals=3
 g0 .expose=inlineinit.count
 g1 .expose=inlineinit.actual
 g2 .expose=inlineinit.starts
-hidden() .locals=0
+hidden() .locals=0 .expose=inlineinit.hidden
   ret a0
 boot() .locals=0
   .meta "inlineinit.provider.boot"="b" ".void" boot() ""
@@ -46,7 +46,7 @@ boot() .locals=0
 ]=])
   run_checked("assemble ${_mode} root" "${ASSEMBLER}" -n "${_dir}/root.rxas")
   run_checked("assemble ${_mode} provider" "${ASSEMBLER}" -n "${_dir}/provider.rxas")
-  run_checked("seal ${_mode} image" "${MUTATOR}" join-seal "${_dir}/image.rxbin"
+  run_checked("link ${_mode} image" "${LINKER}" -o "${_dir}/image.rxbin"
     "${_dir}/root.rxbin" "${_dir}/provider.rxbin")
   run_checked("${_mode} initializer semantics" "${VM}" "${_dir}/image.rxbin")
   if(NOT _stdout STREQUAL "PASS: ${_mode} initializer capture and once-only state" OR NOT _stderr STREQUAL "")
@@ -62,12 +62,13 @@ foreach(_mode counted fixed)
   set(_dir "${WORK}/failure-${_mode}")
   file(MAKE_DIRECTORY "${_dir}")
   if(_mode STREQUAL "counted")
-    set(_failure_call "  call r0,@1::0(),r1")
+    set(_failure_call "  call r0,hidden(),r1")
   else()
-    set(_failure_call "  call1 r0,@1::0(),r2")
+    set(_failure_call "  call1 r0,hidden(),r2")
   endif()
   set(_root [=[.globals=1
 g0 .expose=inlineinit.attempts
+hidden() .expose=inlineinit.hidden
 boot() .locals=8
   .meta "inlineinit.root.boot"="b" ".void" boot() ""
   .meta "inlineinit.root.boot"=".initializer" ".void" boot() ""
@@ -118,7 +119,7 @@ main() .locals=0
   file(WRITE "${_dir}/root.rxas" "${_root}")
   file(WRITE "${_dir}/provider.rxas" [=[.globals=1
 g0 .expose=inlineinit.attempts
-hidden() .locals=0
+hidden() .locals=0 .expose=inlineinit.hidden
   ret 12
 boot() .locals=0
   .meta "inlineinit.provider.boot"="b" ".void" boot() ""
@@ -129,7 +130,7 @@ boot() .locals=0
 ]=])
   run_checked("assemble failing ${_mode} ingress root" "${ASSEMBLER}" -n "${_dir}/root.rxas")
   run_checked("assemble failing ${_mode} ingress provider" "${ASSEMBLER}" -n "${_dir}/provider.rxas")
-  run_checked("seal failing ${_mode} ingress image" "${MUTATOR}" join-seal "${_dir}/image.rxbin"
+  run_checked("link failing ${_mode} ingress image" "${LINKER}" -o "${_dir}/image.rxbin"
     "${_dir}/root.rxbin" "${_dir}/provider.rxbin")
   execute_process(COMMAND "${VM}" "${_dir}/image.rxbin"
     RESULT_VARIABLE _rejected OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr TIMEOUT 30)

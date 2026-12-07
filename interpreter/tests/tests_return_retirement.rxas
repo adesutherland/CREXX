@@ -92,8 +92,8 @@ terminal() .locals=0 .expose=returnretirement.terminal
   ret 1
 
 target() .locals=9
-  /* Borrowed suffix storage must not become a native-payload owner. */
-  .inlinedprivate r8,"tests_return_retirement.rxas",g9
+  /* Linked global storage must not become a frame-owned native-payload owner. */
+  link r8,g9
   call r7,seed()
   ieq r6,g6,3
   brt stop,r6

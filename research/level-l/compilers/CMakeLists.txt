@@ -1717,17 +1717,6 @@ crexx_register_test_prep_targets(TESTS llcompiler_product_inventory TARGETS ${_s
 # Fixed source/handwritten-target panel, one ordinary compiler host and VM.
 # Broader retained compiler panels belong to their existing milestone owners.
 if("g" IN_LIST _languages AND TARGET rxbvm)
-  add_test(NAME llcompiler_g_prepared_inline_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/inlining/check-inlining.py"
-    --build "${CMAKE_BINARY_DIR}"
-    --work "${CMAKE_CURRENT_BINARY_DIR}/checks/llcompiler_g_prepared_inline_opt_rxbvm"
-    --mode opt --vm rxbvm)
-  set_tests_properties(llcompiler_g_prepared_inline_opt_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "COMPILER_PREPARED_INLINE[|]PASS"
-    TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
-    LABELS "level-l;compiler;component")
-  crexx_register_test_prep_targets(TESTS llcompiler_g_prepared_inline_opt_rxbvm
-    TARGETS llcompiler_llrxc-g_opt library rxas rxlink rxdas rxbvm)
   if(TARGET rrxasopt)
     add_test(NAME rrxasopt_g_baseline_rxbvm COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_SOURCE_DIR}/langtools/rxas/tests/check-optimizer.py"

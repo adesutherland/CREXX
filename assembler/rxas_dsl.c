@@ -91,14 +91,8 @@ static CB_NodeType map_c_token_to_cb_type(Assembler_Token *t) {
         case KW_IMPLEMENTS:
         case KW_MEMBER:
         case KW_LOCALS:
-        case KW_ENTRY:
         case KW_TRACEEVENT:
-        case KW_INLINEFRAME:
-        case KW_INLINEMAP:
-        case KW_INLINEREGION:
-        case KW_INLINERANGE:
-        case KW_INLINEEXIT:
-        case KW_INLINEDPRIVATE:
+        case KW_CONST:
         case KW_TASK:
         case KW_LINE:
         case KW_SRCSTEP: return LEXER_PREPROCESSOR; // Directives -> Magenta
@@ -322,7 +316,7 @@ int rxas_parser_mode_main(int stdio_mode, int port, const char *file_name, int d
 
     const char *rxas_config = 
         "[.rxas]\n"
-        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.entry,.srcstep,.traceevent,.inlineframe,.inlinemap,.inlineregion,.inlinerange,.inlineexit,.inlinedprivate\n"
+        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.const,.task,.line,.srcstep,.traceevent\n"
         "operators=:\n"
         "line_comment=*\n"
         "quotes=\"\n";

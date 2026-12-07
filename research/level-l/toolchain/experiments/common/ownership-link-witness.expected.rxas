@@ -10,7 +10,7 @@
 .meta "ownershiplinkwitness.packedholder"="b" ".unknown" .class
 .meta "ownershiplinkwitness.packedholder._data"="b" ".binary" .attr 1
 
-main() .locals=8 .entry=program-default
+main() .locals=8
     .meta "ownershiplinkwitness.main"="b" ".int" main() ""
     load r6,8
     load r7,0

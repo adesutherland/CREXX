@@ -107,7 +107,6 @@ static void check_self_error(const char *image, int selector, int expected, int 
     module *owner;
     proc_runtime *target;
     size_t original_start = 0;
-    unsigned char original_entry = 0;
     size_t address;
     int status;
     if (!context) return;
@@ -119,9 +118,7 @@ static void check_self_error(const char *image, int selector, int expected, int 
     if (selector == 33) set_string(owner->globals[0], "OTHER\0BAD", 9);
     if (selector == 25 || selector == 26) {
         original_start = target->start;
-        original_entry = target->entry_state_kind;
-        if (target_kind) target->entry_state_kind = RXBIN_ENTRY_PROGRAM_DEFAULT;
-        else target->start = SIZE_MAX;
+        target->start = SIZE_MAX;
     }
     if (selector >= 27 && selector <= 29) {
         int opcode = selector == 27 ? OP_SIGBR_ID_STRING :
@@ -153,7 +150,6 @@ static void check_self_error(const char *image, int selector, int expected, int 
     }
     if (selector == 25 || selector == 26) {
         target->start = original_start;
-        target->entry_state_kind = original_entry;
     }
     /* A failed run must leave its embedding context reusable. The requested
      * OTHER event is caught, while false conditional invalid tags stay idle. */
@@ -244,8 +240,6 @@ int main(int argc, char **argv) {
         int expected = selector == 20 || selector >= 25 ?
                        RXSIGNAL_INVALID_ARGUMENTS : RXSIGNAL_INVALID_SIGNAL_CODE;
         check_self_error(argv[1], selector, expected, 0);
-        if (selector == 25 || selector == 26)
-            check_self_error(argv[1], selector, expected, 1);
     }
     check_self_error(argv[1], 28, RXSIGNAL_INVALID_ARGUMENTS, 2);
 #ifdef CREXX_VM_INSTRUMENTATION_TEST

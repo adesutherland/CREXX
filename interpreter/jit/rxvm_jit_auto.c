@@ -266,8 +266,7 @@ static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
     }
     if (st->proc_count >= RXVM_AUTO_MAX_PROCS) return UINT32_MAX;
 
-    proc_runtime *canon = (proc_runtime *)rxvm_private_binding_owner(proc);
-    if (!canon || !canon->binarySpace) canon = proc;
+    proc_runtime *canon = proc;
     module *mod = canon->binarySpace->module;
 
     uint32_t id = st->proc_count++;
@@ -283,8 +282,7 @@ static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
     s->owned_locals = (uint32_t)rxvm_owned_local_count(canon);
     s->arg_reg = (uint32_t)canon->locals + (uint32_t)canon->binarySpace->globals + 1u;
     s->nominal_slots = s->arg_reg + RXVM_AUTO_MAX_ARGS;
-    if (canon->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT ||
-        canon->start == SIZE_MAX || canon->end <= canon->start ||
+    if (canon->start == SIZE_MAX || canon->end <= canon->start ||
         canon->end > canon->binarySpace->inst_size ||
         canon->locals < 0 || canon->binarySpace->globals < 0 ||
         s->nominal_slots > 1024u || (canon->end - canon->start) > 24576u) {
@@ -622,14 +620,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 for (size_t i = 0; i < wf->number_locals; ++i) {
                     if (wf->baselocals[i] == v1) {
                         owner_gen = (uint64_t)i;
-                        if (i < owned_n) {
+                        if (i < locals_n) {
                             owner_kind = RXVM_REF_LOCAL;
                             owner = wf;
                             current_frame_owner = 1;
-                        } else if (i < locals_n) {
-                            const proc_runtime *def = rxvm_private_binding_owner(proc);
-                            owner_kind = RXVM_REF_GLOBAL;
-                            owner = def->inlined_private[i - owned_n].provider;
                         } else if (i < locals_n + globals_n) {
                             owner_kind = RXVM_REF_GLOBAL;
                             owner = mod;
@@ -1109,8 +1103,7 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
 
         proc_runtime *callee = st->procs[callee_id].proc;
         if (callee && callee->binarySpace && callee->start < callee->end &&
-            callee->end <= callee->binarySpace->inst_size &&
-            callee->entry_state_kind != RXBIN_ENTRY_PROGRAM_DEFAULT) {
+            callee->end <= callee->binarySpace->inst_size) {
             stack_frame *cf = st->hooks.alloc_frame(callee, (int)argc, st->root_caller_frame);
             if (cf) {
                 cf->parent = NULL;
@@ -2420,10 +2413,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             arena->reg_flags[r] |= RXVM_AUTO_REG_USED;
         }
     }
-    const proc_runtime *bowner = rxvm_private_binding_owner(proc);
-    for (uint32_t r = owned; r < (uint32_t)proc->locals; ++r) {
-        arena->fixed_ptrs[r] = bowner->inlined_private[r - owned].storage;
-    }
     for (uint32_t g = 0; g < (uint32_t)proc->binarySpace->globals; ++g) {
         arena->fixed_ptrs[(uint32_t)proc->locals + g] = mod->globals[g];
     }
@@ -3418,8 +3407,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_CALL4_REG_FUNC_REG_REG_REG_REG: {
                 proc_runtime *cal = exec_img[pc + (op == OP_CALL_FUNC ? 1 : 2)].handler;
                 if (!cal || !cal->binarySpace || cal->start == SIZE_MAX ||
-                    cal->end <= cal->start || cal->end > cal->binarySpace->inst_size ||
-                    cal->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+                    cal->end <= cal->start || cal->end > cal->binarySpace->inst_size) {
                     EMIT(AUTO_OP_DEOPT);
                     break;
                 }
@@ -3446,8 +3434,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG: {
                 proc_runtime *cal = exec_img[pc + 2].handler;
                 if (!cal || !cal->binarySpace || cal->start == SIZE_MAX ||
-                    cal->end <= cal->start || cal->end > cal->binarySpace->inst_size ||
-                    cal->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+                    cal->end <= cal->start || cal->end > cal->binarySpace->inst_size) {
                     EMIT(AUTO_OP_DEOPT);
                     break;
                 }
@@ -3815,7 +3802,6 @@ static void analyze_proc_local_purity(rxvm_jit_auto_state *st, uint32_t pid) {
     proc_runtime *proc = s->proc;
     module *mod = s->mod;
     if (!proc || !mod || !mod->execution_image || !proc->binarySpace ||
-        proc->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT ||
         proc->start >= proc->end || proc->end > proc->binarySpace->inst_size ||
         s->nominal_slots > 1024u || (proc->end - proc->start) > 2048u) {
         return;
@@ -4827,7 +4813,6 @@ static void compute_catalogue_digest(rxvm_jit_auto_state *st, rxvm_context *ctx,
         aot_hash_u64(&lo, &hi, (uint64_t)s->owned_locals);
         aot_hash_u64(&lo, &hi, (uint64_t)p->locals);
         aot_hash_u64(&lo, &hi, (uint64_t)p->binarySpace->globals);
-        aot_hash_u64(&lo, &hi, (uint64_t)p->entry_state_kind);
         aot_hash_u64(&lo, &hi, (uint64_t)p->start);
         aot_hash_u64(&lo, &hi, (uint64_t)p->end);
         const bin_code *code = p->binarySpace->binary;
@@ -5504,10 +5489,6 @@ int rxvm_jit_auto_load_native_bundle(rxvm_jit_auto_state *st,
         if (m->has_fixed_slots) {
             void **fptrs = (void **)calloc(s->nominal_slots, sizeof(void *));
             if (!fptrs) continue;
-            const proc_runtime *bowner = rxvm_private_binding_owner(proc);
-            for (uint32_t r = s->owned_locals; r < (uint32_t)proc->locals; ++r) {
-                fptrs[r] = bowner->inlined_private[r - s->owned_locals].storage;
-            }
             for (uint32_t g = 0; g < (uint32_t)proc->binarySpace->globals; ++g) {
                 fptrs[(uint32_t)proc->locals + g] = mod->globals[g];
             }
@@ -6268,8 +6249,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     } else if (call_form == RXVM_JIT_SWAPPED_CALL) {
         if (!call_pc || !caller->procedure || !caller->procedure->binarySpace ||
             !caller->procedure->binarySpace->module ||
-            !caller->procedure->binarySpace->module->execution_image ||
-            callee->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
+            !caller->procedure->binarySpace->module->execution_image) {
             return 0;
         }
         module *cmod = caller->procedure->binarySpace->module;

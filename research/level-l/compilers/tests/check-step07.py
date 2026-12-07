@@ -597,7 +597,6 @@ try:
                     else:
                         body = re.search(r'^llf1\(\)[^\n]*\n(.*?)(?=^[A-Za-z_][A-Za-z_0-9]*\(\)|\Z)', text, re.M | re.S)
                         assert body and not re.search(r'^\s*call[1-4]?\s', body.group(1), re.M), text
-                        assert '.inlineframe ' in text and '.inlinemap ' in text
                     execute(level, asm, expected, label+'-asopt', assembler='opt')
                 if a.c_only and name in ('scale', 'numeric'):
                     execute(level, asm, expected, label+'-asopt', assembler='opt')

@@ -34,21 +34,21 @@ formatprojection: procedure = .void
   arg image_ref = reference .binary
   image = dereference image_ref
   /* Published execution features do not change the selected callable ABI. */
-  broken = image; <at..u32>(12) broken = 8191
+  broken = image; <at..u32>(12) broken = 255
   call ordinary(reference broken,'known RXBIN007 execution feature bits accepted')
-  broken = image; <at..u32>(12) broken = <at..u32>(12) image <or> 8192
+  broken = image; <at..u32>(12) broken = <at..u32>(12) image <or> 256
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
   call check(pos('invalid RXBIN007 header',reader.error()) > 0,'unknown RXBIN007 feature bit refuses')
   opaque = record(reference image,15,'classify.other','unrelated')
   call check(opaque > 0,'opaque projection mutation record located')
   if opaque = 0 then return
   /* Deliberately opaque payload, not a claim of executable-image validity. */
-  broken = image; <at..u32>(opaque + 8) broken = 29
+  broken = image; <at..u32>(opaque + 8) broken = 17
   call ordinary(reference broken,'known execution record envelope stays opaque')
-  broken = image; <at..u32>(opaque + 8) broken = 30
+  broken = image; <at..u32>(opaque + 8) broken = 23
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
   call check(pos('invalid or unordered record',reader.error()) > 0,'unknown metadata record kind refuses')
-  broken = image; <at..u32>(opaque + 8) broken = 29
+  broken = image; <at..u32>(opaque + 8) broken = 17
   <at..i64>(opaque + 16) broken = <blen>(image)
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
   call check(pos('invalid or unordered record',reader.error()) > 0,'opaque execution record still checks payload extent')
@@ -269,7 +269,7 @@ legacyrows: procedure = .void
   broken = image; <at..i64>(box + 16) broken = 32
   reader = .llbinmeta..catalog(broken)
   call check(reader.field(11,'classify.other','',1) == '' & pos('metadata record size',reader.error()) > 0,'malformed same-kind prefix refuses before a later field match')
-  broken = image; <at..u32>(other + 8) broken = 29
+  broken = image; <at..u32>(other + 8) broken = 22
   reader = .llbinmeta..catalog(broken)
   item = reader.lookup('classify.deep.run')
   call check(item.error() == '' & reader.field(11,'classify.missing','',1) == '' & reader.error() == '','unselected execution-kind payload remains opaque to legacy queries')

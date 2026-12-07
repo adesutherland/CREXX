@@ -6,7 +6,7 @@
  * before-write checked arithmetic contract shared with this test.
  */
 .globals=0
-main() .locals=1 .entry=program-default
+main() .locals=1
     sighalt "OVERFLOW_UNDERFLOW"
     .srcstep 1 0 17 "overflow-g.crexx" 4 7 12 "  say 6 * 7"
     load r0,42

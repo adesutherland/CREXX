@@ -6,7 +6,7 @@
  */
 .globals=0
 
-main() .locals=2 .entry=program-default
+main() .locals=2
     call r0,captured_actual()
     bne failed,r0,14
     call r0,overwritten_actual()

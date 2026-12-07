@@ -3,7 +3,7 @@
  * slice and handler-visible destination changes. No input snapshot is needed.
  */
 .globals=0
-main() .locals=7 .entry=program-default
+main() .locals=7
     load r0,0x001122334455
     load r2,1
     load r3,3

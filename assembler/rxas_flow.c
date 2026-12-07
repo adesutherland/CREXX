@@ -303,10 +303,6 @@ static void flow_collect_registers(flow_graph *graph) {
         else if (item->instrType == REG_META) {
             flow_add_register(graph, item->operand3Token);
         }
-        else if (item->instrType == INLINE_EXIT_META) {
-            flow_add_register(graph,item->operand5Token);
-            flow_add_register(graph,item->operand6Token);
-        }
         else if (item->instrType == TRACE_EVENT &&
                  flow_token_is_string(item->operand2Token, "R") &&
                  item->operand4Token && item->operand4Token->token_type == STRING &&
@@ -393,15 +389,13 @@ static size_t flow_remove_unreachable(flow_graph *graph, flow_stats *stats) {
     for (index = 0; index < graph->item_count; index++) {
         if (!rxas_flow_procedure_record_reachable(
                     graph->procedure, graph->epoch, index)) {
-            if (graph->items[index].instrType == OP_CODE && !graph->items[index].borrowed_private_boundary) {
+            if (graph->items[index].instrType == OP_CODE) {
                 graph->items[index].instrType = EMPTY;
                 removed++;
                 stats->unreachable_removed++;
             }
             else if (graph->items[index].instrType == TRACE_EVENT ||
-                     graph->items[index].instrType == SRC_STEP ||
-                     graph->items[index].instrType == INLINE_FRAME_META ||
-                     graph->items[index].instrType == INLINE_MAP_META) {
+                     graph->items[index].instrType == SRC_STEP) {
                 /* Address-bound TRACE and source-step records in a dead block
                  * must not drift to the next surviving code address when the
                  * instruction they describe vanishes. */
@@ -1979,7 +1973,6 @@ static int flow_private_local_layout(
         *delta_out = 0;
         return 1;
     }
-    if (context->current_has_private) return 0;
     minimum = maximum = (size_t)active->locals;
     next = context->proc_head;
     visits = 0;
@@ -2004,8 +1997,7 @@ static int flow_private_local_layout(
             const instruction_queue *item = &graph->items[record];
             const OpInfo *op = 0;
             RxOpEffects effects;
-            if (item->instrType == EMPTY ||
-                item->instrType == INLINED_PRIVATE_META) continue;
+            if (item->instrType == EMPTY) continue;
             if (item->instrType == OP_CODE) {
                 op = rxas_flow_resolve_opcode(graph->context, item);
                 if (!op) return 0;
@@ -3042,13 +3034,6 @@ static int flow_build_local_register_summary(
                 flow_local_summary_mark(
                         summary,
                         (size_t)item->operand5Token->token_value.integer);
-            continue;
-        }
-        if (item->instrType == INLINE_EXIT_META) {
-            if (item->operand5Token && item->operand5Token->token_type == RREG && item->operand5Token->token_value.integer >= 0)
-                flow_local_summary_mark(summary,(size_t)item->operand5Token->token_value.integer);
-            if (item->operand6Token && item->operand6Token->token_type == RREG && item->operand6Token->token_value.integer >= 0)
-                flow_local_summary_mark(summary,(size_t)item->operand6Token->token_value.integer);
             continue;
         }
         if (item->instrType != OP_CODE) continue;
@@ -4428,7 +4413,6 @@ static void flow_commit_private_locals(flow_graph *graph) {
         next = procedure->next;
     }
     graph->context->current_locals += graph->private_local_delta;
-    graph->context->current_owned_locals = graph->context->current_locals;
 }
 
 /* D0.4 keeps proof facts immutable while compatible semantic consumers edit a

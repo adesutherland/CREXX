@@ -602,13 +602,6 @@ static int rxvml_invoke_external_proc(
 
     if (run_status_out) *run_status_out = 0;
     if (!ctx || !proc) return -1;
-    if (proc->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT &&
-        (!ctx->vm.program_entry_pending ||
-         ctx->vm.program_entry_depth != ctx->vm.worker.execution_depth + 1u)) {
-        ctx->last_error = "Marked main requires checked program entry";
-        if (response_out) *response_out = NULL;
-        return -1;
-    }
     /* External entry creates a bytecode frame. Native provider members have
      * no bytecode space; ordinary VM CALL dispatch owns their invocation. */
     if (!proc->binarySpace || !proc->binarySpace->module) {
@@ -2298,8 +2291,6 @@ static proc_runtime* rxvml_find_last_module_procedure(rxvm_context* vm, const ch
             if (definition->base.type == PROC_CONST && strcmp(definition->name, name) == 0) {
                 proc_runtime *candidate = rxvm_get_module_runtime_procedure(
                         mod, (size_t)i);
-                if (candidate && candidate->entry_state_kind ==
-                                 RXBIN_ENTRY_PROGRAM_DEFAULT) return candidate;
                 if (!fallback) fallback = candidate;
                 break;
             }
@@ -2324,8 +2315,6 @@ static int rxvml_run_internal(
     int i;
     int rc = -1;
     int run_status = 0;
-    unsigned char saved_entry_pending;
-    size_t saved_entry_depth;
 
     if (program_rc) *program_rc = 0;
     if (!ctx || argc < 0) return -1;
@@ -2379,14 +2368,8 @@ static int rxvml_run_internal(
     }
 
     arg_values[0] = arg_array;
-    saved_entry_pending = ctx->vm.program_entry_pending;
-    saved_entry_depth = ctx->vm.program_entry_depth;
-    ctx->vm.program_entry_pending = 1;
-    ctx->vm.program_entry_depth = ctx->vm.worker.execution_depth + 1u;
     rc = rxvml_invoke_external_proc(ctx, main_proc, NULL, 1, arg_values,
                                    "rxvml_run", &result, &run_status);
-    ctx->vm.program_entry_pending = saved_entry_pending;
-    ctx->vm.program_entry_depth = saved_entry_depth;
     if (rc != 0) {
         goto cleanup;
     }
@@ -2463,11 +2446,6 @@ int rxvml_call_method_descriptor(
 
     if (!rxvml_proc_matches_signature(ctx, p, &expected)) {
         ctx->last_error = "Method signature mismatch";
-        rx_sig_free(&expected);
-        return -1;
-    }
-    if (p->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
-        ctx->last_error = "Marked main requires checked program entry";
         rx_sig_free(&expected);
         return -1;
     }

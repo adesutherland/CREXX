@@ -912,23 +912,6 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
                             /* Compiler/linker relocation metadata is consumed
                              * before execution and has no source reflection. */
                             break;
-                        case META_INLINED_PRIVATE:
-                            /* Executable borrowed-storage bindings are consumed
-                             * by the loader and have no .meta reflection shape. */
-                            break;
-                        case META_ENTRY_STATE:
-                        case META_INLINE_REGION:
-                        case META_INLINE_RANGE:
-                        case META_INLINE_EXIT:
-                            /* Checked program entry is executable metadata,
-                             * as are cold region exits; neither is a source
-                             * .meta reflection value. */
-                            break;
-                        case META_INLINE_FRAME:
-                        case META_INLINE_MAP:
-                            /* Load-time diagnostic coordinates are consumed by
-                             * the frame walker, not Rexx metadata reflection. */
-                            break;
                         case META_PROVIDER:
                             set_null_string(op1R->attributes[j], ".meta_provider");
                             set_num_attributes(op1R->attributes[j], 3);
@@ -2304,11 +2287,6 @@ RXVM_HANDLER(DEXTR_REG_REG_REG,
 RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
             {
                 proc_runtime *called_function = PROC_OP(2);
-                if (called_function->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
-                    SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
-                                   "Program entry cannot be called as a child")
-                    DISPATCH;
-                }
                 /* Clear target return value register */
                 value_zero(op1R);
 
@@ -2384,11 +2362,6 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
 #define RXVM_MAPPED_CALL_BODY(RESULT_, FUNCTION_, ARG_COUNT_, ARG_BASE_)         \
         do {                                                                    \
             proc_runtime *mapped_called__ = (FUNCTION_);                        \
-            if (mapped_called__->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) { \
-                SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,                    \
-                               "Program entry cannot be called as a child")   \
-                DISPATCH;                                                       \
-            }                                                                   \
             value *mapped_result__ = (RESULT_);                                 \
             int mapped_arg_count__ = (int)(ARG_COUNT_);                         \
             size_t mapped_arg_base__ = (size_t)(ARG_BASE_);                     \
@@ -2470,11 +2443,6 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
 RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
             {
                 proc_runtime *called_function = PROC_OP(2);
-                if (called_function->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
-                    SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
-                                   "Program entry cannot be called as a child")
-                    DISPATCH;
-                }
                 DEBUG("TRACE - CALL R%lu,%s,R%lu\n", REG_IDX(1), called_function->name, REG_IDX(3));
                 if (called_function->start == SIZE_MAX) {
                     RXVM_INSTRUMENTATION_CALL(
@@ -2578,12 +2546,6 @@ RXVM_HANDLER(DCALL_REG_REG_REG, VM_ADVANCE(3);
             {
                 /* Function pointer is in register 2 */
                 proc_runtime *called_function = (proc_runtime *) (uintptr_t)op2R->int_value;
-                if (called_function &&
-                    called_function->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
-                    SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS,
-                                   "Program entry cannot be called as a child")
-                    DISPATCH;
-                }
                 DEBUG("TRACE - DCALL R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
                 if (called_function->start == SIZE_MAX) {
                     RXVM_INSTRUMENTATION_CALL(

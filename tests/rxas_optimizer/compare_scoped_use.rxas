@@ -3,7 +3,7 @@
  * all-path replacement remains a valid fusion through the exact fallback. */
 .globals=0
 
-main() .locals=2 .entry=program-default
+main() .locals=2
     load r1,7
     call1 r0,private_compare(),r1
     bne failed,r0,13

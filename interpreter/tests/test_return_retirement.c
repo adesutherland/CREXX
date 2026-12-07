@@ -62,15 +62,14 @@ static void seed(rxinteger count, rxpa_attribute_value *arguments,
     CHECK(!strcmp(frame->procedure->name, "target"));
     if (seeds) CHECK(frame == witness);
     witness = frame;
-    CHECK(rxvm_private_binding_owner(frame->procedure)->inlined_private_count == 1);
     owned = frame->baselocals[0];
     a0_index = (size_t)frame->procedure->locals +
                (size_t)frame->procedure->binarySpace->globals;
     a0 = frame->baselocals[a0_index];
     borrowed = frame->baselocals[a0_index + 1];
     CHECK(a0->int_value == 1 && borrowed == fixture_context->modules[0]->globals[0]);
-    CHECK(frame->baselocals[8] == fixture_context->modules[0]->globals[9]);
-    CHECK(payload_id(borrowed) == 6 && payload_id(frame->baselocals[8]) == 7);
+    CHECK(frame->locals[8] == fixture_context->modules[0]->globals[9]);
+    CHECK(payload_id(borrowed) == 6 && payload_id(frame->locals[8]) == 7);
 
     set_string(owned, "preserved", 9);
     owned->int_value = 41;

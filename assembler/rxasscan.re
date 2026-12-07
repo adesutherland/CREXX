@@ -98,7 +98,6 @@ int rx_scan(Assembler_Context* s, char *buff_end) {
     rreg {return(RREG);}
     greg {return(GREG);}
     areg {return(AREG);}
-    "@" digit+ "::" digit+ "()" {return(FUNC);}
     id "()" {return(FUNC);}
     id ":" {return(LABEL);}
     id {return(ID);}
@@ -106,18 +105,11 @@ int rx_scan(Assembler_Context* s, char *buff_end) {
     ',' {return(COMMA);}
     '.globals' { return(KW_GLOBALS); }
     '.locals' { return(KW_LOCALS); }
-    '.entry' { return(KW_ENTRY); }
     '.expose' { return(KW_EXPOSE); }
     '.traceevent' { return(KW_TRACEEVENT); }
     '.srcstep' { return(KW_SRCSTEP); }
     '.line' { return(KW_LINE); }
     '.task' { return(KW_TASK); }
-    '.inlineframe' { return(KW_INLINEFRAME); }
-    '.inlinemap' { return(KW_INLINEMAP); }
-    '.inlineregion' { return(KW_INLINEREGION); }
-    '.inlinerange' { return(KW_INLINERANGE); }
-    '.inlineexit' { return(KW_INLINEEXIT); }
-    '.inlinedprivate' { return(KW_INLINEDPRIVATE); }
     '.meta' { return(KW_META); }
     '.const' { return(KW_CONST); }
     '.jtable' { return(KW_JTABLE); }

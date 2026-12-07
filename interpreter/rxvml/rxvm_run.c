@@ -134,12 +134,6 @@ int rxvm_link(struct rxvm_context* ctx) {
         }
     } while (autoloaded > 0);
 
-    if (rxvm_resolve_inlined_privates(ctx) != 0) {
-        fprintf(stderr,"ERROR: unresolved or corrupt inlined private storage binding\n");
-        rxvm_memory_leave(previous);
-        return -1;
-    }
-
     ctx->link_dirty = 0;
 
     if (linked_any) {
@@ -416,43 +410,6 @@ int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) 
      * entry-only target must be refused before initialization and before the
      * ordinary call allocates its result or argument window. */
     if (rxvm_link(ctx) != 0) return -1;
-    if (!proc_name || strcmp(proc_name, "main") == 0) {
-        size_t module_index;
-        if (!ctx->program_entry_pending) {
-            for (module_index = 0u; module_index < ctx->num_modules;
-                 ++module_index) {
-                module *owner = ctx->modules[module_index];
-                int offset = owner->proc_head;
-                while (offset != -1) {
-                    proc_constant *definition = (proc_constant *)
-                            (owner->segment.const_pool + offset);
-                    if (definition->base.type == PROC_CONST &&
-                        strcmp(definition->name, "main") == 0) {
-                        proc_runtime *selected =
-                                rxvm_get_module_runtime_procedure(owner,
-                                                                 (size_t)offset);
-                        if (selected && selected->entry_state_kind ==
-                                        RXBIN_ENTRY_PROGRAM_DEFAULT) {
-                            fprintf(stderr,
-                                    "ERROR: marked main requires checked program entry\n");
-                            return -1;
-                        }
-                        break;
-                    }
-                    offset = definition->next;
-                }
-            }
-        }
-    } else if (proc_name) {
-        proc_runtime *selected = NULL;
-        if (src_node(ctx->exposed_proc_tree, proc_name,
-                     (size_t *)&selected) && selected &&
-            selected->entry_state_kind == RXBIN_ENTRY_PROGRAM_DEFAULT) {
-            fprintf(stderr,
-                    "ERROR: marked main requires checked program entry\n");
-            return -1;
-        }
-    }
     initialization_rc = rxvm_initialize(ctx);
     rxvm_memory_worker *previous =
             rxvm_memory_enter(ctx->worker.memory_worker);
@@ -549,19 +506,9 @@ int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) 
 }
 
 int rxvm_run(struct rxvm_context* ctx, int argc, char** argv) {
-    unsigned char saved_pending;
-    size_t saved_depth;
-    int result;
     if (!ctx || ctx->worker.execution_depth != 0u) return -1;
     if (rxvm_link(ctx) != 0) return -1;
     if (rxvm_prepare(ctx) != 0) return -1;
     if (rxvm_initialize(ctx) != 0) return -1;
-    saved_pending = ctx->program_entry_pending;
-    saved_depth = ctx->program_entry_depth;
-    ctx->program_entry_pending = 1;
-    ctx->program_entry_depth = ctx->worker.execution_depth + 1u;
-    result = rxvm_call(ctx, "main", argc, argv);
-    ctx->program_entry_pending = saved_pending;
-    ctx->program_entry_depth = saved_depth;
-    return result;
+    return rxvm_call(ctx, "main", argc, argv);
 }

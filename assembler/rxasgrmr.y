@@ -129,8 +129,6 @@ function ::= functionDeclaration NEWLINE.
 function ::= FUNC(T) error NEWLINE. {rxaseaft(context, T, "Expecting .locals or .expose");}
 functionDefinition ::= FUNC(F) KW_LOCALS EQUAL INT(I). {rxasproc(context,F,I);}
 functionDefinition ::= FUNC(F) KW_LOCALS EQUAL INT(I) KW_EXPOSE EQUAL ID(D). {rxasexpc(context,F,I,D);}
-functionDefinition ::= FUNC(F) KW_LOCALS EQUAL INT(I) KW_ENTRY EQUAL ID(E). {rxasproc(context,F,I); rxasentry(context,E);}
-functionDefinition ::= FUNC(F) KW_LOCALS EQUAL INT(I) KW_EXPOSE EQUAL ID(D) KW_ENTRY EQUAL ID(E). {rxasexpc(context,F,I,D); rxasentry(context,E);}
 functionDeclaration ::= FUNC(F) KW_EXPOSE EQUAL ID(I). {rxasdecl(context,F,I);}
 
 // Function Declaration error messages
@@ -143,11 +141,9 @@ functionDeclaration ::= FUNC KW_EXPOSE EQUAL ID ANYTHING(T) error NEWLINE.
 functionDefinition ::= FUNC KW_LOCALS(T) error NEWLINE.
                         {rxaseaft(context, T, "Expecting \"={int}\"");}
 functionDefinition ::= FUNC KW_LOCALS EQUAL INT ANYTHING(T) error NEWLINE.
-                        {rxaserat(context, T, "Expecting {newline}, .expose or .entry");}
+                        {rxaserat(context, T, "Expecting {newline} or .expose");}
 functionDefinition ::= FUNC KW_LOCALS EQUAL INT KW_EXPOSE(T) error NEWLINE.
                         {rxaseaft(context, T, "Expecting \"={id}\"");}
-functionDefinition ::= FUNC KW_LOCALS EQUAL INT KW_ENTRY(T) error NEWLINE.
-                        {rxaseaft(context,T,"Expecting =program-default on main");}
 
 // Instructions in a function/procedure
 instructions ::= instruction.
@@ -166,22 +162,6 @@ instruction ::= task_directive.
 instruction ::= const_alias.
 instruction ::= KW_TRACEEVENT STRING(K) INT(M) STRING(VS) STRING(VT) STRING(RT) INT(VR) INT(ST) INT(CL) INT(FL) STRING(SYM) STRING(RN) NEWLINE.
                 {rxasqmte(context, K, M, VS, VT, RT, VR, ST, CL, FL, SYM, RN);}
-instruction ::= KW_INLINEFRAME INT(I) INT(P) STRING(M) STRING(N) INT(S) NEWLINE.
-                {rxasqmifr(context,I,P,M,N,S);}
-instruction ::= KW_INLINEMAP ID(B) COMMA ID(E) COMMA INT(I) NEWLINE.
-                {rxasqmimp(context,B,E,I);}
-instruction ::= KW_INLINEREGION INT(I) COMMA INT(P) NEWLINE.
-                {rxasqmirg(context,I,P);}
-instruction ::= KW_INLINERANGE ID(B) COMMA ID(E) COMMA INT(I) NEWLINE.
-                {rxasqmira(context,B,E,I);}
-instruction ::= KW_INLINEEXIT INT(I) COMMA ID(B) COMMA ID(E) COMMA INT(O) COMMA STRING(K) COMMA inline_exit_operand(V) NEWLINE.
-                {rxasqmiext(context,I,B,E,O,K,V,0);}
-instruction ::= KW_INLINEEXIT INT(I) COMMA ID(B) COMMA ID(E) COMMA INT(O) COMMA STRING(K) COMMA reg(V) COMMA reg(W) NEWLINE.
-                {rxasqmiext(context,I,B,E,O,K,V,W);}
-inline_exit_operand(V) ::= INT(I). {V=I;}
-inline_exit_operand(V) ::= reg(R). {V=R;}
-instruction ::= KW_INLINEDPRIVATE RREG(R) COMMA STRING(M) COMMA GREG(G) NEWLINE.
-                {rxasqminp(context,R,M,G);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) reg(R) NEWLINE. {rxasqmre(context,V,OP,T,R);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) STRING(T) FUNC(F) STRING(A) NEWLINE. {rxasqmfu(context,V,OP,T,F,A);}
 instruction ::= KW_META STRING(V) EQUAL STRING(OP) NEWLINE. {rxasqmil(context,V,OP,0);}
@@ -205,12 +185,6 @@ instruction ::= KW_SRCSTEP(T) error NEWLINE. {rxaserat(context, T, "Expecting .s
 instruction ::= KW_LINE(T) error NEWLINE. {rxaserat(context, T, "Expecting .line {line} [\"{file}\"]");}
 instruction ::= KW_TASK(T) error NEWLINE. {rxaseaft(context, T, "Expecting {string} [procedure|method|factory]");}
 instruction ::= KW_TRACEEVENT(T) error NEWLINE. {rxaserat(context, T, "Expecting .traceevent \"{kind}\" {mode-mask} \"{value-source}\" \"{value-type}\" \"{register-type}\" {value-ref} {source-step} {clause} {flags} \"{symbol}\" \"{resolved-name}\"");}
-instruction ::= KW_INLINEDPRIVATE(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlinedprivate rK,\"exact-provider\",gN before procedure code");}
-instruction ::= KW_INLINEFRAME(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlineframe {id} {parent} \"{module}\" \"{procedure}\" {source-step}");}
-instruction ::= KW_INLINEMAP(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlinemap {begin-label},{end-label},{frame-id}");}
-instruction ::= KW_INLINEREGION(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlineregion {id},{parent}");}
-instruction ::= KW_INLINERANGE(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlinerange {begin-label},{end-label},{region-id}");}
-instruction ::= KW_INLINEEXIT(T) error NEWLINE. {rxaserat(context,T,"Expecting .inlineexit {region-id},{begin-label},{end-label},{order},\"{action}\",{operand}[,{operand}]");}
 
 // Instructions in a function declaration
 decl_instructions ::= decl_instruction.

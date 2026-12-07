@@ -3918,8 +3918,8 @@ export within the same pool. Imported prototypes do not become definitions
 when pools are merged. Genuine duplicate definitions remain ambiguous; private
 callables and malformed procedure/export references are rejected.
 
-The RXBIN007 envelope accepts the published `rxbin.h` feature bits 0–12 and
-record kinds through `META_INLINE_EXIT` (29); unknown bits or kinds refuse.
+The RXBIN007 envelope accepts the published `rxbin.h` feature bits 0–7 and
+record kinds through `META_AUTOLOAD` (22); unknown bits or kinds refuse.
 All records retain section, pool-local identity/order, reserved-flag, extent and
 padding checks. Execution and inline payloads remain opaque unless used by a
 requested metadata projection. Native binutils and the VM own executable-image
