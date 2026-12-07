@@ -1,0 +1,189 @@
+# RXAS 1.0 Architecture & RXVM Execution Roadmap
+
+Status: active Release 1.0 execution architecture and ISA rationalization plan
+on `develop`, established 2026-12-07; target horizon Release 1.0 (`2027-05-01`).
+
+Authority split:
+
+- [`../docs/ROADMAP.md`](../docs/ROADMAP.md) owns project-wide portfolio
+  ordering and release milestones;
+- [`../performance/ROADMAP.md`](../performance/ROADMAP.md) owns benchmark
+  governance, measured scorecards, and evidence-gated performance closeout;
+- [`../docs/ai-context/RXVM_INTERPRETER.md`](../docs/ai-context/RXVM_INTERPRETER.md)
+  documents the currently implemented VM runtime contracts;
+- this file owns the pre-Release-1 **`RXAS 1.0` / `RXBIN 1.0` Instruction Set
+  Architecture cleanup**, the **multi-engine runtime lineup** (**RXVM Frontier**,
+  **`rxforge`**, **`rxlean`**, and **WebAssembly**), and the **Release 1.0 VM
+  performance & decimal hardware roadmap**.
+
+## Pre-Release-1 Clean-Slate Mandate
+
+Until Release 1.0 is tagged, cREXX carries **no external bytecode (`RXBIN`) or
+opcode-numbering backwards-compatibility obligation**. Once Release 1.0 ships,
+`RXAS 1.0` and `RXBIN 1.0` become durable binary contracts. Sparse, redundant,
+or single-interpreter-coupled opcodes in
+[`../binutils/include/rxops.h`](../binutils/include/rxops.h) must be
+rationalized before the Beta 5 platform freeze (`2027-01-31`) so every engine
+targets one coherent architecture.
+
+---
+
+## 1. Architectural Lineup: One `RXAS 1.0` ISA, Three Core Engines + WASM
+
+**RXAS 1.0** is a formal register-based virtual Instruction Set Architecture
+partitioned into a mandatory **Core Profile** plus explicit **Capability
+Profiles** declared in the `RXBIN 1.0` module header (`CAP_DECIMAL`,
+`CAP_UTF8`, `CAP_FS_IO`, `CAP_NET_TLS`, `CAP_CONCURRENCY`, `CAP_REFLECTION`).
+
+```
+Compilers & Frontends (rxc B/C/G, rxlang Level L, rexxscript1)
+                              │
+                              ▼
+             RXAS 1.0 ISA  /  RXBIN 1.0 Image
+        ┌─────────────────────┼─────────────────────┐
+        ▼                     ▼                     ▼
+1. RXVM Frontier         2. rxforge            3. rxlean
+(rxtvm / rxbvm + --jit)  (Native AOT Forge)    (Minimal-Footprint VM)
+                              │                     │
+                 ┌────────────┴───────┐    ┌────────┴─────────────┐
+                 ▼                    ▼    ▼                      ▼
+         .rxnative Sidecars     4b. WASM  VM/370 CMS, MVS/TSO,   4a. WASM
+         & Native Binaries      Compiled  z/OS & Tiny Mobile/IoT Dynamic VM
+                                (wasm32)                         (UTF8+INT64)
+```
+
+| # | Engine | Binary / Target Name | Primary Design Goal | Execution Model & Scope |
+| :-: | :--- | :--- | :--- | :--- |
+| **1** | **RXVM Frontier** | `rxvm` (`rxtvm` / `rxbvm`, `--jit`) | Maximum runtime throughput and full platform capability on desktop, server, and AI/UI hosts. | Direct-threaded (`rxtvm`) and switch (`rxbvm`) dispatch, load-time private superinstruction fusion (`execution_image`), polymorphic inline caches, frame reaper (`VM-RETAIN-01`), OS worker concurrency (`DO PARALLEL` / channels), TLS sockets, and live background LLVM ORC `--jit`. |
+| **2** | **`rxforge`** (*cREXX Native Forge*) | `rxforge` (`crexx --forge` / `--aot`) | Maximum ahead-of-time compiled machine-code speed and zero-LLVM deployment. | Build-time native compiler sharing RXAS-to-SSA lowering and purity/type proofs with Frontier `--jit`. Emits **(a)** `.rxnative` PIC shared libraries/DLLs auto-loaded by Frontier, **(b)** standalone native executables linked directly against zero-LLVM `librxvml` (superseding interpreter-wrapped `rxcpack` for compiled binaries), and **(c)** compiled `wasm32` modules. |
+| **3** | **`rxlean`** (*cREXX Lean VM*) | `rxlean` / `librxlean` (evolves [`../ports/single-threaded/`](../ports/single-threaded/README.md) + `PORT-C89`) | Bare-minimum code and RAM footprint at the cost of raw throughput, targeting **VM/370 CMS**, MVS/TSO, z/OS batch, PDOS, microcontrollers, and tiny mobile/IoT hosts. | `-Os` non-inlined switch loop over the compacted Core ISA (fitting S/370 `IFOX00` ESD and literal-pool limits); zero OS threads, atomics, JIT, reaper, or sockets; configurable 4 KiB micro-slab or direct `malloc`; optional `NUTF8` byte-string / 7-page ASCII-EBCDIC codec; optional compact `value` layout; hardware Packed BCD on S/360–S/370. |
+| **4** | **WebAssembly** | **4a:** `rxlean` (`UTF8=ON, INT64=ON`)<br>**4b:** `rxforge --target=wasm32` | Browser UI, THE Worker hosts, playgrounds, and edge sandboxes ([`../ports/ui-web-wasm/`](../ports/ui-web-wasm/CMakeLists.txt)). | **Not a fourth VM codebase.** Browsers prohibit inner native JIT `mmap(PROT_EXEC)` inside WASM linear memory. Dynamic/interactive execution uses **`rxlean`** configured with UTF-8 + 64-bit `i64`/`f64` (`< 300 KB` `.wasm`); maximum-throughput WASM uses **`rxforge --target=wasm32`** so the browser's V8/SpiderMonkey/JSC engine JIT-compiles structured `.wasm` functions directly to host silicon. |
+
+---
+
+## 2. Workstream 1 — `RXAS 1.0` Instruction Set Rationalization (`ISA-1.0`)
+
+Current [`../binutils/include/rxops.h`](../binutils/include/rxops.h) spans 682
+slots (`0..681`), including 72 `RESERVED_*` tombstones and experimental
+superinstructions. Before Beta 5 freezes the Release 1 platform baseline:
+
+1. **Purge Tombstones and Dead/Deprecated Opcodes (`ISA-1.0-STEP01`):**
+   - Remove all 72 `RESERVED_*` placeholders, deprecated `FFORMAT_REG_REG_REG`
+     (superseded by `FEXTR`), retired `ACOPY_REG_REG`, legacy non-symbolic
+     `LOAD_INT_INT` / `LOAD_INT_REG`, and test-only `CNOP_REG_...`.
+   - Compact opcode IDs contiguously from `0..N`, synchronize
+     [`../binutils/rxopmeta.c`](../binutils/rxopmeta.c) and Level L `llbinmeta`,
+     and bump the binary container version to `RXBIN 1.0`.
+2. **Move Asymmetric Superinstructions to Frontier-Private Fusions (`ISA-1.0-STEP02`):**
+   - Retire public opcodes that leak caller-temporary mutation or combinatorial
+     call-prep permutations: `FDIVSUB_REG_REG_REG_FLOAT` (mutates divisor; see
+     [`../performance/NR-09-MAPPING-REGISTER.md`](../performance/NR-09-MAPPING-REGISTER.md)),
+     `FMULTICOPY_REG_FLOAT_REG_REG`, duplicate `ILOADSETUNLINKN` entries,
+     `LINKSETATTRSLINKADD`, `SETLINKILOAD`, and redundant `SWAPSETTP*` forms.
+   - Fuse profitable multi-opcode sequences privately at load time inside
+     Frontier's `rxvm_prepare_execution_image()` (matching `PRIVATE_R1` /
+     `PRIVATE_R2`), keeping `rxlean` and `rxforge` free of superinstruction bloat.
+3. **Orthogonalize Attribute, Array, and Typed Child Access (`ISA-1.0-STEP03`):**
+   - Consolidate 0-based (`LINKATTR`, `INSATTRS`, `DELATTRS`) vs. 1-based
+     (`LINKATTR1`, `INSATTRS1`, `DELATTRS1`) attribute instructions onto one
+     canonical indexing family.
+   - Group split `ISETATTR1` entries into one contiguous typed child-access
+     family (`IGETATTR1`/`ISETATTR1`, `FGETATTR1`/`FSETATTR1`,
+     `SGETATTR1`/`SSETATTR1`, plus `DGETATTR1`/`DSETATTR1` once inline decimal
+     lands) and verify `I*`/`F*`/`D*`/`S*`/`B*` operator symmetry and metadata
+     descriptions.
+4. **Contiguous Capability Profile Ranges (`ISA-1.0-STEP04`):**
+   - Partition `CAP_DECIMAL`, `CAP_FS_IO` (`FOPEN..FERROR`), `CAP_NET_TLS`
+     (`SOCK*`), `CAP_CONCURRENCY` (`CHAN*`), and `CAP_REFLECTION` (`META*`)
+     into contiguous opcode blocks mirrored by `RXBIN 1.0` capability flags so
+     `rxlean` profiles can omit disabled blocks cleanly (raising catchable
+     `NOT_IMPLEMENTED` `12` or rejecting unsupported images at load time).
+
+---
+
+## 3. Workstream 2 — Inline Fast Decimal, Hardware/Library `Decimal128`, & Numeric JIT/AOT
+
+### A. Zero-Vtable Core & 16-Byte Inline Fast Decimal (`VM-DECIMAL-02`)
+
+1. **Dirty-Epoch `numeric_context` Synchronization:** Replace per-instruction
+   `syncNumericContext()` checks in
+   [`rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c`](rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c)
+   with a monotonic `num_context_epoch` counter incremented only when `SETNUM*`
+   or frame-return numeric restoration changes active `DIGITS`/`FUZZ`/`FORM`/`CASE`.
+2. **Direct Compile-Time Primary Backend Dispatch:** Call the build's selected
+   primary decimal backend directly (inlined in VM handlers and `rxforge`/JIT
+   helpers), reserving the indirect `decplugin` vtable in
+   [`rxvmplugin/rxvmplugin.h`](rxvmplugin/rxvmplugin.h) strictly for optional
+   dynamically loaded external decimal plugins.
+3. **Inline 16-Byte Fast-Decimal Slot in `value`:** Store decimals up to
+   **31–34 digits** directly inside `value` without `rxvm_value_reserve_decimal()`
+   heap sidecar allocation or sidecar `memcpy` on `COPY` / `DADD`, spilling to
+   an arbitrary-precision heap `decNumber` sidecar **only** when active
+   `NUMERIC DIGITS` or exponent range exceeds the 128-bit fast window.
+4. **Single-Pass `DTOS` Small-Exponent Formatting:** Format common non-zero
+   decimals (`-5 <= exp <= digits - 1`) in one pass without secondary
+   `decNumberNormalize` + `number_to_simple_format` scratch copies.
+
+### B. Hardware & Fast-Library `Decimal128` + IBM Mainframe Backends (`VM-DECIMAL-128` / `VM-DECIMAL-IBM`)
+
+Where target silicon or platform libraries provide fast 128-bit decimal or
+hardware BCD arithmetic, RXVM selects a native 16-byte inline representation
+with transparent `decNumber` promotion above hardware precision limits:
+
+| Backend Option | Target Platforms / Silicon | Underlying Mechanism | Inline Capacity & Precision | Overflow / High-Digits Path |
+| :--- | :--- | :--- | :--- | :--- |
+| **`ibm_bcd370`** | **IBM S/360, S/370 (VM/370 CMS), ESA/390**, z/Arch BCD mode | Hardware **Packed Decimal (BCD)**: `AP`, `SP`, `MP`, `DP`, `ZAP`, `CP`, `SRP`, `PACK`/`UNPK`, `CVB`/`CVD` | 16-byte Packed BCD (up to **31 digits** + sign nibble; 15-digit single-op `MP`/`DP`) + signed scale byte (covers Classic `DIGITS 9` in silicon on VM/370). | Automatic promotion to `decNumber` when `DIGITS`, scale, or scientific exponent exceeds the 16-byte BCD window. |
+| **`hw_dfp128`** (`ibm_dfpz` / POWER DFP) | **IBM System z (`z9`–`z16`, z/OS & Linux `s390x`)**, **IBM POWER (`ppc64le`)**, and any ISA with silicon IEEE 754-2008 DFP | Hardware `_Decimal128` registers & instructions (`s390x` `AXTR`/`SXTR`/`MXTR`/`DXTR`/`CXTR`/`RXTR`; POWER `daddq`/`dsubq`/`dmulq`/`ddivq`) | 16-byte IEEE 754-2008 `_Decimal128` (**34 decimal digits**, exponent `-6143..+6144`) stored directly in the inline `value` slot. | Automatic promotion to `decNumber` only when `NUMERIC DIGITS > 34` or exponent exceeds `±6144`. |
+| **`bid128_fast`** *(evaluated vs. `mc_decimal_inline`)* | **x86-64, ARM64, RISC-V, WASM** | Binary-Integer-Decimal `Decimal128` via compiler/library support (C23 / GCC `libbid` `_Decimal128`, BSD Intel RDFP Math Library `BID128`, or native `__uint128_t` scaled-significand fast path, avoiding DPD `decQuad` nibble-unpacking overhead) | 16-byte `BID128` / `__uint128_t` (**34 decimal digits**) vs. inline `mc_decimal` (`DECDPUN=8` 64-bit limbs); select per-target winner under `DECIMAL-01` Gate 1 benchmarks. | Automatic promotion to `decNumber` above 34 digits. |
+| **`mc_decimal_inline`** | **Portable ANSI C / 32-bit fallback** | Direct inline `decNumber` limbs (`DECDPUN=8` on 64-bit, `DECDPUN=4` on 32-bit) | Up to 16 digits inline without heap sidecar; heap `decNumber` above. | Native arbitrary-precision `decNumber`. |
+
+### C. Native `--jit` and `rxforge` Numeric Lowering (`JIT-NUMERIC-01`)
+
+- **Unboxed Binary Float (`OP_F*`):** Lower local float registers (`FADD`,
+  `FSUB`, `FMULT`, `FDIV`, `FCOPY`, `FEQ..FLTE`, `ITOF`/`FTOI`,
+  `FGETATTR1`/`FSETATTR1`) in [`jit/rxvm_jit_auto.c`](jit/rxvm_jit_auto.c) to
+  native IEEE-754 `double` (`f64`) SSA registers (`Mandelbrot`, `NBody`).
+- **Decimal (`OP_D*`, `STOD`, `DTOS`, `ITOD`, `DTOI`):** Lower decimal opcodes
+  through direct inline-slot helpers (and native LLVM `_Decimal128` / `i128`
+  operations where supported, including `s390x` hardware DFP) instead of
+  `AUTO_OP_DEOPT` (`RexxCPS 2.2d` and Classic/Common decimal loops).
+
+---
+
+## 4. Workstream 3 — Memory, Value, & Aggregate Copy Elimination (`VM-COPY-01`)
+
+1. **Intra-Worker Copy-on-Write (COW) String & Binary Buffers (`VM-COPY-01a`):**
+   - RXVM allocator slabs are strictly worker-owned (channel sends already
+     materialize receiver-owned copies). Add a **non-atomic 32-bit `refcount`**
+     header to heap string and binary buffers above a small inline SSO cutoff.
+   - `copy_value()`, `copy_string_value()` (`SCOPY`), and `copy_binary_value()`
+     (`BCOPY`) become `O(1)` pointer + refcount increments with zero `memcpy`
+     and zero slab allocation, detaching into a private writable buffer only
+     when an in-place mutator (`APPEND`, `BUPDATE`, `BSET*`, `UPPER`, etc.)
+     observes `refcount > 1`.
+2. **Fast Facet-Mask `copy_value()` & Byte-Copy Loop Widening (`VM-COPY-01b`):**
+   - Add a compact active-payload bitmask check at the entry of `copy_value()`
+     in [`rxvmvars.h`](rxvmvars.h) so scalar and small-string copies bypass
+     reference, native, decimal-sidecar, binary, and `attributes[]` branches in
+     a single test.
+   - Port proved byte-copy loop widening (`BMOVE` / `BCOPY`) from research
+     `rrxas` into production C `rxas`.
+3. **Compiler & Level G Copy Elision Coordination (`LB-COPY-01..03`, `PERF-NEXT-01`):**
+   - Align `RXAS 1.0` register ownership/borrow metadata with the compiler
+     tracks in [`../performance/ROADMAP.md`](../performance/ROADMAP.md) so `rxc`
+     elides whole-receiver copies on direct child reads (`LB-COPY-01`), lowers
+     read-only borrows (`LB-COPY-02`), reports copy attribution (`LB-COPY-03`),
+     and uses Level G heap-owner handles (`PERF-NEXT-01`).
+
+---
+
+## 5. Phased Milestones & Status Ledger to Release 1.0
+
+| ID | Target Window | Deliverable & Acceptance Contract | Status |
+| :--- | :--- | :--- | :--- |
+| **Phase 0 (`VM-ROADMAP-01`, `SAN-016`, `RXS-DIAG`)** | Dec 2026 | Land `interpreter/ROADMAP.md` and cross-links on `develop`; close open Ubuntu Valgrind check (`SAN-016`) and `rxvml_last_error()` diagnostic closeout (`RXS-DIAG-STEP08`). | in progress |
+| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode audit; purge 72 `RESERVED_*` + dead/deprecated opcodes; move asymmetric fusions to Frontier-private `execution_image`; orthogonalize 1-based typed `ATTR` ops and capability ranges; ratify `RXAS 1.0` / `RXBIN 1.0` across all 5 CI platforms. | todo |
+| **Phase 2 (`VM-COPY-01`, `VM-DECIMAL-02`, `VM-DECIMAL-128`)** | Jan – Feb 2027 | Ship intra-worker COW string/binary buffers, fast-mask `copy_value()`, 16-byte inline decimal slot, dirty-epoch `numeric_context`, direct static decimal dispatch, `ibm_bcd370` (S/360–S/370 BCD), `hw_dfp128` (`s390x` / POWER `_Decimal128`), and benchmarked `bid128_fast` vs. `mc_decimal_inline` on x86-64/ARM64. | todo |
+| **Phase 3 (`RXFORGE-01`, `JIT-NUMERIC-01`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Lower `OP_F*` (unboxed `f64`) and `OP_D*`/`STOD`/`DTOS` in shared JIT/AOT lowering; ship standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting `.rxnative` bundles, zero-LLVM standalone native executables, and `wasm32` AOT modules. | todo |
+| **Phase 4 (`RXLEAN-01`, `WASM-01`)** | Feb – Mar 2027 | Formalize **`rxlean`** (`librxlean`) from `ports/single-threaded` + `PORT-C89` (`< 250 KB` footprint, VM/370 CMS convergence + `ibm_bcd370`); unify `ports/ui-web-wasm` onto `rxlean` (`UTF8=ON, INT64=ON`) + `rxforge --target=wasm32`. | todo |
+| **Phase 5 (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6; exact-candidate multi-platform functional, sanitizer, and `portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, and **`rxlean`**; promote to `master` and tag `v1.0.0`. | todo |

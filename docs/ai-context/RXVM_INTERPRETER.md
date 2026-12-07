@@ -1,5 +1,7 @@
 # cREXX Virtual Machine (Interpreter) Architecture
 
+> Forward Release 1.0 architecture—including pre-Release-1 `RXAS 1.0` ISA rationalization, **RXVM Frontier**, **`rxforge`** (ahead-of-time native compiler), **`rxlean`** (minimal-footprint VM + WebAssembly dynamic profile), `Decimal128` / IBM hardware decimal backends, and COW value copy elision—is coordinated in [`../../interpreter/ROADMAP.md`](../../interpreter/ROADMAP.md). This guide documents the currently implemented runtime contract.
+
 The `rxvm` interpreter is the runtime component of the `crexx` toolchain. It loads, links, and executes the compiled `.rxbin` bytecode. Its design supports portable switch dispatch and, on GNU/Clang-family compilers, direct threaded code (computed gotos), aggressive stack frame recycling, and an optimized value struct to handle REXX dynamic typing. The current `.rxbin` format is `007`, a coordinated compatibility break with no 006 reader. Its linker-sealed, text-backed/numeric-ID semantic graph, rule-neutral query surface, numeric type/member/factory operands, and follow-on cache/overlay design are specified in [RXBIN_007_SEMANTIC_GRAPH.md](RXBIN_007_SEMANTIC_GRAPH.md).
 
 The CLI `-E encoding` selects the page for subsequently opened VM application

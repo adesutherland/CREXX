@@ -8,9 +8,12 @@ explicitly scoped to non-VM tracks (`COMP-PIPE-01`, `PERF-NEXT-01`, Level L
 `E4`) and hosted Linux / Release 1 verification (`PERF-RELEASE1-01`).
 
 Project-wide priority and release ordering belongs in
-[`docs/ROADMAP.md`](../docs/ROADMAP.md). This file records only current
-performance closeout, evidence-gated performance candidates, and their
-selection state. It is not a second product roadmap.
+[`docs/ROADMAP.md`](../docs/ROADMAP.md); pre-Release-1 `RXAS 1.0` ISA
+rationalization, the multi-engine architecture (RXVM Frontier, `rxforge`,
+`rxlean`, WebAssembly), and planned Release 1 VM decimal/copy/numeric-JIT tracks
+are coordinated in [`interpreter/ROADMAP.md`](../interpreter/ROADMAP.md). This
+file records only current performance closeout, evidence-gated performance
+candidates, and their selection state. It is not a second product roadmap.
 
 Current measured results belong in [RESULTS.md](RESULTS.md), measurement
 rules in [PERFORMANCE-GOVERNANCE.md](PERFORMANCE-GOVERNANCE.md), and durable

@@ -16,6 +16,10 @@ Use this authority split:
 - release notes and tags describe what has been released;
 - GitHub issues track concrete accepted work;
 - this roadmap orders proposed outcomes and future decisions;
+- [`../interpreter/ROADMAP.md`](../interpreter/ROADMAP.md) coordinates the
+  pre-Release-1 `RXAS 1.0` ISA rationalization, the three execution engines
+  (RXVM Frontier, `rxforge`, `rxlean`) + WebAssembly placement, and the core
+  decimal/copy/JIT runtime tracks;
 - [`../performance/ROADMAP.md`](../performance/ROADMAP.md) tracks only live
   performance closeout and evidence-gated performance candidates.
 
