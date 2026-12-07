@@ -268,23 +268,74 @@ static void super_remove_after(super_line **item, int count) {
     for (i = 1; i < count; i++) item[i]->removed = 1;
 }
 
+static int super_index_operand(const char *text) {
+    return super_integer(text) || super_register(text);
+}
+
+static int super_combine_four(super_line *lines, super_line **item) {
+    super_line *a = item[0];
+    super_line *b = item[1];
+    super_line *c = item[2];
+    super_line *d = item[3];
+    if (!super_same_block(item, 4)) return 0;
+
+    if (super_is(a, "attrlink", 3) && super_register(a->operand[0]) &&
+        super_register(a->operand[1]) && super_index_operand(a->operand[2]) &&
+        !super_equal(a, 0, a, 1) && !super_equal(a, 0, a, 2) &&
+        super_is(b, "load", 2) && super_register(b->operand[0]) &&
+        super_integer(b->operand[1]) &&
+        !super_equal(b, 0, a, 0) && !super_equal(b, 0, a, 1) &&
+        !super_equal(b, 0, a, 2) &&
+        super_is(c, "icopy", 2) && super_equal(a, 0, c, 0) &&
+        super_equal(b, 0, c, 1) &&
+        super_is(d, "unlink", 1) && super_equal(a, 0, d, 0) &&
+        !super_trace_references(lines, (size_t)(a - lines + 1),
+                                (size_t)(c - lines - 1), a->operand[0])) {
+        a->removed = 1;
+        super_replace(c, mprintf("   attrseti %s,%s,%s\n",
+                                 a->operand[1], a->operand[2], b->operand[1]));
+        super_retarget_trace(lines, (size_t)(c - lines + 1),
+                             (size_t)(d - lines), a->operand[0], b->operand[0]);
+        d->removed = 1;
+        return 4;
+    }
+
+    return 0;
+}
+
 static int super_combine_three(super_line *lines, super_line **item) {
     super_line *a = item[0];
     super_line *b = item[1];
     super_line *c = item[2];
     if (!super_same_block(item, 3)) return 0;
 
-    if (super_is(a, "attrlink", 3) && super_integer(a->operand[2]) &&
-        super_is(b, "icopy", 2) && super_equal(a, 0, b, 0) &&
-        super_is(c, "unlink", 1) && super_equal(a, 0, c, 0) &&
-        !super_trace_references(lines, (size_t)(a - lines + 1),
-                                (size_t)(b - lines - 1), a->operand[0])) {
-        super_replace(a, mprintf("   attrseti %s,%s,%s\n",
-                                 a->operand[1], a->operand[2], b->operand[1]));
-        super_retarget_trace(lines, (size_t)(b - lines + 1),
-                             (size_t)(c - lines), a->operand[0], b->operand[1]);
-        super_remove_after(item, 3);
-        return 3;
+    if (super_is(a, "attrlink", 3) && super_register(a->operand[0]) &&
+        super_register(a->operand[1]) && super_index_operand(a->operand[2]) &&
+        !super_equal(a, 0, a, 1) && !super_equal(a, 0, a, 2) &&
+        super_is(c, "unlink", 1) && super_equal(a, 0, c, 0)) {
+        if ((super_is(b, "icopy", 2) || super_is(b, "fcopy", 2)) &&
+            super_equal(a, 0, b, 0) && !super_equal(a, 0, b, 1) &&
+            !super_trace_references(lines, (size_t)(a - lines + 1),
+                                    (size_t)(b - lines - 1), a->operand[0])) {
+            const char *op = super_is(b, "icopy", 2) ? "attrseti" : "attrsetf";
+            super_replace(a, mprintf("   %s %s,%s,%s\n",
+                                     op, a->operand[1], a->operand[2], b->operand[1]));
+            super_retarget_trace(lines, (size_t)(b - lines + 1),
+                                 (size_t)(c - lines), a->operand[0], b->operand[1]);
+            super_remove_after(item, 3);
+            return 3;
+        }
+        if (super_is(b, "fcopy", 2) &&
+            super_equal(a, 0, b, 1) && !super_equal(a, 0, b, 0) &&
+            !super_trace_references(lines, (size_t)(b - lines + 1),
+                                    (size_t)(c - lines), a->operand[0])) {
+            super_replace(a, mprintf("   attrgetf %s,%s,%s\n",
+                                     b->operand[0], a->operand[2], a->operand[1]));
+            super_retarget_trace(lines, (size_t)(a - lines + 1),
+                                 (size_t)(b - lines), a->operand[0], b->operand[0]);
+            super_remove_after(item, 3);
+            return 3;
+        }
     }
 
     return 0;
@@ -317,7 +368,9 @@ char *rxcp_combine_superinstructions(const char *text) {
     position = 0;
     while (position < instruction_count) {
         int consumed = 0;
-        if (position + 3 <= instruction_count)
+        if (position + 4 <= instruction_count)
+            consumed = super_combine_four(lines, instruction + position);
+        if (!consumed && position + 3 <= instruction_count)
             consumed = super_combine_three(lines, instruction + position);
         position += consumed ? (size_t)consumed : 1;
     }

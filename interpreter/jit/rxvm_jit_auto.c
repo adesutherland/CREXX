@@ -1717,6 +1717,22 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_UNLINK_REG:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 break;
+            case OP_SETATTRS_REG_INT:
+            case OP_SETATTRS_REG_INT_INT:
+            case OP_MINATTRS_REG_INT:
+            case OP_MINATTRS_REG_INT_INT:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                reg_reads[code[pc + 1].index]++;
+                break;
+            case OP_SETATTRS_REG_REG:
+            case OP_SETATTRS_REG_REG_INT:
+            case OP_MINATTRS_REG_REG:
+            case OP_MINATTRS_REG_REG_INT:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                MARK_INT_USE(code[pc + 2].index);
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
             case OP_ATTRSETI_REG_INT_REG:
                 MARK_LINK_ONLY_CAND(code[pc + 1].index);
                 MARK_INT_USE(code[pc + 3].index);
@@ -1941,7 +1957,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[r]++; reg_writes[r]++;
                 break;
             }
-            case OP_ICOPY_REG_REG:
+            case OP_ICOPY_REG_REG: {
+                size_t dst = code[pc + 1].index;
+                size_t src = code[pc + 2].index;
+                MARK_INT_USE(dst);
+                reg_writes[dst]++;
+                reg_reads[src]++;
+                break;
+            }
             case OP_NOT_REG_REG:
             case OP_INOT_REG_REG:
             case OP_IADD_REG_REG_INT:
@@ -2004,6 +2027,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             case OP_BRF_ID_REG:
             case OP_BRT_ID_REG:
+                reg_reads[code[pc + 2].index]++;
+                break;
             case OP_BEQ_ID_REG_INT:
             case OP_BNE_ID_REG_INT:
             case OP_BGT_ID_REG_INT:
@@ -2014,7 +2039,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 break;
             case OP_BRTF_ID_ID_REG:
-                MARK_INT_USE(code[pc + 3].index);
                 reg_reads[code[pc + 3].index]++;
                 break;
             case OP_BEQ_ID_REG_REG:
@@ -2747,6 +2771,41 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->imm = (op == OP_GETATTRS_REG_REG_INT) ? code[pc + 3].iconst : 0;
                 break;
             }
+            case OP_MINATTRS_REG_INT:
+            case OP_MINATTRS_REG_INT_INT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_MINATTRS);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->imm = code[pc + 2].iconst + ((op == OP_MINATTRS_REG_INT_INT) ? code[pc + 3].iconst : 0);
+                ins->flags = 0u;
+                break;
+            }
+            case OP_MINATTRS_REG_REG:
+            case OP_MINATTRS_REG_REG_INT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_MINATTRS);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->imm = (op == OP_MINATTRS_REG_REG_INT) ? code[pc + 3].iconst : 0;
+                ins->flags = 1u;
+                break;
+            }
+            case OP_SETATTRS_REG_INT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_SETATTRS);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->imm = code[pc + 2].iconst;
+                ins->aux = op;
+                ins->flags = 0u;
+                break;
+            }
+            case OP_SETATTRS_REG_REG:
+            case OP_SETATTRS_REG_REG_INT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_SETATTRS);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->imm = (op == OP_SETATTRS_REG_REG_INT) ? code[pc + 3].iconst : 0;
+                ins->aux = OP_SETATTRS_REG_INT;
+                ins->flags = 1u;
+                break;
+            }
             case OP_REFLINK_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_LINKREF);
                 ins->r0 = (uint32_t)code[pc + 1].index;
@@ -3039,13 +3098,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_OBJTYPE_REG_STRING:
             case OP_OBJUNINIT_REG_STRING:
             case OP_CHECKTYPE_REG_STRING:
-            case OP_SETATTRS_REG_INT:
-            case OP_SETATTRS_REG_REG:
-            case OP_SETATTRS_REG_REG_INT:
-            case OP_MINATTRS_REG_REG:
-            case OP_MINATTRS_REG_INT:
-            case OP_MINATTRS_REG_REG_INT:
-            case OP_MINATTRS_REG_INT_INT:
             case OP_ATTRINS_REG_REG_REG:
             case OP_ATTRINS_REG_REG_INT:
             case OP_ATTRDEL_REG_REG_REG:

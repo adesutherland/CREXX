@@ -594,7 +594,9 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
     size_t i;
     value *a;
 
-    if (num <= v->num_attributes) {
+    if (num == v->num_attributes) return;
+
+    if (num < v->num_attributes) {
         /* Reducing invalidates removed child storage but keeps it reusable. */
         for (i = num; i < v->num_attributes; i++) {
             v->attributes[i] = v->unlinked_attributes[i];

@@ -17,68 +17,52 @@ main() .locals=10
    null r4
    .srcstep 4 4 17 "select_dispatch_mixed.crexx" 8 3 16 "  values[1] = 2"
    setattrs r4,8
-   attrlink r1,r4,1
    load r0,2
    .traceevent "L" 4 "R" "I" "r" 0 4 4 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 4 4 0 "values" ""
-   unlink r1
+   attrseti r4,1,2
+   .traceevent "A" 6 "R" "I" "r" 0 4 4 0 "values" ""
    .srcstep 5 5 17 "select_dispatch_mixed.crexx" 9 3 16 "  values[2] = 9"
    setattrs r4,8
-   attrlink r1,r4,2
    load r0,9
    .traceevent "L" 4 "R" "I" "r" 0 5 5 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 5 5 0 "values" ""
-   unlink r1
+   attrseti r4,2,9
+   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "values" ""
    .srcstep 6 6 17 "select_dispatch_mixed.crexx" 10 3 17 "  values[3] = 11"
    setattrs r4,8
-   attrlink r1,r4,3
    load r0,11
    .traceevent "L" 4 "R" "I" "r" 0 6 6 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 6 6 0 "values" ""
-   unlink r1
+   attrseti r4,3,11
+   .traceevent "A" 6 "R" "I" "r" 0 6 6 0 "values" ""
    .srcstep 7 7 17 "select_dispatch_mixed.crexx" 11 3 17 "  values[4] = 25"
    setattrs r4,8
-   attrlink r1,r4,4
    load r0,25
    .traceevent "L" 4 "R" "I" "r" 0 7 7 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 7 7 0 "values" ""
-   unlink r1
+   attrseti r4,4,25
+   .traceevent "A" 6 "R" "I" "r" 0 7 7 0 "values" ""
    .srcstep 8 8 17 "select_dispatch_mixed.crexx" 12 3 17 "  values[5] = 21"
    setattrs r4,8
-   attrlink r1,r4,5
    load r0,21
    .traceevent "L" 4 "R" "I" "r" 0 8 8 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 8 8 0 "values" ""
-   unlink r1
+   attrseti r4,5,21
+   .traceevent "A" 6 "R" "I" "r" 0 8 8 0 "values" ""
    .srcstep 9 9 17 "select_dispatch_mixed.crexx" 13 3 17 "  values[6] = 30"
    setattrs r4,8
-   attrlink r1,r4,6
    load r0,30
    .traceevent "L" 4 "R" "I" "r" 0 9 9 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 9 9 0 "values" ""
-   unlink r1
+   attrseti r4,6,30
+   .traceevent "A" 6 "R" "I" "r" 0 9 9 0 "values" ""
    .srcstep 10 10 17 "select_dispatch_mixed.crexx" 14 3 17 "  values[7] = 99"
    setattrs r4,8
-   attrlink r1,r4,7
    load r0,99
    .traceevent "L" 4 "R" "I" "r" 0 10 10 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 10 10 0 "values" ""
-   unlink r1
+   attrseti r4,7,99
+   .traceevent "A" 6 "R" "I" "r" 0 10 10 0 "values" ""
    .srcstep 11 11 17 "select_dispatch_mixed.crexx" 15 3 17 "  values[8] = 15"
    setattrs r4,8
-   attrlink r1,r4,8
    load r0,15
    .traceevent "L" 4 "R" "I" "r" 0 11 11 0 "" ""
-   icopy r1,r0
-   .traceevent "A" 6 "R" "I" "r" 1 11 11 0 "values" ""
-   unlink r1
+   attrseti r4,8,15
+   .traceevent "A" 6 "R" "I" "r" 0 11 11 0 "values" ""
    .srcstep 18 18 17 "select_dispatch_mixed.crexx" 17 3 5 "  do index = 1 to 8"
    .srcstep 12 12 17 "select_dispatch_mixed.crexx" 17 6 15 "  do index = 1 to 8"
    load r3,1

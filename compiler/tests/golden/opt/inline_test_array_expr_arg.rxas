@@ -20,20 +20,16 @@ main() .locals=5
    null r2
    .srcstep 3 3 17 "inline_test_array_expr_arg.crexx" 26 3 14 "  pair[1] = 7"
    setattrs r2,2
-   attrlink r3,r2,1
    load r4,7
    .traceevent "L" 4 "R" "I" "r" 4 3 3 0 "" ""
-   icopy r3,r4
-   .traceevent "A" 6 "R" "I" "r" 3 3 3 0 "pair" ""
-   unlink r3
+   attrseti r2,1,7
+   .traceevent "A" 6 "R" "I" "r" 4 3 3 0 "pair" ""
    .srcstep 4 4 17 "inline_test_array_expr_arg.crexx" 27 3 14 "  pair[2] = 9"
    setattrs r2,2
-   attrlink r4,r2,2
    load r3,9
    .traceevent "L" 4 "R" "I" "r" 3 4 4 0 "" ""
-   icopy r4,r3
-   .traceevent "A" 6 "R" "I" "r" 4 4 4 0 "pair" ""
-   unlink r4
+   attrseti r2,2,9
+   .traceevent "A" 6 "R" "I" "r" 3 4 4 0 "pair" ""
    .srcstep 5 5 17 "inline_test_array_expr_arg.crexx" 28 3 14 "  return pair"
    .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "pair" ""
    copy r4,r2

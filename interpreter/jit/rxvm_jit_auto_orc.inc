@@ -1722,6 +1722,87 @@ struct AutoProcLower {
                     write_int_raw(ins.r0, res, ins.pc, true);
                     break;
                 }
+                case AUTO_OP_MINATTRS: {
+                    auto *root = read_ptr(ins.r0, ins.pc, true);
+                    llvm::Value *target = nullptr;
+                    if (ins.flags == 0u) {
+                        target = ir.getInt64(ins.imm);
+                    } else {
+                        auto *idx_v = read_int(ins.r1, ins.pc);
+                        if (ins.imm == 0) {
+                            target = idx_v;
+                        } else {
+                            auto *ov = ir.CreateBinaryIntrinsic(
+                                llvm::Intrinsic::sadd_with_overflow, idx_v, ir.getInt64(ins.imm));
+                            guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), ins.pc);
+                            target = ir.CreateExtractValue(ov, 0);
+                        }
+                    }
+                    auto *cnt_w = ir.CreateLoad(word, byte_gep(root, lay.num_attributes_offset));
+                    auto *cnt = ir.CreateZExtOrTrunc(cnt_w, i64);
+                    auto *arr = ir.CreateLoad(ptr, byte_gep(root, lay.attributes_offset));
+                    auto *non_pos = ir.CreateICmpSLE(target, ir.getInt64(0));
+                    auto *fits = ir.CreateAnd(ir.CreateICmpULE(target, cnt), ir.CreateIsNotNull(arr));
+                    auto *fast_ok = ir.CreateOr(non_pos, fits);
+
+                    auto *done_bb = add_bb("minattrs.done");
+                    auto *grow_bb = add_bb("minattrs.grow");
+                    ir.CreateCondBr(fast_ok, done_bb, grow_bb, hot_branch);
+
+                    ir.SetInsertPoint(grow_bb);
+                    auto *mg_ty = llvm::FunctionType::get(ptr, {ptr, ptr, i64}, false);
+                    auto *grown = ir.CreateCall(ext_cb("rxvm_auto_cb_minlink_grow", mg_ty),
+                                                {rt_arg, root, target});
+                    guard_true(ir.CreateIsNotNull(grown), ins.pc);
+                    ir.CreateBr(done_bb);
+
+                    ir.SetInsertPoint(done_bb);
+                    break;
+                }
+                case AUTO_OP_SETATTRS: {
+                    auto *root = read_ptr(ins.r0, ins.pc, true);
+                    llvm::Value *target = nullptr;
+                    if (ins.flags == 0u) {
+                        target = ir.getInt64(ins.imm);
+                    } else {
+                        auto *idx_v = read_int(ins.r1, ins.pc);
+                        if (ins.imm == 0) {
+                            target = idx_v;
+                        } else {
+                            auto *ov = ir.CreateBinaryIntrinsic(
+                                llvm::Intrinsic::sadd_with_overflow, idx_v, ir.getInt64(ins.imm));
+                            guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), ins.pc);
+                            target = ir.CreateExtractValue(ov, 0);
+                        }
+                    }
+                    auto *cnt_w = ir.CreateLoad(word, byte_gep(root, lay.num_attributes_offset));
+                    auto *cnt = ir.CreateZExtOrTrunc(cnt_w, i64);
+                    auto *arr = ir.CreateLoad(ptr, byte_gep(root, lay.attributes_offset));
+                    auto *non_neg = ir.CreateICmpSGE(target, ir.getInt64(0));
+                    auto *same_cnt = ir.CreateICmpEQ(target, cnt);
+                    auto *arr_ok = ir.CreateOr(ir.CreateICmpEQ(target, ir.getInt64(0)), ir.CreateIsNotNull(arr));
+                    auto *fast_ok = ir.CreateAnd(non_neg, ir.CreateAnd(same_cnt, arr_ok));
+
+                    auto *done_bb = add_bb("setattrs.done");
+                    auto *slow_bb = add_bb("setattrs.slow");
+                    ir.CreateCondBr(fast_ok, done_bb, slow_bb, hot_branch);
+
+                    ir.SetInsertPoint(slow_bb);
+                    guard_true(non_neg, ins.pc);
+                    auto *hlp_ty = llvm::FunctionType::get(
+                        i32, {ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i64}, false);
+                    auto *np = llvm::ConstantPointerNull::get(ptr);
+                    auto *rc = ir.CreateCall(
+                        ext_cb("rxvm_auto_cb_exec_helper", hlp_ty),
+                        {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc),
+                         ir.getInt32(ins.aux | (16u << 24)),
+                         root, np, np, np, target});
+                    guard_true(ir.CreateICmpEQ(rc, ir.getInt32(0)), ins.pc);
+                    ir.CreateBr(done_bb);
+
+                    ir.SetInsertPoint(done_bb);
+                    break;
+                }
                 case AUTO_OP_SETTP: {
                     const uint32_t uimm = static_cast<uint32_t>(ins.imm);
                     if (!((uimm & 0x300u) != 0u && (uimm & ~0x300u) == 0u)) {

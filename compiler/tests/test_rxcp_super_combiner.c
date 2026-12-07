@@ -26,6 +26,16 @@ int main(void) {
         "   icopy r1,r4\n"
         "   .traceevent \"A\" 6 \"R\" \"I\" \"r\" 1 1 1 0 \"v\" \"\"\n"
         "   unlink r1\n"
+        "case_reg_attrseti_rewrite:\n"
+        "   attrlink r9,r0,r2\n"
+        "   load r10,0\n"
+        "   icopy r9,r10\n"
+        "   unlink r9\n"
+        "case_reg_attrgetf_rewrite:\n"
+        "   attrlink r5,r0,r2\n"
+        "   .traceevent \"V\" 6 \"R\" \"F\" \"r\" 5 1 1 0 \"v\" \"\"\n"
+        "   fcopy r6,r5\n"
+        "   unlink r5\n"
         "case_unlinked_different_reg:\n"
         "   attrlink r1,r2,3\n"
         "   icopy r1,r4\n"
@@ -51,6 +61,9 @@ int main(void) {
 
     expect_present(output, "case_isetattr1_rewrite:\n   attrseti r2,3,r4\n");
     expect_present(output, "\"r\" 4 1 1 0 \"v\"");
+    expect_present(output, "case_reg_attrseti_rewrite:\n   load r10,0\n   attrseti r0,r2,0\n");
+    expect_present(output, "case_reg_attrgetf_rewrite:\n   attrgetf r6,r2,r0\n");
+    expect_present(output, "\"r\" 6 1 1 0 \"v\"");
     expect_present(output, "case_unlinked_different_reg:\n   attrlink r1,r2,3\n   icopy r1,r4\n   unlink r2\n");
     expect_present(output, "case_barrier_prevents_combine:\n   attrlink r1,r2,3\n   .srcstep");
     expect_absent(output, "setlinkattr1");

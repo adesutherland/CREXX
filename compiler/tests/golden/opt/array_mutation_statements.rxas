@@ -242,9 +242,7 @@ l95arrayremoveend:
    getattrs r4,r0,0
    iadd r4,r4,1
    attrins r0,r4,1
-   attrlink r5,r0,r4
-   icopy r5,r6
-   unlink r5
+   attrseti r0,r4,r6
    .srcstep 21 21 17 "array_mutation_statements.crexx" 28 1 20 "append ints with 30"
    .traceevent "V" 6 "R" "I" "r" 0 21 21 0 "ints" ""
    load r6,30
@@ -252,9 +250,7 @@ l95arrayremoveend:
    getattrs r4,r0,0
    iadd r4,r4,1
    attrins r0,r4,1
-   attrlink r5,r0,r4
-   icopy r5,r6
-   unlink r5
+   attrseti r0,r4,r6
    .srcstep 22 22 17 "array_mutation_statements.crexx" 29 1 25 "insert ints with 20 at 2"
    .traceevent "V" 6 "R" "I" "r" 0 22 22 0 "ints" ""
    load r6,20
@@ -262,9 +258,7 @@ l95arrayremoveend:
    load r5,2
    .traceevent "L" 4 "R" "I" "r" 5 22 22 0 "" ""
    attrins r0,r5,1
-   attrlink r4,r0,r5
-   icopy r4,r6
-   unlink r4
+   attrseti r0,r5,r6
    .srcstep 23 23 17 "array_mutation_statements.crexx" 30 1 17 "remove ints at 1"
    .traceevent "V" 6 "R" "I" "r" 0 23 23 0 "ints" ""
    load r6,1
@@ -277,9 +271,7 @@ l95arrayremoveend:
    getattrs r4,r0,0
    iadd r4,r4,1
    attrins r0,r4,1
-   attrlink r5,r0,r4
-   icopy r5,r6
-   unlink r5
+   attrseti r0,r4,r6
    .srcstep 25 25 17 "array_mutation_statements.crexx" 32 1 22 "remove ints at 2 to 1"
    .traceevent "V" 6 "R" "I" "r" 0 25 25 0 "ints" ""
    load r6,2
