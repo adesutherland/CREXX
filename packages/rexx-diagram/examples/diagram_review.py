@@ -1,0 +1,79 @@
+"""Select one notation and its reading and polish guidance for an agent."""
+
+from functools import cache
+import json
+from pathlib import Path
+
+from uml_views import BUSINESS_VIEWS, VIEWS, View
+
+
+GRAPH = View("Routed graph", "Graph", "Trace directed dependencies or transfers between named ports.",
+             "Do the routes and arrival points carry the answer?",
+             ("Where does the transfer begin?", "Which route must the reader follow?",
+              "Which port receives the transfer?"))
+SWIMLANE = View("Swimlane activity", "Behavior", "Follow the work and see who owns each step or handoff.",
+                "Does the reader need to know when responsibility changes?",
+                ("Who owns the action?", "Where does work change hands?", "What outcome follows each guard?"))
+TEMPLATES = {
+    "swot": View("SWOT", "Strategy", "Distinguish internal strengths and weaknesses from external opportunities and threats.",
+                 "Does it matter whether the organisation controls a factor?",
+                 ("Which internal strength supports the plan?", "What external threat puts it at risk?", "Which category owns each item?")),
+    "five-forces": View("Five Forces", "Strategy", "Examine industry rivalry and pressure from entrants, suppliers, buyers and substitutes.",
+                        "Is competitive pressure the decision?", ("Which pressure is external to existing rivals?",
+                        "Who exerts it?", "Which evidence belongs to that force?")),
+    "pestle": View("PESTLE", "Strategy", "Survey political, economic, social, technological, legal and environmental factors.",
+                   "Is the reader scanning the wider operating environment?", ("Which external change matters?",
+                   "Which category describes it?", "Where would the reader look for a competing factor?")),
+    "ansoff": View("Ansoff", "Strategy", "Compare growth options across existing or new products and markets.",
+                   "Do the product and market choices determine the growth option?", ("Which products are new?",
+                   "Which markets are new?", "Which option combines the two?")),
+    "bcg": View("BCG growth-share", "Strategy", "Compare portfolio positions by relative market share and growth.",
+                "Does the investment decision depend on numerical share and growth?", ("Which offering has the highest growth?",
+                "Which has the highest relative share?", "Which side of each threshold is it on?")),
+}
+
+
+def catalogue():
+    entries = {"graph": {"source_kind": "graph", **GRAPH.describe()}}
+    for kind, view in {**VIEWS, **BUSINESS_VIEWS}.items():
+        entries[kind] = {"source_kind": kind, **view.describe()}
+        if kind == "activity":
+            entries["swimlane"] = {"source_kind": kind, **SWIMLANE.describe()}
+        if kind == "strategy":
+            for template, framework in TEMPLATES.items():
+                entries[f"strategy-{template}"] = {
+                    "source_kind": kind, **framework.describe(), "template": template,
+                }
+    return entries
+
+
+@cache
+def _family_rules(family):
+    path = Path(__file__).with_name("kind-review") / f"{family}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def review_for(selector):
+    entry = catalogue().get(selector)
+    if entry is None:
+        raise ValueError(f"Unknown diagram kind {selector!r}. Run crexx-diagram guide kinds for supported kinds.")
+    kind = entry["source_kind"]
+    if kind in BUSINESS_VIEWS or selector == "swimlane":
+        family = "business"
+    elif selector == "graph" or entry["family"] == "Structure":
+        family = "structure"
+    else:
+        family = "behavior"
+    return {"selector": selector, **_family_rules(family)[selector]}
+
+
+def source_selector(kind, source):
+    """Identify the authoring variant in the existing source declaration inventory."""
+    if kind in ("activity", "strategy"):
+        for record in source.get("declarations", []):
+            fields = record["declaration"].split()
+            if kind == "activity" and fields[0] == "lane":
+                return "swimlane"
+            if kind == "strategy" and len(fields) == 2 and fields[0] == "template":
+                return "strategy-" + fields[1] if fields[1] in TEMPLATES else kind
+    return kind

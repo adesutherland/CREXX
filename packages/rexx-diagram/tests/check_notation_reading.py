@@ -1,4 +1,4 @@
-"""Exercise reporting and symbol ink through native draw and browser assessment."""
+"""Exercise reporting, symbol and timing ink through native draw and browser assessment."""
 
 import json
 from pathlib import Path
@@ -13,10 +13,13 @@ from business_gallery import draw
 from diagram_reading import SVG, assess, read_json
 
 
-def check_result(folder, svg, model):
+def check_result(folder, svg, model, *, width=None):
     ET.ElementTree(svg).write(folder / "test.svg", encoding="utf-8")
     (folder / "test.json").write_text(json.dumps(model), encoding="utf-8")
-    report = assess(folder / "test.svg", folder / "test.json", read_json(folder / "reading-profile.json"))
+    profile = read_json(folder / "reading-profile.json")
+    if width is not None:
+        profile["viewport"]["width_px"] = width
+    report = assess(folder / "test.svg", folder / "test.json", profile)
     return {(c["metric"], c["id"]): c for c in report["checks"]}
 
 
@@ -82,6 +85,50 @@ def check_documentation_width(tool, source, folder):
         raise AssertionError("Accepted a dot with different SVG and native stroke widths")
 
 
+def check_timing(tool, source, folder):
+    draw(tool, source, folder, None)
+    svg = ET.parse(folder / "diagram.svg").getroot()
+    model = read_json(folder / "diagram.json")
+    checks = check_result(folder, svg, model, width=640)
+    vertical_marks = [check for (metric, id_), check in checks.items()
+                      if metric == "stroke-contrast" and id_.startswith(("uml-step-", "uml-tick-"))]
+    assert len(vertical_marks) == 10
+    for check in vertical_marks:
+        assert check["status"] == "pass" and check["evidence"]["below_contrast_limit"] == 0, check
+
+    # A faint step remains a contrast failure even when its joints are valid.
+    step = svg.find(f"{SVG}g[@data-span-id='uml-step-dispatch']/{SVG}path")
+    step.set("stroke", "#E0E0E0")
+
+    # An unrelated stroke shares the axis owner and crosses a tick halfway down.
+    # Place it behind the tick to test contrast against intervening ink.
+    tick = next(span for span in model["spans"] if span["id"] == "uml-tick-8")
+    (x, top), (_, bottom) = tick["points"]
+    y = (top + bottom) / 2
+    owner = next(node for node in model["nodes"] if node["id"] == tick["source"])
+    points = [[x - 10, y], [x + 10, y]]
+    id_ = "unrelated-crossing"
+    model["spans"].append({
+        "id": id_, "source": owner["id"], "target": owner["id"],
+        "source_offset": [points[0][0] - owner["x"], y - owner["y"]],
+        "target_offset": [points[1][0] - owner["x"], y - owner["y"]],
+        "points": points, "label": "", "line": "solid", "head": "none",
+    })
+    crossing = ET.Element(SVG + "g", {"data-span-id": id_})
+    ET.SubElement(crossing, SVG + "path", {
+        "d": f"M{x - 10} {y} L{x + 10} {y}",
+        "fill": "none", "stroke": "#38556E", "stroke-width": "1.5",
+    })
+    before = svg.find(f"{SVG}g[@data-span-id='uml-tick-8']")
+    svg.insert(list(svg).index(before), crossing)
+
+    checks = check_result(folder, svg, model, width=640)
+    for id_ in ("uml-step-dispatch", "uml-tick-8"):
+        check = checks["stroke-contrast", id_]
+        assert check["status"] == "fail" and check["evidence"]["below_contrast_limit"] > 0, check
+    assert checks["stroke-contrast", "uml-tick-10"]["status"] == "pass"
+
+
 def main(tool, examples):
     with TemporaryDirectory() as directory:
         for name, view, check in (("org-chart", None, check_org),
@@ -90,6 +137,7 @@ def main(tool, examples):
             draw(tool, examples / f"{name}.diagram", folder, view)
             check(folder, ET.parse(folder / "diagram.svg").getroot(), read_json(folder / "diagram.json"))
         check_documentation_width(tool, examples / "archimate-library.diagram", Path(directory) / "documentation")
+        check_timing(tool, examples.parent / "uml" / "timing.uml", Path(directory) / "timing")
     print("RXDIAGRAM_NOTATION_READING_OK")
 
 

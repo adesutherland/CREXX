@@ -1,0 +1,42 @@
+{
+  "graph": {
+    "composition": "Trace the entry through the ports that answer the brief. Compare aligning the next box with its incoming port against leaving more space for a competing branch.",
+    "polish": "Trace each branch from the shared stroke to its own arrowhead at the intended width. Inspect closely spaced arrivals and move a destination when it can remove a bend without introducing a crossing.",
+    "preserve": "Keep directed endpoints, meaningful named ports, containment and any pinned positions or spacing constraints."
+  },
+  "class": {
+    "composition": "Group the types that participate in the main association and place each subclass next to its superclass. Try a second row if a long row shrinks the attribute and operation compartments.",
+    "polish": "Check the shortest member labels and the hollow generalization triangle at display width. Leave space around each association caption, especially where its halo interrupts a vertical stem.",
+    "preserve": "Keep the class compartments and association labels. Confirm that each generalization triangle points to the superclass."
+  },
+  "object": {
+    "composition": "Put the instance whose state is being investigated between the instances it links. Start with a short route between whole cards and compare with headings aligned if it helps identify the instances.",
+    "polish": "Read the underlined instance names and slot values at display width. Check where links meet the outline. Both a divider continuation and a link level with a particular slot can suggest the wrong attachment.",
+    "preserve": "Keep the instance identifiers, types and values. Let the slot count set the card height and keep plain instance links free of arrowheads."
+  },
+  "component": {
+    "composition": "Place each interface between its users and providers. Give a component that uses a second interface a clear approach to a different side from that interface’s realization.",
+    "polish": "Inspect the usage arrival, hollow realization triangle and caption at display width. Try the reported side and percentage, a caption-offset, or a shared baseline for equivalent providers. Keep a stagger when it separates paths more clearly.",
+    "preserve": "Keep each usage and realization attached to the intended interface and distinguish the mark types at their tips."
+  },
+  "composite-structure": {
+    "composition": "Start with the enclosing structure, then arrange the contained parts so the main path can be followed from one labelled role to the next.",
+    "polish": "Line up the centres of vertically connected parts when their widths differ. Check that each connector is easy to resume past its caption and that each role and type fits inside its part.",
+    "preserve": "Keep the enclosure, all part owners and role/type text, and the plain connectors between the same parts."
+  },
+  "deployment": {
+    "composition": "Arrange the execution nodes in the order the reader traces their communications. Keep each executable or data artifact in its host’s compartment.",
+    "polish": "Reduce gaps that shrink artifact names at the intended width. Allow more room for a long protocol label and check its clearance from both host outlines.",
+    "preserve": "Keep device and environment designations, artifact ownership and the protocol on each communication."
+  },
+  "package": {
+    "composition": "Place the main namespace dependencies in a readable chain. Give packages that also import a shared namespace distinct approaches to that namespace.",
+    "polish": "Check the arrow direction and the «import» and «access» keywords at display width. For a vertical dependency, align the attachment on the package tab with its target even when that offsets the box edges.",
+    "preserve": "Keep the direction and visibility of each dependency and the package tabs that identify the notation."
+  },
+  "profile": {
+    "composition": "Show the package applying the profile, then give each owned stereotype and its metaclass a separate row for its extension.",
+    "polish": "Bring each extension’s endpoint boxes close enough to keep metaclass keywords and tag rows legible. Compare gaps separately within extension rows and between the application and extension groups.",
+    "preserve": "Keep the stereotype owner qualification, tagged property declarations and the distinction between application and extension arrows."
+  }
+}

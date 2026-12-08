@@ -172,14 +172,20 @@ def triangle_segments(end, forward):
     return tip, [(first, tip), (tip, last), (last, first)]
 
 
-def audit_component_triangles(nodes, spans, routes):
-    """Recognize the UML component renderer's hollow realization triangles."""
+def audit_uml_triangles(nodes, spans, routes, notation):
+    """Verify hollow triangles from the UML structural renderer."""
     suffixes = ("tip-left", "tip-base", "tip-right")
+    realization = notation == "component"
+    source_shape, target_shape = ("uml-component", "uml-interface") if realization else ("uml-class", "uml-class")
+    relationship = "realization" if realization else "generalization"
+    line = "dashed" if realization else "solid"
+    # Realizations have a distinct shaft style. A class shaft could also be
+    # an association, so require at least one reserved triangle fragment.
     parents = dict.fromkeys(
         id_ for id_, route in routes.items() if id_ in spans and route.dashed and route.head == "none"
-        and nodes[route.source].get("shape") == "uml-component"
-        and nodes[route.target].get("shape") == "uml-interface"
-    )
+        and nodes[route.source].get("shape") == source_shape
+        and nodes[route.target].get("shape") == target_shape
+    ) if realization else {}
     for id_ in spans:
         parent, _, suffix = id_.partition("/")
         if suffix in suffixes:
@@ -192,11 +198,13 @@ def audit_component_triangles(nodes, spans, routes):
         issues = []
         groups[parent] = {"relationship": parent, "member_ids": expected, "issues": issues}
         points = segment(shaft)
-        if (parent not in spans or not points or close(*points) or not shaft.dashed or shaft.head != "none"
-                or nodes[shaft.source].get("shape") != "uml-component"
-                or nodes[shaft.target].get("shape") != "uml-interface"
+        if (parent not in spans or not points or close(*points) or spans[parent].get("line") != line
+                or shaft.head != "none" or shaft.source == shaft.target
+                or nodes[shaft.source].get("shape") != source_shape
+                or nodes[shaft.target].get("shape") != target_shape
                 or not matches_offsets(spans[parent], points, nodes)):
-            issues.append("Expected one dashed unmarked shaft from a component to its interface")
+            issues.append("Expected one dashed unmarked shaft from a component to its interface" if realization
+                          else "Expected one solid unmarked shaft from a subclass to its superclass")
             continue
 
         start, base = points
@@ -206,7 +214,8 @@ def audit_component_triangles(nodes, spans, routes):
         left = move(base, (dy, -dx), 6)
         right = move(base, (-dy, dx), 6)
         if approached_axis(tip, (dx, dy), nodes[shaft.target]) is None:
-            issues.append("Triangle tip does not meet the interface outline")
+            target_name = "interface" if realization else "superclass"
+            issues.append(f"Triangle tip does not meet the {target_name} outline")
 
         for id_, points in zip(expected, ((tip, left), (left, right), (right, tip))):
             stroke = routes.get(id_) if id_ in spans else None
@@ -215,10 +224,11 @@ def audit_component_triangles(nodes, spans, routes):
                 continue
             actual = segment(stroke)
             if ((stroke.source, stroke.target) != (shaft.target, shaft.target)
-                    or not actual or stroke.dashed or stroke.head != "none" or spans[id_]["label"] != ""
+                    or not actual or spans[id_].get("line") != "solid" or stroke.head != "none"
+                    or spans[id_]["label"] != ""
                     or not matches_offsets(spans[id_], actual, nodes)
                     or not all(close(a, b) for a, b in zip(actual, points))):
-                issues.append(f"{id_}: expected a solid triangle stroke attached to its realization")
+                issues.append(f"{id_}: expected a solid triangle stroke attached to its {relationship}")
     return groups
 
 

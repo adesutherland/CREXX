@@ -11,7 +11,7 @@ sys.path.insert(0, str(PACKAGE / "examples"))
 from diagram_edits import read_json
 from diagram_reading import Drawing, connector_review, validate_profile
 from diagram_curve_geometry import Primitive
-from uml_views import ALL_VIEWS, VIEWS
+from uml_views import VIEWS
 
 
 def invoke(cli, *args, fails=False):
@@ -27,7 +27,7 @@ def invoke(cli, *args, fails=False):
 def check(directory):
     cli = directory.parent.parent / "bin/crexx-diagram"
     choices = invoke(cli, "brief", "--purpose", "Decide which view to draw for circulation staff")
-    assert set(choices["available_views"]) == set(ALL_VIEWS) and len(VIEWS) == 14
+    assert choices["available_views"] == invoke(cli, "guide", "kinds", "--json")["kinds"] and len(VIEWS) == 14
     assert len(set(choices["selection_questions"])) >= 3
     index = (directory / "index.html").read_text(encoding="utf-8")
     for kind in VIEWS:

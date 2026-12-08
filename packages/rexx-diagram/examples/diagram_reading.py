@@ -24,9 +24,11 @@ from diagram_layout_aesthetics import (GEOMETRY_TOLERANCE_PT, GUIDE_ANCHORS, lay
                                        polish_guide_review, resolve_polish_guides)
 from diagram_margin_alignment import margin_alignment_warnings
 from diagram_style_aesthetics import style_aesthetics
+from diagram_timing import timing_stroke_attachments
 from diagram_reporting import reporting_review
-from diagram_symbols import audit_component_triangles, audit_symbols, validate_relationships
+from diagram_symbols import audit_symbols, audit_uml_triangles, validate_relationships
 from diagram_scorecard import check_outline
+from diagram_review import catalogue, review_for
 from uml_views import ALL_VIEWS
 from diagram_inspector import (
     SVG, check_span_width, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
@@ -58,13 +60,19 @@ def read_json(path):
 
 def validate_profile(profile):
     fields = {"version", "id", "notation", "task", "viewport", "path", "thresholds"}
-    optional = {"connector_preferences", "archimate_relationships", "preferred_canvas_ratio"}
+    optional = {"connector_preferences", "archimate_relationships", "preferred_canvas_ratio", "review_selector", "source_layout"}
     if not isinstance(profile, dict) or profile.keys() - optional != fields:
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
     if not isinstance(profile["notation"], str) or profile["notation"] not in {*ALL_VIEWS, "graph"}:
         raise ValueError("Reading notation must be a supported diagram kind")
+    if "review_selector" in profile:
+        selector = profile["review_selector"]
+        if not isinstance(selector, str) or catalogue().get(selector, {}).get("source_kind") != profile["notation"]:
+            raise ValueError("The review selector must belong to the reading notation")
+    if "source_layout" in profile and (profile["source_layout"] != "auto" or profile["notation"] not in {"class", "activity"}):
+        raise ValueError("Automatic source layout requires a class or activity reading profile")
     if "preferred_canvas_ratio" in profile:
         ratio = profile["preferred_canvas_ratio"]
         if (not isinstance(ratio, list) or len(ratio) != 2
@@ -267,12 +275,14 @@ class Drawing:
                 raise ValueError(f"{context}: expected a native synchronous call activation")
 
         self.symbols = None
-        self.component_triangles = {}
+        self.uml_triangles = {}
         self.reporting = {}
         self.group_checks = []
         self.ink_groups = {}
         self.symbol_members = {}
         self.stroke_attachments = {}
+        if profile["notation"] == "timing":
+            self.stroke_attachments = timing_stroke_attachments(nodes, self.routes)
         if profile["notation"] == "archimate":
             self.symbols = audit_symbols(nodes, spans, self.routes, profile.get("archimate_relationships"))
             for id_, symbol in self.symbols.groups.items():
@@ -283,9 +293,9 @@ class Drawing:
                 self.stroke_attachments.setdefault(parent, []).extend(joins)
                 self.ink_groups[id_] = {"id": id_, "kind": symbol["kind"], "relationship": parent,
                                         "members": members, "attachments": [parent] if joins else []}
-        if profile["notation"] == "component":
-            self.component_triangles = audit_component_triangles(nodes, spans, self.routes)
-            for shaft, triangle in self.component_triangles.items():
+        if profile["notation"] in {"class", "component"}:
+            self.uml_triangles = audit_uml_triangles(nodes, spans, self.routes, profile["notation"])
+            for shaft, triangle in self.uml_triangles.items():
                 if not triangle["issues"]:
                     left, base, right = triangle["member_ids"]
                     self.stroke_attachments.update({
@@ -305,8 +315,8 @@ class Drawing:
         if missing := set(self.path) - self.routes.keys():
             raise ValueError(f"Unknown reading path IDs: {', '.join(sorted(missing))}")
         selected = set(self.path)
-        self.component_triangles = {
-            id_: triangle for id_, triangle in self.component_triangles.items()
+        self.uml_triangles = {
+            id_: triangle for id_, triangle in self.uml_triangles.items()
             if id_ in selected or selected.intersection(triangle["member_ids"])
         }
         if profile["path"]:
@@ -386,17 +396,19 @@ def measure(drawing, profile):
               or not profile["path"]]
     grouped = {id_ for group in groups for id_ in group["members"]}
     routes = dict.fromkeys(drawing.path)
-    for shaft, triangle in drawing.component_triangles.items():
+    for shaft, triangle in drawing.uml_triangles.items():
         routes.update(dict.fromkeys(id_ for id_ in (shaft, *triangle["member_ids"]) if id_ in drawing.routes))
     payload = json.dumps({
         "svg": ET.tostring(drawing.svg, encoding="unicode"),
         "bounds": drawing.bounds, "viewport": profile["viewport"],
+        "min_contrast": {"glyph": profile["thresholds"]["min_text_contrast"],
+                         "graphic": profile["thresholds"]["min_graphic_contrast"]},
         "labels": drawing.labels, "groups": groups, "routes": [
             {"id": id_, "head": drawing.routes[id_].head,
              "attachments": drawing.stroke_attachments.get(id_, [])}
             for id_ in routes if id_ not in grouped or drawing.routes[id_].head != "none"
         ],
-        "caption_routes": list(drawing.routes) if drawing.symbols or profile["notation"] == "component" else None,
+        "caption_routes": list(drawing.routes) if drawing.symbols or profile["notation"] in FLOW_NOTATIONS | {"component"} else None,
     }).replace("<", "\\u003c")
     page = (
         '<!doctype html><meta charset="utf-8">'
@@ -506,9 +518,26 @@ def alignment_trials(warnings, other_prompts):
     return list(trials.values())
 
 
-def automatic_alignment_review(geometry, notation, scale, other_prompts):
-    if notation in {"sequence", "timing", "gantt", "strategy"}:
-        return [], {"scope": "The notation assigns positions to events, time or categories.",
+# These source notations place their marks by declaration, time, category or projection.
+# Keep descriptive geometry in --aesthetics; arbitrary point moves cannot be replayed in their source.
+PLACEMENT_CONSTRAINTS = {
+    "sequence": "Lifeline order and call nesting determine placement.",
+    "timing": "State levels and elapsed time determine placement.",
+    "gantt": "Calendar dates and task rows determine placement.",
+    "strategy": "Framework categories, axes and values determine placement.",
+    "swimlane": "Lane membership and flow determine automatic placement.",
+    "org-chart": "The reporting hierarchy determines the ranks and shared bars.",
+    "archimate": "The selected projection and element ranks determine placement.",
+}
+
+
+def automatic_alignment_review(geometry, selector, scale, other_prompts, *, source_layout=None):
+    kind = catalogue()[selector]["source_kind"]
+    constraint = PLACEMENT_CONSTRAINTS.get(selector, PLACEMENT_CONSTRAINTS.get(kind))
+    if not constraint and source_layout == "auto":
+        constraint = "The editable source delegates placement to the layout engine."
+    if constraint:
+        return [], {"scope": constraint,
                     "status": "notation-constrained", "inferred_warnings": 0, "edit_trials": []}
     warnings = relationship_alignment_warnings(geometry, scale) + margin_alignment_warnings(geometry, scale)
     for w in warnings:
@@ -527,16 +556,29 @@ def composition_review(drawing, profile, browser):
     layout = layout_aesthetics(drawing.model, scale)
     style = style_aesthetics(drawing.svg, drawing.model, browser["labels"], scale)
     box_prompts = layout.pop("recommendations")
-    inferred, alignment_review = automatic_alignment_review(drawing.model, profile["notation"], scale, box_prompts)
+    selector = profile.get("review_selector", profile["notation"])
+    if selector == "activity" and drawing.model.get("containers"):
+        selector = "swimlane"
+    inferred, alignment_review = automatic_alignment_review(drawing.model, selector, scale, box_prompts,
+                                                           source_layout=profile.get("source_layout"))
+    if alignment_review["status"] == "notation-constrained":
+        box_prompts = []
     prompts = inferred + box_prompts
     layout["alignment"]["automatic_review"] = alignment_review
     if profile["notation"] == "component":
         prompts.extend(arrival_review(drawing.model, scale))
         prompts.extend(caption_association_review(drawing.model, browser["labels"], scale))
     for label, ink in sorted(browser["labels"].items()):
-        if profile["notation"] == "component" and ink.get("route_contacts"):
-            prompts.append({"kind": "caption-on-connector", "label": label, "contacts": ink["route_contacts"],
+        contacts = ink.get("route_contacts", [])
+        if profile["notation"] == "component" and contacts:
+            prompts.append({"kind": "caption-on-connector", "label": label, "contacts": contacts,
                             "suggestion": "Check the caption against these routes. Its halo can conceal a contact."})
+        elif profile["notation"] in FLOW_NOTATIONS and contacts:
+            competing = [hit for hit in contacts if "span:" + hit["route"] != label]
+            if competing:
+                prompts.append({"kind": "caption-on-connector", "label": label, "contacts": competing,
+                                "suggestion": "Letters of this transition or flow caption touch a different connector. "
+                                              "Trace both endpoints and compare another route or grid cell."})
         fraction = ink.get("painted_fraction")
         if fraction is not None and fraction < 1 and ink.get("clipped_bounds_px"):
             prompts.append({"kind": "obscured-type", "label": label, "visible_ink_fraction": fraction,
@@ -550,10 +592,15 @@ def composition_review(drawing, profile, browser):
                             "suggestion": "Does this change in type communicate a different level or emphasis?"})
     for role in style["palette"]["roles"]:
         if role["deviation_ids"]:
+            advice = "Does this colour identify an intentional exception within the role?"
+            if selector == "sequence" and role["role"] == "anchored-box":
+                advice = "Compare activation fills at the same nesting depth. A distinct inner fill can help trace a self-call."
+            elif selector == "org-chart" and role["role"] == "node:org-role:outline":
+                advice = "Check whether the different fill identifies reporting levels before changing the role colour."
             prompts.append({"kind": "palette", "role": role["role"], "channel": role["channel"],
                             "items": role["deviation_ids"], "majority_swatch": role["majority_swatch"],
                             "deviations": role["deviations"],
-                            "suggestion": "Does this colour identify an intentional exception within the role?"})
+                            "suggestion": advice})
     if "preferred_canvas_ratio" in profile:
         width, height = profile["preferred_canvas_ratio"]
         canvas = layout["composition"]["canvas"]
@@ -566,7 +613,7 @@ def composition_review(drawing, profile, browser):
             prompts.append({"kind": "canvas-ratio", "preferred_ratio": [width, height], "actual_ratio": actual,
                             "fitted_height_px": canvas["height_px"], "slot_height_px": slot_height,
                             "suggestion": "Check how the drawing fits the intended publication slot."})
-    return {"scope": "Whole native drawing at the fitted width. Design observations are advisory.",
+    return {"scope": "Whole native drawing at the fitted width. Design observations are advisory.", "review_selector": selector,
             "review_prompts": prompts, "layout": layout, **style}
 
 
@@ -631,7 +678,7 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         check("group-members-visible", id_, len(invisible) if invisible is not None else None, 0,
               "invisible members", evidence, upper=True, reason=detail.get("reason"))
 
-    for id_, triangle in drawing.component_triangles.items():
+    for id_, triangle in drawing.uml_triangles.items():
         check("symbol-structure", id_, len(triangle["issues"]), 0, "count", triangle, upper=True)
 
     for id_, detail in browser["routes"].items():
@@ -684,9 +731,12 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
 
     aesthetics = composition_review(drawing, profile, browser)
     if drawing.polish_guides:
-        aesthetics["polish_guides"] = polish_guide_review(drawing.polish_guides, scale)
+        alignment = aesthetics["layout"]["alignment"]["automatic_review"]
+        constraint = alignment["scope"] if alignment["status"] == "notation-constrained" else None
+        aesthetics["polish_guides"] = polish_guide_review(drawing.polish_guides, scale, position_constraint=constraint)
     return {
         "version": 1, "profile": profile, "inputs": {"svg": str(svg), "geometry": str(geometry)},
+        "review": review_for(aesthetics["review_selector"]),
         "display": {key: browser[key] for key in ("scale", "width_px", "height_px", "sampling_per_px", "browser")},
         "eligible": {"path": drawing.path, "labels": list(browser["labels"]), "arrows": [
             id_ for id_ in drawing.path if drawing.routes[id_].head != "none"
@@ -702,20 +752,39 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
 
 
 def reading_findings(result):
-    return [{key: item[key] for key in ("id", "metric", "status", "value", "threshold", "units")}
-            for item in result["checks"] if item["status"] != "pass"]
+    findings = []
+    for check in result["checks"]:
+        if check["status"] == "pass":
+            continue
+        finding = {key: check[key] for key in ("id", "metric", "status", "value", "threshold", "units", "reason") if key in check}
+        evidence = check["evidence"]
+        keys = ("route_contacts", "issues", "invalid_routes", "invisible_members", "obscuring_activations",
+                "visible_bounds_px", "manager", "routes")
+        if check["metric"].endswith("-contrast"):
+            keys += ("weakest", "contrast_samples", "below_contrast_limit")
+        witness = {key: evidence[key] for key in keys if key in evidence and evidence[key] is not None}
+        if "pairs" in evidence:
+            relevant = "proper_crossings_pt" if check["metric"] == "path-crossings" else "shared_runs"
+            witness["peers"] = sorted({pair["peer"] for pair in evidence["pairs"]
+                                       if pair[relevant] or pair["uncertain_curve_contacts"]})
+        if witness:
+            finding["evidence"] = witness
+        findings.append(finding)
+    return findings
 
 
 def reading_hints(result):
     aesthetics = result["aesthetics"]
     hints = {"version": result["version"], "task": result["profile"]["task"],
-             "notation": result["profile"]["notation"], "display": result["display"],
+             "notation": result["profile"]["notation"], "review": result["review"], "display": result["display"],
              "counts": result["counts"], "requested_path": result["profile"]["path"],
              "alignment_review": aesthetics["layout"]["alignment"]["automatic_review"],
              "appearance_advice": result["appearance_advice"],
              "review_prompts": aesthetics["review_prompts"], "reading_findings": reading_findings(result)}
     if "polish_guides" in aesthetics:
         hints["polish_guides"] = aesthetics["polish_guides"]
+    if hints["notation"] == "sequence":
+        hints["nested_activations"] = result["nested_activations"]
     return hints
 
 
@@ -728,7 +797,7 @@ def run(args):
     if args.hints:
         return reading_hints(result)
     if args.aesthetics:
-        report = {key: result[key] for key in ("version", "profile", "inputs", "display", "counts", "appearance_advice", "aesthetics")}
+        report = {key: result[key] for key in ("version", "profile", "review", "inputs", "display", "counts", "appearance_advice", "aesthetics")}
         report["reading_findings"] = reading_findings(result)
         return report
     return result

@@ -181,7 +181,8 @@
     function inkMetrics(kind, crop, raw, clipped, cover, backing) {
         const rawBounds = glyphBounds(crop, raw);
         const inkBounds = glyphBounds(crop, clipped);
-        let visible = 0, retained = 0, cut = false, samples = 0, weakest = null;
+        let visible = 0, retained = 0, cut = false, samples = 0, belowLimit = 0, weakest = null;
+        const limit = kind === "glyph" ? input.min_contrast.glyph : input.min_contrast.graphic;
         for (let i = 0; i < clipped.length; i += 4) {
             if (raw[i + 3] >= 128 && clipped[i + 3] < 128) cut = true;
             if (clipped[i + 3] < 128) continue;
@@ -196,6 +197,7 @@
                 weakest = {ratio, point_px: rasterPoint(crop, i), foreground, background};
             }
             samples++;
+            if (ratio < limit) belowLimit++;
         }
         for (let i = 3; i < clipped.length; i += 4) {
             if (cover[i] >= 128) clipped[i] = 0;
@@ -207,7 +209,7 @@
             raw_bounds_px: rawBounds, clipped_bounds_px: inkBounds, extent_px: extent,
             visible_bounds_px: visibleBounds, clipped: cut, visible: visible > 0,
             painted_fraction: retained ? visible / retained : 0,
-            contrast: weakest?.ratio ?? null, weakest, contrast_samples: samples,
+            contrast: weakest?.ratio ?? null, weakest, contrast_samples: samples, below_contrast_limit: belowLimit,
         };
     }
 

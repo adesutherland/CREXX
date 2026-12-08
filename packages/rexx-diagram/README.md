@@ -1461,8 +1461,10 @@ three routes sharing an arrow tip count as one arrival point.
 From the package directory, build the local command with the configured
 Debug toolchain. It uses the same Rexx/RXPA document and router as the
 examples. `discover` lists arguments, edit fields, layout modes and objectives
-as JSON. `guide` prints the review skill and explains when to use each diagram
-kind. Use `guide syntax KIND` to read the source reference with a working
+as JSON. `guide kinds` lists the available views by reader purpose.
+`guide skill` gives the common composition and polish workflow.
+Use `guide review KIND` for one view’s reading questions, composition, polish
+and preservation rules. Use `guide syntax KIND` to read the source reference with a working
 example, or add `--example` to copy only the source. Guide commands accept
 `--json` for structured output.
 
@@ -1473,6 +1475,7 @@ slice=cmake-build-debug/slice
 "$tool" discover
 "$tool" guide kinds
 "$tool" guide skill
+"$tool" guide review swimlane
 "$tool" guide syntax swimlane
 "$tool" guide syntax swimlane --example > checkout.diagram
 "$tool" check checkout.diagram
@@ -1484,6 +1487,37 @@ slice=cmake-build-debug/slice
   --profile "$slice/profiles/reading-graph.json"
 "$tool" replay proof-review/selected/replay.json proof-replayed
 ```
+
+With a source, `brief` reports its `review_selector` and the command for that
+view. For example, an activity with lanes selects `swimlane` and a BCG template
+selects `strategy-bcg`. `draw` puts the reader’s purpose ahead of secondary
+questions in the reading profile. `assess --hints` returns the same selected
+rules beside the measured findings. Older profiles remain usable. A strategy
+profile without a template selector gets the general framework guidance.
+
+The ordinary inspector reports editable alignment trials for positioned boxes.
+For layouts governed by a hierarchy, projection, event order, time or strategy
+data it keeps the descriptive geometry in `--aesthetics`. Explicit guides on
+eligible boxes can still measure deviations. The view guidance describes what
+the author can change in the source. On a grid-based UML view, use point offsets
+to choose a legal cell and measure the new rendering. For low contrast the hints
+give the weakest sampled position and the number of samples below threshold.
+For a state transition or activity flow, a caption that touches another
+connector identifies both the affected text and the competing route.
+Verified joins of timing steps and ticks, class generalization triangles and
+component realization triangles are measured with their attached stroke accounted for.
+
+Build `rexx_diagram_kind_reviews` and open
+`cmake-build-debug/slice/kind-reviews/index.html` for the catalogue-wide visual
+tests. Each pair starts from a runnable syntax example, shows both editable
+drawings at 640 CSS pixels and links to its actual findings. The gallery records
+why the designer chose the notation and a drawing, how a fresh reader chose
+from the purpose alone, and what another reader could trace in the anonymous
+proofs. Where these judgments differed the designer reconsidered the choice.
+To replay a single pair, run
+`python3 tests/check_kind_reviews.py "$tool" --case state-machine` from the
+package directory. Use `--case archimate` for both example projections or
+`--case archimate-service-delivery` for one.
 
 **Finding a problem.** The scan ranks edges by detour and reports their
 orthogonal spine length, Manhattan distance between ports, shared endpoints,
@@ -1760,6 +1794,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC28 | Done (local slice) | An ordinary reading assessment proactively identifies plausible missed alignments from the drawing. Each warning explains the structural or visual evidence, affected marks, display-size drift and a possible edit. Compare the selected and polished Kubernetes proofs without supplying any guides. Check positive cases and counterexamples. |
 | AC29 | Done (local slice) | A fresh LLM independently completes composition and polish from the original Kubernetes drawing with the public inspector and the earlier designs withheld. A replayable gallery shows every rendered trial at 640 CSS pixels, its parent, the selected composition and final choice, and what the reviewer did with each warning. Verify the content and a separate blind reading. |
 | AC30 | Done (local slice) | The ordinary inspector surfaces the stagger between comparable terminal providers in the journey’s chosen diagram. The designer receives the warning without guide input, renders an alternative and explains its choice at 640 CSS pixels. Independent fixtures distinguish a translated pair of matching branches from unrelated levels. |
+| AC31 | Done (local slice) | From the reader’s purpose an agent can discover and select any supported view, retrieve its own composition and polish guidance, and receive consistent advice from the ordinary inspector. Replay a same-width visual comparison for every concrete catalogue choice, including swimlanes, each strategy template and both example enterprise projections. Preserve the question and the facts, explain which proof the reviewer chose and why, and check that proposed edits respect positions that encode meaning. |
 
 ## Implementation steps
 
@@ -2056,6 +2091,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      terminal branches. Reinspect the previous final figure, keep the original
      six-stage decisions attributable to their author, and show the designer’s
      follow-up decision beside the 640-pixel proofs.
+   - **STEP08.17 — Done (local slice) (AC31).** Reconcile discovery, the brief, review skill,
+     reading profile and inspector. Test the review rules against editable
+     pairs at documentation width and expose the decisions in a gallery.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

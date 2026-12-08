@@ -49,6 +49,11 @@ def check_measurements():
     }
     for anchor, (axis, coordinate, left, right) in expected.items():
         report = measures(model, specification(anchor=anchor))
+        constrained = polish_guide_review(resolve_polish_guides(model, specification(anchor=anchor)), 0.75,
+                                         position_constraint="Positions follow the source data.")
+        measured, = constrained["guides"]
+        assert measured["status"] == "misaligned" and measured["candidate_moves_pt"] == []
+        assert measured["members"] == report["guides"][0]["members"]
         assert report["tolerance_pt"] == 0.002 and report["tolerance_px"] == 0.0015
         guide, = report["guides"]
         assert (guide["axis"], guide["coordinate_pt"], guide["parent"]) == (axis, coordinate, None)

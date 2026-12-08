@@ -126,7 +126,7 @@ def resolve_polish_guides(geometry, specification):
     return resolved
 
 
-def polish_guide_review(guides, scale):
+def polish_guide_review(guides, scale, *, position_constraint=None):
     """Measure explicit box guides against a fixed reference at the fitted scale."""
     if not isfinite(scale) or scale <= 0:
         raise ValueError("Polish guides require a finite positive display scale")
@@ -144,7 +144,7 @@ def polish_guide_review(guides, scale):
                 raise ValueError(f"Guide {guide.id!r}: {peer.id!r} requires a finite anchor deviation")
             members.append({"id": peer.id, "coordinate_pt": value,
                             "deviation_pt": deviation, "deviation_px": display_deviation})
-            if abs(deviation) > tolerance:
+            if abs(deviation) > tolerance and not position_constraint:
                 moves.append({"id": peer.id, "dx": -deviation if axis == 0 else 0,
                               "dy": -deviation if axis == 1 else 0})
         maximum = max(abs(member["deviation_pt"]) for member in members)
@@ -152,11 +152,12 @@ def polish_guide_review(guides, scale):
             "id": guide.id, "anchor": guide.anchor, "reference": guide.reference.id,
             "parent": guide.reference.parent, "axis": "xy"[axis], "coordinate_pt": coordinate,
             "members": members, "maximum_deviation_pt": maximum, "maximum_deviation_px": maximum * scale,
-            "status": "misaligned" if moves else "aligned", "candidate_moves_pt": moves,
+            "status": "misaligned" if maximum > tolerance else "aligned", "candidate_moves_pt": moves,
         })
     return {
         "scope": "Advisory native sibling box bounds in world points (x right, y down) and fitted CSS pixels. "
-                 "Deviation is the member anchor minus the reference anchor. Candidate moves use world points.",
+                 "Deviation is the member anchor minus the reference anchor. " +
+                 (f"Measurement only. {position_constraint}" if position_constraint else "Candidate moves use world points."),
         "tolerance_pt": tolerance, "tolerance_px": tolerance * scale, "guides": results,
     }
 

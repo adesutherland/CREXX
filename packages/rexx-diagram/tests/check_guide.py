@@ -14,7 +14,7 @@ def check(tool, scratch):
     assert "guide" in invoke("--help")
     discovery = json.loads(invoke("discover"))
     assert discovery["version"] == 1 and "edit_fields" in discovery
-    assert all(topic in discovery["commands"]["guide"] for topic in ("skill", "kinds", "syntax"))
+    assert all(topic in discovery["commands"]["guide"] for topic in ("skill", "kinds", "review", "syntax"))
 
     guide = json.loads(invoke("guide", "--json"))
     entries = guide["kinds"]
@@ -29,6 +29,8 @@ def check(tool, scratch):
     expected = {*discovery["uml_kinds"], *discovery["business_kinds"], "graph", "swimlane",
                 *(f"strategy-{template}" for template in templates)}
     assert set(entries) == expected
+    known_review = json.loads(invoke("guide", "--json", "review", "strategy"))
+    assert known_review["selector"] == "strategy" and known_review["preserve"]
     catalogue_text = invoke("guide", "kinds")
     for selector, entry in entries.items():
         assert f"`{selector}`" in catalogue_text and entry["choose_when"] in catalogue_text
@@ -54,10 +56,16 @@ def check(tool, scratch):
     assert json.loads(invoke("check", source_path))["syntax"] == "valid"
     drawing = json.loads(invoke("draw", source_path, "rendered"))
     assert drawing["kind"] == "activity" and (scratch / drawing["svg"]).is_file()
+    selected = json.loads(invoke("brief", "--kind", "swimlane", "--source", source_path))
+    assert selected["review_selector"] == "swimlane" and selected["review_command"].endswith("review swimlane")
+    assert json.loads(invoke("brief", "--kind", "strategy-bcg"))["reading_questions"] == entries["strategy-bcg"]["questions"]
 
     for args, message in (((), "required"), (("unsupported",), "Unknown diagram kind")):
         result = subprocess.run([tool, "guide", "syntax", *args], cwd=scratch, capture_output=True, text=True, timeout=20)
         assert result.returncode and message in result.stderr and not result.stdout
+    for args in (("guide", "review", "unsupported"), ("brief", "--kind", "strategy-ansoff", "--source", source_path)):
+        result = subprocess.run([tool, *args], cwd=scratch, capture_output=True, text=True, timeout=20)
+        assert result.returncode and "error" in json.loads(result.stderr) and not result.stdout
 
 
 if __name__ == "__main__":

@@ -162,8 +162,9 @@ if(MODE STREQUAL "review")
         "${parcel_dir}" "${uml_dir}" "${OUTPUT_ROOT}/profiles")
     run("Display-size reporting and symbol readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_notation_reading.py"
         "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples/business")
-    run("Display-size UML realization readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_component_reading.py"
-        "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples/kubernetes/overview-before.diagram")
+    run("Display-size UML triangle readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_component_reading.py"
+        "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples/kubernetes/overview-before.diagram"
+        "${SOURCE_ROOT}/examples/uml/class.uml")
     run("Reversible diagram edits" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
         "${PYTHON}" "${SOURCE_ROOT}/tests/check_edits.py" "${parcel_dir}/ports.json"
         "${TOOLS}/rxvm" "${OUTPUT_ROOT}/diagram_replay-linked.rxbin")

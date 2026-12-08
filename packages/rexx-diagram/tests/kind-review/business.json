@@ -1,0 +1,439 @@
+[
+  {
+    "selector": "swimlane",
+    "purpose": "Help the desk supervisor follow a restricted checkout from the first card scan to the point it rejoins eligible checkout.",
+    "alternative": "activity",
+    "why_kind": "Swimlanes make the Desk and Lending service handoffs visible while retaining the activity's guarded branches.",
+    "edits": [
+      {
+        "old": "lane desk Desk\nlane lending-service Lending service",
+        "new": "lane lending-service Lending service\nlane desk Desk"
+      }
+    ],
+    "selected": "original",
+    "reason": "Both arrangements show the same three lane crossings. The original starts with the Desk action on the left and sends the first handoff right. Swapping the lanes makes the supervisor start on the right and trace that handoff back across the page.",
+    "witness": "cannot-borrow",
+    "answer": "The Desk scans the card and hands off to Lending service. A restricted result goes back to the Desk to explain borrowing limits, then rejoins the eligible path at the Lending service merge.",
+    "expect": {
+      "collection": "containers",
+      "id": "desk",
+      "field": [
+        "x"
+      ],
+      "change": "increases"
+    },
+    "purpose_choice": {
+      "selector": "activity",
+      "why": "The reading begins at a concrete action and follows a guarded branch back to the eligible path, with no stated need to track changes in responsibility."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Who scans the membership card and who checks eligibility?",
+      "answer": "The Desk scans the card and explains borrowing limits when the Lending service decision is restricted. The restricted path rejoins the eligible route at the lower diamond in Lending service.",
+      "reason": "A starts in the left Desk lane and uses a clearly guarded return to the Desk before the merge. The decision diamond has no task label, so lane placement and the guards indicate who checks eligibility.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "org-chart",
+    "purpose": "Help new staff distinguish the primary manager of Public programmes from its adviser.",
+    "alternative": "package",
+    "why_kind": "The org chart joins direct reports on a shared bar and marks the separate direction of advice.",
+    "edits": [
+      {
+        "old": "role collections Collections services",
+        "new": "role collections Collections svc."
+      },
+      {
+        "old": "role access Reader services",
+        "new": "role access Reader svc."
+      }
+    ],
+    "selected": "original",
+    "reason": "Both proofs show the straight central drop to Collections services and a separate dashed arrow into Public programmes. Abbreviating two roles slightly enlarges the text at 640 px, but three role captions still fall short of 7 px and the full titles are easier for new staff to recognise.",
+    "witness": "programme-advice",
+    "answer": "Public programmes reports to the Library director and receives advice from the Advisory board.",
+    "expect": {
+      "collection": "nodes",
+      "id": "collections",
+      "field": [
+        "width"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "org-chart",
+      "why": "Primary reporting and advisory links identify who manages and advises Public programmes."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Who is the primary manager of Digitisation?",
+      "answer": "The Library director manages Public programmes and the Advisory board advises it. Collections services manages Digitisation.",
+      "reason": "Both distinguish the solid reporting line from the dashed advisory arrow at Public programmes. A also spells out Collections services for the separate Digitisation question.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "gantt",
+    "purpose": "Help launch coordinators identify which work must finish before verification can start.",
+    "alternative": "timing",
+    "why_kind": "Gantt places dated work and milestones on a calendar and links deliverables with finish-to-start arrows.",
+    "edits": [
+      {
+        "old": "task verification 2028-03-05 2028-03-10 Verify records and search",
+        "new": "task verification 2028-03-05 2028-03-10 Verify records & search"
+      },
+      {
+        "old": "Monitor search and reports",
+        "new": "Monitor search & reports"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Two shorter captions narrow the gutter and give the calendar and its arrows a little more room. Four additional work-item labels meet the glyph target. The two arrows into verification remain distinct and the date ticks still need more room at this width.",
+    "witness": "verify-after-mapping",
+    "answer": "Map catalogue fields and Copy catalogue records must both finish before verification can start.",
+    "expect": {
+      "collection": "nodes",
+      "id": "gantt:labels",
+      "field": [
+        "width"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "gantt",
+      "why": "Verification readiness depends on which work items have finish-to-start dependencies leading to it."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Which two tasks must finish before Verify records and search can start?",
+      "answer": "Map catalogue fields and Copy catalogue records must finish before Verify records and search can start.",
+      "reason": "A gives each prerequisite its own arrowhead at the verification bar and spells out the destination label exactly as the question names it.",
+      "proof_a": "original"
+    },
+    "after_read": {
+      "selected": "original",
+      "reason": "Both predecessors are clear in both drawings. Shortening labels brought four captions above the glyph threshold, but the calendar ticks stayed small and the trial changed the task wording coordinators look for."
+    }
+  },
+  {
+    "selector": "strategy-swot",
+    "purpose": "Help the pilot manager connect the kiosk accessibility limitation with an opportunity to address it.",
+    "alternative": "strategy-pestle",
+    "why_kind": "SWOT puts the internal weakness and external opportunity on different axes of the same decision.",
+    "edits": [
+      {
+        "old": "Staff experienced in coaching readers",
+        "new": "Experienced reader coaches on staff"
+      },
+      {
+        "old": "item staffing weakness One technician for evening faults\nitem access weakness Limited step-free kiosk space",
+        "new": "item access weakness Limited step-free kiosk space\nitem staffing weakness One technician for evening faults"
+      },
+      {
+        "old": "Nearby branches want a shared pilot",
+        "new": "Nearby branches want a joint pilot"
+      },
+      {
+        "old": "Rising terminal replacement prices",
+        "new": "Terminal replacement prices rise"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Step-free kiosk space moves to the first line of Weaknesses, matching the grant's first-line position in Opportunities. Shorter captions enlarge the text slightly at 640 px. Both versions leave the source of each finding clear on the internal and external rows.",
+    "witness": "@slot-weakness",
+    "answer": "Limited step-free kiosk space is an internal weakness and the accessibility improvement grant is an external opportunity.",
+    "expect": {
+      "collection": "nodes",
+      "id": "@slot-weakness",
+      "field": [
+        "texts",
+        1,
+        "text"
+      ],
+      "original": "One technician for evening faults",
+      "trial": "Limited step-free kiosk space"
+    },
+    "purpose_choice": {
+      "selector": "strategy-swot",
+      "why": "SWOT puts the kiosk's accessibility weakness and a potential external opportunity to address it in view together."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which current assets support the pilot?",
+      "answer": "An accessibility improvement grant could address limited step-free kiosk space. The shared circulation catalogue and experienced reader coaches support the pilot now.",
+      "reason": "A places the accessibility weakness first and the matching grant first in Opportunities. The secondary question shifts to Strengths, where both versions show the same two assets.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "strategy-five-forces",
+    "purpose": "Help the cooperative board locate the bargaining pressure created by how councils buy software.",
+    "alternative": "strategy-pestle",
+    "why_kind": "The radial Five Forces view names buyer power and shows its relation to competitive rivalry.",
+    "edits": [
+      {
+        "old": "Migration references take years to build",
+        "new": "Years to build migration references"
+      },
+      {
+        "old": "Desk lending with a shared catalogue",
+        "new": "Desk lending via shared catalogue"
+      },
+      {
+        "old": "Incumbents bundle discovery and lending",
+        "new": "Incumbents bundle discovery & lending"
+      },
+      {
+        "old": "Councils buy through a consortium",
+        "new": "Councils buy via a consortium"
+      }
+    ],
+    "selected": "trial",
+    "reason": "The shorter captions let the page scale up about 7% at 640 px, so the council evidence and inward arrow are easier to pick out. The smallest findings still fall short of 7 px.",
+    "witness": "@buyer-pressure",
+    "answer": "Councils buy through a consortium. That purchasing arrangement appears under Power of buyers, whose arrow points to Competitive rivalry.",
+    "expect": {
+      "collection": "nodes",
+      "id": "@slot-rivalry",
+      "field": [
+        "width"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "strategy-five-forces",
+      "why": "The board is asking how councils' purchasing practices contribute to buyer bargaining power."
+    },
+    "visual_read": {
+      "selected": "tie",
+      "question": "How does the purchasing consortium affect bargaining power?",
+      "answer": "Councils buy through a consortium, concentrating their purchasing power as buyers.",
+      "reason": "Both show the consortium in the right-hand Power of buyers box with an arrow to Competitive rivalry. Neither specifies the strength of the effect.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "strategy-pestle",
+    "purpose": "Help procurement staff find the external considerations that affect disposal of the kiosk fleet.",
+    "alternative": "strategy-swot",
+    "why_kind": "PESTLE provides a dedicated Environmental category for the two different equipment considerations.",
+    "edits": [
+      {
+        "old": "Privacy rules govern loan histories",
+        "new": "Loan histories subject to privacy rules"
+      },
+      {
+        "old": "item waste environmental Council requires repairable equipment\nitem recycling environmental E-waste take-back is available locally",
+        "new": "item recycling environmental Local e-waste take-back available\nitem waste environmental Council requires repairable equipment"
+      }
+    ],
+    "selected": "original",
+    "reason": "Putting take-back first surfaces the disposal option, but both findings already fit in the same clearly labelled panel. The rephrased legal evidence expands all six panels and makes the text slightly smaller at 640 px.",
+    "witness": "@slot-environmental",
+    "answer": "Local e-waste take-back is available and the council requires repairable equipment.",
+    "expect": {
+      "collection": "nodes",
+      "id": "@slot-environmental",
+      "field": [
+        "texts",
+        1,
+        "id"
+      ],
+      "original": "waste",
+      "trial": "recycling"
+    },
+    "purpose_choice": {
+      "selector": "strategy-pestle",
+      "why": "The procurement decision calls for scanning categories of external factors that affect fleet disposal."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which external factor concerns privacy duties?",
+      "answer": "Local e-waste take-back is available, and the council requires repairable equipment. Legal is the separate factor covering privacy rules for loan histories.",
+      "reason": "A lists take-back first in the Environmental card, which is the easiest entry point for disposal. The privacy question moves the eye to Legal, where B leads with ‘Privacy rules’. Both titles frame the diagram around expansion.",
+      "proof_a": "trial",
+      "first_read": {
+        "selected": "original",
+        "reason": "B leads with ‘Privacy rules’ in the Legal card. Both diagrams put disposal-related take-back and repairability under Environmental."
+      }
+    },
+    "after_read": {
+      "selected": "trial",
+      "reason": "Putting the take-back arrangement first under Environmental answers the disposal question sooner. The secondary privacy caption still reads at this width. The number of small-glyph findings stayed the same."
+    }
+  },
+  {
+    "selector": "strategy-ansoff",
+    "purpose": "Help the board find the growth option that takes an existing product to a new market.",
+    "alternative": "strategy-bcg",
+    "why_kind": "Ansoff uses separate product and market axes, so the reader can see exactly which dimension changes.",
+    "edits": [
+      {
+        "old": "Roll out lending to more member branches",
+        "new": "Extend lending to more member branches"
+      },
+      {
+        "old": "Take the lending suite to college libraries",
+        "new": "Bring lending suite to college libraries"
+      },
+      {
+        "old": "Develop equipment loans for community centres",
+        "new": "Create equipment loans for community centres"
+      }
+    ],
+    "selected": "original",
+    "reason": "Shorter options yield a small scale gain and the New markets label still falls below the glyph target. The original college option fits in its panel and reads clearly as a complete action.",
+    "witness": "@slot-market-development",
+    "answer": "Taking the existing lending suite to college libraries is market development.",
+    "expect": {
+      "collection": "nodes",
+      "id": "@slot-diversification",
+      "field": [
+        "width"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "strategy-ansoff",
+      "why": "The growth option is determined by the intersection of an existing product and a new market."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Which action grows adoption among current customers with the current product?",
+      "answer": "Take the lending suite to college libraries to reach a new market. Roll out lending to more member branches to grow adoption in existing markets.",
+      "reason": "B gives the new-market action a complete phrase in the lower-left cell. The secondary question points to the cell above, where both versions give the same branch-expansion option.",
+      "proof_a": "trial",
+      "first_read": {
+        "selected": "tie",
+        "reason": "Both put branch expansion at Existing markets × Existing products and college libraries directly below it under New markets. The question and purpose point to different cells."
+      }
+    }
+  },
+  {
+    "selector": "strategy-bcg",
+    "purpose": "Help the board identify the portfolio's highest-share product and see whether it is also above the growth division.",
+    "alternative": "strategy-ansoff",
+    "why_kind": "BCG provides measured market share and growth for each product and shows the position against both thresholds.",
+    "edits": [
+      {
+        "old": "plot mobile-checkout 1.6 19 Mobile checkout\nplot equipment-loans 0.52 15 Equipment lending\nplot desk-lending 2.4 5 Desk lending",
+        "new": "plot desk-lending 2.4 5 Desk lending\nplot mobile-checkout 1.6 19 Mobile checkout\nplot equipment-loans 0.52 15 Equipment lending"
+      }
+    ],
+    "selected": "trial",
+    "reason": "A descending-share key puts Desk lending first and its point number changes from 3 to 1 at the same lower-left position. The original leads with growth and is easier to scan for that question. The point numerals still fall short of the glyph target in both proofs.",
+    "witness": "@portfolio-key",
+    "answer": "Desk lending has the highest relative share at 2.4×. Its 5% growth falls below the 10% division, placing it in Cash cows.",
+    "expect": {
+      "collection": "nodes",
+      "id": "@portfolio-key",
+      "field": [
+        "texts",
+        1,
+        "id"
+      ],
+      "original": "mobile-checkout",
+      "trial": "desk-lending"
+    },
+    "purpose_choice": {
+      "selector": "strategy-bcg",
+      "why": "The board needs to compare relative share and place the leading product against the growth threshold."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which product has the highest growth and is already ahead of its largest competitor?",
+      "answer": "Desk lending has the largest relative share at 2.4× and sits below the 10% growth division at 5%. Mobile checkout leads growth at 19% and has 1.6× relative share.",
+      "reason": "B puts Desk lending first in the portfolio key and marks it as 1 below the division. The secondary question instead asks for Mobile checkout, which A puts first.",
+      "proof_a": "original",
+      "first_read": {
+        "selected": "original",
+        "reason": "A makes the highest-growth marker 1 the first key entry, and the left-hand side of the 1× line shows which products are ahead."
+      }
+    }
+  },
+  {
+    "selector": "archimate",
+    "view": "service-delivery",
+    "purpose": "Help the service owner identify the role assigned to checkout and trace the service that checkout realizes.",
+    "alternative": "org-chart",
+    "why_kind": "The service-delivery view connects the actor, assigned role, process and realized service using typed relationships.",
+    "edits": [
+      {
+        "old": "element assistant role Circulation assistant",
+        "new": "element assistant role Circulation asst."
+      },
+      {
+        "old": "view service-delivery Service delivery",
+        "new": "view service-delivery Library lending delivery"
+      }
+    ],
+    "selected": "trial",
+    "reason": "The abbreviated role name narrows all four boxes, and the new title names the service at the top of the proof. Both assignment captions now reach the 7 px glyph target. The realizes caption remains small. The assignment dot and hollow realization triangle remain attached at their respective ends.",
+    "witness": "assistant-checkout",
+    "answer": "The Library branch assigns the Circulation assistant, who performs checkout. Checkout realizes Library lending.",
+    "expect": {
+      "collection": "nodes",
+      "id": "assistant",
+      "field": [
+        "width"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "archimate",
+      "why": "The reader needs to follow the role assignment to checkout and its realization of a service."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Which service does the checkout process realize?",
+      "answer": "The Circulation assistant is assigned to Check out a loan, which realizes Library lending.",
+      "reason": "A writes out the assigned role and shows a continuous reading path through the dashed realization arrow. Both versions answer the service question.",
+      "proof_a": "original"
+    },
+    "after_read": {
+      "selected": "original",
+      "reason": "The full role name directly answers the identification question. The reader followed the assignment and realization in both drawings. The four improved glyph checks in the trial were insufficient reason to abbreviate the role."
+    }
+  },
+  {
+    "selector": "archimate",
+    "view": "application-support",
+    "purpose": "Help an application maintainer find the artifact that realizes Circulation application, then check the shared eligibility dependency.",
+    "alternative": "component",
+    "why_kind": "The ArchiMate projection connects an artifact and its application to the shared service and business process with distinct relationship kinds.",
+    "edits": [
+      {
+        "old": "show application-support eligibility\nshow application-support release\nshow application-support checkout\nshow application-support circulation",
+        "new": "show application-support release\nshow application-support eligibility\nshow application-support circulation\nshow application-support checkout"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Reordering members puts the release and its application in the first row and keeps their realization arrow horizontal. The slanted serving arrow now rises into the application. Both triangles still read at their targets, and the two serving captions remain small in both versions.",
+    "witness": "release-circulation",
+    "answer": "Circulation release realizes Circulation application. Eligibility check serves both the application and the checkout process.",
+    "expect": {
+      "collection": "nodes",
+      "id": "release",
+      "field": [
+        "y"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "archimate",
+      "why": "The application maintenance view can trace artifact realization and follow the shared eligibility dependency."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which service does the checkout process realize?",
+      "answer": "Circulation release realizes Circulation application. Eligibility check serves the application and Check out a loan. The checkout process realizes Library lending.",
+      "reason": "A places the release and application across the first row so the dashed realization is the first relationship to read. The secondary question follows the checkout path, which B places first.",
+      "proof_a": "trial",
+      "first_read": {
+        "selected": "original",
+        "reason": "B puts the checkout trace across the top on the same row as Eligibility check, with the artifact realization on a distinct lower row."
+      }
+    }
+  }
+]

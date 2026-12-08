@@ -8,6 +8,7 @@ import subprocess
 
 from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
 from diagram_inspector import collection
+from diagram_review import catalogue, source_selector
 from diagram_symbols import validate_relationships
 from uml_views import ALL_VIEWS, BUSINESS_VIEWS, SELECTION, VIEWS
 
@@ -68,8 +69,18 @@ def route_inventory(geometry):
 
 
 def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, view=None):
-    if kind and kind != "graph" and kind not in ALL_VIEWS:
+    entries = catalogue()
+    if kind and kind not in entries:
         raise ValueError(f"Unknown diagram kind {kind!r}")
+    selector = kind
+    if kind:
+        kind = entries[selector]["source_kind"]
+        if source:
+            source_kind = source.get("kind", kind)
+            selected = source_selector(source_kind, source)
+            if source_kind != kind or selector not in (kind, selected):
+                raise ValueError("The requested kind disagrees with the diagram source")
+            selector = selected
     data = {
         "purpose": purpose, "audience": audience, "kind": kind,
         "selection_questions": SELECTION,
@@ -81,13 +92,16 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, vi
     }
     if geometry is not None:
         data["model"] = route_inventory(geometry)
-    if kind in ALL_VIEWS:
-        data["view"] = ALL_VIEWS[kind].describe()
-        data["reading_questions"] = (source or {}).get("reading_questions", ALL_VIEWS[kind].questions)
-    elif kind == "graph":
-        data["reading_questions"] = (source or {}).get("reading_questions", data["route_questions"])
-    elif kind is None:
-        data["available_views"] = {k: view.describe() for k, view in ALL_VIEWS.items()}
+    if selector:
+        data["view"] = entries[selector]
+        data["review_selector"] = selector
+        data["review_command"] = f"crexx-diagram guide review {selector}"
+        data["selection_questions"] = [entries[selector]["distinguish"]]
+        if kind in ("strategy", "timing"):
+            data["route_questions"] = []
+        data["reading_questions"] = (source or {}).get("reading_questions", entries[selector]["questions"])
+    else:
+        data["available_views"] = entries
     if view is not None and (kind != "archimate" or not source):
         raise ValueError("--view requires an ArchiMate source")
     if source and kind == "archimate":
@@ -167,8 +181,13 @@ def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None,
         context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info, view)
         write_json(dest / "brief.json", context)
         profile = read_json(image.parent / "profiles/reading-graph.json")
+        task = " ".join(filter(None, (context["purpose"], *context["reading_questions"])))
         profile.update(id=f"uml-{kind}" if kind in VIEWS else f"reading-{kind}",
-                       notation=kind, task=" ".join(context["reading_questions"]), path=[])
+                       notation=kind, task=task, path=[])
+        if context["review_selector"] != kind:
+            profile["review_selector"] = context["review_selector"]
+        if any(record["declaration"].split() == ["layout", "auto"] for record in info["declarations"]):
+            profile["source_layout"] = "auto"
         if kind == "archimate":
             prefix = "RXDIAGRAM_ARCHIMATE_RELATIONSHIPS "
             records = [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
@@ -229,12 +248,10 @@ def bind(commands):
     p.add_argument("--view", help="Use reading questions for a named ArchiMate projection")
     p.add_argument("--purpose", help="Purpose inferred from the request or known documentation context")
     p.add_argument("--audience")
-    p.add_argument("--kind", choices=[*ALL_VIEWS, "graph"], help="Limit questions to a known notation")
+    p.add_argument("--kind", choices=list(catalogue()), help="Limit questions to one guide kinds selector")
 
     def from_args(a):
         info = source_info(a.source) if a.source else {}
-        if a.kind and info.get("kind", a.kind) != a.kind:
-            raise ValueError("The requested kind disagrees with the UML source")
         return brief(a.purpose or info.get("purpose"), a.audience or info.get("audience"),
                      a.kind or info.get("kind"), read_json(a.geometry) if a.geometry else None, info, a.view)
     p.set_defaults(handler=from_args)

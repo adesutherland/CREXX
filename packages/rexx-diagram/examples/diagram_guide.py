@@ -3,7 +3,8 @@
 from argparse import SUPPRESS
 from pathlib import Path
 
-from uml_views import BUSINESS_VIEWS, SELECTION, VIEWS, View
+from diagram_review import catalogue, review_for
+from uml_views import SELECTION
 
 
 EXAMPLES = Path(__file__).resolve().parent
@@ -11,20 +12,6 @@ SKILL = Path(".agents/skills/crexx-diagram-review/SKILL.md")
 COMMON = "authoring.md"
 BUSINESS = "business.md"
 
-GRAPH = View("Routed graph", "Graph", "Trace directed dependencies or transfers between named ports.",
-             "Do the routes and arrival points carry the answer?",
-             ("Where does the transfer begin?", "Which route must the reader follow?",
-              "Which port receives the transfer?"))
-SWIMLANE = View("Swimlane activity", "Behavior", "Follow the work and see who owns each step or handoff.",
-                "Does the reader need to know when responsibility changes?",
-                ("Who owns the action?", "Where does work change hands?", "What outcome follows each guard?"))
-TEMPLATES = {
-    "swot": ("SWOT", "Distinguish internal strengths and weaknesses from external opportunities and threats."),
-    "five-forces": ("Five Forces", "Examine industry rivalry and pressure from entrants, suppliers, buyers and substitutes."),
-    "pestle": ("PESTLE", "Survey political, economic, social, technological, legal and environmental factors."),
-    "ansoff": ("Ansoff", "Compare growth options across existing or new products and markets."),
-    "bcg": ("BCG growth-share", "Compare portfolio positions by relative market share and growth."),
-}
 SOURCES = {
     "graph": ("service.diagram", COMMON, "Routed graphs and object snapshots"),
     "object": ("uml/object.objects", COMMON, "Routed graphs and object snapshots"),
@@ -38,23 +25,9 @@ SOURCES = {
 GUIDE_COMMANDS = (
     "crexx-diagram guide skill",
     "crexx-diagram guide kinds",
+    "crexx-diagram guide review KIND",
     "crexx-diagram guide syntax KIND",
 )
-
-
-def catalogue():
-    entries = {"graph": {"source_kind": "graph", **GRAPH.describe()}}
-    for kind, view in {**VIEWS, **BUSINESS_VIEWS}.items():
-        entries[kind] = {"source_kind": kind, **view.describe()}
-        if kind == "activity":
-            entries["swimlane"] = {"source_kind": kind, **SWIMLANE.describe()}
-        if kind == "strategy":
-            for template, (title, purpose) in TEMPLATES.items():
-                entries[f"strategy-{template}"] = {
-                    "source_kind": kind, **view.describe(), "title": title,
-                    "choose_when": purpose, "template": template,
-                }
-    return entries
 
 
 def source_files(selector, view):
@@ -117,6 +90,7 @@ def syntax(args):
         return source
     filename = "example" + Path(sample).suffix
     commands = (
+        f"crexx-diagram guide review {args.selector}",
         f"crexx-diagram guide syntax {args.selector} --example > {filename}",
         f"crexx-diagram check {filename}",
         f"crexx-diagram draw {filename} example-output",
@@ -161,6 +135,21 @@ def bind(commands):
         return {"selection_questions": SELECTION, "kinds": entries} if args.json else kinds_text(entries)
 
     kinds.set_defaults(handler=read_kinds)
+    review_kind = topics.add_parser("review", help="Get composition and polish instructions for one catalogue choice.")
+    review_kind.add_argument("selector", metavar="KIND")
+    review_kind.add_argument("--json", action="store_true", default=SUPPRESS)
+
+    def read_kind(args):
+        guidance = review_for(args.selector)
+        entry = catalogue()[args.selector]
+        if args.json:
+            return {**entry, **guidance}
+        questions = "\n".join(f"- {q}" for q in entry["questions"])
+        return (f"# Reviewing a {entry['title']} diagram\n\n{entry['choose_when']} {entry['distinguish']}\n\n"
+                f"{questions}\n\n## Composition\n\n{guidance['composition']}\n\n"
+                f"## Polish\n\n{guidance['polish']}\n\n## Preserve\n\n{guidance['preserve']}\n")
+
+    review_kind.set_defaults(handler=read_kind)
     selected = topics.add_parser("syntax", help="Show syntax and a working source example for one kind.")
     selected.add_argument("selector", metavar="KIND", help="A selector from guide kinds")
     output = selected.add_mutually_exclusive_group()

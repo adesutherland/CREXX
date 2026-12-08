@@ -1,0 +1,37 @@
+{
+  "use-case": {
+    "composition": "Keep the primary actor beside their goal and cluster the included and extending use cases inside the system boundary. Try a secondary actor below its goal when a second flank makes the figure too wide.",
+    "polish": "Trace each association across the boundary. Check the title and actor names for ink through letters, and follow each dashed arrowhead to its ellipse. Read the include and extend captions at the final width.",
+    "preserve": "Keep actors outside the system and use cases inside. Preserve the end of each association and the directions and conditions of include and extend."
+  },
+  "activity": {
+    "composition": "Trace initial node, action, decision and merge as the main flow. Try one row for alternative actions and compare how easily the reader finds each guard and destination.",
+    "polish": "Compare a straight entry and a clear elbow return on the side branch. Check both arrowheads at the merge and keep each bracketed guard close to its own decision exit.",
+    "preserve": "Keep the actions, decision guards, merge and directed flow order. Keep the decision and merge visually distinct even though both use diamonds."
+  },
+  "state-machine": {
+    "composition": "Trace entry, the ordinary state cycle and the guarded exit. Lay out the cycle so its return can use a clear sweep, with room for trigger, guard and effect on each transition.",
+    "polish": "Compare straight, elbow and curved return paths with the same states and labels. A caption-on-connector hint names the other transition under the letters. Trace its head and recheck the trigger text at the final width.",
+    "preserve": "Keep the initial and final markers, state identities and transition directions, triggers, guards and effects. Preserve self-transitions as loops."
+  },
+  "interaction-overview": {
+    "composition": "Keep the first referenced interaction and the deciding diamond easy to find. Give conditional interactions a distinct branch and a clear return to the merge.",
+    "polish": "Compare diagonal and elbow approaches to the merge so its two arrowheads read separately. Check room for a long reference name and keep the ref tab legible.",
+    "preserve": "Keep the named interaction frames and their reference tabs, guard associations, directed sequence and merge."
+  },
+  "timing": {
+    "composition": "Use the same horizontal time scale for every lifeline. Compare lifeline orders when the reader needs to match one trace to the axis or compare events across traces.",
+    "polish": "Follow a dwell segment to both ticks. Check short vertical steps, tick marks and level guides in the unannotated figure. Verify any contrast finding on a visible step against its SVG stroke and the background.",
+    "preserve": "Keep all elapsed times, units, ticks, level ownership and per-lifeline event order. Preserve the horizontal alignment of simultaneous changes."
+  },
+  "sequence": {
+    "composition": "Order lifelines so the main caller and callee are adjacent. Try putting a participant with self-calls on an outside column and check whether other calls then span unrelated lifelines.",
+    "polish": "Check both ends of each self-loop and the nested activation fill. Allow more space where message captions and loops need it, and check dashed replies and open heads at reading size.",
+    "preserve": "Keep the vertical message order, call and reply directions, lifeline ownership and activation nesting. Preserve message text, including self-calls and their replies."
+  },
+  "communication": {
+    "composition": "Place the busiest link where both message directions have space. Compare vertical stacking and a horizontal row when a narrow column makes numbered captions too small.",
+    "polish": "Read the number and caption beside each arrow. Check its open head against the sender and receiver and check the gap between arrows and the underlying link. Inspect long captions at the final width.",
+    "preserve": "Keep link endpoints and the message numbers, labels, senders and receivers. Preserve the distinction between the unheaded link and the directed messages beside it."
+  }
+}

@@ -1,4 +1,4 @@
-"""Check realization junctions against actual ink at documentation width."""
+"""Check hollow UML triangle junctions against actual ink at documentation width."""
 
 import json
 from pathlib import Path
@@ -20,7 +20,48 @@ def stroke(svg, id_):
     return svg.find(f"{SVG}g[@data-span-id='{id_}']/{SVG}path")
 
 
-def main(tool, source):
+def check_class_generalization(tool, source, folder):
+    draw(tool, source, folder)
+    svg_path, model_path = folder / "diagram.svg", folder / "diagram.json"
+    profile = read_json(folder / "reading-profile.json")
+    profile["viewport"] = {"width_px": 640, "height_px": 4096}
+    shaft = "student-member"
+    baseline = check_index(assess(svg_path, model_path, profile))
+    assert baseline["symbol-structure", shaft]["status"] == "pass"
+    assert ("symbol-structure", "takes-loan") not in baseline
+    assert ("symbol-structure", "identifies-copy") not in baseline
+    for suffix in ("", "/tip-left", "/tip-base", "/tip-right"):
+        check = baseline["stroke-contrast", shaft + suffix]
+        assert check["status"] == "pass" and check["value"] > 6, check
+
+    model = read_json(model_path)
+    svg = ET.parse(svg_path).getroot()
+    faint = shaft + "/tip-right"
+    stroke(svg, faint).set("stroke", model["theme"]["canvas"])
+    # Unrelated ink at the very same join must still count as backing ink.
+    x, y = next(span["points"][-1] for span in model["spans"] if span["id"] == shaft)
+    base = svg.find(f"{SVG}g[@data-span-id='{shaft}/tip-base']")
+    svg.insert(list(svg).index(base), ET.Element(SVG + "line", {
+        "x1": str(x - 6), "y1": str(y), "x2": str(x + 6), "y2": str(y),
+        "stroke": stroke(svg, shaft).get("stroke"), "stroke-width": "4",
+    }))
+    changed_svg = folder / "changed.svg"
+    ET.ElementTree(svg).write(changed_svg, encoding="utf-8")
+
+    report = assess(changed_svg, model_path, {**profile, "path": [shaft]})
+    checks = check_index(report)
+    assert checks["symbol-structure", shaft]["status"] == "pass"
+    for id_ in (faint, shaft):
+        check = checks["stroke-contrast", id_]
+        assert check["status"] == "fail" and check["value"] == 1, check
+    collision = checks["stroke-contrast", shaft]
+    left, top, _, _ = model["bounds"]
+    scale = report["display"]["scale"]
+    px, py = collision["evidence"]["weakest"]["point_px"]
+    assert abs(px / scale + left - x) <= 2 and abs(py / scale + top - y) <= 2, collision
+
+
+def main(tool, source, class_source):
     with TemporaryDirectory() as scratch:
         folder = Path(scratch)
         native = folder / "native"
@@ -82,6 +123,8 @@ def main(tool, source):
         selected = check_index(assess(changed_svg, changed_geometry, {**profile, "path": [parents[0]]}))
         assert selected["stroke-visible", hidden]["status"] == "fail"
         assert ("symbol-structure", "serve-cri") not in selected
+
+        check_class_generalization(tool, class_source, folder / "class")
 
     print("RXDIAGRAM_COMPONENT_READING_OK")
 
