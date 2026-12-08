@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from business_gallery import draw
 from diagram_reading import reading_hints
 from kubernetes_iterations import render_review
+from kubernetes_publication import publication_review
 
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -83,8 +84,8 @@ footer{border-top:1px solid #bfcfd4;margin-top:24px;padding-top:14px;font-size:.
 """
 
 
-def render_page(slug, directory, outputs, score):
-    overview = slug == "overview"
+def render_page(slug, directory, score):
+    overview = slug != "scheduler"
     if overview:
         title = "From a Deployment to a running Pod"
         lead = "Which parts of Kubernetes turn a workload declaration into containers on a worker?"
@@ -113,7 +114,7 @@ One feasible node can be selected directly.</p>
 A failed attempt after reservation runs Unreserve callbacks before retry. Queue events and backoff govern when a Pod can be tried again.</p>
 <p><a href="{KUBE}scheduling-eviction/kube-scheduler/">Kubernetes scheduler</a> · <a href="{KUBE}scheduling-eviction/scheduling-framework/">Scheduling framework</a></p>
 <a href="{BACK}">← Return to kube-scheduler in the overview</a>"""
-    links = [(Path(outputs["source"]).name, "Editable source"), ("diagram.svg", "Full-size SVG"),
+    links = [("source.uml", "Editable source"), ("diagram.svg", "Full-size SVG"),
              ("diagram.json", "Geometry"), ("brief.json", "Reader questions"), ("hints-640.json", "LLM review hints"),
              ("score-640.json", f"{WIDTH} px scorecard")]
     artifacts = " ".join(f'<a href="{slug}/{escape(name)}">{text}</a>' for name, text in links)
@@ -127,11 +128,8 @@ A failed attempt after reservation runs Unreserve callbacks before retry. Queue 
     inspection = ('The scorecard measures visible labels, arrows, crossings and shared strokes at the figure width. '
                   'Scroll down to follow the full activity.')
     if overview:
-        inspection = ('The component notation draws each hollow provider triangle with three strokes. '
-                      'Check stroke-contrast findings against the visible triangle where its sides and shaft meet.')
-    if overview:
-        nav += '<a href="composition.html">Compare overview layouts</a>'
-        nav += '<a href="iterations.html">LLM review iterations</a>'
+        inspection = 'The scorecard checks glyphs, arrows, paths and the visible strokes of component relationships at this width.'
+        nav += '<a href="publication.html">See the design iterations</a>'
     heading = "overview" if overview else "placement"
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · Kubernetes</title><style>{STYLE}</style></head>
@@ -321,16 +319,17 @@ def generate(tool, target):
         accepted_source, hint = replay_watch_hint(tool, sources / "overview.diagram", directory)
         for slug in ("overview-before", "overview", "scheduler"):
             source = accepted_source if slug == "overview" else sources / f"{slug}.diagram"
-            outputs = draw(tool, source, directory / slug)
+            draw(tool, source, directory / slug)
             scores[slug] = assess_column(tool, directory / slug)
             if slug == "overview-before":
                 scores["overview-box-trial"] = replay_box_hints(tool, source, scores[slug], directory)
-            else:
-                page = "index.html" if slug == "overview" else "scheduler.html"
-                (directory / page).write_text(render_page(slug, directory, outputs, scores[slug]), encoding="utf-8")
+            elif slug == "scheduler":
+                (directory / "scheduler.html").write_text(render_page(slug, directory, scores[slug]), encoding="utf-8")
         accepted_source.unlink()
         (directory / "composition.html").write_text(compare_layouts(directory, scores, hint), encoding="utf-8")
         render_review(tool, directory, sources, scores["overview-before"], assess_column, STYLE)
+        selected, score = publication_review(tool, directory, sources, scores["overview-before"], assess_column, STYLE)
+        (directory / "index.html").write_text(render_page(selected, directory, score), encoding="utf-8")
         for path in directory.rglob("*"):
             if path.is_file():
                 destination = target / path.relative_to(directory)

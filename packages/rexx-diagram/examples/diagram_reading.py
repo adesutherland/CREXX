@@ -17,10 +17,11 @@ import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
 from diagram_arrival_aesthetics import arrival_review
+from diagram_caption_association import caption_association_review
 from diagram_layout_aesthetics import layout_aesthetics
 from diagram_style_aesthetics import style_aesthetics
 from diagram_reporting import reporting_review
-from diagram_symbols import audit_symbols, validate_relationships
+from diagram_symbols import audit_component_triangles, audit_symbols, validate_relationships
 from diagram_scorecard import check_outline
 from uml_views import ALL_VIEWS
 from diagram_inspector import (
@@ -259,6 +260,7 @@ class Drawing:
                 raise ValueError(f"{context}: expected a native synchronous call activation")
 
         self.symbols = None
+        self.component_triangles = {}
         self.reporting = {}
         self.group_checks = []
         self.ink_groups = {}
@@ -274,6 +276,14 @@ class Drawing:
                 self.stroke_attachments.setdefault(parent, []).extend(joins)
                 self.ink_groups[id_] = {"id": id_, "kind": symbol["kind"], "relationship": parent,
                                         "members": members, "attachments": [parent] if joins else []}
+        if profile["notation"] == "component":
+            self.component_triangles = audit_component_triangles(nodes, spans, self.routes)
+            for shaft, triangle in self.component_triangles.items():
+                if not triangle["issues"]:
+                    left, base, right = triangle["member_ids"]
+                    self.stroke_attachments.update({
+                        shaft: [base], left: [base, right], base: [left, right, shaft], right: [left, base],
+                    })
         if profile["notation"] == "org-chart":
             scale = min(profile["viewport"]["width_px"] / self.bounds[2],
                         profile["viewport"]["height_px"] / self.bounds[3])
@@ -287,6 +297,11 @@ class Drawing:
                                         if not self.symbols or k not in self.symbols.member_ids]
         if missing := set(self.path) - self.routes.keys():
             raise ValueError(f"Unknown reading path IDs: {', '.join(sorted(missing))}")
+        selected = set(self.path)
+        self.component_triangles = {
+            id_: triangle for id_, triangle in self.component_triangles.items()
+            if id_ in selected or selected.intersection(triangle["member_ids"])
+        }
         if profile["path"]:
             if sequence:
                 if self.path != [id_ for id_ in self.routes if id_ in set(self.path)]:
@@ -363,13 +378,16 @@ def measure(drawing, profile):
               if selected.intersection(g["members"]) or g.get("relationship") in selected
               or not profile["path"]]
     grouped = {id_ for group in groups for id_ in group["members"]}
+    routes = dict.fromkeys(drawing.path)
+    for shaft, triangle in drawing.component_triangles.items():
+        routes.update(dict.fromkeys(id_ for id_ in (shaft, *triangle["member_ids"]) if id_ in drawing.routes))
     payload = json.dumps({
         "svg": ET.tostring(drawing.svg, encoding="unicode"),
         "bounds": drawing.bounds, "viewport": profile["viewport"],
         "labels": drawing.labels, "groups": groups, "routes": [
             {"id": id_, "head": drawing.routes[id_].head,
              "attachments": drawing.stroke_attachments.get(id_, [])}
-            for id_ in drawing.path if id_ not in grouped or drawing.routes[id_].head != "none"
+            for id_ in routes if id_ not in grouped or drawing.routes[id_].head != "none"
         ],
         "caption_routes": list(drawing.routes) if drawing.symbols or profile["notation"] == "component" else None,
     }).replace("<", "\\u003c")
@@ -459,6 +477,7 @@ def composition_review(drawing, profile, browser):
     prompts = layout.pop("recommendations")
     if profile["notation"] == "component":
         prompts.extend(arrival_review(drawing.model, scale))
+        prompts.extend(caption_association_review(drawing.model, browser["labels"], scale))
     for label, ink in sorted(browser["labels"].items()):
         if profile["notation"] == "component" and ink.get("route_contacts"):
             prompts.append({"kind": "caption-on-connector", "label": label, "contacts": ink["route_contacts"],
@@ -557,6 +576,9 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
         check("group-members-visible", id_, len(invisible) if invisible is not None else None, 0,
               "invisible members", evidence, upper=True, reason=detail.get("reason"))
 
+    for id_, triangle in drawing.component_triangles.items():
+        check("symbol-structure", id_, len(triangle["issues"]), 0, "count", triangle, upper=True)
+
     for id_, detail in browser["routes"].items():
         ink("stroke", id_, detail["stroke"])
         if "arrow" in detail:
@@ -629,6 +651,8 @@ def reading_findings(result):
 def reading_hints(result):
     return {"version": result["version"], "task": result["profile"]["task"],
             "notation": result["profile"]["notation"], "display": result["display"],
+            "counts": result["counts"], "requested_path": result["profile"]["path"],
+            "appearance_advice": result["appearance_advice"],
             "review_prompts": result["aesthetics"]["review_prompts"], "reading_findings": reading_findings(result)}
 
 
@@ -641,7 +665,7 @@ def run(args):
     if args.hints:
         return reading_hints(result)
     if args.aesthetics:
-        report = {key: result[key] for key in ("version", "profile", "inputs", "display", "counts", "aesthetics")}
+        report = {key: result[key] for key in ("version", "profile", "inputs", "display", "counts", "appearance_advice", "aesthetics")}
         report["reading_findings"] = reading_findings(result)
         return report
     return result

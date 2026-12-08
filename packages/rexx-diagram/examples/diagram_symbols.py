@@ -1,4 +1,4 @@
-"""Recognize compound relationship symbols in native v1 ArchiMate drawings."""
+"""Recognize compound relationship symbols in native v1 drawings."""
 
 from dataclasses import dataclass
 from itertools import combinations
@@ -170,6 +170,56 @@ def triangle_segments(end, forward):
     tip = move(end, forward, 10)
     first, last = move(end, normal, 4.5), move(end, normal, -4.5)
     return tip, [(first, tip), (tip, last), (last, first)]
+
+
+def audit_component_triangles(nodes, spans, routes):
+    """Recognize the UML component renderer's hollow realization triangles."""
+    suffixes = ("tip-left", "tip-base", "tip-right")
+    parents = dict.fromkeys(
+        id_ for id_, route in routes.items() if id_ in spans and route.dashed and route.head == "none"
+        and nodes[route.source].get("shape") == "uml-component"
+        and nodes[route.target].get("shape") == "uml-interface"
+    )
+    for id_ in spans:
+        parent, _, suffix = id_.partition("/")
+        if suffix in suffixes:
+            parents.setdefault(parent)
+
+    groups = {}
+    for parent in parents:
+        shaft = routes.get(parent)
+        expected = [f"{parent}/{suffix}" for suffix in suffixes]
+        issues = []
+        groups[parent] = {"relationship": parent, "member_ids": expected, "issues": issues}
+        points = segment(shaft)
+        if (parent not in spans or not points or close(*points) or not shaft.dashed or shaft.head != "none"
+                or nodes[shaft.source].get("shape") != "uml-component"
+                or nodes[shaft.target].get("shape") != "uml-interface"
+                or not matches_offsets(spans[parent], points, nodes)):
+            issues.append("Expected one dashed unmarked shaft from a component to its interface")
+            continue
+
+        start, base = points
+        length = dist(start, base)
+        dx, dy = ((b - a) / length for a, b in zip(start, base))
+        tip = move(base, (dx, dy), 13)
+        left = move(base, (dy, -dx), 6)
+        right = move(base, (-dy, dx), 6)
+        if approached_axis(tip, (dx, dy), nodes[shaft.target]) is None:
+            issues.append("Triangle tip does not meet the interface outline")
+
+        for id_, points in zip(expected, ((tip, left), (left, right), (right, tip))):
+            stroke = routes.get(id_) if id_ in spans else None
+            if stroke is None:
+                issues.append(f"Missing triangle stroke: {id_}")
+                continue
+            actual = segment(stroke)
+            if ((stroke.source, stroke.target) != (shaft.target, shaft.target)
+                    or not actual or stroke.dashed or stroke.head != "none" or spans[id_]["label"] != ""
+                    or not matches_offsets(spans[id_], actual, nodes)
+                    or not all(close(a, b) for a, b in zip(actual, points))):
+                issues.append(f"{id_}: expected a solid triangle stroke attached to its realization")
+    return groups
 
 
 def audit_symbols(nodes, spans, routes, relationships=None):

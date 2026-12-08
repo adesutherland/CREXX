@@ -1131,8 +1131,9 @@ two boxes nearly aligned is an engineering choice for this inspector.
 | Does colour consistently encode a role? | ColorBrewer distinguishes palettes for categories, ordered values and divergence. WCAG treats contrast and reliance on colour as distinct accessibility questions. [ColorBrewer schemes](https://colorbrewer2.org/learnmore/schemes_full.html) · [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Use of colour](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html) | Inspect variations within a role, reused swatches and the weakest text or graphic against its actual backdrop. Check that a name, shape or stroke also identifies an important distinction. |
 
 Start an LLM review with the compact JSON from `assess --hints`. It gives the
-reading task, display size, suggested edits with stable IDs and outstanding
-reading checks. Use `--aesthetics` for the underlying observations, or omit
+reading task, requested path, display size, suggested edits with stable IDs,
+appearance advice, totals and every failed or unmeasured reading check. An
+empty requested path assesses the whole diagram. Use `--aesthetics` for the underlying observations, or omit
 both switches for the full reading report. Editable coordinates use points.
 Projected gaps, deviations, type sizes and visible ink use fitted CSS pixels.
 
@@ -1153,6 +1154,12 @@ cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
   connector centrelines. Its suggested Level L token, drawing coordinates
   and projected saving let an LLM try that edit directly. Rerender to measure
   the actual caption and arrowhead. Independent hints may interact.
+- For a visible component caption, `caption-association` checks its fitted glyph
+  bounding rectangle against its own segment and unrelated boxes. A caption
+  more than two glyph heights from the segment, or closer to an unrelated box
+  within a third of a glyph height, deserves a visual check. These clearances
+  are lower bounds on the distance to actual ink. The test complements the
+  raster checks for glyphs covered by boxes or touching connector strokes.
 - `layout` gives horizontal and vertical guides, signed deviations, same-shape
   peer dimensions, adjacent gaps in continuous rows and columns, frame
   proportions and area-weighted box balance. The report includes the geometric
@@ -1519,23 +1526,25 @@ to check both figures at a 640 CSS pixel documentation width.
 cmake --build cmake-build-debug --target rexx_diagram_kubernetes
 ```
 
-The [component source](examples/kubernetes/overview.diagram) follows a Deployment
-from the API client to a representative worker. Select **kube-scheduler** in
+The client overview follows a Deployment from the API client to a representative
+worker. The gallery builds its editable source from the [original diagram](examples/kubernetes/overview-before.diagram)
+and the [designer's selected edits](examples/kubernetes/publication-edits.json). Select **kube-scheduler** in
 the figure to open the [placement activity](examples/kubernetes/scheduler.diagram).
 It shows where a Pod can stay unbound, when a reservation must be released,
 and when the API records the selected node. The return link lands on the same
 component. Both pages include editable source, native SVG, geometry, reading
-questions, LLM review hints and a scorecard. Select **Compare overview layouts**
-for the original and revised drawing. Switch on the controller’s guide to see
-the offset. A separate trial replays every suggested box move on the original
-and exposes the new caption occlusions. The gallery also renders the revised boxes with the watch connector
-centred, asks the inspector for a candidate, then passes that candidate through
-Level L and Rexx. Both sets of hints are linked beside the drawings.
-**LLM review iterations** starts again from the original, shows each source
-edit a fresh reviewer actually tried, and compares both watch caption
-placements with the original at equal magnification. The decision record
-drives a local replay. A new build renders the drawings and recalculates their
-ink measurements using the original reading profile.
+questions, LLM review hints and a scorecard. Select **See the design iterations**
+for the original, competing whole-page layouts, reader feedback and the
+selected figure. Each trial identifies its parent, displays the drawing at
+640 CSS pixels and links to all findings. The original and final findings
+have a design decision beside each one. The earlier alignment and
+caption studies remain available from that page.
+
+Component realization checks verify that the three hollow-triangle strokes
+form the expected mark at the interface. The contrast measurement removes
+the verified adjoining strokes of that same mark from its backdrop. Other
+objects and strokes remain in the sample. A displaced, faint or hidden stroke
+retains its own reading check.
 Networking, volumes and cluster provisioning are
 outside this workload trace. The upstream references describe the
 [Kubernetes components](https://kubernetes.io/docs/concepts/overview/components/)
@@ -1680,6 +1689,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC23 | Done (local slice) | At the stated display width, an LLM can identify which peer boxes drift from common guides, how size and gaps vary, and which type or paint roles differ. The inspector reports measured edit candidates. Compare two editable, semantically identical Kubernetes overviews, replay a proposed connector attachment and verify that reading and navigation survive the edit. |
 | AC24 | Done (local slice) | Give a fresh LLM the original Kubernetes overview and public inspector. Show its actual edit choices at one publication width, the outcome for the watch caption, and the effects on a second reading task. A reviewer can move a component relationship caption independently and remeasure the drawn ink. |
 | AC25 | Done (local slice) | Starting with the local command, a human or LLM can discover supported kinds and their purposes, read the review instructions, and retrieve syntax with a usable example for a chosen kind. Check catalogue coverage and a source round trip without consulting the checkout manually. |
+| AC26 | Done (local slice) | Starting from the original Kubernetes overview, an LLM can redesign the whole composition, justify its response to the inspector's findings and deliver a documentation candidate that an independent reader can trace at 640 CSS pixels. Show the actual iterations, including their box movements, at equal width. |
 
 ## Implementation steps
 
@@ -1957,6 +1967,11 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP08.11 — Done (local slice) (AC25).** Expose the owning selection catalogue, review
      skill and language reference through the diagram command, preserving
      its existing JSON discovery interface.
+   - **STEP08.12 — Done (local slice) (AC26).** Review layout, caption association, visual
+     hierarchy and all reading findings under the whole-page commission.
+     Verify compound realization contrast against its real backdrop. Compare
+     original, trials and selection with the original profile, then obtain a
+     blind reading before presenting the recommended version.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

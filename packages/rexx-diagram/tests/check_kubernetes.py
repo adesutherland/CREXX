@@ -38,7 +38,7 @@ class Page(HTMLParser):
 
 
 def check_links(root):
-    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html", "iterations.html")}
+    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html", "iterations.html", "publication.html")}
     link = pages["index.html"].scheduler_link
     require(link and link.get("href") == "scheduler.html#placement" and link.get("aria-label")
             and link.get("tabindex") == "0", "The drawn scheduler must be an accessible link to its detail")
@@ -57,8 +57,8 @@ def geometry(root, slug):
     return json.loads((root / slug / "diagram.json").read_text(encoding="utf-8"))
 
 
-def check_overview(root):
-    spans = geometry(root, "overview")["spans"]
+def check_overview(root, slug="overview"):
+    spans = geometry(root, slug)["spans"]
     dependencies = {(s["source"], s["target"]) for s in spans if s["source"] != s["target"]}
     expected = {
         ("kubectl", "kubernetes-api"), ("controller-manager", "kubernetes-api"),
@@ -165,6 +165,30 @@ def check_reader_iterations(root):
             k: v for k, v in b.items() if k not in ("label_position", "caption_offset")}
 
 
+def check_publication(root):
+    examples = Path(__file__).resolve().parents[1] / "examples/kubernetes"
+    record = json.loads((examples / "publication-edits.json").read_text())
+    original = geometry(root, "overview-before")
+    profile = json.loads((root / "overview-before/reading-profile.json").read_text())
+    name = "publication/" + record["selected"]
+    ids = {n["id"]: n for n in original["nodes"]}
+    for trial in record["trials"]:
+        folder = root / "publication" / trial["id"]
+        candidate = json.loads((folder / "diagram.json").read_text())
+        for kind, keys in (("nodes", ("id", "shape", "label")), ("spans", ("id", "source", "target", "head", "line", "label"))):
+            assert {tuple(item[k] for k in keys) for item in candidate[kind]} == {
+                tuple(item[k] for k in keys) for item in original[kind]}
+        assert json.loads((folder / "reading-profile.json").read_text()) == profile
+    final = geometry(root, name)
+    assert any((n["x"], n["y"]) != (ids[n["id"]]["x"], ids[n["id"]]["y"]) for n in final["nodes"])
+    report = json.loads((root / name / "score-640.json").read_text())
+    assert report["display"]["width_px"] == 640 and report["counts"]["fail"] == report["counts"]["unmeasured"] == 0
+    assert all(c["evidence"]["route_contacts"] == [] and c["evidence"]["painted_fraction"] == 1
+               for c in report["checks"] if c["metric"] == "glyph-visible" and c["id"].startswith("span:"))
+    assert name + "/source.uml" in Page(root / "index.html").links
+    check_overview(root, name)
+
+
 def check_display(root):
     for slug in ("overview-before", "overview-centred", "overview", "scheduler"):
         score = json.loads((root / slug / "score-640.json").read_text(encoding="utf-8"))
@@ -182,4 +206,5 @@ if __name__ == "__main__":
     check_links(target)
     check_composition(target)
     check_reader_iterations(target)
+    check_publication(target)
     check_display(target)

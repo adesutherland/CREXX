@@ -61,14 +61,13 @@ def caption_comparison(root, stages, scores):
     ET.ElementTree(canvas).write(root / "watch-captions.svg", encoding="utf-8", xml_declaration=True)
 
 
-def render_review(tool, root, examples, original_score, assess, style):
-    record = json.loads((examples / "reader-edits.json").read_text(encoding="utf-8"))
+def replay_trials(tool, root, record, prefix, original_score, assess):
     original = "overview-before"
     paths = {"original": original}
     scores = {original: original_score}
-    source = root / "reader-trial.diagram"
+    source = root / f"{prefix}-trial.diagram"
     for trial in record["trials"]:
-        path = "reader/" + trial["id"]
+        path = prefix + "/" + trial["id"]
         parent = root / paths[trial["parent"]] / "source.uml"
         source.write_text(edited_source(parent.read_text(encoding="utf-8"), trial["declarations"]), encoding="utf-8")
         draw(tool, source, root / path)
@@ -77,6 +76,13 @@ def render_review(tool, root, examples, original_score, assess, style):
             raise ValueError(f'{trial["id"]} changed the original reading profile')
         paths[trial["id"]] = path
     source.unlink()
+    return paths, scores
+
+
+def render_review(tool, root, examples, original_score, assess, style):
+    record = json.loads((examples / "reader-edits.json").read_text(encoding="utf-8"))
+    paths, scores = replay_trials(tool, root, record, "reader", original_score, assess)
+    original = paths["original"]
     selected = paths[record["selected"]]
     caption_comparison(root, [("Original", original), ("Above the line · kept", selected),
                               ("Below the line · set aside", paths[record["caption_alternative"]])], scores)
@@ -106,7 +112,8 @@ body{{max-width:1396px}}.iterations{{display:grid;grid-template-columns:repeat(a
 section{{min-width:0;border-top:2px solid #526b75;padding-top:10px}}.figure{{overflow-x:auto}}.figure img{{display:block;width:640px;max-width:none}}
 .status{{color:#455d6b;margin:2px 0 8px}}section p{{max-width:70ch}}.closeup{{width:min(100%,1184px);height:auto}}pre{{overflow:auto}}
 </style></head><body><nav><strong>Kubernetes architecture</strong><a href="index.html">System overview</a>
-<a href="composition.html">Earlier layout comparison</a></nav><header><h1>How an LLM revised the overview</h1>
+<a href="publication.html">Whole-page design review</a>
+<a href="composition.html">Earlier layout comparison</a></nav><header><h1>How an LLM revised the captions</h1>
 <p class="lead">{escape(record["task"])}</p></header><p>A fresh reviewer saw the original drawing first and then used the inspector.
 Each figure is 640 CSS pixels wide. The gallery replays the reviewer’s authored edits and measures them again at that width.</p>
 <p><a href="#{escape(record["selected"])}">Go to the selected drawing</a></p>

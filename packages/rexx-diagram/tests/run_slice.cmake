@@ -152,12 +152,15 @@ if(MODE STREQUAL "review")
         "${component_build}/bin/crexx-diagram")
     run("Box alignment, size and spacing evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_layout_aesthetics.py")
     run("Interface arrival edit candidates" "${PYTHON}" "${SOURCE_ROOT}/tests/check_arrival_aesthetics.py")
+    run("Caption association evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_caption_association.py")
     run("Typography and palette evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_style_aesthetics.py")
     run("Whole-diagram inspection" "${PYTHON}" "${SOURCE_ROOT}/tests/check_scan.py" "${OUTPUT_ROOT}")
     run("Display-size graph and sequence readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_reading.py"
         "${parcel_dir}" "${uml_dir}" "${OUTPUT_ROOT}/profiles")
     run("Display-size reporting and symbol readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_notation_reading.py"
         "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples/business")
+    run("Display-size UML realization readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_component_reading.py"
+        "${component_build}/bin/crexx-diagram" "${SOURCE_ROOT}/examples/kubernetes/overview-before.diagram")
     run("Reversible diagram edits" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
         "${PYTHON}" "${SOURCE_ROOT}/tests/check_edits.py" "${parcel_dir}/ports.json"
         "${TOOLS}/rxvm" "${OUTPUT_ROOT}/diagram_replay-linked.rxbin")
