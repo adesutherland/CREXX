@@ -134,6 +134,18 @@ rxvm_memory_result rxvm_memory_release(void *pointer);
 int rxvm_memory_cow_retain(void *pointer);
 int rxvm_memory_cow_is_unique(const void *pointer);
 
+/* Monotonic admission latch: 0 until rxvm_memory_cow_retain() first creates a
+ * live COW share, avoiding second-cache-line buffer_length reads in value_zero()
+ * on workloads that never share >64B buffers. */
+extern uint8_t rxvm_memory_cow_admitted_flag;
+static inline int rxvm_memory_cow_is_admitted(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(&rxvm_memory_cow_admitted_flag, __ATOMIC_RELAXED) != 0u;
+#else
+    return rxvm_memory_cow_admitted_flag != 0u;
+#endif
+}
+
 /* Safe-point reserve release. Local live/partly-used slabs are not moved. */
 void rxvm_memory_trim(rxvm_memory_context *context);
 

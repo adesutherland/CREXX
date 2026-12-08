@@ -233,6 +233,17 @@ static RXVM_MEMORY_THREAD_LOCAL unsigned char rxvm_memory_thread_marker;
  * bytes before `pointer` or unowned pages at `pointer & ~(SLAB_SIZE - 1)`. */
 static rxvm_memory_addr_set rxvm_memory_global_slabs;
 static rxvm_memory_extent_map rxvm_memory_global_extents;
+uint8_t rxvm_memory_cow_admitted_flag = 0u;
+
+static inline void rxvm_memory_note_cow_admitted(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    if (!__atomic_load_n(&rxvm_memory_cow_admitted_flag, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&rxvm_memory_cow_admitted_flag, 1u, __ATOMIC_RELAXED);
+    }
+#else
+    if (!rxvm_memory_cow_admitted_flag) rxvm_memory_cow_admitted_flag = 1u;
+#endif
+}
 #if defined(CREXX_VM_SINGLE_THREADED)
 static void rxvm_memory_dir_lock(void) {}
 static void rxvm_memory_dir_unlock(void) {}
@@ -1509,6 +1520,7 @@ int rxvm_memory_cow_retain(void *pointer) {
         if (!cow_table || cow_table[slot_idx] == UINT32_MAX) return 0;
         tls->last_slab_base = base;
         cow_table[slot_idx]++;
+        rxvm_memory_note_cow_admitted();
         return 1;
     }
 
@@ -1518,6 +1530,7 @@ int rxvm_memory_cow_retain(void *pointer) {
         if (extent && extent->magic == RXVM_MEMORY_EXTENT_MAGIC &&
             extent->owner == tls && extent->cow_extra < UINT32_MAX) {
             extent->cow_extra++;
+            rxvm_memory_note_cow_admitted();
             return 1;
         }
     }

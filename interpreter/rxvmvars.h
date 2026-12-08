@@ -547,12 +547,21 @@ RX_INLINE void value_zero(value *v) {
     /*
      * Release shared COW references on logical reset so surviving owners can
      * mutate in place without copying, while keeping unshared private buffers
-     * sticky for recycled registers.
+     * sticky for recycled registers. Gate on the monotonic COW admission latch
+     * so non-COW workloads skip the second-cache-line buffer_length loads.
      */
+#ifdef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
     if (__builtin_expect(((v->string_buffer_length | v->binary_buffer_length) &
                           RXVM_COW_SHARED_BIT) != 0u, 0)) {
         rxvm_value_release_cow_both_slow(v);
     }
+#else
+    if (__builtin_expect(rxvm_memory_cow_is_admitted(), 0) &&
+        __builtin_expect(((v->string_buffer_length | v->binary_buffer_length) &
+                          RXVM_COW_SHARED_BIT) != 0u, 0)) {
+        rxvm_value_release_cow_both_slow(v);
+    }
+#endif
 
     /*
      * This is a logical register reset. Keep owned string, decimal, binary and
@@ -686,9 +695,9 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
     }
 
     if (num <= v->max_num_attributes) {
-        /* Just need to reset the recycled attributes */
+        /* Just need to reset the recycled attributes while keeping sticky capacity */
         for (i = v->num_attributes; i < num; i++) {
-            clear_value_contents(v->attributes[i]);
+            reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
         RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
@@ -699,7 +708,7 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
 
     /* We first need to recycle any unused attributes */
     for (i = v->num_attributes; i < v->max_num_attributes; i++) {
-        clear_value_contents(v->attributes[i]);
+        reset_value_storage_for_reuse(v->attributes[i]);
     }
 
     /* Calculate the new maximum number of attributes using bit-twiddling */
@@ -778,9 +787,9 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     }
 
     if (num <= v->max_num_attributes) {
-        /* Just need to reset the recycled attributes */
+        /* Just need to reset the recycled attributes while keeping sticky capacity */
         for (i = v->num_attributes; i < num; i++) {
-            clear_value_contents(v->attributes[i]);
+            reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
         RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
@@ -840,7 +849,7 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
 
     /* Recycle unused existing attributes only after every allocation passed. */
     for (i = v->num_attributes; i < v->max_num_attributes; i++) {
-        clear_value_contents(new_attributes[i]);
+        reset_value_storage_for_reuse(new_attributes[i]);
     }
 
     a = new_storage;
