@@ -187,7 +187,8 @@ body{{max-width:1416px}}.stages{{display:grid;grid-template-columns:repeat(auto-
 .decision{{color:#455d6b}}p{{max-width:76ch}}section h3,p{{margin:.5em 0}}td,th{{padding:8px;text-align:left;border-bottom:1px solid #bacbd2;vertical-align:top}}
 table{{border-collapse:collapse}}code{{overflow-wrap:anywhere}}article{{margin:28px 0}}</style></head><body>
 <nav><strong>Kubernetes architecture</strong><a href="index.html">Read the publication layout</a>
-<a href="iterations.html">Earlier caption study</a><a href="composition.html">Initial layout study</a></nav><header><h1>From first drawing to publication</h1>
+<a href="iterations.html">Earlier caption study</a><a href="composition.html">Initial layout study</a>
+<a href="journey.html">Fresh design review</a></nav><header><h1>From first drawing to publication</h1>
 <p class="lead">{escape(record["brief"])}</p></header>
 <p>Each full drawing is shown and measured at 640 CSS pixels. The designer chose the edits after reading the original
 and the inspector. This page replays the edits from their stated parents.</p>

@@ -1583,6 +1583,16 @@ the selected composition with the polished version. Toggle the guides to see
 the references the designer chose, or expand the table for the measured
 displacements. Both figures also open as an unannotated side-by-side SVG.
 
+Open `cmake-build-debug/slice/kubernetes/journey.html` for a fresh designer’s
+independent run through both stages. Its starting materials were the original
+component source, figure, geometry, audience and reading questions, with the
+public inspector. The designer froze a composition before beginning polish.
+Each 640-pixel figure links to its editable source and measurements. Open its
+warning decisions to see which suggestions it used, tested, left in place, or
+superseded by choosing a different layout. A separate reader’s blind comparison
+appears alongside the designer’s choice. The gallery rebuilds each figure from
+the [recorded journey](examples/kubernetes/journey.json) and its named parent.
+
 Component realization checks verify that the three hollow-triangle strokes
 form the expected mark at the interface. The contrast measurement removes
 the verified adjoining strokes of that same mark from its backdrop. Other
@@ -1735,6 +1745,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC26 | Done (local slice) | Starting from the original Kubernetes overview, an LLM can redesign the whole composition, justify its response to the inspector's findings and deliver a documentation candidate that an independent reader can trace at 640 CSS pixels. Show the actual iterations, including their box movements, at equal width. |
 | AC27 | Done (local slice) | After selecting a composition, a reviewer can name its intended row and column guides, measure the drift of each box, and try a separate polish pass. Compare the selected and polished Kubernetes figures at 640 CSS pixels. Verify the reading tasks, connector and caption clarity, and stable model identities. |
 | AC28 | Done (local slice) | An ordinary reading assessment proactively identifies plausible missed alignments from the drawing. Each warning explains the structural or visual evidence, affected marks, display-size drift and a possible edit. Compare the selected and polished Kubernetes proofs without supplying any guides. Check positive cases and counterexamples. |
+| AC29 | Done (local slice) | A fresh LLM independently completes composition and polish from the original Kubernetes drawing with the public inspector and the earlier designs withheld. A replayable gallery shows every rendered trial at 640 CSS pixels, its parent, the selected composition and final choice, and what the reviewer did with each warning. Verify the content and a separate blind reading. |
 
 ## Implementation steps
 
@@ -2024,6 +2035,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP08.14 — Done (local slice) (AC28).** Infer likely continuations, parallel branch rows
      and recurring outer edges from box and relationship geometry. Surface
      actionable advice in the ordinary hints and verify which warnings clear after polish.
+   - **STEP08.15 — Done (local slice) (AC29).** Use one fresh designer for both stages. Freeze the
+     composition before polish. Record its edits and warning decisions, replay its
+     renders with the same profile and show the final proof to a fresh reader.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

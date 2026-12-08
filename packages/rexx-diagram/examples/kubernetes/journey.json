@@ -1,0 +1,625 @@
+{
+  "designer": "GPT-6.2 Sol, extra-high reasoning",
+  "commission": "Prepare the original Kubernetes overview for engineers reading client documentation at 640 CSS pixels. Choose the visual hierarchy, box positions, port arrivals and caption placements. Preserve the original elements, relationship directions and wording. Read the image before the metrics, compare different compositions, freeze one, then use the ordinary inspector to polish it.",
+  "initial_read": "At 640 px the Kubernetes API is easy to locate, but my eye lands on the etcd row first and its story runs back across the page. The path from kubectl into the API moves up and slightly right, then jumps down and right to kubelet before reversing again toward CRI. The create-Pods and API-server arrows meet the same top area, and the long watch line is easy to read as a diagonal back toward the centre. I would start with kubectl, give the API a central stopping point, then lead down to kubelet and across to CRI. I would keep the two Pod-placement actors close enough to compare at a glance and put the etcd relationship off the main path with its provider clearly attached.",
+  "composition": "lanes",
+  "selected": "balanced",
+  "blind_read": "The reader chose A, the polished drawing. In B, the frozen composition, “create Pods” began against the controller-manager box and “bind Pods” crowded the scheduler arrow. A gave both labels room. The reader traced kubectl to the Kubernetes API provided by kube-apiserver, and persistence through the etcd API to etcd. They attributed Pod creation to kube-controller-manager and binding to kube-scheduler. They followed kubelet’s watch to the Kubernetes API and its start request to CRI, provided by the container runtime. They identified every endpoint in both proofs and noted that the intermediate controllers are outside the drawing.",
+  "stages": [
+    {
+      "id": "original",
+      "parent": null,
+      "phase": "original",
+      "title": "Supplied overview",
+      "intent": "Read the starting composition at the stated documentation size.",
+      "observation": "Storage gets the first read. The entry and worker handoff can be traced, but they change direction around the API and the two upper connections converge.",
+      "decision": "Try a layout with the workload-to-worker path as the visual spine and an alternative preserving a stronger API-centred hub.",
+      "responses": [
+        {
+          "keys": [
+            "design/alignment/centre/api-server,kubelet,scheduler",
+            "design/alignment/left/controller-manager/ref=etcd,kubectl,runtime",
+            "design/gap/column/etcd,controller-manager,kubectl,runtime"
+          ],
+          "action": "superseded",
+          "reason": "The left and right stacks mix storage, clients and worker responsibilities. The spine and hub compositions replace those stacks rather than regularizing them."
+        },
+        {
+          "keys": [
+            "design/box-size/width/controller-manager"
+          ],
+          "action": "left",
+          "reason": "The controller manager needs the extra width for its native label."
+        },
+        {
+          "keys": [
+            "design/gap/row/etcd,etcd-api,api-server",
+            "design/gap/row/runtime,cri,kubelet"
+          ],
+          "action": "superseded",
+          "reason": "Both fresh compositions change the position or axis of the storage and CRI provider chains. Keep more space for the labelled usage where that improves reading."
+        },
+        {
+          "keys": [
+            "design/interface-arrival/submit-deployment",
+            "design/interface-arrival/watch-pods"
+          ],
+          "action": "superseded",
+          "reason": "Both layouts redesign the submit and watch approaches with dedicated API sides, so the original same-side trial would not carry forward."
+        },
+        {
+          "keys": [
+            "design/caption-on-connector/span:reconcile-workload",
+            "design/caption-on-connector/span:submit-deployment",
+            "design/caption-on-connector/span:watch-pods"
+          ],
+          "action": "tried",
+          "reason": "Build explicit caption clearance into the spine and hub drafts for the create, submit and watch routes."
+        }
+      ],
+      "edits": []
+    },
+    {
+      "id": "spine",
+      "parent": "original",
+      "phase": "composition",
+      "title": "Workload spine on the left",
+      "intent": "Put kubectl at top left and run down through the API and kubelet to a horizontal worker chain. Put the API collaborators and etcd to the right.",
+      "observation": "The entry and worker handoff are immediate. The three arrivals on the east edge bunch visually, “create Pods” loses its ending behind the controller box, and the server realization reads as part of that same fan. The separately aligned CRI chain is easier to read than in the original.",
+      "decision": "Keep the vertical handoff as a design idea, and test giving the server and placement actors different sides of the API.",
+      "responses": [
+        {
+          "keys": [
+            "design/inferred-alignment/outer-edge/right/runtime/ref=etcd",
+            "design/alignment/centre/runtime/ref=etcd,etcd-api",
+            "design/alignment/right/etcd,etcd-api,runtime",
+            "design/gap/column/etcd-api,etcd,runtime"
+          ],
+          "action": "left",
+          "reason": "Runtime is in the worker row. Aligning with the storage stack would make the proximity imply a shared role."
+        },
+        {
+          "keys": [
+            "design/alignment/centre/controller-manager/ref=cri,scheduler",
+            "design/gap/column/controller-manager,scheduler,cri"
+          ],
+          "action": "superseded",
+          "reason": "The lanes trial compares the two placement actors through their facing edges and moves CRI out of their column."
+        },
+        {
+          "keys": [
+            "design/box-size/width/controller-manager"
+          ],
+          "action": "left",
+          "reason": "The controller name needs the natural box width."
+        },
+        {
+          "keys": [
+            "design/gap/column/kubectl,kubernetes-api,kubelet"
+          ],
+          "action": "left",
+          "reason": "The longer watch region separates the worker hardware row from control-plane action."
+        },
+        {
+          "keys": [
+            "design/gap/row/kubectl,api-server,etcd-api"
+          ],
+          "action": "left",
+          "reason": "The gap after kubectl is incidental; the persist-use caption benefits from the wider storage gap."
+        },
+        {
+          "keys": [
+            "design/gap/row/kubelet,cri,runtime"
+          ],
+          "action": "left",
+          "reason": "The request-start caption needs the long left gap. The right gap is sufficient for the runtime realization triangle."
+        },
+        {
+          "keys": [
+            "design/caption-on-connector/span:bind-pods",
+            "design/caption-on-connector/span:reconcile-workload",
+            "design/obscured-type/span:reconcile-workload"
+          ],
+          "action": "superseded",
+          "reason": "The overlap around both placement labels defeats immediate comparison. The lanes trial changes their approach sides and keeps the text away from the shaft and boxes."
+        },
+        {
+          "keys": [
+            "reading/stroke-contrast/serve-kubernetes-api"
+          ],
+          "action": "superseded",
+          "reason": "The lanes trial replaces the diagonal server realization with an isolated horizontal stroke for a clearer provider link."
+        }
+      ],
+      "edits": [
+        {
+          "line": 14,
+          "old": [
+            "component kubectl 0 274 kubectl"
+          ],
+          "new": [
+            "component kubectl 0 0 kubectl"
+          ]
+        },
+        {
+          "line": 17,
+          "old": [
+            "component controller-manager 20 71 kube-controller-manager",
+            "component scheduler 522 226 kube-scheduler",
+            "interface kubernetes-api 254 226 Kubernetes API",
+            "component api-server 510 0 kube-apiserver",
+            "interface etcd-api 212 0 etcd API",
+            "component etcd 0 0 etcd"
+          ],
+          "new": [
+            "component controller-manager 284 103 kube-controller-manager",
+            "component scheduler 317 207 kube-scheduler",
+            "interface kubernetes-api 11 159 Kubernetes API",
+            "component api-server 230 0 kube-apiserver",
+            "interface etcd-api 563 0 etcd API",
+            "component etcd 552 114 etcd"
+          ]
+        },
+        {
+          "line": 25,
+          "old": [
+            "component kubelet 519 429 kubelet",
+            "interface cri 223 429 CRI",
+            "component runtime 0 429 Container runtime"
+          ],
+          "new": [
+            "component kubelet 0 344 kubelet",
+            "interface cri 328 344 CRI",
+            "component runtime 526 344 Container runtime"
+          ]
+        },
+        {
+          "line": 31,
+          "old": [
+            "usage submit-deployment kubectl north kubernetes-api west apply Deployment",
+            "usage reconcile-workload controller-manager south kubernetes-api north create Pods",
+            "usage bind-pods scheduler west kubernetes-api east bind Pods"
+          ],
+          "new": [
+            "usage submit-deployment kubectl south kubernetes-api north apply Deployment",
+            "usage reconcile-workload controller-manager west kubernetes-api east@45 create Pods",
+            "usage bind-pods scheduler west kubernetes-api east@78 bind Pods"
+          ]
+        },
+        {
+          "line": 35,
+          "old": [
+            "realization serve-kubernetes-api api-server south kubernetes-api north",
+            "usage persist-api-state api-server west etcd-api east persist API state",
+            "realization serve-etcd-api etcd east etcd-api west"
+          ],
+          "new": [
+            "realization serve-kubernetes-api api-server south kubernetes-api east@17",
+            "usage persist-api-state api-server east etcd-api west persist API state",
+            "realization serve-etcd-api etcd north etcd-api south"
+          ]
+        },
+        {
+          "line": 41,
+          "old": [
+            "usage run-containers kubelet west cri east request start",
+            "realization serve-cri runtime east cri west"
+          ],
+          "new": [
+            "usage run-containers kubelet east cri west request start",
+            "realization serve-cri runtime west cri east",
+            "caption-offset submit-deployment 91 -23",
+            "caption-offset reconcile-workload 12 -22",
+            "caption-offset bind-pods 10 9",
+            "caption-offset watch-pods 100 0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hub",
+      "parent": "original",
+      "phase": "composition",
+      "title": "Central API cross",
+      "intent": "Use a familiar hub with the submission and scheduler on opposing sides and put storage in the upper right. Give the API-server and controller distinct arrivals within the upper side.",
+      "observation": "The API has the strongest visual focus and the upper approaches are clearer, but kubectl is down on a secondary row. The available space clips “apply Deployment” and “request start”. CRI turns down into a tall worker tail, and the persist caption floats above the branch.",
+      "decision": "Set aside this hub draft. The lanes trial returns the entry to the top and moves the placement collaborators together.",
+      "responses": [
+        {
+          "keys": [
+            "design/inferred-alignment/outer-edge/right/scheduler/ref=runtime",
+            "design/alignment/centre/scheduler/ref=cri,etcd,etcd-api,runtime",
+            "design/gap/column/etcd-api,etcd,scheduler,cri,runtime"
+          ],
+          "action": "left",
+          "reason": "The outer edge connects no scheduler-to-runtime story, and the storage, placement and worker responsibilities use different spacing."
+        },
+        {
+          "keys": [
+            "design/box-size/width/controller-manager"
+          ],
+          "action": "left",
+          "reason": "The controller name needs the natural box width."
+        },
+        {
+          "keys": [
+            "design/gap/column/api-server,kubernetes-api,kubelet"
+          ],
+          "action": "left",
+          "reason": "The API-server is above the API hub to clear the controller approach, while kubelet uses a shorter and clearly separate handoff."
+        },
+        {
+          "keys": [
+            "design/gap/row/controller-manager,api-server,etcd-api"
+          ],
+          "action": "left",
+          "reason": "Equal top-row spacing would not restore the reader entry or resolve the meaningful labelled gaps."
+        },
+        {
+          "keys": [
+            "design/caption-association/persist-api-state",
+            "design/obscured-type/span:run-containers",
+            "design/obscured-type/span:submit-deployment"
+          ],
+          "action": "superseded",
+          "reason": "The lanes trial flips the submit route vertical, leaves a wider horizontal request-start gap, and gives the persist label a side position on a vertical branch."
+        }
+      ],
+      "edits": [
+        {
+          "line": 14,
+          "old": [
+            "component kubectl 0 274 kubectl"
+          ],
+          "new": [
+            "component kubectl 0 210 kubectl"
+          ]
+        },
+        {
+          "line": 17,
+          "old": [
+            "component controller-manager 20 71 kube-controller-manager",
+            "component scheduler 522 226 kube-scheduler",
+            "interface kubernetes-api 254 226 Kubernetes API",
+            "component api-server 510 0 kube-apiserver",
+            "interface etcd-api 212 0 etcd API",
+            "component etcd 0 0 etcd"
+          ],
+          "new": [
+            "component controller-manager 0 0 kube-controller-manager",
+            "component scheduler 553 210 kube-scheduler",
+            "interface kubernetes-api 295 210 Kubernetes API",
+            "component api-server 284 0 kube-apiserver",
+            "interface etcd-api 547 0 etcd API",
+            "component etcd 536 108 etcd"
+          ]
+        },
+        {
+          "line": 25,
+          "old": [
+            "component kubelet 519 429 kubelet",
+            "interface cri 223 429 CRI",
+            "component runtime 0 429 Container runtime"
+          ],
+          "new": [
+            "component kubelet 284 359 kubelet",
+            "interface cri 547 359 CRI",
+            "component runtime 528 473 Container runtime"
+          ]
+        },
+        {
+          "line": 31,
+          "old": [
+            "usage submit-deployment kubectl north kubernetes-api west apply Deployment",
+            "usage reconcile-workload controller-manager south kubernetes-api north create Pods"
+          ],
+          "new": [
+            "usage submit-deployment kubectl east kubernetes-api west apply Deployment",
+            "usage reconcile-workload controller-manager east kubernetes-api north@20 create Pods"
+          ]
+        },
+        {
+          "line": 35,
+          "old": [
+            "realization serve-kubernetes-api api-server south kubernetes-api north",
+            "usage persist-api-state api-server west etcd-api east persist API state",
+            "realization serve-etcd-api etcd east etcd-api west"
+          ],
+          "new": [
+            "realization serve-kubernetes-api api-server south kubernetes-api north@50",
+            "usage persist-api-state api-server east etcd-api west persist API state",
+            "realization serve-etcd-api etcd north etcd-api south"
+          ]
+        },
+        {
+          "line": 41,
+          "old": [
+            "usage run-containers kubelet west cri east request start",
+            "realization serve-cri runtime east cri west"
+          ],
+          "new": [
+            "usage run-containers kubelet east cri west request start",
+            "realization serve-cri runtime north cri south",
+            "caption-offset reconcile-workload -54 11",
+            "caption-offset persist-api-state 4 -28",
+            "caption-offset watch-pods 101 0",
+            "caption-offset run-containers 0 -4"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lanes",
+      "parent": "original",
+      "phase": "composition",
+      "title": "Vertical entry with placement and storage branches",
+      "intent": "Lead from kubectl straight down to the API and kubelet. Compare the paired placement components on the left and put API serving and persistence on the right. Give CRI and its provider a separate lower-left grouping.",
+      "observation": "The isolated kubectl is the entry, the two Pod actions are easy to compare, and the horizontal API-server realization separates storage from those uses. The two assignments on the lower left are physically close but readable, though the first create glyph is too close to its box and some captions still need refinement.",
+      "decision": "Freeze this composition as the polish control.",
+      "responses": [
+        {
+          "keys": [
+            "design/alignment/centre/controller-manager/ref=cri,runtime"
+          ],
+          "action": "left",
+          "reason": "The one-point move would trade the exact facing-edge alignment of the two placement actors for a guide shared with unrelated worker boxes."
+        },
+        {
+          "keys": [
+            "design/box-size/width/controller-manager"
+          ],
+          "action": "left",
+          "reason": "The longer controller name sets its box width."
+        },
+        {
+          "keys": [
+            "design/gap/column/api-server,etcd-api,etcd"
+          ],
+          "action": "tried",
+          "reason": "The balanced trial tests the proposed storage spacing after first comparing captions alone."
+        },
+        {
+          "keys": [
+            "design/caption-association/persist-api-state",
+            "design/caption-association/submit-deployment",
+            "design/caption-association/watch-pods"
+          ],
+          "action": "acted",
+          "reason": "The captions trial narrows the offset of each vertical route label so its text is more immediately associated with the shaft."
+        },
+        {
+          "keys": [
+            "design/caption-on-connector/span:bind-pods",
+            "design/obscured-type/span:reconcile-workload"
+          ],
+          "action": "acted",
+          "reason": "The captions trial clears the create-Pods leading glyph from the controller box and brings the bind-Pods text down away from its shaft."
+        }
+      ],
+      "edits": [
+        {
+          "line": 14,
+          "old": [
+            "component kubectl 0 274 kubectl"
+          ],
+          "new": [
+            "component kubectl 334 0 kubectl"
+          ]
+        },
+        {
+          "line": 17,
+          "old": [
+            "component controller-manager 20 71 kube-controller-manager",
+            "component scheduler 522 226 kube-scheduler",
+            "interface kubernetes-api 254 226 Kubernetes API",
+            "component api-server 510 0 kube-apiserver",
+            "interface etcd-api 212 0 etcd API",
+            "component etcd 0 0 etcd"
+          ],
+          "new": [
+            "component controller-manager 0 120 kube-controller-manager",
+            "component scheduler 64 210 kube-scheduler",
+            "interface kubernetes-api 345 165 Kubernetes API",
+            "component api-server 552 165 kube-apiserver",
+            "interface etcd-api 563 267 etcd API",
+            "component etcd 552 384 etcd"
+          ]
+        },
+        {
+          "line": 25,
+          "old": [
+            "component kubelet 519 429 kubelet",
+            "interface cri 223 429 CRI",
+            "component runtime 0 429 Container runtime"
+          ],
+          "new": [
+            "component kubelet 334 332 kubelet",
+            "interface cri 42 332 CRI",
+            "component runtime 23 443 Container runtime"
+          ]
+        },
+        {
+          "line": 31,
+          "old": [
+            "usage submit-deployment kubectl north kubernetes-api west apply Deployment",
+            "usage reconcile-workload controller-manager south kubernetes-api north create Pods",
+            "usage bind-pods scheduler west kubernetes-api east bind Pods"
+          ],
+          "new": [
+            "usage submit-deployment kubectl south kubernetes-api north apply Deployment",
+            "usage reconcile-workload controller-manager east kubernetes-api west@24 create Pods",
+            "usage bind-pods scheduler east kubernetes-api west@76 bind Pods"
+          ]
+        },
+        {
+          "line": 35,
+          "old": [
+            "realization serve-kubernetes-api api-server south kubernetes-api north",
+            "usage persist-api-state api-server west etcd-api east persist API state",
+            "realization serve-etcd-api etcd east etcd-api west"
+          ],
+          "new": [
+            "realization serve-kubernetes-api api-server west kubernetes-api east",
+            "usage persist-api-state api-server south etcd-api north persist API state",
+            "realization serve-etcd-api etcd north etcd-api south"
+          ]
+        },
+        {
+          "line": 42,
+          "old": [
+            "realization serve-cri runtime east cri west"
+          ],
+          "new": [
+            "realization serve-cri runtime north cri south",
+            "caption-offset submit-deployment 93 0",
+            "caption-offset reconcile-workload -4 -12",
+            "caption-offset bind-pods 0 17",
+            "caption-offset persist-api-state -88 0",
+            "caption-offset watch-pods -102 13",
+            "caption-offset run-containers 0 0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "captions",
+      "parent": "lanes",
+      "phase": "polish",
+      "title": "Caption clearance",
+      "intent": "Keep the positions fixed and address the clipped create label, the bind-shaft contact and the three vertical caption associations.",
+      "observation": "Five caption prompts cleared. All captions are legible at the publication width. The bind label sits low and runs roughly parallel to watch below it, while the storage links are still subtly uneven.",
+      "decision": "Keep this as the caption-only control and try balanced branch spacing.",
+      "responses": [
+        {
+          "keys": [
+            "design/alignment/centre/controller-manager/ref=cri,runtime"
+          ],
+          "action": "left",
+          "reason": "Keep the two placement actors flush at the API-facing edge. Their centres do not need to align to the CRI group."
+        },
+        {
+          "keys": [
+            "design/box-size/width/controller-manager"
+          ],
+          "action": "left",
+          "reason": "The controller name needs the extra width."
+        },
+        {
+          "keys": [
+            "design/gap/column/api-server,etcd-api,etcd"
+          ],
+          "action": "tried",
+          "reason": "Move etcd API eight points down in balanced to test the suggested equalization."
+        }
+      ],
+      "edits": [
+        {
+          "line": 43,
+          "old": [
+            "caption-offset submit-deployment 93 0",
+            "caption-offset reconcile-workload -4 -12",
+            "caption-offset bind-pods 0 17",
+            "caption-offset persist-api-state -88 0",
+            "caption-offset watch-pods -102 13"
+          ],
+          "new": [
+            "caption-offset submit-deployment 82 3",
+            "caption-offset reconcile-workload 8 -16",
+            "caption-offset bind-pods 8 33",
+            "caption-offset persist-api-state -77 7",
+            "caption-offset watch-pods -92 13"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "balanced",
+      "parent": "captions",
+      "phase": "polish",
+      "title": "Balanced branches and closer caption pairs",
+      "intent": "Test the suggested storage spacing and slightly shorten and flatten the parallel Pod-placement arrows. Give the placement labels more horizontal room without disrupting the vertical workload path.",
+      "observation": "The two Pod-placement arrows now converge symmetrically and the bind caption sits closer to its own arrow, with more space before the watch caption. The storage interface has visibly even air above and below, and the API-server realization still has room for its triangle. The eye must still follow the watch label sideways to the vertical shaft, and its arrow points up as a dependency should.",
+      "decision": "Select this documentation proof. It improves the two secondary reads while preserving the entry and the worker handoff.",
+      "responses": [
+        {
+          "keys": [
+            "design/alignment/centre/controller-manager/ref=cri,runtime"
+          ],
+          "action": "left",
+          "reason": "Keep the placement actors aligned on their exact API-facing edges. The proposed one-point correction would align the controller to the unrelated worker column."
+        },
+        {
+          "keys": [
+            "design/box-size/width/controller-manager"
+          ],
+          "action": "left",
+          "reason": "The controller component keeps the natural width needed to display kube-controller-manager."
+        }
+      ],
+      "edits": [
+        {
+          "line": 14,
+          "old": [
+            "component kubectl 334 0 kubectl"
+          ],
+          "new": [
+            "component kubectl 345 0 kubectl"
+          ]
+        },
+        {
+          "line": 17,
+          "old": [
+            "component controller-manager 0 120 kube-controller-manager",
+            "component scheduler 64 210 kube-scheduler",
+            "interface kubernetes-api 345 165 Kubernetes API"
+          ],
+          "new": [
+            "component controller-manager 0 129 kube-controller-manager",
+            "component scheduler 64 200 kube-scheduler",
+            "interface kubernetes-api 356 165 Kubernetes API"
+          ]
+        },
+        {
+          "line": 21,
+          "old": [
+            "interface etcd-api 563 267 etcd API"
+          ],
+          "new": [
+            "interface etcd-api 563 275 etcd API"
+          ]
+        },
+        {
+          "line": 25,
+          "old": [
+            "component kubelet 334 332 kubelet"
+          ],
+          "new": [
+            "component kubelet 345 332 kubelet"
+          ]
+        },
+        {
+          "line": 44,
+          "old": [
+            "caption-offset reconcile-workload 8 -16",
+            "caption-offset bind-pods 8 33"
+          ],
+          "new": [
+            "caption-offset reconcile-workload 4 -16",
+            "caption-offset bind-pods 2 29"
+          ]
+        }
+      ]
+    }
+  ],
+  "after_review": {
+    "guide": {
+      "id": "lower-provider-baseline",
+      "anchor": "bottom",
+      "reference": "runtime",
+      "members": [
+        "etcd"
+      ]
+    },
+    "observation": "After the designer and blind reader finished, a separate guide check found that the bottom of etcd sits 59 points (49.6 CSS pixels) above the bottom of Container runtime. The ordinary final report raised two controller-manager advisories and did not identify this stagger. The blind reader could trace both branches."
+  }
+}

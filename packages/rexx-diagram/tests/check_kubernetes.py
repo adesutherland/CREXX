@@ -1,11 +1,19 @@
 """Check the architecture relationships, scheduling outcomes and links in the rendered example."""
 
+from collections import Counter
+from html import escape
 from html.parser import HTMLParser
 import json
 from math import dist, isclose
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
+import xml.etree.ElementTree as ET
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+sys.path.insert(0, str(EXAMPLES))
+from kubernetes_journey import ACTIONS, apply_edits, check_lineage, finding_responses
+from kubernetes_journey_findings import journey_findings
 
 
 def require(condition, message):
@@ -38,11 +46,14 @@ class Page(HTMLParser):
 
 
 def check_links(root):
-    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html", "iterations.html", "publication.html")}
+    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html",
+                                                  "iterations.html", "publication.html", "journey.html")}
     link = pages["index.html"].scheduler_link
     require(link and link.get("href") == "scheduler.html#placement" and link.get("aria-label")
             and link.get("tabindex") == "0", "The drawn scheduler must be an accessible link to its detail")
     require("index.html#scheduler" in pages["scheduler.html"].links, "Missing return link to the component")
+    for name in ("index.html", "publication.html"):
+        require("journey.html" in pages[name].links, f"Missing journey link from {name}")
     for filename, page in pages.items():
         for href in page.links:
             url = urlsplit(href)
@@ -243,6 +254,120 @@ def check_publication(root):
                for n in report["aesthetics"]["review_prompts"])
 
 
+class JourneyPage(Page):
+    def __init__(self, filename):
+        self.stage = None
+        self.stages = {}
+        super().__init__(filename)
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        attrs = dict(attrs)
+        if tag == "article":
+            self.stage = attrs["id"]
+            require(self.stage not in self.stages, f"Duplicate drawing section {self.stage}")
+            self.stages[self.stage] = {"a": [], "img": [], "li": []}
+        elif self.stage is not None and tag in self.stages[self.stage]:
+            self.stages[self.stage][tag].append(attrs)
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag == "article":
+            self.stage = None
+
+
+def check_journey_validation():
+    parent = "one\ntwo\nthree\nfour\n"
+    edits = [{"line": 2, "old": ["two"], "new": ["two A", "two B"]},
+             {"line": 5, "old": [], "new": ["last"]}, {"line": 4, "old": ["four"], "new": []}]
+    assert apply_edits(parent, edits, "trial") == "one\ntwo A\ntwo B\nthree\nlast\n"
+    try:
+        apply_edits(parent, [{"line": 2, "old": ["one"], "new": ["wrong"]}], "trial")
+    except ValueError as error:
+        assert "Journey stage trial, parent line 2: expected lines ['one'], found ['two']" in str(error)
+    else:
+        raise ValueError("A journey edit accepted the wrong parent line")
+
+    findings = [{"key": "design/first"}, {"key": "reading/second"}]
+    trial = {"id": "trial", "responses": [{"keys": ["design/first", "design/first", "appearance/unrelated"],
+                                           "action": "left", "reason": "Keep the placement."}]}
+    try:
+        finding_responses(trial, findings)
+    except ValueError as error:
+        for diagnostic in ("unknown finding responses: appearance/unrelated", "missing finding responses: reading/second",
+                           "duplicate finding responses: design/first"):
+            assert diagnostic in str(error)
+    else:
+        raise ValueError("A journey ledger accepted unknown, missing and duplicate finding responses")
+
+
+def check_journey_comparison(root, selected):
+    svg = "{http://www.w3.org/2000/svg}"
+    comparison = ET.parse(root / "journey-comparison.svg").getroot()
+    panels = comparison.findall(f"{svg}g/{svg}svg")
+    assert len(panels) == 2
+    for panel, path in zip(panels, ("overview-before", selected), strict=True):
+        image = ET.parse(root / path / "diagram.svg").getroot()
+        view = tuple(map(float, image.get("viewBox").split()))
+        assert tuple(map(float, panel.get("viewBox").split())) == view
+        assert float(panel.get("width")) == 640 and isclose(float(panel.get("height")), 640 * view[3] / view[2])
+    first, last = panels
+    assert first.get("y") == last.get("y") and float(first.get("x")) + 640 <= float(last.get("x"))
+
+
+def check_journey(root):
+    check_journey_validation()
+    record_file = EXAMPLES / "kubernetes/journey.json"
+    assert (root / record_file.name).read_bytes() == record_file.read_bytes()
+    record = json.loads(record_file.read_text(encoding="utf-8"))
+    check_lineage(record)
+    stages = record["stages"]
+    original = "overview-before"
+    paths = {stage["id"]: f'journey/{stage["id"]}' for stage in stages}
+    paths[stages[0]["id"]] = original
+    baseline = geometry(root, original)
+    profile = (root / original / "reading-profile.json").read_bytes()
+    page_file = root / "journey.html"
+    html = page_file.read_text(encoding="utf-8")
+    page = JourneyPage(page_file)
+    assert list(page.stages) == [f'stage-{stage["id"]}' for stage in stages]
+    for key, label in (("composition", "Selected composition"), ("selected", "Final choice")):
+        assert f'<a href="#stage-{record[key]}">{label}</a>' in html
+    assert {"#review", "#blind-reading", "journey-comparison.svg", record_file.name} <= set(page.links)
+    assert (root / original / "source.uml").read_bytes() == (EXAMPLES / "kubernetes/overview-before.diagram").read_bytes()
+    for stage in stages:
+        id_, parent = stage["id"], stage["parent"]
+        slug = paths[id_]
+        files = root / slug
+        article = page.stages[f"stage-{id_}"]
+        drawing, = article["img"]
+        assert drawing["src"] == f"{slug}/diagram.svg" and drawing["width"] == "640"
+        links = {item["href"] for item in article["a"]}
+        assert {f"{slug}/{name}" for name in ("source.uml", "diagram.svg", "hints-640.json", "score-640.json")} <= links
+        if parent is not None:
+            assert f"#stage-{parent}" in links
+            parent_source = (root / paths[parent] / "source.uml").read_text(encoding="utf-8")
+            assert apply_edits(parent_source, stage["edits"], id_) == (files / "source.uml").read_text(encoding="utf-8")
+        layout = geometry(root, slug)
+        for kind, keys in (("nodes", ("id", "shape", "label")),
+                           ("spans", ("id", "source", "target", "head", "line", "label"))):
+            assert Counter(tuple(item[key] for key in keys) for item in layout[kind]) == Counter(
+                tuple(item[key] for key in keys) for item in baseline[kind]), f"{id_} changed {kind} semantics"
+        assert (files / "reading-profile.json").read_bytes() == profile, f"{id_} changed the profile"
+        score = json.loads((files / "score-640.json").read_text(encoding="utf-8"))
+        hints = json.loads((files / "hints-640.json").read_text(encoding="utf-8"))
+        assert score["display"]["width_px"] == hints["display"]["width_px"] == 640
+        findings = journey_findings(hints)
+        assert len(findings) == sum(len(hints[k]) for k in ("review_prompts", "reading_findings", "appearance_advice"))
+        responses = finding_responses(stage, findings)
+        assert [item["data-finding"] for item in article["li"]] == [item["key"] for item in findings]
+        totals = Counter(response["action"] for response in responses.values())
+        cells = "".join(f"<td>{totals[action]}</td>" for action in ACTIONS)
+        assert f'<tr><th scope="row"><a href="#stage-{id_}">{escape(stage["title"])}</a></th>{cells}</tr>' in html
+    check_journey_comparison(root, paths[record["selected"]])
+    print("Kubernetes journey lineage, equal-width renders, preserved semantics and all finding decisions passed")
+
+
 def check_display(root):
     for slug in ("overview-before", "overview-centred", "overview", "scheduler"):
         score = json.loads((root / slug / "score-640.json").read_text(encoding="utf-8"))
@@ -261,4 +386,5 @@ if __name__ == "__main__":
     check_composition(target)
     check_reader_iterations(target)
     check_publication(target)
+    check_journey(target)
     check_display(target)

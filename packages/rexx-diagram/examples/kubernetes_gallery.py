@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from business_gallery import draw
 from diagram_reading import reading_hints
 from kubernetes_iterations import render_review
+from kubernetes_journey import journey_review
 from kubernetes_publication import publication_review
 
 
@@ -136,6 +137,7 @@ A failed attempt after reservation runs Unreserve callbacks before retry. Queue 
     if overview:
         inspection = 'The scorecard checks glyphs, arrows, paths and the visible strokes of component relationships at this width.'
         nav += '<a href="publication.html">See the design iterations</a>'
+        nav += '<a href="journey.html">Fresh design review</a>'
     heading = "overview" if overview else "placement"
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · Kubernetes</title><style>{STYLE}</style></head>
@@ -337,6 +339,7 @@ def generate(tool, target):
         (directory / "composition.html").write_text(compare_layouts(directory, scores, hint), encoding="utf-8")
         render_review(tool, directory, sources, scores["overview-before"], assess_column, STYLE)
         selected, score = publication_review(tool, directory, sources, scores["overview-before"], assess_column, STYLE)
+        journey_review(tool, directory, sources, scores["overview-before"], assess_column, STYLE)
         (directory / "index.html").write_text(render_page(selected, directory, score), encoding="utf-8")
         for path in directory.rglob("*"):
             if path.is_file():
