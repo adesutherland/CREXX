@@ -68,6 +68,7 @@ typedef struct FlowSsaState {
 #define FLOW_SSA_VALUE_CLOBBER_ALL 4u
 #define FLOW_SSA_VALUE_CLOBBER_DYNAMIC 8u
 #define FLOW_SSA_VALUE_CLOBBER_CALL_RANGE 16u
+#define FLOW_SSA_VALUE_CLOBBER_GLOBALS 32u
 #define FLOW_SSA_COMPONENT_COUNT 9u
 
 typedef struct FlowStorageVersion {
@@ -989,7 +990,8 @@ static size_t flow_ssa_build_normal_transfer(
         }
         if (instruction->effects.semantics &
                 (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL))
-            flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
+            flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC |
+                     FLOW_SSA_VALUE_CLOBBER_GLOBALS;
         else if (opcode == OP_COPY_REG_REG ||
             opcode == OP_NULL_REG ||
             (instruction->effects.semantics &
@@ -1497,6 +1499,16 @@ static int flow_ssa_set_edges(RxasFlowSsaAnalysis *analysis,
                         instruction ? instruction->id : RXAS_FLOW_ID_NONE,
                         FLOW_SSA_MAP_CLOBBER_ALL | FLOW_SSA_VALUE_CLOBBER_ALL);
             state_id = handled_state;
+        }
+        else if (edge->kind == RXAS_FLOW_EDGE_SIGNAL_SKIP &&
+                 edge->response == RXAS_FLOW_RESPONSE_UNRESOLVED) {
+            /* Before policy specialization, a signal continuation may run a
+             * resuming SIGCALL handler procedure, which can mutate module
+             * globals without rebinding or clobbering unescaped local slots. */
+            state_id = flow_ssa_add_clobber_state(
+                    analysis, state_id, block_id,
+                    instruction ? instruction->id : RXAS_FLOW_ID_NONE,
+                    FLOW_SSA_VALUE_CLOBBER_GLOBALS);
         }
         if (edge->kind == RXAS_FLOW_EDGE_UNKNOWN)
             state_id = flow_ssa_add_clobber_state(
@@ -2522,10 +2534,58 @@ static int flow_ssa_call_range_clobbers_storage(
     return 0;
 }
 
+static int flow_ssa_storage_touches_global_recursive(
+        RxasFlowSsaAnalysis *analysis, size_t storage_id) {
+    const FlowStorageVersion *version;
+    size_t input;
+    storage_id = flow_ssa_storage_canonical(analysis, storage_id);
+    if (!storage_id || storage_id > analysis->storage_version_count) return 1;
+    if (analysis->storage_dynamic_marks[storage_id - 1] ==
+        analysis->storage_dynamic_generation)
+        return 0;
+    analysis->storage_dynamic_marks[storage_id - 1] =
+            analysis->storage_dynamic_generation;
+    if (!flow_ssa_consume(analysis, 1)) return 1;
+    version = &analysis->storage_versions[storage_id - 1];
+    if (version->kind == RXAS_FLOW_STORAGE_BASE) {
+        return version->register_id < analysis->register_count &&
+               analysis->registers[version->register_id].register_class ==
+                       RXAS_FLOW_REGISTER_GLOBAL;
+    }
+    if (version->kind == RXAS_FLOW_STORAGE_SITE ||
+        version->kind == RXAS_FLOW_STORAGE_ATTRIBUTE_PATH ||
+        version->kind == RXAS_FLOW_STORAGE_UNKNOWN)
+        return 1;
+    for (input = 0; input < version->input_count; input++) {
+        size_t input_storage = analysis->storage_inputs[version->input_offset + input];
+        if (input_storage == RXAS_FLOW_ID_NONE || input_storage == storage_id)
+            continue;
+        if (flow_ssa_storage_touches_global_recursive(analysis, input_storage))
+            return 1;
+    }
+    return 0;
+}
+
+static int flow_ssa_storage_touches_global(
+        RxasFlowSsaAnalysis *analysis, size_t storage_id) {
+    if (!flow_ssa_storage_dynamic_marks_ready(analysis)) return 1;
+    analysis->storage_dynamic_generation++;
+    if (!analysis->storage_dynamic_generation) {
+        memset(analysis->storage_dynamic_marks, 0,
+               analysis->storage_dynamic_mark_capacity *
+                       sizeof(*analysis->storage_dynamic_marks));
+        analysis->storage_dynamic_generation = 1;
+    }
+    return flow_ssa_storage_touches_global_recursive(analysis, storage_id);
+}
+
 static int flow_ssa_state_clobbers_value(
         RxasFlowSsaAnalysis *analysis, const FlowSsaState *state,
         size_t storage_id, unsigned int component) {
     if (state->flags & FLOW_SSA_VALUE_CLOBBER_ALL) return 1;
+    if ((state->flags & FLOW_SSA_VALUE_CLOBBER_GLOBALS) &&
+        flow_ssa_storage_touches_global(analysis, storage_id))
+        return 1;
     if ((state->flags & FLOW_SSA_VALUE_CLOBBER_DYNAMIC) &&
         flow_ssa_storage_is_dynamic(analysis, storage_id) &&
         (!state->dynamic_value_components ||

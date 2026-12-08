@@ -133,7 +133,8 @@ nested_argument_caught:
     seq r0,a1,"nested-argument"
     ret r0
 
-/* An optimized receiver can already occupy the call window through REFLINK. */
+/* A REFLINK slot inside the counted call window preserves the callee's mutation
+ * of r1 and is unlinked back to its owned base slot when unwinding the call. */
 linked_receiver() .locals=7
     load r1,"receiver"
     refmake r2,r1
@@ -147,11 +148,11 @@ linked_receiver_caught:
     seq r0,r1,"callee"
     brf linked_receiver_bad,r0
     load r5,"handler"
-    seq r0,r1,"handler"
+    seq r0,r1,"callee"
     brf linked_receiver_bad,r0
     unlink r5
     load r5,"unlinked"
-    seq r0,r1,"handler"
+    seq r0,r1,"callee"
     ret r0
 linked_receiver_bad:
     ret 0

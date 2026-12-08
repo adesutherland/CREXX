@@ -186,7 +186,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 11u;
+    const uint32_t schema_ver = 12u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -835,6 +835,30 @@ struct AutoProcLower {
                                 ir.CreateICmpEQ(ld_hi, ir.getInt32(v_hi)));
         }
         return nullptr;
+    }
+
+    llvm::Value *ensure_binary_cow_writable(llvm::Value *dst, llvm::Value *bp_in, uint32_t pc) {
+        auto *bcap = ir.CreateLoad(word, byte_gep(dst, lay.binary_buffer_length_offset));
+        /* RXVM_COW_SHARED_BIT is the sign bit of size_t (word). */
+        auto *is_cow = ir.CreateICmpSLT(bcap, llvm::ConstantInt::get(word, 0));
+        auto *fast_bb = ir.GetInsertBlock();
+        auto *detach_bb = llvm::BasicBlock::Create(ctx, "cow.bdetach", fn);
+        auto *cont_bb = llvm::BasicBlock::Create(ctx, "cow.bcont", fn);
+        ir.CreateCondBr(is_cow, detach_bb, cont_bb, cold_branch);
+
+        ir.SetInsertPoint(detach_bb);
+        auto *fty = llvm::FunctionType::get(i32, {ptr}, false);
+        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_cow_detach_binary", fty), {dst});
+        guard_true(ir.CreateICmpEQ(rc, ir.getInt32(0)), pc);
+        auto *bp_new = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+        auto *detach_end = ir.GetInsertBlock();
+        ir.CreateBr(cont_bb);
+
+        ir.SetInsertPoint(cont_bb);
+        auto *phi = ir.CreatePHI(ptr, 2);
+        phi->addIncoming(bp_in, fast_bb);
+        phi->addIncoming(bp_new, detach_end);
+        return phi;
     }
 
     llvm::GlobalVariable *get_pow10_u64_gv() {
@@ -2685,7 +2709,7 @@ struct AutoProcLower {
                     auto *val = read_int(ins.r2, ins.pc);
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
-                    auto *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+                    llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
                     auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     const uint32_t w = ins.subop;
                     const bool is_signed = (ins.flags & 1u) != 0u;
@@ -2709,6 +2733,7 @@ struct AutoProcLower {
                     }
                     guard_true(ir.CreateAnd(ir.CreateAnd(in_rng, val_ok),
                                             ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, off);
                     if (w == 1) {
                         ir.CreateStore(ir.CreateTrunc(val, i8), addr);
@@ -2752,11 +2777,12 @@ struct AutoProcLower {
                     auto *val = read_int(ins.r2, ins.pc);
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
-                    auto *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+                    llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
                     auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
                                                 ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
                     guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
                     auto *st = ir.CreateStore(val, addr);
                     st->setAlignment(llvm::Align(1));
@@ -2785,11 +2811,12 @@ struct AutoProcLower {
                     auto *val = read_float(ins.r2, ins.pc);
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
-                    auto *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+                    llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
                     auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
                                                 ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
                     guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
                     auto *st = ir.CreateStore(val, addr);
                     st->setAlignment(llvm::Align(1));
@@ -2853,7 +2880,7 @@ struct AutoProcLower {
                     auto *val = read_float(ins.r2, ins.pc);
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
-                    auto *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
+                    llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
                     auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     const uint32_t w = ins.subop;
                     auto *in_rng = ir.CreateAnd(
@@ -2861,6 +2888,7 @@ struct AutoProcLower {
                         ir.CreateAnd(ir.CreateICmpUGE(bl, ir.getInt64(w)),
                                      ir.CreateICmpULE(off, ir.CreateSub(bl, ir.getInt64(w)))));
                     guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, off);
                     if (w == 4) {
                         auto *st = ir.CreateStore(ir.CreateFPTrunc(val, ir.getFloatTy()), addr);
@@ -3684,6 +3712,7 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
     add_cb("rxvm_auto_cb_dec_unary", reinterpret_cast<const void *>(callbacks->dec_unary));
     add_cb("rxvm_auto_cb_dec_rrr", reinterpret_cast<const void *>(callbacks->dec_rrr));
     add_cb("rxvm_auto_cb_dec_lit", reinterpret_cast<const void *>(callbacks->dec_lit));
+    add_cb("rxvm_auto_cb_cow_detach_binary", reinterpret_cast<const void *>(callbacks->cow_detach_binary));
 
     if (auto err = jd.define(llvm::orc::absoluteSymbols(std::move(sym_map)))) {
         llvm::consumeError(std::move(err));
@@ -3983,6 +4012,8 @@ static std::unique_ptr<llvm::MemoryBuffer> emit_aot_manifest_object(
          llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false)},
         {"rxvm_auto_cb_dec_lit",
          llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false)},
+        {"rxvm_auto_cb_cow_detach_binary",
+         llvm::FunctionType::get(i32, {ptr}, false)},
     };
 
     for (unsigned idx = 0; idx < RXVM_AUTO_CALLBACK_COUNT; ++idx) {

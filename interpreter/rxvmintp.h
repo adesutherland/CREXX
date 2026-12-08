@@ -560,12 +560,12 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
 // maximum size of double is about 16 decimal digits plus sign
 
 #define S2INT(t,s)                 { if ((s)->string_length>20)  goto convlength;                       \
-                                    (s)->string_value[(s)->string_length]='\0';                         \
+                                    null_terminate_string_buffer((s));                                  \
                                     (t) = strtol((s)->string_value, &converr, 0);                         \
                                     if (converr[0] != '\0' && converr[0]!='.') goto converror; }
 
 #define S2FLOAT(t,s)              { if ((s)->string_length>16)  goto convlength;                       \
-                                    (s)->string_value[(s)->string_length]='\0';                         \
+                                    null_terminate_string_buffer((s));                                  \
                                     (t) = strtod((s)->string_value, &converr);                          \
                                     if (converr[0] != '\0') goto converror; }
 

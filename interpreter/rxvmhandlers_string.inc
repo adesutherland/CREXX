@@ -518,6 +518,7 @@ RXVM_HANDLER(STRLOWER_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - STRLOWER R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 set_value_string(op1R, op2R);
+                rxvm_string_ensure_writable(op1R);
                 clear_string_normalization_certificates(op1R);
                 RXVM_BYTE_ONLY(
                 size_t i;
@@ -563,6 +564,7 @@ RXVM_HANDLER(STRUPPER_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - STRUPPER R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 set_value_string(op1R, op2R);
+                rxvm_string_ensure_writable(op1R);
                 clear_string_normalization_certificates(op1R);
                 RXVM_BYTE_ONLY(
                 size_t i;
@@ -1893,6 +1895,9 @@ RXVM_HANDLER(PSETI_REG_REG_REG, VM_ADVANCE(3);
         if (!rxvm_packed_range(op1R, op2R->int_value, sizeof(source), &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
+        else if (rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        }
         else {
             memcpy(op1R->binary_value + offset, &source, sizeof(source));
         }
@@ -1927,6 +1932,9 @@ RXVM_HANDLER(PSETF_REG_REG_REG, VM_ADVANCE(3);
         double source = op3R->float_value;
         if (!rxvm_packed_range(op1R, op2R->int_value, sizeof(source), &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
+        else if (rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
             memcpy(op1R->binary_value + offset, &source, sizeof(source));
@@ -1989,6 +1997,9 @@ RXVM_HANDLER(BSETS_REG_REG_REG, VM_ADVANCE(3);
             !rxvm_binary_range(op1R, op2R->int_value, width, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
+        else if (rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        }
         else {
             if (op3R->string_length) memcpy(op1R->binary_value + offset, op3R->string_value, op3R->string_length);
             op1R->binary_value[offset + op3R->string_length] = 0;
@@ -2009,6 +2020,9 @@ RXVM_HANDLER(BSETS_REG_REG_STRING, VM_ADVANCE(3);
         if (op3S->string_len == SIZE_MAX || !rxvm_checked_size_add(op3S->string_len, 1, &width) ||
             !rxvm_binary_range(op1R, op2R->int_value, width, &offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
+        else if (rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
             if (op3S->string_len) memcpy(op1R->binary_value + offset, op3S->string, op3S->string_len);
@@ -2035,6 +2049,9 @@ RXVM_HANDLER(BMOVE_REG_REG_REG, VM_ADVANCE(3);
                  !rxvm_binary_range(op1R, op1R->int_value, length, &target_offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
         }
+        else if (length && rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        }
         else {
             if (length) {
                 memmove(op1R->binary_value + target_offset, op2R->binary_value + source_offset, length);
@@ -2058,6 +2075,9 @@ RXVM_HANDLER(BMEMMOVE_REG_REG_REG, VM_ADVANCE(3);
             !rxvm_binary_range(op1R, op1R->int_value, length, &source_offset) ||
             !rxvm_binary_range(op1R, op2R->int_value, length, &target_offset)) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
+        else if (length && rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
             if (length) {
@@ -2258,6 +2278,9 @@ RXVM_HANDLER(SETBYTE_REG_REG_REG, VM_ADVANCE(3);
         op3R->int_value < 0 || op3R->int_value > 255) {
         SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
     }
+    else if (rxvm_binary_ensure_writable(op1R) != 0) {
+        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+    }
     else {
         op1R->binary_value[(size_t)op2R->int_value] = (char)(unsigned char)op3R->int_value;
         clear_vm_private_flags(op1R);
@@ -2328,6 +2351,9 @@ RXVM_HANDLER(BUPDATE_REG_REG_REG, VM_ADVANCE(3);
         size_t offset = (size_t)op2R->int_value;
         if (op3R->binary_length > op1R->binary_length - offset) {
             SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        }
+        else if (op3R->binary_length && rxvm_binary_ensure_writable(op1R) != 0) {
+            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
         }
         else {
             if (op3R->binary_length) {

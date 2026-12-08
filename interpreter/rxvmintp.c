@@ -592,8 +592,13 @@ static uint64_t rxvm_binary_read_le(const value *buffer, size_t offset, size_t w
 }
 
 static void rxvm_binary_write_le(value *buffer, size_t offset, size_t width, uint64_t data) {
-    unsigned char *bytes = (unsigned char *)buffer->binary_value + offset;
+    unsigned char *bytes;
     size_t i;
+
+    if (rxvm_binary_ensure_writable(buffer) != 0) {
+        RX_PANIC_OOM("detach COW binary buffer", buffer->binary_length, "binary write");
+    }
+    bytes = (unsigned char *)buffer->binary_value + offset;
 
     if (width == 1) {
         bytes[0] = (unsigned char)(data & 0xffu);

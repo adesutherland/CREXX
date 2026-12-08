@@ -646,6 +646,15 @@ if(_crexx_build_jit_orc)
                 LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
         crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
                 TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic)
+        add_test(NAME rxvm_copy_cow_and_bytecopy_rxbvm
+                COMMAND "${Python3_EXECUTABLE}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc>)
+        set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
+                LABELS "interpreter;memory;rxas;jit;aot;regression" TIMEOUT 90)
+        crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
+                TARGETS rxas rxdas rxbvm rxvm_jit_orc)
         if(TARGET rxtvm)
             add_test(NAME rxvm_jit_aot_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
@@ -664,6 +673,15 @@ if(_crexx_build_jit_orc)
                     LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
             crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
                     TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic)
+            add_test(NAME rxvm_copy_cow_and_bytecopy_rxtvm
+                    COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc>)
+            set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
+                    LABELS "interpreter;memory;rxas;jit;aot;regression" TIMEOUT 90)
+            crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
+                    TARGETS rxas rxdas rxtvm rxvm_jit_orc)
         endif()
     endif()
 else()
@@ -825,6 +843,14 @@ add_executable(test_rxvmstem_allocator_family
 target_include_directories(test_rxvmstem_allocator_family PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR} . ../third_party/utf8 ../platform ../binutils/include)
 target_link_libraries(test_rxvmstem_allocator_family
+        rxvmref platform ${CREXX_MATH_LIBRARY})
+
+add_executable(test_rxvm_cow
+        tests/test_rxvm_cow.c
+        rxvalue.h rxvmvars.h rxvmstem.h)
+target_include_directories(test_rxvm_cow PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR} . ../third_party/utf8 ../platform ../binutils/include)
+target_link_libraries(test_rxvm_cow
         rxvmref platform ${CREXX_MATH_LIBRARY})
 
 add_executable(test_rxvmmemory tests/test_rxvmmemory.c)
@@ -1010,6 +1036,10 @@ set_tests_properties(rxvm_product_entry_point PROPERTIES
 
 add_test(NAME rxvmstem_storage COMMAND test_rxvmstem)
 add_test(NAME rxvmstem_allocator_family COMMAND test_rxvmstem_allocator_family)
+add_test(NAME rxvm_cow_copy_and_ownership COMMAND test_rxvm_cow)
+set_tests_properties(rxvm_cow_copy_and_ownership PROPERTIES
+        LABELS "unit;interpreter;memory;regression" TIMEOUT 30)
+crexx_register_test_prep_targets(TESTS rxvm_cow_copy_and_ownership TARGETS test_rxvm_cow)
 add_test(NAME rxvmmemory_allocator COMMAND test_rxvmmemory)
 add_test(NAME rxvmworker_lifecycle COMMAND test_rxvmworker)
 add_test(NAME rxvmchannel_provider_registry COMMAND test_rxvmchannel_registry)

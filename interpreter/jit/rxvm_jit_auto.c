@@ -1072,7 +1072,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 dst_off > v0->binary_length || len > v0->binary_length - dst_off)
                 return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
-            if (len) memmove(v0->binary_value + dst_off, v1->binary_value + src_off, len);
+            if (len) {
+                if (rxvm_binary_ensure_writable(v0) != 0) return RXVM_AUTO_HELPER_DEOPT;
+                memmove(v0->binary_value + dst_off, v1->binary_value + src_off, len);
+            }
             clear_vm_private_flags(v0);
             return 0;
         }
@@ -1088,7 +1091,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 dst_off > v0->binary_length || len > v0->binary_length - dst_off)
                 return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
-            if (len) memmove(v0->binary_value + dst_off, v0->binary_value + src_off, len);
+            if (len) {
+                if (rxvm_binary_ensure_writable(v0) != 0) return RXVM_AUTO_HELPER_DEOPT;
+                memmove(v0->binary_value + dst_off, v0->binary_value + src_off, len);
+            }
             clear_vm_private_flags(v0);
             return 0;
         }
@@ -1222,7 +1228,13 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 rxinteger start = (hflags & 2u) ? (rxinteger)imm : (v2 ? v2->int_value : 0);
                 rxinteger length = v3->int_value;
                 if (length <= 0) {
-                    if (RXVM_VALUE_STRING_CAPACITY(v0) > 0) v0->string_value[0] = '\0';
+                    if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(v0), 0)) {
+                        if (v0->string_value) RXVM_VALUE_FREE(v0->string_value);
+                        v0->string_value = 0;
+                        v0->string_buffer_length = 0u;
+                    } else if (RXVM_VALUE_STRING_CAPACITY(v0) > 0) {
+                        v0->string_value[0] = '\0';
+                    }
 #ifndef NUTF8
                     string_set_ascii_length(v0, 0);
                     mark_ascii_string_valid_count(v0);
@@ -2110,6 +2122,12 @@ static void *cb_minlink_grow(void *raw_rt, void *raw_root, int64_t one_based) {
     return root->attributes[idx1 - 1];
 }
 
+static int32_t cb_cow_detach_binary(void *raw_val) {
+    value *v = (value *)raw_val;
+    if (!v) return -1;
+    return (int32_t)rxvm_binary_ensure_writable(v);
+}
+
 static const rxvm_auto_callbacks g_auto_callbacks = {
     cb_acquire_warm_frame,
     cb_release_warm_frame_slow,
@@ -2134,7 +2152,8 @@ static const rxvm_auto_callbacks g_auto_callbacks = {
     cb_dcopy_reg,
     cb_dec_unary,
     cb_dec_rrr,
-    cb_dec_lit
+    cb_dec_lit,
+    cb_cow_detach_binary
 };
 
 /* --- Procedure Static Analyzer & Decoder --- */
@@ -5904,6 +5923,7 @@ static void fill_auto_layout(rxvm_auto_layout *out) {
 #endif
         .binary_value_offset = offsetof(value, binary_value),
         .binary_length_offset = offsetof(value, binary_length),
+        .binary_buffer_length_offset = offsetof(value, binary_buffer_length),
         .attributes_offset = offsetof(value, attributes),
         .num_attributes_offset = offsetof(value, num_attributes),
         .ref_payload_offset = offsetof(value, reference_payload),

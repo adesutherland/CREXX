@@ -121,6 +121,19 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
 /* Release recovers ownership from the slab/extent; wrong-owner frees fail. */
 rxvm_memory_result rxvm_memory_release(void *pointer);
 
+/*
+ * Intra-worker Copy-on-Write (COW) reference counting for byte buffers:
+ * - rxvm_memory_cow_retain() increments the buffer's non-atomic refcount iff
+ *   there is an active thread-owning worker and `pointer` belongs to that
+ *   exact worker; returns 1 on shared retain, 0 if deep copy is required.
+ * - rxvm_memory_cow_is_unique() returns 1 iff `pointer` belongs to the active
+ *   thread-owning worker and has zero extra COW retains (sole owner).
+ * - rxvm_memory_release() decrements extra COW retains first and frees the
+ *   underlying slot/extent only when the last reference is released.
+ */
+int rxvm_memory_cow_retain(void *pointer);
+int rxvm_memory_cow_is_unique(const void *pointer);
+
 /* Safe-point reserve release. Local live/partly-used slabs are not moved. */
 void rxvm_memory_trim(rxvm_memory_context *context);
 

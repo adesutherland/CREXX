@@ -368,7 +368,7 @@ typedef struct rxvm_auto_runtime_abi {
 } rxvm_auto_runtime_abi;
 
 enum {
-    RXVM_AUTO_CALLBACK_COUNT = 24
+    RXVM_AUTO_CALLBACK_COUNT = 25
 };
 
 typedef struct rxvm_auto_callbacks {
@@ -404,6 +404,7 @@ typedef struct rxvm_auto_callbacks {
                        void *v0, void *v1, void *v2);
     int32_t (*dec_lit)(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
                        void *v0, void *v1, const char *lit);
+    int32_t (*cow_detach_binary)(void *val_cell);
 } rxvm_auto_callbacks;
 
 typedef struct rxvm_auto_layout {
@@ -420,6 +421,7 @@ typedef struct rxvm_auto_layout {
     size_t string_chars_offset;
     size_t binary_value_offset;
     size_t binary_length_offset;
+    size_t binary_buffer_length_offset;
     size_t attributes_offset;
     size_t num_attributes_offset;
     size_t ref_payload_offset;
@@ -454,7 +456,7 @@ typedef struct rxvm_auto_batch {
 
 /* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
 #define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 7u
+#define RXVM_NATIVE_BUNDLE_ABI_VERSION 8u
 #define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
 
 typedef struct rxvm_native_proc_meta {

@@ -343,22 +343,47 @@ hardware precision limits:
 
 ## 4. Workstream 3 — Memory, Value, & Aggregate Copy Elimination (`VM-COPY-01`)
 
-1. **Intra-Worker Copy-on-Write (COW) String & Binary Buffers (`VM-COPY-01a`):**
-   - RXVM allocator slabs are strictly worker-owned (channel sends already
-     materialize receiver-owned copies). Add a **non-atomic 32-bit `refcount`**
-     header to heap string and binary buffers above a small inline SSO cutoff.
-   - `copy_value()`, `copy_string_value()` (`SCOPY`), and `copy_binary_value()`
-     (`BCOPY`) become `O(1)` pointer + refcount increments with zero `memcpy`
-     and zero slab allocation, detaching into a private writable buffer only
-     when an in-place mutator (`APPEND`, `BUPDATE`, `BSET*`, `UPPER`, etc.)
-     observes `refcount > 1`.
-2. **Fast Facet-Mask `copy_value()` & Byte-Copy Loop Widening (`VM-COPY-01b`):**
-   - Add a compact active-payload bitmask check at the entry of `copy_value()`
-     in [`rxvmvars.h`](rxvmvars.h) so scalar and small-string copies bypass
-     reference, native, decimal-sidecar, binary, and `attributes[]` branches in
-     a single test.
-   - Port proved byte-copy loop widening (`BMOVE` / `BCOPY`) from research
-     `rrxas` into production C `rxas`.
+1. **Intra-Worker Copy-on-Write (COW) String & Binary Buffers (`VM-COPY-01a`) — *Completed on `develop`*:**
+   - Added zero-header-growth intra-worker COW reference counting to
+     [`rxvmmemory.h`](rxvmmemory.h) / [`rxvmmemory.c`](rxvmmemory.c) via lazy
+     per-slab `cow_table_slot` arrays (`sizeof(rxvm_memory_slab) == 80` bytes
+     unchanged) and `cow_extra` on oversized extents
+     (`sizeof(rxvm_memory_extent) == 64` bytes unchanged), strictly gated on
+     `owner == tls` so cross-worker and unentered copies always materialize
+     detached deep copies.
+   - Tagged shared payloads via `RXVM_COW_SHARED_BIT` (sign/top bit of `size_t`
+     on `string_buffer_length` and `binary_buffer_length`) above a single
+     64-byte CPU cache-line threshold (`RXVM_COW_MIN_BYTES = 64u`), with a
+     single signed-capacity fast path (`(intptr_t)buffer_length < (intptr_t)len`)
+     routing both capacity growth and COW detach to `RXVM_VARS_COLD_NOINLINE`
+     helpers (`rxtvm` `-117 KB` vs. pre-`ISA-1.0`, `RexxCPS 2.2d` `38.98 MCPS`
+     `rxtvm` / `39.10 MCPS` `rxbvm`).
+   - Included zero-copy `O(1)` unique-owner in-place promotion when surviving
+     aliases drop via `value_zero()` / `clear_value()`, full native `rxstem`
+     packed-directory and leaf-string COW sharing/detaching, and inline cold
+     COW-detach diamonds (`cow_detach_binary`, `RXVM_NATIVE_BUNDLE_ABI_VERSION = 8u`)
+     in LLVM ORC `--jit` / `.rxnative` AOT `AUTO_OP_BSET`, `AUTO_OP_PSETI`,
+     `AUTO_OP_PSETF`, and `AUTO_OP_BSETF` (`4 KiB` alternating copy: `17.2 ns` /
+     `221.8 GiB/s` logical in `rxtvm`, `15.1 ns` / `252.6 GiB/s` in AOT;
+     `64 KiB` extent copy: `16.8 ns` / `3,633 GiB/s` logical).
+2. **Fast Facet-Mask `copy_value()` & Byte-Copy Loop Widening (`VM-COPY-01b`) — *Completed on `develop`*:**
+   - Added a single bitwise-OR active-facet check at the entry of `copy_value()`
+     in [`rxvmvars.h`](rxvmvars.h) so scalar, inline-62-bit-decimal, and
+     string-only copies bypass reference, native-payload, heap-decimal, binary,
+     and `attributes[]` branches in one flat block (`200k` 8-attribute `8x1 KiB`
+     object copies in `10.4 ms` / `52.0 ns/object`).
+   - Ported proved guarded byte-copy loop widening (`bgetu8` + `bsetu8` + `bctp`
+     -> guarded first-byte + `bgeti64`/`bseti64` 8-byte loop + `1..8 B` scalar
+     tail with zero `.locals` growth) into production C `rxas`
+     ([`../assembler/rxas_opt.c`](../assembler/rxas_opt.c), `1.83x` faster in
+     `rxtvm` and `2.16x` faster in `.rxnative` AOT on `16 KiB x 1,000`), and
+     repaired module-global SSA clobbering across `CALL`/`DCALL` and
+     `UNRESOLVED` `sigcall` edges in
+     [`../assembler/rxas_flow_ssa.c`](../assembler/rxas_flow_ssa.c).
+   - Locked with white-box allocator/cross-worker unit tests
+     ([`tests/test_rxvm_cow.c`](tests/test_rxvm_cow.c)) and 3-tier
+     interpreter/JIT/AOT + `rxdas` handwritten-target regression checks
+     ([`tests/test_rxvm_copy_cow_and_bytecopy.py`](tests/test_rxvm_copy_cow_and_bytecopy.py)).
 3. **Compiler & Level G Copy Elision Coordination (`LB-COPY-01..03`, `PERF-NEXT-01`):**
    - Align `RXAS 1.0` register ownership/borrow metadata with the compiler
      tracks in [`../performance/ROADMAP.md`](../performance/ROADMAP.md) so `rxc`
@@ -374,7 +399,7 @@ hardware precision limits:
 | :--- | :--- | :--- | :--- |
 | **Phase 0 (`VM-ROADMAP-01`, `SAN-016`, `RXS-DIAG`)** | Dec 2026 | Land `interpreter/ROADMAP.md` and cross-links on `develop`; close open Ubuntu Valgrind check (`SAN-016`) and `rxvml_last_error()` diagnostic closeout (`RXS-DIAG-STEP08`). | in progress |
 | **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP06` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 152 compound/dead/0-based/flag/`SWAP`/`ATTRLINKTO` opcodes removed `682 -> 530`, universal `CALL0..CALL4` + `local_identity[]` & `unlinked_attributes` removal, Two-Tier Aliasing, `RXAS_PASS_M09_DEAD_NULL` + `RXAS_PASS_LOCAL_BORROW_REF`, 6 contiguous `RxOpCapability` blocks); **next pre-Beta-5 review:** `STEP07` / `ISA-SAFETY-PROVE-01` mandatory bounds safety, untrappable system panics vs. trappable signals, and prover-friendly overflow; ratify across all 5 CI platforms. | in progress (`STEP01a..06` landed; `STEP07` safety/provability review & CI qualification next) |
-| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), multi-limb 62-bit Base-$10^{18}$ `mc_dec64` engine + `DEC_MAX_MATH` fractional-`DPOW` fix (`VM-DECIMAL-64LIMB`), and strategic GDA/IEEE-754/Kahan/Knuth-D regression pack. **Next:** intra-worker COW string/binary buffers (`VM-COPY-01a/b`), `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` + regression pack landed; `VM-COPY-01` & IBM silicon backends next) |
+| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), multi-limb 62-bit Base-$10^{18}$ `mc_dec64` engine + `DEC_MAX_MATH` fractional-`DPOW` fix (`VM-DECIMAL-64LIMB`), strategic GDA/IEEE-754/Kahan/Knuth-D regression pack, intra-worker COW `>64 B` string/binary/stem buffers (`VM-COPY-01a`), and fast facet-mask `copy_value()` + production C `rxas` guarded `bgeti64`/`bseti64` byte-copy loop widening (`VM-COPY-01b`, `Portfolio-v3` `rxtvm` geomean `1.126x` vs. pre-`ISA-1.0`, `RexxCPS 2.2d` `38.98 MCPS` `rxtvm` / `39.10 MCPS` `rxbvm`). **Next:** compiler copy-elision coordination (`LB-COPY-01..03`), `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` + `VM-COPY-01a/b` landed; `LB-COPY` coordination & IBM silicon backends next) |
 | **Phase 3 (`JIT-NUMERIC-01`, `RXFORGE-01`)** | Dec 2026 – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | **Landed on `develop`:** `JIT-NUMERIC-01` unboxed IEEE-754 `f64` float SSA lowering, entry `overrides_num_ctx` flush elision, and inline 62-bit Tier-1 fast-decimal LLVM IR (`LOAD_REG_DECIMAL`, `DCOPY`, `ITOD`/`BTOD`/`DTOI`/`DTOB`, `DEQ..DLTE`, `D*BR`, `DADD`/`DSUB`/`DMULT`) across `--jit` and `.rxnative` AOT (`Mandelbrot` `4.94x`, `NBody` `11.20x`, `Permute` `2.65x`, `classic9_compare` `3.85x`, `Portfolio-v3` AOT geomean `1.568x` vs. pre-`ISA-1.0` and `2.878x` vs. interpreter). **Next:** standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting zero-LLVM standalone native executables and `wasm32` AOT modules. | in progress (`JIT-NUMERIC-01` + inline 62-bit decimal IR landed; standalone `rxforge` executable & `wasm32` targets next) |
 | **Phase 4 (`RXLEAN-01`, `WASM-01`)** | Feb – Mar 2027 | Formalize **`rxlean`** (`librxlean`) from `ports/single-threaded` + `PORT-C89` (`< 250 KB` footprint, VM/370 CMS convergence + `ibm_bcd370`); unify `ports/ui-web-wasm` onto `rxlean` (`UTF8=ON, INT64=ON`) + `rxforge --target=wasm32`. | todo |
 | **Phase 5 (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6; exact-candidate multi-platform functional, sanitizer, and `portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, and **`rxlean`**; promote to `master` and tag `v1.0.0`. | todo |
