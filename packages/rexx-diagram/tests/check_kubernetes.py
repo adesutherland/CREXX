@@ -2,6 +2,7 @@
 
 from html.parser import HTMLParser
 import json
+from math import dist, isclose
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
@@ -37,7 +38,7 @@ class Page(HTMLParser):
 
 
 def check_links(root):
-    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html")}
+    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html")}
     link = pages["index.html"].scheduler_link
     require(link and link.get("href") == "scheduler.html#placement" and link.get("aria-label")
             and link.get("tabindex") == "0", "The drawn scheduler must be an accessible link to its detail")
@@ -95,12 +96,55 @@ def check_activity(root):
             require(successors.get(source) == {target}, f"Broken or ambiguous scheduling path at {source}")
 
 
+def check_composition(root):
+    variants = ("overview-before", "overview-centred", "overview")
+    before, centred, revised = [geometry(root, name) for name in variants]
+    hints = [json.loads((root / name / "hints-640.json").read_text())["review_prompts"] for name in variants]
+    old = {n["id"]: n for n in before["nodes"]}
+    final = {n["id"]: n for n in revised["nodes"]}
+    assert old.keys() == final.keys() and all(old[id_]["label"] == node["label"] for id_, node in final.items())
+    assert {(s["id"], s["source"], s["target"], s["label"]) for s in before["spans"]} == {
+        (s["id"], s["source"], s["target"], s["label"]) for s in revised["spans"]}
+    # Reproduce the left column edits directly from the original inspector prompts.
+    align = next(p for p in hints[0] if p["kind"] == "alignment" and p["nodes"] == ["controller-manager"])
+    rhythm = next(p for p in hints[0] if p["kind"] == "gap" and p["direction"] == "column"
+                  and "controller-manager" in p["nodes"])
+    for move in align["candidate_moves_pt"]:
+        assert old[move["id"]]["x"] + move["dx"] == final[move["id"]]["x"]
+    for move in rhythm["candidate_moves_pt"]:
+        assert old[move["id"]]["y"] + move["dy"] == final[move["id"]]["y"]
+    assert not any(p["kind"] == "alignment" and p["nodes"] == ["controller-manager"] for p in hints[2])
+    # The separate trial has no coordinates of its own. Every changed coordinate comes from a hint.
+    trial = geometry(root, "overview-box-trial")
+    expected = {id_: [n["x"], n["y"]] for id_, n in old.items()}
+    for prompt in hints[0]:
+        for move in prompt.get("candidate_moves_pt", []):
+            for i, (axis, delta) in enumerate((("x", "dx"), ("y", "dy"))):
+                if move[delta]:
+                    expected[move["id"]][i] = round(old[move["id"]][axis] + move[delta])
+    assert {n["id"]: [n["x"], n["y"]] for n in trial["nodes"]} == expected
+    trial_hints = json.loads((root / "overview-box-trial" / "hints-640.json").read_text())["review_prompts"]
+    assert any(p["kind"] == "obscured-type" and p["visible_ink_fraction"] < .90 for p in trial_hints)
+    # Isolate the connector edit. All boxes and every other anchored span must compare equal.
+    assert centred["nodes"] == revised["nodes"]
+    original_spans, new_spans = [{s["id"]: s for s in model["spans"]} for model in (centred, revised)]
+    assert original_spans.keys() == new_spans.keys()
+    assert all(span == new_spans[id_] for id_, span in original_spans.items() if id_ != "watch-pods")
+    candidates = [p for p in hints[1] if p["kind"] == "interface-arrival" and p["relationship"] == "watch-pods"]
+    hint, = candidates
+    prior, moved = original_spans["watch-pods"]["points"], new_spans["watch-pods"]["points"]
+    assert prior[0] == moved[0] and moved[-1][0] > prior[-1][0] and moved[-1][1] == prior[-1][1]
+    assert isclose(dist(hint["candidate_point_pt"], moved[-1]), 0, abs_tol=1e-8)
+    assert isclose(hint["candidate_length_pt"], dist(*moved))
+    assert not any(p["kind"] == "interface-arrival" and p["relationship"] == "watch-pods" for p in hints[2])
+
+
 def check_display(root):
-    for slug in ("overview", "scheduler"):
+    for slug in ("overview-before", "overview-centred", "overview", "scheduler"):
         score = json.loads((root / slug / "score-640.json").read_text(encoding="utf-8"))
         require(abs(score["display"]["width_px"] - 640) < 1, f"{slug} did not render at 640 CSS px")
         for check in score["checks"]:
-            if check["metric"] in {"glyph-clipped", "glyph-visible", "path-crossings"}:
+            if check["metric"] in {"glyph-clipped", "glyph-visible", "glyph-extent", "path-crossings", "path-shared-stroke"}:
                 require(check["status"] == "pass", f"{slug}: {check['id']} {check['metric']}")
     print("Kubernetes overview, scheduling outcomes, component links and 640 px reading checks passed")
 
@@ -110,4 +154,5 @@ if __name__ == "__main__":
     check_overview(target)
     check_activity(target)
     check_links(target)
+    check_composition(target)
     check_display(target)

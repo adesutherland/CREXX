@@ -185,6 +185,33 @@ component left 100 800 Left
         triangle(spans, "right", [x + 2 * w / 3, y + h])
 
 
+def check_explicit_arrivals(vm, program, scratch):
+    source = scratch / "ports.diagram"
+    declarations = ("diagram 1 component\ninterface api 400 400 API\ncomponent a 20 0 A\n"
+                    "component b 250 0 B\ncomponent c 500 0 C\n")
+    rows = ["usage left a south api north", "usage middle b south api north", "usage right c south api north",
+            "realization quarter a south api north@25", "usage half b south api north@50 north@70",
+            "usage near c south api north@40"]
+    for idx, order in enumerate((rows, reversed(rows))):
+        source.write_text(declarations + "\n".join(order) + "\n", encoding="utf-8")
+        dest = scratch / f"ports-render-{idx}"
+        execute(vm, program, source, dest)
+        model, _ = read_render(dest)
+        api = next(n for n in model["nodes"] if n["id"] == "api")
+        spans = {span["id"]: span for span in model["spans"]}
+        for id_, f in (("left", .125), ("middle", .45), ("right", .75), ("half", .5), ("near", .4)):
+            x, y = spans[id_]["points"][-1]
+            assert math.isclose(x, api["x"] + api["width"] * f) and y == api["y"]
+        triangle(spans, "quarter", [api["x"] + api["width"] * .25, api["y"]])
+        assert spans["half"]["label"].endswith("north@70")
+    source.write_text(declarations + "usage u a south api north@15\nrealization v c south api north@15\n")
+    execute(vm, program, source, scratch / "duplicate-percent", "7: duplicate target arrival 'north@15' on 'api'")
+    for token in ("south@0", "south@100", "south@-5", "south@x"):
+        prefix = "usage u a south api "
+        source.write_text(declarations + prefix + token + "\n")
+        execute(vm, program, source, scratch / f"invalid-{token}", f"6:{len(prefix)+1}: ")
+
+
 def check_alternate_inputs(vm, program, scratch, original):
     operation = "+ recordReturnWithCondition(condition : String)"
     changed = scratch / "changed.uml"
@@ -275,6 +302,7 @@ def main(vm, program, examples, output):
         geometries[kind] = check_example(kind, destination)
     with tempfile.TemporaryDirectory(prefix="uml-structure-", dir=output) as directory:
         check_interface_arrivals(vm, program, Path(directory))
+        check_explicit_arrivals(vm, program, Path(directory))
         check_alternate_inputs(vm, program, Path(directory), geometries["class"])
     print("RXDIAGRAM_UML_STRUCTURE_OK")
 

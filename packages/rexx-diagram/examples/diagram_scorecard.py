@@ -116,11 +116,15 @@ def validate_profile(profile):
             raise ProfileError(f"{context}: {metric} needs two distinct edge IDs")
 
 
+def linear_srgb(color):
+    """Decode a six-digit sRGB swatch to its three linear-light channels."""
+    rgb = [int(color[start:start + 2], 16) / 255 for start in (1, 3, 5)]
+    return [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055)**2.4 for value in rgb]
+
+
 def luminance(color):
     # WCAG 2.2 relative luminance for opaque sRGB colors.
-    rgb = [int(color[start:start + 2], 16) / 255 for start in (1, 3, 5)]
-    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055)**2.4 for value in rgb]
-    return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+    return sum(value * weight for value, weight in zip(linear_srgb(color), (0.2126, 0.7152, 0.0722)))
 
 
 def presentation(family, attribute, default):

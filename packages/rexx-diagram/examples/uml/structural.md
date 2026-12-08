@@ -29,12 +29,19 @@ than 15 points between them for a generalization or realization triangle.
 The renderer draws straight spans at those attachments, so adjust coordinates
 and sides to clear other boxes and lines.
 
-In component diagrams, a single relationship arrives at the middle of the
-requested interface side. Multiple usage or realization tips on the same
-side are spaced evenly, leaving the same gap at each corner. The renderer
-orders tips left to right on north and south sides and top to bottom on
-east and west sides, using the source attachment projected along that edge.
-The case-sensitive relationship ID breaks ties.
+In component diagrams, use `SIDE@PERCENT` on the target interface to place a
+usage or realization tip at a specific point, for example `south@70`. Use a
+whole number from 1 to 99 without leading zeroes. North and south run from
+left to right, and east and west run from top to bottom. Two explicit tips
+cannot use the same percentage on the same side of an interface.
+
+A plain side name places a single automatic tip at the middle of the side.
+Multiple automatic tips on a side are spaced evenly, including the gaps at
+the corners. The renderer orders them by projecting the source attachment
+along the target edge, using the case-sensitive relationship ID to break ties.
+If an automatic position coincides with an explicit tip, the automatic tip
+moves to the middle of the free interval immediately before that position,
+keeping the automatic tips in order.
 
 Each `structure` fits around one or more of its `part` elements. A part's
 label needs a role and type separated by a colon. Class, deployment and

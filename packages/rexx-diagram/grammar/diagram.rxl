@@ -81,6 +81,7 @@ north: token
 east: token
 south: token
 west: token
+side_percent: token
 use_case: token
 system: token
 actor: token
@@ -221,6 +222,7 @@ scan: lexer input utf8
   east.lex: rule = 'east' then emit east
   south.lex: rule = 'south' then emit south
   west.lex: rule = 'west' then emit west
+  side_percent.lex: rule = ('north' | 'east' | 'south' | 'west') '@' nonzero digit? then emit side_percent
   use_case.lex: rule = 'use-case' then emit use_case
   system.lex: rule = 'system' then emit system
   actor.lex: rule = 'actor' then emit actor
@@ -308,7 +310,8 @@ parse: parser start document backend ll1
   class_auto: rule = class identifier label | class_member | (association | generalization) relation
   class_member: rule = (attribute | operation) identifier label
   component_body: rule = end_of_line trivia (component_statement end_of_line trivia)*
-  component_statement: rule = (component | interface) positioned | (usage | realization) explicit_relation
+  component_statement: rule = (component | interface) positioned
+    | (usage | realization) identifier identifier side identifier component_target_side label?
   composite_body: rule = end_of_line trivia (composite_statement end_of_line trivia)*
   composite_statement: rule = structure identifier label | part identifier coordinate coordinate identifier label
     | connector explicit_relation
@@ -324,6 +327,7 @@ parse: parser start document backend ll1
   positioned: rule = identifier coordinate coordinate label
   explicit_relation: rule = identifier identifier side identifier side label?
   side: rule = north | east | south | west
+  component_target_side: rule = side | side_percent
 
   use_case_body: rule = end_of_line trivia (use_case_statement end_of_line trivia)*
   use_case_statement: rule = system identifier label | (actor | use_case) cell label
@@ -375,7 +379,7 @@ parse: parser start document backend ll1
   /* Exact directive spellings can also be used as IDs and words in labels. */
   label: rule = (identifier | loose_word) word*
   word: rule = identifier | loose_word
-  loose_word: rule = comment_word | text_word | color | decimal | message_pair | message_chain
+  loose_word: rule = comment_word | text_word | color | decimal | message_pair | message_chain | side_percent
   identifier: rule = ascii_id | date_iso | version_one | positive_short | positive_long | unsigned_short | unsigned_long
     | negative_short | negative_long | keyword
   keyword: rule = diagram | graph | object | sequence | uml | theme | paint | routing | square | rounded | flowing
@@ -397,6 +401,7 @@ coordinate_error: diagnostic rule coordinate = 'expected one to four digits with
 unsigned_error: diagnostic rule unsigned_integer = 'expected one to four unsigned decimal digits; found {found}'
 message_number_error: diagnostic rule message_number = 'expected positive decimal integers separated by dots; found {found}'
 identifier_error: diagnostic rule identifier = 'expected an ID using ASCII letters, digits, hyphens or underscores; found {found}'
+component_target_side_error: diagnostic rule component_target_side = 'expected a side or side@percent with a percentage from 1 to 99; found {found}'
 label_error: diagnostic rule label = 'expected label text; found {found}'
 word_error: diagnostic rule word = 'expected a nonempty field; found {found}'
 date_error: diagnostic rule calendar_date = 'expected calendar date YYYY-MM-DD; found {found}'

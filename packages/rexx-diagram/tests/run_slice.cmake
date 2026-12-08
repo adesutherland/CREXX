@@ -148,6 +148,9 @@ if(MODE STREQUAL "review")
     consumer(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx" "${uml_dir}"
         RXDIAGRAM_SEQUENCE_OK ${diagram_source_libraries} "${diagram_sequence}")
     get_filename_component(component_build "${OUTPUT_ROOT}" DIRECTORY)
+    run("Box alignment, size and spacing evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_layout_aesthetics.py")
+    run("Interface arrival edit candidates" "${PYTHON}" "${SOURCE_ROOT}/tests/check_arrival_aesthetics.py")
+    run("Typography and palette evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_style_aesthetics.py")
     run("Whole-diagram inspection" "${PYTHON}" "${SOURCE_ROOT}/tests/check_scan.py" "${OUTPUT_ROOT}")
     run("Display-size graph and sequence readings" "${PYTHON}" "${SOURCE_ROOT}/tests/check_reading.py"
         "${parcel_dir}" "${uml_dir}" "${OUTPUT_ROOT}/profiles")

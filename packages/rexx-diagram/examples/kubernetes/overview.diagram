@@ -11,27 +11,27 @@ diagram 1 component
 // https://kubernetes.io/docs/concepts/containers/cri/
 
 // API client
-component kubectl 0 274 kubectl
+component kubectl 0 286 kubectl
 
 // Control plane
-component controller-manager 20 71 kube-controller-manager
-component scheduler 522 226 kube-scheduler
-interface kubernetes-api 254 226 Kubernetes API
-component api-server 510 0 kube-apiserver
-interface etcd-api 212 0 etcd API
+component controller-manager 0 143 kube-controller-manager
+component scheduler 616 286 kube-scheduler
+interface kubernetes-api 323 286 Kubernetes API
+component api-server 616 0 kube-apiserver
+interface etcd-api 323 0 etcd API
 component etcd 0 0 etcd
 
 // One worker node
-component kubelet 519 429 kubelet
-interface cri 223 429 CRI
+component kubelet 616 429 kubelet
+interface cri 323 429 CRI
 component runtime 0 429 Container runtime
 
 // For a Deployment, the Deployment and ReplicaSet controllers reconcile
 // through the API. The scheduler watches unbound Pods and publishes bindings.
-usage submit-deployment kubectl north kubernetes-api west apply Deployment
+usage submit-deployment kubectl east kubernetes-api west apply Deployment
 usage reconcile-workload controller-manager south kubernetes-api north create Pods
 usage bind-pods scheduler west kubernetes-api east bind Pods
-usage watch-pods kubelet north kubernetes-api south watch assigned Pods
+usage watch-pods kubelet north kubernetes-api south@70 watch assigned Pods
 realization serve-kubernetes-api api-server south kubernetes-api north
 usage persist-api-state api-server west etcd-api east persist API state
 realization serve-etcd-api etcd east etcd-api west

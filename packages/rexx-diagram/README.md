@@ -1117,6 +1117,59 @@ procedure covers installing a provider built by its user.
   abstract-graph experiments. Keep comprehension tasks and appearance review
   specific to the notation and the reading task. [Purchase et al., 2002](https://www.jgaa.info/index.php/jgaa/article/view/paper54)
 
+#### Measures for a client-facing diagram
+
+A useful report gives the reviewer a place to look and a question to answer.
+These design traditions motivate the measurements. The tolerance for calling
+two boxes nearly aligned is an engineering choice for this inspector.
+
+| Design question | Basis | What to inspect |
+| --- | --- | --- |
+| Do the parts share a visible order? | Vitruvius describes sizing parts relative to a common module. Swiss graphic designers used flexible grids to organise type and space. [Vitruvius, Book III](https://textbookofarchitecture.com/read/vitruvius/3/1) · [Poster House, The Swiss Grid](https://swissgrid.posterhouse.org/) | Inspect repeated edges and centres, almost-aligned boxes, and the clear gaps between adjacent peers. Check whether the extra space signals a genuine boundary. |
+| Is a proportion useful for this commission? | Ngo, Teo and Byrne model screen regularity, density and balance. Experimental work on rectangle preferences finds considerable individual variation. [Ngo et al.](https://doi.org/10.1016/S0020-0255(02)00404-8) · [McManus et al.](https://www.ucl.ac.uk/medical-education/sites/medical-education/files/2010-PACA-BeyondTheGoldenSection.pdf) | Read the actual frame and box aspect ratios. Use an explicit width-to-height target when the publication calls for one. A golden rectangle is one possible brief. |
+| Can readers distinguish names, types and captions at final size? | The US Web Design System uses a type scale and normalises sizes for the typeface. [USWDS font sizes](https://designsystem.digital.gov/design-tokens/typesetting/font-size/) | Compare fitted font sizes and weights among peers, heading-to-body ratios, visible glyph height and actual contrast. Different strings at the same size can have different ink heights. |
+| Does colour consistently encode a role? | ColorBrewer distinguishes palettes for categories, ordered values and divergence. WCAG treats contrast and reliance on colour as distinct accessibility questions. [ColorBrewer schemes](https://colorbrewer2.org/learnmore/schemes_full.html) · [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Use of colour](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html) | Inspect variations within a role, reused swatches and the weakest text or graphic against its actual backdrop. Check that a name, shape or stroke also identifies an important distinction. |
+
+Start an LLM review with the compact JSON from `assess --hints`. It gives the
+reading task, display size, suggested edits with stable IDs and outstanding
+reading checks. Use `--aesthetics` for the underlying observations, or omit
+both switches for the full reading report. Editable coordinates use points.
+Projected gaps, deviations, type sizes and visible ink use fitted CSS pixels.
+
+```sh
+view=cmake-build-debug/slice/kubernetes/overview-before
+cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
+    "$view/diagram.svg" "$view/diagram.json" --width 640 --hints
+```
+
+- `review_prompts` gives the marks and evidence for a possible edit. An
+  alignment hint supplies signed offsets to a shared guide. A spacing hint
+  gives candidate moves to equalise edge gaps while holding the outer boxes
+  fixed. An inferred column can be a coincidence. Check it against the purpose
+  in the profile.
+- For a straight UML usage arriving alone at the midpoint of an interface
+  side, the inspector tests a shorter, less oblique attachment on the same
+  side. The candidate keeps the source fixed and clears other box bounds and
+  connector centrelines. Its suggested Level L token, drawing coordinates
+  and projected saving let an LLM try that edit directly. Rerender to measure
+  the actual caption and arrowhead. Independent hints may interact.
+- `layout` gives horizontal and vertical guides, signed deviations, same-shape
+  peer dimensions, adjacent gaps in continuous rows and columns, frame
+  proportions and area-weighted box balance. The report includes the geometric
+  tolerances, exclusions and unavailable comparisons. Box coverage uses the
+  union of the eligible bounding rectangles and excludes label and connector ink.
+- `typography` describes font family, fitted size and weight by role, differences
+  among peers, heading/body ratios and observed glyph height. The rendered
+  measurements depend on the local fonts, browser and publication width.
+- `palette` lists the swatches drawn in each role, deviations from the peer
+  majority, and perceptual distances (ΔEOK) between solid role fills. Compare
+  a subtle colour drift with a deliberate accent. Text contrast uses the
+  rendered backdrop. [CSS Color 4 colour difference](https://www.w3.org/TR/css-color-4/#color-difference-OK)
+- A reading profile can optionally set `"preferred_canvas_ratio": [4, 3]`
+  for an actual documentation slot. The composition section reports the signed
+  difference between the drawing’s width/height and that target. Visual
+  preferences do not contribute to the reading profile's pass/fail counts.
+
 ### Inspecting the Service routes into Database
 
 The comparison target writes `slice/compare/database-inspection.svg`. Each
@@ -1464,7 +1517,13 @@ the figure to open the [placement activity](examples/kubernetes/scheduler.diagra
 It shows where a Pod can stay unbound, when a reservation must be released,
 and when the API records the selected node. The return link lands on the same
 component. Both pages include editable source, native SVG, geometry, reading
-questions and a scorecard. Networking, volumes and cluster provisioning are
+questions, LLM review hints and a scorecard. Select **Compare overview layouts**
+for the original and revised drawing. Switch on the controller’s guide to see
+the offset. A separate trial replays every suggested box move on the original
+and exposes the new caption occlusions. The gallery also renders the revised boxes with the watch connector
+centred, asks the inspector for a candidate, then passes that candidate through
+Level L and Rexx. Both sets of hints are linked beside the drawings.
+Networking, volumes and cluster provisioning are
 outside this workload trace. The upstream references describe the
 [Kubernetes components](https://kubernetes.io/docs/concepts/overview/components/)
 and [scheduling framework](https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/).
@@ -1605,6 +1664,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC20 | Done (local slice) | Recognise intended reporting trunks and compound ArchiMate endpoints in the reading scorecard. Diagnose split reporting bars and avoidable jogs below a manager, check symbol integrity and contrast, and retain findings for unrelated strokes. Compare the original and revised library examples at equal scale. |
 | AC21 | Done (local slice) | At a 640 CSS pixel documentation width the scorecard detects undersized legacy assignment dots. Both revised Service delivery dots meet the existing 4-pixel minimum, retain their source attachment and contrast, and preserve the other relationships. Compare both enterprise views at equal width and identify remaining reading issues. |
 | AC22 | Done (local slice) | A reader can trace a workload through a public system architecture, select the scheduler in the overview, follow a placement decision and a retry in the detail, and return to the same component. Verify the editable sources, projected relationships, navigation and readability at documentation width against the upstream architecture. |
+| AC23 | Done (local slice) | At the stated display width, an LLM can identify which peer boxes drift from common guides, how size and gaps vary, and which type or paint roles differ. The inspector reports measured edit candidates. Compare two editable, semantically identical Kubernetes overviews, replay a proposed connector attachment and verify that reading and navigation survive the edit. |
 
 ## Implementation steps
 
@@ -1864,6 +1924,15 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      for scheduling, link them by component ID and qualify the reader's path.
      Distribute coincident arrivals along a shared side of a UML component interface
      so usage chevrons and provider triangles retain distinct tips.
+   - **STEP08.9 — Done (local slice) (AC23).** Extend the public reading assessment with
+     alignment, peer dimensions, spacing rhythm, proportion, typography and
+     colour evidence. Use the Kubernetes overview for a same-width before
+     and after. Qualify small counterexamples and keep design preferences
+     advisory alongside the existing reading thresholds. Allow a component
+     relationship to name a percentage along its target interface side in
+     Level L. Preserve existing automatic arrivals. Have the inspector
+     propose a kubelet watch attachment, render the candidate, then verify
+     that only its connector changed and the arrival hint cleared.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

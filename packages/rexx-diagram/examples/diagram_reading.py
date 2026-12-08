@@ -16,6 +16,9 @@ from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
+from diagram_arrival_aesthetics import arrival_review
+from diagram_layout_aesthetics import layout_aesthetics
+from diagram_style_aesthetics import style_aesthetics
 from diagram_reporting import reporting_review
 from diagram_symbols import audit_symbols, validate_relationships
 from diagram_scorecard import check_outline
@@ -50,12 +53,18 @@ def read_json(path):
 
 def validate_profile(profile):
     fields = {"version", "id", "notation", "task", "viewport", "path", "thresholds"}
-    if not isinstance(profile, dict) or profile.keys() - {"connector_preferences", "archimate_relationships"} != fields:
+    optional = {"connector_preferences", "archimate_relationships", "preferred_canvas_ratio"}
+    if not isinstance(profile, dict) or profile.keys() - optional != fields:
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
     if not isinstance(profile["notation"], str) or profile["notation"] not in {*ALL_VIEWS, "graph"}:
         raise ValueError("Reading notation must be a supported diagram kind")
+    if "preferred_canvas_ratio" in profile:
+        ratio = profile["preferred_canvas_ratio"]
+        if (not isinstance(ratio, list) or len(ratio) != 2
+                or any(type(n) is not int or not 1 <= n <= 4096 for n in ratio)):
+            raise ValueError("preferred_canvas_ratio needs [width, height], integers from 1 to 4096")
     if "archimate_relationships" in profile:
         if profile["notation"] != "archimate":
             raise ValueError("ArchiMate relationships require an ArchiMate reading profile")
@@ -145,7 +154,7 @@ class Drawing:
             self.svg = ET.parse(svg).getroot()
         except ET.ParseError as error:
             raise ValueError(f"{svg}: {error}") from error
-        model = read_json(geometry)
+        model = self.model = read_json(geometry)
         if (not isinstance(model, dict) or type(model.get("version")) is not int
                 or model["version"] != 1 or model.get("units") != "pt"
                 or model.get("orientation") != "x-right-y-down"):
@@ -362,7 +371,7 @@ def measure(drawing, profile):
              "attachments": drawing.stroke_attachments.get(id_, [])}
             for id_ in drawing.path if id_ not in grouped or drawing.routes[id_].head != "none"
         ],
-        "caption_routes": list(drawing.routes) if drawing.symbols else None,
+        "caption_routes": list(drawing.routes) if drawing.symbols or profile["notation"] == "component" else None,
     }).replace("<", "\\u003c")
     page = (
         '<!doctype html><meta charset="utf-8">'
@@ -441,6 +450,50 @@ def connector_review(drawing, profile):
                           "arrow_midpoint_to_link_line_pt": normal_distance(middle),
                           "caption_baseline_to_link_line_pt": normal_distance(drawing.spans[id_]["label_position"])})
     return notes
+
+
+def composition_review(drawing, profile, browser):
+    scale = browser["scale"]
+    layout = layout_aesthetics(drawing.model, scale)
+    style = style_aesthetics(drawing.svg, drawing.model, browser["labels"], scale)
+    prompts = layout.pop("recommendations")
+    if profile["notation"] == "component":
+        prompts.extend(arrival_review(drawing.model, scale))
+    for label, ink in sorted(browser["labels"].items()):
+        if profile["notation"] == "component" and ink.get("route_contacts"):
+            prompts.append({"kind": "caption-on-connector", "label": label, "contacts": ink["route_contacts"],
+                            "suggestion": "Check the caption against these routes. Its halo can conceal a contact."})
+        fraction = ink.get("painted_fraction")
+        if fraction is not None and fraction < 1 and ink.get("clipped_bounds_px"):
+            prompts.append({"kind": "obscured-type", "label": label, "visible_ink_fraction": fraction,
+                            "suggestion": "Inspect this label at reading size. Later marks cover some of its ink."})
+    for role in style["typography"]["roles"]:
+        if role["style_deviation_ids"]:
+            common = max(role["style_variants"], key=lambda variant: variant["count"])
+            prompts.append({"kind": "typography", "role": role["role"], "labels": role["style_deviation_ids"],
+                            "peer_style": {k: v for k, v in common.items() if k != "ids"},
+                            "deviations": [v for v in role["style_variants"] if v != common],
+                            "suggestion": "Does this change in type communicate a different level or emphasis?"})
+    for role in style["palette"]["roles"]:
+        if role["deviation_ids"]:
+            prompts.append({"kind": "palette", "role": role["role"], "channel": role["channel"],
+                            "items": role["deviation_ids"], "majority_swatch": role["majority_swatch"],
+                            "deviations": role["deviations"],
+                            "suggestion": "Does this colour identify an intentional exception within the role?"})
+    if "preferred_canvas_ratio" in profile:
+        width, height = profile["preferred_canvas_ratio"]
+        canvas = layout["composition"]["canvas"]
+        actual = canvas["aspect_ratio"]
+        canvas["preferred_ratio"] = {
+            "width": width, "height": height, "actual_minus_target": actual - width / height,
+        }
+        slot_height = canvas["width_px"] * height / width
+        if abs(canvas["height_px"] - slot_height) >= 1:
+            prompts.append({"kind": "canvas-ratio", "preferred_ratio": [width, height], "actual_ratio": actual,
+                            "fitted_height_px": canvas["height_px"], "slot_height_px": slot_height,
+                            "suggestion": "Check how the drawing fits the intended publication slot."})
+    return {"scope": "Whole native drawing at the fitted width. Design observations are advisory.",
+            "review_prompts": prompts, "layout": layout, **style}
 
 
 def assess(svg: Path, geometry: Path, profile: dict) -> dict:
@@ -561,10 +614,22 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
         "ink_groups": [drawing.ink_groups[id_] for id_ in browser["groups"]],
         "nested_activations": drawing.nested_activations(),
         "appearance_advice": connector_review(drawing, profile),
+        "aesthetics": composition_review(drawing, profile, browser),
         "checks": checks,
         "counts": {status: sum(item["status"] == status for item in checks)
                    for status in ("pass", "fail", "unmeasured")},
     }
+
+
+def reading_findings(result):
+    return [{key: item[key] for key in ("id", "metric", "status", "value", "threshold", "units")}
+            for item in result["checks"] if item["status"] != "pass"]
+
+
+def reading_hints(result):
+    return {"version": result["version"], "task": result["profile"]["task"],
+            "notation": result["profile"]["notation"], "display": result["display"],
+            "review_prompts": result["aesthetics"]["review_prompts"], "reading_findings": reading_findings(result)}
 
 
 def run(args):
@@ -572,7 +637,14 @@ def run(args):
     if args.width is not None:
         validate_profile(profile)
         profile["viewport"]["width_px"] = args.width
-    return assess(args.svg, args.geometry, profile)
+    result = assess(args.svg, args.geometry, profile)
+    if args.hints:
+        return reading_hints(result)
+    if args.aesthetics:
+        report = {key: result[key] for key in ("version", "profile", "inputs", "display", "counts", "aesthetics")}
+        report["reading_findings"] = reading_findings(result)
+        return report
+    return result
 
 
 def bind(subparsers):
@@ -588,6 +660,12 @@ def bind(subparsers):
     parser.add_argument("geometry", type=Path, help="matching native geometry JSON")
     parser.add_argument("--width", type=int, metavar="CSS_PX",
                         help="fit to this width within the profile's height limit (1–4096 CSS pixels)")
+    detail = parser.add_mutually_exclusive_group()
+    detail.add_argument("--hints", action="store_true",
+                        help="return edit candidates with stable IDs and measured reasons, alongside reading findings")
+    detail.add_argument("--aesthetics", action="store_true",
+                        help="return layout, spacing, proportion, typography and palette observations "
+                             "with their witnesses and the reading-check counts")
     parser.set_defaults(handler=run)
 
 

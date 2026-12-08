@@ -1,0 +1,42 @@
+diagram 1 component
+// Purpose: Show how Kubernetes turns a workload declaration into containers on a worker.
+// Audience: Engineers learning how Kubernetes places a Pod.
+// Question: Where does kubectl submit a Deployment, and where is API state stored?
+// Question: Which components create Pods and bind them to nodes?
+// Question: How does a worker learn which Pods to run, and who provides CRI?
+// Sources
+// https://kubernetes.io/docs/concepts/overview/components/
+// https://kubernetes.io/docs/concepts/architecture/controller/
+// https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+// https://kubernetes.io/docs/concepts/containers/cri/
+
+// API client
+component kubectl 0 274 kubectl
+
+// Control plane
+component controller-manager 20 71 kube-controller-manager
+component scheduler 522 226 kube-scheduler
+interface kubernetes-api 254 226 Kubernetes API
+component api-server 510 0 kube-apiserver
+interface etcd-api 212 0 etcd API
+component etcd 0 0 etcd
+
+// One worker node
+component kubelet 519 429 kubelet
+interface cri 223 429 CRI
+component runtime 0 429 Container runtime
+
+// For a Deployment, the Deployment and ReplicaSet controllers reconcile
+// through the API. The scheduler watches unbound Pods and publishes bindings.
+usage submit-deployment kubectl north kubernetes-api west apply Deployment
+usage reconcile-workload controller-manager south kubernetes-api north create Pods
+usage bind-pods scheduler west kubernetes-api east bind Pods
+usage watch-pods kubelet north kubernetes-api south watch assigned Pods
+realization serve-kubernetes-api api-server south kubernetes-api north
+usage persist-api-state api-server west etcd-api east persist API state
+realization serve-etcd-api etcd east etcd-api west
+
+// The kubelet watches Pods assigned to its node, reports status through the
+// Kubernetes API and invokes the runtime locally over CRI.
+usage run-containers kubelet west cri east request start
+realization serve-cri runtime east cri west

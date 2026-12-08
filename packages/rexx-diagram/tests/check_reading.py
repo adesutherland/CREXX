@@ -121,7 +121,19 @@ def parcel_reading(parcel, profiles):
     general = read_json(profiles / "reading-graph.json")
     validate_profile(general)
     assert not general["path"]
-    original = assess(parcel / "ports.svg", parcel / "ports.json", profile)
+    for bad_ratio in ([4, 0], [True, 3], "4:3", [4]):
+        try:
+            validate_profile({**profile, "preferred_canvas_ratio": bad_ratio})
+        except ValueError as error:
+            assert "preferred_canvas_ratio" in str(error)
+        else:
+            raise AssertionError("Invalid ratio accepted")
+    original = assess(parcel / "ports.svg", parcel / "ports.json", {**profile, "preferred_canvas_ratio": [4, 3]})
+    canvas = original["aesthetics"]["layout"]["composition"]["canvas"]
+    assert canvas["preferred_ratio"] == {"width": 4, "height": 3, "actual_minus_target": canvas["aspect_ratio"] - 4 / 3}
+    ratio_hint, = [p for p in original["aesthetics"]["review_prompts"] if p["kind"] == "canvas-ratio"]
+    assert ratio_hint["slot_height_px"] == canvas["width_px"] * 3 / 4
+    assert ratio_hint["fitted_height_px"] == canvas["height_px"]
     index = check_index(original)
     assert original["eligible"]["path"] == profile["path"]
     assert len(original["eligible"]["labels"]) == 12
