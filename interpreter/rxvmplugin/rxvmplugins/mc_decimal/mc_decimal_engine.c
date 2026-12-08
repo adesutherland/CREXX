@@ -3156,7 +3156,25 @@ static void decimalPow_dn(decplugin *plugin, decContext *context, value *result,
     decNumber br;
     size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
     decNumber *res = mc_alloc_decNumber(req, &br);
-    decNumberPower(res, base, exponent, context);
+    decContext pow_ctx = *context;
+    pow_ctx.status = 0;
+    decNumberPower(res, base, exponent, &pow_ctx);
+    if ((pow_ctx.status & DEC_Invalid_context) &&
+        pow_ctx.digits > 0 && pow_ctx.digits <= DEC_MAX_MATH &&
+        (pow_ctx.emax > DEC_MAX_MATH || pow_ctx.emin < -DEC_MAX_MATH)) {
+        /*
+         * decNumberPower allows full ±999999999 emax/emin for integer exponents
+         * in [-1999999997, 999999999], whereas non-integer exponents evaluate
+         * exp(ln(base) * exponent) whose decCheckMath() requires
+         * |emax|, |emin| <= DEC_MAX_MATH (999999).
+         */
+        pow_ctx = *context;
+        pow_ctx.status = 0;
+        if (pow_ctx.emax > DEC_MAX_MATH) pow_ctx.emax = DEC_MAX_MATH;
+        if (pow_ctx.emin < -DEC_MAX_MATH) pow_ctx.emin = -DEC_MAX_MATH;
+        decNumberPower(res, base, exponent, &pow_ctx);
+    }
+    context->status |= pow_ctx.status;
     mc_store_decNumber(plugin, result, res);
     if (res != &br) free(res);
     check_signal_fast(plugin, context);

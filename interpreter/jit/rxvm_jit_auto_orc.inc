@@ -94,7 +94,8 @@ struct AutoHash128 {
 
 static void hash_proc_desc(AutoHash128 &h,
                            const rxvm_auto_proc_desc &d,
-                           const std::vector<uint8_t> &direct_callee_ok) {
+                           const std::vector<uint8_t> &direct_callee_ok,
+                           const uint8_t *callee_overrides_num) {
     h.pod(d.proc_id);
     h.pod(d.start_pc);
     h.pod(d.bytecode_span);
@@ -110,6 +111,11 @@ static void hash_proc_desc(AutoHash128 &h,
     h.pod(d.has_explicit_deopt);
     h.pod(d.memo_kind);
     h.pod(d.memo_bucket_mask);
+    h.pod(d.overrides_num_ctx);
+    if (d.overrides_num_ctx) {
+        h.pod(d.init_num_lo);
+        h.pod(d.init_num_hi);
+    }
     h.update(d.param_kinds, sizeof(d.param_kinds));
     if (d.reg_flags && d.nominal_slots) {
         h.update(d.reg_flags, d.nominal_slots);
@@ -144,7 +150,10 @@ static void hash_proc_desc(AutoHash128 &h,
         }
         if (ins.op == AUTO_OP_CALL_DIRECT) {
             uint8_t dl = (ins.aux < direct_callee_ok.size()) ? direct_callee_ok[ins.aux] : 0u;
+            uint8_t ov = (callee_overrides_num && ins.aux < RXVM_AUTO_MAX_PROCS)
+                ? callee_overrides_num[ins.aux] : 0u;
             h.pod(dl);
+            h.pod(ov);
         }
     }
     h.pod(d.jump_table_count);
@@ -177,7 +186,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 10u;
+    const uint32_t schema_ver = 11u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -188,11 +197,11 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
     h.pod(eff_cg_opt);
     h.pod(eff_ir_opt);
     h.update(batch.layout, sizeof(rxvm_auto_layout));
-    hash_proc_desc(h, d, direct_callee_ok);
+    hash_proc_desc(h, d, direct_callee_ok, batch.callee_overrides_num);
     const uint32_t leaf_cnt = static_cast<uint32_t>(leaves.size());
     h.pod(leaf_cnt);
     for (const auto *lf : leaves) {
-        hash_proc_desc(h, *lf, direct_callee_ok);
+        hash_proc_desc(h, *lf, direct_callee_ok, batch.callee_overrides_num);
     }
 
     char buf[96];
@@ -288,6 +297,7 @@ struct AutoProcLower {
     bool aot_hidden;
 
     llvm::IntegerType *i8;
+    llvm::IntegerType *i16;
     llvm::IntegerType *i32;
     llvm::IntegerType *i64;
     llvm::IntegerType *word;
@@ -308,6 +318,7 @@ struct AutoProcLower {
     llvm::Value *inc_cd_var = nullptr;
     llvm::Value *cur_num_lo = nullptr;
     llvm::Value *cur_num_hi = nullptr;
+    llvm::Value *is_mc_bool = nullptr;
 
     /* Memoization live entry state */
     llvm::Value *memo_tbl_val = nullptr;
@@ -340,7 +351,7 @@ struct AutoProcLower {
         : mod(m), ctx(m.getContext()), ir(ctx), md(ctx), batch(b),
           lay(*b.layout), desc(d), fn(f), batch_fns(fns), direct_callee_ok(direct_ok),
           aot_hidden(hidden),
-          i8(ir.getInt8Ty()), i32(ir.getInt32Ty()), i64(ir.getInt64Ty()),
+          i8(ir.getInt8Ty()), i16(ir.getInt16Ty()), i32(ir.getInt32Ty()), i64(ir.getInt64Ty()),
           word(ir.getIntNTy(static_cast<unsigned>(sizeof(size_t) * CHAR_BIT))),
           f64(ir.getDoubleTy()),
           ptr(llvm::PointerType::getUnqual(ctx)),
@@ -826,6 +837,253 @@ struct AutoProcLower {
         return nullptr;
     }
 
+    llvm::GlobalVariable *get_pow10_u64_gv() {
+        if (auto *gv = mod.getNamedGlobal("rxvm_dec_pow10_u64")) return gv;
+        static const uint64_t kPow10[20] = {
+            1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL,
+            100000ULL, 1000000ULL, 10000000ULL, 100000000ULL, 1000000000ULL,
+            10000000000ULL, 100000000000ULL, 1000000000000ULL, 10000000000000ULL,
+            100000000000000ULL, 1000000000000000ULL, 10000000000000000ULL,
+            100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL
+        };
+        auto *init = llvm::ConstantDataArray::get(ctx, llvm::ArrayRef<uint64_t>(kPow10, 20));
+        auto *gv = new llvm::GlobalVariable(
+            mod, init->getType(), true, llvm::GlobalValue::InternalLinkage,
+            init, "rxvm_dec_pow10_u64");
+        gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+        gv->setAlignment(llvm::Align(8));
+        return gv;
+    }
+
+    llvm::GlobalVariable *get_clz_guess_gv() {
+        if (auto *gv = mod.getNamedGlobal("rxvm_dec_clz_guess")) return gv;
+        static const uint8_t kGuess[64] = {
+            1,  1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  4,  5,  5,
+            5,  6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9,  10, 10,
+            10, 10, 11, 11, 11, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 15,
+            15, 15, 16, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19, 19, 19, 19
+        };
+        auto *init = llvm::ConstantDataArray::get(ctx, llvm::ArrayRef<uint8_t>(kGuess, 64));
+        auto *gv = new llvm::GlobalVariable(
+            mod, init->getType(), true, llvm::GlobalValue::InternalLinkage,
+            init, "rxvm_dec_clz_guess");
+        gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+        gv->setAlignment(llvm::Align(8));
+        return gv;
+    }
+
+    llvm::Value *emit_pow10_u64(llvm::Value *idx32) {
+        static const uint64_t kPow10[20] = {
+            1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL,
+            100000ULL, 1000000ULL, 10000000ULL, 100000000ULL, 1000000000ULL,
+            10000000000ULL, 100000000000ULL, 1000000000000ULL, 10000000000000ULL,
+            100000000000000ULL, 1000000000000000ULL, 10000000000000000ULL,
+            100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL
+        };
+        if (auto *ci = llvm::dyn_cast<llvm::ConstantInt>(idx32)) {
+            uint64_t idx = ci->getZExtValue();
+            if (idx < 20u) return ir.getInt64(kPow10[idx]);
+        }
+        auto *gv = get_pow10_u64_gv();
+        auto *ep = ir.CreateInBoundsGEP(gv->getValueType(), gv,
+                                        {ir.getInt64(0), ir.CreateZExt(idx32, i64)});
+        auto *ld = ir.CreateLoad(i64, ep);
+        ld->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
+        return ld;
+    }
+
+    llvm::Value *emit_count_digits_u64(llvm::Value *x) {
+        auto *x_nz = ir.CreateSelect(ir.CreateICmpEQ(x, ir.getInt64(0)), ir.getInt64(1), x);
+        auto *lz = ir.CreateIntrinsic(llvm::Intrinsic::ctlz, {i64}, {x_nz, ir.getTrue()});
+        auto *bit = ir.CreateXor(lz, ir.getInt64(63));
+        auto *gv = get_clz_guess_gv();
+        auto *gp = ir.CreateInBoundsGEP(gv->getValueType(), gv, {ir.getInt64(0), bit});
+        auto *g_ld = ir.CreateLoad(i8, gp);
+        g_ld->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
+        auto *g32 = ir.CreateZExt(g_ld, i32);
+        auto *p10 = emit_pow10_u64(g32);
+        auto *inc = ir.CreateZExt(ir.CreateICmpUGE(x, p10), i32);
+        return ir.CreateAdd(g32, inc);
+    }
+
+    llvm::Value *emit_v_clean_for_fast_dec(llvm::Value *cell) {
+        auto *refp = ir.CreateLoad(ptr, byte_gep(cell, lay.ref_payload_offset));
+        auto *natp = ir.CreateLoad(ptr, byte_gep(cell, lay.native_ops_offset));
+        auto *dvp = ir.CreateLoad(ptr, byte_gep(cell, lay.decimal_value_offset));
+        auto *or_p = ir.CreateOr(ir.CreateOr(ir.CreatePtrToInt(refp, i64),
+                                             ir.CreatePtrToInt(natp, i64)),
+                                 ir.CreatePtrToInt(dvp, i64));
+        return ir.CreateICmpEQ(or_p, ir.getInt64(0));
+    }
+
+    void emit_store_fast_dec(llvm::Value *cell, llvm::Value *exp16,
+                             llvm::Value *dig8, llvm::Value *fl8, llvm::Value *coeff64) {
+        ir.CreateStore(exp16, byte_gep(cell, lay.dec_fast_exp_offset));
+        ir.CreateStore(dig8, byte_gep(cell, lay.dec_fast_digits_offset));
+        ir.CreateStore(fl8, byte_gep(cell, lay.dec_fast_flags_offset));
+        ir.CreateStore(coeff64, byte_gep(cell, lay.dec_fast_coeff_offset));
+    }
+
+    llvm::Value *eval_dec_cmp_i1(uint8_t dec_subop, llvm::Value *lhs_s64, llvm::Value *rhs_s64) {
+        switch (static_cast<rxvm_auto_dec_subop>(dec_subop)) {
+            case AUTO_DEC_EQ:  return ir.CreateICmpEQ(lhs_s64, rhs_s64);
+            case AUTO_DEC_NE:  return ir.CreateICmpNE(lhs_s64, rhs_s64);
+            case AUTO_DEC_GT:  return ir.CreateICmpSGT(lhs_s64, rhs_s64);
+            case AUTO_DEC_GTE: return ir.CreateICmpSGE(lhs_s64, rhs_s64);
+            case AUTO_DEC_LT:  return ir.CreateICmpSLT(lhs_s64, rhs_s64);
+            case AUTO_DEC_LTE: return ir.CreateICmpSLE(lhs_s64, rhs_s64);
+            default:           return ir.getFalse();
+        }
+    }
+
+    llvm::Value *emit_fast_dec_cmp_operands(
+            uint8_t dec_subop,
+            llvm::Value *c1, llvm::Value *e1_32, llvm::Value *d1_32, llvm::Value *neg1,
+            llvm::Value *c2, llvm::Value *e2_32, llvm::Value *d2_32, llvm::Value *neg2) {
+        auto *eq_exp_bb = add_bb("dcmp.eqe");
+        auto *neq_exp_bb = add_bb("dcmp.neqe");
+        auto *done_bb = add_bb("dcmp.done");
+
+        auto *eq_or_z = ir.CreateOr(
+            ir.CreateICmpEQ(e1_32, e2_32),
+            ir.CreateOr(ir.CreateICmpEQ(c1, ir.getInt64(0)),
+                        ir.CreateICmpEQ(c2, ir.getInt64(0))));
+        ir.CreateCondBr(eq_or_z, eq_exp_bb, neq_exp_bb, hot_branch);
+
+        ir.SetInsertPoint(eq_exp_bb);
+        auto *sv1 = ir.CreateSelect(neg1, ir.CreateSub(ir.getInt64(0), c1), c1);
+        auto *sv2 = ir.CreateSelect(neg2, ir.CreateSub(ir.getInt64(0), c2), c2);
+        auto *r_eq = eval_dec_cmp_i1(dec_subop, sv1, sv2);
+        ir.CreateBr(done_bb);
+
+        ir.SetInsertPoint(neq_exp_bb);
+        auto *diff_sign = ir.CreateXor(neg1, neg2);
+        auto *ae1 = ir.CreateAdd(e1_32, d1_32);
+        auto *ae2 = ir.CreateAdd(e2_32, d2_32);
+        auto *ae_neq = ir.CreateICmpNE(ae1, ae2);
+        auto *e1_gt = ir.CreateICmpSGT(e1_32, e2_32);
+        auto *raw_d = ir.CreateSelect(e1_gt, ir.CreateSub(e1_32, e2_32), ir.CreateSub(e2_32, e1_32));
+        auto *clamped_d = ir.CreateSelect(ir.CreateICmpULT(raw_d, ir.getInt32(19)),
+                                          raw_d, ir.getInt32(18));
+        auto *p10 = emit_pow10_u64(clamped_d);
+        auto *sc1 = ir.CreateSelect(e1_gt, ir.CreateMul(c1, p10), c1);
+        auto *sc2 = ir.CreateSelect(e1_gt, c2, ir.CreateMul(c2, p10));
+        auto *mag_sc = ir.CreateSelect(
+            ir.CreateICmpUGT(sc1, sc2), ir.getInt32(1),
+            ir.CreateSelect(ir.CreateICmpULT(sc1, sc2), ir.getInt32(-1), ir.getInt32(0)));
+        auto *mag = ir.CreateSelect(
+            ae_neq,
+            ir.CreateSelect(ir.CreateICmpSGT(ae1, ae2), ir.getInt32(1), ir.getInt32(-1)),
+            mag_sc);
+        auto *same_s_cmp = ir.CreateSelect(neg1, ir.CreateSub(ir.getInt32(0), mag), mag);
+        auto *cmp32 = ir.CreateSelect(
+            diff_sign,
+            ir.CreateSelect(neg1, ir.getInt32(-1), ir.getInt32(1)),
+            same_s_cmp);
+        auto *r_neq = eval_dec_cmp_i1(dec_subop, ir.CreateSExt(cmp32, i64), ir.getInt64(0));
+        auto *neq_end = ir.GetInsertBlock();
+        ir.CreateBr(done_bb);
+
+        ir.SetInsertPoint(done_bb);
+        auto *phi = ir.CreatePHI(ir.getInt1Ty(), 2);
+        phi->addIncoming(r_eq, eq_exp_bb);
+        phi->addIncoming(r_neq, neq_end);
+        return phi;
+    }
+
+    void emit_try_inline_addsub(
+            uint8_t subop, llvm::Value *v0,
+            llvm::Value *c1, llvm::Value *e1_32, llvm::Value *d1_32, llvm::Value *s1,
+            llvm::Value *c2, llvm::Value *e2_32, llvm::Value *d2_32, llvm::Value *s2_raw,
+            llvm::Value *extra_ok, llvm::BasicBlock *slow_bb, llvm::BasicBlock *done_bb) {
+        auto *s2 = (subop == AUTO_DEC_SUB) ? ir.CreateNot(s2_raw) : s2_raw;
+        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+        auto *cur_dig = ir.CreateTrunc(nlo, i32);
+        auto *dig_ok = ir.CreateAnd(ir.CreateICmpSGE(cur_dig, ir.getInt32(1)),
+                                    ir.CreateICmpSLE(cur_dig, ir.getInt32(18)));
+        auto *e1_ok = ir.CreateAnd(ir.CreateICmpSGE(e1_32, ir.getInt32(-15000)),
+                                   ir.CreateICmpSLE(e1_32, ir.getInt32(15000)));
+        auto *e2_ok = ir.CreateAnd(ir.CreateICmpSGE(e2_32, ir.getInt32(-15000)),
+                                   ir.CreateICmpSLE(e2_32, ir.getInt32(15000)));
+        auto *swap = ir.CreateICmpSLT(e1_32, e2_32);
+        auto *ea = ir.CreateSelect(swap, e2_32, e1_32);
+        auto *eb = ir.CreateSelect(swap, e1_32, e2_32);
+        auto *da = ir.CreateSelect(swap, d2_32, d1_32);
+        auto *delta = ir.CreateSub(ea, eb);
+        auto *eq_e = ir.CreateICmpEQ(e1_32, e2_32);
+        auto *both_nz = ir.CreateAnd(ir.CreateICmpNE(c1, ir.getInt64(0)),
+                                     ir.CreateICmpNE(c2, ir.getInt64(0)));
+        auto *scale_ok = ir.CreateOr(
+            eq_e, ir.CreateAnd(both_nz, ir.CreateICmpSLE(ir.CreateAdd(da, delta), ir.getInt32(18))));
+        auto *clean_ok = emit_v_clean_for_fast_dec(v0);
+        auto *pre_ok = ir.CreateAnd(
+            ir.CreateAnd(extra_ok, dig_ok),
+            ir.CreateAnd(ir.CreateAnd(e1_ok, e2_ok), ir.CreateAnd(scale_ok, clean_ok)));
+
+        auto *calc_bb = add_bb("dadd.calc");
+        auto *store_bb = add_bb("dadd.store");
+        ir.CreateCondBr(pre_ok, calc_bb, slow_bb, hot_branch);
+
+        ir.SetInsertPoint(calc_bb);
+        auto *ca = ir.CreateSelect(swap, c2, c1);
+        auto *cb = ir.CreateSelect(swap, c1, c2);
+        auto *sa = ir.CreateSelect(swap, s2, s1);
+        auto *sb = ir.CreateSelect(swap, s1, s2);
+        auto *ca_sc = ir.CreateMul(ca, emit_pow10_u64(delta));
+        auto *same_s = ir.CreateICmpEQ(sa, sb);
+        auto *sum_c = ir.CreateAdd(ca_sc, cb);
+        auto *gt_c = ir.CreateICmpUGT(ca_sc, cb);
+        auto *eq_c = ir.CreateICmpEQ(ca_sc, cb);
+        auto *diff_c = ir.CreateSelect(gt_c, ir.CreateSub(ca_sc, cb), ir.CreateSub(cb, ca_sc));
+        auto *diff_s = ir.CreateSelect(eq_c, ir.getFalse(), ir.CreateSelect(gt_c, sa, sb));
+        auto *res_c = ir.CreateSelect(same_s, sum_c, diff_c);
+        auto *res_s = ir.CreateSelect(same_s, sa, diff_s);
+        auto *fits = ir.CreateICmpULT(res_c, emit_pow10_u64(cur_dig));
+        ir.CreateCondBr(fits, store_bb, slow_bb, hot_branch);
+
+        ir.SetInsertPoint(store_bb);
+        auto *res_d = ir.CreateTrunc(emit_count_digits_u64(res_c), i8);
+        auto *res_fl = ir.CreateSelect(res_s, ir.getInt8(static_cast<int8_t>(0x81)), ir.getInt8(0x01));
+        emit_store_fast_dec(v0, ir.CreateTrunc(eb, i16), res_d, res_fl, res_c);
+        ir.CreateBr(done_bb);
+    }
+
+    void emit_try_inline_mul(
+            llvm::Value *v0,
+            llvm::Value *c1, llvm::Value *e1_32, llvm::Value *d1_32, llvm::Value *s1,
+            llvm::Value *c2, llvm::Value *e2_32, llvm::Value *d2_32, llvm::Value *s2,
+            llvm::Value *extra_ok, llvm::BasicBlock *slow_bb, llvm::BasicBlock *done_bb) {
+        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+        auto *cur_dig = ir.CreateTrunc(nlo, i32);
+        auto *dig_ok = ir.CreateAnd(ir.CreateICmpSGE(cur_dig, ir.getInt32(1)),
+                                    ir.CreateICmpSLE(cur_dig, ir.getInt32(18)));
+        auto *e_sum = ir.CreateAdd(e1_32, e2_32);
+        auto *e_ok = ir.CreateAnd(ir.CreateICmpSGE(e_sum, ir.getInt32(-15000)),
+                                  ir.CreateICmpSLE(e_sum, ir.getInt32(15000)));
+        auto *d_sum = ir.CreateAdd(d1_32, d2_32);
+        auto *d_ok = ir.CreateICmpSLE(d_sum, ir.getInt32(19));
+        auto *clean_ok = emit_v_clean_for_fast_dec(v0);
+        auto *pre_ok = ir.CreateAnd(
+            ir.CreateAnd(extra_ok, dig_ok),
+            ir.CreateAnd(ir.CreateAnd(e_ok, d_ok), clean_ok));
+
+        auto *calc_bb = add_bb("dmul.calc");
+        auto *store_bb = add_bb("dmul.store");
+        ir.CreateCondBr(pre_ok, calc_bb, slow_bb, hot_branch);
+
+        ir.SetInsertPoint(calc_bb);
+        auto *prod = ir.CreateMul(c1, c2);
+        auto *fits = ir.CreateICmpULT(prod, emit_pow10_u64(cur_dig));
+        ir.CreateCondBr(fits, store_bb, slow_bb, hot_branch);
+
+        ir.SetInsertPoint(store_bb);
+        auto *res_d = ir.CreateTrunc(emit_count_digits_u64(prod), i8);
+        auto *res_s = ir.CreateXor(s1, s2);
+        auto *res_fl = ir.CreateSelect(res_s, ir.getInt8(static_cast<int8_t>(0x81)), ir.getInt8(0x01));
+        emit_store_fast_dec(v0, ir.CreateTrunc(e_sum, i16), res_d, res_fl, prod);
+        ir.CreateBr(done_bb);
+    }
+
     void lower() {
         const uint32_t n_slots = desc.nominal_slots;
         const uint32_t n_insts = desc.inst_count;
@@ -835,6 +1093,7 @@ struct AutoProcLower {
         is_leader[0] = 1;
         bool proc_needs_cpool = false;
         bool proc_needs_fslots = false;
+        bool proc_needs_dec = false;
         for (uint32_t r = 0; r < n_slots; ++r) {
             if (desc.fixed_slot_ptrs && desc.fixed_slot_ptrs[r] && is_used(r)) {
                 proc_needs_fslots = true;
@@ -844,6 +1103,10 @@ struct AutoProcLower {
         for (uint32_t i = 0; i < n_insts; ++i) {
             const auto &ins = desc.insts[i];
             if (ins.pc > max_pc) max_pc = ins.pc;
+            if (ins.op == AUTO_OP_DEC_UNARY || ins.op == AUTO_OP_DEC_RRR ||
+                ins.op == AUTO_OP_DEC_LIT || ins.op == AUTO_OP_BR_DEC_RR) {
+                proc_needs_dec = true;
+            }
             if (ins.op == AUTO_OP_LOAD_STR || ins.op == AUTO_OP_RET_STR ||
                 (ins.op == AUTO_OP_SEQ_CONST && ins.str_len > 8) ||
                 ins.op == AUTO_OP_REQ_FAST_CONST || ins.op == AUTO_OP_BGET_CONST ||
@@ -931,8 +1194,18 @@ struct AutoProcLower {
         }
         cur_num_lo = ir.CreateAlloca(i64, nullptr, "num.lo");
         cur_num_hi = ir.CreateAlloca(i32, nullptr, "num.hi");
-        ir.CreateStore(ir.CreateLoad(i64, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, num_lo))), cur_num_lo);
-        ir.CreateStore(ir.CreateLoad(i32, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, num_hi))), cur_num_hi);
+        if (desc.overrides_num_ctx) {
+            ir.CreateStore(ir.getInt64(desc.init_num_lo), cur_num_lo);
+            ir.CreateStore(ir.getInt32(desc.init_num_hi), cur_num_hi);
+        } else {
+            ir.CreateStore(ir.CreateLoad(i64, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, num_lo))), cur_num_lo);
+            ir.CreateStore(ir.CreateLoad(i32, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, num_hi))), cur_num_hi);
+        }
+        if (proc_needs_dec) {
+            auto *mc_ld = ir.CreateLoad(i8, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, is_builtin_mc)));
+            mc_ld->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
+            is_mc_bool = ir.CreateICmpNE(mc_ld, ir.getInt8(0));
+        }
         if (proc_needs_fslots) {
             auto *fp = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, fixed_slots) +
                                                            static_cast<size_t>(desc.proc_id) * sizeof(void *)));
@@ -1392,9 +1665,57 @@ struct AutoProcLower {
                     break;
                 }
                 case AUTO_OP_BR_DEC_RR: {
-                    flush_num_ctx();
                     auto *v1 = read_ptr(ins.r0, ins.pc, true);
                     auto *v2 = read_ptr(ins.r1, ins.pc, true);
+                    if (ins.subop != AUTO_DEC_NONE) {
+                        auto *fast_bb = add_bb("dbr.fast");
+                        auto *slow_bb = add_bb("dbr.slow");
+                        auto *join_bb = add_bb("dbr.join");
+                        auto *fl1 = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
+                        auto *fl2 = ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_flags_offset));
+                        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+                        auto *fuzz_z = ir.CreateICmpEQ(
+                            ir.CreateTrunc(ir.CreateLShr(nlo, 32), i32), ir.getInt32(0));
+                        auto *both_fast = ir.CreateICmpNE(
+                            ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0));
+                        ir.CreateCondBr(ir.CreateAnd(fuzz_z, both_fast), fast_bb, slow_bb, hot_branch);
+
+                        ir.SetInsertPoint(fast_bb);
+                        auto *c1 = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
+                        auto *c2 = ir.CreateLoad(i64, byte_gep(v2, lay.dec_fast_coeff_offset));
+                        auto *e1 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v1, lay.dec_fast_exp_offset)), i32);
+                        auto *e2 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v2, lay.dec_fast_exp_offset)), i32);
+                        auto *d1 = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_digits_offset)), i32);
+                        auto *d2 = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_digits_offset)), i32);
+                        auto *neg1 = ir.CreateICmpNE(ir.CreateAnd(fl1, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *neg2 = ir.CreateICmpNE(ir.CreateAnd(fl2, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *c_fast = emit_fast_dec_cmp_operands(
+                            ins.subop, c1, e1, d1, neg1, c2, e2, d2, neg2);
+                        auto *fast_end = ir.GetInsertBlock();
+                        ir.CreateBr(join_bb);
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        uint32_t packed = ins.aux | (4u << 24);
+                        auto *dr_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_rrr", dr_ty),
+                            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(packed),
+                             llvm::ConstantPointerNull::get(ptr), v1, v2});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        auto *c_slow = ir.CreateICmpNE(rc, ir.getInt32(0));
+                        auto *slow_end = ir.GetInsertBlock();
+                        ir.CreateBr(join_bb);
+
+                        ir.SetInsertPoint(join_bb);
+                        open = true;
+                        auto *c_phi = ir.CreatePHI(ir.getInt1Ty(), 2);
+                        c_phi->addIncoming(c_fast, fast_end);
+                        c_phi->addIncoming(c_slow, slow_end);
+                        cond_jump(c_phi, ins.target0, desc.insts[ins.target0].pc,
+                                  i + 1, i + 1 < n_insts ? desc.insts[i + 1].pc : ins.pc);
+                        break;
+                    }
+                    flush_num_ctx();
                     uint32_t packed = ins.aux | (4u << 24);
                     auto *dr_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
                     auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_rrr", dr_ty),
@@ -2574,7 +2895,7 @@ struct AutoProcLower {
                     ir.CreateCondBr(is_fast, fast_bb, slow_bb, hot_branch);
 
                     ir.SetInsertPoint(fast_bb);
-                    ir.CreateStore(ir.CreateLoad(i32, byte_gep(src, lay.dec_fast_exp_offset)),
+                    ir.CreateStore(ir.CreateLoad(i16, byte_gep(src, lay.dec_fast_exp_offset)),
                                    byte_gep(dst, lay.dec_fast_exp_offset));
                     ir.CreateStore(ir.CreateLoad(i8, byte_gep(src, lay.dec_fast_digits_offset)),
                                    byte_gep(dst, lay.dec_fast_digits_offset));
@@ -2593,9 +2914,130 @@ struct AutoProcLower {
                     break;
                 }
                 case AUTO_OP_DEC_UNARY: {
-                    flush_num_ctx();
                     emit_slot_write_epoch(ins.r0);
                     auto *v0 = read_ptr(ins.r0, ins.pc, true);
+                    const auto dsub = static_cast<rxvm_auto_dec_subop>(ins.subop);
+                    llvm::Value *mc_ok = is_mc_bool ? is_mc_bool : ir.getFalse();
+
+                    if (dsub == AUTO_DEC_LOAD_LIT && (ins.flags & 2u) != 0u) {
+                        int16_t lit_exp = static_cast<int16_t>(ins.target0 & 0xffffu);
+                        uint8_t lit_dig = static_cast<uint8_t>((ins.target0 >> 16) & 0xffu);
+                        uint8_t lit_fl = static_cast<uint8_t>((ins.target0 >> 24) & 0xffu);
+                        uint64_t lit_c = static_cast<uint64_t>(ins.imm);
+
+                        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+                        auto *cur_dig = ir.CreateTrunc(nlo, i32);
+                        auto *fast_ok = ir.CreateAnd(
+                            ir.CreateAnd(mc_ok, ir.CreateICmpSGE(cur_dig, ir.getInt32(lit_dig))),
+                            emit_v_clean_for_fast_dec(v0));
+
+                        auto *fast_bb = add_bb("dlit.fast");
+                        auto *slow_bb = add_bb("dlit.slow");
+                        auto *done_bb = add_bb("dlit.done");
+                        ir.CreateCondBr(fast_ok, fast_bb, slow_bb, hot_branch);
+
+                        ir.SetInsertPoint(fast_bb);
+                        emit_store_fast_dec(v0, ir.getInt16(lit_exp), ir.getInt8(lit_dig),
+                                            ir.getInt8(static_cast<int8_t>(lit_fl)), ir.getInt64(lit_c));
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        auto *du_ty = llvm::FunctionType::get(i32, {ptr, i32, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_unary", du_ty),
+                            {rt_arg, ir.getInt32(ins.aux), v0, cpool_ptr_at(ins.cpool_off)});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    if (dsub == AUTO_DEC_ITOD || dsub == AUTO_DEC_BTOD) {
+                        auto *iv = ir.CreateLoad(i64, byte_gep(v0, lay.int_offset));
+                        auto *fast_bb = add_bb("itod.fast");
+                        auto *slow_bb = add_bb("itod.slow");
+                        auto *done_bb = add_bb("itod.done");
+                        if (dsub == AUTO_DEC_BTOD) {
+                            auto *fast_ok = ir.CreateAnd(mc_ok, emit_v_clean_for_fast_dec(v0));
+                            ir.CreateCondBr(fast_ok, fast_bb, slow_bb, hot_branch);
+                            ir.SetInsertPoint(fast_bb);
+                            auto *bv = ir.CreateZExt(ir.CreateICmpNE(iv, ir.getInt64(0)), i64);
+                            emit_store_fast_dec(v0, ir.getInt16(0), ir.getInt8(1), ir.getInt8(0x01), bv);
+                            ir.CreateBr(done_bb);
+                        } else {
+                            auto *is_neg = ir.CreateICmpSLT(iv, ir.getInt64(0));
+                            auto *mag = ir.CreateSelect(is_neg, ir.CreateSub(ir.getInt64(0), iv), iv);
+                            auto *in_rng = ir.CreateICmpULE(mag, ir.getInt64(999999999999999999ULL));
+                            auto *fast_ok = ir.CreateAnd(ir.CreateAnd(mc_ok, in_rng),
+                                                         emit_v_clean_for_fast_dec(v0));
+                            ir.CreateCondBr(fast_ok, fast_bb, slow_bb, hot_branch);
+                            ir.SetInsertPoint(fast_bb);
+                            auto *dig8 = ir.CreateTrunc(emit_count_digits_u64(mag), i8);
+                            auto *fl8 = ir.CreateSelect(is_neg, ir.getInt8(static_cast<int8_t>(0x81)), ir.getInt8(0x01));
+                            emit_store_fast_dec(v0, ir.getInt16(0), dig8, fl8, mag);
+                            ir.CreateBr(done_bb);
+                        }
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        auto *du_ty = llvm::FunctionType::get(i32, {ptr, i32, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_unary", du_ty),
+                            {rt_arg, ir.getInt32(ins.aux), v0, llvm::ConstantPointerNull::get(ptr)});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    if (dsub == AUTO_DEC_DTOI || dsub == AUTO_DEC_DTOB) {
+                        auto *fl = ir.CreateLoad(i8, byte_gep(v0, lay.dec_fast_flags_offset));
+                        auto *coeff = ir.CreateLoad(i64, byte_gep(v0, lay.dec_fast_coeff_offset));
+                        auto *refp = ir.CreateLoad(ptr, byte_gep(v0, lay.ref_payload_offset));
+                        auto *natp = ir.CreateLoad(ptr, byte_gep(v0, lay.native_ops_offset));
+                        auto *no_pay = ir.CreateAnd(ir.CreateIsNull(refp), ir.CreateIsNull(natp));
+                        auto *is_act = ir.CreateICmpNE(ir.CreateAnd(fl, ir.getInt8(1)), ir.getInt8(0));
+                        llvm::Value *fast_ok = ir.CreateAnd(is_act, no_pay);
+                        if (dsub == AUTO_DEC_DTOI) {
+                            auto *exp16 = ir.CreateLoad(i16, byte_gep(v0, lay.dec_fast_exp_offset));
+                            auto *exp_ok = ir.CreateOr(ir.CreateICmpEQ(exp16, ir.getInt16(0)),
+                                                       ir.CreateICmpEQ(coeff, ir.getInt64(0)));
+                            fast_ok = ir.CreateAnd(fast_ok, exp_ok);
+                        }
+
+                        auto *fast_bb = add_bb("dtoi.fast");
+                        auto *slow_bb = add_bb("dtoi.slow");
+                        auto *done_bb = add_bb("dtoi.done");
+                        ir.CreateCondBr(fast_ok, fast_bb, slow_bb, hot_branch);
+
+                        ir.SetInsertPoint(fast_bb);
+                        if (dsub == AUTO_DEC_DTOB) {
+                            auto *bv = ir.CreateZExt(ir.CreateICmpNE(coeff, ir.getInt64(0)), i64);
+                            ir.CreateStore(bv, byte_gep(v0, lay.int_offset));
+                        } else {
+                            auto *is_neg = ir.CreateICmpNE(
+                                ir.CreateAnd(fl, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                            auto *ival = ir.CreateSelect(is_neg, ir.CreateSub(ir.getInt64(0), coeff), coeff);
+                            ir.CreateStore(ival, byte_gep(v0, lay.int_offset));
+                        }
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        auto *du_ty = llvm::FunctionType::get(i32, {ptr, i32, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_unary", du_ty),
+                            {rt_arg, ir.getInt32(ins.aux), v0, llvm::ConstantPointerNull::get(ptr)});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    flush_num_ctx();
                     llvm::Value *lit = (ins.flags & 1u)
                         ? cpool_ptr_at(ins.cpool_off)
                         : static_cast<llvm::Value *>(llvm::ConstantPointerNull::get(ptr));
@@ -2606,7 +3048,6 @@ struct AutoProcLower {
                     break;
                 }
                 case AUTO_OP_DEC_RRR: {
-                    flush_num_ctx();
                     const bool out_unboxed = ((ins.flags & 4u) != 0u) && is_unboxed(ins.r0);
                     if (!out_unboxed) emit_slot_write_epoch(ins.r0);
                     if (ins.flags & 64u) emit_slot_write_epoch(ins.r1);
@@ -2615,6 +3056,104 @@ struct AutoProcLower {
                         : read_ptr(ins.r0, ins.pc, true);
                     auto *v1 = read_ptr(ins.r1, ins.pc, true);
                     auto *v2 = read_ptr(ins.r2, ins.pc, true);
+                    const auto dsub = static_cast<rxvm_auto_dec_subop>(ins.subop);
+
+                    if (dsub >= AUTO_DEC_EQ && dsub <= AUTO_DEC_LTE) {
+                        auto *fl1 = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
+                        auto *fl2 = ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_flags_offset));
+                        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+                        auto *fuzz_z = ir.CreateICmpEQ(
+                            ir.CreateTrunc(ir.CreateLShr(nlo, 32), i32), ir.getInt32(0));
+                        auto *both_fast = ir.CreateICmpNE(
+                            ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0));
+                        llvm::Value *fast_ok = ir.CreateAnd(fuzz_z, both_fast);
+                        if (!out_unboxed) {
+                            auto *refp = ir.CreateLoad(ptr, byte_gep(v0, lay.ref_payload_offset));
+                            auto *natp = ir.CreateLoad(ptr, byte_gep(v0, lay.native_ops_offset));
+                            fast_ok = ir.CreateAnd(fast_ok, ir.CreateAnd(ir.CreateIsNull(refp), ir.CreateIsNull(natp)));
+                        }
+
+                        auto *fast_bb = add_bb("dcmp.fast");
+                        auto *slow_bb = add_bb("dcmp.slow");
+                        auto *done_bb = add_bb("dcmp.end");
+                        ir.CreateCondBr(fast_ok, fast_bb, slow_bb, hot_branch);
+
+                        ir.SetInsertPoint(fast_bb);
+                        auto *c1 = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
+                        auto *c2 = ir.CreateLoad(i64, byte_gep(v2, lay.dec_fast_coeff_offset));
+                        auto *e1 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v1, lay.dec_fast_exp_offset)), i32);
+                        auto *e2 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v2, lay.dec_fast_exp_offset)), i32);
+                        auto *d1 = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_digits_offset)), i32);
+                        auto *d2 = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_digits_offset)), i32);
+                        auto *neg1 = ir.CreateICmpNE(ir.CreateAnd(fl1, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *neg2 = ir.CreateICmpNE(ir.CreateAnd(fl2, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *cmp_b = emit_fast_dec_cmp_operands(
+                            ins.subop, c1, e1, d1, neg1, c2, e2, d2, neg2);
+                        auto *cmp64 = ir.CreateZExt(cmp_b, i64);
+                        if (out_unboxed) {
+                            if (ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0])
+                                ir.CreateStore(cmp64, unboxed_vars[ins.r0]);
+                        } else {
+                            ir.CreateStore(cmp64, byte_gep(v0, lay.int_offset));
+                        }
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        uint32_t packed = ins.aux | (static_cast<uint32_t>(out_unboxed ? 4u : 0u) << 24);
+                        auto *dr_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_rrr", dr_ty),
+                            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(packed),
+                             v0, v1, v2});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        if (out_unboxed && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
+                            ir.CreateStore(ir.CreateZExt(rc, i64), unboxed_vars[ins.r0]);
+                        }
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    if (!out_unboxed && (dsub == AUTO_DEC_ADD || dsub == AUTO_DEC_SUB || dsub == AUTO_DEC_MUL)) {
+                        auto *fl1 = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
+                        auto *fl2 = ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_flags_offset));
+                        auto *both_fast = ir.CreateICmpNE(
+                            ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0));
+                        auto *c1 = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
+                        auto *c2 = ir.CreateLoad(i64, byte_gep(v2, lay.dec_fast_coeff_offset));
+                        auto *e1 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v1, lay.dec_fast_exp_offset)), i32);
+                        auto *e2 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v2, lay.dec_fast_exp_offset)), i32);
+                        auto *d1 = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_digits_offset)), i32);
+                        auto *d2 = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_digits_offset)), i32);
+                        auto *s1 = ir.CreateICmpNE(ir.CreateAnd(fl1, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *s2 = ir.CreateICmpNE(ir.CreateAnd(fl2, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+
+                        auto *slow_bb = add_bb("drrr.slow");
+                        auto *done_bb = add_bb("drrr.done");
+                        if (dsub == AUTO_DEC_MUL) {
+                            emit_try_inline_mul(v0, c1, e1, d1, s1, c2, e2, d2, s2, both_fast, slow_bb, done_bb);
+                        } else {
+                            emit_try_inline_addsub(ins.subop, v0, c1, e1, d1, s1, c2, e2, d2, s2, both_fast, slow_bb, done_bb);
+                        }
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        uint32_t packed = ins.aux;
+                        auto *dr_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_rrr", dr_ty),
+                            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(packed),
+                             v0, v1, v2});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    flush_num_ctx();
                     uint32_t packed = ins.aux | (static_cast<uint32_t>(out_unboxed ? 4u : 0u) << 24);
                     auto *dr_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
                     auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_rrr", dr_ty),
@@ -2627,13 +3166,132 @@ struct AutoProcLower {
                     break;
                 }
                 case AUTO_OP_DEC_LIT: {
-                    flush_num_ctx();
                     const bool out_unboxed = ((ins.flags & 4u) != 0u) && is_unboxed(ins.r0);
                     if (!out_unboxed) emit_slot_write_epoch(ins.r0);
                     llvm::Value *v0 = out_unboxed
                         ? static_cast<llvm::Value *>(llvm::ConstantPointerNull::get(ptr))
                         : read_ptr(ins.r0, ins.pc, true);
                     auto *v1 = read_ptr(ins.r1, ins.pc, true);
+                    const auto dsub = static_cast<rxvm_auto_dec_subop>(ins.subop);
+                    const bool has_prelit = (ins.flags & 2u) != 0u;
+                    const bool lit_on_lhs = (ins.flags & 16u) != 0u;
+                    llvm::Value *mc_ok = is_mc_bool ? is_mc_bool : ir.getFalse();
+
+                    if (has_prelit && dsub >= AUTO_DEC_EQ && dsub <= AUTO_DEC_LTE) {
+                        int16_t lit_exp = static_cast<int16_t>(ins.target0 & 0xffffu);
+                        uint8_t lit_dig = static_cast<uint8_t>((ins.target0 >> 16) & 0xffu);
+                        uint8_t lit_fl = static_cast<uint8_t>((ins.target0 >> 24) & 0xffu);
+                        uint64_t lit_c = static_cast<uint64_t>(ins.imm);
+
+                        auto *fl_r = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
+                        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+                        auto *cur_dig = ir.CreateTrunc(nlo, i32);
+                        auto *fuzz_z = ir.CreateICmpEQ(
+                            ir.CreateTrunc(ir.CreateLShr(nlo, 32), i32), ir.getInt32(0));
+                        auto *r_fast = ir.CreateICmpNE(ir.CreateAnd(fl_r, ir.getInt8(1)), ir.getInt8(0));
+                        auto *lit_ok = ir.CreateAnd(mc_ok, ir.CreateICmpSGE(cur_dig, ir.getInt32(lit_dig)));
+                        llvm::Value *fast_ok = ir.CreateAnd(fuzz_z, ir.CreateAnd(r_fast, lit_ok));
+                        if (!out_unboxed) {
+                            auto *refp = ir.CreateLoad(ptr, byte_gep(v0, lay.ref_payload_offset));
+                            auto *natp = ir.CreateLoad(ptr, byte_gep(v0, lay.native_ops_offset));
+                            fast_ok = ir.CreateAnd(fast_ok, ir.CreateAnd(ir.CreateIsNull(refp), ir.CreateIsNull(natp)));
+                        }
+
+                        auto *fast_bb = add_bb("dcmpl.fast");
+                        auto *slow_bb = add_bb("dcmpl.slow");
+                        auto *done_bb = add_bb("dcmpl.end");
+                        ir.CreateCondBr(fast_ok, fast_bb, slow_bb, hot_branch);
+
+                        ir.SetInsertPoint(fast_bb);
+                        auto *c_r = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
+                        auto *e_r = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v1, lay.dec_fast_exp_offset)), i32);
+                        auto *d_r = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_digits_offset)), i32);
+                        auto *neg_r = ir.CreateICmpNE(ir.CreateAnd(fl_r, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *c_l = ir.getInt64(lit_c);
+                        auto *e_l = ir.getInt32(static_cast<int32_t>(lit_exp));
+                        auto *d_l = ir.getInt32(static_cast<int32_t>(lit_dig));
+                        auto *neg_l = ((lit_fl & 0x80u) != 0u) ? ir.getTrue() : ir.getFalse();
+                        auto *cmp_b = lit_on_lhs
+                            ? emit_fast_dec_cmp_operands(ins.subop, c_l, e_l, d_l, neg_l, c_r, e_r, d_r, neg_r)
+                            : emit_fast_dec_cmp_operands(ins.subop, c_r, e_r, d_r, neg_r, c_l, e_l, d_l, neg_l);
+                        auto *cmp64 = ir.CreateZExt(cmp_b, i64);
+                        if (out_unboxed) {
+                            if (ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0])
+                                ir.CreateStore(cmp64, unboxed_vars[ins.r0]);
+                        } else {
+                            ir.CreateStore(cmp64, byte_gep(v0, lay.int_offset));
+                        }
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        auto *lit = cpool_ptr_at(ins.cpool_off);
+                        uint32_t packed = ins.aux | (static_cast<uint32_t>(out_unboxed ? 4u : 0u) << 24);
+                        auto *dl_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_lit", dl_ty),
+                            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(packed),
+                             v0, v1, lit});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        if (out_unboxed && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
+                            ir.CreateStore(ir.CreateZExt(rc, i64), unboxed_vars[ins.r0]);
+                        }
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    if (has_prelit && !out_unboxed &&
+                        (dsub == AUTO_DEC_ADD || dsub == AUTO_DEC_SUB || dsub == AUTO_DEC_MUL)) {
+                        int16_t lit_exp = static_cast<int16_t>(ins.target0 & 0xffffu);
+                        uint8_t lit_dig = static_cast<uint8_t>((ins.target0 >> 16) & 0xffu);
+                        uint8_t lit_fl = static_cast<uint8_t>((ins.target0 >> 24) & 0xffu);
+                        uint64_t lit_c = static_cast<uint64_t>(ins.imm);
+
+                        auto *fl_r = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
+                        auto *nlo = ir.CreateLoad(i64, cur_num_lo);
+                        auto *cur_dig = ir.CreateTrunc(nlo, i32);
+                        auto *r_fast = ir.CreateICmpNE(ir.CreateAnd(fl_r, ir.getInt8(1)), ir.getInt8(0));
+                        auto *extra_ok = ir.CreateAnd(r_fast, ir.CreateAnd(
+                            mc_ok, ir.CreateICmpSGE(cur_dig, ir.getInt32(lit_dig))));
+
+                        auto *c_r = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
+                        auto *e_r = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v1, lay.dec_fast_exp_offset)), i32);
+                        auto *d_r = ir.CreateZExt(ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_digits_offset)), i32);
+                        auto *s_r = ir.CreateICmpNE(ir.CreateAnd(fl_r, ir.getInt8(static_cast<int8_t>(0x80))), ir.getInt8(0));
+                        auto *c_l = ir.getInt64(lit_c);
+                        auto *e_l = ir.getInt32(static_cast<int32_t>(lit_exp));
+                        auto *d_l = ir.getInt32(static_cast<int32_t>(lit_dig));
+                        auto *s_l = ((lit_fl & 0x80u) != 0u) ? ir.getTrue() : ir.getFalse();
+
+                        auto *slow_bb = add_bb("dlit.op.slow");
+                        auto *done_bb = add_bb("dlit.op.done");
+                        if (dsub == AUTO_DEC_MUL) {
+                            emit_try_inline_mul(v0, c_r, e_r, d_r, s_r, c_l, e_l, d_l, s_l, extra_ok, slow_bb, done_bb);
+                        } else if (lit_on_lhs) {
+                            emit_try_inline_addsub(ins.subop, v0, c_l, e_l, d_l, s_l, c_r, e_r, d_r, s_r, extra_ok, slow_bb, done_bb);
+                        } else {
+                            emit_try_inline_addsub(ins.subop, v0, c_r, e_r, d_r, s_r, c_l, e_l, d_l, s_l, extra_ok, slow_bb, done_bb);
+                        }
+
+                        ir.SetInsertPoint(slow_bb);
+                        flush_num_ctx();
+                        auto *lit = cpool_ptr_at(ins.cpool_off);
+                        uint32_t packed = ins.aux;
+                        auto *dl_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
+                        auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_lit", dl_ty),
+                            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc), ir.getInt32(packed),
+                             v0, v1, lit});
+                        guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
+                        ir.CreateBr(done_bb);
+
+                        ir.SetInsertPoint(done_bb);
+                        open = true;
+                        break;
+                    }
+
+                    flush_num_ctx();
                     auto *lit = cpool_ptr_at(ins.cpool_off);
                     uint32_t packed = ins.aux | (static_cast<uint32_t>(out_unboxed ? 4u : 0u) << 24);
                     auto *dl_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
@@ -2707,7 +3365,12 @@ struct AutoProcLower {
                         }
                     }
 
-                    flush_num_ctx();
+                    const bool callee_ov_num = (callee_id < RXVM_AUTO_MAX_PROCS &&
+                                                batch.callee_overrides_num != nullptr &&
+                                                batch.callee_overrides_num[callee_id] != 0u);
+                    if (!callee_ov_num) {
+                        flush_num_ctx();
+                    }
                     const bool res_unboxed = (ins.r0 == UINT32_MAX) || is_any_unboxed(ins.r0);
                     llvm::Value *callee_ret_cell = llvm::ConstantPointerNull::get(ptr);
                     if (ins.r0 != UINT32_MAX && !res_unboxed) {
@@ -2732,6 +3395,9 @@ struct AutoProcLower {
                             {rt_arg, callee_ret_cell, call_argc, cargs[0], cargs[1], cargs[2], cargs[3]});
                         ir.CreateBr(join_c);
                         ir.SetInsertPoint(cold_c);
+                        if (callee_ov_num) {
+                            flush_num_ctx();
+                        }
                         auto *cty = llvm::FunctionType::get(i64, {ptr, i32, i32, i32, ptr, i64, ptr, ptr, ptr, ptr}, false);
                         auto *r_cold = ir.CreateCall(ext_cb("rxvm_auto_cb_call_cold", cty),
                             {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(return_pc), ir.getInt32(callee_id),
@@ -2772,7 +3438,9 @@ struct AutoProcLower {
                     if ((ins.flags & 64u) && ins.r1 != UINT32_MAX && !is_any_unboxed(ins.r1)) {
                         emit_slot_write_epoch(ins.r1);
                     }
-                    flush_num_ctx();
+                    if ((ins.flags & 8u) != 0u) {
+                        flush_num_ctx();
+                    }
                     const bool out_unboxed = (ins.r0 != UINT32_MAX && (ins.flags & 4u) && is_unboxed(ins.r0));
                     if (out_unboxed && ins.r0 < unboxed_vars.size() && unboxed_vars[ins.r0]) {
                         ir.CreateStore(ir.CreateLoad(i64, unboxed_vars[ins.r0]),

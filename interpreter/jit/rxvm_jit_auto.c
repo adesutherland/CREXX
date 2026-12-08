@@ -98,9 +98,12 @@ typedef struct auto_proc_slot {
     uint8_t eff_bucket_mask;
     uint8_t has_driver_loop;
     uint8_t driver_loop_checked;
+    uint8_t overrides_num_ctx;
     uint8_t eff_param_kinds[4];
     uint16_t call_edge_count;
     uint16_t reject_reason;
+    uint32_t init_num_hi;
+    uint64_t init_num_lo;
     auto_purity_edge *call_edges;
     uint32_t owned_locals;
     uint32_t arg_reg;
@@ -144,6 +147,7 @@ struct rxvm_jit_auto_state {
     uint32_t proc_count;
     auto_proc_slot procs[RXVM_AUTO_MAX_PROCS];
     uint8_t compiled_has_deopt[RXVM_AUTO_MAX_PROCS];
+    uint8_t proc_overrides_num[RXVM_AUTO_MAX_PROCS];
     void **owned_fixed_slots[RXVM_AUTO_MAX_PROCS];
 
     uint64_t total_heat;
@@ -249,6 +253,105 @@ static size_t fmt_word_width(const char *fmt) {
     return fmt ? (1u + strlen(fmt)) : 1u;
 }
 
+static int collect_jtable_targets(const string_constant *tbl, size_t inst_size,
+                                  uint32_t start, uint32_t end, uint32_t ft_pc,
+                                  uint32_t **out_pcs, uint32_t *out_count);
+
+static void detect_proc_entry_num_override(rxvm_jit_auto_state *st, auto_proc_slot *s) {
+    const proc_runtime *p = s->proc;
+    const module *m = s->mod;
+    if (!p || !m || !p->binarySpace || p->start == SIZE_MAX ||
+        p->end <= p->start || p->end > p->binarySpace->inst_size) {
+        return;
+    }
+    const bin_code *code = p->binarySpace->binary;
+    size_t pc = p->start;
+    size_t steps = 0;
+    size_t num_pc = SIZE_MAX;
+    uint64_t num_lo = 0;
+    uint32_t num_hi = 0;
+
+    while (pc < p->end && steps < 8u) {
+        unsigned op = code[pc].instruction.opcode;
+        if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) return;
+        size_t w = fmt_word_width(g_op_info[op].fmt);
+        if (pc + w > p->end) return;
+
+        if (op == OP_CNOP) {
+            pc += w;
+            steps++;
+            continue;
+        }
+        if (op == OP_CHECKINIT_REG) {
+            if (code[pc + 1u].index >= s->nominal_slots) return;
+            pc += w;
+            steps++;
+            continue;
+        }
+        if (op == OP_NUMSCI_INT_INT_INT || op == OP_NUMENG_INT_INT_INT) {
+            int64_t dig = code[pc + 1u].iconst;
+            int64_t cas = code[pc + 2u].iconst;
+            int64_t std = code[pc + 3u].iconst;
+            if (dig < 5 || dig > INT32_MAX || cas < 1 || cas > 2 || std < 1 || std > 2)
+                return;
+            uint32_t form = (op == OP_NUMENG_INT_INT_INT) ? 2u : 1u;
+            num_lo = (uint64_t)(uint32_t)dig;
+            num_hi = (form & 0xffu) |
+                     (((uint32_t)cas & 0xffu) << 8) |
+                     (((uint32_t)std & 0xffu) << 16);
+            num_pc = pc;
+            break;
+        }
+        return;
+    }
+    if (num_pc == SIZE_MAX) return;
+
+    if (num_pc > p->start) {
+        /* Ensure no branch or jump-table target lands inside (start, num_pc]. */
+        const unsigned char *cpool = m->segment.const_pool;
+        for (size_t cpc = p->start; cpc < p->end; ) {
+            unsigned op = code[cpc].instruction.opcode;
+            if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) return;
+            const char *fmt = g_op_info[op].fmt;
+            size_t w = fmt_word_width(fmt);
+            if (cpc + w > p->end) return;
+            for (size_t k = 0; fmt[k]; ++k) {
+                if (fmt[k] == 'L') {
+                    size_t tgt = code[cpc + k + 1u].index;
+                    if (tgt > p->start && tgt <= num_pc) return;
+                }
+            }
+            if (op == OP_JUMPI_REG_BINARY || op == OP_JUMPB_REG_BINARY ||
+                op == OP_JUMPR_REG_BINARY || op == OP_JUMPS_REG_BINARY) {
+                if (!cpool) return;
+                const string_constant *tbl = (const string_constant *)(cpool + code[cpc + 2u].index);
+                uint32_t *jt_pcs = NULL;
+                uint32_t jt_n = 0;
+                if (!collect_jtable_targets(tbl, p->binarySpace->inst_size,
+                                            (uint32_t)p->start, (uint32_t)p->end,
+                                            (uint32_t)(cpc + w), &jt_pcs, &jt_n)) {
+                    return;
+                }
+                for (uint32_t ji = 0; ji < jt_n; ++ji) {
+                    if (jt_pcs[ji] > p->start && jt_pcs[ji] <= num_pc) {
+                        free(jt_pcs);
+                        return;
+                    }
+                }
+                free(jt_pcs);
+            }
+            cpc += w;
+        }
+    }
+
+    s->overrides_num_ctx = 1u;
+    s->init_num_lo = num_lo;
+    s->init_num_hi = num_hi;
+    if (s->proc_id < RXVM_AUTO_MAX_PROCS) {
+        st->proc_overrides_num[s->proc_id] = 1u;
+    }
+}
+
 static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
     if (!proc || !proc->binarySpace || !proc->binarySpace->module ||
         proc->binarySpace->module->native || proc->start == SIZE_MAX) {
@@ -293,6 +396,7 @@ static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
         s->state = AUTO_PROC_REJECTED;
     } else {
         s->state = AUTO_PROC_ELIGIBLE;
+        detect_proc_entry_num_override(st, s);
     }
     return id;
 }
@@ -2288,6 +2392,139 @@ static int collect_jtable_targets(const string_constant *tbl, size_t inst_size,
     return 1;
 }
 
+/*
+ * Pre-parse clean finite 1..18-digit decimal literals at decode time so JIT/AOT
+ * can emit immediate Tier-1 62-bit fast-decimal metadata with zero string scan.
+ * Packed meta layout: uint16_t(int16_t(exp)) | (uint8_t(digits) << 16) | (uint8_t(flags) << 24).
+ */
+static int auto_try_preparse_fast_dec_lit(const char *str, uint32_t len,
+                                          uint64_t *out_coeff, uint32_t *out_packed_meta) {
+    if (!str || len == 0u || str[len] != '\0') return 0;
+    uint32_t i = 0u;
+    int neg = 0;
+    if (str[i] == '-') {
+        neg = 1;
+        i++;
+    } else if (str[i] == '+') {
+        i++;
+    }
+    if (i >= len) return 0;
+
+    uint64_t coeff = 0ULL;
+    int sig_digits = 0;
+    int frac_digits = 0;
+    int seen_dot = 0;
+    int has_digit = 0;
+
+    while (i < len) {
+        unsigned int d = (unsigned int)(unsigned char)str[i] - (unsigned int)'0';
+        if (d <= 9u) {
+            has_digit = 1;
+            if (seen_dot) {
+                if (frac_digits > 15000) return 0;
+                frac_digits++;
+            }
+            if (!(sig_digits == 0 && d == 0u)) {
+                if (sig_digits >= 18) return 0;
+                coeff = coeff * 10ULL + (uint64_t)d;
+                sig_digits++;
+            }
+            i++;
+            continue;
+        }
+        if (str[i] == '.' && !seen_dot) {
+            seen_dot = 1;
+            i++;
+            continue;
+        }
+        break;
+    }
+    if (!has_digit) return 0;
+
+    int64_t exp_val = 0;
+    if (i < len) {
+        if (str[i] != 'e' && str[i] != 'E') return 0;
+        i++;
+        if (i >= len) return 0;
+        int nege = 0;
+        if (str[i] == '-') {
+            nege = 1;
+            i++;
+        } else if (str[i] == '+') {
+            i++;
+        }
+        if (i >= len) return 0;
+        unsigned int ed = (unsigned int)(unsigned char)str[i] - (unsigned int)'0';
+        if (ed > 9u) return 0;
+        while (i < len) {
+            ed = (unsigned int)(unsigned char)str[i] - (unsigned int)'0';
+            if (ed > 9u) return 0;
+            exp_val = exp_val * 10 + (int64_t)ed;
+            if (exp_val > 30000) return 0;
+            i++;
+        }
+        if (nege) exp_val = -exp_val;
+    }
+
+    int64_t final_exp = exp_val - (int64_t)frac_digits;
+    if (final_exp < -15000 || final_exp > 15000) return 0;
+
+    uint8_t eff_digits = (sig_digits == 0) ? 1u : (uint8_t)sig_digits;
+    uint8_t fl = (uint8_t)(RXVM_DEC_FAST_ACTIVE | (neg ? RXVM_DEC_FAST_NEG : 0u));
+    *out_coeff = coeff;
+    *out_packed_meta = (uint32_t)(uint16_t)(int16_t)final_exp |
+                       ((uint32_t)eff_digits << 16) |
+                       ((uint32_t)fl << 24);
+    return 1;
+}
+
+static uint8_t auto_dec_subop_of(unsigned op) {
+    switch (op) {
+        case OP_LOAD_REG_DECIMAL: return AUTO_DEC_LOAD_LIT;
+        case OP_ITOD_REG:         return AUTO_DEC_ITOD;
+        case OP_BTOD_REG:         return AUTO_DEC_BTOD;
+        case OP_DTOI_REG:         return AUTO_DEC_DTOI;
+        case OP_DTOB_REG:         return AUTO_DEC_DTOB;
+        case OP_DADD_REG_REG_REG:
+        case OP_DADD_REG_REG_DECIMAL:
+            return AUTO_DEC_ADD;
+        case OP_DSUB_REG_REG_REG:
+        case OP_DSUB_REG_REG_DECIMAL:
+        case OP_DSUB_REG_DECIMAL_REG:
+            return AUTO_DEC_SUB;
+        case OP_DMULT_REG_REG_REG:
+        case OP_DMULT_REG_REG_DECIMAL:
+            return AUTO_DEC_MUL;
+        case OP_DEQ_REG_REG_REG:
+        case OP_DEQ_REG_REG_DECIMAL:
+        case OP_DEQBR_ID_REG_REG:
+            return AUTO_DEC_EQ;
+        case OP_DNE_REG_REG_REG:
+        case OP_DNE_REG_REG_DECIMAL:
+            return AUTO_DEC_NE;
+        case OP_DGT_REG_REG_REG:
+        case OP_DGT_REG_REG_DECIMAL:
+        case OP_DGT_REG_DECIMAL_REG:
+        case OP_DGTBR_ID_REG_REG:
+            return AUTO_DEC_GT;
+        case OP_DGTE_REG_REG_REG:
+        case OP_DGTE_REG_REG_DECIMAL:
+        case OP_DGTE_REG_DECIMAL_REG:
+            return AUTO_DEC_GTE;
+        case OP_DLT_REG_REG_REG:
+        case OP_DLT_REG_REG_DECIMAL:
+        case OP_DLT_REG_DECIMAL_REG:
+        case OP_DLTBR_ID_REG_REG:
+            return AUTO_DEC_LT;
+        case OP_DLTE_REG_REG_REG:
+        case OP_DLTE_REG_REG_DECIMAL:
+        case OP_DLTE_REG_DECIMAL_REG:
+            return AUTO_DEC_LTE;
+        default:
+            return AUTO_DEC_NONE;
+    }
+}
+
 static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                             rxvm_auto_proc_desc *out, decoded_proc_arena *arena) {
     memset(out, 0, sizeof(*out));
@@ -3609,6 +3846,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->target0 = (uint32_t)code[pc + 1].index;
                 ins->r0 = (uint32_t)code[pc + 2].index;
                 ins->r1 = (uint32_t)code[pc + 3].index;
+                ins->subop = auto_dec_subop_of(op);
                 ins->aux = (op == OP_DGTBR_ID_REG_REG) ? OP_DGT_REG_REG_REG :
                            (op == OP_DLTBR_ID_REG_REG) ? OP_DLT_REG_REG_REG : OP_DEQ_REG_REG_REG;
                 break;
@@ -4506,6 +4744,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_DTOF_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_UNARY);
                 ins->aux = op;
+                ins->subop = auto_dec_subop_of(op);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 if (op == OP_LOAD_REG_DECIMAL) {
                     string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
@@ -4513,6 +4752,13 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     ins->str_ptr = cs->string;
                     ins->str_len = (uint32_t)cs->string_len;
                     ins->flags = 1u;
+                    uint64_t lit_c = 0;
+                    uint32_t lit_m = 0;
+                    if (auto_try_preparse_fast_dec_lit(cs->string, (uint32_t)cs->string_len, &lit_c, &lit_m)) {
+                        ins->flags |= 2u;
+                        ins->imm = (int64_t)lit_c;
+                        ins->target0 = lit_m;
+                    }
                 }
                 break;
             }
@@ -4532,6 +4778,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_DEXTR_REG_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_RRR);
                 ins->aux = op;
+                ins->subop = auto_dec_subop_of(op);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 ins->r2 = (uint32_t)code[pc + 3].index;
@@ -4559,6 +4806,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 string_constant *cs = (string_constant *)(cpool + code[pc + 3].index);
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_LIT);
                 ins->aux = op;
+                ins->subop = auto_dec_subop_of(op);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 ins->cpool_off = (uint32_t)(code[pc + 3].index + offsetof(string_constant, string));
@@ -4567,8 +4815,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 if (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED) {
                     ins->flags |= 4u;
                 }
-                if (op == OP_DEXTR_REG_REG_REG) {
-                    ins->flags |= 64u;
+                if (ins->subop != AUTO_DEC_NONE) {
+                    uint64_t lit_c = 0;
+                    uint32_t lit_m = 0;
+                    if (auto_try_preparse_fast_dec_lit(cs->string, (uint32_t)cs->string_len, &lit_c, &lit_m)) {
+                        ins->flags |= 2u;
+                        ins->imm = (int64_t)lit_c;
+                        ins->target0 = lit_m;
+                    }
                 }
                 break;
             }
@@ -4584,16 +4838,24 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_LIT);
                 ins->aux = op;
+                ins->subop = auto_dec_subop_of(op);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 3].index;
                 ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
                 ins->str_ptr = cs->string;
                 ins->str_len = (uint32_t)cs->string_len;
+                ins->flags = 16u; /* literal on LHS */
                 if (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED) {
                     ins->flags |= 4u;
                 }
-                if (op == OP_DEXTR_REG_REG_REG) {
-                    ins->flags |= 64u;
+                if (ins->subop != AUTO_DEC_NONE) {
+                    uint64_t lit_c = 0;
+                    uint32_t lit_m = 0;
+                    if (auto_try_preparse_fast_dec_lit(cs->string, (uint32_t)cs->string_len, &lit_c, &lit_m)) {
+                        ins->flags |= 2u;
+                        ins->imm = (int64_t)lit_c;
+                        ins->target0 = lit_m;
+                    }
                 }
                 break;
             }
@@ -4833,6 +5095,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
     out->pure_int_return = pure_int_ret;
     out->small_inlineable = (!has_direct_call && !has_exp_deopt && icount <= 20u) ? 1u : 0u;
     out->has_explicit_deopt = (uint8_t)has_exp_deopt;
+    out->overrides_num_ctx = slot->overrides_num_ctx;
+    out->init_num_hi = slot->init_num_hi;
+    out->init_num_lo = slot->init_num_lo;
 
     /* Attach VM-MEMO-01 memoization only to proved-pure non-trivial procedures! */
     if (st->memo_enabled && slot->eff_memo_kind != AUTO_MEMO_NONE &&
@@ -5424,6 +5689,7 @@ struct auto_bg_job {
     rxvm_auto_fn *out_fns;
     rxvm_auto_fn existing_entries_snap[RXVM_AUTO_MAX_PROCS];
     uint8_t existing_deopt_snap[RXVM_AUTO_MAX_PROCS];
+    uint8_t callee_overrides_snap[RXVM_AUTO_MAX_PROCS];
     uint64_t elapsed_ns;
     int ok;
     int cache_hit;
@@ -5974,6 +6240,7 @@ static void maybe_compile_batch_ex(rxvm_jit_auto_state *st, rxvm_context *ctx, i
     fill_auto_layout(&job->layout);
     memcpy(job->existing_entries_snap, st->abi.proc_entries, sizeof(job->existing_entries_snap));
     memcpy(job->existing_deopt_snap, st->compiled_has_deopt, sizeof(job->existing_deopt_snap));
+    memcpy(job->callee_overrides_snap, st->proc_overrides_num, sizeof(job->callee_overrides_snap));
     job->batch = (rxvm_auto_batch){
         .layout = &job->layout,
         .callbacks = &g_auto_callbacks,
@@ -5981,6 +6248,7 @@ static void maybe_compile_batch_ex(rxvm_jit_auto_state *st, rxvm_context *ctx, i
         .procs = job->descs,
         .existing_entries = job->existing_entries_snap,
         .existing_has_deopt = job->existing_deopt_snap,
+        .callee_overrides_num = job->callee_overrides_snap,
         .opt_level = st->opt_level,
         .dump_object_path = st->batches_compiled == 0 ? st->dump_object_path : NULL,
         .cache_dir = st->cache_dir,
@@ -7057,6 +7325,7 @@ int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
         .procs = descs,
         .existing_entries = NULL,
         .existing_has_deopt = NULL,
+        .callee_overrides_num = st->proc_overrides_num,
         .opt_level = st->opt_level,
         .dump_object_path = st->dump_object_path,
         .cache_dir = st->cache_dir,
@@ -7251,6 +7520,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     int saved_ref_returned = st->ref_returned_in_run;
     uint64_t saved_num_lo = st->abi.num_lo;
     uint32_t saved_num_hi = st->abi.num_hi;
+    uint8_t saved_is_builtin_mc = st->abi.is_builtin_mc;
     numeric_context *saved_dec_num_ptr = caller->decimal ? caller->decimal->num_context : NULL;
     void *saved_extra_args[RXVM_AUTO_MAX_ARGS];
     if (__builtin_expect(count > 4, 0)) {
@@ -7262,6 +7532,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     }
 
     auto_pack_num_ctx(&caller->num_context, &st->abi.num_lo, &st->abi.num_hi);
+    st->abi.is_builtin_mc = caller->decimal_is_builtin_mc ? 1u : 0u;
     st->abi.global_epoch++;
     st->root_calls_entered++;
     st->proc_root_entries[pid]++;
@@ -7284,6 +7555,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     st->abi.call_depth = saved_call_depth;
     st->abi.num_lo = saved_num_lo;
     st->abi.num_hi = saved_num_hi;
+    st->abi.is_builtin_mc = saved_is_builtin_mc;
     if (caller->decimal) {
         caller->decimal->num_context = saved_dec_num_ptr ? saved_dec_num_ptr : &caller->num_context;
     }

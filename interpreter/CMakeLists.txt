@@ -637,6 +637,15 @@ if(_crexx_build_jit_orc)
                 LABELS "interpreter;jit;aot;regression" TIMEOUT 90)
         crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
                 TARGETS rxas rxbvm rxvm_jit_orc)
+        add_test(NAME rxvm_decimal_regression_pack_rxbvm
+                COMMAND "${Python3_EXECUTABLE}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>
+                    $<TARGET_FILE_DIR:db_decimal_dynamic>)
+        set_tests_properties(rxvm_decimal_regression_pack_rxbvm PROPERTIES
+                LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
+        crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
+                TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic)
         if(TARGET rxtvm)
             add_test(NAME rxvm_jit_aot_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
@@ -646,6 +655,15 @@ if(_crexx_build_jit_orc)
                     LABELS "interpreter;jit;aot;regression" TIMEOUT 90)
             crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
                     TARGETS rxas rxtvm rxvm_jit_orc)
+            add_test(NAME rxvm_decimal_regression_pack_rxtvm
+                    COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>
+                        $<TARGET_FILE_DIR:db_decimal_dynamic>)
+            set_tests_properties(rxvm_decimal_regression_pack_rxtvm PROPERTIES
+                    LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
+            crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
+                    TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic)
         endif()
     endif()
 else()
@@ -3253,8 +3271,12 @@ if(TARGET rxtvm)
 endif()
 if(_crexx_build_jit_orc AND BUILD_TESTING)
     crexx_label_smoke_tests(rxvm_jit_aot_rxbvm PREP_TARGETS rxas rxbvm rxvm_jit_orc)
+    crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxbvm
+            PREP_TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic)
     if(TARGET rxtvm)
         crexx_label_smoke_tests(rxvm_jit_aot_rxtvm PREP_TARGETS rxas rxtvm rxvm_jit_orc)
+        crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxtvm
+                PREP_TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic)
     endif()
 endif()
 crexx_finalize_directory_qa_tiers()

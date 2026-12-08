@@ -201,6 +201,29 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
      15-workload `Portfolio-v3` geometric mean `1.109x` `rxtvm` / `1.089x`
      `rxbvm` / `1.198x` `.rxnative` AOT vs. pre-`ISA-1.0`, `-223.8 KiB` per VM
      binary).
+6. **Mandatory Range Safety, Untrappable System Panics, & Prover-Friendly Fault Semantics Review (`ISA-1.0-STEP07` / `ISA-SAFETY-PROVE-01` — Planned Pre-Beta-5 Review):**
+   - **Mandatory Runtime Range & Bounds Safety:** Audit every `RXAS 1.0`
+     instruction across RXVM Frontier, `rxforge` (`--jit` / `.rxnative` AOT), and
+     `rxlean` that currently omits range, bounds, or index checks for historical
+     speed reasons (attribute indices, string/binary/UTF-8 slices, bit shifts,
+     argument/register windows, jump tables). Unchecked memory-unsafe operations
+     are no longer justifiable: enforce full bounds safety across all engines and
+     recover speed via hoisted compiler/JIT proofs rather than unchecked access.
+   - **Untrappable System Panics vs. Trappable Language Signals:** Distinguish
+     recoverable REXX language conditions from low-level codegen/logic-invariant
+     violations. Make invariant-violation faults **untrappable** by user REXX
+     handlers (VM-level panic, observable only to a debugger or host fault
+     hook) so optimizers and provers (`rrxas` / `llrxas`, `rxforge`) do not have
+     to synthesize speculative local-handler CFG continuations or pin register
+     liveness across every primitive operation.
+   - **Explicit Query Primitives & Prover-Friendly Overflow Representation:**
+     Ensure explicit query/guard instructions (e.g., `GETATTRS` for attribute
+     counts, `BLEN`, `STRLEN`, `ISINIT`, `REFVALID`, `ICHKRNG`) cleanly drive
+     normal user-level control flow ahead of low-level accessors, and review
+     genuinely trappable arithmetic faults (such as `OVERFLOW_UNDERFLOW` and
+     `DIVISION_BY_ZERO`) so `RXAS 1.0` represents checked/branching vs.
+     trappable overflow in a local, compositional, prover-friendly form without
+     signal-edge explosion.
 
 ---
 
@@ -267,7 +290,7 @@ hardware precision limits:
 | **`hw_dfp128`** (`ibm_dfpz` / POWER DFP) | **IBM System z (`z9`–`z16`, z/OS & Linux `s390x`)**, **IBM POWER (`ppc64le`)**, and any ISA with silicon IEEE 754-2008 DFP | Hardware `_Decimal128` registers & instructions (`s390x` `AXTR`/`SXTR`/`MXTR`/`DXTR`/`CXTR`/`RXTR`; POWER `daddq`/`dsubq`/`dmulq`/`ddivq`) | 16-byte IEEE 754-2008 `_Decimal128` (**34 decimal digits**, exponent `-6143..+6144`). | Automatic promotion to `mc_dec64` / `decNumber` only when `NUMERIC DIGITS > 34` or exponent exceeds `±6144`. |
 | **`mc_decimal_ansi`** | **Portable 32-bit / C89 fallback (`rxlean`)** | Tier-1 64-bit fast decimal (`<= 18` digits) + portable `DECDPUN=8`/`4` `decNumber` when `__uint128_t` is unavailable | `1..18` digits inline; `decNumber` sidecar above 18 digits. | Native arbitrary-precision `decNumber`. |
 
-### C. Native `--jit` and `.rxnative` AOT Numeric Lowering (`JIT-NUMERIC-01` — Completed)
+### C. Native `--jit` and `.rxnative` AOT Numeric & Inline 62-Bit Decimal Lowering (`JIT-NUMERIC-01` — Completed)
 
 - **Unboxed Binary Float (`OP_F*`, `rxmath.*`, `rxfloat.*`):** Local float
   registers (`RXVM_AUTO_REG_UNBOXED_F64`), `FADD`/`FSUB`/`FMULT`/`FDIV`/`FNEG`/
@@ -276,18 +299,45 @@ hardware precision limits:
   `@llvm.sqrt.f64` / `@llvm.fabs.f64` + libcall-free `cb_fmath` intrinsics lower
   directly to native IEEE-754 `double` (`f64`) SSA values in
   [`jit/rxvm_jit_auto.c`](jit/rxvm_jit_auto.c) and
-  [`jit/rxvm_jit_auto_orc.inc`](jit/rxvm_jit_auto_orc.inc) (`RXVM_NATIVE_BUNDLE_ABI_VERSION = 6`,
-  `Mandelbrot` `0.173s -> 0.035s` = `4.94x`, `NBody` `1.467s -> 0.132s` = `11.12x`,
-  `CD` `3.357s -> 3.115s` = `1.08x`, 15-workload `Portfolio-v3` `.rxnative` AOT
-  geometric mean `1.539x` vs. pre-`ISA-1.0` and `2.825x` vs. interpreter).
-- **Full 5-Field `NUMERIC` Context & All 49 `CAP_DECIMAL` Opcodes (`431..479`):**
-  Lazy SSA tracking of `DIGITS`/`FUZZ`/`FORM`/`CASE`/`STANDARD` (`NUMSCI`,
-  `NUMENG`, `SETNUM*`, `GETNUM*`), inline Tier-1 fast-decimal `DCOPY`, direct
-  built-in `rxvm_mc_*` decimal helpers (`DADD..DEXTR`, `STOD`, `DTOS`, `ITOD`,
-  `DTOI`, `DEQ..DLTE`, `D*BR`), and direct `ATTRGETS`/`ATTRSETS`/`CONCAT`/
-  `APPEND`/`SUBSTRING` C helpers compile decimal and string procedures without
-  deoptimization (`RexxCPS 2.2d` `.rxnative` AOT `40.26 MCPS`, `classic9_all`
-  AOT `0.1786s`, `common18_all` AOT `0.2067s`).
+  [`jit/rxvm_jit_auto_orc.inc`](jit/rxvm_jit_auto_orc.inc) (`Mandelbrot`
+  `0.173s -> 0.035s` = `4.94x`, `NBody` `1.467s -> 0.131s` = `11.20x`, `CD`
+  `3.357s -> 3.132s` = `1.07x`, 15-workload `Portfolio-v3` `.rxnative` AOT
+  geometric mean `1.568x` vs. pre-`ISA-1.0` and `2.878x` vs. interpreter).
+- **Entry `NUMERIC` Override Elision & Inline 62-Bit Tier-1 Decimal LLVM IR (`RXVM_NATIVE_BUNDLE_ABI_VERSION = 7`):**
+  - Procedures whose entry prefix unconditionally executes `NUMSCI`/`NUMENG`
+    (`overrides_num_ctx`) initialize `cur_num_lo`/`cur_num_hi` to compile-time
+    constants without loading `rt->num_lo`/`num_hi`, and callers elide
+    `flush_num_ctx()` across `CALL_DIRECT` to `overrides_num_ctx` callees and
+    context-insensitive `AUTO_OP_VM_HELPER` calls while preserving ANSI X3.274
+    dynamic `NUMERIC` inheritance for procedures without an entry override
+    (recovering `Permute` AOT `0.429s -> 0.367s` and `Queens` AOT
+    `0.151s -> 0.144s`, and cutting `RexxCPS 2.2d` AOT wall time
+    `1.529s -> 1.294s`, `-15.4%`).
+  - Inline 62-bit Tier-1 fast-decimal LLVM IR diamonds (`rt->is_builtin_mc == 1`
+    with automatic runtime fallback to external ABI-3 plugins such as
+    `-p rxvm_db_decimal`) lower pre-parsed `LOAD_REG_DECIMAL` constants,
+    `DCOPY`, `ITOD`/`BTOD`/`DTOI`/`DTOB`, same- and mixed-exponent `DEQ..DLTE` &
+    `D*BR`, and `DADD`/`DSUB`/`DMULT` (+ literal forms via `i64`/`i128` ALU and
+    `@llvm.ctlz.i64` digit counting) directly in native code, sinking
+    `flush_num_ctx()` strictly into `slow_bb`: `DECIMAL-01` `.rxnative` AOT
+    reaches `0.0135s` on `classic9_compare` (`2.12x` vs. VM, `3.85x` vs.
+    pre-decimal), `0.0131s` on `common18_compare` (`2.19x` vs. VM, `3.85x` vs.
+    pre-decimal), `0.0253s` on `classic9_arithmetic` (`3.00x` vs. pre-decimal),
+    `0.0293s` on `common18_arithmetic` (`2.55x` vs. pre-decimal), `0.1030s` on
+    `rexxcps_decimal_string` (`2.02x` vs. pre-decimal), `0.1722s` on
+    `classic9_all` (`2.55x`), and `0.1899s` on `common18_all` (`2.92x`), while
+    `rxtvm` reaches `40.47 MCPS` on `RexxCPS 2.2d`.
+- **Strategic Two-Layer Decimal & Numeric Context Regression Pack (Completed):**
+  Independently derived GDA / IEEE 754-2008 / Kahan *Paranoia* / Table-Maker's
+  Dilemma / Knuth TAOCP Vol. 2 §4.3.1 Base-$10^{18}$ Algorithm D (`D3`/`D6` rare
+  add-back, `2^{32}` single-limb seam, Barrett max-product, 240/241-digit stack
+  rollover, fractional `DPOW` `DEC_MAX_MATH` context clamp) and ANSI X3.274
+  dynamic `NUMERIC` inheritance vectors in
+  [`rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_full_tests.c`](rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_full_tests.c)
+  and [`tests/test_rxvm_decimal_regression_pack.py`](tests/test_rxvm_decimal_regression_pack.py)
+  verify bit-for-bit agreement across interpreter, live `--jit`, precompiled
+  `.rxnative` AOT (including hot native signal deopt), and external
+  `-p rxvm_db_decimal` fallback.
 
 ---
 
@@ -323,8 +373,8 @@ hardware precision limits:
 | ID | Target Window | Deliverable & Acceptance Contract | Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 0 (`VM-ROADMAP-01`, `SAN-016`, `RXS-DIAG`)** | Dec 2026 | Land `interpreter/ROADMAP.md` and cross-links on `develop`; close open Ubuntu Valgrind check (`SAN-016`) and `rxvml_last_error()` diagnostic closeout (`RXS-DIAG-STEP08`). | in progress |
-| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP06` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 152 compound/dead/0-based/flag/`SWAP`/`ATTRLINKTO` opcodes removed `682 -> 530`, universal `CALL0..CALL4` + `local_identity[]` & `unlinked_attributes` removal, Two-Tier Aliasing, `RXAS_PASS_M09_DEAD_NULL` + `RXAS_PASS_LOCAL_BORROW_REF`, 6 contiguous `RxOpCapability` blocks); ratify across all 5 CI platforms. | in progress (landed on `develop`; CI multi-platform qualification next) |
-| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), and multi-limb 62-bit Base-$10^{18}$ `mc_dec64` arbitrary-precision engine (`VM-DECIMAL-64LIMB`). **Next:** intra-worker COW string/binary buffers (`VM-COPY-01a/b`), `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` landed; `VM-COPY-01` & IBM silicon backends next) |
-| **Phase 3 (`JIT-NUMERIC-01`, `RXFORGE-01`)** | Dec 2026 – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | **Landed on `develop`:** `JIT-NUMERIC-01` unboxed IEEE-754 `f64` float SSA lowering, `rxmath.*`/`rxfloat.*`, 5-field `NUMERIC` context, and all 49 `CAP_DECIMAL` opcodes in `--jit` and `.rxnative` AOT (`Mandelbrot` `4.94x`, `NBody` `11.12x`, `Portfolio-v3` AOT geomean `1.539x` vs. pre-`ISA-1.0`). **Next:** standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting zero-LLVM standalone native executables and `wasm32` AOT modules. | in progress (`JIT-NUMERIC-01` landed; standalone `rxforge` executable & `wasm32` targets next) |
+| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP06` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 152 compound/dead/0-based/flag/`SWAP`/`ATTRLINKTO` opcodes removed `682 -> 530`, universal `CALL0..CALL4` + `local_identity[]` & `unlinked_attributes` removal, Two-Tier Aliasing, `RXAS_PASS_M09_DEAD_NULL` + `RXAS_PASS_LOCAL_BORROW_REF`, 6 contiguous `RxOpCapability` blocks); **next pre-Beta-5 review:** `STEP07` / `ISA-SAFETY-PROVE-01` mandatory bounds safety, untrappable system panics vs. trappable signals, and prover-friendly overflow; ratify across all 5 CI platforms. | in progress (`STEP01a..06` landed; `STEP07` safety/provability review & CI qualification next) |
+| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), multi-limb 62-bit Base-$10^{18}$ `mc_dec64` engine + `DEC_MAX_MATH` fractional-`DPOW` fix (`VM-DECIMAL-64LIMB`), and strategic GDA/IEEE-754/Kahan/Knuth-D regression pack. **Next:** intra-worker COW string/binary buffers (`VM-COPY-01a/b`), `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` + regression pack landed; `VM-COPY-01` & IBM silicon backends next) |
+| **Phase 3 (`JIT-NUMERIC-01`, `RXFORGE-01`)** | Dec 2026 – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | **Landed on `develop`:** `JIT-NUMERIC-01` unboxed IEEE-754 `f64` float SSA lowering, entry `overrides_num_ctx` flush elision, and inline 62-bit Tier-1 fast-decimal LLVM IR (`LOAD_REG_DECIMAL`, `DCOPY`, `ITOD`/`BTOD`/`DTOI`/`DTOB`, `DEQ..DLTE`, `D*BR`, `DADD`/`DSUB`/`DMULT`) across `--jit` and `.rxnative` AOT (`Mandelbrot` `4.94x`, `NBody` `11.20x`, `Permute` `2.65x`, `classic9_compare` `3.85x`, `Portfolio-v3` AOT geomean `1.568x` vs. pre-`ISA-1.0` and `2.878x` vs. interpreter). **Next:** standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting zero-LLVM standalone native executables and `wasm32` AOT modules. | in progress (`JIT-NUMERIC-01` + inline 62-bit decimal IR landed; standalone `rxforge` executable & `wasm32` targets next) |
 | **Phase 4 (`RXLEAN-01`, `WASM-01`)** | Feb – Mar 2027 | Formalize **`rxlean`** (`librxlean`) from `ports/single-threaded` + `PORT-C89` (`< 250 KB` footprint, VM/370 CMS convergence + `ibm_bcd370`); unify `ports/ui-web-wasm` onto `rxlean` (`UTF8=ON, INT64=ON`) + `rxforge --target=wasm32`. | todo |
 | **Phase 5 (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6; exact-candidate multi-platform functional, sanitizer, and `portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, and **`rxlean`**; promote to `master` and tag `v1.0.0`. | todo |

@@ -268,6 +268,24 @@ typedef enum rxvm_auto_call_kind {
     AUTO_CALL_TYPED_COUNTED
 } rxvm_auto_call_kind;
 
+typedef enum rxvm_auto_dec_subop {
+    AUTO_DEC_NONE = 0,
+    AUTO_DEC_LOAD_LIT,
+    AUTO_DEC_ITOD,
+    AUTO_DEC_BTOD,
+    AUTO_DEC_DTOI,
+    AUTO_DEC_DTOB,
+    AUTO_DEC_ADD,
+    AUTO_DEC_SUB,
+    AUTO_DEC_MUL,
+    AUTO_DEC_EQ,
+    AUTO_DEC_NE,
+    AUTO_DEC_GT,
+    AUTO_DEC_GTE,
+    AUTO_DEC_LT,
+    AUTO_DEC_LTE
+} rxvm_auto_dec_subop;
+
 typedef struct rxvm_auto_inst {
     uint16_t op;
     uint8_t subop;
@@ -311,7 +329,10 @@ typedef struct rxvm_auto_proc_desc {
     uint8_t has_explicit_deopt;
     uint8_t memo_kind;        /* AUTO_MEMO_NONE | AUTO_MEMO_PURE_SCALAR | AUTO_MEMO_PURE_READONLY */
     uint8_t memo_bucket_mask; /* 8-bit attribute bucket mask for AUTO_MEMO_PURE_READONLY */
+    uint8_t overrides_num_ctx; /* 1 if entry prefix unconditionally executes NUMSCI/NUMENG */
     uint8_t param_kinds[4];   /* AUTO_PARAM_* for formal parameters 0..3 */
+    uint32_t init_num_hi;     /* Static entry num_hi when overrides_num_ctx == 1 */
+    uint64_t init_num_lo;     /* Static entry num_lo when overrides_num_ctx == 1 */
     const uint8_t *reg_flags; /* RXVM_AUTO_REG_UNBOXED | RXVM_AUTO_REG_USED | RXVM_AUTO_REG_CONST_PTR */
     const uint8_t *slot_write_buckets; /* 0 = unlinked local, 1..254 = bucket mask, 255 = global_epoch */
     void *const *fixed_slot_ptrs;
@@ -333,7 +354,8 @@ typedef struct rxvm_auto_runtime_abi {
     double ret_float_out;
     uint64_t num_lo;      /* uint32_t(digits) | (uint64_t(uint32_t(fuzz)) << 32) */
     uint32_t num_hi;      /* form | (casetype << 8) | (standard << 16) */
-    uint32_t num_pad;
+    uint8_t is_builtin_mc; /* 1 when active decimal provider is built-in mc_decimal */
+    uint8_t num_pad[3];
     uint64_t global_epoch;
     uint32_t epoch_buckets[8];
     rxvm_auto_fn proc_entries[RXVM_AUTO_MAX_PROCS];
@@ -423,6 +445,7 @@ typedef struct rxvm_auto_batch {
     /* Indexed by proc_id (0..RXVM_AUTO_MAX_PROCS-1): non-null if already compiled. */
     const rxvm_auto_fn *existing_entries;
     const uint8_t *existing_has_deopt;
+    const uint8_t *callee_overrides_num;
     int opt_level;
     const char *dump_object_path;
     const char *cache_dir;
@@ -431,7 +454,7 @@ typedef struct rxvm_auto_batch {
 
 /* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
 #define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 6u
+#define RXVM_NATIVE_BUNDLE_ABI_VERSION 7u
 #define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
 
 typedef struct rxvm_native_proc_meta {
