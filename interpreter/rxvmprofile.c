@@ -277,7 +277,8 @@ static void rxvm_profile_value_census_snapshot(
     if (RXVM_VALUE_STRING_IS_ALLOCATED(payload) &&
             RXVM_VALUE_STRING_CAPACITY(payload))
         sticky_storage_mask |= RXVM_PROFILE_VALUE_STORAGE_STRING;
-    if (rxvm_value_decimal_data(payload) ||
+    if (rxvm_value_decimal_length(payload) ||
+            rxvm_value_decimal_data(payload) ||
             rxvm_value_decimal_capacity(payload))
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_DECIMAL;
     if (rxvm_value_decimal_data(payload) ||

@@ -2187,16 +2187,28 @@ RXVM_HANDLER(DCOPY_REG_REG,
             RXVM_PROFILE_VALUE_DECIMAL_COPY,
             RXVM_PROFILE_VALUE_DECIMAL,
             rxvm_value_decimal_length(op2R));
+    if (op2R->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        op1R->dec_fast_exp = op2R->dec_fast_exp;
+        op1R->dec_fast_digits = op2R->dec_fast_digits;
+        op1R->dec_fast_flags = op2R->dec_fast_flags;
+        op1R->dec_fast_coeff = op2R->dec_fast_coeff;
+        if (op1R->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(op1R->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        RXVM_PANEL_COPY_BYTES(sizeof(op1R->dec_fast_coeff));
+        DISPATCH;
+    }
     /* A zero logical length is decimal absence even when lazy backing storage
      * remains allocated.  Typed copy propagates that absence without changing
      * any unrelated component of the destination. */
     if (rxvm_value_decimal_data(op2R) == NULL ||
-        rxvm_value_decimal_length(op2R) == 0) {
+        rxvm_value_heap_decimal_length(op2R) == 0) {
         rxvm_value_set_decimal_length(op1R, 0u);
         DISPATCH;
     }
     {
-        size_t decimal_length = rxvm_value_decimal_length(op2R);
+        size_t decimal_length = rxvm_value_heap_decimal_length(op2R);
         void *decimal = rxvm_value_reserve_decimal(op1R, decimal_length);
         if (!decimal) RX_PANIC_OOM(
                 "copy decimal sidecar payload", decimal_length,

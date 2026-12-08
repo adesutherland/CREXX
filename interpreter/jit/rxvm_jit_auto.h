@@ -330,7 +330,7 @@ typedef struct rxvm_auto_batch {
 
 /* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
 #define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 4u
+#define RXVM_NATIVE_BUNDLE_ABI_VERSION 5u
 #define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
 
 typedef struct rxvm_native_proc_meta {

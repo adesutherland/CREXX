@@ -166,14 +166,24 @@ typedef union {
     uint32_t all_type_flags;
 } value_type;
 
+#define RXVM_DEC_FAST_ACTIVE  0x01u
+#define RXVM_DEC_FAST_NEG     0x80u
+#define RXVM_DEC_FAST_EXP_MIN (-16000)
+#define RXVM_DEC_FAST_EXP_MAX (16000)
+
 struct value {
     /* bit field to store value status - these are explicitly set (not automatic at all) */
     value_type status;
+    /* Inline 62-bit base-10^18 fast decimal metadata in offset 4..7 padding hole */
+    int16_t dec_fast_exp;
+    uint8_t dec_fast_digits;
+    uint8_t dec_fast_flags;
 
-    /* Value */
+    /* Value (Cache Line 0) */
     rxinteger int_value;
     double float_value;
-    void *decimal_value;
+    uint64_t dec_fast_coeff; /* Significand 0 .. 10^18 - 1 (< 2^60) when RXVM_DEC_FAST_ACTIVE */
+    void *decimal_value;     /* Heap sidecar for >18 digits, NaN/Inf, or external plugins */
     char *string_value;
     /* Allocation capacity stays native-width; only logical metrics narrow. */
     size_t string_buffer_length;
@@ -189,6 +199,7 @@ struct value {
     size_t binary_buffer_length; // binary_value buffer length
     const rxvm_native_payload_ops *native_payload_ops; // Shared native payload operations, or NULL
     unsigned int native_payload_flags;
+    uint32_t num_attribute_buffers;
     rxvm_reference_cell *reference_identity; // This value is a reference target
     rxvm_reference_cell *reference_payload; // This value is itself a reference
     const struct RxGraphTypeRef *object_type; // Stable immutable runtime type descriptor
@@ -196,7 +207,6 @@ struct value {
     value **attribute_buffers;
     size_t max_num_attributes;
     size_t num_attributes;
-    size_t num_attribute_buffers;
 };
 
 /* The normal UTF-8 64-bit product is the selected 168-byte representation.
@@ -219,15 +229,25 @@ rxvm_value_decimal_header_from_data(const void *data) {
             : 0;
 }
 
+static inline int rxvm_value_is_fast_decimal(const value *v) {
+    return v && (v->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) != 0u;
+}
+
 static inline void *rxvm_value_decimal_data(const value *v) {
     return v ? v->decimal_value : 0;
 }
 
-static inline size_t rxvm_value_decimal_length(const value *v) {
+static inline size_t rxvm_value_heap_decimal_length(const value *v) {
     rxvm_decimal_metadata *header = v
             ? rxvm_value_decimal_header_from_data(v->decimal_value)
             : 0;
     return header ? header->length : 0u;
+}
+
+static inline size_t rxvm_value_decimal_length(const value *v) {
+    if (!v) return 0u;
+    if (v->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) return sizeof(uint64_t);
+    return rxvm_value_heap_decimal_length(v);
 }
 
 static inline size_t rxvm_value_decimal_capacity(const value *v) {
@@ -239,6 +259,11 @@ static inline size_t rxvm_value_decimal_capacity(const value *v) {
 
 static inline void rxvm_value_set_decimal_length(value *v, size_t length) {
     if (!v) return;
+    if (length == 0u) {
+        v->dec_fast_flags = 0u;
+        v->dec_fast_digits = 0u;
+        v->dec_fast_exp = 0;
+    }
     rxvm_decimal_metadata *header =
             rxvm_value_decimal_header_from_data(v->decimal_value);
     if (header) header->length = length;
@@ -262,7 +287,7 @@ static inline size_t rxvm_value_max_attributes(const value *v) {
 }
 
 static inline size_t rxvm_value_attribute_buffer_count(const value *v) {
-    return v ? v->num_attribute_buffers : 0u;
+    return v ? (size_t)v->num_attribute_buffers : 0u;
 }
 
 #define RXVM_VALUE_STRING_IS_ALLOCATED(value_) ((value_)->string_value != 0)

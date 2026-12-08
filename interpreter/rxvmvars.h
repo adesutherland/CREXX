@@ -99,6 +99,9 @@ RX_INLINE void *rxvm_value_reserve_decimal(value *v, size_t size) {
     size_t copy_size;
 
     if (!v || size > SIZE_MAX - sizeof(*header)) return 0;
+    v->dec_fast_flags = 0u;
+    v->dec_fast_digits = 0u;
+    v->dec_fast_exp = 0;
     header = rxvm_value_decimal_header_from_data(v->decimal_value);
     if (!header || size > header->capacity) {
         allocation_size = sizeof(*header) + size;
@@ -125,10 +128,46 @@ RX_INLINE void *rxvm_value_reserve_decimal(value *v, size_t size) {
 
 RX_INLINE void rxvm_value_release_decimal_storage(value *v) {
     rxvm_decimal_metadata *header;
-    if (!v || !v->decimal_value) return;
+    if (!v) return;
+    v->dec_fast_flags = 0u;
+    v->dec_fast_digits = 0u;
+    v->dec_fast_exp = 0;
+    v->dec_fast_coeff = 0u;
+    if (!v->decimal_value) return;
     header = rxvm_value_decimal_header_from_data(v->decimal_value);
     RXVM_VALUE_FREE(header);
     v->decimal_value = 0;
+}
+
+RX_INLINE int rxvm_value_copy_decimal(value *dest, const value *source) {
+    if (source->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        dest->dec_fast_exp = source->dec_fast_exp;
+        dest->dec_fast_digits = source->dec_fast_digits;
+        dest->dec_fast_flags = source->dec_fast_flags;
+        dest->dec_fast_coeff = source->dec_fast_coeff;
+        if (dest->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dest->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        return 0;
+    }
+    dest->dec_fast_flags = 0u;
+    dest->dec_fast_digits = 0u;
+    dest->dec_fast_exp = 0;
+    {
+        size_t len = rxvm_value_heap_decimal_length(source);
+        if (!source->decimal_value || len == 0u) {
+            if (dest->decimal_value) {
+                rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dest->decimal_value);
+                if (hdr) hdr->length = 0u;
+            }
+            return 0;
+        }
+        void *storage = rxvm_value_reserve_decimal(dest, len);
+        if (!storage) return -1;
+        memcpy(storage, source->decimal_value, len);
+        return 0;
+    }
 }
 
 #define RXVM_VALUE_NATIVE_OPS_SLOT(value_) ((value_)->native_payload_ops)
@@ -517,6 +556,10 @@ RX_INLINE void value_init(value *v) {
     v->native_payload_flags = 0;
     v->reference_identity = 0;
     v->reference_payload = 0;
+    v->dec_fast_exp = 0;
+    v->dec_fast_digits = 0;
+    v->dec_fast_flags = 0;
+    v->dec_fast_coeff = 0;
     v->decimal_value = 0;
     v->object_type = 0;
     value_zero(v);
@@ -716,7 +759,7 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     if (new_max < num || new_max > SIZE_MAX / sizeof(value *)) return -1;
     new_value_count = new_max - v->max_num_attributes;
     if (new_value_count > SIZE_MAX / sizeof(value)) return -1;
-    if (v->num_attribute_buffers == SIZE_MAX) return -1;
+    if (v->num_attribute_buffers == UINT32_MAX) return -1;
 
     old_buffer_capacity = power_of_two_size(v->num_attribute_buffers);
     new_buffer_count = v->num_attribute_buffers + 1;
@@ -784,7 +827,7 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
 
     v->attributes = new_attributes;
     v->attribute_buffers = new_attribute_buffers;
-    v->num_attribute_buffers = new_buffer_count;
+    v->num_attribute_buffers = (uint32_t)new_buffer_count;
     v->num_attributes = num;
     v->max_num_attributes = new_max;
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
@@ -1517,18 +1560,28 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     RXVM_PANEL_COPY_BYTES(sizeof(dest->status.all_type_flags) + sizeof(dest->int_value) +
                           sizeof(dest->float_value) + sizeof(dest->object_type));
 
-    /* Copy the decimal payload while retaining destination-owned capacity. */
-    if (rxvm_value_decimal_length(source)) {
-        void *decimal = rxvm_value_reserve_decimal(
-                dest, rxvm_value_decimal_length(source));
+    /* Copy the decimal payload (inline 62-bit fast decimal or sticky heap sidecar). */
+    if (source->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        dest->dec_fast_exp = source->dec_fast_exp;
+        dest->dec_fast_digits = source->dec_fast_digits;
+        dest->dec_fast_flags = source->dec_fast_flags;
+        dest->dec_fast_coeff = source->dec_fast_coeff;
+        if (dest->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dest->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        RXVM_PANEL_COPY_BYTES(sizeof(dest->dec_fast_coeff));
+    } else if (rxvm_value_heap_decimal_length(source)) {
+        size_t dec_len = rxvm_value_heap_decimal_length(source);
+        void *decimal = rxvm_value_reserve_decimal(dest, dec_len);
         if (!decimal) RX_PANIC_OOM(
                 "copy decimal sidecar payload",
-                rxvm_value_decimal_length(source), "decimal value");
-        memcpy(decimal, rxvm_value_decimal_data(source),
-               rxvm_value_decimal_length(source));
-        RXVM_PANEL_COPY_BYTES(rxvm_value_decimal_length(source));
+                dec_len, "decimal value");
+        memcpy(decimal, rxvm_value_decimal_data(source), dec_len);
+        RXVM_PANEL_COPY_BYTES(dec_len);
+    } else {
+        rxvm_value_set_decimal_length(dest, 0u);
     }
-    else rxvm_value_set_decimal_length(dest, 0u);
 
     /* Copy Strings */
     if (source->string_length) {
@@ -1599,7 +1652,15 @@ RX_INLINE void move_value(value *dest, value *source) {
     source->object_type = 0;
 
     /* Move Decimal Value */
+    dest->dec_fast_exp = source->dec_fast_exp;
+    dest->dec_fast_digits = source->dec_fast_digits;
+    dest->dec_fast_flags = source->dec_fast_flags;
+    dest->dec_fast_coeff = source->dec_fast_coeff;
     dest->decimal_value = source->decimal_value;
+    source->dec_fast_flags = 0;
+    source->dec_fast_digits = 0;
+    source->dec_fast_exp = 0;
+    source->dec_fast_coeff = 0;
     source->decimal_value = 0;
 
     /* Move String */

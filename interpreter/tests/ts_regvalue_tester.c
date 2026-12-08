@@ -1072,10 +1072,15 @@ void test_value_layout_and_string_sidecar() {
     value_init(&moved);
 
     {
-        size_t expected_size = 192u;
-        expected_size -= 16u;
+#ifndef NUTF8
+        size_t expected_size = 168u;
+#else
+        size_t expected_size = 160u;
+#endif
         CHECK_SIZE_EQUAL(sizeof(value), expected_size,
                          "L32SDH value layout size");
+        CHECK_INT_EQUAL(offsetof(value, dec_fast_coeff) < 64u, 1,
+                        "inline 62-bit fast decimal coefficient stays in Cache Line 0");
     }
     CHECK_POINTER_EQUAL(source.string_value, 0,
                         "L32SDH starts without a string sidecar");
