@@ -17,9 +17,12 @@ import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
 from diagram_arrival_aesthetics import arrival_review
+from diagram_alignment_warnings import relationship_alignment_warnings
 from diagram_caption_association import caption_association_review
 from diagram_edits import read_json as read_strict_json
-from diagram_layout_aesthetics import GUIDE_ANCHORS, layout_aesthetics, polish_guide_review, resolve_polish_guides
+from diagram_layout_aesthetics import (GEOMETRY_TOLERANCE_PT, GUIDE_ANCHORS, layout_aesthetics,
+                                       polish_guide_review, resolve_polish_guides)
+from diagram_margin_alignment import margin_alignment_warnings
 from diagram_style_aesthetics import style_aesthetics
 from diagram_reporting import reporting_review
 from diagram_symbols import audit_component_triangles, audit_symbols, validate_relationships
@@ -474,11 +477,59 @@ def connector_review(drawing, profile):
     return notes
 
 
+def alignment_trials(warnings, other_prompts):
+    """Group shared move sequences and flag other suggestions on the same box coordinate."""
+    choices = {}
+    for prompt in [*warnings, *other_prompts]:
+        for move in prompt.get("candidate_moves_pt", []):
+            for key in ("dx", "dy"):
+                if move[key]:
+                    choices.setdefault((move["id"], key), []).append((move[key], prompt))
+    trials = {}
+    for warning in warnings:
+        moves = warning["candidate_moves_pt"]
+        sequence = tuple((m["id"], m["dx"], m["dy"]) for m in moves)
+        if sequence not in trials:
+            alternatives = []
+            for node, dx, dy in sequence:
+                for key, delta in (("dx", dx), ("dy", dy)):
+                    if not delta:
+                        continue
+                    for value, other in choices[node, key]:
+                        if abs(value - delta) > GEOMETRY_TOLERANCE_PT:
+                            item = {"kind": other["kind"], "nodes": other["nodes"], "id": node,
+                                    "axis": key[-1], "alternative_delta_pt": value}
+                            if item not in alternatives:
+                                alternatives.append(item)
+            trials[sequence] = {"guide_ids": [], "candidate_moves_pt": moves, "alternatives": alternatives}
+        trials[sequence]["guide_ids"].append(warning["suggested_guide"]["id"])
+    return list(trials.values())
+
+
+def automatic_alignment_review(geometry, notation, scale, other_prompts):
+    if notation in {"sequence", "timing", "gantt", "strategy"}:
+        return [], {"scope": "The notation assigns positions to events, time or categories.",
+                    "status": "notation-constrained", "inferred_warnings": 0, "edit_trials": []}
+    warnings = relationship_alignment_warnings(geometry, scale) + margin_alignment_warnings(geometry, scale)
+    for w in warnings:
+        reference = w["reference_nodes"][0]
+        members = [item["node"] for item in w["deviations"]]
+        w["suggested_guide"] = {"id": ":".join([w["evidence"], w["anchor"], reference, *members]),
+                                "anchor": w["anchor"], "reference": reference, "members": members}
+    return warnings, {"scope": "Connected continuations, comparable parallel branches and repeated outer edges. "
+                               "Each trial lists moves in order. Rerender to check routes and text.",
+                      "status": "assessed", "inferred_warnings": len(warnings),
+                      "edit_trials": alignment_trials(warnings, other_prompts)}
+
+
 def composition_review(drawing, profile, browser):
     scale = browser["scale"]
     layout = layout_aesthetics(drawing.model, scale)
     style = style_aesthetics(drawing.svg, drawing.model, browser["labels"], scale)
-    prompts = layout.pop("recommendations")
+    box_prompts = layout.pop("recommendations")
+    inferred, alignment_review = automatic_alignment_review(drawing.model, profile["notation"], scale, box_prompts)
+    prompts = inferred + box_prompts
+    layout["alignment"]["automatic_review"] = alignment_review
     if profile["notation"] == "component":
         prompts.extend(arrival_review(drawing.model, scale))
         prompts.extend(caption_association_review(drawing.model, browser["labels"], scale))
@@ -660,6 +711,7 @@ def reading_hints(result):
     hints = {"version": result["version"], "task": result["profile"]["task"],
              "notation": result["profile"]["notation"], "display": result["display"],
              "counts": result["counts"], "requested_path": result["profile"]["path"],
+             "alignment_review": aesthetics["layout"]["alignment"]["automatic_review"],
              "appearance_advice": result["appearance_advice"],
              "review_prompts": aesthetics["review_prompts"], "reading_findings": reading_findings(result)}
     if "polish_guides" in aesthetics:
@@ -700,7 +752,7 @@ def bind(subparsers):
                              f"(anchors are {', '.join(GUIDE_ANCHORS)})")
     detail = parser.add_mutually_exclusive_group()
     detail.add_argument("--hints", action="store_true",
-                        help="return edit candidates with stable IDs and measured reasons, alongside reading findings")
+                        help="return automatic alignment warnings, ordered edit trials and reading findings")
     detail.add_argument("--aesthetics", action="store_true",
                         help="return layout, spacing, proportion, typography and palette observations "
                              "with their witnesses and the reading-check counts")

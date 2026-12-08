@@ -1,7 +1,7 @@
 """Describe spatial patterns in native diagram geometry at a fitted display size."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from statistics import median
 
@@ -34,6 +34,24 @@ class Box:
 
     def size(self, axis):
         return self.bounds[axis + 2]
+
+
+def clear_box_move(box, axis, offset, obstacles, frame):
+    """Return the translated box if it stays in its frame and its whole move clears siblings."""
+    bounds = list(box.bounds)
+    bounds[axis] += offset
+    moved = replace(box, bounds=tuple(bounds))
+    if frame and any(moved.position(i) < frame.position(i) - GEOMETRY_TOLERANCE_PT or
+                     moved.position(i, 1) > frame.position(i, 1) + GEOMETRY_TOLERANCE_PT for i in (0, 1)):
+        return None
+    bounds[axis] = min(bounds[axis], box.position(axis))
+    bounds[axis + 2] += abs(offset)
+    swept = replace(box, bounds=tuple(bounds))
+    for other in obstacles:
+        if other.id != box.id and all(min(swept.position(i, 1), other.position(i, 1)) -
+                                      max(swept.position(i), other.position(i)) > GEOMETRY_TOLERANCE_PT for i in (0, 1)):
+            return None
+    return moved
 
 
 def geometry_box(id_, owner, shape):
@@ -334,10 +352,22 @@ def recommendations(guides, sizes, runs):
         moves = [{"id": w["node"], "dx": -w["deviation_pt"] if guide["axis"] == "x" else 0,
                   "dy": -w["deviation_pt"] if guide["axis"] == "y" else 0}
                  for w in deviations if abs(w["deviation_pt"]) > GEOMETRY_TOLERANCE_PT]
+        moving = {move["id"] for move in moves}
+        competing = {}
+        for other in guides:
+            if other["status"] != "aligned" or other["axis"] != guide["axis"] or other["anchor"] == guide["anchor"]:
+                continue
+            within = moving.intersection(other["nodes"])
+            fixed = set(other["nodes"]) - moving
+            if within and fixed:
+                key = (tuple(sorted(within)), tuple(sorted(fixed)))
+                competing.setdefault(key, {"anchor": other["anchor"], "moving": list(key[0]), "fixed": list(key[1])})
+        suggestion = f"Review the {guide['anchor']} alignment if these boxes belong on one guide."
+        if competing:
+            suggestion += " Compare the existing alignments this move would break."
         yield {"kind": "alignment", "nodes": nodes, "reference_nodes": reference, "candidate_moves_pt": moves,
                "axis": guide["axis"], "anchor": guide["anchor"], "coordinate_pt": guide["coordinate_pt"],
-               "deviations": deviations,
-               "suggestion": f"Review the {guide['anchor']} alignment if these boxes belong on one guide."}
+               "deviations": deviations, "competing_alignments": list(competing.values()), "suggestion": suggestion}
     for group in sizes:
         if group["status"] != "observed":
             continue

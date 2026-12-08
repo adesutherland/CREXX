@@ -24,21 +24,27 @@ WIDTH = 640
 KUBE = "https://kubernetes.io/docs/concepts/"
 
 
-def assess_column(tool, directory, *, guides=None):
+def assessment_output(tool, directory, *options):
+    command = [tool, "assess", "reading-profile.json", "diagram.svg", "diagram.json", *options]
+    result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise ValueError(result.stderr or result.stdout)
+    return result.stdout
+
+
+def assess_column(tool, directory, *, guides=None, save_automatic=False):
     profile = directory / "reading-profile.json"
     reading = json.loads(profile.read_text(encoding="utf-8"))
     # The published column scrolls vertically. Fit the SVG to its width.
     reading["viewport"] = {"width_px": WIDTH, "height_px": 4096}
     profile.write_text(json.dumps(reading, indent=2) + "\n", encoding="utf-8")
-    command = [tool, "assess", profile.name, "diagram.svg", "diagram.json"]
-    if guides is not None:
-        command.extend(["--guides", guides.resolve()])
-    result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=120)
-    if result.returncode:
-        raise ValueError(result.stderr or result.stdout)
-    score = json.loads(result.stdout)
-    (directory / "score-640.json").write_text(result.stdout, encoding="utf-8")
+    options = ["--guides", guides.resolve()] if guides is not None else []
+    output = assessment_output(tool, directory, *options)
+    score = json.loads(output)
+    (directory / "score-640.json").write_text(output, encoding="utf-8")
     (directory / "hints-640.json").write_text(json.dumps(reading_hints(score), indent=2) + "\n", encoding="utf-8")
+    if save_automatic:
+        (directory / "automatic-hints-640.json").write_text(assessment_output(tool, directory, "--hints"), encoding="utf-8")
     return score
 
 
@@ -246,8 +252,8 @@ It also suggests keeping the first and last boxes in that column fixed and leavi
 between neighbours. The revised figure applies both suggestions, opens more space across the three columns
 and sends the kubectl connector from its right edge. The controller keeps its longer name.
 <a href="overview-before/hints-640.json">Read the original edit hints</a>.</p>
-<h2>What if we accept every box move?</h2>
-<p>This separate trial applies every alignment and gap offset in the original hints, rounded to the nearest authored point.
+<h2>What if we apply every near-guide and gap suggestion?</h2>
+<p>This trial reproduces the original near-guide and gap study. It rounds each suggested offset to the nearest authored point.
 The next assessment reports covered glyph ink for {", ".join(ink_losses) or "no labels"}.
 <a href="overview-box-trial/diagram.svg">View the trial</a> · <a href="overview-box-trial/hints-640.json">Read its feedback</a>.</p>
 <h2>Measured at documentation width</h2>
@@ -286,6 +292,8 @@ def replay_box_hints(tool, source, score, directory):
     """Try the inspector's offsets together so the reader can see their side effects."""
     offsets = {}
     for prompt in score["aesthetics"]["review_prompts"]:
+        if prompt["kind"] not in {"alignment", "gap"}:
+            continue
         for move in prompt.get("candidate_moves_pt", []):
             for axis in ("dx", "dy"):
                 if move[axis]:

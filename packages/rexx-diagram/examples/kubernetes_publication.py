@@ -7,6 +7,7 @@ from shutil import copyfile
 import xml.etree.ElementTree as ET
 
 from authoring_gallery import SVG, element, label, place
+from diagram_layout_aesthetics import polish_guide_review, resolve_polish_guides
 from kubernetes_iterations import caption_measures, replay_trials
 
 
@@ -68,12 +69,48 @@ member’s named edge or centre to the reference guide, in CSS pixels.</p>
 <a href="{final}/hints-640.json">Polished measurements</a></p></details>'''
 
 
+def automatic_findings(root, control, final):
+    reports = [json.loads((root / path / "automatic-hints-640.json").read_text()) for path in (control, final)]
+    warnings = [[w for w in report["review_prompts"] if w["kind"] == "inferred-alignment"] for report in reports]
+    model = json.loads((root / final / "diagram.json").read_text())
+    spec = {"guides": [w["suggested_guide"] for w in warnings[0]]}
+    (root / "inferred-guides.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+    rows = []
+    if spec["guides"]:
+        rechecked = polish_guide_review(resolve_polish_guides(model, spec), reports[1]["display"]["scale"])
+        for w, guide in zip(warnings[0], rechecked["guides"], strict=True):
+            for before, after in zip(w["deviations"], guide["members"], strict=True):
+                rows.append(f'<tr><th>{escape(before["node"])}</th><td>{escape(w["evidence"].replace("-", " "))}</td>'
+                            f'<td>{escape(w["anchor"])} of {escape(guide["reference"])}</td>'
+                            f'<td>{before["deviation_px"]:+.1f} px</td><td>{after["deviation_px"]:.1f} px</td></tr>')
+    alternatives = []
+    for note in reports[1]["review_prompts"]:
+        for other in note.get("competing_alignments", []):
+            movers, fixed = (escape(", ".join(other[key])) for key in ("moving", "fixed"))
+            alternatives.append(f'<p>The near-guide check also considered the {escape(note["anchor"])} alignment of '
+                                f'{movers}. That move would break its existing {escape(other["anchor"])} alignment with {fixed}.</p>')
+    return f'''<h3>What the inspector spotted by itself</h3>
+<p>Ordinary <code>assess --hints</code> inferred {len(warnings[0])} alignment warnings in the selected
+composition, grouped into {len(reports[0]["alignment_review"]["edit_trials"])} edit trials.
+It inferred {len(warnings[1])} after polish. Both proofs were frozen before this check was introduced.
+Each run used only the reading profile, SVG and geometry.
+The last column measures the original inferred guides again on the polished drawing.</p>
+<div class="figure"><table><thead><tr><th>Box</th><th>Evidence</th><th>Reference</th><th>Offset before</th><th>Same guide after</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>
+<p><a href="{control}/automatic-hints-640.json">Automatic warnings before polish</a> ·
+<a href="{final}/automatic-hints-640.json">Automatic warnings after polish</a> ·
+<a href="inferred-guides.json">Guides proposed by the inspector</a></p>{"".join(alternatives)}'''
+
+
 def findings(path):
     hints = json.loads((path / "hints-640.json").read_text(encoding="utf-8"))
     rows = []
     for hint in hints["review_prompts"]:
         marks = hint.get("nodes") or [hint.get("relationship") or hint.get("label") or hint.get("role", "canvas")]
-        rows.append((hint["kind"], ", ".join(marks), hint["suggestion"]))
+        kind = hint["kind"]
+        if kind == "inferred-alignment":
+            kind = f'{kind} ({hint["evidence"]}, {hint["anchor"]})'
+        rows.append((kind, ", ".join(marks), hint["suggestion"]))
     for item in hints["reading_findings"]:
         rows.append((item["metric"], item["id"], f'{item["status"]} · {item["value"]} {item["units"]}, threshold {item["threshold"]}'))
     for item in hints["appearance_advice"]:
@@ -102,7 +139,8 @@ def publication_review(tool, root, examples, original_score, assess, style):
 
     def assess_trial(tool, directory):
         guided = directory.name == record["composition"] or directory.name in polish_ids
-        return assess(tool, directory, guides=guide_file if guided else None)
+        return assess(tool, directory, guides=guide_file if guided else None,
+                      save_automatic=directory.name in {record["composition"], record["selected"]})
 
     paths, scores = replay_trials(tool, root, record, "publication", original_score, assess_trial)
     original = paths["original"]
@@ -158,6 +196,7 @@ and the inspector. This page replays the edits from their stated parents.</p>
 <article id="polish"><h2>From selected composition to final polish</h2>
 <p>{escape(record["polish_brief"])}</p>
 {polish_comparison(root, composition, selected, scores)}
+{automatic_findings(root, composition, selected)}
 <p>{escape(record["polish_read"])}</p></article>
 <h2 id="composition-trials">Stage 1 · Select the composition</h2><div class="stages">{"".join(composition_cards)}</div>
 <p>{escape(record["blind_read"])}</p>

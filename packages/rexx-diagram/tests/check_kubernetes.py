@@ -119,6 +119,8 @@ def check_composition(root):
     trial = geometry(root, "overview-box-trial")
     expected = {id_: [n["x"], n["y"]] for id_, n in old.items()}
     for prompt in hints[0]:
+        if prompt["kind"] not in {"alignment", "gap"}:
+            continue
         for move in prompt.get("candidate_moves_pt", []):
             for i, (axis, delta) in enumerate((("x", "dx"), ("y", "dy"))):
                 if move[delta]:
@@ -213,6 +215,32 @@ def check_publication(root):
         assert start[0] == end[0] and start[1] > end[1]
     assert not any(h["kind"] in ("caption-on-connector", "caption-association", "obscured-type")
                    for h in report["aesthetics"]["review_prompts"])
+
+    ordinary = []
+    for slug in (control, name):
+        hints = json.loads((root / slug / "automatic-hints-640.json").read_text())
+        guided = json.loads((root / slug / "hints-640.json").read_text())
+        assert "polish_guides" not in hints and hints["review_prompts"] == guided["review_prompts"]
+        inferred = [w for w in hints["review_prompts"] if w["kind"] == "inferred-alignment"]
+        assert hints["alignment_review"]["inferred_warnings"] == len(inferred)
+        ordinary.append(inferred)
+    before, after = ordinary
+    assert not after
+    assert {(w["evidence"], item["node"], item["deviation_pt"]) for w in before for item in w["deviations"]} == {
+        ("connected-continuation", "kubelet", 31), ("parallel-branches", "etcd-api", -46),
+        ("parallel-branches", "etcd", -44), ("outer-edge", "controller-manager", 11)}
+    spec = json.loads((root / "inferred-guides.json").read_text())
+    assert spec["guides"] == [w["suggested_guide"] for w in before]
+    control_hints = json.loads((root / control / "automatic-hints-640.json").read_text())
+    trials = control_hints["alignment_review"]["edit_trials"]
+    assert len(trials) == 3
+    branch, = [t for t in trials if len(t["guide_ids"]) == 2]
+    assert [(m["id"], m["dy"]) for m in branch["candidate_moves_pt"]] == [("etcd", 44), ("etcd-api", 46)]
+    assert any(a["kind"] == "gap" and a["id"] == "etcd-api" and a["axis"] == "y"
+               and a["alternative_delta_pt"] < 0 for a in branch["alternatives"])
+    assert any(n["kind"] == "alignment" and n["nodes"] == ["runtime"] and
+               {"anchor": "centre", "moving": ["runtime"], "fixed": ["cri"]} in n["competing_alignments"]
+               for n in report["aesthetics"]["review_prompts"])
 
 
 def check_display(root):

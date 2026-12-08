@@ -1143,10 +1143,26 @@ cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
     "$view/diagram.svg" "$view/diagram.json" --width 640 --hints
 ```
 
-After choosing a composition, keep its source and run a separate polish pass.
-Choose the rows, columns or edges that follow from the reader’s task. Put them in
-a guide file, then assess both the selected composition and its revision with
-that file, the same reading profile and the same display width:
+After choosing a composition, keep its source and start the polish pass with
+ordinary `assess --hints`. Its `alignment_review` gives the number of inferred
+warnings. The first `inferred-alignment` prompts name the offending box, a
+reference, the evidence and a possible edit. A connected continuation can
+reveal a drifting centre past a hub. Neighbouring branches with corresponding
+shapes and relationships can suggest common rows or columns. A repeated
+exposed edge can reveal a small step in an outer margin. The signed deviations
+are in points and fitted pixels. In `alignment_review.edit_trials`, each distinct
+move sequence appears once in execution order. The trial identifies the guides
+it serves and any competing suggestion with a different offset on the same box
+coordinate. An ordinary near-guide suggestion also
+identifies exact alignments it would break. Interpret the candidates against
+the reader’s task. The proposed box motion checks pins, surrounding boxes and
+frame boundaries. Render a trial to check how its connectors and captions land.
+Ambiguous branch matches can remain for visual review. Sequence, timing, Gantt and strategy positions carry
+ordering or data meaning and skip these structural inferences.
+
+To follow an inferred guide across future edits, save its `suggested_guide`
+in the `guides` array. Add other guides that follow from the reading task.
+Assess both proofs at the same display width. For example:
 
 ```json
 {"guides":[{"id":"client-worker-column","anchor":"centre","reference":"kubernetes-api","members":["kubectl","kubelet"]}]}
@@ -1718,6 +1734,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC25 | Done (local slice) | Starting with the local command, a human or LLM can discover supported kinds and their purposes, read the review instructions, and retrieve syntax with a usable example for a chosen kind. Check catalogue coverage and a source round trip without consulting the checkout manually. |
 | AC26 | Done (local slice) | Starting from the original Kubernetes overview, an LLM can redesign the whole composition, justify its response to the inspector's findings and deliver a documentation candidate that an independent reader can trace at 640 CSS pixels. Show the actual iterations, including their box movements, at equal width. |
 | AC27 | Done (local slice) | After selecting a composition, a reviewer can name its intended row and column guides, measure the drift of each box, and try a separate polish pass. Compare the selected and polished Kubernetes figures at 640 CSS pixels. Verify the reading tasks, connector and caption clarity, and stable model identities. |
+| AC28 | Done (local slice) | An ordinary reading assessment proactively identifies plausible missed alignments from the drawing. Each warning explains the structural or visual evidence, affected marks, display-size drift and a possible edit. Compare the selected and polished Kubernetes proofs without supplying any guides. Check positive cases and counterexamples. |
 
 ## Implementation steps
 
@@ -2004,6 +2021,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      Give the reviewer a way to measure chosen guides even when a box lies
      outside the automatic near-alignment tolerance. Use the selected composition
      as the control, replay the local edits, and compare the two proofs at reading size.
+   - **STEP08.14 — Done (local slice) (AC28).** Infer likely continuations, parallel branch rows
+     and recurring outer edges from box and relationship geometry. Surface
+     actionable advice in the ordinary hints and verify which warnings clear after polish.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,
