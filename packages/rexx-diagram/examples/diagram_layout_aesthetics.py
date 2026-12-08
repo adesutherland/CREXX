@@ -2,9 +2,11 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from math import isfinite
 from statistics import median
 
-from diagram_inspector import collection, geometry_values
+from diagram_edits import array, fields, text
+from diagram_inspector import collection, enclosing_frames, geometry_values, indexed
 
 
 GEOMETRY_TOLERANCE_PT = 0.002
@@ -16,6 +18,7 @@ GAP_RANGE_FRACTION = 0.20
 MIN_ADVISORY_DIFFERENCE_PT = 2
 GUIDES = ((0, "centre", 0.5), (0, "left", 0), (0, "right", 1),
           (1, "middle", 0.5), (1, "top", 0), (1, "bottom", 1))
+GUIDE_ANCHORS = {anchor: (axis, fraction) for axis, anchor, fraction in GUIDES}
 MARKERS = {"initial", "final", "decision", "merge", "fork", "join"}
 
 
@@ -49,6 +52,95 @@ def excluded_shape(shape):
     if shape == "archimate-view" or shape.startswith(("timing-", "gantt-", "strategy-")):
         return "Notation scaffold or a shape positioned by data"
     return None
+
+
+@dataclass(frozen=True)
+class DeclaredGuide:
+    id: str
+    anchor: str
+    reference: Box
+    members: tuple[Box, ...]
+
+
+def resolve_polish_guides(geometry, specification):
+    """Resolve explicit guide participants before taking display measurements."""
+    records = array(fields(specification, ("guides",), name="Polish guide file")["guides"], "Guides")
+    if not records:
+        raise ValueError("Polish guide file requires at least one guide")
+    nodes = collection(geometry, "nodes", required=True)
+    frames = collection(geometry, "containers")
+    owners = {id_: ("node", node) for id_, node in nodes.items()}
+    eligible = {}
+
+    def find_box(id_, guide):
+        if id_ not in eligible:
+            if id_ not in nodes:
+                raise ValueError(f"{guide}: {id_!r} must name a node box")
+            node = nodes[id_]
+            box = geometry_box(id_, node, node.get("shape", "rectangle"))
+            if not box.shape.strip():
+                raise ValueError(f"{guide}: {id_!r} requires a shape")
+            if reason := excluded_shape(box.shape):
+                raise ValueError(f"{guide}: {id_!r} is excluded from box alignment ({reason})")
+            enclosing_frames(id_, owners, frames)
+            if not all(isfinite(box.position(axis, 1)) for axis in (0, 1)):
+                raise ValueError(f"{guide}: {id_!r} requires finite box edges")
+            eligible[id_] = box
+        return eligible[id_]
+
+    records = [fields(record, ("id", "anchor", "reference", "members"), name="Polish guide")
+               for record in records]
+    resolved = []
+    for id_, record in indexed(((text(r["id"], "Guide ID"), r) for r in records), "Polish guides").items():
+        guide = f"Guide {id_!r}"
+        anchor = text(record["anchor"], f"{guide} anchor")
+        if anchor not in GUIDE_ANCHORS:
+            raise ValueError(f"{guide} anchor must be one of {', '.join(GUIDE_ANCHORS)}")
+        reference = text(record["reference"], f"{guide} reference")
+        members = [text(item, f"{guide} member ID") for item in array(record["members"], f"{guide} members")]
+        if not members or len(set(members)) != len(members) or reference in members:
+            raise ValueError(f"{guide} requires distinct members and a separate reference")
+        box = find_box(reference, guide)
+        peers = tuple(find_box(member, guide) for member in members)
+        if any(peer.parent != box.parent for peer in peers):
+            raise ValueError(f"{guide} members must share the reference box's parent")
+        resolved.append(DeclaredGuide(id_, anchor, box, peers))
+    return resolved
+
+
+def polish_guide_review(guides, scale):
+    """Measure explicit box guides against a fixed reference at the fitted scale."""
+    if not isfinite(scale) or scale <= 0:
+        raise ValueError("Polish guides require a finite positive display scale")
+    results = []
+    tolerance = GEOMETRY_TOLERANCE_PT
+    for guide in guides:
+        axis, fraction = GUIDE_ANCHORS[guide.anchor]
+        coordinate = guide.reference.position(axis, fraction)
+        members, moves = [], []
+        for peer in guide.members:
+            value = peer.position(axis, fraction)
+            deviation = value - coordinate
+            display_deviation = deviation * scale
+            if not isfinite(display_deviation):
+                raise ValueError(f"Guide {guide.id!r}: {peer.id!r} requires a finite anchor deviation")
+            members.append({"id": peer.id, "coordinate_pt": value,
+                            "deviation_pt": deviation, "deviation_px": display_deviation})
+            if abs(deviation) > tolerance:
+                moves.append({"id": peer.id, "dx": -deviation if axis == 0 else 0,
+                              "dy": -deviation if axis == 1 else 0})
+        maximum = max(abs(member["deviation_pt"]) for member in members)
+        results.append({
+            "id": guide.id, "anchor": guide.anchor, "reference": guide.reference.id,
+            "parent": guide.reference.parent, "axis": "xy"[axis], "coordinate_pt": coordinate,
+            "members": members, "maximum_deviation_pt": maximum, "maximum_deviation_px": maximum * scale,
+            "status": "misaligned" if moves else "aligned", "candidate_moves_pt": moves,
+        })
+    return {
+        "scope": "Advisory native sibling box bounds in world points (x right, y down) and fitted CSS pixels. "
+                 "Deviation is the member anchor minus the reference anchor. Candidate moves use world points.",
+        "tolerance_pt": tolerance, "tolerance_px": tolerance * scale, "guides": results,
+    }
 
 
 def bounded_clusters(positions, span):

@@ -18,7 +18,8 @@ import xml.etree.ElementTree as ET
 from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
 from diagram_arrival_aesthetics import arrival_review
 from diagram_caption_association import caption_association_review
-from diagram_layout_aesthetics import layout_aesthetics
+from diagram_edits import read_json as read_strict_json
+from diagram_layout_aesthetics import GUIDE_ANCHORS, layout_aesthetics, polish_guide_review, resolve_polish_guides
 from diagram_style_aesthetics import style_aesthetics
 from diagram_reporting import reporting_review
 from diagram_symbols import audit_component_triangles, audit_symbols, validate_relationships
@@ -150,7 +151,7 @@ class Route:
 
 
 class Drawing:
-    def __init__(self, svg, geometry, profile):
+    def __init__(self, svg, geometry, profile, *, guides=None):
         try:
             self.svg = ET.parse(svg).getroot()
         except ET.ParseError as error:
@@ -183,6 +184,8 @@ class Drawing:
             raise ValueError("Reading path IDs must distinguish spans and routed edges")
         if nodes.keys() & frames.keys():
             raise ValueError("Node and frame IDs must be distinct")
+        self.polish_guides = resolve_polish_guides(model, read_strict_json(guides)) if guides is not None else []
+        guide_nodes = {box.id for guide in self.polish_guides for box in (guide.reference, *guide.members)}
         groups = svg_collection(self.svg, "g", "data-id", nodes.keys() | frames.keys())
         paths = svg_collection(self.svg, "path", "data-id", edges.keys())
         span_groups = svg_collection(self.svg, "g", "data-span-id", spans.keys())
@@ -193,10 +196,11 @@ class Drawing:
             for id_, owner in owners.items():
                 group = groups[id_]
                 box = owner_box(id_, owner, group)
-                if kind == "node" and profile["notation"] == "archimate":
+                if kind == "node" and (profile["notation"] == "archimate" or (id_ in guide_nodes and "shape" in owner)):
                     body = group.find(SVG + "path[@data-part='outline']")
                     if body is None:
-                        raise ValueError(f"{id_}: missing ArchiMate element outline")
+                        outline = "ArchiMate element" if profile["notation"] == "archimate" else "native SVG"
+                        raise ValueError(f"{id_}: missing {outline} outline")
                     check_outline(id_, body, owner.get("drawing"), box)
                 text_runs = owner.get("texts", [])
                 texts = group.findall(".//" + SVG + "text")
@@ -515,10 +519,10 @@ def composition_review(drawing, profile, browser):
             "review_prompts": prompts, "layout": layout, **style}
 
 
-def assess(svg: Path, geometry: Path, profile: dict) -> dict:
+def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = None) -> dict:
     """Evaluate display checks against the original native SVG and its matching JSON."""
     validate_profile(profile)
-    drawing = Drawing(Path(svg), Path(geometry), profile)
+    drawing = Drawing(Path(svg), Path(geometry), profile, guides=guides)
     browser = measure(drawing, profile)
     scale, checks = browser["scale"], list(drawing.group_checks)
     if profile["path"]:
@@ -627,6 +631,9 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
         check("path-shared-stroke", id_, length, limit, "css-px",
               {**evidence, "length_error_px": length_error}, upper=True, reason=reason)
 
+    aesthetics = composition_review(drawing, profile, browser)
+    if drawing.polish_guides:
+        aesthetics["polish_guides"] = polish_guide_review(drawing.polish_guides, scale)
     return {
         "version": 1, "profile": profile, "inputs": {"svg": str(svg), "geometry": str(geometry)},
         "display": {key: browser[key] for key in ("scale", "width_px", "height_px", "sampling_per_px", "browser")},
@@ -636,7 +643,7 @@ def assess(svg: Path, geometry: Path, profile: dict) -> dict:
         "ink_groups": [drawing.ink_groups[id_] for id_ in browser["groups"]],
         "nested_activations": drawing.nested_activations(),
         "appearance_advice": connector_review(drawing, profile),
-        "aesthetics": composition_review(drawing, profile, browser),
+        "aesthetics": aesthetics,
         "checks": checks,
         "counts": {status: sum(item["status"] == status for item in checks)
                    for status in ("pass", "fail", "unmeasured")},
@@ -649,11 +656,15 @@ def reading_findings(result):
 
 
 def reading_hints(result):
-    return {"version": result["version"], "task": result["profile"]["task"],
-            "notation": result["profile"]["notation"], "display": result["display"],
-            "counts": result["counts"], "requested_path": result["profile"]["path"],
-            "appearance_advice": result["appearance_advice"],
-            "review_prompts": result["aesthetics"]["review_prompts"], "reading_findings": reading_findings(result)}
+    aesthetics = result["aesthetics"]
+    hints = {"version": result["version"], "task": result["profile"]["task"],
+             "notation": result["profile"]["notation"], "display": result["display"],
+             "counts": result["counts"], "requested_path": result["profile"]["path"],
+             "appearance_advice": result["appearance_advice"],
+             "review_prompts": aesthetics["review_prompts"], "reading_findings": reading_findings(result)}
+    if "polish_guides" in aesthetics:
+        hints["polish_guides"] = aesthetics["polish_guides"]
+    return hints
 
 
 def run(args):
@@ -661,7 +672,7 @@ def run(args):
     if args.width is not None:
         validate_profile(profile)
         profile["viewport"]["width_px"] = args.width
-    result = assess(args.svg, args.geometry, profile)
+    result = assess(args.svg, args.geometry, profile, guides=args.guides)
     if args.hints:
         return reading_hints(result)
     if args.aesthetics:
@@ -684,6 +695,9 @@ def bind(subparsers):
     parser.add_argument("geometry", type=Path, help="matching native geometry JSON")
     parser.add_argument("--width", type=int, metavar="CSS_PX",
                         help="fit to this width within the profile's height limit (1–4096 CSS pixels)")
+    parser.add_argument("--guides", type=Path, metavar="FILE",
+                        help="report advisory alignment for sibling boxes named in guide JSON "
+                             f"(anchors are {', '.join(GUIDE_ANCHORS)})")
     detail = parser.add_mutually_exclusive_group()
     detail.add_argument("--hints", action="store_true",
                         help="return edit candidates with stable IDs and measured reasons, alongside reading findings")

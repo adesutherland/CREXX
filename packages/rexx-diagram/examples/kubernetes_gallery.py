@@ -24,16 +24,16 @@ WIDTH = 640
 KUBE = "https://kubernetes.io/docs/concepts/"
 
 
-def assess_column(tool, directory):
+def assess_column(tool, directory, *, guides=None):
     profile = directory / "reading-profile.json"
     reading = json.loads(profile.read_text(encoding="utf-8"))
     # The published column scrolls vertically. Fit the SVG to its width.
     reading["viewport"] = {"width_px": WIDTH, "height_px": 4096}
     profile.write_text(json.dumps(reading, indent=2) + "\n", encoding="utf-8")
-    result = subprocess.run(
-        [tool, "assess", profile.name, "diagram.svg", "diagram.json"],
-        cwd=directory, capture_output=True, text=True, timeout=120,
-    )
+    command = [tool, "assess", profile.name, "diagram.svg", "diagram.json"]
+    if guides is not None:
+        command.extend(["--guides", guides.resolve()])
+    result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise ValueError(result.stderr or result.stdout)
     score = json.loads(result.stdout)

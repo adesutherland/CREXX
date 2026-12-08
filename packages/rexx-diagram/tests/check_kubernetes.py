@@ -188,6 +188,32 @@ def check_publication(root):
     assert name + "/source.uml" in Page(root / "index.html").links
     check_overview(root, name)
 
+    control = "publication/" + record["composition"]
+    controls = geometry(root, control)
+    assert any(t.get("stage") == "polish" and t["parent"] == record["composition"] for t in record["trials"])
+    assert {n["id"]: (n["width"], n["height"]) for n in final["nodes"]} == {
+        n["id"]: (n["width"], n["height"]) for n in controls["nodes"]}
+    assert all((root / filename).is_file() for filename in ("polish-guides.json", "polish-comparison.svg"))
+    assert "New on this render" not in (root / "publication.html").read_text()
+    observed = []
+    for slug in (control, name):
+        hints = json.loads((root / slug / "hints-640.json").read_text())
+        guides = {g["id"]: g for g in hints["polish_guides"]["guides"]}
+        observed.append(guides)
+        assert not hints["reading_findings"] and hints["display"]["width_px"] == 640
+    rough, polished = observed
+    assert rough.keys() == polished.keys()
+    for key in ("client-worker-column", "worker-storage-row", "provider-row"):
+        assert rough[key]["maximum_deviation_px"] > 25
+        assert polished[key]["status"] == "aligned" and polished[key]["maximum_deviation_px"] == 0
+    # The guide can be satisfied after moving the entire row. Check the actual watch and provider endpoints too.
+    spans = {s["id"]: s for s in final["spans"]}
+    for key in ("watch-pods", "serve-cri", "serve-etcd-api"):
+        start, end = spans[key]["points"]
+        assert start[0] == end[0] and start[1] > end[1]
+    assert not any(h["kind"] in ("caption-on-connector", "caption-association", "obscured-type")
+                   for h in report["aesthetics"]["review_prompts"])
+
 
 def check_display(root):
     for slug in ("overview-before", "overview-centred", "overview", "scheduler"):

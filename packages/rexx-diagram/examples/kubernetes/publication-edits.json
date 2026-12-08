@@ -1,7 +1,7 @@
 {
   "brief": "Make the whole workload overview ready for an engineer reading client documentation. Choose the entry point, organise the boxes, establish a reading order and keep submission, placement, storage and runtime traceable at 640 CSS pixels.",
   "first_read": "Storage occupies the first reading position. Kubectl is below the controller. Three captions touch diagonal lines at the API, making the central exchange harder to trace.",
-  "selected": "balanced-capacity",
+  "selected": "compact-polish",
   "blind_read": "Two independent readers saw anonymous images without the scores or edit history. The first preferred the central API and correctly identified the submission, control, storage and runtime roles. They noticed the watch caption beside the etcd API box. A second reader compared that version with the revised worker branch, preferred the revised figure, attributed the watch and startup captions to their correct lines, and found it suitable for client documentation.",
   "measurement_note": "The original review exposed 11 design hints and eight contrast failures. All eight failures came from sampling the junction of a realization shaft and its own hollow triangle. The corrected inspector checks each constituent against the surrounding drawing and measures the original and every trial on the same basis. The tables below show the current findings.",
   "trials": [
@@ -152,7 +152,7 @@
       "id": "balanced-capacity",
       "parent": "balanced-clear",
       "title": "7. Give the worker branch room",
-      "decision": "Selected",
+      "decision": "Selected composition",
       "reason": "Move kubelet, CRI and the runtime. The CRI lane grows from 81 to 123 points, putting “request start” in the gap. Kubelet now reaches a dedicated port on the bottom of the API, with “watch assigned Pods” to its left.",
       "declarations": [
         "component kubelet 268 362 kubelet",
@@ -161,6 +161,80 @@
         "usage watch-pods kubelet north kubernetes-api south@70 watch assigned Pods",
         "caption-offset watch-pods -86 4",
         "caption-offset run-containers 0 -3"
+      ]
+    },
+    {
+      "id": "aligned-edges",
+      "stage": "polish",
+      "parent": "balanced-capacity",
+      "title": "Align the worker column and provider baselines",
+      "decision": "Refined",
+      "reason": "The API and kubelet share a centre. The lower interfaces and providers each form a row. The controller and CRI share a left edge. The create Pods caption touches its own diagonal and the widened canvas reduces the fitted lettering.",
+      "declarations": [
+        "component kubectl 266 0 kubectl",
+        "component controller-manager -11 78 kube-controller-manager",
+        "component scheduler 486 78 kube-scheduler",
+        "interface kubernetes-api 277 204 Kubernetes API",
+        "component api-server 486 204 kube-apiserver",
+        "interface etcd-api 497 316 etcd API",
+        "component etcd 486 418 etcd",
+        "component kubelet 266 316 kubelet",
+        "interface cri -11 316 CRI",
+        "component runtime -30 418 Container runtime",
+        "usage watch-pods kubelet north kubernetes-api south@50 watch assigned Pods",
+        "caption-offset submit-deployment 79 25",
+        "caption-offset reconcile-workload -27 22",
+        "caption-offset bind-pods 42 22",
+        "caption-offset persist-api-state -75 4"
+      ]
+    },
+    {
+      "id": "aligned-centres",
+      "stage": "polish",
+      "parent": "balanced-capacity",
+      "title": "Try a common centre on the left",
+      "decision": "Set aside",
+      "reason": "Centring the controller, CRI and runtime produces a clean vertical guide. The wider controller now expands the drawing to the left. Fitting that width to the same column makes every label smaller.",
+      "declarations": [
+        "component kubectl 266 0 kubectl",
+        "component controller-manager -54 78 kube-controller-manager",
+        "component scheduler 486 78 kube-scheduler",
+        "interface kubernetes-api 277 204 Kubernetes API",
+        "component api-server 486 204 kube-apiserver",
+        "interface etcd-api 497 316 etcd API",
+        "component etcd 486 418 etcd",
+        "component kubelet 266 316 kubelet",
+        "interface cri -11 316 CRI",
+        "component runtime -30 418 Container runtime",
+        "usage watch-pods kubelet north kubernetes-api south@50 watch assigned Pods",
+        "caption-offset submit-deployment 79 25",
+        "caption-offset reconcile-workload -33 22",
+        "caption-offset bind-pods 42 22",
+        "caption-offset persist-api-state -75 4"
+      ]
+    },
+    {
+      "id": "compact-polish",
+      "stage": "polish",
+      "parent": "balanced-capacity",
+      "title": "Keep the type size and clear both diagonals",
+      "decision": "Selected after polish",
+      "reason": "Bring the API and worker columns closer together and give the create and bind captions a common baseline clear of their diagonals. Kubectl, the API and kubelet share a centre. The bottom provider boxes share a baseline, and their triangles have equal vertical approaches.",
+      "declarations": [
+        "component kubectl 264 0 kubectl",
+        "component controller-manager -11 78 kube-controller-manager",
+        "component scheduler 465 78 kube-scheduler",
+        "interface kubernetes-api 275 204 Kubernetes API",
+        "component api-server 465 204 kube-apiserver",
+        "component etcd 465 418 etcd",
+        "component kubelet 264 316 kubelet",
+        "interface cri -11 316 CRI",
+        "component runtime -30 418 Container runtime",
+        "usage watch-pods kubelet north kubernetes-api south@50 watch assigned Pods",
+        "caption-offset submit-deployment 79 26",
+        "caption-offset reconcile-workload -36 24",
+        "caption-offset bind-pods 35 24",
+        "caption-offset persist-api-state -75 4"
       ]
     }
   ],
@@ -211,7 +285,7 @@
       "findings": [
         "interface-arrival / watch-pods"
       ],
-      "response": "Kept south@70 in the redesigned worker branch. Kubelet now reaches that port on an almost vertical line."
+      "response": "The selected composition used south@70 to shorten an oblique watch line. In polish, the kubelet and API share a centre. The watch now reaches south@50 on a vertical line."
     },
     {
       "findings": [
@@ -225,7 +299,34 @@
       "findings": [
         "gap / scheduler, api-server, etcd-api, etcd"
       ],
-      "response": "Kept 82 points between scheduler and API server to separate scheduling from storage. The storage gaps are 46 and 35 points to fit the labelled usage and the unlabelled provider triangle respectively."
+      "response": "The polished drawing leaves 70 points below the scheduler, 56 for the labelled storage use and 46 for the provider triangle. The larger upper gap separates scheduling from storage."
+    },
+    {
+      "findings": [
+        "alignment / runtime"
+      ],
+      "response": "CRI and the controller share their left edge. The wider runtime is centred beneath CRI so its provider connection is vertical. Its box projects 19 points on either side."
+    },
+    {
+      "findings": [
+        "gap / kubectl, kubernetes-api, kubelet"
+      ],
+      "response": "The long upper gap accommodates both control-plane inputs and their two diagonal captions. The watch uses a shorter direct connection below the API."
+    },
+    {
+      "findings": [
+        "gap / controller-manager, cri, runtime"
+      ],
+      "response": "The controller belongs to the upper control plane and has no direct relationship to CRI. CRI and its provider sit close together in the worker branch."
+    },
+    {
+      "findings": [
+        "gap / cri, kubelet, etcd-api"
+      ],
+      "response": "The left gap contains the labelled request from kubelet to CRI. The smaller gap on the right separates the worker from the storage interface. No dependency connects those two boxes."
     }
-  ]
+  ],
+  "composition": "balanced-capacity",
+  "polish_brief": "Keep the central API and the storage and worker branches. Check which box centres, edges and baselines the eye expects to line up. Keep the watch and persistence captions and the worker and storage provider triangles easy to distinguish at 640 pixels.",
+  "polish_read": "A fresh reader saw only the two unlabelled 640-pixel proofs. They chose the polished figure for its straight central column, shared worker and storage row, and aligned bottom providers. They traced submission, storage, Pod creation, binding, watch and startup correctly. The earlier version gave the API server’s hollow triangle more space. The shorter line and the startup caption remained readable in the polished proof."
 }

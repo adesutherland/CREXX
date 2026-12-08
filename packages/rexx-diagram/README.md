@@ -1143,6 +1143,30 @@ cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
     "$view/diagram.svg" "$view/diagram.json" --width 640 --hints
 ```
 
+After choosing a composition, keep its source and run a separate polish pass.
+Choose the rows, columns or edges that follow from the reader’s task. Put them in
+a guide file, then assess both the selected composition and its revision with
+that file, the same reading profile and the same display width:
+
+```json
+{"guides":[{"id":"client-worker-column","anchor":"centre","reference":"kubernetes-api","members":["kubectl","kubelet"]}]}
+```
+
+```sh
+view=cmake-build-debug/slice/kubernetes/publication/balanced-capacity
+cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
+    "$view/diagram.svg" "$view/diagram.json" --width 640 \
+    --guides examples/kubernetes/polish-guides.json --hints
+```
+
+Each guide names a reference box and sibling members. Choose `left`, `centre` or
+`right` for a column and `top`, `middle` or `bottom` for a row. The `polish_guides`
+report gives each member’s signed displacement from the reference, its projected
+distance in pixels and the source move that would put it on the guide. This
+also measures pairs and boxes outside the automatic near-guide window. Choose
+which adjustments to try. Rerender and check captions, symbols and secondary
+paths at publication size before accepting a local improvement.
+
 - `review_prompts` gives the marks and evidence for a possible edit. An
   alignment hint supplies signed offsets to a shared guide. A spacing hint
   gives candidate moves to equalise edge gaps while holding the outer boxes
@@ -1538,7 +1562,10 @@ for the original, competing whole-page layouts, reader feedback and the
 selected figure. Each trial identifies its parent, displays the drawing at
 640 CSS pixels and links to all findings. The original and final findings
 have a design decision beside each one. The earlier alignment and
-caption studies remain available from that page.
+caption studies remain available from that page. The proof at the top compares
+the selected composition with the polished version. Toggle the guides to see
+the references the designer chose, or expand the table for the measured
+displacements. Both figures also open as an unannotated side-by-side SVG.
 
 Component realization checks verify that the three hollow-triangle strokes
 form the expected mark at the interface. The contrast measurement removes
@@ -1690,6 +1717,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC24 | Done (local slice) | Give a fresh LLM the original Kubernetes overview and public inspector. Show its actual edit choices at one publication width, the outcome for the watch caption, and the effects on a second reading task. A reviewer can move a component relationship caption independently and remeasure the drawn ink. |
 | AC25 | Done (local slice) | Starting with the local command, a human or LLM can discover supported kinds and their purposes, read the review instructions, and retrieve syntax with a usable example for a chosen kind. Check catalogue coverage and a source round trip without consulting the checkout manually. |
 | AC26 | Done (local slice) | Starting from the original Kubernetes overview, an LLM can redesign the whole composition, justify its response to the inspector's findings and deliver a documentation candidate that an independent reader can trace at 640 CSS pixels. Show the actual iterations, including their box movements, at equal width. |
+| AC27 | Done (local slice) | After selecting a composition, a reviewer can name its intended row and column guides, measure the drift of each box, and try a separate polish pass. Compare the selected and polished Kubernetes figures at 640 CSS pixels. Verify the reading tasks, connector and caption clarity, and stable model identities. |
 
 ## Implementation steps
 
@@ -1972,6 +2000,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      Verify compound realization contrast against its real backdrop. Compare
      original, trials and selection with the original profile, then obtain a
      blind reading before presenting the recommended version.
+   - **STEP08.13 — Done (local slice) (AC27).** Separate composition selection from final polish.
+     Give the reviewer a way to measure chosen guides even when a box lies
+     outside the automatic near-alignment tolerance. Use the selected composition
+     as the control, replay the local edits, and compare the two proofs at reading size.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

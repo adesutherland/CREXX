@@ -151,6 +151,7 @@ if(MODE STREQUAL "review")
     run("Diagram authoring and review guide" "${PYTHON}" "${SOURCE_ROOT}/tests/check_guide.py"
         "${component_build}/bin/crexx-diagram")
     run("Box alignment, size and spacing evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_layout_aesthetics.py")
+    run("Reviewer-declared polish guides" "${PYTHON}" "${SOURCE_ROOT}/tests/check_polish_guides.py")
     run("Interface arrival edit candidates" "${PYTHON}" "${SOURCE_ROOT}/tests/check_arrival_aesthetics.py")
     run("Caption association evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_caption_association.py")
     run("Typography and palette evidence" "${PYTHON}" "${SOURCE_ROOT}/tests/check_style_aesthetics.py")
