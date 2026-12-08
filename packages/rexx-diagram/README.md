@@ -1148,7 +1148,12 @@ ordinary `assess --hints`. Its `alignment_review` gives the number of inferred
 warnings. The first `inferred-alignment` prompts name the offending box, a
 reference, the evidence and a possible edit. A connected continuation can
 reveal a drifting centre past a hub. Neighbouring branches with corresponding
-shapes and relationships can suggest common rows or columns. A repeated
+shapes and relationships can suggest common rows or columns. If two branches
+end in comparable boxes and both ends show nearly the same displacement, the
+inspector can also flag a stagger wider than its ordinary near-alignment
+tolerance. It reports the terminal edges, their signed offset and a trial that
+moves the boxes together. This requires a shared neighbourhood, similar
+branch spacing and a unique match. A repeated
 exposed edge can reveal a small step in an outer margin. The signed deviations
 are in points and fitted pixels. In `alignment_review.edit_trials`, each distinct
 move sequence appears once in execution order. The trial identifies the guides
@@ -1592,6 +1597,14 @@ warning decisions to see which suggestions it used, tested, left in place, or
 superseded by choosing a different layout. A separate reader’s blind comparison
 appears alongside the designer’s choice. The gallery rebuilds each figure from
 the [recorded journey](examples/kubernetes/journey.json) and its named parent.
+The **Revisiting the provider baselines** section shows what the same designer
+did when the ordinary inspector first flagged the stagger between etcd and
+Container runtime. Open `journey-stagger.svg` beside the gallery for the two
+drawings at 640 CSS pixels each. The [follow-up record](examples/kubernetes/stagger.json)
+replays those edits and distinguishes newly surfaced warnings from the
+designer’s original decisions. The designer chose a shared baseline for the
+two providers. The blind reader preferred the stagger because it separated
+the storage path from the worker path and gave two captions more room.
 
 Component realization checks verify that the three hollow-triangle strokes
 form the expected mark at the interface. The contrast measurement removes
@@ -1746,6 +1759,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC27 | Done (local slice) | After selecting a composition, a reviewer can name its intended row and column guides, measure the drift of each box, and try a separate polish pass. Compare the selected and polished Kubernetes figures at 640 CSS pixels. Verify the reading tasks, connector and caption clarity, and stable model identities. |
 | AC28 | Done (local slice) | An ordinary reading assessment proactively identifies plausible missed alignments from the drawing. Each warning explains the structural or visual evidence, affected marks, display-size drift and a possible edit. Compare the selected and polished Kubernetes proofs without supplying any guides. Check positive cases and counterexamples. |
 | AC29 | Done (local slice) | A fresh LLM independently completes composition and polish from the original Kubernetes drawing with the public inspector and the earlier designs withheld. A replayable gallery shows every rendered trial at 640 CSS pixels, its parent, the selected composition and final choice, and what the reviewer did with each warning. Verify the content and a separate blind reading. |
+| AC30 | Done (local slice) | The ordinary inspector surfaces the stagger between comparable terminal providers in the journey’s chosen diagram. The designer receives the warning without guide input, renders an alternative and explains its choice at 640 CSS pixels. Independent fixtures distinguish a translated pair of matching branches from unrelated levels. |
 
 ## Implementation steps
 
@@ -2038,6 +2052,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP08.15 — Done (local slice) (AC29).** Use one fresh designer for both stages. Freeze the
      composition before polish. Record its edits and warning decisions, replay its
      renders with the same profile and show the final proof to a fresh reader.
+   - **STEP08.16 — Done (local slice) (AC30).** Recognise displaced but structurally equivalent
+     terminal branches. Reinspect the previous final figure, keep the original
+     six-stage decisions attributable to their author, and show the designer’s
+     follow-up decision beside the 640-pixel proofs.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

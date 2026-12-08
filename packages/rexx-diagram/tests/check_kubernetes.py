@@ -12,7 +12,8 @@ import xml.etree.ElementTree as ET
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 sys.path.insert(0, str(EXAMPLES))
-from kubernetes_journey import ACTIONS, apply_edits, check_lineage, finding_responses
+from kubernetes_journey import (ACTIONS, apply_edits, check_lineage, check_stagger_lineage,
+                                finding_responses, historical_findings)
 from kubernetes_journey_findings import journey_findings
 
 
@@ -266,9 +267,15 @@ class JourneyPage(Page):
         if tag == "article":
             self.stage = attrs["id"]
             require(self.stage not in self.stages, f"Duplicate drawing section {self.stage}")
-            self.stages[self.stage] = {"a": [], "img": [], "li": []}
-        elif self.stage is not None and tag in self.stages[self.stage]:
-            self.stages[self.stage][tag].append(attrs)
+            self.stages[self.stage] = {"a": [], "img": [], "ledgers": []}
+        elif self.stage is not None:
+            stage = self.stages[self.stage]
+            if tag in ("a", "img"):
+                stage[tag].append(attrs)
+            elif tag == "details":
+                stage["ledgers"].append([])
+            elif tag == "li":
+                stage["ledgers"][-1].append(attrs["data-finding"])
 
     def handle_endtag(self, tag):
         super().handle_endtag(tag)
@@ -300,19 +307,149 @@ def check_journey_validation():
     else:
         raise ValueError("A journey ledger accepted unknown, missing and duplicate finding responses")
 
+    historic, later = historical_findings(trial, findings, ["reading/second"])
+    assert historic == [findings[0]] and later == [findings[1]]
+    for keys, message in ((["reading/second", "reading/second"], "duplicate later finding keys"),
+                          (["reading/absent"], "unknown later findings reading/absent")):
+        try:
+            historical_findings(trial, findings, keys)
+        except ValueError as error:
+            assert message in str(error)
+        else:
+            raise ValueError("The journey accepted invalid later findings")
+    already_reviewed = {"id": "trial", "responses": [{"keys": ["reading/second"], "action": "left", "reason": "Keep it."}]}
+    try:
+        finding_responses(already_reviewed, historic)
+    except ValueError as error:
+        assert "unknown finding responses: reading/second" in str(error)
+    else:
+        raise ValueError("A later finding was attributed to the original review")
 
-def check_journey_comparison(root, selected):
+
+def check_journey_comparison(root, filename, first_path, last_path):
     svg = "{http://www.w3.org/2000/svg}"
-    comparison = ET.parse(root / "journey-comparison.svg").getroot()
+    comparison = ET.parse(root / filename).getroot()
     panels = comparison.findall(f"{svg}g/{svg}svg")
     assert len(panels) == 2
-    for panel, path in zip(panels, ("overview-before", selected), strict=True):
+    for panel, path in zip(panels, (first_path, last_path), strict=True):
         image = ET.parse(root / path / "diagram.svg").getroot()
         view = tuple(map(float, image.get("viewBox").split()))
         assert tuple(map(float, panel.get("viewBox").split())) == view
         assert float(panel.get("width")) == 640 and isclose(float(panel.get("height")), 640 * view[3] / view[2])
     first, last = panels
     assert first.get("y") == last.get("y") and float(first.get("x")) + 640 <= float(last.get("x"))
+    return comparison.findtext(f"{svg}title")
+
+
+def check_journey_drawing(root, slug, article, baseline, profile):
+    files = root / slug
+    drawing, = article["img"]
+    assert drawing["src"] == f"{slug}/diagram.svg" and drawing["width"] == "640"
+    links = {item["href"] for item in article["a"]}
+    assert {f"{slug}/{name}" for name in ("source.uml", "diagram.svg", "hints-640.json", "score-640.json")} <= links
+    layout = geometry(root, slug)
+    for kind, keys in (("nodes", ("id", "shape", "label")),
+                       ("spans", ("id", "source", "target", "head", "line", "label"))):
+        assert Counter(tuple(item[key] for key in keys) for item in layout[kind]) == Counter(
+            tuple(item[key] for key in keys) for item in baseline[kind]), f"{slug} changed {kind} semantics"
+    assert (files / "reading-profile.json").read_bytes() == profile, f"{slug} changed the profile"
+    score = json.loads((files / "score-640.json").read_text(encoding="utf-8"))
+    hints = json.loads((files / "hints-640.json").read_text(encoding="utf-8"))
+    assert score["display"]["width_px"] == hints["display"]["width_px"] == 640
+    assert "polish_guides" not in score["aesthetics"] and "polish_guides" not in hints
+    findings = journey_findings(hints)
+    assert len(findings) == sum(len(hints[k]) for k in ("review_prompts", "reading_findings", "appearance_advice"))
+    return score, hints, findings
+
+
+def check_journey_parent(root, stage, paths, anchors, article):
+    id_, parent = stage["id"], stage["parent"]
+    assert f"#{anchors[parent]}" in {item["href"] for item in article["a"]}
+    before = (root / paths[parent] / "source.uml").read_text(encoding="utf-8")
+    after = (root / paths[id_] / "source.uml").read_text(encoding="utf-8")
+    assert apply_edits(before, stage["edits"], id_) == after
+
+
+def provider_offset(svg_file, reference, member):
+    """Check the bottom lines of the actual SVG paths, independently of geometry JSON."""
+    svg = ET.parse(svg_file).getroot()
+    scale = 640 / float(svg.get("viewBox").split()[2])
+    providers = {node.get("data-id"): node for node in svg if node.get("data-id") in (reference, member)}
+    bottoms = {}
+    for id_, node in providers.items():
+        outline, = [path for path in node if path.get("data-part") == "outline"]
+        path = outline.get("d").split()
+        bottoms[id_] = max(float(path[i + 2]) for i, command in enumerate(path) if command in ("M", "L"))
+    return (bottoms[member] - bottoms[reference]) * scale
+
+
+def check_stagger(root, page, html, stagger, paths, anchors, baseline, profile):
+    control, selected, comparison = (stagger[key] for key in ("control", "selected", "comparison_trial"))
+    choice = selected != control
+    title = check_journey_comparison(root, "journey-stagger.svg", paths[control], paths[comparison])
+    expected = ("Prior final and Follow-up choice" if choice else "Prior final (retained) and Trial set aside")
+    assert title == expected + " at 640 pixels each"
+    assert {"#provider-stagger", "journey-stagger.svg", "stagger.json"} <= set(page.links)
+    assert all(escape(stagger[key]) in html for key in ("decision", "blind_read"))
+
+    offsets, reports = {}, {}
+    for item in [{"id": control}, *stagger["trials"]]:
+        id_ = item["id"]
+        article = page.stages[anchors[id_]]
+        score, hints, findings = check_journey_drawing(root, paths[id_], article, baseline, profile)
+        reports[id_] = score, hints
+        if id_ != control:
+            check_journey_parent(root, item, paths, anchors, article)
+            assert article["ledgers"] == [[finding["key"] for finding in findings]]
+            label = "Selected in the follow-up" if id_ == selected else "Trial set aside"
+            assert f'<article id="{anchors[id_]}"><h3>{escape(item["title"])}</h3>\n<p class="roles">{label}' in html
+
+        offset = provider_offset(root / paths[id_] / "diagram.svg", stagger["reference"], stagger["member"])
+        offsets[id_] = offset
+        counts = score["counts"]
+        crossed = len([check for check in score["checks"] if check["metric"] == "path-crossings"
+                       and (check["value"] or 0) > 0])
+        cells = "".join(f"<td>{value}</td>" for value in (f"{offset:+.1f} px", counts["fail"], counts["unmeasured"],
+                       crossed, len(hints["review_prompts"]), len(hints["appearance_advice"])))
+        label = item.get("title", "Prior final" if choice else "Prior final (retained)")
+        assert f'<th scope="row"><a href="#{anchors[id_]}">{escape(label)}</a></th>{cells}' in html
+    check_provider_warning(stagger, offsets, reports)
+
+
+def check_provider_warning(stagger, offsets, reports):
+    control, selected = stagger["control"], stagger["selected"]
+    member, reference = stagger["member"], stagger["reference"]
+    before, hints = reports[control]
+    evidence = "parallel-terminal-branches"
+    warning, = [prompt for prompt in hints["review_prompts"] if prompt.get("evidence") == evidence]
+    assert (warning["kind"], warning["axis"], warning["anchor"]) == ("inferred-alignment", "y", "bottom")
+    assert warning["nodes"] == [member] and warning["reference_nodes"] == [reference]
+    assert warning["relationships"] == ["serve-cri", "serve-etcd-api"]
+    deviation, = warning["deviations"]
+    assert deviation["node"] == member and deviation["deviation_pt"] == -59
+    assert isclose(deviation["deviation_px"], offsets[control], abs_tol=1e-8)
+    moves = [{"id": member, "dx": 0, "dy": 59}, {"id": "etcd-api", "dx": 0, "dy": 57}]
+    assert warning["candidate_moves_pt"] == moves
+    trial, = [trial for trial in hints["alignment_review"]["edit_trials"]
+              if warning["suggested_guide"]["id"] in trial["guide_ids"]]
+    assert trial["candidate_moves_pt"] == moves
+
+    aligned = [id_ for id_, offset in offsets.items() if isclose(offset, 0, abs_tol=1e-8)]
+    assert aligned, "No follow-up trial aligned the providers in the native SVG"
+    for id_ in aligned:
+        assert not any(prompt.get("evidence") == evidence
+                       and set(prompt["nodes"] + prompt["reference_nodes"]) == {member, reference}
+                       for prompt in reports[id_][1]["review_prompts"]), f"{id_} still reports the original provider stagger"
+
+    if selected != control:
+        assert selected in aligned, "The selected shared-baseline drawing is staggered"
+        after = reports[selected][0]
+        before_findings, after_findings = ({(check["id"], check["metric"], check["status"]) for check in score["checks"]
+                                            if check["status"] in {"fail", "unmeasured"}} for score in (before, after))
+        assert after_findings <= before_findings, f"New reading check findings: {after_findings - before_findings}"
+        crossings = {check["id"]: check["value"] or 0 for check in before["checks"] if check["metric"] == "path-crossings"}
+        assert all((check["value"] or 0) <= crossings.get(check["id"], 0) for check in after["checks"]
+                   if check["metric"] == "path-crossings"), "The selected drawing adds route crossings"
 
 
 def check_journey(root):
@@ -321,50 +458,46 @@ def check_journey(root):
     assert (root / record_file.name).read_bytes() == record_file.read_bytes()
     record = json.loads(record_file.read_text(encoding="utf-8"))
     check_lineage(record)
+    stagger_file = EXAMPLES / "kubernetes/stagger.json"
+    assert (root / stagger_file.name).read_bytes() == stagger_file.read_bytes()
+    stagger = json.loads(stagger_file.read_text(encoding="utf-8"))
+    check_stagger_lineage(record, stagger)
     stages = record["stages"]
     original = "overview-before"
     paths = {stage["id"]: f'journey/{stage["id"]}' for stage in stages}
     paths[stages[0]["id"]] = original
+    paths.update({trial["id"]: f'journey/stagger/{trial["id"]}' for trial in stagger["trials"]})
+    anchors = {stage["id"]: f'stage-{stage["id"]}' for stage in stages}
+    anchors.update({trial["id"]: f'stagger-{trial["id"]}' for trial in stagger["trials"]})
     baseline = geometry(root, original)
     profile = (root / original / "reading-profile.json").read_bytes()
     page_file = root / "journey.html"
     html = page_file.read_text(encoding="utf-8")
     page = JourneyPage(page_file)
-    assert list(page.stages) == [f'stage-{stage["id"]}' for stage in stages]
+    assert list(page.stages) == list(anchors.values())
     for key, label in (("composition", "Selected composition"), ("selected", "Final choice")):
         assert f'<a href="#stage-{record[key]}">{label}</a>' in html
     assert {"#review", "#blind-reading", "journey-comparison.svg", record_file.name} <= set(page.links)
     assert (root / original / "source.uml").read_bytes() == (EXAMPLES / "kubernetes/overview-before.diagram").read_bytes()
+    decisions = 0
     for stage in stages:
         id_, parent = stage["id"], stage["parent"]
-        slug = paths[id_]
-        files = root / slug
-        article = page.stages[f"stage-{id_}"]
-        drawing, = article["img"]
-        assert drawing["src"] == f"{slug}/diagram.svg" and drawing["width"] == "640"
-        links = {item["href"] for item in article["a"]}
-        assert {f"{slug}/{name}" for name in ("source.uml", "diagram.svg", "hints-640.json", "score-640.json")} <= links
+        article = page.stages[anchors[id_]]
         if parent is not None:
-            assert f"#stage-{parent}" in links
-            parent_source = (root / paths[parent] / "source.uml").read_text(encoding="utf-8")
-            assert apply_edits(parent_source, stage["edits"], id_) == (files / "source.uml").read_text(encoding="utf-8")
-        layout = geometry(root, slug)
-        for kind, keys in (("nodes", ("id", "shape", "label")),
-                           ("spans", ("id", "source", "target", "head", "line", "label"))):
-            assert Counter(tuple(item[key] for key in keys) for item in layout[kind]) == Counter(
-                tuple(item[key] for key in keys) for item in baseline[kind]), f"{id_} changed {kind} semantics"
-        assert (files / "reading-profile.json").read_bytes() == profile, f"{id_} changed the profile"
-        score = json.loads((files / "score-640.json").read_text(encoding="utf-8"))
-        hints = json.loads((files / "hints-640.json").read_text(encoding="utf-8"))
-        assert score["display"]["width_px"] == hints["display"]["width_px"] == 640
-        findings = journey_findings(hints)
-        assert len(findings) == sum(len(hints[k]) for k in ("review_prompts", "reading_findings", "appearance_advice"))
-        responses = finding_responses(stage, findings)
-        assert [item["data-finding"] for item in article["li"]] == [item["key"] for item in findings]
+            check_journey_parent(root, stage, paths, anchors, article)
+        _score, _hints, findings = check_journey_drawing(root, paths[id_], article, baseline, profile)
+        historical, later = historical_findings(stage, findings, stagger["later_findings"].get(id_, []))
+        responses = finding_responses(stage, historical)
+        decisions += len(responses)
+        ledgers = [historical, later] if later else [historical]
+        assert article["ledgers"] == [[item["key"] for item in ledger] for ledger in ledgers]
         totals = Counter(response["action"] for response in responses.values())
         cells = "".join(f"<td>{totals[action]}</td>" for action in ACTIONS)
         assert f'<tr><th scope="row"><a href="#stage-{id_}">{escape(stage["title"])}</a></th>{cells}</tr>' in html
-    check_journey_comparison(root, paths[record["selected"]])
+    assert decisions == 47
+    assert html.count("First surfaced on reassessment") == sum(bool(keys) for keys in stagger["later_findings"].values())
+    check_journey_comparison(root, "journey-comparison.svg", original, paths[record["selected"]])
+    check_stagger(root, page, html, stagger, paths, anchors, baseline, profile)
     print("Kubernetes journey lineage, equal-width renders, preserved semantics and all finding decisions passed")
 
 

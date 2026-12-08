@@ -40,6 +40,15 @@ def parallel():
     }
 
 
+def terminal_stagger():
+    model = parallel()
+    levels = {"api-a": (130, 56), "client": (130, 56), "service-a": (241, 56),
+              "api-b": (73, 56), "service-b": (181, 57)}
+    for node in model["nodes"]:
+        node["y"], node["height"] = levels[node["id"]]
+    return model
+
+
 def rotated(model):
     model = deepcopy(model)
     for node in model["nodes"]:
@@ -103,6 +112,84 @@ def check_parallel():
     assert note["candidate_moves_pt"] == [{"id": "service-b", "dx": 0, "dy": 10}]
 
 
+def check_terminal_stagger():
+    model = terminal_stagger()
+    note, = relationship_alignment_warnings(model, 0.75)
+    assert note["evidence"] == "parallel-terminal-branches"
+    assert (note["axis"], note["anchor"], note["coordinate_pt"]) == ("y", "bottom", 297)
+    assert note["nodes"] == ["service-b"] and note["reference_nodes"] == ["service-a"]
+    assert note["relationships"] == ["provide-a", "provide-b"]
+    assert note["deviations"] == [{"node": "service-b", "deviation_pt": -59, "deviation_px": -44.25}]
+    moves = [{"id": "service-b", "dx": 0, "dy": 59}, {"id": "api-b", "dx": 0, "dy": 57}]
+    assert note["candidate_moves_pt"] == moves
+    assert "service-b, then api-b" in note["suggestion"]
+
+    rotated_model = rotated(model)
+    renamed = {node["id"]: f"node-{i}" for i, node in enumerate(reversed(model["nodes"]))}
+    for node in rotated_model["nodes"]:
+        node["id"] = renamed[node["id"]]
+    for i, span in enumerate(rotated_model["spans"]):
+        span.update(id=f"wire-{i}", source=renamed[span["source"]], target=renamed[span["target"]])
+    right, = relationship_alignment_warnings(rotated_model, 0.75)
+    assert (right["axis"], right["anchor"], right["coordinate_pt"]) == ("x", "right", 297)
+    assert right["nodes"] == [renamed["service-b"]] and right["reference_nodes"] == [renamed["service-a"]]
+    assert right["relationships"] == ["wire-0", "wire-1"]
+    assert right["candidate_moves_pt"] == [
+        {"id": renamed[move["id"]], "dx": move["dy"], "dy": 0} for move in moves
+    ]
+
+    mirrored = deepcopy(model)
+    for node in mirrored["nodes"]:
+        node["y"] = -node["y"] - node["height"]
+    upper, = relationship_alignment_warnings(mirrored, 0.75)
+    assert (upper["axis"], upper["anchor"], upper["coordinate_pt"]) == ("y", "top", -297)
+    assert upper["candidate_moves_pt"] == [{**m, "dy": -m["dy"]} for m in moves]
+    assert upper["deviations"][0]["deviation_pt"] == 59
+
+    nodes = {node["id"]: node for node in model["nodes"]}
+    for move in moves:
+        nodes[move["id"]]["y"] += move["dy"]
+    assert nodes["service-b"]["y"] + nodes["service-b"]["height"] == 297
+    assert not relationship_alignment_warnings(model, 0.75)
+
+
+def check_terminal_exclusions():
+    model = terminal_stagger()
+    assert not relationship_alignment_warnings(model, 0.06)
+    disconnected = deepcopy(model)
+    disconnected["spans"].pop()
+    assert not relationship_alignment_warnings(disconnected, 1)
+    different_role = deepcopy(model)
+    different_role["spans"][1]["head"] = "open"
+    assert not relationship_alignment_warnings(different_role, 1)
+
+    for changes in (
+            {"service-b": {"y": 196}},  # An unmatched interval.
+            {"service-b": {"y": 152}, "api-b": {"y": 44}},  # Comparable interval in a different rank.
+            {"service-b": {"pinned": True}},
+            {"api-b": {"pin_axes": 2}},
+    ):
+        changed = deepcopy(model)
+        for node in changed["nodes"]:
+            node.update(changes.get(node["id"], {}))
+        assert not relationship_alignment_warnings(changed, 1)
+
+    collided = deepcopy(model)
+    collided["nodes"].append(box("blocks-terminal", 184, 253, width=15, height=18))
+    assert not relationship_alignment_warnings(collided, 1)
+    nonterminal = deepcopy(model)
+    nonterminal["nodes"].append(box("decision", 270, 245, "decision", width=12, height=12))
+    nonterminal["spans"].append(link("another-association", "service-b", "decision", line="dashed", head="open"))
+    assert not relationship_alignment_warnings(nonterminal, 1)
+
+    ambiguous = deepcopy(model)
+    ambiguous["nodes"].extend([box("api-c", 360, 187, "interface", height=56),
+                               box("service-c", 360, 300, height=56)])
+    ambiguous["spans"].extend([link("provide-c", "service-c", "api-c", line="dashed", head="none"),
+                               link("use-c", "client", "api-c", line="dashed", head="open")])
+    assert not relationship_alignment_warnings(ambiguous, 1)
+
+
 def check_exclusions():
     for blocker in (
             box("breaks-ray", -7, 64, "decision", width=14, height=12),
@@ -147,5 +234,7 @@ def check_exclusions():
 if __name__ == "__main__":
     check_continuation()
     check_parallel()
+    check_terminal_stagger()
+    check_terminal_exclusions()
     check_exclusions()
     print("RXDIAGRAM_ALIGNMENT_WARNINGS_OK")

@@ -43,6 +43,27 @@ def check_lineage(record):
         raise ValueError("The final choice must be the selected composition or one of its polish trials")
 
 
+def check_stagger_lineage(record, stagger):
+    control = stagger["control"]
+    if control != record["selected"]:
+        raise ValueError("The provider follow-up must start from the prior final drawing")
+    history = {stage["id"] for stage in record["stages"]}
+    parents = {control}
+    for trial in stagger["trials"]:
+        id_, parent = trial["id"], trial["parent"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", id_) or id_ in history or id_ in parents:
+            raise ValueError(f"Invalid or duplicate provider trial ID {id_!r}")
+        if parent not in parents:
+            raise ValueError(f"Provider trial {id_} needs an earlier follow-up parent, found {parent!r}")
+        parents.add(id_)
+    if stagger["comparison_trial"] not in parents - {control}:
+        raise ValueError("The provider comparison must show an actual trial next to the prior final")
+    if stagger["selected"] not in (control, stagger["comparison_trial"]):
+        raise ValueError("The provider comparison must show the selected trial when it replaces the prior final")
+    if stagger["later_findings"].keys() - history:
+        raise ValueError("Later findings must name historical journey stages")
+
+
 def apply_edits(source, edits, stage_id):
     """Use physical line numbers in the parent, including for insertions and deletions."""
     original = source.splitlines()
@@ -85,7 +106,42 @@ def finding_responses(stage, findings):
     return responses
 
 
-def stage_card(stage, path, titles, findings, responses, record):
+def historical_findings(stage, findings, later_keys):
+    later = set(later_keys)
+    if len(later) != len(later_keys):
+        raise ValueError(f'Journey stage {stage["id"]}: duplicate later finding keys')
+    unknown = later - {finding["key"] for finding in findings}
+    if unknown:
+        raise ValueError(f'Journey stage {stage["id"]}: unknown later findings {", ".join(sorted(unknown))}')
+    return ([finding for finding in findings if finding["key"] not in later],
+            [finding for finding in findings if finding["key"] in later])
+
+
+def drawing(path, title, caption):
+    return f'''<figure><div class="proof" role="region" aria-label="{title} at 640 CSS pixels" tabindex="0">
+<img width="640" src="{path}/diagram.svg" alt="Kubernetes workload placement diagram"></div>
+<figcaption>{escape(caption)}</figcaption></figure>'''
+
+
+def drawing_files(path):
+    return f'''<p class="files"><a href="{path}/source.uml">Editable source</a> · <a href="{path}/diagram.svg">SVG</a> ·
+<a href="{path}/hints-640.json">Full findings</a> · <a href="{path}/score-640.json">Full assessment</a></p>'''
+
+
+def finding_rows(findings, responses=None):
+    rows = []
+    for finding in findings:
+        key = finding["key"]
+        decision = ""
+        if responses is not None:
+            response = responses[key]
+            decision = f'<p><strong>{ACTIONS[response["action"]]}.</strong> {escape(response["reason"])}</p>'
+        rows.append(f'''<li data-finding="{escape(key)}"><h4>{escape(finding["title"])}</h4>
+<p class="category">{escape(finding["category"])}</p><p>{escape(finding["message"])}</p>{decision}</li>''')
+    return f'<ul class="ledger">{"".join(rows)}</ul>' if rows else '<p>No findings or advice at this width.</p>'
+
+
+def stage_card(stage, path, titles, findings, later, responses, record):
     id_, parent = stage["id"], stage["parent"]
     roles = []
     if stage["phase"] == "original":
@@ -96,35 +152,76 @@ def stage_card(stage, path, titles, findings, responses, record):
         roles.append("Final choice")
     if parent is not None:
         roles.append(f'From <a href="#stage-{parent}">{escape(titles[parent])}</a>')
-    rows = []
-    for finding in findings:
-        key = finding["key"]
-        response = responses[key]
-        rows.append(f'''<li data-finding="{escape(key)}"><h4>{escape(finding["title"])}</h4>
-<p class="category">{escape(finding["category"])}</p><p>{escape(finding["message"])}</p>
-<p><strong>{ACTIONS[response["action"]]}.</strong> {escape(response["reason"])}</p></li>''')
-    ledger = f'<ul class="ledger">{"".join(rows)}</ul>' if rows else '<p>No findings or advice at this width.</p>'
+    ledger = finding_rows(findings, responses)
+    reassessment = (f'<details><summary>First surfaced on reassessment ({len(later)})</summary>{finding_rows(later)}</details>'
+                    if later else "")
     title = escape(stage["title"])
     return f'''<article id="stage-{id_}"><h3>{title}</h3>
 <p class="roles">{" · ".join(roles)}</p><p>{escape(stage["intent"])}</p>
-<figure><div class="proof" role="region" aria-label="{title} at 640 CSS pixels" tabindex="0">
-<img width="640" src="{path}/diagram.svg" alt="Kubernetes workload placement diagram"></div>
-<figcaption>{escape(stage["observation"])}</figcaption></figure>
+{drawing(path, title, stage["observation"])}
 <p><strong>Decision.</strong> {escape(stage["decision"])}</p>
-<p class="files"><a href="{path}/source.uml">Editable source</a> · <a href="{path}/diagram.svg">SVG</a> ·
-<a href="{path}/hints-640.json">Full findings</a> · <a href="{path}/score-640.json">Full assessment</a></p>
-<details><summary>Decisions on inspector findings ({len(rows)})</summary>{ledger}</details></article>'''
+{drawing_files(path)}
+<details><summary>Decisions on inspector findings ({len(findings)})</summary>{ledger}</details>{reassessment}</article>'''
 
 
-def journey_page(record, paths, findings, style):
+def provider_stagger(root, stagger, paths, scores, findings):
+    control, selected, comparison = (stagger[key] for key in ("control", "selected", "comparison_trial"))
+    reference, member = (stagger[key] for key in ("reference", "member"))
+    kept_control = selected == control
+    titles = {control: "Prior final (retained)" if kept_control else "Prior final"}
+    titles.update({trial["id"]: trial["title"] for trial in stagger["trials"]})
+    anchors = {id_: f"stagger-{id_}" for id_ in titles}
+    anchors[control] = f"stage-{control}"
+    comparison_plate(root, [(paths[control], titles[control]), (paths[comparison],
+                     "Trial set aside" if kept_control else "Follow-up choice")], "journey-stagger.svg")
+    cards = []
+    measures = []
+    for id_, title in titles.items():
+        path = paths[id_]
+        model = json.loads((root / path / "diagram.json").read_text(encoding="utf-8"))
+        bottoms = {node["id"]: node["y"] + node["height"] for node in model["nodes"]}
+        score = scores[id_]
+        offset = (bottoms[member] - bottoms[reference]) * score["display"]["scale"]
+        crossings = sum(check["value"] is not None and check["value"] > 0 for check in score["checks"]
+                        if check["metric"] == "path-crossings")
+        counts = score["counts"]
+        cells = (f"{offset:+.1f} px", counts["fail"], counts["unmeasured"], crossings,
+                 len(score["aesthetics"]["review_prompts"]), len(score["appearance_advice"]))
+        columns = "".join(f"<td>{cell}</td>" for cell in cells)
+        measures.append(f'<tr><th scope="row"><a href="#{anchors[id_]}">{escape(title)}</a></th>{columns}</tr>')
+    for trial in stagger["trials"]:
+        id_, parent = trial["id"], trial["parent"]
+        title = escape(titles[id_])
+        decision = "Selected in the follow-up" if id_ == selected else "Trial set aside"
+        cards.append(f'''<article id="{anchors[id_]}"><h3>{title}</h3>
+<p class="roles">{decision} · From <a href="#{anchors[parent]}">{escape(titles[parent])}</a></p>
+{drawing(paths[id_], title, trial["reason"])}{drawing_files(paths[id_])}
+<details><summary>Inspector findings ({len(findings[id_])})</summary>{finding_rows(findings[id_])}</details></article>''')
+    return f'''<section id="provider-stagger"><h2>Revisiting the provider baselines</h2>
+<p>The designer revisited the prior final drawing after the ordinary inspector called out the stagger between
+<code>{escape(reference)}</code> and <code>{escape(member)}</code>. Each proof uses the same profile at 640 CSS pixels.</p>
+<p><strong>Designer’s decision.</strong> {escape(stagger["decision"])}</p>
+<p><strong>Blind reading.</strong> {escape(stagger["blind_read"])}</p>
+<p><a href="journey-stagger.svg">Provider comparison at 640 px each</a> · <a href="stagger.json">Follow-up replay record (JSON)</a></p>
+<p>The offset is the bottom edge of <code>{escape(member)}</code> minus the bottom edge of <code>{escape(reference)}</code>.
+A positive value places <code>{escape(member)}</code> lower on the page.</p>
+<div class="summary-table" role="region" aria-label="Provider trial measurements" tabindex="0">
+<table><caption>Provider baseline and reading checks</caption><thead><tr><th scope="col">Drawing</th>
+<th scope="col">Bottom offset</th><th scope="col">Failed checks</th><th scope="col">Unmeasured checks</th>
+<th scope="col">Paths with crossings</th><th scope="col">Design advice</th><th scope="col">Appearance advice</th></tr></thead>
+<tbody>{"".join(measures)}</tbody></table></div>{"".join(cards)}</section>'''
+
+
+def journey_page(record, paths, findings, style, later_findings, follow_up):
     titles = {stage["id"]: stage["title"] for stage in record["stages"]}
     cards = {phase: [] for phase in PHASES}
     overview = []
     headings = "".join(f'<th scope="col">{label}</th>' for label in ACTIONS.values())
     for stage in record["stages"]:
         id_ = stage["id"]
-        responses = finding_responses(stage, findings[id_])
-        cards[stage["phase"]].append(stage_card(stage, paths[id_], titles, findings[id_], responses, record))
+        historical, later = historical_findings(stage, findings[id_], later_findings.get(id_, []))
+        responses = finding_responses(stage, historical)
+        cards[stage["phase"]].append(stage_card(stage, paths[id_], titles, historical, later, responses, record))
         counts = Counter(response["action"] for response in responses.values())
         cells = "".join(f"<td>{counts[action]}</td>" for action in ACTIONS)
         overview.append(f'<tr><th scope="row"><a href="#stage-{id_}">{escape(titles[id_])}</a></th>{cells}</tr>')
@@ -148,7 +245,8 @@ blockquote{{max-width:72ch;margin:12px 0;border-left:3px solid #247387;padding-l
 <nav aria-label="Kubernetes views"><strong>Kubernetes architecture</strong><a href="index.html">Workload overview</a>
 <a href="publication.html">Earlier design review</a></nav>
 <header><h1>A fresh review of the Kubernetes overview</h1>
-<p class="lead">How does a layout help readers follow a Deployment from the Kubernetes API to containers on a worker?</p></header>
+<p class="lead">How does a layout help readers follow a Deployment from the Kubernetes API to containers on a worker?</p>
+<p><strong><a href="#provider-stagger">Follow-up on the provider baselines</a></strong></p></header>
 <nav class="jump" aria-label="Jump to a review stage"><a href="#original">Original</a>
 <a href="#composition-trials">Composition trials</a><a href="#stage-{record["composition"]}">Selected composition</a>
 <a href="#polish-trials">Polish trials</a><a href="#stage-{record["selected"]}">Final choice</a>
@@ -171,25 +269,30 @@ The gallery replays each recorded edit from its named parent and uses the same r
 the two anonymous unannotated drawings at 640 CSS pixels each and the three reading questions.</p>
 <p>{escape(record["blind_read"])}</p>
 <h3>After the blind reading</h3><p>{escape(record["after_review"]["observation"])}</p>
-</section></main></body></html>'''
+</section>{follow_up}</main></body></html>'''
 
 
 def journey_review(tool, root, examples, original_score, assess, style):
     record_file = examples / "journey.json"
     record = json.loads(record_file.read_text(encoding="utf-8"))
     check_lineage(record)
+    stagger_file = examples / "stagger.json"
+    stagger = json.loads(stagger_file.read_text(encoding="utf-8"))
+    check_stagger_lineage(record, stagger)
     stage_ids = [stage["id"] for stage in record["stages"]]
     original = "overview-before"
     paths = {id_: f"journey/{id_}" for id_ in stage_ids}
     paths[stage_ids[0]] = original
+    paths.update({trial["id"]: f'journey/stagger/{trial["id"]}' for trial in stagger["trials"]})
     original_profile = root / original / "reading-profile.json"
     rows = {}
+    scores = {}
     source = root / "journey-trial.diagram"
-    for stage in record["stages"]:
+    for stage in [*record["stages"], *stagger["trials"]]:
         id_ = stage["id"]
         folder = root / paths[id_]
         score = original_score
-        if stage["phase"] != "original":
+        if stage["parent"] is not None:
             parent = root / paths[stage["parent"]] / "source.uml"
             source.write_text(apply_edits(parent.read_text(encoding="utf-8"), stage["edits"], id_), encoding="utf-8")
             draw(tool, source, folder)
@@ -201,8 +304,11 @@ def journey_review(tool, root, examples, original_score, assess, style):
             raise ValueError(f"Journey stage {id_} did not render at 640 CSS pixels")
         hints = json.loads((folder / "hints-640.json").read_text(encoding="utf-8"))
         rows[id_] = journey_findings(hints)
+        scores[id_] = score
     source.unlink()
-    page = journey_page(record, paths, rows, style)
+    follow_up = provider_stagger(root, stagger, paths, scores, rows)
+    page = journey_page(record, paths, rows, style, stagger["later_findings"], follow_up)
     comparison_plate(root, [(original, "Original"), (paths[record["selected"]], "Final choice")], "journey-comparison.svg")
     (root / "journey.html").write_text(page, encoding="utf-8")
     copyfile(record_file, root / record_file.name)
+    copyfile(stagger_file, root / stagger_file.name)
