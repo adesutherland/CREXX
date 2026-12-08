@@ -24,9 +24,7 @@ main() .locals=6
    .srcstep 7 7 25 "array_class_lib.crexx" 8 9 16 "        val = v"
    load r4,"Hello"
    .traceevent "L" 4 "R" "S" "r" 4 7 7 0 "" ""
-   attrlink r0,r3,1
-   scopy r0,r4
-   unlink r0
+   attrsets r3,1,r4
    .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§factory" ""
    copy r2,r3
    .traceevent "A" 6 "R" "O" "r" 2 0 0 0 "it1" ""

@@ -1055,7 +1055,7 @@ program: class
     _opctxwrites[op1] = cat.contextwritemask(opcode)
     _opimplicit[op1] = implicit
     _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | cat.field(opcode,26) <> '0' | cat.unbounded(opcode))
-    _oppinbase[op1] = (cat.field(opcode,4) <> '0' | cat.field(opcode,15) <> '0' | (sem <> 0 & sem <> 8))
+    _oppinbase[op1] = (cat.field(opcode,4) <> '0' | (cat.executioncontinuations(opcode) <and> 14) <> 0 | (sem <> 0 & sem <> 8))
     siglen = length(cat.signature(opcode))
     rmask = 0; wmask = 0; kmask = 0; bmask = 0; rnonint = 0; wnonint = 0
     j = .int; bit = .int

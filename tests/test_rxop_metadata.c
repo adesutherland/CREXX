@@ -329,17 +329,22 @@ static void check_checked_integer_opcode(int opcode) {
     RxOpEffects effects = rxop_effects(opcode);
     int partial = opcode >= OP_IPOW_REG_REG_REG && opcode <= OP_IPOW_REG_INT_REG;
     int setter = opcode >= OP_IDIV_REG_REG_REG && opcode <= OP_IMOD_REG_INT_REG;
-    const char *names = opcode >= OP_IDIV_REG_REG_REG && opcode <= OP_IMOD_REG_INT_REG
-            ? "DIVISION_BY_ZERO|OVERFLOW_UNDERFLOW" : "OVERFLOW_UNDERFLOW";
+    int after_writes = (opcode >= OP_IADD_REG_REG_REG && opcode <= OP_IMULT_REG_REG_INT) ||
+                       (opcode >= OP_INC_REG && opcode <= OP_DEC2);
+    RxOpSignalPhase expected_phase = partial ? RXOP_SIGNAL_PHASE_PARTIAL_WRITES
+            : (after_writes ? RXOP_SIGNAL_PHASE_AFTER_WRITES : RXOP_SIGNAL_PHASE_BEFORE_WRITES);
+    unsigned int expected_writes = (partial || (after_writes && opcode <= OP_DEC_REG))
+            ? RXOP_OP_1 : RXOP_OP_NONE;
+    unsigned int expected_components = (partial || after_writes)
+            ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE;
+    const char *names = setter ? "DIVISION_BY_ZERO|OVERFLOW_UNDERFLOW" : "OVERFLOW_UNDERFLOW";
     size_t operand;
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
-              signal.phase == (partial ? RXOP_SIGNAL_PHASE_PARTIAL_WRITES
-                                       : RXOP_SIGNAL_PHASE_BEFORE_WRITES) &&
+              signal.phase == expected_phase &&
               signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
               signal.static_names && !strcmp(signal.static_names, names) &&
-              signal.failure_writes == (partial ? RXOP_OP_1 : RXOP_OP_NONE) &&
-              signal.failure_component_writes == (partial ? RXOP_COMPONENT_INTEGER
-                                                          : RXOP_COMPONENT_NONE) &&
+              signal.failure_writes == expected_writes &&
+              signal.failure_component_writes == expected_components &&
               signal.failure_context_writes == RXOP_CONTEXT_NONE &&
               signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
               signal.continuations == RXOP_SIGNAL_CONT_ALL,
@@ -665,26 +670,16 @@ static void check_typed_attribute_contracts(void) {
                   attribute.component == cases[i].component &&
                   attribute.flag_mask == flag_mask,
               "typed attribute selected-child projection differs from its authored contract", op);
-        if (code == OP_ATTRGETI_REG_INT_REG || code == OP_ATTRGETI_REG_REG_REG) {
-            check(signal.state == RXOP_SIGNAL_STATE_NONE &&
-                      signal.phase == RXOP_SIGNAL_PHASE_NONE &&
-                      signal.source == RXOP_SIGNAL_SOURCE_NONE && !signal.static_names &&
-                      signal.failure_writes == RXOP_OP_NONE &&
-                      signal.failure_component_writes == RXOP_COMPONENT_NONE &&
-                      signal.failure_context_writes == RXOP_CONTEXT_NONE &&
-                      signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
-                      signal.continuations == RXOP_SIGNAL_CONT_NORMAL,
-                  "trusted existing-child integer GET has no catchable bounds edge", op);
-        } else {
-            check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
-                      signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
-                      signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
-                      signal.failure_writes == RXOP_OP_NONE &&
-                      signal.failure_component_writes == RXOP_COMPONENT_NONE &&
-                      signal.failure_context_writes == RXOP_CONTEXT_NONE &&
-                      (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
-                  "checked typed attribute bounds failure must precede all writes", op);
-        }
+        check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+                  signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                  signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
+                  signal.failure_writes == RXOP_OP_NONE &&
+                  signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+                  signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+                  signal.continuations == (RXOP_SIGNAL_CONT_NORMAL | RXOP_SIGNAL_CONT_TERMINAL) &&
+                  (signal.properties & RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL) &&
+                  (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
+              "checked typed attribute bounds failure must panic terminally before all writes", op);
         check(effects.state == RXOP_EFFECT_CLASSIFIED &&
                   effects.callback_inventory_complete && !rxop_callback_obligations(code) &&
                   !(effects.semantics & (RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE |
@@ -823,7 +818,8 @@ static void check_value_writer_inventory(void) {
               (rxop_callback_obligations(OP_STRUPPER_REG_REG) & RXOP_CALLBACK_UNKNOWN) &&
               rxop_value_writer(-1, 0) == RXOP_VALUE_WRITER_UNKNOWN &&
               rxop_value_writer(OP_LOAD_REG_INT, 9) == RXOP_VALUE_WRITER_UNKNOWN &&
-              rxop_signal_contract(OP_IAND_REG_REG_INT).state == RXOP_SIGNAL_STATE_UNKNOWN,
+              rxop_signal_contract(OP_IAND_REG_REG_INT).state == RXOP_SIGNAL_STATE_NONE &&
+              rxop_signal_contract(OP_POSCHAR_REG_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "hidden, alias-conditional and unreviewed writers retain uncertainty without changing signal contracts", NULL);
 }
 
@@ -1832,23 +1828,23 @@ int main(void) {
           &op_table[OP_STRLEN_REG_REG]);
     signal = rxop_signal_contract(OP_ISUB_REG_REG_INT);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
-              signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+              signal.phase == RXOP_SIGNAL_PHASE_AFTER_WRITES &&
               signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
               signal.static_names &&
               strcmp(signal.static_names, "OVERFLOW_UNDERFLOW") == 0 &&
-              signal.failure_writes == RXOP_OP_NONE &&
-              signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+              signal.failure_writes == RXOP_OP_1 &&
+              signal.failure_component_writes == RXOP_COMPONENT_INTEGER &&
               signal.failure_context_writes == RXOP_CONTEXT_NONE &&
               signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE) &&
               rxop_signal_contract(OP_ISUB_REG_REG_REG).phase ==
-                    RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                    RXOP_SIGNAL_PHASE_AFTER_WRITES &&
               rxop_signal_contract(OP_ISUB_REG_INT_REG).phase ==
-                    RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                    RXOP_SIGNAL_PHASE_AFTER_WRITES &&
               rxop_component_clears(OP_ISUB_REG_REG_REG, 0) == RXOP_COMPONENT_NONE &&
               rxop_component_clears(OP_ISUB_REG_REG_INT, 0) == RXOP_COMPONENT_NONE &&
               rxop_component_clears(OP_ISUB_REG_INT_REG, 0) == RXOP_COMPONENT_NONE,
-          "integer subtract component/failure-atomic signal metadata regression",
+          "integer subtract component/after-write overflow signal metadata regression",
           &op_table[OP_ISUB_REG_REG_INT]);
     check(rxop_component_reads(OP_REQ_REG_REG_REG, 1) ==
                   RXOP_COMPONENT_STRING &&
@@ -1911,10 +1907,12 @@ int main(void) {
           "attribute-count and direct literal metadata regression",
           &op_table[OP_SETATTRS_REG_INT]);
     check(rxop_signal_contract(OP_SETATTRS_REG_INT).state ==
-                  RXOP_SIGNAL_STATE_NONE &&
+                  RXOP_SIGNAL_STATE_KNOWN &&
+              rxop_signal_contract(OP_SETATTRS_REG_INT).continuations ==
+                  (RXOP_SIGNAL_CONT_NORMAL | RXOP_SIGNAL_CONT_TERMINAL) &&
               rxop_signal_contract(OP_BCOPY_REG_REG).state ==
                   RXOP_SIGNAL_STATE_NONE,
-          "total SETATTRS/BCOPY signal metadata regression",
+          "checked SETATTRS terminal panic and total BCOPY signal metadata regression",
           &op_table[OP_SETATTRS_REG_INT]);
     signal = rxop_signal_contract(OP_JUMPR_REG_BINARY);
     check(rxop_effects(OP_JUMPR_REG_BINARY).callback_inventory_complete &&
@@ -2585,7 +2583,9 @@ int main(void) {
           &op_table[OP_ITOD_REG]);
     signal = rxop_signal_contract(OP_INC_REG);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
-              signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+              signal.phase == RXOP_SIGNAL_PHASE_AFTER_WRITES &&
+              signal.failure_writes == RXOP_OP_1 &&
+              signal.failure_component_writes == RXOP_COMPONENT_INTEGER &&
               strcmp(signal.static_names, "OVERFLOW_UNDERFLOW") == 0,
           "checked increment signal metadata regression",
           &op_table[OP_INC_REG]);
@@ -2732,15 +2732,18 @@ int main(void) {
                       rxop_component_clears(code, 0) == RXOP_COMPONENT_NONE &&
                       rxop_value_writer(code, 0) == RXOP_VALUE_WRITER_FIELD,
                   "trusted BGETU8 defines only I without payload retirement", &op_table[code]);
-            check(signal.state == RXOP_SIGNAL_STATE_NONE &&
-                      signal.phase == RXOP_SIGNAL_PHASE_NONE &&
-                      signal.source == RXOP_SIGNAL_SOURCE_NONE && !signal.static_names &&
+            check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+                      signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                      signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+                      signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
                       signal.failure_writes == RXOP_OP_NONE &&
                       signal.failure_component_writes == RXOP_COMPONENT_NONE &&
                       signal.failure_context_writes == RXOP_CONTEXT_NONE &&
                       signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
-                      signal.continuations == RXOP_SIGNAL_CONT_NORMAL,
-                  "trusted BGETU8 has no catchable range edge", &op_table[code]);
+                      signal.continuations == (RXOP_SIGNAL_CONT_NORMAL | RXOP_SIGNAL_CONT_TERMINAL) &&
+                      (signal.properties & RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL) &&
+                      (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
+                  "checked BGETU8 has a terminal bounds panic and no catchable range edge", &op_table[code]);
             for (i = 0; i < 3; ++i)
                 check(!rxop_signal_failure_writes_operand(&signal, (size_t)i) &&
                           (i == 0 || rxop_component_writes(code, (size_t)i) == RXOP_COMPONENT_NONE) &&

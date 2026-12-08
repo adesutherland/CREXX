@@ -2393,7 +2393,7 @@ struct AutoProcLower {
                     auto *src = read_ptr(ins.r1, ins.pc, true);
                     auto *cnt_w = ir.CreateLoad(word, byte_gep(src, lay.num_attributes_offset));
                     auto *cnt = ir.CreateZExtOrTrunc(cnt_w, i64);
-                    auto *res = ins.imm == 0 ? cnt : eval_alu(AUTO_ALU_ADD, cnt, ir.getInt64(ins.imm), ins.pc);
+                    auto *res = ins.imm == 0 ? cnt : ir.CreateAdd(cnt, ir.getInt64(ins.imm));
                     write_int_raw(ins.r0, res, ins.pc, true);
                     break;
                 }
@@ -2416,9 +2416,11 @@ struct AutoProcLower {
                     auto *cnt_w = ir.CreateLoad(word, byte_gep(root, lay.num_attributes_offset));
                     auto *cnt = ir.CreateZExtOrTrunc(cnt_w, i64);
                     auto *arr = ir.CreateLoad(ptr, byte_gep(root, lay.attributes_offset));
-                    auto *non_pos = ir.CreateICmpSLE(target, ir.getInt64(0));
-                    auto *fits = ir.CreateAnd(ir.CreateICmpULE(target, cnt), ir.CreateIsNotNull(arr));
-                    auto *fast_ok = ir.CreateOr(non_pos, fits);
+                    auto *is_zero = ir.CreateICmpEQ(target, ir.getInt64(0));
+                    auto *pos_fits = ir.CreateAnd(
+                        ir.CreateICmpSGT(target, ir.getInt64(0)),
+                        ir.CreateAnd(ir.CreateICmpULE(target, cnt), ir.CreateIsNotNull(arr)));
+                    auto *fast_ok = ir.CreateOr(is_zero, pos_fits);
 
                     auto *done_bb = add_bb("minattrs.done");
                     auto *grow_bb = add_bb("minattrs.grow");

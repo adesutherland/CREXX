@@ -331,6 +331,9 @@ RXVM_HANDLER(TRIML_REG_REG_REG, VM_ADVANCE(3);
                 if (i >= op1R->string_length) {
                     op1R->string_length = 0;
                 } else {
+                    if (i > 0) {
+                        rxvm_string_ensure_writable(op1R);
+                    }
                     rxvm_value_set_string_length_known(
                             op1R, op1R->string_length - i);
                     if (i > 0) memmove(op1R->string_value, op1R->string_value + i, op1R->string_length);
@@ -1255,11 +1258,11 @@ RXVM_HANDLER(CALL4_REG_FUNC_REG_REG_REG_REG, VM_ADVANCE(6);
 #undef RXVM_FIXED_CALL_BODY
 
 RXVM_HANDLER(ATTRSETI_REG_INT_REG, VM_ADVANCE(3);
-            if (INT_OP(2) < 1 || INT_OP(2) > REG_OP(1)->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
+            if (INT_OP(2) < 1 || (uintmax_t)INT_OP(2) > (uintmax_t)REG_OP(1)->num_attributes) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute index out of range");
             }
-            REG_OP(1)->attributes[INT_OP(2) - 1]->int_value = REG_OP(3)->int_value;
+            REG_OP(1)->attributes[(size_t)INT_OP(2) - 1u]->int_value = REG_OP(3)->int_value;
             DISPATCH;
 
 
@@ -1332,8 +1335,8 @@ RXVM_HANDLER(ATTRGETI_REG_INT_REG, VM_ADVANCE(3);
         value *object = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         rxinteger source = selected->int_value;
@@ -1348,8 +1351,8 @@ RXVM_HANDLER(ATTRGETI_REG_REG_REG, VM_ADVANCE(3);
         value *object = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         rxinteger source = selected->int_value;
@@ -1364,8 +1367,8 @@ RXVM_HANDLER(ATTRGETF_REG_INT_REG, VM_ADVANCE(3);
         value *object = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         double source = selected->float_value;
@@ -1380,8 +1383,8 @@ RXVM_HANDLER(ATTRGETF_REG_REG_REG, VM_ADVANCE(3);
         value *object = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         double source = selected->float_value;
@@ -1396,8 +1399,8 @@ RXVM_HANDLER(ATTRGETS_REG_INT_REG, VM_ADVANCE(3);
         value *object = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         copy_string_component(REG_OP(1), selected);
@@ -1411,8 +1414,8 @@ RXVM_HANDLER(ATTRGETS_REG_REG_REG, VM_ADVANCE(3);
         value *object = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         copy_string_component(REG_OP(1), selected);
@@ -1427,8 +1430,8 @@ RXVM_HANDLER(ATTRSETI_REG_REG_REG, VM_ADVANCE(3);
         rxinteger source = REG_OP(3)->int_value;
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->int_value = source;
@@ -1443,8 +1446,8 @@ RXVM_HANDLER(ATTRSETI_REG_INT_INT, VM_ADVANCE(3);
         rxinteger source = INT_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->int_value = source;
@@ -1459,8 +1462,8 @@ RXVM_HANDLER(ATTRSETI_REG_REG_INT, VM_ADVANCE(3);
         rxinteger source = INT_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->int_value = source;
@@ -1475,8 +1478,8 @@ RXVM_HANDLER(ATTRSETF_REG_INT_REG, VM_ADVANCE(3);
         double source = REG_OP(3)->float_value;
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->float_value = source;
@@ -1491,8 +1494,8 @@ RXVM_HANDLER(ATTRSETF_REG_REG_REG, VM_ADVANCE(3);
         double source = REG_OP(3)->float_value;
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->float_value = source;
@@ -1507,8 +1510,8 @@ RXVM_HANDLER(ATTRSETF_REG_INT_FLOAT, VM_ADVANCE(3);
         double source = FLOAT_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->float_value = source;
@@ -1523,8 +1526,8 @@ RXVM_HANDLER(ATTRSETF_REG_REG_FLOAT, VM_ADVANCE(3);
         double source = FLOAT_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         selected->float_value = source;
@@ -1539,8 +1542,8 @@ RXVM_HANDLER(ATTRSETS_REG_INT_REG, VM_ADVANCE(3);
         const value *source = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         copy_string_component(selected, source);
@@ -1555,8 +1558,8 @@ RXVM_HANDLER(ATTRSETS_REG_REG_REG, VM_ADVANCE(3);
         const value *source = REG_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         copy_string_component(selected, source);
@@ -1571,8 +1574,8 @@ RXVM_HANDLER(ATTRSETS_REG_INT_STRING, VM_ADVANCE(3);
         const string_constant *source = CONSTSTRING_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         copy_const_string_component(selected, source);
@@ -1587,8 +1590,8 @@ RXVM_HANDLER(ATTRSETS_REG_REG_STRING, VM_ADVANCE(3);
         const string_constant *source = CONSTSTRING_OP(3);
         value *selected;
         if (index < 1 || (uint64_t)index > object->num_attributes) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            DISPATCH;
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
         }
         selected = object->attributes[(size_t)index - 1u];
         copy_const_string_component(selected, source);

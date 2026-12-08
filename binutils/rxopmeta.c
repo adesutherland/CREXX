@@ -108,6 +108,15 @@ static const RxOpEffectSpec rxop_effect_specs[] = {
     RXOP_SIGNAL_PROP_ADDRESS_OBSERVABLE | \
         RXOP_SIGNAL_PROP_PAYLOAD_OBSERVABLE | PROPERTIES, \
     RXOP_POLICY_EFFECT_NONE, RXOP_SIGNAL_SOURCE_NONE, SIZE_MAX, NULL
+#define RXSC_TERMINAL(NAMES, PROPERTIES) \
+    RXOP_SIGNAL_STATE_KNOWN, RXOP_SIGNAL_PHASE_BEFORE_WRITES, \
+    RXOP_SIGNAL_SOURCE_STATIC_NAMES, SIZE_MAX, NAMES, RXOP_OP_NONE, NULL, \
+    RXOP_COMPONENT_NONE, RXOP_CONTEXT_NONE, RXOP_SIGNAL_DEP_NONE, \
+    RXOP_SIGNAL_CONT_NORMAL | RXOP_SIGNAL_CONT_TERMINAL, \
+    RXOP_SIGNAL_PROP_ADDRESS_OBSERVABLE | \
+        RXOP_SIGNAL_PROP_PAYLOAD_OBSERVABLE | \
+        RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL | PROPERTIES, \
+    RXOP_POLICY_EFFECT_NONE, RXOP_SIGNAL_SOURCE_NONE, SIZE_MAX, NULL
 #define RXSC_STATIC_POLICY(PHASE, NAMES, FAILURE_WRITES, FAILURE_COMPONENTS, \
                     FAILURE_CONTEXT, DEPENDENCIES, PROPERTIES, EFFECT, \
                     POLICY_SOURCE, POLICY_OPERAND, POLICY_NAME) \
@@ -156,6 +165,7 @@ static const RxOpSignalContract rxop_signal_contracts[] = {
 #undef RXSC_DYNAMIC
 #undef RXSC_DYNAMIC_CHECKED
 #undef RXSC_STATIC_POLICY
+#undef RXSC_TERMINAL
 #undef RXSC_STATIC
 #undef RXSC_UNKNOWN
 #undef RXSC_UNKNOWN_FOOTPRINT
@@ -2350,9 +2360,9 @@ uint32_t rxop_flag_mask_named(const char *name) {
     return UINT32_C(0);
 }
 
-/* ICOPY and trusted unsigned-byte reads write only I. The seven checked
- * arithmetic operations have the same successful write and a before-write
- * overflow edge. None reads flags or retires other payloads. */
+/* ICOPY and checked unsigned-byte reads write only I. The seven checked
+ * arithmetic operations have the same integer-only write on both success and
+ * after-write overflow. None reads flags or retires other payloads. */
 static int integer_component_only(int opcode) {
     return opcode == OP_ICOPY_REG_REG ||
            opcode == OP_BGETU8_REG_REG_REG || opcode == OP_BGETU8_REG_BINARY_REG ||

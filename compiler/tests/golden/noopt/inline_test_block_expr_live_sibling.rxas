@@ -45,23 +45,17 @@ main() .locals=4
    .meta "inline_test_block_expr_live_sibling.holder.§factory.§factory"="b" ".holder" r1
    .srcstep 6 6 17 "inline_test_block_expr_live_sibling.crexx" 16 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 6 6 0 "label" ""
-   attrlink r2,r1,3
-   scopy r2,a1
-   unlink r2
+   attrsets r1,3,a1
    .srcstep 7 7 17 "inline_test_block_expr_live_sibling.crexx" 17 5 28 "    left = label || \":left\""
    .traceevent "V" 6 "R" "S" "a" 1 7 7 0 "label" ""
    concat r3,a1,":left"
    .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""
-   attrlink r2,r1,2
-   scopy r2,r3
-   unlink r2
+   attrsets r1,2,r3
    .srcstep 8 8 17 "inline_test_block_expr_live_sibling.crexx" 18 5 30 "    right = label || \":right\""
    .traceevent "V" 6 "R" "S" "a" 1 8 8 0 "label" ""
    concat r2,a1,":right"
    .traceevent "O" 4 "R" "S" "r" 2 8 8 0 "" ""
-   attrlink r3,r1,4
-   scopy r3,r2
-   unlink r3
+   attrsets r1,4,r2
    .srcstep 9 9 17 "inline_test_block_expr_live_sibling.crexx" 19 5 38 "    child = .Child(label || \":child\")"
    .traceevent "V" 6 "R" "S" "a" 1 9 9 0 "label" ""
    concat r5,a1,":child"
@@ -127,9 +121,7 @@ main() .locals=4
    .meta "inline_test_block_expr_live_sibling.child.§factory.§factory"="b" ".child" r1
    .srcstep 15 15 17 "inline_test_block_expr_live_sibling.crexx" 30 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 15 15 0 "label" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 16 16 17 "inline_test_block_expr_live_sibling.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 16 16 0 "§factory" ""
    ret r1

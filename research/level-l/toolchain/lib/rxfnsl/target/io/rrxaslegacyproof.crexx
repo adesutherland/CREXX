@@ -503,6 +503,9 @@ session: class
           _candidate[12] = _candidate[12] + 1; call want(_descriptors[at + 25]); call want(192)
         end
       end
+      if name = 'minattrs' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'I' then do
+        _candidate[12] = _candidate[12] + 1; call want(256)
+      end
       if name = 'null' then do; _candidate[13] = _candidate[13] + 1; call want(511); end
       if (name == 'copy' | name == 'icopy' | name == 'fcopy' | name == 'scopy' | name == 'dcopy' | name == 'acopy' | name == 'bcopy') then _candidate[14] = _candidate[14] + 1
       if (name == 'icopy' | name == 'fcopy' | name == 'scopy') then do
@@ -511,7 +514,7 @@ session: class
       if (name == 'icopy' | name == 'fcopy') then do
         _candidate[16] = _candidate[16] + 1; _candidate[17] = _candidate[17] + 1; call want(511)
       end
-      if name = 'link' | name = 'linkattr1' then do; _candidate[21] = _candidate[21] + 1; call want(511); end
+      if name = 'link' | name = 'attrlink' | name = 'linkattr1' then do; _candidate[21] = _candidate[21] + 1; call want(511); end
       if (name == 'ieq' | name == 'ine' | name == 'igt' | name == 'igte' | name == 'ilt' | name == 'ilte') then do; _candidate[22] = _candidate[22] + 1; call want(511); end
       if name = 'concat' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,2) = 'S' then do
         _candidate[24] = _candidate[24] + 1; call want(511)
@@ -519,7 +522,7 @@ session: class
       if name = 'load' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'S' then do
         _candidate[25] = _candidate[25] + 1; call want(511)
       end
-      if (name == 'assertinitialized' | name == 'asserttype' | name == 'ichkrng' | name == 'bcheckrange') then do
+      if (name == 'checkinit' | name == 'checktype' | name == 'assertinitialized' | name == 'asserttype' | name == 'ichkrng' | name == 'bcheckrange') then do
         _candidate[26] = _candidate[26] + 1; call want(511)
       end
       if _descriptors[at + 5] <> 0 & (machine.corefact(opcode,7) <and> 6) = 6 then do
@@ -727,7 +730,7 @@ session: class
         if siteid = 0 then return 0
         return versions.map(point,_reglocation[first],'set',0,0,siteid)
       end
-      when name = 'linkattr1' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,3) = 'I' then do
+      when (name == 'attrlink' | name == 'linkattr1') & machine.arity(rowid) = 3 & machine.fieldtype(rowid,3) = 'I' then do
         if first = 0 | second = 0 then return havoc(point,previous,1)
         slot = machine.value(rowid,3)
         if slot > 0 then do
@@ -739,7 +742,7 @@ session: class
         if siteid = 0 then return 0
         return versions.map(point,_reglocation[first],'set',0,0,siteid)
       end
-      when (name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'linkarg') then do
+      when (name == 'attrlink' | name == 'linkattr' | name == 'linkattr1' | name == 'reflink' | name == 'linkref' | name == 'linkparent' | name == 'metalinkpreg' | name == 'linkarg') then do
         if first = 0 then return havoc(point,previous,1)
         siteid = versions.site(_reglocation[first],rowid)
         if siteid = 0 then return 0
@@ -838,7 +841,7 @@ session: class
     if (name == 'setlinkattr1' | name == 'minlinkattr1' | name == 'linksetattrslinkadd' | name == 'setlinkiload') then do
       if havoc(point,previous,1,1,1) = 0 then return 0
     end
-    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & (name \== 'link' & name \== 'unlink' & name \== 'unlinkn' & name \== 'unlinkbr' & name \== 'linkarg' & name \== 'linkattr' & name \== 'linkattr1' & name \== 'linkref' & name \== 'metalinkpreg' & name \== 'swap' & name \== 'swapn' & name \== 'load')
+    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & (name \== 'link' & name \== 'unlink' & name \== 'unlinkn' & name \== 'unlinkbr' & name \== 'linkarg' & name \== 'attrlink' & name \== 'linkattr' & name \== 'linkattr1' & name \== 'reflink' & name \== 'linkref' & name \== 'linkparent' & name \== 'metalinkpreg' & name \== 'swap' & name \== 'swapn' & name \== 'load')
     mapsbefore = 0
     if mixed then do
       if charge(1) = 0 then return 0
@@ -863,7 +866,7 @@ session: class
       if name = 'igetunlink' & i = 2 then iterate
       writes = _descriptors[at + 25 + (i - 1) * 3]; clears = _descriptors[at + 26 + (i - 1) * 3]
       /* Mapping verbs change a pointer table, never its pointee. */
-      if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'swap' | name == 'swapn') then iterate
+      if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'attrlink' | name == 'linkattr' | name == 'linkattr1' | name == 'reflink' | name == 'linkref' | name == 'linkparent' | name == 'metalinkpreg' | name == 'swap' | name == 'swapn') then iterate
       if name = 'load' & machine.fieldtype(rowid,1) = 'R' & machine.fieldtype(rowid,2) = 'R' then iterate
       bit = 1 <shl> (i - 1)
       /* A missing projection on a genuine unknown writer is not an empty
@@ -2714,6 +2717,15 @@ session: class
     held = dereference _epoch; machine = dereference _stream; changed = 0
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
+      if mnemonic(rowid) = 'minattrs' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'I' then do
+        req = machine.value(rowid,2)
+        if req < 0 then iterate
+        selected = rowreg(rowid,1); if selected = 0 then iterate
+        state = point(rowid); root = storage(state,_reglocation[selected]); if root = 0 then iterate
+        token = constanttoken(component(state,root,9))
+        if token > 0 & _literaltype[token] = 'I' & _literalvalue[token] >= req then changed = changed + remove(edits_ref,rowid,'M02')
+        iterate
+      end
       if mnemonic(rowid) <> 'load' | machine.arity(rowid) <> 2 then iterate
       fieldtag = machine.fieldtype(rowid,2)
       if (fieldtag \== 'I' & fieldtag \== 'F') then iterate
@@ -3212,29 +3224,108 @@ session: class
       end
       producer = versions.valueorigin(value); if settle() = 0 then return 0
       if producer < 1 then return 0
-      if mnemonic(producer) <> 'setobjtype' then return 0
+      if mnemonic(producer) <> 'objtype' & mnemonic(producer) <> 'setobjtype' then return 0
       if exact then do
         if rowliteral(producer,2) <> rowliteral(rowid,2) then return 0
       end
       leaves = leaves + 1
     end
     return leaves > 0
+  uniqueorigin: method = .int
+    arg value = .int
+    if value < 1 then return 0
+    if indexvalues() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    child = .int; j = .int; found = 0
+    _generation = _generation + 1; head = 1; tail = 1
+    _vmarks[value] = _generation; _vqueue[1] = value
+    do while head <= tail
+      value = _vqueue[head]; head = head + 1
+      if charge(1) = 0 then return 0
+      kind = versions.valuekind(value); if settle() = 0 then return 0
+      if kind = 'copy' | kind = 'phi' then do
+        count = 1; if kind = 'phi' then count = versions.inputs(value)
+        if settle() = 0 then return 0
+        do j = 1 to count
+          if kind = 'copy' then child = versions.source(value)
+          else child = versions.input(value,j)
+          if settle() = 0 | child = 0 then return 0
+          if valuespace(versions.metrics('values')) = 0 then return 0
+          if _vmarks[child] = _generation then iterate
+          _vmarks[child] = _generation; tail = tail + 1; _vqueue[tail] = child
+        end
+        iterate
+      end
+      producer = versions.valueorigin(value); if settle() = 0 then return 0
+      if producer < 1 then return 0
+      if found = 0 then found = producer
+      else if found <> producer then return 0
+    end
+    return found
+  symbolicupper: method = .int
+    arg rowid = .int, ordinal = .int, expose bound_out = .int
+    machine = dereference _stream; bound_out = 0
+    if machine.fieldtype(rowid,ordinal) <> 'R' then return 0
+    origin = uniqueorigin(rowvalue(rowid,ordinal,1)); if origin < 1 then return 0
+    opname = mnemonic(origin)
+    if opname = 'getattrs' then do
+      delta = 0
+      if machine.arity(origin) = 3 then do
+        if machine.fieldtype(origin,3) <> 'I' then return 0
+        delta = machine.value(origin,3)
+      end
+      tok = guardtoken(origin,2,9)
+      if tok > 0 & _literaltype[tok] = 'I' & _literalvalue[tok] >= 0 then do
+        bound_out = _literalvalue[tok] + delta
+        return 1
+      end
+      return 0
+    end
+    if opname == 'dec' | opname == 'dec0' | opname == 'dec1' | opname == 'dec2' | opname == 'isub' then do
+      shrval = 0
+      if opname == 'isub' then do
+        if machine.arity(origin) <> 3 | machine.fieldtype(origin,3) <> 'I' | machine.value(origin,3) <> 1 then return 0
+        shrval = rowvalue(origin,2,1)
+      end
+      else if opname == 'dec' then shrval = rowvalue(origin,1,1)
+      else do
+        fixednum = 0; if opname == 'dec1' then fixednum = 1; else if opname == 'dec2' then fixednum = 2
+        fixedreg = reg(0,fixednum); if fixedreg < 1 then return 0
+        st = point(origin); shrroot = storage(st,_reglocation[fixedreg]); if shrroot < 1 then return 0
+        shrval = component(st,shrroot,1)
+      end
+      shrorigin = uniqueorigin(shrval); if shrorigin < 1 then return 0
+      if mnemonic(shrorigin) <> 'ishr' | machine.arity(shrorigin) <> 3 | machine.fieldtype(shrorigin,3) <> 'I' | machine.value(shrorigin,3) <> 3 then return 0
+      blenorigin = uniqueorigin(rowvalue(shrorigin,2,1)); if blenorigin < 1 then return 0
+      if mnemonic(blenorigin) <> 'blen' | machine.arity(blenorigin) <> 2 then return 0
+      bintok = guardtoken(blenorigin,2,5)
+      if bintok > 0 & _literaltype[bintok] = 'B' then do
+        bound_out = (machine.literallength(_literalvalue[bintok]) <idiv> 8) - 1
+        return 1
+      end
+    end
+    return 0
   guards: method = .int
     arg edits_ref = reference .rrxasmachine..edits
     if _candidate[26] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
-    i = .int; j = .int; k = .int; rowid = .int; generator = .int; domain = .int; one = .int; two = .int; three = .int; covered = .int
+    i = .int; j = .int; k = .int; rowid = .int; generator = .int; domain = .int; one = .int; two = .int; three = .int; covered = .int; symhi = .int
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
       name = mnemonic(rowid)
-      if (name \== 'assertinitialized' & name \== 'asserttype' & name \== 'ichkrng' & name \== 'bcheckrange') then iterate
+      if (name \== 'checkinit' & name \== 'checktype' & name \== 'assertinitialized' & name \== 'asserttype' & name \== 'ichkrng' & name \== 'bcheckrange') then iterate
       covered = 0; domain = 6
-      if name = 'assertinitialized' | name = 'asserttype' then covered = typecovered(rowvalue(rowid,1,6),rowid,name = 'asserttype')
+      if name = 'checkinit' | name = 'checktype' | name = 'assertinitialized' | name = 'asserttype' then covered = typecovered(rowvalue(rowid,1,6),rowid,name = 'checktype' | name = 'asserttype')
       else if name = 'ichkrng' then do
         domain = 1; one = guardtoken(rowid,1); two = guardtoken(rowid,2); three = guardtoken(rowid,3)
         if one > 0 & two > 0 & three > 0 then do
           if _literaltype[one] = 'I' & _literaltype[two] = 'I' & _literaltype[three] = 'I' then covered = _literalvalue[one] >= _literalvalue[two] & _literalvalue[one] <= _literalvalue[three]
+        end
+        else if one > 0 & two > 0 & three = 0 then do
+          if _literaltype[one] = 'I' & _literaltype[two] = 'I' then do
+            if symbolicupper(rowid,3,symhi) then covered = _literalvalue[one] >= _literalvalue[two] & _literalvalue[one] <= symhi
+          end
         end
       end
       else do
@@ -3259,7 +3350,7 @@ session: class
         if machine.kind(generator) <> 'instruction' then iterate
         if mnemonic(generator) <> name | dominates(generator,rowid) = 0 then iterate
         if terminalpolicy(generator) = 0 then iterate
-        if name = 'asserttype' then do
+        if name = 'checktype' | name = 'asserttype' then do
           if rowliteral(generator,2) <> rowliteral(rowid,2) then iterate
         end
         if guardmatch(generator,rowid,1,domain) = 0 then iterate
@@ -3296,14 +3387,14 @@ session: class
     do i = 1 to held.rows() - 2
       second = held.row(i); copied = held.row(i + 1); unlinked = held.row(i + 2)
       if editable(second) = 0 | editable(copied) = 0 | editable(unlinked) = 0 then iterate
-      name = mnemonic(second); if name <> 'link' & name <> 'linkattr1' then iterate
+      name = mnemonic(second); if name <> 'link' & name <> 'attrlink' & name <> 'linkattr1' then iterate
       copyname = mnemonic(copied)
       if (copyname \== 'copy' & copyname \== 'icopy' & copyname \== 'fcopy' & copyname \== 'scopy' & copyname \== 'dcopy' & copyname \== 'acopy' & copyname \== 'bcopy') | mnemonic(unlinked) <> 'unlink' then iterate
       temporary = rowreg(second,1); destination = rowreg(copied,1)
       if temporary = 0 | destination = 0 | _regbank[temporary] <> 0 | _regbank[destination] <> 0 then iterate
       if rowreg(copied,2) <> temporary | rowreg(unlinked,1) <> temporary then iterate
       root = storage(point(second,1),_reglocation[temporary]); if root = 0 then iterate
-      if name = 'linkattr1' then do
+      if name = 'attrlink' | name = 'linkattr1' then do
         if attributeinrange(second) = 0 then iterate
       end
       at = descriptor(machine.opcode(copied)); if at = 0 then return 0
@@ -3315,7 +3406,7 @@ session: class
         firsttemp = rowreg(first,1); detached = rowreg(firstcopy,1)
         if firsttemp = 0 | detached = 0 | rowreg(firstcopy,2) <> firsttemp | rowreg(held.row(j + 2),1) <> firsttemp then iterate
         if _regbank[firsttemp] <> 0 | _regbank[detached] <> 0 | dominates(first,second) = 0 then iterate
-        if name = 'linkattr1' then do; if attributeinrange(first) = 0 then iterate; end
+        if name = 'attrlink' | name = 'linkattr1' then do; if attributeinrange(first) = 0 then iterate; end
         firstroot = storage(point(first,1),_reglocation[firsttemp])
         if firstroot = 0 | root <> firstroot then iterate
         detachedroot = storage(point(firstcopy,1),_reglocation[detached]); laterroot = storage(point(copied),_reglocation[detached])

@@ -634,21 +634,13 @@ tree: class
     return _error
   kind: method = .int
     arg node = .int
-    if node < 1 then do
-      absent = 0; bad_offset = -1
-      absent = <at..i64>(bad_offset) _rows
-      return absent
-    end
+    if node < 1 then assembler signal "OUT_OF_RANGE", "Invalid syntax node index"
     if node > _size then return 0
     at = (node - 1) * 56 + 0
     return <at..i64>(at) _rows
   label: method = .string
     arg node = .int
-    if node < 1 then do
-      absent = 0; bad_offset = -1
-      absent = <at..i64>(bad_offset) _rows
-      return ''
-    end
+    if node < 1 then assembler signal "OUT_OF_RANGE", "Invalid syntax node index"
     if node > _size then return ''
     at = (node - 1) * 56
     first = <at..i64>(at + 40) _rows; extent = <at..i64>(at + 48) _rows
@@ -656,41 +648,25 @@ tree: class
     return (<at..binary>(first,extent) _labels) as .string
   start: method = .int
     arg node = .int
-    if node < 1 then do
-      absent = 0; bad_offset = -1
-      absent = <at..i64>(bad_offset) _rows
-      return absent
-    end
+    if node < 1 then assembler signal "OUT_OF_RANGE", "Invalid syntax node index"
     if node > _size then return 0
     at = (node - 1) * 56 + 8
     return <at..i64>(at) _rows
   finish: method = .int
     arg node = .int
-    if node < 1 then do
-      absent = 0; bad_offset = -1
-      absent = <at..i64>(bad_offset) _rows
-      return absent
-    end
+    if node < 1 then assembler signal "OUT_OF_RANGE", "Invalid syntax node index"
     if node > _size then return 0
     at = (node - 1) * 56 + 16
     return <at..i64>(at) _rows
   left: method = .int
     arg node = .int
-    if node < 1 then do
-      absent = 0; bad_offset = -1
-      absent = <at..i64>(bad_offset) _rows
-      return absent
-    end
+    if node < 1 then assembler signal "OUT_OF_RANGE", "Invalid syntax node index"
     if node > _size then return 0
     at = (node - 1) * 56 + 24
     return <at..i64>(at) _rows
   right: method = .int
     arg node = .int
-    if node < 1 then do
-      absent = 0; bad_offset = -1
-      absent = <at..i64>(bad_offset) _rows
-      return absent
-    end
+    if node < 1 then assembler signal "OUT_OF_RANGE", "Invalid syntax node index"
     if node > _size then return 0
     at = (node - 1) * 56 + 32
     return <at..i64>(at) _rows

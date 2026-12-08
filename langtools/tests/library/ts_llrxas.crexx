@@ -16,7 +16,7 @@ main: procedure = .int
   failures = failures + check(catalog.kills(loadop,1) & catalog.reads(copyop,2),'canonical explicit effects')
   failures = failures + check(catalog.writecomponents(loadop,1) = 1,'native integer component')
   addop = catalog.find('iadd','RRR')
-  failures = failures + check(catalog.signalstate(addop) = 1 & catalog.signalphase(addop) = 1 & catalog.signalnames(addop) = 'OVERFLOW_UNDERFLOW','checked integer addition signals before writing')
+  failures = failures + check(catalog.signalstate(addop) = 1 & catalog.signalphase(addop) = 2 & catalog.signalnames(addop) = 'OVERFLOW_UNDERFLOW','checked integer addition signals after writing wrapped result')
   sayop = catalog.find('say','R')
   failures = failures + check(catalog.signalstate(sayop) = 2,'native unknown host signal stays unknown')
 
@@ -57,6 +57,16 @@ main: procedure = .int
   result = target.finish()
   failures = failures + check(result.valid(),'checked arithmetic conservative program remains executable')
   if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2) & result.assigned(2) <> result.assigned(3),'signalling arithmetic operands retain distinct storage')
+
+  target = .llrxas..program(4,3)
+  call target.recordline('terminal_panic_reuse() .locals=4')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,4'); call target.recordline('ishl r2,r1,1')
+  call target.recordline('load r3,7'); call target.recordline('icopy r2,r3')
+  call target.recordline('ret r2')
+  result = target.finish()
+  failures = failures + check(result.valid(),'terminal panic op unpins dead scalar slot reuse')
+  if result.valid() then failures = failures + check(result.locals() = 3 & result.assigned(3) = result.assigned(1),'terminal panic op reuses dead input scalar slot')
 
   target = .llrxas..program(8,8)
   call target.recordline('window_test() .locals=8')
@@ -170,7 +180,7 @@ main: procedure = .int
 
   target = .llrxas..program(3,3)
   call target.recordline('identity_test() .locals=3')
-  call target.recordline('load 2,1'); call target.recordline('ret')
+  call target.recordline('linkarg r2,1'); call target.recordline('ret')
   result = target.finish()
   failures = failures + check(result.valid(),'numeric indirect addressing admitted conservatively')
   if result.valid() then failures = failures + check(result.assigned(2) = 2 & result.locals() = 3,'numeric addressing exact identity fallback')

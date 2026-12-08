@@ -55,10 +55,8 @@ l129bexprend:
    unlink r4
    .srcstep 10 10 17 "inline_test_array_expr_arg.crexx" 10 3 16 "  return pair[1]"
    setattrs r1,2
-   attrlink r4,r1,1
-   .traceevent "V" 6 "R" "I" "r" 4 12 12 0 "pair" ""
-   icopy r3,r4
-   unlink r4
+   attrgeti r3,1,r1
+   .traceevent "V" 6 "R" "I" "r" 3 12 12 0 "pair" ""
 l123bexprend:
    refexpire r1
    .meta "inline_test_array_expr_arg.main.__inline_bind_105_0"

@@ -67,9 +67,7 @@ mutateBox() .locals=5
    .meta "inline_test_object_const_arg_mutation.box.§factory.§factory"="b" ".box" r1
    .srcstep 13 13 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 13 13 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 14 14 17 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "§factory" ""
    ret r1
@@ -86,9 +84,7 @@ mutateBox() .locals=5
    .meta "inline_test_object_const_arg_mutation.box.setname.§this"="b" ".box" a1
    .srcstep 17 17 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 17 17 0 "next" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 18 18 17 "inline_test_object_const_arg_mutation.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_const_arg_mutation.box.setname.next"

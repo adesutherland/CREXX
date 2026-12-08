@@ -77,22 +77,22 @@ walkaccess: procedure = .int
   boundarycounts = .int[]
   boundarydomains = .int[]
   do
-    assembler linkattr1 starts,inputs,WALK_ACCESS_STARTS
-    assembler linkattr1 counts,inputs,WALK_ACCESS_COUNTS
-    assembler linkattr1 domains,inputs,WALK_ACCESS_DOMAINS
-    assembler linkattr1 kinds,inputs,WALK_ACCESS_KINDS
-    assembler linkattr1 domainfn,inputs,WALK_ACCESS_DOMAINFN
-    assembler linkattr1 pinned,inputs,WALK_ACCESS_PINNED
-    assembler linkattr1 fnstarts,inputs,WALK_ACCESS_FNSTARTS
-    assembler linkattr1 fncounts,inputs,WALK_ACCESS_FNCOUNTS
-    assembler linkattr1 members,inputs,WALK_ACCESS_MEMBERS
-    assembler linkattr1 edgestarts,inputs,WALK_ACCESS_EDGESTARTS
-    assembler linkattr1 edgecounts,inputs,WALK_ACCESS_EDGECOUNTS
-    assembler linkattr1 edgedomains,inputs,WALK_ACCESS_EDGEDOMAINS
-    assembler linkattr1 edgekinds,inputs,WALK_ACCESS_EDGEKINDS
-    assembler linkattr1 boundarystarts,inputs,WALK_ACCESS_BOUNDARYSTARTS
-    assembler linkattr1 boundarycounts,inputs,WALK_ACCESS_BOUNDARYCOUNTS
-    assembler linkattr1 boundarydomains,inputs,WALK_ACCESS_BOUNDARYDOMAINS
+    assembler attrlink starts,inputs,WALK_ACCESS_STARTS
+    assembler attrlink counts,inputs,WALK_ACCESS_COUNTS
+    assembler attrlink domains,inputs,WALK_ACCESS_DOMAINS
+    assembler attrlink kinds,inputs,WALK_ACCESS_KINDS
+    assembler attrlink domainfn,inputs,WALK_ACCESS_DOMAINFN
+    assembler attrlink pinned,inputs,WALK_ACCESS_PINNED
+    assembler attrlink fnstarts,inputs,WALK_ACCESS_FNSTARTS
+    assembler attrlink fncounts,inputs,WALK_ACCESS_FNCOUNTS
+    assembler attrlink members,inputs,WALK_ACCESS_MEMBERS
+    assembler attrlink edgestarts,inputs,WALK_ACCESS_EDGESTARTS
+    assembler attrlink edgecounts,inputs,WALK_ACCESS_EDGECOUNTS
+    assembler attrlink edgedomains,inputs,WALK_ACCESS_EDGEDOMAINS
+    assembler attrlink edgekinds,inputs,WALK_ACCESS_EDGEKINDS
+    assembler attrlink boundarystarts,inputs,WALK_ACCESS_BOUNDARYSTARTS
+    assembler attrlink boundarycounts,inputs,WALK_ACCESS_BOUNDARYCOUNTS
+    assembler attrlink boundarydomains,inputs,WALK_ACCESS_BOUNDARYDOMAINS
     starts_ref = reference starts
     counts_ref = reference counts
     domains_ref = reference domains
@@ -181,21 +181,21 @@ walkindex: procedure = .int
   succcounts = .int[]
   succstarts = .int[]
   do
-    assembler linkattr1 blockfn,inputs,WALK_INDEX_BLOCKFN
-    assembler linkattr1 edgeto,inputs,WALK_INDEX_EDGETO
-    assembler linkattr1 firstop,inputs,WALK_INDEX_FIRSTOP
-    assembler linkattr1 lastop,inputs,WALK_INDEX_LASTOP
-    assembler linkattr1 nextop,inputs,WALK_INDEX_NEXTOP
-    assembler linkattr1 opblock,inputs,WALK_INDEX_OPBLOCK
-    assembler linkattr1 pinned,inputs,WALK_INDEX_PINNED
-    assembler linkattr1 predhead,inputs,WALK_INDEX_PREDHEAD
-    assembler linkattr1 edgefrom,inputs,WALK_INDEX_EDGEFROM
-    assembler linkattr1 prednext,inputs,WALK_INDEX_PREDNEXT
-    assembler linkattr1 reachable,inputs,WALK_INDEX_REACHABLE
-    assembler linkattr1 rpo,inputs,WALK_INDEX_RPO
-    assembler linkattr1 slotfn,inputs,WALK_INDEX_SLOTFN
-    assembler linkattr1 succcounts,inputs,WALK_INDEX_SUCCCOUNTS
-    assembler linkattr1 succstarts,inputs,WALK_INDEX_SUCCSTARTS
+    assembler attrlink blockfn,inputs,WALK_INDEX_BLOCKFN
+    assembler attrlink edgeto,inputs,WALK_INDEX_EDGETO
+    assembler attrlink firstop,inputs,WALK_INDEX_FIRSTOP
+    assembler attrlink lastop,inputs,WALK_INDEX_LASTOP
+    assembler attrlink nextop,inputs,WALK_INDEX_NEXTOP
+    assembler attrlink opblock,inputs,WALK_INDEX_OPBLOCK
+    assembler attrlink pinned,inputs,WALK_INDEX_PINNED
+    assembler attrlink predhead,inputs,WALK_INDEX_PREDHEAD
+    assembler attrlink edgefrom,inputs,WALK_INDEX_EDGEFROM
+    assembler attrlink prednext,inputs,WALK_INDEX_PREDNEXT
+    assembler attrlink reachable,inputs,WALK_INDEX_REACHABLE
+    assembler attrlink rpo,inputs,WALK_INDEX_RPO
+    assembler attrlink slotfn,inputs,WALK_INDEX_SLOTFN
+    assembler attrlink succcounts,inputs,WALK_INDEX_SUCCCOUNTS
+    assembler attrlink succstarts,inputs,WALK_INDEX_SUCCSTARTS
     blockfn_ref = reference blockfn
     edgeto_ref = reference edgeto
     firstop_ref = reference firstop

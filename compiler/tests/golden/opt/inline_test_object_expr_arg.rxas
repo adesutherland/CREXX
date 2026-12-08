@@ -24,9 +24,7 @@ main() .locals=7
    .srcstep 4 4 17 "inline_test_object_expr_arg.crexx" 21 5 19 "    name = initial"
    load r4,"seed"
    .traceevent "L" 4 "R" "S" "r" 4 4 4 0 "" ""
-   attrlink r3,r2,1
-   scopy r3,r4
-   unlink r3
+   attrsets r2,1,r4
    .srcstep 5 5 33 "inline_test_object_expr_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 2 5 5 0 "§factory" ""
    copy r1,r2
@@ -48,9 +46,7 @@ l90bexprend:
    .srcstep 12 12 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
    load r1,"changed"
    .traceevent "L" 4 "R" "S" "r" 1 12 12 0 "" ""
-   attrlink r3,r0,1
-   scopy r3,r1
-   unlink r3
+   attrsets r0,1,r1
    .srcstep 13 13 6 "inline_test_object_expr_arg.crexx" 9 8 30 "  call box.setName(\"changed\")"
    .traceevent "V" 6 "R" "O" "r" 0 17 17 0 "§this" ""
    .srcstep 15 15 17 "inline_test_object_expr_arg.crexx" 10 3 21 "  return box.getName()"
@@ -77,9 +73,7 @@ l86bexprend:
    .meta "inline_test_object_expr_arg.box.§factory.§factory"="b" ".box" r1
    .srcstep 39 39 17 "inline_test_object_expr_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 39 39 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 40 40 17 "inline_test_object_expr_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 40 40 0 "§factory" ""
    ret r1
@@ -96,9 +90,7 @@ l86bexprend:
    .meta "inline_test_object_expr_arg.box.setname.§this"="b" ".box" a1
    .srcstep 43 43 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
    .traceevent "V" 6 "R" "S" "a" 2 43 43 0 "value" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 44 44 17 "inline_test_object_expr_arg.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_expr_arg.box.setname.value"

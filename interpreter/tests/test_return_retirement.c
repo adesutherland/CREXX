@@ -311,7 +311,7 @@ static void check_integer_arithmetic(const char *path) {
                                  (unsigned int)i + 1);
     owner->globals[0]->int_value = 123;
     CHECK(rxvm_call(context, "returnretirement.arithmeticoverflow", 0, NULL) == 0);
-    CHECK(owner->globals[9]->int_value == 0 && owner->globals[0]->int_value == 123);
+    CHECK(owner->globals[9]->int_value == 0 && owner->globals[0]->int_value == -2);
     for (i = 0; i < 2; ++i)
         check_integer_components(owner->globals[i], cell, identities[i], flags[i],
                                  (unsigned int)i + 1);

@@ -322,9 +322,20 @@ RXVM_HANDLER(IPOW_REG_INT_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(LINKARG_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - LINKARG R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
-            op1R = current_locals[op2RI + op3I +
-                                         current_frame->procedure->binarySpace->globals +
-                                         current_frame->procedure->locals];
+            {
+                rxinteger idx;
+                size_t base_offset;
+                if (!rxinteger_checked_add(op2RI, op3I, &idx) ||
+                    idx < 0 || idx > current_frame->number_args) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Argument index out of range");
+                }
+                base_offset = (size_t)current_frame->procedure->locals +
+                        (current_frame->procedure->binarySpace
+                                 ? (size_t)current_frame->procedure->binarySpace->globals
+                                 : 0u);
+                op1R = current_locals[base_offset + (size_t)idx];
+            }
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -336,9 +347,18 @@ RXVM_HANDLER(LINKARG_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(LINKARG_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - LINKARG R%d,%d\n", (int)REG_IDX(1), (int)op2I);
-            op1R = current_locals[op2I +
-                                         current_frame->procedure->binarySpace->globals +
-                                         current_frame->procedure->locals];
+            {
+                size_t base_offset;
+                if (op2I < 0 || op2I > current_frame->number_args) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Argument index out of range");
+                }
+                base_offset = (size_t)current_frame->procedure->locals +
+                        (current_frame->procedure->binarySpace
+                                 ? (size_t)current_frame->procedure->binarySpace->globals
+                                 : 0u);
+                op1R = current_locals[base_offset + (size_t)op2I];
+            }
             DISPATCH;
 
 )
@@ -653,20 +673,36 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - HEXCHAR R%d,R%d,R%d\n", (int) REG_IDX(1), (int) REG_IDX(2), (int) REG_IDX(3));
             {
                 static const char hexconst[] = "0123456789ABCDEF";
-                int ch, i, bytelen, mode;
+                int ch = 0, i, bytelen = 1;
                 unsigned char bytebuf[4] = {0, 0, 0, 0};
+                rxinteger idx = op3R->int_value;
+                rxinteger len;
+                int mode = 0;
 
-                null_terminate_string_buffer(op1R);
-                if (strstr(op1R->string_value, "UTFV1") > 0) goto hexm2;
-                if (strstr(op1R->string_value, "UTFV2") > 0) goto hexm3;
+                if (op1R->string_value && op1R->string_length >= 5) {
+                    null_terminate_string_buffer(op1R);
+                    if (strstr(op1R->string_value, "UTFV1") != NULL) mode = 1;
+                    else if (strstr(op1R->string_value, "UTFV2") != NULL) mode = 2;
+                }
 
-                char *start, *end;
                 RXVM_UTF8_ONLY(
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
+                )
+                GETSTRLEN(len, op2R)
+                if (idx < 0 || idx >= len) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "HEXCHAR character index out of range");
+                }
+
+                char *start = NULL, *end = NULL;
+                if (mode == 1) goto hexm2;
+                if (mode == 2) goto hexm3;
+
+                RXVM_UTF8_ONLY(
                 setCodePointETC()   //calculate Codepoint/length, etc. in a macro, character is in ch
                 )
                 RXVM_BYTE_ONLY(
-                ch=op2R->string_value[op3R->int_value];
+                ch = (unsigned char)op2R->string_value[(size_t)idx];
                 )
                 prep_string_buffer(op1R, 3);
                 split2hex(ch, 0)                    // split the character into their 2 byte hex presentation
@@ -675,14 +711,13 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
    /* ----- create full UTF8 code -------------- */
                 hexm2:
                 RXVM_UTF8_ONLY(
-                REQUIRE_VALID_UTF8_REGISTER(op2R);
                 setCodePointETC()   //calculate Codepoint/length, etc. in a macro, character is in ch
                 for (i = 0; i < bytelen && i < 4; ++i) {
                     bytebuf[i] = (unsigned char) start[i];
                 }
                 )
                 RXVM_BYTE_ONLY(
-                ch=op2R->string_value[op3R->int_value];
+                bytebuf[0] = (unsigned char)op2R->string_value[(size_t)idx];
                 )
                 prep_string_buffer(op1R, 9);
                 for (i = 0; i < 4; ++i) {
@@ -694,15 +729,15 @@ RXVM_HANDLER(HEXCHAR_REG_REG_REG, VM_ADVANCE(3);
     /* ----- add UTF8 code depending on length -------------- */
             hexm3:
                 RXVM_UTF8_ONLY(
-                REQUIRE_VALID_UTF8_REGISTER(op2R);
                 setCodePointETC()   //calculate Codepoint/length, etc. in a macro
                 )
                 RXVM_BYTE_ONLY(
-                ch=op2R->string_value[op3R->int_value];
+                start = op2R->string_value + (size_t)idx;
+                bytelen = 1;
                 )
                 prep_string_buffer(op1R, bytelen * 2 + 1);
                 for (i = 0; i < bytelen; ++i) {
-                    unsigned char b = start[i];
+                    unsigned char b = (unsigned char)start[i];
                     split2hex(b, i * 2)                     // split the character into their 2 byte hex presentation
                 }
                 finish_ascii_string_write(op1R, (size_t)bytelen * 2);
@@ -926,12 +961,16 @@ RXVM_HANDLER(BEQ_ID_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(BCT_ID_REG, VM_ADVANCE(2);
             DEBUG("TRACE - BCT R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-            if (!rxinteger_checked_sub(op2RI, 1, &op2R->int_value)) {
-                SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-            }
-            else if (op2R->int_value > 0) {
-                VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+            {
+                rxinteger counter;
+                int ok = rxinteger_checked_sub(op2RI, 1, &counter);
+                op2R->int_value = counter;
+                if (!ok) {
+                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                }
+                else if (counter > 0) {
+                    VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+                }
             }
         DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -946,17 +985,15 @@ RXVM_HANDLER(BCT_ID_REG_REG, VM_ADVANCE(3);
             {
                 rxinteger counter;
                 rxinteger index;
-                if (!rxinteger_checked_sub(op2RI, 1, &counter) ||
-                    !rxinteger_checked_add(op3RI, 1, &index)) {
+                int ok_sub = rxinteger_checked_sub(op2RI, 1, &counter);
+                int ok_add = rxinteger_checked_add(op3RI, 1, &index);
+                op2R->int_value = counter;
+                op3R->int_value = index;
+                if (!ok_sub || !ok_add) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else {
-                    op2R->int_value = counter;
-                    op3R->int_value = index;
-                    if (counter > 0) {
-                        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
-                    }
+                else if (counter > 0) {
+                    VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
                 }
             }
         DISPATCH;
@@ -971,10 +1008,14 @@ RXVM_HANDLER(BCF_ID_REG, VM_ADVANCE(2);
             DEBUG("TRACE - BCF R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
             if (current_locals[REG_IDX(2)]->int_value == 0) {
                 VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
             }
-            else if (!rxinteger_checked_sub(op2RI, 1, &op2R->int_value)) {
-                SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+            else {
+                rxinteger counter;
+                int ok = rxinteger_checked_sub(op2RI, 1, &counter);
+                op2R->int_value = counter;
+                if (!ok) {
+                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                }
             }
             DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -988,18 +1029,16 @@ RXVM_HANDLER(BCF_ID_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - BCF R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
             if (current_locals[REG_IDX(2)]->int_value == 0) {
                 VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
             }
             else {
                 rxinteger counter;
                 rxinteger index;
-                if (!rxinteger_checked_sub(op2RI, 1, &counter) ||
-                    !rxinteger_checked_add(op3RI, 1, &index)) {
+                int ok_sub = rxinteger_checked_sub(op2RI, 1, &counter);
+                int ok_add = rxinteger_checked_add(op3RI, 1, &index);
+                op2R->int_value = counter;
+                op3R->int_value = index;
+                if (!ok_sub || !ok_add) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-                }
-                else {
-                    op2R->int_value = counter;
-                    op3R->int_value = index;
                 }
             }
             DISPATCH;
@@ -1012,12 +1051,16 @@ RXVM_HANDLER(BCF_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BCTNM_ID_REG, VM_ADVANCE(2);
             DEBUG("TRACE - BCTNM R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-            if (!rxinteger_checked_sub(op2RI, 1, &op2R->int_value)) {
-                SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-            }
-            else if (op2R->int_value >= 0) {
-                VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+            {
+                rxinteger counter;
+                int ok = rxinteger_checked_sub(op2RI, 1, &counter);
+                op2R->int_value = counter;
+                if (!ok) {
+                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                }
+                else if (counter >= 0) {
+                    VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+                }
             }
         DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1032,17 +1075,15 @@ RXVM_HANDLER(BCTNM_ID_REG_REG, VM_ADVANCE(3);
             {
                 rxinteger counter;
                 rxinteger index;
-                if (!rxinteger_checked_sub(op2RI, 1, &counter) ||
-                    !rxinteger_checked_add(op3RI, 1, &index)) {
+                int ok_sub = rxinteger_checked_sub(op2RI, 1, &counter);
+                int ok_add = rxinteger_checked_add(op3RI, 1, &index);
+                op2R->int_value = counter;
+                op3R->int_value = index;
+                if (!ok_sub || !ok_add) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else {
-                    op2R->int_value = counter;
-                    op3R->int_value = index;
-                    if (counter >= 0) {
-                        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
-                    }
+                else if (counter >= 0) {
+                    VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
                 }
             }
         DISPATCH;
@@ -1057,14 +1098,13 @@ RXVM_HANDLER(BCTP_ID_REG, VM_ADVANCE(2);
             DEBUG("TRACE - BCTP R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
             {
                 rxinteger result;
-                if (!rxinteger_checked_add(op2RI, 1, &result)) {
+                int ok = rxinteger_checked_add(op2RI, 1, &result);
+                op2R->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else {
-                    op2R->int_value = result;
-                }
             }
-            /* INC failure skips its write; the following fused BR still runs.
+            /* INC commits wrapped result before signalling; fused BR still runs.
              * A selected signal handler may override this continuation. */
             VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
         DISPATCH;
@@ -1285,14 +1325,16 @@ RXVM_HANDLER(BCLEAR_REG, VM_ADVANCE(1);
 RXVM_HANDLER(BFILL_REG_REG, VM_ADVANCE(2);
     DEBUG("TRACE - BFILL R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
     if (op2R->int_value < 0 || op2R->int_value > 255) {
-        SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                      "Binary fill byte out of range (must be 0..255)");
     }
-    else {
-        if (op1R->binary_length) {
-            memset(op1R->binary_value, (unsigned char)op2R->int_value, op1R->binary_length);
+    if (op1R->binary_length) {
+        if (rxvm_binary_ensure_writable(op1R) != 0) {
+            RX_PANIC_OOM("detach COW binary buffer", op1R->binary_length, "BFILL");
         }
-        clear_vm_private_flags(op1R);
+        memset(op1R->binary_value, (unsigned char)op2R->int_value, op1R->binary_length);
     }
+    clear_vm_private_flags(op1R);
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1363,9 +1405,12 @@ RXVM_HANDLER(BCOPY_REG_BINARY_REG, VM_ADVANCE(3);
 RXVM_HANDLER(BGETU8_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - BGETU8 R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
-        rxinteger offset = op3R->int_value;
-        rxinteger octet = ((const unsigned char *)op2R->binary_value)[(size_t)offset];
-        op1R->int_value = octet;
+        size_t offset;
+        if (!rxvm_binary_range(op2R, op3R->int_value, 1, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
+        }
+        op1R->int_value = (rxinteger)((const unsigned char *)op2R->binary_value)[offset];
     }
     DISPATCH;
 
@@ -1377,9 +1422,12 @@ RXVM_HANDLER(BGETU8_REG_BINARY_REG, VM_ADVANCE(3);
           (int)REG_IDX(1), (size_t)(pc + 2)->index, (int)REG_IDX(3));
     {
         string_constant *source = op2S;
-        rxinteger offset = op3R->int_value;
-        rxinteger octet = ((const unsigned char *)source->string)[(size_t)offset];
-        op1R->int_value = octet;
+        size_t offset;
+        if (!rxvm_memory_range(source->string_len, op3R->int_value, 1, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
+        }
+        op1R->int_value = (rxinteger)((const unsigned char *)source->string)[offset];
     }
     DISPATCH;
 
@@ -1391,11 +1439,10 @@ RXVM_HANDLER(BGETI8_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (!rxvm_binary_range(op2R, op3R->int_value, 1, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le(op2R, offset, 1), 8))
-        }
+        REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le(op2R, offset, 1), 8))
     }
     DISPATCH;
 
@@ -1409,11 +1456,10 @@ RXVM_HANDLER(BGETI8_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         if (!rxvm_memory_range(source->string_len, op3R->int_value, 1, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 1), 8))
-        }
+        REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 1), 8))
     }
     DISPATCH;
 
@@ -1425,11 +1471,10 @@ RXVM_HANDLER(BGETU16_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (!rxvm_binary_range(op2R, op3R->int_value, 2, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT((rxinteger)rxvm_binary_read_le(op2R, offset, 2))
-        }
+        REG_RETURN_INT((rxinteger)rxvm_binary_read_le(op2R, offset, 2))
     }
     DISPATCH;
 
@@ -1443,11 +1488,10 @@ RXVM_HANDLER(BGETU16_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         if (!rxvm_memory_range(source->string_len, op3R->int_value, 2, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT((rxinteger)rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 2))
-        }
+        REG_RETURN_INT((rxinteger)rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 2))
     }
     DISPATCH;
 
@@ -1459,11 +1503,10 @@ RXVM_HANDLER(BGETI16_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (!rxvm_binary_range(op2R, op3R->int_value, 2, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le(op2R, offset, 2), 16))
-        }
+        REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le(op2R, offset, 2), 16))
     }
     DISPATCH;
 
@@ -1477,11 +1520,10 @@ RXVM_HANDLER(BGETI16_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         if (!rxvm_memory_range(source->string_len, op3R->int_value, 2, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 2), 16))
-        }
+        REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 2), 16))
     }
     DISPATCH;
 
@@ -1494,17 +1536,15 @@ RXVM_HANDLER(BGETU32_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         uint32_t result;
         if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            result = (uint32_t)rxvm_binary_read_le(op2R, offset, 4);
-            if (!rxvm_uint32_fits_rxinteger(result)) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            else {
-                REG_RETURN_INT((rxinteger)result)
-            }
+        result = (uint32_t)rxvm_binary_read_le(op2R, offset, 4);
+        if (!rxvm_uint32_fits_rxinteger(result)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary u32 value out of range");
         }
+        REG_RETURN_INT((rxinteger)result)
     }
     DISPATCH;
 
@@ -1519,17 +1559,15 @@ RXVM_HANDLER(BGETU32_REG_BINARY_REG, VM_ADVANCE(3);
         size_t offset;
         uint32_t result;
         if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            result = (uint32_t)rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 4);
-            if (!rxvm_uint32_fits_rxinteger(result)) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            else {
-                REG_RETURN_INT((rxinteger)result)
-            }
+        result = (uint32_t)rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 4);
+        if (!rxvm_uint32_fits_rxinteger(result)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary u32 value out of range");
         }
+        REG_RETURN_INT((rxinteger)result)
     }
     DISPATCH;
 
@@ -1541,11 +1579,10 @@ RXVM_HANDLER(BGETI32_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le(op2R, offset, 4), 32))
-        }
+        REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le(op2R, offset, 4), 32))
     }
     DISPATCH;
 
@@ -1559,11 +1596,10 @@ RXVM_HANDLER(BGETI32_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 4), 32))
-        }
+        REG_RETURN_INT(rxvm_sign_extend_le_value(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 4), 32))
     }
     DISPATCH;
 
@@ -1575,14 +1611,13 @@ RXVM_HANDLER(BGETF64_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (sizeof(double) != sizeof(uint64_t)) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
-        else if (!rxvm_binary_range(op2R, op3R->int_value, 8, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_binary_range(op2R, op3R->int_value, 8, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_FLOAT(rxvm_binary_read_f64_le(op2R, offset))
-        }
+        REG_RETURN_FLOAT(rxvm_binary_read_f64_le(op2R, offset))
     }
     DISPATCH;
 
@@ -1596,14 +1631,13 @@ RXVM_HANDLER(BGETF64_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         if (sizeof(double) != sizeof(uint64_t)) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
-        else if (!rxvm_memory_range(source->string_len, op3R->int_value, 8, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_memory_range(source->string_len, op3R->int_value, 8, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_FLOAT(rxvm_binary_read_f64_le_bytes((const unsigned char *)source->string, offset))
-        }
+        REG_RETURN_FLOAT(rxvm_binary_read_f64_le_bytes((const unsigned char *)source->string, offset))
     }
     DISPATCH;
 
@@ -1616,14 +1650,14 @@ RXVM_HANDLER(BGETI64_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         rxinteger result;
         if (!rxvm_binary_range(op2R, op3R->int_value, 8, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else if (!rxvm_i64_raw_to_rxinteger(rxvm_binary_read_le(op2R, offset, 8), &result)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_i64_raw_to_rxinteger(rxvm_binary_read_le(op2R, offset, 8), &result)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary i64 value out of range");
         }
-        else {
-            REG_RETURN_INT(result)
-        }
+        REG_RETURN_INT(result)
     }
     DISPATCH;
 
@@ -1638,14 +1672,14 @@ RXVM_HANDLER(BGETI64_REG_BINARY_REG, VM_ADVANCE(3);
         size_t offset;
         rxinteger result;
         if (!rxvm_memory_range(source->string_len, op3R->int_value, 8, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else if (!rxvm_i64_raw_to_rxinteger(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 8), &result)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_i64_raw_to_rxinteger(rxvm_binary_read_le_bytes((const unsigned char *)source->string, offset, 8), &result)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary i64 value out of range");
         }
-        else {
-            REG_RETURN_INT(result)
-        }
+        REG_RETURN_INT(result)
     }
     DISPATCH;
 
@@ -1657,14 +1691,13 @@ RXVM_HANDLER(BGETF32_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (sizeof(float) != sizeof(uint32_t)) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
-        else if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_binary_range(op2R, op3R->int_value, 4, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_FLOAT(rxvm_binary_read_f32_le_bytes((const unsigned char *)op2R->binary_value, offset))
-        }
+        REG_RETURN_FLOAT(rxvm_binary_read_f32_le_bytes((const unsigned char *)op2R->binary_value, offset))
     }
     DISPATCH;
 
@@ -1678,14 +1711,13 @@ RXVM_HANDLER(BGETF32_REG_BINARY_REG, VM_ADVANCE(3);
         string_constant *source = op2S;
         size_t offset;
         if (sizeof(float) != sizeof(uint32_t)) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
-        else if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_memory_range(source->string_len, op3R->int_value, 4, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            REG_RETURN_FLOAT(rxvm_binary_read_f32_le_bytes((const unsigned char *)source->string, offset))
-        }
+        REG_RETURN_FLOAT(rxvm_binary_read_f32_le_bytes((const unsigned char *)source->string, offset))
     }
     DISPATCH;
 
@@ -1702,11 +1734,10 @@ RXVM_HANDLER(BSETU8_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 1, &offset) ||
             op3R->int_value < 0 || op3R->int_value > UINT8_MAX) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary u8 write offset or value out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 1, (uint64_t)op3R->int_value);
-        }
+        rxvm_binary_write_le(op1R, offset, 1, (uint64_t)op3R->int_value);
     }
     DISPATCH;
 
@@ -1719,11 +1750,10 @@ RXVM_HANDLER(BSETI8_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 1, &offset) ||
             op3R->int_value < INT8_MIN || op3R->int_value > INT8_MAX) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary i8 write offset or value out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 1, (uint64_t)((uint8_t)op3R->int_value));
-        }
+        rxvm_binary_write_le(op1R, offset, 1, (uint64_t)((uint8_t)op3R->int_value));
     }
     DISPATCH;
 
@@ -1736,11 +1766,10 @@ RXVM_HANDLER(BSETU16_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 2, &offset) ||
             op3R->int_value < 0 || op3R->int_value > UINT16_MAX) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary u16 write offset or value out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 2, (uint64_t)op3R->int_value);
-        }
+        rxvm_binary_write_le(op1R, offset, 2, (uint64_t)op3R->int_value);
     }
     DISPATCH;
 
@@ -1753,11 +1782,10 @@ RXVM_HANDLER(BSETI16_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 2, &offset) ||
             op3R->int_value < INT16_MIN || op3R->int_value > INT16_MAX) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary i16 write offset or value out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 2, (uint64_t)((uint16_t)op3R->int_value));
-        }
+        rxvm_binary_write_le(op1R, offset, 2, (uint64_t)((uint16_t)op3R->int_value));
     }
     DISPATCH;
 
@@ -1770,11 +1798,10 @@ RXVM_HANDLER(BSETU32_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset) ||
             op3R->int_value < 0 || (uintmax_t)op3R->int_value > UINT32_MAX) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary u32 write offset or value out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 4, (uint64_t)op3R->int_value);
-        }
+        rxvm_binary_write_le(op1R, offset, 4, (uint64_t)op3R->int_value);
     }
     DISPATCH;
 
@@ -1787,11 +1814,10 @@ RXVM_HANDLER(BSETI32_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset) ||
             op3R->int_value < INT32_MIN || op3R->int_value > INT32_MAX) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary i32 write offset or value out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 4, (uint64_t)((uint32_t)op3R->int_value));
-        }
+        rxvm_binary_write_le(op1R, offset, 4, (uint64_t)((uint32_t)op3R->int_value));
     }
     DISPATCH;
 
@@ -1803,13 +1829,14 @@ RXVM_HANDLER(BSETF64_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (sizeof(double) != sizeof(uint64_t)) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
-        else if (!rxvm_binary_range(op1R, op2R->int_value, 8, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_binary_range(op1R, op2R->int_value, 8, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else if (rxvm_binary_write_f64_le(op1R, offset, op3R->float_value) != 0) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
+        if (rxvm_binary_write_f64_le(op1R, offset, op3R->float_value) != 0) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f64 requires 64-bit double");
         }
     }
     DISPATCH;
@@ -1822,11 +1849,10 @@ RXVM_HANDLER(BSETI64_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (!rxvm_binary_range(op1R, op2R->int_value, 8, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else {
-            rxvm_binary_write_le(op1R, offset, 8, (uint64_t)op3R->int_value);
-        }
+        rxvm_binary_write_le(op1R, offset, 8, (uint64_t)op3R->int_value);
     }
     DISPATCH;
 
@@ -1838,13 +1864,14 @@ RXVM_HANDLER(BSETF32_REG_REG_REG, VM_ADVANCE(3);
     {
         size_t offset;
         if (sizeof(float) != sizeof(uint32_t)) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
-        else if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+        if (!rxvm_binary_range(op1R, op2R->int_value, 4, &offset)) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Binary byte offset out of range");
         }
-        else if (rxvm_binary_write_f32_le(op1R, offset, op3R->float_value) != 0) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
+        if (rxvm_binary_write_f32_le(op1R, offset, op3R->float_value) != 0) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "f32 requires 32-bit float");
         }
     }
     DISPATCH;
@@ -1875,12 +1902,11 @@ RXVM_HANDLER(PGETI_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         rxinteger result;
         if (!rxvm_packed_range(op2R, op3R->int_value, sizeof(result), &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Packed integer item index out of range");
         }
-        else {
-            memcpy(&result, op2R->binary_value + offset, sizeof(result));
-            REG_RETURN_INT(result)
-        }
+        memcpy(&result, op2R->binary_value + offset, sizeof(result));
+        REG_RETURN_INT(result)
     }
     DISPATCH;
 
@@ -1893,14 +1919,13 @@ RXVM_HANDLER(PSETI_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         rxinteger source = op3R->int_value;
         if (!rxvm_packed_range(op1R, op2R->int_value, sizeof(source), &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Packed integer item index out of range");
         }
-        else if (rxvm_binary_ensure_writable(op1R) != 0) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        if (rxvm_binary_ensure_writable(op1R) != 0) {
+            RX_PANIC_OOM("detach COW binary buffer", op1R->binary_length, "PSETI");
         }
-        else {
-            memcpy(op1R->binary_value + offset, &source, sizeof(source));
-        }
+        memcpy(op1R->binary_value + offset, &source, sizeof(source));
     }
     DISPATCH;
 
@@ -1913,12 +1938,11 @@ RXVM_HANDLER(PGETF_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         double result;
         if (!rxvm_packed_range(op2R, op3R->int_value, sizeof(result), &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Packed float item index out of range");
         }
-        else {
-            memcpy(&result, op2R->binary_value + offset, sizeof(result));
-            REG_RETURN_FLOAT(result)
-        }
+        memcpy(&result, op2R->binary_value + offset, sizeof(result));
+        REG_RETURN_FLOAT(result)
     }
     DISPATCH;
 
@@ -1931,14 +1955,13 @@ RXVM_HANDLER(PSETF_REG_REG_REG, VM_ADVANCE(3);
         size_t offset;
         double source = op3R->float_value;
         if (!rxvm_packed_range(op1R, op2R->int_value, sizeof(source), &offset)) {
-            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Packed float item index out of range");
         }
-        else if (rxvm_binary_ensure_writable(op1R) != 0) {
-            SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+        if (rxvm_binary_ensure_writable(op1R) != 0) {
+            RX_PANIC_OOM("detach COW binary buffer", op1R->binary_length, "PSETF");
         }
-        else {
-            memcpy(op1R->binary_value + offset, &source, sizeof(source));
-        }
+        memcpy(op1R->binary_value + offset, &source, sizeof(source));
     }
     DISPATCH;
 
@@ -2424,19 +2447,27 @@ RXVM_HANDLER(BINTOS_REG, VM_ADVANCE(1);
 RXVM_HANDLER(CONCCHAR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - CONCCHAR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
-                rxinteger temp = op3R->int_value;   // save offset, we misuse v3 later
+                rxinteger idx = op3R->int_value;
+                rxinteger len;
+                value char_holder = {0};
                 RXVM_UTF8_ONLY(
-                int ch;
+                int ch = 0;
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
-                string_cache_seek_char(op2R, (size_t)op3R->int_value);
+                )
+                GETSTRLEN(len, op2R)
+                if (idx < 0 || idx >= len) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "CONCCHAR character index out of range");
+                }
+                RXVM_UTF8_ONLY(
+                string_cache_seek_char(op2R, (size_t)idx);
                 utf8codepoint(op2R->string_value + op2R->string_cache_byte_pos, &ch);
-                op3R->int_value = ch;
+                char_holder.int_value = ch;
                 )
                 RXVM_BYTE_ONLY(
-                op3R->int_value=op2R->string_value[op3R->int_value - 1];
+                char_holder.int_value = (unsigned char)op2R->string_value[(size_t)idx];
                 )
-                string_concat_char(op1R, op3R);
-                op3R->int_value = temp;   // restore original v3
+                string_concat_char(op1R, &char_holder);
             }
             DISPATCH;
 
@@ -2451,16 +2482,22 @@ RXVM_HANDLER(TRANSCHAR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - TRANSCHAR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
                 rxinteger val = op1R->int_value;
-                rxinteger len, i;
+                rxinteger len, out_len, i;
                 int ch;
 
                 REQUIRE_VALID_UTF8_REGISTER(op2R);
                 REQUIRE_VALID_UTF8_REGISTER(op3R);
+                GETSTRLEN(out_len, op2R)
                 GETSTRLEN(len, op3R)
 
                 for (i = 0; i < len; i++) {
                     GETSTRCHAR(ch, op3R, i)
                     if (val == ch) {
+                        if (i >= out_len) {
+                            RXVM_SIGNAL_INSTRUCTION_ERROR(
+                                    RXSIGNAL_OUT_OF_RANGE,
+                                    "TRANSCHAR replacement table shorter than match table");
+                        }
                         GETSTRCHAR(ch, op2R, i)
                         val = ch;
                         break;
@@ -2545,7 +2582,7 @@ RXVM_HANDLER(SUBSTCUT_REG_REG, VM_ADVANCE(2);
 
         /* input parm op2 defines how many leading codepoints remain in the string */
            REQUIRE_VALID_UTF8_REGISTER(op1R);
-           string_truncate_chars(op1R, (size_t) op2R->int_value);
+           string_truncate_chars(op1R, op2R->int_value <= 0 ? 0u : (size_t)op2R->int_value);
            DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -2559,8 +2596,9 @@ RXVM_HANDLER(SUBSTCUT_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(PADSTR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - PADSTR R%lu R%lu R%lu\n", REG_IDX(1), REG_IDX(2),REG_IDX(3));
             {
-                int i;
-                for (i = 0; i < op3R->int_value; i++) {
+                rxinteger count = op3R->int_value;
+                rxinteger i;
+                for (i = 0; i < count; i++) {
                     string_concat_char(op1R, op2R);
                 }
              }

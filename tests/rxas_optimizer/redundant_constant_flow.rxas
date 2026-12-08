@@ -65,3 +65,13 @@ native_cleanup_required() .locals=11
     bcopy r9,r10
     load r9,0
     ret r9
+
+dominated_minattrs_after_setattrs() .locals=11
+    setattrs r10,4
+    minattrs r10,2
+    ret r10
+
+insufficient_minattrs_after_setattrs() .locals=12
+    setattrs r11,2
+    minattrs r11,4
+    ret r11

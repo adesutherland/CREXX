@@ -655,6 +655,14 @@ if(_crexx_build_jit_orc)
                 LABELS "interpreter;memory;rxas;jit;aot;regression" TIMEOUT 90)
         crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
                 TARGETS rxas rxdas rxbvm rxvm_jit_orc)
+        add_test(NAME rxvm_safety_panics_rxbvm
+                COMMAND "${Python3_EXECUTABLE}" -B
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.py"
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>)
+        set_tests_properties(rxvm_safety_panics_rxbvm PROPERTIES
+                LABELS "interpreter;safety;jit;aot;regression" TIMEOUT 90)
+        crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxbvm
+                TARGETS rxas rxbvm rxvm_jit_orc)
         if(TARGET rxtvm)
             add_test(NAME rxvm_jit_aot_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
@@ -682,6 +690,14 @@ if(_crexx_build_jit_orc)
                     LABELS "interpreter;memory;rxas;jit;aot;regression" TIMEOUT 90)
             crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
                     TARGETS rxas rxdas rxtvm rxvm_jit_orc)
+            add_test(NAME rxvm_safety_panics_rxtvm
+                    COMMAND "${Python3_EXECUTABLE}" -B
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.py"
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>)
+            set_tests_properties(rxvm_safety_panics_rxtvm PROPERTIES
+                    LABELS "interpreter;safety;jit;aot;regression" TIMEOUT 90)
+            crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxtvm
+                    TARGETS rxas rxtvm rxvm_jit_orc)
         endif()
     endif()
 else()

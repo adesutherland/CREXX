@@ -77,9 +77,7 @@ l26d:
    .meta "inline_test_object_writable_arg.box.§factory.§factory"="b" ".box" r1
    .srcstep 13 13 17 "inline_test_object_writable_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 13 13 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 14 14 17 "inline_test_object_writable_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "§factory" ""
    ret r1

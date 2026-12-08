@@ -20,9 +20,7 @@ main() .locals=16
    .srcstep 4 4 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
    load r0,"alpha"
    .traceevent "L" 4 "R" "S" "r" 0 4 4 0 "" ""
-   attrlink r2,r4,1
-   scopy r2,r0
-   unlink r2
+   attrsets r4,1,r0
    .srcstep 5 5 33 "inline_test_class_methods.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 4 5 5 0 "§factory" ""
    copy r1,r4
@@ -37,10 +35,8 @@ main() .locals=16
    .traceevent "V" 6 "R" "O" "r" 1 11 11 0 "§this" ""
    checkinit r1
    .srcstep 9 9 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrlink r2,r1,1
-   .traceevent "V" 6 "R" "S" "r" 2 11 11 0 "name" ""
-   scopy r5,r2
-   unlink r2
+   attrgets r5,1,r1
+   .traceevent "V" 6 "R" "S" "r" 5 11 11 0 "name" ""
 l200bexprend:
    say r5
    .srcstep 16 16 17 "inline_test_class_methods.crexx" 7 3 28 "  call box.setLabel(\"beta\")"
@@ -53,9 +49,7 @@ l200bexprend:
    .srcstep 14 14 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    load r2,"beta"
    .traceevent "L" 4 "R" "S" "r" 2 14 14 0 "" ""
-   attrlink r5,r1,1
-   scopy r5,r2
-   unlink r5
+   attrsets r1,1,r2
    .srcstep 15 15 6 "inline_test_class_methods.crexx" 7 8 28 "  call box.setLabel(\"beta\")"
    .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
    .srcstep 21 21 17 "inline_test_class_methods.crexx" 8 3 16 "  say box.label()"
@@ -67,10 +61,8 @@ l200bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 21 21 0 "§this" ""
    checkinit r1
    .srcstep 19 19 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrlink r5,r1,1
-   .traceevent "V" 6 "R" "S" "r" 5 21 21 0 "name" ""
-   scopy r6,r5
-   unlink r5
+   attrgets r6,1,r1
+   .traceevent "V" 6 "R" "S" "r" 6 21 21 0 "name" ""
 l235bexprend:
    say r6
    .srcstep 22 22 17 "inline_test_class_methods.crexx" 9 3 22 "  say box.prefix(\"p\")"
@@ -94,9 +86,7 @@ l235bexprend:
    .srcstep 25 25 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    load r7,"gamma"
    .traceevent "L" 4 "R" "S" "r" 7 25 25 0 "" ""
-   attrlink r8,r9,1
-   scopy r8,r7
-   unlink r8
+   attrsets r9,1,r7
    .srcstep 26 26 6 "inline_test_class_methods.crexx" 22 8 28 "  call item.setLabel(value)"
    .traceevent "V" 6 "R" "O" "r" 9 0 0 0 "§this" ""
    copy r1,r9
@@ -109,10 +99,8 @@ l235bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 33 33 0 "§this" ""
    checkinit r1
    .srcstep 31 31 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrlink r8,r1,1
-   .traceevent "V" 6 "R" "S" "r" 8 33 33 0 "name" ""
-   scopy r6,r8
-   unlink r8
+   attrgets r6,1,r1
+   .traceevent "V" 6 "R" "S" "r" 6 33 33 0 "name" ""
 l323bexprend:
    say r6
    .srcstep 40 40 17 "inline_test_class_methods.crexx" 12 3 36 "  saved = box.setAndReport(\"delta\")"
@@ -125,15 +113,11 @@ l323bexprend:
    .srcstep 36 36 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    load r6,"delta"
    .traceevent "L" 4 "R" "S" "r" 6 36 36 0 "" ""
-   attrlink r8,r1,1
-   scopy r8,r6
-   unlink r8
+   attrsets r1,1,r6
    .srcstep 37 37 33 "inline_test_class_methods.crexx" 48 12 16 "    return name"
-   attrlink r8,r1,1
-   .traceevent "V" 6 "R" "S" "r" 8 37 37 0 "name" ""
-   scopy r10,r8
+   attrgets r10,1,r1
+   .traceevent "V" 6 "R" "S" "r" 10 37 37 0 "name" ""
    .traceevent "A" 6 "R" "S" "r" 10 37 37 0 "__inline_ret_136_137" ""
-   unlink r8
    .srcstep 38 38 6 "inline_test_class_methods.crexx" 12 11 36 "  saved = box.setAndReport(\"delta\")"
    .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
    .srcstep 39 39 33 "inline_test_class_methods.crexx" 48 5 11 "    return name"
@@ -153,10 +137,8 @@ l323bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 46 46 0 "§this" ""
    checkinit r1
    .srcstep 44 44 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrlink r8,r1,1
-   .traceevent "V" 6 "R" "S" "r" 8 46 46 0 "name" ""
-   scopy r5,r8
-   unlink r8
+   attrgets r5,1,r1
+   .traceevent "V" 6 "R" "S" "r" 5 46 46 0 "name" ""
 l385bexprend:
    say r5
    .srcstep 54 54 17 "inline_test_class_methods.crexx" 15 3 34 "  say box.setAndReport(\"epsilon\")"
@@ -170,15 +152,11 @@ l385bexprend:
    .srcstep 49 49 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    load r5,"epsilon"
    .traceevent "L" 4 "R" "S" "r" 5 49 49 0 "" ""
-   attrlink r8,r1,1
-   scopy r8,r5
-   unlink r8
+   attrsets r1,1,r5
    .srcstep 50 50 33 "inline_test_class_methods.crexx" 48 12 16 "    return name"
-   attrlink r8,r1,1
-   .traceevent "V" 6 "R" "S" "r" 8 50 50 0 "name" ""
-   scopy r11,r8
+   attrgets r11,1,r1
+   .traceevent "V" 6 "R" "S" "r" 11 50 50 0 "name" ""
    .traceevent "A" 6 "R" "S" "r" 11 50 50 0 "__inline_leave_408_407" ""
-   unlink r8
    .srcstep 51 51 6 "inline_test_class_methods.crexx" 48 5 16 "    return name"
    .traceevent "V" 6 "R" "O" "r" 1 54 54 0 "§this" ""
    .srcstep 52 52 17 "inline_test_class_methods.crexx" 48 5 16 "    return name"
@@ -195,10 +173,8 @@ l394bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 59 59 0 "§this" ""
    checkinit r1
    .srcstep 57 57 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrlink r11,r1,1
-   .traceevent "V" 6 "R" "S" "r" 11 59 59 0 "name" ""
-   scopy r8,r11
-   unlink r11
+   attrgets r8,1,r1
+   .traceevent "V" 6 "R" "S" "r" 8 59 59 0 "name" ""
 l418bexprend:
    say r8
    .srcstep 60 60 17 "inline_test_class_methods.crexx" 17 3 33 "  say .Box(\"direct\").prefix(\"q\")"
@@ -231,9 +207,7 @@ l418bexprend:
    .meta "inline_test_class_methods.box.§factory.§factory"="b" ".box" r1
    .srcstep 73 73 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 73 73 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 74 74 17 "inline_test_class_methods.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 74 74 0 "§factory" ""
    ret r1
@@ -262,9 +236,7 @@ l418bexprend:
    .meta "inline_test_class_methods.box.setlabel.§this"="b" ".box" a1
    .srcstep 79 79 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 79 79 0 "next" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 80 80 17 "inline_test_class_methods.crexx" 39 5 11 "    return"
    ret
    .meta "inline_test_class_methods.box.setlabel.next"
@@ -295,10 +267,8 @@ l418bexprend:
    .traceevent "V" 6 "R" "O" "a" 1 90 90 0 "§this" ""
    checkinit a1
    .srcstep 86 86 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrlink r3,a1,1
-   .traceevent "V" 6 "R" "S" "r" 3 90 90 0 "name" ""
-   scopy r4,r3
-   unlink r3
+   attrgets r4,1,a1
+   .traceevent "V" 6 "R" "S" "r" 4 90 90 0 "name" ""
 l226bexprend:
    concat r4,r2,r4
    .traceevent "O" 4 "R" "S" "r" 4 90 90 0 "" ""
@@ -318,9 +288,7 @@ l188bexprend:
    .meta "inline_test_class_methods.box.setandreport.§this"="b" ".box" a1
    .srcstep 93 93 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 93 93 0 "next" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 94 94 17 "inline_test_class_methods.crexx" 48 5 16 "    return name"
    attrlink r2,a1,1
    .traceevent "V" 6 "R" "S" "r" 2 94 94 0 "name" ""

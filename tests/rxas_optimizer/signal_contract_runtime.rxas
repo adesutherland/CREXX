@@ -4,7 +4,7 @@
  * pre-write checked INC/DEC behavior through both VM dispatch engines.
  */
 
-.globals=1
+.globals=2
 
 main() .locals=10
     sigtrap skip_signal(),"INVALID_ARGUMENTS"
@@ -107,98 +107,108 @@ main() .locals=10
     refvalid r9,r5
     brt failed,r9
 
-    /* Generic INC/DEC preserve the prior integer on overflow. */
+    /* Generic INC/DEC write two's-complement wrapped result before signalling
+     * OVERFLOW_UNDERFLOW (ISA-1.0-STEP07 Decision A2). */
     load r3,9223372036854775807
     inc r3
-    ieq r9,r3,9223372036854775807
+    load r7,-9223372036854775807
+    isub r7,r7,1
+    ieq r9,r3,r7
     brf failed,r9
     load r4,-9223372036854775807
     dec r4
-    icopy r7,r4
     dec r4
-    ieq r9,r4,r7
+    ieq r9,r4,9223372036854775807
     brf failed,r9
 
     /* Fixed-register forms obey the same contract. */
     load r0,9223372036854775807
     inc0
-    ieq r9,r0,9223372036854775807
+    ieq r9,r0,r7
     brf failed,r9
     load r0,-9223372036854775807
     dec0
-    icopy r7,r0
     dec0
-    ieq r9,r0,r7
+    ieq r9,r0,9223372036854775807
     brf failed,r9
 
     load r1,9223372036854775807
     inc1
-    ieq r9,r1,9223372036854775807
+    ieq r9,r1,r7
     brf failed,r9
     load r1,-9223372036854775807
     dec1
-    icopy r7,r1
     dec1
-    ieq r9,r1,r7
+    ieq r9,r1,9223372036854775807
     brf failed,r9
 
     load r2,9223372036854775807
     inc2
-    ieq r9,r2,9223372036854775807
+    ieq r9,r2,r7
     brf failed,r9
     load r2,-9223372036854775807
     dec2
-    icopy r7,r2
     dec2
-    ieq r9,r2,r7
+    ieq r9,r2,9223372036854775807
     brf failed,r9
 
     /* One invalid-setting signal and eight checked-arithmetic signals. */
     ieq r9,g0,9
     brf failed,r9
 
-    /* A caller-installed action handler can reach otherwise owned child
-     * locals. Both copied factory receivers must still be guarded after the
-     * overflowing arithmetic resumes; lexical SETOBJTYPE is not a proof. */
-    sigtrap invalidate_child_receivers(),"OVERFLOW_UNDERFLOW"
+    /* Under ISA-1.0-STEP07 Decision A3, non-breakpoint resuming signal
+     * handlers cannot LINKPARENT into caller locals. Unescaped owned child
+     * locals therefore remain valid across resumed arithmetic without sighalt;
+     * conversely, REFMAKE-escaped locals remain mutable by handlers and MUST
+     * retain their runtime guards. */
+    sigtrap resume_without_parent_mutation(),"OVERFLOW_UNDERFLOW"
     sigtrap count_uninitialized_receiver(),"OBJECT_NOT_INITIALIZED"
     load g0,0
     load r0,9223372036854775807
     load r1,1
     call2 r2,inherited_handler_receivers(),r0,r1
-    ieq r9,g0,2
+    ieq r9,g0,0
     brf failed,r9
 
-    /* Exact IGNORE on the checked overflow has no mutating handler. The
-     * same two initialized copied receivers remain a real zero-guard case. */
+    /* Exact IGNORE on the checked overflow likewise preserves both receivers. */
     call r2,ignored_overflow_receivers()
     brf failed,r2
-    ieq r9,g0,2
+    ieq r9,g0,0
     brf failed,r9
 
-    /* A later different factory cannot hide an earlier receiver mutation at
-     * a conditional COPY join. Only the selected first receiver is invalid. */
-    sigtrap invalidate_first_factory(),"OVERFLOW_UNDERFLOW"
+    /* A REFMAKE-escaped first factory receiver CAN be invalidated by an
+     * inherited handler through its global reference without LINKPARENT.
+     * M08 must track escape along the COPY/PHI value chain and retain CHECKINIT. */
+    sigtrap invalidate_escaped_factory(),"OVERFLOW_UNDERFLOW"
     load g0,0
     load r3,0
     call1 r2,overlapping_factory_receivers(),r3
     ieq r9,g0,1
     brf failed,r9
 
-    /* The range operand starts at 1, but the inherited handler writes 99.
-     * The register-derived constant must not erase the checked signal. */
-    sigtrap mutate_suspended_range(),"OVERFLOW_UNDERFLOW"
+    /* An unescaped local range operand remains 1 across resumed arithmetic. */
+    sigtrap resume_without_parent_mutation(),"OVERFLOW_UNDERFLOW"
     sigtrap count_resumed_range_failure(),"OUT_OF_RANGE"
     load g0,0
     call r2,inherited_range_operand()
+    ieq r9,r2,1
+    brf failed,r9
+    ieq r9,g0,0
+    brf failed,r9
+
+    /* A REFMAKE-escaped range operand mutated to 99 by the handler must still
+     * deliver OUT_OF_RANGE. */
+    sigtrap mutate_escaped_range(),"OVERFLOW_UNDERFLOW"
+    load g0,0
+    call r2,escaped_range_operand()
     ieq r9,r2,99
     brf failed,r9
     ieq r9,g0,1
     brf failed,r9
 
-    /* A nominally empty binary interval still depends on its register
-     * offset: the same handler changes zero to 99 before the check. */
-    sigtrap mutate_suspended_range(),"OVERFLOW_UNDERFLOW"
+    /* A REFMAKE-escaped binary offset mutated from 0 to 99 must likewise still
+     * deliver OUT_OF_RANGE. */
+    sigtrap mutate_escaped_range(),"OVERFLOW_UNDERFLOW"
     load g0,0
     call r2,inherited_binary_range()
     ieq r9,r2,99
@@ -244,13 +254,7 @@ inherited_handler_receivers() .locals=7
     checkinit r4
     ret
 
-invalidate_child_receivers() .locals=2
-    load r0,2
-    linkparent r1,r0
-    objuninit r1,"signal_contract_runtime.intbox"
-    load r0,4
-    linkparent r1,r0
-    objuninit r1,"signal_contract_runtime.floatbox"
+resume_without_parent_mutation() .locals=0
     ret "__rxsignal_skip"
 
 count_uninitialized_receiver() .locals=0
@@ -287,6 +291,7 @@ ignored_receiver_failed:
 
 overlapping_factory_receivers() .locals=4
     objtype r0,"signal_contract_runtime.firstbox"
+    refmake g1,r0
     load r3,9223372036854775807
     iadd r3,r3,1
     objtype r1,"signal_contract_runtime.secondbox"
@@ -297,15 +302,16 @@ choose_second_factory:
     copy r2,r1
 joined_factory:
     checkinit r2
+    null g1
     ret
 
-invalidate_first_factory() .locals=2
-    load r0,0
-    linkparent r1,r0
-    objuninit r1,"signal_contract_runtime.firstbox"
+invalidate_escaped_factory() .locals=1
+    reflink r0,g1
+    objuninit r0,"signal_contract_runtime.firstbox"
+    unlink r0
     ret "__rxsignal_skip"
 
-/* Independent target: return 99 and deliver exactly one OUT_OF_RANGE. */
+/* Independent target: unescaped local remains 1 with zero OUT_OF_RANGE. */
 inherited_range_operand() .locals=3
     load r0,1
     load r1,9223372036854775807
@@ -314,26 +320,39 @@ inherited_range_operand() .locals=3
     ichkrng r0,0,2
     ret r0
 
-mutate_suspended_range() .locals=3
-    load r0,0
-    linkparent r1,r0
-    load r2,99
-    icopy r1,r2
+/* Escaped local range operand: return 99 and deliver one OUT_OF_RANGE. */
+escaped_range_operand() .locals=3
+    load r0,1
+    refmake g1,r0
+    load r1,9223372036854775807
+    load r2,1
+    iadd r1,r1,r2
+    ichkrng r0,0,2
+    null g1
+    ret r0
+
+mutate_escaped_range() .locals=2
+    reflink r0,g1
+    load r1,99
+    icopy r0,r1
+    unlink r0
     ret "__rxsignal_skip"
 
 count_resumed_range_failure() .locals=0
     inc g0
     ret "__rxsignal_skip"
 
-/* Independent target: offset 99 and exactly one OUT_OF_RANGE. */
+/* Escaped binary offset: offset 99 and exactly one OUT_OF_RANGE. */
 inherited_binary_range() .locals=5
     load r3,0x4142
     load r0,0
+    refmake g1,r0
     load r4,0
     load r1,9223372036854775807
     load r2,1
     iadd r1,r1,r2
     bcheckrange r3,r0,r4
+    null g1
     ret r0
 
 /* IGNORE resumes without invoking the mutating handler. */

@@ -151,7 +151,10 @@ static int pass_is_scalar_constant_candidate(
            ((component == RXOP_COMPONENT_INTEGER &&
              constant->token_type == INT) ||
             (component == RXOP_COMPONENT_FLOAT &&
-             constant->token_type == FLOAT));
+             constant->token_type == FLOAT) ||
+            (opcode == OP_MINATTRS_REG_INT &&
+             constant->token_type == INT &&
+             constant->token_value.integer >= 0));
 }
 
 static void pass_add_candidate(RxasOptimisationCensus *census,

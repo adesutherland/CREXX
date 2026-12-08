@@ -1,6 +1,6 @@
-/* BCTP is INC followed by BR. Ignored overflow retains the old integer and
- * still selects BR; an installed signal handler overrides that continuation.
- * These outcomes are handwritten, independent of assembler optimization. */
+/* BCTP is INC followed by BR. Ignored overflow commits the wrapped 64-bit
+ * integer and still selects BR; an installed signal handler overrides that
+ * continuation while observing the wrapped counter. */
 .globals=0
 
 main() .locals=4
@@ -22,7 +22,7 @@ inherited_ignore() .locals=2
     say "FAIL: ignored BCTP overflow fell through"
     ret 0
 bctp_ignored_target:
-    ieq r1,r0,9223372036854775807
+    ieq r1,r0,-9223372036854775808
     ret r1
 
 directed_handler() .locals=2
@@ -35,5 +35,5 @@ bctp_wrong_successor:
     say "FAIL: BCTP successor overrode SIGBR"
     ret 0
 bctp_overflow_handler:
-    ieq r1,r0,9223372036854775807
+    ieq r1,r0,-9223372036854775808
     ret r1

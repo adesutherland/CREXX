@@ -611,7 +611,7 @@ runner: class
     _byteopen[count] = 0
     row = source.firstrow(); prior = 0; priorop = -1; fields = .string; tag = .string
     cat_ref = reference _catalog; cat = dereference cat_ref
-    frameobserver = cat.find('metalinkpreg','RR')
+    frameobserver = cat.find('linkparent','RR')
     callerobserver = cat.find('metaloadcalleraddr','R')
     breakpoint = cat.find('bpon','P'); resumeprobe = cat.find('bpon','')
     do while row > 0

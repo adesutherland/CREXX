@@ -20,9 +20,7 @@ main() .locals=7
    getattrs r3,r1,0
    iadd r3,r3,1
    attrins r1,r3,1
-   attrlink r4,r1,r3
-   scopy r4,r2
-   unlink r4
+   attrsets r1,r3,r2
    .srcstep 4 4 17 "array_mutation_statements.crexx" 5 1 27 "append strings with \"blue\""
    .traceevent "V" 6 "R" "S" "r" 1 4 4 0 "strings" ""
    load r4,"blue"
@@ -30,9 +28,7 @@ main() .locals=7
    getattrs r2,r1,0
    iadd r2,r2,1
    attrins r1,r2,1
-   attrlink r3,r1,r2
-   scopy r3,r4
-   unlink r3
+   attrsets r1,r2,r4
    .srcstep 5 5 17 "array_mutation_statements.crexx" 6 1 33 "insert strings with \"green\" at 2"
    .traceevent "V" 6 "R" "S" "r" 1 5 5 0 "strings" ""
    load r4,"green"
@@ -40,9 +36,7 @@ main() .locals=7
    load r3,2
    .traceevent "L" 4 "R" "I" "r" 3 5 5 0 "" ""
    attrins r1,r3,1
-   attrlink r2,r1,r3
-   scopy r2,r4
-   unlink r2
+   attrsets r1,r3,r4
    .srcstep 6 6 17 "array_mutation_statements.crexx" 7 1 92 "say \"strings1=\" || strings[0] || \":\" || strings[1] || \":\" || strings[2] || \":\" || strings[3]"
    getattrs r3,r1,0
    itos r3
@@ -109,9 +103,7 @@ main() .locals=7
    getattrs r4,r1,0
    iadd r4,r4,1
    attrins r1,r4,1
-   attrlink r5,r1,r4
-   scopy r5,r6
-   unlink r5
+   attrsets r1,r4,r6
    .srcstep 10 10 17 "array_mutation_statements.crexx" 13 1 28 "append strings with \"white\""
    .traceevent "V" 6 "R" "S" "r" 1 10 10 0 "strings" ""
    load r6,"white"
@@ -119,9 +111,7 @@ main() .locals=7
    getattrs r4,r1,0
    iadd r4,r4,1
    attrins r1,r4,1
-   attrlink r5,r1,r4
-   scopy r5,r6
-   unlink r5
+   attrsets r1,r4,r6
    .srcstep 11 11 17 "array_mutation_statements.crexx" 14 1 26 "remove strings at 2 for 2"
    .traceevent "V" 6 "R" "S" "r" 1 11 11 0 "strings" ""
    load r6,2
@@ -159,9 +149,7 @@ main() .locals=7
    getattrs r4,r1,0
    iadd r4,r4,1
    attrins r1,r4,1
-   attrlink r5,r1,r4
-   scopy r5,r6
-   unlink r5
+   attrsets r1,r4,r6
    .srcstep 14 14 17 "array_mutation_statements.crexx" 18 1 29 "append strings with \"silver\""
    .traceevent "V" 6 "R" "S" "r" 1 14 14 0 "strings" ""
    load r6,"silver"
@@ -169,9 +157,7 @@ main() .locals=7
    getattrs r4,r1,0
    iadd r4,r4,1
    attrins r1,r4,1
-   attrlink r5,r1,r4
-   scopy r5,r6
-   unlink r5
+   attrsets r1,r4,r6
    .srcstep 15 15 17 "array_mutation_statements.crexx" 19 1 29 "append strings with \"orange\""
    .traceevent "V" 6 "R" "S" "r" 1 15 15 0 "strings" ""
    load r6,"orange"
@@ -179,9 +165,7 @@ main() .locals=7
    getattrs r4,r1,0
    iadd r4,r4,1
    attrins r1,r4,1
-   attrlink r5,r1,r4
-   scopy r5,r6
-   unlink r5
+   attrsets r1,r4,r6
    .srcstep 16 16 17 "array_mutation_statements.crexx" 20 1 25 "remove strings at 2 to 3"
    .traceevent "V" 6 "R" "S" "r" 1 16 16 0 "strings" ""
    load r6,2

@@ -32,9 +32,7 @@ main() .locals=12
    .traceevent "A" 6 "R" "S" "r" 3 6 6 0 "initial" ""
    .srcstep 7 7 17 "inline_test_member_receiver_expr.crexx" 20 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 3 7 7 0 "initial" ""
-   attrlink r5,r4,1
-   scopy r5,r3
-   unlink r5
+   attrsets r4,1,r3
    .srcstep 8 8 33 "inline_test_member_receiver_expr.crexx" 21 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 4 8 8 0 "§factory" ""
    copy r2,r4
@@ -47,10 +45,8 @@ main() .locals=12
    .traceevent "V" 6 "R" "O" "r" 0 15 15 0 "§this" ""
    checkinit r0
    .srcstep 13 13 17 "inline_test_member_receiver_expr.crexx" 24 5 16 "    return name"
-   attrlink r5,r0,1
-   .traceevent "V" 6 "R" "S" "r" 5 15 15 0 "name" ""
-   scopy r6,r5
-   unlink r5
+   attrgets r6,1,r0
+   .traceevent "V" 6 "R" "S" "r" 6 15 15 0 "name" ""
 l63bexprend:
    say r6
    .srcstep 29 29 17 "inline_test_member_receiver_expr.crexx" 6 3 31 "  say buildBox(\"temp\").getName()"
@@ -73,9 +69,7 @@ l63bexprend:
    .traceevent "A" 6 "R" "S" "r" 10 20 20 0 "initial" ""
    .srcstep 21 21 17 "inline_test_member_receiver_expr.crexx" 20 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 10 21 21 0 "initial" ""
-   attrlink r6,r11,1
-   scopy r6,r10
-   unlink r6
+   attrsets r11,1,r10
    .srcstep 22 22 33 "inline_test_member_receiver_expr.crexx" 21 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 11 22 22 0 "§factory" ""
    copy r9,r11
@@ -88,10 +82,8 @@ l63bexprend:
    .traceevent "V" 6 "R" "O" "r" 7 29 29 0 "§this" ""
    checkinit r7
    .srcstep 27 27 17 "inline_test_member_receiver_expr.crexx" 24 5 16 "    return name"
-   attrlink r6,r7,1
-   .traceevent "V" 6 "R" "S" "r" 6 29 29 0 "name" ""
-   scopy r5,r6
-   unlink r6
+   attrgets r5,1,r7
+   .traceevent "V" 6 "R" "S" "r" 5 29 29 0 "name" ""
 l73bexprend:
    say r5
    .srcstep 30 30 17 "inline_test_member_receiver_expr.crexx" 7 3 46 "  say \"Member receiver inline test finished.\""
@@ -111,9 +103,7 @@ l73bexprend:
    .meta "inline_test_member_receiver_expr.box.§factory.§factory"="b" ".box" r1
    .srcstep 43 43 17 "inline_test_member_receiver_expr.crexx" 20 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 43 43 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 44 44 17 "inline_test_member_receiver_expr.crexx" 21 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 44 44 0 "§factory" ""
    ret r1

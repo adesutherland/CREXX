@@ -5942,6 +5942,7 @@ void clear_signal(unsigned char signal) {
  * Finish through the ordinary run cleanup, including nested embedding state. */
 #define RXVM_SIGNAL_INSTRUCTION_ERROR(code_, message_)                        \
     do {                                                                     \
+        RXVM_JIT_STAGE_SYNC_CODE((code_))                                    \
         rc = (code_);                                                        \
         rxsignal_observe_instruction_failure(current_frame);                 \
         fprintf(stderr, "VM ERROR: %s (%s)\n", (message_),                   \

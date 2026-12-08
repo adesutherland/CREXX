@@ -1,7 +1,7 @@
 * PERF3-02-C2E2 optimized/no-opt link/unlink semantic oracle.
 
 main() .locals=9
-    sigtrap identity_skip_handler(),"OUT_OF_RANGE"
+    sigtrap identity_skip_handler(),"REFERENCE_INVALID"
 
     load r0,11
     link r1,r0
@@ -29,11 +29,11 @@ main() .locals=9
     unlink r6
     brf failed,r8
 
-    /* LINKATTR1 validates before installing its destination mapping. A skip
+    /* REFLINK validates before installing its destination mapping. A skip
      * continuation must therefore retain r7's original base storage/value. */
     load r7,77
-    setattrs r4,0
-    attrlink r7,r4,1
+    null r4
+    reflink r7,r4
     ieq r8,r7,77
     brf failed,r8
 

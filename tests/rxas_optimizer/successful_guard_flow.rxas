@@ -238,5 +238,54 @@ literal_empty_range_after_signal() .locals=3
     bcheckrange a2,r1,r2
     ret
 
+/* ISA-1.0-STEP07 Decision A3: unescaped owned local needs no sighalt across
+ * resumed arithmetic, whereas REFMAKE-escaped or BPON frames retain guards. */
+isolated_arithmetic_initialized_guard() .locals=2
+    objtype r0,"successful_guard_flow.box"
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+escaped_arithmetic_initialized_guard() .locals=2
+    objtype r0,"successful_guard_flow.box"
+    refmake a2,r0
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+breakpoint_arithmetic_initialized_guard() .locals=2
+    bpon
+    objtype r0,"successful_guard_flow.box"
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+/* ISA-1.0-STEP07 symbolic GETATTRS and OP_PACKED_AT (BLEN>>3 - 1) bounds. */
+symbolic_getattrs_range() .locals=2
+    setattrs r0,4
+    getattrs r1,r0
+    ichkrng 3,1,r1
+    ret
+
+symbolic_getattrs_range_failure() .locals=2
+    setattrs r0,2
+    getattrs r1,r0
+    ichkrng 3,1,r1
+    ret
+
+symbolic_packed_range_repeat() .locals=4
+    sighalt "OUT_OF_RANGE"
+    bcopy r0,a0
+    icopy r3,a1
+    blen r1,r0
+    ishr r1,r1,3
+    dec r1
+    ichkrng r3,0,r1
+    blen r2,r0
+    ishr r2,r2,3
+    dec r2
+    ichkrng r3,0,r2
+    ret
+
 skip_uninitialized() .locals=0
     ret "__rxsignal_skip"

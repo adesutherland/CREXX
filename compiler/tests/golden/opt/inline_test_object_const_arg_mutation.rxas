@@ -22,9 +22,7 @@ main() .locals=7
    .srcstep 5 5 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    load r3,"seed"
    .traceevent "L" 4 "R" "S" "r" 3 5 5 0 "" ""
-   attrlink r2,r1,1
-   scopy r2,r3
-   unlink r2
+   attrsets r1,1,r3
    .srcstep 6 6 33 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 6 6 0 "§factory" ""
    copy r0,r1
@@ -41,9 +39,7 @@ main() .locals=7
    .srcstep 10 10 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    load r5,"changed"
    .traceevent "L" 4 "R" "S" "r" 5 10 10 0 "" ""
-   attrlink r2,r4,1
-   scopy r2,r5
-   unlink r2
+   attrsets r4,1,r5
    .srcstep 11 11 6 "inline_test_object_const_arg_mutation.crexx" 13 8 32 "  call value.setName(\"changed\")"
    .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "§this" ""
    copy r0,r4
@@ -57,10 +53,8 @@ main() .locals=7
    .traceevent "V" 6 "R" "O" "r" 0 18 18 0 "§this" ""
    checkinit r0
    .srcstep 16 16 17 "inline_test_object_const_arg_mutation.crexx" 30 5 16 "    return name"
-   attrlink r2,r0,1
-   .traceevent "V" 6 "R" "S" "r" 2 18 18 0 "name" ""
-   scopy r6,r2
-   unlink r2
+   attrgets r6,1,r0
+   .traceevent "V" 6 "R" "S" "r" 6 18 18 0 "name" ""
 l127bexprend:
    say r6
    .srcstep 19 19 17 "inline_test_object_const_arg_mutation.crexx" 8 3 56 "  say \"Object const-arg mutation inline test finished.\""
@@ -81,9 +75,7 @@ l127bexprend:
    .meta "inline_test_object_const_arg_mutation.box.§factory.§factory"="b" ".box" r1
    .srcstep 30 30 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 30 30 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 31 31 17 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 31 31 0 "§factory" ""
    ret r1
@@ -100,9 +92,7 @@ l127bexprend:
    .meta "inline_test_object_const_arg_mutation.box.setname.§this"="b" ".box" a1
    .srcstep 34 34 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 34 34 0 "next" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 35 35 17 "inline_test_object_const_arg_mutation.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_const_arg_mutation.box.setname.next"

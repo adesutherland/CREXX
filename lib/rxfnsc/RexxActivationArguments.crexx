@@ -1040,11 +1040,16 @@ RexxActivationArguments: class
     if return_present = 0 then return 0
     text = returned_value.asString()
     if datatype(text, "W") <> "1" then return 0
-    number = text as .decimal
-    maximum = "9223372036854775807" as .decimal
-    minimum = "-9223372036854775808" as .decimal
-    if number > maximum | number < minimum then return 0
-    return number as .int
+    do
+      number = text as .decimal
+      maximum = "9223372036854775807" as .decimal
+      minimum = "-9223372036854775808" as .decimal
+      if number > maximum | number < minimum then return 0
+      return number as .int
+    on signal overflow_underflow
+      return 0
+    end
+    return 0
 
   /** Mark this internal CALL/function activation before label entry. */
   beginInternalCall: method = .void

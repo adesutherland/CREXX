@@ -112,10 +112,18 @@ The internal default-entry data owner is `interpreter/rxvmentry.h`: complete
 31-name signal-response and five-field numeric X-macro inventories consumed
 by root-frame setup and the generated Level L RXAS catalog. Existing numeric
 default constants remain owned by `rxvalue.h`. The response inventory preserves
-the VM's mixed IGNORE/HALT/SILENT_HALT policy, including ignored
-`INVALID_SIGNAL_CODE` and silent-halt `CANCEL`; `RXSIGNAL_MAX` is an invalid
-sentinel rather than a named default. This shared data introduces no new
-entry permission, metadata or readiness assertion. The catalog fingerprint
+the VM's mixed IGNORE/HALT/SILENT_HALT policy, including default `HALT` on
+`OVERFLOW_UNDERFLOW`, ignored `INVALID_SIGNAL_CODE` and silent-halt `CANCEL`;
+`RXSIGNAL_MAX` is an invalid sentinel rather than a named default.
+Low-level primitive bounds/invariant faults (`ATTRLINK*`, `ATTRGETI/F/S`,
+`ATTRSETI/F/S`, `SETATTRS*`, `MINATTRS*`, `BGETU8..BGETF64`, `BSETU8..BSETF64`,
+`PGET*`/`PSET*`, `BFILL`, `ISHL*`/`ISHR*`, `LINKARG*`, `LINKPARENT`, and index
+bounds on `CONCCHAR`/`HEXCHAR`/`TRANSCHAR`) raise untrappable VM panics
+(`RXVM_SIGNAL_INSTRUCTION_ERROR`) rather than entering user `SIGTRAP`/`SIGBR`
+handlers, and non-breakpoint resuming signal handlers (`is_interrupt != 0 &&
+is_interrupt != RXSIGNAL_BREAKPOINT`) panic on `LINKPARENT` so caller owned
+locals remain isolated across resumed handlers. This shared data introduces no
+new entry permission, metadata or readiness assertion. The catalog fingerprint
 includes these owners; unknown names/masks never become a known default.
 
 The built-in `rxinvoke` service supports a checked ordinary procedure call from
@@ -945,10 +953,13 @@ are direct. Allocation capacities, allocation arithmetic, binary actual length,
 decimal sizes and attribute counts remain `size_t`. They are not encoded,
 shifted or decoded on access.
 
-The seven register/literal `IADD`, `ISUB` and `IMULT` forms write only the
-destination integer component, like `ICOPY`. They read both operands and check
-the result before storing it, so destination/source aliasing is supported and
-`OVERFLOW_UNDERFLOW` leaves the destination unchanged. String, decimal, binary,
+The seven register/literal `IADD`, `ISUB` and `IMULT` forms (together with
+`INC*`, `DEC*`, `BCT*`, `BCTNM*`, `BCF*` and `BCTP*`) write only the
+destination integer component, like `ICOPY`. They read their operands and write
+the deterministic 64-bit two's-complement wrapped result into `int_value`
+before raising `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`), so
+destination/source aliasing is supported and `SIGIGNORE` or a resuming handler
+observes defined two's-complement arithmetic. String, decimal, binary,
 reference/native payloads, attributes, object type and status flags are
 preserved; arithmetic does not retire an unrelated component. In particular,
 integer multiply by one has the same value effects as `ICOPY`. Whole-value

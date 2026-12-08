@@ -940,9 +940,17 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             WRITE_HELPER_INT(res);
             return 0;
         }
-        case OP_SETATTRS_REG_INT: {
-            int64_t cnt = (hflags & 16u) ? imm : inst[2].iconst;
-            if (!v0 || cnt < 0 || (uint64_t)cnt > SIZE_MAX) return RXVM_AUTO_HELPER_DEOPT;
+        case OP_SETATTRS_REG_INT:
+        case OP_SETATTRS_REG_INT_INT: {
+            rxinteger cnt = 0;
+            if (hflags & 16u) {
+                cnt = imm;
+            } else if (opcode == OP_SETATTRS_REG_INT) {
+                cnt = inst[2].iconst;
+            } else if (!rxinteger_checked_add(inst[2].iconst, inst[3].iconst, &cnt)) {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            if (!v0 || cnt < 0 || (uint64_t)cnt > RXVM_MAX_ATTRIBUTES) return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
             set_num_attributes(v0, (size_t)cnt);
             return 0;
@@ -950,9 +958,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
         case OP_SETATTRS_REG_REG:
         case OP_SETATTRS_REG_REG_INT: {
             if (!v0 || !v1) return RXVM_AUTO_HELPER_DEOPT;
-            int64_t add_imm = (opcode == OP_SETATTRS_REG_REG_INT) ? inst[3].iconst : 0;
-            int64_t cnt = (int64_t)v1->int_value + add_imm;
-            if (cnt < 0 || (uint64_t)cnt > SIZE_MAX) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger add_imm = (opcode == OP_SETATTRS_REG_REG_INT) ? inst[3].iconst : 0;
+            rxinteger cnt = 0;
+            if (!rxinteger_checked_add(v1->int_value, add_imm, &cnt) ||
+                cnt < 0 || (uint64_t)cnt > RXVM_MAX_ATTRIBUTES) return RXVM_AUTO_HELPER_DEOPT;
             st->abi.global_epoch++;
             set_num_attributes(v0, (size_t)cnt);
             return 0;
@@ -962,19 +971,19 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
         case OP_MINATTRS_REG_REG_INT:
         case OP_MINATTRS_REG_INT_INT: {
             if (!v0) return RXVM_AUTO_HELPER_DEOPT;
-            int64_t cnt = 0;
+            rxinteger cnt = 0;
             if (opcode == OP_MINATTRS_REG_REG) {
                 if (!v1) return RXVM_AUTO_HELPER_DEOPT;
-                cnt = (int64_t)v1->int_value;
+                cnt = v1->int_value;
             } else if (opcode == OP_MINATTRS_REG_INT) {
                 cnt = inst[2].iconst;
             } else if (opcode == OP_MINATTRS_REG_REG_INT) {
-                if (!v1) return RXVM_AUTO_HELPER_DEOPT;
-                cnt = (int64_t)v1->int_value + inst[3].iconst;
-            } else {
-                cnt = inst[2].iconst + inst[3].iconst;
+                if (!v1 || !rxinteger_checked_add(v1->int_value, inst[3].iconst, &cnt))
+                    return RXVM_AUTO_HELPER_DEOPT;
+            } else if (!rxinteger_checked_add(inst[2].iconst, inst[3].iconst, &cnt)) {
+                return RXVM_AUTO_HELPER_DEOPT;
             }
-            if (cnt < 0) return 0;
+            if (cnt < 0 || (uint64_t)cnt > RXVM_MAX_ATTRIBUTES) return RXVM_AUTO_HELPER_DEOPT;
             if ((uint64_t)cnt > v0->num_attributes) {
                 st->abi.global_epoch++;
                 set_num_attributes(v0, (size_t)cnt);
@@ -2113,7 +2122,7 @@ static void *cb_minlink_grow(void *raw_rt, void *raw_root, int64_t one_based) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
     st->abi.global_epoch++;
     value *root = (value *)raw_root;
-    if (!root || one_based < 1 || (uint64_t)one_based > SIZE_MAX) return NULL;
+    if (!root || one_based < 1 || (uint64_t)one_based > RXVM_MAX_ATTRIBUTES) return NULL;
     size_t idx1 = (size_t)one_based;
     if (idx1 > root->num_attributes) {
         set_num_attributes(root, idx1);

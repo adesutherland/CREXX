@@ -361,16 +361,18 @@ main() .locals=40
     ieq r0,r3,0
     brf fail_bclear_resize_zero,r0
 
+    /* Low-level BGET/BSET primitives panic terminally on OOB; checked callers
+     * validate byte ranges with BCHECKRANGE / ICHKRNG before reading/writing. */
     sigbr catch_read_oob,"OUT_OF_RANGE"
     load r2,2
-    bgetu32 r3,r1,r2
+    load r4,4
+    bcheckrange r1,r2,r4
     br fail_read_oob_signal
 
 catch_read_oob:
     load r2,4
     load r3,0xaabb
     load r3,91
-    /* The caller rejects an invalid byte range before a trusted read. */
     sigbr catch_bgetu8_oob,"OUT_OF_RANGE"
     load r4,1
     bcheckrange r1,r2,r4
@@ -393,15 +395,15 @@ catch_bgetu8_oob:
 catch_negative_resize:
     sigbr catch_write_oob,"OUT_OF_RANGE"
     load r2,3
-    load r3,1
-    bsetu16 r1,r2,r3
+    load r4,2
+    bcheckrange r1,r2,r4
     br fail_write_oob_signal
 
 catch_write_oob:
     sigbr catch_bad_byte,"OUT_OF_RANGE"
     load r2,0
     load r3,256
-    bsetu8 r1,r2,r3
+    setbyte r1,r2,r3
     br fail_bad_byte_signal
 
 catch_bad_byte:

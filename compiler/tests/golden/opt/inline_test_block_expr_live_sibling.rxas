@@ -57,11 +57,9 @@ main() .locals=6
    .traceevent "V" 6 "R" "O" "r" 4 15 15 0 "§this" ""
    checkinit r4
    .srcstep 7 7 33 "inline_test_block_expr_live_sibling.crexx" 34 12 16 "    return name"
-   attrlink r2,r4,1
-   .traceevent "V" 6 "R" "S" "r" 2 7 7 0 "name" ""
-   scopy r5,r2
+   attrgets r5,1,r4
+   .traceevent "V" 6 "R" "S" "r" 5 7 7 0 "name" ""
    .traceevent "A" 6 "R" "S" "r" 5 7 7 0 "__inline_leave_344_343" ""
-   unlink r2
    .srcstep 8 8 6 "inline_test_block_expr_live_sibling.crexx" 34 5 16 "    return name"
    unlink r4
    .srcstep 9 9 17 "inline_test_block_expr_live_sibling.crexx" 34 5 16 "    return name"
@@ -98,23 +96,17 @@ l149bexprend:
    .meta "inline_test_block_expr_live_sibling.holder.§factory.§factory"="b" ".holder" r1
    .srcstep 19 19 17 "inline_test_block_expr_live_sibling.crexx" 16 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 19 19 0 "label" ""
-   attrlink r2,r1,3
-   scopy r2,a1
-   unlink r2
+   attrsets r1,3,a1
    .srcstep 20 20 17 "inline_test_block_expr_live_sibling.crexx" 17 5 28 "    left = label || \":left\""
    .traceevent "V" 6 "R" "S" "a" 1 20 20 0 "label" ""
    concat r3,a1,":left"
    .traceevent "O" 4 "R" "S" "r" 3 20 20 0 "" ""
-   attrlink r2,r1,2
-   scopy r2,r3
-   unlink r2
+   attrsets r1,2,r3
    .srcstep 21 21 17 "inline_test_block_expr_live_sibling.crexx" 18 5 30 "    right = label || \":right\""
    .traceevent "V" 6 "R" "S" "a" 1 21 21 0 "label" ""
    concat r2,a1,":right"
    .traceevent "O" 4 "R" "S" "r" 2 21 21 0 "" ""
-   attrlink r3,r1,4
-   scopy r3,r2
-   unlink r3
+   attrsets r1,4,r2
    .srcstep 28 28 17 "inline_test_block_expr_live_sibling.crexx" 19 5 38 "    child = .Child(label || \":child\")"
    .srcstep 22 22 6 "inline_test_block_expr_live_sibling.crexx" 28 3 13 "  *: factory"
    null r5
@@ -129,9 +121,7 @@ l149bexprend:
    .traceevent "A" 6 "R" "S" "r" 4 25 25 0 "label" ""
    .srcstep 26 26 17 "inline_test_block_expr_live_sibling.crexx" 30 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "r" 4 26 26 0 "label" ""
-   attrlink r3,r5,1
-   scopy r3,r4
-   unlink r3
+   attrsets r5,1,r4
    .srcstep 27 27 33 "inline_test_block_expr_live_sibling.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 5 27 27 0 "§factory" ""
    attrlink r3,r1,1
@@ -175,11 +165,9 @@ l149bexprend:
    .traceevent "V" 6 "R" "O" "r" 4 40 40 0 "§this" ""
    checkinit r4
    .srcstep 34 34 33 "inline_test_block_expr_live_sibling.crexx" 34 12 16 "    return name"
-   attrlink r3,r4,1
-   .traceevent "V" 6 "R" "S" "r" 3 34 34 0 "name" ""
-   scopy r5,r3
+   attrgets r5,1,r4
+   .traceevent "V" 6 "R" "S" "r" 5 34 34 0 "name" ""
    .traceevent "A" 6 "R" "S" "r" 5 34 34 0 "__inline_leave_280_279" ""
-   unlink r3
    .srcstep 35 35 6 "inline_test_block_expr_live_sibling.crexx" 34 5 16 "    return name"
    unlink r4
    .srcstep 36 36 17 "inline_test_block_expr_live_sibling.crexx" 34 5 16 "    return name"
@@ -212,9 +200,7 @@ l191bexprend:
    .meta "inline_test_block_expr_live_sibling.child.§factory.§factory"="b" ".child" r1
    .srcstep 43 43 17 "inline_test_block_expr_live_sibling.crexx" 30 5 17 "    name = label"
    .traceevent "V" 6 "R" "S" "a" 1 43 43 0 "label" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 44 44 17 "inline_test_block_expr_live_sibling.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 44 44 0 "§factory" ""
    ret r1

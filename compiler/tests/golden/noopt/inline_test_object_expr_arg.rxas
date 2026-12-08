@@ -71,9 +71,7 @@ makeBox() .locals=3
    .meta "inline_test_object_expr_arg.box.§factory.§factory"="b" ".box" r1
    .srcstep 12 12 17 "inline_test_object_expr_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 13 13 17 "inline_test_object_expr_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 13 13 0 "§factory" ""
    ret r1
@@ -90,9 +88,7 @@ makeBox() .locals=3
    .meta "inline_test_object_expr_arg.box.setname.§this"="b" ".box" a1
    .srcstep 16 16 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
    .traceevent "V" 6 "R" "S" "a" 2 16 16 0 "value" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 17 17 17 "inline_test_object_expr_arg.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_expr_arg.box.setname.value"

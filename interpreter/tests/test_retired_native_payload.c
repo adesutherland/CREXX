@@ -159,7 +159,7 @@ int main(void) {
         clear_value(&owned);
         CHECK(finalizers == 3);
         rxvm_reference_identity_release(&borrowed);
-        rxvm_reference_context_destroy(&refs);
+        rxvm_reference_context_free(&refs);
     }
 
     mark(&transferred);

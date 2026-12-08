@@ -34,11 +34,9 @@ main() .locals=6
    .srcstep 4 4 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 5 5 33 "repro_array_arg.crexx" 8 15 15 "c = upper(s.i)"
    minattrs r1,1
-   attrlink r3,r1,1
-   .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "s" ""
-   scopy r5,r3
+   attrgets r5,1,r1
+   .traceevent "V" 6 "R" "S" "r" 5 5 5 0 "s" ""
    .traceevent "A" 6 "R" "S" "r" 5 5 5 0 "string" ""
-   unlink r3
    .srcstep 6 6 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
    .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "result" ""
    .traceevent "V" 6 "R" "S" "r" 5 0 0 0 "string" ""

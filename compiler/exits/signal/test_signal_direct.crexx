@@ -139,4 +139,13 @@ test_off: procedure = .int
   if check_equal("signal off process", "REPLACE", result.get_status()) = 0 then failures = failures + 1
   if check_contains("signal off replacement", join_result_lines(result), 'assembler sigignore "POSIX_USR1"') = 0 then failures = failures + 1
 
+  tokens = newtokens()
+  call pushexitkeyword tokens, "SIGNAL"
+  call pushidentifier tokens, "off"
+  call pushidentifier tokens, "overflow_underflow"
+
+  result = sx.process(tokens)
+  if check_equal("signal off overflow process", "REPLACE", result.get_status()) = 0 then failures = failures + 1
+  if check_contains("signal off overflow replacement", join_result_lines(result), 'assembler sighalt "OVERFLOW_UNDERFLOW"') = 0 then failures = failures + 1
+
   return failures

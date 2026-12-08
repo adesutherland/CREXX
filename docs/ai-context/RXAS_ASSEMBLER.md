@@ -828,17 +828,25 @@ Here "sidecar" means a checked-in C table compiled into the tools. Neither
 table is an extra per-program file emitted by RXC or a transported producer
 assertion.
 
-The K04e handler audit records `STRLEN` as a string read with
-failure-atomic `UNICODE_ERROR` before its integer write, all three `ISUB`
-forms as failure-atomic `OVERFLOW_UNDERFLOW` before their integer write, and
-the three-form loose `REQ` through `RLTE` family as non-signalling string
-reads with an integer result. Integer subtract and loose comparison use the VM
-integer setter and therefore clear reference/native payload components;
-`STRLEN` preserves other destination components. These entries describe the
-existing handlers and do not change VM or RXBIN semantics.
+The K04e and `ISA-1.0-STEP07` handler contracts record `STRLEN` as a string
+read with failure-atomic `UNICODE_ERROR` before its integer write, all `IADD`,
+`ISUB`, `IMULT`, `INC`, `DEC`, `BCT`, `BCTNM`, `BCF`, and `BCTP` forms as
+writing their deterministic 64-bit two's-complement wrapped integer result
+before raising `OVERFLOW_UNDERFLOW` (`AFTER_WRITES`), low-level primitive
+bounds/invariant checks (`ATTRLINK*`, `ATTRGET*`, `ATTRSET*`, `SETATTRS*`,
+`MINATTRS*`, `BGETU8..BGETF64`, `BSETU8..BSETF64`, `PGET*`, `PSET*`, `BFILL`,
+`ISHL*`, `ISHR*`, `LINKARG*`, `LINKPARENT`, and index bounds on
+`CONCCHAR`/`HEXCHAR`/`TRANSCHAR`) as untrappable terminal panics
+(`RXSC_TERMINAL`), and the three-form loose `REQ` through `RLTE` family as
+non-signalling string reads with an integer result. Integer arithmetic uses
+field-only integer writes (`"f"`/`"f00"`) preserving unrelated destination
+components; loose comparison uses the VM integer setter and therefore clears
+reference/native payload components; `STRLEN` preserves other destination
+components.
 
 The `INC; BR` fusion to `BCTP` retains both operations' continuation duty.
-Increment overflow preserves the integer; ignored overflow still takes the
+Increment overflow writes the wrapped two's-complement integer before raising
+`OVERFLOW_UNDERFLOW`; ignored overflow still takes the
 branch, while an installed handler may select its own destination. The VM owns
 that delivery/continuation contract, so assembler cleanup need not disable this
 fusion or reproduce the former fall-through defect.
@@ -1182,11 +1190,17 @@ and a safe interval; successful range inclusion does not certify an earlier
 SSA constant. Adjacent repeated checks may reuse actual range success only
 when their corresponding coordinates and storage match and every candidate
 visit passes through that generator. Other repeated-range dependencies retain
-the conservative prefix check, including handlers before the first guard and
-backedges that bypass it. Unknown policy, callbacks and unavailable proof keep
-the affected guard. Existing nonempty binary-literal payload precision remains
-separate: a partial-write `LOAD_REG_BINARY` failure may leave its length
-unproved even when an unrelated overflow is ignored.
+the conservative prefix check when the guarded storage is caller-exposed,
+`REFMAKE`-escaped, or in a `BPON` procedure; under `ISA-1.0-STEP07` Decision A3
+(non-breakpoint signal handlers panic on `LINKPARENT`), unescaped owned local
+bases in breakpoint-free procedures are isolated across callback-free
+intrinsics without per-signal policy queries, and `M08` additionally proves
+symbolic `ICHKRNG` upper bounds from `GETATTRS` (`SETATTRS`/`MINATTRS`) and
+`(BLEN >> 3) - 1` (`OP_PACKED_AT`), while `M02` eliminates dominated
+`MINATTRS_REG_INT`. Unknown policy on exposed storage, callbacks and unavailable
+proof keep the affected guard. Existing nonempty binary-literal payload
+precision remains separate: a partial-write `LOAD_REG_BINARY` failure may leave
+its length unproved even when an unrelated overflow is ignored.
 The existing M08 exact-type producer path also still uses status provenance;
 its separate `OBJECT_TYPE` descriptor projection is unverified. In particular,
 `ACOPY` transports status without changing the runtime descriptor, so no

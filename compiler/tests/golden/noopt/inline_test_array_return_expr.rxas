@@ -54,18 +54,14 @@ buildArray() .locals=4
    null r2
    .srcstep 10 10 17 "inline_test_array_return_expr.crexx" 13 3 17 "  temp[1] = left"
    minattrs r2,1
-   attrlink r3,r2,1
+   attrsets r2,1,a1
    .traceevent "V" 6 "R" "S" "a" 1 10 10 0 "left" ""
-   scopy r3,a1
-   .traceevent "A" 6 "R" "S" "r" 3 10 10 0 "temp" ""
-   unlink r3
+   .traceevent "A" 6 "R" "S" "a" 1 10 10 0 "temp" ""
    .srcstep 11 11 17 "inline_test_array_return_expr.crexx" 14 3 18 "  temp[2] = right"
    minattrs r2,2
-   attrlink r3,r2,2
+   attrsets r2,2,a2
    .traceevent "V" 6 "R" "S" "a" 2 11 11 0 "right" ""
-   scopy r3,a2
-   .traceevent "A" 6 "R" "S" "r" 3 11 11 0 "temp" ""
-   unlink r3
+   .traceevent "A" 6 "R" "S" "a" 2 11 11 0 "temp" ""
    .srcstep 12 12 17 "inline_test_array_return_expr.crexx" 15 3 14 "  return temp"
    .traceevent "V" 6 "R" "S" "r" 2 12 12 0 "temp" ""
    ret r2

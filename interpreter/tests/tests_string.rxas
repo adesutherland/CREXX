@@ -102,7 +102,7 @@ strlen_end:
 	    say "PASS: SCOPY logical value"
 	scopy_value_end:
 
-	    /* UTF8 SUBSTRING regression: one codepoint substring must keep correct char count. */
+	    /* UTF8 SUBSTRING regression: one codepoint substring must keep correct char count and UTF-8 bytes. */
 	    load r1, "🔥fire"
     load r2, 0
     load r3, 1
@@ -111,25 +111,17 @@ strlen_end:
     strlen r7, r4
     ieq r0, r7, 1
     brf utf_substr_fail, r0
+    seq r0, r4, "🔥"
+    brf utf_substr_fail, r0
 
     load r6, 0
     hexchar r5, r4, r6
     seq r0, r5, "25"
     brf utf_substr_fail, r0
 
-    load r6, 1
+    load r5, "UTFV1"
     hexchar r5, r4, r6
-    seq r0, r5, "00"
-    brf utf_substr_fail, r0
-
-    load r6, 2
-    hexchar r5, r4, r6
-    seq r0, r5, "00"
-    brf utf_substr_fail, r0
-
-    load r6, 3
-    hexchar r5, r4, r6
-    seq r0, r5, "00"
+    seq r0, r5, "F09F94A5"
     brf utf_substr_fail, r0
 
     /* UTF8 SUBSTRING must use codepoint positions and lengths, not bytes. */

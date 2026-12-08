@@ -677,6 +677,9 @@ RX_INLINE size_t power_of_two_size(size_t value) {
     return new_size;
 }
 
+/* Maximum attribute count whose power-of-two capacity fits without size_t wrap. */
+#define RXVM_MAX_ATTRIBUTES ((SIZE_MAX / sizeof(value)) >> 1)
+
 /* Sets up the required number of attributes. */
 RX_INLINE void set_num_attributes(value* v, size_t num) {
     size_t i;

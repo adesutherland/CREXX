@@ -25,7 +25,7 @@ main() .locals=8
     br failed
 add_overflow:
     sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,9223372036854775807
+    ieq r0,r1,-9223372036854775808
     brf failed,r0
 
     sigbr sub_overflow,"OVERFLOW_UNDERFLOW"
@@ -34,7 +34,7 @@ add_overflow:
     br failed
 sub_overflow:
     sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,-9223372036854775808
+    ieq r0,r1,9223372036854775807
     brf failed,r0
 
     sigbr mul_overflow,"OVERFLOW_UNDERFLOW"
@@ -43,7 +43,7 @@ sub_overflow:
     br failed
 mul_overflow:
     sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,9223372036854775807
+    ieq r0,r1,-2
     brf failed,r0
 
     sigbr inc_overflow,"OVERFLOW_UNDERFLOW"
@@ -52,7 +52,7 @@ mul_overflow:
     br failed
 inc_overflow:
     sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,9223372036854775807
+    ieq r0,r1,-9223372036854775808
     brf failed,r0
 
     sigbr dec_overflow,"OVERFLOW_UNDERFLOW"
@@ -61,7 +61,7 @@ inc_overflow:
     br failed
 dec_overflow:
     sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,-9223372036854775808
+    ieq r0,r1,9223372036854775807
     brf failed,r0
 
     sigbr div_overflow,"OVERFLOW_UNDERFLOW"
@@ -110,9 +110,8 @@ failed:
     say "FAIL: Signed 64-bit Integer Contract"
     ret 1
 
-/* Failure retains the destination's old integer and reference payload.
- * Successful add, subtract and multiply now update only the integer
- * component; like the other direct integer operations, they retain it. */
+/* Overflow on add, subtract and multiply commits the deterministic 64-bit
+ * two's-complement wrapped integer while retaining reference/side payloads. */
 check_integer_setters() .locals=8
     load r4,55
     refmake r1,r4
@@ -125,7 +124,7 @@ check_integer_setters() .locals=8
     br setter_failed
 checked_add_failed:
     sighalt "OVERFLOW_UNDERFLOW"
-    ieq r0,r1,73
+    ieq r0,r1,-9223372036854775808
     brf setter_failed,r0
     refvalid r0,r1
     brf setter_failed,r0

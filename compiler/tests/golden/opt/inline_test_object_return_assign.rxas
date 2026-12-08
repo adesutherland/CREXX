@@ -30,9 +30,7 @@ main() .locals=16
    .traceevent "A" 6 "R" "S" "r" 4 6 6 0 "initial" ""
    .srcstep 7 7 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 4 7 7 0 "initial" ""
-   attrlink r6,r5,1
-   scopy r6,r4
-   unlink r6
+   attrsets r5,1,r4
    .srcstep 8 8 33 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 5 8 8 0 "§factory" ""
    copy r3,r5
@@ -54,10 +52,8 @@ main() .locals=16
    .traceevent "V" 6 "R" "O" "r" 6 18 18 0 "§this" ""
    checkinit r6
    .srcstep 14 14 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
-   attrlink r7,r6,1
-   .traceevent "V" 6 "R" "S" "r" 7 18 18 0 "name" ""
-   scopy r8,r7
-   unlink r7
+   attrgets r8,1,r6
+   .traceevent "V" 6 "R" "S" "r" 8 18 18 0 "name" ""
 l176bexprend:
    scopy r9,r8
 l173bexprend:
@@ -81,9 +77,7 @@ l173bexprend:
    .traceevent "A" 6 "R" "S" "r" 12 23 23 0 "initial" ""
    .srcstep 24 24 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 12 24 24 0 "initial" ""
-   attrlink r9,r13,1
-   scopy r9,r12
-   unlink r9
+   attrsets r13,1,r12
    .srcstep 25 25 33 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 13 25 25 0 "§factory" ""
    copy r11,r13
@@ -105,10 +99,8 @@ l173bexprend:
    .traceevent "V" 6 "R" "O" "r" 9 35 35 0 "§this" ""
    checkinit r9
    .srcstep 31 31 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
-   attrlink r8,r9,1
-   .traceevent "V" 6 "R" "S" "r" 8 35 35 0 "name" ""
-   scopy r7,r8
-   unlink r8
+   attrgets r7,1,r9
+   .traceevent "V" 6 "R" "S" "r" 7 35 35 0 "name" ""
 l213bexprend:
    scopy r6,r7
 l210bexprend:
@@ -125,9 +117,7 @@ l210bexprend:
    .srcstep 39 39 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    load r8,"ref"
    .traceevent "L" 4 "R" "S" "r" 8 39 39 0 "" ""
-   attrlink r9,r15,1
-   scopy r9,r8
-   unlink r9
+   attrsets r15,1,r8
    .srcstep 40 40 33 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 15 40 40 0 "§factory" ""
    copy r0,r15
@@ -141,10 +131,8 @@ l210bexprend:
    .traceevent "V" 6 "R" "O" "r" 0 47 47 0 "§this" ""
    checkinit r0
    .srcstep 45 45 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
-   attrlink r9,r0,1
-   .traceevent "V" 6 "R" "S" "r" 9 47 47 0 "name" ""
-   scopy r7,r9
-   unlink r9
+   attrgets r7,1,r0
+   .traceevent "V" 6 "R" "S" "r" 7 47 47 0 "name" ""
 l241bexprend:
    say r7
    .srcstep 48 48 17 "inline_test_object_return_assign.crexx" 11 3 51 "  say \"Object return assign inline test finished.\""
@@ -166,9 +154,7 @@ l241bexprend:
    .meta "inline_test_object_return_assign.box.§factory.§factory"="b" ".box" r1
    .srcstep 75 75 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 75 75 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 76 76 17 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 76 76 0 "§factory" ""
    ret r1

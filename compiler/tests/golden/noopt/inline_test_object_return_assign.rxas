@@ -119,9 +119,7 @@ replaceBoxRef() .locals=3
    .meta "inline_test_object_return_assign.box.§factory.§factory"="b" ".box" r1
    .srcstep 23 23 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 23 23 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 24 24 17 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 24 24 0 "§factory" ""
    ret r1

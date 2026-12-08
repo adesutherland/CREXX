@@ -33,9 +33,7 @@ main() .locals=9
    .traceevent "A" 6 "R" "S" "r" 3 6 6 0 "initial" ""
    .srcstep 7 7 17 "inline_test_object_return_expr.crexx" 24 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 3 7 7 0 "initial" ""
-   attrlink r5,r4,1
-   scopy r5,r3
-   unlink r5
+   attrsets r4,1,r3
    .srcstep 8 8 33 "inline_test_object_return_expr.crexx" 25 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 4 8 8 0 "§factory" ""
    copy r2,r4
@@ -77,9 +75,7 @@ l84bexprend:
    .traceevent "A" 6 "R" "S" "r" 7 20 20 0 "initial" ""
    .srcstep 21 21 17 "inline_test_object_return_expr.crexx" 24 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 7 21 21 0 "initial" ""
-   attrlink r1,r8,1
-   scopy r1,r7
-   unlink r1
+   attrsets r8,1,r7
    .srcstep 22 22 33 "inline_test_object_return_expr.crexx" 25 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 8 22 22 0 "§factory" ""
    copy r2,r8
@@ -117,9 +113,7 @@ l113bexprend:
    .meta "inline_test_object_return_expr.box.§factory.§factory"="b" ".box" r1
    .srcstep 49 49 17 "inline_test_object_return_expr.crexx" 24 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 49 49 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 50 50 17 "inline_test_object_return_expr.crexx" 25 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 50 50 0 "§factory" ""
    ret r1

@@ -2517,8 +2517,8 @@ void flushopt(Assembler_Context *context) {
             retire_oldest_queue_item(context);
         }
 
-        rxas_flow_optimise(context);
         rxas_widen_counted_byte_copies(context);
+        rxas_flow_optimise(context);
 
         /* Emit the analysed stream through the unchanged assembler path.
          * EMPTY records are deliberate whole-procedure removals. */

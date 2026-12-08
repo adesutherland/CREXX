@@ -30,9 +30,11 @@ import tempfile
 # - Pre-header guard checks (`bne`/`blt`/`blen`/`isub`) branching to scalar header
 # - First-byte scalar step (`bgetu8` + `bsetu8` + `inc`) followed by 8-byte wide
 #   loop (`isub`, `blt ..., 9`, `bgeti64`, `bseti64`, `iadd ..., 8`, `br`)
-# - Retained scalar tail loop (`igt`, `brt`, `bgetu8`, `bsetu8`, `bctp`) handling
-#   sizes < 256, unaligned/short ranges, and final 1..8 tail bytes + live-outs.
-HANDWRITTEN_WIDENED_SEQUENCE = (
+# - Retained scalar tail loop (`igt`+`brt` when condition temp is live-out, or
+#   fused `bgt` when condition temp is dead after the loop, followed by `bgetu8`,
+#   `bsetu8`, `bctp`) handling sizes < 256, unaligned/short ranges, and final
+#   1..8 tail bytes + live-outs.
+HANDWRITTEN_WIDENED_UNFUSED_TAIL = (
     "bresize",
     "bne",
     "blt",
@@ -44,6 +46,21 @@ HANDWRITTEN_WIDENED_SEQUENCE = (
     "bseti64",
     "igt",
     "brt",
+    "bgetu8",
+    "bsetu8",
+    "bctp",
+)
+HANDWRITTEN_WIDENED_FUSED_TAIL = (
+    "bresize",
+    "bne",
+    "blt",
+    "blen",
+    "bgetu8",
+    "bsetu8",
+    "inc",
+    "bgeti64",
+    "bseti64",
+    "bgt",
     "bgetu8",
     "bsetu8",
     "bctp",
@@ -529,17 +546,21 @@ def check_widened_shape(body: str, proc: str, expect_widened: bool) -> None:
     wide = {"bgeti64", "bseti64"}
     if expect_widened:
         require(wide <= op_set, f"{proc} was not widened with bgeti64/bseti64:\n{body}")
-        # Verify ordered subsequence matches independently handwritten target shape
-        pos = 0
-        for target_op in HANDWRITTEN_WIDENED_SEQUENCE:
-            while pos < len(ops) and ops[pos] != target_op:
+        def matches_subseq(seq):
+            pos = 0
+            for target_op in seq:
+                while pos < len(ops) and ops[pos] != target_op:
+                    pos += 1
+                if pos >= len(ops):
+                    return False
                 pos += 1
-            require(
-                pos < len(ops),
-                f"{proc} widened op sequence {ops} did not match handwritten target subsequence "
-                f"at '{target_op}'",
-            )
-            pos += 1
+            return True
+
+        require(
+            matches_subseq(HANDWRITTEN_WIDENED_UNFUSED_TAIL)
+            or matches_subseq(HANDWRITTEN_WIDENED_FUSED_TAIL),
+            f"{proc} widened op sequence {ops} did not match handwritten target subsequence:\n{body}",
+        )
     else:
         require(
             not (wide & op_set),

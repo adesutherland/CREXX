@@ -82,9 +82,7 @@ describeBox() .locals=4
    .meta "inline_test_object_return_expr.box.§factory.§factory"="b" ".box" r1
    .srcstep 15 15 17 "inline_test_object_return_expr.crexx" 24 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 15 15 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 16 16 17 "inline_test_object_return_expr.crexx" 25 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 16 16 0 "§factory" ""
    ret r1

@@ -1663,6 +1663,13 @@ walker_result register_walker(walker_direction direction,
                     node->register_num != DONT_ASSIGN_REGISTER) {
                     node->register_num = get_reg(node->scope);
                 }
+                if (node->node_type == OP_PACKED_AT &&
+                    !rxcp_binary_memory_is_lhs(node) &&
+                    (!node->parent || node->parent->node_type != OP_BINARY_FOR)) {
+                    node->num_additional_registers = 1;
+                    node->additional_registers = get_reg(node->scope);
+                    ret_reg(node->scope, node->additional_registers);
+                }
                 if (!rxcp_binary_memory_is_lhs(node) &&
                     (!node->parent || node->parent->node_type != OP_BINARY_FOR)) {
                     return_binary_memory_operand_regs(node);
@@ -1788,6 +1795,11 @@ walker_result register_walker(walker_direction direction,
             case ASSIGN: {
                 int propagated = 0;
                 if (node->node_type == ASSIGN && rxcp_binary_memory_is_access(child1)) {
+                    if (child1->node_type == OP_PACKED_AT) {
+                        child1->num_additional_registers = 1;
+                        child1->additional_registers = get_reg(node->scope);
+                        ret_reg(node->scope, child1->additional_registers);
+                    }
                     return_child_reg(child2);
                     return_binary_memory_operand_regs(child1);
                     break;

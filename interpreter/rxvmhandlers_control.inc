@@ -1070,8 +1070,9 @@ RXVM_HANDLER(IMULT_REG_REG_REG, VM_ADVANCE(3);
                   REG_IDX(2), REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_mul(op2RI, op3RI, &result)) op1R->int_value = result;
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_mul(op2RI, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1084,8 +1085,9 @@ RXVM_HANDLER(IMULT_REG_REG_INT, {
                   (long)REG_IDX(2), (long)op3I);
             {
                 rxinteger result;
-                if (rxinteger_checked_mul(op2RI, op3I, &result)) op1R->int_value = result;
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_mul(op2RI, op3I, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
         }
@@ -1098,8 +1100,9 @@ RXVM_HANDLER(IADD_REG_REG_REG, VM_ADVANCE(3);
                   REG_IDX(2), REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_add(op2RI, op3RI, &result)) op1R->int_value = result;
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_add(op2RI, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1111,8 +1114,9 @@ RXVM_HANDLER(ISUB_REG_REG_REG, VM_ADVANCE(3);
                   REG_IDX(2), REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_sub(op2RI, op3RI, &result)) op1R->int_value = result;
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_sub(op2RI, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1124,8 +1128,9 @@ RXVM_HANDLER(IADD_REG_REG_INT, VM_ADVANCE(3);
                   REG_IDX(2), (int)op3I);
             {
                 rxinteger result;
-                if (rxinteger_checked_add(op2RI, op3I, &result)) op1R->int_value = result;
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_add(op2RI, op3I, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -3040,16 +3045,15 @@ RXVM_HANDLER(REFEXPIRE_REG, VM_ADVANCE(1);
 )
 
 RXVM_HANDLER(ATTRLINK_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op3R->int_value - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
+            DEBUG("TRACE - ATTRLINK R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
+            {
+                rxinteger idx = op3R->int_value;
+                if (idx < 1 || (uintmax_t)idx > (uintmax_t)op2R->num_attributes) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute index out of range");
+                }
+                op1R = op2R->attributes[(size_t)idx - 1u];
             }
-            if (op3R->int_value - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[op3R->int_value - 1];
             DISPATCH;
 
         /* Link attribute op3 (1 base) of op2 to op1 */
@@ -3057,23 +3061,19 @@ RXVM_HANDLER(ATTRLINK_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(ATTRLINK_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR1 R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
-            if ((int)op3I - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
+            DEBUG("TRACE - ATTRLINK R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
+            if (op3I < 1 || (uintmax_t)op3I > (uintmax_t)op2R->num_attributes) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute index out of range");
             }
-            if ((int)op3I - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[(int)op3I - 1];
+            op1R = op2R->attributes[(size_t)op3I - 1u];
             DISPATCH;
 
 
 )
 
 RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT, OP_ATTRLINK_REG_REG_INT,
-            DEBUG("TRACE - LINKATTR1 R%lu,R%lu,%d\n",
+            DEBUG("TRACE - ATTRLINK R%lu,R%lu,%d\n",
                   REG_IDX(1), REG_IDX(2), (int)op3I);
             {
                 size_t site_index = VM_CANONICAL_INDEX(pc);
@@ -3082,17 +3082,13 @@ RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT
                 value *object = op2R;
                 value *source;
 
-                if ((int)op3I - 1 < 0 ||
-                        (int)op3I - 1 >= object->num_attributes) {
-                    /* Canonical LINKATTR1 signals before changing the temporary
-                     * and resumes at COPY if the signal is ignored. */
-                    VM_SELECT_INDEX(site_index + 4u,
-                                    RXVM_TRANSITION_SEQUENTIAL);
-                    SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                    DISPATCH;
+                if (op3I < 1 ||
+                        (uintmax_t)op3I > (uintmax_t)object->num_attributes) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute index out of range");
                 }
 
-                source = object->attributes[(int)op3I - 1];
+                source = object->attributes[(size_t)op3I - 1u];
                 if (context->debug_mode ||
                         (pending_interrupts & rxsignal_mask(RXSIGNAL_BREAKPOINT)) != 0 ||
                         !rxvm_reference_payload_cell(source)) {
@@ -3124,8 +3120,24 @@ RXVM_HANDLER(LINK_REG_REG, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(LINKPARENT_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - METALINKPREG R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            op1R = current_frame->parent->locals[op2R->int_value];
+            DEBUG("TRACE - LINKPARENT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            {
+                stack_frame *parent = current_frame->parent;
+                rxinteger idx = op2R->int_value;
+                if (!parent ||
+                    (current_frame->is_interrupt != 0 &&
+                     current_frame->is_interrupt != RXSIGNAL_BREAKPOINT)) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_INVALID_ARGUMENTS,
+                            "LINKPARENT requires a non-interrupt or breakpoint parent frame");
+                }
+                if (idx < 0 || (uintmax_t)idx >= (uintmax_t)parent->number_locals) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "LINKPARENT parent register index out of range");
+                }
+                op1R = parent->locals[(size_t)idx];
+            }
             DISPATCH;
 
         /* Unlink op1 */
@@ -3167,18 +3179,29 @@ RXVM_HANDLER(GETATTRS_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(SETATTRS_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - SETATTRS R%lu,R%lu\n", REG_IDX(1),REG_IDX(2));
-            set_num_attributes(op1R, op2RI);
+            {
+                rxinteger target = op2RI;
+                if (target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                set_num_attributes(op1R, (size_t)target);
+            }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
-         *  SETATTRS_REG_REG Set Number Attributes op1.num_attributes = op2
+         *  SETATTRS_REG_INT Set Number Attributes op1.num_attributes = op2
          * ----------------------------------------------------------------------------------- */
 
 )
 
 RXVM_HANDLER(SETATTRS_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - SETATTRS R%lu,%d\n", REG_IDX(1),(int)op2I);
-            set_num_attributes(op1R, op2I);
+            if (op2I < 0 || (uintmax_t)op2I > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute count out of range");
+            }
+            set_num_attributes(op1R, (size_t)op2I);
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
@@ -3189,7 +3212,15 @@ RXVM_HANDLER(SETATTRS_REG_INT, VM_ADVANCE(2);
 
 RXVM_HANDLER(SETATTRS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - SETATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2), (int)op3I);
-            set_num_attributes(op1R, op2RI + op3I);
+            {
+                rxinteger target;
+                if (!rxinteger_checked_add(op2RI, op3I, &target) ||
+                    target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                set_num_attributes(op1R, (size_t)target);
+            }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
@@ -3200,7 +3231,15 @@ RXVM_HANDLER(SETATTRS_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(SETATTRS_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - SETATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I, (int)op3I);
-            set_num_attributes(op1R, op2I + op3I);
+            {
+                rxinteger target;
+                if (!rxinteger_checked_add(op2I, op3I, &target) ||
+                    target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                set_num_attributes(op1R, (size_t)target);
+            }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
@@ -3211,21 +3250,32 @@ RXVM_HANDLER(SETATTRS_REG_INT_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(MINATTRS_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MINATTRS R%lu,R%lu\n", REG_IDX(1),REG_IDX(2));
-            if (op2RI > op1R->num_attributes) {
-                set_num_attributes(op1R, op2RI);
+            {
+                rxinteger target = op2RI;
+                if (target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                if ((size_t)target > op1R->num_attributes) {
+                    set_num_attributes(op1R, (size_t)target);
+                }
             }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
-         *  MINATTRS_REG_REG Ensure min number attributes op1.num_attributes >= op2
+         *  MINATTRS_REG_INT Ensure min number attributes op1.num_attributes >= op2
          * ----------------------------------------------------------------------------------- */
 
 )
 
 RXVM_HANDLER(MINATTRS_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - MINATTRS R%lu,%d\n", REG_IDX(1),(int)op2I);
-            if (op2I > op1R->num_attributes) {
-                set_num_attributes(op1R, op2I);
+            if (op2I < 0 || (uintmax_t)op2I > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute count out of range");
+            }
+            if ((size_t)op2I > op1R->num_attributes) {
+                set_num_attributes(op1R, (size_t)op2I);
             }
             DISPATCH;
 

@@ -2096,6 +2096,22 @@ void emit_expression(ASTNode *node, void *payload) {
                 base && offset) {
                 if (info.is_fixed) {
                     char *base_operand = binary_memory_operand_text(base, TP_BINARY);
+                    if (node->node_type == OP_PACKED_AT && node->additional_registers >= 0) {
+                        temp1 = mprintf("   blen r%d,%s\n"
+                                        "   ishr r%d,r%d,3\n"
+                                        "   dec r%d\n"
+                                        "   ichkrng %c%d,0,r%d\n",
+                                        node->additional_registers,
+                                        base_operand,
+                                        node->additional_registers,
+                                        node->additional_registers,
+                                        node->additional_registers,
+                                        offset->register_type,
+                                        offset->register_num,
+                                        node->additional_registers);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    }
                     temp1 = mprintf("   %s %c%d,%s,%c%d\n",
                                     info.rxas_get,
                                     node->register_type,

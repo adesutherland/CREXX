@@ -36,12 +36,11 @@ test2_pass:
     say "PASS: Multiple Attributes"
 
 test3_start:
-    /* Test 3: Out-of-Bounds Safety (Negative Test) */
+    /* Test 3: Explicit Bounds Guard Safety (ATTRLINK OOB is an untrappable panic) */
     sigbr catch_oob, "OUT_OF_RANGE"
-    
-    /* Attempt linkattr1 r5, r1, 9999 - Should signal */
-    attrlink r5, r1, 9999
-    
+    getattrs r6, r1
+    ichkrng 9999, 1, r6
+
     /* If we get here, it didn't signal */
     say "FAIL: Out-of-Bounds Safety (No signal raised)"
     br end

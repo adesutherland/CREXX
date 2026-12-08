@@ -64,10 +64,8 @@ main() .locals=6
    .traceevent "V" 6 "R" "I" "r" 3 10 10 0 "__inline_ref_31_0" ""
    .traceevent "C" 4 "R" "I" "r" 3 10 10 0 "values" ""
    setattrs r0,3
-   attrlink r5,r0,r3
-   .traceevent "V" 6 "R" "I" "r" 5 10 10 0 "values" ""
-   icopy r2,r5
-   unlink r5
+   attrgeti r2,r3,r0
+   .traceevent "V" 6 "R" "I" "r" 2 10 10 0 "values" ""
 l65bexprend:
    itos r2
    say r2

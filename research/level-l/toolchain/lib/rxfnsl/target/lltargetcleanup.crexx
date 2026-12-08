@@ -1986,7 +1986,8 @@ request: class
     ignored = .int
     catalog = .llrxascatalog..catalog(); code = getter.opcode()
     if catalog.attributekind(code) <> 1 then return 1
-    if catalog.attributecomponent(code) <> catalog.componentmask('I') | catalog.attributeflags(code) <> 0 then return 1
+    acomp = catalog.attributecomponent(code)
+    if (acomp <> catalog.componentmask('I') & acomp <> catalog.componentmask('F') & acomp <> catalog.componentmask('S')) then return 1
     if charge(getter.operands() + 12) = 0 then return 0
     f = getter.procedureid()
     cfg_r = reference _cfg; cfg = dereference cfg_r
@@ -3870,7 +3871,7 @@ request: class
               if k_name <> 'instruction' | _edited[u_item.id()] then do; snapok = 0; leave; end
               u_name = u_item.mnemonic(); u_code = u_item.opcode(); u_vals = fields(u_item)
               if catalog.callinvokes(u_code) | catalog.normalsuccessors(u_code) <> -1 | cfg.outedges(u_item.id()) > 1 then do; snapok = 0; leave; end
-              if u_name == 'swap' | u_name == 'swapn' | u_name == 'settpswap' | u_name == 'swapsettp' | u_name == 'mkref' | u_name == 'endlife' then do; snapok = 0; leave; end
+              if u_name == 'swap' | u_name == 'swapn' | u_name == 'settpswap' | u_name == 'swapsettp' | u_name == 'refmake' | u_name == 'mkref' | u_name == 'refexpire' | u_name == 'endlife' then do; snapok = 0; leave; end
               /* Ensure src is never written, rebound, unlinked or cleared in the slice. */
               do k = 1 to u_vals[0]
                 u_val = u_vals[k] as .lltarget..operand
@@ -3887,7 +3888,7 @@ request: class
                   if u_val.kind() = 'R' & u_val.bank() = 'r' & u_val.index() = activeview then do
                     if u_name == 'unlink' & u_vals[0] = 1 then closedview = 1
                     else if (u_name == 'igetunlink' | u_name == 'fgetunlink') & k = 2 then closedview = 1
-                    else if k = 2 & (u_name == 'icopy' | u_name == 'scopy' | u_name == 'fcopy' | u_name == 'bcopy' | u_name == 'copy' | u_name == 'isinitialized' | u_name == 'istype' | u_name == 'getattrs' | u_name == 'strlen' | u_name == 'blen' | u_name == 'seq' | u_name == 'sne' | u_name == 'req' | u_name == 'rne' | u_name == 'ieq' | u_name == 'ine' | u_name == 'ilt' | u_name == 'ilte' | u_name == 'igt' | u_name == 'igte') then nop
+                    else if k = 2 & (u_name == 'icopy' | u_name == 'scopy' | u_name == 'fcopy' | u_name == 'bcopy' | u_name == 'copy' | u_name == 'isinit' | u_name == 'isinitialized' | u_name == 'istype' | u_name == 'getattrs' | u_name == 'strlen' | u_name == 'blen' | u_name == 'seq' | u_name == 'sne' | u_name == 'req' | u_name == 'rne' | u_name == 'ieq' | u_name == 'ine' | u_name == 'ilt' | u_name == 'ilte' | u_name == 'igt' | u_name == 'igte') then nop
                     else snapok = 0
                   end
                 end
@@ -3898,14 +3899,15 @@ request: class
               do k = 1 to u_vals[0]
                 u_val = u_vals[k] as .lltarget..operand
                 if u_val.kind() <> 'R' | u_val.bank() <> 'r' | u_val.index() <> d_idx then iterate
-                if k = 1 & (u_name == 'assertinitialized' | u_name == 'asserttype') then nop
-                else if k = 2 & (u_name == 'isinitialized' | u_name == 'istype' | u_name == 'getattrs' | u_name == 'icopy' | u_name == 'scopy' | u_name == 'fcopy' | u_name == 'bcopy' | u_name == 'copy') then do
+                if k = 1 & (u_name == 'checkinit' | u_name == 'checktype' | u_name == 'assertinitialized' | u_name == 'asserttype') then nop
+                else if k = 2 & (u_name == 'isinit' | u_name == 'isinitialized' | u_name == 'istype' | u_name == 'getattrs' | u_name == 'icopy' | u_name == 'scopy' | u_name == 'fcopy' | u_name == 'bcopy' | u_name == 'copy') then do
                   u_dst = u_vals[1] as .lltarget..operand
                   if u_dst.kind() = 'R' & u_dst.bank() = src.bank() & u_dst.index() = src.index() then snapok = 0
                 end
-                else if k = 2 & u_name == 'linkattr1' & activeview < 0 then do
+                else if k = 2 & (u_name == 'attrlink' | u_name == 'linkattr1') & activeview < 0 & u_vals[0] >= 3 then do
+                  u_slot = u_vals[3] as .lltarget..operand
                   u_dst = u_vals[1] as .lltarget..operand
-                  if u_dst.kind() = 'R' & u_dst.bank() = 'r' & u_dst.index() < owned & u_dst.index() <> d_idx & everview[u_dst.index() + 1] then activeview = u_dst.index()
+                  if u_slot.kind() = 'I' & u_dst.kind() = 'R' & u_dst.bank() = 'r' & u_dst.index() < owned & u_dst.index() <> d_idx & everview[u_dst.index() + 1] then activeview = u_dst.index()
                   else snapok = 0
                 end
                 else snapok = 0
@@ -4106,7 +4108,7 @@ request: class
                           end
                           if u_code < 0 then leave
                           if catalog.callinvokes(u_code) | u_name == 'swap' | u_name == 'swapn' then leave
-                          if (u_name == 'linkattr1' | u_name == 'linkattr' | u_name == 'minlinkattr1') & u_vals[0] >= 2 then do
+                          if (u_name == 'attrlink' | u_name == 'linkattr1' | u_name == 'linkattr' | u_name == 'minlinkattr1') & u_vals[0] >= 2 then do
                             u_dst = u_vals[1] as .lltarget..operand; u_src = u_vals[2] as .lltarget..operand
                             if u_dst.kind() = 'R' & u_dst.bank() = 'r' & u_dst.index() = d_idx then do
                               if u_src.kind() = 'R' & u_src.bank() = 'r' & u_src.index() < owned & u_src.index() <> s_idx & baseelig[u_src.index() + 1] then do
@@ -4278,7 +4280,7 @@ request: class
       end
       return
     end
-    if (name == 'linkattr1' | name == 'linkattr' | name == 'minlinkattr1' | name == 'linkref' | name == 'link') & values[0] >= 2 then do
+    if (name == 'attrlink' | name == 'linkattr1' | name == 'linkattr' | name == 'minlinkattr1' | name == 'reflink' | name == 'linkref' | name == 'link') & values[0] >= 2 then do
       val = values[1] as .lltarget..operand
       if val.kind() = 'R' & val.bank() = 'r' & val.index() < owned & everview[val.index() + 1] then killed_r = val.index()
     end

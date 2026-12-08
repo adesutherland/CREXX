@@ -375,7 +375,6 @@ isSignalHandlerSignatureCode: procedure = .int
 
 defaultSignalInstruction: procedure = .string
     arg name = .string
-    if name = "OVERFLOW_UNDERFLOW" then return "sigignore"
     if name = "POSIX_HUP" then return "sigignore"
     if name = "POSIX_USR1" then return "sigignore"
     if name = "POSIX_USR2" then return "sigignore"

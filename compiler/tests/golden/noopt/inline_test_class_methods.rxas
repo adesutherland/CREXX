@@ -145,9 +145,7 @@ update() .locals=6
    .meta "inline_test_class_methods.box.§factory.§factory"="b" ".box" r1
    .srcstep 22 22 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 22 22 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 23 23 17 "inline_test_class_methods.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 23 23 0 "§factory" ""
    ret r1
@@ -176,9 +174,7 @@ update() .locals=6
    .meta "inline_test_class_methods.box.setlabel.§this"="b" ".box" a1
    .srcstep 28 28 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 28 28 0 "next" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 29 29 17 "inline_test_class_methods.crexx" 39 5 11 "    return"
    ret
    .meta "inline_test_class_methods.box.setlabel.next"
@@ -216,9 +212,7 @@ update() .locals=6
    .meta "inline_test_class_methods.box.setandreport.§this"="b" ".box" a1
    .srcstep 35 35 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "a" 2 35 35 0 "next" ""
-   attrlink r2,a1,1
-   scopy r2,a2
-   unlink r2
+   attrsets a1,1,a2
    .srcstep 36 36 17 "inline_test_class_methods.crexx" 48 5 16 "    return name"
    attrlink r2,a1,1
    .traceevent "V" 6 "R" "S" "r" 2 36 36 0 "name" ""

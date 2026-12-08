@@ -64,11 +64,9 @@ l184bexprend:
    .srcstep 9 9 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 10 10 33 "arg_semantics_array.crexx" 23 19 19 "  value[1] = upper(value[1])"
    minattrs r5,1
-   attrlink r1,r5,1
-   .traceevent "V" 6 "R" "S" "r" 1 10 10 0 "value" ""
-   scopy r2,r1
+   attrgets r2,1,r5
+   .traceevent "V" 6 "R" "S" "r" 2 10 10 0 "value" ""
    .traceevent "A" 6 "R" "S" "r" 2 10 10 0 "string" ""
-   unlink r1
    .srcstep 11 11 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
    .traceevent "V" 6 "R" "S" "r" 3 14 14 0 "result" ""
    .traceevent "V" 6 "R" "S" "r" 2 14 14 0 "string" ""
@@ -168,11 +166,9 @@ l250bexprend:
    .srcstep 28 28 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 29 29 33 "arg_semantics_array.crexx" 23 19 19 "  value[1] = upper(value[1])"
    minattrs r5,1
-   attrlink r1,r5,1
-   .traceevent "V" 6 "R" "S" "r" 1 29 29 0 "value" ""
-   scopy r2,r1
+   attrgets r2,1,r5
+   .traceevent "V" 6 "R" "S" "r" 2 29 29 0 "value" ""
    .traceevent "A" 6 "R" "S" "r" 2 29 29 0 "string" ""
-   unlink r1
    .srcstep 30 30 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
    .traceevent "V" 6 "R" "S" "r" 3 33 33 0 "result" ""
    .traceevent "V" 6 "R" "S" "r" 2 33 33 0 "string" ""
@@ -229,11 +225,9 @@ l244bexprend:
    .srcstep 39 39 25 "upper.crexx" 42 3 19 "  result = .string"
    .srcstep 40 40 33 "arg_semantics_array.crexx" 30 19 19 "  value[2] = upper(value[2])"
    minattrs r0,2
-   attrlink r2,r0,2
-   .traceevent "V" 6 "R" "S" "r" 2 40 40 0 "arr" ""
-   scopy r3,r2
+   attrgets r3,2,r0
+   .traceevent "V" 6 "R" "S" "r" 3 40 40 0 "arr" ""
    .traceevent "A" 6 "R" "S" "r" 3 40 40 0 "string" ""
-   unlink r2
    .srcstep 41 41 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
    .traceevent "V" 6 "R" "S" "r" 4 44 44 0 "result" ""
    .traceevent "V" 6 "R" "S" "r" 3 44 44 0 "string" ""

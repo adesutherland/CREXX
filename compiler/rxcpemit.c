@@ -1576,6 +1576,24 @@ static walker_result emit_walker(walker_direction direction,
                         base &&
                         offset) {
                         if (info.is_fixed) {
+                            if (child1->node_type == OP_PACKED_AT &&
+                                child1->additional_registers >= 0) {
+                                temp1 = mprintf("   blen r%d,%c%d\n"
+                                                "   ishr r%d,r%d,3\n"
+                                                "   dec r%d\n"
+                                                "   ichkrng %c%d,0,r%d\n",
+                                                child1->additional_registers,
+                                                base->register_type,
+                                                base->register_num,
+                                                child1->additional_registers,
+                                                child1->additional_registers,
+                                                child1->additional_registers,
+                                                offset->register_type,
+                                                offset->register_num,
+                                                child1->additional_registers);
+                                output_append_text(node->output, temp1);
+                                free(temp1);
+                            }
                             temp1 = mprintf("   %s %c%d,%c%d,%c%d\n",
                                             info.rxas_set,
                                             base->register_type,

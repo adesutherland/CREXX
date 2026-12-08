@@ -201,29 +201,45 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
      15-workload `Portfolio-v3` geometric mean `1.109x` `rxtvm` / `1.089x`
      `rxbvm` / `1.198x` `.rxnative` AOT vs. pre-`ISA-1.0`, `-223.8 KiB` per VM
      binary).
-6. **Mandatory Range Safety, Untrappable System Panics, & Prover-Friendly Fault Semantics Review (`ISA-1.0-STEP07` / `ISA-SAFETY-PROVE-01` — Planned Pre-Beta-5 Review):**
-   - **Mandatory Runtime Range & Bounds Safety:** Audit every `RXAS 1.0`
-     instruction across RXVM Frontier, `rxforge` (`--jit` / `.rxnative` AOT), and
-     `rxlean` that currently omits range, bounds, or index checks for historical
-     speed reasons (attribute indices, string/binary/UTF-8 slices, bit shifts,
-     argument/register windows, jump tables). Unchecked memory-unsafe operations
-     are no longer justifiable: enforce full bounds safety across all engines and
-     recover speed via hoisted compiler/JIT proofs rather than unchecked access.
-   - **Untrappable System Panics vs. Trappable Language Signals:** Distinguish
-     recoverable REXX language conditions from low-level codegen/logic-invariant
-     violations. Make invariant-violation faults **untrappable** by user REXX
-     handlers (VM-level panic, observable only to a debugger or host fault
-     hook) so optimizers and provers (`rrxas` / `llrxas`, `rxforge`) do not have
-     to synthesize speculative local-handler CFG continuations or pin register
-     liveness across every primitive operation.
-   - **Explicit Query Primitives & Prover-Friendly Overflow Representation:**
-     Ensure explicit query/guard instructions (e.g., `GETATTRS` for attribute
-     counts, `BLEN`, `STRLEN`, `ISINIT`, `REFVALID`, `ICHKRNG`) cleanly drive
-     normal user-level control flow ahead of low-level accessors, and review
-     genuinely trappable arithmetic faults (such as `OVERFLOW_UNDERFLOW` and
-     `DIVISION_BY_ZERO`) so `RXAS 1.0` represents checked/branching vs.
-     trappable overflow in a local, compositional, prover-friendly form without
-     signal-edge explosion.
+6. **Mandatory Range Safety, Untrappable System Panics, & Prover-Friendly Fault Semantics (`ISA-1.0-STEP07` / `ISA-SAFETY-PROVE-01` — Completed):**
+   - **Mandatory Runtime Range & Bounds Safety with Untrappable VM Panics (Decision A1):**
+     Enforced mandatory bounds/range checks across RXVM (`rxvmintp.c` +
+     `rxvmhandlers_*.inc`) and `--jit`/`.rxnative` AOT (`rxvm_jit_auto.c`,
+     `rxvm_jit_auto_orc.inc`), raising an **untrappable VM panic**
+     (`RXVM_SIGNAL_INSTRUCTION_ERROR`, `RXSC_TERMINAL`,
+     `continuations = RXOP_SIGNAL_CONT_NORMAL | RXOP_SIGNAL_CONT_TERMINAL`,
+     `RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL`) on low-level primitive invariant
+     violations: `ATTRLINK*`, `ATTRGETI/F/S`, `ATTRSETI/F/S`, `SETATTRS*`,
+     `MINATTRS*`, `BGETU8..BGETI64`, `BGETF32/64`, `BSETU8..BSETI64`,
+     `BSETF32/64`, `PGETI/PSETI/PGETF/PSETF`, `BFILL`, `ISHL*`, `ISHR*`,
+     `LINKARG*`, `LINKPARENT`, and index bounds on `CONCCHAR`, `HEXCHAR`, and
+     `TRANSCHAR`. Preserved trappable user-level `OUT_OF_RANGE` via explicit
+     compiler/library guards (`blen + ishr 3 + dec + ichkrng` on `OP_PACKED_AT`
+     in `rxc`, byte-range check in `rxfnsb.binfill`, `node < 1` check in
+     `llcore.crexx`, and explicit guard/high-level ops `ICHKRNG`,
+     `BCHECKRANGE`, `CHECKINIT`, `CHECKTYPE`, `REFLINK`, `BSLICE`, `SUBSTRING`,
+     `STRCHAR`, `BRESIZE`, `BUPDATE`, `SETBYTE`, `BCOPY_3OP`, `BMOVE`,
+     `BMEMMOVE`, `BGETS`, `BSETS`, `BCMPB`, `BCMPS`, `ATTRINS`, `ATTRDEL`, and
+     string/numeric conversions).
+   - **Prover-Friendly Integer Overflow & Root `HALT` Default (Decision A2):**
+     Changed the root entry default for `OVERFLOW_UNDERFLOW` in
+     [`rxvmentry.h`](rxvmentry.h) from `IGNORE` to **`HALT`** and standardized
+     `IADD*`, `ISUB*`, `IMULT*`, `INC*`, `DEC*`, `BCT*`, `BCTNM*`, `BCF*`, and
+     `BCTP*` to write the deterministic 64-bit two's-complement wrapped result
+     into destination `int_value` *before* raising `OVERFLOW_UNDERFLOW`
+     (`RXOP_SIGNAL_PHASE_AFTER_WRITES`) across interpreter and JIT/AOT.
+   - **Signal-Handler Frame Isolation & Legacy/Level L Optimizer Proofs (Decision A3):**
+     Disallowed non-breakpoint resuming signal handlers
+     (`current_frame->is_interrupt != 0 && current_frame->is_interrupt != RXSIGNAL_BREAKPOINT`)
+     from accessing/mutating caller locals via `LINKPARENT` (untrappable panic),
+     while preserving `RXSIGNAL_BREAKPOINT` (`BPON`) for `TRACE`/`rxdb` and
+     normal helper calls (`value.crexx`). Updated legacy `rxas` (`M08` per-storage
+     local isolation, symbolic `GETATTRS` and `BLEN>>3 - 1` `ICHKRNG` bounds,
+     and `M02` dominated `MINATTRS` elimination) plus production/research
+     Level L (`llrxas.crexx` dead scalar slot reuse across terminal-panic ops,
+     post-`STEP03` mnemonics and symbolic bounds in `rrxaslegacy.crexx` /
+     `rrxaslegacyproof.crexx`, and `ATTRGETI/F/S` private snapshot elision in
+     `lltargetcleanup.crexx`).
 
 ---
 

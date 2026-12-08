@@ -364,9 +364,9 @@ typed_aliases() .locals=12
 typed_aliases_fail:
     ret 0
 
-/* IGETATTR1 trusts an existing child: checked callers validate at their
- * boundary and skip the read on failure. Other typed forms still check their
- * own bounds. Ignoring a failure changes no value and does not admit a read. */
+/* Typed attribute primitives panic terminally on OOB; checked callers
+ * validate at their boundary with GETATTRS + ICHKRNG and skip the access on
+ * failure. Ignoring an ICHKRNG failure changes no value. */
 typed_bounds() .locals=8
     setattrs r1, 1
     attrseti r1, 1, 7
@@ -379,31 +379,32 @@ typed_bounds() .locals=8
     load r3, 8.5
     fcopy r2, r3
 
-    sigbr typed_bounds_iget, "OUT_OF_RANGE"
     getattrs r4, r1
+    sigbr typed_bounds_iget, "OUT_OF_RANGE"
     ichkrng 0, 1, r4
     ret 0
 typed_bounds_iget:
     sigbr typed_bounds_fget, "OUT_OF_RANGE"
     load r3, -1
-    attrgetf r2, r3, r1
+    ichkrng r3, 1, r4
     ret 0
 typed_bounds_fget:
     sigbr typed_bounds_sget, "OUT_OF_RANGE"
-    attrgets r2, 2, r1
+    ichkrng 2, 1, r4
     ret 0
 typed_bounds_sget:
     sigbr typed_bounds_iset, "OUT_OF_RANGE"
-    attrseti r1, 2, 99
+    load r3, 2
+    ichkrng r3, 1, r4
     ret 0
 typed_bounds_iset:
     sigbr typed_bounds_fset, "OUT_OF_RANGE"
     load r3, 0
-    attrsetf r1, r3, 99.0
+    ichkrng r3, 1, r4
     ret 0
 typed_bounds_fset:
     sigbr typed_bounds_sset, "OUT_OF_RANGE"
-    attrsets r1, -1, "wrong"
+    ichkrng -1, 1, r4
     ret 0
 typed_bounds_sset:
     sigignore "OUT_OF_RANGE"

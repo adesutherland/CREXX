@@ -140,9 +140,7 @@ replaceBoxRef() .locals=3
    .meta "arg_semantics_object.box.§factory.§factory"="b" ".box" r1
    .srcstep 22 22 17 "arg_semantics_object.crexx" 32 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "a" 1 22 22 0 "initial" ""
-   attrlink r2,r1,1
-   scopy r2,a1
-   unlink r2
+   attrsets r1,1,a1
    .srcstep 23 23 17 "arg_semantics_object.crexx" 33 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 23 23 0 "§factory" ""
    ret r1

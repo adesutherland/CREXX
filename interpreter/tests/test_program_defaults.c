@@ -15,7 +15,6 @@ static int failures;
 
 static const char *expected_response(int code) {
     switch (code) {
-        case RXSIGNAL_OVERFLOW_UNDERFLOW:
         case RXSIGNAL_INVALID_SIGNAL_CODE:
         case RXSIGNAL_POSIX_HUP:
         case RXSIGNAL_POSIX_USR1:

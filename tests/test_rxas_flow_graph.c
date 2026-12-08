@@ -1814,8 +1814,7 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
     memset(&fixture, 0, sizeof(fixture));
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_register(&fixture, 1);
-    operands[2] = fixture_register(&fixture, 2);
-    fixture_op(&fixture, "attrlink", operands, 3);
+    fixture_op(&fixture, "reflink", operands, 2);
     operands[0] = fixture_text_token(&fixture, FUNC, "callee");
     fixture_op(&fixture, "call", operands, 1);
     fixture_op(&fixture, "ret", 0, 0);
@@ -1844,7 +1843,7 @@ static void test_signal_phase_component_edges(Assembler_Context *context) {
                     fixture_local_register(0), &skip_storage) &&
               normal_storage.kind == RXAS_FLOW_STORAGE_SITE &&
               skip_storage.storage_id == before_storage.storage_id,
-              "before-write signal edge observed LINKATTR's success mapping");
+              "before-write signal edge observed REFLINK's success mapping");
         call_instruction = rxas_flow_procedure_record(
                 procedure, 18, 1)->instruction_id;
         call_block = fixture_block_for_record(procedure, 18, 1);
@@ -2242,6 +2241,12 @@ static void test_range_resume_guard_proof(Assembler_Context *context) {
     operands[0] = fixture_register(&fixture, 0);
     operands[1] = fixture_integer(&fixture, 1);
     fixture_op(&fixture, "load", operands, 2);
+    /* Under ISA-1.0-STEP07 Decision A3, unescaped locals are isolated from
+     * non-breakpoint handlers; REFMAKE-escaping r0 exercises the mutating
+     * resumed-handler hazard along r0 and its copied r3 chain. */
+    operands[0] = fixture_register(&fixture, 9);
+    operands[1] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "refmake", operands, 2);
     operands[0] = fixture_register(&fixture, 3);
     operands[1] = fixture_register(&fixture, 0);
     fixture_op(&fixture, "icopy", operands, 2);
@@ -2264,10 +2269,10 @@ static void test_range_resume_guard_proof(Assembler_Context *context) {
     check(procedure != 0, "range resume proof fixture construction failed");
     if (procedure) {
         proof = rxas_flow_require_proof_service(procedure, epoch, 0);
-        first = rxas_flow_procedure_record(procedure, epoch, 4)->instruction_id;
-        second = rxas_flow_procedure_record(procedure, epoch, 5)->instruction_id;
-        repeated = rxas_flow_procedure_record(procedure, epoch, 6)->instruction_id;
-        narrowed = rxas_flow_procedure_record(procedure, epoch, 7)->instruction_id;
+        first = rxas_flow_procedure_record(procedure, epoch, 5)->instruction_id;
+        second = rxas_flow_procedure_record(procedure, epoch, 6)->instruction_id;
+        repeated = rxas_flow_procedure_record(procedure, epoch, 7)->instruction_id;
+        narrowed = rxas_flow_procedure_record(procedure, epoch, 8)->instruction_id;
         check(proof && rxas_flow_prove_redundant_successful_guard(
                     proof, epoch, RXAS_FLOW_ID_NONE, first, &result) &&
               !result.proved,
@@ -2290,7 +2295,7 @@ static void test_range_resume_guard_proof(Assembler_Context *context) {
     fixture_destroy(&fixture);
 
     /* A backedge can revisit the statically adjacent second check without
-     * executing the first check again. The handler may mutate r0 meanwhile. */
+     * executing the first check again. An escaped r0 may be mutated meanwhile. */
     memset(&fixture, 0, sizeof(fixture));
     operands[0] = fixture_string(&fixture, "OUT_OF_RANGE");
     fixture_op(&fixture, "sighalt", operands, 1);
@@ -2303,6 +2308,9 @@ static void test_range_resume_guard_proof(Assembler_Context *context) {
     fixture_op(&fixture, "ichkrng", operands, 3);
     fixture_label(&fixture, "range_backedge");
     fixture_op(&fixture, "ichkrng", operands, 3);
+    operands[0] = fixture_register(&fixture, 9);
+    operands[1] = fixture_register(&fixture, 0);
+    fixture_op(&fixture, "refmake", operands, 2);
     operands[0] = fixture_register(&fixture, 1);
     operands[1] = fixture_register(&fixture, 2);
     operands[2] = fixture_register(&fixture, 3);
@@ -2325,6 +2333,35 @@ static void test_range_resume_guard_proof(Assembler_Context *context) {
         check(proof && rxas_flow_prove_redundant_successful_guard(
                     proof, epoch + 1, first, second, &result) && !result.proved,
               "static adjacency bypassed a mutating handler backedge");
+        rxas_flow_procedure_destroy(procedure);
+    }
+    fixture_destroy(&fixture);
+
+    /* Decision A3 positive counterpart: when r0 is an unescaped owned local in
+     * a breakpoint-free procedure, resumed arithmetic cannot mutate r0. */
+    memset(&fixture, 0, sizeof(fixture));
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 1);
+    fixture_op(&fixture, "load", operands, 2);
+    operands[0] = fixture_register(&fixture, 1);
+    operands[1] = fixture_register(&fixture, 2);
+    operands[2] = fixture_register(&fixture, 3);
+    fixture_op(&fixture, "iadd", operands, 3);
+    operands[0] = fixture_register(&fixture, 0);
+    operands[1] = fixture_integer(&fixture, 0);
+    operands[2] = fixture_integer(&fixture, 2);
+    fixture_op(&fixture, "ichkrng", operands, 3);
+    fixture_op(&fixture, "ret", 0, 0);
+    procedure = rxas_flow_procedure_build(context, fixture.items,
+                                          fixture.item_count, epoch + 2);
+    check(procedure != 0, "isolated local range fixture construction failed");
+    if (procedure) {
+        proof = rxas_flow_require_proof_service(procedure, epoch + 2, 0);
+        first = rxas_flow_procedure_record(procedure, epoch + 2, 2)->instruction_id;
+        check(proof && rxas_flow_prove_redundant_successful_guard(
+                    proof, epoch + 2, RXAS_FLOW_ID_NONE, first, &result) &&
+              result.proved,
+              "Decision A3 failed to prove an isolated local range across resumed arithmetic");
         rxas_flow_procedure_destroy(procedure);
     }
     fixture_destroy(&fixture);
@@ -4133,11 +4170,14 @@ static void test_entry_policy_causes(Assembler_Context *context) {
             if (edge->producer_instruction != 1 || edge->kind != RXAS_FLOW_EDGE_SIGNAL_SKIP) continue;
             if (edge->cause == RXAS_FLOW_CAUSE_INTRINSIC) {
                 intrinsic++;
-                check(edge->checkpoint == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                check(edge->checkpoint == RXOP_SIGNAL_PHASE_AFTER_WRITES &&
                           rxas_flow_component_on_edge(ssa, 202, edge_id, fixture_local_register(1),
-                            RXOP_COMPONENT_INTEGER, &value) && value.kind != RXAS_FLOW_VALUE_DERIVED &&
+                            RXOP_COMPONENT_INTEGER, &value) &&
+                          value.kind == RXAS_FLOW_VALUE_WRITE &&
+                          value.presence == RXAS_FLOW_COMPONENT_PRESENT &&
+                          value.defining_instruction == 1 &&
                           rxas_flow_effect_on_edge(signals, 202, edge_id, RXAS_FLOW_EFFECT_NUMERIC_CONTEXT) == before_effect,
-                      "intrinsic overflow edge borrowed setter poststate");
+                      "intrinsic overflow edge failed to publish wrapped integer poststate");
             }
             if (edge->cause == RXAS_FLOW_CAUSE_CALLBACK) {
                 callback++;

@@ -44,10 +44,8 @@ main() .locals=5
    .traceevent "V" 6 "R" "O" "r" 0 11 11 0 "c" ""
    .traceevent "A" 6 "R" "O" "r" 0 11 11 0 "§this" ""
    .srcstep 12 12 25 "class_import_lib.crexx" 17 5 15 "    return val"
-   attrlink r4,r0,1
-   .traceevent "V" 6 "R" "I" "r" 4 14 14 0 "val" ""
-   icopy r3,r4
-   unlink r4
+   attrgeti r3,1,r0
+   .traceevent "V" 6 "R" "I" "r" 3 14 14 0 "val" ""
 l77bexprend:
    itos r3
    say r3

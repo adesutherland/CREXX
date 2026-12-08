@@ -2611,18 +2611,22 @@ static int flow_is_scalar_constant_candidate(const flow_graph *graph,
                                              size_t index) {
     unsigned int component;
     const Assembler_Token *constant;
+    int opcode;
     if (graph->items[index].instrType != OP_CODE ||
         !graph->nodes[index].reachable || !graph->nodes[index].op ||
         graph->items[index].operandCount != 2)
         return 0;
-    component = rxop_component_writes(
-            graph->nodes[index].op->opcode, 0);
+    opcode = graph->nodes[index].op->opcode;
+    component = rxop_component_writes(opcode, 0);
     constant = rxas_queue_operand(&graph->items[index], 1);
     return constant &&
            ((component == RXOP_COMPONENT_INTEGER &&
              constant->token_type == INT) ||
             (component == RXOP_COMPONENT_FLOAT &&
-            constant->token_type == FLOAT));
+             constant->token_type == FLOAT) ||
+            (opcode == OP_MINATTRS_REG_INT &&
+             constant->token_type == INT &&
+             constant->token_value.integer >= 0));
 }
 
 static int flow_same_scalar_constant(const flow_graph *graph,
@@ -4013,7 +4017,30 @@ static int flow_storage_remap_connects_candidates(
 static int flow_scalar_constant_may_repeat(const flow_graph *graph,
                                            size_t candidate) {
     size_t earlier;
+    int candidate_opcode;
     if (!flow_is_scalar_constant_candidate(graph, candidate)) return 0;
+    candidate_opcode = graph->nodes[candidate].op->opcode;
+    if (candidate_opcode == OP_MINATTRS_REG_INT) {
+        const Assembler_Token *target_constant =
+                rxas_queue_operand(&graph->items[candidate], 1);
+        if (target_constant && target_constant->token_type == INT &&
+            target_constant->token_value.integer == 0)
+            return 1;
+        for (earlier = 0; earlier < graph->item_count; earlier++) {
+            int earlier_opcode;
+            if (earlier == candidate ||
+                graph->items[earlier].instrType != OP_CODE ||
+                !graph->nodes[earlier].reachable || !graph->nodes[earlier].op)
+                continue;
+            earlier_opcode = graph->nodes[earlier].op->opcode;
+            if (earlier_opcode == OP_SETATTRS_REG_INT ||
+                earlier_opcode == OP_SETATTRS_REG_INT_INT ||
+                earlier_opcode == OP_MINATTRS_REG_INT ||
+                earlier_opcode == OP_MINATTRS_REG_INT_INT)
+                return 1;
+        }
+        return 0;
+    }
     for (earlier = 0; earlier < candidate; earlier++) {
         if (!flow_is_scalar_constant_candidate(graph, earlier) ||
             !flow_same_scalar_constant(graph, earlier, candidate))
