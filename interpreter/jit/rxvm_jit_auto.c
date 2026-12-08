@@ -1137,6 +1137,7 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                     sentinel.is_interrupt = st->root_caller_frame->is_interrupt;
                     sentinel.unicode = st->root_caller_frame->unicode;
                     sentinel.decimal = st->root_caller_frame->decimal;
+                    sentinel.decimal_is_builtin_mc = st->root_caller_frame->decimal_is_builtin_mc;
                     sentinel.num_context = caller_nc;
 
                     cf->parent = &sentinel;
@@ -1149,6 +1150,7 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                     cf->is_interrupt = sentinel.is_interrupt;
                     cf->unicode = sentinel.unicode;
                     cf->decimal = sentinel.decimal;
+                    cf->decimal_is_builtin_mc = sentinel.decimal_is_builtin_mc;
                     cf->num_context = caller_nc;
 
                     stack_frame *unwound_bot = NULL;
@@ -1157,6 +1159,9 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                     int sub_rc = st->hooks.run_cold_frame(st->host_env, cf, &sentinel,
                                                           &unwound_bot, &unwound_pc);
                     st->cold_ret_depth = crd;
+                    if (sub_rc == 0 && st->root_caller_frame->decimal) {
+                        st->root_caller_frame->decimal->num_context = &st->root_caller_frame->num_context;
+                    }
                     if (!st->procs[callee_id].eff_effect_free) {
                         st->abi.global_epoch++;
                     }
@@ -5812,6 +5817,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         f->is_interrupt = caller->is_interrupt;
         f->unicode = caller->unicode;
         f->decimal = caller->decimal;
+        f->decimal_is_builtin_mc = caller->decimal_is_builtin_mc;
         if (nr->digits >= 5) {
             cur_num.digits = nr->digits;
             cur_num.fuzz = 0;

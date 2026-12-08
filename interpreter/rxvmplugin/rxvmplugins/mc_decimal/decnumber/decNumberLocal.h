@@ -122,6 +122,9 @@
   /* LONGMUL32HI -- set w=(u*v)>>32, where w, u, and v are uInts      */
   /* (that is, sets w to be the high-order word of the 64-bit result; */
   /* the low-order word is simply u*v.)                               */
+  #if DECUSE64
+  #define LONGMUL32HI(w, u, v) { (w) = (uInt)(((uLong)(u) * (uLong)(v)) >> 32); }
+  #else
   /* This version is derived from Knuth via Hacker's Delight;         */
   /* it seems to optimize better than some others tried               */
   #define LONGMUL32HI(w, u, v) {             \
@@ -133,6 +136,7 @@
     w1=t & 0xffff; w2=t>>16;                 \
     w1=u0*v1 + w1;                           \
     (w)=u1*v1 + w2 + (w1>>16);}
+  #endif
 
   /* ROUNDUP -- round an integer up to a multiple of n                */
   #define ROUNDUP(i, n) ((((i)+(n)-1)/n)*n)

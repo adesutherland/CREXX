@@ -101,6 +101,7 @@
 #include "rxvmvars.h"
 #include "rxvmstem.h"
 #include "rxvmplugin_framework.h"
+#include "rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.h"
 #include "rxvmsock.h"
 
 #if !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST) && \
@@ -1234,6 +1235,7 @@ static value *decimal_integer_literal_value(decplugin *decimal, const char *text
     numeric_context work;
     value *number;
     size_t length = strlen(text);
+    decimal->syncNumericContext(decimal);
     if (!saved || saved->standard != NUMERIC_STANDARD_CLASSIC || length > INT_MAX)
         return decimal_literal_value(decimal, text);
     work = *saved;
@@ -1289,7 +1291,9 @@ static void decimal_integer_arithmetic(decplugin *decimal, value *result,
     int classic = saved && saved->standard == NUMERIC_STANDARD_CLASSIC;
     value *prepared_left = NULL, *prepared_right = NULL;
     value *quotient = value_f(), *product = value_f(), *zero = value_f();
-    int original_digits = saved ? saved->digits : (int)decimal->getDigits(decimal);
+    int original_digits;
+    decimal->syncNumericContext(decimal);
+    original_digits = saved ? saved->digits : (int)decimal->getDigits(decimal);
     decimal->base.signal_number = 0;
     decimal->base.signal_string = NULL;
     if (classic) {
@@ -4574,11 +4578,11 @@ RX_INLINE int rxvm_call_count_fits(const stack_frame *caller,
 
 /* A borrowed decimal instance follows the live frame, even when its effective
  * settings match the departing child's. Later setters and decimal operations
- * read num_context directly, so equal settings never justify a stale pointer. */
+ * read num_context directly, so equal settings never justify a stale pointer.
+ * Actual provider synchronization is deferred lazily until a decimal op runs. */
 RX_INLINE void rxvm_restore_frame_numeric_context(stack_frame *frame) {
     if (frame && frame->decimal) {
         frame->decimal->num_context = &frame->num_context;
-        frame->decimal->syncNumericContext(frame->decimal);
     }
 }
 
@@ -4787,18 +4791,18 @@ RX_INLINE stack_frame *frame_f(
         /* VM Plugins */
         this->unicode = parent->unicode;
         this->decimal = parent->decimal;
+        this->decimal_is_builtin_mc = parent->decimal_is_builtin_mc;
 
         /* Copy the numeric context */
         this->num_context = parent->num_context;
 
-        // Set the numeric context of the decimal plugin
+        /* Point borrowed decimal provider at the live frame; sync is lazy. */
 #ifdef RXVM_AUTO_JIT
         if (this->decimal && sync_decimal) {
 #else
         if (this->decimal) {
 #endif
             this->decimal->num_context = &this->num_context;
-            this->decimal->syncNumericContext(this->decimal);
         }
 #ifdef CREXX_VM_PROFILING
         rxvm_profile_record_frame_phase(
@@ -4845,6 +4849,7 @@ RX_INLINE stack_frame *frame_f(
         /* VM Plugins */
         this->unicode = 0;
         this->decimal = 0;
+        this->decimal_is_builtin_mc = 0;
 
         /* Default numeric context */
 #define RXVM_ENTRY_NUMERIC(member, domain, default_value) this->num_context.member = default_value;
@@ -6349,10 +6354,10 @@ typedef enum rxvm_handler_result {
     frame_->num_context.standard = (int)standard_;
 
 #define RXVM_APPLY_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)    \
-    RXVM_SET_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)          \
-    if (frame_->decimal) {                                                      \
-        frame_->decimal->syncNumericContext(frame_->decimal);                  \
-    }
+    RXVM_SET_SCIENTIFIC_CONTEXT(frame_, digits_, casetype_, standard_)
+
+#define RXVM_EXT_DEC_SYNC(frame_)                                               \
+    do { (frame_)->decimal->syncNumericContext((frame_)->decimal); } while (0)
 
 #define RXVM_METHOD_ENTRY_SAFEPOINT() ((void)0)
 #define RXVM_CALL1_HANDOFF_SAFEPOINT() ((void)0)
@@ -8986,6 +8991,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         exit(255); // Documented 255 is for missing decimal plugin
     }
     current_frame->decimal_loaded_here = 0;
+    current_frame->decimal_is_builtin_mc =
+            (unsigned char)rxvm_mc_is_builtin_plugin(current_frame->decimal);
 
     // Set the numeric context of the decimal plugin
     current_frame->decimal->num_context = &current_frame->num_context;

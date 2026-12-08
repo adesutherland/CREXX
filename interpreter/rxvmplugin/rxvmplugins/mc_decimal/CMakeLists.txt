@@ -2,14 +2,21 @@ cmake_minimum_required(VERSION 3.24)
 
 project(mc_decimal C)
 
-set(CMAKE_C_STANDARD 90)
+set(CMAKE_C_STANDARD 99)
 
-# Add the decnumber library
+# Add the decnumber library (including the direct built-in mc_decimal engine)
 add_library(decnumber STATIC
         decnumber/decNumber.c
         decnumber/decContext.c
+        mc_decimal_engine.c
 )
 target_include_directories(decnumber PUBLIC decnumber)
+target_include_directories(decnumber PRIVATE
+        ${CMAKE_SOURCE_DIR}/interpreter
+        ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
+        ${CMAKE_SOURCE_DIR}/third_party/utf8
+        ${CMAKE_SOURCE_DIR}/platform
+        ${CMAKE_SOURCE_DIR}/binutils/include)
 
 # Set position-independent code for the static library
 set_target_properties(decnumber PROPERTIES POSITION_INDEPENDENT_CODE ON)

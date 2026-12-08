@@ -290,6 +290,7 @@ struct stack_frame {
     interrupt_entry *interrupt_table; /* Inherited table; private after first frame-local mutation */
     unsigned char interrupt_table_owned; /* This frame owns and must release interrupt_table */
     char decimal_loaded_here;
+    unsigned char decimal_is_builtin_mc; /* 1 iff decimal is built-in primary mc_decimal */
     interrupt_saved_entry *interrupt_stack; /* Block-scoped saved interrupt handlers */
     numeric_context num_context; /* Numeric context for the procedure */
     struct decplugin *decimal;

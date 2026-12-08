@@ -1154,10 +1154,6 @@ RXVM_HANDLER(SETNUMDGTS_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.digits = op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1173,10 +1169,6 @@ RXVM_HANDLER(SETNUMDGTS_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.digits = op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1203,10 +1195,6 @@ RXVM_HANDLER(SETNUMFUZ_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.fuzz = op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1222,10 +1210,6 @@ RXVM_HANDLER(SETNUMFUZ_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.fuzz = op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1252,10 +1236,6 @@ RXVM_HANDLER(SETNUMFRM_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.form = (int)op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1271,10 +1251,6 @@ RXVM_HANDLER(SETNUMFRM_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.form = (int)op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1301,10 +1277,6 @@ RXVM_HANDLER(SETNUMCAS_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.casetype = (int)op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1320,10 +1292,6 @@ RXVM_HANDLER(SETNUMCAS_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.casetype = (int)op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1350,10 +1318,6 @@ RXVM_HANDLER(SETNUMSTD_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.standard = (int)op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1369,10 +1333,6 @@ RXVM_HANDLER(SETNUMSTD_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.standard = (int)op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1435,26 +1395,22 @@ RXVM_HANDLER(NUMENG_INT_INT_INT, VM_ADVANCE(3);
     current_frame->num_context.form = 2; // engineering
     current_frame->num_context.casetype = (int)op2I;
     current_frame->num_context.standard = (int)op3I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ====================================================================================
- * Decimal Plugin instructions
+ * Decimal instructions (Direct built-in mc_decimal + ABI-3 external plugin fallback)
  * ==================================================================================== */
-
-/* ------------------------------------------------------------------------------------
- * DECPLNM_REG_REG_REG Get Decimal Plugin Name op1=name op2=description op3=version
- *  -----------------------------------------------------------------------------------
- */
 
 )
 
 RXVM_HANDLER(LOAD_REG_DECIMAL, VM_ADVANCE(2);
     DEBUG("TRACE - LOAD R%d,%s\n",(int)REG_IDX(1),op2S->string);
-    current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op2S->string);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_string(current_frame->decimal, op1R, op2S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op2S->string);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1467,10 +1423,13 @@ RXVM_HANDLER(LOAD_REG_DECIMAL, VM_ADVANCE(2);
 RXVM_HANDLER(STOD_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - STOD R%lu\n", REG_IDX(1));
-    // Ensure the string is null terminated
     null_terminate_string_buffer(op1R);
-    // Convert
-    current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op1R->string_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_string(current_frame->decimal, op1R, op1R->string_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op1R->string_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1486,7 +1445,12 @@ RXVM_HANDLER(ITOD_REG,
     /* Integer-to-decimal is total for every rxinteger. The plugin contract
      * clears stale diagnostics; allocation failure follows the VM OOM panic
      * convention rather than becoming a language signal. */
-    current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_int(current_frame->decimal, op1R, op1R->int_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value);
+    }
     DISPATCH;
 /* ------------------------------------------------------------------------------------
  * Convert Boolean to Decimal                                     added August 2024 pej
@@ -1499,9 +1463,14 @@ RXVM_HANDLER(BTOD_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - BTOD R%lu\n", REG_IDX(1));
     /* Uses the same total integer-to-decimal plugin contract as ITOD. */
-    current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value ? 1 : 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_int(current_frame->decimal, op1R, op1R->int_value ? 1 : 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value ? 1 : 0);
+    }
     DISPATCH;
-    /* ------------------------------------------------------------------------------------
+/* ------------------------------------------------------------------------------------
  * Convert Float to Decimal                                       added August 2024 pej
  * ------------------------------------------------------------------------------------
  */
@@ -1511,7 +1480,12 @@ RXVM_HANDLER(BTOD_REG,
 RXVM_HANDLER(FTOD_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - FTOD R%lu\n",REG_IDX(1));
-    current_frame->decimal->decimalFromDouble(current_frame->decimal, op1R, op1R->float_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_double(current_frame->decimal, op1R, op1R->float_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromDouble(current_frame->decimal, op1R, op1R->float_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1524,14 +1498,19 @@ RXVM_HANDLER(FTOD_REG,
 RXVM_HANDLER(DTOS_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOS R%lu\n", REG_IDX(1));
-    /* Determine how long the string needs to be */
-    size_t string_size = current_frame->decimal->getRequiredStringSize(
-            current_frame->decimal, op1R);
-    /* Ensure the string buffer is big enough */
-    extend_string_buffer(op1R, string_size);
-    /* Convert */
-    current_frame->decimal->decimalToString(current_frame->decimal, op1R, op1R->string_value);
-    finish_ascii_string_write(op1R, strlen(op1R->string_value));
+    if (current_frame->decimal_is_builtin_mc) {
+        size_t string_size = rxvm_mc_required_string_size(current_frame->decimal, op1R);
+        extend_string_buffer(op1R, string_size);
+        size_t written = rxvm_mc_to_string_len(current_frame->decimal, op1R, op1R->string_value);
+        finish_ascii_string_write(op1R, written);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        size_t string_size = current_frame->decimal->getRequiredStringSize(
+                current_frame->decimal, op1R);
+        extend_string_buffer(op1R, string_size);
+        current_frame->decimal->decimalToString(current_frame->decimal, op1R, op1R->string_value);
+        finish_ascii_string_write(op1R, strlen(op1R->string_value));
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1544,7 +1523,12 @@ RXVM_HANDLER(DTOS_REG,
 RXVM_HANDLER(DTOI_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOI R%lu\n", REG_IDX(1));
-    current_frame->decimal->decimalToInt(current_frame->decimal, op1R, &op1R->int_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_to_int(current_frame->decimal, op1R, &op1R->int_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalToInt(current_frame->decimal, op1R, &op1R->int_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1557,7 +1541,12 @@ RXVM_HANDLER(DTOI_REG,
 RXVM_HANDLER(DTOB_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOB R%lu\n", REG_IDX(1));
-    op1R->int_value = current_frame->decimal->decimalIsZero(current_frame->decimal, op1R) ? 0 : 1; // Convert to boolean
+    if (current_frame->decimal_is_builtin_mc) {
+        op1R->int_value = rxvm_mc_is_zero(current_frame->decimal, op1R) ? 0 : 1;
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        op1R->int_value = current_frame->decimal->decimalIsZero(current_frame->decimal, op1R) ? 0 : 1;
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1567,10 +1556,15 @@ RXVM_HANDLER(DTOB_REG,
 
 )
 
-RXVM_HANDLER(DTOF_REG, // label not yet defined
+RXVM_HANDLER(DTOF_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOF_REG\n");
-    current_frame->decimal->decimalToDouble(current_frame->decimal, op1R, &op1R->float_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_to_double(current_frame->decimal, op1R, &op1R->float_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalToDouble(current_frame->decimal, op1R, &op1R->float_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1583,7 +1577,12 @@ RXVM_HANDLER(DTOF_REG, // label not yet defined
 RXVM_HANDLER(DADD_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DADD R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalAdd(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_add(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalAdd(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1596,7 +1595,10 @@ RXVM_HANDLER(DADD_REG_REG_REG,
 RXVM_HANDLER(DADD_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DADD R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_add_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalAdd(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1613,7 +1615,12 @@ RXVM_HANDLER(DADD_REG_REG_DECIMAL,
 RXVM_HANDLER(DSUB_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DSUB R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_sub(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1626,7 +1633,10 @@ RXVM_HANDLER(DSUB_REG_REG_REG,
 RXVM_HANDLER(DSUB_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DSUB R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_sub_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1634,7 +1644,7 @@ RXVM_HANDLER(DSUB_REG_REG_DECIMAL,
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
- *  DSUB_REG_REG_DECIMAL  Decimal Subtract (op1=op2-op3)              pej 17 Aug 2024
+ *  DSUB_REG_DECIMAL_REG  Decimal Subtract (op1=op2-op3)              pej 17 Aug 2024
  *  -----------------------------------------------------------------------------------
  */
 
@@ -1643,7 +1653,10 @@ RXVM_HANDLER(DSUB_REG_REG_DECIMAL,
 RXVM_HANDLER(DSUB_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DSUB R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_rsub_lit(current_frame->decimal, op1R, op2S->string, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op2S->string);
         current_frame->decimal->decimalSub(current_frame->decimal, op1R, op, op3R);
         free_decimal_literal_value(op);
@@ -1661,7 +1674,12 @@ RXVM_HANDLER(DSUB_REG_DECIMAL_REG,
 RXVM_HANDLER(DMULT_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DMULT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalMul(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_mul(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalMul(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1674,7 +1692,10 @@ RXVM_HANDLER(DMULT_REG_REG_REG,
 RXVM_HANDLER(DMULT_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DMULT R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_mul_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalMul(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1691,7 +1712,12 @@ RXVM_HANDLER(DMULT_REG_REG_DECIMAL,
 RXVM_HANDLER(DDIV_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DDIV R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_div(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1704,7 +1730,10 @@ RXVM_HANDLER(DDIV_REG_REG_REG,
 RXVM_HANDLER(DDIV_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DDIV R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_rdiv_lit(current_frame->decimal, op1R, op2S->string, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op2S->string);
         current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op, op3R);
         free_decimal_literal_value(op);
@@ -1721,7 +1750,10 @@ RXVM_HANDLER(DDIV_REG_DECIMAL_REG,
 RXVM_HANDLER(DDIV_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DDIV R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_div_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1787,7 +1819,12 @@ RXVM_HANDLER(DIDIV_REG_REG_DECIMAL,
 RXVM_HANDLER(DEQ_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEQ R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) == 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) == 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) == 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1800,7 +1837,12 @@ RXVM_HANDLER(DEQ_REG_REG_REG,
 RXVM_HANDLER(DNE_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DNE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) != 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) != 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) != 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1810,10 +1852,15 @@ RXVM_HANDLER(DNE_REG_REG_REG,
 
 )
 
-RXVM_HANDLER(DGT_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DGT_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) > 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) > 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) > 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1823,10 +1870,15 @@ RXVM_HANDLER(DGT_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DGTE_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DGTE_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGTE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) >= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) >= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) >= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1836,10 +1888,15 @@ RXVM_HANDLER(DGTE_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DLT_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DLT_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) < 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) < 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) < 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1849,10 +1906,15 @@ RXVM_HANDLER(DLT_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DLTE_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DLTE_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) <= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) <= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) <= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1862,10 +1924,15 @@ RXVM_HANDLER(DLTE_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DEQ_REG_REG_DECIMAL, // label not yet defined
+RXVM_HANDLER(DEQ_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEQ R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) == 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) == 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) == 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1876,11 +1943,19 @@ RXVM_HANDLER(DEQ_REG_REG_DECIMAL, // label not yet defined
 )
 
 RXVM_HANDLER(DLTBR_ID_REG_REG,
-    VM_ADVANCE(3); // This branch prediction for the condition not being met
+    VM_ADVANCE(3);
     DEBUG("TRACE - DLTBR 0x%x,0x%x,R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) < 0) {
-        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+    {
+        int cmp;
+        if (current_frame->decimal_is_builtin_mc) {
+            cmp = rxvm_mc_compare(current_frame->decimal, op2R, op3R);
+        } else {
+            RXVM_EXT_DEC_SYNC(current_frame);
+            cmp = current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R);
+        }
+        if (cmp < 0) {
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+        }
     }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
@@ -1894,9 +1969,17 @@ RXVM_HANDLER(DLTBR_ID_REG_REG,
 RXVM_HANDLER(DGTBR_ID_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTBR 0x%x,0x%x,R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) > 0) {
-        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+    {
+        int cmp;
+        if (current_frame->decimal_is_builtin_mc) {
+            cmp = rxvm_mc_compare(current_frame->decimal, op2R, op3R);
+        } else {
+            RXVM_EXT_DEC_SYNC(current_frame);
+            cmp = current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R);
+        }
+        if (cmp > 0) {
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+        }
     }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
@@ -1910,9 +1993,17 @@ RXVM_HANDLER(DGTBR_ID_REG_REG,
 RXVM_HANDLER(DEQBR_ID_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEQBR 0x%x,0x%x,R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) == 0) {
-        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+    {
+        int cmp;
+        if (current_frame->decimal_is_builtin_mc) {
+            cmp = rxvm_mc_compare(current_frame->decimal, op2R, op3R);
+        } else {
+            RXVM_EXT_DEC_SYNC(current_frame);
+            cmp = current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R);
+        }
+        if (cmp == 0) {
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+        }
     }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
@@ -1926,7 +2017,12 @@ RXVM_HANDLER(DEQBR_ID_REG_REG,
 RXVM_HANDLER(DNE_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DNE R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) != 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) != 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) != 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1939,7 +2035,12 @@ RXVM_HANDLER(DNE_REG_REG_DECIMAL,
 RXVM_HANDLER(DGT_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGT R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) > 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) > 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) > 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1952,7 +2053,12 @@ RXVM_HANDLER(DGT_REG_REG_DECIMAL,
 RXVM_HANDLER(DGT_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGT R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) < 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) < 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) < 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1965,7 +2071,12 @@ RXVM_HANDLER(DGT_REG_DECIMAL_REG,
 RXVM_HANDLER(DGTE_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGTE R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) >= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) >= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) >= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1975,10 +2086,15 @@ RXVM_HANDLER(DGTE_REG_REG_DECIMAL,
 
 )
 
-RXVM_HANDLER(DGTE_REG_DECIMAL_REG, // label not yet defined
+RXVM_HANDLER(DGTE_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGTE R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) <= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) <= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) <= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1991,7 +2107,12 @@ RXVM_HANDLER(DGTE_REG_DECIMAL_REG, // label not yet defined
 RXVM_HANDLER(DLT_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLT R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) < 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) < 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) < 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2004,7 +2125,12 @@ RXVM_HANDLER(DLT_REG_REG_DECIMAL,
 RXVM_HANDLER(DLT_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLT R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) > 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) > 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) > 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2017,7 +2143,12 @@ RXVM_HANDLER(DLT_REG_DECIMAL_REG,
 RXVM_HANDLER(DLTE_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTE R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) <= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) <= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) <= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2030,7 +2161,12 @@ RXVM_HANDLER(DLTE_REG_REG_DECIMAL,
 RXVM_HANDLER(DLTE_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTE R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) >= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) >= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) >= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2040,7 +2176,7 @@ RXVM_HANDLER(DLTE_REG_DECIMAL_REG,
 
 )
 
-RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
+RXVM_HANDLER(DCOPY_REG_REG,
     VM_ADVANCE(2);
     DEBUG("TRACE - DCOPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
     if (op1R == op2R) {
@@ -2070,7 +2206,7 @@ RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
     }
     DISPATCH;
 /* ------------------------------------------------------------------------------------
- *  DSEX_REG  Decimal op1 = -op1 (sign change)              pej 17 Aug 2024
+ *  DPOW_REG_REG_REG  Decimal Power op1=op2**op3              pej 17 Aug 2024
  *  -----------------------------------------------------------------------------------
  */
 
@@ -2079,7 +2215,12 @@ RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
 RXVM_HANDLER(DPOW_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DPOW R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalPow(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_pow(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalPow(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2092,7 +2233,10 @@ RXVM_HANDLER(DPOW_REG_REG_REG,
 RXVM_HANDLER(DPOW_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DPOW R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_pow_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalPow(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -2109,7 +2253,10 @@ RXVM_HANDLER(DPOW_REG_REG_DECIMAL,
 RXVM_HANDLER(DPOW_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DPOW R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_rpow_lit(current_frame->decimal, op1R, op2S->string, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op2S->string);
         current_frame->decimal->decimalPow(current_frame->decimal, op1R, op, op3R);
         free_decimal_literal_value(op);
@@ -2131,9 +2278,15 @@ RXVM_HANDLER(DPOW_REG_DECIMAL_REG,
 RXVM_HANDLER(DEXTR_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEXTR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    prep_string_buffer(op1R, current_frame->decimal->getRequiredStringSize(
-            current_frame->decimal, op3R));
-    current_frame->decimal->decimalExtract(current_frame->decimal, op1R->string_value, &(op2R->int_value), op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        prep_string_buffer(op1R, rxvm_mc_required_string_size(current_frame->decimal, op3R));
+        rxvm_mc_extract(current_frame->decimal, op1R->string_value, &(op2R->int_value), op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        prep_string_buffer(op1R, current_frame->decimal->getRequiredStringSize(
+                current_frame->decimal, op3R));
+        current_frame->decimal->decimalExtract(current_frame->decimal, op1R->string_value, &(op2R->int_value), op3R);
+    }
     finish_ascii_string_write(op1R, strlen(op1R->string_value));
     DISPATCH;
 /* ====================================================================================
